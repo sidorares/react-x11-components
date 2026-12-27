@@ -86,6 +86,7 @@ const SELF: ReadonlySet<string> = new Set([
   'usb',
   'web-app-installation',
   'web-share',
+  'webnn',
   'window-management',
   'xr-spatial-tracking',
 ]);

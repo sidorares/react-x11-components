@@ -954,10 +954,22 @@ export function installWebCodecsCodecs(
     }
     return { profile, depth };
   };
-  /** The video codec the host decodes a codec string with, where libav.js
-   *  has one: VP8, and VP9 of 8 bits. */
-  const hostVideoCodec = (codec: string): 'vp8' | 'vp9' | null => {
+  /** The platform's codec a codec string is of, whose profile and level the
+   *  host reads: H.264, or H.265. */
+  const platformCodec = (codec: string): 'h264' | 'hevc' | null =>
+    /^avc[13]\./.test(codec)
+      ? 'h264'
+      : /^(hev1|hvc1)\./.test(codec)
+        ? 'hevc'
+        : null;
+  /** The video codec the host decodes a codec string with: VP8, and VP9 of 8
+   *  bits, where libav.js is there, and the platform's. */
+  const hostVideoCodec = (
+    codec: string,
+  ): 'vp8' | 'vp9' | 'h264' | 'hevc' | null => {
     if (codec === 'vp8') return 'vp8';
+    const theirs = platformCodec(codec);
+    if (theirs) return theirs;
     const vp9 = vp9Of(codec);
     return vp9 && vp9.depth === 8 && vp9.profile <= 1 ? 'vp9' : null;
   };
@@ -1140,10 +1152,21 @@ export function installWebCodecsCodecs(
     supported: async (c: Any) => {
       const codec = hostVideoCodec(c.codec);
       if (!codec) return false;
-      return (await ask('supports', { kind: 'video-decoder', codec })) === true;
+      return (
+        (await ask('supports', {
+          kind: 'video-decoder',
+          codec,
+          string: c.codec,
+        })) === true
+      );
     },
     open: (c: Any) => {
       const codec = hostVideoCodec(c.codec);
+      const theirs = codec === 'h264' || codec === 'hevc';
+      // the platform's pictures come in the order they are shown, which is
+      // not always the order their chunks came in: each chunk's times by
+      // the number it was handed over under
+      const times = new Map<number, Any>();
       // what the config says of a frame's colour space, else what a VP9
       // header said, else BT.709 at limited range
       let stream: Any = null;
@@ -1162,8 +1185,24 @@ export function installWebCodecsCodecs(
       const turn = Math.floor(((c.rotation ?? 0) % 360) / 90 + 0.5) * 90;
       const rotation = ((turn % 360) + 360) % 360;
       return hostImpl(
-        { kind: 'video-decoder', codec },
-        (said: Any, item: Any) => {
+        theirs
+          ? {
+              kind: 'video-decoder',
+              codec,
+              string: c.codec,
+              description: c.description
+                ? base64OfBytes(c.description)
+                : undefined,
+              lowDelay: !!c.optimizeForLatency,
+            }
+          : { kind: 'video-decoder', codec },
+        (said: Any, chunk: Any) => {
+          let item = chunk;
+          if (theirs) {
+            item = times.get(said.index);
+            times.delete(said.index);
+            stream = said.colour ?? stream;
+          }
           const width = Number(said.width);
           const height = Number(said.height);
           let displayWidth = width;
@@ -1200,6 +1239,25 @@ export function installWebCodecsCodecs(
             metadata: {},
           };
         },
+        theirs
+          ? (id: number, run: number, item: Any) => {
+              times.set(run, {
+                timestamp: item.timestamp,
+                duration: item.duration,
+              });
+              call(
+                'codec',
+                'decode',
+                id,
+                run,
+                JSON.stringify({
+                  key: item.type === 'key',
+                  time: item.timestamp,
+                  data: base64OfBytes(item.data),
+                }),
+              );
+            }
+          : undefined,
       );
     },
     output: (parts: Any) => [data.make(parts)],
@@ -1229,8 +1287,12 @@ export function installWebCodecsCodecs(
   const LARGEST_AREA = 8192 * 4352;
   /** The video codec the host encodes a codec string with: VP8, and VP9's
    *  profile 0 at 8 bits, which is I420. */
-  const hostVideoEncoderCodec = (codec: string): 'vp8' | 'vp9' | null => {
+  const hostVideoEncoderCodec = (
+    codec: string,
+  ): 'vp8' | 'vp9' | 'h264' | 'hevc' | null => {
     if (codec === 'vp8') return 'vp8';
+    const theirs = platformCodec(codec);
+    if (theirs) return theirs;
     const vp9 = vp9Of(codec);
     return vp9 && vp9.depth === 8 && vp9.profile === 0 ? 'vp9' : null;
   };
@@ -1399,6 +1461,26 @@ export function installWebCodecsCodecs(
     };
   };
 
+  /** The bits and the frames a second an encoder is asked for. */
+  const ratesOf = (c: Any): Any => ({
+    framerate: Math.min(1000, c.framerate ?? 30),
+    bitrate: Math.min(
+      1e9,
+      c.bitrate ?? Math.max(200000, Math.round(c.width * c.height * 3)),
+    ),
+  });
+  /** What the host opens the platform's encoder with. Whether its chunks
+   *  are Annex B is the codec's own dictionary's to say. */
+  const platformEncoder = (c: Any, codec: string): Any => ({
+    kind: 'video-encoder',
+    codec,
+    string: c.codec,
+    annexB: (codec === 'h264' ? c.avc : c.hevc)?.format === 'annexb',
+    width: c.width,
+    height: c.height,
+    ...ratesOf(c),
+  });
+
   const VideoEncoder = codecClass({
     name: 'VideoEncoder',
     queueName: 'encodeQueueSize',
@@ -1430,7 +1512,6 @@ export function installWebCodecsCodecs(
         c.width > LARGEST ||
         c.height > LARGEST ||
         c.width * c.height > LARGEST_AREA ||
-        c.hardwareAcceleration === 'prefer-hardware' ||
         c.alpha === 'keep' ||
         c.bitrateMode === 'quantizer' ||
         (c.scalabilityMode !== undefined && !SCALABILITY[c.scalabilityMode]) ||
@@ -1438,36 +1519,44 @@ export function installWebCodecsCodecs(
       ) {
         return false;
       }
+      if (codec === 'h264' || codec === 'hevc') {
+        // the platform's encoder has no temporal layers here
+        return (
+          (SCALABILITY[c.scalabilityMode] ?? 1) === 1 &&
+          (await ask('supports', platformEncoder(c, codec))) === true
+        );
+      }
+      // libvpx codes in software alone
+      if (c.hardwareAcceleration === 'prefer-hardware') return false;
       return (await ask('supports', { kind: 'video-encoder', codec })) === true;
     },
     open: (c: Any) => {
       const codec = hostVideoEncoderCodec(c.codec);
-      const framerate = Math.min(1000, c.framerate ?? 30);
-      const bitrate = Math.min(
-        1e9,
-        c.bitrate ?? Math.max(200000, Math.round(c.width * c.height * 3)),
-      );
+      const theirs = codec === 'h264' || codec === 'hevc';
+      const { framerate, bitrate } = ratesOf(c);
       // each frame by the number it was handed to the host under, which
       // its chunk comes back with
       const items = new Map<number, Any>();
       let next = 0;
       let told = false;
       return hostImpl(
-        {
-          kind: 'video-encoder',
-          codec,
-          width: c.width,
-          height: c.height,
-          bitrate,
-          framerate,
-          layers: SCALABILITY[c.scalabilityMode] ?? 1,
-        },
+        theirs
+          ? platformEncoder(c, codec)
+          : {
+              kind: 'video-encoder',
+              codec,
+              width: c.width,
+              height: c.height,
+              bitrate,
+              framerate,
+              layers: SCALABILITY[c.scalabilityMode] ?? 1,
+            },
         (said: Any, run: Any) => {
           const index = Number(said.index);
           const item = items.get(index) ?? run;
           items.delete(index);
           const metadata: Any = {};
-          if (!told && item) {
+          if ((!told || said.description) && item) {
             told = true;
             const decoderConfig: Any = {
               codec: c.codec,
@@ -1477,6 +1566,11 @@ export function installWebCodecsCodecs(
               displayAspectHeight: c.displayHeight ?? c.height,
               colorSpace: codedSpace(item.parts),
             };
+            if (said.description) {
+              decoderConfig.description = bytesOfBase64(
+                said.description,
+              ).buffer;
+            }
             decoderConfig.rotation = Number(item.parts.rotation) || 0;
             decoderConfig.flip = !!item.parts.flip;
             metadata.decoderConfig = decoderConfig;
@@ -1512,6 +1606,7 @@ export function installWebCodecsCodecs(
               visible: p.visible,
               key: item.key,
               index,
+              colour: theirs ? codedSpace(p) : undefined,
               data: base64OfBytes(p.data),
             }),
           );

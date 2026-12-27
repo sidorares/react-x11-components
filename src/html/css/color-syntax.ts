@@ -8,6 +8,7 @@
 // cascade makes of it. It refuses only what Chromium, Firefox and WebKit
 // all refuse (WPT's `css/css-color/parsing/*-invalid` tests), and what
 // only some take — `alpha()`, `color-layers()` — it reads as those do.
+import { lightDarkHoldsImage } from './gradient-syntax.js';
 import { colorSpecified } from './borders-specified.js';
 import { rgbaOf, SYSTEM_COLOR } from './color.js';
 import { mathAngle, mathKind, mathNumber, unboundedClamps } from './math.js';
@@ -79,7 +80,9 @@ const MATH =
 const NONE_IN_MATH = /(?<![\w-])none(?![\w(-])/i;
 
 /** The spaces a mix interpolates in, and which of them are polar. */
-const RECTANGULAR = new Set([
+/** The colour spaces an interpolation may be in with no hue, and with one,
+ *  and the ways round for that hue (CSS Color 4, 12.1). */
+export const RECTANGULAR: ReadonlySet<string> = new Set([
   'srgb',
   'srgb-linear',
   'display-p3',
@@ -93,8 +96,18 @@ const RECTANGULAR = new Set([
   'xyz-d50',
   'xyz-d65',
 ]);
-const POLAR = new Set(['hsl', 'hwb', 'lch', 'oklch']);
-const HUE_METHODS = new Set(['shorter', 'longer', 'increasing', 'decreasing']);
+export const POLAR: ReadonlySet<string> = new Set([
+  'hsl',
+  'hwb',
+  'lch',
+  'oklch',
+]);
+export const HUE_METHODS: ReadonlySet<string> = new Set([
+  'shorter',
+  'longer',
+  'increasing',
+  'decreasing',
+]);
 /** `color()`'s spaces. */
 const PREDEFINED = new Set([
   'srgb',
@@ -147,7 +160,9 @@ const CHANNELS: Record<string, { names: string[]; hue: number }> = {
 function channel(token: string, hue: boolean, keywords: string[]): Verdict {
   const lower = token.toLowerCase();
   if (lower === 'none' || keywords.includes(lower)) return true;
-  if (NUMBER.test(token) || PERCENT.test(token)) return true;
+  if (NUMBER.test(token)) return true;
+  // a hue has nothing to be a share of
+  if (PERCENT.test(token)) return !hue;
   if (ANGLE.test(token)) return hue;
   if (!MATH.test(token)) return token.includes('(') ? undefined : false;
   // a `clamp()`'s bound of `none` is none of a channel's
@@ -163,7 +178,7 @@ function channel(token: string, hue: boolean, keywords: string[]): Verdict {
   }
   const kind = mathKind(read);
   if (kind === undefined) return undefined;
-  return kind === 'number' || kind === 'percent' || (hue && kind === 'angle');
+  return kind === 'number' || kind === (hue ? 'angle' : 'percent');
 }
 
 /** A calculation in an absolute colour's channel: one whose types go
@@ -339,6 +354,8 @@ function color(text: string): Verdict {
     case 'color-layers':
       return layers(body);
     case 'light-dark': {
+      // one of images is no colour (CSS Color 5, 6.1)
+      if (lightDarkHoldsImage(t)) return false;
       const args = split(body, ',');
       return args.length === 2 ? all(args.map(color)) : false;
     }

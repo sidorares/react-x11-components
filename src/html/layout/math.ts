@@ -54,7 +54,7 @@ import {
   translate,
 } from './block.js';
 import type { LayoutContext } from './block.js';
-import { firstBaselineIn } from './inline.js';
+import { firstBaselineIn, gsubLists } from './inline.js';
 
 /** A child's margin box as its parent's algorithm reads it: an inline size,
  *  and about its alphabetic baseline its ascent and descent, those of its
@@ -109,6 +109,9 @@ interface Face extends Partial<MathFace> {
     glyph: number,
     size: number,
   ): { minX: number; maxX: number; minY: number; maxY: number };
+  /** How far up ntk draws a glyph's raster to set the face's ascender on a
+   *  whole pixel, which its `glyphExtents` reach as far as. */
+  gridShift?(size: number): number;
   unitsPerEm?: number;
   fk?: {
     underlineThickness?: number;
@@ -128,6 +131,22 @@ function faceOf(style: ComputedStyle, ctx: LayoutContext): Face | null {
   } catch {
     return null;
   }
+}
+
+/** A glyph's outline at a size, about its origin: what a formula is laid out
+ *  by, and not the reach of its raster, which is up to half a pixel more
+ *  (`gridShift`): an `x` 9.45 tall was 10.02. */
+function outlineExtents(
+  face: GlyphFace,
+  glyph: number,
+  size: number,
+): { minY: number; maxY: number } {
+  const ext = face.glyphExtents(glyph, size);
+  const up = face.gridShift?.(size) ?? 0;
+  return {
+    minY: ext.minY + Math.max(0, up),
+    maxY: ext.maxY + Math.min(0, up),
+  };
 }
 
 /** A face that can be drawn and measured a glyph at a time. */
@@ -425,8 +444,17 @@ function operatorOf(core: Box): OperatorProps {
   const space = (name: string, eighteenths: number): number => {
     const dictionary = (eighteenths / 18) * em;
     const len = core.style.mathLengths?.[name];
-    if (len === undefined) return dictionary;
-    return resolve(len, dictionary, dictionary);
+    // In 64ths of a pixel, as Blink and WebKit keep a length: `lspace=
+    // "0.22222em"` is the dictionary's 4/18em there, and a formula that
+    // writes out what the dictionary says is drawn as one that does not
+    return (
+      Math.trunc(
+        64 *
+          (len === undefined
+            ? dictionary
+            : resolve(len, dictionary, dictionary)),
+      ) / 64
+    );
   };
   const props: OperatorProps = {
     form,
@@ -511,7 +539,7 @@ function glyphOf(
   size: number,
   italic: number,
 ): Shaped {
-  const ext = face.glyphExtents(id, size);
+  const ext = outlineExtents(face, id, size);
   return {
     width: face.advanceOf(id, size),
     ascent: -ext.minY,
@@ -567,7 +595,7 @@ function unicodeConstruction(
     if (cp === null) return true;
     const id = face.glyphIdFor(cp);
     if (id === null || id === undefined) return false;
-    const ext = face.glyphExtents(id, upem);
+    const ext = outlineExtents(face, id, upem);
     parts.parts.push({
       glyph: id,
       startConnector: 0,
@@ -713,7 +741,7 @@ function shapeAssembly(
     // bottom up, each part's ink standing on where the last left off
     let y = 0;
     for (const part of sequence) {
-      const ext = face.glyphExtents(part.glyph, size);
+      const ext = outlineExtents(face, part.glyph, size);
       glyphs.push({ id: part.glyph, x: 0, y: y - ext.maxY });
       width = Math.max(width, face.advanceOf(part.glyph, size));
       y -= part.fullAdvance * s - omax;
@@ -726,7 +754,7 @@ function shapeAssembly(
     descent = -Infinity;
     let x = 0;
     for (const part of sequence) {
-      const ext = face.glyphExtents(part.glyph, size);
+      const ext = outlineExtents(face, part.glyph, size);
       glyphs.push({ id: part.glyph, x, y: 0 });
       ascent = Math.max(ascent, -ext.minY);
       descent = Math.max(descent, ext.maxY);
@@ -762,20 +790,67 @@ function preferredWidth(c: Constants, text: string, id: number): number {
 }
 
 /** The glyph a single character is drawn with in the face, mirrored in a
- *  right-to-left formula where Unicode mirrors it (5.3, "get a glyph"). */
+ *  right-to-left formula: as the character Unicode mirrors it to, or where
+ *  it has none by the face's own mirrored form (5.3, "get a glyph"). */
 function glyphFor(
   c: Constants,
   text: string,
-  mirrored: boolean,
+  style: ComputedStyle,
+  ctx: LayoutContext,
 ): number | null {
   if (!glyphFace(c.face)) return null;
   const cps = [...text];
   if (cps.length !== 1) return null;
   let cp = cps[0].codePointAt(0)!;
-  if (mirrored) cp = MIRRORS[cp] ?? cp;
+  if (rtl(style)) {
+    const other = MIRRORS[cp];
+    if (other !== undefined) cp = other;
+    else {
+      const own = mirroredGlyph(c.face!, text, style, ctx);
+      if (own !== null) return own;
+    }
+  }
   const id = asGlyphFace(c.face!).glyphIdFor(cp);
   return id === null || id === undefined ? null : id;
 }
+
+/** The glyph a face's `rtlm` feature gives a character no other mirrors, a
+ *  radical's sign say (WPT's radicals/glyph-level-mirroring), or null where
+ *  its file lists none, or changes nothing by it. Asked of the engine once a
+ *  face and character. */
+function mirroredGlyph(
+  face: object,
+  text: string,
+  style: ComputedStyle,
+  ctx: LayoutContext,
+): number | null {
+  let kept = MIRRORED.get(face);
+  if (!kept) MIRRORED.set(face, (kept = new Map()));
+  let glyph = kept.get(text);
+  if (glyph === undefined) {
+    glyph = null;
+    if (ctx.fonts && gsubLists(face, 'rtlm')) {
+      const run = {
+        family: style.fontFamily,
+        size: style.fontSize,
+        weight: style.fontWeight,
+        style: style.fontStyle === 'normal' ? 'normal' : 'italic',
+      } as const;
+      const layout = ctx.fonts.layout(
+        [{ ...run, text, features: { rtlm: 1 } }],
+        run,
+        {},
+      );
+      const shaped = layout.lines[0]?.runs[0]?.run as unknown as
+        { glyphs?: readonly { id: number }[] } | undefined;
+      if (shaped?.glyphs?.length === 1) glyph = shaped.glyphs[0].id;
+    }
+    kept.set(text, glyph);
+  }
+  return glyph;
+}
+
+const MIRRORED = new WeakMap<object, Map<string, number | null>>();
 
 const MIRRORS: Record<number, number> = {
   0x28: 0x29,
@@ -813,10 +888,13 @@ export function layoutMathAt(
 ): void {
   operatorPass += 1;
   const avail = Number.isFinite(contentWidth) ? contentWidth : 0;
+  const outer = unlimited;
+  unlimited = !Number.isFinite(contentWidth);
   const content =
     role === 'cell'
       ? rowContent(box, inFlow(box), ctx, avail, null)
       : contentOf(box, role, ctx, avail, null);
+  unlimited = outer;
   finishHeight(box, content.ascent + content.descent);
   let inset = 0;
   if (Number.isFinite(contentWidth)) {
@@ -836,6 +914,12 @@ export function layoutMathAt(
   settle(box, content, inset, contentWidth);
   placeOutOfFlow(box, ctx);
 }
+
+/** Whether the formula being laid out has no width to give: what is no
+ *  MathML box in it is then as wide as its content is at its widest, which
+ *  the formula's width is worked out from, and only a percentage is of
+ *  nothing. */
+let unlimited = false;
 
 /** A MathML box's absolutely positioned children, laid out against their
  *  containing blocks once its flow is, from the start of its content box
@@ -935,7 +1019,11 @@ function layoutChild(
       accent: null,
     };
   }
-  layoutAtomicAt(child, ctx, avail);
+  // a formula wraps nowhere, and neither does a block of text in one: at its
+  // row's width again, less what floating point lost of it, an annotation
+  // broke at its hyphen
+  const own = child.kind === 'block' && child.style.width === AUTO;
+  layoutAtomicAt(child, ctx, own || unlimited ? Infinity : avail);
   const height = child.height;
   let ascent: number;
   if (child.kind === 'table' && child.el && tagOf(child.el) === 'mtable') {
@@ -1329,7 +1417,7 @@ function lineInk(
       }
       let pen = text.drawX + laid.x + r.x;
       for (const g of run.glyphs) {
-        const ext = font.glyphExtents(g.id, run.size);
+        const ext = outlineExtents(font as GlyphFace, g.id, run.size);
         const gy = text.drawY + laid.baseline - g.dy;
         if (ext.maxY > ext.minY) {
           top = Math.min(top, gy + ext.minY);
@@ -1387,7 +1475,7 @@ function operatorContent(
   if (text === null) return token;
   const c = constantsOf(box.style, ctx);
   if (!glyphFace(c.face)) return token;
-  const id = glyphFor(c, text, rtl(box.style));
+  const id = glyphFor(c, text, box.style, ctx);
   if (id === null) return token;
   const axis = inlineAxis(text) ? 'inline' : 'block';
   const axisHeight = k(c, 'axisHeight');
@@ -1651,7 +1739,7 @@ function radicalContent(
   const target = rule + gap + base.inkAscent + base.inkDescent;
   // the sign, stretched where its face can, and otherwise as it is
   let sign: Shaped | null = null;
-  const id = glyphFor(c, '√', rtl(box.style));
+  const id = glyphFor(c, '√', box.style, ctx);
   if (id !== null) {
     sign =
       shapeStretchy(c, '√', id, true, target) ??

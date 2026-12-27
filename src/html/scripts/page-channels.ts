@@ -13,8 +13,9 @@ import { nodeModule } from './platform.js';
 export interface ChannelEnd {
   id: number;
   tell(id: number, message: string): void;
-  /** Whether it is a document's in the back-forward cache, or a worker's of
-   *  one, and that document let go of where it is (`evict`). */
+  /** Whether it is a document's in the back-forward cache, which is let go
+   *  of where it is (`evict`). A worker's says nothing: its thread hears what
+   *  came once its page is shown again. */
   frozen?(): boolean;
   evict?(): void;
 }

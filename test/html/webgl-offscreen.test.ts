@@ -153,6 +153,23 @@ test('a texture is made of an OffscreenCanvas, as ALPHA, and of an ImageData wit
   );
 });
 
+test('a texture made of a VideoFrame is the frame, opaque where its format has no alpha', async () => {
+  const p = await glPage(
+    '<script>' +
+      'var gl = document.createElement("canvas").getContext("webgl");' +
+      'function upload(format) {' +
+      '  var frame = new VideoFrame(new Uint8Array([200, 100, 50, 0, 200, 100, 50, 0, 200, 100, 50, 0, 200, 100, 50, 0]), { format: format, codedWidth: 2, codedHeight: 2, timestamp: 0 });' +
+      '  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());' +
+      '  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame); frame.close();' +
+      '  gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());' +
+      '  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, gl.getParameter(gl.TEXTURE_BINDING_2D), 0);' +
+      '  var px = new Uint8Array(4); gl.readPixels(1, 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return px.join("-"); }' +
+      'console.log("frame|" + upload("RGBX") + "," + upload("BGRX") + "," + gl.getError());' +
+      '</script>',
+  );
+  assert.equal(await p.until('frame|'), '200-100-50-255,50-100-200-255,0');
+});
+
 test('transferToImageBitmap on a WebGL OffscreenCanvas hands over its drawing buffer, on the page’s thread and from a worker', async () => {
   // rida.dev's glass draws on a stage no element shows, and hands each frame
   // to the canvases it appears in as a bitmap: the bitmap was the 2d one's,

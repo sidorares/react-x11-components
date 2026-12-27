@@ -16,11 +16,13 @@ import { PASSIVE, passiveValue } from './css/passive-properties.js';
 const PASSIVE_NAMES = Object.keys(PASSIVE);
 /** The passive properties whose value is a colour, which read as one. */
 const PASSIVE_COLORS = new Set(['accent-color', 'text-emphasis-color']);
+import { insetEdges } from './css/basic-shape.js';
 import type { BasicShape, Radius } from './css/basic-shape.js';
 import type { ObjectViewBox } from './css/object-view-box.js';
 import { pathSegments, pathText } from './css/shape-outside.js';
 import { isAutoInset } from './css/decoration-inset.js';
 import { textBoxText } from './css/text-box.js';
+import { pathDataOf } from './css/shape-function.js';
 import type { Coord, ShapeFunction } from './css/shape-function.js';
 import { positionAreaComputed } from './css/anchor.js';
 import {
@@ -48,17 +50,22 @@ import {
   fontVariantText,
   physicalSide,
   positionCountsOf,
+  shapeAsClip,
   listGradientOf,
+  OUTLINE_INSET,
   THICKNESS_FROM_FONT,
   urlOf,
   variationSettingsText,
 } from './css/style.js';
 import type { ContentItem, CounterChange } from './css/content.js';
-import { CONTENT_ALT } from './css/content.js';
+import { CONTENT_ALT, matchesParent } from './css/content.js';
 import type { FilterFunction } from './css/filter.js';
 import type {
   BackgroundRepeat,
+  BorderShape,
+  BorderShapePart,
   ClipPath,
+  ShapeBox,
   ComputedStyle,
   ContentSize,
   GapRule,
@@ -100,7 +107,8 @@ import {
 import { closingParen } from './css/vars.js';
 import { listText, mapList } from './css/gap-rule.js';
 import { gradientText } from './css/image-text.js';
-import { webkitRadiusText } from './css/borders-specified.js';
+import { listStyleText } from './css/list-specified.js';
+import { legacyAlpha, webkitRadiusText } from './css/borders-specified.js';
 
 /** What a layout made of an element's principal box, in device pixels:
  *  its border box's size, and its margins, borders and padding. */
@@ -732,7 +740,9 @@ export function cssomColor(
   if (!read) return value;
   const [r, g, b] = read.slice(0, 3).map((c) => Math.round(c * 255));
   const a = read[3];
-  return a >= 1 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${num(a)})`;
+  return a >= 1
+    ? `rgb(${r}, ${g}, ${b})`
+    : `rgba(${r}, ${g}, ${b}, ${legacyAlpha(a)})`;
 }
 
 /**
@@ -1028,7 +1038,7 @@ function fontText(
         ? obliqueText(style.fontStyleAngle) + ' '
         : `${style.fontStyle} `;
   if (style.fontVariantCaps) text += 'small-caps ';
-  if (style.fontWeight !== 400) text += `${style.fontWeight} `;
+  if (style.fontWeight !== 400) text += `${float6(style.fontWeight)} `;
   if (width !== 'normal') text += `${width} `;
   text += size;
   if (style.lineHeight !== 'normal') {
@@ -1146,7 +1156,9 @@ function pair(start: string, end: string): string {
  */
 export function clipPathText(path: ClipPath | null, scale: number): string {
   if (!path) return 'none';
-  if (path.shape === 'url' && path.url) return `url("#${path.url.id}")`;
+  if (path.shape === 'url' && path.url) {
+    return `url("${path.url.doc ?? ''}#${path.url.id}")`;
+  }
   const L = (v: Len) => len(v, scale);
   let shape: string | null = null;
   if (path.shape === 'basic' && path.basic) {
@@ -1173,6 +1185,23 @@ export function clipPathText(path: ClipPath | null, scale: number): string {
   return path.box === 'border-box' ? shape : `${shape} ${path.box}`;
 }
 
+/** A computed `border-shape` (CSS Borders 4, 7): `none`, or each shape with
+ *  its box where that is not the one it is in by default. */
+export function borderShapeText(
+  value: BorderShape | null,
+  scale: number,
+): string {
+  if (!value) return 'none';
+  const text = (part: BorderShapePart, box: ShapeBox): string => {
+    const shape = clipPathText(shapeAsClip(part), scale);
+    return part.box === box ? shape : `${shape} ${part.box}`;
+  };
+  const { outer, inner } = value;
+  return inner
+    ? `${text(outer, 'border-box')} ${text(inner, 'padding-box')}`
+    : text(outer, 'half-border-box');
+}
+
 /**
  * A computed `shape-outside` (CSS Shapes 1, 6.1): `none`, an image as
  * written, a box, or a shape and its box where that is not the margin box.
@@ -1189,14 +1218,6 @@ export function shapeOutsideText(
   // shape-outside-gradient-computed)
   if (typeof shape === 'string') return backgroundImageText(shape);
   const L = (v: Len) => len(v, scale);
-  const far = (v: Len): Len =>
-    typeof v === 'number'
-      ? v === 0
-        ? { pct: 100 }
-        : { pct: 100, px: -v }
-      : v === 'auto'
-        ? { pct: 0 }
-        : { pct: 100 - v.pct, ...(v.px ? { px: -v.px } : {}) };
   // a radius is no less than nought, which an interpolation past its end
   // can come to, and corners all square are left out
   const nonNegative = (v: Len): Len =>
@@ -1217,22 +1238,12 @@ export function shapeOutsideText(
     return ` round ${a === d ? a : `${a} / ${d}`}`;
   };
   let text: string | null = null;
-  const [l0, l1, l2, l3] = shape.lengths;
-  if (shape.shape === 'inset')
-    text = `inset(${shortest(shape.lengths.map(L))}${corners()})`;
-  else if (shape.shape === 'rect') {
-    const near = (v: Len): Len => (v === 'auto' ? { pct: 0 } : v);
-    const sides = [near(l0), far(l1), far(l2), near(l3)].map(L);
-    text = `inset(${shortest(sides)}${corners()})`;
-  } else if (shape.shape === 'xywh') {
-    const sum = (a: Len, b: Len): Len => {
-      const pct = (v: Len) => (typeof v === 'object' ? v.pct : 0);
-      const px = (v: Len) =>
-        typeof v === 'number' ? v : typeof v === 'object' ? (v.px ?? 0) : 0;
-      const p = px(a) + px(b);
-      return { pct: 100 - pct(a) - pct(b), ...(p ? { px: -p } : {}) };
-    };
-    const sides = [l1, sum(l0, l2), sum(l1, l3), l0].map(L);
+  if (
+    shape.shape === 'inset' ||
+    shape.shape === 'rect' ||
+    shape.shape === 'xywh'
+  ) {
+    const sides = insetEdges(shape.shape, shape.lengths).map(L);
     text = `inset(${shortest(sides)}${corners()})`;
   } else if (shape.shape === 'polygon' && shape.points) {
     const points: string[] = [];
@@ -1261,7 +1272,9 @@ export function shapeOutsideText(
       const rule = basic.rule === 'evenodd' ? 'evenodd, ' : '';
       text = segs ? `path(${rule}"${pathText(segs, true)}")` : null;
     } else if (basic.kind === 'shape') {
-      text = shapeText(basic.shape, scale);
+      text = basic.path
+        ? pathShapeText(basic.shape, scale, true)
+        : shapeText(basic.shape, scale);
     }
   }
   if (!text) return shape.box;
@@ -1303,7 +1316,9 @@ function basicShapeText(
   const radius = (r: Radius) => (typeof r === 'string' ? r : L(r));
   switch (basic.kind) {
     case 'shape':
-      return shapeText(basic.shape, scale);
+      return basic.path
+        ? pathShapeText(basic.shape, scale, false)
+        : shapeText(basic.shape, scale);
     case 'path':
       return `path(${basic.rule === 'evenodd' ? 'evenodd, ' : ''}${JSON.stringify(basic.d)})`;
     case 'circle':
@@ -1316,6 +1331,18 @@ function basicShapeText(
     default:
       return null;
   }
+}
+
+/** The `path()` a shape between two of them is, its commands absolute as
+ *  `shape-outside` reads one, or as they were written. */
+function pathShapeText(
+  shape: ShapeFunction,
+  scale: number,
+  absolute: boolean,
+): string | null {
+  const segs = pathSegments(pathDataOf(shape, scale));
+  const rule = shape.rule === 'evenodd' ? 'evenodd, ' : '';
+  return segs && `path(${rule}"${pathText(segs, absolute)}")`;
 }
 
 /** `shape()`'s computed value (CSS Shapes 2, 4.2): its commands with their
@@ -1467,7 +1494,9 @@ function ruleAndScrollProperties(
   out['scroll-padding-right'] = len(style.scrollPaddingRight, scale);
   out['scroll-padding-bottom'] = len(style.scrollPaddingBottom, scale);
   out['scroll-padding-left'] = len(style.scrollPaddingLeft, scale);
-  out['outline-offset'] = px(style.outlineOffset, scale);
+  const offset = style.outlineRead ? style.outlineRead[1] : style.outlineOffset;
+  out['outline-offset'] =
+    offset === OUTLINE_INSET ? 'inset' : px(offset, scale);
   // its box first, left out where it is the padding box, and its length,
   // left out where it is nothing beside another box (CSS Overflow 4, 3.2),
   // as Chromium writes it
@@ -1737,7 +1766,7 @@ function cssomAt(
     'background-image': backgroundImageText(style.backgroundImageText),
     'font-family': fontFamilyText(style),
     'font-size': px(style.fontSize, scale),
-    'font-weight': String(style.fontWeight),
+    'font-weight': float6(style.fontWeight),
     'font-style':
       style.fontStyle === 'oblique' && style.fontStyleAngle !== null
         ? obliqueText(style.fontStyleAngle)
@@ -1856,13 +1885,17 @@ function cssomAt(
     bottom: len(style.bottom, scale),
     left: len(style.left, scale),
     'outline-style': style.outlineStyle,
-    'outline-width': px(style.outlineWidth, scale),
-    'outline-color': cssomColor(
-      style.outlineColor,
-      style.outlineColorSource,
-      color,
-      style.colorSource,
-    ),
+    'outline-width': px(style.outlineRead?.[0] ?? style.outlineWidth, scale),
+    // `auto` is the ring's own colour, and the text's to any other style
+    'outline-color':
+      style.outlineStyle === 'auto' && style.outlineColorSource === 'auto'
+        ? 'auto'
+        : cssomColor(
+            style.outlineRead?.[2] ?? style.outlineColor,
+            style.outlineRead ? style.outlineRead[3] : style.outlineColorSource,
+            color,
+            style.colorSource,
+          ),
     // `auto` resolves to the text's colour, as Chrome answers it
     'caret-color': cssomColor(
       style.caretColor ?? 'currentColor',
@@ -2335,7 +2368,7 @@ function contentItemsText(content: ContentItem[]): string {
         case 'url':
           return urlText(item.url);
         case 'gradient':
-          return item.image.text;
+          return backgroundImageText(item.image.text);
         case 'attr':
           return `attr(${item.name})`;
         case 'counter':
@@ -3049,10 +3082,17 @@ const SHORTHANDS: Record<string, Composer> = {
       composeShorthand('animation', (part) => {
         if (/^animation-(?:timeline|range)/.test(part)) return all[part];
         const list = splitCommas(all[part]);
-        return Array.from(
-          { length: count },
-          (_, i) => list[i % list.length],
-        ).join(', ');
+        const delays = splitCommas(all['animation-delay']);
+        return Array.from({ length: count }, (_, i) => {
+          const value = list[i % list.length];
+          // an `auto` duration computes to `0s`, which is left out where no
+          // delay follows it, as the initial one is
+          return part === 'animation-duration' &&
+            value === '0s' &&
+            delays[i % delays.length] === '0s'
+            ? 'auto'
+            : value;
+        }).join(', ');
       }) ?? ''
     );
   },
@@ -3063,6 +3103,8 @@ const SHORTHANDS: Record<string, Composer> = {
     webkitRadiusText(radiusText(style, scale)),
   'border-spacing': (_, style, scale) =>
     pair(px(style.borderSpacing, scale), px(style.borderSpacingY, scale)),
+  'border-shape': (_, style, scale) =>
+    borderShapeText(style.borderShape, scale),
   'corner-shape': (_, style) =>
     shortest(style.cornerShape.map(cornerShapeText)),
   // and each corner's, in `border-radius`'s order, which a `border-shape`
@@ -3217,8 +3259,13 @@ const SHORTHANDS: Record<string, Composer> = {
       (all, style) => all[physicalCorner(style, i)],
     ]),
   ),
+  // what is not initial, as `el.style` writes it
   'list-style': (all, style) =>
-    `${style.listStylePosition} ${listImageText(style)} ${all['list-style-type']}`,
+    listStyleText({
+      position: style.listStylePosition,
+      image: listImageText(style),
+      type: all['list-style-type'],
+    }),
   gap: (all) => pair(all['row-gap'], all['column-gap']),
   'contain-intrinsic-size': (all) =>
     pair(all['contain-intrinsic-width'], all['contain-intrinsic-height']),
@@ -3257,7 +3304,9 @@ const SHORTHANDS: Record<string, Composer> = {
   quotes: (_, style) =>
     typeof style.quotes === 'string'
       ? style.quotes
-      : style.quotes.map(stringText).join(' '),
+      : matchesParent(style.quotes)
+        ? 'match-parent'
+        : style.quotes.map(stringText).join(' '),
   'overflow-wrap': (_, style) => style.overflowWrap,
   'word-wrap': (_, style) => style.overflowWrap,
   'white-space-collapse': (_, style) =>

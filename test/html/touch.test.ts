@@ -16,6 +16,7 @@ import {
   HtmlViewNode,
   preloadHtmlScripts,
 } from '../../src/html/index.js';
+import { specifiedValue } from '../../src/html/css/specified.js';
 import { snapClock } from '../../src/html/node.js';
 import { holdClock, type HeldClock } from '../held-clock.js';
 import { findById, FONTS } from './harness.js';
@@ -478,6 +479,20 @@ test('a finger that stops before it lifts flings nothing, and snaps to the posit
   assert.equal(scrollTop(p, 's'), 40);
 });
 
+test('touch-action reads back from a style with its words in order, and takes one of a kind', () => {
+  // WPT's pointerevents/parsing/touch-action-valid and -invalid
+  const read = (value: string) => specifiedValue('touch-action', value);
+  assert.equal(read('pan-y pan-x'), 'pan-x pan-y');
+  assert.equal(
+    read('PINCH-ZOOM pan-up pan-left'),
+    'pan-left pan-up pinch-zoom',
+  );
+  assert.equal(read('manipulation'), 'manipulation');
+  for (const bad of ['auto none', 'manipulation pan-x', 'pan-y pan-x pan-y']) {
+    assert.equal(read(bad), null, bad);
+  }
+});
+
 test('touch-action: none keeps a finger’s press a press, which the page goes on hearing', async () => {
   const p = await page(
     LIST.replace('<div class="r" id="r1">', '<div class="r" id="t">') +
@@ -544,11 +559,20 @@ test('a finger on a scroll container’s bar presses what the bar is drawn over,
   assert.deepEqual(p.log, ['pointerdown:touch@c', 'pointerup:touch@c']);
 });
 
-test('a finger going the way nothing under it can scroll pans nothing, and the page hears it to its end', async () => {
-  // WPT's pointerevent_touch-propagates-when-target-is-video
+test('a finger going the way nothing under it can scroll has its pointer cancelled, and its touch told to its end', async () => {
+  // WPT's pointerevent_sequence_at_implicit_release_on_drag and
+  // pointerevent_touch-propagates-when-target-is-video
   const p = await page(
     '<style>body{margin:0}#a{height:100px}</style><div id="a"></div>' +
-      LOGS(['pointerup', 'pointercancel', 'touchend', 'touchcancel']),
+      LOGS([
+        'pointerup',
+        'pointercancel',
+        'touchmove',
+        'touchend',
+        'touchcancel',
+        'mouseup',
+        'click',
+      ]),
   );
   await p.swipe([
     [50, 80],
@@ -556,7 +580,54 @@ test('a finger going the way nothing under it can scroll pans nothing, and the p
     [50, 20],
   ]);
   await p.step(50);
-  assert.deepEqual(p.log, ['pointerup:touch@a', 'touchend@a']);
+  assert.deepEqual(p.log, [
+    'touchmove@a',
+    'pointercancel:touch@a',
+    'touchmove@a',
+    'touchend@a',
+  ]);
+  // and the next tap is one
+  p.log.length = 0;
+  await p.swipe([[50, 60]]);
+  await p.step(50);
+  assert.deepEqual(p.log, [
+    'pointerup:touch@a',
+    'touchend@a',
+    'mouseup@a',
+    'click:touch@a',
+  ]);
+});
+
+test('touch-action: pan-right pans for a finger that sets off to the left alone, which may then come back', async (t) => {
+  // on the wall clock a slow runner's first step fell out of the window the
+  // finger's speed is read over, and what was left flung the pan back
+  const clock = holdClock(t, snapClock);
+  // WPT's pointerevent_touch-action-pan-right-css
+  const p = await page(
+    '<style>body{margin:0}#s{width:200px;height:200px;overflow:auto;' +
+      'touch-action:pan-right}#c{width:1000px;height:100px}</style>' +
+      '<div id="s"><div id="c"></div></div><script>s.scrollLeft = 200;</script>',
+  );
+  const left = () => p.view.scrollStateOf(p.el('s'))?.x;
+  await p.swipe([
+    [50, 50],
+    [80, 50],
+    [110, 50],
+  ]);
+  await p.step(50);
+  assert.equal(left(), 200);
+  await p.swipe(
+    [
+      [150, 50],
+      [100, 50],
+      [120, 50],
+      [120, 50],
+    ],
+    16,
+    clock,
+  );
+  await clock.finish();
+  assert.ok(left()! > 200, String(left()));
 });
 
 test('a finger that sets off across what pans down alone is the page’s, and drifts into no pan', async () => {

@@ -1178,6 +1178,26 @@ test('a scroll container content-visibility: hidden skips scrolls as it would, l
   );
 });
 
+test('a scroll container that is content-visibility: hidden itself scrolls and reads as far as what it skips reaches', async () => {
+  // WPT's content-visibility-090: it read as one that holds nothing
+  const { node } = await render(
+    '<style>body{margin:0}#outer{width:100px;height:100px;overflow:hidden;' +
+      'content-visibility:hidden}#inner{margin:25px;width:250px;' +
+      'height:250px}</style><div id="outer"><div id="inner"></div></div>',
+  );
+  const el = view(node);
+  const outer = findById(el.document, 'outer')!;
+  assert.deepStrictEqual(el.scrollElementTo(outer, { x: 25, y: 30 }), {
+    x: 25,
+    y: 30,
+  });
+  const state = el.scrollStateOf(outer)!;
+  assert.deepStrictEqual(
+    [state.x, state.y, state.width, state.height],
+    [25, 30, 300, 300],
+  );
+});
+
 test('style containment keeps counters and quotes in its subtree', async () => {
   // a counter made outside is not counted on inside: a new one is made,
   // for the element that counts and its later siblings; and the quotes
