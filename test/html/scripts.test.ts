@@ -30222,16 +30222,16 @@ test('what a page whose root snaps is snapped to is asked again after a scrollTo
       'var r = [], read = function () { r.push(scrollY); ["a", "b"].forEach(function (id) {' +
       '  r.push(getComputedStyle(document.getElementById(id)).getPropertyValue("--snapped") || "no"); }); };' +
       'var frames = function (then) { requestAnimationFrame(function () { requestAnimationFrame(then); }); };' +
-      'onload = function () { frames(function () { read();' +
-      '  addEventListener("scroll", function () { frames(function () { read();' +
-      '    document.getElementById("out").textContent = r.join("|"); }); }, { once: true });' +
-      '  document.documentElement.scrollTop = 300; }); };' +
+      'var to = function (y, then) { addEventListener("scroll", function () { frames(function () { read(); then(); }); }, { once: true });' +
+      '  document.documentElement.scrollTop = y; };' +
+      'onload = function () { to(300, function () { to(20, function () {' +
+      '  document.getElementById("out").textContent = r.join("|"); }); }); };' +
       '</script>',
     { pane: 300 },
   );
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
-    '0|yes|no|200|no|yes',
+    '200|no|yes|0|yes|no',
     doc.logs.join('\n'),
   );
 });
