@@ -584,6 +584,40 @@ export function shapePathData(
 }
 
 /**
+ * A shape `pathAsShape` read, or one between two of them, as path data
+ * again: its commands as they were written, absolute or relative, in CSS
+ * pixels.
+ */
+export function pathDataOf(shape: ShapeFunction, scale: number): string {
+  const n = (v: Len): string => d(typeof v === 'number' ? v / scale : 0);
+  const pair = (c: Coord): string => `${n(c[0])} ${n(c[1])}`;
+  const out = [`M ${pair(shape.from)}`];
+  for (const c of shape.commands) {
+    if (c.op === 'close') {
+      out.push('Z');
+      continue;
+    }
+    const as = (letter: string, ...args: string[]): void => {
+      const name = c.by ? letter.toLowerCase() : letter;
+      out.push([name, ...args].join(' '));
+    };
+    if (c.op === 'hline' || c.op === 'vline') {
+      as(c.op === 'hline' ? 'H' : 'V', n(c.to));
+    } else if ('with' in c) {
+      const letters = c.op === 'curve' ? ['', 'Q', 'C'] : ['T', 'S'];
+      as(letters[c.with.length], ...c.with.map((p) => pair(p.at)), pair(c.to));
+    } else if (c.op === 'move') as('M', pair(c.to));
+    else if (c.op === 'line') as('L', pair(c.to));
+    else if (c.op === 'arc') {
+      const [rx, ry = rx] = c.radii;
+      const flags = `${c.large ? 1 : 0} ${c.cw ? 1 : 0}`;
+      as('A', n(rx), n(ry), d(c.rotate), flags, pair(c.to));
+    }
+  }
+  return out.join(' ');
+}
+
+/**
  * SVG path data read as the `shape()` it is (CSS Shapes 2, 4.3): what a
  * `path()` interpolates with a `shape()` as. Each command is the shape's —
  * an absolute one `to`, a relative one `by`, a control point from the
