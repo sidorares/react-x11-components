@@ -94,6 +94,45 @@ const BOXES =
 const LOGS = (types: string[], at = 'document') =>
   `<script>for (const n of ${JSON.stringify(types)}) ${at}.addEventListener(n, (e) => console.log(n + '@' + (e.target.id || e.target.localName)), true);</script>`;
 
+test('a press on a scroll bar is told at its scroller, which elementFromPoint answers there, and clicks and selects nothing', async () => {
+  // WPT's compat/pointerevent_mouse-pointer-on-scrollbar
+  const p = await page(
+    '<style>body{margin:0}#s{width:100px;height:100px;overflow-y:scroll}#in{height:400px}</style>' +
+      '<div id="s"><div id="in">some text to select</div></div>' +
+      LOGS(['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) +
+      '<script>onmousemove = (e) => console.log(document.elementFromPoint(e.clientX, e.clientY).id);' +
+      's.onmouseup = () => console.log(getSelection().type);</script>',
+  );
+  await p.move(50, 80);
+  await p.move(96, 80);
+  assert.deepEqual(p.log, ['in', 's']);
+  p.log.length = 0;
+  await p.press();
+  await p.release();
+  assert.deepEqual(p.log, [
+    'pointerdown@s',
+    'mousedown@s',
+    'pointerup@s',
+    'mouseup@s',
+    'None',
+  ]);
+});
+
+test('what a page puts under a still pointer is hovered by the time its mouseover is told', async () => {
+  // WPT's uievents/mouse/layout_change_should_fire_mouseover
+  const p = await page(
+    '<style>body{margin:0}div{position:absolute;inset:0;width:100px;height:100px;color:red}div:hover{color:lime}</style>' +
+      '<div id="a"></div><script>onclick = () => setTimeout(() => {' +
+      'const b = document.createElement("div"); b.id = "b"; document.body.append(b);' +
+      'b.onmouseover = () => console.log(getComputedStyle(b).color); });</script>',
+  );
+  await p.move(50, 50);
+  await p.press();
+  await p.release();
+  for (let i = 0; i < 20 && !p.log.length; i += 1) await p.step();
+  assert.deepEqual(p.log, ['rgb(0, 255, 0)']);
+});
+
 test('the pointer passes over a field, a menu, a frame and a player of pointer-events: none, and over inert ones, to what is under them', async () => {
   // each is mounted over the document, and took the press whatever the
   // element said; WPT's pointer-events-none-skip-scroll-in-iframe
@@ -928,7 +967,11 @@ test('a selection the reader drags is told as it goes, and a page can turn one d
   await p.press();
   await p.move(60, 10);
   await p.move(120, 10);
-  assert.deepEqual([...new Set(p.log)], ['selectstart', 'change true']);
+  // the caret the press leaves first, and then what the drag selects
+  assert.deepEqual(
+    [...new Set(p.log)],
+    ['selectstart', 'change false', 'change true'],
+  );
   await p.release();
   const none = await page(
     text +
@@ -972,6 +1015,44 @@ test('a frame with no realm of its own has its pointer’s events heard in the p
     'frame pointerup s',
     'frame click s',
   ]);
+});
+
+test('a user’s event in a frame has the frame’s window for its view, and one in the page the page’s', async () => {
+  // UI Events 3.1; WPT's pointerevent_pointermove_in_pointerlock asks it of
+  // a locked mouse's moves
+  const p = await page(
+    `<style>body{margin:0}</style><div id="d" style="height:50px"></div>
+    <iframe id="f" style="border:0;width:200px;height:100px" srcdoc='<body style="margin:0"><div id="s" style="width:100px;height:60px"></div>'></iframe>
+    <script>
+    const f = document.getElementById('f');
+    f.addEventListener('load', () => {
+      const s = frames[0].document.getElementById('s');
+      for (const el of [s, document.getElementById('d')])
+        for (const n of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'])
+          el.addEventListener(n, (e) => console.log(n + ' ' + (e.view === window ? 'page' : e.view === frames[0] ? 'frame' : e.view)));
+    });
+    </script>`,
+  );
+  await p.step();
+  await p.step();
+  await p.move(20, 70);
+  await p.press();
+  await p.release();
+  assert.deepEqual(
+    p.log.splice(0),
+    ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].map(
+      (n) => `${n} frame`,
+    ),
+  );
+  await p.move(20, 20);
+  await p.press();
+  await p.release();
+  assert.deepEqual(
+    p.log,
+    ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].map(
+      (n) => `${n} page`,
+    ),
+  );
 });
 
 test('a press on a button whose commandfor shows a popover is a press on that popover’s invoker, which light dismiss leaves showing', async () => {

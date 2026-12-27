@@ -4,7 +4,7 @@
 import { afterEach, test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement as h } from 'react';
-import { act, cleanup, fireEvent, renderX11 } from 'react-x11/test';
+import { act, cleanup, fireEvent, renderX11, waitFor } from 'react-x11/test';
 import {
   XK_BACKSPACE,
   XK_DELETE,
@@ -26,7 +26,7 @@ import type {
   ScriptsOptions,
 } from '../../src/html/scripts/runner.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { FONTS, pixelsIn, scriptedPage } from './harness.js';
+import { FONTS, pixelsIn } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -51,6 +51,7 @@ interface Page {
    *  `Control+z`. */
   type(...keys: string[]): Promise<void>;
   logs: string[];
+  result: Awaited<ReturnType<typeof renderX11>>;
 }
 
 /** The modifiers a chord in these tests is typed with. */
@@ -112,7 +113,7 @@ async function open(source: string): Promise<Page> {
       ...scripts,
     });
   }
-  await renderX11(
+  const result = await renderX11(
     h(
       ThemeProvider,
       { colorScheme: 'light' } as Record<string, unknown>,
@@ -130,6 +131,7 @@ async function open(source: string): Promise<Page> {
   };
   return {
     logs,
+    result,
     async run(code) {
       if (code) {
         await act(async () => runner!()?.engine.exec(code, 'test', 0));
@@ -433,6 +435,57 @@ test('a selection reads no <br> outside it, and keeps a space it cuts in the mid
       const br = getSelection().toString();
       report(cut, after, br);`),
     ['DEF ', 'second', '\n'],
+  );
+});
+
+test('a style attribute says text-decoration as the shorthand it was set to, and an underline command writes it so', async () => {
+  // CSSOM 6.7.2; WPT's editing/run/underline and strikethrough
+  const p = await editor('abc');
+  assert.deepEqual(
+    await p.run(`
+      select(e.firstChild, 0, e.firstChild, 3);
+      document.execCommand('styleWithCSS', false, 'true');
+      document.execCommand('underline');
+      const lined = e.innerHTML;
+      select(e.firstChild.firstChild, 0, e.firstChild.firstChild, 3);
+      document.execCommand('underline');
+      const plain = e.innerHTML;
+      const s = document.createElement('i'), said = [];
+      const read = () => said.push(s.getAttribute('style'));
+      s.style.textDecoration = 'overline dotted green'; read();
+      said.push(s.style.textDecorationLine, s.style.textDecorationColor);
+      s.style.textDecorationStyle = 'solid'; read();
+      s.style.setProperty('text-decoration-line', 'underline', 'important'); read();
+      s.style.cssText = ''; s.style.textBox = 'trim-both cap alphabetic'; read();
+      report(lined, plain, said);`),
+    [
+      '<span style="text-decoration: underline;">abc</span>',
+      'abc',
+      [
+        'text-decoration: overline dotted green;',
+        'overline',
+        'green',
+        'text-decoration: overline green;',
+        'text-decoration-line: underline !important; text-decoration-thickness: auto; text-decoration-style: solid; text-decoration-color: green;',
+        'text-box: cap alphabetic;',
+      ],
+    ],
+  );
+});
+
+test('an inline-flex box with nothing written in it breaks no line of a selection’s text', async () => {
+  // WPT's plain-text-copy-paste-of-paragraph-ending-with-non-layed-out-content
+  const p = await editor(
+    '<span>test<div style="display: inline-flex"><button> </button></div>;</span>' +
+      '<p>a<span style="display: inline-flex"><b>b</b></span>c</p>',
+  );
+  assert.deepEqual(
+    await p.run(`
+      getSelection().selectAllChildren(e.firstChild);
+      const empty = getSelection().toString();
+      getSelection().selectAllChildren(e.lastChild);
+      report(empty, getSelection().toString());`),
+    ['test;', 'a\nb\nc'],
   );
 });
 
@@ -1005,53 +1058,69 @@ test('a line the caret is in is not cut for its ellipsis, and is again once the 
   // what the user types past an ellipsis they could not see (CSS Overflow 3,
   // 5.1; WPT's css-overflow/text-overflow-ellipsis-editable-div-with-caret)
   if (!FONTS) return t.skip('no fonts');
-  const drawn = async (cut: string, does: string, first = '') => {
-    const page = await scriptedPage(
-      '<style>div{font:20px/30px sans-serif;width:100px;white-space:nowrap;' +
-        `overflow:hidden;outline:none;caret-color:transparent;${cut}}</style>` +
+  const page = (cut: string, first = '') =>
+    open(
+      '<style>body{margin:0}#out{display:none}div{font:20px/30px sans-serif;' +
+        'width:100px;white-space:nowrap;overflow:hidden;outline:none;' +
+        `caret-color:transparent;${cut}}</style>` +
         '<div contenteditable="true" id="a">This is a very long text</div>' +
         '<div contenteditable="true" id="b">And so is this one here</div>' +
-        `<script>function caret(id) { var el = document.getElementById(id);` +
+        '<script>function caret(id) { var el = document.getElementById(id);' +
         '  el.focus(); getSelection().collapse(el.firstChild, 3); }' +
-        `${first};setTimeout(function () { ${does};` +
-        '  setTimeout(function () { console.log("done"); }, 80); }, 30);</script>',
+        `function done() { out.textContent = '0'; }${first}</script>`,
     );
-    await page.until('done');
-    for (let i = 0; i < 3; i += 1) await act();
-    const read = (y: number) =>
-      pixelsIn(page.result.ctx, { x: 0, y, width: 200, height: 30 });
-    const lines = [await read(0), await read(30)];
-    page.result.unmount();
-    return lines.map((px) => Buffer.from(px).toString('base64'));
+  const lines = async ({ result }: Page) => {
+    const drawn: string[] = [];
+    for (const y of [0, 30]) {
+      const px = await pixelsIn(result.ctx, {
+        x: 0,
+        y,
+        width: 200,
+        height: 30,
+      });
+      drawn.push(Buffer.from(px).toString('base64'));
+    }
+    return drawn;
   };
-  const ellipsis = 'text-overflow:ellipsis';
-  const [cutA, cutB] = await drawn(ellipsis, '');
-  const [wholeA, wholeB] = await drawn('', '');
-  assert.notStrictEqual(cutA, wholeA, 'an ellipsis is drawn at rest');
-  const after = async (does: string) => {
-    const [a, b] = await drawn(ellipsis, does);
-    return [a === wholeA, a === cutA, b === wholeB, b === cutB];
+  // each state is waited for, and none is the one before it
+  const limit = { timeout: 20_000 };
+  const atRest = async (of: Page) => {
+    let drawn: string[] = [];
+    await waitFor(async () => {
+      drawn = await lines(of);
+      assert.ok(drawn[0] !== drawn[1], 'two lines of text are drawn');
+    }, limit);
+    return drawn;
   };
-  assert.deepStrictEqual(await after('caret("a")'), [true, false, false, true]);
-  assert.deepStrictEqual(
-    await after('caret("a"); setTimeout(function () { caret("b"); }, 30)'),
-    [false, true, true, false],
-    'the caret in the second line, and the first cut again',
-  );
-  assert.deepStrictEqual(
-    await after(
-      'caret("a"); setTimeout(function () { document.activeElement.blur(); }, 30)',
-    ),
-    [false, true, false, true],
-    'and both with the focus gone',
-  );
-  const [early] = await drawn(ellipsis, '', 'caret("a")');
-  assert.ok(early === wholeA, 'put there before the page was laid out');
-  // and in an editable body, which nothing but the selection focuses
-  const [inBody] = await drawn(
-    ellipsis,
-    '',
+  const plain = await page('');
+  const whole = await atRest(plain);
+  plain.result.unmount();
+  const cutPage = await page('text-overflow:ellipsis');
+  const cut = await atRest(cutPage);
+  assert.ok(cut[0] !== whole[0], 'an ellipsis is drawn at rest');
+  const states = (of: Page, expected: string[], what: string) =>
+    waitFor(async () => {
+      const drawn = await lines(of);
+      const read = drawn.map((line, i) =>
+        line === whole[i] ? 'whole' : line === cut[i] ? 'cut' : 'neither',
+      );
+      assert.deepStrictEqual(read, expected, what);
+    }, limit);
+  await cutPage.run('caret("a"); done()');
+  await states(cutPage, ['whole', 'cut'], 'the caret in the first line');
+  await cutPage.run('caret("b"); done()');
+  await states(cutPage, ['cut', 'whole'], 'and in the second');
+  await cutPage.run('document.activeElement.blur(); done()');
+  await states(cutPage, ['cut', 'cut'], 'and the focus gone');
+  cutPage.result.unmount();
+  // put there before the page was laid out, and in an editable body, which
+  // nothing but the selection focuses
+  for (const first of [
+    'caret("a")',
     'document.body.contentEditable = "true"; caret("a")',
-  );
-  assert.ok(inBody === wholeA, 'in an editable body');
+  ]) {
+    const early = await page('text-overflow:ellipsis', first);
+    await states(early, ['whole', 'cut'], first);
+    early.result.unmount();
+  }
 });

@@ -716,6 +716,30 @@ function frameBounds(
   return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
 }
 
+/**
+ * A root element of an `auto` width whose lines run down the page is as wide
+ * as what it holds, end margins and all, where that is wider than the
+ * viewport: its frame is that tall (`layoutFramed`), the root itself no wider
+ * than the viewport. In a `vertical-lr` one what the frame holds is put back
+ * across the root (`reflectFrame`) and the frame's own box is not, so it is
+ * taken as put back here: a body's right margin was no part of what the page
+ * scrolls, which a `vertical-rl` page's left one was (WPT's
+ * css-writing-modes/sizing-orthog-htb-in-vlr-001 and -013).
+ */
+function rootFrameExtent(
+  frame: Box,
+  bounds: { x: number; y: number; width: number; height: number },
+): void {
+  const root = FRAME_ROOTS.get(frame)!;
+  if (root.parent?.parent) return;
+  if (root.style.writingMode !== 'vertical-lr' || root.style.width !== 'auto') {
+    return;
+  }
+  const y1 = Math.min(bounds.y, frame.y + root.contentWidth - frame.height);
+  bounds.height += bounds.y - y1;
+  bounds.y = y1;
+}
+
 /** The rectangle around `boxes` and all they hold, in the axes they are
  *  laid out in, but for what a box among them clips; null for nothing. */
 function subtreeBounds(
@@ -988,6 +1012,8 @@ function reachOf(
    *  child's overflow reaches only where it reaches past the origin's
    *  side (`reachable`). */
   origin: Reachable | null = null,
+  /** Whether it is the viewport's that is measured (`viewportReach`). */
+  viewport = false,
 ): Reach {
   let right = -Infinity;
   let bottom = -Infinity;
@@ -1141,17 +1167,15 @@ function reachOf(
     // a vertical writing mode's frame is laid out turned, and drawn where
     // its turn has it, with all it holds
     if (FRAME_ROOTS.has(child)) {
-      const at = pageRectOf(
+      const bounds = frameBounds(
         child,
-        frameBounds(
-          child,
-          margins && holder !== null && child.parent === holder,
-          margins && holder !== null && child.parent === holder ? origin : null,
-          dx,
-          dy,
-        ),
-        frameTurn(child),
+        margins && holder !== null && child.parent === holder,
+        margins && holder !== null && child.parent === holder ? origin : null,
+        dx,
+        dy,
       );
+      if (viewport) rootFrameExtent(child, bounds);
+      const at = pageRectOf(child, bounds, frameTurn(child));
       take(
         at.x + dx,
         at.y + dy,
@@ -1297,7 +1321,17 @@ function reachOf(
         ) {
           take(child.x + dx, child.y + dy, x2, y2, false, true);
         }
-      } else take(child.x + dx, child.y + dy, x2, y2, outOfFlow, true);
+      } else if (
+        // of what the viewport scrolls (`viewportReach`), a box with no area
+        // is none, as all three engines have it: an empty block moved 3em
+        // over by its offset, and an empty absolute one off the screen,
+        // brought a scrollbar up (WPT's css-display/run-in/run-in-contains-
+        // relpos-block-001, the-dialog-element/top-layer-containing-block)
+        !viewport ||
+        (child.width > 0 && child.height > 0)
+      ) {
+        take(child.x + dx, child.y + dy, x2, y2, outOfFlow, true);
+      }
     }
     // an outside marker hangs off its item's border box, at its start, and
     // is scrollable overflow where it reaches past the container's end: a
@@ -1474,6 +1508,10 @@ export function viewportReach(root: Box): {
     (child) => child.style.position === 'fixed' && !containingBlockOf(child),
     null,
     0,
+    null,
+    true,
+    null,
+    true,
   );
   return {
     right: Math.max(

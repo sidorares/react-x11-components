@@ -9,6 +9,11 @@
 // configuration where a call's is opened with its name. What a page's
 // `VideoEncoder` is handed is made a picture here (`encoder-picture.ts`),
 // since the page's realm is no place for a loop over every pixel.
+//
+// H.264 and H.265 are the platform's (`platform-webcodecs.ts`), which are the
+// app's and so the page process's: a worker's host has none, and every op of
+// such a codec goes to its page's process whole, whose `PageCodecs` answers
+// the worker's realm by the same numbers.
 
 import {
   holdCodecThread,
@@ -28,6 +33,19 @@ import type {
   WebVideoEncoderConfig,
   WebVideoOutput,
 } from '../media-codecs.js';
+import {
+  PlatformWebVideoDecoder,
+  PlatformWebVideoEncoder,
+  platformDecodes,
+  platformEncodes,
+} from '../platform-webcodecs.js';
+import type {
+  ColourNames,
+  PlatformChunk,
+  PlatformDecoderConfig,
+  PlatformEncoderConfig,
+  PlatformPictureOutput,
+} from '../platform-webcodecs.js';
 import { encoderPicture } from './encoder-picture.js';
 import type { EncoderPictureSource } from './encoder-picture.js';
 import type { BufferClass } from './platform.js';
@@ -45,6 +63,9 @@ const LINGER_MS = 3000;
 
 /** How what the host tells reaches the page's realm. */
 type Tell = (id: number, kind: string, said: unknown) => void;
+
+/** An op of a platform codec's, for a worker's page's process to do. */
+export type CodecRelay = [what: string, a: number, b: unknown, c: unknown];
 
 const base64Of = (bytes: Uint8Array): string =>
   Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString(
@@ -87,6 +108,8 @@ type Opened =
   | { kind: 'audio-decoder'; config: WebAudioConfig }
   | { kind: 'video-decoder'; config: WebVideoConfig }
   | { kind: 'video-encoder'; config: WebVideoEncoderConfig }
+  | { kind: 'platform-decoder'; config: PlatformDecoderConfig }
+  | { kind: 'platform-encoder'; config: PlatformEncoderConfig }
   | { kind: 'audio-encoder'; config: WebAudioEncoderConfig };
 
 const whole = (v: unknown, least: number, most: number): number | null => {
@@ -94,12 +117,84 @@ const whole = (v: unknown, least: number, most: number): number | null => {
   return Number.isInteger(n) && n >= least && n <= most ? n : null;
 };
 
+/** Whether a config the realm sent is of a codec that is the platform's. */
+const isPlatforms = (text: string): boolean => {
+  try {
+    const c = JSON.parse(text) as Record<string, unknown>;
+    return c.codec === 'h264' || c.codec === 'hevc';
+  } catch {
+    return false;
+  }
+};
+
+/** A platform codec's config, read as the rest are. */
+function platformConfigOf(
+  c: Record<string, unknown>,
+  codec: 'h264' | 'hevc',
+): Opened | null {
+  const string = String(c.string);
+  if (c.kind === 'video-decoder') {
+    return {
+      kind: 'platform-decoder',
+      config: {
+        codec,
+        string,
+        description:
+          typeof c.description === 'string' ? bytesOf(c.description) : null,
+        lowDelay: c.lowDelay === true,
+      },
+    };
+  }
+  if (c.kind !== 'video-encoder') return null;
+  const width = whole(c.width, 1, LARGEST);
+  const height = whole(c.height, 1, LARGEST);
+  const bitrate = whole(c.bitrate, 1, 1e9);
+  const framerate = Number(c.framerate);
+  if (
+    width === null ||
+    height === null ||
+    bitrate === null ||
+    width * height > LARGEST_AREA ||
+    !(framerate > 0 && framerate <= 1000)
+  ) {
+    return null;
+  }
+  return {
+    kind: 'platform-encoder',
+    config: {
+      codec,
+      string,
+      annexB: c.annexB === true,
+      width,
+      height,
+      bitrate,
+      framerate,
+    },
+  };
+}
+
+/** A colour space the realm named, as an encoder writes it. */
+function colourOf(v: unknown): ColourNames | null {
+  if (!v || typeof v !== 'object') return null;
+  const c = v as Record<string, unknown>;
+  const name = (n: unknown) => (typeof n === 'string' ? n : null);
+  return {
+    primaries: name(c.primaries),
+    transfer: name(c.transfer),
+    matrix: name(c.matrix),
+    fullRange: c.fullRange === true,
+  };
+}
+
 function configOf(text: string): Opened | null {
   let c: Record<string, unknown>;
   try {
     c = JSON.parse(text) as Record<string, unknown>;
   } catch {
     return null;
+  }
+  if (c.codec === 'h264' || c.codec === 'hevc') {
+    return platformConfigOf(c, c.codec);
   }
   if (c.kind === 'video-decoder') {
     return c.codec === 'vp8' || c.codec === 'vp9'
@@ -207,20 +302,23 @@ function outputOf(kind: Opened['kind'], out: unknown, run: number): unknown {
       count: chunk.count,
     };
   }
-  if (kind === 'video-encoder') {
-    const chunk = out as WebVideoChunk;
+  if (kind === 'video-encoder' || kind === 'platform-encoder') {
+    const chunk = out as WebVideoChunk & Partial<PlatformChunk>;
     return {
       run,
       data: base64Of(chunk.data),
       key: chunk.key,
       layer: chunk.layer,
       index: chunk.index,
+      ...(chunk.description && { description: base64Of(chunk.description) }),
     };
   }
-  if (kind === 'video-decoder') {
-    const picture = out as WebVideoOutput;
+  if (kind === 'video-decoder' || kind === 'platform-decoder') {
+    const picture = out as WebVideoOutput & Partial<PlatformPictureOutput>;
     return {
       run,
+      index: picture.index,
+      colour: picture.colour,
       format: picture.format,
       width: picture.width,
       height: picture.height,
@@ -255,7 +353,27 @@ export class PageCodecs {
   private _held: (() => void) | null = null;
   private _linger: unknown = null;
 
-  constructor(private readonly _tell: Tell) {}
+  /** The platform codecs opened in the page's process, by their numbers. */
+  private readonly _elsewhere = new Set<number>();
+
+  /** `_relay` does a platform codec's ops elsewhere: a worker's. */
+  constructor(
+    private readonly _tell: Tell,
+    private readonly _relay?: (op: CodecRelay) => void,
+  ) {}
+
+  /** Whether an op is a platform codec's that is not this process's to do,
+   *  and was sent on. */
+  private _sentOn(what: string, id: number, b: unknown, c: unknown): boolean {
+    if (!this._relay) return false;
+    if (what === 'open' && isPlatforms(String(b))) this._elsewhere.add(id);
+    const theirs =
+      what === 'supports' ? isPlatforms(String(b)) : this._elsewhere.has(id);
+    if (!theirs) return false;
+    if (what === 'close') this._elsewhere.delete(id);
+    this._relay([what, id, b ?? null, c ?? null]);
+    return true;
+  }
 
   private _holdThread(): void {
     if (this._linger !== null) clearTimeout(this._linger);
@@ -284,6 +402,7 @@ export class PageCodecs {
   /** The `codec` op. */
   op(what: string, a: unknown, b: unknown, c: unknown): null {
     const id = Number(a);
+    if (this._sentOn(what, id, b, c)) return null;
     switch (what) {
       case 'supports':
         void this._supports(id, String(b));
@@ -292,7 +411,16 @@ export class PageCodecs {
         this._open(id, String(b));
         return null;
       case 'decode':
-        this._queue(id, Number(b), (codec) => {
+        this._queue(id, Number(b), (codec, opened) => {
+          if (opened.kind === 'platform-decoder') {
+            const said = JSON.parse(String(c)) as Record<string, unknown>;
+            return (codec as unknown as PlatformWebVideoDecoder).decode(
+              bytesOf(String(said.data ?? '')),
+              said.key === true,
+              Number(said.time) || 0,
+              Number(b),
+            );
+          }
           if (!codec.decode) throw new Error('Not a decoder.');
           return codec.decode(bytesOf(String(c)));
         });
@@ -317,7 +445,13 @@ export class PageCodecs {
     let supported = false;
     try {
       const c = JSON.parse(text) as Record<string, unknown>;
-      if (
+      const theirs = isPlatforms(text) ? configOf(text) : null;
+      if (theirs?.kind === 'platform-decoder') {
+        const { codec, string } = theirs.config;
+        supported = platformDecodes(codec, string);
+      } else if (theirs?.kind === 'platform-encoder') {
+        supported = platformEncodes(theirs.config);
+      } else if (
         (c.kind === 'audio-decoder' &&
           (c.codec === 'opus' || c.codec === 'flac')) ||
         ((c.kind === 'video-decoder' || c.kind === 'video-encoder') &&
@@ -339,15 +473,26 @@ export class PageCodecs {
       });
       return;
     }
-    this._holdThread();
-    const codec: Promise<HostCodec | null> =
-      opened.kind === 'audio-encoder'
-        ? webAudioEncoder(opened.config)
-        : opened.kind === 'video-encoder'
-          ? webVideoEncoder(opened.config)
-          : opened.kind === 'video-decoder'
-            ? webVideoDecoder(opened.config)
-            : webAudioDecoder(opened.config);
+    let codec: Promise<HostCodec | null>;
+    if (opened.kind === 'platform-decoder') {
+      codec = Promise.resolve(
+        new PlatformWebVideoDecoder(opened.config) as unknown as HostCodec,
+      );
+    } else if (opened.kind === 'platform-encoder') {
+      codec = Promise.resolve(
+        new PlatformWebVideoEncoder(opened.config) as unknown as HostCodec,
+      );
+    } else {
+      this._holdThread();
+      codec =
+        opened.kind === 'audio-encoder'
+          ? webAudioEncoder(opened.config)
+          : opened.kind === 'video-encoder'
+            ? webVideoEncoder(opened.config)
+            : opened.kind === 'video-decoder'
+              ? webVideoDecoder(opened.config)
+              : webAudioDecoder(opened.config);
+    }
     const ready = codec.then(async (made) =>
       made ? made.open() : 'libav.js is not installed.',
     );
@@ -431,7 +576,9 @@ export class PageCodecs {
         frames,
       );
     }
-    if (opened.kind !== 'video-encoder') throw new Error('Not an encoder.');
+    if (opened.kind !== 'video-encoder' && opened.kind !== 'platform-encoder') {
+      throw new Error('Not an encoder.');
+    }
     const layout = Array.isArray(said.layout) ? said.layout : [];
     const visible = (said.visible ?? {}) as Record<string, unknown>;
     const source: EncoderPictureSource = {
@@ -457,6 +604,14 @@ export class PageCodecs {
       height,
     );
     if (!picture) throw new Error(`A frame of format ${source.format}.`);
+    if (opened.kind === 'platform-encoder') {
+      return (codec as unknown as PlatformWebVideoEncoder).encode(
+        picture,
+        said.key === true,
+        Number(said.index) || 0,
+        colourOf(said.colour),
+      );
+    }
     return (codec as HostVideoEncoder).encode(
       picture,
       said.key === true,
@@ -475,6 +630,8 @@ export class PageCodecs {
   /** The page went: every codec of it goes too. */
   dispose(): void {
     this._disposed = true;
+    for (const id of this._elsewhere) this._relay?.(['close', id, null, null]);
+    this._elsewhere.clear();
     for (const id of [...this._codecs.keys()]) this._close(id);
     this._letThreadGo(true);
   }
