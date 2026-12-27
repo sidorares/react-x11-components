@@ -1021,7 +1021,12 @@ export function pointInStroke(
   for (const line of lines) {
     const n = line.length;
     if (n < 4) continue;
-    const closed = n >= 6 && line[0] === line[n - 2] && line[1] === line[n - 1];
+    // an ellipse's last point is its first but for the floating point of a
+    // whole turn, and it is joined there as anywhere
+    const closed =
+      n >= 6 &&
+      Math.abs(line[0] - line[n - 2]) < 1e-9 &&
+      Math.abs(line[1] - line[n - 1]) < 1e-9;
     // the line's steps, those of no length left out, each with where it
     // starts along it
     const steps: {
@@ -2009,6 +2014,14 @@ export function bboxOf(el: Element, measure: SvgMeasure): Box | null {
         if (/^(title|desc|metadata|style|script)$/i.test(kid.name)) continue;
         if (unrendered(kid, measure)) continue;
         const inner = bboxOf(kid, measure);
+        // one of no area draws nothing, though it keeps a box for what it
+        // holds, so it is none of its group's (svgwg#1018)
+        if (
+          inner &&
+          tag(kid) === 'foreignobject' &&
+          !(inner.width && inner.height)
+        )
+          continue;
         if (inner) box = union(box, through(ownTransform(kid, measure), inner));
       }
       return box;
