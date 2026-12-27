@@ -2734,6 +2734,26 @@ export class HtmlViewNode extends Node {
       },
       'sans-serif',
     );
+    this._webFonts.refuses = (url) => {
+      const policies = documentPolicies(
+        this._source.document,
+        this._props().headers,
+      );
+      return (
+        policies.length > 0 &&
+        !speculationAllowed(
+          policies,
+          {
+            url,
+            destination: 'font',
+            nonce: '',
+            integrity: '',
+            parserInserted: false,
+          },
+          this._urls.base ? originOf(this._urls.base) : '',
+        )
+      );
+    };
     // before the first scan: a document that runs scripts asks for nothing
     // in a `<noscript>`, from its first render on
     this._source.setScripting(this._props().scripting ?? false);
