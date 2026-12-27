@@ -48,6 +48,7 @@ import {
   quotedFamilies,
   urlDocuments,
   urlIds,
+  decodedId,
   useHref,
 } from './css/shapes.js';
 import type { DrawingUnits, ShapeStyle, ShapeStyles } from './css/shapes.js';
@@ -608,20 +609,25 @@ const EXTERNAL = new WeakMap<
  *  each drawing is read again, as one that `<use>`s it may draw it now. */
 let externalGeneration = 0;
 
+/** Whether a `<use>` names an element by a percent-encoded id. */
+const encodedHref = (use: Element): boolean =>
+  (use.attribs.href ?? use.attribs['xlink:href'] ?? '').includes('%');
+
 /**
  * Where a `<use>` names an element of another document: its `href` as the
- * URL of the document and the id its fragment names. Null for one into its
- * own document, `#id`, or with no fragment, which names no element.
+ * URL of the document and the id its fragment names, empty where it has no
+ * fragment and names the document's root (SVG 2, 5.6; `SvgDrawing.ids`).
+ * Null for one into its own document, `#id`, or with an empty fragment.
  */
 export function externalHref(use: Element): { url: string; id: string } | null {
   const href = (use.attribs.href ?? use.attribs['xlink:href'] ?? '').trim();
   if (!href || href.startsWith('#')) return null;
-  const hash = href.indexOf('#');
-  if (hash <= 0 || hash === href.length - 1) return null;
-  const url = href.slice(0, hash);
   // what a `data:` URL holds is read where it stands (`dataElement`)
-  if (/^data:/i.test(url)) return null;
-  return { url, id: decodedId(href.slice(hash + 1)) };
+  if (/^data:/i.test(href)) return null;
+  const hash = href.indexOf('#');
+  if (hash < 0) return { url: href, id: '' };
+  if (hash <= 0 || hash === href.length - 1) return null;
+  return { url: href.slice(0, hash), id: decodedId(href.slice(hash + 1)) };
 }
 
 /** A URL written in another document, as the document that has that one at
@@ -1809,6 +1815,10 @@ export class SvgDrawing {
   /** The background an image's root gives its canvas; undefined until it
    *  is first read. */
   private _canvas: string | null | undefined = undefined;
+  /** The background its own sheets give its root while it is drawn as an
+   *  image that has any (`_drawOwn`), undefined where it has none and its
+   *  root's `style` says (`_canvas`). */
+  private _ground: string | null | undefined = undefined;
   /** An SVG image's own style sheets, its `<style>` elements': read at its
    *  first draw, and none for most images. */
   private _sheets: Stylesheet[] | null = null;
@@ -1885,7 +1895,12 @@ export class SvgDrawing {
    *  what a `<use>` in another document finds by a fragment of this one's
    *  URL. An image is never changed once it is read, so this is read once. */
   ids(): Map<string, Element> {
-    return (this._ids ??= idsUnder(this._root));
+    if (!this._ids) {
+      this._ids = idsUnder(this._root);
+      // and the root, which a `<use>` with no fragment names
+      this._ids.set('', this._root);
+    }
+    return this._ids;
   }
 
   private _external: string[] | null = null;
@@ -2099,10 +2114,13 @@ export class SvgDrawing {
       // all of the rectangle, wherever its viewport and `viewBox` put the
       // drawing (CSS 2.1 14.2): an inline one's is its box's, painted by
       // the document
-      this._canvas ??= canvasBackground(root);
-      if (this._canvas && ctx.fillRect) {
+      const ground =
+        this._ground !== undefined
+          ? this._ground
+          : (this._canvas ??= canvasBackground(root));
+      if (ground && ctx.fillRect) {
         ctx.save();
-        ctx.fillStyle = inkColor(this._canvas, color ?? '#000000');
+        ctx.fillStyle = inkColor(ground, color ?? '#000000');
         ctx.fillRect(x, y, w, h);
         ctx.restore();
       }
@@ -2613,11 +2631,13 @@ export class SvgDrawing {
     if (this._failed || !(w > 0 && h > 0)) return;
     const own = this._ownPaint(w, h, scale, scheme);
     this._fit = fit;
+    this._ground = own ? own.background : undefined;
     this._laid = laid && laid[0] > 0 && laid[1] > 0 ? laid : null;
     try {
       this._drawOwn(ctx, x, y, w, h, scale, scheme, surface, own, filtered);
     } finally {
       this._fit = null;
+      this._ground = undefined;
       this._laid = null;
     }
   }
@@ -2846,6 +2866,10 @@ export class SvgDrawing {
           : inkColor(value, style.color);
       paint = {
         color: style.color,
+        background:
+          style.backgroundColor && !isTransparent(style.backgroundColor)
+            ? style.backgroundColor
+            : null,
         fill: ink(style.fill),
         stroke: ink(style.stroke),
         shapes: cascade.shapeStyles(root, style),
@@ -3250,9 +3274,10 @@ function withPaint(root: Element, paint: string, inherited = ''): Element {
 }
 
 /**
- * The colour an SVG image's root element sets as its background, in its
- * `style` attribute — the one place an image can say it, since
- * `background-color` is no presentation attribute — or null for none.
+ * The colour the root of an SVG image with no style sheet of its own sets as
+ * its background, in its `style` attribute, since `background-color` is no
+ * presentation attribute, or null for none. One with a sheet has it from its
+ * cascade (`ImagePaint.background`).
  */
 function canvasBackground(root: Element): string | null {
   const style = root.attribs.style;
@@ -3270,9 +3295,6 @@ function canvasBackground(root: Element): string | null {
   return found;
 }
 
-/** What an SVG image's own style sheets give it (`SvgDrawing.drawImage`):
- *  its root's `color`, `fill` and `stroke`, and what they give the
- *  elements in it. */
 /** What an inline `<svg>`'s drawing inherits from its box besides its
  *  paint — `stroke-width` set on a `<div>` around it, say — as the
  *  declarations its root starts from (SVG 2, 13.5). */
@@ -3285,8 +3307,14 @@ export function svgInherited(style: ComputedStyle): string {
   return out;
 }
 
+/** What an SVG image's own style sheets give it (`SvgDrawing.drawImage`):
+ *  its root's `color`, background, `fill` and `stroke`, and what they give
+ *  the elements in it. */
 interface ImagePaint {
   color: string;
+  /** The root's background, which covers the image's canvas: null for
+   *  none. */
+  background: string | null;
   fill: string | null;
   stroke: string | null;
   shapes: ShapeStyles | null;
@@ -4559,6 +4587,8 @@ function needsExpanding(root: Element): boolean {
         if (externalHref(tag)) return true;
         const id = useHref(tag);
         if (id !== null) {
+          // an encoded id is no id `SvgView` finds
+          if (encodedHref(tag)) return true;
           ids ??= idsUnder(root);
           const target = ids.get(id);
           if (!target) return true;
@@ -4612,17 +4642,6 @@ const URL_REF = /^\s*url\(\s*(['"]?)#([^'")]*)\1\s*\)\s*(.*)$/is;
 
 /** Any other `url()`, and what follows it. */
 const FAR_URL_REF = /^\s*url\(\s*(?:"[^"]*"|'[^']*'|[^'")]*)\s*\)\s*(.*)$/is;
-
-/** A fragment's id as an element has it: percent-decoded (URL's
- *  "percent-decode"), as a browser looks one up. */
-function decodedId(id: string): string {
-  if (!id.includes('%')) return id;
-  try {
-    return decodeURIComponent(id);
-  } catch {
-    return id;
-  }
-}
 
 /**
  * A paint `SvgView` draws (SVG 2, 13.2): a `url()` to a paint server stays,
@@ -5358,6 +5377,7 @@ function copyTree(
       !kept &&
       !shapes &&
       !placesHere &&
+      !encodedHref(use) &&
       !blendDeclared(target.attribs) &&
       !blendsUnder(target, null) &&
       // nor a stroke that is worked out where the copy is

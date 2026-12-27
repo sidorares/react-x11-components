@@ -3018,12 +3018,16 @@ function layLinesOf(
       ).layout;
       const tail: LineBox[] = [];
       const lift = layoutLift(layout);
+      // lines that do not wrap were given no width to align in, and are
+      // placed in the room as the one-layout paths place them
+      const place = wraps(style) ? null : unwrappedPlacer(style, available);
       for (let i = 0; i < layout.lines.length; i += 1) {
         const natural = layout.lines[i];
+        const left = band.left + (place ? place(natural) : 0);
         const text: LineText = {
           layout,
           layoutLine: i,
-          drawX: band.left - Math.min(0, natural.x),
+          drawX: place ? left : left - Math.min(0, natural.x),
           drawY: y - lift,
           textStart: segment.spans.documentAt(natural.start),
           textEnd: segment.spans.documentAt(natural.end),
@@ -3032,7 +3036,7 @@ function layLinesOf(
         };
         segment.spans.giveGaps(text, natural.start, natural.end);
         tail.push({
-          x: band.left + natural.x,
+          x: left + natural.x,
           y: y + natural.y,
           width: natural.width,
           height: natural.height,
