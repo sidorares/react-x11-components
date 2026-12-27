@@ -18005,6 +18005,8 @@ const SVG_CSS_HINTS = new Set([
   'white-space',
   'text-overflow',
   'font-size-adjust',
+  'alignment-baseline',
+  'dominant-baseline',
   'baseline-shift',
 ]);
 /** Those of them a bare number of which is a length in user units, as a
