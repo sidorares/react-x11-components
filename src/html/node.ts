@@ -57,6 +57,7 @@ import {
   modalBlockerOf,
   topLayerOf,
   classOf,
+  drawableCanvasOf,
   isDrawable,
 } from './dom.js';
 import { readableOptions, samePicture } from './canvas-content.js';
@@ -6295,6 +6296,7 @@ export class HtmlViewNode extends Node {
    * lifted box's hole claims no damage.
    */
   private _imagePainted(painters?: ReadonlySet<Element> | null): void {
+    this._picturesMoved();
     if (painters && this._paintedFor(painters)) return;
     this._sprites?.clear();
     this._filtered?.staleAll();
@@ -22070,6 +22072,7 @@ export class HtmlViewNode extends Node {
    * build painted everything, and noted what drew the image then.
    */
   private readonly _gifFrame = (): void => {
+    this._picturesMoved();
     this._gifTimer = null;
     this._gifAt = Infinity;
     if (this.destroyed) return;
@@ -23433,6 +23436,7 @@ export class HtmlViewNode extends Node {
     // (`canvasChanged`): a part of the document is made again in it, and
     // anything else is all of it
     if (!this._canvasClaiming) {
+      this._pictureClaims += 1;
       const dirty = this._retained.dirty;
       if (
         damage &&
@@ -28956,6 +28960,10 @@ export class HtmlViewNode extends Node {
     if (!tree) return;
     const box = this._firstBoxesOf(tree).get(element);
     if (!box || box.replaced !== 'frame') return;
+    // one in another's content is in the picture of it
+    if (this._cascade?.canvasContent && drawableCanvasOf(element)) {
+      this._picturesMoved();
+    }
     // the repaint of the one canvas that what is over it is kept for
     // changes nothing over it; the largest canvas that changes is that one
     const kept = this._retainBox;
@@ -31161,7 +31169,7 @@ export class HtmlViewNode extends Node {
     this._prepare(this._width);
     const tree = this._tree;
     if (!tree || !this._cascade?.canvasContent) return;
-    const key = this.geometryKey();
+    const key = this._picturesKey();
     if (key === this._elementPicturesOf) return;
     this._elementPicturesOf = key;
     const shown = new Set<Element>();
@@ -31227,13 +31235,37 @@ export class HtmlViewNode extends Node {
         ));
     if (!some) return null;
     return {
-      reading: this._canvasReads.size > 0,
+      reading: this._canvasReads.size > 0 || !!this._pictureFilters?.busy,
       waiting: this._elementPicturesNew.size > 0,
       moved:
         this._stale !== Stale.Nothing ||
-        this.geometryKey() !== this._elementPicturesOf,
+        this._picturesKey() !== this._elementPicturesOf,
     };
   }
+
+  /** Moved by every claim for a repaint but a canvas's own, and by what
+   *  changes a picture and claims nothing a window shows. */
+  private _pictureClaims = 0;
+  private _picturesKey(): string {
+    return `${this.geometryKey()} ${this._pictureClaims}`;
+  }
+  /** What some element a script may draw is drawn with has come, or moved
+   *  on: an image, a frame of one, a filter's pixels. No paint of the
+   *  window need follow, so the page is told of it here. */
+  private _picturesMoved(): void {
+    this._pictureClaims += 1;
+    if (!this._elementPictures.size && !this._pictureFilters) return;
+    if (this._picturesTold) return;
+    this._picturesTold = true;
+    void Promise.resolve().then(() => {
+      this._picturesTold = false;
+      if (!this.destroyed) this._props().onPaint?.();
+    });
+  }
+  private _picturesTold = false;
+  /** The filters of these pictures, where they are run over pixels read
+   *  back: apart from the window's, whose reads are of other paints. */
+  private _pictureFilters: FilterStore | null = null;
 
   private _pictureFor(tree: BoxTree, canvas: Box, box: Box): void {
     const el = box.el!;
@@ -31299,6 +31331,13 @@ export class HtmlViewNode extends Node {
       | undefined;
     if (!surface || !ctx) return;
     paintCapture(ctx, tree, box, this._readableFor(-x0, -y0, w, height));
+    // a filter of it is run over pixels on their way: it is painted again
+    // once they are here, and what it draws without them is no picture
+    if (this._pictureFilters?.busy) {
+      ctx.destroy?.();
+      surface.destroy?.();
+      return;
+    }
     let answer: Promise<RasterPixels> | RasterPixels | undefined;
     try {
       // at once on a native backend, where `readPixels` is straight RGBA:
@@ -31352,6 +31391,13 @@ export class HtmlViewNode extends Node {
       viewport: { x: 0, y: 0, width, height },
       selection: options.selection,
       highlights: this._litRanges(true),
+      filters: (this._pictureFilters ??= new FilterStore(
+        this.app,
+        () => this._picturesMoved(),
+        undefined,
+        undefined,
+        animationClock,
+      )).painting(),
       imageFor: (box) => {
         // a canvas's picture is what its page's scripts drew, which holds no
         // pixel they could not read (`DomHost._imageClean`). A frame's

@@ -284,3 +284,28 @@ scripted(
     assert.strictEqual(out, '0,255,0,255 0,255,0,255');
   },
 );
+
+scripted(
+  'a picture waits for what is drawn late: an image that comes after the page, and a filter run over pixels read back',
+  async () => {
+    const { out } = await ran(
+      '<!doctype html><style>#d{width:20px;height:20px;background:#0f0}#f{width:9px;height:9px;background:#f00;filter:invert(1)}</style>' +
+        '<canvas id="c" content="drawable"><div id="d" drawable><div id="f"></div></div></canvas>' +
+        `<p id="out"></p><script>${PIXEL}` +
+        'var c = $("c"), g = c.getContext("2d"), r = [];' +
+        'c.onpaint = function () { g.clearRect(0, 0, 99, 99); g.drawElementImage($("d"), 0, 0);' +
+        '  r.push(at(g, 4, 4) + "/" + at(g, 15, 15));' +
+        '  if (r.length === 1) $("d").style.background = "url(https://page.test/late.png)";' +
+        '  else if (/0,0,255,255$/.test(r[r.length - 1])) say([r[0], r[r.length - 1]]) };' +
+        '</script>',
+      (r) =>
+        r.kind === 'image'
+          ? { kind: 'image', bytes: square([0, 0, 255]) }
+          : null,
+    );
+    assert.strictEqual(
+      out,
+      '0,255,255,255/0,255,0,255 0,255,255,255/0,0,255,255',
+    );
+  },
+);

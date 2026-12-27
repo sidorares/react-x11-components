@@ -82,7 +82,8 @@ const READING = {
   cached: 'same',
   tilesKept: 'same',
   drawingKept: 'same',
-  filters: 'same',
+  // read back on some backends, by the pictures' own store
+  filters: 'guarded',
   svgBox: 'same',
   drawingUnits: 'same',
   drawingText: 'same',
