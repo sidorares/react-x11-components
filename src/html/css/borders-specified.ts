@@ -44,11 +44,17 @@ export function legacyText(rgba: readonly number[]): string {
   const [r, g, b] = rgba.slice(0, 3).map((c) => Math.round(c * 255 + 1e-9));
   const a = rgba[3];
   if (a >= 1) return `rgb(${r}, ${g}, ${b})`;
+  return `rgba(${r}, ${g}, ${b}, ${legacyAlpha(a)})`;
+}
+
+/** The alpha of a colour in that form, below 1: to
+ *  the hundredth where that says which byte it is, and to the thousandth
+ *  where it does not (CSSOM 1, 6.7.2). `#00800080` is at `0.5`. */
+export function legacyAlpha(a: number): string {
   const byte = Math.round(a * 255);
-  let text = String(Math.round((byte / 255) * 100) / 100);
-  if (Math.round(Number(text) * 255) !== byte)
-    text = String(Math.round((byte / 255) * 1000) / 1000);
-  return `rgba(${r}, ${g}, ${b}, ${text})`;
+  const text = Math.round((byte / 255) * 100) / 100;
+  if (Math.round(text * 255) === byte) return String(text);
+  return String(Math.round((byte / 255) * 1000) / 1000);
 }
 const COLOR_FUNCTIONS = new Set([
   'color',
@@ -113,7 +119,13 @@ export function colorSpecified(value: string): string | null {
   return fn && COLOR_FUNCTIONS.has(fn) ? v : null;
 }
 
-const MATH_ANY = /(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i;
+const MATH_ANY =
+  /(?:calc|min|max|clamp|round|mod|rem|abs|sign|sibling-index|sibling-count)\(/i;
+/** A count of the element's siblings, a number of its own (CSS Values 5,
+ *  9). */
+const COUNTED = /^sibling-(?:index|count)\(\s*\)$/i;
+/** What such a count is written as. */
+const countedText = (t: string): string => t.toLowerCase().replace(/\s/g, '');
 
 /** A list's parts at the top level, split at `sep`: not inside a
  *  function's parentheses. */
@@ -159,6 +171,27 @@ function nestedColor(text: string): string | null {
   const [r, g, b] = rgba.slice(0, 3).map((c) => num(c * 255));
   const a = rgba[3];
   return a >= 1 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${num(a)})`;
+}
+
+/** A legacy colour inside a mix or a relative colour, up to its alpha. */
+const NESTED_RGB =
+  /(rgba?)\((\d+(?:\.\d+)?), (\d+(?:\.\d+)?), (\d+(?:\.\d+)?)/g;
+
+/**
+ * A declaration's value as a page reads it, from the value it is kept as: a
+ * legacy colour inside another, kept with the channels the cascade computes
+ * from (`nestedColor`), has them rounded to the bytes an `rgb()` is written
+ * in, as every engine writes it (WPT's color-valid-color-mix-function).
+ */
+export function colorRead(value: string): string {
+  if (!value.includes('.') || !/color-mix\(|\(from rgb/.test(value)) {
+    return value;
+  }
+  return value.replace(
+    NESTED_RGB,
+    (_, name: string, r: string, g: string, b: string) =>
+      `${name}(${[r, g, b].map((c) => Math.round(Number(c))).join(', ')}`,
+  );
 }
 
 /** Whether a text's first `(` is closed by its last `)`. */
@@ -347,6 +380,10 @@ function legacyMath(v: string): string | null {
   const out: string[] = [];
   for (let i = 0; i < 3; i += 1) {
     const t = channels[i];
+    if (COUNTED.test(t)) {
+      out.push(countedText(t));
+      continue;
+    }
     if (MATH.test(t)) {
       const text = serializeMath(t);
       if (!text) return null;
@@ -382,7 +419,9 @@ function legacyMath(v: string): string | null {
   }
   let a = '';
   if (alpha !== undefined) {
-    if (MATH.test(alpha)) {
+    if (COUNTED.test(alpha)) {
+      a = ` / ${countedText(alpha)}`;
+    } else if (MATH.test(alpha)) {
       const text = serializeMath(alpha);
       if (!text) return null;
       a = ` / ${text}`;
@@ -1160,10 +1199,11 @@ function composed(
     case 'border': {
       const sides = ['width', 'style', 'color'].map((k) => four(k));
       if (sides.some((s) => !s || s.some((x) => x !== s[0]))) return '';
-      // the image is no part of what `border` can say otherwise
+      // the image is no part of what `border` can say otherwise, and one
+      // the block does not declare is not reset by it (WPT's
+      // border-shorthand-serialization)
       for (const [n, v] of IMAGE_RESET) {
-        const own = longhand(n);
-        if (own !== null && own !== v) return '';
+        if (longhand(n) !== v) return '';
       }
       return lineText(sides.map((s) => s![0]));
     }

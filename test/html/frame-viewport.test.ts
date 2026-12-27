@@ -71,18 +71,19 @@ test("a frame's devicePixelRatio is its window's by the frame's zoom, and a chan
 
 test("a frame's document no view draws runs its animations as a page reads its style", async () => {
   const page = await scriptedPage(
-    // with no box, no view draws it, and its viewport is HTML's default
+    // with no box, no view draws it, and its viewport is nothing (WPT's
+    // cssom-view/matchMedia-display-none-iframe)
     '<iframe id="f" style="display:none"></iframe>' +
       '<script>var f = document.getElementById("f");' +
       'var doc = f.contentDocument, win = f.contentWindow;' +
       'doc.body.innerHTML = "<style>@keyframes a { from { height: 0px;' +
-      ' margin-left: 0px } to { height: 100vw; margin-left: 10px } }' +
-      ' div { animation: a linear 10s -5s paused }</style><div></div>";' +
+      ' margin-left: 0px } to { height: 300px; margin-left: 10px } }' +
+      ' div { padding-top: 100vw; animation: a linear 10s -5s paused }</style><div></div>";' +
       'var s = win.getComputedStyle(doc.querySelector("div"));' +
-      'console.log("style " + s.height + " " + s.marginLeft);</script>',
+      'console.log("style " + s.height + " " + s.marginLeft + " " + s.paddingTop);</script>',
   );
-  // half way to the frame's 100vw, 300px, where it read neither
-  assert.equal(await page.until('style'), '150px 5px');
+  // half way through both, where it read neither
+  assert.equal(await page.until('style'), '150px 5px 0px');
 });
 
 test("frame-sizing takes a frame's size from its document, where the document opts in", async () => {

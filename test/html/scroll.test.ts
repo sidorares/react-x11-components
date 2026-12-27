@@ -324,6 +324,19 @@ test("the root's overscroll-behavior keeps a wheel the viewport has no room for 
   assert.equal(plain.canScroll(0, -1), false, 'auto chains');
 });
 
+test('a box positioned in a scaled one makes the document as large as it is drawn, not as it was laid out', async () => {
+  // CSS Overflow 3, 2.2 (WPT's svg/text/reftests/transform-dynamic-change,
+  // whose scroll bars said so): 1500 by 2000
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}#s{position:absolute;left:0;top:0;transform-origin:0 0;transform:scale(.4)}' +
+      '#b{position:absolute;left:0;top:0;width:1500px;height:2000px}</style>' +
+      '<div id="s"><div id="b"></div></div>',
+    300,
+  );
+  await act();
+  assert.deepEqual(node.documentSize(), { width: 600, height: 800 });
+});
+
 test('a document wider than its window scrolls the pane around it across, as far as its scrollable overflow reaches, and a fixed box stays', async () => {
   // CSS Overflow 3, 2.2: the viewport's scrollable overflow is the root's
   // and what it holds; the element stays its window's width, and a box of
@@ -1791,6 +1804,56 @@ test('a scroll container whose last block collapses its margins through it ends 
   node.scrollElementTo(el(node, 't1'), { y: 30 });
   await act();
   assert.equal(node.scrollStateOf(el(node, 't1'))?.height, 150);
+});
+
+test('a scroll container in a vertical flow reaches as far past its last block as that block has a margin, whichever way the flow runs', async () => {
+  // css-overflow/scrollable-overflow-padding: in a `vertical-lr` flow the
+  // margin was counted on the block's other side, and left out
+  const held = [
+    // its end margin, and with it moved out of the way
+    ['<div style="block-size:200px;margin-block-end:50px"></div>', 260],
+    [
+      '<div style="block-size:200px;margin-block-end:50px;position:relative;inset-block-start:-1000px"></div>',
+      260,
+    ],
+    // past its start margin, and drawn in by a negative one
+    ['<div style="block-size:200px;margin-block:20px 50px"></div>', 280],
+    ['<div style="block-size:200px;margin-block-end:-50px"></div>', 205],
+    // and an empty one's, which collapse with those before
+    [
+      '<div style="block-size:200px;margin-block-end:10px"></div>' +
+        '<div style="margin-block-end:50px"></div>',
+      260,
+    ],
+  ] as const;
+  const page =
+    '<style>body{margin:0}.t{inline-size:100px;block-size:100px;' +
+    'overflow:scroll;padding-block:5px}</style>' +
+    ['horizontal-tb', 'vertical-rl', 'vertical-lr']
+      .map(
+        (mode) =>
+          `<div style="writing-mode:${mode}">` +
+          held
+            .map(([kids], i) => `<div class="t" id="${mode}${i}">${kids}</div>`)
+            .join('') +
+          '</div>',
+      )
+      .join('') +
+    // and a right-to-left one across, its end at its left
+    '<div class="t" id="rtl" style="direction:rtl;padding:0 5px">' +
+    '<div style="width:200px;height:9px;margin-left:-50px"></div></div>';
+  const { el: node } = await renderScrolled(page, 400);
+  assert.equal(node.scrollStateOf(el(node, 'rtl'))!.width, 205);
+  for (const mode of ['horizontal-tb', 'vertical-rl', 'vertical-lr']) {
+    assert.deepEqual(
+      held.map((_, i) => {
+        const state = node.scrollStateOf(el(node, mode + i))!;
+        return mode === 'horizontal-tb' ? state.height : state.width;
+      }),
+      held.map(([, reach]) => reach),
+      mode,
+    );
+  }
 });
 
 test("a box that does not scroll reaches by its children's border boxes, and a vertical scroller by their margin boxes", async () => {
@@ -3310,6 +3373,25 @@ test('a scroll across held where the pane was short is handed over once the box 
   await act(() => node.reachMarked());
   await act();
   assert.equal(pane.scrollX, 2400, 'taken at the paint the box asked for');
+});
+
+test('a scroll container whose contents are skipped keeps its place for when they are back, and tells no scroll', async () => {
+  // WPT's css-contain/content-visibility/content-visibility-081
+  const told: string[] = [];
+  const { el: node } = await renderScrolled(LIST, 300, 400, {
+    onElementScroll: (element: El) => void told.push(element.attribs.id),
+  });
+  const list = el(node, 's');
+  node.scrollElementTo(list, { y: 200 });
+  told.length = 0;
+  list.attribs.style = 'content-visibility:hidden';
+  node.touchDocument(null);
+  await act();
+  assert.deepEqual(told, []);
+  delete list.attribs.style;
+  node.touchDocument(null);
+  await act();
+  assert.equal(node.scrollStateOf(list)?.y, 200);
 });
 
 test('a layout that leaves a scroll container less to scroll keeps it where that put it, and tells a scroll', async () => {

@@ -51,7 +51,7 @@ import type { KeyframesRule } from './css/parse.js';
 import type { Cascade } from './css/cascade.js';
 import { colourFilter } from './css/filter.js';
 import type { FilterFunction } from './css/filter.js';
-import { copyStyle, masked, sameValue } from './css/style.js';
+import { drawnShadows, copyStyle, masked, sameValue } from './css/style.js';
 import type { ComputedStyle } from './css/style.js';
 import { transitValue } from './css/timeline.js';
 import type { AnimationTimeline, Transit } from './css/timeline.js';
@@ -281,13 +281,16 @@ export function liftOf(
     transform ||= moves;
     const run = runs?.[index];
     // nor one a trigger plays, which may turn it back or hold it at any
-    // time, as a page's script may, nor one the page cancelled
+    // time, as a page's script may, nor one the page cancelled or gave an
+    // effect or a timing of its own, which the longhands do not say
     if (
       !run ||
       run.name !== name ||
       run.hold !== null ||
       run.trig ||
-      run.pageCancelled
+      run.pageCancelled ||
+      run.effect !== undefined ||
+      run.timing
     ) {
       return null;
     }
@@ -877,8 +880,9 @@ function inkPieces(host: SpriteHost, box: Box): Piece[] | null {
     let top = 0;
     let right = 0;
     let bottom = 0;
-    if (style.boxShadow) {
-      const o = shadowOutsets(style.boxShadow);
+    const shadows = drawnShadows(style.boxShadow);
+    if (shadows) {
+      const o = shadowOutsets(shadows);
       left = o.left;
       top = o.top;
       right = o.right;
@@ -2093,9 +2097,14 @@ function sampleShadows(
       }
       const list: SpriteShadowFrame[] = [];
       for (const s of style.boxShadow ?? []) {
-        if (s.inset) return null;
         const color = rgbaOf(inkColor(s.color, style.color));
         if (!color) return null;
+        // one in no colour is kept, or the frames come to lists of other
+        // lengths, but for an inset one, which no layer draws
+        if (s.inset) {
+          if (color[3] === 0) continue;
+          return null;
+        }
         list.push({ x: s.x, y: s.y, blur: s.blur, spread: s.spread, color });
       }
       lists.push(list);

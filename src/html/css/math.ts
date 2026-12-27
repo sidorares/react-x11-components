@@ -949,6 +949,11 @@ const LENGTH_PCT: Expected = { type: { length: 1 }, pct: 'length' };
 const LENGTH_ONLY: Expected = { type: { length: 1 }, pct: null };
 const NUMBER_ONLY: Expected = { type: NUMBER, pct: null };
 const NUMBER_PCT: Expected = { type: NUMBER, pct: null, number: true };
+const PERCENT_ONLY: Expected = {
+  type: { percent: 1 },
+  pct: null,
+  percent: true,
+};
 
 /** The properties whose value a math function may be all of, by what it
  *  must come to. */
@@ -966,6 +971,11 @@ const EXPECTED: Record<string, Expected> = {
   'flex-shrink': NUMBER_ONLY,
   'math-depth': NUMBER_ONLY,
   'font-weight': NUMBER_ONLY,
+  'font-width': PERCENT_ONLY,
+  'font-stretch': PERCENT_ONLY,
+  // a number, a length, or a percentage of the font's size (CSS Inline 3,
+  // 4.2)
+  'line-height': { ...LENGTH_PCT, orNumber: true },
   orphans: NUMBER_ONLY,
   widows: NUMBER_ONLY,
   'column-count': NUMBER_ONLY,
@@ -983,6 +993,7 @@ const EXPECTED: Record<string, Expected> = {
   'outline-width': LENGTH_ONLY,
   'outline-offset': LENGTH_ONLY,
   'overflow-clip-margin': LENGTH_ONLY,
+  'border-spacing': LENGTH_ONLY,
   'column-width': LENGTH_ONLY,
   perspective: LENGTH_ONLY,
   ...Object.fromEntries(
@@ -1069,7 +1080,7 @@ export function specifiedMath(
 /** The properties of `EXPECTED` whose value may be more than the math
  *  function: an axis or numbers beside a rotation's angle, a scale's other
  *  factors, a list of times, `snap` after a resolution, a box after a clip
- *  margin, `hanging` after an indent. */
+ *  margin, the rows' spacing after the columns', `hanging` after an indent. */
 const MORE_THAN_ONE = new Set([
   'rotate',
   'scale',
@@ -1079,6 +1090,7 @@ const MORE_THAN_ONE = new Set([
   'animation-duration',
   'image-resolution',
   'overflow-clip-margin',
+  'border-spacing',
   'text-indent',
 ]);
 
@@ -1319,5 +1331,5 @@ export function mathAnglePercentage(value: string): string | null | undefined {
 
 /** The same of a percentage, which is no length's (`font-width`). */
 export function mathPercentage(value: string): string | null | undefined {
-  return mathAs({ type: { percent: 1 }, pct: null, percent: true }, value);
+  return mathAs(PERCENT_ONLY, value);
 }

@@ -2,9 +2,18 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
 import { cleanup, expectPixel, renderX11, screen } from 'react-x11/test';
-import { parseColor } from '../../src/html/css/values.js';
-import { NO_BORDER_IMAGE } from '../../src/html/css/style.js';
-import type { BorderImage, ComputedStyle } from '../../src/html/css/style.js';
+import { isTransparent, parseColor } from '../../src/html/css/values.js';
+import {
+  NO_BORDER_IMAGE,
+  drawnShadows,
+  parseBorderShape,
+} from '../../src/html/css/style.js';
+import { borderShapeText } from '../../src/html/computed.js';
+import type {
+  BorderImage,
+  BorderShape,
+  ComputedStyle,
+} from '../../src/html/css/style.js';
 import { SurfaceCache } from '../../src/html/surfaces.js';
 import {
   halfCorner,
@@ -12,6 +21,7 @@ import {
 } from '../../src/html/css/corner-shape.js';
 import { interpolateField } from '../../src/html/css/interpolate.js';
 import {
+  dashPolygons,
   parseBasicShape,
   pathPolygons,
   shapePolygons,
@@ -521,6 +531,23 @@ test("getComputedStyle reads each corner's shape, which a border shape leaves as
   ]);
 });
 
+metric(
+  'an outline is drawn round an empty inline box on a line with something on it, and round none alone',
+  async () => {
+    // WPT's css-inline/empty-span-size-001: it was drawn round neither
+    const empty = '<i style="outline:2px solid rgb(1,2,3)"></i>';
+    const ink = async (line: string) =>
+      (await fillsIn(`<p style="margin:9px">${line}</p>`, 'rgb(1,2,3)')).length;
+    assert.ok((await ink(`${empty}<b>x</b>`)) > 0, 'before a word');
+    assert.ok((await ink(`<b>x</b>${empty}`)) > 0, 'after one');
+    assert.ok(
+      (await ink(`<b style="border:1px solid"></b>${empty}`)) > 0,
+      'after an edge',
+    );
+    assert.equal(await ink(empty), 0, 'alone');
+  },
+);
+
 test("an inline box's outline is drawn over its text", async () => {
   // an outline is drawn over its box's content (CSS UI 4, 5.1): a negative
   // offset brings an inline box's over its fragments, and so over their
@@ -893,6 +920,19 @@ async function shapedAt(
       `border-shape:${shape};${extra}">${child}</div>`,
   );
   return inkAt(view(node), { x: 0, y: 0, width: 220, height: 220 });
+}
+
+/** A page's blue ink at a point, `ground` where nothing is painted. */
+async function shapedPage(markup: string) {
+  const { node } = await render(`<style>body{margin:0}</style>${markup}`);
+  const el = view(node);
+  const ink = await inkAt(el, { x: 0, y: 0, width: 220, height: 220 });
+  const blue = parseColor('#0000ff');
+  const pixel = (x: number, y: number): string => {
+    const color = ink(x, y);
+    return color === null ? 'ground' : color === blue ? 'blue' : 'other';
+  };
+  return { el, pixel };
 }
 
 /** The point `r` from 90,90 — the middle of `shapedAt`'s box — at an
@@ -2179,7 +2219,8 @@ test('outline and its longhands are read', async () => {
       '<div id="b" style="outline:1px solid;outline:none"></div>' +
       '<div id="c" style="outline:auto;outline-color:invert"></div>' +
       '<div id="d" style="outline-style:dotted;outline-style:hidden"></div>' +
-      '<div id="e" style="outline:thick groove #00ff00 bogus"></div>',
+      '<div id="e" style="outline:thick groove #00ff00 bogus"></div>' +
+      '<div id="f" style="outline:auto invert"></div>',
   );
   const el = view(node);
   type Outlined = {
@@ -2203,6 +2244,7 @@ test('outline and its longhands are read', async () => {
     [c.outlineStyle, c.outlineColor, c.outlineWidth],
     ['auto', '#2980b9', 2],
   );
+  assert.strictEqual(style('f').outlineColor, '#2980b9', 'in `outline` too');
   assert.strictEqual(
     style('d').outlineStyle,
     'dotted',
@@ -2310,8 +2352,11 @@ test('box-shadow: offsets, blur, spread, a colour and inset in either place', as
   const shadowOf = (id: string) =>
     (boxOf(el, id) as unknown as { style: { boxShadow: unknown } }).style
       .boxShadow;
-  // the transparent one, Tailwind's placeholder, is left out
-  assert.deepStrictEqual(shadowOf('a'), [
+  // the transparent one, Tailwind's placeholder, is kept and not drawn
+  const a = shadowOf('a') as never;
+  const last = { x: 0, y: 0, blur: 0, spread: 0, color: '#0000', inset: false };
+  assert.deepStrictEqual((a as unknown[])[2], last);
+  assert.deepStrictEqual(drawnShadows(a), [
     {
       x: 0,
       y: 1,
@@ -2331,6 +2376,66 @@ test('box-shadow: offsets, blur, spread, a colour and inset in either place', as
     { x: 1, y: 1, blur: 0, spread: 0, color: 'currentColor', inset: false },
   ]);
   assert.strictEqual(shadowOf('d'), null);
+});
+
+test('a shadow in no colour is read back and runs with the one in its place, and draws nothing', async () => {
+  // Tailwind's `shadow-sm` beside `ring-2 shadow-sm`: the ring is first in
+  // the list, and each runs from its own placeholder
+  const { node } = await render(
+    '<style>body{margin:0}div{width:40px;height:40px}</style>' +
+      '<div id="none" style="box-shadow:0 0 #0000,0 0 #0000"></div>' +
+      '<div id="plain" style="box-shadow:0 0 #0000,0 1px 2px red"></div>' +
+      '<div id="ring" style="box-shadow:0 0 0 2px blue,0 1px 2px red"></div>',
+  );
+  const el = view(node);
+  const read = (id: string) =>
+    el.computedStyle(findById(el.document, id) as never)!['box-shadow'];
+  assert.equal(
+    read('none'),
+    'rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px',
+  );
+  assert.equal(
+    read('plain'),
+    'rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgb(255, 0, 0) 0px 1px 2px 0px',
+  );
+  const shadows = (id: string) =>
+    (boxOf(el, id) as unknown as { style: ComputedStyle }).style.boxShadow!;
+  assert.equal(drawnShadows(shadows('none')), null);
+  assert.equal(drawnShadows(shadows('plain'))!.length, 1);
+  assert.equal(drawnShadows(shadows('ring')), shadows('ring'));
+  const half = interpolateField(
+    'boxShadow',
+    shadows('plain'),
+    shadows('ring'),
+    0.5,
+  ) as { spread: number; blur: number; color: string }[];
+  assert.deepEqual(
+    half.map(({ spread, blur }) => [spread, blur]),
+    [
+      [1, 0],
+      [0, 2],
+    ],
+  );
+  assert.equal(parseColor(half[1].color), parseColor('red'));
+  // and a shorter list is as long as the other at its own end
+  const nothing = { x: 0, y: 0, blur: 0, spread: 0, inset: false };
+  for (const [from, to, q] of [
+    [null, shadows('plain'), 0],
+    [shadows('plain'), null, 1],
+  ] as const) {
+    const end = interpolateField('boxShadow', from, to, q) as {
+      color: string;
+    }[];
+    assert.deepEqual(
+      end.map(({ color, ...rest }) => [isTransparent(color), rest]),
+      [
+        [true, nothing],
+        [true, nothing],
+      ],
+    );
+  }
+  const reds = (await fillsOf(el)).filter((f) => f.style === '#0000');
+  assert.equal(reds.length, 0);
 });
 
 test('a ring is the band between a box and its spread, and needs no clip', async () => {
@@ -3232,3 +3337,102 @@ metric(
     }
   },
 );
+
+test('dashes and dots go round a closed line a whole number of times', () => {
+  // a square 60 round by its middle, a rule 4 wide: 8 on and 4 off, five of
+  // them; and dots 4 across every 8, seven or eight, whichever is nearer
+  const line = [0, 0, 15, 0, 15, 15, 0, 15];
+  const dashes = dashPolygons(line, 4, 'dashed');
+  assert.equal(dashes.length, 5);
+  const xs = dashes[0].filter((_, i) => !(i & 1));
+  assert.deepEqual([Math.min(...xs), Math.max(...xs)], [0, 8]);
+  assert.equal(dashPolygons(line, 4, 'dotted').length, 8);
+  // a thin dotted one is squares, and a dash of it turns a corner
+  assert.equal(dashPolygons(line, 2, 'dotted')[0].length, 8);
+  const turned = dashes[1];
+  assert.ok(Math.max(...turned.filter((_, i) => i & 1)) > 2, 'down the side');
+  assert.equal(
+    dashPolygons(line, 4, 'dashed', (x) => x > 20).length,
+    0,
+    'none where none is wanted',
+  );
+});
+
+test('a dashed, a dotted and a double border follow the corners of a rounded box', async () => {
+  // each was drawn straight, with the box's square corners
+  for (const style of ['dashed', 'dotted', 'double']) {
+    const { pixel } = await shapedPage(
+      `<div style="margin:20px;width:80px;height:80px;border:10px ${style} #0000ff;border-radius:50px"></div>`,
+    );
+    assert.equal(pixel(22, 22), 'ground', `${style}: the corner is empty`);
+    // the ring, from 40 to 50 out from the middle at 70,70
+    let inked = 0;
+    for (let a = 0; a < 90; a += 1) {
+      const t = (a / 180) * Math.PI;
+      const r = style === 'double' ? 49 : 45;
+      if (pixel(70 - r * Math.cos(t), 70 - r * Math.sin(t)) === 'blue')
+        inked += 1;
+    }
+    const [least, most] = {
+      dashed: [45, 75],
+      dotted: [30, 60],
+      double: [85, 90],
+    }[style] as number[];
+    assert.ok(inked >= least && inked <= most, `${style}: ${inked} of 90`);
+  }
+});
+
+test('the outline of a border shape goes round the shape, and a press outside it is not on the box', async () => {
+  // WPT's border-shape-outline-offset and border-shape-circle-hit-test
+  const { pixel, el } = await shapedPage(
+    '<div id="a" style="margin:20px;width:100px;height:100px;border-shape:circle(50px);' +
+      'outline:4px solid #0000ff;outline-offset:6px"></div>',
+  );
+  // 56 to 60 from the middle at 70,70, on the diagonal and across
+  const d = 58 / Math.SQRT2;
+  assert.equal(pixel(70 - d, 70 - d), 'blue');
+  assert.equal(pixel(70, 12), 'blue');
+  assert.equal(pixel(12, 12), 'ground', 'not round the border box');
+  assert.equal(pixel(70, 17), 'ground', 'the offset');
+  const at = (x: number, y: number) =>
+    el.elementAtPoint(el.abs.x + x, el.abs.y + y)?.attribs.id ?? null;
+  assert.equal(at(70, 70), 'a');
+  assert.equal(at(24, 24), null, 'its border box’s corner');
+});
+
+test('a border shape computes to its shapes, each box it has by default left out, and runs shape by shape', () => {
+  // WPT's border-shape-computed and border-shape-animation
+  const shapeOf = (value: string) =>
+    parseBorderShape(value, { em: 16, rem: 16, vw: 1, vh: 1, scale: 1 })!;
+  for (const [value, read] of [
+    ['circle()', 'circle()'],
+    ['circle() border-box', 'circle() border-box'],
+    ['circle() border-box circle() padding-box', 'circle() circle()'],
+    ['circle() half-border-box circle() half-border-box', 'circle()'],
+    [
+      'polygon(10px 10px, 50px 10px, 10px 50px) inset(1px 2px) content-box',
+      'polygon(10px 10px, 50px 10px, 10px 50px) inset(1px 2px) content-box',
+    ],
+  ]) {
+    assert.equal(borderShapeText(shapeOf(value), 1), read, value);
+  }
+  const half = interpolateField(
+    'borderShape',
+    shapeOf('circle(20px at 10px 20px) circle(10px at 10px 20px)'),
+    shapeOf('circle(40px at 30px 40px) circle(20px at 30px 40px)'),
+    0.5,
+  ) as BorderShape;
+  assert.equal(
+    borderShapeText(half, 1),
+    'circle(30px at 20px 30px) circle(15px at 20px 30px)',
+  );
+  assert.equal(
+    interpolateField(
+      'borderShape',
+      shapeOf('circle()'),
+      shapeOf('inset(1px)'),
+      0.5,
+    ),
+    undefined,
+  );
+});

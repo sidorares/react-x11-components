@@ -26,6 +26,8 @@ import {
 import type { HtmlHandle, HtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
+import { MemoryIndexedDB } from '../../src/html/scripts/idb-memory.js';
+import { defaultStorage } from '../../src/html/storage.js';
 
 const h = React.createElement;
 const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
@@ -142,6 +144,8 @@ async function show(
   network: HtmlNetwork,
   keeper: HtmlServiceWorkers,
   extra: HtmlScripts = {},
+  /** Whether more of it may come, so that its parse never ends. */
+  partial = true,
 ): Promise<Shown> {
   const doc = await network.html(url);
   const logs: string[] = [];
@@ -152,6 +156,7 @@ async function show(
     const net = useHtmlNetwork(doc.url, network);
     return h(Html, {
       source: doc.source,
+      partial,
       baseUrl: doc.url,
       ref: handle.ref,
       onResource: net.onResource,
@@ -170,7 +175,10 @@ async function show(
     },
     logs,
     async text(id, ready = (text) => text !== '') {
-      const until = Date.now() + 15000;
+      // from the last it was seen to change: a page that writes as it goes is
+      // given up on once it stops
+      let until = Date.now() + 15000;
+      let last = '';
       for (;;) {
         await act(async () => {
           await new Promise((go) => setTimeout(go, 10));
@@ -178,6 +186,10 @@ async function show(
         const el = byId(shownHandle.document, id);
         const text = el ? textOf(el) : '';
         if (ready(text)) return text;
+        if (text !== last) {
+          last = text;
+          until = Date.now() + 15000;
+        }
         assert.ok(
           Date.now() < until,
           `#${id} read '${text}'\n${logs.join('\n')}`,
@@ -560,6 +572,71 @@ test('an undefined posted either way between a page and its worker is undefined 
   );
 });
 
+test("a page hears its service worker's messages from after its DOMContentLoaded, or in tasks after it asks for them", async (t) => {
+  // WPT's postmessage-to-client-message-queue: a message that came while the
+  // parse waited at a script was heard before the window's DOMContentLoaded
+  // listener, and one asked for inside the script that asked
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/sw.js': `onmessage = function (e) { e.source.postMessage(e.data); };
+        onfetch = function (e) {
+          if (e.request.url.indexOf('slow.js') < 0) return;
+          e.respondWith(clients.get(e.clientId).then(function (c) {
+            c.postMessage('early');
+            c.postMessage('second');
+            return new Promise(function (go) { setTimeout(go, 50); });
+          }).then(function () {
+            return new Response('order.push(state); state = "parsed";',
+              { headers: { 'content-type': 'text/javascript' } });
+          }));
+        };`,
+      '/waits': `<!doctype html><p id="out"></p><script>
+        var state = 'init', order = [];
+        addEventListener('DOMContentLoaded', function () { state = 'loaded'; });
+        navigator.serviceWorker.addEventListener('message', function (e) {
+          order.push(e.data + ':' + state);
+          if (e.data === 'second') {
+            document.getElementById('out').textContent = order.join(' ');
+          }
+        });
+        </script><script src="/slow.js"></script>`,
+      '/asks': `<!doctype html><p id="out"></p><script>
+        var state = 'init', order = [];
+        navigator.serviceWorker.addEventListener('message', function (e) {
+          order.push(e.data + ':' + state);
+          Promise.resolve().then(function () { order.push('after ' + e.data); });
+          if (e.data === 'second') {
+            Promise.resolve().then(function () {
+              document.getElementById('out').textContent = order.join(' '); });
+          }
+        });
+        </script><script src="/slow.js"></script><script>
+        navigator.serviceWorker.startMessages();
+        state = 'asked';
+        Promise.resolve().then(function () { order.push('microtask'); });
+        </script>`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  t.after(() => keeper.dispose());
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const waits = await show(site.url('/waits'), network, keeper, {}, false);
+  assert.equal(
+    await waits.text('out'),
+    'init early:loaded second:loaded',
+    waits.logs.join('\n'),
+  );
+  const asks = await show(site.url('/asks'), network, keeper, {}, false);
+  assert.equal(
+    await asks.text('out'),
+    'init microtask early:asked after early second:asked after second',
+    asks.logs.join('\n'),
+  );
+});
+
 test('a port a worker posts to itself is heard at both its ends, and one sent along it too', async (t) => {
   // WPT's ServiceWorkerGlobalScope/postmessage: both ends of the wire were
   // kept in the worker's realm under one name, so neither heard the other.
@@ -692,6 +769,114 @@ new Worker('/w.js').onmessage = function (e) {
   const page = await show(site.url('/page'), network, keeper);
   assert.equal(await page.text('out'), 'same-origin worker');
   assert.ok(!site.asked.includes('/w.js'), 'the network never heard');
+});
+
+test("a worker's own script is its page's request and the worker's to be, runs from no other origin's answer, and a claim reaches a worker made of a blob", async (t) => {
+  // WPT's worker-interception and claim-worker-fetch: the request was the
+  // new worker's own, a script fetched by CORS from another origin ran, and
+  // a blob URL is under no scope, so no claim reached such a worker
+  const other = await serve(
+    {
+      '/far.js': [
+        'text/javascript',
+        "self.onconnect = function (e) { e.ports[0].postMessage('ran'); }; if (self.postMessage) postMessage('ran');",
+        { 'access-control-allow-origin': '*' },
+      ],
+    },
+    t,
+  );
+  const site = await serve(
+    {
+      '/sw.js': `var ids = [];
+        onmessage = function (e) {
+          if (e.data === 'who') e.source.postMessage({ you: e.source.id, ids: ids });
+          else e.waitUntil(clients.claim().then(function () { e.source.postMessage({ claimed: true }); }));
+        };
+        onfetch = function (e) {
+          var path = new URL(e.request.url).pathname;
+          if (path === '/in/w.js') {
+            ids.push(e.clientId, e.resultingClientId.length > 0 && e.resultingClientId !== e.clientId);
+            e.respondWith(new Response("postMessage('made')",
+              { headers: { 'content-type': 'text/javascript' } }));
+          }
+          if (path === '/in/cors.js') e.respondWith(fetch('${other.url('/far.js')}'));
+          if (path === '/in/opaque.js') {
+            e.respondWith(fetch('${other.url('/far.js')}', { mode: 'no-cors' }));
+          }
+          if (path === '/in/said') e.respondWith(new Response('intercepted'));
+        };`,
+      '/in/said': ['text/plain', 'network'],
+      '/in/page': `<!doctype html><p id="out"></p><script>
+        var sw = navigator.serviceWorker;
+        // written as it goes, so the test's wait is for the next worker and
+        // not for all six, each a thread to start on a busy machine
+        var told = { said: [], push: function () {
+          this.said.push.apply(this.said, arguments);
+          document.getElementById('out').textContent = this.said.join(' ');
+        } };
+        var heard = function (post) {
+          return new Promise(function (go) {
+            sw.addEventListener('message', function (e) { go(e.data); }, { once: true });
+            post();
+          });
+        };
+        var first = function (w) {
+          return new Promise(function (go) {
+            (w.port || w).onmessage = function (e) { go(e.data); };
+            w.onerror = function () { go('error'); };
+          });
+        };
+        var blob = new Worker(URL.createObjectURL(new Blob([
+          'onmessage = function (e) { fetch(e.data).then(function (r) { return r.text(); }).then(postMessage); };',
+        ])));
+        var ask = function () {
+          var answer = first(blob);
+          blob.postMessage(location.origin + '/in/said');
+          return answer;
+        };
+        var active;
+        ask().then(function (said) {
+          told.push(said);
+          return sw.register('/sw.js', { scope: '/in/' });
+        }).then(function (r) {
+          var w = active = r.installing;
+          return new Promise(function (go) {
+            w.onstatechange = function () { if (w.state === 'activated') go(); };
+          });
+        }).then(function () {
+          sw.startMessages();
+          return heard(function () { active.postMessage('claim'); });
+        }).then(ask).then(function (said) {
+          told.push(said);
+          return first(new Worker('/in/w.js'));
+        }).then(function (said) {
+          told.push(said);
+          return heard(function () { active.postMessage('who'); });
+        }).then(function (m) {
+          told.push(m.ids[0] === m.you, m.ids[1]);
+          return first(new Worker('/in/cors.js'));
+        }).then(function (said) {
+          told.push(said);
+          return first(new SharedWorker('/in/cors.js?shared'));
+        }).then(function (said) {
+          told.push(said);
+          return first(new Worker('/in/opaque.js'));
+        }).then(function (said) {
+          told.push(said, 'done');
+        });
+      </script>`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  t.after(() => keeper.dispose());
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/in/page'), network, keeper);
+  assert.equal(
+    await page.text('out', (text) => text.endsWith('done')),
+    'network intercepted made true true error error error done',
+    page.logs.join('\n'),
+  );
 });
 
 test("a page's JSON, CSS and text modules reach its worker as their types' destinations, and a script's as a script's", async (t) => {
@@ -950,6 +1135,65 @@ Promise.all([register('/reports.js', '/a/'), register('/throws.js', '/b/')])
   const network = new HtmlNetwork({ serviceWorkers: keeper });
   const page = await show(site.url('/page'), network, keeper);
   assert.equal(await page.text('out'), '/a/ TypeError');
+});
+
+test('a module worker whose script throws is not registered, nor one that waits at a top-level await', async (t) => {
+  // WPT's registration-script-module and update-registration-with-type
+  const module = (code: string): [string, string] => ['text/javascript', code];
+  const site = await serve(
+    {
+      '/page': `<!doctype html><p id="out"></p><script>
+Promise.all(['fine', 'throws', 'undefined', 'waits'].map(function (name) {
+  return navigator.serviceWorker
+    .register('/' + name + '.js', { scope: '/' + name + '/', type: 'module' })
+    .then(function () { return name; }, function (e) { return e.name; });
+})).then(function (said) {
+  document.getElementById('out').textContent = said.join(' ');
+});
+</script>`,
+      '/fine.js': module('self.x = 1;'),
+      '/throws.js': module(`throw new Error('the script');`),
+      '/undefined.js': module('foo.bar;'),
+      '/waits.js': module('await Promise.resolve(1);'),
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/page'), network, keeper);
+  // only a runtime that tells a module's top-level await is held to it
+  const { SourceTextModule } = (await import('node:vm')) as unknown as {
+    SourceTextModule: { prototype: object };
+  };
+  const tells = 'hasAsyncGraph' in SourceTextModule.prototype;
+  assert.equal(
+    await page.text('out'),
+    `fine TypeError TypeError ${tells ? 'TypeError' : 'waits'}`,
+  );
+});
+
+test('a sandboxed srcdoc frame of no origin has navigator.serviceWorker, and no controller', async (t) => {
+  // WPT's srcdoc-iframe: its address read about:srcdoc, and it had none
+  const site = await serve(
+    {
+      '/page': `<!doctype html><p id="out"></p><script>
+onmessage = function (e) { document.getElementById('out').textContent = e.data; };
+var frame = document.createElement('iframe');
+frame.sandbox = 'allow-scripts';
+frame.srcdoc = "<script>var said;" +
+  "try { said = navigator.serviceWorker.controller ? 'one' : 'none'; }" +
+  "catch (e) { said = e.name; } parent.postMessage(said, '*');<" + "/script>";
+document.body.append(frame);
+</script>`,
+    },
+    t,
+  );
+  const page = await show(
+    site.url('/page'),
+    new HtmlNetwork({}),
+    new HtmlServiceWorkers(),
+  );
+  assert.equal(await page.text('out'), 'none');
 });
 
 test("a worker is held to the Content Security Policy its script's response said, which its registry keeps and starts it with", async (t) => {
@@ -1242,6 +1486,58 @@ test('what a worker hands back whole or as it comes reaches an image and a sheet
   assert.ok(!site.asked.includes('/sheet.css'), 'the network never heard');
 });
 
+test('a response that clears its site’s storage unregisters its service workers at once, controlled pages and all', async (t) => {
+  // WPT's unregister-immediately: Clear-Site-Data left the registrations
+  // as they were
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': `<!doctype html><p id="out"></p><script>
+        var sw = navigator.serviceWorker, said = [];
+        var worker = sw.controller;
+        var changed = new Promise(function (go) { sw.oncontrollerchange = go; });
+        var gone = new Promise(function (go) {
+          worker.onstatechange = function () { if (worker.state === 'redundant') go(); };
+        });
+        function made() {
+          return fetch('/made').then(function (r) { return r.text(); });
+        }
+        made().then(function (text) {
+          said.push(text);
+          return Promise.all([fetch('/clear'), changed, gone]);
+        }).then(function () {
+          said.push(String(sw.controller), worker.state);
+          return sw.getRegistrations();
+        }).then(function (left) {
+          said.push(left.length);
+          return made();
+        }).then(function (text) {
+          said.push(text);
+          document.getElementById('out').textContent = said.join(', ');
+        });
+        </script>`,
+      '/made': ['text/plain', 'the network'],
+      '/clear': ['text/plain', '', { 'clear-site-data': '"storage"' }],
+      '/sw.js': `self.onfetch = function (e) {
+        if (new URL(e.request.url).pathname === '/made') {
+          e.respondWith(new Response('the worker'));
+        }
+      };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'the worker, null, redundant, 0, the network',
+    page.logs.join('\n'),
+  );
+  assert.deepEqual(keeper.store.scopes(new URL(site.url('/')).origin), []);
+});
+
 test('a hard reload asks past the worker, and what it brings is uncontrolled', async (t) => {
   const site = await serve(
     {
@@ -1272,6 +1568,53 @@ test('a hard reload asks past the worker, and what it brings is uncontrolled', a
   );
   const hard = await show(site.url('/page'), network, keeper);
   assert.equal(await hard.text('out'), 'free');
+});
+
+test("a service worker's databases are the page's, where the host keeps any past the document", async (t) => {
+  // WPT's service-workers/indexeddb: the page reads what its worker put
+  const site = await serve(
+    {
+      '/': `<!doctype html><p id="out"></p><script>
+        navigator.serviceWorker.register('/sw.js').then(function (r) {
+          return navigator.serviceWorker.ready;
+        }).then(function (r) {
+          navigator.serviceWorker.onmessage = function (e) {
+            var open = indexedDB.open('db');
+            open.onsuccess = function () {
+              var get = open.result.transaction('s').objectStore('s').get('k');
+              get.onsuccess = function () {
+                document.getElementById('out').textContent = e.data + ' ' + get.result;
+              };
+            };
+          };
+          r.active.postMessage('go');
+        });
+      </script>`,
+      '/sw.js': `onmessage = function (e) {
+        e.waitUntil(new Promise(function (resolve) {
+          var open = indexedDB.open('db');
+          open.onupgradeneeded = function () { open.result.createObjectStore('s'); };
+          open.onsuccess = function () {
+            var tx = open.result.transaction('s', 'readwrite');
+            tx.objectStore('s').put('value', 'k');
+            tx.oncomplete = function () {
+              open.result.close();
+              e.source.postMessage('put');
+              resolve();
+            };
+          };
+        }));
+      };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  t.after(() => keeper.dispose());
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/'), network, keeper, {
+    storage: { ...defaultStorage(), indexedDB: new MemoryIndexedDB() },
+  });
+  assert.equal(await page.text('out'), 'put value');
 });
 
 test('a worker and what it cached outlive the process, and answer the first navigation of the next', async (t) => {
@@ -1535,6 +1878,43 @@ test("a worker's scripts are fetched as Service Workers 1 has them: past the HTT
     await after.text('out'),
     'two data moved first InvalidStateError',
     after.logs.join('\n'),
+  );
+});
+
+test("what a service worker imports through a redirect to another origin throws it a NetworkError, and nothing of the script's", async (t) => {
+  // HTML 8.1.4.6, a script's muted errors (WPT's importScripts/catch.sub.any
+  // in a service worker): whose it is, is where it landed
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': ANSWERED,
+      '/sw.js': [
+        'text/javascript',
+        `var said = [];
+         ['/moved.js', '/own.js'].forEach(function (url) {
+           try { importScripts(url); } catch (e) { said.push(e.name + ' ' + /secret/.test(e.message)); }
+         });
+         self.onfetch = function (e) {
+           if (new URL(e.request.url).pathname === '/made') e.respondWith(new Response(said.join(', ')));
+         };`,
+      ],
+      '/far.js': 'secret.of.another.origin;',
+      '/own.js': ['redirect', '/far.js'],
+    },
+    t,
+  );
+  site.pages.set('/moved.js', [
+    'redirect',
+    site.url('/far.js').replace('localhost', '127.0.0.1'),
+  ]);
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'NetworkError false, ReferenceError true',
+    page.logs.join('\n'),
   );
 });
 

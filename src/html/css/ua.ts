@@ -252,7 +252,7 @@ small { font-size: 0.83em; }
 big { font-size: 1.17em; }
 sub { vertical-align: sub; font-size: 0.75em; }
 sup { vertical-align: super; font-size: 0.75em; }
-mark { background-color: #fff2a8; color: #1a1a1a; }
+mark { background-color: Mark; color: MarkText; }
 /* the text a URL's text directive names, \`#:~:text=…\` (CSS Pseudo 4's UA
    sheet), lit as a highlight is (\`text-fragments.ts\`) */
 ::target-text { background-color: Mark; color: MarkText; }
@@ -481,12 +481,11 @@ select[multiple], select[size]:not([size="0"], [size="1"], [size=""]) {
 option { display: block; padding-block: 0 1px; padding-inline: 2px; min-block-size: 1.2em; white-space: nowrap; }
 optgroup { display: block; font-weight: bolder; }
 optgroup > option { padding-inline-start: 20px; }
-/* a list box's selection colours are the user agent's over a page's own
-   option colours, as Chromium forces them (crbug.com/415953695); a
+/* a focused list box's selection colours are the user agent's over a page's
+   own option colours, as Chromium forces them (crbug.com/415953695), and
+   the page's \`option:checked\` colours stand while it has no focus; a
    customizable select's options are the page's to colour */
-select:not(:-rx-base-select) option:checked {
-  background-color: light-dark(#c8c8c8, #545454) !important;
-}
+option:checked { background-color: light-dark(#c8c8c8, #545454); }
 select:not(:-rx-base-select):focus option:checked {
   background-color: SelectedItem !important; color: SelectedItemText !important;
 }
