@@ -229,6 +229,37 @@ metric(
 );
 
 metric(
+  'a line made a piece at a time is aligned by where its glyphs end',
+  async () => {
+    // A text is as wide as it was fitted, rounded up to a 64th of a pixel,
+    // and the engine aligns one by where its glyphs end: aligned by its
+    // width here, the same words landed a pixel apart from the engine's
+    // (WPT's text-align-last-010)
+    const { node } = await render(
+      '<style>body{margin:0}p{margin:0;width:400px}</style>' +
+        '<p id="right" style="text-align-last:right">FillerText Filler</p>' +
+        '<p id="mid" style="text-align-last:center">FillerText Filler</p>',
+    );
+    const el = view(node);
+    const ends = (id: string) => {
+      const text = linesOf(el, id)[0].texts.at(-1)!;
+      const { lines } = text.layout as unknown as {
+        lines: { runs: { x: number; width: number }[] }[];
+      };
+      const { runs } = lines[text.layoutLine];
+      const last = runs.at(-1)!;
+      return {
+        left: text.drawX + runs[0].x,
+        right: 400 - text.drawX - last.x - last.width,
+      };
+    };
+    assert.ok(Math.abs(ends('right').right) < 1e-6, `${ends('right').right}`);
+    const { left, right } = ends('mid');
+    assert.ok(Math.abs(left - right) < 1e-6, `${left} ${right}`);
+  },
+);
+
+metric(
   'text-justify: inter-character spaces a line with images on it, a run of them as one letter',
   async () => {
     // a line with an image on it was spaced at its words alone, which it may

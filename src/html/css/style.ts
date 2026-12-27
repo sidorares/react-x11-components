@@ -69,6 +69,7 @@ import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
 import { unprefixedGradient } from './webkit-gradient.js';
 import {
   joinFamilies,
+  keyedFamily,
   withoutQuotedGenerics,
   parseModifiedUrl,
   parseUrl,
@@ -601,8 +602,9 @@ export interface ClipPath {
    *  value says only then: `shape-outside`'s alone. */
   atGiven?: boolean;
   /** A `<clipPath>` element by its id, `url(#id)`, and the device pixels
-   *  to its user unit; null for any other shape. */
-  url?: { id: string; scale: number } | null;
+   *  to its user unit; the URL of the document it is in, where it is
+   *  another; null for any other shape. */
+  url?: { id: string; scale: number; doc?: string } | null;
 }
 
 /** The box a `border-shape`'s shape is laid down in: a `<geometry-box>`,
@@ -736,16 +738,16 @@ function parseClipPath(
       if (!basic) return undefined;
       shape = { ...NO_SHAPE, shape: 'basic', basic };
     } else if (/^url\(/i.test(part)) {
-      // a reference is the whole value, with no box beside it; one into
-      // another document is a value, and clips nothing here
+      // a reference is the whole value, with no box beside it, and one into
+      // another document names a `<clipPath>` there
       if (box || splitValue(v).length > 1) return undefined;
-      const id = /^url\(\s*(["']?)#([^"')\s]+)\1\s*\)$/i.exec(part)?.[2];
-      if (!id) return null;
+      const m = /^url\(\s*(["']?)([^"')\s#]*)#([^"')\s]+)\1\s*\)$/i.exec(part);
+      if (!m) return null;
       return {
         box: 'border-box',
         ...NO_SHAPE,
         shape: 'url',
-        url: { id, scale: ctx.scale },
+        url: { id: m[3], scale: ctx.scale, ...(m[2] ? { doc: m[2] } : {}) },
       };
     } else if (/^polygon\(/i.test(part)) shape = polygonShape(part, ctx);
     else shape = rectShape(part, ctx);
@@ -5899,12 +5901,19 @@ export function applyDeclaration(
         style.mathDepth = parent.mathDepth + (compact ? 1 : 0);
         return;
       }
-      const add = /^add\(\s*([+-]?\d+)\s*\)$/.exec(v);
-      if (add) {
-        style.mathDepth = clampDepth(parent.mathDepth + Number(add[1]));
-        return;
-      }
-      if (/^[+-]?\d+$/.test(v)) style.mathDepth = clampDepth(Number(v));
+      const add = /^add\((.*)\)$/s.exec(v);
+      const text = (add ? add[1] : v).trim();
+      // a calculation comes to the nearest integer, the greater of two (CSS
+      // Values 4, 10.9)
+      const n = /^[+-]?\d+$/.test(text)
+        ? Number(text)
+        : isMathFunction(text)
+          ? mathNumberIn(text, ctx)
+          : null;
+      if (n === null || Number.isNaN(n)) return;
+      style.mathDepth = clampDepth(
+        Math.floor(n + 0.5) + (add ? parent.mathDepth : 0),
+      );
       return;
     }
     case 'font-weight': {
@@ -5951,18 +5960,20 @@ export function applyDeclaration(
         return;
       }
       // none of it below nought, which drops the declaration (CSS 2.1
-      // 10.8.1)
+      // 10.8.1), but a calculation, which comes to nought (CSS Values 4,
+      // 10.12)
+      const math = isMathFunction(v);
       const n = parseNumber(value);
       if (n !== null) {
-        if (n < 0) return;
-        style.lineHeight = n;
+        if (n < 0 && !math) return;
+        style.lineHeight = Math.max(0, n);
         style.lineHeightIsLength = false;
         return;
       }
       const len = parseLength(value, ctx);
       if (typeof len === 'number') {
-        if (len < 0) return;
-        style.lineHeight = len;
+        if (len < 0 && !math) return;
+        style.lineHeight = Math.max(0, len);
         style.lineHeightIsLength = true;
       } else if (len && typeof len === 'object') {
         // a percentage of the element's own font size, the one it is
@@ -5972,8 +5983,8 @@ export function applyDeclaration(
         // 12px …; line-height: 100% }` under a `.lead { font-size: 16px }`
         // set sixteen-pixel text on twelve-pixel lines
         const px = resolve(len, ctx.em);
-        if (px < 0) return;
-        style.lineHeight = px;
+        if (px < 0 && !math) return;
+        style.lineHeight = Math.max(0, px);
         style.lineHeightIsLength = true;
       }
       return;
@@ -10857,7 +10868,7 @@ export function textOverflowMarkOf(value: string): string | null {
  *  string, what it draws and how it computes, or null for none of them.
  *  `auto`, its name for `ellipsis` before, is read as it is, since a WPT
  *  test still writes it (discard-multicol-002). */
-function readBlockEllipsis(
+export function readBlockEllipsis(
   value: string,
 ): { on: boolean; mark: string; text: string } | null {
   const lower = value.toLowerCase();
@@ -11203,7 +11214,9 @@ function applyFontShorthand(
 /** What a `font` asks of the faces a document declares (`fontQuery`). */
 export interface FontQuery {
   /** The families, unquoted, the generic ones left out: a document's
-   *  `@font-face` names a family, never a generic one. */
+   *  `@font-face` names a family, never a generic one. Each as a face is
+   *  keyed by, so `"serif"` is the face a rule named with a string
+   *  (`keyedFamily`). */
   families: string[];
   weight: number;
   italic: boolean;
@@ -11235,7 +11248,7 @@ export function fontQuery(value: string): FontQuery | null {
   return {
     families: font.names
       .filter((n) => n.quoted || !GENERIC_FAMILY.has(n.name.toLowerCase()))
-      .map((n) => n.name)
+      .map(keyedFamily)
       .filter(Boolean),
     weight: font.weight
       ? (shorthandWeight(font.weight, QUERY_UNITS) ??
@@ -12191,8 +12204,8 @@ function parseAspectRatio(
  * back, each two offsets and then a blur and a spread, with a colour and
  * `inset` on either side of the lengths. Undefined where the value is none
  * of that, and the declaration is dropped. A shadow no colour can be seen
- * in is left out — Tailwind writes four of them, `0 0 #0000`, under every
- * one it means.
+ * in is kept, since a page reads the list back and a transition runs one to
+ * one with another, and is no part of what is drawn (`drawnShadows`).
  */
 /** `box-shadow`'s shadows, or with `text` `text-shadow`'s, which have no
  *  spread and are never inset (CSS Text Decoration 3, 4): null for none,
@@ -12242,7 +12255,6 @@ function parseBoxShadow(
       blur = 0;
     }
     const ink = color ?? 'currentColor';
-    if (alphaOf(ink) === 0 || isTransparent(ink)) continue;
     out.push(
       source
         ? { x, y, blur, spread, color: ink, source, inset }
@@ -12251,6 +12263,27 @@ function parseBoxShadow(
   }
   return out.length ? out : null;
 }
+
+/**
+ * The shadows of a `box-shadow` or a `text-shadow` that draw anything, or
+ * null for none: Tailwind writes four in no colour, `0 0 #0000`, under every
+ * one it means, and most boxes on its pages have those alone.
+ */
+export function drawnShadows(shadows: BoxShadow[] | null): BoxShadow[] | null {
+  if (!shadows) return null;
+  let drawn = DRAWN_SHADOWS.get(shadows);
+  if (drawn === undefined) {
+    drawn = shadows.filter(
+      ({ color }) => alphaOf(color) !== 0 && !isTransparent(color),
+    );
+    if (!drawn.length) drawn = null;
+    else if (drawn.length === shadows.length) drawn = shadows;
+    DRAWN_SHADOWS.set(shadows, drawn);
+  }
+  return drawn;
+}
+
+const DRAWN_SHADOWS = new WeakMap<BoxShadow[], BoxShadow[] | null>();
 
 /** A corner's radius: a length or a percentage, and neither negative nor
  *  `auto`; null where it is none. */

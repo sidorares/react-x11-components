@@ -36,6 +36,7 @@ import { autospaceFlags } from '../css/autospace.js';
 import { fadeColor } from '../css/color.js';
 import type { BoxShadow, ComputedStyle } from '../css/style.js';
 import {
+  drawnShadows,
   CONTAIN_LAYOUT,
   copyStyle,
   holdsItems,
@@ -2025,7 +2026,8 @@ function layLinesOf(
   for (const item of items) {
     if (item.kind !== 'text' || item.control) continue;
     const style = item.box.style;
-    if (style.textShadow) (shadowed ??= new Set()).add(style.textShadow);
+    const shadows = drawnShadows(style.textShadow);
+    if (shadows) (shadowed ??= new Set()).add(shadows);
     if (style.whiteSpace === 'pre-wrap') keepsSpaces = true;
     // and ideographic spaces, which hang wherever white space collapses
     if ((item.run as IdeographicRun).ideographic !== undefined) {
@@ -5386,6 +5388,19 @@ function quirkLine(texts: readonly LineText[]): {
   return { root, breaks };
 }
 
+/** How far short of its width the text a line ends with ends: a text is as
+ *  wide as it was fitted, rounded up to a 64th, and the engine sets one it
+ *  aligns by where its glyphs end, so the same words landed a pixel apart
+ *  where the lines are made a piece at a time (WPT's text-align-last-010). */
+function shortOfWidth(open: OpenLine): number {
+  const last = open.order.at(-1);
+  if (last?.kind !== 'text') return 0;
+  const { layout, layoutLine } = last.item;
+  const line = layout.lines[layoutLine];
+  const run = line?.runs.at(-1);
+  return run ? Math.max(0, line.width - run.x - run.width) : 0;
+}
+
 function quirkStrut(
   strut: InlineDecoration,
   quirks: boolean,
@@ -5655,7 +5670,9 @@ function finishLine(
     free -= grew;
   }
   let dx = band.left - open.left - indent;
-  if (shift > 0 && Number.isFinite(free) && free > 0) dx += free * shift;
+  if (shift > 0 && Number.isFinite(free) && free > 0) {
+    dx += (free + shortOfWidth(open)) * shift;
+  }
   // and one wider than its room starts at its start edge, the right of a
   // right-to-left one, and spills past its left (CSS Text 3, 7.1), where
   // a line of atomics stood at the left and spilled past its end
@@ -9273,7 +9290,7 @@ export function inlineDecoration(
     s.backgroundImages !== null ||
     box.borderTop + box.borderRight + box.borderBottom + box.borderLeft > 0 ||
     s.outlineStyle !== 'none' ||
-    s.boxShadow !== null ||
+    drawnShadows(s.boxShadow) !== null ||
     // a clip-path is measured in its first fragment (`inlineClipPath`), and
     // a mask is laid down in its fragments (`maskAreas`)
     s.clipPath !== null ||
@@ -11434,7 +11451,7 @@ const SMALL_CAPS = new WeakMap<FontsLike, Map<string, boolean>>();
 /** Whether a face's file lists an OpenType substitution feature in its
  *  GSUB table, under any script; null where the engine hands over no file
  *  to read, as CoreText's and DirectWrite's faces hand over none. */
-function gsubLists(face: unknown, tag: string): boolean | null {
+export function gsubLists(face: unknown, tag: string): boolean | null {
   const file = (face as { fk?: unknown } | null | undefined)?.fk as
     | { GSUB?: { featureList?: readonly { tag?: unknown }[] } | null }
     | undefined;
