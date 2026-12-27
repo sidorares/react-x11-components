@@ -66,6 +66,8 @@ import {
   isCheckable,
   isInputButton,
   setPickerOpen,
+  HTML_NAMESPACE,
+  namespaceOf,
   tagOf,
 } from './dom.js';
 import type { Document, Element, HtmlChange } from './dom.js';
@@ -1773,6 +1775,8 @@ function holds(outer: Element, inner: Element): boolean {
 /** HTML's interactive content (3.2.5.2.7), a press on which in a `<label>`
  *  is no press of the label's. */
 function isInteractiveContent(el: Element): boolean {
+  // HTML's own: an SVG `<details>` is only a name
+  if (namespaceOf(el) !== HTML_NAMESPACE) return false;
   const tag = tagOf(el);
   if (tag === 'a') return attr(el, 'href') !== undefined;
   if (tag === 'audio' || tag === 'video') {

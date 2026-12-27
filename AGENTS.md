@@ -6234,7 +6234,9 @@ of its own, all an empty line has, and no text node is there: **anything new
 that turns a unit into a caret's point goes through `pointInText`**, and
 anything that reads a point as a unit hands `unitOfPoint` its `breakAt`, or a
 caret skips every empty line. And a break that ends a block starts no line, so
-the last place on it is before the break (`ends`).
+the last place on it is before the break (`ends`). **A key that takes the
+selection's focus somewhere goes through `extendByKey`**, which tells
+`selectstart` where it starts a selection and stops where a page cancels it.
 
 **A drawing's text is laid out once, for a script and for the eye**
 (`placedChars` in `svg-geometry.ts`, SVG 2, 11.8). ntk's `SvgView` sets a

@@ -16903,9 +16903,12 @@ export function installDom(
       return n ? SVG.point(n[0], n[1]) : SVG.point(0, 0);
     }
   }
-  /** An outermost `<svg>` drawn at its `currentScale`, moved by its
-   *  `currentTranslate` (SVG 2, 5.15.1). */
+  /** An SVG document's root drawn at its `currentScale`, moved by its
+   *  `currentTranslate` (SVG 2, 5.15.1). An `<svg>` in an HTML document keeps
+   *  the two and is drawn as it was, as in Firefox and Safari: they are the
+   *  document's magnification, which there is the page's. */
   const zoomSvg = (svg: Any): void => {
+    if (svg.parentNode?.nodeType !== 9) return;
     const pan = svg._pan ?? [0, 0];
     const at = JSON.stringify([svg._scale ?? 1, pan[0], pan[1]]);
     call('svgZoom', svg._id, at);
@@ -17997,22 +18000,24 @@ export function installDom(
   // true in a script a script made until it is set, as the attribute's
   // absence alone would not say (HTML 4.12.1, "force async"): set false,
   // the script runs in the order it went in, which Google's module loader
-  // stands on
-  Object.defineProperty(HTMLScriptElement.prototype, 'async', {
-    get(this: Any): boolean {
-      return (
-        attrValue(this, 'async') !== null ||
-        call('scriptForceAsync', this._id) === true
-      );
-    },
-    set(this: Any, v: Any) {
-      call('scriptAsyncSet', this._id);
-      if (v) this._setAttr('async', '');
-      else this._removeAttr('async');
-    },
-    enumerable: true,
-    configurable: true,
-  });
+  // stands on; and a drawing's script has it as well (SVG 2, 5.12)
+  for (const Script of [HTMLScriptElement, SVGScriptElement]) {
+    Object.defineProperty(Script.prototype, 'async', {
+      get(this: Any): boolean {
+        return (
+          attrValue(this, 'async') !== null ||
+          call('scriptForceAsync', this._id) === true
+        );
+      },
+      set(this: Any, v: Any) {
+        call('scriptAsyncSet', this._id);
+        if (v) this._setAttr('async', '');
+        else this._removeAttr('async');
+      },
+      enumerable: true,
+      configurable: true,
+    });
+  }
 
   class HTMLLinkElement extends HTMLElement {}
   /** A `[SameObject, PutForwards=value]` `DOMTokenList` over an
@@ -36900,7 +36905,11 @@ export function installDom(
             control !== target &&
             path
               .slice(0, path.indexOf(at))
-              .some((inner) => inner.matches(INTERACTIVE_CONTENT))
+              .some(
+                (inner) =>
+                  inner.namespaceURI === HTML_NS &&
+                  inner.matches(INTERACTIVE_CONTENT),
+              )
           ) {
             continue;
           }
@@ -38330,7 +38339,11 @@ export function installDom(
       const value = str(v).toLowerCase();
       if (value === 'on' && !this._designMode) {
         this._designMode = true;
-        if (editsIn(this)) selectionOf(this).collapse(this, 0);
+        // one that is in an editing host already is the page's, and stays, as
+        // in every engine
+        const sel = selectionOf(this);
+        const at = sel.anchorNode;
+        if (editsIn(this) && !(at && editingHostOf(at))) sel.collapse(this, 0);
       } else if (value === 'off') this._designMode = false;
     }
     getElementById(id: Any): Any {
@@ -68179,6 +68192,13 @@ export function installDom(
      *  in; a sentence, or a paragraph's or the document's boundary, moves
      *  nothing here. */
     modify(alter: Any, direction: Any, granularity: Any): void {
+      const to = this._moved(direction, granularity);
+      if (!to) return;
+      if (String(alter).toLowerCase() === 'extend') this.extend(to[0], to[1]);
+      else this.collapse(to[0], to[1]);
+    }
+    /** Where `modify` takes the focus, or null where it moves nothing. */
+    _moved(direction: Any, granularity: Any): [Any, number] | null {
       const [node, offset] = this._end(true);
       const unit = String(granularity).toLowerCase();
       if (
@@ -68189,11 +68209,10 @@ export function installDom(
           unit !== 'lineboundary' &&
           unit !== 'paragraph')
       ) {
-        return;
+        return null;
       }
       const way = String(direction).toLowerCase();
       const back = way === 'backward' || way === 'left';
-      const extend = String(alter).toLowerCase() === 'extend';
       const host = editingHostOf(node);
       const moved = call(
         'movePoint',
@@ -68204,19 +68223,14 @@ export function installDom(
       );
       if (moved) {
         const [id, offset] = JSON.parse(str(moved));
-        const to = wrap(id);
-        if (extend) this.extend(to, offset);
-        else this.collapse(to, offset);
-        return;
+        return [wrap(id), offset];
       }
       // a document drawn nowhere: a letter within the focus's text
-      if (node.nodeType !== 3 || unit !== 'character') return;
-      const to = Math.max(
-        0,
-        Math.min(node.data.length, offset + (back ? -1 : 1)),
-      );
-      if (extend) this.extend(node, to);
-      else this.collapse(node, to);
+      if (node.nodeType !== 3 || unit !== 'character') return null;
+      return [
+        node,
+        Math.max(0, Math.min(node.data.length, offset + (back ? -1 : 1))),
+      ];
     }
     toString(): string {
       // a text field the selection is in: what it shows selected, as all
@@ -70409,7 +70423,7 @@ export function installDom(
     const all = edge ? e.ctrlKey : down && mac && e.metaKey;
     if (all) {
       const [node, offset] = hostEdge(host, back);
-      if (e.shiftKey) editSelection.extend(node, offset);
+      if (e.shiftKey) extendByKey(node, offset);
       else editSelection.collapse(node, offset);
       return true;
     }
@@ -70425,12 +70439,51 @@ export function installDom(
       } else editSelection.collapse(range.endContainer, range.endOffset);
       return true;
     }
-    editSelection.modify(
-      e.shiftKey ? 'extend' : 'move',
-      across ? (back ? 'left' : 'right') : back ? 'backward' : 'forward',
-      line ? 'lineboundary' : word ? 'word' : down ? 'line' : 'character',
-    );
+    const way = across
+      ? back
+        ? 'left'
+        : 'right'
+      : back
+        ? 'backward'
+        : 'forward';
+    const unit = line
+      ? 'lineboundary'
+      : word
+        ? 'word'
+        : down
+          ? 'line'
+          : 'character';
+    if (!e.shiftKey) {
+      editSelection.modify('move', way, unit);
+      return true;
+    }
+    const to = editSelection._moved(way, unit);
+    if (to) extendByKey(to[0], to[1]);
     return true;
+  };
+  /** The selection's focus taken to a point by a key. One that starts a
+   *  selection from a caret tells `selectstart` at the node the caret is in
+   *  first, as every engine does, and leaves the caret where a listener
+   *  cancels it, or puts the selection somewhere of its own (Selection API
+   *  4.2, Blink's `DispatchSelectStart`). */
+  const extendByKey = (node: Any, offset: number): void => {
+    const sel = editSelection;
+    const { anchorNode, anchorOffset } = sel;
+    if (sel.isCollapsed && (node !== anchorNode || offset !== anchorOffset)) {
+      const start = new Event('selectstart', {
+        bubbles: true,
+        cancelable: true,
+      });
+      if (
+        !dispatch(anchorNode, trusted(start)) ||
+        !sel.isCollapsed ||
+        sel.anchorNode !== anchorNode ||
+        sel.anchorOffset !== anchorOffset
+      ) {
+        return;
+      }
+    }
+    sel.extend(node, offset);
   };
   /** The element a node is, or is in. */
   const elementAt = (node: Any): Any =>

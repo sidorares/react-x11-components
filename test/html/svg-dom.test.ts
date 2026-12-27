@@ -7,7 +7,7 @@
 // were run in all three through Playwright.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { act, cleanup, expectPixel, renderX11 } from 'react-x11/test';
+import { act, cleanup, expectPixel, renderX11, waitFor } from 'react-x11/test';
 
 import { Html, useHtmlHandle } from '../../src/html/index.js';
 import { useScripts } from '../../src/html/scripts/hook.js';
@@ -826,32 +826,74 @@ test('a var() that comes to a bare number is a length of an attribute in quirks 
   }
 });
 
-test('an outermost <svg> is drawn and measured at its currentScale, moved by its currentTranslate', async () => {
+test('an SVG document is drawn and measured at its currentScale, moved by its currentTranslate, and an <svg> in a page keeps them and is drawn as it was', async () => {
   // SVG 2, 5.15.1; WPT's svg/struct/reftests/currentScale
-  const page = await scriptedPage(
-    '<body style="margin:0"><svg id="s" width="200" height="200" style="display:block"><rect id="r" width="80" height="80" fill="#00ff00"/></svg>' +
-      '<script>addEventListener("load", () => { const s = document.getElementById("s"), r = document.getElementById("r");' +
-      's.currentScale = 0.5; s.currentTranslate.x = 100;' +
-      'const b = r.getBoundingClientRect();' +
-      'console.log("out", JSON.stringify([s.currentScale, b.x, b.y, b.width, document.elementFromPoint(120, 20).id, document.elementFromPoint(20, 20).id])); });</script>',
-  );
-  try {
-    assert.deepEqual(JSON.parse(await page.until('out')), [
-      0.5,
-      100,
-      0,
-      40,
-      'r',
-      's',
-    ]);
+  const drawn = async (
+    props: Record<string, unknown>,
+    wrap: (svg: string) => string,
+  ) => {
+    const logs: string[] = [];
+    const result = await renderX11(
+      h(Html, {
+        source: wrap(
+          '<svg xmlns="http://www.w3.org/2000/svg" id="s" width="200" height="200" style="display:block"><rect id="r" width="80" height="80" fill="#00ff00"/>' +
+            '<script>addEventListener("load", function () { const s = document.getElementById("s"), r = document.getElementById("r");' +
+            's.currentScale = 0.5; s.currentTranslate.x = 100;' +
+            'const b = r.getBoundingClientRect();' +
+            'console.log("out" + JSON.stringify([s.currentScale, b.x, b.y, b.width, document.elementFromPoint(120, 20).id, document.elementFromPoint(20, 20).id])); });</script></svg>',
+        ),
+        partial: false,
+        baseUrl: 'https://example.test/',
+        scripts: { log: (_: string, text: string) => void logs.push(text) },
+        ...props,
+      }),
+      { width: 200, height: 200, fonts: FONTS! },
+    );
+    const said = () => logs.find((l) => l.startsWith('out'));
+    await waitFor(() => assert.ok(said(), logs.join('\n')));
     await act();
-    const { ctx } = page.result;
-    await expectPixel(ctx, 120, 20, '#00ff00');
-    await expectPixel(ctx, 20, 20, '#ffffff', { message: 'not where it was' });
-    await expectPixel(ctx, 150, 20, '#ffffff', { message: 'half its size' });
-  } finally {
-    page.result.unmount();
-  }
+    return { result, out: JSON.parse(said()!.slice(3)) };
+  };
+  const own = await drawn({ contentType: 'image/svg+xml' }, (svg) => svg);
+  assert.deepEqual(own.out, [0.5, 100, 0, 40, 'r', 's']);
+  await expectPixel(own.result.ctx, 120, 20, '#00ff00');
+  await expectPixel(own.result.ctx, 20, 20, '#ffffff', {
+    message: 'not where it was',
+  });
+  await expectPixel(own.result.ctx, 150, 20, '#ffffff', {
+    message: 'half its size',
+  });
+  own.result.unmount();
+  // in HTML it is the page's magnification, which it does not set: Firefox
+  // and Safari draw it as it was (currentScale-change-repaint, down since
+  // #4451, which zoomed it)
+  const inline = await drawn(
+    {},
+    (svg) => `<!doctype html><body style="margin:0">${svg}</body>`,
+  );
+  assert.deepEqual(inline.out, [0.5, 0, 0, 80, 's', 'r']);
+  await expectPixel(inline.result.ctx, 70, 70, '#00ff00');
+  await expectPixel(inline.result.ctx, 120, 20, '#ffffff');
+  inline.result.unmount();
+});
+
+test("a drawing's script says whether it is async, as an HTML one does", async () => {
+  // WPT's svg/interact/scripted/async-04, down since a drawing's <script> is
+  // an SVGScriptElement (#4463)
+  const page = await scriptedPage(
+    '<svg><script id="s" async href="data:text/javascript,"></script><script id="p" href="data:text/javascript,"></script></svg>' +
+      '<script>addEventListener("load", () => { const s = document.getElementById("s"), p = document.getElementById("p");' +
+      ' const out = [s.async, p.async]; s.removeAttribute("async"); out.push(s.async);' +
+      ' s.async = true; out.push(s.getAttribute("async"));' +
+      ' console.log("out", JSON.stringify(out)); });</script>',
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    true,
+    false,
+    false,
+    '',
+  ]);
+  page.result.unmount();
 });
 
 test("getComputedStyle reads SVG's properties as the element's animations run them, each frame worked out against the parent and the units as they are now", async () => {
