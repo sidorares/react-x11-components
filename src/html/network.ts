@@ -430,6 +430,9 @@ interface CookieRequest {
    *  (Storage Access API 3.1). The document's own origin, or for a
    *  navigation the one it goes to. */
   storageAccess?: string;
+  /** Whether it is held to be of another site whatever its site is: a shared
+   *  worker's that has `SameSite=None` cookies alone. */
+  crossSite?: boolean;
 }
 
 /** The header fields that make a request conditional: a page that sends
@@ -1856,6 +1859,7 @@ export class HtmlNetwork {
     cookies: CookieRequest,
     before: readonly string[],
   ): boolean {
+    if (cookies.crossSite) return false;
     const jar = this._cookies!;
     const against = cookies.topLevel ? cookies.initiator : cookies.site;
     if (cookies.topLevel && against === null) {
@@ -3136,6 +3140,9 @@ export class HtmlNetwork {
       /** Whether its document has storage access
        *  (`FetchRequest.storageAccess`). */
       storageAccess?: boolean;
+      /** A shared worker's that has only `SameSite=None` cookies
+       *  (`FetchRequest.sameSiteCookies`). */
+      sameSiteCookies?: 'none';
       /** What `Sec-Fetch-*` says of it (`FetchRequest.mode` and the rest). */
       mode?: FetchMode;
       destination?: string;
@@ -3392,6 +3399,7 @@ export class HtmlNetwork {
             site: request.opaqueOrigin ? null : (request.site ?? page),
             topLevel: false,
             initiator: null,
+            ...(request.sameSiteCookies === 'none' && { crossSite: true }),
             ...(request.storageAccess && !request.opaqueOrigin
               ? {
                   storageAccess:
