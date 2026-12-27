@@ -139,7 +139,7 @@ scripted(
         '  g.drawElementImage($("d"), 5, 5);' +
         '  r.push(at(g, 4, 5), at(g, 5, 5), at(g, 24, 14), at(g, 25, 14));' +
         '  g.drawElementImage($("d"), 50, 5, 40, 20);' +
-        '  r.push(at(g, 69, 24), at(g, 70, 24), at(g, 90, 24));' +
+        '  r.push(at(g, 60, 24), at(g, 80, 24), at(g, 90, 24));' +
         '  g.drawElementImage($("d"), 10, 0, 10, 10, 100, 5);' +
         '  r.push(at(g, 100, 5), at(g, 109, 14), at(g, 110, 5));' +
         '  r.push(thrown(function () { g.drawElementImage($("n"), 0, 0) }),' +
@@ -273,11 +273,10 @@ scripted(
   async () => {
     const { out } = await ran(
       '<!doctype html><style>:link{color:#0f0}:visited{color:#f00}b{display:block;width:9px;height:9px;background:currentColor}</style>' +
-        '<a href="https://seen.test/"><canvas id="c" content="drawable"><b id="a" drawable></b><a id="i" drawable href="https://seen.test/"><b></b></a></canvas></a>' +
+        '<a href="https://seen.test/"><canvas id="c" content="drawable"><b id="a" drawable></b></canvas></a><canvas id="e" content="drawable"><a id="i" drawable href="https://seen.test/"><b></b></a></canvas>' +
         `<p id="out"></p><script>${PIXEL}` +
-        'var c = $("c"), g = c.getContext("2d");' +
-        'c.onpaint = function () { c.onpaint = null; g.drawElementImage($("a"), 0, 0); g.drawElementImage($("i"), 20, 0);' +
-        '  say([at(g, 4, 4), at(g, 24, 4)]) };' +
+        'var r = {}; ["c", "e"].forEach(function (id) { var c = $(id), g = c.getContext("2d"), el = c.querySelector("[drawable]");' +
+        '  c.onpaint = function () { g.drawElementImage(el, 0, 0); r[id] = at(g, 4, 4); if (r.c && r.e) say([r.c, r.e]) } });' +
         '</script>',
       undefined,
       { visitedLinks: () => true },

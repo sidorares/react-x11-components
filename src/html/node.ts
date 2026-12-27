@@ -31301,9 +31301,13 @@ export class HtmlViewNode extends Node {
     paintCapture(ctx, tree, box, this._readableFor(-x0, -y0, w, height));
     let answer: Promise<RasterPixels> | RasterPixels | undefined;
     try {
-      answer = ctx.readPixels
-        ? ctx.readPixels(0, 0, w, height)
-        : ctx.getImageData?.(0, 0, w, height);
+      // at once on a native backend, where `readPixels` is straight RGBA:
+      // ntk's of that name is the server's own layout, a round trip later
+      answer =
+        (this.app as { nativeBezels?: unknown } | null)?.nativeBezels &&
+        ctx.readPixels
+          ? ctx.readPixels(0, 0, w, height)
+          : ctx.getImageData?.(0, 0, w, height);
     } finally {
       ctx.destroy?.();
     }
