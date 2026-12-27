@@ -176,7 +176,7 @@ const PROFILE = process.env.WPT_PROFILE
   : null;
 const h = React.createElement;
 /** `navigator.ml` over ONNX Runtime, where `onnxruntime-node` is installed: 307
- *  MB, so it is no devDependency (`npm install --no-save onnxruntime-node`). */
+ *  MB, so it is no devDependency (`npm install --no-save -D onnxruntime-node`). */
 const webnn = (await onnxWebNN()) ?? undefined;
 
 const WIDTH = 800;

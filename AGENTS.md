@@ -1313,7 +1313,9 @@ language added there has its file's header read first**
 package holds every platform's build, 307 MB of each CI job. So
 `test/html/onnx.test.ts` runs its second half only where it is installed, and
 CI holds the model `onnx-model.ts` writes and not what comes of it: **a change
-to either is run with it, `npm install --no-save onnxruntime-node`**, those
+to either is run with it, `npm install --no-save -D onnxruntime-node`** (without
+the `-D` npm installs nothing of a peer this package calls optional, and says
+nothing, and each `--no-save` takes out what the last put in), those
 tests and WPT's `webnn/`. The library's `run()` answers a promise and works on
 the thread that called it, so every session of the process is on one worker
 (`onnx-thread.ts`), which ends itself when told to: terminated from outside in
