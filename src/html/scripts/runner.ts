@@ -922,6 +922,9 @@ export class ScriptRunner {
             get webgl() {
               return _options.webgl;
             },
+            get webnn() {
+              return _options.webnn;
+            },
             canvasText: () => _options.handle.canvasText?.() ?? null,
             // a blob URL this document made, which its workers read as their
             // own (`blobAt`); asked for their own origin alone
@@ -1181,6 +1184,7 @@ export class ScriptRunner {
           webTransport: options.webTransport,
           webSocket: options.webSocket,
           webgl: options.webgl,
+          webnn: options.webnn,
           canvasText: () => options.handle.canvasText?.() ?? null,
           notifications: options.notifications,
           permissions: () => this.host.permissionStates(),
