@@ -2533,6 +2533,8 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   appended is played as it is appended, over a playlist the host serves
   ([Video](#video)). So YouTube's watch page plays, and hls.js streams
   through it as it does on Safari, where it set its playlist as the `src`.
+  Raw MP3 and AAC go in as well (`audio/mpeg`, `audio/aac`), each frame after
+  the one before it.
   `addSourceBuffer` takes one thing more, VP9 in WebM, where the host's
   player plays VP9 (`canPlayType` of `video/mp4; codecs="vp09…"`), and
   `isTypeSupported` still says no to it: a page that does not ask and
@@ -2540,8 +2542,30 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   scroll. When that stream ends the player is handed a file of it, so
   nothing shows until then. Every other type throws `NotSupportedError`, the
   path such a page has for a type it cannot decode, and on X11 and Wayland,
-  with no player, every type does. A window's alone: a worker has none, and
-  `canConstructInDedicatedWorker` is false.
+  with no player, every type does. Where a host says the types play and the app
+  has no player, a stream plays by the page's own clock, as a file does there,
+  and shows nothing.
+- **`ManagedMediaSource`** is a `MediaSource` that says when it wants more:
+  `streaming` is true and `startstreaming` is told while less than 10 seconds
+  is buffered past the clock, and `endstreaming` once there are 30, or the
+  stream has ended.
+  Its buffers are `ManagedSourceBuffer`s, which tell each change of what they
+  hold with a `bufferedchange`, a `BufferedChangeEvent` of the ranges that
+  came and the ranges that went.
+  It opens whether or not `disableRemotePlayback` is set, since nothing here
+  plays anywhere else.
+  hls.js uses one where it finds it.
+- **A dedicated worker has `MediaSource` as well**, and hands the page its
+  `handle`, a `MediaSourceHandle`, which a media element takes as its
+  `srcObject` (`canConstructInDedicatedWorker` is true).
+  What the worker appends stays with it: its own thread keeps the buffers and
+  serves the player its stream, so a page's busy thread holds up no append.
+  The element's `buffered`, `seekable` and `duration` are what the source last
+  said, a message later than in a window.
+  A handle is transferred, never copied, and opens its source once.
+  A worker terminated while its stream plays takes the stream with it.
+  A shared worker and a service worker have none of it, and a handle posted to
+  one is a `messageerror`.
 - **Encrypted Media Extensions, for Clear Key alone**
   (`src/html/scripts/eme.ts`): `navigator.requestMediaKeySystemAccess`,
   `MediaKeySystemAccess`, `MediaKeys`, `MediaKeySession` and its
@@ -3737,6 +3761,9 @@ By a line it goes to the nearest line below or above, wherever its box is, into 
 A line in a vertical block is one across the page, the way the block stacks them.
 By a paragraph it goes a line at a time until it is in another paragraph, past a `<br>` or out of its block, and by a line's boundary to where its line begins or ends: to the left is the end in a block that runs right to left.
 An empty line a `<br>` holds is a place of its own, before the `<br>`, a letter past a block's end is the start of the next block, and a word ends with its block.
+A press in an editing host moves its caret, with any button, and a drag, a double click and a triple click select in it and go no further than it.
+Shift extends the selection, but in a link, and a secondary press on what is selected leaves it selected.
+A host that takes the focus has its caret before its first letter or `<br>`, however deep, before its `focus` is told.
 A move never leaves the editing host the focus is in.
 What an editing host holds that is not editable is passed over whole.
 The arrow keys, Home and End move the caret of a focused editing host so, and with Shift the selection's focus: an arrow by a letter or a line, or with Ctrl (Option on a Mac) by a word, Home and End to the line's ends, or with Ctrl the host's, and Command and an arrow there on a Mac.
@@ -7281,7 +7308,8 @@ it answers nothing, as all three browsers have it.
 A click on a control's widget — a checkbox, a radio, a button — is the
 widget's to tell, as it ticks or presses; a click on what the document draws
 is the root's. A press on a `<label>` is a click on the label and then one on
-its control, as HTML's activation behaviour is; Enter on a link is a click
+its control, as HTML's activation behaviour is, but on a link, another control
+or other interactive content in the label, which keeps it; Enter on a link is a click
 whose `detail` is 0, and to a page a click of no pointer, whose `pointerId` is
 -1 and whose `pointerType` is empty. `x` and `y` are in the document's coordinates in
 logical pixels, as `elementRect` is, and `button` is the DOM's numbering.
@@ -11267,6 +11295,9 @@ annotation over several bases spanning them, and a `ruby-base-container` or a
 A column is an atomic inline, so a line breaks between columns and never
 inside one, as wide as the widest of what it holds, each part centred in it
 but where `ruby-align: start` says otherwise.
+A line breaks beside a ruby only where it may beside its base's letters: an
+opening bracket stays with the ruby after it, and a closing one with the ruby
+before it.
 An annotation is set against what its base holds, over it or under it by
 `ruby-position`: its em box on the em box of the base's text, or on a box on
 the base's line, whatever the ruby's own font.
@@ -11393,6 +11424,7 @@ A mark is drawn over or under each character but a space, a separator, a
 punctuation mark and a control or format character, centred on it and not on
 the `letter-spacing` after it, and where a ruby annotation of the mark would
 be: at half the text's size, its em box against the text's (`placeMarks`).
+In a vertical line it stands upright, a letter too.
 Marks take the room annotations take between lines, so a paragraph with marks
 is laid out a line at a time.
 The five shapes filled and open, and a string's first character; a shape left

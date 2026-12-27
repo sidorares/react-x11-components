@@ -319,7 +319,7 @@ export interface Forms {
   /** Shut the picker that is down, if one is: an auto popover or a dialog
    *  the page shows hides it, as HTML's "hide all popovers until" hides a
    *  customizable select's picker, which is an auto popover. */
-  hidePickers(): void;
+  hidePickers(but?: Element): void;
   /** HTML's interactive validation: true where the form may go, and else
    *  false, with the reason shown at the first control that is wrong. */
   validate(
@@ -1623,9 +1623,13 @@ export function useForms(options: FormsOptions): Forms {
       pickerChanged(el, true);
       return true;
     },
-    hidePickers: () => {
+    hidePickers: (but) => {
       const open = picker.current;
-      if (open) pickerChanged(open, false);
+      // a popover or a dialog in an option is shown over the picker it is
+      // in, which is an ancestor of it (HTML 6.12, "hide all popovers until")
+      if (open && !(but && holds(open, but))) {
+        pickerChanged(open, false);
+      }
     },
     validate: (form, submitter, attempt) => {
       if (attempt) attempted(form);
@@ -1758,6 +1762,36 @@ export function useForms(options: FormsOptions): Forms {
   };
 }
 
+/** Whether `inner` is `outer` or in it. */
+function holds(outer: Element, inner: Element): boolean {
+  for (let at: Element['parent'] = inner; at; at = at.parent) {
+    if (at === outer) return true;
+  }
+  return false;
+}
+
+/** HTML's interactive content (3.2.5.2.7), a press on which in a `<label>`
+ *  is no press of the label's. */
+function isInteractiveContent(el: Element): boolean {
+  const tag = tagOf(el);
+  if (tag === 'a') return attr(el, 'href') !== undefined;
+  if (tag === 'audio' || tag === 'video') {
+    return attr(el, 'controls') !== undefined;
+  }
+  if (tag === 'img') return attr(el, 'usemap') !== undefined;
+  if (tag === 'input') return inputType(el) !== 'hidden';
+  return INTERACTIVE_TAGS.has(tag);
+}
+const INTERACTIVE_TAGS = new Set([
+  'button',
+  'details',
+  'embed',
+  'iframe',
+  'label',
+  'select',
+  'textarea',
+]);
+
 /** What a press in the document can be a press of. */
 type Pressable =
   | { kind: 'button'; element: Element }
@@ -1785,6 +1819,7 @@ function pressableAt(ev: X11MouseEvent<DrawnNode>): Pressable | null {
     typeof target?.elementAtPoint === 'function'
       ? target.elementAtPoint(ev.x, ev.y)
       : null;
+  let interactive = false;
   for (
     ;
     node;
@@ -1835,12 +1870,15 @@ function pressableAt(ev: X11MouseEvent<DrawnNode>): Pressable | null {
         : { kind: 'option', element: node, control: select };
     }
     if (tag === 'label') {
-      const control = labeledControl(node);
+      // on interactive content in it, the press is that content's (HTML
+      // 4.10.4)
+      const control = interactive ? null : labeledControl(node);
       return control ? { kind: 'label', element: node, control } : null;
     }
     if (tag === 'summary' && isSummaryOf(node)) {
       return { kind: 'summary', element: node };
     }
+    if (isInteractiveContent(node)) interactive = true;
   }
   return null;
 }

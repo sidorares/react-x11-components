@@ -169,7 +169,11 @@ export interface PageWorkersSeams {
   /** A script a worker imports, where it does not come from the network: a
    *  service worker's, from those it was installed with, and `type` where it
    *  imports a JSON or a text module. */
-  script?(id: number, url: string, type?: ValueModule): Promise<string | null>;
+  script?(
+    id: number,
+    url: string,
+    type?: ValueModule,
+  ): Promise<string | null | { source: string; url: string }>;
   /** A worker's thread started, or ended, whoever ended it. */
   started?(id: number, init: WorkerInit): void;
   exited?(id: number): void;

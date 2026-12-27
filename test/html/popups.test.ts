@@ -134,6 +134,8 @@ async function scene(
     headers?: Headers;
     /** The jar `document.cookie` reads. */
     cookies?: CookieJar;
+    /** Windows shown at the first one's size, 640 by 200. */
+    alike?: boolean;
   } = {},
 ): Promise<Scene> {
   const logs: string[] = [];
@@ -316,8 +318,8 @@ async function scene(
               position: 'absolute',
               top: 200,
               left: i * 210,
-              width: 200,
-              height: 150,
+              width: options.alike ? 640 : 200,
+              height: options.alike ? 200 : 150,
               flexDirection: 'column',
             },
           },
@@ -923,6 +925,83 @@ test('a link whose target holds a newline and a < opens a tab with no name, as _
   await s.when(() => s.tabs.length > 0, 'no tab opened');
   assert.deepEqual(s.tabs, [`${APP}a`]);
   assert.equal(s.popups.length, 0);
+});
+
+test("a window a page opens hears a resize as it is first shown, at its opener's size too", async () => {
+  // WPT's open-close/open_fires_resize: a window has its opener's size until
+  // it is shown, so one shown at that size had never changed
+  for (const alike of [false, true]) {
+    const s = await scene(
+      pressed(`
+        (async () => {
+          for (const features of ['width=200,height=150', 'popup', '']) {
+            const w = window.open('about:blank', '_blank', features);
+            await new Promise((go) => (w.onresize = go));
+            console.log('resized ' + (features || 'plain'), w.innerWidth);
+          }
+        })();
+      `),
+      {},
+      { popups: { unblocked: true }, alike },
+    );
+    await s.press();
+    const width = alike ? '640' : '200';
+    assert.equal(await s.until('resized width=200,height=150'), width);
+    assert.equal(await s.until('resized popup'), width);
+    assert.equal(await s.until('resized plain'), width);
+  }
+});
+
+test('a frame of another origin in a window a page opens answers the page, not the window it is in', async () => {
+  // WPT's origin-keyed-agent-clusters/about-blank-popup: the frame had no
+  // name for the page, and took its message for its own parent's
+  const s = await scene(
+    pressed(`
+      const popup = window.open();
+      addEventListener('message', (e) => {
+        console.log('heard ' + e.data, e.source === popup.frames[0], e.origin);
+        if (e.data === 'first') popup.frames[0].postMessage('hello', '*');
+      });
+      const f = popup.document.createElement('iframe');
+      f.src = '${PROVIDER}child';
+      popup.document.body.append(f);
+    `),
+    {
+      [`${PROVIDER}child`]:
+        '<!doctype html><body><script>onmessage = (e) => e.source.postMessage("re " + e.data, "*");' +
+        'top.opener.postMessage("first", "*");</script>',
+    },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  const provider = PROVIDER.slice(0, -1);
+  assert.equal(await s.until('heard first'), `true ${provider}`);
+  assert.equal(await s.until('heard re hello'), `true ${provider}`);
+});
+
+test("a message from an about:blank window is from its opener's origin, and a sandbox's from none", async () => {
+  const s = await scene(
+    pressed(`
+      const popup = window.open();
+      addEventListener('message', (e) => console.log('heard ' + e.data, e.origin));
+      const script = popup.document.createElement('script');
+      script.text = 'addEventListener("message", (e) => opener.postMessage("own " + e.origin, "*"));' +
+        'opener.postMessage("blank", "*");' +
+        'postMessage(1, "${APP}");';
+      popup.document.body.append(script);
+      const f = document.createElement('iframe');
+      f.sandbox = 'allow-scripts';
+      f.srcdoc = '<script>onmessage = (e) => parent.postMessage("sandbox " + e.origin, "*"); postMessage(1, "*");<\\/script>';
+      document.body.append(f);
+    `),
+    {},
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  const app = APP.slice(0, -1);
+  assert.equal(await s.until('heard blank'), app);
+  assert.equal(await s.until('heard own'), `${app} ${app}`);
+  assert.equal(await s.until('heard sandbox'), 'null null');
 });
 
 test('a link whose address is no URL sends its window nowhere, and its document stays', async () => {
