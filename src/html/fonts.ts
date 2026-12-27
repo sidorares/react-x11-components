@@ -369,6 +369,17 @@ export class WebFonts implements FontFamilies {
    *  whether it loaded. A face a page's script made is told its own way. */
   faceEvents: ((key: string, ok: boolean | null) => void) | null = null;
 
+  /** Whether the document's policies refuse a font at a URL: one another
+   *  document of the app loaded is then asked for all the same, to be
+   *  refused and told of, where taking it at once passed the policy over. */
+  refuses: ((url: string) => boolean) | null = null;
+
+  /** Whether the document's policies refuse any file a rule names. */
+  private _refused(rule: FontFaceRule): boolean {
+    const { refuses } = this;
+    return !!refuses && rule.sources.some((s) => 'url' in s && refuses(s.url));
+  }
+
   constructor(app: unknown, ask: Ask, changed: () => void, fallback: string) {
     this._app = app !== null && typeof app === 'object' ? app : null;
     this._ask = ask;
@@ -508,8 +519,12 @@ export class WebFonts implements FontFamilies {
             wght: null,
             wdth: null,
           };
-          if (registry?.ready.has(faceKey(face.name, m.rule)))
+          if (
+            registry?.ready.has(faceKey(face.name, m.rule)) &&
+            !this._refused(m.rule)
+          ) {
             arrive(face, registry);
+          }
           group.faces.push(face);
           made.set(m, face);
         }
@@ -1553,7 +1568,8 @@ export class WebFonts implements FontFamilies {
       face.script === undefined
         ? this._ruleTold(face)
         : this._scripted.get(face.script);
-    if (registry.ready.has(key)) {
+    const refused = this._refused(face.rule);
+    if (registry.ready.has(key) && !refused) {
       arrive(face, registry);
       this._arrived.push(face);
       scripted?.started?.();
@@ -1562,7 +1578,7 @@ export class WebFonts implements FontFamilies {
     }
     face.state = 'loading';
     const waiting = registry.pending.get(key);
-    if (waiting) {
+    if (waiting && !refused) {
       scripted?.started?.();
       void waiting.then((ok) => this._settled(face, ok));
       return 'loading';
@@ -1697,6 +1713,14 @@ export class WebFonts implements FontFamilies {
     result: ResourceResult | null,
     url: string,
   ): boolean | Promise<boolean> {
+    // registered already, by a document whose policies let it: this one's
+    // was asked for to be held to its own (`_load`), and came or did not
+    if (this._app) {
+      const { ready } = registryOf(this._app);
+      if (ready.has(faceKey(face.name, face.rule))) {
+        return result?.kind === 'font';
+      }
+    }
     if (this._destroyed || !this._app || result?.kind !== 'font') return false;
     if (!isWoff2(result.bytes)) {
       const refused = this._set(face, result.bytes);

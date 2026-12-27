@@ -20,6 +20,9 @@ export const MIXED_PASSIVE: ReadonlySet<string> = new Set([
   // a length-percentage as `offset-distance` is, a keyword going over
   // whole (CSS Inline 3, 4.4)
   'baseline-shift',
+  // a time, `normal` going over whole (HTML's interest invokers)
+  'interest-delay-start',
+  'interest-delay-end',
 ]);
 
 /** The inherited passive properties whose entries run here, in the record
@@ -224,6 +227,11 @@ function rotationText(r: { auto: boolean; deg: number }): string {
   return r.deg ? `auto ${num(r.deg)}deg` : 'auto';
 }
 
+/** A computed time in seconds, or null for `normal`. */
+function seconds(text: string): number | null {
+  return text.endsWith('s') ? Number(text.slice(0, -1)) : null;
+}
+
 /** One entry `q` of the way from `a` to `b`, or undefined where the two
  *  are not of a type that runs (`auto` beside a position, `auto` beside an
  *  angle alone). */
@@ -249,6 +257,14 @@ function mixEntry(
     }
     case 'font-palette':
       return mixFontPalettes(a, b, q);
+    case 'interest-delay-start':
+    case 'interest-delay-end': {
+      const x = seconds(a);
+      const y = seconds(b);
+      if (x === null || y === null) return undefined;
+      // a delay is never negative, however far past an end it runs
+      return `${num(Math.max(0, x + (y - x) * q))}s`;
+    }
     case 'offset-path':
       return mixOffsetPath(a, b, q, shapes);
     case 'offset-distance':
@@ -500,6 +516,8 @@ const INITIAL: Record_ = {
   'offset-position': 'normal',
   'offset-path': 'none',
   'baseline-shift': '0px',
+  'interest-delay-start': 'normal',
+  'interest-delay-end': 'normal',
   'hyphenate-limit-chars': 'auto',
   'font-palette': 'normal',
 };

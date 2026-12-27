@@ -1034,6 +1034,14 @@ export function parseStylesheet(
         ) {
           const keyframes = parseKeyframes(at.prelude, at.block);
           if (keyframes) {
+            // a frame's `url()` is the sheet's, as a rule's is (`emit`)
+            if (base !== null) {
+              for (const frame of keyframes.frames) {
+                for (const d of frame.declarations) {
+                  d.value = absoluteUrls(d.value, base);
+                }
+              }
+            }
             (sheet.keyframes ??= []).push({
               ...keyframes,
               prefixed: name !== 'keyframes',

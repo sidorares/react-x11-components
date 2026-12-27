@@ -293,6 +293,11 @@ test('a transform list is written as Chromium writes it', () => {
     specifiedValue('transform', 'scaleX(720%)'),
     'scaleX(7.2)',
   );
+  // whose last letter is no axis
+  assert.strictEqual(
+    specifiedValue('transform', 'matrix(1, 2, 3, 4, 5, 6)'),
+    'matrix(1, 2, 3, 4, 5, 6)',
+  );
   assert.strictEqual(
     specifiedValue('transform', 'scale3d(50%, 250%, 300%)'),
     'scale3d(0.5, 2.5, 3)',
