@@ -312,6 +312,7 @@ import type {
   MaskImagePainter,
   PicturePainter,
   SurfaceMaker,
+  TextPlacer,
 } from './svg.js';
 import { maskImageTiles } from './css/shape-masks.js';
 import type {
@@ -802,6 +803,9 @@ export interface PaintOptions {
   /** @internal What a `rem` and a `vw` in a drawing's geometry are of
    *  (`BoxTree.drawingUnits`). */
   drawingUnits?: (() => DrawingUnits) | null;
+  /** @internal What sets a drawing's text where ntk's `SvgView` would set it
+   *  otherwise (`TextPlacer`). */
+  drawingText?: TextPlacer | null;
   /** @internal The HTML of the tree's `<foreignObject>`s, where it has
    *  any (`BoxTree.foreign`), which its drawings paint (`paintForeign`). */
   foreign?: ReadonlyMap<Element, ForeignObject> | null;
@@ -22636,6 +22640,7 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
       drawing.filteredWith(shapes) ? drawingFilterPainter(box, options) : null,
       shapesMaskImage(shapes) ? maskImagePainter(box, options) : null,
       drawingImagePainter(box, options),
+      options.drawingText ?? null,
     );
   // from a raster where the context draws in whole pixels of its own, as an
   // SVG image is (`drawSvg`), and it is cut to the raster: a page's icons
@@ -26468,7 +26473,7 @@ interface InkLine {
 
 /** A run's glyphs and the face they are in, as ntk shapes them: an id and
  *  the advance and offsets each is placed by. Structural. */
-interface GlyphRun {
+export interface GlyphRun {
   font: {
     outline(glyphId: number, size: number): readonly ArrayLike<number>[];
   };
@@ -26476,7 +26481,7 @@ interface GlyphRun {
   glyphs: readonly { id: number; ax: number; dx: number; dy: number }[];
 }
 
-function glyphRunOf(run: unknown): GlyphRun | null {
+export function glyphRunOf(run: unknown): GlyphRun | null {
   const r = run as Partial<GlyphRun> | null | undefined;
   return r &&
     Array.isArray(r.glyphs) &&
