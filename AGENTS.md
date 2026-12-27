@@ -3293,6 +3293,13 @@ line and ran its tab out of heap. **Anything new that lays text out only to
 measure it goes to the engine, not the cache**, and `test/html/break-spaces.test.ts`
 holds the remembered lines to fresh probes (`breakSpacesMemosOn`).
 
+**And one with an inline box of its own line metrics is laid out as
+`pre-wrap` is**, its spaces hung, as bold text in a system font makes it.
+`exactWords` reads those lines as they were laid. **A refusal there costs
+the whole block**, which is then probed a word a line: Speedometer's TipTap
+has never finished a step for it twice, and `test/html/break-spaces.test.ts`
+holds such a paragraph to an answer with no probe.
+
 **A text's narrowest is its widest piece wherever UAX #14 alone says where
 it breaks** (`exactWords`, `widestPiece`, `lineRuns`): `pre-wrap` as much
 as `normal`, since its spaces hang, through a hyphen or a question mark, and
