@@ -13089,6 +13089,14 @@ const INHERITED_NAMES = new Set<string>([
   'math-depth',
   'orphans',
   'widows',
+  'tab-size',
+  '-moz-tab-size',
+  'caption-side',
+  'text-shadow',
+  'text-underline-offset',
+  'font-width',
+  '-webkit-writing-mode',
+  '-webkit-text-orientation',
 ]);
 
 /**
