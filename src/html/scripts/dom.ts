@@ -9995,11 +9995,23 @@ export function installDom(
     /** Web Animations 1, 4.4.11, "update an animation's finished state". */
     _updateFinished(didSeek: boolean, sync: boolean): void {
       const t = this._tlTime();
-      const unconstrained = didSeek
+      let unconstrained = didSeek
         ? this._cur()
         : t === null || this._start === null
           ? null
           : (t - this._start) * this._rate;
+      // a time a hair from its end is the end: one sought there has its
+      // start worked back from it, and the two rarely add up to the end
+      // again, so by how old the timeline is `finish()` left some running,
+      // to finish at a later frame
+      const limit = this._rate > 0 ? this._effectEnd() : 0;
+      if (
+        unconstrained !== null &&
+        this._timeline?._monotonic &&
+        Math.abs(unconstrained - limit) < 1e-6
+      ) {
+        unconstrained = limit;
+      }
       if (
         unconstrained !== null &&
         this._start !== null &&
