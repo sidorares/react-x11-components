@@ -5960,6 +5960,32 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     }
   }
 
+  /** What is selected in a document whose root is the editing host, held to
+   *  its body where it reaches outside it: no engine deletes a `<body>` or a
+   *  `<head>`, or edits what a head holds (WPT's select-all-and-delete-in-
+   *  html-element-having-contenteditable). */
+  function holdToBody(): void {
+    var range = getActiveRange();
+    var body = document.body;
+    if (!body || !isEditable(body) || range.collapsed) return;
+    var outside = function (node: Any): boolean {
+      return node != body && !isAncestor(body, node);
+    };
+    var length = body.childNodes.length;
+    // only one that takes in some of the body
+    if (
+      getPosition(range.endContainer, range.endOffset, body, 0) == 'before' ||
+      getPosition(range.startContainer, range.startOffset, body, length) ==
+        'after'
+    ) {
+      return;
+    }
+    if (outside(range.startContainer)) range.setStart(body, 0);
+    if (outside(range.endContainer)) {
+      range.setEnd(body, length);
+    }
+  }
+
   /** `container` taken out where it holds nothing now, and each container
    *  above it that then holds nothing, up to `stop`. */
   function removeIfEmpty(container: Any, stop: Any): void {
@@ -5996,6 +6022,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     if (!getActiveRange()) {
       return;
     }
+    holdToBody();
 
     // an insertion at a caret leaves a run of non-breaking spaces around it
     // as it is, as the browsers do (WPT's editing/whitespaces/chrome-compat),

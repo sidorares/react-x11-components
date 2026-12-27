@@ -1921,6 +1921,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     cssEventsHeard: props._cssEventsHeard,
     onSnapsOwed: props._onSnapsOwed,
     onImage: imageTold ? handleImage : undefined,
+    onHeaderLink: props._onHeaderLink,
     canvasImage: props.canvasImage,
     canvasOpaque: props.canvasOpaque,
     canvasLayer: props.canvasLayer,
@@ -1941,6 +1942,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onLayout: lifecycle.onLayout,
     onSheet: onDomEvent ? handleSheet : undefined,
     batched: props._batched,
+    takesPreload: props._takesPreload,
     parserCustom: props._parserCustom,
     ref: viewRef as React.Ref<unknown>,
     // grown with the component, where an application grows it: the root's

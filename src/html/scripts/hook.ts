@@ -118,6 +118,9 @@ export interface ScriptProps {
   /** Host work that tells the page several things in a row, run under one
    *  watchdog (`ScriptRunner.batched`): an internal prop of `<Html>`'s. */
   _batched?: (fn: () => void) => void;
+  /** Whether the document's policies let a request be answered by what a
+   *  preload fetched: an internal prop of `<Html>`'s. */
+  _takesPreload?: (request: ResourceRequest) => boolean;
   /** What constructs the page's custom elements as the parse meets their
    *  start tags (`ScriptRunner.parserCustom`): an internal prop of
    *  `<Html>`'s. */
@@ -159,6 +162,8 @@ export interface ScriptProps {
   /** What an `<img>` came to, which the page hears at the element.
    *  `<Html>`'s `onImage`. */
   imageSettled?: (element: Element, outcome: ImageOutcome) => void;
+  /** A `rel=modulepreload` link of the document's response. Not a prop. */
+  headerLink?: (link: Element, document: Document) => void;
   /** What a player with no picture said, which the page's media element
    *  hears (`HtmlViewProps.onMediaEvent`). */
   mediaEvent?: MediaEventHandler;
@@ -701,6 +706,10 @@ export function useScripts(
     bound.current = null;
   }, []);
 
+  /** The modules a response's `Link` header preloads, of a document whose
+   *  realm is still to be made (`headerLink`). */
+  const headerLinks = useRef<[Document, Element][]>([]);
+
   /** The runner of a document, made with the engine that is here. */
   const start = useCallback((loaded: ScriptRuntime, document: Document) => {
     const link = linked.current;
@@ -770,6 +779,9 @@ export function useScripts(
       }) ?? null;
     ran();
     for (const go of waitingForRunner.current.splice(0)) go();
+    for (const [of, link] of headerLinks.current.splice(0)) {
+      if (of === document) runner.current?.host.preloadHeaderLink(link);
+    }
   }, []);
 
   /** What a subresource comes to where a service worker controls the
@@ -899,6 +911,12 @@ export function useScripts(
     },
     [],
   );
+  // asked for as the document's source is read, before its realm is there
+  const headerLink = useCallback((link: Element, document: Document) => {
+    const host = runner.current?.host;
+    if (host?.document === document) host.preloadHeaderLink(link);
+    else headerLinks.current.push([document, link]);
+  }, []);
   // what a sound's player says before the engine is here is nothing the
   // page could hear: it has played nothing yet
   const mediaEvent = useCallback<MediaEventHandler>(
@@ -976,6 +994,16 @@ export function useScripts(
     );
   }, [refused]);
 
+  const takesPreload = useCallback((request: ResourceRequest) => {
+    const host = runner.current?.host;
+    const destination = destinationOf(request);
+    if (!host || !destination) return true;
+    host.cspScan(request.element);
+    const { url, element } = request;
+    const nonce = element ? host.nonceOf(element) : '';
+    return !host.csp.refuses({ url, destination, nonce });
+  }, []);
+
   const openApart = useCallback((ask: PopupAsk, flags: number) => {
     void loadScriptRuntime().then((loaded) =>
       loaded.openWindowApart(ask, address.current, flags, seams.current),
@@ -992,6 +1020,7 @@ export function useScripts(
     onLoaded,
     _onParserBlocked: onParserBlocked,
     _batched: batched,
+    _takesPreload: takesPreload,
     _parserCustom: parserCustom,
     onDomEvent,
     movesHeard,
@@ -1004,6 +1033,7 @@ export function useScripts(
     cssEventsHeard,
     snapsOwed,
     imageSettled,
+    headerLink,
     mediaEvent,
     canvasImage,
     canvasOpaque,
