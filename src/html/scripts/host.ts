@@ -18,6 +18,7 @@
 // `storage` keeps it — memory, gone with the process, unless the host keeps
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
+import { clampLonghands, collapseClamps } from '../css/line-clamp.js';
 import { collapseMasks, maskLonghands } from '../css/mask-shorthand.js';
 import { orientationAngle } from '../display.js';
 import { quirkyLength } from '../css/quirks.js';
@@ -107,6 +108,7 @@ import type {
   HtmlHandle,
 } from '../index.js';
 import type {
+  HtmlViewNode,
   CssAnimationInfo,
   CssTransitionInfo,
   CssEventInfo,
@@ -1719,6 +1721,11 @@ export interface HandleInternals {
     frame: Element,
     canvasFallback: boolean,
   ): HtmlHandle | null;
+  /** The view itself, for `startsFrom`. */
+  viewNode?(): HtmlViewNode | null;
+  /** The views no window draws that the document was read in before this
+   *  one was mounted (`HtmlViewNode.startsFrom`). */
+  startsFrom?(views: readonly HtmlHandle[]): void;
   /** Where a press at a logical window point would put a text field's
    *  caret, an offset into what it shows; null where it has no widget. */
   controlIndexAt(element: Element, x: number, y: number): number | null;
@@ -1853,6 +1860,10 @@ export interface HostSeams {
     cluster: string;
     incapable: boolean;
   };
+  /** A window's first document that no view draws yet: `viewport` is its
+   *  opener's until one does (`Popup.seams`), and is no size it was shown
+   *  at. */
+  unshown?: boolean;
   /** The pane the document is shown in, in CSS pixels — its size and its
    *  scroll — with the page's zoom and the device's scale, and where its
    *  top left is in the window, in logical pixels. */
@@ -3209,9 +3220,11 @@ function serializeDeclarations(
             d.value !== declarations[all].value ||
             d.important !== declarations[all].important,
         );
-  return collapseMasks(
-    collapseBackgrounds(
-      collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+  return collapseClamps(
+    collapseMasks(
+      collapseBackgrounds(
+        collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+      ),
     ),
   )
     .map(
@@ -3332,6 +3345,14 @@ function declarationsIn(
           ? null
           : maskLonghands(specified ?? value);
       if (mask) return mask.map(([prop, v]) => ({ ...d, prop, value: v }));
+    }
+    // and a line clamp's (`collapseClamps`)
+    if (d.prop === 'line-clamp' || d.prop === '-webkit-line-clamp') {
+      const specified = specifiedValue(d.prop, value);
+      if (specified === null) return [];
+      if (specified === undefined && !CSS_WIDE_VALUE.test(value)) return [d];
+      const clamp = clampLonghands(d.prop, specified ?? value);
+      if (clamp) return clamp.map(([prop, v]) => ({ ...d, prop, value: v }));
     }
     // and each shorthand of `LISTED_SHORTHANDS`, read the same way
     if (LISTED_SHORTHANDS[d.prop] !== undefined) {
@@ -4634,7 +4655,11 @@ export interface Entries {
     code: string,
     url: string,
     muted?: boolean,
+    initiator?: number,
   ): 'ran' | 'threw' | 'muted' | null;
+  /** The script whose code is at a place in a file, as `runNested` takes it
+   *  (`ScriptEngine.initiatorAt`). */
+  initiatorAt?(file: string, line: number, column: number): number;
   /** A page's classic script, run as a script of its own with the element
    *  of `script`'s id its `currentScript` (`ScriptEngine.exec`): whether
    *  it ran to its end. */
@@ -6224,15 +6249,12 @@ export class DomHost {
       this._tellViolation(v, target, target && this._ownerOf(target)),
     send: (url, body, type) => this._sendReport(url, body, type),
     endpoint: (group) => endpointUrl(this.reportEndpoints.get(group), this.url),
-    // at once where nothing of the page's is running, so the next script is
-    // guarded, and else once what runs has returned: an entry entered
-    // inside another would take the input the outer one has yet to read
+    // at once, so that the line after the one that put a `<meta>` in is held
+    // to it (HTML 4.2.5.3, run as it is inserted): every entry has read its
+    // input before it runs any of the page's code, so one entered from an op
+    // takes nothing from the one it is in
     changed: (said) => {
-      const tell = () => {
-        if (!this._disposed) this.entries?.call('__cspPolicy', [said]);
-      };
-      if (this.entries?.running) void Promise.resolve().then(tell);
-      else tell();
+      if (!this._disposed) this.entries?.call('__cspPolicy', [said]);
     },
     // the page's code that caused it, where some is running, else the
     // element's place in the document its parser read (CSP 3, 5.3)
@@ -8573,7 +8595,10 @@ export class DomHost {
     const v = this._seams.viewport();
     if (id === 1) {
       const media = this._seams.handle.mediaEnvironment?.() ?? '';
-      return `${v.width} ${v.height} ${v.dpr} ${media}`;
+      // a window no view draws yet is shown at no size: told its opener's, it
+      // heard a `resize` before the host had shown it
+      const size = this._seams.unshown ? '-1 -1' : `${v.width} ${v.height}`;
+      return `${size} ${v.dpr} ${media}`;
     }
     const doc = this._nodes.get(id);
     if (!(doc instanceof Document) || !this._frameOf.has(doc)) return '0 0';
@@ -18483,6 +18508,34 @@ export class DomHost {
         return this._cacheUsage();
       },
     ],
+    // the script a page's code is in now, which a string it hands a timer is
+    // run as (HTML 8.6, the timer initialization steps' "initiating script")
+    [
+      'initiator',
+      function (op, a, b, c, d) {
+        const at = this.entries?.running ? runningScriptAt() : null;
+        return at?.sourceFile
+          ? (this.entries?.initiatorAt?.(
+              at.sourceFile,
+              at.lineNumber ?? 1,
+              at.columnNumber ?? 1,
+            ) ?? 0)
+          : 0;
+      },
+    ],
+    [
+      'runString',
+      function (op, a, b, c, d) {
+        return (
+          this.entries?.runNested?.(
+            text(a) ?? '',
+            this.url,
+            false,
+            Number(b),
+          ) ?? null
+        );
+      },
+    ],
     [
       'timer',
       function (op, a, b, c, d) {
@@ -18953,6 +19006,24 @@ export class DomHost {
       'csp',
       function (op, a, b, c, d) {
         return this._cspOp(text(a), b, c, d);
+      },
+    ],
+    // a value for an attribute that is a sink of Trusted Types, on an
+    // element whose document this realm's own is not: held to the policies
+    // of the realm that runs that document (Trusted Types 4.1.3, the node
+    // document's relevant global). What it may be, null where it may not
+    // be set, and true where no realm but this one runs it
+    [
+      'ttElsewhere',
+      function (op, a, b, c, d) {
+        const el = this._node(a);
+        const doc = el && this._ownerOf(el);
+        const other = doc && (this._s.runs.get(doc) as DomHost | undefined);
+        if (!other || other === this) return true;
+        const said = other.csp.requiresTrustedTypes
+          ? other.entries?.call('__ttComply', [text(d), text(b), text(c)])
+          : `=${text(d)}`;
+        return typeof said === 'string' ? said : null;
       },
     ],
     // whether this document, or a document of this realm's a page names,
@@ -21199,10 +21270,37 @@ export class DomHost {
     return view;
   }
 
-  /** A frame's document's view mounted, or the document changed: the view
-   *  no window draws that stood in for it goes (`_viewless`). */
-  dropViewless(doc: Document): void {
+  /** The first and the last view a frame's document was read in that no
+   *  window draws, since a change let each go: what its own view starts
+   *  from (`HtmlViewNode.startsFrom`). */
+  private _standIns = new WeakMap<
+    Document,
+    { first: HtmlHandle; last: HtmlHandle }
+  >();
+
+  /** The document changed: the view no window draws that stood in for its
+   *  own goes, and the next read makes another. */
+  private _viewlessGone(doc: Document): void {
+    const kept = this._viewlessViews.get(doc);
+    if (!kept) return;
     this._viewlessViews.delete(doc);
+    const held = this._standIns.get(doc);
+    if (held) held.last = kept.view;
+    else this._standIns.set(doc, { first: kept.view, last: kept.view });
+  }
+
+  /** A frame's document's view mounted: the view no window draws that stood
+   *  in for it goes (`_viewless`), and it starts from what the reads made of
+   *  the document. */
+  dropViewless(doc: Document, mounted?: HtmlHandle): void {
+    this._viewlessGone(doc);
+    const held = this._standIns.get(doc);
+    this._standIns.delete(doc);
+    if (held) {
+      (mounted as Partial<HandleInternals> | undefined)?.startsFrom?.(
+        held.first === held.last ? [held.first] : [held.first, held.last],
+      );
+    }
   }
 
   /** This realm's `BroadcastChannel`s, compression streams and what it
@@ -21697,7 +21795,7 @@ export class DomHost {
     this._s.foreignChanges += 1;
     // what stood in for a view, which no change reaches, is made again at
     // the next read (`_viewless`)
-    if (this._viewlessViews.size) this._viewlessViews.delete(doc);
+    if (this._viewlessViews.size) this._viewlessGone(doc);
     // no view draws it: where that is because it is shown as a picture, the
     // picture no longer says what the document does
     if (this._xml.has(doc)) this._goLive(doc);

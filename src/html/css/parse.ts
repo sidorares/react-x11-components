@@ -2409,17 +2409,11 @@ function isSelector(s: string, supports = false): boolean {
           ) {
             return false;
           }
-          // `::picker()` and `::scroll-button()` name what they are of, and
-          // a picker is a select's alone (CSS Forms 1)
-          if (
-            element &&
-            ELEMENT_ARGUMENT.has(lower) &&
-            (!/\S/.test(s.slice(i + 1, end - 1)) ||
-              (lower === 'picker' &&
-                asciiLower(s.slice(i + 1, end - 1).trim()) !== 'select'))
-          ) {
-            return false;
-          }
+          // `::picker()` and `::scroll-button()` name what they are of: a
+          // picker is a select's alone (CSS Forms 1), and a button one
+          // direction's, or `*`, each of them (CSS Overflow 5, 3.2)
+          const of = element ? ELEMENT_ARGUMENT.get(lower) : undefined;
+          if (of && !of.test(s.slice(i + 1, end - 1).trim())) return false;
           i = end;
         } else if (!element && NEEDS_ARGUMENT.has(lower)) return false;
         // and a functional pseudo-element written bare is none (CSS Shadow
@@ -2806,7 +2800,13 @@ const SUPPORTED_ELEMENTS = new Set([
 
 /** The pseudo-elements that name what they are of, and are nothing
  *  without it. */
-const ELEMENT_ARGUMENT = new Set(['picker', 'scroll-button']);
+const ELEMENT_ARGUMENT: ReadonlyMap<string, RegExp> = new Map([
+  ['picker', /^select$/i],
+  [
+    'scroll-button',
+    /^(?:\*|up|down|left|right|(?:block|inline)-(?:start|end)|prev|next)$/i,
+  ],
+]);
 /** The pseudo-elements that are functions alone. */
 const BARE_REFUSED = new Set(['part', 'slotted', 'highlight']);
 
@@ -4782,6 +4782,27 @@ function faceVariations(
   return Object.freeze(out);
 }
 
+/** The words `format()` takes as keywords (CSS Fonts 4, 11.1). */
+export const FONT_FORMATS: ReadonlySet<string> = new Set([
+  'collection',
+  'embedded-opentype',
+  'opentype',
+  'svg',
+  'truetype',
+  'woff',
+  'woff2',
+]);
+
+/** Whether a string in `format()` names a format: a keyword, or a variable
+ *  font's as it was first written. */
+export function namesFormat(text: string): boolean {
+  const word = text.toLowerCase();
+  return (
+    FONT_FORMATS.has(word) ||
+    /^(?:woff2?|truetype|opentype)-variations$/.test(word)
+  );
+}
+
 /** The entries of a `src`, those that are none left out. */
 function faceSources(src: string, base: string | null): FontFaceSource[] {
   const sources: FontFaceSource[] = [];
@@ -4805,6 +4826,8 @@ function faceSources(src: string, base: string | null): FontFaceSource[] {
       item.slice(end),
     );
     const format = hint ? (hint[1] ?? hint[2] ?? hint[3]).toLowerCase() : null;
+    // one of no format there is stays out of the list (4.3.4)
+    if (format !== null && !namesFormat(format)) continue;
     sources.push({ url: resolveUrl(url, base), format });
   }
   return sources;
@@ -4972,7 +4995,7 @@ export function withoutQuotedGenerics(list: string): string {
 
 /** A family name as a face or a list keys it: marked where a string gave
  *  a generic family's name (`QUOTED_GENERIC`). */
-function keyedFamily(family: FamilyName): string {
+export function keyedFamily(family: FamilyName): string {
   return family.quoted && GENERIC_FAMILIES.has(family.name.toLowerCase())
     ? QUOTED_GENERIC + family.name
     : family.name;

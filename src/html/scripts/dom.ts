@@ -14093,6 +14093,34 @@ export function installDom(
   }
   // an attribute is a node (DOM 4.9): `Attr` inherits `Node`
   Object.setPrototypeOf(Attr.prototype, Node.prototype);
+  /** An `Attr` a page handed over, as this realm has one: another realm's
+   *  is no instance of this class and has no node behind it, so one that is
+   *  no element's is made here again, of its name and its value. Null for
+   *  what is none. */
+  const ownAttr = (given: Any): Any => {
+    if (given instanceof Attr) return given;
+    if (
+      given === null ||
+      typeof given !== 'object' ||
+      given.nodeType !== 2 ||
+      Object.prototype.toString.call(given) !== '[object Attr]' ||
+      typeof given.name !== 'string'
+    ) {
+      return null;
+    }
+    if (given.ownerElement) {
+      throw new DOMException(
+        'The node provided is an attribute node that is already an attribute of another Element; attribute nodes must be explicitly cloned.',
+        'InUseAttributeError',
+      );
+    }
+    const made = document.createAttributeNS(
+      given.namespaceURI ?? null,
+      given.name,
+    );
+    made.value = given.value;
+    return made;
+  };
   Object.setPrototypeOf(Attr, Node);
   const attrNodes = new WeakMap<object, Map<string, Any>>();
   const attrsOf = (el: Any): Map<string, Any> => {
@@ -14372,8 +14400,9 @@ export function installDom(
       const key = this._attrNS(ns, name);
       return key === null ? null : attrOf(this, key);
     }
-    setAttributeNode(attr: Any): Any {
-      if (!(attr instanceof Attr)) {
+    setAttributeNode(given: Any): Any {
+      const attr = ownAttr(given);
+      if (!attr) {
         throw new TypeError("parameter 1 is not of type 'Attr'.");
       }
       // DOM's "set an attribute", in its order: the value Trusted Types
@@ -14418,15 +14447,43 @@ export function installDom(
      *  its own, a DOMParser's: one moved into another window's document is
      *  that window's to hold. */
     _trustedAttrValue(local: string, ns: string | null, value: Any): Any {
-      if (!ttOf?.required || !ttHoldsHere(this)) return value;
+      // what can be a sink of one: an `on…` of any element, and a frame's
+      // or a script's own, asked first, as every attribute set comes here
+      if (
+        !ttOf ||
+        !(
+          (local[0] === 'o' && local[1] === 'n') ||
+          this instanceof HTMLScriptElement ||
+          this instanceof HTMLIFrameElement ||
+          this instanceof SVGScriptElement
+        )
+      ) {
+        return value;
+      }
       const sink = ttOf.sinkOfAttribute(
         this.localName,
         this.namespaceURI ?? HTML_NS,
         local,
         ns,
-        this.constructor?.name ?? 'Element',
       );
-      return sink ? trustedString(value, sink[0], sink[1]) : value;
+      if (!sink) return value;
+      if (this.ownerDocument === document) {
+        return trustedString(value, sink[0], sink[1]);
+      }
+      // a document another realm runs is that realm's to ask
+      const [type, name] = sink;
+      const held = ttOf.dataOfType(value, type);
+      if (held !== undefined) return held;
+      const said = call('ttElsewhere', this._id, type, name, str(value));
+      if (typeof said === 'string') return said.slice(1);
+      if (said === null) {
+        throw new TypeError(
+          `${name}: This document requires '${type}' assignment.`,
+        );
+      }
+      return said && ttHoldsHere(this)
+        ? trustedString(value, type, name)
+        : value;
     }
     setAttributeNodeNS(attr: Any): Any {
       return this.setAttributeNode(attr);
@@ -16361,13 +16418,10 @@ export function installDom(
       return this._name;
     }
   }
-  /** MathML's `<a>` (MathML Core 3.2.4): a hyperlink, with
-   *  HTMLHyperlinkElementUtils as an HTML `<a>` has them (`MATHML_LINK`). */
-  class MathMLAnchorElement extends MathMLElement {
-    override toString(): string {
-      return (this as Any).href;
-    }
-  }
+  /** MathML's `<a>` (MathML Core 3.2.4): a hyperlink, with an HTML `<a>`'s
+   *  members, but that its `href` is no stringifier: it is written as any
+   *  object is. */
+  class MathMLAnchorElement extends MathMLElement {}
   /** What the host works out of a drawing (`svg-geometry.ts`), as numbers,
    *  or null where the element is in none that is laid out. */
   const svgNumbers = (
@@ -17649,10 +17703,12 @@ export function installDom(
       return call('text', this._id);
     }
     override set textContent(v: Any) {
-      const text =
-        v === null
-          ? ''
-          : trustedString(v, 'TrustedScript', 'HTMLScriptElement textContent');
+      // null is the empty string, which is no `TrustedScript` either
+      const text = trustedString(
+        v ?? '',
+        'TrustedScript',
+        'HTMLScriptElement textContent',
+      );
       // first, as a connected script is prepared as its text changes
       call('scriptText', this._id, text);
       call('setText', this._id, text);
@@ -17661,10 +17717,11 @@ export function installDom(
       return super.innerText;
     }
     override set innerText(v: Any) {
-      const text =
-        v === null
-          ? ''
-          : trustedString(v, 'TrustedScript', 'HTMLScriptElement innerText');
+      const text = trustedString(
+        v === null ? '' : v,
+        'TrustedScript',
+        'HTMLScriptElement innerText',
+      );
       call('scriptText', this._id, text);
       super.innerText = text;
     }
@@ -37795,6 +37852,10 @@ export function installDom(
     execCommand(id: Any, _showUI?: Any, value: Any = ''): boolean {
       htmlCommands(this, 'execCommand');
       const name = commandName(id);
+      // markup a command puts in is a sink of Trusted Types'
+      if (name === 'inserthtml') {
+        value = trustedString(value, 'TrustedHTML', 'Document execCommand');
+      }
       if (CLIPBOARD_COMMANDS.has(name)) return clipboardCommand(name);
       const field = fieldFor(name);
       if (field) return fieldCommand(field, name, str(value));
@@ -43070,6 +43131,8 @@ export function installDom(
   const NOT_SHOWN: [number, number] = [-1, -1];
   /** How many frames it has been looked at with no size. */
   let showingFrames = 0;
+  /** And with no view to draw it, which a paint wakes a frame for after. */
+  let unshownFrames = 0;
   /** The frames' viewports something here watches: a `resize` listener on
    *  its window or its `visualViewport`, a media query list's listener, an
    *  animation frame callback. One nothing watches any more is let go at
@@ -43218,6 +43281,15 @@ export function installDom(
       // at (`resizeWindow`)
       if (v === ownViewport && windowSize) [width, height] = windowSize;
       const was = v.size;
+      // a window no view draws yet, which changes size for nobody: a paint
+      // wakes a frame once one does, however long that is
+      if (width < 0) {
+        if (was === NOT_SHOWN && unshownFrames < 60) {
+          unshownFrames += 1;
+          renderingOwed = true;
+        }
+        return;
+      }
       // a window just opened, whose view is in and not laid out yet: looked
       // at again at the next frame, as nothing says when it is, but for one
       // that stays of no size
@@ -43372,6 +43444,9 @@ export function installDom(
     number,
     {
       fn: Any;
+      /** A string's initiating script, by the number the engine knows it
+       *  by, or 0 (`ScriptEngine.initiatorAt`). */
+      from: number;
       args: Any[];
       repeat: boolean;
       level: number;
@@ -43414,6 +43489,7 @@ export function installDom(
     if (level > 5 && timeout < 4) timeout = 4;
     timers.set(id, {
       fn,
+      from: page && typeof fn !== 'function' ? call('initiator') : 0,
       args,
       repeat,
       level,
@@ -45882,10 +45958,20 @@ export function installDom(
   };
   const fetches = new Map<
     number,
-    { resolve: Any; reject: Any; streamed?: boolean; head?: boolean }
+    {
+      resolve: Any;
+      reject: Any;
+      streamed?: boolean;
+      head?: boolean;
+      /** Its body's feeder, weakly: what an abort errors once all of it has
+       *  arrived. */
+      body?: Any;
+    }
   >();
   /** The bodies still arriving, by request: the controller of the stream
-   *  each response reads (`__fetchChunk`, `__fetchEnd`). */
+   *  each response reads (`__fetchChunk`, `__fetchEnd`). One that has all
+   *  arrived is held by its stream's reads alone, so a body a page never
+   *  reads goes with its response. */
   const fetchBodies = new Map<number, Any>();
   /**
    * A body as it arrives, held here until a reader asks, and handed over as
@@ -46358,18 +46444,21 @@ export function installDom(
       // connection. A `Request` whose bytes a page read as a stream still
       // has them.
       const sourceless = !!extracted?.stream && !extracted.bytes;
-      fetches.set(id, {
+      const pending = {
         resolve,
         reject,
         streamed: sourceless,
         head: method === 'HEAD',
-      });
+        body: null as Any,
+      };
+      fetches.set(id, pending);
       signal?.addEventListener?.('abort', () => {
-        // after the headers, an abort errors the body that is arriving
-        const body = fetchBodies.get(id);
+        // after the headers, an abort errors the body that is arriving, or
+        // that has arrived and is not read to its end
+        const arrived = pending.body?.deref();
+        const body = fetchBodies.get(id) ?? arrived;
         if (body) {
-          fetchBodies.delete(id);
-          call('abortFetch', id);
+          if (fetchBodies.delete(id)) call('abortFetch', id);
           keepaliveDone(id);
           body.failed(aborted());
           return;
@@ -69956,6 +70045,9 @@ export function installDom(
     getAttr: svgAttr,
     animAttr: (el: Any, name: string) => SMIL.animAttr(el, name),
     animEpoch: () => SMIL.generation(),
+    isTrusted: (value: Any) =>
+      value !== null && typeof value === 'object' && !!ttOf?.isTrusted(value),
+
     panned: (svg: Any, x: number, y: number) => {
       svg._pan = [x, y];
       zoomSvg(svg);
@@ -70105,7 +70197,28 @@ export function installDom(
       HTMLAnchorElement.prototype,
       name,
     );
-    if (d) Object.defineProperty(MathMLAnchorElement.prototype, name, d);
+    if (!d?.get) continue;
+    const { get, set } = d;
+    const linkOf = (self: Any): Any => {
+      if (typeof self?._id !== 'number') {
+        throw new TypeError('Illegal invocation');
+      }
+      return self;
+    };
+    // named for the member, as Web IDL names an attribute's accessors
+    const named = (f: Any, as: string): Any =>
+      Object.defineProperty(f, 'name', { value: `${as} ${name}` });
+    Object.defineProperty(MathMLAnchorElement.prototype, name, {
+      ...d,
+      get: named(function (this: Any): Any {
+        return get.call(linkOf(this));
+      }, 'get'),
+      ...(set && {
+        set: named(function (this: Any, v: Any) {
+          set.call(linkOf(this), v);
+        }, 'set'),
+      }),
+    });
   }
 
   // --- `Origin` (HTML 7.1.1.3) -------------------------------------------------
@@ -76473,7 +76586,14 @@ export function installDom(
     // (HTML 8.1.3.2, "create a classic script")
     else {
       try {
-        NativeEval(str(timer.fn));
+        // as the script that set it, whose base URL and nonce an `import()`
+        // in it has (HTML 8.6, step 9.7)
+        if (!timer.from) NativeEval(str(timer.fn));
+        else if (call('runString', str(timer.fn), timer.from) === 'threw') {
+          const thrown = G.__thrown;
+          G.__thrown = undefined;
+          throw thrown;
+        }
       } catch (error) {
         if (!(error instanceof SyntaxError)) throw error;
         report(error, true);
@@ -77397,9 +77517,10 @@ export function installDom(
       let body: Any = null;
       if (none) body = null;
       else if (answer.streaming) {
+        let feeder: Any = null;
         const fed = streamInternals.fedBytes(
           () => {
-            if (fetchBodies.get(id)?.pulled()) fetchBodies.delete(id);
+            if (feeder.pulled()) fetchBodies.delete(id);
           },
           () => {
             if (fetchBodies.delete(id)) call('abortFetch', id);
@@ -77408,7 +77529,11 @@ export function installDom(
         );
         // a keepalive request's quota is held until the body is in
         keepaliveEnds.set(id, () => {});
-        fetchBodies.set(id, fetchedBody(fed));
+        feeder = fetchedBody(fed);
+        fetchBodies.set(id, feeder);
+        pending.body = RealWeakRef
+          ? new RealWeakRef(feeder)
+          : { deref: () => feeder };
         body = fed.stream;
       } else if (typeof answer.base64 !== 'string') body = answer.body;
       const response = new Response(body, {
@@ -77442,10 +77567,9 @@ export function installDom(
     keepaliveDone(id);
     const body = fetchBodies.get(id);
     if (!body) return false;
-    if (failed) {
-      fetchBodies.delete(id);
-      body.failed(new TypeError(failed));
-    } else if (body.ended()) fetchBodies.delete(id);
+    fetchBodies.delete(id);
+    if (failed) body.failed(new TypeError(failed));
+    else body.ended();
     return true;
   });
 
@@ -79148,6 +79272,17 @@ export function installDom(
           : (el?.ownerDocument ?? document);
     cspOf?.violation(str(json), target);
     return true;
+  });
+  // what an attribute of an element in this realm's document is set to by
+  // another realm's code, as this one's policies have it: the string it
+  // may be, or null where it may be none (`_trustedAttrValue`)
+  entry('__ttComply', () => {
+    const [text, type, sink] = input();
+    try {
+      return `=${ttOf ? ttOf.comply(str(text), str(type), str(sink), true) : str(text)}`;
+    } catch {
+      return null;
+    }
   });
   // a script's text as it is prepared where it is not its `[[ScriptText]]`
   // (Trusted Types, 4.9.1): what the default policy makes of it under the

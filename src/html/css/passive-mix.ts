@@ -7,6 +7,7 @@
 // field of a style (`passive`), so what mixes is the record, an entry at a
 // time, and it runs as a whole only where every entry that differs does.
 
+import { mixFontPalettes } from './palette-mix.js';
 import { absoluteSegments, pathSegments, pathText } from './shape-outside.js';
 
 /** The passive properties whose entries run here. */
@@ -31,6 +32,8 @@ export const MIXED_PASSIVE_INHERITED: ReadonlySet<string> = new Set([
   // each keyword's share, run as a sum of the two ends' shares (CSS Color
   // HDR 1, 5.1)
   'dynamic-range-limit',
+  // a mix of the two palettes (CSS Fonts 4, 9.1)
+  'font-palette',
 ]);
 
 /** `dynamic-range-limit`'s keywords, in the order its computed mix names
@@ -252,6 +255,8 @@ function mixEntry(
       const t = Math.min(1, Math.max(0, q));
       return rangeSharesText(x.map((v, i) => v + (y[i] - v) * t));
     }
+    case 'font-palette':
+      return mixFontPalettes(a, b, q);
     case 'interest-delay-start':
     case 'interest-delay-end': {
       const x = seconds(a);
@@ -514,6 +519,7 @@ const INITIAL: Record_ = {
   'interest-delay-start': 'normal',
   'interest-delay-end': 'normal',
   'hyphenate-limit-chars': 'auto',
+  'font-palette': 'normal',
 };
 
 /** A passive record `q` of the way from `a` to `b`: every entry that is

@@ -209,6 +209,7 @@ import {
 import { sampleScripts } from './scripted.js';
 import type { ScriptAnimations } from './scripted.js';
 import {
+  drawnShadows,
   motionAgain,
   ANCHOR_SIZE_UNSET,
   READ_ALONE,
@@ -271,6 +272,7 @@ import {
   mathmlListId,
   mathmlUserAgent,
 } from './mathml.js';
+import { holdsMathBoxes, mathRoleOfTag } from '../layout/math-boxes.js';
 import type { UnitContext } from './values.js';
 import {
   FIXED_SIZE,
@@ -11912,9 +11914,8 @@ export class Cascade {
       : (parent?.decoration ?? null);
     let shadow = parent?.shadow ?? null;
     if (shadowed) {
-      shadow = own.textShadow?.length
-        ? { shadows: own.textShadow, color: own.color }
-        : null;
+      const shadows = drawnShadows(own.textShadow);
+      shadow = shadows && { shadows, color: own.color };
     }
     const ink = color ? own.color : (parent?.color ?? null);
     return {
@@ -13750,6 +13751,19 @@ export class Cascade {
       style.float = 'none';
     }
     blockify(style, inFlexContainer || (own && root));
+    // a MathML element lays each of its children out as a box, so one that
+    // would be inline — an `<annotation>` given `display: initial` — is a
+    // block, where an inline box is on no line and drew nothing. But for a
+    // token's, whose children are on its line.
+    if (
+      own &&
+      style.display === 'inline' &&
+      parentStyle.math &&
+      isMathMLElement(el) &&
+      holdsMathBoxes(mathRoleOfTag(tagOf(el.parent as Element)))
+    ) {
+      style.display = 'block';
+    }
     // and what a ruby holds is inlinified (CSS Ruby 1, 2.1)
     if (!root && inlinifiesChildren(parentStyle)) inlinify(style);
     // no box of its own, so what it holds is the items of the box around it
