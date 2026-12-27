@@ -18,6 +18,7 @@
 // `storage` keeps it — memory, gone with the process, unless the host keeps
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
+import { clampLonghands, collapseClamps } from '../css/line-clamp.js';
 import { collapseMasks, maskLonghands } from '../css/mask-shorthand.js';
 import { orientationAngle } from '../display.js';
 import { quirkyLength } from '../css/quirks.js';
@@ -107,6 +108,7 @@ import type {
   HtmlHandle,
 } from '../index.js';
 import type {
+  HtmlViewNode,
   CssAnimationInfo,
   CssTransitionInfo,
   CssEventInfo,
@@ -1276,6 +1278,9 @@ export interface HandleInternals {
    *  told still holds its `load`, which is told again once it is in
    *  (`HtmlViewNode.loadHeldAgain`). */
   loadHeldAgain?(): boolean;
+  /** Lays the document out where that is all its `load` waits for
+   *  (`HtmlViewNode.loadSoon`). */
+  loadSoon?(): void;
   /** What the parser put in the tree since this was last asked, once the
    *  page's scripts have begun to run (`HtmlViewNode.parserMade`). */
   parserMade(): readonly ChildNode[];
@@ -1719,6 +1724,11 @@ export interface HandleInternals {
     frame: Element,
     canvasFallback: boolean,
   ): HtmlHandle | null;
+  /** The view itself, for `startsFrom`. */
+  viewNode?(): HtmlViewNode | null;
+  /** The views no window draws that the document was read in before this
+   *  one was mounted (`HtmlViewNode.startsFrom`). */
+  startsFrom?(views: readonly HtmlHandle[]): void;
   /** Where a press at a logical window point would put a text field's
    *  caret, an offset into what it shows; null where it has no widget. */
   controlIndexAt(element: Element, x: number, y: number): number | null;
@@ -1853,6 +1863,10 @@ export interface HostSeams {
     cluster: string;
     incapable: boolean;
   };
+  /** A window's first document that no view draws yet: `viewport` is its
+   *  opener's until one does (`Popup.seams`), and is no size it was shown
+   *  at. */
+  unshown?: boolean;
   /** The pane the document is shown in, in CSS pixels — its size and its
    *  scroll — with the page's zoom and the device's scale, and where its
    *  top left is in the window, in logical pixels. */
@@ -3209,9 +3223,11 @@ function serializeDeclarations(
             d.value !== declarations[all].value ||
             d.important !== declarations[all].important,
         );
-  return collapseMasks(
-    collapseBackgrounds(
-      collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+  return collapseClamps(
+    collapseMasks(
+      collapseBackgrounds(
+        collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+      ),
     ),
   )
     .map(
@@ -3310,6 +3326,14 @@ function declarationsIn(
           ? null
           : maskLonghands(specified ?? value);
       if (mask) return mask.map(([prop, v]) => ({ ...d, prop, value: v }));
+    }
+    // and a line clamp's (`collapseClamps`)
+    if (d.prop === 'line-clamp' || d.prop === '-webkit-line-clamp') {
+      const specified = specifiedValue(d.prop, value);
+      if (specified === null) return [];
+      if (specified === undefined && !CSS_WIDE_VALUE.test(value)) return [d];
+      const clamp = clampLonghands(d.prop, specified ?? value);
+      if (clamp) return clamp.map(([prop, v]) => ({ ...d, prop, value: v }));
     }
     // and each shorthand of `LISTED_SHORTHANDS`, read the same way
     if (LISTED_SHORTHANDS[d.prop] !== undefined) {
@@ -4612,7 +4636,11 @@ export interface Entries {
     code: string,
     url: string,
     muted?: boolean,
+    initiator?: number,
   ): 'ran' | 'threw' | 'muted' | null;
+  /** The script whose code is at a place in a file, as `runNested` takes it
+   *  (`ScriptEngine.initiatorAt`). */
+  initiatorAt?(file: string, line: number, column: number): number;
   /** A page's classic script, run as a script of its own with the element
    *  of `script`'s id its `currentScript` (`ScriptEngine.exec`): whether
    *  it ran to its end. */
@@ -8548,7 +8576,10 @@ export class DomHost {
     const v = this._seams.viewport();
     if (id === 1) {
       const media = this._seams.handle.mediaEnvironment?.() ?? '';
-      return `${v.width} ${v.height} ${v.dpr} ${media}`;
+      // a window no view draws yet is shown at no size: told its opener's, it
+      // heard a `resize` before the host had shown it
+      const size = this._seams.unshown ? '-1 -1' : `${v.width} ${v.height}`;
+      return `${size} ${v.dpr} ${media}`;
     }
     const doc = this._nodes.get(id);
     if (!(doc instanceof Document) || !this._frameOf.has(doc)) return '0 0';
@@ -16549,12 +16580,18 @@ export class DomHost {
       'animation',
       function (op, a, b, c, d) {
         const el = this._element(a);
+        const running = this._animated.get(el) ?? new Set();
+        if (typeof c === 'string') running.add(Number(b));
+        else running.delete(Number(b));
+        if (running.size) this._animated.set(el, running);
+        else this._animated.delete(el);
         this._drawing(el)?.setScriptAnimation(
           el,
           Number(b),
           typeof c === 'string' ? c : null,
           typeof d === 'string' ? d : null,
         );
+        this._holdAnimation(el, Number(b), c, d);
         return null;
       },
     ],
@@ -18458,6 +18495,34 @@ export class DomHost {
       'cacheUsage',
       function (op, a, b, c, d) {
         return this._cacheUsage();
+      },
+    ],
+    // the script a page's code is in now, which a string it hands a timer is
+    // run as (HTML 8.6, the timer initialization steps' "initiating script")
+    [
+      'initiator',
+      function (op, a, b, c, d) {
+        const at = this.entries?.running ? runningScriptAt() : null;
+        return at?.sourceFile
+          ? (this.entries?.initiatorAt?.(
+              at.sourceFile,
+              at.lineNumber ?? 1,
+              at.columnNumber ?? 1,
+            ) ?? 0)
+          : 0;
+      },
+    ],
+    [
+      'runString',
+      function (op, a, b, c, d) {
+        return (
+          this.entries?.runNested?.(
+            text(a) ?? '',
+            this.url,
+            false,
+            Number(b),
+          ) ?? null
+        );
       },
     ],
     [
@@ -21194,10 +21259,37 @@ export class DomHost {
     return view;
   }
 
-  /** A frame's document's view mounted, or the document changed: the view
-   *  no window draws that stood in for it goes (`_viewless`). */
-  dropViewless(doc: Document): void {
+  /** The first and the last view a frame's document was read in that no
+   *  window draws, since a change let each go: what its own view starts
+   *  from (`HtmlViewNode.startsFrom`). */
+  private _standIns = new WeakMap<
+    Document,
+    { first: HtmlHandle; last: HtmlHandle }
+  >();
+
+  /** The document changed: the view no window draws that stood in for its
+   *  own goes, and the next read makes another. */
+  private _viewlessGone(doc: Document): void {
+    const kept = this._viewlessViews.get(doc);
+    if (!kept) return;
     this._viewlessViews.delete(doc);
+    const held = this._standIns.get(doc);
+    if (held) held.last = kept.view;
+    else this._standIns.set(doc, { first: kept.view, last: kept.view });
+  }
+
+  /** A frame's document's view mounted: the view no window draws that stood
+   *  in for it goes (`_viewless`), and it starts from what the reads made of
+   *  the document. */
+  dropViewless(doc: Document, mounted?: HtmlHandle): void {
+    this._viewlessGone(doc);
+    const held = this._standIns.get(doc);
+    this._standIns.delete(doc);
+    if (held) {
+      (mounted as Partial<HandleInternals> | undefined)?.startsFrom?.(
+        held.first === held.last ? [held.first] : [held.first, held.last],
+      );
+    }
   }
 
   /** This realm's `BroadcastChannel`s, compression streams and what it
@@ -21692,7 +21784,7 @@ export class DomHost {
     this._s.foreignChanges += 1;
     // what stood in for a view, which no change reaches, is made again at
     // the next read (`_viewless`)
-    if (this._viewlessViews.size) this._viewlessViews.delete(doc);
+    if (this._viewlessViews.size) this._viewlessGone(doc);
     // no view draws it: where that is because it is shown as a picture, the
     // picture no longer says what the document does
     if (this._xml.has(doc)) this._goLive(doc);
@@ -24765,6 +24857,64 @@ export class DomHost {
     for (const frame of [...this._viewsAwaited]) this._awaitView(frame);
   }
 
+  /**
+   * The animations a script gave elements no view draws, in no document yet,
+   * by element and by the animation's number: each as the realm told it, and
+   * when. The realm tells an effect once, so it is kept for the view that
+   * comes to draw the element (`_tellAnimations`).
+   */
+  private readonly _heldAnimations = new WeakMap<
+    Element,
+    Map<number, { effect: string; play: string; at: number }>
+  >();
+  /** How many of them there are, so that an insertion looks for none. */
+  private _animationsHeld = 0;
+
+  /** Keeps an animation for the view that comes to draw its element, or
+   *  lets go of it: one a view draws has been told, and one with no effect
+   *  is over. */
+  private _holdAnimation(
+    el: Element,
+    id: number,
+    effect: unknown,
+    play: unknown,
+  ): void {
+    let held = this._heldAnimations.get(el);
+    if (
+      typeof effect !== 'string' ||
+      typeof play !== 'string' ||
+      this._drawing(el)
+    ) {
+      if (held?.delete(id)) this._animationsHeld -= 1;
+      return;
+    }
+    if (!held) this._heldAnimations.set(el, (held = new Map()));
+    if (!held.has(id)) this._animationsHeld += 1;
+    held.set(id, { effect, play, at: animationClock.now() });
+  }
+
+  /** The animations kept for what was put in, told to the view that draws it
+   *  now, one that plays from where it has come to since. */
+  private _tellAnimations(nodes: readonly AnyNode[]): void {
+    for (const el of DomUtils.findAll(
+      (e) => this._heldAnimations.has(e),
+      nodes as AnyNode[],
+    )) {
+      const view = this._drawing(el);
+      if (!view) continue;
+      for (const [id, { effect, play, at }] of this._heldAnimations.get(el)!) {
+        const [runs, time, rate] = play.split(',');
+        const now =
+          runs === '1'
+            ? Number(time) + (animationClock.now() - at) * Number(rate)
+            : time;
+        view.setScriptAnimation(el, id, effect, `${runs},${now},${rate}`);
+        this._animationsHeld -= 1;
+      }
+      this._heldAnimations.delete(el);
+    }
+  }
+
   /** What a page's script put into its tree, as HTML's post-connection
    *  steps take it (DOM 4.2.3, "insert"), in tree order once all of it is
    *  in: a frame loaded, a script prepared. `innerHTML` and
@@ -24776,6 +24926,7 @@ export class DomHost {
     parent: ParentNode | null = null,
   ): void {
     this._noteAutofocus(nodes, true);
+    if (this._animationsHeld > 0) this._tellAnimations(nodes);
     // a move runs no insertion steps: a script is not prepared, a frame
     // keeps its document, and what blocked rendering still does
     const atSteps = this._selectedAtSteps;
@@ -26057,7 +26208,14 @@ export class DomHost {
     const moves =
       (view as Partial<HandleInternals> | null)?.animatedAround?.(el) ?? null;
     if (used) {
+      // and all of it, where a script animates the element or what it
+      // inherits from: the view alone has its effects
+      const animated = this._scriptAnimates(el);
       for (const key of Object.keys(read)) {
+        if (animated && key in used) {
+          read[key] = used[key];
+          continue;
+        }
         // only where the cascade could not say: a length it resolved is
         // current, where the view's box may be from before a page's seek or
         // resize it has not laid out yet (WPT's css-animations/responsive/
@@ -26072,6 +26230,17 @@ export class DomHost {
       }
     }
     return read;
+  }
+
+  /** The effects of a script's animations by the element each is of, as the
+   *  page's realm numbers them. */
+  private readonly _animated = new WeakMap<Element, Set<number>>();
+
+  private _scriptAnimates(el: Element): boolean {
+    for (let at: AnyNode | null = el; at; at = at.parent) {
+      if (at instanceof Element && this._animated.has(at)) return true;
+    }
+    return false;
   }
 
   /** `_frameStyle`, as the cascade computed it. */

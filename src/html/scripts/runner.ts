@@ -2133,6 +2133,16 @@ export class ScriptRunner {
       this._loaded = false;
     }
     if (this._loaded) this._complete();
+    // a frame's `load` is what a page listens to it from, and one told a
+    // window's frame late comes after what its document has posted by then,
+    // which nobody hears (WPT's clients-get-client-types). A task of its
+    // own, after what its scripts posted as they ran, which a browser's page
+    // hears first (WPT's form-submit-cross-frame)
+    else if (this._link) {
+      setTimeout(() => {
+        if (!this._disposed && !this._loaded) this._options.handle.loadSoon?.();
+      }, 0);
+    }
   }
 
   /**

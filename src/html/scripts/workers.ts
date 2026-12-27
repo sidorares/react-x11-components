@@ -551,6 +551,9 @@ export function useSpareThreads(on: boolean): Promise<void> {
   const spare = spareThread;
   if (on || !spare) return Promise.resolve();
   dropSpare(spare);
+  // it holds the process open while its end is waited for, or a caller with
+  // nothing else to do ends in the middle of the wait
+  if (!spare.gone) spare.thread.ref();
   return spare.exited;
 }
 
@@ -575,7 +578,6 @@ function primeSpare(): void {
     eval: typeof source === 'string',
     resourceLimits: { ...workerResourceLimits },
   });
-  thread.unref();
   let exit = (): void => {};
   const spare: SpareThread = {
     exited: new Promise<void>((resolve) => (exit = resolve)),
@@ -592,6 +594,8 @@ function primeSpare(): void {
     if (m.kind === 'up') spare.up = true;
     if (spare.taken) for (const fn of spare.heard.message) fn(m);
   });
+  // after its listener: Node refs a worker again as it is given one
+  thread.unref();
   thread.on('error', (error: Error) => {
     if (spare.taken) for (const fn of spare.heard.error) fn(error);
     else dropSpare(spare);

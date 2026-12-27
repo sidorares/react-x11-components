@@ -4072,6 +4072,14 @@ itself from an element elsewhere in the document joins
 `REFERENCED_RESOURCES`**, or a script's change to that element shows only
 at the next paint something else asks for.
 
+**A `<clipPath>` cuts a box by one outline or as a mask** (`clipIsDrawn`,
+`clipDrawing`, CSS Masking 1, 6). A context clips to one outline, which the
+clip path's own shapes laid side by side are (`clipSourceOf`); one that holds
+more than its attributes say is a drawing, black where it shows, composited as
+a mask is (`cutAsMask`). A hit test asks `inClip` of either. **Anything new
+`clipSourceOf` cannot say of a clip path makes `clipIsDrawn` answer true**, or
+the box is cut by less than it holds.
+
 **What a selector reads that is in no tree moves `treeGeneration` as
 well**, or a `:has()` keeps what it answered of it. The states a page's
 script or a widget sets — `:modal`, `:popover-open`, `:fullscreen`,
@@ -5358,6 +5366,13 @@ that is an atomic here and part of the line in CSS gives its block a
 **An outside marker's tabs are spaces to the next stop of its `tab-size`**
 (`tabbedMarker`), from the marker's start, as a line's are (`setTabs`): no
 engine draws a tab, and a marker's white space is `pre`.
+
+**A style's `boxShadow` and `textShadow` are the list as written, and what
+draws one asks `drawnShadows`**, which leaves out the shadows in no colour.
+Tailwind writes `0 0 #0000` in the place of each shadow a box does not have,
+and dropped as the style was parsed, `getComputedStyle` read fewer than the page
+set and a ring that came in ran from the wrong shadow. Anything new that asks
+whether a box has a shadow asks it too, or every box on such a page has one.
 
 **What a style keeps beside a value, in a `WeakMap` by it, is compared
 with it** (`sameValue`): a `content`'s alternative text is kept by its
@@ -9165,6 +9180,13 @@ scroll at a document's load does not yet.
   replaces where every browser pushes. **Anything new that a frame's
   document does as it finishes loading goes in `shown`**, before
   `_frameDone`.
+- **A frame's `load` waits for no frame of the window's** (`loadSoon`, from
+  the runner's `parsed`): `load` is told from a layout (`_lifecycle`), and the
+  one its scripts leave owed is made in the task after they end, where nothing
+  else is on its way, since a page listens to a frame from its `load` and one
+  told 10 ms late lost what the frame had posted. **A task, and not at once**:
+  what a script posted as it ran is heard before the `load`. A test of it needs a window that draws
+  slowly, outside `act`, which draws at once, and markup after the script.
 - **A kept document keeps its focus** (HTML 6.6.2): the blur `<Html>` reports
   as it is hidden is not told, nor the focus of the same element as it is
   shown (`DomHost.dispatch`, `_keptFocus`). So anything new `<Html>` reports
@@ -11133,12 +11155,14 @@ slanted, and CSS tells an italic face from an oblique one, trying an
 oblique face for an italic only where `font-synthesis-style` is not
 `oblique-only` (`slantDistance`, `slantOf`). So a family with an oblique face
 is registered a name per width and slant, and a run whose slant its `style`
-cannot say carries it as `slant`, in `RUN_FIELDS` as `stretch` is. **Anything
+cannot say carries it as `slant`, in `RUN_FIELDS` as `stretch` is. And where
+a face declares a range of weights beside faces of others, each range has a
+name, since the engine has one weight a face. **Anything
 that matches a face of the document's asks `bestFace` with a `Slant`**, or an
 italic under `oblique-only` is set in the oblique face, and an oblique in the
 italic one.
 And a style that has no bold made of a lighter face (`font-synthesis-weight: none`) says so on its run (`synthesizesBold`), since the setting otherwise leaves such a bold to the engine, which moves the weight axis past the rule (`emboldened`).
-Among oblique faces the angle decides, an upright face being one of 0deg, so an oblique falls back through the smaller angles to the upright before an italic, and an upright to the obliques before an italic (csswg-drafts#9389).
+Among oblique faces the angle decides, an upright face being one of 0deg, so an oblique falls back through the smaller angles to the upright before an italic, and an upright to the obliques before an italic (csswg-drafts#9389), the obliques that lean the other way among them.
 So **anything that matches a face hands `bestFace` the angle too**, as `setting`, `note` and `arrivals` do, or the face a style is set in is not the one that was loaded for it; and an upright that fell to an oblique face sets its `slnt` at the angle of its rule nearest 0deg (`slantAxes`).
 A page's `font-variation-settings` is the run's own `variations` from the start (`runFor`), in any family, since it is what the page asked of whatever font sets the text, and one object a value (`variationSettingsOf`).
 Where a face of the document's has a point of its own, the page's axes go over it (`overSetting`), as CSS Fonts 4, 7.7 applies them last, and the pair is one object too.
