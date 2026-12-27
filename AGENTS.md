@@ -1297,6 +1297,28 @@ of TeX's files names its own licence, and the package leaves the headers out.
 language added there has its file's header read first**
 (hyphenation/tex-hyphen's `hyph-<tag>.tex`).
 
+`src/html/onnx.ts` is a page's WebNN's shape of it: `onnxruntime-node` is an
+**optional peer** and, unlike most of them, **no devDependency**, since its one
+package holds every platform's build, 307 MB of each CI job. So
+`test/html/onnx.test.ts` runs its second half only where it is installed, and
+CI holds the model `onnx-model.ts` writes and not what comes of it: **a change
+to either is run with it, `npm install --no-save onnxruntime-node`**, those
+tests and WPT's `webnn/`. The library's `run()` answers a promise and works on
+the thread that called it, so every session of the process is on one worker
+(`onnx-thread.ts`), which ends itself when told to: terminated from outside in
+the middle of a native call, it takes the process with it. A graph is written
+as an ONNX model by hand, a protobuf being two functions (`Proto`). Five things
+are load-bearing there. **An integer division is guarded**, but where a
+constant says it need not be: by 0, or the least integer by -1, it is a signal
+on x86 and the end of the process. **An index is clamped** (`_held`), since the
+library fails the whole run for one out of bounds. **An operation runs in a type
+the CPU has a kernel for** (`working`), which is a table of what ONNX Runtime
+ships and not of what ONNX allows; `uint64` keeps its order as an `int64` with
+its sign bit turned over (`_ordered`). **A `Pad` goes to a pool through a
+reshape**, or the library folds it into the pool as it makes the session and
+then refuses the padding. And **a `float16` feed is no `Tensor` of the
+library's** (`feed`): over a `Float16Array` its native half reads no bytes.
+
 `src/html/compression-dictionary.ts` is Compression Dictionary Transport
 (RFC 9842), in `HtmlNetwork._send`, where every hop goes: a response with
 `Use-As-Dictionary` is kept as a dictionary once its body has been read, a
