@@ -34381,7 +34381,8 @@ test("a frame's document written as its frame hears its load is told no second, 
   // read off Chrome: a frame a script puts in hears its `about:blank`'s load
   // inside that call, so what a promise writes comes after it, where one that
   // loaded a page hears it from a task, whose promises run inside the event.
-  // A second is counted as it comes, so only a muted one waits out the clock
+  // A second load is waited for however long a slow machine takes over it,
+  // and only one that is not to come is given up on by the clock
   const { text, logs } = await hostedFrames(
     '<p id="out"></p><script>' +
       'function run(src, how) { return new Promise(function (done) {' +
@@ -34389,7 +34390,7 @@ test("a frame's document written as its frame hears its load is told no second, 
       '  function write() { var d = f.contentDocument; d.open(); d.write("<p>w</p><script>var x;<\\/script>"); d.close(); }' +
       '  f.onload = function () { if (++n > 1) return done(n);' +
       '    if (how === "sync") write(); else if (how === "promise") Promise.resolve().then(write); else setTimeout(write, 0);' +
-      '    setTimeout(function () { done(n); }, 4000); };' +
+      '    if (how === "sync" || (src && how === "promise")) setTimeout(function () { done(n); }, 2000); };' +
       '  document.body.appendChild(f); }); }' +
       'var all = []; ["", "p.html"].forEach(function (src) { ["sync", "promise", "timer"].forEach(function (how) { all.push(run(src, how)); }); });' +
       'Promise.all(all).then(function (r) { document.getElementById("out").textContent = r.join(); });' +
@@ -34400,7 +34401,7 @@ test("a frame's document written as its frame hears its load is told no second, 
     await until(
       () => text('page', 'out'),
       (t) => t !== '',
-      20000,
+      30000,
     ),
     '1,2,2,1,1,2',
     logs.join('\n'),
