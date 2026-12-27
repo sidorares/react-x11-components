@@ -8959,6 +8959,11 @@ export function installDom(
     // finished promise's reaction asks of the frame runs in it
     let finishedNow = false;
     let held = false;
+    // — with those whose end the frame's time has reached though their own
+    // timer has yet to fire, or a frame between the timers of two that end
+    // together finished one, told what that replaced, and ran the page's
+    // callbacks before the other finished
+    for (const a of liveAnimations) if (a._ended()) dueAnimations.add(a);
     for (const a of [...dueAnimations]) {
       // but a CSS animation's or transition's whose element is in a subtree
       // `content-visibility` skips, which is not updated (CSS Containment
@@ -10072,6 +10077,14 @@ export function installDom(
     _effectChanged(): void {
       this._updateFinished(false, false);
       this._changed();
+    }
+    /** Whether it waits for its end on a timer and is there already, by the
+     *  time its timeline has now. */
+    _ended(): boolean {
+      if (!this._timer) return false;
+      const cur = this._cur();
+      if (cur === null) return false;
+      return this._rate > 0 ? cur >= this._effectEnd() : cur <= 0;
     }
     /** On the document's timeline, a timer at the moment it reaches its
      *  end — or its start, played backwards — after which the next frame
