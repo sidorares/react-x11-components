@@ -102,6 +102,9 @@ test("an init segment says each track's codec, size, timescale and where its edi
     [v.id, v.kind, v.format, v.codec, v.width, v.height, v.timescale, v.shift],
     [1, 'video', 'avc1', 'avc1.4d401f', 640, 360, 15360, FRAME],
   );
+  // an empty edit ahead of it starts it that much later
+  const late = readInit(fmp4Init({ ...VIDEO, delay: 7680 }).subarray(24))!;
+  assert.equal(late.tracks[0].shift, FRAME - 7680);
   // `mehd`, in the movie's ticks
   assert.equal(video.duration, 634_567 / 15360);
   const [a] = readInit(fmp4Init(AUDIO).subarray(24))!.tracks;
@@ -809,6 +812,28 @@ const PLAYER_PAGE =
 
 const events = (doc: { text(id: string): string }) =>
   JSON.parse(doc.text('out') || '[]') as unknown[][];
+
+for (const [late, ready] of [
+  [0.1, 4],
+  [0.8, 4],
+  [3, 1],
+]) {
+  scriptedTest(
+    `a stream whose video starts ${late}s in ${ready > 1 ? 'plays from 0, where it waited for good' : 'has nothing to play at 0'}`,
+    async () => {
+      const doc = await mount(PLAYER_PAGE, {
+        ...FILES,
+        'v-init': fmp4Init({ ...VIDEO, delay: 15360 * late }),
+      });
+      await until(() => events(doc).some((e) => e[0] === 'appended'));
+      await doc.exec('log(["is", v.readyState, v.buffered.start(0)]);');
+      const [, state, start] = events(doc).at(-1)!;
+      assert.ok(Math.abs(Number(start) - late) < 0.05, `${start}`);
+      assert.equal(state, ready);
+      if (ready > 1) await until(() => doc.players.players.length > 0);
+    },
+  );
+}
 
 scriptedTest(
   "a page's MediaSource of H.264 and AAC is handed to the player as it is appended, a playlist over loopback of what the page appended",

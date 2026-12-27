@@ -87,6 +87,22 @@ async function run(body: string, markup = ''): Promise<unknown> {
   return JSON.parse(logs[0]);
 }
 
+test("a text's box is anchored by the text-anchor a rule or its style gives it, as by its attribute", async () => {
+  // mermaid and every chart library measure a label by getBBox, and one a
+  // class centred was measured from its point on
+  const out = (await run(
+    'const box = (id) => { const b = document.getElementById(id).getBBox(); return [Math.round(b.x + b.width / 2), Math.round(b.x + b.width)]; };' +
+      'return ["a", "b", "c", "d"].map(box);',
+    '<style>#b { text-anchor: middle } .e { text-anchor: end }</style>' +
+      '<text id="a" x="100" y="20" text-anchor="middle">label</text>' +
+      '<text id="b" x="100" y="20">label</text>' +
+      '<g class="e"><text id="c" x="100" y="20">label</text></g>' +
+      '<text id="d" x="100" y="20" style="text-anchor: end">label</text>',
+  )) as number[][];
+  assert.deepEqual([out[0][0], out[1][0]], [100, 100], 'about its middle');
+  assert.deepEqual([out[2][1], out[3][1]], [100, 100], 'up to its end');
+});
+
 test("an SVG length in a container's units is of the nearest size container, and setting it writes user units", async () => {
   // CSS Conditional 5, 3.1: they were the viewport's, 400 wide (WPT's
   // container-units-svglength)
@@ -492,7 +508,8 @@ test('a viewBox, a preserveAspectRatio and the enumerations reflect their attrib
     ),
     [
       '0 0 100 50',
-      '0 0 -10 5',
+      // a negative width is no `viewBox`, as Gecko and WebKit have it
+      '0 0 0 0',
       '0 0 0 0',
       '0 0 0 0',
       '8|2',
@@ -555,7 +572,7 @@ test("an element's strings, a marker's orient and a filter's numbers reflect the
       '2|3|57.2958|1rad',
       '2|4|9|10grad',
       '2|0|180|0.5turn',
-      '0|1|0|0',
+      '3|1|0|0',
       '2|1|0|0',
       '0',
       '30',
@@ -682,6 +699,78 @@ test("getComputedStyle answers SVG's properties for every element, from rules, s
       '5%',
       'rgb(0, 0, 0)',
     ],
+  );
+});
+
+test("a drawing's lists, enumerations and owners read as SVG 2 has them, and what a reader's language passes over has no box", async () => {
+  // WPT's svg/struct/systemLanguage-parsing and -matching,
+  // SVGPointList-error-handling, SVGAnimatedEnumeration-SVGMarkerElement,
+  // viewBox-invalid-attribute-baseval, SVGElement.ownerSVGElement-01 and
+  // currentScale-outermost
+  assert.deepEqual(
+    await run(
+      'const tags = (v) => [...make("rect", { systemLanguage: v }).systemLanguage].join("|");' +
+        'const lang = navigator.language; const shown = (el) => el.getBoundingClientRect().width > 0;' +
+        'const box = (v) => { const el = make("rect", { width: 5, height: 5 }); if (v !== null) el.setAttribute("systemLanguage", v); return el; };' +
+        'const points = (v) => { const el = make("polyline", { points: v }); return `${el.points.numberOfItems}:${el.getBBox().width}`; };' +
+        'const sw = make("switch"); const kids = ["x-aa", null, null].map((v) => sw.appendChild(box(v)));' +
+        'const m = make("marker"); m.orientType.baseVal = SVGMarkerElement.SVG_MARKER_ORIENT_AUTO_START_REVERSE;' +
+        'const vb = make("svg", { viewBox: "0 0 -100 50" }).viewBox.baseVal;' +
+        'const held = make("foreignObject").appendChild(document.createElementNS(NS, "svg")); const inner = held.appendChild(document.createElementNS(NS, "rect")); held.currentScale = 3;' +
+        'return [tags("en ,fr,,de"), make("rect", { systemLanguage: "" }).systemLanguage.numberOfItems, make("rect").systemLanguage.numberOfItems,' +
+        ' shown(box(lang)), shown(box("x-aa, " + lang + "-sub")), shown(box("x-aa")), shown(box("")), kids.map(shown).join(),' +
+        ' points("1,1 7,1 4,5 2"), points("bogus 1,1 7,1"), points(",1,1 7,1"), m.orientType.baseVal, m.getAttribute("orient"),' +
+        ' vb.width, vb.height, held.ownerSVGElement, inner.ownerSVGElement === held, held.currentScale];',
+    ),
+    [
+      'en|fr||de',
+      1,
+      0,
+      true,
+      true,
+      false,
+      false,
+      'false,true,false',
+      '3:6',
+      '0:0',
+      '0:0',
+      3,
+      'auto-start-reverse',
+      0,
+      0,
+      null,
+      true,
+      3,
+    ],
+  );
+});
+
+test("a drawing's <a> is a link by XLink's href as well, once its own is gone", async () => {
+  // WPT's svg/linking/reftests/href-a-element-attr-change
+  assert.deepEqual(
+    await run(
+      'const a = svg.querySelector("a"); const r = a.firstElementChild; const now = () => a.matches(":link") + " " + getComputedStyle(r).fill;' +
+        'const out = [now()]; a.removeAttribute("href"); out.push(now()); a.removeAttributeNS("http://www.w3.org/1999/xlink", "href"); out.push(now());' +
+        'return out;',
+      '<style>rect { fill: rgb(255, 0, 0) } a:link rect { fill: rgb(0, 128, 0) }</style>' +
+        '<a href="a.html" xlink:href="b.html"><rect width="5" height="5"/></a>',
+    ),
+    ['true rgb(0, 128, 0)', 'true rgb(0, 128, 0)', 'false rgb(255, 0, 0)'],
+  );
+});
+
+test("a drawing's CSS animations are listed and sought as a box's are", async () => {
+  // no frame of the document's samples a shape, so `getAnimations()` listed
+  // one only where its style had been read (WPT's
+  // clip-path-animation-svg-zoom)
+  assert.deepEqual(
+    await run(
+      'const a = document.getAnimations(); const at = (ms) => { a[0].currentTime = ms; return getComputedStyle(a[0].effect.target).fill; };' +
+        'return [a.length, a[0].animationName, a[0].effect.target.id, a[1].effect.target.id, a[0].playState, at(500), at(250)];',
+      '<style>@keyframes k { from { fill: rgb(0, 0, 0) } to { fill: rgb(200, 100, 0) } } #a, #b { animation: k 1s linear paused }</style>' +
+        '<g id="b"><rect id="a" width="5" height="5"/></g>',
+    ),
+    [2, 'k', 'b', 'a', 'paused', 'rgb(100, 50, 0)', 'rgb(50, 25, 0)'],
   );
 });
 
@@ -1022,6 +1111,28 @@ test("an <svg> a foreignObject holds is an outermost one, placed through the obj
   );
 });
 
+test("what a foreignObject holds is offset from the object's corner, in its user units", async () => {
+  // WPT's svg/extensibility/foreignObject/containing-block: each read 0
+  assert.deepEqual(
+    await run(
+      'const at = (id) => { const e = document.getElementById(id); return [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight, e.clientWidth]; };' +
+        'return [at("a"), at("b"), at("c"), at("d"), document.getElementById("c").offsetParent && document.getElementById("c").offsetParent.id];',
+      '<g transform="scale(2)"><foreignObject id="o" x="10" y="5" width="100" height="100">' +
+        '<div id="a" style="margin:5px;border:1px solid;width:50px;height:20px"></div>' +
+        '<div id="b" style="position:relative;left:6px;width:50px;height:20px"><i id="c" style="position:absolute;left:3px;top:4px;width:5px;height:6px"></i></div>' +
+        '<div id="d" style="position:fixed;left:6px;top:5px;width:50px;height:20px"></div>' +
+        '</foreignObject></g>',
+    ),
+    [
+      [5, 5, 52, 22, 50],
+      [6, 32, 50, 20, 50],
+      [3, 4, 5, 6, 5],
+      [6, 5, 50, 20, 50],
+      'b',
+    ],
+  );
+});
+
 test('a shape in no document has a CTM and a screen CTM of its own transform, each an SVGMatrix', async () => {
   // SVG 2, 8.10: a graphics element's CTM is of the transforms down to
   // it, and one in no document has no viewport above it, so both are its
@@ -1145,6 +1256,121 @@ test("a chart library's page sets its geometry through baseVal and reads it back
   );
 });
 
+test('a computed `d` is absolute, `23.` is no number, and a move alone is a point', async () => {
+  // WPT's svg/path/property/serialization.svg and d-interpolation-*.svg, and
+  // svg/path/parsing's number-error-trailing-decimal, number-exponent and
+  // moveto-absolute; and svg/styling/invalidation/attribute-style-invalidation
+  assert.deepEqual(
+    await run(
+      'const path = (d) => make("path", { d });' +
+        'const d = (text) => { const p = make("path"); p.style.d = text; return [p.style.d, getComputedStyle(p).d].join(" | "); };' +
+        'const out = [d("path(\'m 10 20 q 30 60 40 50 h 5 z l 1 2 a 3 4 0 1 0 5 6\')"), d("path(\'M 0 0 L 23. 4\')"), getComputedStyle(path("m 1 2 l 3 4")).d];' +
+        'const p = make("path"); const a = p.animate([{ d: "path(\'m 0 0 l 10 10\')" }, { d: "path(\'M 20 20 L 40 60\')" }], 1000); a.pause(); a.currentTime = 500; out.push(getComputedStyle(p).d);' +
+        'const arc = make("path").animate([{ d: "path(\'M 0 0 A 1 1 0 1 0 5 5\')" }, { d: "path(\'M 0 0 A 1 1 0 0 1 5 5\')" }], 1000); arc.pause(); arc.currentTime = 250; out.push(getComputedStyle(arc.effect.target).d);' +
+        'const by = make("rect", { "data-w": "7" }); by.style.strokeWidth = "attr(data-w px)"; out.push(getComputedStyle(by).strokeWidth); by.setAttribute("data-w", "9"); out.push(getComputedStyle(by).strokeWidth);' +
+        'const at = (text) => { const q = path(text); const e = q.getPointAtLength(q.getTotalLength()); return [Math.round(e.x), Math.round(e.y)].join(); };' +
+        'out.push(at("M 10,10 L 50,50 L 23.,100"), at("M0 0L15. 20"), at("M0 0 1.5.5"), at("M 1e+2,2e+1"), at("m5-6"), tried(() => at("")), tried(() => at("L 1 2")));' +
+        'return out;',
+    ),
+    [
+      'path("m 10 20 q 30 60 40 50 h 5 Z l 1 2 a 3 4 0 1 0 5 6") | path("M 10 20 Q 40 80 50 70 H 55 Z L 11 22 A 3 4 0 1 0 16 28")',
+      ' | none',
+      'path("M 1 2 L 4 6")',
+      'path("M 10 10 L 25 35")',
+      // a flag between 1 and 0 is set, and an attr() is the attribute's
+      'path("M 0 0 A 1 1 0 1 1 5 5")',
+      '7px',
+      '9px',
+      '50,50',
+      '0,0',
+      '2,1',
+      '100,20',
+      '5,-6',
+      'throws InvalidStateError',
+      'throws InvalidStateError',
+    ],
+  );
+});
+
+test("a drawing's attributes keep SVG's case, for a script, a selector and a copy", async () => {
+  // HTML 13.2.6.1, "adjust SVG attributes": the parser kept them in lower
+  // case, so `getAttribute('viewBox')` was null and `setAttribute` made a
+  // second one beside it (html5lib's tests11, WPT's
+  // repeatcount-attribute-mutation); and a clone of what only its place says
+  // is SVG's was an unknown HTML element
+  assert.deepEqual(
+    await run(
+      'const g = document.getElementById("g"), $ = (q) => document.querySelectorAll(q).length;' +
+        'const r = [g.getAttribute("viewBox"), g.getAttribute("viewbox"), g.getAttributeNames().join()];' +
+        'g.setAttribute("preserveAspectRatio", "none"); g.removeAttribute("viewBox");' +
+        'r.push(g.outerHTML);' +
+        'g.setAttribute("viewBox", "0 0 5 5");' +
+        'r.push($("svg[viewBox]"), $(\'svg[viewBox="0 0 5 5"]\'), $("[viewBox$=\'9 9\']"), getComputedStyle(g).opacity);' +
+        'const c = document.getElementById("a").cloneNode(false), f = document.getElementById("f").cloneNode(true);' +
+        'r.push(c instanceof SVGElement, c.namespaceURI === NS, c.getAttribute("repeatCount"), f.firstElementChild.getAttribute("stdDeviation"));' +
+        'const m = document.getElementById("m"); r.push(m.getAttribute("definitionURL"), document.getElementById("d").getAttribute("viewbox"));' +
+        'return r;',
+      '<style>svg[viewBox$="5 5"] { opacity: 0.5 }</style>' +
+        '<svg id="g" viewBox="0 0 9 9" preserveaspectratio="xMinYMin"></svg>' +
+        '<animate id="a" REPEATCOUNT="2"/><filter id="f"><feGaussianBlur stddeviation="3"/></filter></svg>' +
+        '<math><mi id="m" definitionurl="u" viewbox="1">x</mi></math><div id="d" viewBox="2"></div><svg>',
+    ),
+    [
+      '0 0 9 9',
+      null,
+      'id,viewBox,preserveAspectRatio',
+      '<svg id="g" preserveAspectRatio="none"></svg>',
+      1,
+      1,
+      0,
+      '0.5',
+      true,
+      true,
+      '2',
+      '3',
+      'u',
+      '2',
+    ],
+  );
+});
+
+test("a drawing's <script> is SVG's, and XLink's href stays beside one in no namespace", async () => {
+  // WPT's svg/linking/scripted href-script-element-markup and
+  // xlink-href-compat: a parsed one was an HTMLScriptElement, with no
+  // animated `href`; and an `href` set in no namespace took the place of one
+  // XLink's has with no prefix
+  assert.deepEqual(
+    await run(
+      'const s = document.getElementById("sc"); const X = "http://www.w3.org/1999/xlink";' +
+        'const out = [s instanceof SVGElement, s.constructor.name, s.href.baseVal, [...document.scripts].includes(s), document.querySelector("script#sc") === s, s.type, s.fetchPriority];' +
+        'const a = make("a"); a.setAttributeNS(X, "href", "x"); out.push(a.href.baseVal);' +
+        'a.setAttributeNS(null, "href", "n"); out.push(a.href.baseVal, a.getAttributeNS(X, "href"), a.getAttributeNS(null, "href"), a.attributes.length);' +
+        'a.removeAttributeNS(null, "href"); out.push(a.href.baseVal, a.hasAttributeNS(X, "href"), a.hasAttributeNS(null, "href"));' +
+        'a.removeAttributeNS(X, "href"); out.push(a.href.baseVal, a.attributes.length); return out;',
+      '<script id="sc" type="text/none" href="a.js"></script></svg><svg>',
+    ),
+    [
+      true,
+      'SVGScriptElement',
+      'a.js',
+      false,
+      true,
+      'text/none',
+      'auto',
+      'x',
+      'n',
+      'x',
+      'n',
+      2,
+      'x',
+      true,
+      false,
+      '',
+      0,
+    ],
+  );
+});
+
 test("a shape's box and its used size are the ones its rules, its style and its attributes come to", async () => {
   const out = await run(
     'const at = (id) => document.getElementById(id);' +
@@ -1169,5 +1395,22 @@ test("a shape's box and its used size are the ones its rules, its style and its 
     ['0px', '7px', 'auto'],
     'visiblefill',
     'visiblefill',
+  ]);
+});
+
+test("a shape's side that inherits reads as its parent's, and what a drawing never draws reads as it computes", async () => {
+  // WPT's css-viewport/zoom/svg-computed-style and svg/render/foreignObject-
+  // in-non-rendered-getComputedStyle: each read 0px
+  const out = await run(
+    'const at = (id) => document.getElementById(id);' +
+      'const size = (id) => { const c = getComputedStyle(at(id)); return [c.width, c.height]; };' +
+      'at("r").ownerSVGElement.style.width = "9px";' +
+      'return [size("r"), size("f")];',
+    '<rect id="r" width="200" height="100" style="width: inherit"/>' +
+      '<pattern><foreignObject id="f"></foreignObject></pattern>',
+  );
+  assert.deepEqual(out, [
+    ['9px', '100px'],
+    ['auto', 'auto'],
   ]);
 });

@@ -33,17 +33,19 @@ import type {
 } from '../index.js';
 import { hx } from '../hx.js';
 import { throughWorker, useScripts } from './hook.js';
+import { timedResource } from './scripted.js';
 import type { DomHost, FramePost } from './host.js';
 import { frameSeams } from './runner.js';
 import type { ScriptRunner, ScriptsOptions } from './runner.js';
 import {
   SB_FORMS,
+  SB_NAVIGATION,
   SB_POPUPS,
   SB_PROPAGATES,
   SB_TOP_GESTURE,
 } from './sandbox.js';
 import { frameSessionOf, showBare } from './session.js';
-import { linkOpener, linkTarget, navigableFor } from './target.js';
+import { linkClicked, linkOpener, linkTarget, navigableFor } from './target.js';
 
 const h = React.createElement;
 
@@ -220,10 +222,13 @@ function parentOf(
 const SCROLLED = new WeakMap<Document, { x: number; y: number }>();
 
 /** What keeps a scroll of the pane for the pass that has the extent for it:
- *  the document's element (`HtmlViewNode`), in the pane's logical pixels. */
+ *  the document's element (`HtmlViewNode`), in the pane's logical pixels.
+ *  And where the pane is about to be while one is kept, in its device ones. */
 interface HeldScroll {
   oweScrollReach(x: number): void;
   oweScrollDown(y: number): void;
+  pageScrollX(): number | null;
+  pageScrollY(): number | null;
 }
 
 /** The pane a frame's document scrolls in, read through the members every
@@ -270,6 +275,35 @@ function FrameDocument({
     width: number;
     height: number;
   } | null>(null);
+  /** The document's element, once it is mounted. */
+  const element = (): HeldScroll | null =>
+    (handle.ref as unknown as { current: HeldScroll | null }).current;
+  /** Whether the pane is still to say it is where the frame was before it
+   *  was hidden. */
+  const restoring = useRef(false);
+  /** Scroll the pane, held for the pass that finds how far the document
+   *  reaches, as a page's own is (`scripted`). */
+  const scrollPane = (x: number, y: number): void => {
+    const node = element();
+    node?.oweScrollReach(x);
+    scroller.current?.scrollTo({ x, y });
+    node?.oweScrollDown(y);
+  };
+  /** Where the pane is scrolled to, in CSS pixels, a scroll held for it
+   *  counted where it is about to have it, as the page's own is read. */
+  const scrolledTo = (pane: FramePane): { x: number; y: number } => {
+    const node = element();
+    const drawn = pane.scale || 1;
+    return {
+      x: (node?.pageScrollX() ?? pane.scrollX) / drawn,
+      y: (node?.pageScrollY() ?? pane.scrollY) / drawn,
+    };
+  };
+  /** Keep where the document is scrolled to for the next view of it. */
+  const keepScroll = (): void => {
+    const pane = scroller.current as FramePane | null;
+    if (pane) SCROLLED.set(document, scrolledTo(pane));
+  };
   const host = context.parent.host;
   const outer = context.seams;
   // the frame's own history across the documents it shows, shared by every
@@ -327,18 +361,22 @@ function FrameDocument({
         sized.current = { scale: drawn, width: box.width, height: box.height };
       }
       const zoom = drawn / (pane.root?.scale || drawn);
+      const at = scrolledTo(pane);
       return {
         width: sized.current!.width,
         height: sized.current!.height,
-        scrollX: pane.scrollX / drawn,
-        scrollY: pane.scrollY / drawn,
+        scrollX: at.x,
+        scrollY: at.y,
         zoom,
         dpr: dpr * host.frameZoom(frame),
         left: box.x * zoom,
         top: box.y * zoom,
       };
     },
-    scrollTo: (x, y) => scroller.current?.scrollTo({ x, y }),
+    scrollTo: (x, y) => {
+      restoring.current = false;
+      scrollPane(x, y);
+    },
     // where its `location` goes, its history, its log: the frame's
     // (`frameSeams`)
     ...frameSeams(
@@ -391,18 +429,21 @@ function FrameDocument({
     };
   }, [realm, host, document, handle]);
   // a frame shown again, its `display: none` taken off, is where it was
-  // scrolled to before, held for the pass that finds how far its document
-  // reaches
+  // scrolled to before. Kept as the view goes, and not only as the pane says
+  // it scrolled: what a pass moves the pane by it says a turn later, and
+  // never once it is gone. Hidden in that turn, a frame came back at its
+  // left edge
   useLayoutEffect(() => {
-    const at = undrawn ? undefined : SCROLLED.get(document);
-    const pane = scroller.current;
-    if (!at || !pane) return;
-    const { current: node } = handle.ref as unknown as {
-      current: HeldScroll | null;
+    if (undrawn) return undefined;
+    const at = SCROLLED.get(document);
+    if (at && (at.x || at.y)) {
+      restoring.current = true;
+      scrollPane(at.x, at.y);
+    }
+    return () => {
+      if (!restoring.current) keepScroll();
+      restoring.current = false;
     };
-    node?.oweScrollReach(at.x);
-    pane.scrollTo(at);
-    node?.oweScrollDown(at.y);
   }, [document, undrawn, handle]);
   // a navigated `about:blank` or `srcdoc` has no realm of its own, so
   // nothing calls `arriveAt` for it: the frame's session takes it as the
@@ -454,9 +495,9 @@ function FrameDocument({
     };
   };
   // Where a link or a form in the frame sends what it asks for: the frame,
-  // a frame its target names in the frame's document, a new tab, or the
-  // page — `_top`, and `_parent`, which in a frame in a frame is the frame
-  // around it and is taken for the page here.
+  // a frame its target names in the frame's document or in one around it, a
+  // new tab, the page — `_top` — or, for `_parent`, the frame this one's
+  // document is in, which is the page where that is.
   const send = (
     target: string,
     to: string,
@@ -466,6 +507,20 @@ function FrameDocument({
     referrerPolicy = '',
   ) => {
     const keyword = target.toLowerCase();
+    const own = scripts.runner?.()?.host ?? host;
+    const around = keyword === '_parent' ? host.frameAround(frame) : null;
+    if (around) {
+      if (!(sandbox & SB_NAVIGATION)) {
+        around.host.navigateFrameFrom(
+          around.frame,
+          to,
+          post,
+          referrerPolicy,
+          own.frameSourceOf(document),
+        );
+      }
+      return;
+    }
     if (keyword === '_top' || keyword === '_parent') {
       // a link followed is a gesture
       if (!(sandbox & SB_TOP_GESTURE)) outer.navigate(to, 'here');
@@ -473,6 +528,18 @@ function FrameDocument({
     }
     const where = navigableFor(document, target);
     if (where === 'tab') {
+      if (
+        own.navigateNamedAbove(
+          document,
+          target,
+          to,
+          post,
+          referrerPolicy,
+          sandbox,
+        )
+      ) {
+        return;
+      }
       if (sandbox & SB_POPUPS) return;
       const { noopener, noreferrer } = linkOpener(target, rel);
       const runner = scripts.runner?.();
@@ -491,19 +558,13 @@ function FrameDocument({
       // a link or a form of the document's own goes on as `navigate` does,
       // and is referred from the frame's document
       if (realm) scripts.runner?.()?.abortLoad();
-      const own = scripts.runner?.()?.host;
       host.navigateFrame(
         frame,
         to,
         post,
         referrerPolicy,
         '',
-        own
-          ? {
-              url: own.referrerSourceUrl(),
-              policy: own.documentReferrerPolicy(),
-            }
-          : document,
+        own === host ? document : own.frameSourceOf(document),
       );
     } else if (scripts.navigateFrame) {
       scripts.navigateFrame(where, to, post, referrerPolicy);
@@ -530,8 +591,8 @@ function FrameDocument({
       // among the page's scroll steps' targets
       onScroll: () => {
         if (!undrawn) {
-          const { scrollX, scrollY } = viewportNow.current();
-          SCROLLED.set(document, { x: scrollX, y: scrollY });
+          restoring.current = false;
+          keepScroll();
         }
         if (realm) scripts.scrolled?.();
         else context.parent.frameScrolled(document);
@@ -554,22 +615,36 @@ function FrameDocument({
       // what the frame's document asks for is the frame's: its `Referer`,
       // and for a sandbox no cookie that is the site's alone, where the
       // page's own had the page's
+      // and it is timed on the frame's own timeline
       onResource: (request: ResourceRequest) =>
-        throughWorker(
-          scripts,
+        timedResource(
+          () => {
+            if (!realm) {
+              const { host } = context.parent;
+              return (clock, of) => host.resourceTimed(clock, of, document);
+            }
+            const host = scripts.runner?.()?.host;
+            return host ? (clock, of) => host.resourceTimed(clock, of) : null;
+          },
           asked(request),
-          look.onResource,
-          // a local document of no realm of its own has the policies of the
-          // one it is in (CSP 3, 4.2.1)
-          !realm && /^(about:|blob:|data:)/i.test(url)
-            ? context.parent.host
-            : null,
-        ) as Promise<ResourceResult | null>,
+          (timed) =>
+            throughWorker(
+              scripts,
+              timed,
+              look.onResource,
+              // a local document of no realm of its own has the policies of
+              // the one it is in (CSP 3, 4.2.1)
+              !realm && /^(about:|blob:|data:)/i.test(url)
+                ? context.parent.host
+                : null,
+            ) as Promise<ResourceResult | null>,
+          (element) =>
+            (realm ? scripts.runner?.()?.host : null)?.rendersBlockedBy(
+              element,
+            ) ?? false,
+        ),
       onLink: (href, ev) => {
-        let link = handle.elementAt(ev.x, ev.y);
-        while (link && link.name !== 'a' && link.name !== 'area') {
-          link = link.parent?.type === 'tag' ? (link.parent as Element) : null;
-        }
+        const link = linkClicked(ev, (x, y) => handle.elementAt(x, y));
         send(
           linkTarget(link, document),
           href,
@@ -618,6 +693,10 @@ function FrameDocument({
       // events, which its realm hears at its rendering update, the page's
       // where it has none of its own (`InternalHtmlProps`)
       ...({
+        // its parse waits at each script that blocks it, and constructs the
+        // custom elements its page defined, as a page's does
+        _onParserBlocked: scripts._onParserBlocked,
+        _parserCustom: scripts._parserCustom,
         _sandbox: sandbox,
         _embedderScheme: scheme,
         _preferredScheme: preferred,

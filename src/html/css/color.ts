@@ -1478,10 +1478,12 @@ function topLevelParts(text: string, sep: string): string[] {
   return out;
 }
 
-function mixHue(h1: number, h2: number, t: number, method: string): number {
+/** The two hues a mix runs between, one of them a turn further on where
+ *  `method` goes round that way (CSS Color 4, 12.4). */
+function hueEnds(h1: number, h2: number, method: string): [number, number] {
   // an achromatic side has no hue, and takes the other's
-  if (Number.isNaN(h1)) return Number.isNaN(h2) ? 0 : h2;
-  if (Number.isNaN(h2)) return h1;
+  if (Number.isNaN(h1)) h1 = Number.isNaN(h2) ? 0 : h2;
+  if (Number.isNaN(h2)) return [h1, h1];
   let a = ((h1 % 360) + 360) % 360;
   let b = ((h2 % 360) + 360) % 360;
   const d = b - a;
@@ -1497,7 +1499,42 @@ function mixHue(h1: number, h2: number, t: number, method: string): number {
   } else if (d < -180) {
     b += 360;
   }
+  return [a, b];
+}
+
+function mixHue(h1: number, h2: number, t: number, method: string): number {
+  const [a, b] = hueEnds(h1, h2, method);
   return (((a + (b - a) * t) % 360) + 360) % 360;
+}
+
+/** The hue of a colour in a polar space, NaN for one with no chroma, which
+ *  has none and takes the other's. */
+function hueIn(space: string, c: Triple): number {
+  const grey =
+    space === 'hsl'
+      ? c[1] === 0
+      : space === 'hwb'
+        ? c[1] + c[2] >= 100
+        : c[1] < 1e-4;
+  return grey ? NaN : c[HUE[space]];
+}
+
+/** How far round the hue two colours mixed in `space` by `method` go, in
+ *  degrees: none in a space with no hue. */
+export function hueArc(
+  a: string,
+  b: string,
+  space: string,
+  method: string,
+): number {
+  if (!(space in HUE)) return 0;
+  const x = readRgba(a);
+  const y = readRgba(b);
+  const xs = x && toSpace(space, x.rgb);
+  const ys = y && toSpace(space, y.rgb);
+  if (!xs || !ys) return 0;
+  const [from, to] = hueEnds(hueIn(space, xs), hueIn(space, ys), method);
+  return Math.abs(to - from);
 }
 
 /** Gamma-encoded sRGB into a space a mix can be taken in. */
@@ -2253,19 +2290,7 @@ export function mixIn(
   const out: Triple = [0, 0, 0];
   for (let i = 0; i < 3; i += 1) {
     if (i === hueAt) {
-      // a hue a colour with no chroma has none of, and takes the other's
-      const grey = (c: Triple): boolean =>
-        space === 'hsl'
-          ? c[1] === 0
-          : space === 'hwb'
-            ? c[1] + c[2] >= 100
-            : c[1] < 1e-4;
-      out[i] = mixHue(
-        grey(xs) ? NaN : xs[i],
-        grey(ys) ? NaN : ys[i],
-        t,
-        method,
-      );
+      out[i] = mixHue(hueIn(space, xs), hueIn(space, ys), t, method);
     } else {
       const v = xs[i] * x.a * (1 - t) + ys[i] * y.a * t;
       out[i] = alpha === 0 ? xs[i] * (1 - t) + ys[i] * t : v / alpha;

@@ -123,6 +123,7 @@ import type { FontFaceInit, FontFaceRule } from './css/parse.js';
 import type { ComputedStyle } from './css/style.js';
 import type { ResourceRequest, ResourceResult } from './resources.js';
 import { isWoff2, readWoff2 } from './woff2.js';
+import { hasTable } from './font-tables.js';
 
 /** What the cascade asks of the document's families (`Cascade`). */
 export interface FontFamilies {
@@ -133,6 +134,9 @@ export interface FontFamilies {
   /** A list `map` came to is wanted upright at the regular weight: what a
    *  drawing's rule names for its text, which no computed style holds. */
   want?(mapped: string): void;
+  /** Whether a `font-family` or a `font`, as it is written, may name a
+   *  family of the document's: cheaply, and yes for more than do. */
+  mayName?(written: string): boolean;
 }
 
 /** A `@font-face` rule, and the element whose sheet declared it — the one a
@@ -365,6 +369,17 @@ export class WebFonts implements FontFamilies {
    *  whether it loaded. A face a page's script made is told its own way. */
   faceEvents: ((key: string, ok: boolean | null) => void) | null = null;
 
+  /** Whether the document's policies refuse a font at a URL: one another
+   *  document of the app loaded is then asked for all the same, to be
+   *  refused and told of, where taking it at once passed the policy over. */
+  refuses: ((url: string) => boolean) | null = null;
+
+  /** Whether the document's policies refuse any file a rule names. */
+  private _refused(rule: FontFaceRule): boolean {
+    const { refuses } = this;
+    return !!refuses && rule.sources.some((s) => 'url' in s && refuses(s.url));
+  }
+
   constructor(app: unknown, ask: Ask, changed: () => void, fallback: string) {
     this._app = app !== null && typeof app === 'object' ? app : null;
     this._ask = ask;
@@ -497,8 +512,12 @@ export class WebFonts implements FontFamilies {
             wght: null,
             wdth: null,
           };
-          if (registry?.ready.has(faceKey(face.name, m.rule)))
+          if (
+            registry?.ready.has(faceKey(face.name, m.rule)) &&
+            !this._refused(m.rule)
+          ) {
             arrive(face, registry);
+          }
           group.faces.push(face);
           made.set(m, face);
         }
@@ -517,6 +536,16 @@ export class WebFonts implements FontFamilies {
     // the ranges are new, and so is what they cover
     if (this._text !== null) this._measure(this._text, true);
     this._forget();
+  }
+
+  mayName(written: string): boolean {
+    if (!this._families.size) return false;
+    const text = written.toLowerCase();
+    for (const name of this._families.keys()) {
+      // an escape in it is not read here, and may spell any
+      if (text.includes(name) || text.includes('\\')) return true;
+    }
+    return false;
   }
 
   map(list: string): string {
@@ -1530,7 +1559,8 @@ export class WebFonts implements FontFamilies {
       face.script === undefined
         ? this._ruleTold(face)
         : this._scripted.get(face.script);
-    if (registry.ready.has(key)) {
+    const refused = this._refused(face.rule);
+    if (registry.ready.has(key) && !refused) {
       arrive(face, registry);
       this._arrived.push(face);
       scripted?.started?.();
@@ -1539,7 +1569,7 @@ export class WebFonts implements FontFamilies {
     }
     face.state = 'loading';
     const waiting = registry.pending.get(key);
-    if (waiting) {
+    if (waiting && !refused) {
       scripted?.started?.();
       void waiting.then((ok) => this._settled(face, ok));
       return 'loading';
@@ -1674,6 +1704,14 @@ export class WebFonts implements FontFamilies {
     result: ResourceResult | null,
     url: string,
   ): boolean | Promise<boolean> {
+    // registered already, by a document whose policies let it: this one's
+    // was asked for to be held to its own (`_load`), and came or did not
+    if (this._app) {
+      const { ready } = registryOf(this._app);
+      if (ready.has(faceKey(face.name, face.rule))) {
+        return result?.kind === 'font';
+      }
+    }
     if (this._destroyed || !this._app || result?.kind !== 'font') return false;
     if (!isWoff2(result.bytes)) {
       const refused = this._set(face, result.bytes);
@@ -1740,6 +1778,11 @@ export class WebFonts implements FontFamilies {
   /** A face arrived, or will not. Either way the boxes are built again: an
    *  arrival changes the lists, and a failure has the next face asked for,
    *  by a family that has to be asked again to ask it. */
+  /** Whether the document declares a family of its own. */
+  get any(): boolean {
+    return this._families.size > 0;
+  }
+
   /** Whether a face is on its way: asked for, and not yet registered or
    *  given up on (`HtmlViewNode`'s `onLoaded`). */
   get loading(): boolean {
@@ -2094,6 +2137,8 @@ function emboldened(face: Face, weight: number): boolean {
 interface OpenedFace {
   variationAxes?: Record<string, { min: number; default: number; max: number }>;
   variation?(settings: Record<string, number>): unknown;
+  /** A glyph's outline, which an engine that draws through it fills. */
+  outline?(glyph: number, size: number): unknown;
 }
 
 /** The axes a style moves without naming one: ntk sets `wght` from the
@@ -2113,6 +2158,10 @@ const DRIVEN_AXES = ['wght', 'wdth', 'opsz', 'slnt', 'ital'];
  * so the throw came out of the first layout in the family, at whatever
  * weight was not the file's default.
  *
+ * And a face of CFF outlines is asked for one glyph's, since they are all in
+ * one table: where fontkit cannot decode it, as a small CJK subset fontTools
+ * wrote is, every glyph throws as it is drawn, out of the document's paint.
+ *
  * Only an engine that draws through the face is asked. CoreText and
  * DirectWrite move an axis themselves, and the face react-x11 opens there
  * is fontkit's, for an application to read: what it cannot do says nothing
@@ -2123,6 +2172,8 @@ export function refusal(
   font: OpenedFace,
   family: string,
 ): string | null {
+  const unread = outlinesUnread(font);
+  if (unread !== null && instantiates(app, family)) return unread;
   const axes = font.variationAxes;
   if (!axes || typeof font.variation !== 'function') return null;
   const settings: Record<string, number> = {};
@@ -2140,6 +2191,19 @@ export function refusal(
     return instantiates(app, family)
       ? String((error as Error)?.message ?? error)
       : null;
+  }
+}
+
+/** Why no glyph of a face of CFF outlines can be drawn, or null where its
+ *  first can, or its outlines are of another kind. */
+function outlinesUnread(font: OpenedFace): string | null {
+  if (typeof font.outline !== 'function') return null;
+  if (!hasTable(font, 'CFF ') && !hasTable(font, 'CFF2')) return null;
+  try {
+    font.outline(0, 16);
+    return null;
+  } catch (error) {
+    return String((error as Error)?.message ?? error);
   }
 }
 

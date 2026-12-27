@@ -22,6 +22,7 @@ import { Html } from '../../src/index.js';
 import { HtmlViewNode, restoreAfter, restoreTo } from '../../src/html/node.js';
 import { parseColor } from '../../src/html/css/values.js';
 import type { ComputedStyle } from '../../src/html/css/style.js';
+import type { ResourceRequest } from '../../src/html/resources.js';
 import { SpriteStore } from '../../src/html/surfaces.js';
 import {
   FONTS,
@@ -43,6 +44,7 @@ import {
   svgBytes,
   treeOf,
   view,
+  imagesIn,
 } from './harness.js';
 import type { LaidBox, PaintOp } from './harness.js';
 
@@ -1846,6 +1848,57 @@ metric(
 );
 
 metric(
+  "a mask image is asked for by CORS, and another origin's that does not let the page have it shows nothing",
+  async () => {
+    // CSS Masking 1, 6.1 (WPT's css-masking/mask-image-cors-001): it was
+    // asked for as a background is, and masked whatever its origin said
+    const page = 'https://page.test';
+    const bytes = svgBytes(
+      `<svg ${SVG_NS} width="20" height="20"><rect width="20" height="20"/></svg>`,
+    );
+    const asked: string[] = [];
+    const result = await renderX11(
+      h(
+        'box',
+        { style: { width: 200, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            '<style>body{margin:0;background:#ffffff}div{width:20px;' +
+            'height:20px;background:#ff0000}' +
+            '#own{mask:url(own.svg)}' +
+            '#yes{mask:url(https://other.test/yes.svg)}' +
+            '#no{mask:url(https://other.test/no.svg)}</style>' +
+            '<div id="own"></div><div id="yes"></div><div id="no"></div>',
+          partial: false,
+          baseUrl: `${page}/a.html`,
+          'data-testname': 'doc',
+          onResource: (r: ResourceRequest) => {
+            asked.push(`${r.url} ${r.cors?.mode}`);
+            return {
+              kind: 'image' as const,
+              bytes,
+              headers: r.url.includes('yes')
+                ? [['access-control-allow-origin', page] as [string, string]]
+                : [],
+            };
+          },
+        }),
+      ),
+      { width: 240, height: 100, fonts: FONTS! },
+    );
+    await imagesIn(view(screen.getByTestName('doc') as DrawnNode));
+    assert.deepStrictEqual(asked.sort(), [
+      'https://other.test/no.svg anonymous',
+      'https://other.test/yes.svg anonymous',
+      'https://page.test/own.svg anonymous',
+    ]);
+    await expectPixel(result.ctx, 10, 10, '#ff0000', { message: 'its own' });
+    await expectPixel(result.ctx, 10, 30, '#ff0000', { message: 'let' });
+    await expectPixel(result.ctx, 10, 50, '#ffffff', { message: 'not let' });
+  },
+);
+
+metric(
   'a mask layer of mask-clip no-clip shows what the box holds past its border box',
   async () => {
     // CSS Masking 1, 7.6: no-clip paints the layer as far as the element
@@ -2172,6 +2225,24 @@ metric(
   },
 );
 
+metric('clip cuts a fixed box in the box it cuts', async () => {
+  // CSS 2.1 11.1.2 cuts all an element draws, as Blink and WebKit do: what
+  // is fixed to the viewport in it was drawn whole (WPT's
+  // css-masking/clip/clip-fixed-pos-transform-descendant-001)
+  const { result } = await render(
+    '<style>body{margin:0;background:#ffffff}#clip{position:absolute;' +
+      'width:40px;height:20px;background:#00ff00;' +
+      'clip:rect(0,auto,auto,0)}#fixed{position:fixed;left:0;top:0;' +
+      'width:20px;height:20px;background:#0000ff}#moved{width:20px;' +
+      'height:20px;background:#ff0000;transform:translateY(20px)}</style>' +
+      '<div id="clip"><div id="fixed"><div id="moved"></div></div></div>',
+  );
+  await act();
+  await expectPixel(result.ctx, 10, 10, '#0000ff', { message: 'inside it' });
+  await expectPixel(result.ctx, 30, 10, '#00ff00', { message: 'the box' });
+  await expectPixel(result.ctx, 10, 30, '#ffffff', { message: 'past it' });
+});
+
 metric(
   "an inline box's mask is laid down across its fragments end to end",
   async () => {
@@ -2202,6 +2273,36 @@ metric(
     };
     assert.ok(red(0, 20), 'the first fragment, in the half that shows');
     assert.ok(!red(20, 40), 'the second, in the half that does not');
+  },
+);
+
+metric(
+  "an inline box's mask that clips nothing masks what it holds off its lines",
+  async () => {
+    // CSS Masking 1, 7.6: `no-clip` paints the mask as far as the element
+    // draws, an absolute box in it as much as its text. The box was cut to
+    // the rectangle of the inline box, which has none of its own (WPT's
+    // mask-clip-7)
+    const { result } = await render(
+      '<style>body{margin:0;background:#ffffff}div{padding:10px;' +
+        'font:10px/20px sans-serif}span{position:relative;' +
+        'mask-image:linear-gradient(#000,#000);mask-clip:no-clip}' +
+        'i{display:inline-block;width:20px;height:10px;background:#ff0000}' +
+        'b{position:absolute;left:30px;top:-6px;width:20px;height:32px;' +
+        'background:#ff0000}.cut{mask-clip:border-box}</style>' +
+        '<div><span><i></i><b></b></span></div>' +
+        '<div><span class="cut"><i></i><b></b></span></div>',
+    );
+    await act();
+    const red = async (x: number, y: number) => {
+      const [r, g] = await pixelAt(result.ctx, x, y);
+      return r > 200 && g < 60;
+    };
+    assert.ok(await red(20, 20), 'what is on its line');
+    assert.ok(await red(50, 20), 'and beside it');
+    assert.ok(await red(50, 8), 'and above it');
+    assert.ok(await red(20, 60), 'the line of one cut to its border box');
+    assert.ok(!(await red(50, 60)), 'and nothing past that');
   },
 );
 

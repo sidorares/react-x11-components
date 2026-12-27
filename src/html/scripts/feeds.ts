@@ -77,6 +77,8 @@ const MOST_FAILURES = 3;
  *  for a session to start there: a stream's first frame is often a frame or
  *  two in. */
 const START_SLACK = 0.5;
+/** And from its beginning, as `mse.ts`'s `START_GAP` has it play. */
+const START_GAP = 1;
 
 type Kind = 'video' | 'audio';
 
@@ -793,6 +795,7 @@ export class Feed {
   private _start(time: number): void {
     const video = this._track('video');
     const audio = this._track('audio');
+    const slack = time < 0.0005 ? START_GAP : START_SLACK;
     let origin: number;
     let decodeOrigin: number;
     if (video) {
@@ -808,7 +811,7 @@ export class Feed {
         }
         if (
           f.pts > time &&
-          f.pts <= time + START_SLACK &&
+          f.pts <= time + slack &&
           (at < 0 || f.pts < frames[at].pts)
         ) {
           at = i;
@@ -827,8 +830,7 @@ export class Feed {
       const f =
         audio.frames.find(
           (g) => g.pts <= time + 0.0005 && time < g.pts + g.duration,
-        ) ??
-        audio.frames.find((g) => g.pts > time && g.pts <= time + START_SLACK);
+        ) ?? audio.frames.find((g) => g.pts > time && g.pts <= time + slack);
       if (!f) return;
       origin = f.pts;
       decodeOrigin = f.pts;

@@ -67,7 +67,9 @@ import type {
   HtmlCacheAsk,
   HtmlCacheStore,
 } from '../cache-storage.js';
+import { MemoryIndexedDB } from './idb-memory.js';
 import { defaultStorage } from '../storage.js';
+import type { HtmlIndexedDB } from '../storage.js';
 import type { CookieListItem } from '../cookies.js';
 
 declare const URL: UrlClass;
@@ -177,6 +179,9 @@ export interface ServiceClientSeams {
     mayIsolate?: boolean;
   };
   caches(origin: string, ask: HtmlCacheAsk): HtmlCacheAnswer;
+  /** Where its host keeps IndexedDB databases past the document, or null
+   *  for nowhere. */
+  databases?(): HtmlIndexedDB | null;
   /** A blob URL its realm made, for a worker of its origin that reads it. */
   blob?(url: string): { type: string; base64: string } | null;
   /** Whether its policies let a module service worker it registers import
@@ -393,9 +398,18 @@ export class ServiceClient {
     private readonly _registry: ServiceWorkerRegistry,
     readonly id: string,
     readonly seams: ServiceClientSeams,
+    /** The client that made it: a worker's document, a frame's page. */
+    readonly creator: ServiceClient | null = null,
   ) {}
   get url(): string {
     return this.seams.url();
+  }
+  /** The address a scope is matched against: its own, or its creator's where
+   *  that is no registration's to hold, as a worker's made of a blob URL is
+   *  not, so that a claim reaches such a worker as every browser's does. */
+  get scopeUrl(): string {
+    const { url } = this;
+    return /^https?:/i.test(url) ? url : (this.creator?.scopeUrl ?? url);
   }
   get origin(): string {
     return this.seams.origin?.() ?? originOf(this.seams.url());
@@ -417,8 +431,10 @@ export class ServiceClient {
   fetch(
     request: HtmlServiceWorkerRequest,
     signal: AbortSignalLike,
+    /** Whether it is the script of the worker this is the client for. */
+    own = false,
   ): Promise<FetchResponse | null> {
-    return this._registry.subresource(this, request, signal);
+    return this._registry.subresource(this, request, signal, own);
   }
   /** A subresource `<Html>` asked for, as it takes one back: undefined where
    *  the network is to answer, and null for nothing there. `cors` is the
@@ -538,6 +554,12 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
   /** The memory `caches` where no client's host hands a store. */
   private _ownCaches: HtmlCacheStore | null = null;
 
+  /** Where a worker's IndexedDB databases are kept: where the host of the
+   *  client that came last keeps its own, which is the origin's store, or a
+   *  memory the workers have to themselves where none keeps any past its
+   *  document. */
+  private _databases: HtmlIndexedDB | null = null;
+
   constructor(private readonly _keeper: HtmlServiceWorkers) {}
 
   // --- clients ---------------------------------------------------------------
@@ -557,9 +579,10 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     const key = url.split('#')[0];
     const reserved = this._reserved.get(key);
     if (reserved) this._reserved.delete(key);
-    const client = new ServiceClient(this, reserved ?? uuid(), seams);
+    const client = new ServiceClient(this, reserved ?? uuid(), seams, parent);
     this._clients.set(client.id, client);
     this._latest = client;
+    this._databases = seams.databases?.() ?? this._databases;
     if (!/^https?:/i.test(url)) client.controller = parent?.controller ?? null;
     else if (!this._keeper.bypassing.delete(key)) {
       client.controller = this._match(url, client.key)?.active ?? null;
@@ -887,6 +910,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       script: (id, url, type) => this._importScript(id, url, type),
       exited: (id) => this._threadGone(id),
       caches: (origin, ask) => Promise.resolve(this.caches(origin, ask)),
+      databases: () => (this._databases ??= new MemoryIndexedDB()),
       cookie: (thread, op, url, arg) => this._cookie(thread, op, url, arg),
       // a blob URL one of its origin's clients made: the store is the
       // agent's, and a worker has no page of its own to ask (File API 8.3)
@@ -1394,6 +1418,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         true,
         undefined,
         job.referrer,
+        job.kind === 'update',
       );
     } catch (error) {
       if (job.kind === 'register') this._dropEmpty(registration);
@@ -1468,6 +1493,8 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     module?: ValueModule,
     /** The job's referrer, for its main script. */
     referrer?: string,
+    /** That the job is an update's and no `register()`'s. */
+    updating = false,
   ): Promise<
     HtmlServiceWorkerScript & {
       referrerPolicy: string;
@@ -1542,11 +1569,14 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       );
     }
     // the main script's alone: what it imports may be redirected, whatever
-    // its scope (WPT's registration-scope-module-static-import)
+    // its scope (WPT's registration-scope-module-static-import). A
+    // `register()` is refused by a `SecurityError`, and an update fails as
+    // any script that did not come does (WPT's registration-security-error
+    // and update)
     if (main && response.redirected) {
       throw new JobError(
-        'SecurityError',
-        `Failed to register a ServiceWorker for scope ('${registration.scope}') with script ('${url}'): The script resource is behind a redirect, which is disallowed.`,
+        updating ? 'TypeError' : 'SecurityError',
+        `Failed to ${updating ? 'update' : 'register'} a ServiceWorker for scope ('${registration.scope}') with script ('${url}'): The script resource is behind a redirect, which is disallowed.`,
       );
     }
     if (response.status < 200 || response.status > 299) {
@@ -1704,7 +1734,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
    *  has an active worker. */
   private _ready(client: ServiceClient): void {
     if (client.readyAsked === null) return;
-    const registration = this._match(client.url, client.key);
+    const registration = this._match(client.scopeUrl, client.key);
     if (!registration?.active) return;
     const n = client.readyAsked;
     client.readyAsked = null;
@@ -1809,19 +1839,23 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     return answered;
   }
 
-  /** A subresource of a controlled client. */
+  /** A subresource of a controlled client, or a worker's own script
+   *  (`own`): that is its creator's request, and the worker is the client it
+   *  results in (Service Workers 1, "Handle Fetch", its reserved client). */
   subresource(
     client: ServiceClient,
     request: HtmlServiceWorkerRequest,
     signal: AbortSignalLike,
+    own = false,
   ): Promise<FetchResponse | null> {
     const version = client.controller;
     if (!version) return Promise.resolve(null);
+    const creator = own ? client.creator : null;
     return this._dispatch(
       version,
-      { ...request, clientId: client.id },
+      { ...request, clientId: (creator ?? client).id },
       signal,
-      '',
+      creator ? client.id : '',
       false,
     );
   }
@@ -2557,7 +2591,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           if (
             client.key === registration.key &&
             client.controller !== version &&
-            this._match(client.url, client.key) === registration
+            this._match(client.scopeUrl, client.key) === registration
           ) {
             this._evicted(client);
           }
@@ -2565,7 +2599,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         for (const client of reachable()) {
           if (
             client.controller !== version &&
-            this._match(client.url, client.key) === registration
+            this._match(client.scopeUrl, client.key) === registration
           ) {
             const was = client.controller?.registration;
             this._control(client, version);
@@ -2659,7 +2693,13 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           // where an opaque redirect goes, which only the host says
           // (`DomHost._heldHead`)
           ...(head.location !== undefined
-            ? { location: head.location, redirectStatus: head.redirectStatus }
+            ? {
+                location: head.location,
+                redirectStatus: head.redirectStatus,
+                ...(head.redirectPolicy && {
+                  redirectPolicy: head.redirectPolicy,
+                }),
+              }
             : {}),
           // an opaque answer a ranged request had (`DomHost._heldHead`)
           ...(head.type === 'opaque' && head.rangeRequested
@@ -2778,6 +2818,7 @@ type FetchSaid =
         type: string;
         location?: string | null;
         redirectStatus?: number;
+        redirectPolicy?: string;
         rangeRequested?: boolean;
       };
       base64?: string;

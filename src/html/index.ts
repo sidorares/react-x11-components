@@ -113,7 +113,7 @@ import type { ControlRect } from './controls.js';
 import type { ElementScroll } from './layout/scroll.js';
 import type { FieldSelection, FormSubmission, SubmittedEntry } from './form.js';
 import type { HtmlFile, HtmlPickFiles } from './files.js';
-import { madeUpByCore, useForms } from './widgets.js';
+import { CLICK_SLOP, madeUpByCore, useForms } from './widgets.js';
 import { useVideos } from './videos.js';
 import { useSounds } from './sounds.js';
 import type { MediaState } from './media.js';
@@ -132,6 +132,7 @@ import {
   SB_ORIGIN,
   SB_POPUPS,
   SB_PROPAGATES,
+  SB_SCRIPTS,
   sandboxOfPolicy,
 } from './scripts/sandbox.js';
 import { linkTarget, navigableFor } from './scripts/target.js';
@@ -147,7 +148,7 @@ import type {
 } from './scripts/scripted.js';
 import type { HandleInternals } from './scripts/host.js';
 import type { MarginLength } from './paint.js';
-import { useParsedOnceLaidOut } from './parsed.js';
+import { useParsedOnceLaidOut, type ImageOutcome } from './parsed.js';
 import type { ResourceRequest, ResourceResult } from './resources.js';
 
 export {
@@ -386,6 +387,18 @@ export type { CoreMediaOptions } from './core-media.js';
 export { gpuWebGL } from './webgl.js';
 export { dawnWebGPU } from './webgpu.js';
 export type { HtmlWebGPU } from './webgpu.js';
+export type {
+  HtmlWebNN,
+  HtmlWebNNContext,
+  HtmlWebNNContextOptions,
+  HtmlWebNNGraph,
+  HtmlWebNNGraphDescription,
+  HtmlWebNNOperand,
+  HtmlWebNNOperator,
+  WebNNDescriptor,
+  WebNNOptions,
+  WebNNSupport,
+} from './webnn.js';
 export type {
   HtmlGLCommand,
   HtmlGLContext,
@@ -1295,6 +1308,13 @@ export interface HtmlHandle {
    * widget that scrolls is mounted for it.
    */
   scrollControl(element: Element, x?: number, y?: number): boolean;
+  /**
+   * How far a text field has scrolled what it holds, as a page's
+   * `scrollLeft` and `scrollTop` read it: from where its text starts, and
+   * negative where that runs left or up the page. An unfocused field of one
+   * line shows its start. Null for what is no text field, or has no widget.
+   */
+  controlScroll(element: Element): { x: number; y: number } | null;
   /** What another application is dragging over the document, for a host
    *  that takes drops for it, as one of a `<Frame>` pane does: whether what
    *  is under it takes the drop. A drag from another application reaches the
@@ -1429,8 +1449,9 @@ function useCodeFamily(source: string, family: string): string | null {
 // --- the component ----------------------------------------------------------
 
 /** The elements a `referrerpolicy` attribute says the referrer of what
- *  they load for (HTML 2.5.5): an image's, a script's and a link's. */
-const REFERRING = new Set(['img', 'script', 'link']);
+ *  they load for (HTML 2.5.5): an image's, a script's and a link's, and a
+ *  drawing's `<image>`'s (SVG 2, 12.3). */
+const REFERRING = new Set(['img', 'image', 'script', 'link']);
 
 /**
  * A rendered HTML document. Text selects across the whole of it — mouse
@@ -1832,8 +1853,9 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
   // a `<link>`'s sheet applied, or not to be had, and what an `<img>` came
   // to: told as the page's `load` or `error` at the element, after the fact
   const handleSheet = React.useCallback(
-    (element: Element, outcome: 'load' | 'error') =>
-      void fireDomEvent(onDomEvent, outcome, element),
+    (element: Element, outcome: ImageOutcome) => {
+      if (outcome !== 'none') void fireDomEvent(onDomEvent, outcome, element);
+    },
     [onDomEvent],
   );
 
@@ -1843,7 +1865,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
   const imageToldRef = React.useRef(imageTold);
   imageToldRef.current = imageTold;
   const handleImage = React.useCallback(
-    (element: Element, outcome: 'load' | 'error') => {
+    (element: Element, outcome: ImageOutcome) => {
       const told = imageToldRef.current;
       if (told) lifecycle.imageHeld(told, element, outcome);
     },
@@ -1899,6 +1921,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     canvasOpaque: props.canvasOpaque,
     canvasLayer: props.canvasLayer,
     framed: props._framed,
+    canvasFallback: !!(sandbox & SB_SCRIPTS),
     domRevision,
     animate,
     reducedMotion,
@@ -2159,8 +2182,9 @@ export function makeHtmlHandle(
       force();
     },
     elementAt: (x: number, y: number) =>
-      (nodeRef.current?.settle(), nodeRef.current?.elementAtPoint(x, y)) ??
-      null,
+      (nodeRef.current?.settle(),
+      nodeRef.current?.scrollBarOwnerAt(x, y) ??
+        nodeRef.current?.elementAtPoint(x, y)) ?? null,
     hrefAt: (x: number, y: number) =>
       nodeRef.current?.hrefAtPoint(x, y) ?? null,
     elementRect: (element: Element) =>
@@ -2171,9 +2195,13 @@ export function makeHtmlHandle(
     accessibility: (element: Element) =>
       nodeRef.current?.accessibility(element) ?? null,
     askImage: (element) => nodeRef.current?.askImage(element),
+    imageLoadingChanged: (element) =>
+      nodeRef.current?.imageLoadingChanged(element),
     imageSelected: (element) => nodeRef.current?.imageSelected(element) ?? '',
-    imagePixels: (element, wide) =>
-      nodeRef.current?.imagePixels(element, wide) ?? null,
+    imagePixels: (element, wide, unstyled) =>
+      nodeRef.current?.imagePixels(element, wide, unstyled) ?? null,
+    imagePixelsAt: (element, width, height) =>
+      nodeRef.current?.imagePixelsAt(element, width, height) ?? null,
     sheetResponse: (element) => nodeRef.current?.sheetResponse(element) ?? null,
     imageState: (element) =>
       nodeRef.current?.imageState(element) ?? {
@@ -2243,6 +2271,7 @@ export function makeHtmlHandle(
     contentCandidates: () => nodeRef.current?.contentCandidates() ?? [],
     contentKey: () => nodeRef.current?.contentKey() ?? '',
     layoutPending: () => nodeRef.current?.layoutPending() ?? false,
+    barRoom: (element: Element) => nodeRef.current?.barRoomOf(element) ?? null,
     effectiveZoom: (element: Element) =>
       nodeRef.current?.effectiveZoomOf(element) ?? 1,
     pointerElement: () => nodeRef.current?.pointerElement() ?? null,
@@ -2258,6 +2287,7 @@ export function makeHtmlHandle(
     selectionKey: () => nodeRef.current?.selectionKey() ?? '',
     hoverAgain: () => nodeRef.current?.hoverAgain(),
     fragmentShown: (url: string) => nodeRef.current?.fragmentShown(url),
+    addressMoved: (url: string) => nodeRef.current?.addressMoved(url),
     canvasSeen: () => nodeRef.current?.canvasSeen(),
     hoverOn: (element) => nodeRef.current?.hoverOn(element),
     pointIn: (how, element, x, y) =>
@@ -2269,10 +2299,17 @@ export function makeHtmlHandle(
       root: Element | null,
       margin: readonly MarginLength[] | null,
     ) => nodeRef.current?.intersectionsOf(elements, root, margin) ?? null,
-    viewless: (document, size, baseUrl, charset) => {
+    viewless: (document, size, baseUrl, charset, frame, canvasFallback) => {
       const page = nodeRef.current;
       if (!page) return null;
-      const node = page.viewlessOf(document, size, baseUrl, charset);
+      const node = page.viewlessOf(
+        document,
+        size,
+        baseUrl,
+        charset,
+        frame,
+        canvasFallback,
+      );
       return makeHtmlHandle({ current: node }, () => {});
     },
     textPointAt: (x: number, y: number) =>
@@ -2326,6 +2363,8 @@ export function makeHtmlHandle(
       nodeRef.current?.viewportBarRoom() ?? { width: 0, height: 0 },
     requestResize: () => nodeRef.current?.requestResize() ?? false,
     interrupted: () => nodeRef.current?.interrupted(),
+    animatedAround: (element) =>
+      nodeRef.current?.animatedAround(element) ?? null,
     cssAnimations: (element, subtree) =>
       nodeRef.current?.cssAnimationsOf(element, subtree) ?? [],
     cssTransitions: (element, subtree) =>
@@ -2439,6 +2478,7 @@ export function makeHtmlHandle(
     svgMeasure: () => nodeRef.current?.svgMeasure() ?? null,
     svgComputed: (el: Element) => nodeRef.current?.svgComputed(el) ?? null,
     canvasText: () => nodeRef.current?.canvasText() ?? null,
+    systemColors: () => nodeRef.current?.systemColors(),
     foreignRect: (element) => nodeRef.current?.foreignRect(element) ?? null,
     mediaEnvironment: () => nodeRef.current?.mediaEnvironment() ?? '',
     pictureOf: (element: Element) =>
@@ -2497,6 +2537,8 @@ export function makeHtmlHandle(
       }) ?? false,
     scrollControl: (element: Element, x?: number, y?: number) =>
       nodeRef.current?.interactive?.scrollControl?.(element, x, y) ?? false,
+    controlScroll: (element: Element) =>
+      nodeRef.current?.controlScroll(element) ?? null,
     showPicker: (element: Element) =>
       nodeRef.current?.interactive?.showPicker(element) ?? false,
     hidePickers: () => nodeRef.current?.interactive?.hidePickers?.(),
@@ -2694,6 +2736,7 @@ function documentInteraction(
       live.current?.forms.setSelection(el, selection) ?? false,
     scrollControl: (el, x, y) =>
       live.current?.forms.scrollField(el, x, y) ?? false,
+    controlScrolled: (el) => live.current?.forms.scrolled(el) ?? null,
     showPicker: (el) => live.current?.forms.showPicker(el) ?? false,
     hidePickers: () => live.current?.forms.hidePickers(),
     download: (request) => {
@@ -2739,18 +2782,14 @@ function documentInteraction(
         // what had it hears it go now, so that its getting it back when
         // the dialog closes, in the same task, is news to it
         now.forms.letGo();
-        now.forms.focused(el, true);
-        now.forms.owe(el);
-        now.stops.hold();
+        if (now.forms.focusedOwed(el)) now.stops.hold();
         return true;
       }
       return took;
     },
     told: (el) => {
       const now = live.current;
-      now?.forms.focused(el, true);
-      now?.forms.owe(el);
-      now?.stops.hold();
+      if (now?.forms.focusedOwed(el)) now.stops.hold();
     },
     settleFocus: () => {
       const now = live.current;
@@ -2763,7 +2802,13 @@ function documentInteraction(
       // and core's, where a widget or a stop of it still has it: its blur
       // finds nothing holding the element, and tells nothing
       const node = focusedNode(view.current);
-      if (node && owner(node) === el) node.blur();
+      if (node && owner(node) === el) {
+        node.blur();
+        // and the document keeps the keys, as after a `blur()`: Tab goes on
+        // from where the element stood, where core's own started again at
+        // the window's first stop
+        now?.stops.hold();
+      }
     },
     blur: () => {
       const now = live.current;
@@ -2904,11 +2949,16 @@ function useDocumentEvents(
    *  starts again with a button (UI Events 3.5). */
   const countFrom = React.useRef(0);
   const lastButton = React.useRef(0);
+  /** Where the last press was, while the pointer has stayed there: a press
+   *  dragged away was no click, and the next is a first one. */
+  const stayedAt = React.useRef<{ x: number; y: number } | null>(null);
   /** The keys down, which a press of one again is the repeat of. */
   const keysDown = React.useRef(new Set<number>());
   /** Whether the press was on a scroll container's bar: no click, no
    *  link, no event of the page's comes of it. */
   const barPress = React.useRef(false);
+  /** The scroller the bar being pressed is of. */
+  const barOwner = React.useRef<Element | null>(null);
   /** The finger down, where the backend says a press is one: where it
    *  was, the last few points it went through, `[ms, x, y]`, for its speed
    *  as it lets go, whether it has become a pan — which no click, no
@@ -2921,8 +2971,12 @@ function useDocumentEvents(
     samples: [number, number, number][];
     panning: boolean;
     held?: boolean;
+    /** Whether it pans nothing, there being nothing that can go that way:
+     *  its pointer is cancelled, and its touch told to its end. */
+    still?: boolean;
   } | null>(null);
-  /** Whether the last press was a finger's that panned. */
+  /** Whether the last press was a finger's that panned, or that went as far
+   *  and was the page's: neither is a tap. */
   const panned = React.useRef(false);
   const fire = (
     type: HtmlDomEventType,
@@ -3164,6 +3218,11 @@ function useDocumentEvents(
     const last = f.samples[f.samples.length - 1];
     f.samples.push([nowMs(), ev.x, ev.y]);
     if (f.samples.length > 8) f.samples.shift();
+    if (f.still) {
+      const target = pressed.current;
+      if (onDomEvent && target) fire('touchmove', target, mouse(ev));
+      return true;
+    }
     if (!f.panning) {
       if (f.held) return false;
       if (Math.hypot(ev.x - f.x, ev.y - f.y) < TOUCH_SLOP_PX) return false;
@@ -3176,7 +3235,20 @@ function useDocumentEvents(
         return false;
       }
       // the whole way from the press, as the content follows the finger
-      if (!node.touchPan(ev.x - f.x, ev.y - f.y)) return false;
+      const pans = node.touchPan(ev.x - f.x, ev.y - f.y);
+      if (!pans) {
+        f.held = true;
+        return false;
+      }
+      // a pan of nothing, where nothing can scroll that way: the pointer is
+      // the browser's all the same, and the touch goes on being told
+      if (pans === 'still') {
+        f.still = true;
+        if (onDomEvent && target) {
+          fire('pointercancel', target, { ...mouse(ev), touchGoesOn: true });
+        }
+        return true;
+      }
       f.panning = true;
       if (onDomEvent && target) fire('pointercancel', target, mouse(ev));
       return true;
@@ -3210,14 +3282,22 @@ function useDocumentEvents(
         ? { x: ev.x, y: ev.y, samples: [[nowMs(), ev.x, ev.y]], panning: false }
         : null;
       if (finger.current) view.current?.touchStart(ev.x, ev.y);
-      // a press on a scroll container's bar is the bar's (`defaultMouseDown`)
+      // a press on a scroll container's bar is the bar's (`defaultMouseDown`),
+      // but for a finger's, which goes to what the bar is drawn over
       const node = view.current;
       if (
         node &&
+        !finger.current &&
         ev.target === (node as unknown) &&
         node.scrollBarAt(ev.x, ev.y)
       ) {
         barPress.current = true;
+        // a page hears it pressed at the scroller, which keeps nothing from
+        // scrolling (WPT's pointerevent_mouse-pointer-on-scrollbar)
+        barOwner.current = node.scrollBarOwnerAt(ev.x, ev.y);
+        if (barOwner.current && onDomEvent) {
+          fire('mousedown', barOwner.current, mouse(ev));
+        }
         return;
       }
       barPress.current = false;
@@ -3231,15 +3311,18 @@ function useDocumentEvents(
       // of a held Space as it activates the control (its
       // `synthesizeClick`), which leaves the key's `:active` as it is
       if (!keyActive.current) node?.setActive(target);
+      if (ev.button !== lastButton.current || !stayedAt.current) {
+        countFrom.current = ev.detail - 1;
+      } else if (ev.detail === 1) countFrom.current = 0;
+      lastButton.current = ev.button;
+      stayedAt.current = { x: ev.x, y: ev.y };
+      if (node) node.pressesBefore = countFrom.current;
       if (!onDomEvent) return;
       if (!target) return;
       pressed.current = target;
       pressPoint.current =
         ev.target === (node as unknown) ? { x: ev.x, y: ev.y } : null;
       pressedBy.current.set(ev.button, target);
-      if (ev.button !== lastButton.current) countFrom.current = ev.detail - 1;
-      else if (ev.detail === 1) countFrom.current = 0;
-      lastButton.current = ev.button;
       // a press on what the document draws holds the pointer until its
       // release, wherever that is: a stroke dragged off the window ends
       if (ev.target === (node as unknown)) ev.capturePointer?.();
@@ -3256,7 +3339,11 @@ function useDocumentEvents(
         ev.button === 1 &&
         !finger.current &&
         ev.target === (node as unknown) &&
-        node?.startsSelectionAt(ev.x, ev.y) &&
+        node?.startsSelectionAt(
+          ev.x,
+          ev.y,
+          ev.detail - countFrom.current > 1,
+        ) &&
         !fire('selectstart', target, modifiersOf(ev))
       ) {
         node.selectsNothing();
@@ -3294,8 +3381,16 @@ function useDocumentEvents(
           panned.current = true;
           return;
         }
+        // nor is a finger that went past the slop a tap, whoever kept it
+        // from panning: its release clicks nothing
+        if (f.held || f.still) panned.current = true;
       }
-      if (barPress.current) return;
+      if (barPress.current) {
+        const owner = barOwner.current;
+        barOwner.current = null;
+        if (owner && onDomEvent) fire('mouseup', owner, mouse(ev));
+        return;
+      }
       if (!onDomEvent) return;
       const target = pointedAt(ev) ?? (pressed.current && offDocument());
       if (!target) return;
@@ -3303,7 +3398,11 @@ function useDocumentEvents(
       const pseudo = pseudoAt(ev, target);
       releasedPseudo.current = pseudo;
       // nothing to keep from happening: a cancelled release still clicks
-      fire('mouseup', target, { ...mouse(ev), pseudo });
+      fire('mouseup', target, {
+        ...mouse(ev),
+        pseudo,
+        ...(panned.current && { swiped: true }),
+      });
     },
     onKeyDownCapture: (ev: X11KeyboardEvent<DrawnNode>) => {
       view.current?.noteInput();
@@ -3328,6 +3427,10 @@ function useDocumentEvents(
     onCompositionEndCapture: composition('compositionend'),
     onMouseMoveCapture: (ev: X11MouseEvent<DrawnNode>) => {
       const node = view.current;
+      const stayed = stayedAt.current;
+      if (stayed && Math.hypot(ev.x - stayed.x, ev.y - stayed.y) > CLICK_SLOP) {
+        stayedAt.current = null;
+      }
       if (finger.current && fingerMoved(ev)) return;
       node?.notePointer(ev.x, ev.y);
       // over what the document draws, `:hover` moves before the page hears
@@ -3484,7 +3587,9 @@ function useDocumentEvents(
       if (pressed.current === down) pressed.current = null;
       released.current = null;
       if (!onDomEvent || !down || !up) return true;
-      const target = sharedAncestor(down, up);
+      // a tap clicks what is under it as it ends, whatever the press
+      // listeners did with what it went down on, as every engine has it
+      const target = isTouch(ev) ? up : sharedAncestor(down, up);
       if (!target) return true;
       // the others' click is a click of no default (UI Events 3.5), which
       // a disabled control hears too, as in every engine
