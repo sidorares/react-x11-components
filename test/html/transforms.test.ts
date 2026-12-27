@@ -31,6 +31,8 @@ import {
   rotate4,
   scale4,
 } from '../../src/html/css/transform3d.js';
+import { paintOrder } from '../../src/html/layout/planes.js';
+import type { Corner, Plane } from '../../src/html/layout/planes.js';
 import { Html } from '../../src/index.js';
 import { SpriteStore } from '../../src/html/surfaces.js';
 import {
@@ -1003,6 +1005,41 @@ metric(
       }
     }
     assert.strictEqual(blue, 40 * 40, 'the square, whole, on the grid');
+  },
+);
+
+metric(
+  'the shift a transform comes to is drawn as it is, and not to a whole pixel with the corner of its box',
+  async () => {
+    // the same turn, about an origin off the plane and between two shifts
+    // (WPT's transform3d-translatez-001 and transform3d-translate3d-001)
+    const box = (style: string, around = '') =>
+      `<div style="height:80px;${around}"><div style="width:40px;` +
+      `height:40px;background:#0000ff;color:#ff0000;${style}">Tx</div></div>`;
+    for (const around of ['', 'perspective:1000px;perspective-origin:0 0']) {
+      const { result } = await render(
+        PAGE +
+          box(
+            'transform:translate3d(10px,30px,-10px) rotateX(45deg) ' +
+              'translate3d(-10px,-30px,10px);transform-origin:0 0 0',
+            around,
+          ) +
+          box(
+            'transform:rotateX(45deg);transform-origin:10px 30px -10px',
+            around,
+          ),
+      );
+      await act();
+      const region = { x: 0, y: 0, width: 60, height: 80 };
+      const one = await pixelsIn(result.ctx, region);
+      const two = await pixelsIn(result.ctx, { ...region, y: 80 });
+      let off = 0;
+      for (let i = 0; i < one.length; i += 1) {
+        off = Math.max(off, Math.abs(one[i] - two[i]));
+      }
+      assert.ok(off <= 1, `${off} levels apart, ${around || 'flat'}`);
+      cleanup();
+    }
   },
 );
 
@@ -2087,6 +2124,126 @@ metric(
     });
   },
 );
+
+metric(
+  'planes of a 3D rendering context that cross are split where they do, three that go round are each over the next, and two in one plane keep their order',
+  async () => {
+    // WPT's css-transform-3d-transform-style, ttwf-css-3d-polygon-cycle and
+    // transform3d-sorting-006
+    const { result, node } = await render(
+      PAGE +
+        '<style>.s{width:100px;height:40px}.a{position:absolute}' +
+        '.c{position:relative;height:60px;transform-style:preserve-3d}' +
+        '</style>' +
+        // blue turned toward the viewer on the right, red on the left
+        '<div class="c"><div class="s a" style="background:#0000ff;' +
+        'transform:rotateY(-60deg)"></div><div class="s a" style="' +
+        'background:#ff0000;transform:rotateY(60deg)"></div></div>' +
+        // red over green over blue over red, none of which cross
+        '<div class="c" style="height:120px">' +
+        '<div class="a" style="background:#ff0000;width:100px;height:20px;' +
+        'transform:rotateY(20deg)"></div>' +
+        '<div class="a" style="background:#00ff00;width:20px;height:100px;' +
+        'transform:rotateX(20deg)"></div>' +
+        '<div class="a" style="background:#0000ff;width:20px;height:100px;' +
+        'transform:rotate(45deg) translate(25px,-25px) rotateX(-20deg)">' +
+        '</div></div>' +
+        // the first of two in one turned plane has its middle nearer
+        '<div class="c" style="transform:rotateY(-30deg);width:100px">' +
+        '<div class="s a" style="background:#ff0000;left:0;width:200px;' +
+        'transform:translateZ(5px)"></div><div class="s a" style="' +
+        'background:#0000ff;transform:translateZ(5px)"></div></div>',
+    );
+    await act();
+    const { abs } = view(node) as unknown as { abs: { x: number; y: number } };
+    const at = (x: number, y: number, colour: string, message: string) =>
+      expectPixel(result.ctx, abs.x + x, abs.y + y, colour, { message });
+    await at(35, 20, RED, 'the left of two that cross');
+    await at(65, 20, BLUE, 'the right');
+    await at(10, 70, RED, 'red over green');
+    await at(12, 140, '#00ff00', 'green over blue');
+    await at(74, 76, BLUE, 'blue over red');
+    await at(30, 200, BLUE, 'the later of two in one plane');
+  },
+);
+
+test('paintOrder leaves an order that is right alone, and sorts and cuts what is not', () => {
+  // a rectangle of the screen in the plane z = p·x + q·y + r
+  const plane = (
+    [x0, x1]: [number, number],
+    [y0, y1]: [number, number],
+    p: number,
+    r: number,
+    q = 0,
+  ): Plane => {
+    const corners = (
+      [
+        [x0, y0],
+        [x1, y0],
+        [x1, y1],
+        [x0, y1],
+      ] as const
+    ).map(([x, y]): Corner => [x, y, p * x + q * y + r, 1]);
+    return { corners, reach: corners };
+  };
+  const all: [number, number] = [0, 100];
+  const flat = (z: number) => plane(all, all, 0, z);
+  assert.equal(paintOrder([flat(0), flat(1)], [0, 1]), null);
+  assert.equal(paintOrder([flat(0), flat(0)], [0, 1]), null);
+  // apart on the screen, whichever is nearer
+  assert.equal(
+    paintOrder([plane([0, 50], all, 0, 9), plane([60, 90], all, 0, 1)], [0, 1]),
+    null,
+  );
+  const names = (order: ReturnType<typeof paintOrder>) =>
+    order!.map(({ index, parts }) => (parts ? `${index}/` : `${index}`));
+  assert.deepEqual(names(paintOrder([flat(1), flat(0)], [0, 1])), ['1', '0']);
+  assert.deepEqual(names(paintOrder([flat(0), flat(0)], [1, 0])), ['0', '1']);
+  // one that draws nothing goes first and cuts nothing
+  assert.deepEqual(names(paintOrder([flat(1), null, flat(0)], [0, 1, 2])), [
+    '1',
+    '2',
+    '0',
+  ]);
+  // two that cross down the middle: one whole, the other either side of it
+  const crossed = paintOrder([flat(0), plane(all, all, 1, -50)], [0, 1])!;
+  assert.deepEqual(names(crossed), ['1/', '0', '1/']);
+  const across = (i: number) =>
+    crossed[i].parts!.flat().map(([x]) => Math.round(x));
+  assert.deepEqual([Math.min(...across(0)), Math.max(...across(0))], [0, 51]);
+  assert.deepEqual([Math.min(...across(2)), Math.max(...across(2))], [50, 100]);
+  // cut by the plane of a box that it is nowhere over: put back together
+  const beside = paintOrder(
+    [
+      plane([0, 40], [0, 40], 0, 0),
+      plane([0, 40], [0, 40], 1, -20),
+      plane([60, 90], [0, 40], 0, -10, 0.5),
+    ],
+    [0, 1, 2],
+  )!;
+  assert.deepEqual(
+    beside.filter(({ index }) => index === 2),
+    [{ index: 2, parts: null }],
+  );
+  // seen from beside, and behind the eye
+  const edge: Corner[] = [
+    [0, 0, 0, 1],
+    [0, 0, 50, 1],
+    [0, 50, 50, 1],
+  ];
+  const behind = flat(5).corners.map(([x, y, z]): Corner => [x, y, z, -1]);
+  assert.equal(
+    paintOrder(
+      [
+        flat(0),
+        { corners: edge, reach: edge },
+        { corners: behind, reach: behind },
+      ],
+      [2, 1, 0],
+    ),
+    null,
+  );
+});
 
 test('in a 3D rendering context what is nearer the viewer at a point is under it, and a back that is hidden is not', async () => {
   // CSS Transforms 2, 5 and 7: a child pushed behind its preserve-3d

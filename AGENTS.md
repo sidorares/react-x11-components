@@ -8045,6 +8045,9 @@ closes a way out a DOM binding opens by accident:
   **Anything new that answers a page in `elementRect`'s coordinates
   measures from it, through `_pageShift`**, and what core asks — paint, damage, the cursor, the
   text accessors — keeps `abs`, as core's own nodes do until the pass.
+  A rect crosses to a page rounded to a billionth (`rectText`), which may
+  be short of the edge it is of, so **anything new that hit-tests a point a
+  page names takes it through `pointOf`**, or a box's own corner misses it.
   So a rect cannot say whether a scroll moves its box, and what scrolls
   for an element asks, through `HandleInternals` (which
   `useHtmlHandle`'s handle has and `HtmlHandle` does not declare):
@@ -12523,6 +12526,14 @@ whole 4×4 and which the render server draws on the GPU (see "A box out of
 the plane is lifted" below): the perspective is `perspectiveAround`, one
 copy of it for both.
 
+**A box drawn through a matrix is painted from its corner as layout alone has
+it, snapped to a pixel, and the shift of its transform is drawn as it is**
+(`snappedCorner`), as browsers draw one. Layout has moved the box by that
+shift (`translationOf`), so anything new that paints a box through its matrix
+takes its origin and its offset from there, or the shift is rounded with the
+corner. And two transforms that come to the same are a rounding error apart, so
+what is cut to whole pixels of a projection allows a hair for it (`HAIR`).
+
 **A 3D rendering context is painted by its root, sorted by depth**
 (`paint3d`, CSS Transforms 2, 4 and 5). A box whose parent in the flat tree
 preserves 3D as used (`preserves3d`: no grouping property flattens it) and
@@ -12547,8 +12558,16 @@ the box whose plane it is on. `placedMatrix` answers such a
 box relative to its parent through where both are drawn (`placedIn3d`), so
 bounds, hit tests and `elementRect` that walk up through the boxes find it
 where it is drawn; where the parent is edge on that has no inverse, and they
-fall back to the box's own flattened transform. Two planes that cross are
-drawn one over the other, where a browser splits them.
+fall back to the box's own flattened transform.
+**Where the depth of two boxes' centres puts them the wrong way round, or
+their planes cross, the planes are sorted for themselves** (`paintOrder` in
+`layout/planes.ts`), and one that crosses another is painted a piece at a
+time, a pixel of the first under the second or the cut shows as a line. A
+piece drawn in perspective is cut on its own surface (`PlaneCut`): through a
+clip that is no rectangle, each of its hundreds of tiles was a mask as large
+as the window, and a hit test of ten presses took 18 seconds.
+Its backdrop is cut to where the piece is drawn (`PlaneCut.drawn`), or each
+piece's covers the box it crosses.
 A box that preserves 3D and shows the back it hides draws what it holds and
 nothing of its own (`ownBackShown`): what it holds is in its context, each
 with a back of its own, as Chrome has it, where a box that flattens is

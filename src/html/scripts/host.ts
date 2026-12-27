@@ -3315,6 +3315,22 @@ function settled(length: number): number {
   return Math.abs(length) < 4e6 ? Math.round(length * 1e9) / 1e9 : length;
 }
 
+/**
+ * A point of a viewport's, in the view's own pixels. A page hands back what
+ * it read of a rectangle, which may be half a billionth short of the edge it
+ * is of (`settled`), and a billionth where it is a right or a bottom, the
+ * sum of two such numbers. So the point is taken two on: a box's own corner
+ * is in it (WPT's elementFromPoint-subpixel), its right and bottom are not,
+ * and the edge two boxes share is the second's.
+ */
+function pointOf(
+  v: { left: number; top: number; zoom: number },
+  x: number,
+  y: number,
+): [number, number] {
+  return [v.left + (x + 2e-9) * v.zoom, v.top + (y + 2e-9) * v.zoom];
+}
+
 /** A declaration block's declarations, from its text: an element's
  *  `style` attribute, or what a rule's braces hold. */
 /** The longhands of a box's size, margins, paddings and insets, whose
@@ -11202,8 +11218,7 @@ export class DomHost {
         const x = Number(a);
         const y = Number(b);
         if (!(x >= 0 && y >= 0 && x < v.width && y < v.height)) return '';
-        const px = v.left + x * v.zoom;
-        const py = v.top + y * v.zoom;
+        const [px, py] = pointOf(v, x, y);
         const hit = handle.elementAt(px, py);
         const caret = hit && this._caretOn(handle, hit, px, py, c === 'range');
         if (caret) return `${this.idOf(caret.node)},${caret.offset}`;
@@ -15886,9 +15901,7 @@ export class DomHost {
         const x = Number(a);
         const y = Number(b);
         if (!(x >= 0 && y >= 0 && x < v.width && y < v.height)) return 0;
-        return this.idOf(
-          handle.elementAt(v.left + x * v.zoom, v.top + y * v.zoom),
-        );
+        return this.idOf(handle.elementAt(...pointOf(v, x, y)));
       },
     ],
     // every element under the point, the topmost first, as ids joined by
@@ -15903,10 +15916,7 @@ export class DomHost {
         const x = Number(a);
         const y = Number(b);
         if (!(x >= 0 && y >= 0 && x < v.width && y < v.height)) return '';
-        const all = handle.elementsAt?.(
-          v.left + x * v.zoom,
-          v.top + y * v.zoom,
-        );
+        const all = handle.elementsAt?.(...pointOf(v, x, y));
         return (all ?? []).map((el) => this.idOf(el)).join(',');
       },
     ],

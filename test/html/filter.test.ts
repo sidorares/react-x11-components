@@ -2078,6 +2078,22 @@ test('a box seen in perspective, or turned with text in it, has the backdrop it 
   await expectPixel(ctx, 115, 48, '#ff0000');
 });
 
+test('a box that crosses another in a 3D scene has its backdrop only where it is in front', async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // each part it is painted in had the whole of its backdrop under it, over
+  // the box it crosses
+  const result = await drawn(
+    '<style>body{margin:0}.p{width:100px;height:100px;background:#ffff00;' +
+      'perspective:600px}.c{transform-style:preserve-3d;height:100px}' +
+      '.c div{position:absolute;width:100px;height:100px}</style>' +
+      '<div class="p"><div class="c"><div style="background:#ff0000;' +
+      'transform:rotateY(40deg)"></div><div style="transform:' +
+      'rotateY(-40deg);backdrop-filter:invert(1)"></div></div></div>',
+  );
+  await waitForPixel(result.ctx, 75, 50, '#00ffff', { message: 'in front' });
+  await expectPixel(result.ctx, 25, 50, '#ff0000', { message: 'behind red' });
+});
+
 test("a box's backdrop is read from the nearest backdrop root around it, and nothing painted outside that", async (t: TestContext) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   // Filter Effects 2, 3.1: an opacity under 1, a filter, a clip path, a

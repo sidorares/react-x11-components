@@ -574,6 +574,42 @@ test('finish() is told before the cancel() after it, whatever the length, and an
   assert.deepEqual(JSON.parse(await out.until('out')), [0, 0]);
 });
 
+test('finish() and a seek to the end finish an animation at once, however old its timeline is', async () => {
+  // the start is worked back from the end, and the two add up to a hair
+  // under it by the timeline's time and the length: one of 100 s finished on
+  // a timeline five minutes old was still running, and finished a frame later
+  const page = await scriptedPage(
+    `<div id="d"></div><script>
+     var out = [];
+     [0, 40000, 300000, 500000, 5000000].forEach(function (age) {
+       var line = new DocumentTimeline({ originTime: -age }), wrong = 0;
+       for (var i = 0; i < 100; i += 1) {
+         var length = 100000 + i * 7.1;
+         var make = function () {
+           var a = d.animate({ opacity: 0.5 }, { duration: length, timeline: line });
+           a.startTime = line.currentTime - 10;
+           return a;
+         };
+         var a = make(); a.finish();
+         var b = make(); b.currentTime = length;
+         var c = make(); c.playbackRate = -1; c.finish();
+         if (a.playState !== 'finished' || a.currentTime !== length) wrong += 1;
+         if (b.playState !== 'finished' || b.currentTime !== length) wrong += 1;
+         if (c.playState !== 'finished' || c.currentTime !== 0) wrong += 1;
+         a.effect.updateTiming({ iterations: 1 });
+         if (a.playState !== 'finished') wrong += 1;
+         a.cancel(); b.cancel(); c.cancel();
+       }
+       out.push(wrong);
+     });
+     console.log('out ' + JSON.stringify(out));
+     </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [0, 0, 0, 0, 0]);
+});
+
 test('a size an animation is sought to is laid out before a page reads it, and a keyword runs in a min-width', async () => {
   const page = await scriptedPage(
     `<div style="width: 600px; interpolate-size: allow-keywords"><div id="t"><div style="height: 100px; width: 23px"></div></div></div><script>
