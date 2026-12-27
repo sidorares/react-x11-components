@@ -539,6 +539,9 @@ export function useSpareThreads(on: boolean): Promise<void> {
   const spare = spareThread;
   if (on || !spare) return Promise.resolve();
   dropSpare(spare);
+  // it holds the process open while its end is waited for, or a caller with
+  // nothing else to do ends in the middle of the wait
+  if (!spare.gone) spare.thread.ref();
   return spare.exited;
 }
 
