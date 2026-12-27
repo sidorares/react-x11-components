@@ -3,11 +3,13 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
 import React from 'react';
-import { act, cleanup, renderX11 } from 'react-x11/test';
+import type { Element } from 'domhandler';
+import { PNG } from 'pngjs';
+import { act, cleanup, renderX11, waitFor } from 'react-x11/test';
 import { Html, useHtmlHandle } from '../../src/index.js';
 import type { HtmlHandle } from '../../src/index.js';
+import type { ResourceRequest, ResourceResult } from '../../src/index.js';
 import { FONTS, findById } from './harness.js';
-import type { DocElement } from './harness.js';
 
 const h = React.createElement;
 afterEach(cleanup);
@@ -29,7 +31,7 @@ async function shown(source: string, scripting = true): Promise<HtmlHandle> {
 }
 
 const rect = (doc: HtmlHandle, id: string) =>
-  doc.elementRect(findById(doc.document, id) as DocElement);
+  doc.elementRect(findById(doc.document, id) as Element);
 
 const PAGE =
   '<!doctype html><style>body{margin:0}canvas{padding:10px;display:block}' +
@@ -52,7 +54,7 @@ test('a drawable canvas lays its children out over its content box, each a block
   const b = rect(doc, 'b')!;
   assert.deepStrictEqual([b.x - c.x, b.y - c.y], [10, 60]);
   const style = (id: string) =>
-    doc.computedStyle(findById(doc.document, id) as DocElement)!;
+    doc.computedStyle(findById(doc.document, id) as Element)!;
   assert.deepStrictEqual(
     [style('a').position, style('a').display, style('a').isolation],
     ['static', 'block', 'isolate'],
@@ -73,3 +75,213 @@ test('a canvas of no such content lays out none of it, nor one in a document tha
     assert.strictEqual(rect(doc, 'c')!.height, 120);
   }
 });
+
+/** A page that runs its scripts, and what it wrote in `#out` once it
+ *  ends in `end`. */
+async function ran(
+  source: string,
+  onResource?: (r: ResourceRequest) => ResourceResult | null,
+  props: object = {},
+): Promise<{ out: string; doc: HtmlHandle }> {
+  let handle!: HtmlHandle;
+  function App() {
+    const own = useHtmlHandle();
+    handle = own;
+    return h(
+      'box',
+      { style: { width: 400, flexDirection: 'column' } },
+      h(Html, {
+        source,
+        partial: false,
+        baseUrl: 'https://page.test/',
+        scripts: true,
+        onResource,
+        ref: own.ref,
+        ...props,
+      }),
+    );
+  }
+  await renderX11(h(App), { fonts: FONTS!, width: 420, height: 400 });
+  const out = () => {
+    const el = findById(handle.document, 'out') as Element | null;
+    const text = el?.children[0] as { data?: string } | undefined;
+    return text?.data ?? '';
+  };
+  await waitFor(
+    () => {
+      if (!out().endsWith('end')) throw new Error(`the page said: ${out()}`);
+    },
+    { timeout: 15000 },
+  );
+  return { out: out().replace(/ ?end$/, ''), doc: handle };
+}
+
+const scripted = FONTS ? test : test.skip;
+
+const PIXEL =
+  'var at = function (g, x, y) { return [].slice.call(g.getImageData(x, y, 1, 1).data).join(",") };' +
+  'var $ = function (id) { return document.getElementById(id) };' +
+  'var say = function (list) { $("out").textContent = list.join(" ") + " end" };' +
+  'var thrown = function (f) { try { f(); return "none" } catch (e) { return e.name } };';
+
+scripted(
+  'a script draws an element of a canvas once its paint event has come, at its own size, at another, and a part of it',
+  async () => {
+    const { out } = await ran(
+      '<!doctype html><style>body{margin:0}#d{width:20px;height:10px;background:linear-gradient(to right,#f00 50%,#00f 50%)}</style>' +
+        '<canvas id="c" width="200" height="100" content="drawable"><div id="d" drawable></div><b id="n">x</b></canvas>' +
+        `<p id="out"></p><script>${PIXEL}` +
+        'var c = $("c"), g = c.getContext("2d"), r = [];' +
+        'r.push(thrown(function () { g.drawElementImage($("d"), 0, 0) }));' +
+        'c.onpaint = function (e) { c.onpaint = null;' +
+        '  r.push(e.constructor.name, e.isTrusted, e.changedElements.length, e.changedElements[0] === $("d"));' +
+        '  var size = c.getElementImageDefaultSize($("d")); r.push(size.width, size.height);' +
+        '  g.drawElementImage($("d"), 5, 5);' +
+        '  r.push(at(g, 4, 5), at(g, 5, 5), at(g, 24, 14), at(g, 25, 14));' +
+        '  g.drawElementImage($("d"), 50, 5, 40, 20);' +
+        '  r.push(at(g, 69, 24), at(g, 70, 24), at(g, 90, 24));' +
+        '  g.drawElementImage($("d"), 10, 0, 10, 10, 100, 5);' +
+        '  r.push(at(g, 100, 5), at(g, 109, 14), at(g, 110, 5));' +
+        '  r.push(thrown(function () { g.drawElementImage($("n"), 0, 0) }),' +
+        '    thrown(function () { g.drawElementImage($("out"), 0, 0) }),' +
+        '    thrown(function () { g.drawElementImage({}, 0, 0) }), thrown(function () { g.drawElementImage($("d"), 0) }));' +
+        '  c.content = "fallback"; r.push(thrown(function () { g.drawElementImage($("d"), 0, 0) }));' +
+        '  say(r) };' +
+        '</script>',
+    );
+    const [red, blue, none] = ['255,0,0,255', '0,0,255,255', '0,0,0,0'];
+    assert.strictEqual(
+      out,
+      [
+        'InvalidStateError',
+        'CanvasPaintEvent true 1 true 20 10',
+        [none, red, blue, none].join(' '),
+        [red, blue, none].join(' '),
+        [blue, blue, none].join(' '),
+        'InvalidStateError InvalidStateError TypeError TypeError',
+        'InvalidStateError',
+      ].join(' '),
+    );
+  },
+);
+
+scripted(
+  'a paint event comes when what a canvas holds draws otherwise, and when it is asked for, and not else',
+  async () => {
+    const { out } = await ran(
+      '<!doctype html><canvas id="c" content="drawable"><div id="d" drawable style="width:9px;height:9px;background:#f00"></div></canvas>' +
+        `<i id="o">x</i><p id="out"></p><script>${PIXEL}` +
+        'var c = $("c"), g = c.getContext("2d"), r = [], told = [];' +
+        'c.addEventListener("paint", function (e) { g.drawElementImage($("d"), 0, 0); told.push(e.changedElements.length + ":" + at(g, 1, 1)) });' +
+        // frames, until the first picture has come and nothing more does
+        'var frames = function (n) { return new Promise(function (ok) { var go = function () { n -= 1; if (n < 0) ok(); else requestAnimationFrame(go) }; go() }) };' +
+        'var until = async function (n) { while (told.length < n) await frames(1) };' +
+        '(async function () {' +
+        '  await until(1); await frames(5); r.push(told.join("/")); told = [];' +
+        '  $("o").style.color = "#0f0"; await frames(5); r.push(told.length);' +
+        '  $("d").style.background = "#00f"; await until(1); await frames(3); r.push(told.join("/")); told = [];' +
+        '  c.requestPaint(); c.requestPaint(); await until(1); await frames(3); r.push(told.join("/"));' +
+        '  say(r) })();' +
+        '</script>',
+    );
+    assert.strictEqual(out, '1:255,0,0,255 0 1:0,0,255,255 0:0,0,255,255');
+  },
+);
+
+/** A 10 by 10 PNG of one colour. */
+function square(color: [number, number, number]): Uint8Array {
+  const png = new PNG({ width: 10, height: 10 });
+  for (let i = 0; i < 400; i += 4) {
+    png.data.set([...color, 255], i);
+  }
+  return new Uint8Array(PNG.sync.write(png));
+}
+
+scripted(
+  'a picture a page can read holds no image of another origin, however it is named, and holds its own',
+  async () => {
+    // each a 10px box of its own, green under what would be drawn over it:
+    // red from another origin, blue from the page's
+    const ways: [string, (url: string) => string][] = [
+      ['img', (u) => `<img src="${u}">`],
+      ['background', (u) => `<b style="background:url(${u})"></b>`],
+      [
+        'border',
+        (u) =>
+          `<b style="box-sizing:border-box;border:5px solid transparent;border-image:url(${u}) 5 fill"></b>`,
+      ],
+      ['content', (u) => `<b style="content:url(${u})"></b>`],
+      ['mask', (u) => `<b style="background:#f00;mask:url(${u})"></b>`],
+      [
+        'svg image',
+        (u) =>
+          `<svg width="10" height="10"><image href="${u}" width="10" height="10"/></svg>`,
+      ],
+      ['object', (u) => `<object data="${u}"></object>`],
+      ['poster', (u) => `<video poster="${u}" width="10" height="10"></video>`],
+      ['image button', (u) => `<input type="image" src="${u}">`],
+    ];
+    const cells = (origin: string) =>
+      ways
+        .map(
+          ([, way], i) =>
+            `<div class="cell">${way(`${origin}/${i}.png`)}</div>`,
+        )
+        .join('');
+    const { out } = await ran(
+      '<!doctype html><style>body{margin:0}.cell{width:10px;height:10px;background:#0f0;overflow:hidden}' +
+        '.cell>*{display:block;width:10px;height:10px;padding:0}</style>' +
+        '<canvas id="c" width="20" height="100" content="drawable">' +
+        `<div id="mine" drawable>${cells('https://page.test')}</div>` +
+        `<div id="theirs" drawable>${cells('https://other.test')}</div></canvas>` +
+        `<p id="out"></p><script>${PIXEL}` +
+        'onload = function () { var c = $("c"), g = c.getContext("2d");' +
+        '  var draw = function () { g.clearRect(0, 0, 20, 100); g.drawElementImage($("mine"), 0, 0); g.drawElementImage($("theirs"), 10, 0) };' +
+        '  var frames = 0; c.onpaint = function () { draw() }; c.requestPaint();' +
+        '  var go = function () { frames += 1; if (frames < 30) { requestAnimationFrame(go); return }' +
+        `    var r = []; for (var i = 0; i < ${ways.length}; i += 1) r.push(at(g, 5, 10 * i + 5) + "|" + at(g, 15, 10 * i + 5)); say(r) };` +
+        '  requestAnimationFrame(go) };' +
+        '</script>',
+      (r) =>
+        r.kind === 'image'
+          ? ({
+              kind: 'image',
+              url: r.url,
+              bytes: square(
+                r.url.startsWith('https://page.test')
+                  ? [0, 0, 255]
+                  : [255, 0, 0],
+              ),
+            } as ResourceResult)
+          : null,
+    );
+    const got = Object.fromEntries(
+      out.split(' ').map((said, i) => [ways[i][0], said]),
+    );
+    for (const [name] of ways) {
+      const [mine, theirs] = got[name].split('|');
+      if (name !== 'mask') {
+        assert.strictEqual(mine, '0,0,255,255', `${name}, the page's own`);
+      }
+      assert.strictEqual(theirs, '0,255,0,255', `${name}, another origin's`);
+    }
+  },
+);
+
+scripted(
+  'a link a script can draw is drawn unvisited, wherever the link is around the canvas',
+  async () => {
+    const { out } = await ran(
+      '<!doctype html><style>:link{color:#0f0}:visited{color:#f00}b{display:block;width:9px;height:9px;background:currentColor}</style>' +
+        '<a href="https://seen.test/"><canvas id="c" content="drawable"><b id="a" drawable></b><a id="i" drawable href="https://seen.test/"><b></b></a></canvas></a>' +
+        `<p id="out"></p><script>${PIXEL}` +
+        'var c = $("c"), g = c.getContext("2d");' +
+        'c.onpaint = function () { c.onpaint = null; g.drawElementImage($("a"), 0, 0); g.drawElementImage($("i"), 20, 0);' +
+        '  say([at(g, 4, 4), at(g, 24, 4)]) };' +
+        '</script>',
+      undefined,
+      { visitedLinks: () => true },
+    );
+    assert.strictEqual(out, '0,255,0,255 0,255,0,255');
+  },
+);

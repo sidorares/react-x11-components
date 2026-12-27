@@ -10631,6 +10631,9 @@ export class Cascade {
     inFlexContainer: boolean,
     shared: SharedStyle,
   ): SharedStyle {
+    // what a script may draw into a canvas and read back is never styled as
+    // visited, whatever link it is or is in
+    if (this.canvasContent && drawableCanvasOf(el)) return shared;
     if (VISITED_STYLE.has(shared.style)) return shared;
     const parentVisited = VISITED_STYLE.get(parentStyle);
     if (!parentVisited && !this._isVisitedLink(el)) return shared;

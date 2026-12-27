@@ -664,6 +664,9 @@ export function installDom(
     'scrollMoves',
     'scrollInsets',
     'geometry',
+    'canvasPaints',
+    'canvasBox',
+    'drawableIn',
     'contentVisibility',
     'rememberSizes',
     'offset',
@@ -8496,6 +8499,11 @@ export function installDom(
   let dispatchCssEvents: (raw: unknown) => void = () => {};
   /** Animations whose timeline is a scroll's, which a frame updates. */
   const scrollLinked = new Set<Any>();
+  /** The canvases a script asked a `paint` of (`requestPaint`). */
+  const paintsRequested = new Set<Any>();
+  /** The step of a frame that takes the pictures a script may draw and
+   *  tells the canvases' `paint` (made with `HTMLCanvasElement`). */
+  let paintCanvases: () => void = () => {};
   const wantFrame = (): void => {
     if (!frameTimer) frameTimer = setTimer(runFrame, 16, [], false);
   };
@@ -9074,6 +9082,7 @@ export function installDom(
             updateResizeObservers();
             focusFixup();
             updateIntersections(time);
+            paintCanvases();
             runAfterFrame();
             nextFrame();
           },
@@ -9098,6 +9107,7 @@ export function installDom(
     updateResizeObservers();
     focusFixup();
     updateIntersections(time);
+    paintCanvases();
     runAfterFrame();
     nextFrame();
   };
@@ -9130,6 +9140,7 @@ export function installDom(
       // an animation whose end came while a frame's callbacks were still
       // to run, whose `wantFrame` found a timer set and asked for nothing
       dueAnimations.size ||
+      paintsRequested.size > 0 ||
       renderingOwed ||
       scrollOwed ||
       scrollsOwed ||
@@ -26689,6 +26700,83 @@ export function installDom(
         oy,
       );
     }
+    /**
+     * Draw an element the canvas holds, as it was last painted (HTML in
+     * canvas): its border box's corner at `dx`, `dy`, at its own size or
+     * the one given, or a part of it. Drawn as an image is, with the
+     * context's transform, clip, alpha, shadow and filter.
+     */
+    drawElementImage(element: Any, ...args: Any[]): void {
+      const where = `Failed to execute 'drawElementImage' on 'CanvasRenderingContext2D'`;
+      // the options come last, after two numbers, four, six or eight
+      const last = args[args.length - 1];
+      if (
+        args.length % 2 === 1 &&
+        (last === undefined || last === null || typeof last === 'object')
+      ) {
+        args.pop();
+      }
+      if (arguments.length < 3) {
+        throw new TypeError(
+          `${where}: 3 arguments required, but only ${arguments.length} present.`,
+        );
+      }
+      if (args.length < 2 || args.length > 8 || args.length % 2) {
+        throw new TypeError(
+          `${where}: Valid arities are: [3, 4, 5, 6, 7, 8, 9, 10], but ${arguments.length} arguments provided.`,
+        );
+      }
+      const n = args.map(Number);
+      const picture = pictureOf(this._canvas, element, where);
+      if (!n.every(Number.isFinite) || !picture.bitmap) return;
+      const [kx, ky] = canvasDensity(this._canvas);
+      // the part drawn, in CSS pixels from the border box's corner: all it
+      // draws, its shadow and overflow with it, where none is given
+      let [sx, sy, sw, sh] = [
+        picture.left,
+        picture.top,
+        picture.pixelWidth / picture.density,
+        picture.pixelHeight / picture.density,
+      ];
+      let [dx, dy] = n;
+      // how much larger than the element it is drawn
+      let [mx, my] = [kx, ky];
+      if (n.length === 4) {
+        if (!picture.width || !picture.height) return;
+        [mx, my] = [n[2] / picture.width, n[3] / picture.height];
+      }
+      if (n.length >= 6) {
+        // a rectangle of the canvas's pixels, of the element at its own size
+        const part = [n[0] / kx, n[1] / ky, n[2] / kx, n[3] / ky];
+        if (part[2] < 0) [part[0], part[2]] = [part[0] + part[2], -part[2]];
+        if (part[3] < 0) [part[1], part[3]] = [part[1] + part[3], -part[3]];
+        if (!part[2] || !part[3]) return;
+        [dx, dy] = [n[4], n[5]];
+        if (n.length === 8) [mx, my] = [n[6] / part[2], n[7] / part[3]];
+        const x1 = Math.min(sx + sw, part[0] + part[2]);
+        const y1 = Math.min(sy + sh, part[1] + part[3]);
+        sx = Math.max(sx, part[0]);
+        sy = Math.max(sy, part[1]);
+        sw = x1 - sx;
+        sh = y1 - sy;
+        if (!(sw > 0 && sh > 0)) return;
+        dx -= part[0] * mx;
+        dy -= part[1] * my;
+      }
+      if (!mx || !my) return;
+      const d = picture.density;
+      reflectApply(drawImageOf, this, [
+        picture.bitmap,
+        (sx - picture.left) * d,
+        (sy - picture.top) * d,
+        sw * d,
+        sh * d,
+        dx + sx * mx,
+        dy + sy * my,
+        sw * mx,
+        sh * my,
+      ]);
+    }
     // the current path, its points mapped by the transform as they are added
     beginPath(): void {
       this._path = RASTER.newPath();
@@ -28231,6 +28319,9 @@ export function installDom(
     }
   }
 
+  /** `drawImage` before any page code ran, which `drawElementImage` draws
+   *  its picture by. */
+  const drawImageOf = CanvasRenderingContext2D.prototype.drawImage;
   /**
    * An `OffscreenCanvas`'s 2d context (HTML 4.12.5.3): a canvas's 2d
    * context in all but its canvas and `drawFocusIfNeeded`, which has no
@@ -29395,6 +29486,136 @@ export function installDom(
     }
   };
 
+  /** What a script may draw of an element: the last picture of it, and the
+   *  canvas it was content of. */
+  interface ElementPicture {
+    canvas: Any;
+    width: number;
+    height: number;
+    left: number;
+    top: number;
+    density: number;
+    pixelWidth: number;
+    pixelHeight: number;
+    /** An `ImageBitmap` of its pixels, null for one of no area. */
+    bitmap: Any;
+  }
+  const elementPictures = new WeakMap<object, ElementPicture>();
+  /** A canvas's own pixels to a CSS pixel of its content box, across and
+   *  down. */
+  const canvasDensity = (canvas: Any): [number, number] => {
+    const [w, h] = String(call('canvasBox', idOf(canvas))).split(' ');
+    return [
+      Number(w) > 0 ? canvas.width / Number(w) : 1,
+      Number(h) > 0 ? canvas.height / Number(h) : 1,
+    ];
+  };
+  /** The picture a script may draw of an element into a canvas, or the
+   *  error it is told. */
+  const pictureOf = (
+    canvas: Any,
+    element: Any,
+    where: string,
+  ): ElementPicture => {
+    if (!(element instanceof Element)) {
+      throw new TypeError(
+        `${where}: parameter 1 is not of type '(Element or ElementImage)'.`,
+      );
+    }
+    if (Number(call('drawableIn', idOf(element))) !== idOf(canvas)) {
+      throw new DOMException(
+        `${where}: The element is not a \`drawable\` descendant of the canvas, or the canvas has no \`content="drawable"\`.`,
+        'InvalidStateError',
+      );
+    }
+    const picture = elementPictures.get(element);
+    if (!picture || picture.canvas !== canvas) {
+      throw new DOMException(
+        `${where}: The element has not been painted yet: draw it from the canvas's \`paint\` event.`,
+        'InvalidStateError',
+      );
+    }
+    return picture;
+  };
+  /** The `paint` event of a canvas (HTML in canvas): the elements it holds
+   *  that a script may draw and that draw otherwise than they did. */
+  class CanvasPaintEvent extends Event {
+    declare _changed: Any;
+    constructor(type: string, init: Any = {}) {
+      super(type, init);
+      keptBy(
+        this,
+        '_changed',
+        Object.freeze(Array.from(init?.changedElements ?? [])),
+      );
+    }
+    get changedElements(): Any {
+      return this._changed;
+    }
+  }
+  paintCanvases = () => {
+    const said = String(call('canvasPaints'));
+    if (!said) {
+      if (!paintsRequested.size) return;
+    }
+    const reading = said[0] === '+';
+    const list: Any[] = said ? JSON.parse(reading ? said.slice(1) : said) : [];
+    const changed = new Map<Any, Any[]>();
+    for (const one of list) {
+      const element = wrap(one[0]);
+      if (!element) continue;
+      if (one.length === 1) {
+        elementPictures.delete(element);
+        continue;
+      }
+      const canvas = wrap(one[1]);
+      const [, , width, height, left, top, density, pw, ph, data] = one;
+      let bitmap: Any = null;
+      if (pw > 0 && ph > 0) {
+        const bytes = bytesOfBase64(data);
+        bitmap = makeBitmap(
+          pw,
+          ph,
+          new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.length),
+        );
+      }
+      elementPictures.set(element, {
+        canvas,
+        width,
+        height,
+        left,
+        top,
+        density,
+        pixelWidth: pw,
+        pixelHeight: ph,
+        bitmap,
+      });
+      if (!changed.has(canvas)) changed.set(canvas, []);
+      changed.get(canvas)!.push(element);
+    }
+    // one asked for waits for the pictures on their way, so that what it
+    // draws is there
+    const due = new Set<Any>(changed.keys());
+    if (!reading) {
+      for (const canvas of paintsRequested) due.add(canvas);
+      paintsRequested.clear();
+    }
+    // in reverse tree order: a canvas in another's content before it
+    const order = [...due].sort((a, b) =>
+      a === b ? 0 : a.compareDocumentPosition(b) & 4 ? 1 : -1,
+    );
+    for (const canvas of order) {
+      const event = new CanvasPaintEvent('paint', {
+        changedElements: changed.get(canvas) ?? [],
+      });
+      event._trusted = true;
+      try {
+        dispatch(canvas, event);
+      } catch (error) {
+        report(error);
+      }
+    }
+  };
   class HTMLCanvasElement extends HTMLElement {
     get width(): number {
       return (PLACEHOLDER_SIZES.get(this) ?? canvasSizeNow(this)).width;
@@ -29434,6 +29655,29 @@ export function installDom(
         return null;
       }
       return contextFor(this, kind, options);
+    }
+    /** Ask for one `paint` event at the next rendering update, whether or
+     *  not anything the canvas holds has changed (HTML in canvas). */
+    requestPaint(): void {
+      if (!(this instanceof HTMLCanvasElement)) {
+        throw new TypeError('Illegal invocation');
+      }
+      paintsRequested.add(this);
+      wantFrame();
+    }
+    /** The size `drawElementImage` draws an element at where it is given
+     *  none: its border box's, in the canvas's own pixels. */
+    getElementImageDefaultSize(element: Any): Any {
+      if (!(this instanceof HTMLCanvasElement)) {
+        throw new TypeError('Illegal invocation');
+      }
+      const picture = pictureOf(
+        this,
+        element,
+        "Failed to execute 'getElementImageDefaultSize' on 'HTMLCanvasElement'",
+      );
+      const [kx, ky] = canvasDensity(this);
+      return new DOMRect(0, 0, picture.width * kx, picture.height * ky);
     }
     /** An `OffscreenCanvas` of the canvas's size whose bitmap the canvas
      *  shows from now on, wherever it is drawn on: here, or in a worker it
@@ -39379,6 +39623,7 @@ export function installDom(
         accessKey: TEXT,
         autofocus: FLAG,
         inert: FLAG,
+        drawable: FLAG,
         // what moves a heading's level, and where that stops (`headingLevel`)
         headingOffset: unsigned(0),
         headingReset: FLAG,
@@ -39590,6 +39835,12 @@ export function installDom(
       },
     ],
     [HTMLMapElement, { name: TEXT }],
+    [
+      HTMLCanvasElement,
+      {
+        content: keyword(['fallback', 'drawable'], 'fallback', 'fallback'),
+      },
+    ],
     [
       HTMLFormElement,
       {
@@ -43153,6 +43404,7 @@ export function installDom(
     }
   }
   handlerProperty(PictureInPictureWindow.prototype, 'resize');
+  handlerProperty(HTMLCanvasElement.prototype, 'paint');
   idlAttributes(PictureInPictureWindow);
   const PIP_WINDOWS = new WeakSet<object>();
   class PictureInPictureEvent extends Event {
@@ -43626,6 +43878,7 @@ export function installDom(
   for (const Kind of [
     DocumentPictureInPicture,
     DocumentPictureInPictureEvent,
+    CanvasPaintEvent,
   ]) {
     Object.defineProperty(Kind.prototype, Symbol.toStringTag, {
       value: Kind.name,

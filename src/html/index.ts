@@ -2282,6 +2282,9 @@ export function makeHtmlHandle(
     videoSized: (element: Element, width: number, height: number) =>
       nodeRef.current?.videoSized(element, width, height),
     geometryKey: () => nodeRef.current?.geometryKey() ?? '',
+    snapshotCanvases: () => nodeRef.current?.snapshotCanvases(),
+    takeCanvasPictures: () => nodeRef.current?.takeCanvasPictures() ?? [],
+    canvasPictures: () => nodeRef.current?.canvasPictures() ?? null,
     customPropertyNames: (element: Element, pseudo: string | null) =>
       nodeRef.current?.customPropertyNames(element, pseudo) ?? [],
     geometryOwed: () => nodeRef.current?.geometryOwed() ?? false,

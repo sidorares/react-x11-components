@@ -57,7 +57,10 @@ import {
   modalBlockerOf,
   topLayerOf,
   classOf,
+  isDrawable,
 } from './dom.js';
+import { readableOptions, samePicture } from './canvas-content.js';
+import type { CanvasPicture } from './canvas-content.js';
 import type { Videos } from './videos.js';
 import {
   displayKey,
@@ -402,6 +405,7 @@ import {
   tailFrom,
   containerBoxes,
   drawnControl,
+  CANVAS_AREAS,
   CONTENT_IMAGES,
   CLEARED_FROM,
   COLUMN_LINES,
@@ -13973,10 +13977,15 @@ export class HtmlViewNode extends Node {
    *  units with its name's styler, and over them the text the URL's text
    *  directives found, in `::target-text` (CSS Pseudo 4, 3.5); none where
    *  no rule styles any. */
-  private _litRanges(): PaintOptions['highlights'] {
+  private _litRanges(
+    /** Only what the page lit: not what its fragment directive named. */
+    page = false,
+  ): PaintOptions['highlights'] {
     const tree = this._tree;
     const styler = tree?.highlightStyler;
-    const targets = this._targetText?.ranges.filter((r) => r !== null);
+    const targets = page
+      ? undefined
+      : this._targetText?.ranges.filter((r) => r !== null);
     if (
       (!this._highlights.length && !targets?.length) ||
       !styler ||
@@ -31127,6 +31136,233 @@ export class HtmlViewNode extends Node {
       },
       selection: null,
       captured: others,
+    });
+  }
+
+  /** The pictures a script may draw (`snapshotCanvases`), by element, and
+   *  those of them its page has yet to be handed. */
+  private _canvasPictures = new Map<Element, CanvasPicture>();
+  private _canvasPicturesNew = new Set<Element>();
+  /** The geometry the last pictures were of, and the reads on their way. */
+  private _canvasPicturesOf = '';
+  private _canvasReads = new Map<Element, number>();
+  private _canvasReadSerial = 0;
+
+  /**
+   * Take a picture of every element a script may draw into the canvas it is
+   * in, as the document has it now (HTML in canvas): the step of the
+   * rendering update before the `paint` events. Painted with nothing a page
+   * may not read (`readableOptions`), and kept where it draws otherwise than
+   * the last. On a backend whose surfaces are read a round trip later the
+   * picture comes later, and `onPaint` is told, which brings the page a
+   * frame.
+   */
+  snapshotCanvases(): void {
+    this._prepare(this._width);
+    const tree = this._tree;
+    if (!tree || !this._cascade?.canvasContent) return;
+    const key = this.geometryKey();
+    if (key === this._canvasPicturesOf) return;
+    this._canvasPicturesOf = key;
+    const shown = new Set<Element>();
+    for (const canvas of tree.embedded) {
+      const area = canvas.children.find((b) => CANVAS_AREAS.has(b));
+      if (!area || !canvas.el) continue;
+      const walk = (box: Box): void => {
+        for (const child of box.children) {
+          // one in the top layer is shown over the page, and is in no canvas
+          if (child.topLayer) continue;
+          // a canvas in it has pictures of its own
+          if (CANVAS_AREAS.has(child)) continue;
+          const el = child.el;
+          if (
+            el &&
+            !shown.has(el) &&
+            el.attribs.drawable !== undefined &&
+            isDrawable(el)
+          ) {
+            shown.add(el);
+            this._pictureFor(tree, canvas, child);
+          }
+          walk(child);
+        }
+      };
+      walk(area);
+    }
+    for (const el of [...this._canvasPictures.keys()]) {
+      if (shown.has(el)) continue;
+      this._canvasPictures.delete(el);
+      this._canvasReads.delete(el);
+      this._canvasPicturesNew.add(el);
+    }
+  }
+
+  /** The pictures that came since the page was last handed any, each null
+   *  where an element has none any more. */
+  takeCanvasPictures(): [Element, CanvasPicture | null][] {
+    const out = [...this._canvasPicturesNew].map(
+      (el): [Element, CanvasPicture | null] => [
+        el,
+        this._canvasPictures.get(el) ?? null,
+      ],
+    );
+    this._canvasPicturesNew.clear();
+    return out;
+  }
+
+  /** Whether a picture is on its way, or has come and waits for a frame,
+   *  and whether the document has moved since they were taken; null where no
+   *  canvas has content to draw. */
+  canvasPictures(): {
+    reading: boolean;
+    waiting: boolean;
+    moved: boolean;
+  } | null {
+    const some =
+      this._canvasPictures.size > 0 ||
+      this._canvasPicturesNew.size > 0 ||
+      (!!this._cascade?.canvasContent &&
+        !!this._tree?.embedded.some((canvas) =>
+          canvas.children.some((box) => CANVAS_AREAS.has(box)),
+        ));
+    if (!some) return null;
+    return {
+      reading: this._canvasReads.size > 0,
+      waiting: this._canvasPicturesNew.size > 0,
+      moved:
+        this._stale !== Stale.Nothing ||
+        this.geometryKey() !== this._canvasPicturesOf,
+    };
+  }
+
+  private _pictureFor(tree: BoxTree, canvas: Box, box: Box): void {
+    const el = box.el!;
+    const own = this._borderRect(box);
+    const inline = box.kind === 'inline';
+    const x0 = Math.floor(inline ? own.x : Math.min(box.boundsX, own.x));
+    const y0 = Math.floor(inline ? own.y : Math.min(box.boundsY, own.y));
+    const x1 = Math.ceil(
+      inline
+        ? own.x + own.width
+        : Math.max(box.boundsX + box.boundsWidth, own.x + own.width),
+    );
+    const y1 = Math.ceil(
+      inline
+        ? own.y + own.height
+        : Math.max(box.boundsY + box.boundsHeight, own.y + own.height),
+    );
+    const w = x1 - x0;
+    const height = y1 - y0;
+    const serial = (this._canvasReadSerial += 1);
+    const of = {
+      canvas: canvas.el!,
+      element: el,
+      width: own.width / this._scale,
+      height: own.height / this._scale,
+      left: (x0 - own.x) / this._scale,
+      top: (y0 - own.y) / this._scale,
+      density: this._scale,
+    };
+    const land = (data: Uint8ClampedArray | Uint8Array | null): void => {
+      const later = this._canvasReads.get(el) === serial;
+      if (later) this._canvasReads.delete(el);
+      // of no area, it is drawn as nothing: a picture all the same
+      const picture: CanvasPicture = {
+        ...of,
+        pixelWidth: data ? w : 0,
+        pixelHeight: data ? height : 0,
+        data: data ?? new Uint8Array(0),
+      };
+      const was = this._canvasPictures.get(el);
+      if (was && samePicture(was, picture)) return;
+      this._canvasPictures.set(el, picture);
+      this._canvasPicturesNew.add(el);
+      if (later) this._props().onPaint?.();
+    };
+    if (!(w > 0 && height > 0) || w * height > CAPTURE_LIMIT) {
+      land(null);
+      return;
+    }
+    const surface = this._surface(w, height);
+    const ctx = surface?.getContext('2d') as
+      | (PaintContext & {
+          readPixels?(x: number, y: number, w: number, h: number): RasterPixels;
+          getImageData?(
+            x: number,
+            y: number,
+            w: number,
+            h: number,
+          ): Promise<RasterPixels> | RasterPixels;
+          destroy?(): void;
+        })
+      | null
+      | undefined;
+    if (!surface || !ctx) return;
+    paintCapture(ctx, tree, box, this._readableFor(-x0, -y0, w, height));
+    let answer: Promise<RasterPixels> | RasterPixels | undefined;
+    try {
+      answer = ctx.readPixels
+        ? ctx.readPixels(0, 0, w, height)
+        : ctx.getImageData?.(0, 0, w, height);
+    } finally {
+      ctx.destroy?.();
+    }
+    if (
+      answer &&
+      typeof (answer as Promise<RasterPixels>).then === 'function'
+    ) {
+      this._canvasReads.set(el, serial);
+      const done = (pixels: RasterPixels | null): void => {
+        surface.destroy?.();
+        // one painted again since is that one's to land
+        if (this.destroyed || this._canvasReads.get(el) !== serial) return;
+        if (pixels) land(pixels.data as Uint8ClampedArray);
+        else this._canvasReads.delete(el);
+      };
+      (answer as Promise<RasterPixels>).then(done, () => done(null));
+    } else {
+      surface.destroy?.();
+      if (answer) land((answer as RasterPixels).data as Uint8ClampedArray);
+    }
+  }
+
+  /** What a picture a page can read is painted with: see
+   *  `canvas-content.ts`. */
+  private _readableFor(
+    originX: number,
+    originY: number,
+    width: number,
+    height: number,
+  ): PaintOptions {
+    const range = this.selectionRange;
+    const options = this._paintOptions(
+      range && range.start !== range.end ? range : null,
+      null,
+    );
+    const readable = (url: string | null | undefined): boolean =>
+      !!url && this._resources.readable(url);
+    return readableOptions(options, {
+      originX,
+      originY,
+      damage: { x: 0, y: 0, width, height },
+      viewport: { x: 0, y: 0, width, height },
+      selection: options.selection,
+      highlights: this._litRanges(true),
+      imageFor: (box) => {
+        // a canvas's picture is what its page's scripts drew, which holds no
+        // pixel they could not read (`DomHost._imageClean`). A frame's
+        // document is not drawn yet
+        if (box.replaced === 'frame') {
+          return box.el && tagOf(box.el) === 'canvas'
+            ? options.imageFor(box)
+            : null;
+        }
+        const url =
+          CONTENT_IMAGES.get(box) ?? (box.el ? this._imageUrl(box.el) : null);
+        return readable(url) ? options.imageFor(box) : null;
+      },
+      backgroundImageFor: (url, box) =>
+        readable(url) ? (options.backgroundImageFor?.(url, box) ?? null) : null,
     });
   }
 
