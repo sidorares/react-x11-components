@@ -4697,6 +4697,7 @@ function setsFonts(line: ComputedStyle, block: ComputedStyle): boolean {
     line.fontFeatureSettings !== block.fontFeatureSettings ||
     line.fontVariantEastAsian !== block.fontVariantEastAsian ||
     line.fontAlternateFeatures !== block.fontAlternateFeatures ||
+    line.fontPalette !== block.fontPalette ||
     line.textTransform !== block.textTransform
   );
 }
@@ -5994,7 +5995,9 @@ function layoutBoxAt(
         box,
         columns,
         withFloats,
-        columnLimit(box),
+        // columns are a pixel tall at least, as Blink makes them, whatever
+        // the container's height (WPT's css-multicol/multicol-zero-height-001)
+        Math.max(1, columnLimit(box)),
         box.contentY,
         false,
         undefined,

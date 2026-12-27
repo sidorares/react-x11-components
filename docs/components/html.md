@@ -2561,7 +2561,8 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   of VP9** (`src/html/scripts/mse.ts`, `feeds.ts`, `clips.ts`): a media
   element opens one through its object URL. Where the host's player reads
   HLS and MP4 (`canPlayType`), `isTypeSupported` and `addSourceBuffer` take
-  MP4 whose codecs are H.264 and AAC, what YouTube streams, and what is
+  MP4 whose codecs are H.264 and AAC, what YouTube streams, and raw MP3
+  (`audio/mpeg`) and AAC (`audio/aac`), and what is
   appended is played as it is appended, over a playlist the host serves
   ([Video](#video)). So YouTube's watch page plays, and hls.js streams
   through it as it does on Safari, where it set its playlist as the `src`.
@@ -2603,6 +2604,8 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   said, a message later than in a window.
   A handle is transferred, never copied, and opens its source once.
   A worker terminated while its stream plays takes the stream with it.
+  An encrypted stream a worker appends is not decrypted: the keys are the
+  page's.
   A shared worker and a service worker have none of it, and a handle posted to
   one is a `messageerror`.
 - **Encrypted Media Extensions, for Clear Key alone**
@@ -2618,9 +2621,14 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   or a `persistent-license` session: nothing is kept past the document.
   A configuration is supported only where a media element plays its
   container (`canPlayType`).
-  **Clear Key content does not play yet**: no player here is handed a key,
-  and no `encrypted` event is told, since nothing reads a stream's
-  initialization data.
+  **What a page streams through a `MediaSource` is decrypted** on the host as
+  its segments are cut, by Common Encryption's `cenc` and `cbcs` schemes, so
+  the platform's player is handed H.264 and AAC and never a key.
+  An initialization segment with `pssh` boxes tells `encrypted` at its
+  element, and a stream that comes to a frame no key opens waits there, tells
+  `waitingforkey` once, and goes on as the key comes.
+  A file played by its URL is the player's to open, so an encrypted one plays
+  only where the player opens it, and tells no `encrypted` event.
   A secure context's and a window's, but for `MediaEncryptedEvent` and the
   two handlers, which a window has in any context.
 
@@ -3951,10 +3959,24 @@ pseudo-elements are there.
   element has a transition of its own, beside the document's and any
   other element's, and one started on the root element is the document's.
   One started on an element with no box that can hold the tree — none, an
-  inline box, `display: contents` — is skipped with `InvalidStateError`.
-  What it does not do yet: hold the element's rendering while its update
-  runs, keep the element at the size it had while its children change,
-  and hit-test through its captured parts.
+  inline box, `display: contents` — is skipped with `InvalidStateError`, as
+  is one whose element comes to have none, or to be the document's root,
+  while its update runs.
+  The element is captured itself, as `root` where no rule names it, as in
+  Chromium; `view-transition-name: none` leaves it out.
+  While its update runs the element is drawn as it was, and keeps the size
+  it had, as under `contain: size`; `getComputedStyle` says neither
+  containment.
+  Its tree is over it as the top layer is over a document: neither the
+  element's scroll moves it nor its `overflow` cuts it.
+  An element that clips holds the groups of what is in it, cut as it cuts
+  them, unless a rule gives it a `view-transition-group`, as in Chromium.
+  A transition started inside another's element is drawn in the pictures of
+  the outer one.
+  An element another transition is drawing is not captured a second time:
+  the later transition is skipped with `InvalidStateError`.
+  What it does not do yet: draw the tree over an element that is an image, a
+  control or an `<svg>`, which no browser does either.
 - **Nested groups** (CSS View Transitions 2, 3.3). `view-transition-group`
   puts an element's group in the group of a named element around it:
   `contain` holds the groups of the named elements in it, `nearest` goes
@@ -4313,6 +4335,12 @@ page for its switch.
 `frame.contentDocument.execCommand()` and its queries, the keys typed there and a press's caret go by that document's own selection, and it has steps to undo of its own.
 `caretPositionFromPoint` and `caretRangeFromPoint` of such a document answer for its viewport, and a mouse event's `clientX` and `clientY` there are the frame's, however either is scrolled.
 What the user drags over there to select is not in that document's `getSelection()` yet, so a command after a drag edits where the press put the caret.
+
+**An editing host keeps the caret a place to be.**
+A deletion that empties one leaves it a `<br>` and none of the inline elements that held its text, and one that empties a line after a kept line feed holds that line with a `<br>`.
+A press on an element with nothing in it, shown by its padding alone, puts the caret in it.
+Space on an editable button or summary that has the focus presses it, and is a letter of its label where the focus is in a host around it.
+On a Mac, Option with Backspace or Delete takes a word, as Option with an arrow moves by one.
 
 **`execCommand` is the W3C editing specification's**
 ([execCommand](https://w3c.github.io/editing/docs/execCommand/)): every
@@ -10601,6 +10629,9 @@ that element and nothing beside it, so for an icon from a sprite
 What the copy inherits is the `<use>`'s: its `fill` and `stroke`, the `color`
 a `currentColor` is, its custom properties — and so what a hover changes of
 it, `a:hover use { fill: red }` or a link's `color`.
+The element a `<use>` names is hovered, and active, in its copy while the
+`<use>` is: `rect:hover` reaches the copy under the pointer and no other.
+What is deeper in the copy is not, so `symbol path:hover` reaches nothing.
 A copy of one of the drawing's own elements is styled the same way, and so may
 be drawn otherwise than the element where it stands.
 A symbol a rule gives `display: none` is still found by a `<use>`, which draws
@@ -11100,9 +11131,12 @@ has its header row at the left with the rows under it.
 - `line-height` (`normal` is the first available font's own line at the size
   `font-size-adjust` sets it)
 - `font-variation-settings`, read back as an animation or a transition runs it
-- `font-palette` as a page reads it: a keyword, a palette's name or a
-  `palette-mix()`, which two palettes run through in an animation. Nothing is
-  painted by it yet
+- `font-palette` (a keyword or a palette's name) and `@font-palette-values`
+  (`base-palette`, `override-colors`, by family, in layers and under
+  `@media`): the colours a colour font's `COLR` version 0 glyphs are painted
+  in, where the text engine draws them, as ntk does from 8.32. A
+  `palette-mix()`, which two palettes run through in an animation, is read
+  back and painted in the font's first palette
 - `text-align` (with `justify`: a line but a paragraph's last, or one a forced
   break ends, is widened at its spaces to fill its box — by the text engine
   where it says it takes `justify` (`fonts.justifies`, ntk's and react-x11's
@@ -14606,6 +14640,12 @@ document finds — does so from a paint, where a throw is the application's
 end, for a document it did not write. It is caught, the document is left
 blank, and the error is reported once through `console.error` outside
 production; a change to the source, or the width, tries again.
+
+**A private-use character no family of its list has is a missing glyph.**
+What such a character stands for is up to the font that has it, so an icon
+whose font did not load is the first family's missing glyph (CSS Fonts 4) and
+not whatever an installed font keeps at that code point. ntk does so from 8.32;
+an engine without `privateUseFallback` draws the installed font's.
 
 **A character the text engine cannot shape is drawn as U+FFFD.** The engine
 picks the face a character is drawn in, and it can pick one its shaper has

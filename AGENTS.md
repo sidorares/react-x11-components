@@ -10380,7 +10380,7 @@ connection meets that first.
   room ahead of the clock crosses two marks, asked at each append, removal,
   end and quarter second of play. A worker's source has no clock of its own,
   and is told the element's once a second (`'time'`, down its handle's port).
-- **Encrypted media is Clear Key's, and nothing in it decrypts yet**
+- **Encrypted media is Clear Key's, decrypted on the host**
   (`eme.ts`). `requestMediaKeySystemAccess` takes `org.w3.clearkey` alone,
   every other key system a `NotSupportedError`: a DRM system's module is a
   platform's, signed, and none is here. Three things are load-bearing.
@@ -10389,10 +10389,18 @@ connection meets that first.
   refused, so `load()` always fails. **A configuration is supported where a
   media element plays its container** (`canPlayType`), and only for the
   codecs Clear Key decrypts in it, so a host with no player supports none.
-  And **a licence is held by its session and handed to no player**: what is
-  played is opened by URL, so encrypted media plays with a key as it plays
-  without one, and the playback tests WPT's runner passes pass on its fake
-  player. Anything that hands a key to a player says so here first.
+  And **a player is handed no key**: a session's keys go to the host for each
+  element its `MediaKeys` is set on (`keysMoved`, `mseKeys`), and a feed
+  decrypts a frame as it cuts it into a segment (`Feed._opens`, `cenc.ts`),
+  under the clear sample entry `clearEntry` makes of the sealed one. So
+  **anything new that moves what a session holds calls `keysMoved`**, and
+  anything new that takes a frame for a segment asks `_opens` first, or the
+  player is handed noise. A frame no key opens is still buffered, and what
+  stops the clock is `Feeds.locked`, asked with `ahead` (`mediaBuffered`):
+  with a player it answers short of the frame, by what AVFoundation needs
+  listed past where it plays, since the clock would come no nearer and the
+  page would never be asked for the key. A worker's `MediaSource` has no keys
+  yet, and a file played by its URL is the player's.
 - **A feed is a playlist that only grows, and what AVFoundation does with
   one decided its shape** (`feeds.ts`, `fmp4.ts`, `loopback.ts`, each found
   by playing a playlist to it, docs/components/html.md). The host keeps a
@@ -11040,6 +11048,12 @@ only where this one's `font-src` lets its files through, and is else asked for
 again, to be refused and told of. **Anything new that takes a face from the
 registry asks `_refused` first**, in `setFaces` as in `_load`.
 
+**A private-use character is drawn from its list's families or not at all**
+(CSS Fonts 4, 5.3): `fontAxes` says `privateUseFallback: false` on the style of
+every layout a document asks for, so anything new that lays text out through
+the document's fonts has it. ntk has the option from 8.32 (sidorares/ntk#620),
+and another engine goes on looking.
+
 **A family's name is read in one place** (`readFamilyName`, `css/parse.ts`),
 whoever asks: a `font-family`, a `font`, a drawing's, a `@font-face`'s and
 `getComputedStyle`. What it takes and refuses is Chrome's, read back from that
@@ -11102,6 +11116,9 @@ A rule's `style` reads, sets and serializes them through it (`faceDeclarations` 
 `unicode-range` is read over the tokens a tokenizer makes of it (`urangesOf`, CSS Syntax 3, 7.1), never over its text: `u+0a` is an identifier and a dimension, `u+1e-20` a number in scientific notation, and a comment may stand between any two.
 The cascade loads faces by `parseFontFace`, which takes more than the grammar does.
 So **anything new a face is matched or loaded by is read in `parseFontFace`, and anything new a page reads of a rule goes through the grammar**, or the two come apart in what a page is told.
+`@font-palette-values` is one reader for both: `paletteValuesParts` is what `CSSFontPaletteValuesRule` says of a rule, and `paletteOfRule` makes the palette `Cascade.fontPaletteOf` finds for a style by its families, kept by the parsed rule, so that a cascade made again hands the same object on.
+A run is told from another by that object (`DocumentRun.palette`), and ntk keeps what it works out by it: **anything new that makes a palette makes one object a palette**, or every repaint resolves its colours again.
+ntk paints a run's `palette` from 8.32 (sidorares/ntk#605), and an older one passes it over.
 `@font-feature-values` is the same pair: the cascade sets text by `parseFeatureValues`, and `CSSFontFeatureValuesRule` reads, serializes and writes the rule by `css/feature-values-rule.ts`, which merges a type's blocks, a name keeping its first place and its last value, and writes the types in the CSSOM's order after `font-display`.
 A map's `set`, `delete` and `clear` write the rule again in its sheet (`replaceRule`), so the cascade reads what a page set.
 
@@ -12125,7 +12142,11 @@ kept between calls: css-select remembers what it found above an element
 for as long as the matcher lives, and above an element is not the same in
 a copy. What a copy matched is the same whichever `<use>` makes it, so it
 is kept for the build with the document's id index (`ShapeCopies`), and a
-page of hundreds of sprite icons matches each symbol once. Blink used to
+page of hundreds of sprite icons matches each symbol once. **But for the copy
+of a `<use>` the pointer is over**, whose top is hovered with it (`pointed`):
+that one is matched on its own and keyed on its own, or every copy of the
+shape is drawn hovered. No selector reaches a copy from its `<use>`, so a move
+onto or off one asks its drawing for its shapes again (`_askUses`). Blink used to
 style a copy as its original where the original stands
 (`CorrespondingElement()`), and that is still how it is remembered. Chrome
 154 does not: `.sprite .line` misses a sprite's line. Settle a claim like
@@ -15673,6 +15694,17 @@ padding box (`_placementOf`'s `scope`). A scope's style comes out with
 `_runOfElement`**, never `_vt` alone, or the document's transition answers
 for an element's; and anything that walks every live run goes through
 `_runs()`.
+A scope is captured itself, by the name `root` where no rule names it, so
+it is a hole that holds its own tree: **anything new that passes over a
+captured box paints `SCOPE_TREES`' tree of it** (`paintScopeTree`), which
+the fix-up may have put in an anonymous block, so nothing looks for it among
+the scope's children. An image of a transition leaves out its own tree and
+draws the tree of one started inside it. While the update runs the scope is
+its picture (`PaintOptions.held`) and is held to its size
+(`Cascade.transitionScopes`), and what its style is without either is kept
+for a page (`SCOPE_READS`): **anything new a scope's style is given for the
+transition is read back through that**. And the tree is not the scope's to
+scroll or to cut (`staysPut`, `scopeBoxOf`).
 
 **A nested group is placed from its container's group-children, and a
 container comes first** (`containingGroups`, `nestedMatrix`, `parentOf`).

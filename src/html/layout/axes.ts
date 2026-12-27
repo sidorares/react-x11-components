@@ -381,13 +381,24 @@ function adjustedByFace(
   return out;
 }
 
+/** A layout's style as a document hands it over. A private-use character
+ *  no family of its list has is that list's missing glyph (CSS Fonts 4,
+ *  5.3): what an installed font nobody named has there means something else.
+ *  An engine that has no such option goes on looking. */
+function documentStyle(
+  style: Record<string, unknown>,
+): Record<string, unknown> {
+  return { ...style, privateUseFallback: false };
+}
+
 /** `engine`, laying each run out in the family list, at the axis values
  *  and at the size `faces` gives its family list, weight, slant and width,
  *  and answering a face's metrics as its rule has them. Its lines are
  *  measured in whole pixels, as every line metric this document asks a face
  *  for is (`FontsLike.match`'s `metrics`). */
 export function fontAxes(engine: FontsLike, faces: FaceSettings): FontsLike {
-  const laid = withLayout(engine, (given, style, asOptions) => {
+  const laid = withLayout(engine, (given, asked, asOptions) => {
+    const style = documentStyle(asked);
     const options = { ...asOptions, wholePixelMetrics: true };
     if (!Array.isArray(given)) return engine.layout(given, style, options);
     const ranged = faces.ranged;

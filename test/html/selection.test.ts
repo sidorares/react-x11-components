@@ -55,8 +55,11 @@ metric('non-BMP text still maps points to units both ways', async () => {
 metric(
   "an inline element's edges are no text: a caret, a point and a selection land on its letters",
   async () => {
+    // in the paragraph's own font: a code face that reaches further down
+    // than the text's makes the line taller, which no one layout draws
+    // (Monaco beside Arial, 17px in Chrome as here)
     const { node } = await render(
-      '<p id="p" style="margin:0">ab <code style="padding:0 10px">cd</code> ef</p>',
+      '<p id="p" style="margin:0">ab <code style="font:inherit;padding:0 10px">cd</code> ef</p>',
     );
     const el = view(node);
     const [line] = linesOf(el, 'p');

@@ -33,7 +33,7 @@ import {
   keywordSizes,
   same,
 } from './interpolate.js';
-import type { KeyframesRule } from './parse.js';
+import type { Declaration, KeyframesRule } from './parse.js';
 import type {
   AnimationAction,
   AnimationTrigger,
@@ -45,6 +45,7 @@ import type { ScriptSampling, ScriptTiming } from './scripted.js';
 import {
   INHERITED,
   animatedFields,
+  longhandsOfChange,
   READ_ALONE,
   maskFrom,
   maskListOf,
@@ -147,6 +148,8 @@ export interface Running {
   /** Whether a page's script cancelled it (`CSSAnimation.cancel()`): it
    *  draws nothing while `animation-name` still names it. */
   pageCancelled?: boolean;
+  /** Whether a page's script set where its time is (`seekAnimation`). */
+  pageSought?: boolean;
   /** Where its time is on a scroll's timeline, which `start` and `hold`,
    *  the clock's, are not (`ScrollRun`). */
   scroll?: ScrollRun;
@@ -1533,6 +1536,12 @@ export class AnimationTimeline {
      *  once, or under `allow-discrete` half-way, where it does not (CSS
      *  Properties and Values 1, 2.6). */
     registered: (name: string) => Registration | null = () => null,
+    /** What effects a page gave its transitions make of a style, as
+     *  declarations each (`transitSamples`). */
+    effected: (
+      base: ComputedStyle,
+      samples: readonly Sample[],
+    ) => Declaration[][] = () => [],
   ): ComputedStyle {
     // styled again, with whatever a page sought of its transitions
     if (this._sought.size) this._sought.delete(el);
@@ -1607,6 +1616,68 @@ export class AnimationTimeline {
           !same(from, to) && interpolateField(half, from, to, 0.5) === undefined
         );
       }) ?? false;
+    // the longhands told by a transition made now, each once: two fields may
+    // be one longhand's, a corner's radii across and down
+    let told: Set<string> | null = null;
+    const namesOf = (
+      field: string,
+      index: number,
+      from: unknown,
+      to: unknown,
+      /** The passive property a record's change is of (`changedEntry`). */
+      entry?: string,
+    ): readonly string[] | null => {
+      if (entry !== undefined) return [entry];
+      const names = longhandsOfChange(
+        field,
+        item(list.properties, index),
+        from,
+        to,
+      );
+      if (!names) return null;
+      const seen = (told ??= new Set());
+      const own = names.filter((name) => !seen.has(name));
+      for (const name of own) seen.add(name);
+      return own;
+    };
+    // where a transition under way is now, which one that takes its place
+    // starts from: its own value, or what the effects a page gave the
+    // element's transitions come to, from the values these run to
+    const pages = this.transitSamples(el, pseudo);
+    const effects = [...running.values()].some((r) => r.effect !== undefined);
+    let base: ComputedStyle | null = null;
+    let page: Declaration[][] = [];
+    const drawnNow = (field: string, run: Transit): unknown => {
+      if (!effects) return transitValue(field, run, now);
+      if (!base) {
+        base = copyStyle((wasNow() as ComputedStyle | null) ?? after);
+        const record = base as unknown as Record<string, unknown>;
+        for (const [at, other] of under_) {
+          if (isCustom(at)) continue;
+          const value =
+            other.effect === undefined
+              ? transitValue(at, other, now)
+              : other.to;
+          Object.assign(record, colorFieldsOf(at, value) ?? { [at]: value });
+        }
+        if (pages) page = effected(base, pages);
+      }
+      for (let i = page.length - 1; i >= 0; i--) {
+        for (let j = page[i].length - 1; j >= 0; j--) {
+          const d = page[i][j];
+          if (isCustom(field)) {
+            if (d.prop === field) return d.value;
+          } else if (d.computed && field in d.computed) {
+            return (d.computed as Record<string, unknown>)[field];
+          }
+        }
+      }
+      return run.effect === undefined ? transitValue(field, run, now) : run.to;
+    };
+    const under_ = effects ? [...running] : [];
+    // which of the transitions made in one style change are listed by their
+    // names (CSS Transitions 2, 3.1, "transition generation")
+    let generation = 0;
     for (const [field, index] of fields) {
       if (running.has(field) || completed.has(field)) continue;
       if (animated?.has(field)) continue;
@@ -1638,10 +1709,15 @@ export class AnimationTimeline {
       ) {
         continue;
       }
+      const names = namesOf(field, index, from, to, entry);
+      if (!names) continue;
       running.set(field, {
         ...this._made(),
         serial: ++transitSeq,
-        property: entry ?? propertyOfField(field, item(list.properties, index)),
+        generation: (generation ||= ++transitGenerations),
+        property:
+          names[0] ?? propertyOfField(field, item(list.properties, index)),
+        names,
         created: now,
         start: now + item(list.delays, index),
         duration: Math.max(0, item(list.durations, index)),
@@ -1663,8 +1739,15 @@ export class AnimationTimeline {
     }
     for (const [field, run] of running) {
       const index = fields.get(field);
-      // no longer named, or of no length: cancelled, at its new value
+      // no longer named: cancelled, at its new value. Named still, by the
+      // `all` a `transition` taken away leaves among them, and of no length
+      // now, it runs on as it began for as long as its end stands (CSS
+      // Transitions 1, 3, steps 3 and 4)
       if (index === undefined) {
+        const stands =
+          namesField(list, field, after) &&
+          (animated?.has(field) || same(run.to, fieldOf(a, field)));
+        if (stands) continue;
         this._cancelled(el, pseudo, run);
         running.delete(field);
         continue;
@@ -1673,7 +1756,7 @@ export class AnimationTimeline {
       if (animated?.has(field)) continue;
       const to = fieldOf(a, field);
       if (same(run.to, to)) continue;
-      let current = transitValue(field, run, now);
+      let current = drawnNow(field, run);
       if (field === 'mask') current = maskFrom(list.properties, current, to);
       const delay = item(list.delays, index);
       const duration = Math.max(0, item(list.durations, index));
@@ -1682,7 +1765,7 @@ export class AnimationTimeline {
       this._cancelled(el, pseudo, run);
       const steps = halfSteps(field, (half) => {
         const run = running.get(half);
-        return run ? transitValue(half, run, now) : fieldOf(wasNow(), half);
+        return run ? drawnNow(half, run) : fieldOf(wasNow(), half);
       });
       if (
         same(current, to) ||
@@ -1692,6 +1775,10 @@ export class AnimationTimeline {
         running.delete(field);
         continue;
       }
+      const names =
+        field === 'passive' || field === 'passiveInherited'
+          ? run.names
+          : (namesOf(field, index, current, to) ?? run.names);
       if (same(run.back, to)) {
         // back where it came from: as much of a whole one as it had come
         const done = ease(
@@ -1707,7 +1794,9 @@ export class AnimationTimeline {
         running.set(field, {
           ...this._made(),
           serial: ++transitSeq,
-          property: run.property,
+          generation: (generation ||= ++transitGenerations),
+          property: names[0] ?? run.property,
+          names,
           created: now,
           start: now + (delay < 0 ? delay * shortening : delay),
           duration: duration * shortening,
@@ -1725,7 +1814,9 @@ export class AnimationTimeline {
         running.set(field, {
           ...this._made(),
           serial: ++transitSeq,
-          property: run.property,
+          generation: (generation ||= ++transitGenerations),
+          property: names[0] ?? run.property,
+          names,
           created: now,
           start: now + delay,
           duration,
@@ -1751,7 +1842,8 @@ export class AnimationTimeline {
       // `transitionrun` alone (`_seenPending`)
       if (!run.pending) this._seenAt(el, pseudo, run, now);
       else this._seenPending(el, pseudo, run);
-      const over = now >= run.start + run.duration;
+      const [begins, ends] = transitSpan(run);
+      const over = now >= ends;
       if (over && !run.holds) {
         running.delete(field);
         completed.set(field, run.to);
@@ -1759,6 +1851,13 @@ export class AnimationTimeline {
       }
       // the animation's value is over it, and asks for its own frames
       if (animated?.has(field)) continue;
+      // what a page gave it to draw, the cascade puts over the style
+      // (`transitSamples`)
+      if (run.effect !== undefined) {
+        if (!over)
+          next = Math.min(next, now < begins ? begins : now + FRAME_MS);
+        continue;
+      }
       // a size running as a `calc-size()` is drawn as one, its keyword and
       // all, which `sized` has
       out ??= copyStyle(
@@ -1850,7 +1949,8 @@ export class AnimationTimeline {
     for (const [el, states] of this._transitions) {
       for (const [pseudo, state] of states) {
         for (const [field, run] of state.running) {
-          if (now >= run.start + run.duration && !run.holds) continue;
+          if (now >= transitSpan(run)[1] && !run.holds) continue;
+          if (!run.names.length) continue;
           out.push({ el, pseudo, run, key: transitKey(run), field });
         }
       }
@@ -1876,6 +1976,64 @@ export class AnimationTimeline {
     return running?.size ? running : null;
   }
 
+  /** What the effects a page's script gave an element's transitions, or a
+   *  pseudo-element's, draw now, in their composite order (CSS Transitions
+   *  2, 4.1), or null where none does. */
+  transitSamples(el: object, pseudo: string): Sample[] | null {
+    const running = this._transitions.get(el)?.get(pseudo)?.running;
+    let runs: Transit[] | null = null;
+    for (const run of running?.values() ?? []) {
+      if (run.effect && run.names.length) (runs ??= []).push(run);
+    }
+    if (!runs) return null;
+    runs.sort(
+      (a, b) =>
+        a.generation - b.generation || (a.property < b.property ? -1 : 1),
+    );
+    const out: Sample[] = [];
+    for (const run of runs) {
+      const local = run.pending ? 0 : this.now - run.created;
+      const page = pageProgress(run.effect!, run.effect!.timing, local, false);
+      if (page.progress === null) continue;
+      out.push({
+        ...page.sample,
+        progress: page.progress,
+        forwards: true,
+        left: 0,
+        ...(page.before ? { before: true } : {}),
+      });
+    }
+    return out.length ? out : null;
+  }
+
+  /** A page gave a CSS transition another effect, or set its own effect's
+   *  keyframes (`Transit.effect`): undefined for its own two ends again.
+   *  The element it is on, or null where no transition under way has the
+   *  key. */
+  effectTransition(
+    key: number,
+    effect: PageEffect | null | undefined,
+  ): object | null {
+    for (const [el, states] of this._transitions) {
+      for (const state of states.values()) {
+        for (const run of state.running.values()) {
+          if (TRANSIT_KEYS.get(run) !== key) continue;
+          for (const one of [
+            run,
+            ...alongWith(state.running, run).map(([, other]) => other),
+          ]) {
+            if (effect === undefined) delete one.effect;
+            else one.effect = effect;
+          }
+          state.next = 0;
+          this._sought.add(el);
+          return el;
+        }
+      }
+    }
+    return null;
+  }
+
   /** An element's transitions, or a pseudo-element's, are over: it is not
    *  displayed. */
   dropTransitions(el: object, pseudo: string): void {
@@ -1896,35 +2054,22 @@ export class AnimationTimeline {
    */
   private _seenAt(el: object, pseudo: string, run: Transit, now: number): void {
     const was = this._phases.get(run);
+    const [starts, ends] = transitSpan(run);
     const phase: TransitPhase =
-      now < run.start
-        ? 'before'
-        : now < run.start + run.duration
-          ? 'active'
-          : 'after';
+      now < starts ? 'before' : now < ends ? 'active' : 'after';
     if (was === phase) return;
     this._phases.set(run, phase);
-    const delay = run.start - run.created;
-    const begin = Math.max(Math.min(-delay, run.duration), 0);
-    const end = run.duration;
-    const owe = (type: CssEventRecord['type'], elapsed: number, at: number) => {
-      this._cssEvents.push({
-        el,
-        pseudo,
-        type,
-        name: run.property,
-        elapsed,
-        key: transitKey(run),
-        at,
-      });
-      this.onCssEvent?.();
-    };
+    const delay = starts - run.created;
+    const end = ends - starts;
+    const begin = Math.max(Math.min(-delay, end), 0);
+    const owe = (type: CssEventRecord['type'], elapsed: number, at: number) =>
+      this._owe(el, pseudo, run, type, elapsed, at);
     if (was === undefined) owe('transitionrun', begin, run.created);
     const from = was === undefined ? 0 : PHASE_RANK[was];
     const to = PHASE_RANK[phase];
     if (to > from) {
-      if (from < 1 && to >= 1) owe('transitionstart', begin, run.start);
-      if (to === 2) owe('transitionend', end, run.start + run.duration);
+      if (from < 1 && to >= 1) owe('transitionstart', begin, starts);
+      if (to === 2) owe('transitionend', end, ends);
     } else if (to < from) {
       // taken back by a seek
       if (from === 2 && to === 1) owe('transitionstart', end, now);
@@ -1947,16 +2092,31 @@ export class AnimationTimeline {
     if (this._phases.has(run)) return;
     this._phases.set(run, 'before');
     const delay = run.start - run.created;
-    this._cssEvents.push({
-      el,
-      pseudo,
-      type: 'transitionrun',
-      name: run.property,
-      elapsed: Math.max(Math.min(-delay, run.duration), 0),
-      key: transitKey(run),
-      at: run.created,
-    });
-    this.onCssEvent?.();
+    const elapsed = Math.max(Math.min(-delay, run.duration), 0);
+    this._owe(el, pseudo, run, 'transitionrun', elapsed, run.created);
+  }
+
+  /** A transition's event owed, one for each longhand it is of. */
+  private _owe(
+    el: object,
+    pseudo: string,
+    run: Transit,
+    type: CssEventRecord['type'],
+    elapsed: number,
+    at: number,
+  ): void {
+    for (const name of run.names) {
+      this._cssEvents.push({
+        el,
+        pseudo,
+        type,
+        name,
+        elapsed,
+        key: transitKey(run),
+        at,
+      });
+    }
+    if (run.names.length) this.onCssEvent?.();
   }
 
   /** A transition cancelled before its end: `transitioncancel`, with the
@@ -1966,16 +2126,14 @@ export class AnimationTimeline {
     const was = this._phases.get(run);
     if (was === undefined || was === 'after') return;
     this._phases.set(run, 'after');
-    this._cssEvents.push({
+    this._owe(
       el,
       pseudo,
-      type: 'transitioncancel',
-      name: run.property,
-      key: transitKey(run),
-      at: this.now,
-      elapsed: Math.max(0, Math.min(this.now - run.start, run.duration)),
-    });
-    this.onCssEvent?.();
+      run,
+      'transitioncancel',
+      Math.max(0, Math.min(this.now - run.start, run.duration)),
+      this.now,
+    );
   }
 
   /** The transitions and animations of the elements `styled` does not
@@ -2210,6 +2368,9 @@ export class AnimationTimeline {
         }
       }
     }
+    // they start now, which is later than the style they were made in: read
+    // by that, one had not begun yet, and its time was below 0
+    if (any && this.now < now) this.now = now;
     this.pendingSince = Infinity;
     return any;
   }
@@ -2252,6 +2413,7 @@ export class AnimationTimeline {
           if (!run || RUN_KEYS.get(run) !== key) continue;
           // played again after a cancel, it starts over from there
           run.pageCancelled = false;
+          run.pageSought = true;
           // a page's `play()`, `pause()`, `reverse()` or start time stands
           // over its `animation-play-state` from then on, and a seek does
           // not (CSS Animations 2, 4.2)
@@ -2436,6 +2598,10 @@ export class AnimationTimeline {
           this._cancelled(el, pseudo, run);
           state.running.delete(field);
           state.completed.set(field, run.to);
+          for (const [other, along] of alongWith(state.running, run)) {
+            state.running.delete(other);
+            state.completed.set(other, along.to);
+          }
           state.next = 0;
           const kept = this._cancelledTransits;
           kept.set(key, { el, pseudo, field, run });
@@ -2489,6 +2655,15 @@ export class AnimationTimeline {
           TRANSIT_KEYS.set(moved, key);
           const phase = this._phases.get(run);
           if (phase) this._phases.set(moved, phase);
+          for (const [other, along] of alongWith(state.running, run)) {
+            state.running.set(other, {
+              ...along,
+              created,
+              start: moved.start,
+              pending: false,
+              holds,
+            });
+          }
           state.running.set(field, moved);
           state.next = 0;
           // which a read asks for before the next frame (`sought`)
@@ -2602,8 +2777,13 @@ const INHERITS = new WeakMap<KeyframesRule, boolean>();
 export interface Transit {
   /** Which it is, the same in a fork: no other transition has it. */
   serial: number;
+  /** Which style change made it: those of one are listed by name. */
+  generation: number;
   /** The longhand it is of, as a `CSSTransition` names it. */
   property: string;
+  /** The longhands it is told of, one event each (`longhandsOfChange`): none
+   *  for one of a field another transition tells of, which no page sees. */
+  names: readonly string[];
   /** When it was made, on the timeline: its delay runs from here. */
   created: number;
   /** When it starts, its delay out, on the timeline. */
@@ -2639,9 +2819,29 @@ export interface Transit {
    *  interpolate, where the other half of its longhand does not
    *  (`HALVES`), as `allow-discrete` has one run. */
   discrete?: boolean;
+  /** The effect a page's script gave it, or the frames it set on its own
+   *  (`AnimationTimeline.effectTransition`), which it draws in place of its
+   *  own two ends; null where that draws nothing here. It turns back by its
+   *  own timing still (CSS Transitions 2, 3.1). */
+  effect?: PageEffect | null;
+}
+
+/** When a transition's active phase starts and when it is over, on the
+ *  timeline: by the effect a page gave it, where it did, and at once where
+ *  the page took its effect away. */
+export function transitSpan(run: Readonly<Transit>): [number, number] {
+  if (run.effect === undefined) return [run.start, run.start + run.duration];
+  if (!run.effect) return [run.created, run.created];
+  const { delay, endDelay, duration, iterations } = run.effect.timing;
+  const active = duration && iterations ? duration * iterations : 0;
+  return [
+    run.created + delay,
+    run.created + Math.max(0, delay + active + endDelay),
+  ];
 }
 
 let transitSeq = 0;
+let transitGenerations = 0;
 
 /**
  * The fields that are halves of one longhand, each by the other: a
@@ -2710,6 +2910,22 @@ export function addsOnto(
   );
 }
 
+/** The transitions made with `run` that no page sees (`Transit.names`):
+ *  what a page does to the one it sees is done to them. */
+function alongWith(
+  running: ReadonlyMap<string, Transit>,
+  run: Transit,
+): [string, Transit][] {
+  return [...running].filter(
+    ([, other]) =>
+      other !== run &&
+      !other.names.length &&
+      other.generation === run.generation &&
+      other.created === run.created &&
+      other.start === run.start,
+  );
+}
+
 /** Whether a field a transition runs on is a custom property's, which is
  *  its name. */
 function isCustom(field: string): boolean {
@@ -2735,8 +2951,14 @@ function keptCurrentColor(
   now: Record<string, unknown>,
   field: string,
 ): boolean {
-  // a gap's rule has its colour in it, and is the same with the keyword in it
-  if (field === 'columnRule' || field === 'rowRule') {
+  // a gap's rule and a shadow have their colour in them, and are the same
+  // with the keyword in it
+  if (
+    field === 'boxShadow' ||
+    field === 'textShadow' ||
+    field === 'columnRule' ||
+    field === 'rowRule'
+  ) {
     return !!was && same(was[field], now[field]);
   }
   return (
@@ -2919,19 +3141,6 @@ function transitionFields(
   list.properties.forEach((name, index) => {
     const length =
       Math.max(0, item(list.durations, index)) + item(list.delays, index);
-    const names =
-      name === 'all'
-        ? transitionableFields()
-        : isCustom(name)
-          ? [name]
-          : (
-              physicalNames(name, rtl, mode)?.flatMap(
-                (physical) => transitionedFields(physical) ?? [],
-              ) ??
-              (READ_ALONE.has(name) ? ['fontUnsaidText'] : null) ??
-              transitionedFields(name) ??
-              passiveFields(name)
-            ).filter((f) => !SPACING_PARTS.has(f) && !POSITION_MIRRORS.has(f));
     // a mask's lists are one field, and of two in transition its positions
     // are the one that runs between
     const kept = out.get('mask');
@@ -2943,7 +3152,7 @@ function transitionFields(
     ) {
       return;
     }
-    for (const field of names) {
+    for (const field of fieldsNamed(name, rtl, mode)) {
       if (length > 0) out.set(field, index);
       else out.delete(field);
     }
@@ -2952,6 +3161,40 @@ function transitionFields(
   if (FIELDS_BY_KEY.size >= 256) FIELDS_BY_KEY.clear();
   FIELDS_BY_KEY.set(key, out);
   return out;
+}
+
+/** The fields a name in `transition-property` is of. */
+function fieldsNamed(
+  name: string,
+  rtl: boolean,
+  mode: ComputedStyle['writingMode'],
+): Iterable<string> {
+  if (name === 'all') return transitionableFields();
+  if (isCustom(name)) return [name];
+  return (
+    physicalNames(name, rtl, mode)?.flatMap(
+      (physical) => transitionedFields(physical) ?? [],
+    ) ??
+    (READ_ALONE.has(name) ? ['fontUnsaidText'] : null) ??
+    transitionedFields(name) ??
+    passiveFields(name)
+  ).filter((f) => !SPACING_PARTS.has(f) && !POSITION_MIRRORS.has(f));
+}
+
+/** Whether a list names a field at all, of whatever length its transition
+ *  is: `transitionFields` leaves out those of none. */
+function namesField(
+  list: Transitions,
+  field: string,
+  writing: ComputedStyle,
+): boolean {
+  const rtl = writing.direction === 'rtl';
+  return list.properties.some((name) => {
+    for (const named of fieldsNamed(name, rtl, writing.writingMode)) {
+      if (named === field) return true;
+    }
+    return false;
+  });
 }
 
 /** The record a property nothing lays out is an entry of

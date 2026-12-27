@@ -31376,6 +31376,51 @@ test("a custom element registry is fixed where an element is made: none under cu
   );
 });
 
+test("a transition under way runs on as its element's transition is unset, to the end it had, and stops where the end moves or its property is named no longer", async () => {
+  // CSS Transitions 1, 3 (WPT's css-transitions/changing-while-transition-004):
+  // it went to its end at once
+  const doc = await hosted(
+    '<style>div { height: 0; }</style>' +
+      ['a', 'b', 'c']
+        .map(
+          (id) =>
+            `<div id="${id}" style="transition: height 100s -50s linear"></div>`,
+        )
+        .join('') +
+      '<p id="out"></p><script>' +
+      'function height(id) { return getComputedStyle(document.getElementById(id)).height; }' +
+      'var said = [];' +
+      '["a", "b", "c"].forEach(function (id) { var e = document.getElementById(id); height(id); e.style.height = "100px"; said.push(height(id)); });' +
+      'document.getElementById("a").style.transition = "";' +
+      'document.getElementById("b").style.transition = ""; document.getElementById("b").style.height = "80px";' +
+      'document.getElementById("c").style.transition = "none";' +
+      'said.push(parseInt(height("a")), height("b"), height("c"));' +
+      'document.getElementById("out").textContent = said.join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '50px 50px 50px 50 80px 100px',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a legend whose starting style sets another display it is laid out the same in starts no transition of it', async () => {
+  // WPT's css-transitions/starting-style-adjustment
+  const doc = await hosted(
+    '<style>legend, #b { transition: display 100s step-end allow-discrete } @starting-style { legend, #b { display: inline } }</style>' +
+      '<fieldset><legend id="a">x</legend></fieldset><div id="b">x</div><p id="out"></p><script>' +
+      'requestAnimationFrame(function () { setTimeout(function () {' +
+      '  document.getElementById("out").textContent = document.getAnimations().map(function (a) { return a.effect.target.id + " " + a.transitionProperty; }).join() || "none"; }); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'b display',
+    doc.logs.join('\n'),
+  );
+});
+
 test("getAnimations() lists what a ::marker and a ::backdrop run, and a list item that is one no longer has its marker's cancelled", async () => {
   // WPT's css-animations/dialog-backdrop-animation and Document-
   // getAnimations, and css-transitions/non-rendered-element-004
@@ -31398,9 +31443,34 @@ test("getAnimations() lists what a ::marker and a ::backdrop run, and a list ite
   );
 });
 
+test('a CSS transition draws the effect a page gives it, turns back from where that is, and is over once it has none', async () => {
+  // WPT's css-transitions/CSSTransition-effect and KeyframeEffect-
+  // setKeyframes: it went on drawing its own two ends
+  const doc = await hosted(
+    '<style>div { position: absolute; left: 0px; transition: left 100s linear }</style>' +
+      '<div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div><div id="e"></div><p id="out"></p><script>' +
+      'function of(id) { var el = document.getElementById(id); getComputedStyle(el).left; el.style.left = "100px"; return el.getAnimations()[0]; }' +
+      'function at(id, p) { return getComputedStyle(document.getElementById(id))[p || "left"]; }' +
+      'function back(id) { var el = document.getElementById(id); el.style.left = "0px"; var t = el.getAnimations()[0]; return t.effect.getKeyframes()[0].left + "/" + t.effect.getComputedTiming().activeDuration; }' +
+      'var said = [], a = of("a"), b = of("b"), c = of("c"), d = of("d"), e = of("e");' +
+      'a.effect.setKeyframes({ left: ["200px", "300px", "100px"] }); said.push(at("a")); a.currentTime = 50000; said.push(back("a"));' +
+      'b.effect.setKeyframes({ top: ["20px", "40px"] }); b.currentTime = 50000; said.push(at("b"), at("b", "top"), b.transitionProperty, back("b"));' +
+      'c.effect.setKeyframes([{ offset: 0, left: "-50px", composite: "add" }]); c.currentTime = 50000; said.push(at("c"), back("c"));' +
+      'd.currentTime = 1000; d.effect = null; said.push(at("d"), d.playState);' +
+      'e.effect = new KeyframeEffect(document.getElementById("e"), { left: ["10px", "30px"] }, 20000); e.currentTime = 10000; said.push(at("e")); e.currentTime = 20000; said.push(at("e"), e.playState);' +
+      'document.getElementById("out").textContent = said.join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '200px 300px/50000 100px 30px left 100px/50000 75px 75px/50000 100px finished 20px 100px finished',
+    doc.logs.join('\n'),
+  );
+});
+
 test('getAnimations() lists a CSS transition under way as a CSSTransition, before the CSS animations', async () => {
   const doc = await hosted(
-    '<style>#t { opacity: 1; transition: opacity 20s 1s, margin 30s; animation: spin 10s }' +
+    '<style>#t { opacity: 1; transition: opacity 20s, margin 30s 1s; animation: spin 10s }' +
       '#t.on { opacity: 0; margin-left: 10px } @keyframes spin { to { padding-left: 5px } }</style>' +
       '<p id="t">t</p><p id="out"></p><script>' +
       'var t = document.getElementById("t"); getComputedStyle(t).opacity;' +
@@ -31418,10 +31488,11 @@ test('getAnimations() lists a CSS transition under way as a CSSTransition, befor
       3,
       true,
       true,
-      'opacity',
+      // made in one style change, so by their names (CSS Transitions 2, 3.1)
       'margin-left',
+      'opacity',
       true,
-      20000,
+      30000,
       1000,
       true,
       'running',
@@ -31611,6 +31682,65 @@ test('a CSS animation a page holds reads the timeline its style names now, a nam
   assert.deepEqual(
     JSON.parse(text || 'null'),
     ['null', true, 'null'],
+    doc.logs.join('\n'),
+  );
+});
+
+test('a transition of all tells each longhand that changes, once, by its name, and those made together are listed by name', async () => {
+  // CSS Transitions 2, 3.1 and 6.1 (WPT's css-transitions/properties-value-
+  // 001 and -003, Document-getAnimations): a width was told as `all`, and a
+  // font size twice
+  const cases: [property: string, from: string, to: string, told?: string][] = [
+    ['width', '10px', '20px'],
+    ['max-height', '10px', '20px'],
+    ['line-height', '10px', '20px'],
+    ['text-indent', '10px', '20px'],
+    ['column-gap', '10px', '20px'],
+    ['font-size', '10px', '20px'],
+    ['transform-origin', '1px 2px', '3px 4px'],
+    ['border-top-left-radius', '10px', '20px'],
+    ['border-bottom-right-radius', '10px 5px', '20px 9px'],
+    ['background-position-y', '10px', '20px'],
+    [
+      'background-position',
+      '1px 2px',
+      '3px 4px',
+      'background-position-x background-position-y',
+    ],
+    [
+      'border-radius',
+      '1px',
+      '2px',
+      'border-bottom-left-radius border-bottom-right-radius border-top-left-radius border-top-right-radius',
+    ],
+  ];
+  const doc = await hosted(
+    '<div id="box"></div><p id="out"></p><script>' +
+      `var cases = ${JSON.stringify(cases)}, heard = {}, box = document.getElementById("box");` +
+      'box.addEventListener("transitionrun", function (e) { (heard[e.target.id] = heard[e.target.id] || []).push(e.propertyName); });' +
+      'cases.forEach(function (c, i) { var d = document.createElement("div"); d.id = "c" + i; d.textContent = "x";' +
+      '  d.style.setProperty(c[0], c[1]); box.append(d); });' +
+      'var two = document.createElement("div"); two.style.cssText = "position: relative; top: 0; left: 0"; document.body.append(two);' +
+      'requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '  cases.forEach(function (c, i) { var d = document.getElementById("c" + i); d.style.transition = "all 100s"; d.style.setProperty(c[0], c[2]); });' +
+      '  two.style.transition = "all 100s"; two.style.top = "9px"; two.style.left = "9px";' +
+      '  var listed = two.getAnimations().map(function (a) { return a.transitionProperty; });' +
+      '  two.style.opacity = 0;' +
+      '  listed.push(two.getAnimations().map(function (a) { return a.transitionProperty; }).join());' +
+      '  var single = document.getElementById("c5").getAnimations().length;' +
+      '  requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '    document.getElementById("out").textContent = JSON.stringify([cases.map(function (c, i) { return (heard["c" + i] || []).sort().join(" "); }), listed, single]); }); });' +
+      '}); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    [
+      cases.map(([property, , , told]) => told ?? property),
+      ['left', 'top', 'left,top,opacity'],
+      1,
+    ],
     doc.logs.join('\n'),
   );
 });
@@ -32652,6 +32782,37 @@ test("a trigger's play resumes what a page paused, plays no finished animation a
   assert.deepEqual(
     JSON.parse(text || 'null'),
     ['running', true, 'running', true, 'finished'],
+    doc.logs.join('\n'),
+  );
+});
+
+test("a text's shadows run and add up as a box's do: from none, in currentColor, a blur no less than nothing, one list after another", async () => {
+  // CSS Text Decoration 3, 4 (WPT's css-transitions/animations/text-shadow-
+  // interpolation and text-shadow-composition): each went over half way
+  const doc = await hosted(
+    '<p id="p" style="color: rgb(0, 128, 0)">x</p><p id="out"></p><script>' +
+      'var p = document.getElementById("p");' +
+      'function at(from, to, time, how) { p.style.textShadow = (how && how.under) || "";' +
+      '  var a = p.animate([{ textShadow: from }, { textShadow: to }], { duration: 100, composite: (how && how.composite) || "replace" });' +
+      '  a.pause(); a.currentTime = time; var said = getComputedStyle(p).textShadow; a.cancel(); return said; }' +
+      'document.getElementById("out").textContent = [' +
+      '  at("none", "rgb(0, 128, 0) 20px 20px 20px", 30),' +
+      '  at("black 10px 10px 10px", "currentColor 10px 10px 10px", 50),' +
+      '  at("black 15px 10px 0px", "rgb(0, 0, 0) 5px 0px 30px, rgb(9, 9, 9) 2px 4px 6px", 50),' +
+      '  at("rgb(100, 100, 100) 10px 20px 30px", "rgb(200, 200, 200) 20px 40px 60px", 50, { composite: "add", under: "rgb(10, 20, 30) 1px 2px 3px" }),' +
+      '  at("rgb(9, 9, 9) 1px 2px 3px", "rgb(9, 9, 9) 1px 2px 3px, rgb(9, 9, 9) 1px 2px 3px", 0)' +
+      '].join("|");</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    [
+      'rgba(0, 128, 0, 0.3) 6px 6px 6px',
+      'rgb(0, 64, 0) 10px 10px 10px',
+      'rgb(0, 0, 0) 10px 5px 15px, rgba(9, 9, 9, 0.5) 1px 2px 3px',
+      'rgb(10, 20, 30) 1px 2px 3px, rgb(150, 150, 150) 15px 30px 45px',
+      // as long at its start as the list it runs to
+      'rgb(9, 9, 9) 1px 2px 3px, rgba(0, 0, 0, 0) 0px 0px 0px',
+    ].join('|'),
     doc.logs.join('\n'),
   );
 });

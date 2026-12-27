@@ -151,6 +151,81 @@ test('the blocks of a multicol container are set in its columns, as tall as bala
   assert.strictEqual(at(el, 'after', 'm')[1], 110, 'what follows it');
 });
 
+test('filled columns with nothing to limit them are as tall as what forced breaks part, and those of a container of no height are a pixel tall', async () => {
+  // WPT's css-multicol/multicol-fill-auto-004 and multicol-zero-height-001
+  // and -003, and Chrome's rectangles
+  const div = (id: string, style: string, held = '') =>
+    `<div id="${id}" style="${style}">${held}</div>`;
+  const broken = 'break-before:column;height:';
+  for (const [style, html, rects] of [
+    [
+      'columns:4;width:200px',
+      div(
+        'w',
+        '',
+        div('a', 'height:10px') +
+          div('b', `${broken}30px`) +
+          div('c', `${broken}20px`),
+      ) + div('z', 'height:15px'),
+      {
+        m: '0,0,200,35',
+        w: '0,0,50,35 50,0,50,35 100,0,50,20',
+        a: '0,0,50,10',
+        b: '50,0,50,30',
+        c: '100,0,50,20',
+        z: '100,20,50,15',
+      },
+    ],
+    // more of them than there are columns go on past the container's edge
+    [
+      'columns:2;width:100px',
+      div('a', 'height:10px') +
+        div('b', `${broken}30px`) +
+        div('c', `${broken}20px`) +
+        div('d', `${broken}5px`),
+      { m: '0,0,100,30', b: '50,0,50,30', c: '100,0,50,20', d: '150,0,50,5' },
+    ],
+    [
+      'columns:3;width:150px;height:0',
+      div('a', 'height:3px'),
+      { m: '0,0,150,0', a: '0,0,50,1 50,0,50,1 100,0,50,1' },
+    ],
+    [
+      'columns:3;width:150px;height:0.5px',
+      div('a', 'height:3px'),
+      { a: '0,0,50,1 50,0,50,1 100,0,50,1' },
+    ],
+    [
+      'columns:3;width:150px;height:0',
+      div('a', 'height:2px;border:5px solid;box-decoration-break:clone'),
+      { a: '0,0,50,11 50,0,50,11' },
+    ],
+    // under a margin past the first column's foot: from the next one's top
+    // (WPT's css-break/flexbox/flex-container-fragmentation-006)
+    [
+      'columns:4;width:200px;height:100px',
+      div('a', 'height:300px;margin-top:200px'),
+      { a: '50,0,50,100 100,0,50,100 150,0,50,100' },
+    ],
+  ] as [string, string, Record<string, string>][]) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style>' +
+        div('m', `gap:0;column-fill:auto;${style}`, html),
+    );
+    const n = view(node);
+    for (const [id, want] of Object.entries(rects)) {
+      assert.strictEqual(
+        n
+          .elementRects(findById(n.document, id) as never)!
+          .map((r) => [r.x, r.y, r.width, r.height].join())
+          .join(' '),
+        want,
+        `${id}, ${style}`,
+      );
+    }
+  }
+});
+
 test('a row of columns the container has no height left for has columns a pixel tall', async () => {
   // WPT's css-multicol/multicol-span-all-children-height-003: the first
   // row and the spanner take all of the container's height, and what is
@@ -745,6 +820,20 @@ test('a size-contained multicol container is as wide as one with nothing in it, 
       await cleanup();
     }
   }
+});
+
+test('a column that overflows its container scrolls to its own far edge, whatever margin what it holds has', async () => {
+  // WPT's css-multicol/multicol-overflowing-001: three columns of 100px, the
+  // third past the container's end, and its block 20px short of the column's
+  const { node } = await render(
+    '<!DOCTYPE html><style>body{margin:0}</style>' +
+      '<div id="s" style="width:200px;height:80px;overflow:auto">' +
+      '<div style="columns:2;gap:0;column-fill:auto;height:50px;width:200px">' +
+      '<div style="height:150px;margin-right:20px"></div></div></div>',
+  );
+  const n = view(node);
+  const s = n.scrollStateOf(findById(n.document, 's') as never)!;
+  assert.strictEqual(s.width, 300);
 });
 
 test('column-width, the columns shorthand and the gap say how many columns there are and how wide', async () => {
@@ -2142,6 +2231,162 @@ test('an item the columns cut is as wide in each when its container is laid out 
       ),
       [a, b],
       `${mode}, ${box}`,
+    );
+  }
+});
+
+test('a formatting context set down under a float goes on to the next column without it', async () => {
+  // WPT's css-break/class-c-breakpoint-after-float-003, and Chrome's
+  // rectangles: the break falls between the float and the context, in the
+  // block they are in. Beside a float it fits by, it goes with the float
+  const root = (style: string) =>
+    '<div id="r" style="display:flow-root;break-inside:avoid;height:100px;' +
+    `${style}"></div>`;
+  for (const [float, held, w, f, r] of [
+    [
+      'width:100%;height:5px',
+      root('width:50px'),
+      '0,90,50,10 50,0,50,100',
+      '0,90,50,5',
+      '50,0,50,100',
+    ],
+    [
+      'width:10px;height:100px',
+      root('width:40px'),
+      '50,0,50,100',
+      '50,0,10,100',
+      '60,0,40,100',
+    ],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style><div style="columns:2;' +
+        'gap:0;column-fill:auto;width:100px;height:100px">' +
+        '<div style="height:90px"></div><div id="w">' +
+        `<div id="f" style="float:left;${float}"></div>${held}</div></div>`,
+    );
+    const n = view(node);
+    assert.deepStrictEqual(
+      ['w', 'f', 'r'].map((id) =>
+        n
+          .elementRects(findById(n.document, id) as never)!
+          .map((q) => [q.x, q.y, q.width, q.height].join())
+          .join(' '),
+      ),
+      [w, f, r],
+      float,
+    );
+  }
+});
+
+test('a border goes on to the next column with the first block in it, in an inline box as straight in it', async () => {
+  // WPT's css-break/block-in-inline-009, and Chrome's rectangles: the empty
+  // start of the inline box is nothing a break falls after while a column
+  // holds the border and the block, where an empty block, and an empty inline
+  // box before the block, is
+  const t = '<div id="t" style="contain:size;height:60px"></div>';
+  const whole = ['50,0,50,100', '50,40,50,60'];
+  const parted = ['0,110,50,90 50,0,50,60', '50,0,50,60'];
+  for (const [html, rects] of [
+    [t, whole],
+    [`<span>${t}</span>`, whole],
+    [`<div><span><b>${t}</b></span></div>`, whole],
+    [`<div></div>${t}`, parted],
+    [`<span></span>${t}`, parted],
+    [`<span>x${t}</span>`, parted],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0;font-size:1px}</style>' +
+        '<div style="columns:2;gap:0;column-fill:auto;width:100px;' +
+        'height:200px;orphans:1;widows:1"><div style="height:110px"></div>' +
+        `<div id="b" style="border-top:40px solid">${html}</div></div>`,
+    );
+    const n = view(node);
+    assert.deepStrictEqual(
+      ['b', 't'].map((id) =>
+        n
+          .elementRects(findById(n.document, id) as never)!
+          .map((r) => [r.x, r.y, r.width, r.height].join())
+          .join(' '),
+      ),
+      rects,
+      html,
+    );
+  }
+});
+
+test('what fits in the first column stands in the one at the right, right to left', async () => {
+  // Chrome's rectangles: it was left at the left, where it was laid out
+  const place = async (html: string): Promise<Record<string, string>> => {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style><div style="' +
+        'direction:rtl;columns:2;gap:0;column-fill:auto;width:100px;' +
+        `height:100px">${html}</div>`,
+    );
+    const n = view(node);
+    return Object.fromEntries(
+      ['a', 'b'].flatMap((id) => {
+        const el = findById(n.document, id);
+        if (!el) return [];
+        const rects = n.elementRects(el as never)!;
+        return [
+          [
+            id,
+            rects.map((r) => [r.x, r.y, r.width, r.height].join()).join(' '),
+          ],
+        ];
+      }),
+    );
+  };
+  assert.deepStrictEqual(
+    await place(
+      '<div id="a" style="height:50px;width:20px">' +
+        '<div id="b" style="width:5px;height:5px"></div></div>',
+    ),
+    { a: '80,0,20,50', b: '95,0,5,5' },
+  );
+  // and what is positioned in it past its foot goes on at the left
+  assert.deepStrictEqual(
+    await place(
+      '<div id="a" style="position:relative;height:100px"><div id="b" ' +
+        'style="position:absolute;width:50px;top:100px;height:100px">' +
+        '</div></div>',
+    ),
+    { a: '50,0,50,100', b: '0,0,50,100' },
+  );
+});
+
+test("a multicol container's first baseline is its columns' topmost, and its last their lowest", async () => {
+  // WPT's css-multicol/baseline-002, and Chrome's numbers: how far down the
+  // container its baseline is, by a box of no height that sits on it
+  const box = '<div style="break-inside:avoid;height:40px"></div>';
+  const lines = (n: number) => '<div class="l"></div>'.repeat(n);
+  const at = async (wrap: string, style: string, html: string) => {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}.l{height:20px}' +
+        '.l::before{content:"";display:inline-block;height:16px}' +
+        '#r{width:50px;height:0;display:inline-block}' +
+        `</style><div style="line-height:0;${wrap}"><div id="r"></div>` +
+        '<div id="m" style="columns:3;gap:0;column-fill:auto;width:150px;' +
+        `${style}">${html}</div></div>`,
+    );
+    const n = view(node);
+    const [r] = n.elementRects(findById(n.document, 'r') as never)!;
+    const [m] = n.elementRects(findById(n.document, 'm') as never)!;
+    return Math.round((r.y + r.height - m.y) * 100) / 100;
+  };
+  const flex = 'display:flex;align-items:';
+  for (const [html, first, last] of [
+    [box + lines(4), 16, 56],
+    [`${box}<div>${lines(3)}</div>`, 16, 56],
+    [lines(2), 16, 36],
+    [`<div style="column-span:all">${lines(1)}</div>${lines(3)}`, 16, 56],
+  ] as const) {
+    const tall = 'height:60px';
+    assert.strictEqual(await at(`${flex}baseline`, tall, html), first, html);
+    assert.strictEqual(await at(`${flex}last baseline`, tall, html), last);
+    assert.strictEqual(
+      await at('', `display:inline-block;${tall}`, html),
+      last,
     );
   }
 });
@@ -4123,6 +4368,52 @@ test('a forced break goes before the box it is on, and keeps its margin', async 
   assert.deepStrictEqual(at(el, 'b', 'm'), [50, 10, 25, 20], 'margin kept');
 });
 
+test("a break forced in a break-inside: avoid box breaks it, and one at its start or its end is the box's", async () => {
+  // CSS Fragmentation 3, 3.1.1 and 4.4; WPT's css-break/
+  // break-between-force-000. Every place is Chrome's
+  const places = async (style: string, inside: string) => {
+    const { node } = await render(
+      '<style>body{margin:0;font:16px/20px monospace}</style>' +
+        '<div style="columns:3;column-gap:0;column-fill:auto;width:300px;' +
+        'height:200px"><div style="height:50px"></div>' +
+        `<div style="break-inside:avoid;${style}">${inside}</div>` +
+        '<div id="c" style="height:20px"></div></div>',
+    );
+    const el = view(node);
+    return ['b', 'c'].map((id) => {
+      const { x, y } = boxOf(el, id);
+      return `${x},${y}`;
+    });
+  };
+  const b = (side: string) =>
+    `<div id="b" style="height:50px;break-${side}:column"></div>`;
+  assert.deepStrictEqual(
+    await places('', `<div>${b('before')}</div>`),
+    ['100,0', '100,50'],
+    'before the box',
+  );
+  assert.deepStrictEqual(
+    await places('', `<div>${b('after')}</div>`),
+    ['0,50', '100,0'],
+    'after it',
+  );
+  assert.deepStrictEqual(
+    await places('contain:layout', `<div>${b('before')}</div>`),
+    ['0,50', '0,100'],
+    'none out of a box with layout containment',
+  );
+  assert.deepStrictEqual(
+    await places('', `<div style="contain:layout">${b('before')}</div>`),
+    ['0,50', '0,100'],
+    'nor through one in it',
+  );
+  assert.deepStrictEqual(
+    await places('', `xx${b('before')}`),
+    ['100,0', '100,50'],
+    'inside it',
+  );
+});
+
 test('a box of a height of its own that a break falls inside uses up the rest of its column', async () => {
   // as Chrome breaks it (single-line-row-flex-fragmentation-010's item):
   // 180px in columns 100px tall, its content broken at 80px, is 100px and
@@ -5275,6 +5566,61 @@ test('a multicol container balanced about another is as short as its columns can
       `a box taller than the columns about it is broken, avoid or not: ${fill}`,
     );
   }
+});
+
+test('a multicol container in another’s columns that clones its edges leaves each piece room for them', async () => {
+  // CSS Fragmentation 3, 5.4, and WPT's css-multicol/multicol-breaking-004:
+  // its lines ran down over the border at the foot of its first piece. Every
+  // place is Chrome's
+  const places = async (style: string) => {
+    const { node } = await render(
+      '<style>body{margin:0;font:16px/20px monospace}</style>' +
+        '<div style="columns:3;column-gap:0;column-fill:auto;width:300px;' +
+        'height:125px"><div id="n" style="columns:2;column-gap:0;' +
+        `box-decoration-break:clone;${style}">${'x<br>'.repeat(17)}</div></div>`,
+    );
+    const box = boxOf(view(node), 'n') as unknown as Box;
+    const lines = box.lines!;
+    return [
+      (COLUMN_PIECES.get(box) ?? [box])
+        .map((piece) => `${piece.x},${piece.y},${piece.height}`)
+        .join(' '),
+      [0, 4, 5, 9, 10, 14, 16]
+        .map((i) => `${lines[i].x},${lines[i].y}`)
+        .join(' '),
+    ];
+  };
+  const rows = (top: number) =>
+    [
+      [0, 0],
+      [0, 80],
+      [50, 0],
+      [50, 80],
+      [100, 0],
+      [150, 0],
+      [150, 40],
+    ]
+      .map(([x, y]) => `${x},${top + y}`)
+      .join(' ');
+  assert.deepStrictEqual(await places('border-bottom:25px solid'), [
+    '0,0,125 100,0,105',
+    rows(0),
+  ]);
+  assert.deepStrictEqual(
+    await places('height:240px;border-bottom:25px solid'),
+    ['0,0,125 100,0,125 200,0,65', rows(0)],
+    'one of a height of its own',
+  );
+  assert.deepStrictEqual(
+    await places('border:solid;border-width:15px 0 10px'),
+    ['0,0,125 100,0,105', rows(15)],
+    'and at the head of each',
+  );
+  assert.deepStrictEqual(
+    await places('padding:15px 0 10px'),
+    ['0,0,125 100,0,105', rows(15)],
+    'padding as much as border',
+  );
 });
 
 test('a multicol container in another’s columns starts a row of its columns at each one it reaches', async () => {

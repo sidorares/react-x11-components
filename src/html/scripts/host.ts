@@ -1410,6 +1410,8 @@ export interface HandleInternals {
   /** And its effect, as a page gave it another or set its keyframes
    *  (`HtmlViewNode.effectAnimation`). */
   effectAnimation(key: number, effect: string): void;
+  /** And a CSS transition's (`HtmlViewNode.effectTransition`). */
+  effectTransition(key: number, effect: string): void;
   /** And an end of its range, as a page's `rangeStart` or `rangeEnd` set
    *  it (`HtmlViewNode.rangeAnimation`). */
   rangeAnimation(key: number, end: boolean, edge: string): void;
@@ -2933,6 +2935,9 @@ function closeShown(shown: HtmlShownNotification | null | undefined): void {
     // a page that has gone cannot hear it did not close
   }
 }
+
+/** `rgb()` and `hsl()` of channels, and not of another colour. */
+const LEGACY_CHANNELS = /^\s*(?:rgb|hsl)a?\(\s*(?!from\s)/i;
 
 /** A colour a canvas is handed, its system colours and `light-dark()`s
  *  made the light scheme's, as a canvas, which is no element, has them. The
@@ -13901,9 +13906,13 @@ export class DomHost {
         const value = canvasColorValue(text(a), this._seams.handle);
         const rgba = rgbaOf(value);
         if (!rgba) return '';
-        const form = colorFormText(value);
+        // a legacy colour is one with a `none` in it too, which a canvas
+        // writes as the hex it draws (WPT's canvas/color.window)
+        const form = LEGACY_CHANNELS.test(value) ? null : colorFormText(value);
         if (form) return form;
-        const [r, g, blue] = rgba.slice(0, 3).map((v) => Math.round(v * 255));
+        const [r, g, blue] = rgba
+          .slice(0, 3)
+          .map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255));
         const alpha = Math.round(rgba[3] * 255);
         if (alpha >= 255) {
           return `#${[r, g, blue].map((n) => n.toString(16).padStart(2, '0')).join('')}`;
@@ -16638,6 +16647,13 @@ export class DomHost {
       'effectAnimation',
       function (op, a, b, c, d) {
         this._cssView(a)?.effectAnimation?.(Number(a), String(b));
+        return null;
+      },
+    ],
+    [
+      'effectTransition',
+      function (op, a, b, c, d) {
+        this._cssView(a)?.effectTransition?.(Number(a), String(b));
         return null;
       },
     ],
@@ -19708,21 +19724,55 @@ export class DomHost {
           return JSON.stringify(this._clips.append(held.id, bytes));
         }
         const asked = JSON.parse(text(c) || '{}') as Partial<AppendParams>;
-        return JSON.stringify(
-          this._feeds.append(held.id, bytes, {
-            offset: Number(asked.offset) || 0,
-            mode: asked.mode === 'sequence' ? 'sequence' : 'segments',
-            windowStart: Number(asked.windowStart) || 0,
-            windowEnd:
-              asked.windowEnd === null || asked.windowEnd === undefined
-                ? Infinity
-                : Number(asked.windowEnd),
-            time: Number(asked.time) || 0,
-            ...(asked.group !== undefined && {
-              group: asked.group === 'end' ? 'end' : Number(asked.group) || 0,
-            }),
+        const { initData, ...told } = this._feeds.append(held.id, bytes, {
+          offset: Number(asked.offset) || 0,
+          mode: asked.mode === 'sequence' ? 'sequence' : 'segments',
+          windowStart: Number(asked.windowStart) || 0,
+          windowEnd:
+            asked.windowEnd === null || asked.windowEnd === undefined
+              ? Infinity
+              : Number(asked.windowEnd),
+          time: Number(asked.time) || 0,
+          ...(asked.group !== undefined && {
+            group: asked.group === 'end' ? 'end' : Number(asked.group) || 0,
           }),
+        });
+        return JSON.stringify({
+          ...told,
+          ...(initData && {
+            initData: initData.map((d) =>
+              Buffer.from(d.buffer, d.byteOffset, d.byteLength).toString(
+                'base64',
+              ),
+            ),
+          }),
+        });
+      },
+    ],
+    // the keys a media element's `MediaKeys` holds (`eme.ts`), and where its
+    // stream stops for want of one
+    [
+      'mseKeys',
+      function (op, a, b, c, d) {
+        const keys = JSON.parse(text(b) || '[]') as [string, string][];
+        this._feeds.setKeys(
+          this._element(a),
+          new Map(
+            keys
+              .filter(([, key]) => /^[0-9a-f]{32}$/.test(key))
+              .map(([id, key]) => [
+                id,
+                Uint8Array.from(key.match(/../g)!, (h) => parseInt(h, 16)),
+              ]),
+          ),
         );
+        return null;
+      },
+    ],
+    [
+      'mseLocked',
+      function (op, a, b, c, d) {
+        return this._feeds.locked(this._element(a), Number(b) || 0);
       },
     ],
     [

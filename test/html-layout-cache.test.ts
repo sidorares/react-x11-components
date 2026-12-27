@@ -165,6 +165,7 @@ const other: Record<(typeof RUN_FIELDS)[number], TextRun[keyof TextRun]> = {
   adjustBy: 'cap-height',
   asWritten: 'Some  text',
   synthesizesBold: false,
+  palette: { base: 1 },
 };
 
 test('every field of a run is what it is found by', () => {

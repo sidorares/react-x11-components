@@ -597,6 +597,25 @@ test('a transition starts at the paint that first shows it, however long before 
   );
 });
 
+test('a transition the paint has just started is at its beginning, and not before it', async (t) => {
+  // WPT's css-transitions/CSSTransition-effect: read by the time its style
+  // was made at, its current time was below 0
+  const doc = await holding(
+    t,
+    '<style>#a { height: 20px; transition: opacity 160ms linear }' +
+      '#a:hover { opacity: .2 }</style><div id="a"></div>',
+  );
+  doc.hover('a');
+  const { _timeline: timeline } = doc.el as unknown as {
+    _timeline: AnimationTimeline;
+  };
+  const [{ run }] = timeline.cssTransitions();
+  assert.strictEqual(run.pending, true);
+  timeline.startPending(timeline.now + 3);
+  assert.strictEqual(run.pending, false);
+  assert.strictEqual(timeline.now - run.created, 0);
+});
+
 test('a hover let go of half way turns back, in half the time', async (t) => {
   const doc = await holding(
     t,

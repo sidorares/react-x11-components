@@ -427,6 +427,7 @@ import {
   STICKY_SIZES,
   TEXT_SHIFTS,
   TRANSITION_IMAGES,
+  SCOPE_TREES,
   TRANSITION_KEYS,
   UNDRAWN_MARKERS,
   TRANSITION_STYLES,
@@ -632,7 +633,12 @@ import {
   placedAfter,
   samePlacement,
 } from './transition.js';
-import type { OldImage, Placement, TransitionEntry } from './transition.js';
+import type {
+  HeldPicture,
+  OldImage,
+  Placement,
+  TransitionEntry,
+} from './transition.js';
 import { TextLayoutCache } from './layout/cache.js';
 import { fontAxes } from './layout/axes.js';
 import { shapingSafe } from './layout/shaping.js';
@@ -720,6 +726,7 @@ import {
   drawingOverflows,
   contentClipFor,
   containingBlockOf,
+  scopeBoxOf,
   inkMeets,
   shadowOutsets,
   outlineGrowth,
@@ -17097,10 +17104,21 @@ export class HtmlViewNode extends Node {
     ) {
       corner = corner.parent;
     }
-    return [
-      (px - corner.x - box.borderLeft) / s,
-      (py - corner.y - box.borderTop) / s,
-    ];
+    let ox = px - corner.x - box.borderLeft;
+    let oy = py - corner.y - box.borderTop;
+    // in a vertical flow the box is laid out in a frame turned a quarter, and
+    // its own left and top are the page's
+    if (tree.vertical) {
+      const turns = quarterTurnsOf(corner);
+      if (turns === 1) {
+        ox = corner.y + corner.height - py - box.borderBottom;
+        oy = px - corner.x - box.borderLeft;
+      } else if (turns === 3) {
+        ox = py - corner.y - box.borderTop;
+        oy = corner.x + corner.width - px - box.borderRight;
+      }
+    }
+    return [ox / s, oy / s];
   }
 
   /** The shape of an inline drawing drawn topmost at a document point, and
@@ -17440,6 +17458,7 @@ export class HtmlViewNode extends Node {
     this._hovered = chain;
     cascade.setPointer(this._pointerState(chain));
     this._restyleHover(was, chain);
+    this._askUses(was, chain);
     return true;
   }
 
@@ -17470,7 +17489,27 @@ export class HtmlViewNode extends Node {
     if (!cascade || !cascade.hoverSensitive) return true;
     cascade.setPointer(this._pointerState());
     this._restyleHover(was, chain, before);
+    this._askUses(was, chain);
     return true;
+  }
+
+  /** A `<use>` came under the pointer or left it, and what it copies is
+   *  hovered with it, which no selector reaches from the `<use>`
+   *  (`rect:hover` of a `<use>` of a `<rect>`): its drawing's shapes are
+   *  asked for again. */
+  private _askUses(was: readonly Element[], now: readonly Element[]): void {
+    if (!this._cascade?.shapesFollowPointer) return;
+    const drawings = new Set<Element>();
+    const moved = (chain: readonly Element[], other: readonly Element[]) => {
+      const at = chain.findIndex((el) => tagOf(el) === 'use');
+      if (at < 0 || other.includes(chain[at])) return;
+      const boxes = this._tree && this._firstBoxesOf(this._tree);
+      const svg = chain.find((el, i) => i > at && boxes?.has(el));
+      if (svg) drawings.add(svg);
+    };
+    moved(was, now);
+    moved(now, was);
+    if (drawings.size) this._askShapes(drawings);
   }
 
   /**
@@ -17538,6 +17577,7 @@ export class HtmlViewNode extends Node {
     this._hovered = [];
     this._cascade?.setPointer(this._pointerState([]));
     this._restyleHover(was, []);
+    this._askUses(was, []);
     return true;
   }
 
@@ -20681,7 +20721,23 @@ export class HtmlViewNode extends Node {
       kind === 'animation'
         ? this._timeline.cancelAnimation(key)
         : this._timeline.cancelTransition(key);
-    if (el) this._scheduleFrame();
+    if (el) {
+      this._scheduleFrame();
+      return;
+    }
+    if (kind !== 'animation') return;
+    const vt = this._runs().find((run) => {
+      run.timeline.now = animationClock.now();
+      return run.phase === 'live' && !!run.timeline.cancelAnimation(key);
+    });
+    if (vt) this._transitionSought();
+  }
+
+  /** A page moved an animation of a transition's pseudo-element. */
+  private _transitionSought(): void {
+    this._stale = Math.max(this._stale, Stale.Boxes) as Stale;
+    this.invalidateMeasure('content');
+    this.invalidate(true, this, 'animation');
   }
 
   /** A page set where a CSS animation's time is, the same way, and held
@@ -20702,12 +20758,9 @@ export class HtmlViewNode extends Node {
     const vt = this._runs().find((run) => {
       if (run.phase !== 'live') return false;
       run.timeline.now = animationClock.now();
-      return !!run.timeline.seekAnimation(key, currentTime, paused);
+      return !!run.timeline.seekAnimation(key, currentTime, paused, overrides);
     });
-    if (!vt) return;
-    this._stale = Math.max(this._stale, Stale.Boxes) as Stale;
-    this.invalidateMeasure('content');
-    this.invalidate(true, this, 'animation');
+    if (vt) this._transitionSought();
   }
 
   /**
@@ -20777,6 +20830,18 @@ export class HtmlViewNode extends Node {
       json && json !== 'null' ? readEffect(json, this._urls.base) : null;
     this._timeline.now = animationClock.now();
     if (this._timeline.effectAnimation(key, json ? effect : undefined)) {
+      this._scheduleFrame();
+    }
+  }
+
+  /** And a CSS transition, the same way
+   *  (`AnimationTimeline.effectTransition`). */
+  effectTransition(key: number, json: string): void {
+    if (!this._animating()) return;
+    const effect =
+      json && json !== 'null' ? readEffect(json, this._urls.base) : null;
+    this._timeline.now = animationClock.now();
+    if (this._timeline.effectTransition(key, json ? effect : undefined)) {
       this._scheduleFrame();
     }
   }
@@ -27091,7 +27156,7 @@ export class HtmlViewNode extends Node {
         (x, y) =>
           order.get(x.el)! - order.get(y.el)! ||
           PSEUDO_ORDER.indexOf(x.pseudo) - PSEUDO_ORDER.indexOf(y.pseudo) ||
-          x.run.serial - y.run.serial ||
+          x.run.generation - y.run.generation ||
           (x.run.property < y.run.property ? -1 : 1),
       )
       .map(({ el, pseudo, run, key }) => ({
@@ -29506,7 +29571,10 @@ export class HtmlViewNode extends Node {
   /** The elements a transition was started on, from its start to its end:
    *  each has layout containment and `view-transition-scope: all` for that
    *  long (2.2.1, step 5; `Cascade.transitionScopes`). */
-  private readonly _vtScopes = new Set<Element>();
+  private readonly _vtScopes = new Map<
+    Element,
+    { width: number; height: number } | null
+  >();
 
   /** Every transition under way, the document's first. */
   private _runs(): ViewTransitionRun[] {
@@ -29538,10 +29606,11 @@ export class HtmlViewNode extends Node {
   /** A transition's `::view-transition` box: in the top layer for the
    *  document's, and in its scope's box for one started on an element. */
   private _transitionTop(tree: BoxTree, run: ViewTransitionRun): Box | null {
-    const tops = run.scope
-      ? (this._firstBoxesOf(tree).get(run.scope)?.children ?? [])
-      : topLayerBoxes(tree.root);
-    for (const top of tops) {
+    if (run.scope) {
+      const box = this._firstBoxesOf(tree).get(run.scope);
+      return (box && SCOPE_TREES.get(box)) ?? null;
+    }
+    for (const top of topLayerBoxes(tree.root)) {
       if (TRANSITION_KEYS.get(top) === 'view-transition') return top;
     }
     return null;
@@ -29577,7 +29646,7 @@ export class HtmlViewNode extends Node {
    */
   transitionScope(scope: Element, on: boolean): void {
     if (on === this._vtScopes.has(scope)) return;
-    if (on) this._vtScopes.add(scope);
+    if (on) this._vtScopes.set(scope, null);
     else this._vtScopes.delete(scope);
     if (this._cascade) {
       this._cascade.transitionScopes = this._vtScopes.size
@@ -29610,18 +29679,21 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     if (!tree) return '';
     const scopeBox = scope ? this._firstBoxesOf(tree).get(scope) : null;
-    if (scope && !scopeBox) return '';
+    if (scope && !canScope(scope, scopeBox)) return NOT_RENDERED;
     const named = this._namedElements(tree, scope);
     if (typeof named === 'string') return named;
     const run = new ViewTransitionRun(scope);
     const parents = containingGroups(named, flatParentOf);
     const boxes = new Set(named.map((n) => n.box));
+    const drawn = this._capturedBoxes(tree);
     const foreign = this._holdingForeign(
       named.filter((n) => !n.pseudo).map((n) => n.el),
     );
     for (const { name, el, pseudo, box, classes } of named) {
-      const others = new Set(boxes);
-      others.delete(box);
+      // what a transition under way inside this one's scope draws is drawn
+      // by its tree here too (`_transitionImage`)
+      const others = new Set([...boxes, ...drawn]);
+      if (!drawn.has(box)) others.delete(box);
       const root = !pseudo && isRootElement(el);
       const placement = root
         ? this._viewportPlacement(box)
@@ -29647,6 +29719,7 @@ export class HtmlViewNode extends Node {
         inkY: shot?.inkY ?? 0,
         inkWidth: shot?.inkWidth ?? 0,
         inkHeight: shot?.inkHeight ?? 0,
+        reach: root ? null : this._reachFromCorner(tree, box),
         foreign: !pseudo && !!foreign?.has(el),
       };
       run.entries.set(name, {
@@ -29671,6 +29744,16 @@ export class HtmlViewNode extends Node {
       this._publishEmbedded();
     } else {
       this._scopedVts.set(scope, run);
+      // the scope the same way, and as large as it is until then
+      const box = scopeBox!;
+      run.shown = this._captureSurface(tree, box, drawn);
+      const across = box.borderLeft + box.padLeft + box.borderRight;
+      const down = box.borderTop + box.padTop + box.borderBottom;
+      this._vtScopes.set(scope, {
+        width: Math.max(0, box.width - across - box.padRight),
+        height: Math.max(0, box.height - down - box.padBottom),
+      });
+      this._invalidate(Stale.Boxes);
     }
     run.timeline.onCssEvent = () => this._oweCssEvents();
     return '';
@@ -29739,13 +29822,14 @@ export class HtmlViewNode extends Node {
   transitionCaptureNew(scope: Element | null = null): string {
     const run = this._runOf(scope);
     if (!run || run.phase !== 'old') return '';
+    this._releaseScope(scope);
     this._prepare(this._width);
     const tree = this._tree;
     if (!tree) return '';
     const scopeBox = scope ? this._firstBoxesOf(tree).get(scope) : null;
-    if (scope && !scopeBox) {
+    if (scope && !canScope(scope, scopeBox)) {
       this.transitionEnd(scope);
-      return '';
+      return NOT_RENDERED;
     }
     const named = this._namedElements(tree, scope);
     if (typeof named === 'string') {
@@ -29842,13 +29926,34 @@ export class HtmlViewNode extends Node {
     return '';
   }
 
+  /** A scope no longer held to the size it was captured at. */
+  private _releaseScope(scope: Element | null): void {
+    if (!scope || !this._vtScopes.get(scope)) return;
+    this._vtScopes.set(scope, null);
+    this._invalidate(Stale.Boxes);
+  }
+
+  /** The elements drawn as they were captured (`PaintOptions.held`). */
+  private _heldScopes(): Map<Element, HeldPicture> | null {
+    let out: Map<Element, HeldPicture> | null = null;
+    for (const [el, run] of this._scopedVts) {
+      if (run.phase === 'old' && run.shown) {
+        (out ??= new Map()).set(el, run.shown);
+      }
+    }
+    return out;
+  }
+
   /** End a view transition (7.9 and 7.6): its tree goes, and its elements
    *  are drawn where they are laid out again. */
   transitionEnd(scope: Element | null = null): void {
     const run = this._runOf(scope);
     if (!run) return;
-    if (scope) this._scopedVts.delete(scope);
-    else {
+    if (scope) {
+      this._scopedVts.delete(scope);
+      this._releaseScope(scope);
+      if (run.phase === 'old') this.invalidate(false, this, 'animation');
+    } else {
       this._vt = null;
       // and its frames' mounts show their documents again
       this._publishEmbedded();
@@ -29999,7 +30104,9 @@ export class HtmlViewNode extends Node {
       if (name !== null && inTransitionScope(el, scope, tree)) {
         // one broken across columns is not captured (7.4)
         if (box && !COLUMN_PIECES.has(box)) {
-          if (seen.has(name)) return name;
+          if (seen.has(name) || (scope && this._capturedOutside(el, scope))) {
+            return name;
+          }
           seen.add(name);
           out.push({
             name,
@@ -30007,7 +30114,11 @@ export class HtmlViewNode extends Node {
             pseudo: null,
             box,
             classes: captureClasses(style, names),
-            group: style.viewTransitionGroup,
+            // a scope that clips holds the groups of what is in it, as
+            // Chromium has it, so that they are cut as what they show is
+            group:
+              style.viewTransitionGroup ||
+              (el === scope && cutsGroups(style) ? 'contain' : 'normal'),
           });
         }
       }
@@ -30027,10 +30138,22 @@ export class HtmlViewNode extends Node {
         pseudo: 'backdrop',
         box: backdrop,
         classes: captureClasses(backdrop.style, names),
-        group: backdrop.style.viewTransitionGroup,
+        group: backdrop.style.viewTransitionGroup || 'normal',
       });
     }
     return capturesInPaintOrder(out);
+  }
+
+  /** Whether another transition's tree draws an element in a scope: it is
+   *  in one transition at a time, and the one started later is skipped. */
+  private _capturedOutside(el: Element, scope: Element): boolean {
+    for (const run of this._runs()) {
+      if (run.scope === scope) continue;
+      for (const entry of run.entries.values()) {
+        if (entry.el === el && !entry.pseudo) return true;
+      }
+    }
+    return false;
   }
 
   /** What a hit test passes over for the view transitions under way: the
@@ -30245,6 +30368,8 @@ export class HtmlViewNode extends Node {
     const base = {
       ...this._paintOptions(null, null),
       ...(this._props().embeddedView && { framePicture: this._framePicture }),
+      // the tree of a transition started on an element in it, drawn in it
+      transitionImage: this._scopedVts.size ? this._transitionImage : undefined,
     };
     const viewport = this._viewport() ?? this.abs;
     // where the pane's offsets have the document now (`_placementOf`)
@@ -30442,6 +30567,23 @@ export class HtmlViewNode extends Node {
     };
   }
 
+  /** Where a box draws, from its corner on the page, before its own
+   *  transform; null for an inline box, whose lines it shares. */
+  private _reachFromCorner(tree: BoxTree, box: Box): Rect | null {
+    if (box.kind === 'inline') return null;
+    const own = this._borderRect(box);
+    const ink = ownBounds(box);
+    if (!Number.isFinite(ink.x)) return null;
+    const at = tree.vertical ? onPage(box, own) : own;
+    const to = tree.vertical ? onPage(box, ink) : ink;
+    return {
+      x: to.x - at.x,
+      y: to.y - at.y,
+      width: to.width,
+      height: to.height,
+    };
+  }
+
   /** The captured elements whose image holds a frame of another origin
    *  (`_frameForeign`), each frame in that of the nearest around it; null
    *  for none. */
@@ -30491,7 +30633,7 @@ export class HtmlViewNode extends Node {
       const key =
         part === 'view-transition' ? part : `view-transition-${part}(${name})`;
       run.styled.set(key, { part, name, classes, onlyChild, parent, dynamic });
-      return cascade.transitionStyle(
+      const made = cascade.transitionStyle(
         root,
         part,
         name,
@@ -30502,9 +30644,12 @@ export class HtmlViewNode extends Node {
         timeline,
         key,
       );
+      const runs = timeline.runsOf(root, key);
+      end = Math.max(end, animationsEnd(made, runs));
+      return made;
     };
+    let end = 0;
     const style = styled('view-transition', '', [], false, rootStyle, []);
-    let end = animationsEnd(style);
     const groups: TransitionTree['groups'] = [];
     // the groups nested (CSS View Transitions 2, 12.5.4.6): each in its
     // container's group-children, which is there where it holds one, and a
@@ -30598,13 +30743,6 @@ export class HtmlViewNode extends Node {
         entry.el && entry.now
           ? styled('new', name, classes, !entry.old, pair, fade(false))
           : null;
-      end = Math.max(
-        end,
-        animationsEnd(group),
-        animationsEnd(pair),
-        old ? animationsEnd(old) : 0,
-        now ? animationsEnd(now) : 0,
-      );
       // its group-children, where a group nests in it, with a transparent
       // border as wide as its element's was
       let kids: ComputedStyle | null = null;
@@ -30620,13 +30758,15 @@ export class HtmlViewNode extends Node {
             `border-width: ${cssPx(t, s)} ${cssPx(r, s)} ` +
               `${cssPx(b, s)} ${cssPx(l, s)}` +
               (at.corners ? `; ${at.corners}` : '') +
+              (entry.el === run.scope && cutsGroups(rootStyle)
+                ? '; overflow: clip'
+                : '') +
               (both && entry.childrenAnim
                 ? `; animation-name: ${entry.childrenAnim}`
                 : ''),
           ),
         );
         children.set(name, kids);
-        end = Math.max(end, animationsEnd(kids));
       }
       groups.push({
         name,
@@ -30636,11 +30776,21 @@ export class HtmlViewNode extends Node {
         pair,
         old:
           old && entry.old
-            ? { style: old, width: entry.old.width, height: entry.old.height }
+            ? {
+                style: old,
+                width: entry.old.width,
+                height: entry.old.height,
+                ink: entry.old.reach ?? null,
+              }
             : null,
         new:
           now && entry.now
-            ? { style: now, width: entry.now.width, height: entry.now.height }
+            ? {
+                style: now,
+                width: entry.now.width,
+                height: entry.now.height,
+                ink: null,
+              }
             : null,
       });
     }
@@ -30705,15 +30855,17 @@ export class HtmlViewNode extends Node {
       const own = captureBox(this._firstBoxesOf(tree), el, pseudo);
       if (!own) return;
       const others = this._capturedBoxes(tree);
-      others.delete(own);
-      // and every transition's tree, which no image holds: the root's tree
-      // is in the top layer, and an element a transition was started on
-      // may be captured, by its own or by another
-      for (const any of this._runs()) {
-        const top =
-          any.phase === 'live' ? this._transitionTop(tree, any) : null;
-        if (top) others.add(top);
-      }
+      // drawn as it is, but where a transition of its own draws it: then
+      // that one's tree is what is seen of it (CSS View Transitions 2, 2.2)
+      const inner = run.scope === el ? null : this._scopedVts.get(el);
+      const drawnThere =
+        inner?.phase === 'live' &&
+        [...inner.entries.values()].some((e) => e.el === el && !e.pseudo);
+      if (!drawnThere) others.delete(own);
+      // and this transition's own tree, which none of its images holds: the
+      // tree of one started on an element in it is in the picture
+      const top = this._transitionTop(tree, run);
+      if (top) others.add(top);
       // page axes, as the group's width/height (`_placementOf`): a layout
       // border box would scale a page-oriented capture by the frame's swap
       const size = root ? this._viewportPlacement(own) : this._placementOf(own);
@@ -30775,7 +30927,10 @@ export class HtmlViewNode extends Node {
     damage: Rect | null,
     others: ReadonlySet<Box>,
   ): void {
-    const base = this._paintOptions(null, damage);
+    const base = {
+      ...this._paintOptions(null, damage),
+      transitionImage: this._transitionImage,
+    };
     const viewport = this._viewport() ?? this.abs;
     if (!box) {
       const dx = x - viewport.x;
@@ -30948,6 +31103,7 @@ export class HtmlViewNode extends Node {
     damage: { x: number; y: number; width: number; height: number } | null,
   ): PaintOptions {
     return {
+      held: this._scopedVts.size ? this._heldScopes() : null,
       originX: this.abs.x,
       originY: this.abs.y,
       // the root's background covers the whole element, not only the
@@ -31188,6 +31344,24 @@ function cornersOf(style: ComputedStyle, scale: number): string {
   ]
     .filter(Boolean)
     .join('; ');
+}
+
+/** Whether a transition's scope holds and cuts the groups of what is in it:
+ *  one that clips, whose `view-transition-group` no rule says. */
+function cutsGroups(style: ComputedStyle): boolean {
+  return (
+    style.viewTransitionGroup === '' &&
+    (style.overflowX !== 'visible' || style.overflowY !== 'visible')
+  );
+}
+
+/** What a capture answers for a scope that has no box to hang its tree in. */
+const NOT_RENDERED = ' not rendered';
+/** Whether a transition's scope has a box its tree can be hung in still (CSS
+ *  View Transitions 2, 2.2.1, step 4), and is not the document's root, whose
+ *  transition is the document's. */
+function canScope(scope: Element, box: Box | null | undefined): boolean {
+  return !!box && box.kind !== 'inline' && !isRootElement(scope);
 }
 
 function inTransitionScope(
@@ -31494,7 +31668,8 @@ function onlyRules(sheet: Stylesheet, layers = false): boolean {
     !sheet.functions?.length &&
     !sheet.positionTries?.length &&
     !sheet.counterStyles?.length &&
-    !sheet.featureValues?.length
+    !sheet.featureValues?.length &&
+    !sheet.paletteValues?.length
   );
 }
 
@@ -31519,7 +31694,8 @@ function rulesAfter(was: Stylesheet, now: Stylesheet): StyleRule[] | null {
     !sameValue(now.functions ?? null, was.functions ?? null) ||
     !sameValue(now.positionTries ?? null, was.positionTries ?? null) ||
     !sameValue(now.counterStyles ?? null, was.counterStyles ?? null) ||
-    !sameValue(now.featureValues ?? null, was.featureValues ?? null)
+    !sameValue(now.featureValues ?? null, was.featureValues ?? null) ||
+    !sameValue(now.paletteValues ?? null, was.paletteValues ?? null)
   ) {
     return null;
   }
@@ -34588,13 +34764,7 @@ function deepestAt(
       // nothing of a captured element is under the point, but for its own
       // transition's tree where it is a scope (CSS View Transitions 2, 4),
       // which is hung in its box
-      if (
-        !child.children.some(
-          (c) => TRANSITION_KEYS.get(c) === 'view-transition',
-        )
-      ) {
-        return;
-      }
+      if (!SCOPE_TREES.has(child)) return;
       dead += 1;
       try {
         enterLive(child, context, stack, clipped);
@@ -34761,7 +34931,11 @@ function deepestAt(
       (child.parent === tree.root && !!child.el && isRootElement(child.el));
     if (ground) stack = context;
     if (clipped.length !== 0 && child.outOfFlow) {
-      const containing = containingBlockOf(child);
+      // a transition's tree is over its scope, not cut by its overflow
+      const containing =
+        TRANSITION_KEYS.get(child) === 'view-transition'
+          ? scopeBoxOf(child).parent
+          : containingBlockOf(child);
       clipped = containing
         ? clipped.filter((clip) => holds(clip, containing))
         : [];
@@ -36843,6 +37017,9 @@ const FACE_FIELDS = [
   // which of a family's faces sets the text (`axes.ts`)
   'slant',
   'synthesizesBold',
+  // the colours its glyphs are painted in, which a repaint alone would show
+  // and no run is inked again for (`reinked`)
+  'palette',
   // marks take room on the line (`finishLine`)
   'emphasis',
   // and so does the hyphen a line wraps with

@@ -2432,6 +2432,32 @@ test("a vertical grid's item whose lines stack the other way is in its row's oth
   }
 });
 
+test("a point in a box of a vertical flow is from the page's left and top of it", async () => {
+  // what `MouseEvent.offsetX` is; Chrome has 16, 32 in each writing mode
+  // (WPT's css-multicol/hit-test-in-vertical-rl)
+  for (const mode of [
+    'horizontal-tb',
+    'vertical-rl',
+    'vertical-lr',
+    'sideways-lr',
+  ]) {
+    const { node } = await render(
+      `<style>body{margin:0}</style><div style="writing-mode:${mode};` +
+        'width:100px;height:200px"><div id="t" style="width:60px;' +
+        'height:80px;border:solid;border-width:1px 2px 3px 4px;margin:5px">' +
+        '</div></div>',
+    );
+    const el = view(node);
+    const t = findById(el.document, 't')!;
+    const { x, y } = el.elementRect(t)!;
+    assert.deepStrictEqual(
+      el.pointIn('offset', t, x + 20, y + 33),
+      [16, 32],
+      mode,
+    );
+  }
+});
+
 test("a vertical-lr grid's items aligned by their baselines meet at them, though its rows are put back across", async () => {
   // Laid out as vertical-rl's and moved whole to the other side, an item's
   // baseline is as far from its far edge as it was from its near one. A

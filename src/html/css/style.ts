@@ -1248,6 +1248,10 @@ export interface ComputedStyle {
    *  since the text engine tells two runs' variations apart by identity
    *  (`variationSettingsOf`). */
   fontVariationSettings: Readonly<Record<string, number>> | null;
+  /** The palette a colour font's glyphs are drawn in, which `font-palette`
+   *  names, for the element's families (`Cascade.fontPaletteOf`); null for
+   *  `normal`. One object a palette, by which two runs are told apart. */
+  fontPalette: FontPalette | null;
   /** What each of those longhands computes to where its bit is set, by its
    *  name: what `getComputedStyle` reads (`unsaidText`). */
   fontUnsaidText: Readonly<Record<string, string>>;
@@ -1778,6 +1782,9 @@ export interface ComputedStyle {
   /** `view-transition-group` (CSS View Transitions 2, 3.3): `normal`,
    *  `contain`, `nearest`, or the name of the ancestor whose group this
    *  element's nests in, as written. */
+  /** '' where no rule says, which is `normal` for all but a transition's
+   *  scope that clips: that holds the groups of what is in it (CSS View Transitions 2,
+   *  3.3). */
   viewTransitionGroup: string;
   /** Where `translate` moves the box after layout (CSS Transforms 2): a
    *  length or a percentage of its own border box across and down, and a
@@ -2354,6 +2361,7 @@ export const INHERITED = [
   'fontAlternateFeatures',
   'fontUnsaid',
   'fontVariationSettings',
+  'fontPalette',
   'fontUnsaidText',
   'tabSize',
   'tabSizeIsLength',
@@ -2595,6 +2603,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     fontAlternateFeatures: '',
     fontUnsaid: 0,
     fontVariationSettings: null,
+    fontPalette: null,
     fontUnsaidText: NO_UNSAID,
     tabSize: 8,
     tabSizeIsLength: false,
@@ -2764,7 +2773,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     viewTransitionClassTree: null,
     viewTransitionClass: 'none',
     viewTransitionScope: 'none',
-    viewTransitionGroup: 'normal',
+    viewTransitionGroup: '',
     willChange: 0,
     translate: null,
     rotate: null,
@@ -3095,6 +3104,7 @@ export function inherit(
   out.fontAlternateFeatures = parent.fontAlternateFeatures;
   out.fontUnsaid = parent.fontUnsaid;
   out.fontVariationSettings = parent.fontVariationSettings;
+  out.fontPalette = parent.fontPalette;
   out.fontUnsaidText = parent.fontUnsaidText;
   out.tabSize = parent.tabSize;
   out.tabSizeIsLength = parent.tabSizeIsLength;
@@ -3494,6 +3504,7 @@ export const FIRST_LINE_INHERITED = [
   'fontVariantEastAsian',
   'fontVariantAlternates',
   'fontAlternateFeatures',
+  'fontPalette',
   'underline',
   'underlineStyle',
   'underlineThickness',
@@ -4870,7 +4881,10 @@ export function applyDeclaration(
     }
     case 'view-transition-name': {
       const name = viewTransitionName(value);
-      if (name !== null) style.viewTransitionName = name;
+      if (name !== null) {
+        style.viewTransitionName = name;
+        style.viewTransitionNameTree = name === 'none' ? SAID_NONE : null;
+      }
       return;
     }
     case 'view-transition-class': {
@@ -7568,6 +7582,14 @@ export function settleContainer(style: ComputedStyle): void {
 }
 
 /** `contain`'s containments (CSS Containment 2, 3). */
+/** A view transition's scope's style, by what its rules make it without the
+ *  containment and the size the transition holds it to, which a page is not
+ *  told of (`Cascade.transitionScopes`). */
+export const SCOPE_READS = new WeakMap<ComputedStyle, ComputedStyle>();
+/** `ComputedStyle.viewTransitionNameTree` where a rule said `none`, which a
+ *  transition's scope is not named over. */
+export const SAID_NONE = {};
+
 export const CONTAIN_SIZE = 1;
 export const CONTAIN_INLINE_SIZE = 2;
 export const CONTAIN_LAYOUT = 4;
@@ -10995,6 +11017,18 @@ function alternatesText(value: string): string {
     .join(' ');
 }
 
+/**
+ * The colours a colour font's glyphs are drawn in (CSS Fonts 4, 9), as the
+ * text engine takes it on a run: the font's palette, by its index or as the
+ * one it has for a light or a dark background, and colours of a page's own
+ * in place of some of its entries. An engine that draws no colour font reads
+ * none of it.
+ */
+export interface FontPalette {
+  base?: number | 'light' | 'dark';
+  colors?: Record<number, string>;
+}
+
 /** The values a `@font-feature-values` rule gives a family's names, by the
  *  feature type's at-rule (`stylistic`, `styleset`, …), lower case. */
 export type FeatureValues = Map<string, Map<string, Map<string, number[]>>>;
@@ -13320,26 +13354,121 @@ export function maskFrom(
 
 /** The longhand a transition on `field` is of, as `transitionProperty`
  *  names it (CSS Transitions 2, 6.1): `named` where that sets the field
- *  alone, and otherwise the first longhand that does — the one a shorthand
- *  or `all` stands for. */
+ *  alone, and otherwise the longhand that does — the one a shorthand or
+ *  `all` stands for: of the names that set the field, the first of those
+ *  that set the fewest fields, since a shorthand sets its longhands'. */
 export function propertyOfField(field: string, named: string): string {
   const own = transitionedFields(named);
   if (own?.length === 1 && own[0] === field) return named;
   if (field === 'fontUnsaidText' && READ_ALONE.has(named)) return named;
   if (!FIELD_PROPERTIES) {
     FIELD_PROPERTIES = new Map();
-    for (const name of [
-      ...Object.keys(INHERIT_TARGETS),
-      ...Object.keys(COLOR_PROPS),
-    ]) {
-      if (name.startsWith('-')) continue;
-      const fields = animatedFields(name)?.filter((f) => !SPACING_PARTS.has(f));
-      if (fields?.length === 1 && !FIELD_PROPERTIES.has(fields[0])) {
-        FIELD_PROPERTIES.set(fields[0], name);
+    const names = [...Object.keys(INHERIT_TARGETS), ...Object.keys(COLOR_PROPS)]
+      .filter((name) => !name.startsWith('-'))
+      .map((name) => ({
+        name,
+        fields: (animatedFields(name) ?? []).filter(
+          (f) => !SPACING_PARTS.has(f),
+        ),
+      }))
+      .sort((x, y) => x.fields.length - y.fields.length);
+    for (const { name, fields } of names) {
+      for (const f of fields) {
+        if (!FIELD_PROPERTIES.has(f)) FIELD_PROPERTIES.set(f, name);
       }
     }
   }
   return FIELD_PROPERTIES.get(field) ?? named;
+}
+
+/**
+ * The longhands a transition of `field` from `from` to `to` is of, one
+ * `transitionend` each: the longhand of the field, but where several keep
+ * their values in one — the corners' radii, a background's position across
+ * and down, a gap's rule — those of the parts that change. None for a field
+ * worked out of others, whose own runs tell it, and null where
+ * `transition-property` names (`named`) one of several that does not change.
+ */
+export function longhandsOfChange(
+  field: string,
+  named: string,
+  from: unknown,
+  to: unknown,
+): readonly string[] | null {
+  // what `font-size` and `font-size-adjust` come to
+  if (field === 'textSize') return NO_NAMES;
+  const parts = changedParts(field, from, to);
+  if (!parts) return [propertyOfField(field, named)];
+  const all = parts.map(([name]) => name);
+  if (all.includes(named)) {
+    return parts.some(([name, changed]) => changed && name === named)
+      ? [named]
+      : null;
+  }
+  const changed = parts.filter((part) => part[1]).map(([name]) => name);
+  return changed.length ? changed : [propertyOfField(field, named)];
+}
+
+const NO_NAMES: readonly string[] = [];
+
+/** Each longhand kept in a field several share, and whether its part of the
+ *  field changes; null for a field that is one longhand's. */
+function changedParts(
+  field: string,
+  from: unknown,
+  to: unknown,
+): [name: string, changed: boolean][] | null {
+  switch (field) {
+    case 'borderRadius':
+    case 'borderRadiusY': {
+      const a = from as Len[] | null;
+      const b = to as Len[] | null;
+      return ['top-left', 'top-right', 'bottom-right', 'bottom-left'].map(
+        (corner, i) => [
+          `border-${corner}-radius`,
+          !sameValue(a?.[i] ?? null, b?.[i] ?? null),
+        ],
+      );
+    }
+    case 'backgroundPositions': {
+      const a = from as [Len, Len][];
+      const b = to as [Len, Len][];
+      const moves = (axis: 0 | 1): boolean => {
+        for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+          const was = a.length ? a[i % a.length][axis] : NO_POSITION[axis];
+          const is = b.length ? b[i % b.length][axis] : NO_POSITION[axis];
+          if (!sameValue(was, is)) return true;
+        }
+        return false;
+      };
+      return [
+        ['background-position-x', moves(0)],
+        ['background-position-y', moves(1)],
+      ];
+    }
+    case 'columnRule':
+    case 'rowRule': {
+      const a = from as GapRule;
+      const b = to as GapRule;
+      const name = field === 'columnRule' ? 'column-rule' : 'row-rule';
+      return [
+        [
+          `${name}-width`,
+          a.width !== b.width || !sameValue(a.widths ?? null, b.widths ?? null),
+        ],
+        [
+          `${name}-style`,
+          a.style !== b.style || !sameValue(a.styles ?? null, b.styles ?? null),
+        ],
+        [
+          `${name}-color`,
+          a.color !== b.color || !sameValue(a.colors ?? null, b.colors ?? null),
+        ],
+      ];
+    }
+    default:
+      return null;
+  }
 }
 
 let FIELD_PROPERTIES: Map<string, string> | null = null;

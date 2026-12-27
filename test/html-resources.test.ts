@@ -3750,7 +3750,11 @@ test('a run is handed on with the family and the axis values it has', () => {
     },
   ]);
   assert.ok(handed[2] === runs[2], 'a run in another family is the run given');
-  assert.ok(seen[0].style === base, 'and the paragraph carries no axis');
+  assert.deepStrictEqual(
+    seen[0].style,
+    { ...base, privateUseFallback: false },
+    'and the paragraph carries no axis',
+  );
   assert.deepStrictEqual(
     runs[0],
     { text: 'a' },

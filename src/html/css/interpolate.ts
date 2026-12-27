@@ -156,6 +156,11 @@ export function interpolateField(
   if (same(a, b)) return a;
   // a mask's positions are such a list, in the one field its layers are
   if (key === 'mask') return maskPositions(a, b, (x, y) => mix(x, y, q));
+  // a border image's width run between a length and a percentage is a sum
+  // of both at either end as well; one that cannot run is its end
+  if (key === 'borderImage' && (q === 0 || q === 1)) {
+    return interpolateBorderImage(a, b, q) ?? (q === 0 ? a : b);
+  }
   if (!MIXED_AT_ENDS.has(key)) {
     if (q === 0) return a;
     if (q === 1) return b;
@@ -281,6 +286,7 @@ export function interpolateField(
         ? Math.max(0, a + (b - a) * q)
         : undefined;
     case 'boxShadow':
+    case 'textShadow':
       return interpolateShadows(
         a as readonly BoxShadow[] | null,
         b as readonly BoxShadow[] | null,
@@ -360,6 +366,9 @@ export function interpolateField(
   if (INTEGERS.has(key)) {
     return Math.max(AT_LEAST_ONE.has(key) ? 1 : -Infinity, Math.round(value));
   }
+  // a border's and an outline's width computes to whole device pixels, as
+  // it is run as much as where it is declared (CSS Values 4, 6.1.3)
+  if (BORDER_WIDTHS.has(key)) return snapBorderWidth(Math.max(0, value));
   return NOT_NEGATIVE.has(key) ? Math.max(0, value) : value;
 }
 
@@ -1136,6 +1145,9 @@ const MIXED_AT_ENDS: ReadonlySet<string> = new Set([
   // `10px` run to `20px, 30px` is `10px, 10px` at its start
   'columnRule',
   'rowRule',
+  // the shorter of two lists of shadows is as long as the other from its
+  // start, by shadows of nothing (WPT's text-shadow-composition)
+  'textShadow',
 ]);
 
 /** The fields that hold numbers and still do not interpolate: a grid line,
@@ -1208,6 +1220,15 @@ const INTEGERS = new Set([
  *  stops at a line, and at a column (CSS Fragmentation 3, 4.3; CSS
  *  Multi-column 1, 3.2). */
 const AT_LEAST_ONE = new Set(['orphans', 'widows', 'columnCount']);
+
+/** The widths snapped as a border's is (`snapBorderWidth`). */
+const BORDER_WIDTHS = new Set([
+  'borderTopWidth',
+  'borderRightWidth',
+  'borderBottomWidth',
+  'borderLeftWidth',
+  'outlineWidth',
+]);
 
 /** The fields that are lengths and numbers no negative value is one of:
  *  an easing that overshoots stops at nothing. */
@@ -2294,13 +2315,15 @@ export function addField(
     case 'backgroundSizes':
       return repeatedLists(under, value, sum);
     case 'boxShadow':
+    case 'textShadow':
     case 'filter':
     case 'backdropFilter': {
+      const shadows = key === 'boxShadow' || key === 'textShadow';
       const u = (under as unknown[] | null) ?? [];
       const v = (value as unknown[] | null) ?? [];
       // filter lists accumulate function by function, and where they do not
       // the value's alone is the result (Filter Effects 1, 15.4)
-      if (accumulate && key !== 'boxShadow') {
+      if (accumulate && !shadows) {
         if (!u.length) return v.length ? v : null;
         const out = accumulateFilters(
           u as FilterFunction[],
@@ -2313,7 +2336,7 @@ export function addField(
         const out = sum(u, v);
         if (out !== undefined) return out;
       }
-      if (accumulate && key !== 'boxShadow') return v.length ? v : null;
+      if (accumulate && !shadows) return v.length ? v : null;
       const list = [...u, ...v];
       return list.length ? list : null;
     }

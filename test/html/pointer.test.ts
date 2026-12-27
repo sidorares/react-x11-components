@@ -2110,6 +2110,38 @@ metric(
   },
 );
 
+metric('a shape a <use> copies is hovered while its <use> is', async () => {
+  // SVG 2, 5.5.3 (WPT's svg/interact/use-instance-hover): each copy on its
+  // own, and none of the other copies of the shape
+  const { result, node } = await render(
+    '<style>body{margin:0} svg{display:block}' +
+      ' rect{fill:#ff0000;width:20px;height:20px}' +
+      ' rect:hover{fill:#00aa00}</style>' +
+      '<svg width="100" height="30"><defs><rect id="r"/></defs>' +
+      '<use href="#r"/><use href="#r" x="40"/></svg>',
+    200,
+  );
+  const el = view(node);
+  await snapshot(result, el);
+  const { abs } = el as unknown as DrawnNode;
+  const both = async (one: string, two: string, message: string) => {
+    await snapshot(result, el);
+    for (const [x, colour] of [
+      [10, one],
+      [50, two],
+    ] as const) {
+      await expectPixel(result.ctx, abs.x + x, abs.y + 10, colour, { message });
+    }
+  };
+  await both('#ff0000', '#ff0000', 'at rest');
+  el.setHover(abs.x + 10, abs.y + 10);
+  await both('#00aa00', '#ff0000', 'the first hovered');
+  el.setHover(abs.x + 50, abs.y + 10);
+  await both('#ff0000', '#00aa00', 'the second hovered');
+  el.clearHover();
+  await both('#ff0000', '#ff0000', 'the pointer gone');
+});
+
 metric(
   'a hover that repaints a shape in a drawing restyles it where it is',
   async () => {

@@ -1414,3 +1414,15 @@ test("a shape's side that inherits reads as its parent's, and what a drawing nev
     ['auto', 'auto'],
   ]);
 });
+
+test('an SVG length computes to six digits, and an opacity through a length of the element’s', async () => {
+  // WPT's stroke-width-computed and flood-opacity-computed
+  const page = await scriptedPage(
+    `<svg><g id="g" style="font-size: 20px; stroke-width: 987cm; flood-opacity: calc(50% * sign(10em - 1px))"/></svg>
+     <script>var g = getComputedStyle(document.getElementById('g'));
+     console.log('out', g.strokeWidth, g.floodOpacity);</script>`,
+  );
+  const out = await page.until('out');
+  page.result.unmount();
+  assert.equal(out, '37303.9px 0.5');
+});

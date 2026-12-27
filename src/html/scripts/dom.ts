@@ -8968,6 +8968,11 @@ export function installDom(
     // finished promise's reaction asks of the frame runs in it
     let finishedNow = false;
     let held = false;
+    // — with those whose end the frame's time has reached though their own
+    // timer has yet to fire, or a frame between the timers of two that end
+    // together finished one, told what that replaced, and ran the page's
+    // callbacks before the other finished
+    for (const a of liveAnimations) if (a._ended()) dueAnimations.add(a);
     for (const a of [...dueAnimations]) {
       // but a CSS animation's or transition's whose element is in a subtree
       // `content-visibility` skips, which is not updated (CSS Containment
@@ -10054,6 +10059,10 @@ export function installDom(
       if (this._timeline?._monotonic && this._start !== null) {
         const end = this._rate > 0 ? this._effectEnd() : 0;
         at = this._rate === 0 ? this._start : this._start + end / this._rate;
+        // one that ended now, by `finish()`, came to a hair either side of
+        // now where that sum rounds, and after a `cancel()` that follows it
+        const now = this._tlTime();
+        if (now !== null && at > now - 1e-6) at = now;
       }
       this._tell('finish', this._out(this._cur()), at);
     }
@@ -10081,6 +10090,14 @@ export function installDom(
     _effectChanged(): void {
       this._updateFinished(false, false);
       this._changed();
+    }
+    /** Whether it waits for its end on a timer and is there already, by the
+     *  time its timeline has now. */
+    _ended(): boolean {
+      if (!this._timer) return false;
+      const cur = this._cur();
+      if (cur === null) return false;
+      return this._rate > 0 ? cur >= this._effectEnd() : cur <= 0;
     }
     /** On the document's timeline, a timer at the moment it reaches its
      *  end — or its start, played backwards — after which the next frame
@@ -10259,6 +10276,20 @@ export function installDom(
    * scroll's or a view's. What a page does to it changes it here, and not
    * what is drawn, which is the cascade's.
    */
+  /** Whether an effect is of the element, and the pseudo-element, whose
+   *  style runs a CSS animation or transition. */
+  const ownTarget = (a: Any, effect: Any): boolean =>
+    effect.target === a._on && effect.pseudoElement === a._onPseudo;
+  /** What the cascade is told a CSS animation or transition draws: nothing
+   *  for what its style says, `null` for nothing at all, and otherwise the
+   *  effect a page gave it (`_hostEffect`). */
+  const effectToTell = (a: Any): string => {
+    const effect = a._effect;
+    if (effect === a._made && !effect._ownFrames) return '';
+    if (!effect || !ownTarget(a, effect)) return 'null';
+    const n = effect._norm();
+    return effect._hostEffect(n, n.fill) ?? 'null';
+  };
   class CSSAnimation extends Animation {
     _name = '';
     /** Whether the cascade's run it was last brought to was on a scroll's
@@ -10423,22 +10454,14 @@ export function installDom(
     /** Whether an effect is of the element, and the pseudo-element, whose
      *  style runs this. */
     _ownTarget(effect: Any): boolean {
-      return (
-        effect.target === this._on && effect.pseudoElement === this._onPseudo
-      );
+      return ownTarget(this, effect);
     }
     /** What the cascade's run draws, told it where it changed: its
      *  `@keyframes` where the effect is as its style made it, and otherwise
      *  the page's, or nothing (`HtmlViewNode.effectAnimation`). */
     _tellEffect(): void {
       if (!this._made) return;
-      const effect = this._effect;
-      let told = 'null';
-      if (effect === this._made && !effect._ownFrames) told = '';
-      else if (effect && this._ownTarget(effect)) {
-        const n = effect._norm();
-        told = effect._hostEffect(n, n.fill) ?? 'null';
-      }
+      const told = effectToTell(this);
       if (told === this._effectTold) return;
       this._effectTold = told;
       call('effectAnimation', this._key, told);
@@ -11086,9 +11109,16 @@ export function installDom(
     _quiet = false;
     _followedAt = -1;
     _followedIn = -1;
-    /** Whether the page replaced its effect or its timeline, which the
-     *  cascade's run cannot follow, so neither does it the cascade. */
+    /** Whether the page replaced its timeline, which the cascade's run
+     *  cannot follow, so neither does it the cascade. */
     _detached = false;
+    /** The element and the pseudo-element whose style runs it, the effect
+     *  it was made with, and what of its effect the cascade was last told,
+     *  as a `CSSAnimation` keeps them. */
+    _on: Any = null;
+    _onPseudo: string | null = null;
+    _made: Any = null;
+    _effectTold = '';
     get transitionProperty(): string {
       return this._property;
     }
@@ -11099,7 +11129,15 @@ export function installDom(
       this._act(() => {
         super.effect = v;
       });
-      this._detached = true;
+    }
+    /** What the cascade's run draws, told it where it changed: its own two
+     *  ends where the effect is as its style made it, and otherwise the
+     *  page's, or nothing (`HtmlViewNode.effectTransition`). */
+    _tellEffect(): void {
+      const told = effectToTell(this);
+      if (told === this._effectTold) return;
+      this._effectTold = told;
+      call('effectTransition', this._key, told);
     }
     override get timeline(): Any {
       return super.timeline;
@@ -11197,6 +11235,7 @@ export function installDom(
     override _changed(): void {
       this._reschedule();
       if (this._quiet) return;
+      this._tellEffect();
       const following = this._following;
       this._following = true;
       try {
@@ -11260,7 +11299,7 @@ export function installDom(
    * its own timing has it, and the cascade lists it no longer.
    */
   const followTransition = (t: Any, frame = false): void => {
-    const target = t._effect?._target;
+    const target = t._on;
     if (!target?._id || t._following || t._detached) return;
     if (!frame && t._followedAt === opEpoch && t._followedIn === taskEpoch) {
       return;
@@ -11321,6 +11360,9 @@ export function installDom(
         );
         t._property = info.property;
         t._key = info.key;
+        t._made = effect;
+        t._on = effect.target;
+        t._onPseudo = effect.pseudoElement;
         cssTransitionObjects.set(info.key, t);
       }
       // one waiting is started at a frame (`followTransition`), and one a
@@ -28947,7 +28989,16 @@ export function installDom(
       };
       if (image instanceof Blob) {
         if (!image._bytes.length) {
-          throw unusable('The source image could not be decoded.');
+          // found as it is decoded, in parallel, and told in a task (HTML
+          // 8.11.3)
+          return new Promise((_resolve, reject) => {
+            setTimer(
+              () => reject(unusable('The source image could not be decoded.')),
+              0,
+              [],
+              false,
+            );
+          });
         }
         return new Promise((resolve, reject) => {
           const id = ++imageDecodeSeq;
@@ -29441,6 +29492,8 @@ export function installDom(
      *  its end are the player's from then on, and the model's only fill
      *  in between what the player says. */
     player: boolean;
+    /** EME's "playback blocked waiting for key" (`mediaBuffered`). */
+    keyless: boolean;
     /** Which run of the load algorithm this is: a fetch or a timer of an
      *  earlier one finds another and does nothing. */
     load: number;
@@ -29602,6 +29655,7 @@ export function installDom(
         ended: false,
         autoplaying: true,
         player: false,
+        keyless: false,
         load: 0,
         abort: null,
         source: null,
@@ -29693,6 +29747,8 @@ export function installDom(
   // from the player. Where there is no network it never loads, and it is
   // ready as soon as it is asked, as it was before.
 
+  /** Makes an `encrypted` event (`eme.ts`), once a window's realm has it. */
+  let encryptedEvent: ((type: string, data: Uint8Array) => Any) | null = null;
   let networkAnswer: boolean | null = null;
   const mediaLoads = (): boolean =>
     (networkAnswer ??= call('hasNetwork') === true);
@@ -30085,7 +30141,18 @@ export function installDom(
       mediaReadyDown(el, 1);
       return;
     }
+    const locked = MSE.locked(source, at);
+    if (locked !== null && locked <= at) {
+      mediaKeyless(el, at);
+      return;
+    }
+    ask.keyless = false;
     ask.limit = MSE.ended(source) ? null : at + ahead;
+    let enough = ahead >= MEDIA_ENOUGH || MSE.ended(source);
+    if (locked !== null) {
+      if (ask.limit === null || locked < ask.limit) ask.limit = locked;
+      enough = Math.min(ahead, locked - at) >= MEDIA_ENOUGH;
+    }
     if (then && ask.ready < 2 && ask.data !== ask.load) {
       // the first of it: loaded, the append that brought it over, and only
       // then playable, with enough of it asked in a task of its own — a
@@ -30100,7 +30167,31 @@ export function installDom(
       }, el);
       return;
     }
-    mediaReady(el, ahead >= MEDIA_ENOUGH || MSE.ended(source) ? 4 : 3);
+    mediaReady(el, enough ? 4 : 3);
+  };
+  /** EME 7.5.3, "Wait for Key": the frame at the clock is one no key of the
+   *  element's opens, so it waits there, its ready state what was shown
+   *  before it, and the page is told once. Its keys moving asks again
+   *  (`mediaBuffered`). `waitingforkey` is told before what the lower ready
+   *  state tells, as Chrome tells them. */
+  const mediaKeyless = (el: Any, at: number): void => {
+    const ask = askOf(el);
+    ask.limit = at;
+    if (ask.keyless) return;
+    ask.keyless = true;
+    const { load, ready: was } = ask;
+    ask.ready = was >= 2 ? 2 : 1;
+    ask.landed = [];
+    mediaSync(el);
+    mediaTask(() => {
+      if (ask.load === load) fireMedia(el, 'waitingforkey');
+    }, el);
+    if (was < 3 || ask.paused !== false || ask.ended) return;
+    mediaTask(() => {
+      if (ask.load !== load) return;
+      fireMedia(el, 'timeupdate');
+      fireMedia(el, 'waiting');
+    }, el);
   };
   /** The picture's size where the clock is, of a stream appended in more
    *  than one (HTML 4.8.8): `resize` as it changes, watched for between two
@@ -30272,7 +30363,18 @@ export function installDom(
       // all of it is in, so enough of it; and it stays loading, as Chrome's
       // does, since a page may append again
       ended(): void {
-        if (ask.load === load) mediaReady(el, 4);
+        if (ask.load !== load) return;
+        if (MSE.locked(source, mediaTime(ask)) === null) mediaReady(el, 4);
+        else mediaBuffered(el);
+      },
+      encrypted(initData: string): void {
+        const bytes = bytesOfBase64(initData);
+        mediaTask(() => {
+          if (ask.load !== load || !encryptedEvent) return;
+          const event = encryptedEvent('cenc', bytes);
+          event.isTrusted = true;
+          dispatch(el, event);
+        }, el);
       },
       played(kind: string, value: string): void {
         if (ask.load === load) mediaPlayed(el, ask.src, kind, value);
@@ -31055,6 +31157,7 @@ export function installDom(
     ask.autoplaying = true;
     if (el.hasAttribute('autoplay')) autoplayMedia.add(el);
     ask.player = false;
+    ask.keyless = false;
     captureSync(el);
     mediaSelect(el);
   };
@@ -31623,8 +31726,9 @@ export function installDom(
         );
       }
       // a stream loads as a fetched source does, whether there is a network
-      // or not
-      const loads = mediaLoads() || !!ask.stream || !!ask.handle;
+      // or not, and so does a `MediaSource`, a worker's handle too
+      const loads =
+        mediaLoads() || !!ask.stream || !!ask.source || !!ask.handle;
       if (loads && ask.error?.code === 4) {
         return Promise.reject(
           new DOMException(
@@ -41151,6 +41255,13 @@ export function installDom(
     );
   };
 
+  /** Why a capture failed: a name two elements share, or a scope with no
+   *  box, which the host says with a space no name starts with. */
+  const sharedOr = (why: string): string =>
+    why.startsWith(' ')
+      ? 'The element has no box to transition'
+      : `Unexpected duplicate view-transition-name: ${why}`;
+
   /** The new state captured (7.4, "activate"): skipped where two elements
    *  share a name, and otherwise ready, and over once the animations of
    *  its pseudo-elements are (7.9). */
@@ -41162,10 +41273,7 @@ export function installDom(
     if (shared) {
       skipTransition(
         vt,
-        new DOMException(
-          `Unexpected duplicate view-transition-name: ${shared}`,
-          'InvalidStateError',
-        ),
+        new DOMException(sharedOr(shared), 'InvalidStateError'),
       );
       return;
     }
@@ -41181,8 +41289,9 @@ export function installDom(
       let left = Number(transitionOp(vt, 'vtRemaining'));
       // and the page's own animations of them, running or paused, and the
       // promises `waitUntil()` was handed
-      if (left === 0 && (scriptedTransition(vt._doc) || vt._waiting > 0)) {
-        left = -1;
+      if (left >= 0) {
+        const own = vt._waiting > 0 ? Infinity : scriptedTransition(vt);
+        left = own === Infinity ? -1 : Math.max(left, own);
       }
       if (left === -2) {
         skipTransition(
@@ -41266,21 +41375,29 @@ export function installDom(
     return true;
   };
 
-  /** Whether a page's script animates one of the active transition's
-   *  pseudo-elements, running or paused: what keeps it going (7.9). */
-  const scriptedTransition = (doc: Any): boolean => {
+  /** How long a page's script animates one of the active transition's
+   *  pseudo-elements yet, which keeps it going (7.9): 0 for not at all, and
+   *  Infinity for a paused one. */
+  const scriptedTransition = (vt: Any): number => {
+    const on = vt._scope ?? vt._doc.documentElement;
+    let left = 0;
     for (const a of [...liveAnimations, ...heldCssAnimations]) {
       const effect = a.effect;
       if (
-        effect?.target === doc.documentElement &&
-        typeof effect.pseudoElement === 'string' &&
-        transitionPseudoKey(effect.pseudoElement) !== null &&
-        (a.playState === 'running' || a.playState === 'paused')
+        effect?.target !== on ||
+        typeof effect.pseudoElement !== 'string' ||
+        transitionPseudoKey(effect.pseudoElement) === null
       ) {
-        return true;
+        continue;
       }
+      if (a.playState === 'paused') return Infinity;
+      if (a.playState !== 'running') continue;
+      const rate = a._effRate();
+      const at = a._cur() ?? 0;
+      const go = rate < 0 ? at / -rate : (a._effectEnd() - at) / rate;
+      left = Math.max(left, go > 0 ? go : 1);
     }
-    return false;
+    return left;
   };
 
   /** Each document's update callback queue (7, "schedule the update
@@ -41618,10 +41735,7 @@ export function installDom(
       if (shared) {
         skipTransition(
           vt,
-          new DOMException(
-            `Unexpected duplicate view-transition-name: ${shared}`,
-            'InvalidStateError',
-          ),
+          new DOMException(sharedOr(shared), 'InvalidStateError'),
         );
         return;
       }
@@ -69570,7 +69684,7 @@ export function installDom(
    *  was taken out put back between the siblings it was taken from, an
    *  attribute and a text as they were. A record the page has since made
    *  untrue is passed over. */
-  const putBack = (records: Any[]): void => {
+  const putBack = (records: Any[], host: Any): void => {
     for (let i = records.length - 1; i >= 0; i -= 1) {
       const [type, targetId, added, removed, prev, next, name, old] =
         records[i];
@@ -69579,7 +69693,12 @@ export function installDom(
         if (type === 'childList') {
           for (const id of added) {
             const node = wrap(id);
-            if (node.parentNode === target) target.removeChild(node);
+            // wherever in the host the page has moved it since (WPT's
+            // undo-insertparagraph-after-moving-split-nodes)
+            const parent = node.parentNode;
+            if (parent && (parent === target || host.contains(parent))) {
+              parent.removeChild(node);
+            }
           }
           const after = wrap(next);
           const before = wrap(prev);
@@ -69626,7 +69745,7 @@ export function installDom(
       return true;
     }
     from.pop();
-    const records = observed(step.host, () => putBack(step.records));
+    const records = observed(step.host, () => putBack(step.records, step.host));
     selectPoints(name === 'undo' ? step.before : step.after, step.host);
     if (records.length) {
       to.push({
@@ -70341,13 +70460,29 @@ export function installDom(
     }
     const host = editingHostOf(target);
     if (!host) return false;
+    // Space on a button or a summary that has the focus is its press, as it
+    // is on one that cannot be edited: only where the focus is in the host
+    // around it is it a letter of the label (WPT's typing-space-in-editable-
+    // button and -summary)
+    if (
+      key === ' ' &&
+      !chord &&
+      (target.localName === 'button' ||
+        (target.localName === 'summary' &&
+          target.parentNode?.localName === 'details' &&
+          target.parentNode.querySelector(':scope > summary') === target))
+    ) {
+      return false;
+    }
     if (caretKey(host, key, e)) return true;
     const undoing = historyChord(e);
     if (undoing) return undoOrRedo(undoing, true) || true;
     // a chord deletes a word from a caret, and what is selected as a key
     // does
     if (chord && key !== 'Backspace' && key !== 'Delete') return false;
-    const word = chord && !!editRange(host)?.collapsed;
+    // and Option does on a Mac, where it moves the caret by one (`caretKey`)
+    const byWord = chord || (platform === 'MacIntel' && e.altKey);
+    const word = byWord && !!editRange(host)?.collapsed;
     if (key === 'Backspace') {
       edit(host, word ? 'deleteWordBackward' : 'deleteContentBackward', null);
     } else if (key === 'Delete') {
@@ -70386,7 +70521,17 @@ export function installDom(
     const host = editingHostOf(target);
     if (!host) return;
     host.focus();
-    const at = editDocument.caretPositionFromPoint(x, y);
+    // an element with nothing in it, which only its padding or its size
+    // shows, takes the caret itself: no text is there to be nearest (WPT's
+    // empty-elements-insertion-padding)
+    const empty =
+      target !== host &&
+      target.isContentEditable &&
+      !target.firstChild &&
+      !EDIT_ATOMS.has(target.localName);
+    const at = empty
+      ? { offsetNode: target, offset: 0 }
+      : editDocument.caretPositionFromPoint(x, y);
     if (!at || !host.contains(at.offsetNode)) {
       editRange(host);
       return;
@@ -74128,7 +74273,12 @@ export function installDom(
       task: (fn: () => void) => setTimer(fn, 0, [], false),
       allowed: () => call('featureAllowed', 'encrypted-media') !== false,
       canPlay: (type: string) => String(call('canPlayType', type) ?? ''),
+      open: (el: Any, keys: string): void => {
+        call('mseKeys', el._id, keys);
+        if (askOf(el).source) mediaBuffered(el);
+      },
     });
+    encryptedEvent = EME.encrypted;
     handlerProperty(HTMLMediaElement.prototype, 'encrypted');
     handlerProperty(HTMLMediaElement.prototype, 'waitingforkey');
     define('MediaEncryptedEvent', EME.interfaces.MediaEncryptedEvent);

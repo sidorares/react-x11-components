@@ -95,6 +95,9 @@ export interface MseElement {
   /** What is buffered moved. Where that is its first frame, `then` is called
    *  with `loadeddata` queued and what says it can play not yet. */
   buffered(then?: () => void): void;
+  /** An initialization segment came with what a licence is asked by, its
+   *  `pssh` boxes, as base64 (EME's `cenc` initialization data). */
+  encrypted?(initData: string): void;
   /** The stream has ended, with something to play. */
   ended(): void;
   /** What its player said, in the page's own time, of a stream another
@@ -117,6 +120,9 @@ export interface MseInstalled {
   seekable(source: unknown): unknown;
   /** Whether it has `time`, and how far on it has it from there. */
   ahead(source: unknown, time: number): number;
+  /** How far the element's clock may go from `time` before a frame no key
+   *  opens (`eme.ts`), or null where none is in its way. */
+  locked(source: unknown, time: number): number | null;
   /** Where what is buffered next starts, where that is a moment after
    *  `time`, which a seek to `time` lands before; else null. */
   late(source: unknown, time: number): number | null;
@@ -712,6 +718,10 @@ export function installMse(deps: MseDeps): MseInstalled {
           fire(this, new Event('updateend'));
           if (media.state === 'open') endStream(s.source, 'decode');
           return;
+        }
+        if (told.sealed) media.sealed = true;
+        for (const data of told.initData ?? []) {
+          media.element?.encrypted?.(data);
         }
         let moved = false;
         // MSE 3.5.7, the initialization segment received algorithm: the
@@ -1651,6 +1661,14 @@ export function installMse(deps: MseDeps): MseInstalled {
         talk.post('time', { time });
       }
       return ahead;
+    },
+    locked(source: Any, time: number): number | null {
+      // a worker's stream is asked of no keys: the element's are the page's,
+      // and its frames the worker's
+      if (slotsOf(source)?.handle) return null;
+      const media = slotOf(source, 'source');
+      if (!media.sealed || !media.element) return null;
+      return host('mseLocked', media.element.id, time);
     },
     late(source: Any, time: number): number | null {
       const next = holds(source).find((r) => r[0] > time);
