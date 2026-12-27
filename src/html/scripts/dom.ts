@@ -58391,10 +58391,16 @@ export function installDom(
       return [0, 0, 0, 0, 0, 0, 0, 1];
     }
     const e = batched ? read![3] : call('edges', el._id);
-    const [pt, pr, pb, pl, bt, br, bb, bl, edgeZoom] =
+    const [pt, pr, pb, pl, ...rest] =
       typeof e === 'string' && e
         ? e.split(',').map(Number)
         : [0, 0, 0, 0, 0, 0, 0, 0, 1];
+    const edgeZoom = rest[4];
+    // the content box is what its classic scrollbars leave (WPT's
+    // resize-observer/scrollbars-2)
+    const [bt, br, bb, bl] = rest
+      .slice(0, 4)
+      .map((width, i) => width + (rest[5 + i] || 0));
     // layout's box is zoomed and the edges a style reads are not: the
     // sizes are the element's own CSS pixels, its zoom taken off
     // (Resize Observer 1, 3.4.1), and the device pixels its zoom's
@@ -62254,11 +62260,13 @@ export function installDom(
     // what hides it until it is found is revealed first (7.4.6.4, step 3)
     if (el) revealAncestors(el);
     if (el?.isConnected) {
-      // an SVG document's scrolls none of those around it, as browsers have
-      // it (svgwg#1219; WPT's embedded-svg-document-fragment)
+      // an SVG document's scrolls none of those around it, nor, in a frame,
+      // the document itself (svgwg#1219; WPT's
+      // embedded-svg-document-fragment-*)
       fragmentKeepsIn = doc.documentElement?.localName === 'svg';
+      const framed = doc !== document || G.parent !== G;
       try {
-        el.scrollIntoView?.();
+        if (!fragmentKeepsIn || !framed) el.scrollIntoView?.();
       } finally {
         fragmentKeepsIn = false;
       }

@@ -2050,14 +2050,21 @@ export class HtmlViewNode extends Node {
    * under an element that was `display: none` — which a starting style
    * stands for.
    */
+  private _beganWith: BoxTree['styles'] | 'nothing' | null = null;
   private readonly _previousStyle = (
     el: Element,
     pseudo: string,
   ): ComputedStyle | typeof UNRENDERED | null => {
     const tree = this._tree;
     if (!tree) return UNRENDERED;
+    // a container query answered from a layout styles an element again in
+    // the one update, which is one style change event: what it changes from
+    // is what the document drew before the update, and nothing where it
+    // drew none of it (WPT's container-queries/transition-scrollbars)
+    const began = this._beganWith;
+    if (began && (began === 'nothing' || !began.has(el))) return UNRENDERED;
     // one new to the tree had no style before whatever the sheets did
-    const kept = tree.styles.get(el)?.style;
+    const kept = (began && pseudo === '' ? began : tree.styles).get(el)?.style;
     if (!kept) return UNRENDERED;
     // taken out of the document since it was styled (`_takenOut`)
     if (this._movedOut.get(el) === kept) return UNRENDERED;
@@ -8386,6 +8393,11 @@ export class HtmlViewNode extends Node {
     /** The elements the last pass's container queries answered otherwise
      *  for (`DESCENDING_PASSES`). */
     let lastQueried: Set<Element> | null = null;
+    /** How many times they have, and what the document was styled as before
+     *  the first of the builds (`_previousStyle`). */
+    let requeried = 0;
+    this._beganWith = null;
+    let began: BoxTree['styles'] | 'nothing' | null = null;
     for (let pass = 0; ; pass += 1) {
       builtApart = pass === 0 && !!carried?.builtApart;
       if (pass === 0 && carried) wasLaidAt = carried.wasLaidAt;
@@ -8514,6 +8526,11 @@ export class HtmlViewNode extends Node {
           if (kept) timeline?.endOutside(tree.styles, skipped);
           return tree;
         };
+        // a build of subtrees changes the styles it is handed where they are
+        if (!this._tree) began ??= 'nothing';
+        else if (cascade.queriesContainers || cascade.readsContainers) {
+          began ??= new Map(this._tree.styles);
+        }
         this._lastMade = null;
         this._stylesMoved();
         this._tree = build(true);
@@ -8649,7 +8666,10 @@ export class HtmlViewNode extends Node {
         // and its scrollbars, where they take room: what the viewport's
         // always take is out of its units, so a document that uses one is
         // styled again where that moves, which its own styles decide
-        this._tree.classicBars = this._classicBars(lastQueried !== null);
+        // (a bar the first layout showed may have come of a container that
+        // had no size yet, and is not one to keep: what is sized by it was
+        // the viewport's size)
+        this._tree.classicBars = this._classicBars(requeried > 1);
         const room = viewportReserve(this._tree);
         if (
           room.width !== this._reserved.width ||
@@ -8814,6 +8834,10 @@ export class HtmlViewNode extends Node {
         queried = null;
       }
       lastQueried = queried && new Set(queried);
+      if (queried) {
+        requeried += 1;
+        this._beganWith = began;
+      }
       // and the `content-visibility: auto` elements laid out for the first
       // time, whose relevance to the user is decided from where they came
       // to and laid out again: in the same layout, before anything reads it
@@ -8849,6 +8873,7 @@ export class HtmlViewNode extends Node {
       tails = null;
       parsed = false;
     }
+    this._beganWith = null;
     this._stale = Stale.Nothing;
     this._keepAnchors();
     if (!this._partial && !this._questioned) this._settleClamped();
@@ -12280,6 +12305,12 @@ export class HtmlViewNode extends Node {
     ) {
       this._caretMoved();
     }
+    if (
+      next.scrollbars !== prev.scrollbars ||
+      (next.viewportBars ?? true) !== (prev.viewportBars ?? true)
+    ) {
+      this._invalidate(Stale.Layout);
+    }
     if (next.watchStops !== prev.watchStops) {
       // the rectangles watched from now on are the ones as they stand
       this._watchedRects = new Map(
@@ -15141,6 +15172,9 @@ export class HtmlViewNode extends Node {
   }
 
   private _usedBox(box: Box, style: ComputedStyle): UsedBox {
+    // a fixed box is placed in what the viewport's classic bars leave of it
+    // (WPT's position-fixed-at-bottom-right-on-viewport)
+    const bars = this._viewportGutter();
     // a box the columns cut is its size in the strip, not the union of its
     // pieces across them (WPT's column-spanner-in-container)
     const strip = columned.any ? stripSize(box) : undefined;
@@ -15160,7 +15194,11 @@ export class HtmlViewNode extends Node {
         box.borderLeft - gutter.left,
       ],
       padding: [box.padTop, box.padRight, box.padBottom, box.padLeft],
-      insets: resolvedInsets(box, this._laidOutWidth, this._viewportHeight()),
+      insets: resolvedInsets(
+        box,
+        this._laidOutWidth - bars.right,
+        this._viewportHeight() - bars.bottom,
+      ),
       inline: box.kind === 'inline',
       replaced: box.replaced !== 'none',
       // a grid's tracks as its layout left them, which its templates read
@@ -24648,6 +24686,25 @@ export class HtmlViewNode extends Node {
    *  has no style. */
   effectiveZoomOf(element: Element): number {
     return this._styleOf(element)?.effectiveZoom ?? 1;
+  }
+
+  /** The room an element's classic scrollbars take inside its border, top
+   *  first, in CSS pixels, which its content box is without (Resize
+   *  Observer 1, 3.1), or null where they take none. */
+  barRoomOf(element: Element): [number, number, number, number] | null {
+    if (!gutters.any || !this._tree) return null;
+    const box = this._boxOf(this._tree, element);
+    const gutter = box && GUTTERS.get(box);
+    if (!gutter) return null;
+    const s = this._scale * box.style.effectiveZoom;
+    const room: [number, number, number, number] = [
+      gutter.top / s,
+      gutter.right / s,
+      gutter.bottom / s,
+      gutter.left / s,
+    ];
+    const mode = this._tree.vertical ? frameModeOf(box) : null;
+    return mode ? pageSides(room, mode) : room;
   }
 
   /** Whether a change waits to be laid out, which `geometryKey` answers

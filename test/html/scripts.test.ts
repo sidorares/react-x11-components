@@ -35895,9 +35895,10 @@ test('scrollIntoView in a frame goes on through what scrolls around it, in a rea
   assert.equal(page, '300|300|205|205|0', logs.join('\n'));
 });
 
-test("an SVG document's fragment scrolls that document and nothing around its frame, where a page's in a frame scrolls both", async () => {
+test("an SVG document's fragment in a frame scrolls neither that document nor what is around the frame, where a page's scrolls both", async () => {
   // svgwg#1219, as browsers have it (WPT's
-  // embedded-svg-document-fragment-does-not-scroll-parent)
+  // embedded-svg-document-fragment-does-not-scroll-parent and
+  // -svg-document)
   const scrolled: number[][] = [];
   const at = { scrollX: 0, scrollY: 0 };
   const { logs } = await hostedFrames(
@@ -35905,7 +35906,9 @@ test("an SVG document's fragment scrolls that document and nothing around its fr
       ' iframe { display: block; border: 5px solid; width: 200px; height: 80px }</style>' +
       '<div class="gap"></div><iframe id="svg" src="mark.svg#g"></iframe>' +
       '<div class="gap"></div><iframe id="plain" src="plain.html#t"></iframe>' +
-      '<div class="gap"></div>',
+      '<div class="gap"></div><script>var n = 0, t = setInterval(function () {' +
+      ' if (!(frames[1].scrollY > 0) && ++n < 60) return; clearInterval(t);' +
+      ' console.log("in " + frames[0].scrollY + " " + (frames[1].scrollY > 0)); }, 20);</script>',
     {
       'mark.svg':
         '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="900"><rect id="g" y="700" width="9" height="9"/></svg>',
@@ -35940,6 +35943,11 @@ test("an SVG document's fragment scrolls that document and nothing around its fr
   await settle(100);
   // the second frame's content box at the top, and the first's never
   assert.deepEqual(scrolled, [[0, 2095]], logs.join('\n'));
+  await until(
+    () => logs.join('\n'),
+    (t) => t.includes('log: in'),
+  );
+  assert.ok(logs.includes('log: in 0 true'), logs.join('\n'));
 });
 
 test('a scriptless frame is scrolled to its fragment, its scroll-margin taken off, after the page hears its load', async () => {

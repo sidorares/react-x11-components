@@ -10,6 +10,7 @@ import type { DrawnNode } from 'react-x11';
 import { Html } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
+import { appendChild, createElement } from '../../src/html/dom.js';
 import { parseColor } from '../../src/html/css/values.js';
 import { snapClock } from '../../src/html/node.js';
 import { holdClock } from '../held-clock.js';
@@ -158,6 +159,83 @@ test('a bar a container query is answered by stays, where without it the content
   ]);
   await act();
   assert.deepEqual(now(), [100 - BAR, 50], 'and after a change');
+});
+
+test("a container's units are of it without the bars that come and go, and a bar shown before it had a size goes", async () => {
+  // w3c/csswg-drafts#10043; WPT's container-queries/scrollbar-container-units-*
+  // and container-units-sharing-via-rule-node, where the first layout, whose
+  // unsized container handed out the viewport's size, left the page a bar
+  const box = (id: string, css: string) =>
+    `<div class="c" style="${css}"><div id="${id}"></div></div>`;
+  const { el } = await renderScrolled(
+    '<!doctype html><style>body{margin:0}.c{width:100px;height:40px;' +
+      'container-type:size}.c>div{width:100cqw;height:80px}' +
+      '#t{width:100cqw;height:100cqh}</style>' +
+      box('auto', 'overflow-y:auto').replace('<div ', '<div id="holder" ') +
+      box('scroll', 'overflow-y:scroll') +
+      box('stable', 'overflow-y:auto;scrollbar-gutter:stable') +
+      box('t', 'position:relative'),
+    200,
+    400,
+    CLASSIC,
+  );
+  assert.deepEqual(
+    ['auto', 'scroll', 'stable', 't'].map((id) => boxOf(el, id).width),
+    [100, 100 - BAR, 100 - BAR, 100],
+  );
+  assert.equal(laid(el, 'holder').contentWidth, 100 - BAR, 'its bar');
+  assert.equal(boxOf(el, 't').height, 40);
+  const body = el.document.children.find((c) => 'attribs' in c) as never;
+  assert.equal(el.elementRect(body)!.width, 400, 'the page has no bar');
+});
+
+test('what a container query answers once a bar has shown is no change to run a transition from', async () => {
+  // WPT's container-queries/transition-scrollbars
+  const { node } = await render(
+    '<style>#s{overflow:auto;width:100px;height:50px}#c{container-type:' +
+      'inline-size}#in{height:80px;background-color:#000}' +
+      '@container (max-width:99px){#in{background-color:#008000;' +
+      'transition:2s steps(2,start) background-color}}</style>' +
+      '<div id="p"></div>',
+    400,
+    CLASSIC,
+  );
+  const el = view(node);
+  // put in a document already drawn, so none of it had a style before
+  const holder = findById(el.document, 'p')!;
+  const made = createElement('div', { id: 's' }, [
+    createElement('div', { id: 'c' }, [createElement('div', { id: 'in' })]),
+  ]);
+  appendChild(holder, made);
+  el.touchDocument([
+    { type: 'childList', target: holder, addedNodes: [made], removedNodes: [] },
+  ]);
+  const read = el.computedStyle(findById(el.document, 'in') as never)!;
+  assert.equal(
+    (read as Record<string, string>)['background-color'],
+    'rgb(0, 128, 0)',
+  );
+});
+
+test("a fixed box's insets are of what the viewport's bars leave, and a box says what room its own take", async () => {
+  // WPT's position-fixed-at-bottom-right-on-viewport, resize-observer's
+  // scrollbars-2
+  const { el } = await renderScrolled(
+    '<!doctype html><style>body{margin:0;width:800px;height:800px}' +
+      '#f{position:fixed;right:0;bottom:0;width:50px;height:50px}' +
+      '#s{width:100px;height:100px;overflow:scroll}</style>' +
+      '<div id="f"></div><div id="s"></div>',
+    200,
+    400,
+    CLASSIC,
+  );
+  const read = el.computedStyle(findById(el.document, 'f') as never)! as Record<
+    string,
+    string
+  >;
+  assert.deepEqual([read.right, read.bottom], ['0px', '0px']);
+  assert.deepEqual(el.barRoomOf(findById(el.document, 's')!), [0, BAR, BAR, 0]);
+  assert.equal(el.barRoomOf(findById(el.document, 'f')!), null);
 });
 
 test("a container's units count the bar of overflow: auto as its own, and leave out one that always shows", async () => {
@@ -755,5 +833,42 @@ test("the viewport's classic bars cover nothing it shows: a sticky box, what is 
       assert.ok(text(), 'the frame has run');
     });
     assert.equal(text(), `400x200 ${400 - BAR}x200 200x100 ${200 - BAR}x100 1`);
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  "a frame's bars go and come with its scrolling attribute, and an observer reads a content box without its own",
+  async () => {
+    // WPT's iframe-modify-scrolling-attr-to-no and -yes, and
+    // resize-observer/scrollbars-2
+    const { el } = await renderScrolled(
+      '<!doctype html><style>body{margin:0}#s{width:100px;height:100px;' +
+        'padding:3px;overflow:scroll}</style>' +
+        '<iframe srcdoc="&lt;div style=height:400px>" width="200" height="100">' +
+        '</iframe><div id="s"></div><p id="out"></p><script>' +
+        'var f = document.querySelector("iframe"), out = [];' +
+        'function wide() { return f.contentDocument.documentElement.clientWidth; }' +
+        'function later(go) { requestAnimationFrame(function () { setTimeout(go, 50); }); }' +
+        'addEventListener("load", function () { later(function () {' +
+        '  out.push(wide()); f.scrolling = "no"; later(function () {' +
+        '    out.push(wide()); f.scrolling = "yes"; later(function () {' +
+        '      out.push(wide()); new ResizeObserver(function (es) {' +
+        '        var size = es[0].contentBoxSize[0];' +
+        '        out.push(size.inlineSize, size.blockSize);' +
+        '        document.getElementById("out").textContent = out.join(" ");' +
+        '      }).observe(document.getElementById("s"));' +
+        '    }); }); }); });</script>',
+      400,
+      400,
+      { ...CLASSIC, scripts: true },
+    );
+    const text = () =>
+      (findById(el.document, 'out')?.children[0] as { data?: string })?.data;
+    await waitFor(async () => {
+      await act();
+      assert.ok(text(), 'the observer has answered');
+    });
+    const [frame, own] = [200 - BAR, 100 - BAR];
+    assert.equal(text(), [frame, 200, frame, own, own].join(' '));
   },
 );

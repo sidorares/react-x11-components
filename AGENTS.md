@@ -7921,7 +7921,8 @@ closes a way out a DOM binding opens by accident:
   page's focusing steps do, on those axes.
   A scroll into view goes on through the frames of its origin around the
   document (`onward` in `_intoView`), but for the fragment of an SVG document,
-  which scrolls nothing outside it (`fragmentKeepsIn`, svgwg#1219).
+  which scrolls nothing outside it (`fragmentKeepsIn`, svgwg#1219), and in a
+  frame not the document either.
   `scrollIntoView` scrolled the page 30px on for that header, and a list
   300px for a box absolute in a `position: relative` wrapper around it,
   where Chrome scrolls neither: no scroll moves a box positioned against
@@ -15541,6 +15542,11 @@ a classic bar is drawn in its box's own coordinates, under every matrix around
 it: anything new that asks a bar about a window point goes through it.
 A `<textarea>`'s thumb is core's, over its text, and only the room for its bar
 is counted here (`textAreaBars`).
+A bar is kept across the passes a container query makes from the second on,
+since the first layout sizes what is in an unsized container by the viewport
+and may show a bar for it alone. And **the border box a page reads knows
+nothing of the bars** (`_usedBox`), so what works out a content box from it
+takes `barRoomOf` off as well, as a `ResizeObserver` does.
 
 Three things sit on that. **A sticky box is placed again at every scroll
 of its container and after every layout** (`restickWithin`,
