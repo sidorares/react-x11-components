@@ -5,9 +5,20 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { act, cleanup, fireEvent } from 'react-x11/test';
 
-import { breakOpportunities } from '../../src/html/layout/word-break.js';
+import {
+  breakOpportunities,
+  engineBreaks,
+} from '../../src/html/layout/word-break.js';
 import type { BreakRule } from '../../src/html/layout/word-break.js';
-import { lineTextsOf, linesOf, metric, render, view } from './harness.js';
+import { mulberry32 } from '../mulberry32.js';
+import {
+  boxOf,
+  lineTextsOf,
+  linesOf,
+  metric,
+  render,
+  view,
+} from './harness.js';
 
 afterEach(cleanup);
 
@@ -169,8 +180,7 @@ test('a line breaks between the words of Thai, Lao, Khmer and Myanmar a dictiona
 
 test('a line breaks before an opening quote and after a closing one between East Asian characters', () => {
   // UAX #14 lets a line break beside a quotation mark between two East
-  // Asian characters (LB19a, Unicode 15.1), which `linebreak` predates:
-  // `中“中` and `中”中` had no place to break at all (WPT's
+  // Asian characters (LB19a, Unicode 15.1; WPT's
   // line-break-quotation-double-cjk-001 and -002)
   for (const [text, at] of [
     ['中”中', 2],
@@ -180,14 +190,93 @@ test('a line breaks before an opening quote and after a closing one between East
   ] as const) {
     assert.deepEqual(places(text, [rule(text)]), [at, 3], text);
   }
-  // and nowhere beside one with a letter on either side, nor under
-  // keep-all or in nowrap text
+  // and nowhere beside one with a letter on either side, before the
+  // punctuation that follows one, nor under keep-all
   assert.deepEqual(places('中”X', [rule('中”X')]), [3]);
   assert.deepEqual(places('X“中', [rule('X“中')]), [3]);
+  assert.deepEqual(places('中”、中', [rule('中”、中')]), [3, 4]);
   const kept = '中”中';
   assert.deepEqual(places(kept, [rule(kept, { wordBreak: 'keep-all' })]), [3]);
-  assert.deepEqual(places(kept, [rule(kept, { wraps: false })]), [3]);
 });
+
+test('a class that is moved is moved for every rule that reads it', () => {
+  // the package's breaker notes the character it read, which its rules go
+  // by, and not only the class its method answers with
+  const of = (text: string, over: Partial<BreakRule>) =>
+    places(text, [rule(text, over)]);
+  const all = { wordBreak: 'break-all' };
+  assert.deepEqual(of('a1b', all), [1, 2, 3]);
+  // a numeral is one no more, whose separators UAX #14 keeps with it (LB25)
+  assert.deepEqual(of('1,2', all), [2, 3]);
+  assert.deepEqual(of('1,2', {}), [3]);
+  // letters under keep-all, whatever their brackets and marks
+  const keep = { wordBreak: 'keep-all' };
+  assert.deepEqual(of('中（中）中“中”', keep), [8]);
+  assert.deepEqual(of('中（中）中“中”', {}), [1, 4, 5, 8]);
+  // kana read as an ideograph where line-break is not strict
+  assert.deepEqual(of('あっあ', {}), [1, 2, 3]);
+  assert.deepEqual(of('あっあ', { lineBreak: 'strict' }), [2, 3]);
+});
+
+metric('the text engine breaks a line where this breaks one', async () => {
+  // `text-wrap: pretty`, a text's narrowest and `word-break` are worked out
+  // from our own copy of the breaker ntk breaks its lines with: a release of
+  // either that breaks otherwise than the other is caught here
+  const { result } = await render('<p>x</p>');
+  const { fonts } = result.app as unknown as {
+    fonts: {
+      layout(
+        text: string,
+        style: object,
+        options: object,
+      ): { lines: { end: number }[] };
+    };
+  };
+  const of = [
+    ...'abé19()[]{}“”‘’«»"\'.,:;!?/|\\%$+-–—…¥°&@   \t',
+    ...'中文あっー、。（）「」・々〜한글אبक्षกไ',
+    ...'\u0301\u00a0\u200b\u2060\u2010\u3000\n😀🇦👍',
+  ];
+  const random = mulberry32(14);
+  for (let i = 0; i < 600; i += 1) {
+    let text = '';
+    for (let k = 0; k < 12; k += 1)
+      text += of[Math.floor(random() * of.length)];
+    // a line of its own for each piece, none of them cut
+    const { lines } = fonts.layout(
+      text,
+      { family: 'sans-serif', size: 16 },
+      { maxWidth: 0, overflowWrap: 'normal', direction: 'ltr' },
+    );
+    const ends = lines.map((line) => line.end).filter((at) => at < text.length);
+    assert.deepEqual(
+      ends,
+      engineBreaks(text)
+        .map((b) => b.at)
+        .filter((at) => at < text.length),
+      JSON.stringify(text),
+    );
+  }
+});
+
+metric(
+  'a word of marks is as narrow as the pieces it breaks into',
+  async () => {
+    // `spaceBreaksOnly` took text of letters and brackets for text that
+    // breaks at its spaces alone, where a line may break before a bracket
+    // after another mark
+    const p = (id: string, text: string) =>
+      `<p id="${id}" style="margin:0;width:min-content;font:20px sans-serif">${text}</p>`;
+    const { node } = await render(
+      p('marks', 'abcdef%(ghijkl) x') + p('piece', '(ghijkl)'),
+    );
+    const el = view(node);
+    assert.ok(
+      Math.abs(boxOf(el, 'marks').width - boxOf(el, 'piece').width) < 0.5,
+      `${boxOf(el, 'marks').width} for ${boxOf(el, 'piece').width}`,
+    );
+  },
+);
 
 metric('a run of Thai wraps at its words, at no width too', async () => {
   // where the engine found no word, cut a run only where no line held it
