@@ -6361,6 +6361,28 @@ test('timers run, and a cleared one does not', async () => {
   );
 });
 
+test("a timer's string is at no file in a stack, and at the page's address to onerror", async () => {
+  // the stack as Chrome writes it, and WPT's runtime-error-in-setTimeout and
+  // compile-error-in-setTimeout, which Firefox and Safari pass
+  const doc = await hosted(
+    '<!doctype html><p id="out"></p><script>var all = [];' +
+      'function say(what) { all.push(what); if (all.length === 4) document.getElementById("out").textContent = all.join("|"); }' +
+      'onerror = function (m, f, l, c) { say([m, f, l, c].join()); return true; };' +
+      'setTimeout("say(new Error().stack.split(String.fromCharCode(10))[1].trim())", 0);' +
+      'setTimeout("throw new Error(\'x\')", 5);' +
+      'setTimeout("var 1", 10);' +
+      'setTimeout("setTimeout(\'say(new Error().stack.split(String.fromCharCode(10))[1].trim())\', 5)", 10);' +
+      '</script>',
+  );
+  await settled(doc, 'out', (text) => text !== '');
+  const [stack, threw, syntax, nested] = doc.text('out').split('|');
+  assert.match(stack, /^at (?:\S+ \()?<anonymous>:1:\d+\)?$/);
+  assert.ok(threw.startsWith(`Uncaught Error: x,${PAGE},1,`), threw);
+  assert.ok(syntax.startsWith('Uncaught SyntaxError: '), syntax);
+  assert.ok(syntax.includes(`,${PAGE},1,`), syntax);
+  assert.match(nested, /^at (?:\S+ \()?<anonymous>:1:\d+\)?$/);
+});
+
 test('a string handed to a timer is run as the script that set it, whose base URL and nonce its import() has', async () => {
   // HTML 8.6, the timer initialization steps, step 9: the initiating
   // script's. WPT's dynamic-import/string-compilation-*

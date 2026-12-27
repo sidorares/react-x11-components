@@ -2324,7 +2324,8 @@ export class ScriptEngine {
     let compiled: VmScript;
     try {
       compiled = new vm.Script(code, {
-        filename: String(url).replace(/\s/g, '%20'),
+        // a string's is at no file of the page's, as an `eval`'s is
+        filename: initiator ? '<anonymous>' : String(url).replace(/\s/g, '%20'),
         importModuleDynamically: this._importer as never,
       });
       // its base URL its own, as a script from a file's is
