@@ -734,6 +734,7 @@ import {
   onLine,
   opaqueCanvas,
   opaqueWithin,
+  drawingClipRect,
   overflowClipRect,
   ownBounds,
   paintCapture,
@@ -1199,12 +1200,16 @@ export interface ElementIntersections {
    *  where a box drawn through a matrix of its own was laid out, through
    *  the matrices around it alone: where a frame's content is placed from,
    *  since a projection's bounds can reach far past the viewer; `flat`
-   *  where that matrix cannot be undone, which shows nothing it holds. */
+   *  where that matrix cannot be undone, which shows nothing it holds;
+   *  `inside`, for an inline drawing or a frame, what of the document
+   *  shows through it, a frame's grown by the scroll margin, null for
+   *  none: what cuts a target it holds. */
   targets: ({
     rect: Rect;
     shown: Rect | null;
     laid?: Rect;
     flat?: boolean;
+    inside?: Rect | null;
   } | null)[];
 }
 
@@ -6521,7 +6526,9 @@ export class HtmlViewNode extends Node {
       // an element put in for one that read the same is the sheet now
       for (let i = 0; i < read.length; i += 1) {
         const source = kept.sheets[i].source;
-        if (source) source.element = read[i].element;
+        if (source) {
+          source.element = read[i].constructed ? null : read[i].element;
+        }
       }
       this._cascade.previous = this._previousStyle;
       this._cascade.scripts = this._scripts;
@@ -14190,8 +14197,38 @@ export class HtmlViewNode extends Node {
       if (!box || !drawn || !clips) return null;
       const rect = this._moveToViewport(box, drawn, shift);
       const shown = this._cutBy(rect, clips, shift);
+      if (box.replaced === 'svg') {
+        const cut = throughTransforms(drawingClipRect(box), box, true);
+        const inside = this._cutBy(
+          this._moveToViewport(box, cut, shift),
+          clips,
+          shift,
+        );
+        return { rect, shown, inside };
+      }
       const placed = placedMatrix(box);
       const fragments = placed && this._fragmentsOf(tree, box);
+      // a frame's viewport is its content box, a scrollport the scroll
+      // margin grows as any other's
+      if (!placed && box.replaced === 'frame') {
+        const port = grownBy(
+          {
+            x: box.contentX,
+            y: box.contentY,
+            width: box.contentWidth,
+            height: box.contentHeight,
+          },
+          margin,
+          this._scale,
+        );
+        const at = throughTransforms(port, box);
+        const inside = this._cutBy(
+          this._moveToViewport(box, at, shift),
+          clips,
+          shift,
+        );
+        return { rect, shown, inside };
+      }
       if (!fragments) return { rect, shown };
       // a matrix that cannot be undone flattens it, which shows nothing it
       // holds: a frame turned edge-on (WPT's transformed-iframe-003)
@@ -23338,6 +23375,12 @@ export class HtmlViewNode extends Node {
     if (change.type === 'attributes') {
       const el = change.target;
       const name = change.attributeName.toLowerCase();
+      // the sheets a frame's document adopted, told at its root
+      // (`setAdoptedBy`)
+      if (name === '-rx-adopted') {
+        if (!this._sheetsKept(el, scope)) scope.sheets = true;
+        return true;
+      }
       if (!changesCascade(el, name, change.oldValue ?? null)) return true;
       if (!SHEET_TAGS.has(tagOf(el))) return false;
       if (!this._sheetsKept(el, scope)) scope.sheets = true;
@@ -34506,6 +34549,27 @@ const PAST_LINES = new WeakMap<
 const NO_TEXTS: LineText[] = [];
 const NO_BOXES: readonly Box[] = [];
 const NO_RECTS: Rect[] = [];
+
+/** A scrollport grown by an `IntersectionObserver`'s `scrollMargin`, a
+ *  percentage of its own side. */
+function grownBy(
+  r: Rect,
+  margin: readonly MarginLength[] | null,
+  scale: number,
+): Rect {
+  if (!margin) return r;
+  const [t, right, b, l] = margin.map((m, i) =>
+    m.percent
+      ? (m.value / 100) * (i % 2 ? r.width : r.height)
+      : m.value * scale,
+  );
+  return {
+    x: r.x - l,
+    y: r.y - t,
+    width: r.width + l + right,
+    height: r.height + t + b,
+  };
+}
 
 /** The boxes a tree's boxes fixed to the viewport are in, from their
  *  parents up: what a hit test walks into past their reach once the
