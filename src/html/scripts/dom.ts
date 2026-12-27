@@ -21576,6 +21576,44 @@ export function installDom(
     'removeEventListener',
     'dispatchEvent',
   ];
+  /** Whether code starts with a `"use strict"` of its own, which a `with`
+   *  around it would be an error to. */
+  const STRICT_CODE = /^(?:\s|\/\/[^\n]*\n|\/\*[^]*?\*\/)*(["'])use strict\1/;
+  /**
+   * Code run at the top of a frame's window this realm makes, as a script or
+   * an indirect `eval` of a realm of its own would be: its names are the
+   * window's before the page's, and what it declares — a `var`, a function,
+   * a name it only assigns — is the window's, where run in a function it was
+   * that function's and gone. It runs at this realm's global scope, inside a
+   * `with` over the window, and what it left on this global is moved to the
+   * window. Hands back its completion value. Strict code takes no `with`,
+   * and is run by its callers as it was.
+   */
+  const runAtWindow = (win: Any, code: string): Any => {
+    const before = new Set(Object.getOwnPropertyNames(G));
+    const held = '\u0275window';
+    const outer = Object.getOwnPropertyDescriptor(G, held);
+    Object.defineProperty(G, held, {
+      value: win,
+      configurable: true,
+      enumerable: false,
+    });
+    try {
+      // on the line the code starts at, whose errors name its lines
+      return NativeEval(`with (${held}) {${code}\n}`);
+    } finally {
+      if (outer) Object.defineProperty(G, held, outer);
+      else delete G[held];
+      for (const name of Object.getOwnPropertyNames(G)) {
+        if (before.has(name) || name === held) continue;
+        const { value } = Object.getOwnPropertyDescriptor(G, name)!;
+        if (!Reflect.deleteProperty(G, name)) continue;
+        // a `var` whose name the window had was set there, through the
+        // `with`, and left nothing here
+        if (value !== undefined || !(name in win)) win[name] = value;
+      }
+    }
+  };
   /** A script run here with a frame's window and document for the names it
    *  reaches them by, as `__frameScript` runs one, and its completion value
    *  handed back: what a `javascript:` URL in the frame comes to. Undefined
@@ -21968,6 +22006,7 @@ export function installDom(
       value: {
         eval(code: Any): Any {
           if (typeof code !== 'string') return code;
+          if (!STRICT_CODE.test(code)) return runAtWindow(proxy, code);
           // the window's own `eval` under `with` would be this one again:
           // the realm's is bound inside it, which keeps the call direct
           return new NativeFunction(
@@ -22592,7 +22631,9 @@ export function installDom(
       try {
         global.__message(
           message,
-          location.origin,
+          // the document's, which an `about:blank` window's address and a
+          // sandbox's do not say
+          documentOrigin(),
           from,
           moving,
           named,
@@ -42968,6 +43009,12 @@ export function installDom(
     return v.visual;
   };
   const ownViewport = viewportFor(null, () => document, windowTarget);
+  /** The size of a window a page opened until its first rendering update,
+   *  which is none a window has: at 0 by 0, one whose view was yet to be
+   *  laid out had not changed (`openedBlank`). */
+  const NOT_SHOWN: [number, number] = [-1, -1];
+  /** How many frames it has been looked at with no size. */
+  let showingFrames = 0;
   /** The frames' viewports something here watches: a `resize` listener on
    *  its window or its `visualViewport`, a media query list's listener, an
    *  animation frame callback. One nothing watches any more is let go at
@@ -43116,6 +43163,14 @@ export function installDom(
       // at (`resizeWindow`)
       if (v === ownViewport && windowSize) [width, height] = windowSize;
       const was = v.size;
+      // a window just opened, whose view is in and not laid out yet: looked
+      // at again at the next frame, as nothing says when it is, but for one
+      // that stays of no size
+      if (was === NOT_SHOWN && !(width && height) && showingFrames < 60) {
+        showingFrames += 1;
+        renderingOwed = true;
+        return;
+      }
       v.size = [width, height];
       // a frame zoomed is as many CSS pixels as it was, each of more of the
       // display's, and every browser tells a `resize` for it
@@ -72683,7 +72738,7 @@ export function installDom(
   /** Whether a message may go where `options` says it is meant for: any
    *  origin, this one, or one written as this one is (HTML 9.4.3). Every
    *  realm a message goes to here is this page's origin's. */
-  function originAllowed(options?: Any, to: string = location.origin): boolean {
+  function originAllowed(options?: Any, to = documentOrigin()): boolean {
     const target =
       options && typeof options === 'object'
         ? (options.targetOrigin ?? '/')
@@ -72720,11 +72775,13 @@ export function installDom(
     giveUp(list);
     if (!allowed) return;
     const source = incumbentWindow ?? G;
+    // the document's own (`deliverInto`)
+    const origin = documentOrigin();
     setTimer(
       () => {
         const ev = deliveredMessage('message', {
           data,
-          origin: location.origin,
+          origin,
           source,
           ports,
         });
@@ -78128,16 +78185,17 @@ export function installDom(
 
   // a script of a frame's document, the page's own origin's: run here, in
   // the page's realm, with the frame's window and document for the names a
-  // script reaches them by — a frame has no realm of its own here, so what
-  // it declares is its function's and not a window's (`_frameScripts`) —
-  // and the window's own methods a script calls by name, which answer for
-  // the frame's viewport and not the page's
+  // script reaches them by (`_frameScripts`), and what it declares the
+  // window's (`runAtWindow`). A strict one is a function's, with the window's
+  // own methods a script calls by name, which answer for the frame's
+  // viewport and not the page's, and what it declares is that function's
   entry('__frameScript', () => {
     const [id, given, url, scoped] = input();
     // a script of a document a script opened and wrote, whose names reach
     // what that document's own scripts set on its window first
     // (`DomHost._frameRun`): a testlib loaded in the frame defines `log`
     // there, which the frame's next script calls by name
+    const strict = STRICT_CODE.test(given);
     const code = scoped ? `with (window) {\n${given}\n}` : given;
     const doc = wrap(id);
     if (!doc) return false;
@@ -78148,6 +78206,13 @@ export function installDom(
     entryFrameDocument = doc;
     FRAME_SCRIPTED.add(doc);
     try {
+      if (!strict) {
+        runAtWindow(
+          win,
+          `${given}\n//# sourceURL=${String(url).replace(/\s/g, '%20')}`,
+        );
+        return true;
+      }
       new NativeFunction(
         'window',
         'self',
@@ -78294,6 +78359,14 @@ export function installDom(
       cspOf?.queueReport(type, url, body),
     openInFrame,
     openHere,
+    // a window has no size until it is shown, so its first rendering update
+    // finds a viewport of another and tells its `resize` (CSSOM View 13.1),
+    // as every engine tells a window a page opens
+    openedBlank: () => {
+      ownViewport.size = NOT_SHOWN;
+      renderingOwed = true;
+      wantFrame();
+    },
     unloading: () => !!document._unloaded || document._unloadCounter > 0,
     windowTarget,
     windowName: () => windowName,
@@ -78302,6 +78375,8 @@ export function installDom(
     },
     encodingParse,
   });
+  // made by the windows, after what a frame's window shares was taken
+  realmGlobals.push(['BarProp', G.BarProp]);
   // a frame of this page's runs in its own realm: its window here is that
   // realm's global from now on
   entry('__linkFrame', () => {
