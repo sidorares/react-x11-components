@@ -5,7 +5,17 @@ import { afterEach, test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement as h } from 'react';
 import { act, cleanup, fireEvent, renderX11 } from 'react-x11/test';
-import { XK_BACKSPACE, XK_DELETE, XK_RETURN } from 'react-x11/keysyms';
+import {
+  XK_BACKSPACE,
+  XK_DELETE,
+  XK_DOWN,
+  XK_END,
+  XK_HOME,
+  XK_LEFT,
+  XK_RETURN,
+  XK_RIGHT,
+  XK_UP,
+} from 'react-x11/keysyms';
 import { ThemeProvider } from 'react-x11';
 
 import { Html, useHtmlHandle } from '../../src/html/index.js';
@@ -36,19 +46,26 @@ interface Page {
   /** Run a script in the page, and what it then wrote to `#out`, as JSON. */
   run(code: string): Promise<unknown>;
   /** Keys typed at what has the focus, each a letter, `Enter`,
-   *  `Backspace` or `Delete`, after the modifiers it is a chord of:
+   *  `Backspace`, `Delete`, an arrow, `Home` or `End`, after the modifiers
+   *  it is a chord of:
    *  `Control+z`. */
   type(...keys: string[]): Promise<void>;
   logs: string[];
 }
 
 /** The modifiers a chord in these tests is typed with. */
-type Modifier = 'Control' | 'Shift';
+type Modifier = 'Control' | 'Shift' | 'Alt';
 
 const KEYSYMS: Record<string, number> = {
   Enter: XK_RETURN,
   Backspace: XK_BACKSPACE,
   Delete: XK_DELETE,
+  ArrowLeft: XK_LEFT,
+  ArrowRight: XK_RIGHT,
+  ArrowUp: XK_UP,
+  ArrowDown: XK_DOWN,
+  Home: XK_HOME,
+  End: XK_END,
 };
 
 /** A page whose scripts run, `source` after a `#out` its scripts write
@@ -419,6 +436,57 @@ test('a selection reads no <br> outside it, and keeps a space it cuts in the mid
   );
 });
 
+test('a style attribute says text-decoration as the shorthand it was set to, and an underline command writes it so', async () => {
+  // CSSOM 6.7.2; WPT's editing/run/underline and strikethrough
+  const p = await editor('abc');
+  assert.deepEqual(
+    await p.run(`
+      select(e.firstChild, 0, e.firstChild, 3);
+      document.execCommand('styleWithCSS', false, 'true');
+      document.execCommand('underline');
+      const lined = e.innerHTML;
+      select(e.firstChild.firstChild, 0, e.firstChild.firstChild, 3);
+      document.execCommand('underline');
+      const plain = e.innerHTML;
+      const s = document.createElement('i'), said = [];
+      const read = () => said.push(s.getAttribute('style'));
+      s.style.textDecoration = 'overline dotted green'; read();
+      said.push(s.style.textDecorationLine, s.style.textDecorationColor);
+      s.style.textDecorationStyle = 'solid'; read();
+      s.style.setProperty('text-decoration-line', 'underline', 'important'); read();
+      s.style.cssText = ''; s.style.textBox = 'trim-both cap alphabetic'; read();
+      report(lined, plain, said);`),
+    [
+      '<span style="text-decoration: underline;">abc</span>',
+      'abc',
+      [
+        'text-decoration: overline dotted green;',
+        'overline',
+        'green',
+        'text-decoration: overline green;',
+        'text-decoration-line: underline !important; text-decoration-thickness: auto; text-decoration-style: solid; text-decoration-color: green;',
+        'text-box: cap alphabetic;',
+      ],
+    ],
+  );
+});
+
+test('an inline-flex box with nothing written in it breaks no line of a selection’s text', async () => {
+  // WPT's plain-text-copy-paste-of-paragraph-ending-with-non-layed-out-content
+  const p = await editor(
+    '<span>test<div style="display: inline-flex"><button> </button></div>;</span>' +
+      '<p>a<span style="display: inline-flex"><b>b</b></span>c</p>',
+  );
+  assert.deepEqual(
+    await p.run(`
+      getSelection().selectAllChildren(e.firstChild);
+      const empty = getSelection().toString();
+      getSelection().selectAllChildren(e.lastChild);
+      report(empty, getSelection().toString());`),
+    ['test;', 'a\nb\nc'],
+  );
+});
+
 test('typed white space stays visible: a space where it would collapse is a no-break one, and goes back to a space once a letter follows it', async () => {
   const p = await editor('a');
   await p.run('e.focus(); select(e.firstChild, 1);');
@@ -473,6 +541,85 @@ test('Enter puts in a paragraph, Backspace at its start joins it to the one befo
     [['<p>a</p><p>bc</p>'], ['<p>abc</p>'], ['<p>abc</p>']],
   );
 });
+
+(FONTS && SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip)(
+  'the arrow keys, Home and End move the caret of an editing host, onto an empty line and from block to block, and with Shift the selection',
+  async () => {
+    // a key moved nothing in one, and an empty line was no place at all
+    const p = await editor(
+      '<div>abc def</div><div id=b><br></div><div>gh<span contenteditable=false>no</span>i</div>',
+    );
+    await p.run(`function at() {
+        const s = getSelection();
+        const point = (n, o) => (n.nodeType === 3 ? n.data : n.id || n.localName) + ':' + o;
+        const focus = point(s.focusNode, s.focusOffset);
+        return s.isCollapsed ? focus : point(s.anchorNode, s.anchorOffset) + '-' + focus;
+      }
+      e.style.font = '16px/20px monospace';
+      e.focus(); select(e.firstChild.firstChild, 6); report()`);
+    const word =
+      ((await p.run('report(navigator.platform)')) as string[])[0] ===
+      'MacIntel'
+        ? 'Alt'
+        : 'Control';
+    const seen: string[] = [];
+    for (const key of [
+      'ArrowRight',
+      // from the end of a block to the next, whose one line is empty
+      'ArrowRight',
+      'ArrowRight',
+      'ArrowLeft',
+      'ArrowLeft',
+      // a line down and on, keeping to where it was across
+      'ArrowDown',
+      'ArrowDown',
+      'ArrowUp',
+      'ArrowUp',
+      `${word}+ArrowLeft`,
+      `${word}+ArrowLeft`,
+      'Shift+End',
+      // the end the arrow points at, of what was selected
+      'ArrowLeft',
+      'Shift+ArrowRight',
+      'End',
+      'Home',
+      'ArrowDown',
+      'ArrowDown',
+      'End',
+      // past what is not editable, never into it
+      'ArrowLeft',
+      'ArrowLeft',
+      'ArrowLeft',
+    ]) {
+      await p.type(key);
+      seen.push(`${key} ${((await p.run('report(at())')) as string[])[0]}`);
+    }
+    assert.deepEqual(seen, [
+      'ArrowRight abc def:7',
+      'ArrowRight b:0',
+      'ArrowRight gh:0',
+      'ArrowLeft b:0',
+      'ArrowLeft abc def:7',
+      'ArrowDown b:0',
+      'ArrowDown i:1',
+      'ArrowUp b:0',
+      'ArrowUp abc def:7',
+      `${word}+ArrowLeft abc def:4`,
+      `${word}+ArrowLeft abc def:0`,
+      'Shift+End abc def:0-abc def:7',
+      'ArrowLeft abc def:0',
+      'Shift+ArrowRight abc def:0-abc def:1',
+      'End abc def:7',
+      'Home abc def:0',
+      'ArrowDown b:0',
+      'ArrowDown gh:0',
+      'End i:1',
+      'ArrowLeft i:0',
+      'ArrowLeft div:1',
+      'ArrowLeft gh:1',
+    ]);
+  },
+);
 
 test('undo puts an edit back and redo makes it again, keeping each node the node it was; typing is one step until something else is done', async () => {
   const p = await editor('<p id=p>foo</p>');

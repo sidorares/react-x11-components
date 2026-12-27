@@ -114,6 +114,54 @@ test('a canvas is the size of its bitmap, and keeps its proportions', async () =
   assert.ok(!el.textContent().includes('fallback'), 'a canvas is drawn');
 });
 
+metric(
+  'an image on its way draws nothing, and one that never came a frame where it would be',
+  async () => {
+    // WPT's image-loading-lazy-slow: a frame drawn for the source before it
+    // stayed while the next was on its way
+    let answer = (_: null): void => {};
+    const result = await renderX11(
+      h(
+        'box',
+        { style: { width: 100, height: 60, backgroundColor: '#ffffff' } },
+        h(Html, {
+          source:
+            '<body style="margin:0;color:#ff0000"><img id="i" width="40" height="30" src="none.png">',
+          partial: false,
+          'data-testname': 'doc',
+          onResource: (request: { url: string }) =>
+            request.url === 'slow.png'
+              ? new Promise<null>((go) => (answer = go))
+              : null,
+        }),
+      ),
+      { width: 100, height: 60, fonts: FONTS! },
+    );
+    const el = view(screen.getByTestName('doc') as DrawnNode);
+    const corner = async () => [
+      ...(
+        await pixelsIn(result.ctx, { x: 0, y: 0, width: 1, height: 1 })
+      ).slice(0, 3),
+    ];
+    assert.deepEqual(await corner(), [255, 0, 0], 'declined');
+    const img = findById(el.document, 'i')!;
+    img.attribs.src = 'slow.png';
+    el.touchDocument([
+      {
+        type: 'attributes',
+        target: img,
+        attributeName: 'src',
+        oldValue: 'none.png',
+      },
+    ]);
+    await act();
+    assert.deepEqual(await corner(), [255, 255, 255], 'on its way');
+    answer(null);
+    await imagesIn(el);
+    assert.deepEqual(await corner(), [255, 0, 0], 'and never came');
+  },
+);
+
 test("a canvas keeps its attributes' proportions where contain: size takes its natural ones away", async () => {
   // HTML 15.4.3: a canvas's `width` and `height` map to its `aspect-ratio`
   // as well, which a size-contained canvas, of no natural size or ratio,
@@ -241,6 +289,60 @@ const blinking = (loops?: number) =>
       { pixels: new Array(16).fill(1), delay: 2 },
     ],
   });
+
+/** `font: bold 24px monospace` as presentation attributes. */
+const FONT_ATTRIBUTES =
+  'font-weight="bold" font-size="24" font-family="monospace"';
+
+metric(
+  "a stylesheet's text-anchor, baseline, spacing and case reach a drawing's text, as does a font in a style, and what the page sets around it",
+  async () => {
+    // `.label { text-anchor: middle }` is how a chart centres its labels,
+    // and `<g style="font: 10px sans-serif">` how d3 sets them: neither
+    // reached the drawing, whose text started at its point at 16px
+    const drawn = async (body: string, css = '') => {
+      const { result, el } = await renderWithBytes(
+        `<style>body { margin: 0 } svg { display: block } ${css}</style>${body}`,
+        {},
+      );
+      const pixels = await snapshot(result, el);
+      await cleanup();
+      return pixels;
+    };
+    const svg = (inner: string) =>
+      `<svg width="300" height="60">${inner}</svg>`;
+    const text = (attrs: string) =>
+      svg(`<g ${attrs}><text class="t" x="150" y="30">Willing em</text></g>`);
+    const cases: Array<[string, string, string]> = [
+      ['text-anchor: middle', '', 'text-anchor="middle"'],
+      ['text-anchor: end', '', 'text-anchor="end"'],
+      ['dominant-baseline: hanging', '', 'dominant-baseline="hanging"'],
+      ['letter-spacing: 3px', '', 'letter-spacing="3"'],
+      ['letter-spacing: .5em', '', 'letter-spacing=".5em"'],
+      ['word-spacing: 12px', '', 'word-spacing="12"'],
+      ['text-transform: uppercase', '', 'text-transform="uppercase"'],
+      ['', 'style="font: bold 24px monospace"', FONT_ATTRIBUTES],
+    ];
+    const plain = await drawn(text(''));
+    for (const [rule, style, attributes] of cases) {
+      const ours = await drawn(text(style), rule && `.t { ${rule} }`);
+      const theirs = await drawn(text(attributes));
+      assert.strictEqual(bytesApart(ours, theirs), 0, rule || style);
+      assert.ok(bytesApart(ours, plain) > 0, `${rule || style} does something`);
+    }
+    // and what the page around the drawing sets its text by
+    assert.strictEqual(
+      bytesApart(
+        await drawn(
+          `<div style="letter-spacing: 3px; text-transform: uppercase">${text('')}</div>`,
+        ),
+        await drawn(text('letter-spacing="3" text-transform="uppercase"')),
+      ),
+      0,
+      'inherited from the page',
+    );
+  },
+);
 
 metric(
   'an image shows what object-fit draws past its box where its overflow is visible, and is cut to its content box where it is not',
@@ -921,6 +1023,14 @@ test('image-orientation: none sizes and draws an image as its file stores it, wi
   ];
   // as the decoder turned it, with no `none`
   assert.deepStrictEqual(doc.size('from'), [2, 3]);
+  // a page's `naturalWidth` is the turned image's either way (HTML
+  // 4.8.4.3.15), as WPT's natural-size-orientation reads it
+  for (const id of ['from', 'o6', 'in']) {
+    const { naturalWidth, naturalHeight } = el.imageState(
+      findById(el.document, id)!,
+    );
+    assert.deepStrictEqual([naturalWidth, naturalHeight], [2, 3], id);
+  }
   assert.deepStrictEqual(at(shown('from'), 1, 2), colour(1, 2));
   // where each pixel of the image as stored is in the image as turned
   // (EXIF 2.32, 4.6.4): `width` and `height` are the stored image's
@@ -1656,7 +1766,8 @@ test('a broken image that renders its alt text takes no ratio from its width and
   // where the attributes' ratio made one 420 wide 236 tall
   const { node } = await render(
     '<div style="width:420px"><img id="s" src="a.png" width="1600" height="900" alt="alt text" style="width:100%;height:auto"></div>' +
-      '<img id="n" src="a.png" width="1600" height="900" alt="alt text" style="width:auto;height:auto">',
+      '<img id="n" src="a.png" width="1600" height="900" alt="alt text" style="width:auto;height:auto">' +
+      '<img id="r" src="a.png" alt="alt" style="display:block;width:100px;aspect-ratio:1/2">',
     500,
     { onResource: () => null },
   );
@@ -1673,6 +1784,9 @@ test('a broken image that renders its alt text takes no ratio from its width and
   assert.equal(s.kind, 'block', 'its alt text');
   assert.equal(s.width, 420);
   assert.equal(s.height, n.height, "its text's height, not the ratio's");
+  // but one its page's rules give it is its box's (WPT's css-sizing
+  // replaced-element-036)
+  assert.equal((boxOf(doc, 'r') as unknown as { height: number }).height, 200);
 });
 
 test('a broken image is an icon’s box with no alt, its alt text where it has one, and nothing where its alt is empty', async () => {
@@ -2554,6 +2668,71 @@ metric(
     await expectPixel(ctx, 95, 5, '#ffffff', { message: 'not at the left' });
     await expectPixel(ctx, 115, 5, '#00ff00', {
       message: 'at the right of the box a rule sizes',
+    });
+  },
+);
+
+metric(
+  "a drawing's element's mask layers are combined as mask-composite says",
+  async () => {
+    // CSS Masking 1, 7.8: each layer with what those under it came to. They
+    // were added together whatever it said (WPT's mask-composite-2d)
+    const left = svgBytes(
+      `<svg ${SVG_NS} width="30" height="10">` +
+        '<rect width="20" height="10" fill="#0000ff"/></svg>',
+    );
+    const right = svgBytes(
+      `<svg ${SVG_NS} width="30" height="10">` +
+        '<rect x="10" width="20" height="10" fill="#0000ff"/></svg>',
+    );
+    const rects = (y: number, cls: string) =>
+      ['add', 'subtract', 'intersect', 'exclude']
+        .map(
+          (op, i) =>
+            `<rect class="${cls}" style="mask-composite:${op}" x="${i * 30}" ` +
+            `y="${y}" width="30" height="10" fill="#00ff00"/>`,
+        )
+        .join('');
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}' +
+        'rect{mask-image:url(left.svg),url(right.svg)}' +
+        '.g{mask-image:linear-gradient(to right,#000 20px,transparent 20px),' +
+        'linear-gradient(to right,transparent 10px,#000 10px)}' +
+        '.none{mask-image:linear-gradient(#000,#000),none;' +
+        'mask-composite:intersect}</style>' +
+        `<svg width="120" height="30">${rects(0, 'i')}${rects(10, 'g')}` +
+        '<rect class="none" y="20" width="30" height="10" fill="#00ff00"/>' +
+        '</svg>',
+      { 'left.svg': left, 'right.svg': right },
+      130,
+    );
+    await act();
+    await act();
+    await act();
+    const shown = {
+      add: [true, true, true],
+      subtract: [true, false, false],
+      intersect: [false, true, false],
+      exclude: [true, false, true],
+    };
+    for (const [row, of] of [
+      [5, 'images'],
+      [15, 'gradients'],
+    ] as const) {
+      for (const [i, [op, parts]] of Object.entries(shown).entries()) {
+        for (const [k, there] of parts.entries()) {
+          await expectPixel(
+            result.ctx,
+            i * 30 + k * 10 + 5,
+            row,
+            there ? '#00ff00' : '#ffffff',
+            { message: `${op} of ${of}, part ${k}` },
+          );
+        }
+      }
+    }
+    await expectPixel(result.ctx, 15, 25, '#ffffff', {
+      message: 'nothing is in both a layer and none',
     });
   },
 );
@@ -3635,6 +3814,32 @@ metric(
     await expectPixel(ctx, 5, 30, '#ff0000', { message: 'currentColor' });
     await expectPixel(ctx, 15, 30, '#ffffff', { message: 'clipped away' });
     await expectPixel(ctx, 10, 50, '#ffffff', { message: 'no such symbol' });
+  },
+);
+
+metric(
+  'a <use> finds its element by a percent-encoded id, and with no fragment draws a document whole',
+  async () => {
+    // WPT's svg/struct/reftests/use-encoding and
+    // use-external-svg-resource-no-fragment-id: the id was looked for as it
+    // is written in the URL, and a URL with no fragment named nothing
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}</style>' +
+        '<svg width="20" height="20"><defs><rect id="a b" width="20" height="20" fill="#00ff00"/></defs>' +
+        '<use href="#a%20b"/></svg>' +
+        '<svg width="20" height="20"><use href="whole.svg"/></svg>',
+      {
+        'whole.svg': svgBytes(
+          '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="20" fill="#0000ff"/></svg>',
+        ),
+      },
+    );
+    await act(() => new Promise((ok) => setTimeout(ok, 20)));
+    await act();
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 10, '#00ff00', { message: 'an encoded id' });
+    await expectPixel(ctx, 5, 30, '#0000ff', { message: 'a whole document' });
+    await expectPixel(ctx, 15, 30, '#ffffff', { message: 'beside it' });
   },
 );
 
@@ -5895,6 +6100,69 @@ test("a percentage height in a foreignObject is of the object's height", async (
     message: 'the object filled',
   });
 });
+
+metric(
+  "a rule that names a drawing's element by its type reaches it, whichever element of SVG it is",
+  async (t) => {
+    withForeignObjects(t);
+    // the types a rule could reach into a drawing by were a list with no
+    // `foreignObject`, `textPath`, paint server or filter primitive in it,
+    // and such a rule said nothing
+    const { result } = await render(
+      ALONE +
+        '<style>foreignObject{opacity:0}feFlood{flood-color:#00ff00}' +
+        'pattern{transform:translateX(10px)}</style>' +
+        '<svg width="120" height="40"><defs>' +
+        '<filter id="f" x="0" y="0" width="1" height="1"><feFlood/></filter>' +
+        '<pattern id="p" width="20" height="40" patternUnits="userSpaceOnUse">' +
+        '<rect width="10" height="40" fill="#0000ff"/></pattern></defs>' +
+        '<foreignObject width="40" height="40">' +
+        '<div style="background:#ff0000;height:40px"></div></foreignObject>' +
+        '<rect x="40" width="40" height="40" fill="#ff0000" filter="url(#f)"/>' +
+        '<rect x="80" width="40" height="40" fill="url(#p)"/></svg>',
+      200,
+    );
+    const { ctx } = result;
+    await waitForPixel(ctx, 60, 20, '#00ff00', { message: 'the flood' });
+    await expectPixel(ctx, 20, 20, '#ffffff', { message: 'the object' });
+    await expectPixel(ctx, 85, 20, '#ffffff', { message: 'the pattern moved' });
+    await expectPixel(ctx, 95, 20, '#0000ff', { message: 'by a tile’s half' });
+  },
+);
+
+metric(
+  'a masked foreignObject is drawn wherever in the page its drawing is',
+  async (t) => {
+    withForeignObjects(t);
+    // A masked element is drawn on a surface of its own, from its corner,
+    // and an object on it was cut to the part of the window being painted:
+    // in a drawing far from the window's corner, the paint its mask's image
+    // asked for as it landed drew nothing (WPT's mask-clip-5)
+    const image = svgBytes(
+      `<svg ${SVG_NS} width="50" height="50">` +
+        '<rect width="50" height="50" fill="#0000ff"/></svg>',
+    );
+    const { ctx } = await renderX11(
+      h(Html, {
+        source:
+          '<style>foreignObject{mask-image:url(m.svg);mask-clip:fill-box;' +
+          'mask-origin:fill-box;mask-repeat:no-repeat}</style>' +
+          '<svg width="200" height="200" style="position:absolute;' +
+          'left:220px;top:10px"><foreignObject x="50" y="50" width="150" ' +
+          'height="150"><div style="background:#00ff00;height:150px"></div>' +
+          '</foreignObject></svg>',
+        partial: false,
+        onResource: async () => {
+          await new Promise((go) => setTimeout(go, 20));
+          return { kind: 'image' as const, bytes: image };
+        },
+      }),
+      { width: 440, height: 440, fonts: FONTS! },
+    );
+    await waitForPixel(ctx, 290, 80, '#00ff00', { message: 'drawn' });
+    await expectPixel(ctx, 360, 80, '#ffffff', { message: 'and masked' });
+  },
+);
 
 metric(
   "a foreignObject's HTML is laid out in the object's box and drawn there",

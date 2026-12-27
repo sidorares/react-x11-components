@@ -415,7 +415,7 @@ function canvasFeed(width: number, height: number) {
   };
 }
 
-test('a canvas’s source gives a frame each time it changes, or only when asked at a rate of 0', async () => {
+test('a canvas’s source gives a frame each time it changes, or only when asked at a rate of 0', (t) => {
   const feed = canvasFeed(4, 2);
   const every = canvasSource(feed, null);
   const frames: number[] = [];
@@ -449,6 +449,9 @@ test('a canvas’s source gives a frame each time it changes, or only when asked
   assert.equal(asked.settings().frameRate, 0);
   asked.stop();
 
+  // on a clock the test holds: a runner that took 10 ms from the first frame
+  // to the draws was right to give a second
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
   const rated = canvasSource(feed, 100);
   const timed: number[] = [];
   rated.listen({
@@ -458,8 +461,9 @@ test('a canvas’s source gives a frame each time it changes, or only when asked
   });
   feed.draw(0);
   feed.draw(255);
+  t.mock.timers.tick(9);
   assert.equal(timed.length, 1, 'at most one frame each 10 ms');
-  await held('the next frame', new Promise((r) => setTimeout(r, 30)));
+  t.mock.timers.tick(1);
   assert.equal(timed.length, 2, 'and the change held back comes once it may');
   rated.stop();
 });

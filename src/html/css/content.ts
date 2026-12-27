@@ -396,6 +396,11 @@ function contentFunction(
   return null;
 }
 
+/** The largest value a counter is given: past it a double no longer counts
+ *  by one. A value outside a user agent's limits is clamped to them (CSS
+ *  Lists 3, 4), and a browser's are 32 bits. */
+const LARGEST_COUNT = Number.MAX_SAFE_INTEGER;
+
 /**
  * `counter-reset`, `counter-increment` and `counter-set`: `none`, or names
  * each followed by an optional integer — `fallback` where there is none, 0
@@ -439,7 +444,10 @@ export function parseCounterList(
     let change: CounterChange;
     if (next?.kind === 'number') {
       if (!Number.isInteger(next.value)) return null;
-      change = { name, value: next.value };
+      change = {
+        name,
+        value: Math.min(LARGEST_COUNT, Math.max(-LARGEST_COUNT, next.value)),
+      };
       i += 1;
     } else if (reversed) change = { name, value: 0, counted: true };
     else change = { name, value: fallback };
