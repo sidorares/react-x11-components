@@ -1113,7 +1113,11 @@ export type AlignmentBaseline =
   | 'central'
   | 'mathematical'
   | 'hanging'
-  | 'text-top';
+  | 'text-top'
+  /** `vertical-align: middle`, which reads back as `middle` and is not it:
+   *  every browser keeps CSS 2.1's (10.8.1), the box's own middle on its
+   *  parent's, and the longhand alone sets the two fonts' on each other. */
+  | 'box-middle';
 /** `baseline-shift` as it computes (CSS Inline 3, 4.2.2). */
 export type BaselineShift =
   'sub' | 'super' | 'top' | 'center' | 'bottom' | number | Pct;
@@ -5289,7 +5293,8 @@ export function applyDeclaration(
         }
       }
       if (source === null && alignment === null && shift === null) return;
-      style.alignmentBaseline = alignment ?? 'baseline';
+      style.alignmentBaseline =
+        alignment === 'middle' ? 'box-middle' : (alignment ?? 'baseline');
       style.baselineShift = shift ?? 0;
       if (source !== null) {
         style.passive = { ...style.passive, 'baseline-source': source };

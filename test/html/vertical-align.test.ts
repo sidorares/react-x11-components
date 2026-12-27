@@ -147,7 +147,8 @@ metric(
 metric(
   "alignment-baseline sets a box's baseline on the same one of its parent's, where each font has it",
   async () => {
-    // CSS Inline 3, 4.2.1 (WPT's css-inline/alignment-baseline): the font's
+    // CSS Inline 3, 4.1 and 4.2.1 (WPT's css-inline/alignment-baseline and
+    // dominant-baseline): the font's
     // BASE table says, and an image, which has none, goes by an edge of its
     // margin box or its middle
     const at = { romn: 0.05, ideo: -0.05, idtp: 0.75, math: 0.45, hang: 0.65 };
@@ -172,7 +173,9 @@ metric(
               `<img id="i-${name}" width="20" height="20" src="x.png" ` +
               `style="alignment-baseline:${name}"></p>`,
           )
-          .join(''),
+          .join('') +
+        // which the line says for every box that does not
+        '<p id="line" style="dominant-baseline:hanging">x<span>y</span></p>',
       600,
       {
         baseUrl: 'https://example.test/',
@@ -193,6 +196,10 @@ metric(
         const img = boxOf(el, `i-${name}`);
         near(base - (img.y + 20), 100 * em - up, `an image, ${name}`);
       }
+      const line = linesOf(el, 'line')[0];
+      const base = line.y + (line as unknown as { baseline: number }).baseline;
+      const y = baselinesOf(el, 'line').find((f) => f.text === 'y')!;
+      near(base - y.at, (100 - 50) * at.hang, 'dominant-baseline');
     });
   },
 );
@@ -202,7 +209,7 @@ metric(
   async () => {
     // CSS Inline 3, 4.2.2 (WPT's css-inline/baseline-shift)
     const { node } = await render(
-      '<style>p{margin:0;font-size:16px;line-height:20px}' +
+      '<style>body,p{margin:0;font-size:16px;line-height:20px}' +
         'img{width:10px;height:10px}#tall{height:100px;baseline-shift:center}' +
         '#t{baseline-shift:top}#c{baseline-shift:center}' +
         '#b{baseline-shift:bottom}#up{baseline-shift:6px}' +

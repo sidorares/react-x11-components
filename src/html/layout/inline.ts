@@ -34,7 +34,12 @@ import { codePointAtOffset, codeUnitOffsets } from '../../internal/text.js';
 import type { TextRun } from '../../richtext/index.js';
 import { autospaceFlags } from '../css/autospace.js';
 import { fadeColor } from '../css/color.js';
-import type { BoxShadow, ComputedStyle, FontPalette } from '../css/style.js';
+import type {
+  AlignmentBaseline,
+  BoxShadow,
+  ComputedStyle,
+  FontPalette,
+} from '../css/style.js';
 import {
   drawnShadows,
   CONTAIN_LAYOUT,
@@ -6826,7 +6831,7 @@ function alignmentRaise(
   parent: ComputedStyle,
   vertical: boolean,
 ): number {
-  const to = box.style.alignmentBaseline;
+  const to = alignmentOf(box.style, parent);
   switch (to) {
     case 'baseline':
       if (!vertical || !centralBaseline(parent)) {
@@ -6859,6 +6864,7 @@ function alignmentRaise(
     case 'ideographic':
     case 'central':
     case 'mathematical':
+    case 'middle':
     case 'hanging':
       return baselineRaise(fonts, box, parent, to);
   }
@@ -6869,7 +6875,7 @@ function alignmentRaise(
       return faceExtent(fonts, parent).ascent - b;
     case 'text-bottom':
       return h - b - faceExtent(fonts, parent).descent;
-    case 'middle': {
+    case 'box-middle': {
       // half the parent's x-height above its dominant baseline, which in a
       // vertical line set upright or mixed is the central one (CSS Writing
       // Modes 4, 7.5: WPT's css-writing-modes/vertical-alignment-vrl-022)
@@ -6878,6 +6884,18 @@ function alignmentRaise(
       return over + xHeightOf(fonts, parent) / 2 + h / 2 - b;
     }
   }
+}
+
+/** Which of its baselines a box is lined up by: its own to say, or the
+ *  `dominant-baseline` around it where it says `baseline` (CSS Inline 3,
+ *  4.1); `baseline` for one that names neither, whose line does. */
+function alignmentOf(
+  style: ComputedStyle,
+  parent: ComputedStyle,
+): AlignmentBaseline {
+  if (style.alignmentBaseline !== 'baseline') return style.alignmentBaseline;
+  const dominant = passiveValue(parent.passiveInherited, 'dominant-baseline');
+  return dominant === 'auto' ? 'baseline' : (dominant as AlignmentBaseline);
 }
 
 /**
@@ -6942,6 +6960,7 @@ export type BaselineName =
   | 'alphabetic'
   | 'ideographic'
   | 'ideographicOver'
+  | 'middle'
   | 'central'
   | 'mathematical'
   | 'hanging';
@@ -6979,6 +6998,8 @@ export function baselinesOf(
     alphabetic: (file.alphabetic ?? 0) * size,
     ideographic: under === undefined ? -face.descent : under * size,
     ideographicOver: over === undefined ? face.ascent : over * size,
+    // half way to the top of a lower-case x
+    middle: ((file.alphabetic ?? 0) * size + xHeightOf(fonts, style)) / 2,
     central:
       under === undefined || over === undefined
         ? liftOf(face)
@@ -7049,6 +7070,7 @@ function offDominant(fonts: FontsLike, box: Box, central: boolean): boolean {
   const parent = box.parent?.style;
   if (!parent) return false;
   const style = box.style;
+  if (alignmentOf(style, parent) !== 'baseline') return true;
   if (
     style.textSize === parent.textSize &&
     style.fontFamily === parent.fontFamily &&
@@ -15304,11 +15326,12 @@ class Lifts {
 
   /** And its `alignment-baseline` alone. */
   private _aligned(style: ComputedStyle, parent: ComputedStyle): number {
-    const to = style.alignmentBaseline;
+    const to = alignmentOf(style, parent);
     switch (to) {
       case 'baseline':
       case 'alphabetic':
       case 'ideographic':
+      case 'middle':
       case 'central':
       case 'mathematical':
       case 'hanging': {
@@ -15331,7 +15354,7 @@ class Lifts {
           strutOf(this.fonts, style).descent -
           faceExtent(this.fonts, parent).descent
         );
-      case 'middle': {
+      case 'box-middle': {
         // half the parent's x-height above its dominant baseline, the
         // central one in a vertical line with one (`atomicRaise`)
         const own = strutOf(this.fonts, style);

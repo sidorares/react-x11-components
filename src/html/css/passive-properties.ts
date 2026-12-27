@@ -943,6 +943,22 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
       'auto',
       keyword('auto', 'none', 'all'),
     ),
+    // which baseline a line sets its boxes by (CSS Inline 3, 4.1): read by
+    // each box's own (`alignmentOf` in layout/inline.ts)
+    'dominant-baseline': inherited(
+      'auto',
+      keyword(
+        'auto',
+        'text-bottom',
+        'alphabetic',
+        'ideographic',
+        'middle',
+        'central',
+        'mathematical',
+        'hanging',
+        'text-top',
+      ),
+    ),
     'text-emphasis-color': inherited('currentcolor', colorOf),
     // the marks `paintEmphasis` draws: `none`, a fill and a shape, either
     // left out where the other is said, or a string of one character

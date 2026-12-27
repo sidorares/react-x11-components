@@ -1761,7 +1761,7 @@ function cssomAt(
       ? px(style.tabSize, scale)
       : num(style.tabSize),
     'unicode-bidi': style.unicodeBidi,
-    'alignment-baseline': style.alignmentBaseline,
+    'alignment-baseline': alignmentBaselineText(style),
     'baseline-shift': baselineShiftText(style, scale),
     'vertical-align': verticalAlignText(style, scale),
     // the longhand, which `font-stretch` is a legacy name of (CSS Fonts 4,
@@ -3555,6 +3555,12 @@ function lengthPercentText(length: number, pct: number, scale: number): string {
   return `calc(${percent} ${length < 0 ? '-' : '+'} ${tail})`;
 }
 
+/** A computed `alignment-baseline`. */
+function alignmentBaselineText(style: ComputedStyle): string {
+  const to = style.alignmentBaseline;
+  return to === 'box-middle' ? 'middle' : to;
+}
+
 /** A computed `baseline-shift`. */
 function baselineShiftText(style: ComputedStyle, scale: number): string {
   const shift = style.baselineShift;
@@ -3569,7 +3575,7 @@ function verticalAlignText(style: ComputedStyle, scale: number): string {
   const parts: string[] = [];
   if (source !== 'auto') parts.push(source);
   if (style.alignmentBaseline !== 'baseline') {
-    parts.push(style.alignmentBaseline);
+    parts.push(alignmentBaselineText(style));
   }
   if (style.baselineShift !== 0) parts.push(baselineShiftText(style, scale));
   return parts.join(' ') || 'baseline';

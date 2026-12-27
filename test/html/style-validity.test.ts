@@ -559,6 +559,7 @@ test('a keyword property takes its keywords each at most once, as the three brow
     ['baseline-shift', 'center', 'center'],
     ['baseline-shift', '5', ''],
     ['baseline-shift', '20px sub', ''],
+    ['baseline-shift', 'calc(2em + 3ex), 0', ''],
     ['display', 'list-item flow-root inline', 'inline flow-root list-item'],
     ['display', 'flex inline', 'inline-flex'],
     ['display', 'ruby block', 'block ruby'],

@@ -733,7 +733,9 @@ export const GRAMMARS: Readonly<
   'baseline-shift': (word) =>
     word.toLowerCase() === 'baseline' || SHIFTS.has(word.toLowerCase())
       ? word.toLowerCase()
-      : lengthPercentage(word),
+      : splitValue(word).length === 1
+        ? lengthPercentage(word)
+        : null,
   display,
   opacity,
   'image-orientation': imageOrientation,

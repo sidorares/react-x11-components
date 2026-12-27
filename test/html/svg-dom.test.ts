@@ -107,10 +107,10 @@ test("a tspan is raised by its baseline-shift, as far as the parts of a line's b
   // CSS Inline 3, 4.2.2 (WPT's css-inline/baseline-shift): none was read, so
   // every one stood on the line
   const out = (await run(
-    'return ["o", "s", "u", "p", "l", "h", "t", "m", "b"].map((id) => { const b = document.getElementById(id).getBBox(); return [b.y, b.y + b.height]; });',
+    'return ["o", "sub", "sup", "p", "l", "h", "t", "m", "b"].map((id) => { const b = document.getElementById(id).getBBox(); return [b.y, b.y + b.height]; });',
     '<style>.up { baseline-shift: 5px }</style>' +
       '<text x="0" y="50" font-size="20"><tspan id="o">x</tspan>' +
-      '<tspan id="s" baseline-shift="sub">x</tspan><tspan id="u" baseline-shift="super">x</tspan>' +
+      '<tspan id="sub" baseline-shift="sub">x</tspan><tspan id="sup" baseline-shift="super">x</tspan>' +
       '<tspan id="p" class="up">x</tspan>' +
       '<tspan id="l" style="line-height:30px" baseline-shift="-100%">x</tspan></text>' +
       '<text x="0" y="200"><tspan id="h" font-size="100">x</tspan>' +

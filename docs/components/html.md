@@ -11437,6 +11437,9 @@ up from its ascent and descent, and an image goes by an edge of its margin box
 or its middle.
 A font whose alphabetic baseline is off its glyphs' origin is lined up by that
 baseline with the text around it.
+`dominant-baseline` names the one every box on a line that names none goes by.
+`vertical-align: middle` keeps CSS 2.1's meaning, a box's own middle on its
+parent's, where `alignment-baseline: middle` sets the two fonts' on each other.
 Chrome reads none of these but in a drawing, and Firefox all of them.
 So does an inline box whose own `line-height` is more than its paragraph gives
 its text: a span of 60px lines in a paragraph of 20px ones makes a 60px line,

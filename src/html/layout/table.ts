@@ -2105,5 +2105,5 @@ function growRows(
 function ownCellAlign(style: ComputedStyle): string {
   const edge = lineEdgeOf(style);
   if (edge) return edge === 'center' ? 'middle' : edge;
-  return style.alignmentBaseline === 'middle' ? 'middle' : 'baseline';
+  return /middle$/.test(style.alignmentBaseline) ? 'middle' : 'baseline';
 }
