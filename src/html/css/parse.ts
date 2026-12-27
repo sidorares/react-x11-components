@@ -229,6 +229,14 @@ export interface Stylesheet {
   }[];
   /** `@font-feature-values` rules, in order (`FeatureValuesRule`). */
   featureValues?: FeatureValuesRule[];
+  /** `@font-palette-values` rules (CSS Fonts 4, 9.2), in order: the name
+   *  and the descriptors as written, which `Cascade.fontPaletteOf` reads. */
+  paletteValues?: {
+    prelude: string;
+    declarations: Declaration[];
+    media: MediaCondition[][] | null;
+    layer: readonly number[] | null;
+  }[];
   /** `@keyframes` rules, in order (`KeyframesRule`). */
   keyframes?: KeyframesRule[];
   /** The custom properties its `@property` rules register, in order. */
@@ -1021,6 +1029,13 @@ export function parseStylesheet(
         } else if (name === 'font-feature-values' && at.block !== null) {
           const rule = parseFeatureValues(at.prelude, at.block);
           if (rule) (sheet.featureValues ??= []).push({ ...rule, layer });
+        } else if (name === 'font-palette-values' && at.block !== null) {
+          (sheet.paletteValues ??= []).push({
+            prelude: at.prelude,
+            declarations: parseDeclarations(at.block),
+            media,
+            layer,
+          });
         } else if (name === 'counter-style' && at.block !== null) {
           (sheet.counterStyles ??= []).push({
             prelude: at.prelude,

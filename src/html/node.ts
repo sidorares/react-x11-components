@@ -31668,7 +31668,8 @@ function onlyRules(sheet: Stylesheet, layers = false): boolean {
     !sheet.functions?.length &&
     !sheet.positionTries?.length &&
     !sheet.counterStyles?.length &&
-    !sheet.featureValues?.length
+    !sheet.featureValues?.length &&
+    !sheet.paletteValues?.length
   );
 }
 
@@ -31693,7 +31694,8 @@ function rulesAfter(was: Stylesheet, now: Stylesheet): StyleRule[] | null {
     !sameValue(now.functions ?? null, was.functions ?? null) ||
     !sameValue(now.positionTries ?? null, was.positionTries ?? null) ||
     !sameValue(now.counterStyles ?? null, was.counterStyles ?? null) ||
-    !sameValue(now.featureValues ?? null, was.featureValues ?? null)
+    !sameValue(now.featureValues ?? null, was.featureValues ?? null) ||
+    !sameValue(now.paletteValues ?? null, was.paletteValues ?? null)
   ) {
     return null;
   }
@@ -37015,6 +37017,9 @@ const FACE_FIELDS = [
   // which of a family's faces sets the text (`axes.ts`)
   'slant',
   'synthesizesBold',
+  // the colours its glyphs are painted in, which a repaint alone would show
+  // and no run is inked again for (`reinked`)
+  'palette',
   // marks take room on the line (`finishLine`)
   'emphasis',
   // and so does the hyphen a line wraps with
