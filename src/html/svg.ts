@@ -1837,6 +1837,10 @@ export class SvgDrawing {
   /** The background an image's root gives its canvas; undefined until it
    *  is first read. */
   private _canvas: string | null | undefined = undefined;
+  /** The background its own sheets give its root while it is drawn as an
+   *  image that has any (`_drawOwn`), undefined where it has none and its
+   *  root's `style` says (`_canvas`). */
+  private _ground: string | null | undefined = undefined;
   /** An SVG image's own style sheets, its `<style>` elements': read at its
    *  first draw, and none for most images. */
   private _sheets: Stylesheet[] | null = null;
@@ -2132,10 +2136,13 @@ export class SvgDrawing {
       // all of the rectangle, wherever its viewport and `viewBox` put the
       // drawing (CSS 2.1 14.2): an inline one's is its box's, painted by
       // the document
-      this._canvas ??= canvasBackground(root);
-      if (this._canvas && ctx.fillRect) {
+      const ground =
+        this._ground !== undefined
+          ? this._ground
+          : (this._canvas ??= canvasBackground(root));
+      if (ground && ctx.fillRect) {
         ctx.save();
-        ctx.fillStyle = inkColor(this._canvas, color ?? '#000000');
+        ctx.fillStyle = inkColor(ground, color ?? '#000000');
         ctx.fillRect(x, y, w, h);
         ctx.restore();
       }
@@ -2646,11 +2653,13 @@ export class SvgDrawing {
     if (this._failed || !(w > 0 && h > 0)) return;
     const own = this._ownPaint(w, h, scale, scheme);
     this._fit = fit;
+    this._ground = own ? own.background : undefined;
     this._laid = laid && laid[0] > 0 && laid[1] > 0 ? laid : null;
     try {
       this._drawOwn(ctx, x, y, w, h, scale, scheme, surface, own, filtered);
     } finally {
       this._fit = null;
+      this._ground = undefined;
       this._laid = null;
     }
   }
@@ -2879,6 +2888,10 @@ export class SvgDrawing {
           : inkColor(value, style.color);
       paint = {
         color: style.color,
+        background:
+          style.backgroundColor && !isTransparent(style.backgroundColor)
+            ? style.backgroundColor
+            : null,
         fill: ink(style.fill),
         stroke: ink(style.stroke),
         shapes: cascade.shapeStyles(root, style),
@@ -3232,12 +3245,22 @@ function withoutTransform(root: Element): Element {
   return new Element(root.name, attribs, root.children);
 }
 
-/**
- * A drawing's root with its `fill` and `stroke` the document's: a copy of
- * the root, its children the same ones, with the declarations at the end of
- * its `style` — where `SvgView` reads a root's paint, over its presentation
- * attributes, for what is under it to inherit.
- */
+/** How an inline `<svg>`'s text is spaced and written where nothing in it
+ *  says: as its box's is, which inherits it from the page. In the
+ *  declarations its root starts from, a length in user units. */
+export function textInherited(style: ComputedStyle, scale: number): string {
+  let out = '';
+  if (style.letterSpacing) {
+    out += `letter-spacing:${style.letterSpacing / scale};`;
+  }
+  if (style.wordSpacing) out += `word-spacing:${style.wordSpacing / scale};`;
+  if (style.textTransform !== 'none') {
+    out += `text-transform:${style.textTransform};`;
+  }
+  if (style.whiteSpace !== 'normal') out += `white-space:${style.whiteSpace};`;
+  return out;
+}
+
 /** The font an image's rules give its root, where it is not the initial
  *  one: what its text is set in where nothing in it says. */
 function fontOfRoot(
@@ -3261,6 +3284,12 @@ function fontOfRoot(
   };
 }
 
+/**
+ * A drawing's root with its `fill` and `stroke` the document's: a copy of
+ * the root, its children the same ones, with the declarations at the end of
+ * its `style` — where `SvgView` reads a root's paint, over its presentation
+ * attributes, for what is under it to inherit.
+ */
 function withPaint(root: Element, paint: string, inherited = ''): Element {
   const style = root.attribs.style;
   const attribs: Record<string, string> = { ...root.attribs };
@@ -3283,9 +3312,10 @@ function withPaint(root: Element, paint: string, inherited = ''): Element {
 }
 
 /**
- * The colour an SVG image's root element sets as its background, in its
- * `style` attribute — the one place an image can say it, since
- * `background-color` is no presentation attribute — or null for none.
+ * The colour the root of an SVG image with no style sheet of its own sets as
+ * its background, in its `style` attribute, since `background-color` is no
+ * presentation attribute, or null for none. One with a sheet has it from its
+ * cascade (`ImagePaint.background`).
  */
 function canvasBackground(root: Element): string | null {
   const style = root.attribs.style;
@@ -3303,9 +3333,6 @@ function canvasBackground(root: Element): string | null {
   return found;
 }
 
-/** What an SVG image's own style sheets give it (`SvgDrawing.drawImage`):
- *  its root's `color`, `fill` and `stroke`, and what they give the
- *  elements in it. */
 /** What an inline `<svg>`'s drawing inherits from its box besides its
  *  paint — `stroke-width` set on a `<div>` around it, say — as the
  *  declarations its root starts from (SVG 2, 13.5). */
@@ -3318,8 +3345,14 @@ export function svgInherited(style: ComputedStyle): string {
   return out;
 }
 
+/** What an SVG image's own style sheets give it (`SvgDrawing.drawImage`):
+ *  its root's `color`, background, `fill` and `stroke`, and what they give
+ *  the elements in it. */
 interface ImagePaint {
   color: string;
+  /** The root's background, which covers the image's canvas: null for
+   *  none. */
+  background: string | null;
   fill: string | null;
   stroke: string | null;
   shapes: ShapeStyles | null;
@@ -6416,33 +6449,6 @@ function placeBy(
   }
 }
 
-/** What an element and what it holds name outside it by an id — a gradient,
- *  a `<clipPath>`, a `<use>`'s element — and what that names in turn. */
-function namedOutside(
-  root: Element,
-  ids: ReadonlyMap<string, Element>,
-): Element[] {
-  const brought: Element[] = [];
-  const seen = new Set<Element>([root]);
-  const named = (el: Element): void => {
-    const each = (id: string): void => {
-      const to = ids.get(id);
-      if (!to || seen.has(to)) return;
-      seen.add(to);
-      brought.push(to);
-      named(to);
-    };
-    urlIds(el.name, el.attribs, each);
-    const href = el.attribs.href ?? el.attribs['xlink:href'];
-    if (href && href[0] === '#') each(href.slice(1));
-    for (const child of el.children) {
-      if ((child as Element).attribs) named(child as Element);
-    }
-  };
-  named(root);
-  return brought;
-}
-
 /** What the document's rules give an element and what it holds, given to a
  *  copy of it (`SvgDrawing.given`). */
 function styleCopy(
@@ -6597,6 +6603,94 @@ export function maskDrawing(
           : own,
       );
     }
+    if (of.size) drawing.given = { of, used: null, key: shapes.key };
+  }
+  return drawing;
+}
+
+/** What an element, and what it holds, names by an id outside it — a
+ *  gradient, a `<clipPath>`, a `<use>`'s element — and what that names in
+ *  turn. */
+function namedOutside(
+  el: Element,
+  ids: ReadonlyMap<string, Element>,
+  /** What the rules give them, which may name more than they do. */
+  shapes: ShapeStyles | null = null,
+): Element[] {
+  const brought: Element[] = [];
+  const seen = new Set<Element>([el]);
+  const named = (at: Element): void => {
+    const each = (id: string): void => {
+      const to = ids.get(id);
+      if (!to || seen.has(to)) return;
+      seen.add(to);
+      brought.push(to);
+      named(to);
+    };
+    urlIds(at.name, at.attribs, each);
+    const own = shapes?.of.get(at);
+    if (own) urlIds('', own, each);
+    const href = at.attribs.href ?? at.attribs['xlink:href'];
+    if (href && href[0] === '#') each(href.slice(1));
+    for (const child of at.children) {
+      if ((child as Element).attribs) named(child as Element);
+    }
+  };
+  named(el);
+  return brought;
+}
+
+/** The id a `<clipPath>`'s copy goes by in `clipDrawing`'s drawing. */
+const CLIP_DRAWN = '-rx-clip-path';
+
+/**
+ * A `<clipPath>` in a document as the mask it is of a box (CSS Masking 1,
+ * 6): a drawing `width` by `height` CSS pixels of a black rectangle over it
+ * cut by a copy of the clip path, which `SvgView` cuts by as it does any —
+ * text in it, a `<use>`, a clip path of its own and of what it holds — so
+ * the drawing's alpha is what shows of the box. The rectangle is what
+ * `objectBoundingBox` units are of, and its user space starts `x` and `y`
+ * in from the drawing's corner, as `maskDrawing`'s does.
+ */
+export function clipDrawing(
+  clip: Element,
+  ids: ReadonlyMap<string, Element>,
+  width: number,
+  height: number,
+  shapes: ShapeStyles | null = null,
+  x = 0,
+  y = 0,
+): SvgDrawing {
+  const copy = new Element('clipPath', { ...clip.attribs, id: CLIP_DRAWN });
+  adopt(
+    copy,
+    clip.children.map((child) => cloneNode(child, true)),
+  );
+  const brought = namedOutside(clip, ids, shapes);
+  const defs = new Element('defs', {});
+  adopt(
+    defs,
+    brought.map((el) => cloneNode(el, true)),
+  );
+  const ground = new Element('rect', {
+    ...(x || y ? { x: String(x), y: String(y) } : {}),
+    width: String(width),
+    height: String(height),
+    fill: 'black',
+    'clip-path': `url(#${CLIP_DRAWN})`,
+  });
+  const root = new Element('svg', {
+    xmlns: 'http://www.w3.org/2000/svg',
+    width: String(width),
+    height: String(height),
+    ...(x || y ? { viewBox: `${x} ${y} ${width} ${height}` } : {}),
+  });
+  adopt(root, [defs, copy, ground]);
+  const drawing = new SvgDrawing(root, svgIntrinsics(root), true, null);
+  if (shapes) {
+    const of = new Map<Element, ShapeStyle>();
+    styleCopy(clip, copy, shapes, of);
+    brought.forEach((el, i) => styleCopy(el, defs.children[i], shapes, of));
     if (of.size) drawing.given = { of, used: null, key: shapes.key };
   }
   return drawing;

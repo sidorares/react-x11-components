@@ -115,6 +115,54 @@ test('a canvas is the size of its bitmap, and keeps its proportions', async () =
   assert.ok(!el.textContent().includes('fallback'), 'a canvas is drawn');
 });
 
+metric(
+  'an image on its way draws nothing, and one that never came a frame where it would be',
+  async () => {
+    // WPT's image-loading-lazy-slow: a frame drawn for the source before it
+    // stayed while the next was on its way
+    let answer = (_: null): void => {};
+    const result = await renderX11(
+      h(
+        'box',
+        { style: { width: 100, height: 60, backgroundColor: '#ffffff' } },
+        h(Html, {
+          source:
+            '<body style="margin:0;color:#ff0000"><img id="i" width="40" height="30" src="none.png">',
+          partial: false,
+          'data-testname': 'doc',
+          onResource: (request: { url: string }) =>
+            request.url === 'slow.png'
+              ? new Promise<null>((go) => (answer = go))
+              : null,
+        }),
+      ),
+      { width: 100, height: 60, fonts: FONTS! },
+    );
+    const el = view(screen.getByTestName('doc') as DrawnNode);
+    const corner = async () => [
+      ...(
+        await pixelsIn(result.ctx, { x: 0, y: 0, width: 1, height: 1 })
+      ).slice(0, 3),
+    ];
+    assert.deepEqual(await corner(), [255, 0, 0], 'declined');
+    const img = findById(el.document, 'i')!;
+    img.attribs.src = 'slow.png';
+    el.touchDocument([
+      {
+        type: 'attributes',
+        target: img,
+        attributeName: 'src',
+        oldValue: 'none.png',
+      },
+    ]);
+    await act();
+    assert.deepEqual(await corner(), [255, 255, 255], 'on its way');
+    answer(null);
+    await imagesIn(el);
+    assert.deepEqual(await corner(), [255, 0, 0], 'and never came');
+  },
+);
+
 test("a canvas keeps its attributes' proportions where contain: size takes its natural ones away", async () => {
   // HTML 15.4.3: a canvas's `width` and `height` map to its `aspect-ratio`
   // as well, which a size-contained canvas, of no natural size or ratio,
@@ -242,6 +290,60 @@ const blinking = (loops?: number) =>
       { pixels: new Array(16).fill(1), delay: 2 },
     ],
   });
+
+/** `font: bold 24px monospace` as presentation attributes. */
+const FONT_ATTRIBUTES =
+  'font-weight="bold" font-size="24" font-family="monospace"';
+
+metric(
+  "a stylesheet's text-anchor, baseline, spacing and case reach a drawing's text, as does a font in a style, and what the page sets around it",
+  async () => {
+    // `.label { text-anchor: middle }` is how a chart centres its labels,
+    // and `<g style="font: 10px sans-serif">` how d3 sets them: neither
+    // reached the drawing, whose text started at its point at 16px
+    const drawn = async (body: string, css = '') => {
+      const { result, el } = await renderWithBytes(
+        `<style>body { margin: 0 } svg { display: block } ${css}</style>${body}`,
+        {},
+      );
+      const pixels = await snapshot(result, el);
+      await cleanup();
+      return pixels;
+    };
+    const svg = (inner: string) =>
+      `<svg width="300" height="60">${inner}</svg>`;
+    const text = (attrs: string) =>
+      svg(`<g ${attrs}><text class="t" x="150" y="30">Willing em</text></g>`);
+    const cases: Array<[string, string, string]> = [
+      ['text-anchor: middle', '', 'text-anchor="middle"'],
+      ['text-anchor: end', '', 'text-anchor="end"'],
+      ['dominant-baseline: hanging', '', 'dominant-baseline="hanging"'],
+      ['letter-spacing: 3px', '', 'letter-spacing="3"'],
+      ['letter-spacing: .5em', '', 'letter-spacing=".5em"'],
+      ['word-spacing: 12px', '', 'word-spacing="12"'],
+      ['text-transform: uppercase', '', 'text-transform="uppercase"'],
+      ['', 'style="font: bold 24px monospace"', FONT_ATTRIBUTES],
+    ];
+    const plain = await drawn(text(''));
+    for (const [rule, style, attributes] of cases) {
+      const ours = await drawn(text(style), rule && `.t { ${rule} }`);
+      const theirs = await drawn(text(attributes));
+      assert.strictEqual(bytesApart(ours, theirs), 0, rule || style);
+      assert.ok(bytesApart(ours, plain) > 0, `${rule || style} does something`);
+    }
+    // and what the page around the drawing sets its text by
+    assert.strictEqual(
+      bytesApart(
+        await drawn(
+          `<div style="letter-spacing: 3px; text-transform: uppercase">${text('')}</div>`,
+        ),
+        await drawn(text('letter-spacing="3" text-transform="uppercase"')),
+      ),
+      0,
+      'inherited from the page',
+    );
+  },
+);
 
 metric(
   'an image shows what object-fit draws past its box where its overflow is visible, and is cut to its content box where it is not',
@@ -922,6 +1024,14 @@ test('image-orientation: none sizes and draws an image as its file stores it, wi
   ];
   // as the decoder turned it, with no `none`
   assert.deepStrictEqual(doc.size('from'), [2, 3]);
+  // a page's `naturalWidth` is the turned image's either way (HTML
+  // 4.8.4.3.15), as WPT's natural-size-orientation reads it
+  for (const id of ['from', 'o6', 'in']) {
+    const { naturalWidth, naturalHeight } = el.imageState(
+      findById(el.document, id)!,
+    );
+    assert.deepStrictEqual([naturalWidth, naturalHeight], [2, 3], id);
+  }
   assert.deepStrictEqual(at(shown('from'), 1, 2), colour(1, 2));
   // where each pixel of the image as stored is in the image as turned
   // (EXIF 2.32, 4.6.4): `width` and `height` are the stored image's
@@ -1657,7 +1767,8 @@ test('a broken image that renders its alt text takes no ratio from its width and
   // where the attributes' ratio made one 420 wide 236 tall
   const { node } = await render(
     '<div style="width:420px"><img id="s" src="a.png" width="1600" height="900" alt="alt text" style="width:100%;height:auto"></div>' +
-      '<img id="n" src="a.png" width="1600" height="900" alt="alt text" style="width:auto;height:auto">',
+      '<img id="n" src="a.png" width="1600" height="900" alt="alt text" style="width:auto;height:auto">' +
+      '<img id="r" src="a.png" alt="alt" style="display:block;width:100px;aspect-ratio:1/2">',
     500,
     { onResource: () => null },
   );
@@ -1674,6 +1785,9 @@ test('a broken image that renders its alt text takes no ratio from its width and
   assert.equal(s.kind, 'block', 'its alt text');
   assert.equal(s.width, 420);
   assert.equal(s.height, n.height, "its text's height, not the ratio's");
+  // but one its page's rules give it is its box's (WPT's css-sizing
+  // replaced-element-036)
+  assert.equal((boxOf(doc, 'r') as unknown as { height: number }).height, 200);
 });
 
 test('a broken image is an icon’s box with no alt, its alt text where it has one, and nothing where its alt is empty', async () => {
@@ -8599,6 +8713,74 @@ metric(
     }
   },
 );
+
+metric(
+  "a gradient in a pseudo-element's content is as large as its box, and of no height where that has none",
+  async () => {
+    // WPT's css-content/pseudo-element-gradient, and the rest as Chrome has
+    // it: an image across the box's width, which the text after it wraps past
+    const gradient = 'content:linear-gradient(#00ff00,#00ff00)';
+    const { result, node } = await render(
+      '<style>body{margin:0;font:16px/20px sans-serif}' +
+        `#a::before{${gradient};display:block;width:60px;height:30px}` +
+        '#b::before{content:"x" linear-gradient(#00ff00,#00ff00);' +
+        'display:block;width:40px;height:20px}' +
+        `#c::before,#d::before{${gradient}}` +
+        '#b{margin-bottom:20px}#d{display:flex}</style>' +
+        '<div id="a"></div><div id="b"></div><div id="c">t</div><div id="d">t</div>',
+    );
+    const el = view(node);
+    const { abs } = node as unknown as DrawnNode;
+    await act();
+    const green = async (x: number, y: number, is: boolean) =>
+      expectPixel(
+        result.ctx,
+        abs.x + x,
+        abs.y + y,
+        is ? '#00ff00' : '#ffffff',
+        {
+          message: `${x}, ${y}`,
+        },
+      );
+    await green(1, 1, true);
+    await green(58, 28, true);
+    await green(62, 15, false);
+    // after a line of its box's text
+    await green(38, 35, false);
+    await green(2, 52, true);
+    await green(38, 68, true);
+    await green(42, 60, false);
+    assert.strictEqual(
+      el.elementRect(findById(el.document, 'c')!)!.height,
+      40,
+      'a line for it, and one after',
+    );
+    assert.strictEqual(
+      el.elementRect(findById(el.document, 'd')!)!.height,
+      20,
+      'no width in a flex item',
+    );
+  },
+);
+
+metric("a video shows its content's image in its poster's place", async () => {
+  // as Chrome does (WPT's css-content/element-replacement-on-replaced-element)
+  const images: Record<string, Uint8Array> = {
+    'red.png': RED_PNG,
+    'green.png': solidPng(8, 8, [0, 255, 0]),
+  };
+  const { result, node } = await render(
+    '<style>body{margin:0}</style><video poster="red.png" width="40" height="40"' +
+      ' style="display:block;object-fit:cover;content:url(green.png)"></video>',
+    400,
+    {
+      onResource: (r: { url: string; kind: string }) =>
+        r.kind === 'image' ? { kind: 'image', bytes: images[r.url] } : null,
+    },
+  );
+  const { abs } = node as unknown as DrawnNode;
+  await waitForPixel(result.ctx, abs.x + 20, abs.y + 20, '#00ff00');
+});
 
 metric(
   'an element whose content is one gradient is replaced by it, and what it holds makes no boxes',

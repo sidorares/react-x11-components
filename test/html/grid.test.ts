@@ -286,27 +286,54 @@ test("an inline grid holding a text field stands on the field's text, as a line 
   );
 });
 
-test('a checkbox, a radio button and a range stretch across a grid area and down it under `normal`, and a text field keeps its width', async () => {
+test('a form control stretches across a grid area and down it under `normal`, but a colour well, a meter and a progress bar', async () => {
   // CSS Grid 1, 6.2: `normal` keeps a replaced element at its own size and
-  // stretches any other box. A checkbox, a radio button and a range are no
-  // replaced elements in Chromium and Firefox, and fill their area; they
-  // were kept at their own size (WPT's stretch-grid-item-checkbox-input,
-  // -radio-input, and grid-self-alignment-stretch-input-range). A text
-  // field keeps its own width (stretch-grid-item-text-input-overflow)
-  const cell = (control: string, column = 80) =>
-    `<div style="display:grid;grid-template:50px/${column}px">` +
-    `<input id="i" type="${control}" style="margin:0"></div>`;
-  for (const control of ['checkbox', 'radio', 'range']) {
-    const { node } = await render(
-      '<style>body{margin:0}</style>' + cell(control),
+  // stretches any other box, which most form controls are, whatever draws
+  // them. A field kept its own width, 153 of a 300px column (WPT's
+  // grid-align-baseline-nested-intrinsic-sizing-001). As Chrome has each.
+  const page = (control: string, grid: string) =>
+    `<style>body{margin:0}.g{display:grid;${grid}}.g>*{margin:0}</style>` +
+    `<div class="g">${control.replace(/^<\w+/, '$& id="i"')}</div>`;
+  const size = async (control: string, grid: string) => {
+    const { node } = await render(page(control, grid), 400);
+    const { width, height } = boxOf(view(node), 'i');
+    cleanup();
+    return [width, height];
+  };
+  const fills = [
+    ...['text', 'search', 'number', 'date', 'file', 'submit'],
+    ...['checkbox', 'radio', 'range'],
+  ].map((type) => `<input type="${type}">`);
+  fills.push('<select><option>One</option></select>', '<textarea></textarea>');
+  for (const control of fills) {
+    assert.deepStrictEqual(
+      await size(control, 'grid-template:80px/300px'),
+      [300, 80],
+      control,
     );
-    const i = boxOf(view(node), 'i');
-    assert.deepStrictEqual([i.width, i.height], [80, 50], control);
   }
-  const { node } = await render(
-    '<style>body{margin:0}</style>' + cell('text', 400),
-  );
-  assert.ok(boxOf(view(node), 'i').width < 400, 'a text field keeps its width');
+  for (const control of [
+    '<input type="color">',
+    '<meter></meter>',
+    '<progress></progress>',
+  ]) {
+    const [width] = await size(control, 'grid-template:80px/300px');
+    assert.ok(width < 300, `${control} keeps its width: ${width}`);
+  }
+  // one no smaller than its content is, in a grid too narrow for it: a
+  // field and a drop-down whatever their `overflow`, and a range not
+  const small = 'width:20px';
+  for (const [control, own] of [
+    ['<input>', true],
+    ['<select><option>One hundred</option></select>', true],
+    ['<input type="range">', false],
+  ] as const) {
+    const [natural] = await size(control, small);
+    assert.ok(natural > 20, control);
+    const hidden = control.replace('>', ' style="overflow:hidden">');
+    const [width] = await size(hidden, small);
+    assert.strictEqual(width, own ? natural : 20, hidden);
+  }
 });
 
 test("a subgrid in a writing mode orthogonal to its grid's takes its grid's rows for its columns", async () => {
@@ -723,6 +750,35 @@ test("a subgrid's items share the baselines of their parent's rows with the pare
   );
 });
 
+test("a vertical grid's subgrid shares its rows' baselines with the grid's items, as a horizontal one's does", async () => {
+  // CSS Grid 2, 9 (WPT's css-grid/subgrid/subgrid-baseline-005 to -008): in
+  // a vertical grid each item's baseline is in its middle, and the
+  // subgrid's items met only one another
+  for (const mode of ['vertical-rl', 'vertical-lr']) {
+    const { node } = await render(
+      '<style>body{margin:0}.g{display:grid;grid-template:100px/50px 50px;' +
+        `width:100px;writing-mode:${mode};align-items:baseline}` +
+        '.s{display:grid;grid-template:subgrid/subgrid;border:5px solid;' +
+        'align-items:baseline}' +
+        '</style><div class="g"><div class="s">' +
+        '<div id="a" style="width:20px"></div></div>' +
+        '<div id="b" style="width:60px"></div></div>',
+    );
+    const el = view(node);
+    const middle = (id: string) => {
+      const r = el.elementRect(findById(el.document, id)!)!;
+      return r.x + r.width / 2;
+    };
+    assert.strictEqual(middle('a'), middle('b'), mode);
+    assert.strictEqual(
+      middle('b'),
+      mode === 'vertical-lr' ? 30 : 70,
+      `${mode}: the furthest at the row's start`,
+    );
+    cleanup();
+  }
+});
+
 test('an item aligned by its last baseline across a column takes part in the other group, at the column it ends in', async () => {
   // CSS Box Alignment 3, 9.1: a vertical-rl box's lines stack against the
   // columns, so its first baseline is in its column's last group, at the
@@ -975,6 +1031,49 @@ test('an auto repetition with no size to count against fits its greatest size, o
     'two columns and two rows',
   );
   assert.strictEqual(boxOf(el, 'e').height, 150, 'a percentage of a height');
+});
+
+test('an auto repetition with no width to count against fits a percentage greatest width, of the width around it then', async () => {
+  // WPT's grid-auto-repeat-max-size-002 and grid-lanes' column-auto-repeat-
+  // 011: the grid's content was measured with no width around it, and had
+  // one column
+  const grid = (id: string, style: string) =>
+    `<div id="${id}" class="g" style="${style}">` +
+    '<div class="i"></div></div>';
+  const page = (width: number) =>
+    '<style>body{margin:0}.g{display:grid;max-width:50%;' +
+    'grid-template-columns:repeat(auto-fill,100px)}.i{height:5px}</style>' +
+    `<div style="width:${width}px">` +
+    grid('n', 'width:min-content') +
+    grid('x', 'width:max-content') +
+    grid('f', 'width:fit-content') +
+    grid('b', 'width:min-content;box-sizing:border-box;padding:0 10px') +
+    grid('l', 'width:min-content;display:grid-lanes') +
+    '</div>';
+  for (const [width, columns] of [
+    [600, 3],
+    [450, 2],
+    [100, 1],
+  ]) {
+    const { node } = await render(page(width), 700);
+    const el = view(node);
+    const most = width / 2;
+    for (const id of ['n', 'x', 'f', 'l']) {
+      assert.strictEqual(
+        boxOf(el, id).width,
+        Math.min(most, columns * 100),
+        `${id} in ${width}`,
+      );
+    }
+    // the padding is in the greatest width, and leaves a column less
+    const inside = Math.max(1, Math.floor((most - 20) / 100));
+    assert.strictEqual(
+      boxOf(el, 'b').width,
+      Math.min(most, inside * 100 + 20),
+      `b in ${width}`,
+    );
+    cleanup();
+  }
 });
 
 test("a grid's gaps carry its rules, down its column gaps and across its row gaps", async () => {

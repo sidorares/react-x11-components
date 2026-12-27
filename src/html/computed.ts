@@ -16,11 +16,13 @@ import { PASSIVE, passiveValue } from './css/passive-properties.js';
 const PASSIVE_NAMES = Object.keys(PASSIVE);
 /** The passive properties whose value is a colour, which read as one. */
 const PASSIVE_COLORS = new Set(['accent-color', 'text-emphasis-color']);
+import { insetEdges } from './css/basic-shape.js';
 import type { BasicShape, Radius } from './css/basic-shape.js';
 import type { ObjectViewBox } from './css/object-view-box.js';
 import { pathSegments, pathText } from './css/shape-outside.js';
 import { isAutoInset } from './css/decoration-inset.js';
 import { textBoxText } from './css/text-box.js';
+import { pathDataOf } from './css/shape-function.js';
 import type { Coord, ShapeFunction } from './css/shape-function.js';
 import { positionAreaComputed } from './css/anchor.js';
 import {
@@ -54,7 +56,7 @@ import {
   variationSettingsText,
 } from './css/style.js';
 import type { ContentItem, CounterChange } from './css/content.js';
-import { CONTENT_ALT } from './css/content.js';
+import { CONTENT_ALT, matchesParent } from './css/content.js';
 import type { FilterFunction } from './css/filter.js';
 import type {
   BackgroundRepeat,
@@ -100,6 +102,7 @@ import {
 import { closingParen } from './css/vars.js';
 import { listText, mapList } from './css/gap-rule.js';
 import { gradientText } from './css/image-text.js';
+import { listStyleText } from './css/list-specified.js';
 import { webkitRadiusText } from './css/borders-specified.js';
 
 /** What a layout made of an element's principal box, in device pixels:
@@ -1028,7 +1031,7 @@ function fontText(
         ? obliqueText(style.fontStyleAngle) + ' '
         : `${style.fontStyle} `;
   if (style.fontVariantCaps) text += 'small-caps ';
-  if (style.fontWeight !== 400) text += `${style.fontWeight} `;
+  if (style.fontWeight !== 400) text += `${float6(style.fontWeight)} `;
   if (width !== 'normal') text += `${width} `;
   text += size;
   if (style.lineHeight !== 'normal') {
@@ -1146,7 +1149,9 @@ function pair(start: string, end: string): string {
  */
 export function clipPathText(path: ClipPath | null, scale: number): string {
   if (!path) return 'none';
-  if (path.shape === 'url' && path.url) return `url("#${path.url.id}")`;
+  if (path.shape === 'url' && path.url) {
+    return `url("${path.url.doc ?? ''}#${path.url.id}")`;
+  }
   const L = (v: Len) => len(v, scale);
   let shape: string | null = null;
   if (path.shape === 'basic' && path.basic) {
@@ -1189,14 +1194,6 @@ export function shapeOutsideText(
   // shape-outside-gradient-computed)
   if (typeof shape === 'string') return backgroundImageText(shape);
   const L = (v: Len) => len(v, scale);
-  const far = (v: Len): Len =>
-    typeof v === 'number'
-      ? v === 0
-        ? { pct: 100 }
-        : { pct: 100, px: -v }
-      : v === 'auto'
-        ? { pct: 0 }
-        : { pct: 100 - v.pct, ...(v.px ? { px: -v.px } : {}) };
   // a radius is no less than nought, which an interpolation past its end
   // can come to, and corners all square are left out
   const nonNegative = (v: Len): Len =>
@@ -1217,22 +1214,12 @@ export function shapeOutsideText(
     return ` round ${a === d ? a : `${a} / ${d}`}`;
   };
   let text: string | null = null;
-  const [l0, l1, l2, l3] = shape.lengths;
-  if (shape.shape === 'inset')
-    text = `inset(${shortest(shape.lengths.map(L))}${corners()})`;
-  else if (shape.shape === 'rect') {
-    const near = (v: Len): Len => (v === 'auto' ? { pct: 0 } : v);
-    const sides = [near(l0), far(l1), far(l2), near(l3)].map(L);
-    text = `inset(${shortest(sides)}${corners()})`;
-  } else if (shape.shape === 'xywh') {
-    const sum = (a: Len, b: Len): Len => {
-      const pct = (v: Len) => (typeof v === 'object' ? v.pct : 0);
-      const px = (v: Len) =>
-        typeof v === 'number' ? v : typeof v === 'object' ? (v.px ?? 0) : 0;
-      const p = px(a) + px(b);
-      return { pct: 100 - pct(a) - pct(b), ...(p ? { px: -p } : {}) };
-    };
-    const sides = [l1, sum(l0, l2), sum(l1, l3), l0].map(L);
+  if (
+    shape.shape === 'inset' ||
+    shape.shape === 'rect' ||
+    shape.shape === 'xywh'
+  ) {
+    const sides = insetEdges(shape.shape, shape.lengths).map(L);
     text = `inset(${shortest(sides)}${corners()})`;
   } else if (shape.shape === 'polygon' && shape.points) {
     const points: string[] = [];
@@ -1261,7 +1248,9 @@ export function shapeOutsideText(
       const rule = basic.rule === 'evenodd' ? 'evenodd, ' : '';
       text = segs ? `path(${rule}"${pathText(segs, true)}")` : null;
     } else if (basic.kind === 'shape') {
-      text = shapeText(basic.shape, scale);
+      text = basic.path
+        ? pathShapeText(basic.shape, scale, true)
+        : shapeText(basic.shape, scale);
     }
   }
   if (!text) return shape.box;
@@ -1303,7 +1292,9 @@ function basicShapeText(
   const radius = (r: Radius) => (typeof r === 'string' ? r : L(r));
   switch (basic.kind) {
     case 'shape':
-      return shapeText(basic.shape, scale);
+      return basic.path
+        ? pathShapeText(basic.shape, scale, false)
+        : shapeText(basic.shape, scale);
     case 'path':
       return `path(${basic.rule === 'evenodd' ? 'evenodd, ' : ''}${JSON.stringify(basic.d)})`;
     case 'circle':
@@ -1316,6 +1307,18 @@ function basicShapeText(
     default:
       return null;
   }
+}
+
+/** The `path()` a shape between two of them is, its commands absolute as
+ *  `shape-outside` reads one, or as they were written. */
+function pathShapeText(
+  shape: ShapeFunction,
+  scale: number,
+  absolute: boolean,
+): string | null {
+  const segs = pathSegments(pathDataOf(shape, scale));
+  const rule = shape.rule === 'evenodd' ? 'evenodd, ' : '';
+  return segs && `path(${rule}"${pathText(segs, absolute)}")`;
 }
 
 /** `shape()`'s computed value (CSS Shapes 2, 4.2): its commands with their
@@ -1737,7 +1740,7 @@ function cssomAt(
     'background-image': backgroundImageText(style.backgroundImageText),
     'font-family': fontFamilyText(style),
     'font-size': px(style.fontSize, scale),
-    'font-weight': String(style.fontWeight),
+    'font-weight': float6(style.fontWeight),
     'font-style':
       style.fontStyle === 'oblique' && style.fontStyleAngle !== null
         ? obliqueText(style.fontStyleAngle)
@@ -2335,7 +2338,7 @@ function contentItemsText(content: ContentItem[]): string {
         case 'url':
           return urlText(item.url);
         case 'gradient':
-          return item.image.text;
+          return backgroundImageText(item.image.text);
         case 'attr':
           return `attr(${item.name})`;
         case 'counter':
@@ -3217,8 +3220,13 @@ const SHORTHANDS: Record<string, Composer> = {
       (all, style) => all[physicalCorner(style, i)],
     ]),
   ),
+  // what is not initial, as `el.style` writes it
   'list-style': (all, style) =>
-    `${style.listStylePosition} ${listImageText(style)} ${all['list-style-type']}`,
+    listStyleText({
+      position: style.listStylePosition,
+      image: listImageText(style),
+      type: all['list-style-type'],
+    }),
   gap: (all) => pair(all['row-gap'], all['column-gap']),
   'contain-intrinsic-size': (all) =>
     pair(all['contain-intrinsic-width'], all['contain-intrinsic-height']),
@@ -3257,7 +3265,9 @@ const SHORTHANDS: Record<string, Composer> = {
   quotes: (_, style) =>
     typeof style.quotes === 'string'
       ? style.quotes
-      : style.quotes.map(stringText).join(' '),
+      : matchesParent(style.quotes)
+        ? 'match-parent'
+        : style.quotes.map(stringText).join(' '),
   'overflow-wrap': (_, style) => style.overflowWrap,
   'word-wrap': (_, style) => style.overflowWrap,
   'white-space-collapse': (_, style) =>

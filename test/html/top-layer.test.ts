@@ -12,10 +12,18 @@ import type { RenderX11Result } from 'react-x11/test';
 import { XK_ESCAPE } from 'react-x11/keysyms';
 import { Html } from '../../src/index.js';
 import type { HtmlDomEvent } from '../../src/index.js';
-import { isModal, isPopoverOpen } from '../../src/html/dom.js';
+import { isModal, isPopoverOpen, setPopoverOpen } from '../../src/html/dom.js';
 import { animationClock } from '../../src/html/node.js';
 import { holdClock } from '../held-clock.js';
-import { FONTS, findById, h, metric, pixelsIn, view } from './harness.js';
+import {
+  FONTS,
+  findById,
+  h,
+  metric,
+  pixelsIn,
+  renderScrolled,
+  view,
+} from './harness.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
 
 // each test's page goes with it: one left mounted runs its transitions on
@@ -596,5 +604,47 @@ metric(
       seen.every((x) => x === seen[0]),
       `the widget with the dialog's field at every paint: ${seen.join(' ')}`,
     );
+  },
+);
+
+metric(
+  'a popover opened in a page whose text starts at the bottom scrolls the page no further',
+  async () => {
+    // a box in the top layer is laid out against the viewport, in the page's
+    // axes, and what the page scrolls to was measured with it in those of the
+    // frame a vertical root element is laid out in: at the start of the page
+    // it was past the page's top, so the page was taller by as much, and
+    // where scrollbars take room they came and moved it (WPT's css-position/
+    // static-position/top-layer-box-uses-icb-*)
+    for (const [mode, direction] of [
+      ['sideways-lr', 'ltr'],
+      ['sideways-rl', 'rtl'],
+      ['vertical-lr', 'rtl'],
+      ['vertical-rl', 'rtl'],
+      ['vertical-rl', 'ltr'],
+    ]) {
+      for (const scrollbars of ['overlay', 'classic']) {
+        const { el, result } = await renderScrolled(
+          `<!doctype html><style>:root{writing-mode:${mode};` +
+            `direction:${direction}}body{margin:0}div{width:100px;height:100px}` +
+            '#p{border:0;padding:0;inset:auto}</style>' +
+            '<div id="a"></div><div id="p" popover></div>',
+          400,
+          500,
+          { scrollbars },
+        );
+        const name = `${mode} ${direction}, ${scrollbars} scrollbars`;
+        const rect = (id: string) => el.elementRect(findById(el.document, id)!);
+        const before = rect('a');
+        setPopoverOpen(findById(el.document, 'p')!, true);
+        (el as unknown as { _invalidate(stale: number): void })._invalidate(2);
+        await act();
+        await act();
+        assert.strictEqual(el.abs.height, 400, `${name}: the page's height`);
+        assert.deepStrictEqual(rect('a'), before, `${name}: where it was`);
+        assert.deepStrictEqual(rect('p'), before, `${name}: at its start`);
+        result.unmount();
+      }
+    }
   },
 );

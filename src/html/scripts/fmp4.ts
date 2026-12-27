@@ -66,6 +66,9 @@ export interface Fmp4Sample {
   sync: boolean;
   /** Its bytes, a copy the reader keeps no hold on. */
   data: Uint8Array;
+  /** The earliest any track's next frame shows, in seconds, from it on in
+   *  its media segment. */
+  earliest?: number;
 }
 
 /** What a push came to, in the order the stream has it: a new
@@ -87,6 +90,7 @@ interface Due {
   pts: number;
   duration: number;
   sync: boolean;
+  earliest: number;
 }
 
 const u32At = (b: Uint8Array, at: number): number =>
@@ -307,6 +311,29 @@ export function readInit(b: Uint8Array): Fmp4Init | null {
   return tracks.length ? { tracks, duration } : null;
 }
 
+/** The boxes a byte stream may have at its top (ISO/IEC 14496-12, table 1,
+ *  and what was added since), Chrome's list: anything else is no box, and
+ *  what follows it is not where a box says it is. */
+const TOP_BOXES = new Set([
+  'ftyp',
+  'styp',
+  'moov',
+  'moof',
+  'mdat',
+  'mfra',
+  'pdin',
+  'bloc',
+  'free',
+  'skip',
+  'meta',
+  'meco',
+  'sidx',
+  'ssix',
+  'prft',
+  'uuid',
+  'emsg',
+]);
+
 export class Fmp4Reader {
   /** The last initialization segment read. */
   init: Fmp4Init | null = null;
@@ -351,6 +378,17 @@ export class Fmp4Reader {
     this._decodeNext.clear();
   }
 
+  /** MSE's append state PARSING_MEDIA_SEGMENT: a `moof` or the media data
+   *  after one is part here. */
+  get parsing(): boolean {
+    return (
+      this._mdatEnd >= 0 ||
+      this._next < this._due.length ||
+      (this._to - this._from >= 8 &&
+        typeAt(this._bytes, this._from + 4) === 'moof')
+    );
+  }
+
   private _pos(): number {
     return this._gone + this._from;
   }
@@ -393,6 +431,7 @@ export class Fmp4Reader {
     const at = this._from;
     let size = u32At(b, at);
     const type = typeAt(b, at + 4);
+    if (!TOP_BOXES.has(type)) return this._fail('a box of no known type');
     let head = 8;
     if (size === 1) {
       if (held < 16) return false;
@@ -527,6 +566,7 @@ export class Fmp4Reader {
             pts: dts + cto - track.shift,
             duration: d,
             sync: !(f & NON_SYNC),
+            earliest: 0,
           });
           data += s;
           dts += d;
@@ -536,6 +576,12 @@ export class Fmp4Reader {
       this._decodeNext.set(track.id, dts);
     }
     due.sort((x, y) => x.at - y.at);
+    // each track's next frame from there on
+    const heads = new Map<number, number>();
+    for (let i = due.length - 1; i >= 0; i -= 1) {
+      heads.set(due[i].track.id, due[i].pts / due[i].track.timescale);
+      due[i].earliest = Math.min(...heads.values());
+    }
     this._due = due;
     this._next = 0;
     return true;
@@ -579,6 +625,7 @@ export class Fmp4Reader {
         duration: next.duration,
         sync: next.sync,
         data,
+        earliest: next.earliest,
       },
     });
     if (this._next >= this._due.length) {
