@@ -33963,6 +33963,39 @@ test("a frame in a realm of its own is one with the page's history too: its push
   );
 });
 
+test("a link a frame's own realm follows is one step of the page's history, however soon the document it comes to is in", async () => {
+  // the frame's step was told to the page a task later, and an answer that
+  // came first was taken for a step of its own, where an earlier pushState
+  // had been told
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="p.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f"), before = history.length;' +
+      'f.onload = function () {' +
+      '  if (!/q\\.html$/.test(f.contentWindow.location.href)) return;' +
+      '  setTimeout(function () {' +
+      '    document.getElementById("out").textContent = before + "," + history.length;' +
+      '  }, 100);' +
+      '};' +
+      '</script>',
+    {
+      'p.html':
+        '<!doctype html><body><a href="q.html">q</a><script>history.pushState(null, "", "p2.html");' +
+        'onload = function () { setTimeout(function () { document.querySelector("a").click(); }, 100); };' +
+        '</script>',
+      'q.html': '<!doctype html><p>q</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    '1,3',
+    logs.join('\n'),
+  );
+});
+
 test("a step a frame in a realm of its own takes in its document, a fragment or a pushState, is counted by the page's history.length at once", async () => {
   // HTML 7.4.2.3.3, "finalize a same-document navigation": the step is the
   // traversable's as the frame takes it, where the page read the length

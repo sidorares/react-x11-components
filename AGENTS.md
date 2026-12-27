@@ -3913,12 +3913,16 @@ one value is the style of a whole subtree: it is read once, from the build's
 styles, and never put in `tree.backgrounds`, which an image's arrival walks.
 
 **A lazy image is asked for from the boxes, and by nothing else** (HTML
-2.5.7, `_waitsLazily`, `_askNear`). An `<img loading="lazy">` in a document
+2.5.7, `_toAsk`, `_askNear`). An `<img loading="lazy">` in a document
 whose scripts run is not asked for as the markup is read or as its source is
-chosen. Nothing is kept of which images wait: one waits for as long as the
-store has never heard of what it shows, so an image whose URL something else
-asked for shows it as it lands, and one with no box, under `display: none` or
-in no document, waits until it has one. A paint asks what has come near: from
+chosen. Each waits by itself (`_asked`): its request is set up as its source is
+chosen, against the base the document has then, and is unavailable until it is
+made, whatever another element has brought in of that URL since
+(whatwg/html#10671). Only an image that is in as it is chosen shows at once. One
+with no box, under `display: none` or in no document, waits until it has one.
+So **anything new that reads an `<img>`'s image from the store asks
+`_imageUrl` or `_requestOf`**, never `imageUrlOf`: an image that waits would be
+drawn or measured as another's. A paint asks what has come near: from
 the boxes as they are laid out, within `LAZY_NEAR_PX` of what can be seen and
 of the scrollport of each box around that scrolls, clips and transforms
 counted (`_lazyAway`). With scripting off an image never waits, since a server
@@ -3944,8 +3948,8 @@ names where they differ. Eight things are load-bearing.
   read (`_settle`), and a read brings in no image: `complete`, `naturalWidth`
   and `decode()` go on saying it has not come. So asking for a lazy image is no
   work for a slice or a forced layout to run.
-- **Anything new that asks for an `<img>`'s image asks `_waitsLazily` first**,
-  and passes `'lazily'` where it says the image has waited (`_waited`): HTML
+- **Anything new that asks for an `<img>`'s image asks `_toAsk` where**,
+  which is null while it waits, and passes `'lazily'` where it says the image has waited (`_waited`): HTML
   settles "delay load event" before an image waits, so one in view holds no
   `load`, and it stays so if `loading` turns eager. Anything else that asks
   for its URL holds `load` from then on (`request`), and repaints as any
@@ -3968,10 +3972,6 @@ names where they differ. Eight things are load-bearing.
   escape is a read: a scroll-spy that reads `offsetTop` on a timer settles what
   is owed, as any read does, which is what is left of the cost on the longest
   articles at 4,000 pixels a second.
-
-A `<base>` changed after an image started to wait resolves it against the new
-one, where HTML has it resolved as it starts (WPT's
-`image-loading-lazy-base-url`).
 
 **A lazy `<iframe>`'s navigation waits in the realm that loads it, and the
 view says when it is near** (`DomHost._waitsLazily`, `lazyFramesPainted`,
@@ -9135,6 +9135,9 @@ scroll at a document's load does not yet.
   the realm above a task later, so a realm linked to it is told at once that
   one is coming (`__frameStepComing`), which its `history.length` counts for
   that task: a page that set its frame's hash read the length before the step.
+  **Anything new that puts a frame's next document in tells the steps that wait
+  first** (`_tellFrameSteps`), or a document in before its own step is told is
+  counted twice.
   And **a document that goes to
   another before it has loaded is aborted** (`ScriptRunner.abortLoad`, HTML
   7.4.2.2): it tells no `load` at its window or its frame, which is why a
@@ -10361,8 +10364,11 @@ connection meets that first.
   store and an index are their ids, so a rename is a change to the schema
   alone. A transaction that writes keeps its writes on the host (the
   engine's `Overlay`), which its reads see over the store's and a commit
-  hands the store at once; an abort drops them. Five things are
-  load-bearing. **An index's entries are kept, never worked out from the
+  hands the store at once; an abort drops them. A worker's store is its
+  page's process's (`idb-remote.ts`), asked and slept on for each method,
+  so **a method added to `HtmlIndexedDB` joins `ASKED` there**, or a worker
+  finds none of it; whose records it is asked for is that process's to say.
+  Five things are load-bearing. **An index's entries are kept, never worked out from the
   records**: the realm computes each record's index keys as it writes it
   (`indexKeys`, since a key path reads a page's objects), and `createIndex`
   fills a new index a page of records at a time (`idbPopulate`), as a step
@@ -12547,6 +12553,17 @@ reads back as one. A transition a page sought with its effect filling
 forwards holds its end (`Transit.holds`) until a change of the style
 replaces it, where it had gone with its duration and read the after-change
 style's.
+
+**A mask's lists are one field, `mask`, and a transition runs only those its
+`transition-property` names** (`maskFrom`, `transitionedFields`): what it
+starts from is the named lists as they were and the rest as they are now, or
+a `mask-size` changed beside the `mask-position` in transition stops it, or
+goes with it. `animatedFields` still says a mask's other lists are no field,
+since two animations of two of them would each set the whole record. **Two
+shapes run as what they compute to** (`mixShapes`, `insetEdges`), a `rect()`
+and an `xywh()` as the `inset()` they are, so anything new that computes to
+another shape is made that shape before it is asked whether the two are one
+kind.
 
 **An `aspect-ratio` runs by the logarithm of its ratio, in both its
 fields** (`interpolateRatios`, CSS Values 4, 5.9.1): `aspectRatio`, which

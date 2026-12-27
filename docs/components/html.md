@@ -661,6 +661,9 @@ space or after another entry, and `100vw` for the whole list in an image
 that is not lazy. An image that is
 `display: none` is not laid out, so `auto` is the width it last had, or is
 passed over.
+An image taken out of the document has no such width from then on.
+A `loading` set eager after the source was chosen chooses nothing again: it
+asks for what was chosen.
 
 ### Lazy images
 
@@ -694,8 +697,14 @@ WebKit, and `<Html>` does what all three do unless the line says otherwise.
   sight by a box that does not scroll, like `overflow: clip`. `visibility:
 hidden` has a box, and is asked for.
 - **`loading` set to anything but `lazy`** asks at once for what waited.
-- **A URL the document has shows in a lazy image at any distance,** and the
-  image hears its `load`. It is one request.
+- **A URL whose image is in as the lazy image chooses it shows at any
+  distance,** and the image hears its `load`. It is one request.
+- **A lazy image that waits is told nothing of another's request.** An image
+  of the same URL loaded after it began to wait changes neither its
+  `complete` nor its size, and it hears its own `load` once it is near, with
+  no second request, as HTML and Firefox have it.
+- **It is asked for at the URL it had as it began to wait.** A `<base>` or a
+  `pushState` after that moves nothing of it.
 - **`loading` set after `src` in one task counts,** since an image is asked
   for at the end of the task that set its source.
 
@@ -5335,7 +5344,10 @@ longer grows with it.
 Transactions in two tabs are not held back for one another, as a browser holds
 them: the later commit wins, record by record, and an upgrade in one tab is seen
 by the next `open` in another.
-A worker's IndexedDB is the worker's alone.
+A worker's databases are its page's: they are kept in the page's process,
+which a worker asks and waits for, so what either writes the other reads. A
+service worker's are in the host's `storage`, and with none are in a memory its
+origin's service workers have to themselves.
 A `Blob` or `File` in a record is kept apart from it, in
 `indexeddb-blobs.sqlite` in a profile, and read back a range at a time as the
 page reads it: a database that holds gigabytes of files opens with none of them
@@ -9200,6 +9212,9 @@ keeps it canonical and does not set one the property does not take, and
 through `getComputedStyle`, its positions percentages — and two of the same
 commands interpolate command by command, a `path()` read as the `shape()` it
 is.
+An `inset()`, a `rect()` and an `xywh()` interpolate with one another, each as
+the `inset()` it computes to, and square corners with rounded ones; no radius
+comes to less than none where an easing overshoots.
 The other basic shapes are kept canonical through `el.style` too
 (`shape-outside.ts`): a `<position>` across first, of two values or four, a
 radius at its default left out, `inset()` as short as it goes, `nonzero`
@@ -9208,6 +9223,9 @@ dropped.
 back and animated, a shape as `clip-path` reads one and computed as Chromium
 writes it, `rect()` and `xywh()` as the `inset()` they are, about the margin
 box where it names none.
+A mask runs its `mask-position` and no other of its lists: a `mask-image` in
+transition goes over half way under `allow-discrete`, and a list no transition
+names is what it is now.
 And a float's lines go around it (CSS Shapes 1, 6–7): its float area is the
 shape — a circle, an ellipse, an `inset()` with its corners, a polygon, a
 `path()`, or a box named alone, rounded by `border-radius` (the margin box's
@@ -11049,6 +11067,8 @@ that under the baseline, a pixel each at the least — the font size of the
 element that set it, so one line runs through whatever is inside (CSS Text
 Decoration 4, 2.4 and 2.9; neither text engine reports a face's own underline,
 so `from-font` is `auto`).
+`spelling-error` and `grammar-error` are a wavy underline in red and in green,
+whatever `text-decoration-color` says (CSS Text Decoration 4, 2.1).
 `text-underline-position: under` puts it a pixel under the element's content
 area, or as far under as `text-underline-offset` says, and `auto` does so on a
 vertical line.
