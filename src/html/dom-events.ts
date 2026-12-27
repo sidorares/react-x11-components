@@ -131,6 +131,9 @@ export interface HtmlDomEvent {
   /** A finger's release, where it had gone past the touch slop: the end of a
    *  swipe the page kept to itself, and no tap. */
   swiped?: boolean;
+  /** A finger's `pointercancel` for a pan of nothing: the touch goes on, its
+   *  moves and its end told, where a pan's ends with a `touchcancel`. */
+  touchGoesOn?: boolean;
   /** What the backend says of a finger's contact: its size in logical
    *  pixels and its pressure, from 0 to 1 (Pointer Events 3). */
   width?: number;

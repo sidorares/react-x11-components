@@ -333,6 +333,41 @@ const ok = (url: string, headers: [string, string][] = []): FetchResponse => ({
   body: 'hello',
 });
 
+test("what a frame's document fetches is on the frame's own timeline, whether or not it runs a script", async () => {
+  // WPT's srcset/avoid-reload-on-resize reads the entries of a frame with
+  // no script in it
+  const doc = await hosted(
+    // a view shown in place of another asks again, which a host's cache would
+    // answer: each name once
+    '<script>function names(w) { return Array.from(new Set(w.performance.getEntriesByType("resource").map(function (e) {' +
+      '  return e.initiatorType + ":" + e.name.split("/").pop(); }))).join(); }' +
+      'function look() {' +
+      '  var a = names(plain.contentWindow), b = names(run.contentWindow);' +
+      '  if (!a || !b) return void setTimeout(look, 20);' +
+      '  console.log("plain[" + a + "]run[" + b + "]page[" + names(window) + "]"); }' +
+      'onload = look;</script>' +
+      `<iframe id="plain" srcdoc="<img src=plain.png>"></iframe>` +
+      `<iframe id="run" srcdoc="<script>var here = 1;</script><img src=in.png>"></iframe>`,
+    (url) => ok(url),
+    (request) => {
+      if (request.kind !== 'image') return null;
+      const at = performance.now();
+      request.timing?.hops.push({
+        url: request.url,
+        sent: at,
+        answered: at,
+        status: 200,
+        headers: [],
+      });
+      return null;
+    },
+  );
+  assert.match(
+    await doc.until((log) => log.includes('page[')),
+    /plain\[img:plain\.png\]run\[img:in\.png\]page\[\]/,
+  );
+});
+
 test("an Early Hints response's preload is the entry of what the document asks for, by early-hints, and the final response's same link no second one", async () => {
   const asked: string[] = [];
   const doc = await hosted(
@@ -525,6 +560,50 @@ test('a page’s fetch is an entry of what its network says of it: its first inf
     await doc.until((l) => l.includes('entries:')),
     'entries:checked false cache true,interim true - true,kept false cache false,new false - true',
   );
+});
+
+test('a frame sent to what is saved and not shown, an attachment or a type of no document, is a download, and makes no entry and hears no load', async () => {
+  // WPT's iframe-with-download
+  const saved: string[] = [];
+  const doc = await hosted(
+    '<script>' +
+      "['page.html', 'file.bin', 'notes.txt'].forEach(function (name) {" +
+      "  var f = document.createElement('iframe'); f.src = name;" +
+      "  f.onload = function () { console.log('loaded:' + name) };" +
+      '  document.body.appendChild(f); });' +
+      "setInterval(function () { console.log('entries:' + performance.getEntriesByType('resource').map(function (e) { return e.name.split('/').pop() }).join()) }, 20);" +
+      '</script>',
+    (url) => ({
+      ...ok(
+        url,
+        url.endsWith('.bin')
+          ? [['content-type', 'application/octet-stream']]
+          : url.endsWith('.txt')
+            ? [
+                ['content-type', 'text/plain'],
+                ['content-disposition', 'attachment; filename="notes.txt"'],
+              ]
+            : [['content-type', 'text/html']],
+      ),
+      body: '12312313',
+    }),
+    undefined,
+    {
+      onDownload: (request: { url: string }) =>
+        void saved.push(request.url.split('/').pop()!),
+    },
+  );
+  // both saved and the page's own in, and the page has looked a few times more
+  const looks = (l: string) => l.split('entries:').length;
+  let from = 0;
+  const said = await doc.until((l) => {
+    if (!l.includes('loaded:') || saved.length < 2) return false;
+    from ||= looks(l);
+    return looks(l) > from + 3;
+  });
+  assert.deepEqual(saved.sort(), ['file.bin', 'notes.txt']);
+  assert.deepEqual(said.match(/loaded:\S+/g), ['loaded:page.html']);
+  assert.equal(said.split(' ').pop(), 'entries:page.html');
 });
 
 test('a frame taken out while its document is on its way holds its container’s load no more', async () => {

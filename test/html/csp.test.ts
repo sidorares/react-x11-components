@@ -21,6 +21,7 @@ import {
   upgradedUrl,
 } from '../../src/html/csp.js';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import React from 'react';
 import { act, cleanup, renderX11 } from 'react-x11/test';
 import { Html, preloadHtmlScripts } from '../../src/html/index.js';
@@ -30,7 +31,10 @@ import type {
   FetchRequest,
   FetchResponse,
 } from '../../src/html/scripts/host.js';
-import type { ResourceRequest } from '../../src/html/resources.js';
+import type {
+  ResourceRequest,
+  ResourceResult,
+} from '../../src/html/resources.js';
 
 const SELF = 'https://example.test:8443/page.html';
 
@@ -1180,5 +1184,53 @@ scripted(
       ['script-src-elem'],
     ]);
     page.unmount();
+  },
+);
+
+scripted(
+  'a font a policy refuses is refused where another document of the app loaded it',
+  async () => {
+    // WPT's font-stylesheet-font-blocked: the app's fonts are one set, and a
+    // face in it was taken with no policy asked
+    const { FONTS } = await import('./harness.js');
+    const face = readFileSync(Object.values(FONTS!)[0] as string);
+    const logs: string[] = [];
+    const page = (policy: string, name: string) =>
+      React.createElement(Html, {
+        key: name,
+        source:
+          `<!doctype html><head>${policy}<script>` +
+          `document.addEventListener('securitypolicyviolation', function (e) {` +
+          `console.log('${name} refused', e.violatedDirective); });</script><style>` +
+          `@font-face { font-family: Shared; src: url(https://example.test/shared.ttf); }` +
+          `body { font-family: Shared, sans-serif; }</style></head><body>text` +
+          `<script>document.fonts.ready.then(function () { document.fonts.forEach(function (f) {` +
+          `console.log('${name}', f.status); }); });</script></body>`,
+        partial: false,
+        baseUrl: PAGE_URL,
+        onResource: (request: ResourceRequest): ResourceResult | null =>
+          request.kind === 'font' ? { kind: 'font', bytes: face } : null,
+        scripts: {
+          log: (_level: string, text: string) => void logs.push(text),
+        },
+      });
+    const until = async (line: string) => {
+      const end = Date.now() + 5000;
+      while (!logs.includes(line) && Date.now() < end) {
+        await act(() => new Promise((r) => setTimeout(r, 10)));
+      }
+      assert.ok(logs.includes(line), `no "${line}" in ${logs.join(', ')}`);
+    };
+    const result = await renderX11(page('', 'free'), { fonts: FONTS! });
+    await until('free loaded');
+    await result.rerender(
+      page(
+        `<meta http-equiv="Content-Security-Policy" content="font-src 'none'">`,
+        'held',
+      ),
+    );
+    await until('held refused font-src');
+    await until('held error');
+    result.unmount();
   },
 );

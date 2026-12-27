@@ -704,7 +704,10 @@ export class ScriptRunner {
         : /^about:(blank|srcdoc)\b/.test(address) && _link
           ? _link.parent.host.documentReferrerPolicy()
           : referrerPolicyOfHeaders(headers);
-    if (_link?.frame) this.host.frameParent = _link.parent.host;
+    if (_link?.frame) {
+      this.host.frameParent = _link.parent.host;
+      this.host.holdViolations(true);
+    }
     // the rule sets a top-level document's response names
     if (!_link) this.host.speculationRulesHeader(headers);
     // its Content Security Policies: its response's, or, for a document of
@@ -904,8 +907,13 @@ export class ScriptRunner {
               this._workerFetch(request, signal, id),
             caches: (origin, ask) =>
               Promise.resolve(this.host.askCaches(origin, ask)),
-            started: (id, init) => this._workerClient(id, init),
+            databases: () => this.host.databases(),
+            started: (id, init) => {
+              if (init.sameSiteCookies) this._crossSiteWorkers.add(id);
+              this._workerClient(id, init);
+            },
             exited: (id) => {
+              this._crossSiteWorkers.delete(id);
               this._workerClients.get(id)?.detach();
               this._workerClients.delete(id);
             },
@@ -917,6 +925,9 @@ export class ScriptRunner {
             },
             get webgl() {
               return _options.webgl;
+            },
+            get webnn() {
+              return _options.webnn;
             },
             canvasText: () => _options.handle.canvasText?.() ?? null,
             // a blob URL this document made, which its workers read as their
@@ -1177,6 +1188,7 @@ export class ScriptRunner {
           webTransport: options.webTransport,
           webSocket: options.webSocket,
           webgl: options.webgl,
+          webnn: options.webnn,
           canvasText: () => options.handle.canvasText?.() ?? null,
           notifications: options.notifications,
           permissions: () => this.host.permissionStates(),
@@ -1188,6 +1200,7 @@ export class ScriptRunner {
           mayIsolate: options.crossOriginIsolation === 'concrete',
         }),
         caches: (origin, ask) => this.host.askCaches(origin, ask),
+        databases: () => this.host.keptDatabases(),
         blob: (url) => this._blobOf(url),
         workerAllowed: (url) => {
           this.host.cspScan();
@@ -1250,6 +1263,10 @@ export class ScriptRunner {
     }, 0);
   }
 
+  /** The shared workers whose requests have `SameSite=None` cookies alone
+   *  (`WorkerInit.sameSiteCookies`), by number. */
+  private readonly _crossSiteWorkers = new Set<number>();
+
   /** What a worker of this document asks for: its controller's first, as the
    *  document's own requests are. */
   private async _workerFetch(
@@ -1262,6 +1279,7 @@ export class ScriptRunner {
     // script graph": its outside settings), so its policies hold them to
     // `worker-src`, and tell what they refuse here
     const destination = request.destination ?? '';
+    const asked = request.url;
     if (destination === 'worker' || destination === 'sharedworker') {
       this.host.cspScan();
       // sent securely where the document's policies upgrade its insecure
@@ -1271,13 +1289,18 @@ export class ScriptRunner {
         throw new TypeError('Failed to fetch');
       }
     }
-    const client =
-      (id === undefined ? null : this._workerClients.get(id)) ??
-      this.host.serviceClient;
+    if (id !== undefined && this._crossSiteWorkers.has(id)) {
+      request = { ...request, sameSiteCookies: 'none' };
+    }
+    const its = id === undefined ? undefined : this._workerClients.get(id);
+    const client = its ?? this.host.serviceClient;
     if (client?.controlled && /^https?:/i.test(request.url)) {
       // what the request is to Fetch goes with it: a worker's own script
       // is a `worker`'s or a `sharedworker`'s, and same-origin, and an
       // `importScripts` a `script`'s (HTML 10.2.5.1)
+      const own =
+        (destination === 'worker' || destination === 'sharedworker') &&
+        (request.mode === 'same-origin' || asked === its?.url);
       const answered = await client.fetch(
         {
           ...request,
@@ -1289,7 +1312,20 @@ export class ScriptRunner {
           referrer: request.referrer ?? '',
         },
         signal,
+        own,
       );
+      // another origin's response is no script a worker may run as its own:
+      // the request is same-origin (Fetch 4.3, "HTTP fetch", step 5.5)
+      if (
+        answered &&
+        own &&
+        (answered.type === 'cors' ||
+          answered.type === 'opaque' ||
+          answered.type === 'opaqueredirect')
+      ) {
+        void answered.chunks?.[Symbol.asyncIterator]().return?.();
+        throw new TypeError('Failed to fetch');
+      }
       if (answered) {
         // whole, with its text: what a worker's script is read from
         const bytes = await wholeBytes(answered);
@@ -1308,7 +1344,8 @@ export class ScriptRunner {
       worker && this.host.csp.policies.length
         ? {
             ...request,
-            // each request a redirect makes, before it is sent
+            // each request a redirect makes, before it is sent, and to what
+            // the request itself is held to
             nextHop: (url) => {
               const upgraded = this.host.csp.upgrade(url);
               return this.host.csp.request(
@@ -1316,7 +1353,9 @@ export class ScriptRunner {
                 null,
                 [upgraded],
               )
-                ? upgraded
+                ? request.nextHop
+                  ? request.nextHop(upgraded)
+                  : upgraded
                 : null;
             },
           }
@@ -1357,7 +1396,8 @@ export class ScriptRunner {
         },
         {
           name: request.url,
-          initiatorType: request.mode === 'cors' ? 'script' : 'other',
+          initiatorType:
+            request.module || request.mode === 'cors' ? 'script' : 'other',
           mode: request.mode === 'cors' ? 'cors' : 'same-origin',
         },
       );
@@ -1442,6 +1482,8 @@ export class ScriptRunner {
           : Reflect.get(page, key),
     });
     made = this._seatFor(document, url, frame, standIn).runner;
+    // its scripts run as they are written, before what comes after them
+    made.host.holdViolations(false);
     return made;
   }
 
@@ -1494,9 +1536,10 @@ export class ScriptRunner {
         if (typeof kept === 'string' && kept) {
           const given = JSON.parse(kept) as {
             entries: Omit<SessionRecord, 'scroll'>[];
+            index: number;
             replace: boolean;
           };
-          seedSession(session, given.entries, given.replace);
+          seedSession(session, given.entries, given.index, given.replace);
         }
       }
       // where a `location.replace()` sent the frame here, this document
@@ -1612,6 +1655,35 @@ export class ScriptRunner {
    *  (`DomHost.scriptConnected`). Queued, never run here: this is called
    *  while the element reads its props, and from inside an op. */
   add(request: ScriptRequest): void {
+    // one met while the page hears of what the parser made waits until its
+    // observers have heard of all of it, this one among it: their first
+    // change has `<Html>` look for scripts again
+    if (this._telling && parserDocumentOf(request.element)) {
+      this._metMeanwhile.push(request);
+      return;
+    }
+    const outer = this._adding;
+    this._adding = true;
+    try {
+      this._add(request);
+    } finally {
+      this._adding = outer;
+    }
+    this._addMet();
+  }
+  /** Whether the page is hearing of what the parser made
+   *  (`_parserInserted`), and whether a script is being queued (`add`). */
+  private _telling = false;
+  private _adding = false;
+  /** The parser's scripts met while it was. */
+  private _metMeanwhile: ScriptRequest[] = [];
+  private _addMet(): void {
+    while (this._metMeanwhile.length && !this._telling && !this._adding) {
+      this.add(this._metMeanwhile.shift()!);
+    }
+  }
+
+  private _add(request: ScriptRequest): void {
     if (this._disposed || this.host.inert.has(request.element)) return;
     // a classic one the parser of a written document made is that
     // parser's to run, in its order (`_frameDrive`): a view of the document
@@ -1787,14 +1859,11 @@ export class ScriptRunner {
       };
       if (!this._preparedLater(request, prepare)) prepare();
     }
-    // a module the realm's map has, an `import()`'s or a preload's, is this
-    // script's with no request of its own, and the engine takes it from there
-    const mapped =
-      module && request.src ? this.engine.mappedModule(request.src) : null;
-    if (mapped) {
-      queued.base = request.src!;
-      queued.source = mapped.then((came) => (came ? '' : null));
-    } else if (request.src) {
+    if (request.src) {
+      // a module the realm's map has, an `import()`'s or a preload's, is this
+      // script's with no request of its own, and the engine takes it from
+      // there, where the document's policies let this script have it
+      const mapped = module ? this.engine.mappedModule(request.src) : null;
       queued.base = request.src;
       queued.source = request.src.startsWith('blob:')
         ? Promise.resolve(
@@ -1802,15 +1871,22 @@ export class ScriptRunner {
               ? this._blobSource(request.src)
               : null,
           )
-        : this._scriptFrom(request.src, request.element, module).then(
-            (judged) => {
-              queued.muted = judged?.muted ?? false;
-              queued.policy = judged?.policy;
-              // a script's base URL is where its response landed
-              if (judged) queued.base = judged.url;
-              return judged && judged.text;
-            },
-          );
+        : this._scriptFrom(
+            request.src,
+            request.element,
+            module,
+            undefined,
+            undefined,
+            null,
+            null,
+            mapped,
+          ).then((judged) => {
+            queued.muted = judged?.muted ?? false;
+            queued.policy = judged?.policy;
+            // a script's base URL is where its response landed
+            if (judged) queued.base = judged.url;
+            return judged && judged.text;
+          });
     }
     const { source } = queued;
     // one a page's script put in and set `async` false on runs in the order
@@ -2007,13 +2083,21 @@ export class ScriptRunner {
   /** What the parser put in the document since it was last asked, told to
    *  the page: its mutation observers and its custom elements. */
   private _parserInserted(now = false): void {
-    const made = this.host.parserInserted();
-    if (made) {
-      this.engine.call(now ? '__parserInserted' : '__mutated', [
-        made.body,
-        made.media,
-      ]);
+    const outer = this._telling;
+    this._telling = true;
+    try {
+      const made = this.host.parserInserted();
+      if (made) {
+        this.engine.call(now ? '__parserInserted' : '__mutated', [
+          made.body,
+          made.media,
+          made.observed,
+        ]);
+      }
+    } finally {
+      this._telling = outer;
     }
+    this._addMet();
   }
 
   /** The parse ended: the scripts it met, in order, each once the sheets
@@ -2046,6 +2130,7 @@ export class ScriptRunner {
         if (this._disposed) return;
         await this._run(queued, code, true);
       }
+      this.host.holdViolations(false);
     }
     this._queue = [];
     // the frames the markup has load once the scripts the parser met have
@@ -2063,6 +2148,16 @@ export class ScriptRunner {
       this._loaded = false;
     }
     if (this._loaded) this._complete();
+    // a frame's `load` is what a page listens to it from, and one told a
+    // window's frame late comes after what its document has posted by then,
+    // which nobody hears (WPT's clients-get-client-types). A task of its
+    // own, after what its scripts posted as they ran, which a browser's page
+    // hears first (WPT's form-submit-cross-frame)
+    else if (this._link) {
+      setTimeout(() => {
+        if (!this._disposed && !this._loaded) this._options.handle.loadSoon?.();
+      }, 0);
+    }
   }
 
   /**
@@ -2430,16 +2525,30 @@ export class ScriptRunner {
    * theirs. A WebTransport session is no such connection: it ends as the
    * document is frozen (`_freezeAll`).
    */
-  salvageable(): boolean {
+  salvageable(
+    /** As its `pagehide` is yet to be told, which may close the WebSockets
+     *  it has open: they are asked about after it. */
+    hiding = false,
+  ): boolean {
     if (this._disposed || this._ready !== 'complete') return false;
-    if (this.host.connected) return false;
+    if (hiding ? this.host.heldBeside : this.host.connected) return false;
     // a window another reaches stays where it can be reached, as Chrome
     // keeps such a page out of its cache
     if ((this.slot?.group.slots.size ?? 0) > 1) return false;
     for (const seat of this._seats.values()) {
-      if (!seat.runner.salvageable()) return false;
+      if (!seat.runner.salvageable(hiding)) return false;
     }
     return true;
+  }
+
+  /** Whether this document or a frame's in a realm of its own has a
+   *  WebSocket open. */
+  private _socketsOpen(): boolean {
+    if (this.host.socketsOpen) return true;
+    for (const seat of this._seats.values()) {
+      if (seat.runner._socketsOpen()) return true;
+    }
+    return false;
   }
 
   /**
@@ -2448,14 +2557,22 @@ export class ScriptRunner {
    * (`pagehide`, `persisted` true), its frames' documents with it, and then
    * nothing of its runs — no task, timer or message — until it is shown
    * again (`reactivate`) or let go (`dispose`, which tells it nothing
-   * more). Whether it went in.
+   * more). Whether it went in. One that leaves a WebSocket open past its
+   * `pagehide` does not: HTML's unloading document cleanup steps run after
+   * it, and a socket they close takes the document with it, which hears no
+   * `unload` (7.4.2.4, "unload a document").
    */
   freeze(swap: PageSwap | null = null): boolean {
     if (this._disposed || this.engine.frozen) return false;
-    if (!this.salvageable()) return false;
+    if (!this.salvageable(true)) return false;
     for (const seat of this._seats.values()) seat.runner._hideAll();
     this.engine.call('__freeze', swap ? [swap] : null);
+    const held = this._socketsOpen();
     this._freezeAll();
+    if (held) {
+      this.dispose();
+      return false;
+    }
     return true;
   }
 
@@ -2757,6 +2874,10 @@ export class ScriptRunner {
   /** A script's source from the host, and what this document may have of
    *  it: by CORS where it is a module's, or its element says so, and as what
    *  a module was imported as. */
+  /** The `integrity` a module's body was last found to match, by the URL it
+   *  was asked for at: a script of the same one takes it from the map. */
+  private readonly _verified = new Map<string, string>();
+
   private async _scriptFrom(
     url: string,
     element: Element | null,
@@ -2777,6 +2898,10 @@ export class ScriptRunner {
       policy: string;
       integrity?: string;
     } | null = null,
+    /** Whether the module at this URL came, where the realm's map has it: a
+     *  script held to the document's policies takes it from there, with no
+     *  request, and an empty text, which nothing runs. */
+    mapped: Promise<boolean> | null = null,
   ): Promise<{
     text: string;
     muted: boolean;
@@ -2843,6 +2968,15 @@ export class ScriptRunner {
     ) {
       return null;
     }
+    // one the map has is taken from there, but where this script names other
+    // integrity than its body was held to: a policy may have let the script
+    // through by it, so the body is asked for and held to it (WPT's
+    // script-src-strict_dynamic_modulepreload_integrity_mismatch)
+    if (mapped && (!metadata || this._verified.get(url) === metadata)) {
+      return (await mapped)
+        ? { text: '', muted: false, policy: '', url }
+        : null;
+    }
     // and at each hop a redirect makes, before it is asked for
     const nextHop = this.host.csp.policies.length
       ? (to: string) => {
@@ -2880,6 +3014,7 @@ export class ScriptRunner {
     if (metadata && !integrityMatches(metadata, judged.text, !judged.muted)) {
       return null;
     }
+    if (metadata && module) this._verified.set(url, metadata);
     if (csp.destination === 'script' && this.host.csp.policies.length) {
       this.host.csp.reportHash(sent, judged.text, judged.muted);
     }

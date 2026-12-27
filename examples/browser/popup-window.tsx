@@ -96,7 +96,7 @@ export function PopupWindow(props: {
   // it opened at `about:blank`, which `<Html scripts>` made as `window.open`
   // was called, and goes where it was asked to as it is mounted
   useEffect(() => {
-    if (popup.url === 'about:blank') return;
+    if (/^about:blank(?:[?#]|$)/i.test(popup.url)) return;
     const form = popup.post;
     go(
       popup.url,

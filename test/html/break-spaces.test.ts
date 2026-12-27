@@ -237,6 +237,20 @@ metric(
   },
 );
 
+// An inline box with line metrics of its own, as TipTap's bold text is in a
+// system font, keeps a paragraph off the way `break-spaces` lays lines out,
+// and its spaces hang. Refused its narrowest for that, the paragraph was
+// probed a word a line, and Speedometer's TipTap never finished a step
+test("a break-spaces paragraph's narrowest is not probed for an inline box in it", async () => {
+  const before = minContentsExact();
+  await render(
+    '<table><tr><td style="white-space:break-spaces">' +
+      'a <b style="line-height:2">quiet</b> day</td></tr></table>',
+    200,
+  );
+  assert.ok(minContentsExact() > before, 'probed');
+});
+
 // a `break-spaces` block's narrowest is read off its lines, held to what a
 // probe of it finds: spaces take room and break after each, inline boxes
 // with no room of their own run through words, and a word `break-word` cut
@@ -266,7 +280,7 @@ test('a break-spaces block comes to what a probe finds, without one', async () =
     let source =
       '<style>body{margin:0;font:14px monospace}' +
       '.w{white-space:break-spaces;margin:0}' +
-      '.b{overflow-wrap:break-word}</style>';
+      '.b{overflow-wrap:break-word}.h strong{line-height:2}</style>';
     for (let p = 0; p < 8; p += 1) {
       let text = '';
       const n = 2 + Math.floor(random() * 18);
@@ -282,7 +296,13 @@ test('a break-spaces block comes to what a probe finds, without one', async () =
         const after = random();
         text += after < 0.05 ? '<br>' : after < 0.15 ? '    ' : ' ';
       }
-      const cls = random() < 0.5 ? 'w b' : 'w';
+      // and half have bold text with a line height of its own, whose lines
+      // are laid out with their spaces hung. Those end in a word: the
+      // spaces at their end are counted, as `break-spaces` has them, where
+      // a probe of the lines hangs them
+      const hung = random() < 0.5;
+      const cls = (random() < 0.5 ? 'w b' : 'w') + (hung ? ' h' : '');
+      if (hung) text = text.replace(/(?: |<br>)+$/, '');
       const width = 20 + Math.floor(random() * 200);
       ids.push(`i${p}`);
       const kind = Math.floor(random() * 5);

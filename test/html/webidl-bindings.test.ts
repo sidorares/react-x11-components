@@ -300,3 +300,37 @@ test('a buffer that can change size is a TypeError where an API takes a BufferSo
     `${'ok|ok|TypeError|TypeError|'.repeat(5)}15`,
   );
 });
+
+test("a media element's ranges are a TimeRanges, an interface a page cannot construct, whose members check what they are called on and with", async () => {
+  assert.equal(
+    await said(`
+      const tried = (f) => { try { return f(); } catch (e) { return e.name; } };
+      const v = document.createElement('video');
+      const r = v.buffered;
+      const out = [
+        r instanceof TimeRanges, Object.prototype.toString.call(r), r.length,
+        v.buffered === r, v.seekable instanceof TimeRanges, v.played instanceof TimeRanges,
+        tried(() => new TimeRanges()), TimeRanges.prototype.start.length,
+        tried(() => r.start(0)), tried(() => r.end()),
+        tried(() => TimeRanges.prototype.length),
+        Object.keys(r).length, 'start' in r,
+      ];
+      console.log('out', JSON.stringify(out));
+    `),
+    JSON.stringify([
+      true,
+      '[object TimeRanges]',
+      0,
+      false,
+      true,
+      true,
+      'TypeError',
+      1,
+      'IndexSizeError',
+      'TypeError',
+      'TypeError',
+      0,
+      true,
+    ]),
+  );
+});
