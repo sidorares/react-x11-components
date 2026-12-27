@@ -2321,6 +2321,13 @@ export function makeHtmlHandle(
     },
     textPointAt: (x: number, y: number) =>
       nodeRef.current?.textPointAt(x, y) ?? null,
+    viewNode: () => nodeRef.current,
+    startsFrom: (views) =>
+      nodeRef.current?.startsFrom(
+        views.flatMap(
+          (view) => (view as Partial<HandleInternals>).viewNode?.() ?? [],
+        ),
+      ),
     controlIndexAt: (element: Element, x: number, y: number) =>
       nodeRef.current?.interactive?.controlIndexAt(element, x, y) ??
       nodeRef.current?.fieldIndexAt(element, x, y) ??
@@ -2518,6 +2525,7 @@ export function makeHtmlHandle(
     ) => nodeRef.current?.parserWrite(script, markup, run) ?? false,
     parserResume: (script: Element) => nodeRef.current?.parserResume(script),
     loadHeldAgain: () => nodeRef.current?.loadHeldAgain() ?? false,
+    loadSoon: () => nodeRef.current?.loadSoon(),
     parserMade: () => nodeRef.current?.parserMade() ?? [],
     parserReplaced: () => nodeRef.current?.parserReplaced() ?? [],
     controlValue: (element: Element) =>

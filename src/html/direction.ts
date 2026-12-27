@@ -113,6 +113,19 @@ export function visualOrder(
   return order;
 }
 
+/** The levels of a paragraph and the base one they are in, `auto` as its
+ *  first strong letter says. */
+export function paragraphLevels(
+  text: string,
+  direction: 'ltr' | 'rtl' | 'auto',
+): { levels: Uint8Array; base: number } {
+  const found = bidiJs().getEmbeddingLevels(
+    bidiText(text),
+    direction === 'auto' ? undefined : direction,
+  );
+  return { levels: found.levels, base: found.paragraphs[0]?.level ?? 0 };
+}
+
 type Direction = 'ltr' | 'rtl';
 
 /** What a text's first strong letter makes of a direction, null for none. */
