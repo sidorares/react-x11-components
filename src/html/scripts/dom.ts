@@ -69684,7 +69684,7 @@ export function installDom(
    *  was taken out put back between the siblings it was taken from, an
    *  attribute and a text as they were. A record the page has since made
    *  untrue is passed over. */
-  const putBack = (records: Any[]): void => {
+  const putBack = (records: Any[], host: Any): void => {
     for (let i = records.length - 1; i >= 0; i -= 1) {
       const [type, targetId, added, removed, prev, next, name, old] =
         records[i];
@@ -69693,7 +69693,12 @@ export function installDom(
         if (type === 'childList') {
           for (const id of added) {
             const node = wrap(id);
-            if (node.parentNode === target) target.removeChild(node);
+            // wherever in the host the page has moved it since (WPT's
+            // undo-insertparagraph-after-moving-split-nodes)
+            const parent = node.parentNode;
+            if (parent && (parent === target || host.contains(parent))) {
+              parent.removeChild(node);
+            }
           }
           const after = wrap(next);
           const before = wrap(prev);
@@ -69740,7 +69745,7 @@ export function installDom(
       return true;
     }
     from.pop();
-    const records = observed(step.host, () => putBack(step.records));
+    const records = observed(step.host, () => putBack(step.records, step.host));
     selectPoints(name === 'undo' ? step.before : step.after, step.host);
     if (records.length) {
       to.push({
@@ -70455,13 +70460,29 @@ export function installDom(
     }
     const host = editingHostOf(target);
     if (!host) return false;
+    // Space on a button or a summary that has the focus is its press, as it
+    // is on one that cannot be edited: only where the focus is in the host
+    // around it is it a letter of the label (WPT's typing-space-in-editable-
+    // button and -summary)
+    if (
+      key === ' ' &&
+      !chord &&
+      (target.localName === 'button' ||
+        (target.localName === 'summary' &&
+          target.parentNode?.localName === 'details' &&
+          target.parentNode.querySelector(':scope > summary') === target))
+    ) {
+      return false;
+    }
     if (caretKey(host, key, e)) return true;
     const undoing = historyChord(e);
     if (undoing) return undoOrRedo(undoing, true) || true;
     // a chord deletes a word from a caret, and what is selected as a key
     // does
     if (chord && key !== 'Backspace' && key !== 'Delete') return false;
-    const word = chord && !!editRange(host)?.collapsed;
+    // and Option does on a Mac, where it moves the caret by one (`caretKey`)
+    const byWord = chord || (platform === 'MacIntel' && e.altKey);
+    const word = byWord && !!editRange(host)?.collapsed;
     if (key === 'Backspace') {
       edit(host, word ? 'deleteWordBackward' : 'deleteContentBackward', null);
     } else if (key === 'Delete') {
@@ -70500,7 +70521,17 @@ export function installDom(
     const host = editingHostOf(target);
     if (!host) return;
     host.focus();
-    const at = editDocument.caretPositionFromPoint(x, y);
+    // an element with nothing in it, which only its padding or its size
+    // shows, takes the caret itself: no text is there to be nearest (WPT's
+    // empty-elements-insertion-padding)
+    const empty =
+      target !== host &&
+      target.isContentEditable &&
+      !target.firstChild &&
+      !EDIT_ATOMS.has(target.localName);
+    const at = empty
+      ? { offsetNode: target, offset: 0 }
+      : editDocument.caretPositionFromPoint(x, y);
     if (!at || !host.contains(at.offsetNode)) {
       editRange(host);
       return;
