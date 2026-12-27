@@ -172,8 +172,8 @@ const moduleApi = await nodeModule<{
 }>('module');
 
 /** The encoder, required the first time a page asks for a JPEG: `jpeg-js`
- *  is ntk's decoder already, and this package's dependency for its
- *  encoder, which no page that asks for a PNG loads. */
+ *  is this package's dependency for its encoder alone, which no page that
+ *  asks for a PNG loads. */
 let jpegEncode: JpegEncode | null | undefined;
 
 /**

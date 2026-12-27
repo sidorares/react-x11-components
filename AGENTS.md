@@ -1878,8 +1878,9 @@ least width. `text-wrap: pretty` reads the places a line may break from it
 decodes its tables as it is imported, which no bundler can drop, so only
 `<Html>`'s layout imports it, and this package's `sideEffects: false` drops
 it with that layout from an app that renders no `<Html>`. `jpeg-js` is the
-seventh: ntk decodes JPEG with it, and a canvas is had as a JPEG with its
-encoder (`encodeJpeg`), required the first time a page asks for one.
+seventh, and since ntk 8.33.1, whose JPEG decoder is its own, this package's
+alone to justify: a canvas is had as a JPEG with its encoder (`encodeJpeg`),
+required the first time a page asks for one.
 
 What is still written out, and why the line falls there: the **CSS parser**
 (postcss is a tooling parser — positions, comments and raws, none of which
