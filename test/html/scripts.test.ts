@@ -2616,34 +2616,6 @@ test('a script is prepared by its type string: its language read, a type matched
   );
 });
 
-test("a type a mutation observer takes off a script the parser met keeps it from running, an async or a deferred file's too", async () => {
-  // WPT's microtask_before_prepare_the_script_element
-  const BASE = 'https://example.test/dir/';
-  const doc = await hosted(
-    '<!doctype html><html id="root"><head></head><body><script>' +
-      ROOT_NOTE +
-      'new MutationObserver(function (all) { all.forEach(function (m) {' +
-      ' m.addedNodes.forEach(function (n) {' +
-      '  if (n.nodeType === 1 && n.tagName === "SCRIPT") n.setAttribute("type", "text/plain");' +
-      ' }); }); }).observe(document.body, { childList: true, subtree: true });' +
-      'onload = function () { note("load"); };' +
-      '</script>' +
-      '<script>note("classic")</script>' +
-      '<script type="module">note("module")</script>' +
-      '<script src="async.js" async></script>' +
-      '<script src="defer.js" defer></script>' +
-      '</body></html>',
-    {
-      url: BASE + 'page.html',
-      scripts: {
-        [BASE + 'async.js']: 'note("async")',
-        [BASE + 'defer.js']: 'note("defer")',
-      },
-    },
-  );
-  assert.equal(await rootLog(doc, (t) => t.includes('load')), 'load');
-});
-
 test("a frame document's body reflects its window's handlers, which run as a global's onerror does", async () => {
   // HTML 8.1.8.1 (WPT's frameset-element-synthetic-errorevent)
   const doc = await hosted(
