@@ -17086,13 +17086,13 @@ function paintStackedBox(
   // push, around what it holds
   const out = escapedFrom(box, between);
   if (out === between.length) {
-    underClips(ctx, box, options, between, () =>
+    underClips(ctx, box, options, around, between, () =>
       paintPositioned(ctx, box, options),
     );
     return;
   }
   const inner = { ...options, within: { box, clips: between.slice(out) } };
-  underClips(ctx, box, options, between.slice(0, out), () =>
+  underClips(ctx, box, options, around, between.slice(0, out), () =>
     paintPositioned(ctx, box, inner),
   );
 }
@@ -17103,6 +17103,9 @@ function underClips(
   ctx: PaintContext,
   box: Box,
   options: PaintOptions,
+  /** Where the document has the boxes that clip it, though the box is drawn
+   *  at the viewport. */
+  around: PaintOptions,
   between: readonly Box[],
   paint: () => void,
 ): void {
