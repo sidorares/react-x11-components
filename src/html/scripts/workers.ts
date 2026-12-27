@@ -47,6 +47,9 @@ import type { HtmlWebTransport } from '../transport.js';
 import { TransportRelay } from './transport-relay.js';
 import type { TransportAsk, TransportTell } from './transport-relay.js';
 import { SocketRelay } from './socket-relay.js';
+import { MLRelay, mlInit } from './ml-relay.js';
+import type { MLAsk, MLInit, MLTell } from './ml-relay.js';
+import type { HtmlWebNN } from '../webnn.js';
 import type { SocketAsk, SocketTell } from './socket-relay.js';
 import type { HtmlWebSocket } from '../socket.js';
 import type { HtmlGLContext, HtmlGLOptions, HtmlWebGL } from '../webgl.js';
@@ -107,6 +110,9 @@ export interface PageWorkersSeams {
   /** What a worker's WebGL contexts draw through: the page's own seam, read
    *  as each context opens. */
   readonly webgl?: HtmlWebGL;
+  /** What a worker's WebNN runs its graphs on: the page's own engine, read as
+   *  each context is made. */
+  readonly webnn?: HtmlWebNN;
   /** The page's text engine, which a worker's canvases set their text in:
    *  asked as each string is drawn or measured. */
   canvasText?(): CanvasText | null;
@@ -194,6 +200,8 @@ export interface WorkerThreadData {
    *  on (`gpuWebGL`): its contexts then draw here, where the page's thread
    *  is not held up by a glass panel's frames. */
   gpu: boolean;
+  /** What the page's WebNN engine runs, or null where it has none. */
+  webnn: MLInit | null;
   /** The lock every thread takes its turns at the GPU by (`useGpuLock`). */
   gpuLock: SharedArrayBuffer;
   /** One word: the frames this thread shipped that the page has not taken. */
@@ -273,6 +281,7 @@ export type FromWorker =
     }
   | TransportAsk
   | SocketAsk
+  | MLAsk
   | ChannelRelay;
 
 /** What this side tells the thread. A message has the shared memory its text
@@ -325,6 +334,7 @@ export type ToWorker =
     }
   | TransportTell
   | SocketTell
+  | MLTell
   | ChannelRelay;
 
 const threadSource = threadEntry(
@@ -430,6 +440,7 @@ interface Running {
   transports: TransportRelay | null;
   /** Its WebSockets, made the first time it opens one. */
   sockets: SocketRelay | null;
+  ml: MLRelay | null;
   /** Its notifications that are showing. */
   shown: Map<number, HtmlShownNotification | null>;
   /** Its pressure connections, by its number for each. */
@@ -821,6 +832,7 @@ export class PageWorkers implements PageWorkersLike {
       databases: databases && { blobs: !!databases.blobs },
       notifies: !!this._seams.notifications,
       gpu: !!this._seams.webgl,
+      webnn: mlInit(this._seams.webnn),
       gpuLock: gpuLockBuffer(),
       gpuInflight,
       born: performance.timeOrigin + performance.now(),
@@ -844,6 +856,7 @@ export class PageWorkers implements PageWorkersLike {
       text: null,
       transports: null,
       sockets: null,
+      ml: null,
       nested: null,
       lockClients: new Map(),
       channels: new Map(),
@@ -887,6 +900,7 @@ export class PageWorkers implements PageWorkersLike {
       this._ending.delete(running);
       running.transports?.dispose();
       running.sockets?.dispose();
+      running.ml?.dispose();
       port1.close();
     });
     if (this._background) thread.unref();
@@ -1150,6 +1164,7 @@ export class PageWorkers implements PageWorkersLike {
     running.channels.clear();
     running.transports?.dispose();
     running.sockets?.dispose();
+    running.ml?.dispose();
     for (const shown of running.shown.values()) closeNotification(shown);
     for (const stop of running.pressure.values()) stop();
     running.pressure.clear();
@@ -1206,8 +1221,9 @@ export class PageWorkers implements PageWorkersLike {
             memory: besideText(message),
           } satisfies ToWorker);
         },
-        frozen: () => this._kept,
-        evict: () => this._seams.letGo(),
+        // none of `frozen` here: what is posted while its page is kept waits
+        // for the thread to go on, and lets go of no page (Chrome, Firefox
+        // and Safari, WPT's broadcastchannel/dedicatedworker)
       };
       running.channels.set(m.id, { key, end });
       openChannel(key, end);
@@ -1844,6 +1860,18 @@ export class PageWorkers implements PageWorkersLike {
           },
         );
         running.sockets.heard(m);
+        return;
+      case 'ml':
+        // a graph of its WebNN's, on the page's own engine
+        running.ml ??= new MLRelay(
+          () => this._seams.webnn,
+          (tell) => {
+            if (this._running.get(id) === running) {
+              running.thread.postMessage(tell);
+            }
+          },
+        );
+        running.ml.heard(m);
         return;
       case 'fetch': {
         const controller = new AbortController();

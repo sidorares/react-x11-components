@@ -282,6 +282,7 @@ async function scene(
           : null;
       },
       scripts,
+      onLink: (href: string) => void logs.push(`link: ${href}`),
       style: { flexGrow: 1 },
     });
   }
@@ -824,6 +825,32 @@ test('noopener and noreferrer open a tab, and hand nothing back', async () => {
   assert.deepEqual(s.tabs, [`${APP}a`, `${APP}b`]);
 });
 
+test("a window a link opens is asked for under the link's own referrer policy", async () => {
+  // HTML 4.6.4: one of the page's group, whose host reads its sender
+  const s = await scene(
+    pressed(`
+      ['', 'referrerpolicy="origin"', 'referrerpolicy="no-referrer"'].forEach(function (said, i) {
+        document.body.insertAdjacentHTML('beforeend',
+          '<a target="_blank" rel="opener" ' + said + ' href="${APP}w' + i + '"></a>');
+        document.body.lastElementChild.click();
+      });
+      console.log('done');
+    `),
+    {},
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  await s.until('done');
+  assert.deepEqual(
+    s.popups.map((p) => [p.source?.referrer ?? null, p.source?.referrerPolicy]),
+    [
+      [APP, ''],
+      [APP, 'origin'],
+      [null, ''],
+    ],
+  );
+});
+
 test('an invalid address throws, as HTML has it', async () => {
   const s = await scene(
     pressed(`
@@ -896,6 +923,33 @@ test('a link whose target holds a newline and a < opens a tab with no name, as _
   await s.when(() => s.tabs.length > 0, 'no tab opened');
   assert.deepEqual(s.tabs, [`${APP}a`]);
   assert.equal(s.popups.length, 0);
+});
+
+test('a link whose address is no URL sends its window nowhere, and its document stays', async () => {
+  // WPT's navigate-to-unparseable-url: the host was handed an address
+  // no network can load, and the runner's window showed an error page
+  const s = await scene(
+    pressed(`
+      const w = window.open('${APP}one');
+      w.onload = () => {
+        w.onpagehide = () => console.log('left');
+        const a = w.document.createElement('a');
+        a.href = '${APP.slice(0, -1)}:notaport/two';
+        w.document.body.append(a);
+        a.click();
+        console.log('clicked', a.href);
+        setTimeout(() => console.log('stayed', w.location.href), 100);
+      };
+    `),
+    { [`${APP}one`]: page('') },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  assert.equal(await s.until('stayed'), `${APP}one`);
+  assert.ok(
+    !s.logs.some((l) => l.startsWith('link: ') || l.includes('left')),
+    s.logs.join('\n'),
+  );
 });
 
 test('the host hears focus, and closing it by hand tells the opener', async () => {

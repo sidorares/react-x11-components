@@ -1587,6 +1587,7 @@ since this component navigates nowhere by itself:
 | `visibility`     | none: always shown        | Whether the page's window is hidden (`HtmlVisibility`): what `document.visibilityState` answers, and a view transition under way is skipped as it is hidden.                        |
 | `webgl`          | none: draws nothing       | What a page's WebGL contexts draw through (`HtmlWebGL`). `await gpuWebGL()` is one, on the GPU through x11-dri. See below.                                                          |
 | `webgpu`         | none: no `navigator.gpu`  | What a page's `navigator.gpu` runs on: an object shaped like WebGPU's `GPU` (`HtmlWebGPU`). `await dawnWebGPU()` is one, Dawn's own `webgpu` package. See below.                    |
+| `webnn`          | none: no `navigator.ml`   | What a page's `navigator.ml` (WebNN) runs its graphs on: an engine of graphs, handed checked ones and tensors as bytes (`HtmlWebNN`). See below.                                    |
 | `preludes`       | none                      | Scripts run in each new document's realm before any of its own, at its global scope, in order — `Page.addScriptToEvaluateOnNewDocument`'s. A top-level document's, not its frames'. |
 | `cookies`        | none: no cookies          | What `document.cookie`, `navigator.cookieEnabled` and `cookieStore` read and write (`HtmlDocumentCookies`): a `CookieJar`, the one the network sends with. See below.               |
 | `storage`        | memory, per process       | Where `localStorage`, `sessionStorage`, IndexedDB and `caches` are kept (`HtmlStorage`). `HtmlProfile`'s keeps them on disk, shared by every process that opens it. See below.      |
@@ -4708,6 +4709,9 @@ history, as a tab's, and keeps its `opener` across them.
 answers null. A `target` that is a name, or `_blank` with `rel=opener`, has an
 opener, so `<a target=side>` opens a window as `window.open(url, 'side')` does,
 and a form's `target` carries its POST there (`navigate`'s third argument).
+A link's own `referrerpolicy`, and its `rel=noreferrer`, is the policy of the
+`source` the host is handed, for a tab, for a window it opens and for one its
+`target` names.
 
 **A name finds the window it names**: this window, `_parent`, `_top`, a frame of
 the document or of one around it of its origin, then any window of its group, by
@@ -5939,6 +5943,24 @@ A first `speak()` with no user activation behind the page is refused with a `not
 `SpeechRecognition`, its events, `SpeechGrammarList` and `SpeechRecognitionPhrase` are a secure window's.
 There is no recognizer: `start()` ends in an `error` event of `service-not-allowed`, then `end`.
 `available()` answers `unavailable` once its language tags are tags, and `install()` false, where the `install-on-device-speech-recognition` policy lets a document ask.
+
+### Neural networks (WebNN)
+
+`navigator.ml` is there where the host hands it an engine, `scripts.webnn`, in a window and in dedicated, shared and service workers of a secure context.
+With none a page has no `navigator.ml` and none of its interfaces, as in Firefox and Safari: a library that uses WebNN tests for it and runs the model in WebAssembly instead, which a `createContext()` that always failed would not send it to as surely.
+
+- **The interfaces** are `ML`, `MLContext`, `MLGraphBuilder` with every operation of the specification, `MLOperand`, `MLGraph` and `MLTensor`, over the ten data types of it the engine says it runs. `opSupportLimits()` is worked out from what the engine says (`HtmlWebNN.support`): its data types, ranks, largest tensor, and the types it lacks for an operation.
+- **Every graph is validated where the page builds it**, with the operation and its `label` in the message, and once more on the host before the engine sees it.
+- **What happens to a context's tensors happens in order**: a write, a dispatch, a read and a build each start when what was asked before them is done, and the page's thread waits for none of it.
+- **Memory is counted.** A document's tensors and constants come out of `HtmlWebNN.maxMemory`, two gigabytes by default, and so do a graph's operands at any one moment of its run; past that `createTensor()` and `build()` reject.
+- **`accelerated` answers what the engine is**, not what was asked for, and `powerPreference` is handed to it as the preference it is.
+- **The Permissions Policy feature** is `webnn`, `'self'` by default.
+- **A worker's graphs** run on the engine of the process the page is in, its bytes carried across its thread.
+
+Where the specification's text and its tests part, a page gets what the tests and Chromium have.
+A fraction cast to an integer loses its fraction, a stride or a dilation larger than what it steps over is refused, a bigint is no floating-point number, two inputs of one name are refused as the graph is built, and a tensor that was destroyed is an `InvalidStateError`.
+
+Not here: a context made of a `GPUDevice` and a tensor exported to one, which are refused with `NotSupportedError`, and `MLGraph.devices`, which is in the tests and not in the specification's IDL.
 
 ### Hardware there is none of
 
@@ -7188,9 +7210,10 @@ in the order Chromium has it, which is what WPT holds a browser to:
   [Scroll containers](#scroll-containers)): the page hears `pointercancel`,
   then `pointerout` and `pointerleave`, and nothing more of it, no `click`
   among it.
-  One that goes as far and pans nothing, for `touch-action` or for want of
-  anything to scroll that way, is the page's to its `pointerup`, and is no
-  tap: no mouse's events and no `click` follow.
+  One `touch-action` keeps from panning is the page's to its `pointerup`,
+  and is no tap: no mouse's events and no `click` follow.
+  One that goes a way nothing can scroll has its pointer cancelled all the
+  same, as in every engine, and its `touchmove`s and `touchend` told.
   A tap clicks what is under the finger as it ends.
 - A finger is told as Touch Events too, each after the pointer's event it
   goes with, as Chromium orders them: `touchstart` after `pointerdown`,
@@ -9257,6 +9280,8 @@ over the content box, once they are in — the document is laid out again as
 they arrive — and an SVG image what it fills, where its fill's alpha is; a
 linear or a radial gradient is worked out a pixel at a time from its line or
 its rings.
+An image is asked for by CORS, as in a browser, and lines go round the margin
+box of one of another origin that does not let the page have it.
 Only lines go around it: another float and a box with a formatting context of
 its own keep to the margin box.
 Not yet: a float in a vertical writing mode, which keeps its margin box, and
@@ -13090,6 +13115,8 @@ surface keeps its finger; its zooms are nothing here, so `manipulation` is
 `auto`.
 The way the finger set off decides: one that set off across what pans down
 alone pans nothing until it lifts.
+`pan-left`, `pan-right`, `pan-up` and `pan-down` say the way it may set off,
+and it may come back from there.
 A range keeps a finger along it, which drags its thumb, and a scroll bar is
 the mouse's: a finger on one pans what the bar is drawn over. Let go while it moves — its speed read across the last tenth of a
 second, as a browser's velocity tracker reads it — it flings on in the
@@ -13250,7 +13277,9 @@ a page's `::-webkit-scrollbar` at `display: none` — or the vertical one at
 `width: 0`, the horizontal at `height: 0` — which is how carousels hide
 theirs; `scrollbar-color`'s thumb colour is the thumb's. A drag of the
 thumb scrolls, and a press on its track pages toward the press; neither is
-a click, a link followed or an event of the page's. The bars are drawn at
+a click or a link followed, and the page hears the press and its release at
+the scroller, which is what `elementFromPoint` answers there, as in every
+browser. The bars are drawn at
 their container's place in the paint order, as Chrome draws them, cut by the
 boxes that clip it: over what it scrolls and the positioned boxes it holds,
 and under what is painted after it, a box positioned over its edge among it.
@@ -13404,6 +13433,7 @@ gutter it always keeps (`scrollbar-gutter: stable`), as in Chrome, and count
 one that comes and goes.
 `getComputedStyle(el).width` counts the box's bar, as in Firefox, so a page
 that writes back what it read keeps the box as it was.
+A `ResizeObserver` is told of the content box the bar leaves.
 A page laid out in a browser on Linux or Windows is laid out so; one on a Mac
 with a trackpad has overlay bars, which is why they are the default here.
 

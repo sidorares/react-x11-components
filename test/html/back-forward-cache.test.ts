@@ -1359,6 +1359,38 @@ test('a kept document with a BroadcastChannel is let go as another posts to it, 
   assert.ok(!doc.logs.includes('a heard 1'), doc.logs.join('\n'));
 });
 
+test(
+  "what is posted to a kept document's worker keeps the document, and the worker hears it once the document is shown again",
+  { timeout: 60_000 },
+  async (t) => {
+    // WPT's back-forward-cache/broadcastchannel/dedicatedworker
+    const worker =
+      'var c = new BroadcastChannel("news"); c.onmessage = function (e) { postMessage("heard " + e.data); }; postMessage("open");';
+    const doc = await tab(
+      {
+        'a.html': page(
+          'a',
+          `var w = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(worker)}], { type: "text/javascript" })));` +
+            'w.onmessage = function (e) { say("worker " + e.data); };',
+        ),
+        'b.html': page('b'),
+      },
+      `${SITE}a.html`,
+      3,
+    );
+    await whenever(t, () => doc.logs.includes('a worker open'));
+    doc.run('location.href = "b.html";');
+    await until(doc, 'b pageshow false 1');
+    doc.run('new BroadcastChannel("news").postMessage(1);');
+    await settle();
+    assert.equal(doc.session.kept.length, 1);
+    assert.ok(!doc.logs.includes('a worker heard 1'), doc.logs.join('\n'));
+    doc.run('history.back();');
+    await until(doc, 'a pageshow true 1');
+    await whenever(t, () => doc.logs.includes('a worker heard 1'));
+  },
+);
+
 test('a kept document holding a lock stays kept where another asks for a lock of another name', async () => {
   const doc = await tab(
     {
