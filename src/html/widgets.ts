@@ -228,6 +228,12 @@ export interface Forms {
    * change to the document.
    */
   focused(el: Element, on: boolean): void;
+  /** `el` took the focus with no widget or stop mounted yet to hold it: told
+   *  as `focused` tells it, and owed before the page hears, whose listeners
+   *  find it is the document's `activeElement` and may let it go. It is what
+   *  `owed` answers until something takes it, or the focus goes elsewhere.
+   *  Whether it still is once they have run. */
+  focusedOwed(el: Element): boolean;
   /** What has the document's focus loses it now, told at once where a blur
    *  is told a microtask later: core's focus went to what is no element of
    *  the document's, as a modal dialog with nothing to focus gives it to
@@ -237,16 +243,12 @@ export interface Forms {
    *  no event says so (HTML's removing steps): what still holds it lets go
    *  quietly, so a focus given to it again is a focus. */
   forget(el: Element): void;
-  /** The page has been told `el` has the focus, and nothing of the
-   *  document's is there yet to take it: what `owed` answers until something
-   *  does, or the focus goes elsewhere. */
-  owe(el: Element): void;
   /** What the page has been told has the focus that nothing has taken yet,
    *  or null: `activeElement`, and what the next render hands on. */
   owed(): Element | null;
   /** What had the focus lost what took it for it — its stop or its widget
    *  went, as one disabled, hidden or no longer focusable does — and the
-   *  focus is owed to it as `owe` owes it, until the rendering update's
+   *  focus is owed to it as `focusedOwed` owes it, until the rendering update's
    *  focus fixup asks (`lost`, HTML 8.1.7.3): the page has it focused till
    *  then, as a browser's does. */
   lose(el: Element): void;
@@ -337,7 +339,7 @@ export interface Forms {
 
 /** How far a press may travel and still be a click — `useLinkClicks`'s
  *  rule, so a link and a button in one document agree about it. */
-const CLICK_SLOP = 4;
+export const CLICK_SLOP = 4;
 
 /** Whether core's window has a node focused, where the element is in one:
  *  its event manager is on its `root`, which core's declarations leave out. */
@@ -594,7 +596,7 @@ export function useForms(options: FormsOptions): Forms {
   const pageSelected = React.useRef<Element | null>(null);
   const holder = React.useRef<Element | null>(null);
   // What a script focused before a widget or a stop was there to take it,
-  // which may be a good while on a page still loading (`owe`). The page was
+  // which may be a good while on a page still loading (`focusedOwed`). The page was
   // told it has the focus and goes by that: Monaco, believing it, asks for
   // nothing when it is pressed, so a focus let go of here was never had.
   const owedTo = React.useRef<Element | null>(null);
@@ -641,12 +643,13 @@ export function useForms(options: FormsOptions): Forms {
     const caret = had.direction === 'backward' ? had.start : had.end;
     return now.start === caret && now.end === caret ? had : null;
   };
-  const focused = (el: Element, on: boolean) => {
+  const focused = (el: Element, on: boolean, owing = false) => {
     if (on) {
       const first = !SELECTED_IN.has(el);
       SELECTED_IN.add(el);
       blurred.current = null;
-      owedTo.current = null;
+      owedTo.current = owing ? el : null;
+      if (owing) lostTo.current = null;
       const was = holder.current;
       holder.current = el;
       // what accepts typing shows however it took the focus (Selectors 4,
@@ -1704,16 +1707,16 @@ export function useForms(options: FormsOptions): Forms {
     listKey,
     pickFiles,
     setFiles,
-    focused,
+    focused: (el, on) => focused(el, on),
+    focusedOwed: (el) => {
+      focused(el, true, true);
+      return owedTo.current === el;
+    },
     letGo,
     forget: (el) => {
       if (holder.current === el) holder.current = null;
       if (blurred.current === el) blurred.current = null;
       if (owedTo.current === el) owedTo.current = null;
-    },
-    owe: (el) => {
-      owedTo.current = el;
-      lostTo.current = null;
     },
     lose: (el) => {
       owedTo.current = el;

@@ -145,7 +145,7 @@ import {
 } from './spacing-trim.js';
 import type { TrimLanguage } from './spacing-trim.js';
 import { MATH_BASELINES, mathml } from './math-boxes.js';
-import { LEGEND_PLACE, legendsPlaced, renderedLegend } from './fieldset.js';
+import { legendPlacedIn, renderedLegend } from './fieldset.js';
 import type { BreakAt, BreakRule } from './word-break.js';
 import type { PrettySetting } from './pretty.js';
 
@@ -6859,8 +6859,12 @@ function flexBaseline(box: Box, last = false): number | null {
   }
   const items: Box[] = [];
   let reordered = false;
+  // a fieldset's rendered legend is no item of it (`legendPlacedIn`): by a
+  // legend after its content, one aligned by its last baseline stood by the
+  // legend's line (WPT's css-inline baseline-source-last-002)
+  const legend = legendPlacedIn(box);
   for (const child of box.children) {
-    if (child.outOfFlow || child.isFloat) continue;
+    if (child.outOfFlow || child.isFloat || child === legend) continue;
     if (child.kind === 'text' || child.kind === 'break') continue;
     if (child.style.order !== 0) reordered = true;
     items.push(child);
@@ -7127,7 +7131,7 @@ function alignmentLast(box: Box): number | null {
   // by the legend's line (WPT's css-flexbox flex-align-baseline-fieldset-001).
   // One no layout placed so, in a vertical flow, is in the flow after the
   // content (`legendToPlace`), and its line is the last
-  const legend = legendsPlaced.any ? LEGEND_PLACE.get(box)?.legend : undefined;
+  const legend = legendPlacedIn(box);
   for (let i = box.children.length - 1; i >= 0; i -= 1) {
     const child = box.children[i];
     if (child === legend) continue;

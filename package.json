@@ -250,6 +250,7 @@
     "jxl-oxide-wasm": ">=0.12.6 <0.13.0",
     "node-pty": "^1.0.0",
     "ondine": ">=0.0.3 <0.1.0",
+    "onnxruntime-node": ">=1.31.1 <2.0.0",
     "quico": ">=0.8.0 <0.11.0",
     "react": "^19.0.0",
     "react-x11": "^3.16.1",
@@ -282,6 +283,9 @@
       "optional": true
     },
     "ondine": {
+      "optional": true
+    },
+    "onnxruntime-node": {
       "optional": true
     },
     "quico": {

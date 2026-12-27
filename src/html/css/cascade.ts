@@ -2952,8 +2952,11 @@ function namespacedAttribute(inside: string): (el: Element) => boolean {
     }
     // and those `attribs` cannot hold, which only a selector in a namespace,
     // or of any, can reach (`EXTRA_ATTRIBUTES`)
+    // under its name as it was set, which on an HTML element the selector's
+    // in lower case has to be
     for (const x of EXTRA_ATTRIBUTES.get(el) ?? []) {
-      if (x.name.slice(x.name.indexOf(':') + 1) !== name) continue;
+      const local = x.name.slice(x.name.indexOf(':') + 1);
+      if (local !== (folded ? lower : name)) continue;
       if (namespace !== null && x.ns !== namespace) continue;
       held = x.value;
       if (test(el)) return true;
@@ -7413,6 +7416,12 @@ export class Cascade {
   /** …and which test the focus. */
   get focusPseudo(): 0 | 1 | 2 {
     return this._pseudoRules('focusSensitive');
+  }
+
+  /** Whether a rule for an element is under `@container`: a layout may
+   *  have one styled again in the update it is in. */
+  get queriesContainers(): boolean {
+    return this._index.containerSensitive;
   }
 
   /** …and which are under `@container`, for a scroll that turns a
@@ -14592,7 +14601,9 @@ export class Cascade {
           el !== root &&
           (presentedMotion(el) !== null ||
             (!!inline &&
-              (INLINE_MOTION.test(inline) || INLINE_MASK.test(inline))) ||
+              (INLINE_MOTION.test(inline) ||
+                INLINE_MASK.test(inline) ||
+                INLINE_FONT.test(inline))) ||
             clipsToShape(el) ||
             !!scripts?.has(el));
         // a family of the document's, which `SvgView` would hand the text
@@ -16904,7 +16915,9 @@ export function drawingVars(
     if (
       el !== root &&
       style &&
-      (INLINE_MOTION.test(style) || INLINE_MASK.test(style))
+      (INLINE_MOTION.test(style) ||
+        INLINE_MASK.test(style) ||
+        INLINE_FONT.test(style))
     ) {
       return true;
     }
@@ -16955,6 +16968,10 @@ function shapeClipAttribute(el: Element): string | undefined {
     ? svgAttributeLengths(attr)
     : undefined;
 }
+
+/** A `font` in a `style` attribute, a shorthand `SvgView` reads no part of:
+ *  a chart's `<g style="font: 10px sans-serif">` was set at 16px. */
+const INLINE_FONT = /(?:^|[;\s])font\s*:/i;
 
 /** What a drawing's element, or one in the copy a `<use>` makes, would
  *  inherit of a property: the nearest value around it, as the rules (`of`,

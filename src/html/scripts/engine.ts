@@ -89,6 +89,8 @@ import { installPressure } from './pressure.js';
 import { installCredentials } from './credentials.js';
 import { installPayment } from './payment.js';
 import { installSpeech } from './speech.js';
+import { installWebNN } from './webnn.js';
+import { webnnOperations } from './webnn-ops.js';
 import { installMediaRecorder } from './mediarecorder.js';
 import { installCsp } from './csp-page.js';
 import { installWorklets } from './worklets.js';
@@ -346,6 +348,9 @@ interface PageModule {
   readonly status: string;
   /** What it failed with, once its `status` is `errored`. */
   readonly error?: unknown;
+  /** Whether it, or a module it imports, has a top-level `await`: Node 24.9
+   *  and later say so. */
+  hasAsyncGraph?(): boolean;
   /** What `import()` hands a page: its exports. */
   readonly namespace: object;
   link(
@@ -548,13 +553,15 @@ const INSTALL = `(function () {
   const credentials = (${installCredentials.toString()});
   const payment = (${installPayment.toString()});
   const speech = (${installSpeech.toString()});
+  const webnn = (${installWebNN.toString()});
+  const webnnOps = (${webnnOperations.toString()});
   const bridge = globalThis.__bridge;
   const named = globalThis.__named === true;
   const worker = globalThis.__worker === true;
   delete globalThis.__bridge;
   delete globalThis.__named;
   delete globalThis.__worker;
-  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, sensors, pressure, mediaRecorder, credentials, payment, speech, named, worker, stackNatives);
+  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, sensors, pressure, mediaRecorder, credentials, payment, speech, webnn, webnnOps, named, worker, stackNatives);
 })()`;
 
 /**
@@ -1281,7 +1288,14 @@ export class ScriptEngine {
       return done('failed');
     }
     if (this._disposed) return done('failed');
-    return done(this._evaluate(root) ? 'ran' : 'failed');
+    const ran = this._evaluate(root);
+    // a worker's that threw, or that waits at a top-level `await`, where the
+    // runtime can say so: a service worker with either is not started
+    // (Service Workers 1, "Run Service Worker", step 14)
+    if (quiet && (root.status === 'errored' || root.hasAsyncGraph?.())) {
+      return done('failed');
+    }
+    return done(ran ? 'ran' : 'failed');
   }
 
   /** Inline modules compiled as they were prepared (`prepareInline`), by

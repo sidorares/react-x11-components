@@ -813,6 +813,28 @@ const PLAYER_PAGE =
 const events = (doc: { text(id: string): string }) =>
   JSON.parse(doc.text('out') || '[]') as unknown[][];
 
+for (const [late, ready] of [
+  [0.1, 4],
+  [0.8, 4],
+  [3, 1],
+]) {
+  scriptedTest(
+    `a stream whose video starts ${late}s in ${ready > 1 ? 'plays from 0, where it waited for good' : 'has nothing to play at 0'}`,
+    async () => {
+      const doc = await mount(PLAYER_PAGE, {
+        ...FILES,
+        'v-init': fmp4Init({ ...VIDEO, delay: 15360 * late }),
+      });
+      await until(() => events(doc).some((e) => e[0] === 'appended'));
+      await doc.exec('log(["is", v.readyState, v.buffered.start(0)]);');
+      const [, state, start] = events(doc).at(-1)!;
+      assert.ok(Math.abs(Number(start) - late) < 0.05, `${start}`);
+      assert.equal(state, ready);
+      if (ready > 1) await until(() => doc.players.players.length > 0);
+    },
+  );
+}
+
 scriptedTest(
   "a page's MediaSource of H.264 and AAC is handed to the player as it is appended, a playlist over loopback of what the page appended",
   async () => {
