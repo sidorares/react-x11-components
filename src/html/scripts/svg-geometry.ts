@@ -1392,10 +1392,13 @@ function placesChars(el: Element): boolean {
 }
 
 /** Whether a `<text>`'s characters are placed one by one (`placedChars`):
- *  `placesChars`, a line that does not run across, or one the bidi
- *  algorithm orders. */
+ *  `placesChars`, a line that does not run across, a `baseline-shift`, or
+ *  one the bidi algorithm orders. */
 const placesText = (text: Element, measure: SvgMeasure): boolean =>
-  placesChars(text) || !!measure.flow?.(text) || turnsAbout(text, measure);
+  placesChars(text) ||
+  !!measure.flow?.(text) ||
+  shiftsBaselines(text, measure) ||
+  turnsAbout(text, measure);
 
 /** What the bidi algorithm may order: a letter of a right-to-left script,
  *  or one of its controls. */

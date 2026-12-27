@@ -6156,6 +6156,12 @@ export function applyDeclaration(
         if (px < 0 && !math) return;
         style.lineHeight = Math.max(0, px);
         style.lineHeightIsLength = true;
+      } else if (math) {
+        // a number with a length in it: `calc(10 + sign(2cqw - 10px) * 5)`
+        const n = mathNumberIn(v, ctx);
+        if (n === null) return;
+        style.lineHeight = Math.max(0, n);
+        style.lineHeightIsLength = false;
       }
       return;
     }

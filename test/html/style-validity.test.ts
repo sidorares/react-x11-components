@@ -835,6 +835,18 @@ test('a document in quirks mode takes a bare number for a length where the unitl
   assert.notEqual(standards[5], '40');
 });
 
+test('line-height takes a number that turns on a length', async () => {
+  // CSS Values 4, 10.7 (WPT's line-height-computed): `sign()` of a length is
+  // a number, and the whole of it was no value
+  const page = await scriptedPage(
+    `<div id="e" style="font-size: 10px; line-height: calc(3 + sign(1em - 20px))">x</div>
+    <script>console.log('out ' + getComputedStyle(document.getElementById('e')).lineHeight);</script>`,
+  );
+  const out = await page.until('out');
+  page.result.unmount();
+  assert.equal(out.trim(), '20px');
+});
+
 test('vertical-align is a shorthand of alignment-baseline and baseline-shift, each its own to set', async () => {
   // CSS Inline 3, 4.2 (WPT's css-inline/parsing): the longhands read as
   // though nothing had set them, and the shorthand's newer values were lost
