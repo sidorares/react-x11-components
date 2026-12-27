@@ -1132,11 +1132,6 @@ export class ScriptEngine {
           const String_ = String;
           return {
             resolve(specifier) {
-              if (arguments.length < 1) {
-                throw new TypeError_(
-                  "Failed to execute 'resolve' on 'ImportMeta': 1 argument required, but only 0 present.",
-                );
-              }
               const r = resolveIn('importResolve', String_(specifier), base);
               if (typeof r === 'string' && r.charCodeAt(0) === 2) {
                 throw new TypeError_(r.slice(1));
@@ -1437,7 +1432,13 @@ export class ScriptEngine {
         // against, is where its response landed, a redirect's end; the map
         // keeps it by the URL it was asked for (HTML 8.1.4.2, "fetch a
         // single module script")
-        const landed = (typeof got !== 'string' && got.url) || url;
+        // with the fragment it was asked for by, which a response's URL
+        // keeps (Fetch 2.2.6) and a host's leaves out: two that differ in
+        // it alone are two modules
+        let landed = (typeof got !== 'string' && got.url) || url;
+        if (url.includes('#') && !landed.includes('#')) {
+          landed += url.slice(url.indexOf('#'));
+        }
         const made =
           type === 'javascript'
             ? this._compile(code, landed)
@@ -3053,8 +3054,30 @@ export class ScriptEngine {
    *  reason is the page's object (`__thrown`). */
   rejected(reason: unknown, promise: unknown): void {
     if (this._broken || this._disposed) return;
+    // told in a task queued as the checkpoint ends, so what the page queued
+    // before it runs first and may handle the promise, which then is told
+    // of nothing (HTML 8.1.6.3, "notify about rejected promises")
+    this._rejections.push([promise, reason]);
+    if (this._rejectionsDue) return;
+    this._rejectionsDue = true;
+    setTimeout(() => {
+      this._rejectionsDue = false;
+      for (const [at, why] of this._rejections.splice(0)) {
+        this._tellRejected(why, at);
+      }
+    }, 0);
+  }
+
+  /** The promises rejected with no handler that the page has yet to hear of,
+   *  with their reasons. */
+  private readonly _rejections: [promise: unknown, reason: unknown][] = [];
+
+  private _rejectionsDue = false;
+
+  private _tellRejected(reason: unknown, promise: unknown): void {
+    if (this._broken || this._disposed) return;
     if (this._held) {
-      this._held.push(() => this.rejected(reason, promise));
+      this._held.push(() => this._tellRejected(reason, promise));
       return;
     }
     try {
@@ -3104,6 +3127,11 @@ export class ScriptEngine {
   /** One of them has a handler now: told in the page as
    *  `rejectionhandled`, in a task of its own (HTML 8.1.6.3). */
   handled(promise: object): void {
+    const waiting = this._rejections.findIndex(([at]) => at === promise);
+    if (waiting >= 0) {
+      this._rejections.splice(waiting, 1);
+      return;
+    }
     if (!this._outstanding.has(promise)) return;
     const reason = this._outstanding.get(promise);
     this._outstanding.delete(promise);

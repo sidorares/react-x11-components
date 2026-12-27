@@ -102,6 +102,7 @@ import type {
 import type { Popup, PopupAsk } from './popups.js';
 import {
   arriveAt,
+  carriesActivation,
   forgetKept,
   frameSessionOf,
   liveSession,
@@ -899,6 +900,12 @@ export class ScriptRunner {
             this.engine.call('__keepFormState', []);
           }
         },
+        activation: () => (this.host.activated ? this.host.origin : null),
+        carry: (sent) => {
+          if (carriesActivation({ ...sent, next: this.host.origin })) {
+            this.host.carryActivation();
+          }
+        },
         reactivate: (view) => this.reactivate(view),
         destroy: () => this.dispose(),
       });
@@ -1020,6 +1027,13 @@ export class ScriptRunner {
       );
       this.linkTop();
     }
+    // the sticky activation of the document it is shown in place of, which
+    // its first script reads (HTML 7.4.6.2)
+    const used = _link ? null : arrival?.activation;
+    if (used && carriesActivation({ ...used, next: this.host.origin })) {
+      this.host.carryActivation();
+    }
+    if (this.host.activated) this.engine.call('__carriedActivation', [0]);
     // what the host runs in every document before its own scripts
     // (`HtmlScripts.preludes`): a top-level document's, not a frame's
     if (!_link) {
@@ -1735,8 +1749,16 @@ export class ScriptRunner {
     // mutation observers hear of it first, and what they set is what it
     // is prepared with
     if (parserDocumentOf(request.element) && !this.engine.running) {
-      this._parserInserted();
+      this.host.parserTelling = true;
+      try {
+        this._parserInserted();
+      } finally {
+        this.host.parserTelling = false;
+      }
       if (this._disposed || this.host.inert.has(request.element)) return;
+      // one an observer took out, or the document it was in with it, is not
+      // prepared (HTML 4.12.1.1, step 7: not connected)
+      if (!this.host.holds(request.element)) return;
       request = {
         ...request,
         type: scriptTypeOf(request.element),
@@ -2663,6 +2685,7 @@ export class ScriptRunner {
       try {
         seed = view ? JSON.parse(view) : null;
       } catch {}
+      if (this.host.activated) this.engine.call('__carriedActivation', [0]);
       this.engine.call('__reactivate', [seed]);
     });
     for (const seat of this._seats.values()) seat.runner._thawAll();

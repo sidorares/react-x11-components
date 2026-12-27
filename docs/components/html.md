@@ -4227,6 +4227,8 @@ too ([Date and time inputs](#date-and-time-inputs)). A list box, and an
 nothing and are not refused. No focus moves, as none does in a browser.
 `navigator.userActivation` says whether the page has been used and whether
 the activation is live.
+A page that takes the place of one of its origin that was used counts as
+used, as HTML has it: its activation is not live.
 
 The widget's half is core's (`open` and `onOpenChange` on its `<Select>`),
 which `<Html>` learns from the first select it mounts: a core without them
