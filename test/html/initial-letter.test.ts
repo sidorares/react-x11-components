@@ -105,10 +105,64 @@ metric(
     const a = at('a').letter!;
     near(at('b').lines[0].x, a.x + a.width, 'beside');
     const c = at('c').letter!;
-    assert.ok(
-      at('d').lines[0].y >= c.y + c.height - 0.05,
-      `${at('d').lines[0].y} below ${c.y + c.height}`,
+    // whose foot is its baseline, with nothing of it below that
+    const own = c.lines![0] as LineBox;
+    const gap = at('d').lines[0].y - baseline(own);
+    assert.ok(Math.abs(gap) < 1.1, `${gap}`);
+  },
+);
+
+metric(
+  "the first line's text-indent is the letter's, and a letter with no descender shortens no line past its baseline",
+  async () => {
+    const { box, lines, letter } = await laid('3');
+    assert.ok(lines[3].x < letter.x + 1, `${lines[3].x} under ${letter.x}`);
+    near(letter.x, box.x, 'no indent');
+    cleanup();
+    const other = await render(
+      '<style>body{margin:0} #p::first-letter{initial-letter:3}</style>' +
+        '<div id=p style="width:300px;text-indent:25px;font:20px/30px sans-serif">Abc<br>def</div>',
     );
+    const at = boxOf(view(other.node), 'p') as unknown as Box;
+    const p = linesOf(at);
+    near(p.letter!.x - at.x, 25, 'indent');
+    near(p.lines[0].x, p.lines[1].x, 'the lines beside it');
+  },
+);
+
+metric(
+  'an initial letter is beside the floats before it, and one after it on its side is below it',
+  async () => {
+    const float = (side: string) =>
+      `<i id=f style="float:${side};width:50px;height:50px"></i>`;
+    const before = await laid('3', `${float('left')}Abc<br>def`);
+    near(before.letter.x - before.box.x, 50, 'beside');
+    cleanup();
+    for (const [side, below] of [
+      ['left', true],
+      ['right', false],
+    ] as const) {
+      const { node, letter } = await laid('3', `Abc${float(side)}<br>def`);
+      const f = boxOf(view(node), 'f') as unknown as Box;
+      assert.equal(f.y >= letter.y + letter.height / 2, below, side);
+      cleanup();
+    }
+  },
+);
+
+metric(
+  'text-box-trim takes the room a raised letter makes over the first line',
+  async () => {
+    const { node } = await render(
+      '<style>body{margin:0} #p::first-letter{initial-letter:3 raise}</style>' +
+        '<div style="height:80px"></div><div id=p style="font:20px/30px ' +
+        'sans-serif;text-box:trim-start cap alphabetic">Abc</div>',
+    );
+    const box = boxOf(view(node), 'p') as unknown as Box;
+    const { lines } = linesOf(box);
+    assert.equal(box.y, 80);
+    assert.ok(lines[0].y <= 80, `${lines[0].y}`);
+    assert.ok(box.height < 30, `${box.height}`);
   },
 );
 

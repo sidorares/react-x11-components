@@ -5813,6 +5813,7 @@ function finishLine(
     textEnd,
     atomics: open.atomics,
     ...(open.edges.length ? { edges: open.edges } : null),
+    ...(indent ? { indent } : null),
   };
   for (const placed of open.atomics) placed.y = y + alignAtomic(placed, line);
   // each atomic's place among the texts, which levelPieces may have split
@@ -14829,6 +14830,12 @@ export function blockIndents(
   const style = block.style;
   const raw = indentOf(style, width);
   if (!raw) return NO_INDENTS;
+  if (LETTER_INDENTED.has(block)) {
+    LETTER_INDENTED.delete(block);
+    const rest = blockIndents(block, width);
+    LETTER_INDENTED.add(block);
+    return { ...rest, first: 0 };
+  }
   const each = style.textIndentEachLine;
   const hanging = style.textIndentHanging;
   // an anonymous flex or grid item is a block container of its own, whose
@@ -14842,6 +14849,9 @@ export function blockIndents(
   const pick = (would: boolean): number => (would !== hanging ? raw : 0);
   return { first: pick(opens || each), forced: pick(each), soft: pick(false) };
 }
+
+/** The blocks whose first line's indent is taken by an initial letter. */
+export const LETTER_INDENTED = new WeakSet<Box>();
 
 const NO_INDENTS = { first: 0, forced: 0, soft: 0 };
 
