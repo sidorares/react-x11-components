@@ -1127,7 +1127,8 @@ metric(
         '</th><th id="n" class="turned"><span id="n1">Name</span> ' +
         '<span id="n2">x</span></th></tr>' +
         '<tr><td id="d">1</td><td>2</td></tr></table>' +
-        '<span id="h">Quantity</span>' +
+        // a line, its face's line gap in it, which a span's own box has not
+        '<div id="h" style="width:max-content">Quantity</div>' +
         // a row group's writing mode is no row's (CSS Writing Modes 4, 3.1):
         // its cells are each a flow of their own in the table's
         '<table cellspacing="0"><thead style="writing-mode:vertical-rl">' +
