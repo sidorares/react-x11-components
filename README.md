@@ -10,6 +10,8 @@ needs a change to core to exist, and core does not grow to carry it.
 **[Documentation](https://sidorares.github.io/react-x11-components/)** — one
 reference page per component, rendered from [`docs/`](docs/README.md). This
 README is the tour; that is the detail.
+[Optional features](docs/optional-features.md) is how to try what needs a package
+of its own: WebGPU, WebNN, WebRTC, PDF and the rest.
 
 > **On npm.** `npm install` takes the latest release, which
 > release-please cuts from `master` as changes land; a checkout of `master`

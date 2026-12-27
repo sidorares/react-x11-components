@@ -10,6 +10,13 @@ Every page is one directory under `src/`, and that is not a coincidence —
 `test/docs.test.ts` fails if a component has no page or a page has no
 component.
 
+## Optional features
+
+- [Optional features and the packages behind them](optional-features.md) — how
+  to try WebGPU, WebNN, WebGL, WebRTC, WebTransport, HTTP/2, JPEG XL, `<Pdf>`,
+  Mermaid and the rest that stand on a package of their own: what to install,
+  what it costs, a program to run, and what happens without it.
+
 ## Components
 
 | Page                                                   | Import                                   | What it is                                                                        |
