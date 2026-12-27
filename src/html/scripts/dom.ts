@@ -15217,7 +15217,9 @@ export function installDom(
     _scrollTo(
       x: number | undefined,
       y: number | undefined,
-      relative = false,
+      /** `step` for a step of a smooth relative scroll before its last,
+       *  which goes a way as the whole does and does not snap. */
+      relative: boolean | 'step' = false,
       /** `behavior` as asked; `step` for a step of a smooth scroll. */
       behavior?: Any,
     ): void {
@@ -15242,7 +15244,7 @@ export function installDom(
           ];
           if (to[0] !== from[0] || to[1] !== from[1]) {
             smoothScroll(this, from, to, (sx, sy, last) =>
-              this._scrollTo(sx, sy, relative && last, 'step'),
+              this._scrollTo(sx, sy, relative && (last || 'step'), 'step'),
             );
           } else {
             // where it is already: one under way elsewhere stops
@@ -15258,7 +15260,7 @@ export function installDom(
         call(
           'viewScrollTo',
           this.ownerDocument._id,
-          `${ok(x) ? x : v.scrollX},${ok(y) ? y : v.scrollY},${relative ? 1 : 0}`,
+          `${ok(x) ? x : v.scrollX},${ok(y) ? y : v.scrollY},${relative === 'step' ? 2 : relative ? 1 : 0}`,
         );
         return;
       }
@@ -15271,7 +15273,9 @@ export function installDom(
           undefined,
           // relative, from where it began as the page reads it, which the
           // pane a scroll earlier in the task asked to move may not be at
-          relative ? `${pageScrollX(v)},${pageScrollY(v)}` : false,
+          relative === true
+            ? `${pageScrollX(v)},${pageScrollY(v)}`
+            : relative,
         );
         return;
       }

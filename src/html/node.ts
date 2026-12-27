@@ -9331,12 +9331,9 @@ export class HtmlViewNode extends Node {
   /** Where the viewport and each scroll container are scrolled to, as one
    *  string. */
   private _scrolledTo(): string {
-    const pane = this._pane();
     // across as well as down: a page of a vertical writing mode scrolls
     // its blocks across
-    let at = pane
-      ? `${this.heldScrollX() ?? pane.scrollX},${this._heldDown() ?? pane.scrollY}`
-      : '';
+    let at = this._paneOffset();
     for (const offset of this._scrollOffsets.values()) {
       at += `|${offset.x},${offset.y}`;
     }
@@ -19144,6 +19141,9 @@ export class HtmlViewNode extends Node {
   /** Where the pane had the viewport the last time the root's scroll
    *  states were asked. */
   private _viewportWas: { x: number; y: number } | null = null;
+  /** Where the pane was as a scroll of it to a place began
+   *  (`_viewportToPlace`), until the scroll is noted; null for none. */
+  private _placedFrom: string | null = null;
 
   /** Whether each element's timeline triggers were active when last
    *  asked, by name. */
@@ -19357,26 +19357,49 @@ export class HtmlViewNode extends Node {
     }
   }
 
-  /** The viewport is about to be scrolled to a place: the way it went
-   *  before is noted, and where it is next is where it is noted from. */
+  /**
+   * The viewport is about to be scrolled to a place: the way it went before
+   * is noted, and the pane's next pass finds it moved and not a way it went
+   * (`_noteRootScroll`). It has to find it moved: what is snapped and stuck
+   * is asked again by that, and a page whose root snaps read its first
+   * target as snapped after a `scrollTop` that left it.
+   */
   private _viewportToPlace(): void {
     if (!this._cascade?.readsScrollState) return;
     if (this._noteRootScroll()) {
       void Promise.resolve().then(() => this._askScrollStates());
     }
-    this._viewportWas = null;
+    if (this._placedFrom !== null) return;
+    this._placedFrom = this._paneOffset();
+    // one that was there already moves nothing, and the next scroll is not
+    // its
+    void Promise.resolve().then(() => {
+      if (this._placedFrom === this._paneOffset()) this._placedFrom = null;
+    });
   }
 
-  /** The way the pane scrolled the root since it was last asked, noted as
-   *  the root's last scroll; true where it moved. */
-  private _noteRootScroll(): boolean {
-    const viewport = this._viewportInDocument();
-    // the root element, which the pane scrolls for: a fragment has none
-    const root = this._tree
+  /** Where the pane is scrolled to now, or will be at its next pass. */
+  private _paneOffset(): string {
+    const pane = this._pane();
+    return pane
+      ? `${this.heldScrollX() ?? pane.scrollX},${this._heldDown() ?? pane.scrollY}`
+      : '';
+  }
+
+  /** The root element, which the pane scrolls for: a fragment has none. */
+  private _scrolledRoot(): Element | undefined {
+    return this._tree
       ? this.document.children.find(
           (c): c is Element => isElement(c) && isRootElement(c),
         )
       : undefined;
+  }
+
+  /** The way the pane scrolled the root since it was last asked, noted as
+   *  the root's last scroll, but for one to a place; true where it moved. */
+  private _noteRootScroll(): boolean {
+    const viewport = this._viewportInDocument();
+    const root = this._scrolledRoot();
     if (!viewport || !root) return false;
     const was = this._viewportWas;
     this._viewportWas = { x: viewport.x, y: viewport.y };
@@ -19384,10 +19407,13 @@ export class HtmlViewNode extends Node {
     const dx = viewport.x - was.x;
     const dy = viewport.y - was.y;
     if (!dx && !dy) return false;
-    this._scrolledLast.set(
-      root,
-      scrolledTowards(dx, dy, this._scrolledLast.get(root)),
-    );
+    if (this._placedFrom === null) {
+      this._scrolledLast.set(
+        root,
+        scrolledTowards(dx, dy, this._scrolledLast.get(root)),
+      );
+    }
+    this._placedFrom = null;
     return true;
   }
 
@@ -25551,8 +25577,9 @@ export class HtmlViewNode extends Node {
     element: Element,
     to: { x?: number; y?: number },
     /** A relative scroll — `scrollBy()` — which snaps in the direction it
-     *  moved (`snapTo`'s `from`). */
-    relative = false,
+     *  moved (`snapTo`'s `from`); `step` for a step of a smooth one before
+     *  its last, which goes the way it does and snaps nowhere of its own. */
+    relative: boolean | 'step' = false,
     /** The element a scroll brings into view — `scrollIntoView()`'s, a
      *  fragment's, the focus's — which a snap container lines up as its
      *  `scroll-snap-align` says where it is one of its areas, and a
@@ -25582,7 +25609,9 @@ export class HtmlViewNode extends Node {
       box,
       to.x === undefined ? state.x : to.x * s + state.originX,
       to.y === undefined ? state.y : to.y * s + state.originY,
-      relative ? { from: { x: state.x, y: state.y }, named } : { named },
+      relative === true
+        ? { from: { x: state.x, y: state.y }, named }
+        : { named },
       target,
     );
     // a scroll into view of what the container shows as it is moves
@@ -26527,7 +26556,7 @@ export class HtmlViewNode extends Node {
     x: number,
     y: number,
     target: Element | null = null,
-    relative = false,
+    relative: boolean | 'step' = false,
     /** Whether the page named the alignment `target` comes in with. */
     named = false,
   ): void {
@@ -26564,8 +26593,8 @@ export class HtmlViewNode extends Node {
     y: number,
     target: Element | null = null,
     /** A relative scroll — `scrollBy()` — which snaps the way it went
-     *  from where the pane is. */
-    relative = false,
+     *  from where the pane is; `step` as `scrollElementTo` has it. */
+    relative: boolean | 'step' = false,
     /** Where it began, in CSS pixels, as the page has it: the pane's
      *  where it says nothing, which a scroll the same task made earlier
      *  may not have moved yet. */
@@ -26586,9 +26615,24 @@ export class HtmlViewNode extends Node {
     const at = this._snapViewportAt(
       x * s,
       y * s,
-      relative && began ? { from: began, named } : { named },
+      relative === true && began ? { from: began, named } : { named },
       target,
     );
+    // one that follows a scroll to a place in one pass of the pane is
+    // moved with it there, so the way it goes is noted here
+    if (relative && began && this._placedFrom !== null) {
+      const root = this._scrolledRoot();
+      if (root) {
+        this._scrolledLast.set(
+          root,
+          scrolledTowards(
+            at.x - began.x,
+            at.y - began.y,
+            this._scrolledLast.get(root),
+          ),
+        );
+      }
+    }
     return { x: at.x / s, y: at.y / s };
   }
 
