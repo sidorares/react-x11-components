@@ -15517,6 +15517,10 @@ function brokenContainingBlock(
     while (block && block.kind === 'inline') block = block.parent;
     const out: CbRect[] = [];
     for (const line of block?.lines ?? []) {
+      // nor is one on a phantom line, which an empty piece has where its box
+      // is laid out apart (`laidApart`): measured by its font, it started an
+      // ascent above the line (WPT's out-of-flow-in-multicolumn-089)
+      if (!line.height && phantom(piece)) continue;
       const span = spanOn(line, piece);
       if (!span) continue;
       const [top, bottom] = fragmentRow(line, piece, face, false);
