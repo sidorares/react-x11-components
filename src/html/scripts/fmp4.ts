@@ -66,6 +66,9 @@ export interface Fmp4Sample {
   sync: boolean;
   /** Its bytes, a copy the reader keeps no hold on. */
   data: Uint8Array;
+  /** The earliest any track's next frame shows, in seconds, from it on in
+   *  its media segment. */
+  earliest?: number;
 }
 
 /** What a push came to, in the order the stream has it: a new
@@ -87,6 +90,7 @@ interface Due {
   pts: number;
   duration: number;
   sync: boolean;
+  earliest: number;
 }
 
 const u32At = (b: Uint8Array, at: number): number =>
@@ -562,6 +566,7 @@ export class Fmp4Reader {
             pts: dts + cto - track.shift,
             duration: d,
             sync: !(f & NON_SYNC),
+            earliest: 0,
           });
           data += s;
           dts += d;
@@ -571,6 +576,12 @@ export class Fmp4Reader {
       this._decodeNext.set(track.id, dts);
     }
     due.sort((x, y) => x.at - y.at);
+    // each track's next frame from there on
+    const heads = new Map<number, number>();
+    for (let i = due.length - 1; i >= 0; i -= 1) {
+      heads.set(due[i].track.id, due[i].pts / due[i].track.timescale);
+      due[i].earliest = Math.min(...heads.values());
+    }
     this._due = due;
     this._next = 0;
     return true;
@@ -614,6 +625,7 @@ export class Fmp4Reader {
         duration: next.duration,
         sync: next.sync,
         data,
+        earliest: next.earliest,
       },
     });
     if (this._next >= this._due.length) {

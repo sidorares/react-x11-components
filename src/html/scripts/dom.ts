@@ -29314,6 +29314,19 @@ export function installDom(
     /** Where what is buffered at the clock ends, which a `MediaSource`'s
      *  clock stops at (`mediaBuffered`); null for any other source. */
     limit: number | null;
+    /** Where a seek landed in a moment with nothing buffered, and where what
+     *  is buffered after it starts (`mediaBuffered`). */
+    late: [number, number] | null;
+    /** The load whose `loadeddata` was told. */
+    data: number;
+    /** The `MediaSource` its `src` named as the load began, by the URL. */
+    named: [string, Any] | null;
+    /** Waits for the picture's next size (`mediaSized`). */
+    sizer: number | null;
+    /** What a seek under way is finished by, once what it needs is there,
+     *  and the events that come after its `seeked`. */
+    land: (() => void) | null;
+    landed: (() => void)[];
     /** When the clock last started, on `now()`, while it runs. */
     since: number | null;
     ticker: number | null;
@@ -29457,6 +29470,12 @@ export function installDom(
         abort: null,
         source: null,
         limit: null,
+        late: null,
+        data: -1,
+        named: null,
+        sizer: null,
+        land: null,
+        landed: [],
         since: null,
         ticker: null,
         stallTimer: null,
@@ -29651,6 +29670,8 @@ export function installDom(
       if (!mediaRuns(ask)) return;
     }
     fireMedia(el, 'timeupdate');
+    // a page that sought or paused it as it heard has it from here
+    if (!mediaRuns(ask)) return;
     if (!Number.isFinite(ask.duration) || mediaTime(ask) < ask.duration) {
       return;
     }
@@ -29669,6 +29690,7 @@ export function installDom(
     ask.time = Number.isFinite(ask.duration) ? ask.duration : mediaTime(ask);
     mediaRan(ask, ask.time);
     ask.since = null;
+    if (ask.source) mediaSized(el);
     ask.ended = true;
     ask.paused = true;
     call('mediaState', el._id, 'paused', true);
@@ -29734,10 +29756,9 @@ export function installDom(
     ask.seeking = true;
     ask.ended = false;
     ask.time = time;
+    ask.late = null;
     ask.poster = false;
     mediaSync(el);
-    // what a `MediaSource` has there, or a wait for what the page appends
-    if (ask.source) mediaBuffered(el);
     const load = ask.load;
     mediaTask(() => {
       if (ask.load !== load || !ask.seeking) return;
@@ -29749,14 +29770,22 @@ export function installDom(
           return;
         }
         ask.seeking = false;
+        ask.land = null;
+        const after = ask.landed;
+        ask.landed = [];
+        for (const fn of after) mediaTask(fn, el);
         mediaSync(el);
         // the cues follow it as a seek, which misses none on the way
         textTracksOf?.timeMarchesOn(el, true);
         fireMedia(el, 'timeupdate');
         fireMedia(el, 'seeked');
       };
+      ask.land = done;
       mediaTask(done);
     });
+    // what a `MediaSource` has there, or a wait for what the page appends,
+    // whose `waiting` is told after `seeking`
+    if (ask.source) mediaBuffered(el);
   };
   /** HTML's "notify about playing": `playing`, and the promises kept. */
   const notifyPlaying = (el: Any): void => {
@@ -29807,6 +29836,17 @@ export function installDom(
       mediaTask(() => {
         if (ask.load === load) fn();
       }, el);
+    // a seek under way lands with what came, and what says it can play is
+    // told after its `seeked`, as browsers have it
+    const plays = (fn: () => void): void => {
+      if (!ask.seeking) step(fn);
+      else {
+        ask.landed.push(() => {
+          if (ask.load === load) fn();
+        });
+      }
+    };
+    if (ready >= 3 && ask.land) mediaTask(ask.land, el);
     // past its metadata, it goes to where it was to start (4.8.11.5)
     if (was < 1 && ask.startAt > 0 && !ask.stream) {
       const start = ask.startAt;
@@ -29823,16 +29863,23 @@ export function installDom(
       });
       step(() => fireMedia(el, 'loadedmetadata'));
     }
-    if (was < 2 && ready >= 2) step(() => fireMedia(el, 'loadeddata'));
+    // the first time since it loaded, and not again after a seek
+    if (was < 2 && ready >= 2 && ask.data !== load) {
+      ask.data = load;
+      step(() => fireMedia(el, 'loadeddata'));
+    }
     if (was < 3 && ready >= 3) {
-      step(() => {
+      // whether it plays is asked now: a `play()` before the event is told
+      // says `playing` itself
+      const playing = ask.paused === false;
+      plays(() => {
         fireMedia(el, 'canplay');
-        if (ask.paused === false) notifyPlaying(el);
+        if (playing && ask.paused === false) notifyPlaying(el);
       });
     }
     if (ready >= 4) {
       // `canplaythrough` before an autoplay's `play`, as browsers fire them
-      step(() => {
+      plays(() => {
         if (was < 4) fireMedia(el, 'canplaythrough');
         if (
           ask.autoplaying &&
@@ -29861,6 +29908,8 @@ export function installDom(
     const was = ask.ready;
     if (ready >= was) return;
     ask.ready = ready;
+    // what a seek holds back is owed again as it can play again
+    if (ready < 3) ask.landed = [];
     mediaSync(el);
     if (was < 3 || ready > 2 || ask.paused !== false || ask.ended) return;
     const load = ask.load;
@@ -29874,12 +29923,26 @@ export function installDom(
    *  the end of it, metadata alone, and the clock waits there; with some of
    *  it ahead, future data, and with enough, enough. A stream that has
    *  ended plays to its end. */
-  const mediaBuffered = (el: Any): void => {
+  const mediaBuffered = (el: Any, then?: () => void): void => {
     const ask = askOf(el);
     const source = ask.source;
     if (!source || ask.ready < 1) return;
     const at = mediaTime(ask);
-    const ahead = MSE.ahead(source, at);
+    mediaSized(el);
+    let ahead = MSE.ahead(source, at);
+    if (ahead < 0) {
+      // a page that seeks to where it then appends may find its first frame
+      // a moment later, a clip's video starting after its audio: played from
+      // there, as a stream's start is
+      if (ask.seeking) {
+        const start = MSE.late(source, at);
+        ask.late = start === null ? null : [at, start];
+      }
+      if (ask.late && at >= ask.late[0] && at < ask.late[1]) {
+        const more = MSE.ahead(source, ask.late[1]);
+        if (more > 0) ahead = ask.late[1] - at + more;
+      }
+    }
     if (ahead < 0) {
       if (MSE.ended(source)) return;
       ask.limit = at;
@@ -29887,7 +29950,53 @@ export function installDom(
       return;
     }
     ask.limit = MSE.ended(source) ? null : at + ahead;
+    if (then && ask.ready < 2 && ask.data !== ask.load) {
+      // the first of it: loaded, the append that brought it over, and only
+      // then playable, with enough of it asked in a task of its own — a
+      // browser has decoded some by then, and a page that listens for
+      // `canplaythrough` as its append ends hears it
+      const load = ask.load;
+      mediaReady(el, 2);
+      then();
+      mediaReady(el, 3);
+      mediaTask(() => {
+        if (ask.load === load) mediaBuffered(el);
+      }, el);
+      return;
+    }
     mediaReady(el, ahead >= MEDIA_ENOUGH || MSE.ended(source) ? 4 : 3);
+  };
+  /** The picture's size where the clock is, of a stream appended in more
+   *  than one (HTML 4.8.8): `resize` as it changes, watched for between two
+   *  ticks of the clock. */
+  const mediaSized = (el: Any): void => {
+    const ask = askOf(el);
+    if (ask.sizer !== null) clearTimer(ask.sizer);
+    ask.sizer = null;
+    if (!ask.source || ask.ready < 1) return;
+    const at = mediaTime(ask);
+    const size = MSE.size(ask.source, at);
+    if (!size) return;
+    const load = ask.load;
+    if (size.width !== ask.width || size.height !== ask.height) {
+      ask.width = size.width;
+      ask.height = size.height;
+      mediaTask(() => {
+        if (ask.load === load) fireMedia(el, 'resize');
+      }, el);
+    }
+    const wait = ((size.until - at) / ask.playbackRate) * 1000;
+    if (ask.since !== null && wait > 0 && wait < 250) {
+      ask.sizer = setTimer(
+        () => {
+          ask.sizer = null;
+          if (ask.load === load) mediaSized(el);
+        },
+        Math.ceil(wait),
+        [],
+        false,
+      );
+    }
   };
   /** The resource fetch failed (HTML 4.8.11.5): where it chooses among
    *  its `<source>`s, the candidate failed and the next is tried
@@ -30020,11 +30129,10 @@ export function installDom(
         // and come back when it first spoke
         if (MSE.streams(source)) ask.player = true;
         mediaReady(el, 1);
-        mediaBuffered(el);
       },
       // HTML 4.8.11.7, as MSE 3.5.11's coded frame processing has it: what
       // is buffered at the clock, and a little on from it, is enough to go on
-      buffered: () => mediaBuffered(el),
+      buffered: (then) => mediaBuffered(el, then),
       // all of it is in, so enough of it; and it stays loading, as Chrome's
       // does, since a page may append again
       ended(): void {
@@ -30494,7 +30602,10 @@ export function installDom(
    *  something does (`mediaResume`). */
   const mediaResource = (el: Any, url: string): void => {
     const ask = askOf(el);
-    const source = mediaSourceUrls.get(url);
+    const source =
+      mediaSourceUrls.get(url) ??
+      (ask.named?.[0] === url ? ask.named[1] : undefined);
+    ask.named = null;
     if (source) {
       // the page's own stream holds no `load`: it may never append
       mediaDelay(el, false);
@@ -30730,6 +30841,11 @@ export function installDom(
       for (const p of pending) p.resolve();
     }
     ask.load += 1;
+    // its `src`'s `MediaSource` as the page set it: one whose URL is revoked
+    // straight after, as pages do, is what it plays still
+    const src = str(el.getAttribute('src') ?? '');
+    const named = mediaSourceUrls.get(src);
+    ask.named = named ? [src, named] : null;
     ask.abort?.();
     ask.abort = null;
     mediaUnwatch(ask);
@@ -30773,6 +30889,9 @@ export function installDom(
         }
       }
       ask.seeking = false;
+      ask.land = null;
+      ask.landed = [];
+      ask.late = null;
       const time = mediaTime(ask);
       ask.since = null;
       ask.runFrom = null;
@@ -31129,7 +31248,7 @@ export function installDom(
       if (ask.stream) return;
       call('mediaState', this._id, 'currentTime', time);
       if (ask.source) MSE.sought(ask.source, time);
-      if (mediaLoads() || ask.handle) {
+      if (mediaLoads() || ask.source || ask.handle) {
         if (ask.ready === 0) {
           ask.time = time;
           ask.startAt = time;
@@ -73545,6 +73664,7 @@ export function installDom(
   // service worker's lose them (`WINDOW_ONLY`).
   const MSE = mse({
     DOMException,
+    QuotaExceededError,
     EventTarget,
     setHandler,
     Event,
