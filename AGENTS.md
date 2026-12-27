@@ -5524,6 +5524,11 @@ atomic, `Lifts` for an inline box), and one whose shift is `top`, `center` or
 `onBaseline`**, and a paragraph's one layout asks `offDominant` too: a font
 whose BASE table puts its alphabetic baseline off its glyphs' origin raises a
 box of another size that says nothing (`baselinesOf`).
+Which baseline a box goes by is `alignmentOf`'s to say, its own or the
+`dominant-baseline` around it. And `vertical-align: middle` is kept as
+`box-middle`, which reads back as `middle`: every browser keeps CSS 2.1's
+meaning of it, and only the longhand sets the two fonts' x-middles on each
+other.
 
 **An inline box's `text-box-trim` trims its content area and nothing else**
 (`trimmedExtent`, CSS Inline 3, 5.1): the ascent and descent its fragments'
