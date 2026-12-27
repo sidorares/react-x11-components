@@ -14751,14 +14751,14 @@ test('elementsFromPoint lists every box under the point, the topmost first, and 
 });
 
 test("the corner a page reads of a box's rect is in the box, its right and bottom are not, and an edge two boxes share is the second's", async () => {
-  // 500px less each of these ends a hair past the number a page is told
+  // 400px, or 200px, less each of these ends a hair past the number a page is told
   // (WPT's elementFromPoint-subpixel)
   const doc = await hosted(
-    '<style>body{margin:0} #c{display:flex;width:500px;height:200px;align-items:flex-end}' +
+    '<style>body{margin:0} #c{display:flex;width:400px;height:200px;align-items:flex-end}' +
       ' #m{flex:1 1 auto} #b{flex:0 0 auto}</style>' +
       '<div id="c"><div id="m"></div><div id="b"></div></div><p id="out"></p><script>' +
       'var b = document.getElementById("b"), r = [];' +
-      '[183.66, 183.1, 60.07, 20.3].forEach(function (size) {' +
+      '[33.16, 34.91, 36.66, 23.08].forEach(function (size) {' +
       '  b.style.width = b.style.height = size + "px";' +
       '  var q = b.getBoundingClientRect();' +
       '  r.push(document.elementFromPoint(q.x, q.y).id, document.elementsFromPoint(q.x, q.y)[0].id,' +
