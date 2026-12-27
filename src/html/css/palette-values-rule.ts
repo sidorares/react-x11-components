@@ -1,18 +1,20 @@
-// An `@font-palette-values` rule as the CSSOM reads it (CSS Fonts 4, 9.2 and
-// 11.3): the dashed name it gives a palette, and its three descriptors,
-// each the last of its declarations its grammar takes. No text here is set
-// in a palette, since no engine draws a colour glyph's layers yet, so this
-// is all the rule is: what `CSSFontPaletteValuesRule` says of it.
+// An `@font-palette-values` rule (CSS Fonts 4, 9.2 and 11.3): the dashed name
+// it gives a palette, and its three descriptors, each the last of its
+// declarations its grammar takes. `CSSFontPaletteValuesRule` reads it as
+// text, and a style whose `font-palette` names it as the palette its text is
+// drawn in (`paletteOfRule`), by an engine that draws a colour font.
 import { colorPropertySpecified } from './borders-specified.js';
 import { SYSTEM_COLOR } from './color.js';
 import type { Declaration } from './parse.js';
 import {
   GENERIC_KEYWORDS,
+  keyedFamily,
   readFamilyName,
   readIdent,
   startsIdent,
 } from './parse.js';
 import { serializeIdent } from './specified.js';
+import type { FontPalette } from './style.js';
 import { parseColor, splitCommas } from './values.js';
 
 /** What a rule says: each descriptor as it serializes, `''` where none of
@@ -125,4 +127,30 @@ export function paletteValuesText(parts: PaletteValuesParts): string {
     out += `override-colors: ${parts.overrideColors}; `;
   }
   return `${out}}`;
+}
+
+/** What a rule comes to for text in one of its families: the families as a
+ *  style's list keys them (`keyedFamily`), and the palette. */
+export function paletteOfRule(parts: PaletteValuesParts): {
+  families: string[];
+  palette: FontPalette;
+} {
+  const palette: FontPalette = {};
+  const { basePalette: base, overrideColors } = parts;
+  if (base === 'light' || base === 'dark') palette.base = base;
+  else if (base) palette.base = Number(base);
+  for (const entry of overrideColors ? splitCommas(overrideColors) : []) {
+    const text = entry.trim();
+    const space = text.indexOf(' ');
+    const color = parseColor(text.slice(space + 1));
+    if (color === null) continue;
+    (palette.colors ??= {})[Number(text.slice(0, space))] = color;
+  }
+  return {
+    families: splitCommas(parts.fontFamily)
+      .map((name) => readFamilyName(name.trim()))
+      .filter((family) => family !== null)
+      .map((family) => keyedFamily(family).toLowerCase()),
+    palette,
+  };
 }

@@ -251,6 +251,7 @@ import {
 } from './style.js';
 import type {
   FeatureValues,
+  FontPalette,
   AnchorSizeField,
   BoxShadow,
   ComputedStyle,
@@ -265,6 +266,7 @@ import {
   counterStyleRule,
 } from './counter-styles.js';
 import type { CounterStyleRule } from './counter-styles.js';
+import { paletteOfRule, paletteValuesParts } from './palette-values-rule.js';
 import { PALETTE_CHROME } from './ua.js';
 import {
   isMathMLElement,
@@ -6240,6 +6242,14 @@ export class Cascade {
   >();
   /** Whether a shadow tree has a `@counter-style` rule. */
   private _treeCounters = false;
+  /** The sheets' `@font-palette-values` rules, in order (`fontPaletteOf`). */
+  private _paletteRules: {
+    name: string;
+    families: string[];
+    palette: FontPalette;
+    media: MediaCondition[][] | null;
+    layer: readonly number[] | null;
+  }[] = [];
   /** What the sheets' `@font-feature-values` rules give each family's
    *  names, null where they have none (`settleAlternates`). */
   featureValues: FeatureValues | null = null;
@@ -6847,7 +6857,21 @@ export class Cascade {
       }
     }
     for (const sheet of sheets) {
-      // its registrations, made once every sheet is read (`_register`)
+      // the palettes, one object a rule for as long as its sheet's parse
+      // is kept: a run is told from another by it
+      for (const rule of sheet.paletteValues ?? []) {
+        let read = PALETTE_RULES.get(rule);
+        if (read === undefined) {
+          const parts = paletteValuesParts(rule.prelude, rule.declarations);
+          read = parts && { name: parts.name, ...paletteOfRule(parts) };
+          PALETTE_RULES.set(rule, read);
+        }
+        if (!read) continue;
+        const { media, layer } = rule;
+        this._paletteRules.push({ ...read, media, layer });
+        if (media) this._keyframeMedia.push(media);
+      }
+      // and its registrations, made once every sheet is read (`_register`)
       for (const rule of sheet.properties ?? []) {
         this._propertyRules.push(rule);
         if (rule.media) this._propertyMedia.push(rule.media);
@@ -6933,6 +6957,35 @@ export class Cascade {
       styles,
     });
     return styles;
+  }
+
+  /**
+   * The palette a style's `font-palette` comes to (CSS Fonts 4, 9.1, 9.2):
+   * a font's for a light or a dark background, or what the
+   * `@font-palette-values` of the name says for the first of the element's
+   * families that has one — the last such rule whose media hold, in the
+   * latest layer. Null for `normal`, and for a name no rule gives.
+   */
+  fontPaletteOf(style: ComputedStyle): FontPalette | null {
+    const named = style.passiveInherited['font-palette'];
+    if (named === undefined || named === 'normal') return null;
+    if (named === 'light') return LIGHT_PALETTE;
+    if (named === 'dark') return DARK_PALETTE;
+    const rules = this._paletteRules.filter(
+      ({ name, media }) => name === named && (!media || this._mediaHold(media)),
+    );
+    if (!rules.length) return null;
+    for (const family of style.familyWritten.split(',')) {
+      const key = family.trim().toLowerCase();
+      let best: (typeof rules)[number] | null = null;
+      for (const rule of rules) {
+        if (!rule.families.includes(key)) continue;
+        if (best && compareLayers(rule.layer, best.layer) < 0) continue;
+        best = rule;
+      }
+      if (best) return best.palette;
+    }
+    return null;
   }
 
   /**
@@ -13700,6 +13753,7 @@ export class Cascade {
     if (style.fontVariantAlternates || style.fontAlternateFeatures) {
       settleAlternates(style, this.featureValues);
     }
+    style.fontPalette = this.fontPaletteOf(style);
 
     // A table never keeps HTML's alignment, `-webkit-center` and its kin:
     // the `<td align="center">` every mail centres its body table in
@@ -18754,6 +18808,15 @@ function unchangedFor(
   const width = span.end - span.start;
   return Math.min(out, (width * duration) / (visible * steepest));
 }
+
+const LIGHT_PALETTE: FontPalette = Object.freeze({ base: 'light' });
+const DARK_PALETTE: FontPalette = Object.freeze({ base: 'dark' });
+
+/** What each `@font-palette-values` rule of a kept parse was read as. */
+const PALETTE_RULES = new WeakMap<
+  object,
+  { name: string; families: string[]; palette: FontPalette } | null
+>();
 
 /** A record of composited fields, each as a style holds it (`settleSums`). */
 function settleRecord(
