@@ -4861,8 +4861,12 @@ test(
       },
     );
     const upAtSpare: number[] = [];
-    t.mock.method(Worker.prototype, 'unref', function () {
+    // unref'd all the same, or the spare holds this process for its half
+    // minute
+    const { unref } = Worker.prototype;
+    t.mock.method(Worker.prototype, 'unref', function (this: Worker) {
       upAtSpare.push(up);
+      unref.call(this);
     });
     for (let i = 0; i < 3; i += 1) start(`postMessage("w${i}");`);
     await until(() => said.posted === 3);
@@ -15280,6 +15284,26 @@ test('a page’s selector matches what a :has() holds as the document’s, as it
   );
 });
 
+test(':scope asked of a document is its root element, and an element with no parent is an nth-child(n)', async () => {
+  // WPT's selectors/scope-selector and child-indexed-pseudo-class
+  const doc = await hosted(
+    '<div id="a"><b></b></div><p id="out"></p><script>' +
+      'var said = [], f = document.createDocumentFragment(), d = document.createElement("div");' +
+      'said.push(document.querySelector(":scope") === document.documentElement, document.querySelectorAll(":scope > body, :scope #a").length);' +
+      'f.append(d);' +
+      'said.push(String(f.querySelector(":scope")), f.querySelectorAll(":scope > div").length);' +
+      '[":nth-child(n)", ":nth-last-child( n + 1 )", ":nth-of-type(+n)", ":nth-last-of-type(n-3)", ":nth-child(2n)", ":not(:nth-child(n))"].forEach(function (s) {' +
+      '  said.push([document.documentElement, document.createElement("i"), d].map(function (e) { return e.matches(s) ? 1 : 0; }).join("")); });' +
+      'document.getElementById("out").textContent = said.join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true 2 null 0 111 111 111 111 000 000',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a selector compiled apart from a :has() has the scope of the query it is in', async () => {
   const doc = await hosted(
     '<section id="w"><div class="p" id="t"></div><div class="a"></div></section>' +
@@ -16742,6 +16766,35 @@ test("a window's document is referred by what sent the window there, and a tab o
   assert.deepEqual(
     doc.tabs.map((t) => t?.referrer ?? null),
     [PAGE, null],
+  );
+});
+
+test("MathML's <a> has the members of a link, each a TypeError off an element, and is written as an object", async () => {
+  // WPT's mathml/idlharness: `href` is no stringifier there, as it is of an
+  // HTML <a>, and a member read off the prototype asked the host for no node
+  const doc = await hosted(
+    `<math><a id="m" href="b" target="t"></a></math><p id="out"></p>
+     <script>
+       const m = document.getElementById('m');
+       const kind = Object.getPrototypeOf(m);
+       const thrown = (run) => { try { return String(run()); } catch (e) { return e.name; } };
+       m.rel = 'noopener';
+       document.getElementById('out').textContent = [
+         m.href, m.target, m.getAttribute('rel'), String(m),
+         thrown(() => kind.href), thrown(() => kind.target),
+         thrown(() => { kind.href = 'c'; }),
+         thrown(() => Object.getOwnPropertyDescriptor(kind, 'rel').get.call({})),
+         Object.getOwnPropertyDescriptor(kind, 'href').get.name,
+         Object.getOwnPropertyDescriptor(kind, 'href').set.name,
+       ].join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    'https://example.test/dir/b t noopener [object MathMLAnchorElement]' +
+      ' TypeError TypeError TypeError TypeError get href set href',
+    doc.logs.join('\n'),
   );
 });
 
@@ -25943,6 +25996,10 @@ metric(
            out.heard = heard;
            const bad = new FontFace('Bad', 'not a source');
            out.bad = [bad.status, await bad.loaded.catch((e) => e.name)];
+           // every source of a format that is none, as WPT's
+           // format-specifiers-variations has it
+           const other = new FontFace('Other', 'url(brand.ttf) format("wof")');
+           out.other = await other.load().catch((e) => e.name);
            const worse = new FontFace('Worse', 'url(a.ttf)', { weight: 'heavy' });
            out.worse = await worse.loaded.catch((e) => e.name);
            const junk = new FontFace('Junk', new Uint8Array([1, 2, 3]));
@@ -25985,6 +26042,7 @@ metric(
       checked: true,
       heard: [],
       bad: ['error', 'SyntaxError'],
+      other: 'SyntaxError',
       worse: 'SyntaxError',
       // bytes that are no font are a `SyntaxError`, a URL's a `NetworkError`
       // (CSS Font Loading 3, 2.1.1; WPT's fontface-invalid-arraybuffer)
@@ -34287,15 +34345,16 @@ test("a frame's document its onload writes is told no load of its own, so the ha
 test("a frame's document written as its frame hears its load is told no second, and one written past it is, as Chrome tells them", async () => {
   // read off Chrome: a frame a script puts in hears its `about:blank`'s load
   // inside that call, so what a promise writes comes after it, where one that
-  // loaded a page hears it from a task, whose promises run inside the event
+  // loaded a page hears it from a task, whose promises run inside the event.
+  // A second is counted as it comes, so only a muted one waits out the clock
   const { text, logs } = await hostedFrames(
     '<p id="out"></p><script>' +
       'function run(src, how) { return new Promise(function (done) {' +
       '  var f = document.createElement("iframe"), n = 0; if (src) f.src = src;' +
       '  function write() { var d = f.contentDocument; d.open(); d.write("<p>w</p><script>var x;<\\/script>"); d.close(); }' +
-      '  f.onload = function () { if (++n > 1) return;' +
+      '  f.onload = function () { if (++n > 1) return done(n);' +
       '    if (how === "sync") write(); else if (how === "promise") Promise.resolve().then(write); else setTimeout(write, 0);' +
-      '    setTimeout(function () { done(n); }, 900); };' +
+      '    setTimeout(function () { done(n); }, 4000); };' +
       '  document.body.appendChild(f); }); }' +
       'var all = []; ["", "p.html"].forEach(function (src) { ["sync", "promise", "timer"].forEach(function (how) { all.push(run(src, how)); }); });' +
       'Promise.all(all).then(function (r) { document.getElementById("out").textContent = r.join(); });' +
@@ -34306,7 +34365,7 @@ test("a frame's document written as its frame hears its load is told no second, 
     await until(
       () => text('page', 'out'),
       (t) => t !== '',
-      9000,
+      20000,
     ),
     '1,2,2,1,1,2',
     logs.join('\n'),

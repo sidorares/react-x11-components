@@ -6150,6 +6150,22 @@ a word asks `text-units.ts`. And **a press counts from the first at its place
 this document heard, that was not dragged away** (`pressesBefore`), as the
 page's `detail` does.
 
+**A press in an editing host is two halves, the page's and the document's**
+(`editForPress` in `scripts/dom.ts`, `_selectingIn` in `node.ts`). The realm
+focuses the host and puts the page's caret there, and the press goes on, so
+core begins a drag that `<Html>` keeps within the host (`_hostUnits`): turned
+down once the caret was placed, as it was, nothing in a `contenteditable`
+could be selected with the pointer. So the press leaves no `_pressCaret` of
+its own there, or the page reads a second caret, on a line with no text among
+them the wrong one.
+
+**`Selection.modify` to the left or the right goes by the line as it is
+drawn** (`turnedLine`, `besideAt` in `text-units.ts`), wherever some of it
+reads right to left. Between two letters that read in different directions one
+place in the text is two on the line, so `movedPoint` keeps the edge it came
+to (`_edgeGoal`), as a move by a line keeps how far across it set out from
+(`_lineGoal`).
+
 **`Selection.modify` by a line walks the lines the boxes hold, and a point is
 told which line it is on** (`lineAt`, `lineStep`, in `node.ts`). Two blocks'
 texts meet at one unit of the document's text, with nothing between them,
@@ -10173,6 +10189,25 @@ connection meets that first.
   reach. And **libvpx is opened with a time base of the frame rate**: it
   reads its frame rate off the time base until it has seen two pictures,
   and at 1/90000 its first key frame came out at its coarsest quantizer.
+- **WebCodecs' H.264 and HEVC are the platform's, and the page process's**
+  (`platform-webcodecs.ts` over core's `videoCodecs(app)`). An app's codecs
+  are in its process alone, so a worker's `PageCodecs` sends every op of such
+  a codec there whole (`CodecRelay`, `HostSeams.codec`), and the page
+  process's own `PageCodecs` for that worker answers by the same numbers:
+  **an op added to `PageCodecs.op` goes through `_sentOn` first**, or a
+  worker's codec does nothing with it. Core codes Annex B alone, so all of
+  the `avc` and `hevc` forms is `nal.ts`, which is bytes in and bytes out and
+  tested against real files' parameter sets. Three more things are
+  load-bearing. **An output names the chunk it is of** (`index`), never the
+  one that brought it out, since a picture shown later is decoded sooner, and
+  the realm keeps each chunk's times by that number. **The encoder is always
+  opened `realTime`**: another may hold frames until it is flushed, and core
+  has no verb for that, so the encoder would wait for good. And **a decoded
+  picture is at video range whatever its stream says**, which is how core
+  asks for it, so the range a frame reports is not read from the stream. A
+  unit test hands `platformCodecs.source` codecs of its own; the one that
+  runs VideoToolbox takes `test/videotoolbox.ts`'s and skips where there is
+  none.
 - **`ImageDecoder` decodes with the document's decoders, on the host**
   (`webcodecs-codecs.ts`, `image-decoding.ts`): a GIF's, an animated PNG's
   and an animated WebP's frames composited as `<Html>` plays one, a still
@@ -11032,9 +11067,10 @@ fontkit's (windowkit/fontkit#1), and the check asks rather than knows, so
 it passes the day the engine can. **A face of CFF outlines is asked for one
 glyph's as well** (`outlinesUnread`): they are all in one table, and where
 fontkit cannot decode it every glyph throws as it is drawn, out of the paint,
-so one letter left the document blank. fontkit's fault there is its reading
+so one letter left the document blank. fontkit's fault there was its reading
 an `FDSelect` that comes before `CharStrings` in the top DICT, as fontTools
-writes a small CJK subset's, by a glyph count it does not have yet.
+writes a small CJK subset's, by a glyph count it did not have yet. ntk 8.32.1
+has the fix, and the check stays for any other table it cannot decode.
 
 **A WOFF2 is offered as the font inside it, and refused where it breaks
 the format's rules.** The web serves a font as WOFF2 and as little else,
@@ -11098,12 +11134,14 @@ slanted, and CSS tells an italic face from an oblique one, trying an
 oblique face for an italic only where `font-synthesis-style` is not
 `oblique-only` (`slantDistance`, `slantOf`). So a family with an oblique face
 is registered a name per width and slant, and a run whose slant its `style`
-cannot say carries it as `slant`, in `RUN_FIELDS` as `stretch` is. **Anything
+cannot say carries it as `slant`, in `RUN_FIELDS` as `stretch` is. And where
+a face declares a range of weights beside faces of others, each range has a
+name, since the engine has one weight a face. **Anything
 that matches a face of the document's asks `bestFace` with a `Slant`**, or an
 italic under `oblique-only` is set in the oblique face, and an oblique in the
 italic one.
 And a style that has no bold made of a lighter face (`font-synthesis-weight: none`) says so on its run (`synthesizesBold`), since the setting otherwise leaves such a bold to the engine, which moves the weight axis past the rule (`emboldened`).
-Among oblique faces the angle decides, an upright face being one of 0deg, so an oblique falls back through the smaller angles to the upright before an italic, and an upright to the obliques before an italic (csswg-drafts#9389).
+Among oblique faces the angle decides, an upright face being one of 0deg, so an oblique falls back through the smaller angles to the upright before an italic, and an upright to the obliques before an italic (csswg-drafts#9389), the obliques that lean the other way among them.
 So **anything that matches a face hands `bestFace` the angle too**, as `setting`, `note` and `arrivals` do, or the face a style is set in is not the one that was loaded for it; and an upright that fell to an oblique face sets its `slnt` at the angle of its rule nearest 0deg (`slantAxes`).
 A page's `font-variation-settings` is the run's own `variations` from the start (`runFor`), in any family, since it is what the page asked of whatever font sets the text, and one object a value (`variationSettingsOf`).
 Where a face of the document's has a point of its own, the page's axes go over it (`overSetting`), as CSS Fonts 4, 7.7 applies them last, and the pair is one object too.
@@ -11230,19 +11268,10 @@ end the application. The copy cuts every path's `d` (`copyTree`), a drawing
 with such a path is always copied (`pathsToCut`), and the facade's own
 readers stop there too — `pathLines` for a box, keeping the command under
 way, and the page's `Path2D` at a number after a close. **Anything new that
-hands ntk a path's data goes through `pathDataPrefix`.** When an ntk release
-fixes #591, the copy no longer needs to be forced for it: drop `pathsToCut`
-and keep the cut, which is what a browser draws anyway.
-
-**A mark in a luminance mask cut by a clip path of more than one part
-draws nothing, and that is ntk's to fix** (sidorares/ntk#596). `SvgView`
-draws a mark onto a luminance mask by erasing at its coverage and adding at
-its luminance, and a clip path that is no one clip sends the mark through
-`_drawThrough`, a fresh transparent surface composited over: there a black
-mark erases nothing and adds nothing. All eight of WPT's
-`clip-path-svg-content/mask-nested-clip-path-*` are it. Nothing here works
-around it: when an ntk release fixes #596, move the lockfile to it and they
-pass with no change of ours.
+hands ntk a path's data goes through `pathDataPrefix`.** ntk 8.32.0 fixes
+#591, but react-x11's range still takes an ntk without it: once the range
+starts at 8.32, drop `pathsToCut` and keep the cut, which is what a browser
+draws anyway.
 
 **`:active` is the pointer's state as `:hover` is** (`setActive`,
 `HOVER_STATE`): what a press of any button, or Space held on a button or a
@@ -12082,7 +12111,7 @@ copies an element with a viewport sets `viewport` for what it holds**, or a
 keeps the matrix from what it copies to the host coordinate space, the root's
 `viewBox` fitted to the size it is drawn at, and divides such a stroke's
 width and dashes by its scale, leaving `vector-effect` off (`workedOut`), which
-an ntk that reads it would divide them for again; under a matrix that scales
+ntk reads from 8.32.1 and would divide them for again; under a matrix that scales
 one way more than
 the other, the outline is laid down in the host's coordinates and drawn back
 through the inverse. So such a drawing's copy is keyed by the size it is
@@ -13620,6 +13649,11 @@ border box's outline. A turned box is painted from `paintTurned` and never
 reaches `paintOwnBox`, so **anything that paints a box by another door
 stops at `BackdropPaint.until` there too**, or the paint of its own
 backdrop paints the box again and makes it again without end.
+One painted on a surface of its own and drawn from there, in perspective or
+turned with text in it, has its backdrop drawn first, in the window's pixels
+and cut to its projected outline (`paintBackdropThrough`), and its surface
+leaves it out (`backdropPainted`): on the surface, it was what is behind the
+box as laid out, and a surface kept while that was being read never had it.
 
 **A backdrop is painted again, not read** (`paintBackdrop`,
 `makeBackdrop`): `backdrop-filter` draws the document behind a box — from
@@ -13671,6 +13705,12 @@ or a hover moves nothing of that. Only what the change is behind, and not what
 it holds, or every frame of a hover inside a card would read the page under it
 again; and never as a read lands, or two that meet would ask for each other's
 without end.
+
+**The filter store gives up nothing the last paint drew** (`FilterStore.paint`,
+bumped by `painting()` as a paint's options are made): given up for its budget,
+a read was asked for again by the next paint, which gave up another, and a page
+of nested blurs painted for good. **Anything new that makes a paint's options
+goes through `painting()`**.
 
 **Where backdrops are read back, one waits for the earlier ones it meets**
 (`BackdropPaint.waiting`, the `ready` in `makeBackdrop`'s key): each read
@@ -16028,6 +16068,17 @@ shadow trees each named their own `--a`, and a target in the second found
 the first card's. **Anything new that names an anchor, or refers to one,
 notes its tree with `noteTree`**: without one, it is the document's.
 
+**A counter style's name is of the tree its rule was written in, and is
+looked for outward** (`counterStylesOf`, CSS Scoping 1, 3.5), where an
+anchor's is of its own tree alone. `noteTree` notes `listStyleTypeTree` and
+`contentTree` beside the names, and `CounterStyles` holds the styles of the
+tree around it, so the `extends` and the `fallback` of a rule are looked for
+from the tree the rule is in. **A name no rule may define (`circle`) is of no
+tree**, or moving it from one tree's rule to another's is a change that starts
+a transition. And `sameValue` takes two shadow roots for two values without
+looking into them, since each node of a tree leads back to it: **a field that
+holds a node goes by identity there.**
+
 **A box's default anchor is found in one place, and an implicit one has no
 name** (CSS Anchor Positioning 1, 2.2 and `position-anchor`;
 `defaultAnchorBox`). `position-anchor: auto`, and `normal` where the box is
@@ -16192,14 +16243,18 @@ an annotation of it would be** (`fixUpRuby`, `placeRuby`, `placeMarks`).
 The cascade keeps a ruby's boxes `inline`, with `rubyKind` saying which
 they are, and the fix-up pairs what a ruby holds into atomic inlines, one
 a column (`RUBY_COLUMNS`): an anonymous block for the base and one for
-each annotation level, the base first. So the box tree, the line breaker
-and the intrinsic widths know nothing of ruby; only three things do. A
+each annotation level, the base first. So the box tree and the intrinsic
+widths know nothing of ruby; only four things do. A
 column is laid out as any inline-block and then `placeRuby` moves its
 annotations past its base, em box against em box (`partReach`), and makes it
 as tall as the base alone, after every `layoutAtomic`, the one `layoutOwn`
 keeps among them, which is why it moves each block by how far it is from
 where it goes. `ownBaseline` asks the base for a column's, since its last
-line is an annotation's. And an annotation that is in no ruby is wrapped in one
+line is an annotation's. A line breaks beside a column only where it may
+between the letters of the base and of what is beside it (`columnText`,
+`runsOn`), where an atomic has a place to break either side: **anything new
+that asks whether a line may break at an atomic asks `columnText` first**.
+And an annotation that is in no ruby is wrapped in one
 (`wrapAnnotations`), but in a column's own blocks (`ANNOTATION_HOLDERS`)
 and in a `ruby-text-container`, or the fix-up wraps its own work for good.
 Three things are load-bearing. **The base is before its annotations in a
@@ -16220,6 +16275,11 @@ would put them: `placeRuby` reads the base's reach without them, moves each
 from its own text once the annotations are placed, and counts them in the
 column's reach last. It is asked again of a base no layout laid out since, so
 a mark keeps how far it was moved (`PlacedMark.out`).
+**In a vertical line a mark is an upright cell** (`markLayout`, `uprightRuns`),
+drawn after the frame with the line's own (`paintUpright`) and left out of it
+(`drawMark`). It is centred by its cell, since a layout's width leaves out what
+fills one, and on its character less the page's own `letter-spacing`, since an
+upright character's run has the filling in it.
 `ruby-position`, `ruby-align` and `text-emphasis-style` are read from the
 passive records, though they are laid out by.
 

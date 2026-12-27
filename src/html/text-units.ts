@@ -3,6 +3,7 @@
 // engine's is, and of one block, whose text the document's runs straight on
 // into the next one's with nothing between them.
 import type { Box, BoxTree } from './layout/boxes.js';
+import { paragraphLevels } from './direction.js';
 import { nodeTextAround } from './dom-text.js';
 
 /** A stretch of the document's text, in code units. */
@@ -129,4 +130,100 @@ export function wordStep(tree: BoxTree, at: number, back: boolean): number {
   while (at < text.length && !word(at)) at += 1;
   if (at >= text.length) return text.length;
   return segmentAt(text, at, kept(paragraphAt(tree, at))).end;
+}
+
+/** A line of text some of which reads right to left, as it is drawn. */
+export interface TurnedLine extends TextUnit {
+  /** The embedding level of each code unit. */
+  levels: number[];
+  /** The level of the paragraph: odd where it runs right to left. */
+  base: number;
+  /** The code units from left to right, from the line's start. */
+  order: number[];
+}
+
+/** A line of a paragraph as the bidi algorithm orders it (UAX 9, L1 and
+ *  L2). */
+export function turnedLine(
+  text: string,
+  paragraph: TextUnit,
+  line: TextUnit,
+  direction: 'ltr' | 'rtl' | 'auto',
+): TurnedLine {
+  const start = Math.max(paragraph.start, line.start);
+  const end = Math.max(start, Math.min(paragraph.end, line.end));
+  const { levels: all, base } = paragraphLevels(
+    text.slice(paragraph.start, paragraph.end),
+    direction,
+  );
+  const levels = [
+    ...all.subarray(start - paragraph.start, end - paragraph.start),
+  ];
+  for (let i = levels.length - 1; i >= 0; i -= 1) {
+    if (!SPACE.test(text[start + i])) break;
+    levels[i] = base;
+  }
+  const order = levels.map((_, i) => i);
+  for (let level = Math.max(0, ...levels); level > 0; level -= 1) {
+    for (let from = 0; from < order.length; from += 1) {
+      if (levels[order[from]] < level) continue;
+      let to = from;
+      while (to < order.length && levels[order[to]] >= level) to += 1;
+      order.splice(from, to - from, ...order.slice(from, to).reverse());
+      from = to;
+    }
+  }
+  return { start, end, levels, base, order };
+}
+
+/** Which side of the letters of a line a place in its text is at, counted
+ *  from the left. Between two that read in different directions it is at
+ *  the edge of each, which are apart on the line, and is where the one the
+ *  paragraph's own direction is nearer has it. */
+export function edgeAt(line: TurnedLine, at: number): number {
+  const i = at - line.start;
+  const { levels, order } = line;
+  const before = i > 0 ? levels[i - 1] : Infinity;
+  const after = i < levels.length ? levels[i] : Infinity;
+  if (before === Infinity && after === Infinity) return 0;
+  return before < after
+    ? order.indexOf(i - 1) + (before % 2 ? 0 : 1)
+    : order.indexOf(i) + (after % 2 ? 1 : 0);
+}
+
+/** The letter a caret at an edge goes over to the left or to the right, or
+ *  -1 at the line's end. */
+function passedAt(line: TurnedLine, edge: number, left: boolean): number {
+  return line.order[left ? edge - 1 : edge] ?? -1;
+}
+
+/** Whether a caret goes back through the text to go left or right from an
+ *  edge of a line: over a letter that reads the other way it goes on. */
+export function goesBack(
+  line: TurnedLine,
+  edge: number,
+  left: boolean,
+): boolean {
+  const over = passedAt(line, edge, left);
+  return left === !((over < 0 ? line.base : line.levels[over]) % 2);
+}
+
+/** Where a caret at an edge of a line goes a letter to the left or to the
+ *  right, or null past the line's end. */
+export function besideAt(
+  line: TurnedLine,
+  edge: number,
+  left: boolean,
+): { units: number; edge: number } | null {
+  if (passedAt(line, edge, left) < 0) return null;
+  const { levels, order, start } = line;
+  const to = left ? edge - 1 : edge + 1;
+  const a = order[to - 1] ?? -1;
+  const b = order[to] ?? -1;
+  // where the letter of the two the paragraph's direction is nearer has it
+  const i =
+    b < 0 || (a >= 0 && levels[a] < levels[b])
+      ? a + (levels[a] % 2 ? 0 : 1)
+      : b + (levels[b] % 2 ? 1 : 0);
+  return { units: start + i, edge: to };
 }

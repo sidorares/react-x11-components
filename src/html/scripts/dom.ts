@@ -11196,7 +11196,8 @@ export function installDom(
     secure: () => call('secureContext') === true,
     disabled: (el) => mouseBarred(el),
     lightDismiss: (type, to, x, y) => lightDismiss(type, to, x, y),
-    editForPress: (to, x, y) => editForPress(to, x, y),
+    editForPress: (to, x, y, button, extend) =>
+      editForPress(to, x, y, button, extend),
     hit: (doc, x, y) => hitAt(x, y, doc),
   });
   /** Whether a page listens for `pointerrawupdate`, which is only made
@@ -14092,6 +14093,34 @@ export function installDom(
   }
   // an attribute is a node (DOM 4.9): `Attr` inherits `Node`
   Object.setPrototypeOf(Attr.prototype, Node.prototype);
+  /** An `Attr` a page handed over, as this realm has one: another realm's
+   *  is no instance of this class and has no node behind it, so one that is
+   *  no element's is made here again, of its name and its value. Null for
+   *  what is none. */
+  const ownAttr = (given: Any): Any => {
+    if (given instanceof Attr) return given;
+    if (
+      given === null ||
+      typeof given !== 'object' ||
+      given.nodeType !== 2 ||
+      Object.prototype.toString.call(given) !== '[object Attr]' ||
+      typeof given.name !== 'string'
+    ) {
+      return null;
+    }
+    if (given.ownerElement) {
+      throw new DOMException(
+        'The node provided is an attribute node that is already an attribute of another Element; attribute nodes must be explicitly cloned.',
+        'InUseAttributeError',
+      );
+    }
+    const made = document.createAttributeNS(
+      given.namespaceURI ?? null,
+      given.name,
+    );
+    made.value = given.value;
+    return made;
+  };
   Object.setPrototypeOf(Attr, Node);
   const attrNodes = new WeakMap<object, Map<string, Any>>();
   const attrsOf = (el: Any): Map<string, Any> => {
@@ -14371,8 +14400,9 @@ export function installDom(
       const key = this._attrNS(ns, name);
       return key === null ? null : attrOf(this, key);
     }
-    setAttributeNode(attr: Any): Any {
-      if (!(attr instanceof Attr)) {
+    setAttributeNode(given: Any): Any {
+      const attr = ownAttr(given);
+      if (!attr) {
         throw new TypeError("parameter 1 is not of type 'Attr'.");
       }
       // DOM's "set an attribute", in its order: the value Trusted Types
@@ -14417,15 +14447,43 @@ export function installDom(
      *  its own, a DOMParser's: one moved into another window's document is
      *  that window's to hold. */
     _trustedAttrValue(local: string, ns: string | null, value: Any): Any {
-      if (!ttOf?.required || !ttHoldsHere(this)) return value;
+      // what can be a sink of one: an `on…` of any element, and a frame's
+      // or a script's own, asked first, as every attribute set comes here
+      if (
+        !ttOf ||
+        !(
+          (local[0] === 'o' && local[1] === 'n') ||
+          this instanceof HTMLScriptElement ||
+          this instanceof HTMLIFrameElement ||
+          this instanceof SVGScriptElement
+        )
+      ) {
+        return value;
+      }
       const sink = ttOf.sinkOfAttribute(
         this.localName,
         this.namespaceURI ?? HTML_NS,
         local,
         ns,
-        this.constructor?.name ?? 'Element',
       );
-      return sink ? trustedString(value, sink[0], sink[1]) : value;
+      if (!sink) return value;
+      if (this.ownerDocument === document) {
+        return trustedString(value, sink[0], sink[1]);
+      }
+      // a document another realm runs is that realm's to ask
+      const [type, name] = sink;
+      const held = ttOf.dataOfType(value, type);
+      if (held !== undefined) return held;
+      const said = call('ttElsewhere', this._id, type, name, str(value));
+      if (typeof said === 'string') return said.slice(1);
+      if (said === null) {
+        throw new TypeError(
+          `${name}: This document requires '${type}' assignment.`,
+        );
+      }
+      return said && ttHoldsHere(this)
+        ? trustedString(value, type, name)
+        : value;
     }
     setAttributeNodeNS(attr: Any): Any {
       return this.setAttributeNode(attr);
@@ -16215,10 +16273,10 @@ export function installDom(
       // and Firefox have it. One focused already keeps what it has, none
       // among it, as a driver's keys focus what they are sent to (WPT's
       // no-beforeinput-when-no-selection)
-      if (!had && focusedIn(doc) === this && editingHostOf(this) === this) {
-        const r = selection._range;
-        if (!r || !this.contains(r.startContainer)) caretAtStart(this);
+      if (!had && caretPut !== this && focusedIn(doc) === this) {
+        caretForFocus(this);
       }
+      caretPut = null;
       // a text field focused collapses its document's selection to just
       // before it, in its parent, as Chromium and Firefox have it: what is
       // selected is the field's own, and the document's is let go of. A
@@ -16360,13 +16418,10 @@ export function installDom(
       return this._name;
     }
   }
-  /** MathML's `<a>` (MathML Core 3.2.4): a hyperlink, with
-   *  HTMLHyperlinkElementUtils as an HTML `<a>` has them (`MATHML_LINK`). */
-  class MathMLAnchorElement extends MathMLElement {
-    override toString(): string {
-      return (this as Any).href;
-    }
-  }
+  /** MathML's `<a>` (MathML Core 3.2.4): a hyperlink, with an HTML `<a>`'s
+   *  members, but that its `href` is no stringifier: it is written as any
+   *  object is. */
+  class MathMLAnchorElement extends MathMLElement {}
   /** What the host works out of a drawing (`svg-geometry.ts`), as numbers,
    *  or null where the element is in none that is laid out. */
   const svgNumbers = (
@@ -17648,10 +17703,12 @@ export function installDom(
       return call('text', this._id);
     }
     override set textContent(v: Any) {
-      const text =
-        v === null
-          ? ''
-          : trustedString(v, 'TrustedScript', 'HTMLScriptElement textContent');
+      // null is the empty string, which is no `TrustedScript` either
+      const text = trustedString(
+        v ?? '',
+        'TrustedScript',
+        'HTMLScriptElement textContent',
+      );
       // first, as a connected script is prepared as its text changes
       call('scriptText', this._id, text);
       call('setText', this._id, text);
@@ -17660,10 +17717,11 @@ export function installDom(
       return super.innerText;
     }
     override set innerText(v: Any) {
-      const text =
-        v === null
-          ? ''
-          : trustedString(v, 'TrustedScript', 'HTMLScriptElement innerText');
+      const text = trustedString(
+        v === null ? '' : v,
+        'TrustedScript',
+        'HTMLScriptElement innerText',
+      );
       call('scriptText', this._id, text);
       super.innerText = text;
     }
@@ -37794,6 +37852,10 @@ export function installDom(
     execCommand(id: Any, _showUI?: Any, value: Any = ''): boolean {
       htmlCommands(this, 'execCommand');
       const name = commandName(id);
+      // markup a command puts in is a sink of Trusted Types'
+      if (name === 'inserthtml') {
+        value = trustedString(value, 'TrustedHTML', 'Document execCommand');
+      }
       if (CLIPBOARD_COMMANDS.has(name)) return clipboardCommand(name);
       const field = fieldFor(name);
       if (field) return fieldCommand(field, name, str(value));
@@ -67580,12 +67642,68 @@ export function installDom(
   }
   const selection = new Selection(document);
   selections.add(selection);
-  /** The caret at an editing host's start, as its focus puts it: in its
-   *  first text where it begins with one, where Chromium and Firefox put it
-   *  (WPT's focus-selection), and else before its first child. */
+  /** An editing host the focus came to has the caret, at its start where the
+   *  selection is anywhere else or nowhere, before its `focus` is told, as
+   *  Chromium and Gecko put it: a page's listener reads it, and may take it
+   *  away, and a key then edits nothing (`editRange`). */
+  const caretForFocus = (el: Any): void => {
+    if (editingHostOf(el) !== el) return;
+    caretPut = el;
+    const r = selection._range;
+    if (!r || !el.contains(r.startContainer)) caretAtStart(el);
+  };
+  /** The host whose focus has had its caret put, until `focus()` returns. */
+  let caretPut: Any = null;
+  /** Where the caret of an editing host that takes the focus goes, as every
+   *  engine has it: before its first letter that is drawn, or its first
+   *  `<br>`, however deep; and at the start of the block that holds what no
+   *  caret goes into, a control or what is not editable, where that comes
+   *  first. At the host's own start where it holds none of them. */
   const caretAtStart = (host: Any): void => {
-    const first = host.firstChild;
-    selection.collapse(first?.nodeType === Node.TEXT_NODE ? first : host, 0);
+    const stop = (el: Any): boolean =>
+      !el.isContentEditable || EDIT_ATOMS.has(el.localName);
+    const find = (node: Any): boolean => {
+      for (const child of [...node.childNodes]) {
+        if (child.nodeType === 3) {
+          const ws = String(
+            getComputedStyle(node).getPropertyValue('white-space-collapse'),
+          );
+          const at =
+            ws === 'collapse' || ws === ''
+              ? child.data.search(/[^ \t\n\r\f]/)
+              : ws === 'preserve-breaks'
+                ? child.data.search(/[^ \t\r\f]/)
+                : child.data
+                  ? 0
+                  : -1;
+          if (at < 0) continue;
+          selection.collapse(child, at);
+          return true;
+        }
+        if (child.nodeType !== 1) continue;
+        if (child.localName === 'br') {
+          selection.collapse(
+            node,
+            Array.prototype.indexOf.call(node.childNodes, child),
+          );
+          return true;
+        }
+        if (stop(child)) {
+          let block = node;
+          while (
+            block !== host &&
+            /^(?:inline|contents$)/.test(getComputedStyle(block).display)
+          ) {
+            block = block.parentNode;
+          }
+          selection.collapse(block, 0);
+          return true;
+        }
+        if (find(child)) return true;
+      }
+      return false;
+    };
+    if (!find(host)) selection.collapse(host, 0);
   };
   /** The selections of the documents a frame of the page shows that have
    *  no realm of their own, which a window of this realm stands for
@@ -69608,17 +69726,36 @@ export function installDom(
     return true;
   };
 
-  /** What a press not cancelled does in an editing host: it focuses it and
-   *  puts the caret at the letter nearest the press. */
-  const editForPress = (target: Any, x: number, y: number): boolean => {
+  /** What a press not cancelled does in an editing host, with any button:
+   *  it focuses it and puts the caret at the letter nearest the press. With
+   *  Shift it takes the selection's focus there instead, but in a link,
+   *  where a shifted click is the link's; and a secondary press on what is
+   *  selected leaves it so, for the menu that acts on it. */
+  const editForPress = (
+    target: Any,
+    x: number,
+    y: number,
+    button: number,
+    extend: boolean,
+  ): void => {
     const host = editingHostOf(target);
-    if (!host) return false;
+    if (!host) return;
     host.focus();
     const at = document.caretPositionFromPoint(x, y);
-    if (at && host.contains(at.offsetNode)) {
-      selection.collapse(at.offsetNode, at.offset);
-    } else editRange(host);
-    return true;
+    if (!at || !host.contains(at.offsetNode)) {
+      editRange(host);
+      return;
+    }
+    const { offsetNode: node, offset } = at;
+    const range = selection._range;
+    const here = !!range && host.contains(range.commonAncestorContainer);
+    if (button === 2 && here && !range.collapsed) {
+      if (range.isPointInRange(node, offset)) return;
+    }
+    const link = target.closest?.('a[href]');
+    if (extend && here && !(link && host.contains(link))) {
+      selection.extend(node, offset);
+    } else selection.collapse(node, offset);
   };
 
   /** Events dispatched as the user agent's own. */
@@ -69880,6 +70017,9 @@ export function installDom(
     getAttr: svgAttr,
     animAttr: (el: Any, name: string) => SMIL.animAttr(el, name),
     animEpoch: () => SMIL.generation(),
+    isTrusted: (value: Any) =>
+      value !== null && typeof value === 'object' && !!ttOf?.isTrusted(value),
+
     panned: (svg: Any, x: number, y: number) => {
       svg._pan = [x, y];
       zoomSvg(svg);
@@ -70029,7 +70169,28 @@ export function installDom(
       HTMLAnchorElement.prototype,
       name,
     );
-    if (d) Object.defineProperty(MathMLAnchorElement.prototype, name, d);
+    if (!d?.get) continue;
+    const { get, set } = d;
+    const linkOf = (self: Any): Any => {
+      if (typeof self?._id !== 'number') {
+        throw new TypeError('Illegal invocation');
+      }
+      return self;
+    };
+    // named for the member, as Web IDL names an attribute's accessors
+    const named = (f: Any, as: string): Any =>
+      Object.defineProperty(f, 'name', { value: `${as} ${name}` });
+    Object.defineProperty(MathMLAnchorElement.prototype, name, {
+      ...d,
+      get: named(function (this: Any): Any {
+        return get.call(linkOf(this));
+      }, 'get'),
+      ...(set && {
+        set: named(function (this: Any, v: Any) {
+          set.call(linkOf(this), v);
+        }, 'set'),
+      }),
+    });
   }
 
   // --- `Origin` (HTML 7.1.1.3) -------------------------------------------------
@@ -76281,6 +76442,7 @@ export function installDom(
         if (pageSession.session.ongoing) {
           pageSession.session.focusChanged = true;
         }
+        caretForFocus(target);
         dispatchTask(
           target,
           trusted(focusEvent('focus', target, { relatedTarget: related })),
@@ -76294,14 +76456,6 @@ export function installDom(
             }),
           ),
         );
-        // an editing host the focus came to has the caret, at its start
-        // where the selection is anywhere else or nowhere, as Chrome and
-        // Safari put it once its `focus` is told: a page may take it away
-        // after, and a key then edits nothing (`editRange`)
-        if (editingHostOf(target) === target) {
-          const r = selection._range;
-          if (!r || !target.contains(r.startContainer)) caretAtStart(target);
-        }
         return go;
       }
       case 'focusout':
@@ -79079,6 +79233,17 @@ export function installDom(
           : (el?.ownerDocument ?? document);
     cspOf?.violation(str(json), target);
     return true;
+  });
+  // what an attribute of an element in this realm's document is set to by
+  // another realm's code, as this one's policies have it: the string it
+  // may be, or null where it may be none (`_trustedAttrValue`)
+  entry('__ttComply', () => {
+    const [text, type, sink] = input();
+    try {
+      return `=${ttOf ? ttOf.comply(str(text), str(type), str(sink), true) : str(text)}`;
+    } catch {
+      return null;
+    }
   });
   // a script's text as it is prepared where it is not its `[[ScriptText]]`
   // (Trusted Types, 4.9.1): what the default policy makes of it under the

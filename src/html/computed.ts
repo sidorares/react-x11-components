@@ -56,7 +56,7 @@ import {
   variationSettingsText,
 } from './css/style.js';
 import type { ContentItem, CounterChange } from './css/content.js';
-import { CONTENT_ALT } from './css/content.js';
+import { CONTENT_ALT, matchesParent } from './css/content.js';
 import type { FilterFunction } from './css/filter.js';
 import type {
   BackgroundRepeat,
@@ -102,6 +102,7 @@ import {
 import { closingParen } from './css/vars.js';
 import { listText, mapList } from './css/gap-rule.js';
 import { gradientText } from './css/image-text.js';
+import { listStyleText } from './css/list-specified.js';
 import { webkitRadiusText } from './css/borders-specified.js';
 
 /** What a layout made of an element's principal box, in device pixels:
@@ -1030,7 +1031,7 @@ function fontText(
         ? obliqueText(style.fontStyleAngle) + ' '
         : `${style.fontStyle} `;
   if (style.fontVariantCaps) text += 'small-caps ';
-  if (style.fontWeight !== 400) text += `${style.fontWeight} `;
+  if (style.fontWeight !== 400) text += `${float6(style.fontWeight)} `;
   if (width !== 'normal') text += `${width} `;
   text += size;
   if (style.lineHeight !== 'normal') {
@@ -1737,7 +1738,7 @@ function cssomAt(
     'background-image': backgroundImageText(style.backgroundImageText),
     'font-family': fontFamilyText(style),
     'font-size': px(style.fontSize, scale),
-    'font-weight': String(style.fontWeight),
+    'font-weight': float6(style.fontWeight),
     'font-style':
       style.fontStyle === 'oblique' && style.fontStyleAngle !== null
         ? obliqueText(style.fontStyleAngle)
@@ -2335,7 +2336,7 @@ function contentItemsText(content: ContentItem[]): string {
         case 'url':
           return urlText(item.url);
         case 'gradient':
-          return item.image.text;
+          return backgroundImageText(item.image.text);
         case 'attr':
           return `attr(${item.name})`;
         case 'counter':
@@ -3217,8 +3218,13 @@ const SHORTHANDS: Record<string, Composer> = {
       (all, style) => all[physicalCorner(style, i)],
     ]),
   ),
+  // what is not initial, as `el.style` writes it
   'list-style': (all, style) =>
-    `${style.listStylePosition} ${listImageText(style)} ${all['list-style-type']}`,
+    listStyleText({
+      position: style.listStylePosition,
+      image: listImageText(style),
+      type: all['list-style-type'],
+    }),
   gap: (all) => pair(all['row-gap'], all['column-gap']),
   'contain-intrinsic-size': (all) =>
     pair(all['contain-intrinsic-width'], all['contain-intrinsic-height']),
@@ -3257,7 +3263,9 @@ const SHORTHANDS: Record<string, Composer> = {
   quotes: (_, style) =>
     typeof style.quotes === 'string'
       ? style.quotes
-      : style.quotes.map(stringText).join(' '),
+      : matchesParent(style.quotes)
+        ? 'match-parent'
+        : style.quotes.map(stringText).join(' '),
   'overflow-wrap': (_, style) => style.overflowWrap,
   'word-wrap': (_, style) => style.overflowWrap,
   'white-space-collapse': (_, style) =>
