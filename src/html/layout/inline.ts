@@ -79,6 +79,7 @@ import {
   BOX_RAISES,
   BREAKS_AT_END,
   CLAMPED,
+  COLUMN_BOXES,
   COLUMN_ROWS,
   columned,
   CONTROL_BASELINES,
@@ -7470,6 +7471,9 @@ function alignmentLast(box: Box): number | null {
   if ((framed.any && FRAMES.has(box)) || keptIn(box)) return null;
   if (box.kind === 'flex') return heldIn(box, flexBaseline(box, true));
   if (box.kind === 'table') return heldIn(box, tableBaseline(box, true));
+  if (box.style.columns && COLUMN_BOXES.has(box)) {
+    return heldIn(box, columnsBaseline(box, alignmentLast, false));
+  }
   if (box.lines?.length) {
     const line = box.lines[box.lines.length - 1];
     return heldIn(box, lineBaseline(box, line));
@@ -7546,6 +7550,9 @@ function lastBaselineIn(box: Box): number | null {
     if (math !== undefined) return box.y + math;
   }
   if (box.kind === 'flex') return heldIn(box, flexBaseline(box));
+  if (box.style.columns && COLUMN_BOXES.has(box)) {
+    return heldIn(box, columnsBaseline(box, lastOf, false));
+  }
   if (box.lines?.length) {
     const line = box.lines[box.lines.length - 1];
     return heldIn(box, lineBaseline(box, line));
@@ -7577,6 +7584,9 @@ export function firstBaselineIn(box: Box): number | null {
   if (box.kind === 'flex') return heldIn(box, flexBaseline(box));
   // a table's is its first row's, past any caption above it
   if (box.kind === 'table') return heldIn(box, tableBaseline(box));
+  if (box.style.columns && COLUMN_BOXES.has(box)) {
+    return heldIn(box, columnsBaseline(box, firstOf, true));
+  }
   if (box.lines?.length) {
     return heldIn(box, lineBaseline(box, box.lines[0]));
   }
@@ -7591,6 +7601,51 @@ export function firstBaselineIn(box: Box): number | null {
     if (found !== null) return heldIn(box, found);
   }
   return null;
+}
+
+const firstOf = (child: Box): number | null =>
+  childBaseline(child, firstBaselineIn);
+const lastOf = (child: Box): number | null =>
+  childBaseline(child, lastBaselineIn);
+
+/**
+ * A multicol container's baseline: its first is the topmost first baseline
+ * of its columns, and its last the lowest of their last ones, whichever
+ * column it is in (CSS Box Alignment 3, 9.1; WPT's css-multicol/
+ * baseline-002). Down a column a line is under the one before it, so it is
+ * the topmost, or the lowest, of all its lines.
+ */
+function columnsBaseline(
+  box: Box,
+  of: (child: Box) => number | null,
+  first: boolean,
+): number | null {
+  let best: number | null = null;
+  const take = (y: number | null): void => {
+    if (y === null) return;
+    best = best === null ? y : first ? Math.min(best, y) : Math.max(best, y);
+  };
+  const walk = (at: Box): void => {
+    if (at.lines?.length) {
+      for (const line of at.lines) take(lineBaseline(at, line));
+      return;
+    }
+    for (const child of at.children) {
+      const plain =
+        child.kind === 'block' &&
+        !child.outOfFlow &&
+        !child.isFloat &&
+        !child.style.columns &&
+        !scrolls(child.style) &&
+        !keptIn(child) &&
+        !(framed.any && FRAMES.has(child)) &&
+        !(mathml.any && MATH_BASELINES.has(child));
+      if (plain) walk(child);
+      else take(of(child));
+    }
+  };
+  walk(box);
+  return best;
 }
 
 /**
@@ -9321,6 +9376,40 @@ function startTrimmedLines(
 const TRIMMABLE =
   /[\u3001\u3002\u3008-\u3011\u3014-\u301b\u301d-\u301f\uff08\uff09\uff0c\uff0e\uff1a\uff1b\uff3b\uff3d\uff5b\uff5d\uff5f\uff60\u2018\u201c\u2019\u201d]/;
 
+/** Whether a piece of an inline box that clones its edges has them where it
+ *  was cut: not one between two blocks with nothing in it, which makes no
+ *  line, as every engine has it (WPT's css-break/box-decoration-break-clone-
+ *  block-in-inline-001). The first and the last have an edge of their own. */
+function clonesEdges(piece: Box): boolean {
+  return piece.cut !== 3 || !holdsNothing(piece);
+}
+
+/** Whether an inline box holds nothing a line is made for: white space that
+ *  collapses, and inline boxes with no edges about nothing. */
+function holdsNothing(box: Box): boolean {
+  return box.children.every((child) => {
+    if (child.outOfFlow || child.isFloat) return true;
+    const s = child.style;
+    if (child.kind === 'text') {
+      return (
+        (s.whiteSpace === 'normal' || s.whiteSpace === 'nowrap') &&
+        /^[ \t\n\r\f]*$/.test(child.text)
+      );
+    }
+    return (
+      child.kind === 'inline' &&
+      s.display === 'inline' &&
+      usedBorder(s.borderLeftWidth, s.borderLeftStyle) === 0 &&
+      usedBorder(s.borderRightWidth, s.borderRightStyle) === 0 &&
+      resolve(s.paddingLeft, 1) === 0 &&
+      resolve(s.paddingRight, 1) === 0 &&
+      resolve(s.marginLeft, 1) === 0 &&
+      resolve(s.marginRight, 1) === 0 &&
+      holdsNothing(child)
+    );
+  });
+}
+
 /**
  * An inline box's margin, border and padding, resolved onto it — percentages
  * of the containing block's width, as a block's are — and the widths of its
@@ -9345,8 +9434,11 @@ function inlineEdges(
   box.padLeft = resolve(s.paddingLeft, width);
   box.marginLeft = resolve(s.marginLeft, width);
   box.marginRight = resolve(s.marginRight, width);
-  if (box.cut) {
-    // a piece of a box broken around a block has no edge where it was cut
+  if (box.cut && !(s.boxDecorationBreak === 'clone' && clonesEdges(box))) {
+    // a piece of a box broken around a block has no edge where it was cut,
+    // but of one that clones its edges, which each piece has (CSS
+    // Fragmentation 3, 5.4; WPT's css-break/box-decoration-break-clone-
+    // split-inline)
     const rtl = s.direction === 'rtl';
     if (box.cut & (rtl ? 2 : 1)) {
       box.marginLeft = box.borderLeft = box.padLeft = 0;
