@@ -18,7 +18,7 @@
 import type { Element } from 'domhandler';
 import type { Box, BoxTree } from './layout/boxes.js';
 import type { BackgroundImage } from './css/style.js';
-import { urlOf } from './css/style.js';
+import { drawnShadows, urlOf } from './css/style.js';
 import { corsOfKey } from './url.js';
 import type { Len } from './css/values.js';
 
@@ -183,7 +183,7 @@ function paintsBox(box: Box): boolean {
   if (s.backgroundGradient || s.backgroundImages?.some((l) => l !== null)) {
     return true;
   }
-  if (s.boxShadow?.length) return true;
+  if (drawnShadows(s.boxShadow)?.length) return true;
   if (s.outlineStyle !== 'none' && s.outlineWidth > 0) return true;
   return (
     (s.borderTopWidth > 0 && s.borderTopStyle !== 'none') ||
@@ -355,7 +355,8 @@ export function contentCandidatesOf(
           const s = of.style;
           if (s.visibility !== 'visible') continue;
           if (of !== box && !inkOf(of)) continue;
-          if (transparent(s.color) && !s.textShadow?.length) continue;
+          if (transparent(s.color) && !drawnShadows(s.textShadow)?.length)
+            continue;
           const l = text.layout.lines[text.layoutLine];
           if (!l) continue;
           const r = seams.drawn(
