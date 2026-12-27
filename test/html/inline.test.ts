@@ -941,6 +941,48 @@ metric(
 );
 
 metric(
+  'a text area whose baseline-source is first sits on its first line, held to its box',
+  async () => {
+    // It sat on its bottom edge whatever the property said, as `auto` has
+    // it (WPT's baseline-source-first-textarea-001 to -003). In a vertical
+    // line it is the first line's central baseline that is lined up, which a
+    // `vertical-lr` one has at its left.
+    const { node } = await render(
+      '<style>body{margin:0;font:20px/0 sans-serif}' +
+        'textarea,i{border:5px solid;padding:10px;margin:0;width:60px;' +
+        'height:60px;font:30px/40px sans-serif;baseline-source:first}' +
+        'span,i{display:inline-block} span{width:20px;height:20px}</style>' +
+        '<div><span id="a"></span><textarea id="a1"></textarea></div>' +
+        '<div><span id="i"></span><i id="i1">x</i></div>' +
+        '<div><span id="b"></span><textarea id="b1" ' +
+        'style="font-size:100px;line-height:200px"></textarea></div>' +
+        '<div><span id="c"></span><textarea id="c1" ' +
+        'style="baseline-source:auto"></textarea></div>' +
+        '<div style="writing-mode:vertical-rl;height:200px;width:200px">' +
+        '<span id="r"></span><textarea id="r1"></textarea></div>' +
+        '<div style="writing-mode:vertical-lr;height:200px;width:200px">' +
+        '<span id="l"></span><textarea id="l1"></textarea></div>',
+      300,
+    );
+    const el = view(node);
+    const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+    const near = (a: number, b: number, what: string) =>
+      assert.ok(Math.abs(a - b) <= 0.6, `${what}: ${a} and ${b}`);
+    const bottom = (id: string) => rect(id).y + rect(id).height;
+    near(
+      bottom('a') - rect('a1').y,
+      bottom('i') - rect('i1').y,
+      "its first line, as an inline block's",
+    );
+    near(bottom('b'), bottom('b1'), 'held to its box');
+    near(bottom('c'), bottom('c1'), 'auto');
+    const middle = (id: string) => rect(id).x + rect(id).width / 2;
+    near(rect('r1').x + rect('r1').width - middle('r'), 35, 'vertical-rl');
+    near(middle('l') - rect('l1').x, 35, 'vertical-lr');
+  },
+);
+
+metric(
   'a button with no line in it sits on the bottom of its content box',
   async () => {
     // An inline-block with no line box in it sits on the bottom of its
@@ -1466,6 +1508,53 @@ metric("an inline box's own line height makes its line taller", async () => {
   );
   assert.ok(near(less.height, 20), `${less.height}`);
 });
+
+metric(
+  'the side of an inline box with no margin, border or padding is no more than a place in its line',
+  async () => {
+    // It was a no-break space of no width, as a side with an edge is one of
+    // the edge's: the engine shaped the letters either side of it apart, so
+    // `fi` made no ligature there (WPT's boundary-shaping-003 to -005), and
+    // broke no line there, where it breaks between two ideographs
+    const { node } = await render(
+      '<style>body{margin:0;font:20px/1 sans-serif}p{margin:0}' +
+        'span{padding-left:10px}</style>' +
+        '<p id="a">of<span>f</span>ice</p>' +
+        '<p id="b" style="width:0">\u56fd\u56fd<span>\u56fd</span>\u56fd</p>' +
+        '<p id="c" style="width:0">one <span>two </span>three</p>',
+    );
+    const el = view(node);
+    const line = (id: string, at: number) => linesOf(el, id)[at];
+    const [text] = line('a', 0).texts;
+    const { runs } = (
+      text.layout as unknown as {
+        lines: {
+          runs: { x: number; width: number; span?: { text: string } }[];
+        }[];
+      }
+    ).lines[text.layoutLine];
+    assert.deepStrictEqual(
+      runs.map((run) => run.span?.text),
+      ['of', '\u00a0', 'f', 'ice'],
+    );
+    // and its place is where its letters end
+    const edges = (id: string, at: number) =>
+      (line(id, at).edges ?? []).map(({ side, x, width }) => ({
+        side,
+        x: Math.round(x),
+        width,
+      }));
+    assert.deepStrictEqual(edges('a', 0), [
+      { side: 'start', x: Math.round(runs[1].x), width: 10 },
+      { side: 'end', x: Math.round(runs[2].x + runs[2].width), width: 0 },
+    ]);
+    // a line that breaks there leaves the end with the letter it closes
+    const sides = (id: string) =>
+      linesOf(el, id).map((_, at) => edges(id, at).map(({ side }) => side));
+    assert.deepStrictEqual(sides('b'), [[], ['start', 'end'], []]);
+    assert.deepStrictEqual(sides('c'), [[], ['start', 'end'], []]);
+  },
+);
 
 metric(
   "the text of an inline box with an edge is shaped apart from its neighbours'",

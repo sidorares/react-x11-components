@@ -329,6 +329,32 @@ export function scriptForOther(el: Element): boolean {
  *  made, a fragment among them, is in no-quirks mode. */
 const QUIRKS_DOCUMENTS = new WeakSet<Document>();
 
+/** The parse of each document handed to its view before it was read
+ *  (`parseInto`), which every view that comes to draw it goes on with. */
+const PARSES = new WeakMap<Document, HtmlSource>();
+
+/**
+ * Have a document that holds nothing parsed from `markup` as the view that
+ * first draws it takes it, the parse waiting at each script that blocks the
+ * parser as a page's does: a frame's whose scripts run in a realm of its
+ * own. Kept by the document, since the view of a frame shown again after a
+ * `display: none` is another.
+ */
+export function parseInto(
+  document: Document,
+  markup: string,
+  srcdoc: boolean,
+): void {
+  const source = new HtmlSource();
+  source.readInto(document, markup, srcdoc);
+  PARSES.set(document, source);
+}
+
+/** A document's own parse (`parseInto`), or null for one parsed elsewhere. */
+export function parseOf(document: Document): HtmlSource | null {
+  return PARSES.get(document) ?? null;
+}
+
 /** Whether a parser put a document in quirks mode. */
 export function isQuirksDocument(doc: Document): boolean {
   return QUIRKS_DOCUMENTS.has(doc);
@@ -518,13 +544,39 @@ export function typeNameOf(el: Element): string {
   return name.length < 6 || !/[A-Z]/.test(name) ? name : name.toLowerCase();
 }
 
-/** The attribute names HTML's parser adjusts on SVG and MathML elements,
- *  by the lower-case name the tree keeps. */
+/** The attribute names HTML's parser adjusts on SVG and MathML elements
+ *  (13.2.6.1), by the lower-case name its tokenizer reads. */
 export const ADJUSTED_FOREIGN_ATTRIBUTES = new Map(
   'attributeName attributeType baseFrequency baseProfile calcMode clipPathUnits diffuseConstant edgeMode filterUnits glyphRef gradientTransform gradientUnits kernelMatrix kernelUnitLength keyPoints keySplines keyTimes lengthAdjust limitingConeAngle markerHeight markerUnits markerWidth maskContentUnits maskUnits numOctaves pathLength patternContentUnits patternTransform patternUnits pointsAtX pointsAtY pointsAtZ preserveAlpha preserveAspectRatio primitiveUnits refX refY repeatCount repeatDur requiredExtensions requiredFeatures specularConstant specularExponent spreadMethod startOffset stdDeviation stitchTiles surfaceScale systemLanguage tableValues targetX targetY textLength viewBox viewTarget xChannelSelector yChannelSelector zoomAndPan definitionURL'
     .split(' ')
     .map((name) => [name.toLowerCase(), name]),
 );
+
+/** The attributes of a tag HTML's parser read in SVG or MathML, by the
+ *  names the language gives them (13.2.6.1, "adjust SVG attributes" and
+ *  "adjust MathML attributes"): `viewBox`, which a tag's reads as `viewbox`.
+ *  The same object where none is one of those. */
+function adjustAttributes(
+  attribs: Record<string, string>,
+  mathml: boolean,
+): Record<string, string> {
+  const adjusted = (name: string): string | undefined => {
+    const to = ADJUSTED_FOREIGN_ATTRIBUTES.get(name);
+    return (to === 'definitionURL') === mathml ? to : undefined;
+  };
+  let any = false;
+  for (const name in attribs) {
+    if (adjusted(name)) {
+      any = true;
+      break;
+    }
+  }
+  if (!any) return attribs;
+  const out: Record<string, string> = {};
+  for (const name in attribs) out[adjusted(name) ?? name] = attribs[name];
+  return out;
+}
+
 export const SVG_NS = 'http://www.w3.org/2000/svg';
 export const MATHML_NS = 'http://www.w3.org/1998/Math/MathML';
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
@@ -845,11 +897,14 @@ export function attributeNamespaceOf(el: Element, key: string): string | null {
   const colon = key.indexOf(':');
   if (colon < 0) return key === 'xmlns' ? XMLNS_NS : null;
   const prefix = key.slice(0, colon);
+  // a prefix bound to nothing, as an element's own in no namespace is, puts
+  // it in none
   return (
-    namespaceFor(el, prefix) ??
-    (prefix === 'xml' || prefix === 'xmlns'
-      ? ADJUSTED_PREFIXES.get(prefix)!
-      : null)
+    (namespaceFor(el, prefix) ??
+      (prefix === 'xml' || prefix === 'xmlns'
+        ? ADJUSTED_PREFIXES.get(prefix)!
+        : null)) ||
+    null
   );
 }
 
@@ -989,6 +1044,25 @@ const EMPTY: ChildNode[] = [];
 /** Attribute read, case-insensitively, or `undefined`. */
 export function attr(el: Element, name: string): string | undefined {
   return el.attribs?.[name];
+}
+
+/** The classes a page's SMIL animations have an element in now, which its
+ *  rules are matched by: its `class` attribute stays as it is written (SMIL
+ *  Animation, 2.1; `scripts/smil.ts`). Undefined until an animation of a
+ *  `class` runs in the process. */
+let animatedClasses: WeakMap<Element, string> | undefined;
+/** Sets the classes an animation has an element in, or takes them back. */
+export function animateClass(el: Element, value: string | null): void {
+  if (value !== null) (animatedClasses ??= new WeakMap()).set(el, value);
+  else animatedClasses?.delete(el);
+}
+/** Whether an animation has an element in classes of its own. */
+export function classAnimated(el: Element): boolean {
+  return animatedClasses !== undefined && animatedClasses.has(el);
+}
+/** An element's classes as its rules are matched by them. */
+export function classOf(el: Element): string | undefined {
+  return animatedClasses?.get(el) ?? el.attribs?.class;
 }
 
 /** Whether an element is an `<input>` that is a button with a label of its
@@ -1655,6 +1729,18 @@ export class ShadowRoot extends DomDocument {
   }
 }
 
+/** An element, or where it is in a shadow tree the outermost host around it:
+ *  what stands for it in the document's own tree. */
+export function outermostHost(el: Element): Element {
+  let stands = el;
+  for (;;) {
+    let top: AnyNode = stands;
+    while (top.parent) top = top.parent;
+    if (!(top instanceof ShadowRoot)) return stands;
+    stands = top.host;
+  }
+}
+
 /** A slot's manually assigned nodes, and the slot each node was last
  *  assigned to (DOM 4.2.2.1): kept whatever tree either is in, and read
  *  only by a root whose `slotAssignment` is manual. */
@@ -1710,6 +1796,11 @@ let nullRegistriesParsed = false;
 export function parsedNullRegistries(): boolean {
   return nullRegistriesParsed;
 }
+
+/** Each content fragment's template, its host (DOM's "host-including
+ *  inclusive ancestor" goes on through it, so nothing holding a template is
+ *  put in its content, however many boundaries apart). */
+export const CONTENT_HOSTS = new WeakMap<AnyNode, Element>();
 
 /** The shadow root an element hosts, or null — open or closed. */
 export function shadowRootOf(el: Element): ShadowRoot | null {
@@ -3197,6 +3288,57 @@ export class HtmlSource {
     return true;
   }
 
+  /**
+   * Parse a document handed over before any of it is read, into the tree it
+   * is (`parseInto`): a frame's, whose document is its page's to reach from
+   * the moment the frame shows it, and whose scripts run as its parser meets
+   * them. Nothing is read until a view that draws it asks (`begin`).
+   */
+  readInto(document: Document, markup: string, srcdoc: boolean): void {
+    this.scripting = true;
+    this.yields = true;
+    this._asDocument = true;
+    const { parser, handler } = createParser(this._declarative, true, document);
+    parser.setScripting(true);
+    parser.noQuirks = srcdoc;
+    handler.marksSheets = true;
+    this._parser = parser;
+    this._handler = handler;
+    this.document = document;
+    this._written = markup;
+    this._unhold();
+    this._input = markup;
+    this._ending = true;
+    this.complete = false;
+    this._begun = false;
+    this._facts = freshFacts();
+    treesChanged();
+  }
+
+  /** Whether what `readInto` was handed has begun to be read. */
+  private _begun = true;
+
+  /** Read what `readInto` was handed as far as the first script it waits
+   *  at. True where it had yet to begin. */
+  begin(): boolean {
+    if (this._begun) return false;
+    this._begun = true;
+    if (!this.complete) this._readOn();
+    this._changed();
+    return true;
+  }
+
+  /** The parse ends where it is: a script opened the document again (HTML
+   *  8.4.2, step 9, "abort a parser"), and what is left of it is read by
+   *  nobody. */
+  stop(): void {
+    if (this.complete) return;
+    this._unhold();
+    this._begun = true;
+    this.complete = true;
+    this._changed();
+  }
+
   /** Start over — a source that is not an extension of what was written,
    *  read as `xml` says. */
   reset(xml = false): void {
@@ -3967,6 +4109,13 @@ class TreeHandler extends DomHandler {
   /** Whether an element is open: its end tag not met yet. */
   isOpen(el: Element): boolean {
     return this.tagStack.includes(el);
+  }
+
+  /** Build in a document there already is, which holds nothing. */
+  buildIn(document: Document): void {
+    this.dom = document.children;
+    this.root = document;
+    this.tagStack = [document];
   }
 
   /**
@@ -5024,6 +5173,8 @@ function startsBody(node: ChildNode): boolean {
 function createParser(
   declarative = true,
   document = false,
+  /** An empty document to build in, rather than one of its own. */
+  into: Document | null = null,
 ): {
   parser: DocumentParser;
   handler: Handler;
@@ -5033,6 +5184,7 @@ function createParser(
     withStartIndices: false,
     withEndIndices: false,
   });
+  if (into) handler.buildIn(into);
   handler.declarative = declarative;
   const parser = new DocumentParser(handler, {
     lowerCaseTags: true,
@@ -5635,6 +5787,32 @@ function putNode(
   node.next = at >= 0 ? before : null;
   if (prev) prev.next = node;
   if (at >= 0 && before) before.prev = node;
+}
+
+/**
+ * What the adoption agency moves, put where it goes, or dropped where it
+ * cannot go there: a script the parser ran may have put the place inside the
+ * node, across a shadow root or a template's contents too, or made it a
+ * document with an element already. HTML's prose has no guard; WebKit skips
+ * the move, and WPT's adoption-agency-reparenting tests with it. Moved all the
+ * same, a tree held itself, and every walk of it ran out of stack.
+ */
+function moveNode(
+  parent: ParentNode,
+  node: ChildNode,
+  before: ChildNode | null,
+  /** Whether a document is one, and no fragment's root. */
+  inDocument: boolean,
+): void {
+  let fits = !inDocument || fitsIn(parent, node);
+  for (let at: AnyNode | null = parent; at && fits;) {
+    if (at === node) fits = false;
+    at =
+      at.parent ??
+      (at instanceof ShadowRoot ? at.host : (CONTENT_HOSTS.get(at) ?? null));
+  }
+  if (fits) putNode(parent, node, before);
+  else takeNode(node);
 }
 
 /** A node taken out of its parent, if it has one. */
@@ -7216,8 +7394,14 @@ class DocumentParser extends Parser {
     return true;
   }
 
+  /** Whether the document is never in quirks mode, whatever its doctype: an
+   *  `iframe srcdoc` document's parser "cannot change the mode" (HTML
+   *  13.2.6.4.1). */
+  noQuirks = false;
+
   /** The document's mode, kept where a page's `compatMode` reads it. */
   private _setQuirks(quirks: boolean, limited = false): void {
+    if (this.noQuirks) quirks = limited = false;
     this._quirks = quirks;
     const root = (this as unknown as ParserInternals).cbs?.root;
     if (!root) return;
@@ -7716,8 +7900,8 @@ class DocumentParser extends Parser {
       // what is left goes where the common ancestor would take it
       if (this._foster && FOSTERING.has(isElement(common) ? common.name : '')) {
         const place = this._fosterPlace();
-        putNode(place.parent, lastNode, place.before);
-      } else putNode(common, lastNode);
+        moveNode(place.parent, lastNode, place.before, cbs.inDocument());
+      } else moveNode(common, lastNode, null, cbs.inDocument());
       cbs.moved();
       // and the formatting element is made again in the furthest block
       const made = cbs.made(feEntry.name, { ...feEntry.attribs });
@@ -7881,9 +8065,15 @@ class DocumentParser extends Parser {
       foreignContext.unshift(frameOf(name, around, stack[0], attribs));
     }
     if (name === 'math') mathSeen = true;
+    // in the language the element is of, which an `<svg>` and a `<math>`
+    // start (`frameOf`)
+    const mathml =
+      around === IN_MATHML
+        ? name !== 'svg'
+        : around !== IN_SVG && name === 'math';
     stack.unshift(name);
     this._made = name;
-    cbs.onopentag(name, attribs);
+    cbs.onopentag(name, adjustAttributes(attribs, mathml));
     cbs.place = null;
     if (positioned(name, attribs)) this._place();
     if (this._duplicated) {

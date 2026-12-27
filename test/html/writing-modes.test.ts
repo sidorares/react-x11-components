@@ -34,6 +34,7 @@ import {
   view,
 } from './harness.js';
 import type { PaintOp, Region } from './harness.js';
+import type { DocumentRun, FontsLike } from '../../src/html/layout/inline.js';
 import {
   FRAMES,
   uprightCells,
@@ -660,6 +661,95 @@ test('an inline-block in a vertical-lr line keeps its left margin at its left, a
   }
 });
 
+test("a child's margin in a vertical flow is stopped by the border or padding on its own side of the box, whichever way the blocks run", async () => {
+  // `vertical-lr` is laid out as `vertical-rl` and put back across, its
+  // margins the other way round for it and its borders not, so a border at
+  // the left let a left margin through and one at the right stopped it
+  // (WPT's margin-collapse-vlr-023)
+  for (const mode of ['vertical-lr', 'vertical-rl']) {
+    const { node } = await render(
+      `<style>body{margin:0}.t{writing-mode:${mode};width:200px;height:20px;` +
+        'border:10px solid}.w>div{inline-size:20px;block-size:10px}' +
+        '#a,#c{border-block-start:10px solid}#b{border-block-end:10px solid}' +
+        '#a{block-size:40px}#a>div,#b>div,#c>div{margin-block-start:20px}' +
+        '#d,#e{border-block-end:10px solid}#d>div,#e>div,#f>div{' +
+        'margin-block-end:20px}#e{padding-block-end:5px}</style>' +
+        ['a', 'b', 'c', 'd', 'e', 'f']
+          .map(
+            (id) =>
+              `<div class="t"><div class="w" id="${id}"><div id="${id}i">` +
+              `</div></div><div id="${id}n" style="inline-size:20px;` +
+              'block-size:10px"></div></div>',
+          )
+          .join(''),
+    );
+    const el = view(node);
+    /** How far a box starts from the block start of what it is in, and its
+     *  size that way. */
+    const at = (id: string) => {
+      const { x, width } = rectOf(el, id);
+      return [mode === 'vertical-lr' ? x - 10 : 210 - x - width, width];
+    };
+    // a border at the start keeps the margin in the box, whatever its size
+    assert.deepStrictEqual(at('a'), [0, 50], mode);
+    assert.deepStrictEqual(at('ai'), [30, 10], mode);
+    assert.deepStrictEqual(at('c'), [0, 40], mode);
+    // one at the end alone lets it through the start, and moves the box
+    assert.deepStrictEqual(at('b'), [20, 20], mode);
+    assert.deepStrictEqual(at('bi'), [20, 10], mode);
+    // and the same at the end: kept in, and let through to what is after
+    assert.deepStrictEqual(at('d'), [0, 40], mode);
+    assert.deepStrictEqual(at('dn'), [40, 10], mode);
+    assert.deepStrictEqual(at('e'), [0, 45], mode);
+    assert.deepStrictEqual(at('f'), [0, 10], mode);
+    assert.deepStrictEqual(at('fn'), [30, 10], mode);
+  }
+});
+
+test('an absolute box in a vertical flow nothing positions is placed against what is around the flow', async () => {
+  // The turn the flow is drawn through is a transform, and made its root the
+  // containing block of all it holds (WPT's margin-collapse-vrl-022)
+  for (const mode of ['vertical-lr', 'vertical-rl', 'sideways-lr']) {
+    const abs =
+      'position:absolute;top:4px;left:6px;width:50%;height:50%;margin:0';
+    const flow = `writing-mode:${mode};height:50px;margin:11px;padding:3px`;
+    const around = 'width:200px;height:100px;border:5px solid;margin:7px';
+    const { node } = await render(
+      '<style>body{margin:0}</style>' +
+        `<div style="position:relative;${around}"><div style="${flow}">` +
+        `<p>x</p><div id="a" style="${abs}"></div></div></div>` +
+        // a horizontal block in the flow is a flow of its own
+        `<div style="position:relative;${around}"><div style="${flow}">` +
+        '<div style="writing-mode:horizontal-tb;width:60px">' +
+        `<div id="b" style="${abs}"></div></div></div></div>` +
+        // the flow's root contains it where it is positioned or transformed
+        `<div id="c" style="position:relative;${flow};width:90px">` +
+        `<div id="ci" style="${abs}"></div></div>` +
+        `<div id="d" style="transform:translate(0,0);${flow};width:90px">` +
+        `<div id="di" style="${abs}"></div></div>` +
+        // and with nothing around it, it is the initial containing block
+        `<div style="${flow}"><div id="e" style="${abs}"></div></div>`,
+    );
+    const el = view(node);
+    const rect = (id: string) => {
+      const { x, y, width, height } = rectOf(el, id);
+      return [x, y, width, height];
+    };
+    assert.deepStrictEqual(rect('a'), [18, 16, 100, 50], mode);
+    // margins collapse between the two: 7, then 110 of the first, then 7
+    assert.deepStrictEqual(rect('b'), [18, 133, 100, 50], mode);
+    for (const id of ['c', 'd']) {
+      const { x, y } = rectOf(el, id);
+      assert.deepStrictEqual(
+        rect(`${id}i`),
+        [x + 6, y + 4, 48, 28],
+        `${mode} ${id}`,
+      );
+    }
+    assert.deepStrictEqual(rect('e').slice(0, 2), [6, 4], mode);
+  }
+});
+
 test('an absolute horizontal box in a vertical-lr root is a frame of its own, its lines across the page', async () => {
   // A box out of the flow in a `vertical-lr` flow's frame is placed after
   // the frame is put back across (`placedAfterReflection`), so it holds a
@@ -1244,6 +1334,61 @@ test('a mixed vertical line turns the fullwidth hyphen and comparison signs, and
 });
 
 metric(
+  "an upright character's glyph takes the features its text asks for over vert, and is one a face, a width and a feature set",
+  async () => {
+    // WPT's font-default-04: `"vert" 2` is a face's second alternate, and was
+    // drawn as the first, or as whatever was asked of the letter before
+    const { node } = await render(
+      PAGE +
+        '<p id="p" style="writing-mode:vertical-rl;text-orientation:upright">' +
+        'A<span style="font-feature-settings:\'vert\' 2">A</span>' +
+        '<span style="font-feature-settings:\'vert\' 0">A</span>' +
+        '<span style="font-feature-settings:\'ss01\'">A</span>' +
+        '<span style="font-stretch:75%">A</span>' +
+        '<span style="font-variation-settings:\'wght\' 300">A</span>' +
+        '<span style="font-synthesis-weight:none">A</span></p>',
+      400,
+    );
+    const seen: Record<string, unknown>[] = [];
+    const lines = linesOf(view(node), 'p') as unknown as {
+      texts: { layout: never; layoutLine: number }[];
+    }[];
+    for (const line of lines) {
+      for (const text of line.texts) {
+        for (const cell of uprightCells(text.layout)?.[text.layoutLine] ?? []) {
+          const drawn = cell.glyph as {
+            lines: { runs: { span?: unknown }[] }[];
+          };
+          for (const run of drawn.lines[0].runs) {
+            const span = run.span as DocumentRun;
+            seen.push({
+              features: { ...span.features },
+              stretch: span.stretch,
+              variations: span.variations && { ...span.variations },
+              synthesizesBold: span.synthesizesBold,
+            });
+          }
+        }
+      }
+    }
+    const plain = {
+      stretch: 100,
+      variations: undefined,
+      synthesizesBold: undefined,
+    };
+    assert.deepStrictEqual(seen, [
+      { ...plain, features: { vert: 1 } },
+      { ...plain, features: { vert: 2 } },
+      { ...plain, features: { vert: 0 } },
+      { ...plain, features: { vert: 1, ss01: 1 } },
+      { ...plain, features: { vert: 1 }, stretch: 75 },
+      { ...plain, features: { vert: 1 }, variations: { wght: 300 } },
+      { ...plain, features: { vert: 1 }, synthesizesBold: false },
+    ]);
+  },
+);
+
+metric(
   "a ch set upright, and an ic in a vertical line, is its glyph's vertical advance, an em where the face has none",
   async () => {
     // CSS Values 4, 6.1.1, as an upright cell is laid out: WPT's
@@ -1294,9 +1439,13 @@ metric(
         'font-size:20px}b{text-combine-upright:all;font-weight:normal}</style>' +
         '<span id="one"><b>12345</b></span>' +
         '<span id="two">あ<b>12</b>あ</span>' +
-        '<span id="three" style="height:30px">あ<b>1 2</b></span>',
+        '<span id="three" style="height:30px">あ<b>1 2</b></span>' +
+        '<span id="feed" style="white-space:pre">あ<b>1\n2</b>あ</span>',
     );
     const el = view(node);
+    // nor is a line feed white space keeps (WPT's
+    // text-combine-upright-break-inside-001a)
+    assert.ok(Math.abs(rectOf(el, 'feed').height - 60) < 0.2, 'one line');
     // CSS Writing Modes 4, 9.1: whatever its text, the composition is as
     // tall as an upright character, an em
     assert.ok(Math.abs(rectOf(el, 'one').height - 20) < 0.2, 'an em');
@@ -1323,6 +1472,47 @@ metric(
     walk((el as unknown as { _tree: { root: never } })._tree.root);
     const wide = cells.find((c) => c.glyph.width > c.glyph.height);
     assert.ok(wide, 'a composition wider than it is tall');
+  },
+);
+
+metric(
+  'the letters either side of a combined text are drawn whole where it starts and ends inside a pixel',
+  async () => {
+    // the line is drawn on its side with the cell cut out of it, and the cut
+    // fell where the cell does, a fraction into the row the next letter
+    // starts on: faint there (WPT's text-combine-upright-layout-rules-001
+    // and -decorations-001)
+    const { node, result } = await render(
+      PAGE +
+        '<style>div{position:absolute;top:10.4px;writing-mode:vertical-rl;' +
+        'font:40px/1 monospace}b{text-combine-upright:all;color:transparent}' +
+        'i{display:inline-block;width:1em;height:1em}</style>' +
+        '<div style="left:10px" id="cell">\u2588<b>12</b>\u2588</div>' +
+        '<div style="left:110px" id="gap">\u2588<i id="g"></i>\u2588</div>',
+    );
+    const el = view(node);
+    await act();
+    const { abs } = node as unknown as DrawnNode;
+    const drawn = (left: number) =>
+      pixelsIn(result.ctx, {
+        x: abs.x + left,
+        y: abs.y,
+        width: 60,
+        height: Math.ceil(rectOf(el, 'cell').height) + 20,
+      });
+    const cell = await drawn(5);
+    const gap = await drawn(105);
+    const dark = cell.filter((v, i) => i % 4 === 0 && v < 128).length;
+    assert.ok(dark > 200, `two blocks: ${dark}`);
+    // the letters' own rows: a face's block may reach a little into the cell,
+    // where it is cut, and DejaVu's does
+    const { y, height } = rectOf(el, 'g');
+    const rows = (pixels: Uint8ClampedArray) =>
+      pixels.filter((_, i) => {
+        const row = Math.floor(i / 240);
+        return row < Math.round(y) || row >= Math.round(y + height);
+      });
+    assert.strictEqual(bytesApart(rows(cell), rows(gap)), 0);
   },
 );
 
@@ -1603,6 +1793,35 @@ metric(
 );
 
 metric(
+  'an upright character whose baseline is half a pixel down is drawn on the pixel below, as one a hair further on is',
+  async () => {
+    // a cell is a hair short of its em, which put such a baseline just above
+    // the half and its glyph a pixel up from the same character's in a run
+    // after another (WPT's css-ruby/ruby-overhang-spaces-vertical-003)
+    const size = 32;
+    const { node } = await render(PAGE + '<div>x</div>', 200);
+    const { fonts } = view(node).app as unknown as { fonts: FontsLike };
+    const { ascent } = fonts.match('sans-serif', { size }).metrics(size);
+    cleanup();
+    // the leading is whole pixels, so the baseline's fraction is the ascent's
+    // and the indent's: a box is drawn from a whole pixel, its line is not
+    const half = 1.5 - (ascent % 1);
+    const at = (down: number) =>
+      inkOf(
+        '<div style="writing-mode:vertical-rl;text-orientation:upright;' +
+          `font-size:${size}px;line-height:1;text-indent:${down}px">H</div>`,
+      );
+    const [before, on, after] = [
+      await at(half - 0.05),
+      await at(half),
+      await at(half + 0.05),
+    ];
+    assert.strictEqual(after.y, before.y + 1, 'the two are either side of it');
+    assert.strictEqual(on.y, after.y);
+  },
+);
+
+metric(
   'what a vertical line sets upright is drawn upright, where its cell is',
   async () => {
     const upright = await inkOf(
@@ -1846,6 +2065,37 @@ metric(
     }
   },
 );
+
+test('a block in another vertical mode than its parent is a formatting context, and goes beside a float in it', async () => {
+  // CSS Writing Modes 4, 3.1: laid out as a block of the flow it was under
+  // the float (WPT's slr-alongside-vlr-floats, srl-alongside-vrl-floats)
+  for (const [outer, inner] of [
+    ['vertical-lr', 'sideways-lr'],
+    ['vertical-rl', 'sideways-rl'],
+  ]) {
+    const { node } = await render(
+      `<style>body{margin:0}</style><div style="writing-mode:${outer};` +
+        'height:100px;width:200px">' +
+        '<div id="f" style="float:left;height:60px;width:50px"></div>' +
+        `<div id="b" style="writing-mode:${inner};height:70px;width:30px">` +
+        '</div></div>' +
+        `<div style="writing-mode:${outer};height:100px;width:200px">` +
+        '<div style="float:left;height:60px;width:50px"></div>' +
+        '<div id="same" style="height:70px;width:30px"></div></div>',
+    );
+    const el = view(node);
+    const f = rectOf(el, 'f');
+    const b = rectOf(el, 'b');
+    // no room for it down the line beside the float, so it is past it
+    if (outer === 'vertical-lr') assert.ok(b.x >= f.x + f.width, `${b.x}`);
+    else assert.ok(b.x + b.width <= f.x, `${b.x}`);
+    // where one in its parent's own mode is under it
+    const same = rectOf(el, 'same');
+    const start = outer === 'vertical-lr' ? same.x : same.x + same.width;
+    assert.strictEqual(start, outer === 'vertical-lr' ? 0 : 200);
+    cleanup();
+  }
+});
 
 metric(
   "a vertical subgrid's text is laid out the same whether or not a frame is elsewhere on the page",
@@ -3243,6 +3493,23 @@ test("a column flex box lines up the baselines of items whose lines run down it,
   assert.ok(Math.abs(a - 25) < 0.5, `${a}`);
 });
 
+test('a vertical-lr item of a flex column keeps its lines left to right once its least height is asked', async () => {
+  // The column asks its item for the narrowest its lines can be, which lays
+  // the item's frame out at no width, and the item was kept in the layout
+  // it had before: its lines were those of the probe, not put back across
+  // the frame, and ran from right to left
+  const { node } = await render(
+    '<style>body{margin:0}.f{display:flex;flex-direction:column;' +
+      'width:100px;line-height:0}b{display:inline-block;width:10px;' +
+      'height:10px}#b{width:20px}</style><div class="f">' +
+      '<div style="writing-mode:vertical-lr"><b id="a"></b><br>' +
+      '<b id="b"></b></div></div>',
+  );
+  const el = view(node);
+  assert.strictEqual(rectOf(el, 'a').x, 0);
+  assert.strictEqual(rectOf(el, 'b').x, 10);
+});
+
 test('a block-level absolute box in an inline box of a vertical-lr flow goes on the line after it, put back across with the lines', async () => {
   // Its static position is under the line it would have broken, and the
   // flow is put back across after it is laid out (`reflectFrame`); only an
@@ -3492,6 +3759,38 @@ test("a modal dialog in a vertical root element's frame keeps the page's axes, c
     );
     assert.strictEqual(await p.until('R'), '0 20 10', mode);
   }
+});
+
+test("a vertical box's ratio makes its height no less than its content's narrowest, unless it clips it", async () => {
+  // CSS Sizing 4, 5.2 (WPT's css-sizing/aspect-ratio/block-aspect-ratio-017):
+  // the automatic minimum of a box with a ratio, which held only where its
+  // lines ran across the page. Every height is Chrome's.
+  const cases: [string, number][] = [
+    ['writing-mode:vertical-lr', 100],
+    ['writing-mode:vertical-rl', 100],
+    ['writing-mode:horizontal-tb', 100],
+    ['writing-mode:vertical-lr;overflow:hidden', 50],
+    ['writing-mode:vertical-lr;min-height:0', 50],
+    ['writing-mode:vertical-lr;max-height:70px', 70],
+    ['writing-mode:vertical-lr;padding:5px', 110],
+    ['writing-mode:vertical-lr;padding:5px;box-sizing:border-box', 110],
+    ['writing-mode:vertical-lr;display:grid', 100],
+  ];
+  const { node } = await render(
+    '<style>body{margin:0}.r{width:100px;aspect-ratio:2/1}' +
+      '.r>i{display:block;width:20px;height:100px}</style>' +
+      cases
+        .map(
+          ([css], i) =>
+            `<div class="r" id="r${i}" style="${css}"><i></i></div>`,
+        )
+        .join(''),
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    cases.map(([css], i) => [css, boxOf(el, `r${i}`).height]),
+    cases,
+  );
 });
 
 test("a vertical box's min-height: min-content is what its frame holds at its narrowest, a fieldset's UA min-inline-size among it", async () => {

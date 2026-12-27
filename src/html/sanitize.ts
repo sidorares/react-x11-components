@@ -10,12 +10,7 @@
 
 import { Element, Text } from 'domhandler';
 import type { AnyNode, ChildNode, ParentNode } from 'domhandler';
-import {
-  ADJUSTED_FOREIGN_ATTRIBUTES,
-  attributeName,
-  localNameOf,
-  namespaceOf,
-} from './dom.js';
+import { attributeName, localNameOf, namespaceOf } from './dom.js';
 
 /** A name in a configuration: an element's or an attribute's. Null is no
  *  namespace. */
@@ -88,23 +83,11 @@ export function allowsAttribute(
   elementName: string,
   elementNamespace: string,
 ): boolean {
-  // HTML's parser keeps an SVG or MathML attribute's name in lower case
-  // where a browser's adjusts it (`viewBox`, `attributeName`), so the name a
-  // configuration is matched against is the adjusted one (HTML 13.2.6.1,
-  // "adjust SVG attributes" and "adjust MathML attributes")
-  const adjusted =
-    namespace === null && elementNamespace !== HTML_NS
-      ? (ADJUSTED_FOREIGN_ATTRIBUTES.get(local) ?? local)
-      : local;
   const has = (
     list: readonly SanitizerName[] | undefined,
     name: string,
     ns: string | null,
-  ): boolean =>
-    !!list?.some(
-      (a) =>
-        a.namespace === ns && a.name === (name === local ? adjusted : name),
-    );
+  ): boolean => !!list?.some((a) => a.namespace === ns && a.name === name);
   const own = config.elements?.find((e) =>
     same(e, elementName, elementNamespace),
   );
@@ -153,7 +136,7 @@ export function allowsAttribute(
   if (
     elementNamespace === SVG_NS &&
     ANIMATING.has(elementName) &&
-    adjusted === 'attributeName' &&
+    local === 'attributeName' &&
     namespace === null &&
     (value === 'href' || value === 'xlink:href')
   ) {
@@ -203,8 +186,9 @@ export interface SanitizeSeams {
  * attributes it does not allow, and has its template contents, its shadow
  * root and its children sanitized in turn. A comment goes unless comments
  * are kept, and a processing instruction unless its target is. The list
- * that comes back is what is left, in order; text either side of a replaced
- * element is not joined.
+ * that comes back is what is left, in order, with text either side of what
+ * went joined: HTML sanitizes as it parses, and a character goes into the
+ * text already before it (13.2.6.1, "insert a character").
  */
 export function sanitizeNodes(
   nodes: readonly ChildNode[],
@@ -212,9 +196,14 @@ export function sanitizeNodes(
   seams: SanitizeSeams = {},
 ): ChildNode[] {
   const out: ChildNode[] = [];
+  const text = (node: Text): void => {
+    const last = out[out.length - 1];
+    if (last instanceof Text) last.data += node.data;
+    else out.push(node);
+  };
   for (const node of nodes) {
     if (node instanceof Text) {
-      out.push(node);
+      text(node);
       continue;
     }
     if (node.type === 'comment') {
@@ -243,7 +232,10 @@ export function sanitizeNodes(
     if (action === 'replace') {
       const kids = node.children.slice();
       setChildren(node, []);
-      out.push(...kids);
+      for (const kid of kids) {
+        if (kid instanceof Text) text(kid);
+        else out.push(kid);
+      }
       continue;
     }
     for (const key of Object.keys(node.attribs)) {

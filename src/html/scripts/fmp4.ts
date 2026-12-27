@@ -42,7 +42,8 @@ export interface Fmp4Track {
   height: number;
   /** What its edit list starts it at, in ticks, which every time is taken
    *  back by: Chrome's MSE reads the first edit so, and YouTube's video
-   *  starts its first frame a frame in for its B-frames. */
+   *  starts its first frame a frame in for its B-frames. Less what empty
+   *  edits before that one delay it by. */
   shift: number;
   defaults: Defaults;
 }
@@ -272,18 +273,22 @@ export function readInit(b: Uint8Array): Fmp4Init | null {
       const version = b[elst[1]];
       const count = u32At(b, elst[1] + 4);
       let at = elst[1] + 8;
+      let delay = 0;
       for (let i = 0; i < count; i += 1) {
+        const lasts = version === 1 ? u64At(b, at) : u32At(b, at);
         const time =
           version === 1
             ? Number(new DataView(b.buffer, b.byteOffset).getBigInt64(at + 8))
             : s32At(b, at + 4);
         at += version === 1 ? 20 : 12;
-        // an empty edit, which delays the track, Chrome passes over
         if (time >= 0) {
           shift = time;
           break;
         }
+        // an empty edit, in the movie's ticks, delays the track by as much
+        delay += lasts;
       }
+      if (movieScale) shift -= Math.round((delay * timescale) / movieScale);
     }
     tracks.push({
       id,
@@ -301,6 +306,29 @@ export function readInit(b: Uint8Array): Fmp4Init | null {
   }
   return tracks.length ? { tracks, duration } : null;
 }
+
+/** The boxes a byte stream may have at its top (ISO/IEC 14496-12, table 1,
+ *  and what was added since), Chrome's list: anything else is no box, and
+ *  what follows it is not where a box says it is. */
+const TOP_BOXES = new Set([
+  'ftyp',
+  'styp',
+  'moov',
+  'moof',
+  'mdat',
+  'mfra',
+  'pdin',
+  'bloc',
+  'free',
+  'skip',
+  'meta',
+  'meco',
+  'sidx',
+  'ssix',
+  'prft',
+  'uuid',
+  'emsg',
+]);
 
 export class Fmp4Reader {
   /** The last initialization segment read. */
@@ -346,6 +374,17 @@ export class Fmp4Reader {
     this._decodeNext.clear();
   }
 
+  /** MSE's append state PARSING_MEDIA_SEGMENT: a `moof` or the media data
+   *  after one is part here. */
+  get parsing(): boolean {
+    return (
+      this._mdatEnd >= 0 ||
+      this._next < this._due.length ||
+      (this._to - this._from >= 8 &&
+        typeAt(this._bytes, this._from + 4) === 'moof')
+    );
+  }
+
   private _pos(): number {
     return this._gone + this._from;
   }
@@ -388,6 +427,7 @@ export class Fmp4Reader {
     const at = this._from;
     let size = u32At(b, at);
     const type = typeAt(b, at + 4);
+    if (!TOP_BOXES.has(type)) return this._fail('a box of no known type');
     let head = 8;
     if (size === 1) {
       if (held < 16) return false;

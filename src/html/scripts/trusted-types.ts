@@ -473,13 +473,16 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
    * own; where nothing requires Trusted Types, the options as they are;
    * else what the default policy's `createParserOptions` makes of them,
    * handed the type and the sink's name, and with none, the options as
-   * they are where they ask for nothing a policy vets — no sanitizer, no
-   * scripts run — and a `TypeError` where they do. Vetted options vet the
+   * they are where they ask for nothing a policy vets — no sanitizer but an
+   * empty configuration, no scripts run — and where they do the host is told,
+   * and an enforced policy makes it a `TypeError`. Vetted options vet the
    * markup with them: no `createHTML` is asked of it.
    */
   const parserOptions = (
     options: Any,
     sink: string,
+    /** Whether the insertion runs scripts where its options say so. */
+    runs = true,
   ): { options: Any; vetted: boolean } => {
     if (options !== null && typeof options === 'object') {
       const held = PARSER_OPTIONS.get(options);
@@ -498,12 +501,21 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
       );
       return { options: parserOptionsFrom(answer, p.name), vetted: true };
     }
+    const asksToSanitize = (sanitizer: Any): boolean => {
+      if (sanitizer === null || typeof sanitizer !== 'object') {
+        return sanitizer !== undefined;
+      }
+      for (const member in sanitizer) {
+        if (sanitizer[member] !== undefined) return true;
+      }
+      return false;
+    };
     const asks =
       options !== undefined &&
       options !== null &&
       typeof options === 'object' &&
-      (options.sanitizer !== undefined || !!options.runScripts);
-    if (asks) {
+      (asksToSanitize(options.sanitizer) || (runs && !!options.runScripts));
+    if (asks && deps.host('csp', 'ttSink', sink, '') !== true) {
       throw new TypeError(
         `${sink}: This document requires 'TrustedHTMLParserOptions' for options that sanitize or run scripts.`,
       );

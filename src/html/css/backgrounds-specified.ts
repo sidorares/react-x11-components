@@ -264,17 +264,18 @@ function shadowLength(token: string, nonNegative: boolean): string | null {
   return length?.endsWith('%') ? null : length;
 }
 
-/** One shadow of `box-shadow`, as Chromium writes it: its colour, its
- *  offsets, its blur and spread where said, then `inset`, whatever order
- *  they were written in; null where it is no shadow this can say. */
-function shadowText(words: string[]): string | null {
+/** One shadow of `box-shadow`, or of `text-shadow`, which has no spread and
+ *  is never inset, as Chromium writes it: its colour, its offsets, its blur
+ *  and spread where said, then `inset`, whatever order they were written
+ *  in; null where it is no shadow this can say. */
+function shadowText(words: string[], text = false): string | null {
   let color: string | null = null;
   let inset = false;
   let lengths: string[] | null = null;
   for (let i = 0; i < words.length;) {
     const word = words[i];
     if (word.toLowerCase() === 'inset') {
-      if (inset) return null;
+      if (inset || text) return null;
       inset = true;
       i += 1;
     } else if (MATH.test(word) || DIMENSION.test(word)) {
@@ -287,7 +288,7 @@ function shadowText(words: string[]): string | null {
         end += 1;
       }
       const run = words.slice(i, end);
-      if (run.length < 2 || run.length > 4) return null;
+      if (run.length < 2 || run.length > (text ? 3 : 4)) return null;
       lengths = run.map((w, k) => shadowLength(w, k === 2)) as string[];
       if (lengths.some((l) => l === null)) return null;
       i = end;
@@ -304,11 +305,57 @@ function shadowText(words: string[]): string | null {
     .join(' ');
 }
 
-/** `box-shadow` as `el.style` keeps it: `none`, or each shadow as Chromium
- *  writes it; null for a percentage, which no shadow takes; undefined where
+/**
+ * A `filter` list as `el.style` keeps it (Filter Effects 1, 5), as Chromium
+ * writes it: each function's argument canonical, a share of an effect past
+ * all of it all of it, a zero with its unit, and a shadow as `box-shadow`'s
+ * are written. Of a list the cascade takes with no math function in it; null
+ * where a `url()` is none.
+ */
+export function filterSpecified(list: string): string | null {
+  const out: string[] = [];
+  for (const part of splitValue(list)) {
+    const m = /^([a-z-]+)\((.*)\)$/is.exec(part.trim());
+    if (!m) return part.trim().toLowerCase() === 'none' ? 'none' : null;
+    const name = m[1].toLowerCase();
+    const arg = m[2].trim();
+    let text: string | null;
+    if (name === 'url') {
+      // written with no quotes, it holds no white space, quote or bracket
+      // (CSS Syntax 3, 4.3.6)
+      if (!/^["']/.test(arg) && /[\s"'(]/.test(arg)) return null;
+      out.push(part.trim());
+      continue;
+    }
+    if (!arg) text = '';
+    else if (name === 'drop-shadow') text = shadowText(splitValue(arg));
+    else if (name === 'blur') text = lengthPercentage(arg, true);
+    else {
+      const [, digits, unit = ''] = DIMENSION.exec(arg) ?? [];
+      let n = Number(digits);
+      if (digits === undefined || Number.isNaN(n)) return null;
+      if (SHARES.has(name)) n = Math.min(n, unit ? 100 : 1);
+      text =
+        num(n) + (unit.toLowerCase() || (name === 'hue-rotate' ? 'deg' : ''));
+    }
+    if (text === null) return null;
+    out.push(`${name}(${text})`);
+  }
+  return out.join(' ');
+}
+
+/** The filter functions whose amount is a share of the effect. */
+const SHARES = new Set(['grayscale', 'invert', 'opacity', 'sepia']);
+
+/** `box-shadow`, or `text-shadow`, as `el.style` keeps it: `none`, or each
+ *  shadow as Chromium writes it; null for a percentage, which no shadow
+ *  takes; undefined where
  *  a shadow is none this can say, which is kept as written for the cascade
  *  to judge. */
-function boxShadowSpecified(value: string): string | null | undefined {
+function shadowSpecified(
+  value: string,
+  text: boolean,
+): string | null | undefined {
   const v = value.trim();
   if (v.toLowerCase() === 'none') return 'none';
   if (/\b(?:var|env|attr|random-item)\(/i.test(v)) return undefined;
@@ -320,7 +367,7 @@ function boxShadowSpecified(value: string): string | null | undefined {
         return null;
     }
   }
-  return layers(v, shadowText) ?? undefined;
+  return layers(v, (words) => shadowText(words, text)) ?? undefined;
 }
 
 /** A background layer property as `el.style` keeps it; undefined for a
@@ -337,7 +384,8 @@ export function backgroundSpecified(
       ? READERS[name.slice(8)]
       : undefined);
   if (CSS_WIDE.test(value.trim())) return undefined;
-  if (name === 'box-shadow') return boxShadowSpecified(value);
+  if (name === 'box-shadow') return shadowSpecified(value, false);
+  if (name === 'text-shadow') return shadowSpecified(value, true);
   if (!read) return undefined;
   return layers(value, read);
 }

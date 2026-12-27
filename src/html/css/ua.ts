@@ -378,7 +378,7 @@ input, button, select, textarea, ::scroll-button(*) {
   font-family: ${look.controlFontFamily ?? look.fontFamily};
   font-size: ${look.controlFontSize ?? look.fontSize}px;
 }
-textarea { font-family: ${mono}; }
+textarea { font-family: ${mono}; white-space: pre-wrap; }
 /* HTML's rendering section (15.3.10): a control's text keeps none of the
    spacing, the line height, the case or the indent of the text around it.
    A button in a paragraph of 'line-height: 1.5' is its own font's line
@@ -478,15 +478,14 @@ select {
 select[multiple], select[size]:not([size="0"], [size="1"], [size=""]) {
   vertical-align: text-bottom;
 }
-option { display: block; padding: 0 2px 1px; min-height: 1.2em; white-space: nowrap; }
+option { display: block; padding-block: 0 1px; padding-inline: 2px; min-block-size: 1.2em; white-space: nowrap; }
 optgroup { display: block; font-weight: bolder; }
 optgroup > option { padding-inline-start: 20px; }
-/* a list box's selection colours are the user agent's over a page's own
-   option colours, as Chromium forces them (crbug.com/415953695); a
+/* a focused list box's selection colours are the user agent's over a page's
+   own option colours, as Chromium forces them (crbug.com/415953695), and
+   the page's \`option:checked\` colours stand while it has no focus; a
    customizable select's options are the page's to colour */
-select:not(:-rx-base-select) option:checked {
-  background-color: light-dark(#c8c8c8, #545454) !important;
-}
+option:checked { background-color: light-dark(#c8c8c8, #545454); }
 select:not(:-rx-base-select):focus option:checked {
   background-color: SelectedItem !important; color: SelectedItemText !important;
 }
