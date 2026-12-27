@@ -691,11 +691,17 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // which baseline an inline-level box sits on (CSS Inline 3, 4.1):
     // read by an atomic's own baseline (`ownBaseline` in layout/inline.ts)
     'baseline-source': own('auto', keyword('auto', 'first', 'last')),
-    'baseline-shift': own('0px', (v) => {
-      const w = v.trim().toLowerCase();
-      if (/^(?:sub|super|baseline|top|center|bottom)$/.test(w)) return w;
-      return lengthOf(w, true);
-    }),
+    'baseline-shift': {
+      ...own('0px', (v) => {
+        const w = v.trim().toLowerCase();
+        if (/^(?:sub|super|baseline|top|center|bottom)$/.test(w)) return w;
+        return lengthOf(w, true);
+      }),
+      computed: (v: string, ctx: UnitContext) =>
+        /^(?:sub|super|baseline|top|center|bottom)$/.test(v)
+          ? v
+          : lengthComputed(v, ctx),
+    },
     // read by the columns as well, for a forced break (`forces` in
     // layout/multicol.ts): a change of one is a change of the style, which
     // lays the columns out again as any other does
