@@ -2780,18 +2780,14 @@ function documentInteraction(
         // what had it hears it go now, so that its getting it back when
         // the dialog closes, in the same task, is news to it
         now.forms.letGo();
-        now.forms.focused(el, true);
-        now.forms.owe(el);
-        now.stops.hold();
+        if (now.forms.focusedOwed(el)) now.stops.hold();
         return true;
       }
       return took;
     },
     told: (el) => {
       const now = live.current;
-      now?.forms.focused(el, true);
-      now?.forms.owe(el);
-      now?.stops.hold();
+      if (now?.forms.focusedOwed(el)) now.stops.hold();
     },
     settleFocus: () => {
       const now = live.current;

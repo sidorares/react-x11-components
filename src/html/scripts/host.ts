@@ -3093,6 +3093,9 @@ const NODE_READS = new Set([
   'vtRemaining',
 ]);
 
+/** Those that move the focus or ask who has it (`DomHost._viewOfNode`). */
+const FOCUS_OPS = new Set(['active', 'blur', 'focus']);
+
 /** The properties a block's declarations are held to the grammars of as
  *  CSSOM reads them, and the shorthands it writes back from their
  *  longhands: box alignment's, the gaps', flex layout's, a box's sides'
@@ -10007,7 +10010,13 @@ export class DomHost {
     if (!NODE_READS.has(op)) return null;
     const node = typeof id === 'number' ? this._nodes.get(id) : undefined;
     if (!node) return null;
-    const view = this._drawing(node);
+    // the focus is a mounted view's to hold and to tell the page of: one no
+    // window draws (`_viewless`) has no widget and no stop, and tells no one,
+    // so until the frame's view mounts the page's holds it (WPT's
+    // shadow-dom/untriaged/events, which focus in a frame just made)
+    const view = FOCUS_OPS.has(op)
+      ? (this._s.drawn.get(treeRootOf(node) as Document) ?? null)
+      : this._drawing(node);
     return view && view !== this._seams.handle ? view : null;
   }
 
@@ -16671,7 +16680,11 @@ export class DomHost {
         // whether the page asked for the focus to show, or not (FocusOptions'
         // `focusVisible`), or left it to the document
         const visible = b === undefined ? undefined : b === 1;
+        // a listener that hears of the focus may move it on or let it go,
+        // before `focus()` has returned: it is not this element's then
+        const asked = (this._focusAsks += 1);
         if (this._handle.focus(el, visible)) {
+          if (this._focusAsks !== asked) return null;
           // a stop the render to come mounts the box of, which core's focus
           // follows only then: the element has the focus now, as `focus()`
           // gives it before it returns, and brings it into view — a slide
@@ -16708,6 +16721,7 @@ export class DomHost {
     [
       'blur',
       function (op, a, b, c, d) {
+        this._focusAsks += 1;
         if (!this._opView || this._focusing === this._node(a)) {
           this._focusing = null;
         }
@@ -22206,6 +22220,8 @@ export class DomHost {
    *  `blur` as the focus moves on (`dispatch`), which `active` answers the
    *  body for. */
   private _unfocusing: Document | null = null;
+  /** How many times a script has moved the focus, or let it go. */
+  private _focusAsks = 0;
   /** The initial `about:blank` documents a `document.open()` made no
    *  longer so (`frameInitialBlank`), which keep the rest of what being
    *  one says: the encoding they take, among others. */

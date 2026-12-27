@@ -2483,7 +2483,7 @@ the document's says so there**, and the rendering update's focus fixup asks
 the same of what holds the focus (`_focusableArea`, `_hasBox`), or it blurs
 a frame later what `focus()` took.
 
-**A focus told is owed until something takes it** (`Forms.owe`,
+**A focus told is owed until something takes it** (`Forms.focusedOwed`,
 `settleFocus`). A control has no widget until a render after it is laid out,
 and a script's `focus()` is told at once, as HTML has it (`told`), so the
 page goes by what it heard from there. It was asked of `<Html>` once more,
@@ -2494,7 +2494,9 @@ did nothing. The render that mounts a widget or a stop hands the focus on,
 and `activeElement` answers for it until then. **Wait for what takes it, as
 for a layout, and never for a count of turns.** Anything that moves the focus
 before then goes through `Forms.focused` or `letGo`, which take the debt
-back, and a press on the document does, as it lands (`pressLanded`). A
+back, and a press on the document does, as it lands (`pressLanded`). It is
+owed before the page hears of it, never after: a `focus` listener finds its
+element is the `activeElement`, and may `blur()` it, which then stands. A
 dialog with nothing in it to focus takes the focus itself the same way
 (HTML 4.11.4.2): owed, with no widget or stop ever to take it, until
 something else does or it closes, which lets it go (`closeDialog`). And one
@@ -10728,7 +10730,9 @@ not before. Three things are load-bearing:
   once the document changes, the frame's size moves or the frame's view
   mounts (`dropViewless`). So **anything new that reads a frame's document
   asks `_drawing`**, never `drawn.get` alone, or it reads such a frame as
-  unrendered, and **anything new a frame's view is handed that changes what
+  unrendered. But not what moves the focus or asks who has it (`FOCUS_OPS`):
+  such a view has no widget and no stop and tells the page nothing, so the
+  page's view holds the focus until the frame's mounts. And **anything new a frame's view is handed that changes what
   it lays out is handed in `viewlessOf` too**, or the two come apart:
   `test/html/frame-viewless.test.ts` holds a read before the view to one
   after it, over generated documents.
