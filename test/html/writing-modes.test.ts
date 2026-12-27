@@ -1832,10 +1832,11 @@ metric(
     const size = 32;
     const { node } = await render(PAGE + '<div>x</div>', 200);
     const { fonts } = view(node).app as unknown as { fonts: FontsLike };
-    const { ascent } = fonts.match('sans-serif', { size }).metrics(size);
+    const { ascent } = fonts.match('sans-serif', { size }).metrics(size, true);
     cleanup();
-    // the leading is whole pixels, so the baseline's fraction is the ascent's
-    // and the indent's: a box is drawn from a whole pixel, its line is not
+    // the leading is whole pixels, so the baseline's fraction is the ascent's,
+    // where an engine has one, and the indent's: a box is drawn from a whole
+    // pixel, its line is not
     const half = 1.5 - (ascent % 1);
     const at = (down: number) =>
       inkOf(
@@ -2435,15 +2436,16 @@ test("a vertical-lr grid's items aligned by their baselines meet at them, though
   // Laid out as vertical-rl's and moved whole to the other side, an item's
   // baseline is as far from its far edge as it was from its near one. A
   // glyph's baseline divides its box across the line in one ratio at every
-  // size, so where items of three sizes meet gives the ratio, which is the
+  // size, but for the pixel its ascent is rounded to, so where items of
+  // three large sizes meet gives the ratio, which is the
   // ratio down a horizontal line's, from the other side: sideways text has
   // its descent at its left. Aligned on their baselines' mirror, the items
   // meet too, at the mirror's ratio
   const grid = (mode: string, id: string) =>
     `<div class="g" style="writing-mode:${mode}">` +
-    `<div style="font-size:10px"><span id="${id}s">a</span></div>` +
-    `<div style="font-size:20px"><span id="${id}m">a</span></div>` +
-    `<div style="font-size:40px"><span id="${id}l">a</span></div></div>`;
+    `<div style="font-size:100px"><span id="${id}s">a</span></div>` +
+    `<div style="font-size:200px"><span id="${id}m">a</span></div>` +
+    `<div style="font-size:400px"><span id="${id}l">a</span></div></div>`;
   const { node } = await render(
     '<style>body{margin:0}.g{display:grid;text-orientation:sideways;' +
       'grid-auto-flow:column;align-items:baseline;font-family:monospace;' +
@@ -2502,16 +2504,17 @@ test("a grid's items aligned by their baselines across a column meet at them, an
   // intrinsic-size: a vertical item's baseline across the column is its
   // first line's, and a horizontal item has none there and synthesizes it
   // from its left edge. A glyph's baseline divides its box across the line
-  // in one ratio at every size, so three sizes that meet give it
+  // in one ratio at every size, but for the pixel its ascent is rounded
+  // to, so three large sizes that meet give it
   const { node } = await render(
     '<style>body{margin:0}.g{display:grid;justify-items:baseline;' +
       'justify-content:start;font-family:monospace;line-height:1;' +
       'text-orientation:sideways;float:left}' +
       '.v{writing-mode:vertical-lr}</style>' +
       '<div class="g" id="g">' +
-      '<div class="v" style="font-size:10px"><span id="s">a</span></div>' +
-      '<div class="v" style="font-size:20px"><span id="m">a</span></div>' +
-      '<div class="v" style="font-size:40px"><span id="l">a</span></div>' +
+      '<div class="v" style="font-size:100px"><span id="s">a</span></div>' +
+      '<div class="v" style="font-size:200px"><span id="m">a</span></div>' +
+      '<div class="v" style="font-size:400px"><span id="l">a</span></div>' +
       '<div id="h" style="width:5px;height:5px"></div></div>',
   );
   const el = view(node);
@@ -2522,7 +2525,7 @@ test("a grid's items aligned by their baselines across a column meet at them, an
   assert.ok(Math.abs(r1 - r2) < 0.02, `all three: ${r1} ${r2}`);
   // the horizontal item's left edge on it, and the grid wide enough for
   // the furthest moved
-  const baseline = s.x + s.width * r1;
+  const baseline = s.x + s.width * r2;
   assert.ok(Math.abs(rectOf(el, 'h').x - baseline) < 1, 'at its edge');
   const g = rectOf(el, 'g');
   assert.ok(

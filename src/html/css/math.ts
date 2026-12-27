@@ -993,6 +993,7 @@ const EXPECTED: Record<string, Expected> = {
   'outline-width': LENGTH_ONLY,
   'outline-offset': LENGTH_ONLY,
   'overflow-clip-margin': LENGTH_ONLY,
+  'border-spacing': LENGTH_ONLY,
   'column-width': LENGTH_ONLY,
   perspective: LENGTH_ONLY,
   ...Object.fromEntries(
@@ -1079,7 +1080,7 @@ export function specifiedMath(
 /** The properties of `EXPECTED` whose value may be more than the math
  *  function: an axis or numbers beside a rotation's angle, a scale's other
  *  factors, a list of times, `snap` after a resolution, a box after a clip
- *  margin, `hanging` after an indent. */
+ *  margin, the rows' spacing after the columns', `hanging` after an indent. */
 const MORE_THAN_ONE = new Set([
   'rotate',
   'scale',
@@ -1089,6 +1090,7 @@ const MORE_THAN_ONE = new Set([
   'animation-duration',
   'image-resolution',
   'overflow-clip-margin',
+  'border-spacing',
   'text-indent',
 ]);
 

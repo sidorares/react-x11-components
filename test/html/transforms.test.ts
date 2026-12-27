@@ -431,6 +431,33 @@ metric(
   },
 );
 
+test("a point on the edge of a scaled box is in it at its start and out at its end, whatever its matrix's last digits", async () => {
+  // WPT's css-transforms/transform-hit-testing: taken back through `scale:
+  // 0.2` the point on its left edge came out a hair left of the box, and the
+  // one on its right edge a hair inside
+  const { node } = await render(
+    '<style>body{margin:50px}</style>' +
+      '<div id="s" style="width:10px;height:10px;scale:0.2"></div>',
+  );
+  const el = view(node);
+  const s = findById(el.document, 's');
+  for (const [x, y, inside] of [
+    [54, 54, true],
+    [54, 55, true],
+    [55, 54, true],
+    [55, 55, true],
+    [53, 54, false],
+    [54, 53, false],
+    [55, 53, false],
+    [54, 56, false],
+    [55, 56, false],
+    [56, 54, false],
+    [56, 56, false],
+  ] as const) {
+    assert.strictEqual(el.elementAtPoint(x, y) === s, inside, `${x}, ${y}`);
+  }
+});
+
 metric(
   'a box drawn through a matrix keeps the fraction its transform moves it by, and loses the one it was laid out at',
   async () => {
@@ -1919,11 +1946,10 @@ test('what preserve-3d holds is turned through its parent in space, not flattene
   const flat = Math.cos(Math.PI / 8) ** 2 * 141.421356;
   assert.ok(Math.abs((await height('')) - flat) < 0.01, 'flattened');
   // and a grouping property flattens it all the same (CSS Transforms 2, 4)
-  assert.ok(
-    Math.abs((await height('transform-style:preserve-3d;opacity:0.9')) - flat) <
-      0.01,
-    'opacity flattens',
-  );
+  for (const grouping of ['opacity:0.9', 'backdrop-filter:invert(0)']) {
+    const is = await height(`transform-style:preserve-3d;${grouping}`);
+    assert.ok(Math.abs(is - flat) < 0.01, `${grouping} flattens`);
+  }
 });
 
 test('a transformed box reads in single precision, so turns that undo each other in 3D come back to its size', async () => {

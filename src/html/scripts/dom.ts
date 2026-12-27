@@ -15229,7 +15229,9 @@ export function installDom(
     _scrollTo(
       x: number | undefined,
       y: number | undefined,
-      relative = false,
+      /** `step` for a step of a smooth relative scroll before its last,
+       *  which goes a way as the whole does and does not snap. */
+      relative: boolean | 'step' = false,
       /** `behavior` as asked; `step` for a step of a smooth scroll. */
       behavior?: Any,
     ): void {
@@ -15254,7 +15256,7 @@ export function installDom(
           ];
           if (to[0] !== from[0] || to[1] !== from[1]) {
             smoothScroll(this, from, to, (sx, sy, last) =>
-              this._scrollTo(sx, sy, relative && last, 'step'),
+              this._scrollTo(sx, sy, relative && (last || 'step'), 'step'),
             );
           } else {
             // where it is already: one under way elsewhere stops
@@ -15270,7 +15272,7 @@ export function installDom(
         call(
           'viewScrollTo',
           this.ownerDocument._id,
-          `${ok(x) ? x : v.scrollX},${ok(y) ? y : v.scrollY},${relative ? 1 : 0}`,
+          `${ok(x) ? x : v.scrollX},${ok(y) ? y : v.scrollY},${relative === 'step' ? 2 : relative ? 1 : 0}`,
         );
         return;
       }
@@ -15283,7 +15285,7 @@ export function installDom(
           undefined,
           // relative, from where it began as the page reads it, which the
           // pane a scroll earlier in the task asked to move may not be at
-          relative ? `${pageScrollX(v)},${pageScrollY(v)}` : false,
+          relative === true ? `${pageScrollX(v)},${pageScrollY(v)}` : relative,
         );
         return;
       }
@@ -16793,11 +16795,11 @@ export function installDom(
   /** Text's: its length is its font's, in a run as it is written. */
   /** A text element's characters as the host lays them out
    *  (`svg-geometry.ts`, `placedChars`): where each starts, how far it goes,
-   *  how far it reaches up and down, its turn and whether it runs down. */
+   *  where it ends, its box and how far its glyph is turned. */
   const svgChars = (el: Any): number[][] => {
     const n = svgNumbers(el, 'chars') ?? [];
     const out: number[][] = [];
-    for (let i = 0; i + 6 < n.length; i += 7) out.push(n.slice(i, i + 7));
+    for (let i = 0; i + 9 < n.length; i += 10) out.push(n.slice(i, i + 10));
     return out;
   };
   /** A character's index, an `unsigned long`, that is one of the element's
@@ -16813,12 +16815,6 @@ export function installDom(
     }
     return chars[i];
   };
-  /** A character's cell: across its advance and down its line's height, or
-   *  the other way where it runs down. */
-  const svgCharBox = (c: number[]): number[] =>
-    c[6]
-      ? [c[0] - (c[3] + c[4]) / 2, c[1], c[3] + c[4], c[2]]
-      : [c[0], c[1] - c[3], c[2], c[3] + c[4]];
   class SVGTextContentElement extends SVGGraphicsElement {
     getNumberOfChars(): number {
       return svgChars(this).length;
@@ -16841,22 +16837,22 @@ export function installDom(
     }
     getEndPositionOfChar(charnum: Any): Any {
       const c = svgCharAt(this, 'getEndPositionOfChar', charnum);
-      return c[6] ? SVG.point(c[0], c[1] + c[2]) : SVG.point(c[0] + c[2], c[1]);
+      return SVG.point(c[3], c[4]);
     }
     getExtentOfChar(charnum: Any): Any {
-      const b = svgCharBox(svgCharAt(this, 'getExtentOfChar', charnum));
-      return SVG.rect(b[0], b[1], b[2], b[3]);
+      const c = svgCharAt(this, 'getExtentOfChar', charnum);
+      return SVG.rect(c[5], c[6], c[7], c[8]);
     }
     getRotationOfChar(charnum: Any): number {
-      return Math.fround(svgCharAt(this, 'getRotationOfChar', charnum)[5]);
+      return Math.fround(svgCharAt(this, 'getRotationOfChar', charnum)[9]);
     }
     getCharNumAtPosition(point: Any = undefined): number {
       const x = +(point?.x ?? 0);
       const y = +(point?.y ?? 0);
       const chars = svgChars(this);
       for (let i = chars.length - 1; i >= 0; i -= 1) {
-        const b = svgCharBox(chars[i]);
-        if (x >= b[0] && x < b[0] + b[2] && y >= b[1] && y < b[1] + b[3]) {
+        const c = chars[i];
+        if (x >= c[5] && x < c[5] + c[7] && y >= c[6] && y < c[6] + c[8]) {
           return i;
         }
       }
@@ -68790,7 +68786,7 @@ export function installDom(
     inserttext(host, value) {
       value.split('\n').forEach((line, i) => {
         if (i) edit(host, 'insertParagraph', null, null, false);
-        if (line) edit(host, 'insertText', line, null, false);
+        if (line) richCommand('inserttext', line);
       });
     },
     // markup's text alone, a line a paragraph or a `<br>`, each line
@@ -68966,7 +68962,12 @@ export function installDom(
   const editedByCommand = (host: Any, inputType: string): boolean => {
     const name = KEY_COMMANDS[inputType];
     if (!name) return false;
-    return !plainHost() || name === 'delete' || name === 'forwarddelete';
+    return (
+      !plainHost() ||
+      name === 'delete' ||
+      name === 'forwarddelete' ||
+      name === 'inserttext'
+    );
   };
   const keyCommand = (inputType: string, data: string | null): void => {
     // a word from a caret, which the commands delete as they would what is
