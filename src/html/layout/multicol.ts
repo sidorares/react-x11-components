@@ -3181,6 +3181,8 @@ export function layoutColumns(
   // how far down the strip what is positioned in the row reached the last
   // time, where it is balanced over that
   let reached = 0;
+  // and how tall the tallest part of it no break may fall inside was
+  let uncut = 0;
   // — and one whose rows the columns about it cut, while those are tried
   // taller: how far what is positioned in it reached is what it is balanced
   // over the first time, which says how tall they are tried (WPT's css-break/
@@ -3200,6 +3202,7 @@ export function layoutColumns(
     if (balanced && !filled) {
       reached = stripReach.hintOf(box, index);
       strip = Math.max(strip, reached);
+      uncut = stripReach.wholeOf(box, index);
     }
   }
   if (filled) {
@@ -3232,6 +3235,7 @@ export function layoutColumns(
       height = Math.min(height, strip - filled.trims[0] - end);
     }
   } else {
+    const noted = stripReach.decided[stripReach.decided.length - 1];
     // balanced: the strip shared out, and no shorter than the tallest
     // thing that cannot break; then as much taller as lets the next thing
     // in, until the columns there are hold it all
@@ -3244,6 +3248,7 @@ export function layoutColumns(
         ? Math.max(
             strip / columns.count,
             tallestOf(groups),
+            uncut,
             forcedLeast(groups, from, strip, columns.count),
           )
         : at,
@@ -3290,6 +3295,7 @@ export function layoutColumns(
       filled = fill(groups, from, height, height >= limit, clones?.edges);
     }
     columnHeight = height;
+    if (noted?.box === box) noted.height = height;
   }
   const done = filled;
   // the row of columns this is, for the rules between them: each column
@@ -3307,6 +3313,7 @@ export function layoutColumns(
   const left = (c: number): number => origin + across(slot(c));
   let rows = COLUMN_BOXES.get(box);
   if (!rows) COLUMN_BOXES.set(box, (rows = []));
+  const rowsBefore = rows.length;
   if (rowOf) {
     const last = rowOf(Math.max(1, used) - 1);
     // rows `column-wrap` sets, a row gap apart, which a row rule is drawn in
@@ -3386,6 +3393,7 @@ export function layoutColumns(
     height: columnHeight,
     dx: left,
     dy: (c) => topOf(c) - stripTop(c),
+    rowAt: (c) => [rowsBefore + (rowOf ? rowOf(c) : 0), slot(c)],
   };
   if (heights) own.ends = oofTops.map((t, c) => t + heightOf(c));
   const geometry = row ? joinGeometry(row.into, own) : own;
@@ -3591,6 +3599,9 @@ export const stripReach = {
   /** The hints, by container, a row of its columns at a time: one where
    *  no spanner breaks them into rows. */
   hints: new WeakMap<Box, number[]>(),
+  /** And how tall the tallest part of it no break may fall inside was, which
+   *  a column is no shorter than, as it is than one of the flow's. */
+  wholes: new WeakMap<Box, number[]>(),
   /** The rows of columns this layout balanced, in order: the container,
    *  which of its rows, where the row's strip starts and how far its flow
    *  reached down it; and how far what is positioned in each reached. The
@@ -3605,10 +3616,16 @@ export const stripReach = {
     flow: number;
     /** Whether the row is balanced, and so takes a hint at all. */
     balanced: boolean;
+    /** How tall its columns came to. */
+    height: number;
   }[],
   reached: new Map<object, number>(),
+  tallest: new Map<object, number>(),
   hintOf(box: Box, index: number): number {
     return this.hints.get(box)?.[index] ?? 0;
+  },
+  wholeOf(box: Box, index: number): number {
+    return this.wholes.get(box)?.[index] ?? 0;
   },
   /** How many of a container's rows of columns are noted so far. */
   countOf(box: Box): number {
@@ -3625,6 +3642,7 @@ export const stripReach = {
       from: from - box.contentY,
       flow,
       balanced,
+      height: Infinity,
     });
     return index;
   },
@@ -3668,8 +3686,17 @@ export const stripReach = {
       } else at = at.parent;
     }
     // a box no break may fall inside goes to a column whole, and is not
-    // shared out (WPT's css-contain/contain-size-monolithic-002)
-    if (whole(box)) return;
+    // shared out (WPT's css-contain/contain-size-monolithic-002); but its
+    // column is as tall as it is (css-break/out-of-flow-in-multicolumn-099)
+    const goesWhole = whole(box);
+    this.tallest.set(
+      entry,
+      Math.max(
+        this.tallest.get(entry) ?? 0,
+        goesWhole ? box.height : tallestWhole(box),
+      ),
+    );
+    if (goesWhole) return;
     const need = Math.max(
       0,
       flowReach(box) - (container.contentY + entry.from),
@@ -3682,6 +3709,7 @@ export const stripReach = {
   settle(): Box[] {
     const moved = new Set<Box>();
     const hints = new Map<Box, number[]>();
+    const wholes = new Map<Box, number[]>();
     for (const entry of this.decided) {
       const { box, index, flow } = entry;
       const need = entry.balanced ? (this.reached.get(entry) ?? 0) : 0;
@@ -3689,6 +3717,19 @@ export const stripReach = {
       let list = hints.get(box);
       if (!list) hints.set(box, (list = []));
       list[index] = need;
+      const tall = entry.balanced ? (this.tallest.get(entry) ?? 0) : 0;
+      let talls = wholes.get(box);
+      if (!talls) wholes.set(box, (talls = []));
+      talls[index] = tall;
+      // only where it is taller than the columns came to, or was the last
+      // time: any other is what they were balanced over with it or without
+      const before = this.wholeOf(box, index);
+      if (
+        Math.abs(tall - before) > EPS &&
+        Math.max(tall, before) > entry.height + EPS
+      ) {
+        moved.add(box);
+      }
       if (Math.abs(Math.max(flow, need) - Math.max(flow, had)) > EPS) {
         moved.add(box);
       }
@@ -3697,8 +3738,13 @@ export const stripReach = {
       if (list.some((need) => need > EPS)) this.hints.set(box, list);
       else this.hints.delete(box);
     }
+    for (const [box, talls] of wholes) {
+      if (talls.some((tall) => tall > EPS)) this.wholes.set(box, talls);
+      else this.wholes.delete(box);
+    }
     this.decided = [];
     this.reached = new Map();
+    this.tallest = new Map();
     return [...moved];
   },
 };
@@ -4323,6 +4369,9 @@ export interface ColumnGeometry {
   /** The columns of all the rows, where these are those down to one row
    *  (`throughRow`). */
   all?: ColumnGeometry;
+  /** Which of the container's rows a column is in (`COLUMN_BOXES`), and
+   *  which of that row's columns it is. */
+  rowAt?(column: number): [row: number, column: number];
 }
 
 /** Move where a multicol container's columns are with it, down by `dy`:
@@ -4652,18 +4701,33 @@ export function stripStatic(box: Box): {
  * rules between columns are drawn beside (CSS Multi-column 1, 4.3): what is
  * positioned is cut into them after the flow set them (WPT's css-break/
  * out-of-flow-in-multicolumn-109: a box positioned 300px tall in three
- * columns of 100px, which the flow leaves empty). Where the columns are one
- * row: a spanner's or `column-wrap`'s rows keep the columns their flow holds.
+ * columns of 100px, which the flow leaves empty). In the row the column is
+ * in, where spanners or the columns about the container make several (WPT's
+ * css-break/out-of-flow-in-multicolumn-097, css-multicol/multicol-nested-
+ * column-rule-002): the rows `column-wrap` sets keep the columns their flow
+ * holds.
  */
-function holdColumns(container: Box, last: number): void {
-  const rows = COLUMN_BOXES.get(container);
-  if (!rows || rows.length !== 1 || rows[0].wrap) return;
-  const row = rows[0];
-  const most = Math.min(last, MOST_COLUMNS - 1);
-  for (let k = row.lefts.length; k <= most; k += 1) {
+function holdColumns(geometry: ColumnGeometry, last: number): void {
+  const at = rowOfColumn(geometry, Math.min(last, MOST_COLUMNS - 1));
+  const row = at && COLUMN_BOXES.get(geometry.container)?.[at[0]];
+  if (!row || row.wrap) return;
+  for (let k = row.lefts.length; k <= at[1]; k += 1) {
     row.lefts.push(row.every.left + k * row.every.step);
   }
   if (row.every.count < row.lefts.length) row.every.count = row.lefts.length;
+}
+
+/** Which of its container's rows a column is in (`COLUMN_BOXES`), and which
+ *  of that row's columns it is. */
+function rowOfColumn(
+  geometry: ColumnGeometry,
+  column: number,
+): [row: number, column: number] | null {
+  const parts = JOINED.get(geometry);
+  if (!parts?.length) return geometry.rowAt?.(column) ?? null;
+  let part = parts[0];
+  for (const p of parts) if (p.from <= column) part = p;
+  return part.geometry.rowAt?.(column - part.from) ?? null;
 }
 
 /** Whether a box between a box and the multicol container it is cut into
@@ -4728,7 +4792,17 @@ export function cutIntoColumns(
   // a box short enough for one, whose content runs on past it, is cut by
   // what runs on, as Blink fragments an out-of-flow box's overflow (WPT's
   // css-break/out-of-flow-in-multicolumn-002)
-  if (Math.min(flowReach(box), clip) <= endOf(c) + EPS) {
+  // — and one no break may fall inside of is in that column whole, hanging
+  // out of it, as Blink has it: what is out of the flow is not moved on to
+  // the next (WPT's css-multicol/abspos-size-contained-in-inline-
+  // containing-block-balanced)
+  if (
+    Math.min(flowReach(box), clip) <= endOf(c) + EPS ||
+    (box.outOfFlow &&
+      (box.kind === 'replaced' ||
+        scrolls(box.style) ||
+        contained(box, CONTAIN_SIZE)))
+  ) {
     // and none of it in pieces an earlier cut made: a container balanced
     // over what is positioned in it is laid out a second time, taller
     // (`stripReach`), where the box cut in two the first time fits one
@@ -4746,7 +4820,7 @@ export function cutIntoColumns(
     });
     if (dx || dy) move(box, dx, dy);
     if (box.outOfFlow && !clippedWithin(box, geometry.container)) {
-      holdColumns(geometry.container, c);
+      holdColumns(geometry, c);
     }
     return;
   }
@@ -4789,7 +4863,7 @@ export function cutIntoColumns(
   };
   cutAt(was.height);
   if (box.outOfFlow && !clippedWithin(box, geometry.container)) {
-    holdColumns(geometry.container, c + pieces.length - 1);
+    holdColumns(geometry, c + pieces.length - 1);
   }
   // a multicol container in it whose rows end where these columns do, which
   // moves what it holds by where each is down the strip (`columnsAbout`)
@@ -4906,6 +4980,38 @@ export function cutIntoColumns(
   COLUMN_PIECES.set(box, pieces);
   columned.any = true;
   forgetOwnLayout(box);
+  // what is out of the flow in it stands where the columns have the place it
+  // would have been in the flow, as in a block of theirs (`place`): kept
+  // from this box's corner, a box fixed to the viewport after what a
+  // positioned box holds stood as far under its first column as down the
+  // strip (WPT's css-multicol/fixedpos-static-pos-with-viewport-cb-001)
+  for (const child of box.children) {
+    const at = child.staticPosition;
+    if (!child.outOfFlow || !at || at.inside || at.from !== box) continue;
+    const y = was.y + at.y;
+    let k = 0;
+    if (lines.length) {
+      let on = lines[0];
+      let least = -Infinity;
+      for (const line of lines) {
+        // where it stood before it was moved to its column
+        const stood = line.y - geometry.dy(columnOf.get(line)!);
+        if (stood <= y + EPS && stood >= least) {
+          on = line;
+          least = stood;
+        }
+      }
+      k = columnOf.get(on)!;
+    } else {
+      // at a break it is in the column the break ends (`columnAt`)
+      while (k + 1 < MOST_COLUMNS && topOf(k + 1) < y - EPS) k += 1;
+    }
+    STRIP_STATIC.set(child, { x: at.x, y: at.y, right: at.right });
+    const width = at.right - at.x;
+    at.x = was.x + at.x + geometry.dx(k) - x1;
+    at.right = at.x + width;
+    at.y = y + geometry.dy(k) - y1;
+  }
   box.x = x1;
   box.y = y1;
   box.width = x2 - x1;
@@ -6320,6 +6426,25 @@ function overflowsInFlow(box: Box): boolean {
     if (child.y + child.height > bottom) return true;
   }
   return false;
+}
+
+/** How tall the tallest thing in a box's flow no break may fall inside is:
+ *  a line, a box that goes whole, or one that says to avoid it. */
+function tallestWhole(box: Box): number {
+  let tallest = 0;
+  for (const line of box.lines ?? []) tallest = Math.max(tallest, line.height);
+  for (const child of box.children) {
+    if (child.outOfFlow || child.kind === 'text' || child.kind === 'break') {
+      continue;
+    }
+    tallest = Math.max(
+      tallest,
+      whole(child) || child.style.breakInside === 'avoid'
+        ? child.height
+        : tallestWhole(child),
+    );
+  }
+  return tallest;
 }
 
 function flowReach(box: Box): number {

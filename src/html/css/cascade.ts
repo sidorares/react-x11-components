@@ -119,6 +119,7 @@ import {
   rgbaOf,
   SYSTEM_COLOR,
   systemColorTable,
+  systemColors,
   usedColorScheme,
 } from './color.js';
 import {
@@ -212,6 +213,7 @@ import {
   drawnShadows,
   motionAgain,
   ANCHOR_SIZE_UNSET,
+  READ_ALONE,
   animatedFields,
   applyDeclaration,
   fontQuery,
@@ -1593,6 +1595,10 @@ export interface SelectionStyle {
    *  chain: its colours are the palette's, as a selection no rule styles
    *  is (CSS Pseudo 4, 3.3.1). */
   palette?: boolean;
+  /** Its colours are the user agent's, which no rule of an author's has set
+   *  either of up its chain: an element whose rule sets one takes neither
+   *  (CSS Pseudo 4, 3.3.1). */
+  agent?: boolean;
   /** A custom highlight's own `text-shadow`, with the colour a shadow in
    *  `currentColor` takes: cast from the text it lights
    *  (`paintHighlightShadows`). Null or absent for none. */
@@ -11905,8 +11911,20 @@ export class Cascade {
     // the UA sheet's look, `::target-text`'s, is where the chain starts and
     // no more (CSS Pseudo 4, 3.5): matched on every element, it took the
     // place of what an author's `p::target-text` hands a `<span>` in it
-    if (parent) candidates = candidates.filter((c) => !fromUserAgent(c.origin));
-    else if (candidates.some((c) => fromUserAgent(c.origin))) {
+    let agent = parent?.agent ?? false;
+    if (parent) {
+      candidates = candidates.filter((c) => !fromUserAgent(c.origin));
+      if (agent) {
+        // inherited, they are the user agent's still, and an author's colour
+        // here takes both away as it does at the root (WPT's
+        // highlight-paired-cascade-004)
+        const sets = highlightSets(candidates);
+        if (sets.color || sets.background) {
+          agent = false;
+          parent = { ...parent, color: null, background: null, agent };
+        }
+      }
+    } else if (candidates.some((c) => fromUserAgent(c.origin))) {
       // and it is a paired default (3.3.1): an author's colour or
       // background takes both of its values away, so a `::target-text`
       // that sets only a background leaves the text the colour of what is
@@ -11914,6 +11932,7 @@ export class Cascade {
       const author = candidates.filter((c) => !fromUserAgent(c.origin));
       const sets = highlightSets(author);
       if (sets.color || sets.background) candidates = author;
+      else agent = true;
     }
     candidates.sort(byCascade);
     const { color, background, decorated, shadowed } =
@@ -11938,6 +11957,7 @@ export class Cascade {
       ),
       decoration,
       shadow,
+      ...(agent && { agent }),
     };
   }
 
@@ -12241,6 +12261,17 @@ export class Cascade {
     this._waterWidths.clear();
     this._downAdvances.clear();
     this._normalLines.clear();
+  }
+
+  /** A colour as an element of a colour scheme computes it from: the system
+   *  colours in it the palette's or a browser's, and the branch of each
+   *  `light-dark()` the scheme picks. */
+  inScheme(value: string, scheme: 'light' | 'dark' | null): string {
+    const read = SYSTEM_COLOR.test(value)
+      ? systemColors(value, this.systemColors)
+      : value;
+    if (!LIGHT_DARK.test(read)) return read;
+    return lightDark(read, scheme ?? this.initial.colorScheme) ?? value;
   }
 
   /** What one of a unit comes to in a computed style, in device pixels:
@@ -13105,7 +13136,15 @@ export class Cascade {
             continue;
           }
         }
-        const fields = animatedFields(prop);
+        // as its declaration only where that is of the property alone: a
+        // `font` in a frame would set every longhand it names again, over
+        // the ones that have run already
+        const alone = (f: typeof from): boolean =>
+          !f?.declaration || f.declaration.prop === prop;
+        const fields =
+          READ_ALONE.has(prop) && alone(from) && alone(to)
+            ? null
+            : animatedFields(prop);
         if (!fields) {
           // a property whose values this cannot read goes over half-way,
           // as its declaration: the element's own, where that end is it

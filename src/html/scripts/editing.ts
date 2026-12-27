@@ -622,6 +622,17 @@ export function installEditing(deps: EditingDeps): EditingInternals {
           // editable or an editing host, its end node is either editable or an
           // editing host, and there is some editing host that is an inclusive
           // ancestor of both its start node and its end node."
+          //
+          // A paragraph too where the caret is in what a `<select>` holds,
+          // which is put beside it (`unsplittableAt`).
+          if (command == 'insertparagraph' && getActiveRange()?.collapsed) {
+            var caret = getActiveRange();
+            var out = outsideWhatHoldsItsOwn(
+              caret.startContainer,
+              caret.startOffset,
+            );
+            if (out && out[0] != caret.startContainer) return true;
+          }
           return (
             [
               'copy',
@@ -880,6 +891,136 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     );
   }
 
+  /** What is next to a point on the way forward, or back, in the block it
+   *  is in: a `<br>`, a line feed its white space keeps, a block, the
+   *  block's own end, or anything else, which a line is of. */
+  function besidePoint(node: Any, offset: Any, back: boolean): Any {
+    while (true) {
+      if (node.nodeType == 3) {
+        var at = back ? offset - 1 : offset;
+        if (at >= 0 && at < node.length) {
+          var ch = node.data.charAt(at);
+          var ws = computedStyle(node.parentNode, 'whiteSpace');
+          if (ch == '\n' && keepsFeeds(ws)) {
+            return { kind: 'feed', node: node, offset: at };
+          }
+          if (
+            !/[\t\n\r ]/.test(ch) ||
+            /^(pre|pre-wrap|break-spaces)$/.test(ws)
+          ) {
+            return { kind: 'other', node: node };
+          }
+          offset += back ? -1 : 1;
+          continue;
+        }
+      } else {
+        var child = node.childNodes[back ? offset - 1 : offset];
+        if (child) {
+          if (child.nodeType != 1 && child.nodeType != 3) {
+            offset += back ? -1 : 1;
+            continue;
+          }
+          if (isHtmlElement(child, 'br')) return { kind: 'br', node: child };
+          if (isBlockNode(child)) return { kind: 'block', node: child };
+          if (isNonEditableIsland(child) || isHtmlElement(child, drawnAtoms)) {
+            return { kind: 'other', node: child };
+          }
+          node = child;
+          offset = back ? getNodeLength(child) : 0;
+          continue;
+        }
+        if (isEditingHost(node) || isBlockNode(node)) {
+          return { kind: 'end', node: node };
+        }
+      }
+      offset = getNodeIndex(node) + (back ? 0 : 1);
+      node = node.parentNode;
+      if (!node) return { kind: 'end', node: null };
+    }
+  }
+
+  /** A point just before or after what `besidePoint` found. */
+  function pointBeside(found: Any, after: boolean): Any {
+    return found.kind == 'feed'
+      ? [found.node, found.offset + (after ? 1 : 0)]
+      : [found.node.parentNode, getNodeIndex(found.node) + (after ? 1 : 0)];
+  }
+
+  /** Whether the line break `brk` holds an empty line: nothing comes
+   *  before it but another break, a block or its own block's start. */
+  function breaksEmptyLine(brk: Any): boolean {
+    if (brk.kind != 'br' && brk.kind != 'feed') return false;
+    var point = pointBeside(brk, false);
+    return besidePoint(point[0], point[1], true).kind != 'other';
+  }
+
+  /** A block a line before it in its parent may be deleted from in front
+   *  of with the block left as it is: not a list's item, nor a table or what
+   *  one is made of, nor a rule, nor a list in an item, whose first item an
+   *  empty line of that item takes in. */
+  function standsAsItIs(block: Any): boolean {
+    return (
+      isEditable(block) &&
+      !(
+        isHtmlElement(block, ['ol', 'ul']) &&
+        isHtmlElement(block.parentNode, 'li')
+      ) &&
+      !isHtmlElement(block, [
+        'li',
+        'dt',
+        'dd',
+        'hr',
+        'table',
+        'caption',
+        'colgroup',
+        'col',
+        'thead',
+        'tbody',
+        'tfoot',
+        'tr',
+        'td',
+        'th',
+      ])
+    );
+  }
+
+  /** The empty line `brk` holds, taken out whole, with each inline element
+   *  that then holds nothing, and the caret put at the start of the block
+   *  after it, which keeps its first line. A delete at an empty line before
+   *  a block takes the line and leaves the block, as Chromium and Gecko
+   *  have it, where the reference joined the block's first line to it
+   *  (WPT's delete-without-unwrapping-first-line-of-child-block). */
+  function removeEmptyLineBefore(brk: Any, block: Any): void {
+    var left: Any = null;
+    if (brk.kind == 'br') {
+      left = brk.node.parentNode;
+      left.removeChild(brk.node);
+    } else {
+      brk.node.deleteData(brk.offset, 1);
+      if (!brk.node.data) left = brk.node;
+    }
+    while (
+      left &&
+      !left.hasChildNodes() &&
+      isEditable(left) &&
+      isInlineNode(left)
+    ) {
+      var up = left.parentNode;
+      up.removeChild(left);
+      left = up;
+    }
+    var at: Any = block;
+    while (at.firstChild && !isHtmlElement(at.firstChild, drawnAtoms)) {
+      if (at.firstChild.nodeType != 1 && at.firstChild.nodeType != 3) break;
+      if (isHtmlElement(at.firstChild, 'br')) break;
+      if (isNonEditableIsland(at.firstChild)) break;
+      at = at.firstChild;
+    }
+    getSelection().collapse(at, 0);
+    getActiveRange().setStart(at, 0);
+    getActiveRange().collapse(true);
+  }
+
   // "An editing host is a node that is either an HTML element with a
   // contenteditable attribute set to the true state, or the HTML element child
   // of a Document whose designMode is enabled."
@@ -946,11 +1087,71 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     return [outer.parentNode, 1 + getNodeIndex(outer)];
   }
 
+  /** Where text goes that goes in before `node`: at the end of the text
+   *  before it on its line, inside the inline elements that text is in but
+   *  for a link, and past what holds nothing between them, an empty inline
+   *  element and the white space after one. */
+  function pointBefore(node: Any): [Any, number] {
+    var isEmptyInline = function (at: Any): boolean {
+      return (
+        at &&
+        at.nodeType == 1 &&
+        isInlineNode(at) &&
+        isEditable(at) &&
+        !at.hasChildNodes() &&
+        !isHtmlElement(at, voidElements.concat(drawnAtoms))
+      );
+    };
+    // a block breaks the line before it
+    if (isBlockNode(node)) return [node.parentNode, getNodeIndex(node)];
+    var at = node;
+    for (;;) {
+      var back = at.previousSibling;
+      if (isEmptyInline(back)) at = back;
+      else if (
+        back &&
+        back.nodeType == 3 &&
+        /^[ \t\n\f\r]*$/.test(back.data) &&
+        isEmptyInline(back.previousSibling)
+      ) {
+        at = back.previousSibling;
+      } else break;
+    }
+    var into = at.previousSibling;
+    while (
+      into &&
+      into.nodeType == 1 &&
+      isInlineNode(into) &&
+      isEditable(into) &&
+      into.lastChild &&
+      !isHtmlElement(into, drawnAtoms.concat('a'))
+    ) {
+      into = into.lastChild;
+    }
+    return into && into.nodeType == 3 && isEditable(into)
+      ? [into, into.length]
+      : [at.parentNode, getNodeIndex(at)];
+  }
+
   /** Whether the command being run is a key the user typed. */
   var typing = false;
   /** Where the letter typed last left the caret, which the next is typed
    *  after wherever it is. */
   var typedAt: Any = null;
+
+  /** The line break that does nothing but hold the empty line a caret is on:
+   *  a `<br>`, or a line feed its white space keeps, with nothing before it
+   *  on its line and a block or its block's end after it. What is typed there
+   *  holds the line, and the break goes, as Chromium and Gecko take it out
+   *  (WPT's inserttext-before-unnecessary-linebreak). */
+  function paddingAt(range: Any): Any {
+    var brk = besidePoint(range.startContainer, range.startOffset, false);
+    if (!breaksEmptyLine(brk)) return null;
+    if (brk.kind == 'br' && !isEditable(brk.node)) return null;
+    var past = pointBeside(brk, true);
+    var then = besidePoint(past[0], past[1], false).kind;
+    return then == 'block' || then == 'end' ? brk : null;
+  }
 
   /** Whether a letter typed over `replaced` goes out of a link whose edge
    *  it comes to: not where it takes the place of what a link held, which
@@ -1061,6 +1262,24 @@ export function installEditing(deps: EditingDeps): EditingInternals {
   // nearest block around it. The same answers from the tree, which ask the
   // page's layout nothing and change nothing its observers see: what the
   // block lays out on a line after the br, and before it.
+
+  /** The elements that can hold nothing (HTML 13.1.2). */
+  var voidElements = [
+    'area',
+    'base',
+    'br',
+    'col',
+    'embed',
+    'hr',
+    'img',
+    'input',
+    'link',
+    'meta',
+    'param',
+    'source',
+    'track',
+    'wbr',
+  ];
 
   /** The elements an inline formatting context lays out as one thing drawn,
    *  whatever their content. */
@@ -1242,6 +1461,14 @@ export function installEditing(deps: EditingDeps): EditingInternals {
 
     // "While reference is a descendant of ancestor:"
     while (reference != ancestor) {
+      // the end of a block ends the line before it, so white space after
+      // one starts a line. The node before it in tree order is what that
+      // block holds, whose letters made a line feed between two blocks
+      // visible: a Backspace took it alone, and a join kept it as a space.
+      if (reference.previousSibling && isBlockNode(reference.previousSibling)) {
+        return true;
+      }
+
       // "Let reference be the node before it in tree order."
       reference = previousNode(reference);
 
@@ -5707,6 +5934,32 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     return span;
   }
 
+  /** The outermost inline element around `node` that holds nothing but it,
+   *  or `node` where none does. */
+  function emptiedWrapper(node: Any): Any {
+    while (
+      isEditable(node.parentNode) &&
+      isInlineNode(node.parentNode) &&
+      node.parentNode.childNodes.length == 1
+    ) {
+      node = node.parentNode;
+    }
+    return node;
+  }
+
+  /** The `<br>` after a text a deletion left ending in a non-breaking
+   *  space, where it ends the block's last line, which the space holds by
+   *  itself: taken out, as the browsers leave a space before a `<br>` or a
+   *  non-breaking one with none (WPT's
+   *  delete-chars-following-collapsible-white-space). */
+  function dropPaddingAfterSpace(text: Any): void {
+    if (text.nodeType != 3 || !/\xa0$/.test(text.data)) return;
+    var next = text.nextSibling;
+    if (isEditable(next) && isExtraneousLineBreak(next)) {
+      next.parentNode.removeChild(next);
+    }
+  }
+
   /** `container` taken out where it holds nothing now, and each container
    *  above it that then holds nothing, up to `stop`. */
   function removeIfEmpty(container: Any, stop: Any): void {
@@ -5922,15 +6175,16 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       startNode.deleteData(startOffset, endOffset - startOffset);
 
       // a text emptied that was a line of its own leaves a `<br>` in its
-      // place (`heldALine`)
+      // place (`heldALine`), inside the inline elements it was in
       const parentOfText = startNode.parentNode;
+      const wrapper = parentOfText && emptiedWrapper(startNode);
       if (
         !startNode.length &&
         parentOfText &&
         heldALine(
-          startNode.previousSibling,
-          startNode.nextSibling,
-          parentOfText,
+          wrapper.previousSibling,
+          wrapper.nextSibling,
+          wrapper.parentNode,
         )
       ) {
         const br = document.createElement('br');
@@ -5947,6 +6201,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       // "Canonicalize whitespace at (start node, start offset), with fix
       // collapsed space false."
       canonicalizeWhitespace(startNode, startOffset, false);
+      dropPaddingAfterSpace(startNode);
 
       // "If direction is "forward", call collapseToStart() on the context
       // object's Selection."
@@ -6012,6 +6267,21 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         !reachesInto(after)
       ) {
         parent_.insertBefore(document.createElement('br'), after);
+      } else if (!parent_.hasChildNodes() && isInlineNode(parent_)) {
+        // or one in inline elements that hold nothing else now, which hold
+        // the line with it
+        const holder = emptiedWrapper(parent_);
+        if (
+          heldALine(
+            holder.previousSibling,
+            holder.nextSibling,
+            holder.parentNode,
+          ) &&
+          !reachesInto(holder.previousSibling) &&
+          !reachesInto(holder.nextSibling)
+        ) {
+          parent_.appendChild(document.createElement('br'));
+        }
       }
 
       // "If the block node of parent has no visible children, and parent is
@@ -6081,6 +6351,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       startBlock == endBlock ||
       keepEndBlock
     ) {
+      if (startBlock == endBlock) dropPaddingAfterSpace(startNode);
       // the caret at the start of what is left of the block kept whole
       if (keepEndBlock && endBlock.parentNode) {
         getSelection().collapse(endBlock, 0);
@@ -6720,7 +6991,28 @@ export function installEditing(deps: EditingDeps): EditingInternals {
    *  leaves a run that holds no space (0x0020), which nothing collapses, as
    *  it is, and `breakingEnd` ends the run with a non-breaking space
    *  whatever follows (`rebalanceInText`). */
-  type CanonicalOptions = { spaced?: boolean; breakingEnd?: boolean };
+  type CanonicalOptions = {
+    spaced?: boolean;
+    breakingEnd?: boolean;
+    /** A tab and a line feed are letters, as the reference has them: a tab
+     *  a page inserts as text stays the tab it is. */
+    tabsKept?: boolean;
+  };
+
+  /** Whether a text's letter at `at` is a space to what is drawn: a space
+   *  (0x0020), or a tab or a line feed where the white space collapses one
+   *  as a space, which the reference took for a letter, so that an edit in
+   *  indented markup deleted the line feed at a block's edge and nothing
+   *  more; and with `nbsp` a non-breaking one. */
+  function isSpaceAt(text: Any, at: number, nbsp?: boolean): boolean {
+    var letter = text.data[at];
+    if (letter == ' ') return true;
+    if (letter == '\xa0') return Boolean(nbsp);
+    return (
+      /^[\t\n\f\r]$/.test(letter) &&
+      /^(normal|nowrap)$/.test(computedStyle(text.parentNode, 'whiteSpace'))
+    );
+  }
 
   function canonicalizeWhitespace(
     node: Any,
@@ -6738,6 +7030,13 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     if (!isEditable(node) && !isEditingHost(node)) {
       return;
     }
+
+    var isSpace = function (text: Any, at: number, nbsp?: boolean): boolean {
+      if (options && options.tabsKept && /[\t\n\f\r]/.test(text.data[at])) {
+        return false;
+      }
+      return isSpaceAt(text, at, nbsp);
+    };
 
     // "Let start node equal node and let start offset equal offset."
     var startNode = node;
@@ -6778,7 +7077,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
           computedStyle(startNode.parentNode, 'whiteSpace'),
         ) == -1 &&
         startOffset != 0 &&
-        /[ \xa0]/.test(startNode.data[startOffset - 1])
+        isSpace(startNode, startOffset - 1, true)
       ) {
         startOffset--;
 
@@ -6835,7 +7134,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
           computedStyle(endNode.parentNode, 'whiteSpace'),
         ) == -1 &&
         endOffset != getNodeLength(endNode) &&
-        /[ \xa0]/.test(endNode.data[endOffset])
+        isSpace(endNode, endOffset, true)
       ) {
         // "If fix collapsed space is true, and collapse spaces is true,
         // and the end offsetth code unit of end node's data is a space
@@ -6844,7 +7143,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         if (
           fixCollapsedSpace &&
           collapseSpaces &&
-          ' ' == endNode.data[endOffset]
+          isSpace(endNode, endOffset)
         ) {
           endNode.deleteData(endOffset, 1);
           continue;
@@ -6852,7 +7151,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
 
         // "Set collapse spaces to true if the end offsetth element of end
         // node's data is a space (0x0020), false otherwise."
-        collapseSpaces = ' ' == endNode.data[endOffset];
+        collapseSpaces = isSpace(endNode, endOffset);
         if (collapseSpaces) holdsSpace = true;
 
         // "Add one to end offset."
@@ -6904,7 +7203,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
             computedStyle(endNode.parentNode, 'whiteSpace'),
           ) == -1 &&
           endOffset == getNodeLength(endNode) &&
-          endNode.data[endNode.data.length - 1] == ' ' &&
+          isSpace(endNode, endNode.data.length - 1) &&
           precedesLineBreak(endNode)
         ) {
           // "Subtract one from end offset."
@@ -8075,6 +8374,16 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         return true;
       }
 
+      // an empty line before the block, whose break may be in an inline
+      // element or a line feed: it goes, and the block stays
+      if (offset == 0 && standsAsItIs(startNode.childNodes[startOffset])) {
+        var emptied = besidePoint(startNode, startOffset, true);
+        if (breaksEmptyLine(emptied)) {
+          removeEmptyLineBefore(emptied, startNode.childNodes[startOffset]);
+          return true;
+        }
+      }
+
       // "If offset is zero; and either the child of start node with index
       // start offset minus one is an hr, or the child is a br whose
       // previousSibling is either a br or not an inline node:"
@@ -8537,6 +8846,17 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       // "Let node and offset be the active range's start node and offset."
       var node = getActiveRange().startContainer;
       var offset = getActiveRange().startOffset;
+
+      // an empty line before a block: it goes, and the block stays
+      var emptied = besidePoint(node, offset, false);
+      if (breaksEmptyLine(emptied)) {
+        var past = pointBeside(emptied, true);
+        var following = besidePoint(past[0], past[1], false);
+        if (following.kind == 'block' && standsAsItIs(following.node)) {
+          removeEmptyLineBefore(emptied, following.node);
+          return true;
+        }
+      }
 
       // "Repeat the following steps:"
       while (true) {
@@ -9047,6 +9367,19 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     range.collapse(true);
   }
 
+  /** A `<br>` that holds an empty block's line, in copies of the inline
+   *  elements `carried`, innermost first. */
+  function holdLineIn(block: Any, carried: Any[]): void {
+    var held: Any = document.createElement('br');
+    carried.forEach(function (element: Any) {
+      var copy = element.cloneNode(false);
+      copy.removeAttribute('id');
+      copy.appendChild(held);
+      held = copy;
+    });
+    block.appendChild(held);
+  }
+
   /** The white space around `offset` in `text` alone rebalanced, as
    *  Chromium rebalances a text node's after an insertion at a caret, which
    *  the selection's deletion left alone (`inserting`), and Gecko follows
@@ -9540,11 +9873,77 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     );
   }
 
+  /** Whether a child of a paragraph's holds a line of it open: what is
+   *  visible, and what is drawn whole with nothing visible in it, an
+   *  `<iframe>`. */
+  function holdsLine(node: Any): boolean {
+    return isVisible(node) || isHtmlElement(node, drawnAtoms);
+  }
+
+  /** The outermost element around a point in an editing host that a new
+   *  paragraph does not split: a widget, what can hold nothing, a button, a legend or a caption, and a
+   *  table where the point is in no cell of it. */
+  function unsplittableAt(node: Any): Any {
+    var found = null;
+    var inCell = false;
+    // a block in a button or a caption is split as any is
+    var inBlock = false;
+    for (var at = node; at && !isEditingHost(at); at = at.parentNode) {
+      if (
+        !isEditable(at) &&
+        !holdsItsOwn(at) &&
+        !(at.parentNode && holdsItsOwn(at.parentNode))
+      ) {
+        return null;
+      }
+      if (
+        holdsItsOwn(at) ||
+        isHtmlElement(at, ['iframe', 'meter', 'progress']) ||
+        isHtmlElement(at, voidElements) ||
+        (!inBlock && isHtmlElement(at, ['button', 'legend', 'caption']))
+      ) {
+        found = at;
+      }
+      if (isHtmlElement(at, ['td', 'th', 'caption'])) inCell = true;
+      if (isHtmlElement(at, 'table')) {
+        if (!inCell) found = at;
+        inCell = false;
+      }
+      if (isBlockNode(at)) inBlock = true;
+    }
+    return at && found && isEditable(found) ? found : null;
+  }
+
   commands.insertparagraph = {
     preservesOverrides: true,
     action: function () {
+      // what a deletion left empty goes on as the reference has it
+      var atCaret = getActiveRange().collapsed;
+
       // "Delete the selection."
       deleteSelection({ inserting: true });
+
+      // what cannot be two is not split, as the browsers have it (WPT's
+      // insertparagraph-in-non-splittable-element): the line of a button, a
+      // legend or a caption is broken, and Enter in what holds no line of
+      // text, a widget or a table's part, is at its edge
+      var whole = atCaret && unsplittableAt(getActiveRange().startContainer);
+      if (whole && isHtmlElement(whole, ['button', 'legend', 'caption'])) {
+        insertLineBreakOrFeed();
+        return true;
+      }
+      if (whole) {
+        var edge = document.createRange();
+        edge.setStart(whole, 0);
+        edge.setEnd(
+          getActiveRange().startContainer,
+          getActiveRange().startOffset,
+        );
+        var beside = getNodeIndex(whole) + (edge.toString() ? 1 : 0);
+        getSelection().collapse(whole.parentNode, beside);
+        getActiveRange().setStart(whole.parentNode, beside);
+        getActiveRange().setEnd(whole.parentNode, beside);
+      }
 
       // "If the active range's start node is neither editable nor an editing
       // host, return true."
@@ -9855,6 +10254,40 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         return true;
       }
 
+      // the inline elements the caret is in, innermost first, which the
+      // half of the split that holds nothing goes on in, as Chromium and
+      // Gecko have it and `editing/data` expects: Enter at the end of a bold
+      // line starts a bold one. Not a link, which ends with its text and
+      // with it what is in it; nor what gives a line no style, a `<span>` of
+      // no attributes or what is not drawn. No further than a `<div>` or a
+      // `<p>` laid out inline, which the split makes two of itself.
+      var carried: Any[] = [];
+      for (
+        var inlineAt: Any = getActiveRange().startContainer;
+        inlineAt &&
+        inlineAt != container &&
+        !isBlockNode(inlineAt) &&
+        !isProhibitedParagraphChild(inlineAt);
+        inlineAt = inlineAt.parentNode
+      ) {
+        if (inlineAt.nodeType != 1) continue;
+        // nor a widget, whose contents are its own: one half of a
+        // `<meter>` is the meter, and the other a line of text
+        if (
+          isHtmlElement(inlineAt, 'a') ||
+          holdsItsOwn(inlineAt) ||
+          isHtmlElement(inlineAt, drawnAtoms) ||
+          isHtmlElement(inlineAt, voidElements)
+        ) {
+          carried = [];
+        } else if (
+          !isHtmlElement(inlineAt, ['script', 'style']) &&
+          !(isHtmlElement(inlineAt, 'span') && !inlineAt.attributes.length)
+        ) {
+          carried.push(inlineAt);
+        }
+      }
+
       // "Let new line range be a new range whose start is the same as
       // the active range's, and whose end is (container, length of
       // container)."
@@ -9989,21 +10422,37 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       // "If container has no visible children, call createElement("br") on
       // the context object, and append the result as the last child of
       // container."
-      if (!Array.prototype.some.call(container.childNodes, isVisible)) {
-        container.appendChild(document.createElement('br'));
+      if (!Array.prototype.some.call(container.childNodes, holdsLine)) {
+        holdLineIn(container, carried);
       }
 
       // "If new container has no visible children, call createElement("br")
       // on the context object, and append the result as the last child of
       // new container."
-      if (!Array.prototype.some.call(newContainer.childNodes, isVisible)) {
-        newContainer.appendChild(document.createElement('br'));
+      if (!Array.prototype.some.call(newContainer.childNodes, holdsLine)) {
+        holdLineIn(newContainer, carried);
       }
 
       // "Call collapse(new container, 0) on the context object's Selection."
-      getSelection().collapse(newContainer, 0);
-      getActiveRange().setStart(newContainer, 0);
-      getActiveRange().setEnd(newContainer, 0);
+      //
+      // In the inline elements the line goes on in, where what is typed next
+      // keeps their style.
+      var caretIn = newContainer;
+      while (
+        carried.length &&
+        caretIn.firstChild &&
+        caretIn.firstChild.nodeType == 1 &&
+        isEditable(caretIn.firstChild) &&
+        isInlineNode(caretIn.firstChild) &&
+        caretIn.firstChild.hasChildNodes() &&
+        !holdsItsOwn(caretIn.firstChild) &&
+        !isHtmlElement(caretIn.firstChild, 'a')
+      ) {
+        caretIn = caretIn.firstChild;
+      }
+      getSelection().collapse(caretIn, 0);
+      getActiveRange().setStart(caretIn, 0);
+      getActiveRange().setEnd(caretIn, 0);
 
       // "Return true."
       return true;
@@ -10014,13 +10463,43 @@ export function installEditing(deps: EditingDeps): EditingInternals {
   ///// The insertText command /////
   //@{
   commands.inserttext = {
-    action: function (value: Any) {
+    action: function (value: Any, keepsBreak?: boolean) {
+      // a line break after what is replaced ended its line, and stays;
+      // any other that holds the empty line the text goes on is taken out
+      // (`paddingAt`)
+      if (!keepsBreak && !getActiveRange().collapsed) {
+        var after = besidePoint(
+          getActiveRange().endContainer,
+          getActiveRange().endOffset,
+          false,
+        );
+        keepsBreak = after.kind == 'br' || after.kind == 'feed';
+      }
+
       // whether a link's edge takes a typed letter, asked of what it
       // replaces before the deletion moves the range's points
       var edgeMoves = typing && linkEdgeMoves(getActiveRange());
 
+      // nothing put in at a caret changes nothing around it
+      if (value == '' && getActiveRange().collapsed) return true;
+
       // "Delete the selection, with strip wrappers false."
-      deleteSelection({ stripWrappers: false, selected: true });
+      //
+      // At a caret there is nothing to delete, and the white space around
+      // it is the insertion's below.
+      if (!getActiveRange().collapsed) {
+        deleteSelection({ stripWrappers: false, selected: true });
+      }
+
+      // a caret a script put in an element that can hold nothing is before
+      // it, where every engine puts the text (WPT's
+      // insert-text-in-void-element)
+      var held = getActiveRange().startContainer;
+      if (getActiveRange().collapsed && isHtmlElement(held, voidElements)) {
+        var before = pointBefore(held);
+        getActiveRange().setStart(before[0], before[1]);
+        getActiveRange().collapse(true);
+      }
 
       // And out of what a `<select>` holds, after it, as every engine puts
       // text typed there; or nowhere, where the select is the host.
@@ -10056,7 +10535,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         // "For each element el in value, take the action for the
         // insertText command, with value equal to el."
         for (var i = 0; i < value.length; i++) {
-          commands.inserttext.action(value[i]);
+          commands.inserttext.action(value[i], keepsBreak);
         }
 
         // "Return true."
@@ -10073,6 +10552,13 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       if (value == '\n') {
         commands.insertparagraph.action();
         return true;
+      }
+
+      var padding = keepsBreak ? null : paddingAt(getActiveRange());
+      if (padding) {
+        if (padding.kind == 'br')
+          padding.node.parentNode.removeChild(padding.node);
+        else padding.node.deleteData(padding.offset, 1);
       }
 
       // "Let node and offset be the active range's start node and offset."
@@ -10111,7 +10597,20 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       getActiveRange().setEnd(node, offset);
 
       // "Canonicalize whitespace at (node, offset)."
-      canonicalizeWhitespace(node, offset);
+      //
+      // Not where a space goes in in the middle of a line, between inline
+      // elements: only the text it goes in is rebalanced there, as Chromium
+      // has it and Gecko follows (`rebalanceInText`; WPT's chrome-compat
+      // inserttext).
+      var spaces = /^[ \xa0]$/.test(value);
+      if (
+        !spaces ||
+        node.nodeType != 3 ||
+        followsLineBreak(node) ||
+        precedesLineBreak(node)
+      ) {
+        canonicalizeWhitespace(node, offset, true, { tabsKept: true });
+      }
 
       // "Let (node, offset) be the active range's start."
       node = getActiveRange().startContainer;
@@ -10144,6 +10643,8 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         // FIXME: IE incorrectly returns false here instead of true
         // sometimes?
         if (
+          !keepsBreak &&
+          !padding &&
           node.childNodes.length == 1 &&
           isCollapsedLineBreak(node.firstChild)
         ) {
@@ -10171,19 +10672,29 @@ export function installEditing(deps: EditingDeps): EditingInternals {
 
       // "Canonicalize whitespace at the active range's start, with fix
       // collapsed space false."
-      canonicalizeWhitespace(
-        getActiveRange().startContainer,
-        getActiveRange().startOffset,
-        false,
-      );
-
+      //
       // "Canonicalize whitespace at the active range's end, with fix
       // collapsed space false."
-      canonicalizeWhitespace(
-        getActiveRange().endContainer,
-        getActiveRange().endOffset,
-        false,
-      );
+      if (spaces && getActiveRange().startContainer.nodeType == 3) {
+        rebalanceInText(
+          getActiveRange().startContainer,
+          getActiveRange().startOffset,
+          {},
+        );
+      } else {
+        canonicalizeWhitespace(
+          getActiveRange().startContainer,
+          getActiveRange().startOffset,
+          false,
+          { tabsKept: true },
+        );
+        canonicalizeWhitespace(
+          getActiveRange().endContainer,
+          getActiveRange().endOffset,
+          false,
+          { tabsKept: true },
+        );
+      }
 
       // "If value is a space character, autolink the active range's start."
       if (/^[ \t\n\f\r]$/.test(value)) {

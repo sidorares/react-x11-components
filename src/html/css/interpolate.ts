@@ -184,6 +184,12 @@ export function interpolateField(
       const to = (b ?? OBLIQUE) as number;
       return clamp(from + (to - from) * q, -90, 90);
     }
+    // a weight is from 1 to 1000, as an easing that overshoots or a sum
+    // takes one (CSS Fonts 4, 2.2.1)
+    case 'fontWeight': {
+      const weight = mix(a, b, q);
+      return typeof weight === 'number' ? clamp(weight, 1, 1000) : weight;
+    }
     case 'visibility':
       // visible all the way between, where either end is, and the nearer
       // end past either and at either: `collapse` as `hidden` does (CSS
@@ -1146,6 +1152,8 @@ function interpolateRatios(
 }
 
 const DISCRETE_RECORDS = new Set([
+  // what `font`'s longhands that a page reads and nothing draws are set to
+  'fontUnsaidText',
   // `overflow-clip-margin`'s length goes over with its box, as every engine
   // has it (WPT's css-overflow/overflow-no-interpolation, which passed while
   // `getComputedStyle` read the property as nothing)

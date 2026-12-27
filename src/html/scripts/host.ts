@@ -131,6 +131,8 @@ import {
   parseFragment,
   applyPatchesIn,
   shadowRootOf,
+  adoptedBy,
+  setAdoptedBy,
   streamingFragment,
   notePreferredSet,
   frameInserted,
@@ -279,7 +281,11 @@ import {
 } from '../css/align-specified.js';
 import { BOX_SHORTHANDS, BOX_SPECIFIED } from '../css/box-specified.js';
 import { GRID_SHORTHANDS, GRID_SPECIFIED } from '../css/grid-specified.js';
-import { borderDeclared, collapseBorders } from '../css/borders-specified.js';
+import {
+  borderDeclared,
+  collapseBorders,
+  colorRead,
+} from '../css/borders-specified.js';
 import {
   BACKGROUND_LONGHANDS,
   backgroundLonghands,
@@ -794,6 +800,10 @@ export interface FetchRequest {
    *  top-level `about:blank`'s creator's (`DomHost.top`). Absent, the
    *  page's. */
   site?: string;
+  /** `none` for a shared worker's that has the `SameSite=None` cookies alone
+   *  (`WorkerOptions`' `sameSiteCookies`): it carries, and may set, what
+   *  another site's request would. */
+  sameSiteCookies?: 'none';
   /** Whether the document it is made for has storage access (Storage
    *  Access API 3.1): a request to that document's own origin carries its
    *  unpartitioned cookies where the network blocks another site's. */
@@ -936,6 +946,12 @@ export interface WorkerInit {
    *  origin, script and name with others connects to nothing
    *  (`PageWorkers.start`). */
   sharedOptions?: string;
+  /** A shared worker's `extendedLifetime`: it goes on for a while once the
+   *  last realm connected to it is gone. */
+  extended?: boolean;
+  /** A shared worker's `sameSiteCookies: "none"`, or a third party's: what
+   *  it asks for carries and sets `SameSite=None` cookies alone. */
+  sameSiteCookies?: 'none';
   /** A service worker's (Service Workers 1): the scope it was registered
    *  for, and how its registry knows it and its registration. */
   service?: { scope: string; worker: unknown; registration: unknown };
@@ -947,6 +963,9 @@ export interface PageWorkersLike {
   start(init: WorkerInit): number;
   /** A number for a worker refused before it was started. */
   refuse?(): number;
+  /** Whether a shared worker of a storage key, a URL and a name runs, in
+   *  this realm or another of the page's (`DomShared.sharedWorkers`). */
+  sharedRuns?(storage: string, url: string, name: string): boolean;
   post(id: number, data: string): void;
   end(id: number): void;
   /** Tells a worker's thread of a data channel the page handed it. */
@@ -1768,7 +1787,7 @@ export interface HandleInternals {
     x: number,
     y: number,
     target?: Element | null,
-    relative?: boolean,
+    relative?: boolean | 'step',
     /** Where a relative scroll began, as the page has it, in CSS pixels
      *  from the viewport's corner: ahead of the pane, which a scroll made
      *  earlier in the task may not have moved yet. */
@@ -1784,7 +1803,7 @@ export interface HandleInternals {
     x: number,
     y: number,
     target: Element | null,
-    relative: boolean,
+    relative: boolean | 'step',
     /** Whether the page named the alignment `target` comes in with. */
     named?: boolean,
   ): void;
@@ -3252,6 +3271,28 @@ function borderImageSource(token: string): string | null {
   return specified === undefined ? token : specified;
 }
 
+/**
+ * A rectangle as it crosses to a page: four numbers, each to the nearest
+ * billionth of a pixel, so that none holds the last bits of a double. A page
+ * compares what it reads: `576mm` of units came to 576.0000000000001, and
+ * the difference of two edges in one place to 1.4e-14, where a browser's
+ * layout keeps 64ths and reads 576 and 0 (WPT's mathml lengths-2 and
+ * attribute-overflow).
+ */
+export function rectText(rect: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}): string {
+  return `${settled(rect.x)},${settled(rect.y)},${settled(rect.width)},${settled(rect.height)}`;
+}
+
+/** A length to a billionth, up to where a double has no such digit. */
+function settled(length: number): number {
+  return Math.abs(length) < 4e6 ? Math.round(length * 1e9) / 1e9 : length;
+}
+
 /** A declaration block's declarations, from its text: an element's
  *  `style` attribute, or what a rule's braces hold. */
 /** The longhands of a box's size, margins, paddings and insets, whose
@@ -3783,6 +3824,13 @@ function declarationValue(
   return composed ?? '';
 }
 
+/** `declarationValue` as a page reads it: a colour inside another colour as
+ *  an `rgb()` of bytes (`colorRead`), and a custom property as written. */
+function readValue(block: string | null | undefined, name: string): string {
+  const value = declarationValue(block, name);
+  return name.startsWith('--') ? value : colorRead(value);
+}
+
 /** `getPropertyPriority`: 'important' where the block's last declaration
  *  of the property is, '' otherwise. */
 function declarationPriority(
@@ -4168,6 +4216,17 @@ function svgStandIn(el: Element): Element {
     if (tagOf(at) === 'svg' && namespaceOf(at) === SVG_NAMESPACE) outer = at;
   }
   return outer ?? el;
+}
+
+/** The drawing whose box the document has for what is inside it — a shape,
+ *  or HTML in a `<foreignObject>` — and any other element itself. */
+function drawingAround(el: Element): Element {
+  if (namespaceOf(el) === SVG_NAMESPACE) return svgStandIn(el);
+  let outer = el;
+  for (let at = el.parent; at instanceof Element; at = at.parent) {
+    if (tagOf(at) === 'svg' && namespaceOf(at) === SVG_NAMESPACE) outer = at;
+  }
+  return outer;
 }
 
 /** Where two rectangles meet, an edge that only touches counting, or null
@@ -8321,7 +8380,7 @@ export class DomHost {
       number[],
       number?,
     ][];
-    const rect = (r: Rect) => `${r.x},${r.y},${r.width},${r.height}`;
+    const rect = (r: Rect) => rectText(r);
     return observers
       .map(([rootId, margin, ids, docId]) => {
         const rootDoc = docId ? this._nodes.get(docId) : null;
@@ -8367,18 +8426,11 @@ export class DomHost {
         const own = elements.map((el) =>
           el && this._ownerOf(el) !== this.document ? null : el,
         );
-        // a shape in an inline `<svg>` has no box of the document's, so the
-        // outermost `<svg>` is measured, and what it shows cuts the shape
-        // where its matrices draw it
-        const measured = own.map((el) => el && svgStandIn(el));
         const found =
           root === null || root instanceof Element
-            ? handle.intersectionsOf?.(measured, root, lengths)
+            ? this._intersectionsIn(handle, own, root, lengths)
             : null;
         if (!found) return ';'.repeat(ids.length);
-        const measure = measured.some((m, i) => m !== own[i])
-          ? (handle as Partial<HandleInternals>).svgMeasure?.()
-          : undefined;
         const parts = found.targets.map((t, i) => {
           const el = elements[i];
           // with the document for the root, a frame's target is in none
@@ -8388,26 +8440,54 @@ export class DomHost {
               ? this._throughFrames(el, lengths)
               : '';
           }
-          // a shape in the `<svg>` that is the root has nothing around it
-          // to cut it before the root's rectangle, which the facade cuts
-          const inRoot = !!el && measured[i] === root && root !== el;
-          if (!t && !inRoot) return '';
-          let box: Rect | null = t?.rect ?? null;
-          let shown = t?.shown ?? null;
-          if (el && measured[i] !== el) {
-            const drawn = measure ? svgAnswer('drawn', el, measure, 0) : null;
-            box = drawn
-              ? { x: drawn[0], y: drawn[1], width: drawn[2], height: drawn[3] }
-              : null;
-            shown =
-              box && inRoot ? box : box && shown ? meet(box, shown) : null;
-          }
-          if (!box) return '';
-          return shown ? `${rect(box)},${rect(shown)}` : rect(box);
+          if (!t) return '';
+          return t.shown ? `${rect(t.rect)},${rect(t.shown)}` : rect(t.rect);
         });
         return [found.root ? rect(found.root) : '', ...parts].join(';');
       })
       .join('\n');
+  }
+
+  /**
+   * `intersectionsOf`, of targets inside an inline `<svg>` as much as any
+   * other: a shape has no box of the document's, and nor has the HTML a
+   * `<foreignObject>` holds, so the outermost `<svg>` is measured, and what
+   * shows through it cuts the target where its matrices draw it.
+   */
+  private _intersectionsIn(
+    view: Partial<HandleInternals> | null | undefined,
+    elements: readonly (Element | null)[],
+    root: Element | null,
+    margin: readonly MarginLength[] | null,
+  ): ElementIntersections | null {
+    const measured = elements.map((el) => el && drawingAround(el));
+    const found = view?.intersectionsOf?.(measured, root, margin) ?? null;
+    if (!found || measured.every((m, i) => m === elements[i])) return found;
+    const measure = view!.svgMeasure?.();
+    const targets = found.targets.map((t, i) => {
+      const el = elements[i];
+      if (!el || measured[i] === el) return t;
+      // what the `<svg>` that is the root holds has nothing around it to
+      // cut it before the root's rectangle, which the facade cuts
+      const inRoot = measured[i] === root;
+      if ((!t && !inRoot) || !measure) return null;
+      const held = view!.foreignRect?.(el);
+      let rect: Rect | null = null;
+      if (held) rect = drawnWithin(held.object, held.rect, measure);
+      else {
+        const drawn = svgAnswer('drawn', el, measure, 0);
+        if (drawn) {
+          const [x, y, width, height] = drawn;
+          rect = { x, y, width, height };
+        }
+      }
+      if (!rect) return null;
+      return {
+        rect,
+        shown: inRoot ? rect : t?.inside ? meet(rect, t.inside) : null,
+      };
+    });
+    return { root: found.root, targets };
   }
 
   /**
@@ -8421,14 +8501,14 @@ export class DomHost {
     ids: number[],
     margin: MarginLength[] | null,
   ): string {
-    const rect = (r: Rect) => `${r.x},${r.y},${r.width},${r.height}`;
+    const rect = (r: Rect) => rectText(r);
     const view = this._s.drawn.get(doc) as
       (HtmlHandle & Partial<HandleInternals>) | undefined;
     const elements = ids.map((id) => {
       const el = this._nodes.get(id);
       return el instanceof Element && this._ownerOf(el) === doc ? el : null;
     });
-    const found = view?.intersectionsOf?.(elements, null, margin);
+    const found = this._intersectionsIn(view, elements, null, margin);
     const size = this._frameSize(doc);
     const bars = barRoomOf(view);
     const head = `D${size.width - bars.width},${size.height - bars.height}`;
@@ -8460,12 +8540,12 @@ export class DomHost {
    * in none, and no part shown where a frame above it shows none of it.
    */
   private _throughFrames(el: Element, margin: MarginLength[] | null): string {
-    const rect = (r: Rect) => `${r.x},${r.y},${r.width},${r.height}`;
+    const rect = (r: Rect) => rectText(r);
     let doc = this._ownerOf(el);
     const view = (
       doc === this.document ? this._seams.handle : this._s.drawn.get(doc)
     ) as (HtmlHandle & Partial<HandleInternals>) | undefined;
-    const target = view?.intersectionsOf?.([el], null, margin)?.targets[0];
+    const target = this._intersectionsIn(view, [el], null, margin)?.targets[0];
     if (!view || !target) return '';
     const scroll = view.viewportScroll?.() ?? { x: 0, y: 0 };
     const box = {
@@ -8484,6 +8564,7 @@ export class DomHost {
       : null;
     let ox = 0;
     let oy = 0;
+    const start = doc;
     for (let depth = 0; depth < 16; depth++) {
       const frame = this._s.frameOf.get(doc);
       // a window's own document, a popup's, has its own viewport for the
@@ -8514,6 +8595,10 @@ export class DomHost {
               ? topHost._seams.handle
               : undefined))
       ) as (HtmlHandle & Partial<HandleInternals>) | undefined;
+      // the scroll margin reaches the frames and the scroll containers
+      // around the target as far as they are of one origin-domain with it
+      // (3.2.7; WPT's scroll-margin-propagation)
+      if (margin && !this._documentsOfOneDomain(start, parent)) margin = null;
       const at = parentView?.intersectionsOf?.([frame], null, margin)
         ?.targets[0];
       const style = parentView?.computedStyle(frame, null);
@@ -8544,16 +8629,19 @@ export class DomHost {
             px('padding-bottom'),
         ),
       };
-      shown =
-        shown && at.shown && !flat
-          ? meet(
-              meet(
-                { ...shown, x: shown.x + content.x, y: shown.y + content.y },
-                content,
-              ),
-              at.shown,
-            )
-          : null;
+      if (shown) {
+        shown = {
+          ...shown,
+          x: shown.x + content.x,
+          y: shown.y + content.y,
+        };
+        if (at.inside !== undefined) {
+          shown = at.inside && meet(shown, at.inside);
+        } else {
+          shown =
+            at.shown && !flat ? meet(meet(shown, content), at.shown) : null;
+        }
+      }
       ox += content.x;
       oy += content.y;
       if (top) {
@@ -8567,6 +8655,20 @@ export class DomHost {
       doc = parent;
     }
     return '';
+  }
+
+  /** Whether two documents of the page tree are of one origin-domain, in
+   *  whichever realms they run. */
+  private _documentsOfOneDomain(a: Document, b: Document): boolean {
+    if (a === b) return true;
+    const one = this._s.runs.get(a) as DomHost | undefined;
+    const other = this._s.runs.get(b) as DomHost | undefined;
+    if (one && other) return one.sameOriginDomainWith(other);
+    const origin = one?.origin ?? this._originOfDocument(a);
+    return (
+      origin !== 'null' &&
+      origin === (other?.origin ?? this._originOfDocument(b))
+    );
   }
 
   /** Whether what the page hears of its viewport waits: its `resize`, its
@@ -9416,6 +9518,21 @@ export class DomHost {
       if (XML_DOCUMENTS.has(owner)) markXmlDocument(inert, 'application/xml');
     }
     return inert;
+  }
+
+  /** Tell the view of the sheets a tree adopted. */
+  private _tellAdopted(root: ShadowRoot | Document): void {
+    if (root instanceof ShadowRoot) {
+      this._tell(root.host, { type: 'shadowRoot', target: root.host });
+      return;
+    }
+    const el = root.children.find((n): n is Element => n instanceof Element);
+    if (!el) return;
+    this._tell(el, {
+      type: 'attributes',
+      target: el,
+      attributeName: '-rx-adopted',
+    });
   }
 
   /** The document whose constructed sheets a document's trees may adopt:
@@ -11537,7 +11654,7 @@ export class DomHost {
     [
       'style',
       function (op, a, b, c, d) {
-        return declarationValue(this._inlineStyle(this._element(a)), text(b));
+        return readValue(this._inlineStyle(this._element(a)), text(b));
       },
     ],
     [
@@ -11633,7 +11750,7 @@ export class DomHost {
           ? faceDeclarationValue(text(a), text(b))
           : c === 'page'
             ? pageDeclarationValue(text(a), text(b))
-            : declarationValue(text(a), text(b));
+            : readValue(text(a), text(b));
       },
     ],
     [
@@ -13113,6 +13230,24 @@ export class DomHost {
         return null;
       },
     ],
+    // whether the document is first-party: its storage is its origin's own
+    // (`storageKey`), an opaque origin's being nobody else's
+    [
+      'firstParty',
+      function () {
+        return this.storageKey() === this._origin();
+      },
+    ],
+    [
+      'sharedWorkerRuns',
+      function (op, a, b) {
+        // of the document's own origin, as one it starts is
+        return (
+          this._workerAllowed(text(a), false) &&
+          !!this.workers?.sharedRuns?.(this.storageKey(), text(a), text(b))
+        );
+      },
+    ],
     [
       'workerStart',
       function (op, a, b, c, d) {
@@ -13179,6 +13314,11 @@ export class DomHost {
           source: typeof b === 'string' ? b : null,
           origin: this._origin(),
           storage: this.storageKey(),
+          // whatever the facade says of a third party's
+          ...(init.shared &&
+            this.storageKey() !== this._origin() && {
+              sameSiteCookies: 'none',
+            }),
           secure: this._secureContext(),
           ...(init.shared ? this._mayIsolate() : this._isolationHanded()),
           keySecrets: keySecrets(this._keySecret()),
@@ -14043,25 +14183,25 @@ export class DomHost {
           return null;
         }
         sheet.text = text(b);
-        for (const root of sheet.roots) {
-          this._tell(root.host, { type: 'shadowRoot', target: root.host });
-        }
+        for (const root of sheet.roots) this._tellAdopted(root);
         return null;
       },
     ],
-    // the sheets a shadow root adopted, by those numbers, in order
+    // the sheets a shadow root, or a frame's document, adopted, by those
+    // numbers, in order
     [
       'adoptShadow',
       function (op, a, b, c, d) {
-        const root = this._node(a) as ShadowRoot;
-        for (const sheet of root.adopted) sheet.roots.delete(root);
-        root.adopted = text(b)
+        const root = this._node(a) as ShadowRoot | Document;
+        for (const sheet of adoptedBy(root)) sheet.roots.delete(root);
+        const sheets = text(b)
           ? text(b)
               .split(',')
               .map((id) => this._adoptedSheets.get(Number(id))!)
           : [];
-        for (const sheet of root.adopted) sheet.roots.add(root);
-        this._tell(root.host, { type: 'shadowRoot', target: root.host });
+        setAdoptedBy(root, sheets);
+        for (const sheet of sheets) sheet.roots.add(root);
+        this._tellAdopted(root);
         return null;
       },
     ],
@@ -14070,7 +14210,14 @@ export class DomHost {
     [
       'adoptedCount',
       function (op, a, b, c, d) {
-        return (this._node(a) as ShadowRoot).adopted.length;
+        return adoptedBy(this._node(a) as ShadowRoot | Document).length;
+      },
+    ],
+    // the document whose constructed sheets a node's trees may adopt
+    [
+      'sheetsOf',
+      function (op, a, b, c, d) {
+        return this.idOf(this._sheetsOf(this._ownerOf(this._node(a))));
       },
     ],
     // a sheet's text as rules, for a sheet of the page's own and what a
@@ -15272,7 +15419,7 @@ export class DomHost {
         const element = this._element(a);
         const rect =
           this._handle.elementRect(element) ?? this._foreignRect(element);
-        return rect ? `${rect.x},${rect.y},${rect.width},${rect.height}` : '';
+        return rect ? rectText(rect) : '';
       },
     ],
     // each fragment, flat, four numbers a rectangle; '' where the element
@@ -15283,9 +15430,7 @@ export class DomHost {
         this.flush();
         const rects = this._handle.elementRects?.(this._element(a));
         if (!rects || rects.length < 2) return '';
-        return rects
-          .map((r) => `${r.x},${r.y},${r.width},${r.height}`)
-          .join(',');
+        return rects.map((r) => rectText(r)).join(',');
       },
     ],
     // a pseudo-element's box, the edge it names, four numbers or '' where
@@ -15302,7 +15447,7 @@ export class DomHost {
             ? edge
             : 'border',
         );
-        return rect ? `${rect.x},${rect.y},${rect.width},${rect.height}` : '';
+        return rect ? rectText(rect) : '';
       },
     ],
     // the axes a scroll of the viewport moves an element on: none for one
@@ -15845,7 +15990,7 @@ export class DomHost {
         const to = this._handle.scrollElementTo(
           el,
           { x, y },
-          d === true,
+          d === true || (d === 'step' && d),
           typeof d === 'number' ? this._element(Math.abs(d)) : null,
           // the target's id negated where the page named the alignment
           typeof d === 'number' && d < 0,
@@ -15870,8 +16015,10 @@ export class DomHost {
         const named = typeof c === 'number' && c < 0;
         // relative where `d` is true, or where it is where the scroll
         // began as the page reads it
-        const relative = d === true || typeof d === 'string';
-        const began = typeof d === 'string' ? d.split(',').map(Number) : null;
+        const step = d === 'step';
+        const relative = step ? 'step' : d === true || typeof d === 'string';
+        const began =
+          typeof d === 'string' && !step ? d.split(',').map(Number) : null;
         const from =
           began && began.every(Number.isFinite)
             ? {
@@ -17039,7 +17186,7 @@ export class DomHost {
           Number(x) || 0,
           Number(y) || 0,
           target,
-          relative === '1',
+          relative === '1' || (relative === '2' && 'step'),
           typeof d === 'number' && d < 0,
         );
         return null;
@@ -22684,6 +22831,12 @@ export class DomHost {
   /** Each frame's first `about:blank` document, its initial one (HTML
    *  7.3.1), whose navigations a page's `navigation` tells nothing of. */
   private _initialBlank = new WeakSet<Document>();
+  /** Whether a frame's document is that one still, which no page opened to
+   *  write in: one a view draws on what is behind the frame, whatever
+   *  scheme that is in (csswg-drafts#9624). */
+  isFirstBlank(doc: Document): boolean {
+    return this._initialBlank.has(doc) && !this._openedBlank.has(doc);
+  }
   /** The document whose focused element is hearing its `focusout` and
    *  `blur` as the focus moves on (`dispatch`), which `active` answers the
    *  body for. */
@@ -26319,6 +26472,10 @@ export class DomHost {
       const text = s.name === 'link' ? linkedText(s) : DomUtils.textContent(s);
       return text === null ? [] : [{ text, media, under }];
     });
+    for (const { text } of adoptedBy(doc)) {
+      const under = sheetConditions('');
+      if (under !== false) styles.push({ text, media: '', under });
+    }
     // its viewport is the frame's content box, where the frame is drawn:
     // Acid3's media queries ask a frame of 0 by 0, then of 100 by 100
     const size = this._frameSize(doc);
@@ -26446,8 +26603,9 @@ export class DomHost {
   }
 
   /** The size of a frame's viewport: its element's content box as layout
-   *  used it, in the frame's own CSS pixels, and HTML's default where it is
-   *  in none. Not its rect, which a `zoom` on the frame or around it and a
+   *  used it, in the frame's own CSS pixels, nothing where the frame is
+   *  styled and has no box (`display: none`), and HTML's default where it is
+   *  in no view. Not its rect, which a `zoom` on the frame or around it and a
    *  transform scale: a frame's document is laid out at its CSS size and
    *  drawn zoomed (CSS Viewport 1, 5). */
   private _frameSize(doc: Document): { width: number; height: number } {
@@ -26458,7 +26616,8 @@ export class DomHost {
     const view = this._drawing(frame) ?? this._seams.handle;
     const rect = view.elementRect(frame);
     const style = view.computedStyle(frame, null);
-    if (!rect || !style) return FRAME_SIZE;
+    if (!style) return FRAME_SIZE;
+    if (!rect) return { width: 0, height: 0 };
     const px = (...names: string[]): number =>
       names.reduce(
         (sum, name) => sum + (parseFloat(style[name] ?? '') || 0),
