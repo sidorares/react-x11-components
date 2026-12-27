@@ -8208,6 +8208,9 @@ block, its rows one after another down the strip, and cut into the columns of
 each row it reaches.
 Its static position is where the row it is in has the block, so one after a
 spanner starts under it.
+One its content sizes has each column as wide as its `column-width`, or with
+a `column-count` as well as wide as its content where that is wider, as in
+Chromium and WebKit.
 Under size containment it is as wide as its `column-width`s and the gaps
 between them.
 

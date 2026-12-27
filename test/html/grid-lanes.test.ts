@@ -786,3 +786,28 @@ test("a grid lanes subgrid's item is cut at the subgrid's first and last lines",
     ],
   );
 });
+
+test("a grid lanes container's last baseline is the lowest of its lanes', each its last item's with a line", async () => {
+  // WPT's column-grid-lanes-container-baseline-003a and -005a, whose
+  // references are multicol containers
+  const at = async (items: string): Promise<number> => {
+    const { node } = await render(
+      '<style>body{margin:0}.l{line-height:0}.l::before{content:"";' +
+        'display:inline-block;height:16px}</style>' +
+        '<div style="display:flex;align-items:last baseline">' +
+        '<div id="r" class="l" style="width:50px"></div><div style="display:' +
+        'grid-lanes;grid-template-columns:50px 50px;align-self:last baseline">' +
+        `${items}</div></div>`,
+    );
+    const { y, height } = boxOf(view(node), 'r');
+    cleanup();
+    return y + height;
+  };
+  const text = (height: number) =>
+    `<div class="l" style="height:${height}px"></div>`;
+  const none = '<div style="height:40px"></div>';
+  // the first lane's last line is lower than the second's
+  assert.strictEqual(await at(text(40) + text(20) + text(20) + text(60)), 56);
+  // and where the second's last item has none, its first's counts for it
+  assert.strictEqual(await at(text(30) + text(20) + none + none), 16);
+});

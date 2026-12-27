@@ -192,6 +192,21 @@ test('an image that fails is an error, complete, and has no size', async () => {
   assert.deepEqual(await logged(page, 1), ['error true 0 0 none.png']);
 });
 
+test("a broken image's width and height are its alt text's as it is drawn", async () => {
+  // WPT's the-img-element/current-pixel-density/error: an inline box, which
+  // computes to no size, has its content's (HTML 4.8.4.3.15)
+  const page = await show(
+    '<style>#i,span{padding:0 7px;border:2px solid}</style>' +
+      '<img id="i" src="none.png" alt="testing"><span>testing</span>' +
+      '<script>onload = function () {' +
+      '  var i = document.getElementById("i");' +
+      '  var s = document.querySelector("span");' +
+      '  log(i.width > 0, i.width === s.offsetWidth - 18,' +
+      '    i.height === s.offsetHeight - 4, i.naturalWidth); };</script>',
+  );
+  assert.deepEqual(await logged(page, 1), ['true true true 0']);
+});
+
 test('an image the document has is there as it is asked for, and still heard of a task later', async () => {
   const page = await show(
     '<script>var i = new Image();' +

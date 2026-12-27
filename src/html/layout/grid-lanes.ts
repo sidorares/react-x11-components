@@ -1010,15 +1010,16 @@ export function layoutGridLanes(
     }
     if (top) firsts.add(top.item.box);
   }
-  // and the items of the last lane that holds any, from its end back,
-  // which the container's last baseline is taken from: the first of them
-  // with a line, or the last one's edge
-  let lasts: Box[] = [];
-  for (let t = n - 1; t >= 0 && !lasts.length; t -= 1) {
-    lasts = placed
+  // and the items of each lane that holds any, from its end back, which the
+  // container's last baseline is taken from: the first of them with a line,
+  // or where no lane has one, the last one's edge
+  const lasts: Box[][] = [];
+  for (let t = 0; t < n; t += 1) {
+    const lane = placed
       .filter((p) => t >= p.start && t < p.start + p.span)
       .sort((a, b) => b.pos - a.pos)
       .map((p) => p.item.box);
+    if (lane.length) lasts.push(lane);
   }
   GRID_TRACKS.set(box, {
     cols: rows ? stacking : laneTracks,

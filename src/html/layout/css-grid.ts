@@ -1136,8 +1136,8 @@ function layoutGridDown(
     subgridded: sub ? { cols: !!sub.cols, rows: !!sub.rows } : undefined,
     empty: bare,
     lanes: {
-      cols: widths.map((w, i) => [lefts[i], lefts[i] + w]),
-      rows: heights.map((h, i) => [tops[i], tops[i] + h]),
+      cols: widths.map((w, i) => [lefts[i], lefts[i] + Math.max(0, w)]),
+      rows: heights.map((h, i) => [tops[i], tops[i] + Math.max(0, h)]),
       areas: items.map((item) => [item.col, item.cols, item.row, item.rows]),
       items: items.map((item) => item.box),
     },
@@ -2388,7 +2388,9 @@ export function fromParent(
     const start =
       t === 0 ? 0 : (t === n - 1 ? Math.min(from, end) : from) + half;
     out.at.push(start);
-    out.sizes.push(Math.max(0, end - start));
+    // below nothing where its gap takes more than there is of it, so that an
+    // area of several tracks ends at the last's own end (`extent`)
+    out.sizes.push(end - start);
   }
   return out;
 }
@@ -2670,7 +2672,8 @@ export function extent(
   count: number,
 ): number {
   const last = Math.min(sizes.length, from + count) - 1;
-  return last < from ? 0 : at[last] + sizes[last] - at[from];
+  if (last < from) return 0;
+  return Math.max(0, at[last] + sizes[last] - at[from]);
 }
 
 /**
