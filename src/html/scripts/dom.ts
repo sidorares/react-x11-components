@@ -15226,10 +15226,14 @@ export function installDom(
       if (behavior !== 'step') {
         if (!scrollsSmoothly(this, behavior)) smoothRuns.delete(this);
         else {
-          const from: [number, number] = [this.scrollLeft, this.scrollTop];
           // a viewport's reach is the host's to clamp to, which a frame's
-          // root does not read back
+          // root does not read back, and where it is is the window's to
+          // say: a root's own `scrollTop` is 0 in quirks mode
           const viewport = this._scrollsViewport();
+          const v = viewport ? this._ownViewport() : null;
+          const from: [number, number] = v
+            ? [pageScrollX(v), pageScrollY(v)]
+            : [this.scrollLeft, this.scrollTop];
           const maxX = viewport
             ? Infinity
             : Math.max(0, this.scrollWidth - this.clientWidth);
