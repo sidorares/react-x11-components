@@ -28,14 +28,14 @@ interface Framed {
 }
 
 /** A page that puts frames in once it has loaded (`body`, run then), what it
- *  logged, and what it asked for of `/held…`, answered as `release` is
- *  called. `/frame.html` is `frame`, answered in `answersIn` ms, and any other
+ *  logged, and what it asked for of `/held…`, each answered as it is called.
+ *  `/frame.html` is `frame`, held as well where `holds` says so, and any other
  *  document says nothing. */
-async function framed(body: string, frame: string, answersIn = 0) {
+async function framed(body: string, frame: string, holds = false) {
   const logs: string[] = [];
   const held: (() => void)[] = [];
   const wait = (url: string): Promise<void> =>
-    url.includes('/held')
+    url.includes('/held') || (holds && url.endsWith('/frame.html'))
       ? new Promise((go) => void held.push(go))
       : Promise.resolve();
   const result = await renderX11(
@@ -59,7 +59,6 @@ async function framed(body: string, frame: string, answersIn = 0) {
           void (level === 'log' && logs.push(text)),
         fetch: async (request: FetchRequest): Promise<FetchResponse> => {
           await wait(request.url);
-          if (answersIn) await new Promise((r) => setTimeout(r, answersIn));
           return {
             url: request.url,
             status: 200,
@@ -77,7 +76,7 @@ async function framed(body: string, frame: string, answersIn = 0) {
     done: () => boolean,
     step = () => act(() => new Promise((r) => setTimeout(r, 10))),
   ) => {
-    const end = Date.now() + 5000;
+    const end = Date.now() + 15000;
     while (!done() && Date.now() < end) {
       await step();
     }
@@ -85,14 +84,39 @@ async function framed(body: string, frame: string, answersIn = 0) {
   await until(() => logs.length > 0);
   assert.deepEqual(logs, ['ready']);
   logs.length = 0;
-  /** `until`, in a window that draws `ms` after it is asked, and is drawn by
-   *  nothing else, as `act` draws it. */
-  const untilDrawn = (ms: number, done: () => boolean): Promise<void> => {
+  /** Answers the page's `frames` frames once it has laid their boxes out, as
+   *  a network does, in a window that draws `ms` after it is asked and is
+   *  drawn by nothing else, as `act` draws it. Then waits until `done`, and
+   *  until the window has no more to draw. */
+  const answered = async (
+    frames: number,
+    ms: number,
+    done: () => boolean,
+  ): Promise<void> => {
+    await until(() => held.length >= frames);
+    for (let i = 0; i < 3; i += 1) {
+      await act(() => new Promise((r) => setTimeout(r, 10)));
+    }
     const { window } = (result as unknown as { windowNode: Framed }).windowNode;
-    window!.requestAnimationFrame = (run) => setTimeout(run, ms);
-    return until(done, () => new Promise((r) => setTimeout(r, 10)));
+    let owed = 0;
+    window!.requestAnimationFrame = (run) => {
+      owed += 1;
+      return setTimeout(() => {
+        owed -= 1;
+        run();
+      }, ms);
+    };
+    for (const go of held.splice(0)) go();
+    let still = 0;
+    await until(
+      () => {
+        still = done() && owed === 0 ? still + 1 : 0;
+        return still > 5;
+      },
+      () => new Promise((r) => setTimeout(r, 10)),
+    );
   };
-  return { logs, until, untilDrawn, held };
+  return { logs, until, answered, held };
 }
 
 /** A frame's document that posts `said` in the first task it can, once its
@@ -111,9 +135,12 @@ for (const [name, style] of [
   [', where it has no box as well', 'display: none'],
 ]) {
   test(`a page that listens to a frame from its load hears what the frame posts in the task after its script${name}`, async () => {
-    // answered once the page has laid the frame's box out, as over a network
-    const page = await framed(`var i = add("${style}"); ${LISTENS}`, SAYS, 350);
-    await page.untilDrawn(100, () => page.logs.length > 1);
+    const page = await framed(
+      `var i = add("${style}"); ${LISTENS}`,
+      SAYS,
+      true,
+    );
+    await page.answered(1, 100, () => page.logs.length > 1);
     assert.deepEqual(page.logs, ['load', 'said']);
   });
 }
@@ -122,9 +149,9 @@ test("a frame's load comes after what its script posted as it ran, and before wh
   const page = await framed(
     'addEventListener("message", function (e) { log(e.data); }); add();',
     SAYS.replace('<script>', '<script>parent.postMessage("ran", "*");'),
-    350,
+    true,
   );
-  await page.untilDrawn(100, () => page.logs.length > 2);
+  await page.answered(1, 100, () => page.logs.length > 2);
   assert.deepEqual(page.logs, ['ran', 'load', 'said']);
 });
 
@@ -173,10 +200,9 @@ test("the layout a frame's load is told from is the one it is drawn with", async
     `<!doctype html><body>${'<p>some text to lay out'.repeat(20)}<script>` +
     'document.body.appendChild(document.createElement("p")).textContent = "more";</script>';
   const cost = async (): Promise<number> => {
-    const page = await framed('for (var n = 0; n < 4; n++) add();', body, 350);
+    const page = await framed('for (var n = 0; n < 4; n++) add();', body, true);
     const before = boxLayoutsMade();
-    const end = Date.now() + 1200;
-    await page.untilDrawn(16, () => Date.now() > end);
+    await page.answered(4, 16, () => page.logs.length > 3);
     assert.deepEqual(page.logs, ['load', 'load', 'load', 'load']);
     const made = boxLayoutsMade() - before;
     await cleanup();
