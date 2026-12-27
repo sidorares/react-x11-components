@@ -17153,9 +17153,13 @@ resolution out of it.
 
 **CI runs what a change reaches, and master runs everything.** A PR's test
 job is planned by `scripts/ci-tests.ts`: the test files whose import graph
-reaches a changed file, on Node 20 and 26, in shards balanced by
-`scripts/ci-test-times.json`. Pushes to master run every file on all four
-versions, which is what catches an edge the graph missed. The graph is read
+reaches a changed file, on Node 22, in shards balanced by
+`scripts/ci-test-times.json`. Pushes to master run every file on 22 and 26,
+which is what catches an edge the graph missed. Node 20, past its end of
+life and still in `engines`, runs no tests: the `smoke` job builds there,
+checks the package and runs `scripts/smoke.mjs`, which imports every entry
+point and renders once. A full run of the suite on it cost as much as half a
+PR's CI. The graph is read
 with regular expressions, so **a test that reaches code some other way than an
 import** — a path read from disk, a child process started by file name —
 needs that edge taught to `IMPORT`, or a change to it runs no test on its PR;

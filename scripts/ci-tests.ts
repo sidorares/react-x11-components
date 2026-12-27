@@ -1,7 +1,7 @@
 /**
  * Which test files a change needs, and how they split into CI shards.
  *
- *   tsx scripts/ci-tests.ts plan --base <ref> [--nodes 20,26] [--all]
+ *   tsx scripts/ci-tests.ts plan --base <ref> [--nodes 22] [--all]
  *   tsx scripts/ci-tests.ts affected <changed file>...
  *
  * `plan` prints the GitHub Actions matrix the test job runs, one entry a
@@ -267,7 +267,7 @@ if (process.argv[1] && rel(process.argv[1]) === 'scripts/ci-tests.ts') {
     const got = affected(process.argv.slice(3));
     console.log(got === 'all' ? 'all' : got.join('\n'));
   } else if (command === 'plan') {
-    const nodes = (arg('nodes') ?? '20,22,24,26').split(',');
+    const nodes = (arg('nodes') ?? '22,26').split(',');
     const base = arg('base');
     const picked =
       process.argv.includes('--all') || !base
@@ -295,7 +295,7 @@ if (process.argv[1] && rel(process.argv[1]) === 'scripts/ci-tests.ts') {
     console.log(JSON.stringify({ include }));
   } else {
     console.error(
-      'usage: ci-tests.ts plan --base <ref> [--nodes 20,26] [--all] | affected <file>...',
+      'usage: ci-tests.ts plan --base <ref> [--nodes 22] [--all] | affected <file>...',
     );
     process.exit(2);
   }
