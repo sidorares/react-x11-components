@@ -672,6 +672,7 @@ import {
   drawnBox,
   shapeSize,
   strokeBoxOf,
+  inClipElement,
   svgAnswer,
   svgElementAt,
   unrendered,
@@ -717,6 +718,7 @@ import {
   holds,
   holdsAbsolute,
   inClip,
+  drawnClipOf,
   inClipPath,
   inOverflowClip,
   intersectionClips,
@@ -8535,6 +8537,7 @@ export class HtmlViewNode extends Node {
           // and one that keeps styles ends the transitions of the elements
           // it left out, taken out of the document
           if (kept) timeline?.endOutside(tree.styles, skipped);
+          tree.inClip = this._inClip;
           return tree;
         };
         // a build of subtrees changes the styles it is handed where they are
@@ -14446,6 +14449,29 @@ export class HtmlViewNode extends Node {
     this._prepare(this._width);
     return this._svgMeasureNow();
   }
+
+  /** `BoxTree.inClip`: the point in the box's user space, which its border
+   *  box's corner is the origin of. */
+  private _inClip = (
+    clip: Element,
+    box: Box,
+    x: number,
+    y: number,
+  ): boolean => {
+    const unit = this._scale * box.style.effectiveZoom;
+    return inClipElement(
+      clip,
+      this._svgMeasureNow(),
+      (x - box.x) / unit,
+      (y - box.y) / unit,
+      () => ({
+        x: 0,
+        y: 0,
+        width: box.width / unit,
+        height: box.height / unit,
+      }),
+    );
+  };
 
   /** `svgMeasure` of the document as it stands, which a paint asks. */
   private _svgMeasureNow(): SvgMeasure {
@@ -33802,7 +33828,16 @@ function deepestAt(
     // nothing not drawn is under a pointer: a label a page hides for a
     // screen reader alone under `clip-path: inset(50%)` took the hover and
     // the press of what was drawn where it lay.
-    if (pathClips(child) && !inClipPath(child, x, y)) return;
+    if (pathClips(child)) {
+      const drawn = tree.inClip && drawnClipOf(child);
+      if (
+        drawn
+          ? !tree.inClip!(drawn.clip, child, x, y)
+          : !inClipPath(child, x, y)
+      ) {
+        return;
+      }
+    }
     // `clip` is that rule for the part of an absolute box it names (CSS 2.1
     // 11.1.2): past it nothing is drawn of the box, nor of what it holds, a
     // fixed box as much as one positioned against something outside it

@@ -1149,7 +1149,9 @@ function pair(start: string, end: string): string {
  */
 export function clipPathText(path: ClipPath | null, scale: number): string {
   if (!path) return 'none';
-  if (path.shape === 'url' && path.url) return `url("#${path.url.id}")`;
+  if (path.shape === 'url' && path.url) {
+    return `url("${path.url.doc ?? ''}#${path.url.id}")`;
+  }
   const L = (v: Len) => len(v, scale);
   let shape: string | null = null;
   if (path.shape === 'basic' && path.basic) {
