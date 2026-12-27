@@ -1302,9 +1302,9 @@ test('a lazy image is asked for against the base the document had as it began to
       FAR +
       '<img id="a" loading="lazy" src="a.png" onload="log(\'a\', this.naturalWidth)">' +
       '<img id="b" loading="lazy" srcset="b.png" onload="log(\'b\', this.currentSrc)">' +
-      '<script>setTimeout(function () {' +
-      '  document.querySelector("base").href = "https://example.test/now/"; log("moved");' +
-      '}, 30);</script>',
+      onGo(
+        'document.querySelector("base").href = "https://example.test/now/"; log("moved")',
+      ),
     {},
     {
       onResource: (request) => {
@@ -1314,6 +1314,10 @@ test('a lazy image is asked for against the base the document had as it began to
       },
     },
   );
+  // laid out, which is when a `srcset`'s source is chosen, before it moves
+  await turns();
+  await turns();
+  await go(page);
   assert.deepEqual(await logged(page, 1), ['moved']);
   assert.deepEqual(urls, []);
   await page.scroll(4000);

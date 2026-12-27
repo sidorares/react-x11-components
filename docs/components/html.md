@@ -2471,8 +2471,21 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   FLAC on libav.js's thread where libav.js is installed; AAC, MP3 and
   Vorbis are unsupported, as `isConfigSupported` says.
   `VideoDecoder` decodes VP8 and VP9 profiles 0 and 1 at 8 bits on the
-  same thread, to I420, I422 or I444 frames; H.264, HEVC and AV1 are
-  unsupported.
+  same thread, to I420, I422 or I444 frames; AV1 is unsupported.
+  H.264 and HEVC are the platform's, encoded and decoded, as a call's H.264
+  is: core's `videoCodecs(app)`, VideoToolbox on a Mac, and unsupported on
+  X11, Wayland and Windows, which have none yet.
+  Each is a page's in the `avc` or `hevc` form, whose parameter sets are in
+  `decoderConfig.description`, and as Annex B.
+  A decoder's frames are I420 and come in the order they are shown, held for
+  as many as the stream says may be out of order, or for none under
+  `optimizeForLatency`; an H.264 encoder writes its colours into the stream,
+  and H.264 past 4096×2304 is not encoded.
+  An HEVC stream's colours are neither written nor read, so a decoder whose
+  config names none has BT.709.
+  The platform's encoder codes with no delay whatever `latencyMode` says and
+  takes `hardwareAcceleration` as a hint; it has no temporal layers here and
+  no `quantizer` mode.
   `VideoEncoder` encodes VP8 and VP9's profile 0 the same way, at the
   configured size from any frame, RGB converted in BT.601 at limited
   range, with temporal layers `L1T2` and `L1T3`; the `quantizer` bitrate
@@ -3762,6 +3775,7 @@ A position in a shadow tree is its host's place in the host's parent, but where 
 character or a word through the text the document draws, past white space
 it collapses and on from one element's text into the next's, as an arrow
 key moves a caret.
+To the left or the right it goes by the letters as they are drawn: back over English in a block that runs right to left, and on over Hebrew in one that runs left to right.
 A word is the double click's: it ends with its block and before generated
 content, and where Hangul meets Latin letters.
 By a line it goes to the nearest line below or above, wherever its box is, into a table's caption or cell and out again, and onto a flex or grid item's, at the same place across.
@@ -7649,6 +7663,8 @@ A `::marker` rule takes what applies to a marker alone (CSS Pseudo 4, 4.3):
 the font, `color`, `content`, `white-space`, the animation and transition
 properties, and the text properties Chromium adds to them, `letter-spacing`,
 `text-shadow`, `text-emphasis` and their kin.
+It takes `counter-reset`, `counter-increment` and `counter-set` too, as in
+Firefox: a marker counts as a `::before` does, the first thing its item holds.
 A `position`, a `float`, an `opacity` or a `list-style` in one, or in a
 frame of its animation, is dropped, and reads its initial value on the
 marker, as in Chromium; `-webkit-text-fill-color` is taken, as Gecko takes
@@ -7667,6 +7683,11 @@ longhands to 10¹⁶, `ethiopic-numeric` — one an `@counter-style` rule define
 them or extending them, or `symbols()`; the marker is the style's prefix,
 number and suffix, set off by the suffix's space in its own face, or against
 the text where the suffix has none, as `、` does, and its direction is its own.
+A `@counter-style`'s integers may be calculations, a relative length in one of
+the initial font.
+`disclosure-closed` points the way its text runs and `disclosure-open` the way
+its lines stack, in a vertical writing mode and right to left too, and so does
+a style that extends one.
 A string `list-style-type` is the marker as it is written, and an outside
 marker of a right-to-left item stands at its right, reading right to left.
 A `<details>` shows its first `<summary>` and nothing more until it is `open`,
@@ -8935,8 +8956,9 @@ and the colour functions and the blur are run over its pixels here, a round
 trip late: it shows from the paint after the read lands.
 So is one with a `drop-shadow()` in its list on every backend, a shadow cast by
 what is behind the box and cut to the box.
-It is not drawn where the box's own background is opaque, which hides it, or
-the box is drawn through a transform.
+It is not drawn where the box's own background is opaque, which hides it.
+One a transform turns, scales or shows in perspective has what is behind it
+where it is drawn, cut to it as it is drawn.
 A box with a backdrop filter is never lifted onto a layer of its own —
 `isolation` — `isolate` makes a box a stacking context, positioned or not,
 painted whole among the positioned boxes as one under full opacity is, so a
@@ -11448,13 +11470,20 @@ over its neighbours and a ruby reference widens its column for.
 - `::before` and `::after`, and CSS 2's `:before` and `:after`, as boxes of
   their own `display` holding what `content` comes to: strings with their
   escapes, images
+- a gradient in `content`, an image of no size of its own: as wide as the box
+  and as tall, where the box has a height
+- `content: url(…)` on a `<video>`, shown where its poster was, as in Chrome
 - `attr()`
 - `counter()` and `counters()` in any counter style
 - `open-quote`/`close-quote` over `quotes`, whose initial `auto` is the marks
-  of the element's language, from its `lang` or the page's `content-language`,
-  as CLDR has them and Chrome sets them: a `<q>` in a French page is «un
-  ‹deux› trois» in Switzerland and «un «deux» trois» in France, and English's
-  marks are for any language with none of its own.
+  of the language around the element, its parent's `lang` or the page's
+  `content-language`, as CLDR has them and Chrome sets them: a `<q>` in a
+  French page is «un ‹deux› trois» in Switzerland and «un «deux» trois» in
+  France, and English's marks are for any language with none of its own. So a
+  `<q lang="ja">` in an English sentence has English marks, as in Firefox,
+  where Chrome and Safari take its own language's
+- `quotes: match-parent`, which has a quotation in a quotation keep the marks of
+  the one around it, whatever language it is in
 
 An image is asked for through `onResource`, as a background image is, and is
 an inline image in the pseudo-element's line, of its own size once it arrives
@@ -13586,9 +13615,13 @@ of the name, those of each tree around it out to the document's. A shadow
 tree's `@keyframes` are its own; a `::part()` rule of the page's finds the
 page's, whatever the part's tree has; and a component's `animation: spin`
 finds the page's `spin` where it has none of its own — the spec's lookup,
-and Safari's, where Chrome looks in the one tree. `@font-face` and
-`@counter-style` rules in a shadow tree are not read: the document's are
-what count, and no browser reads a shadow tree's `@font-face`.
+and Safari's, where Chrome looks in the one tree. `@font-face` rules in a
+shadow tree are not read: the document's are what count, and no browser reads
+a shadow tree's `@font-face`.
+A counter style's name is found the same way: from the tree of the rule whose
+`list-style-type` or `counter()` names it, outward, and the names a
+`@counter-style` says itself, in `extends` and `fallback`, from the tree that
+rule is in.
 
 A `mode` is kept and changes nothing: closed keeps a page's scripts out,
 and nothing here runs one. `handle.document` is walked as a browser's
