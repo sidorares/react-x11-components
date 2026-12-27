@@ -6,7 +6,15 @@ import { act, cleanup } from 'react-x11/test';
 import { EMPHASIS_MARKS } from '../../src/html/layout/inline.js';
 import { RUBY_COLUMNS } from '../../src/html/layout/boxes.js';
 import type { Box, LineBox } from '../../src/html/layout/boxes.js';
-import { boxOf, findById, metric, render, treeLines, view } from './harness.js';
+import {
+  boxOf,
+  findById,
+  metric,
+  pixelsIn,
+  render,
+  treeLines,
+  view,
+} from './harness.js';
 import { mulberry32 } from '../mulberry32.js';
 
 type LaidBox = Box;
@@ -660,6 +668,53 @@ metric(
       const away = alone.baseline - baselineOf(base);
       assert.ok(side === 'over' ? away > 0 : away < -10, `${side}: ${away}`);
       assert.ok(Math.abs(away) < 30, `against its text: ${away}`);
+    }
+  },
+);
+
+metric(
+  'a mark on a vertical line stands upright in the middle of its character, as an annotation of it does',
+  async () => {
+    // WPT's text-emphasis-position-property-003 and -004,
+    // text-emphasis-line-height-003 and text-emphasis-style-property-005
+    const drawn = async (body: string) => {
+      const { result } = await render(
+        `<style>body{margin:10px}rt{text-orientation:upright}</style>${body}`,
+        120,
+      );
+      const area = { x: 0, y: 0, width: 120, height: 120 };
+      const data = await pixelsIn(result.ctx, area);
+      await result.unmount();
+      return data;
+    };
+    const cases = [
+      ['vertical-rl', 'right over', 'over', '\u25cf', 'circle'],
+      ['vertical-rl', 'left over', 'under', '\u25cf', 'circle'],
+      ['vertical-lr', 'right over', 'over', '\u25cf', 'circle'],
+      ['vertical-rl', 'right over', 'over', 'V', "'V'"],
+    ];
+    for (const [mode, position, side, mark, style] of cases) {
+      const own = `font:20px/3 sans-serif;writing-mode:${mode}`;
+      const marked = await drawn(
+        `<div style="${own};text-emphasis:${style};` +
+          `text-emphasis-position:${position}">試験</div>`,
+      );
+      // a line of `vertical-lr` is where one of `vertical-rl` is, alone in
+      // its block, and WPT's references are in that
+      const ruby = await drawn(
+        `<div style="${own.replace('vertical-lr', 'vertical-rl')};` +
+          `ruby-position:${side}">` +
+          `<ruby>試<rt>${mark}</rt>験<rt>${mark}</rt></ruby></div>`,
+      );
+      const plain = await drawn(`<div style="${own}">試験</div>`);
+      const differ = (a: ArrayLike<number>, b: ArrayLike<number>) => {
+        let n = 0;
+        for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) n += 1;
+        return n;
+      };
+      const what = `${mode}, ${position}, ${style}`;
+      assert.ok(differ(marked, plain) > 60, `${what}: marks are drawn`);
+      assert.equal(differ(marked, ruby), 0, what);
     }
   },
 );

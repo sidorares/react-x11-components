@@ -16167,6 +16167,11 @@ would put them: `placeRuby` reads the base's reach without them, moves each
 from its own text once the annotations are placed, and counts them in the
 column's reach last. It is asked again of a base no layout laid out since, so
 a mark keeps how far it was moved (`PlacedMark.out`).
+**In a vertical line a mark is an upright cell** (`markLayout`, `uprightRuns`),
+drawn after the frame with the line's own (`paintUpright`) and left out of it
+(`drawMark`). It is centred by its cell, since a layout's width leaves out what
+fills one, and on its character less the page's own `letter-spacing`, since an
+upright character's run has the filling in it.
 `ruby-position`, `ruby-align` and `text-emphasis-style` are read from the
 passive records, though they are laid out by.
 
