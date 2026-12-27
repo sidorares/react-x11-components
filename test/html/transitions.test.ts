@@ -597,6 +597,25 @@ test('a transition starts at the paint that first shows it, however long before 
   );
 });
 
+test('a transition the paint has just started is at its beginning, and not before it', async (t) => {
+  // WPT's css-transitions/CSSTransition-effect: read by the time its style
+  // was made at, its current time was below 0
+  const doc = await holding(
+    t,
+    '<style>#a { height: 20px; transition: opacity 160ms linear }' +
+      '#a:hover { opacity: .2 }</style><div id="a"></div>',
+  );
+  doc.hover('a');
+  const { _timeline: timeline } = doc.el as unknown as {
+    _timeline: AnimationTimeline;
+  };
+  const [{ run }] = timeline.cssTransitions();
+  assert.strictEqual(run.pending, true);
+  timeline.startPending(timeline.now + 3);
+  assert.strictEqual(run.pending, false);
+  assert.strictEqual(timeline.now - run.created, 0);
+});
+
 test('a hover let go of half way turns back, in half the time', async (t) => {
   const doc = await holding(
     t,
@@ -1549,6 +1568,52 @@ test('`display` runs with allow-discrete: a box going to `none` is kept to the e
   assert.ok(shown()!.opacity < 1, 'and the fade with it');
   await doc.at(animationClock.now() + 240);
   assert.strictEqual(shown(), null, 'gone at its end');
+});
+
+test("a mask's image goes over half way under allow-discrete, and a transition of its positions leaves its other lists where they are", async (t) => {
+  // CSS Transitions 2, 3.1; WPT's mask-image-interpolation: `mask-image` in
+  // transition was no transition at all, and a mask's lists are one field,
+  // so a size changed beside the positions stopped them
+  const doc = await holding(
+    t,
+    '<style>div { width: 40px; height: 20px; mask-size: 8px 8px; mask-position: 0 0;' +
+      ' mask-image: linear-gradient(red, red) }' +
+      '#a { transition: mask-image 160ms linear allow-discrete }' +
+      '#a:hover { mask-image: linear-gradient(red, blue); mask-size: 4px 4px }' +
+      '#b { transition: mask-size 160ms linear, mask-position 160ms linear }' +
+      '#b:hover { mask-position: 10px 0; mask-repeat: no-repeat }' +
+      '#c { transition: mask-size 160ms linear }' +
+      '#c:hover { mask-position: 10px 0 }</style>' +
+      '<div id="a"></div><div id="b"></div><div id="c"></div>',
+  );
+  const read = (id: string) => {
+    const mask = doc.style(id).mask!;
+    return [
+      mask.imageTexts[0]!.includes('blue'),
+      mask.sizes[0],
+      mask.positions[0][0],
+      mask.repeats[0],
+    ];
+  };
+  doc.hover('a');
+  await doc.at(32);
+  const before = read('a');
+  assert.strictEqual(before[0], false, 'the image it had');
+  assert.deepStrictEqual(before[1], [4, 4], 'the size it has now');
+  await doc.at(128);
+  assert.strictEqual(read('a')[0], true, 'over half way');
+  await doc.at(320);
+  doc.hover('b');
+  await act();
+  const start = animationClock.now();
+  await doc.at(start + 80);
+  const [, , x, repeat] = read('b');
+  assert.ok((x as number) > 0 && (x as number) < 10, `the positions run: ${x}`);
+  assert.deepStrictEqual(repeat, doc.style('b').mask!.repeats[0]);
+  assert.notDeepStrictEqual(repeat, read('c')[3], 'what none runs on is now');
+  doc.hover('c');
+  await act();
+  assert.strictEqual(read('c')[2], 10, 'none of a list no transition names');
 });
 
 test('a registered custom property runs as its syntax, and a property reading it with var() runs with it, on the element and what inherits it', async (t) => {

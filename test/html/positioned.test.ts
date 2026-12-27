@@ -1550,6 +1550,106 @@ metric(
 );
 
 metric(
+  'a <clipPath> cuts a box by its text, its <use>s, and the clip paths on it and on its shapes, for the eye and the pointer',
+  async () => {
+    // CSS Masking 1, 6: what a <clipPath> holds is text and a <use> as well
+    // as shapes, and it and each of them may be clipped in turn. Text and a
+    // <use> cut the whole box away and a nested clip path cut nothing (WPT's
+    // clip-path-nested-clippath-zoom, clip-path-svg-text-backdrop-filter and
+    // clip-path-element-objectboundingbox-002)
+    const { result, node } = await render(
+      '<style>body{margin:0}div{width:40px;height:40px;background:#008000}' +
+        '#sized{width:20px;height:40px}</style>' +
+        '<div style="clip-path:url(#nested)"></div>' +
+        '<div style="clip-path:url(#nested);zoom:2"></div>' +
+        '<div style="clip-path:url(#used)"></div>' +
+        '<div style="clip-path:url(#part)"></div>' +
+        '<div style="clip-path:url(#ruled)"></div>' +
+        '<div id="t" style="clip-path:url(#text)"></div>' +
+        '<svg width="0" height="0">' +
+        '<clipPath id="nested" clip-path="url(#left)">' +
+        '<rect width="40" height="10"/><rect y="20" width="40" height="10"/></clipPath>' +
+        '<clipPath id="left" clipPathUnits="objectBoundingBox"><rect width="0.5" height="1"/></clipPath>' +
+        '<rect id="shape" width="20" height="20"/>' +
+        '<clipPath id="used"><use href="#shape" x="20"/></clipPath>' +
+        '<clipPath id="part"><rect width="40" height="40" clip-path="url(#left)"/>' +
+        '<rect x="20" y="30" width="20" height="10"/></clipPath>' +
+        '<clipPath id="ruled"><rect id="sized"/></clipPath>' +
+        '<clipPath id="text"><text y="35" font-size="40">HHH</text></clipPath>' +
+        '</svg>',
+    );
+    await act();
+    const el = view(node);
+    const green = async (x: number, y: number) => {
+      const [r, g] = await pixelAt(result.ctx, x, y);
+      const shown = r === 0 && g === 128;
+      // and the pointer finds the box exactly where it shows
+      const over = el.elementAtPoint(x, y);
+      assert.equal(over?.name === 'div', shown, `the pointer at ${x},${y}`);
+      return shown;
+    };
+    const ask = (points: readonly (readonly [number, number])[]) =>
+      Promise.all(points.map(([x, y]) => green(x, y)));
+    // two bars, cut to the left half of the box
+    assert.deepEqual(
+      await ask([
+        [10, 5],
+        [30, 5],
+        [10, 15],
+        [10, 25],
+      ]),
+      [true, false, false, true],
+    );
+    // and zoomed, from 40 down
+    assert.deepEqual(
+      await ask([
+        [30, 50],
+        [50, 50],
+        [30, 70],
+        [30, 90],
+      ]),
+      [true, false, false, true],
+    );
+    assert.deepEqual(
+      await ask([
+        [30, 130],
+        [10, 130],
+        [30, 150],
+      ]),
+      [true, false, false],
+      'a <use>',
+    );
+    assert.deepEqual(
+      await ask([
+        [10, 180],
+        [30, 170],
+        [30, 195],
+      ]),
+      [true, false, true],
+      'a shape cut in its turn beside one that is not',
+    );
+    assert.deepEqual(
+      await ask([
+        [10, 220],
+        [30, 220],
+      ]),
+      [true, false],
+      'one a rule sizes',
+    );
+    // some of the box shows through the letters, and not all of it
+    const data = await pixelsIn(result.ctx, {
+      x: 0,
+      y: 240,
+      width: 40,
+      height: 40,
+    });
+    let shown = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i] < 128) shown += 1;
+    assert.ok(shown > 100 && shown < 1500, `${shown} pixels of the letters`);
+  },
+);
+
+metric(
   'a clip-path circle() or ellipse() reaches the closest or the farthest corner',
   async () => {
     // CSS Shapes 1, 3.1.1: `closest-corner` and `farthest-corner` are each
@@ -2831,6 +2931,32 @@ test('an inline box broken around blocks is the containing block of what is posi
   ] as const) {
     assert.equal(b.x, 50, `${name}: from the first piece's start`);
     assert.ok(b.y >= 25 && b.y < 30, `${name}: on its line: ${b.y}`);
+  }
+});
+
+test('a broken inline box that is empty before its first block contains from where that block of it starts, whatever lays it out apart', async () => {
+  // WPT css-break/out-of-flow-in-multicolumn-089. A filter, or an inset,
+  // has the empty piece on a line of no height, and its rectangle started
+  // the font's ascent above that line: in columns, in the one before
+  const contained = async (css: string, columns: string) => {
+    const { node } = await render(
+      `<style>body{margin:0}#m{font:16px/20px serif;width:100px;height:100px;${columns}}` +
+        '.a{position:absolute}#f{position:fixed;top:0;left:0;width:50px;height:200px}' +
+        '</style><div id="m"><div style="height:200px"></div>' +
+        `<span style="${css}"><div style="height:200px"></div><div class="a">` +
+        '<div id="f"></div></div></span></div>',
+    );
+    const { x, y, width, height } = boxOf(view(node), 'f');
+    return [x, y, width, height];
+  };
+  const columns = 'columns:2;column-gap:0;column-fill:auto';
+  for (const css of [
+    'filter:blur(0px)',
+    'will-change:filter',
+    'will-change:filter;position:relative;top:0',
+  ]) {
+    assert.deepEqual(await contained(css, ''), [0, 200, 50, 200], css);
+    assert.deepEqual(await contained(css, columns), [100, 0, 100, 100], css);
   }
 });
 

@@ -33,18 +33,23 @@ import {
   keywordSizes,
   same,
 } from './interpolate.js';
-import type { KeyframesRule } from './parse.js';
+import type { Declaration, KeyframesRule } from './parse.js';
 import type {
   AnimationAction,
   AnimationTrigger,
   RangeEdge,
   RangeName,
 } from './triggers.js';
-import type { ScriptSampling } from './scripted.js';
+import { compositing, scriptProgress } from './scripted.js';
+import type { ScriptSampling, ScriptTiming } from './scripted.js';
 import {
   INHERITED,
   animatedFields,
   longhandsOfChange,
+  READ_ALONE,
+  maskFrom,
+  maskListOf,
+  transitionedFields,
   propertyOfField,
   SPACING_PARTS,
   POSITION_MIRRORS,
@@ -157,6 +162,10 @@ export interface Running {
   /** What a page's `updateTiming()` set on its effect, over the style's
    *  longhands (`AnimationTimeline.timeAnimation`). */
   timing?: TimingOverride;
+  /** The effect a page's script gave it, or the frames it set on its own
+   *  (`AnimationTimeline.effectAnimation`), over its `@keyframes`; null
+   *  where that draws nothing here. */
+  effect?: PageEffect | null;
   /** What a page's `rangeStart` and `rangeEnd` set, over its
    *  `animation-range` (`AnimationTimeline.rangeAnimation`). */
   range?: { start?: RangeEdge; end?: RangeEdge };
@@ -166,6 +175,60 @@ export interface Running {
   /** The timeline it was last sampled on, which one a page took away holds
    *  it on (`timelineAnimation`). */
   seenTimeline?: TimelineRef;
+}
+
+/** An effect a page's script gave a CSS animation: its frames, and what of
+ *  its timing no `animation-*` longhand says — its easing, its iteration
+ *  start and how it composites. The rest is `Running.timing`. */
+export interface PageEffect {
+  rule: KeyframesRule;
+  timing: ScriptTiming;
+}
+
+/** What a run draws whose effect the page took away, or gave another
+ *  element's. */
+const NO_FRAMES: KeyframesRule = {
+  name: '',
+  prefixed: false,
+  frames: [],
+  media: null,
+  layer: null,
+  script: true,
+};
+
+/** What a run is at where its effect is the page's: its progress through
+ *  the effect's own easing, from its iteration start. */
+function pageProgress(
+  effect: PageEffect,
+  timing: Timing,
+  local: number,
+  backwards: boolean,
+): {
+  progress: number | null;
+  before?: boolean;
+  sample: Omit<Sample, 'progress' | 'forwards' | 'left'>;
+} {
+  const own: ScriptTiming = {
+    ...effect.timing,
+    delay: timing.delay,
+    endDelay: timing.endDelay ?? 0,
+    duration: timing.duration,
+    iterations: timing.iterations,
+    direction: timing.direction,
+    fill: timing.fill,
+  };
+  const { progress, before, iteration } = scriptProgress(own, local, backwards);
+  return {
+    progress,
+    before,
+    sample: {
+      rule: effect.rule,
+      easing: { type: 'linear' },
+      // eased, it is a frame from now that says how it moves
+      duration: own.easing.type === 'linear' ? timing.duration : 0,
+      ...compositing(own, iteration),
+    },
+  };
 }
 
 /**
@@ -498,6 +561,21 @@ export class AnimationTimeline {
     let scrolled: Target['scrolled'] = undefined;
     let clocked = false;
     const { names, easings, playStates, triggers } = animations;
+    // each name takes the run that had it, matched from the lists' ends,
+    // so that one named again ahead of others is the new one (CSS
+    // Animations 1, 4.2)
+    const kept: (Running | undefined)[] = [];
+    for (let i = names.length - 1; i >= 0 && was.length > 0; i -= 1) {
+      const name = names[i];
+      if (name === null || !keyframesOf(name)) continue;
+      for (let j = was.length - 1; j >= 0; j -= 1) {
+        const r = was[j];
+        if (!r || r.name !== name || taken.has(r)) continue;
+        kept[i] = r;
+        taken.add(r);
+        break;
+      }
+    }
     for (let i = 0; i < names.length; i += 1) {
       const name = names[i];
       // a name no `@keyframes` answers makes no animation (CSS Animations
@@ -506,7 +584,7 @@ export class AnimationTimeline {
         running.push(null);
         continue;
       }
-      let run = was.find((r) => r !== null && r.name === name && !taken.has(r));
+      let run = kept[i];
       let fresh = false;
       if (!run) {
         run = { name, start: now, hold: null };
@@ -573,7 +651,10 @@ export class AnimationTimeline {
         }
         const local = s.hold ?? live;
         s.at = local;
-        const named = keyframesOf(name);
+        const named =
+          run.effect === undefined
+            ? keyframesOf(name)
+            : (run.effect?.rule ?? NO_FRAMES);
         if (!named || local === null) continue;
         // a frame at a timeline offset is where that offset is in the
         // range, on a view timeline, and nowhere on any other
@@ -618,6 +699,9 @@ export class AnimationTimeline {
               : 'both'
             : timing.fill;
         const at = progressAt({ ...timing, fill }, local);
+        const page =
+          run.effect &&
+          pageProgress(run.effect, { ...timing, fill }, local, s.rate < 0);
         // and what its moving owes the page, as one on the clock's does —
         // decided in a frame alone, where the layout is done (`framing`)
         if (this.framing) {
@@ -626,6 +710,18 @@ export class AnimationTimeline {
         if (at.phase !== 'after' || at.progress !== null) {
           willChange |= animatedWillChange(rule);
           visibility ||= showsThrough(rule);
+        }
+        if (run.effect === null) continue;
+        if (page) {
+          if (page.progress === null) continue;
+          (out ??= []).push({
+            ...page.sample,
+            progress: page.progress,
+            forwards: s.rate >= 0,
+            left: 0,
+            ...(page.before ? { before: true } : {}),
+          });
+          continue;
         }
         if (at.progress === null) continue;
         (out ??= []).push({
@@ -718,7 +814,10 @@ export class AnimationTimeline {
         }
       }
       const held = paused || trig?.state === 'finished';
-      const rule = keyframesOf(name);
+      const rule =
+        run.effect === undefined
+          ? keyframesOf(name)
+          : (run.effect?.rule ?? NO_FRAMES);
       if (!rule) continue;
       if (!inherits) inherits = animatesInherited(rule);
       const time = run.hold ?? rate * (now - run.start);
@@ -728,10 +827,8 @@ export class AnimationTimeline {
         this._animationAt(el, pseudo, run, timing, time);
       }
       // run out, and its end not told yet: drawn as it ends
-      const at = progressAt(
-        this._endsHeld.has(run) ? filledForwards(timing) : timing,
-        time,
-      );
+      const drawn = this._endsHeld.has(run) ? filledForwards(timing) : timing;
+      const at = progressAt(drawn, time);
       const { progress, phase } = at;
       // played backwards, it changes the other way, and goes on until its
       // start
@@ -774,6 +871,19 @@ export class AnimationTimeline {
               : run.start,
           );
         }
+      }
+      if (run.effect === null) continue;
+      if (run.effect) {
+        const page = pageProgress(run.effect, drawn, time, rate < 0);
+        if (page.progress === null) continue;
+        (out ??= []).push({
+          ...page.sample,
+          progress: page.progress,
+          forwards,
+          left: !held && phase === 'active' ? left : 0,
+          ...(page.before ? { before: true } : {}),
+        });
+        continue;
       }
       if (progress === null) continue;
       (out ??= []).push({
@@ -839,13 +949,43 @@ export class AnimationTimeline {
     pseudo: string,
     ref: TimelineRef,
   ): ScrollProgress | null => {
-    const scrolled = this._targets.get(el)?.get(pseudo)?.scrolled;
-    if (scrolled) {
-      const i = scrolled.refs.findIndex((r) => r === ref || sameRef(r, ref));
-      if (i >= 0) return scrolled.progress[i];
-    }
+    const held = this._heldAt(el, pseudo, ref);
+    if (held !== undefined) return held;
     return this.scrollProgress?.(el, pseudo, ref) ?? null;
   };
+
+  /** Where a timeline was as an element was last styled with it, undefined
+   *  for one it was not. */
+  private _heldAt(
+    el: object,
+    pseudo: string,
+    ref: TimelineRef,
+  ): ScrollProgress | null | undefined {
+    const scrolled = this._targets.get(el)?.get(pseudo)?.scrolled;
+    if (!scrolled) return undefined;
+    const i = scrolled.refs.findIndex((r) => r === ref || sameRef(r, ref));
+    return i >= 0 ? scrolled.progress[i] : undefined;
+  }
+
+  /**
+   * What `style` works out with each scroll-driven timeline where its
+   * element was last styled with it: the styles of what a
+   * `content-visibility` skips, whose animations stand still until it shows
+   * (CSS Containment 2, 4.1).
+   */
+  holding<T>(style: () => T): T {
+    const live = this.scrollProgress;
+    if (!live) return style();
+    this.scrollProgress = (el, pseudo, ref) => {
+      const held = this._heldAt(el, pseudo, ref);
+      return held === undefined ? live(el, pseudo, ref) : held;
+    };
+    try {
+      return style();
+    } finally {
+      this.scrollProgress = live;
+    }
+  }
 
   /**
    * A scroll or a layout moved: each element whose scroll-driven
@@ -1394,6 +1534,12 @@ export class AnimationTimeline {
      *  once, or under `allow-discrete` half-way, where it does not (CSS
      *  Properties and Values 1, 2.6). */
     registered: (name: string) => Registration | null = () => null,
+    /** What effects a page gave its transitions make of a style, as
+     *  declarations each (`transitSamples`). */
+    effected: (
+      base: ComputedStyle,
+      samples: readonly Sample[],
+    ) => Declaration[][] = () => [],
   ): ComputedStyle {
     // styled again, with whatever a page sought of its transitions
     if (this._sought.size) this._sought.delete(el);
@@ -1492,6 +1638,41 @@ export class AnimationTimeline {
       for (const name of own) seen.add(name);
       return own;
     };
+    // where a transition under way is now, which one that takes its place
+    // starts from: its own value, or what the effects a page gave the
+    // element's transitions come to, from the values these run to
+    const pages = this.transitSamples(el, pseudo);
+    const effects = [...running.values()].some((r) => r.effect !== undefined);
+    let base: ComputedStyle | null = null;
+    let page: Declaration[][] = [];
+    const drawnNow = (field: string, run: Transit): unknown => {
+      if (!effects) return transitValue(field, run, now);
+      if (!base) {
+        base = copyStyle((wasNow() as ComputedStyle | null) ?? after);
+        const record = base as unknown as Record<string, unknown>;
+        for (const [at, other] of under_) {
+          if (isCustom(at)) continue;
+          const value =
+            other.effect === undefined
+              ? transitValue(at, other, now)
+              : other.to;
+          Object.assign(record, colorFieldsOf(at, value) ?? { [at]: value });
+        }
+        if (pages) page = effected(base, pages);
+      }
+      for (let i = page.length - 1; i >= 0; i--) {
+        for (let j = page[i].length - 1; j >= 0; j--) {
+          const d = page[i][j];
+          if (isCustom(field)) {
+            if (d.prop === field) return d.value;
+          } else if (d.computed && field in d.computed) {
+            return (d.computed as Record<string, unknown>)[field];
+          }
+        }
+      }
+      return run.effect === undefined ? transitValue(field, run, now) : run.to;
+    };
+    const under_ = effects ? [...running] : [];
     // which of the transitions made in one style change are listed by their
     // names (CSS Transitions 2, 3.1, "transition generation")
     let generation = 0;
@@ -1505,8 +1686,11 @@ export class AnimationTimeline {
       // 4.5: a transition runs on computed values; WPT's
       // currentcolor-animation-001)
       if (keptCurrentColor(was, a, field)) continue;
-      const from = fieldOf(was, field);
       const to = fieldOf(a, field);
+      const from =
+        field === 'mask'
+          ? maskFrom(list.properties, fieldOf(was, field), to)
+          : fieldOf(was, field);
       if (same(from, to)) continue;
       // an entry of a passive record, where it is one the list names
       const entry =
@@ -1570,7 +1754,8 @@ export class AnimationTimeline {
       if (animated?.has(field)) continue;
       const to = fieldOf(a, field);
       if (same(run.to, to)) continue;
-      const current = transitValue(field, run, now);
+      let current = drawnNow(field, run);
+      if (field === 'mask') current = maskFrom(list.properties, current, to);
       const delay = item(list.delays, index);
       const duration = Math.max(0, item(list.durations, index));
       const easing = item(list.easings, index);
@@ -1578,7 +1763,7 @@ export class AnimationTimeline {
       this._cancelled(el, pseudo, run);
       const steps = halfSteps(field, (half) => {
         const run = running.get(half);
-        return run ? transitValue(half, run, now) : fieldOf(wasNow(), half);
+        return run ? drawnNow(half, run) : fieldOf(wasNow(), half);
       });
       if (
         same(current, to) ||
@@ -1655,7 +1840,8 @@ export class AnimationTimeline {
       // `transitionrun` alone (`_seenPending`)
       if (!run.pending) this._seenAt(el, pseudo, run, now);
       else this._seenPending(el, pseudo, run);
-      const over = now >= run.start + run.duration;
+      const [begins, ends] = transitSpan(run);
+      const over = now >= ends;
       if (over && !run.holds) {
         running.delete(field);
         completed.set(field, run.to);
@@ -1663,6 +1849,13 @@ export class AnimationTimeline {
       }
       // the animation's value is over it, and asks for its own frames
       if (animated?.has(field)) continue;
+      // what a page gave it to draw, the cascade puts over the style
+      // (`transitSamples`)
+      if (run.effect !== undefined) {
+        if (!over)
+          next = Math.min(next, now < begins ? begins : now + FRAME_MS);
+        continue;
+      }
       // a size running as a `calc-size()` is drawn as one, its keyword and
       // all, which `sized` has
       out ??= copyStyle(
@@ -1754,7 +1947,7 @@ export class AnimationTimeline {
     for (const [el, states] of this._transitions) {
       for (const [pseudo, state] of states) {
         for (const [field, run] of state.running) {
-          if (now >= run.start + run.duration && !run.holds) continue;
+          if (now >= transitSpan(run)[1] && !run.holds) continue;
           if (!run.names.length) continue;
           out.push({ el, pseudo, run, key: transitKey(run), field });
         }
@@ -1781,6 +1974,64 @@ export class AnimationTimeline {
     return running?.size ? running : null;
   }
 
+  /** What the effects a page's script gave an element's transitions, or a
+   *  pseudo-element's, draw now, in their composite order (CSS Transitions
+   *  2, 4.1), or null where none does. */
+  transitSamples(el: object, pseudo: string): Sample[] | null {
+    const running = this._transitions.get(el)?.get(pseudo)?.running;
+    let runs: Transit[] | null = null;
+    for (const run of running?.values() ?? []) {
+      if (run.effect && run.names.length) (runs ??= []).push(run);
+    }
+    if (!runs) return null;
+    runs.sort(
+      (a, b) =>
+        a.generation - b.generation || (a.property < b.property ? -1 : 1),
+    );
+    const out: Sample[] = [];
+    for (const run of runs) {
+      const local = run.pending ? 0 : this.now - run.created;
+      const page = pageProgress(run.effect!, run.effect!.timing, local, false);
+      if (page.progress === null) continue;
+      out.push({
+        ...page.sample,
+        progress: page.progress,
+        forwards: true,
+        left: 0,
+        ...(page.before ? { before: true } : {}),
+      });
+    }
+    return out.length ? out : null;
+  }
+
+  /** A page gave a CSS transition another effect, or set its own effect's
+   *  keyframes (`Transit.effect`): undefined for its own two ends again.
+   *  The element it is on, or null where no transition under way has the
+   *  key. */
+  effectTransition(
+    key: number,
+    effect: PageEffect | null | undefined,
+  ): object | null {
+    for (const [el, states] of this._transitions) {
+      for (const state of states.values()) {
+        for (const run of state.running.values()) {
+          if (TRANSIT_KEYS.get(run) !== key) continue;
+          for (const one of [
+            run,
+            ...alongWith(state.running, run).map(([, other]) => other),
+          ]) {
+            if (effect === undefined) delete one.effect;
+            else one.effect = effect;
+          }
+          state.next = 0;
+          this._sought.add(el);
+          return el;
+        }
+      }
+    }
+    return null;
+  }
+
   /** An element's transitions, or a pseudo-element's, are over: it is not
    *  displayed. */
   dropTransitions(el: object, pseudo: string): void {
@@ -1801,25 +2052,22 @@ export class AnimationTimeline {
    */
   private _seenAt(el: object, pseudo: string, run: Transit, now: number): void {
     const was = this._phases.get(run);
+    const [starts, ends] = transitSpan(run);
     const phase: TransitPhase =
-      now < run.start
-        ? 'before'
-        : now < run.start + run.duration
-          ? 'active'
-          : 'after';
+      now < starts ? 'before' : now < ends ? 'active' : 'after';
     if (was === phase) return;
     this._phases.set(run, phase);
-    const delay = run.start - run.created;
-    const begin = Math.max(Math.min(-delay, run.duration), 0);
-    const end = run.duration;
+    const delay = starts - run.created;
+    const end = ends - starts;
+    const begin = Math.max(Math.min(-delay, end), 0);
     const owe = (type: CssEventRecord['type'], elapsed: number, at: number) =>
       this._owe(el, pseudo, run, type, elapsed, at);
     if (was === undefined) owe('transitionrun', begin, run.created);
     const from = was === undefined ? 0 : PHASE_RANK[was];
     const to = PHASE_RANK[phase];
     if (to > from) {
-      if (from < 1 && to >= 1) owe('transitionstart', begin, run.start);
-      if (to === 2) owe('transitionend', end, run.start + run.duration);
+      if (from < 1 && to >= 1) owe('transitionstart', begin, starts);
+      if (to === 2) owe('transitionend', end, ends);
     } else if (to < from) {
       // taken back by a seek
       if (from === 2 && to === 1) owe('transitionstart', end, now);
@@ -2118,6 +2366,9 @@ export class AnimationTimeline {
         }
       }
     }
+    // they start now, which is later than the style they were made in: read
+    // by that, one had not begun yet, and its time was below 0
+    if (any && this.now < now) this.now = now;
     this.pendingSince = Infinity;
     return any;
   }
@@ -2193,6 +2444,32 @@ export class AnimationTimeline {
         for (const run of target.running) {
           if (!run || RUN_KEYS.get(run) !== key) continue;
           run.timing = { ...run.timing, ...timing };
+          this._sought.add(el);
+          target.next = 0;
+          return el;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * A page gave a CSS animation another effect (`CSSAnimation.effect`), or
+   * its own other frames (`setKeyframes()`): the run draws those from then
+   * on, whatever its `@keyframes` come to (CSS Animations 2, 4.2), nothing
+   * for null, and its `@keyframes` again for undefined. The element it is
+   * on, or null where no run under way has the key.
+   */
+  effectAnimation(
+    key: number,
+    effect: PageEffect | null | undefined,
+  ): object | null {
+    for (const [el, targets] of this._targets) {
+      for (const target of targets.values()) {
+        for (const run of target.running) {
+          if (!run || RUN_KEYS.get(run) !== key) continue;
+          if (effect === undefined) delete run.effect;
+          else run.effect = effect;
           this._sought.add(el);
           target.next = 0;
           return el;
@@ -2539,6 +2816,25 @@ export interface Transit {
    *  interpolate, where the other half of its longhand does not
    *  (`HALVES`), as `allow-discrete` has one run. */
   discrete?: boolean;
+  /** The effect a page's script gave it, or the frames it set on its own
+   *  (`AnimationTimeline.effectTransition`), which it draws in place of its
+   *  own two ends; null where that draws nothing here. It turns back by its
+   *  own timing still (CSS Transitions 2, 3.1). */
+  effect?: PageEffect | null;
+}
+
+/** When a transition's active phase starts and when it is over, on the
+ *  timeline: by the effect a page gave it, where it did, and at once where
+ *  the page took its effect away. */
+export function transitSpan(run: Readonly<Transit>): [number, number] {
+  if (run.effect === undefined) return [run.start, run.start + run.duration];
+  if (!run.effect) return [run.created, run.created];
+  const { delay, endDelay, duration, iterations } = run.effect.timing;
+  const active = duration && iterations ? duration * iterations : 0;
+  return [
+    run.created + delay,
+    run.created + Math.max(0, delay + active + endDelay),
+  ];
 }
 
 let transitSeq = 0;
@@ -2842,6 +3138,17 @@ function transitionFields(
   list.properties.forEach((name, index) => {
     const length =
       Math.max(0, item(list.durations, index)) + item(list.delays, index);
+    // a mask's lists are one field, and of two in transition its positions
+    // are the one that runs between
+    const kept = out.get('mask');
+    if (
+      kept !== undefined &&
+      maskListOf(name) &&
+      maskListOf(name) !== 'positions' &&
+      maskListOf(list.properties[kept]) === 'positions'
+    ) {
+      return;
+    }
     for (const field of fieldsNamed(name, rtl, mode)) {
       if (length > 0) out.set(field, index);
       else out.delete(field);
@@ -2863,9 +3170,10 @@ function fieldsNamed(
   if (isCustom(name)) return [name];
   return (
     physicalNames(name, rtl, mode)?.flatMap(
-      (physical) => animatedFields(physical) ?? [],
+      (physical) => transitionedFields(physical) ?? [],
     ) ??
-    animatedFields(name) ??
+    (READ_ALONE.has(name) ? ['fontUnsaidText'] : null) ??
+    transitionedFields(name) ??
     passiveFields(name)
   ).filter((f) => !SPACING_PARTS.has(f) && !POSITION_MIRRORS.has(f));
 }

@@ -20,13 +20,32 @@ const longhandsOf = (name: string, value: string) => {
 
 test('scale is one to three numbers or percentages, written as numbers and as few as say them', () => {
   // CSS Transforms 2, 4.2, as Chromium serializes it
-  for (const bad of ['100px', '100 200 300 400', '1 junk']) {
+  for (const bad of [
+    '100px',
+    '100 200 300 400',
+    '1 junk',
+    'calc(100px)',
+    'calc(1s) 2',
+    'calc(180deg) 2 3',
+    'calc(2) 1px',
+  ]) {
     assert.strictEqual(specifiedValue('scale', bad), null, bad);
   }
   assert.strictEqual(specifiedValue('scale', '100%'), '1');
   assert.strictEqual(specifiedValue('scale', '-100 -100 1'), '-100');
   assert.strictEqual(specifiedValue('scale', '100% 200% 1'), '1 2');
   assert.strictEqual(specifiedValue('scale', '1 2 3'), '1 2 3');
+  // a math function is simplified and stays the number or the percentage it
+  // was, each on its own; the value was kept as written, or taken whatever
+  // the function's type (WPT's css-transforms/parsing/scale-parsing-*)
+  assert.strictEqual(
+    specifiedValue('scale', 'calc(2 * 1) 3 calc(4 * 100%)'),
+    'calc(2) 3 calc(400%)',
+  );
+  assert.strictEqual(
+    specifiedValue('scale', 'calc(2 * sign(1em - 1px)) 50%'),
+    'calc(2 * sign(1em - 1px)) 0.5',
+  );
 });
 
 test('rotate is an angle and an axis either side of it, written axis first and by name where it can be', () => {
@@ -283,6 +302,11 @@ test('translate takes lengths and percentages, its depth a length, and drops wha
     specifiedValue('translate', '100px 0px 300px'),
     '100px 0px 300px',
   );
+  // and a math function simplified, as any length's is
+  assert.strictEqual(
+    specifiedValue('translate', '100px calc(10px - 10%)'),
+    '100px calc(-10% + 10px)',
+  );
 });
 
 test('a transform list is written as Chromium writes it', () => {
@@ -292,6 +316,11 @@ test('a transform list is written as Chromium writes it', () => {
   assert.strictEqual(
     specifiedValue('transform', 'scaleX(720%)'),
     'scaleX(7.2)',
+  );
+  // whose last letter is no axis
+  assert.strictEqual(
+    specifiedValue('transform', 'matrix(1, 2, 3, 4, 5, 6)'),
+    'matrix(1, 2, 3, 4, 5, 6)',
   );
   assert.strictEqual(
     specifiedValue('transform', 'scale3d(50%, 250%, 300%)'),
@@ -305,7 +334,53 @@ test('a transform list is written as Chromium writes it', () => {
     specifiedValue('transform', 'TRANSLATEX(1px) rotate(0) SkewY(0)'),
     'translateX(1px) rotate(0deg) skewY(0deg)',
   );
+  // and the axis is the end of no other name
+  for (const list of [
+    'matrix(1, 0, 0, 1, 12, 20)',
+    'matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)',
+    'translateY(1px) translateZ(2px) rotateX(3deg) rotateZ(4deg) scaleZ(2)',
+  ]) {
+    assert.strictEqual(specifiedValue('transform', list), list);
+    assert.strictEqual(
+      specifiedValue(
+        'transform',
+        list.toUpperCase().replace(/(PX|DEG)/g, (u) => u.toLowerCase()),
+      ),
+      list,
+    );
+  }
   assert.strictEqual(specifiedValue('transform', 'scale(1px)'), null);
+});
+
+test('line-clamp and -webkit-line-clamp are shorthands, written from their longhands', () => {
+  // CSS Overflow 4, 5.1; WPT's line-clamp-valid, -invalid and
+  // webkit-line-clamp-valid
+  for (const [value, want] of [
+    ['none', 'none'],
+    ['6', '6'],
+    ['ellipsis', 'auto'],
+    ['"  etc. "', 'auto "  etc. "'],
+    ['no-ellipsis 10', '10 no-ellipsis'],
+    ['8 ellipsis', '8'],
+    ['ellipsis AUTO 3', '3 auto'],
+    ['no-ellipsis -webkit-legacy', 'auto no-ellipsis -webkit-legacy'],
+    ['3 ellipsis auto -webkit-legacy', '3 auto -webkit-legacy'],
+    ['0', null],
+    ['none 2', null],
+    ['3 none', null],
+    ['-webkit-legacy', null],
+    ['3 4', null],
+    ['ellipsis no-ellipsis', null],
+  ]) {
+    assert.strictEqual(specifiedValue('line-clamp', value!), want, value!);
+  }
+  assert.strictEqual(specifiedValue('-webkit-line-clamp', '6'), '6');
+  assert.strictEqual(specifiedValue('-webkit-line-clamp', '6 auto'), null);
+  assert.deepStrictEqual(expandShorthand('-webkit-line-clamp', '2'), [
+    ['max-lines', '2'],
+    ['block-ellipsis', 'ellipsis'],
+    ['continue', '-webkit-legacy'],
+  ]);
 });
 
 test('animation-range sets its two ends, and each is written as Chromium writes it', () => {
@@ -432,6 +507,35 @@ test('overflow is one or two axis keywords, set as its longhands and read back a
   assert.strictEqual(read('auto', 'auto'), 'auto');
   assert.strictEqual(read('hidden', 'scroll'), 'hidden scroll');
   assert.strictEqual(read('hidden', null), '');
+});
+
+test("border-spacing's lengths are each kept with their math in canonical order", () => {
+  // a sum reads back with its terms sorted by unit, whichever way it was
+  // written (CSS Values 4, 10.13; WPT's css-tables/parsing/border-spacing-
+  // valid)
+  const cases: [string, string | null][] = [
+    [
+      'calc(10px + 0.5em) calc(10px - 0.5em)',
+      'calc(0.5em + 10px) calc(-0.5em + 10px)',
+    ],
+    ['calc(1px + 2px)', 'calc(3px)'],
+    ['4px calc(10px + 1em)', '4px calc(1em + 10px)'],
+    // a percentage and an angle are no lengths
+    ['calc(10px + 5%)', null],
+    ['2px calc(1deg)', null],
+  ];
+  assert.deepStrictEqual(
+    cases.map(([value]) => [value, specifiedValue('border-spacing', value)]),
+    cases,
+  );
+  for (const plain of ['0px', '10px 20px', 'var(--x) 2px']) {
+    assert.ok(
+      [undefined, plain].includes(
+        specifiedValue('border-spacing', plain) as never,
+      ),
+      plain,
+    );
+  }
 });
 
 test('overflow-clip-margin is kept as its box first and its length, each left out where it says nothing', () => {

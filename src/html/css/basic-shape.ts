@@ -54,9 +54,36 @@ export type BasicShape =
       /** `shape()` (CSS Shapes 2, 4.2), whose commands are laid down as
        *  path data for the box (`shapePathData`). */
       shape: ShapeFunction;
+      /** Whether it is between two `path()`s, and reads as one. */
+      path?: boolean;
     };
 
 export type FillRule = 'nonzero' | 'evenodd';
+
+/**
+ * An `inset()`'s four edges, or those of the `inset()` a `rect()` or an
+ * `xywh()` is (CSS Shapes 1, 3.1): how far in from the box's top, right,
+ * bottom and left.
+ */
+export function insetEdges(
+  shape: 'inset' | 'rect' | 'xywh',
+  [l0, l1, l2, l3]: readonly [Len, Len, Len, Len],
+): [Len, Len, Len, Len] {
+  if (shape === 'inset') return [l0, l1, l2, l3];
+  const pct = (v: Len) => (typeof v === 'object' ? v.pct : 0);
+  const px = (v: Len) =>
+    typeof v === 'number' ? v : typeof v === 'object' ? (v.px ?? 0) : 0;
+  // what is left past two lengths from the near side
+  const rest = (a: Len, b: Len): Len => {
+    const p = px(a) + px(b);
+    return { pct: 100 - pct(a) - pct(b), ...(p ? { px: -p } : {}) };
+  };
+  if (shape === 'xywh') return [l1, rest(l0, l2), rest(l1, l3), l0];
+  const own: Len = { pct: 0 };
+  const near = (v: Len): Len => (v === AUTO ? own : v);
+  const far = (v: Len): Len => (v === AUTO ? own : rest(v, 0));
+  return [near(l0), far(l1), far(l2), near(l3)];
+}
 
 /** How far a chord may stray from its curve, in device pixels: a tenth,
  *  where a quarter put two arcs of radii a twentieth of a pixel apart
@@ -453,6 +480,153 @@ function chords(r: number, turn: number, tolerance = TOLERANCE): number {
   return Math.max(1, Math.min(most, Math.ceil(Math.abs(turn) / step)));
 }
 
+/** A closed line with each point that repeats the one before it left out, as
+ *  a rounded box's do where two corners meet: an edge of no length has no
+ *  normal to move it along. */
+export function distinctPoints(line: readonly number[]): number[] {
+  const out: number[] = [];
+  const near = (x: number, y: number, at: number): boolean =>
+    Math.abs(x - out[at]) < 1e-6 && Math.abs(y - out[at + 1]) < 1e-6;
+  for (let i = 0; i + 1 < line.length; i += 2) {
+    if (out.length && near(line[i], line[i + 1], out.length - 2)) continue;
+    out.push(line[i], line[i + 1]);
+  }
+  while (out.length > 2 && near(out[out.length - 2], out[out.length - 1], 0)) {
+    out.length -= 2;
+  }
+  return out;
+}
+
+/** How far a chord strays from an edge that is drawn, in device pixels: an
+ *  antialiased edge shows a tenth of a pixel, which a clip's does not. */
+export const DRAWN = 0.02;
+
+/** A box's border edge moved in by `by`, its corners with it, as a polygon
+ *  to draw; none where nothing is left of it. */
+export function insetRoundedPoints(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  across: readonly number[],
+  down: readonly number[],
+  by: number,
+): number[] {
+  if (!(w - 2 * by > 0 && h - 2 * by > 0)) return [];
+  const less = (r: number): number => Math.max(0, r - by);
+  return roundedPoints(
+    {
+      x: x + by,
+      y: y + by,
+      w: w - 2 * by,
+      h: h - 2 * by,
+      rx: across.map(less),
+      ry: down.map(less),
+    },
+    DRAWN,
+  );
+}
+
+/**
+ * The dashes or the dots of a rule `width` wide along a closed line, as
+ * polygons that all wind one way. As Chromium has them: a dash twice the
+ * width with a width between, three and two of them under three pixels, a
+ * dot round and a width across with a width between, square at three pixels
+ * and under; and the gaps stretched or shrunk so that a whole number of
+ * them goes round. `near` says whether a piece about a point is wanted.
+ */
+export function dashPolygons(
+  closed: readonly number[],
+  width: number,
+  style: 'dashed' | 'dotted',
+  near: (x: number, y: number, reach: number) => boolean = () => true,
+): number[][] {
+  const line = distinctPoints(closed);
+  const n = line.length / 2;
+  // where each point of the line is along it
+  const at = [0];
+  for (let i = 0; i < n; i += 1) {
+    const j = (i + 1) % n;
+    at.push(
+      at[i] +
+        Math.hypot(
+          line[2 * j] - line[2 * i],
+          line[2 * j + 1] - line[2 * i + 1],
+        ),
+    );
+  }
+  const total = at[n];
+  if (!(total > 0) || !(width > 0)) return [];
+  const round = style === 'dotted' && width > 3;
+  const dash = style === 'dotted' ? width : width * (width >= 3 ? 2 : 3);
+  const want = style === 'dotted' ? width : width * (width >= 3 ? 1 : 2);
+  // the whole number of them that leaves the gaps nearest to that
+  const few = Math.floor(total / (dash + want));
+  const gapOf = (count: number): number =>
+    count > 0 ? (total - count * dash) / count : Infinity;
+  const [wide, tight] = [gapOf(few), gapOf(few + 1)];
+  const count =
+    tight <= 0 || Math.abs(wide - want) < Math.abs(tight - want)
+      ? few
+      : few + 1;
+  if (count < 1) return strokeBands([line], width);
+  const period = total / count;
+  const out: number[][] = [];
+  const half = width / 2;
+  let edge = 0;
+  const place = (d: number): [number, number] => {
+    while (edge < n - 1 && at[edge + 1] < d) edge += 1;
+    const len = at[edge + 1] - at[edge];
+    const t = len > 0 ? (d - at[edge]) / len : 0;
+    const j = (edge + 1) % n;
+    return [
+      line[2 * edge] + (line[2 * j] - line[2 * edge]) * t,
+      line[2 * edge + 1] + (line[2 * j + 1] - line[2 * edge + 1]) * t,
+    ];
+  };
+  for (let k = 0; k < count; k += 1) {
+    const from = k * period;
+    const [x, y] = place(from);
+    if (!near(x, y, dash + width)) continue;
+    if (round) {
+      out.push(ellipsePoints(x, y, half, half, DRAWN));
+      continue;
+    }
+    // the dash's piece of the line, and a band along it, each of its
+    // points moved out both ways along the normal between its neighbours
+    const piece = [x, y];
+    for (let i = edge + 1; i < n && at[i] < from + dash - 1e-6; i += 1) {
+      // the dash may start on a point of the line
+      if (at[i] > from + 1e-6) piece.push(line[2 * i], line[2 * i + 1]);
+    }
+    piece.push(...place(Math.min(from + dash, total)));
+    const m = piece.length / 2;
+    const one: number[] = [];
+    const other: number[] = [];
+    for (let i = 0; i < m; i += 1) {
+      const a = Math.max(0, i - 1);
+      const b = Math.min(m - 1, i + 1);
+      const unit = (p: number, q: number): [number, number] => {
+        const dx = piece[2 * q] - piece[2 * p];
+        const dy = piece[2 * q + 1] - piece[2 * p + 1];
+        const len = Math.hypot(dx, dy);
+        return len > 0 ? [-dy / len, dx / len] : [0, 0];
+      };
+      const [ux, uy] = i === 0 ? unit(0, b) : unit(a, i);
+      const [vx, vy] = i === m - 1 ? [ux, uy] : unit(i, b);
+      // the miter of the two, no further than a square corner's
+      const dot = Math.max(0, ux * vx + uy * vy);
+      const mx = (ux + vx) / (1 + dot);
+      const my = (uy + vy) / (1 + dot);
+      const [px, py] = [piece[2 * i], piece[2 * i + 1]];
+      one.push(px + mx * half, py + my * half);
+      other.unshift(px - mx * half, py - my * half);
+    }
+    out.push(clockwise([...one, ...other]));
+  }
+  return out;
+}
+
 function ellipsePoints(
   cx: number,
   cy: number,
@@ -735,6 +909,9 @@ function arc(
 export function strokeBands(
   polys: readonly (readonly number[])[],
   width: number,
+  /** How far a miter reaches, in halves of the width, before it is a
+   *  bevel. */
+  limit = 4,
 ): number[][] {
   const half = width / 2;
   const out: number[][] = [];
@@ -789,7 +966,7 @@ export function strokeBands(
         // the miter's tip, half / cos of half the turn from the corner
         const reach =
           1 + dot > 1e-9 ? half / Math.sqrt((1 + dot) / 2) : Infinity;
-        if (reach <= 4 * half) {
+        if (reach <= limit * half) {
           const mx = na[0] + nb[0];
           const my = na[1] + nb[1];
           const ml = Math.hypot(mx, my);

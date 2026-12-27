@@ -277,7 +277,11 @@ export function readEffect(
       offsets: [offset],
       declarations,
       easing: easing === 'linear' ? null : easing,
-      ...(composite !== 'replace' ? { composite } : {}),
+      // one that says `replace` keeps it where its effect composites, or the
+      // sample's own would take its place (`compositing`)
+      ...(composite !== 'replace' || timing.composite !== 'replace'
+        ? { composite }
+        : {}),
     });
   }
   return {
@@ -606,7 +610,7 @@ export function sampleScripts(
 /** What a sample says of how it composites (Web Animations 1, 5.4.4): its
  *  effect's composite operation, and the iteration it is in where its
  *  iterations accumulate. Nothing for the default, `replace` both. */
-function compositing(
+export function compositing(
   timing: ScriptTiming,
   iteration: number | undefined,
 ): Pick<Sample, 'composite' | 'accumulateIterations'> {

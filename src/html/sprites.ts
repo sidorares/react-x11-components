@@ -51,9 +51,9 @@ import type { KeyframesRule } from './css/parse.js';
 import type { Cascade } from './css/cascade.js';
 import { colourFilter } from './css/filter.js';
 import type { FilterFunction } from './css/filter.js';
-import { copyStyle, masked, sameValue } from './css/style.js';
+import { drawnShadows, copyStyle, masked, sameValue } from './css/style.js';
 import type { ComputedStyle } from './css/style.js';
-import { transitValue } from './css/timeline.js';
+import { transitSpan, transitValue } from './css/timeline.js';
 import type { AnimationTimeline, Transit } from './css/timeline.js';
 import { matrix4Of, matrixOf, outOfPlane } from './css/transform.js';
 import type { Matrix } from './css/transform.js';
@@ -281,13 +281,16 @@ export function liftOf(
     transform ||= moves;
     const run = runs?.[index];
     // nor one a trigger plays, which may turn it back or hold it at any
-    // time, as a page's script may, nor one the page cancelled
+    // time, as a page's script may, nor one the page cancelled or gave an
+    // effect or a timing of its own, which the longhands do not say
     if (
       !run ||
       run.name !== name ||
       run.hold !== null ||
       run.trig ||
-      run.pageCancelled
+      run.pageCancelled ||
+      run.effect !== undefined ||
+      run.timing
     ) {
       return null;
     }
@@ -345,6 +348,8 @@ export function liftOf(
       // nor one waiting for the paint that first shows it, whose start is
       // not known yet
       if (run.pending) return null;
+      // nor one a page gave an effect, which the document draws
+      if (run.effect !== undefined) return null;
       if (host.now >= run.start + run.duration) continue;
       // A `visibility` that jumps at the end of a delay, as a fade out that
       // hides what it faded says it does (`transition: opacity .4s,
@@ -513,7 +518,7 @@ function clockMoves(
   const transits = host.timeline.transitsOf(el, pseudo);
   if (transits) {
     for (const [, run] of transits) {
-      if (host.now < run.start + run.duration) return true;
+      if (host.now < transitSpan(run)[1]) return true;
     }
   }
   return false;
@@ -539,7 +544,8 @@ function scrollDraws(
   }
   const transits = host.timeline.transitsOf(el, pseudo);
   if (transits) {
-    for (const field of transits.keys()) {
+    for (const [field, run] of transits) {
+      if (run.effect !== undefined) return true;
       if (field !== 'visibility' && !LIFTABLE.has(field)) return true;
     }
   }
@@ -877,8 +883,9 @@ function inkPieces(host: SpriteHost, box: Box): Piece[] | null {
     let top = 0;
     let right = 0;
     let bottom = 0;
-    if (style.boxShadow) {
-      const o = shadowOutsets(style.boxShadow);
+    const shadows = drawnShadows(style.boxShadow);
+    if (shadows) {
+      const o = shadowOutsets(shadows);
       left = o.left;
       top = o.top;
       right = o.right;
@@ -976,7 +983,7 @@ function turningDisc(
   const transits = host.timeline.transitsOf(el, pseudo);
   if (transits) {
     for (const [, run] of transits) {
-      if (host.now < run.start + run.duration) return null;
+      if (host.now < transitSpan(run)[1]) return null;
     }
   }
   const animations = child.style.animations;
@@ -1864,7 +1871,7 @@ export function shadowLiftOf(host: SpriteHost, el: Element): ShadowLift | null {
   const serials: number[] = [];
   for (const [field, run] of transits) {
     // one waiting for its first paint has no start yet
-    if (run.pending) return null;
+    if (run.pending || run.effect !== undefined) return null;
     if (host.now >= run.start + run.duration || !(run.duration > 0)) continue;
     if (field === 'boxShadow') shadows = true;
     // a fade fades the shadows with the box, and a moving origin moves
@@ -2093,9 +2100,14 @@ function sampleShadows(
       }
       const list: SpriteShadowFrame[] = [];
       for (const s of style.boxShadow ?? []) {
-        if (s.inset) return null;
         const color = rgbaOf(inkColor(s.color, style.color));
         if (!color) return null;
+        // one in no colour is kept, or the frames come to lists of other
+        // lengths, but for an inset one, which no layer draws
+        if (s.inset) {
+          if (color[3] === 0) continue;
+          return null;
+        }
         list.push({ x: s.x, y: s.y, blur: s.blur, spread: s.spread, color });
       }
       lists.push(list);

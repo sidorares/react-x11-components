@@ -6,6 +6,7 @@
 // is `background`'s, with SVG's boxes, `no-clip`, an operator and a mode
 // where `background` has an attachment and a colour.
 
+import { lightDarkImage } from './gradient-syntax.js';
 import { backgroundSpecified } from './backgrounds-specified.js';
 import { backgroundImageSpecified } from './image-text.js';
 import { splitCommas, splitValue } from './values.js';
@@ -108,7 +109,7 @@ function readLayer(value: string): Layer | null {
   for (let i = 0; i < words.length;) {
     const w = words[i];
     const lower = w.toLowerCase();
-    if (lower === 'none' || IMAGE.test(w)) {
+    if (lower === 'none' || (IMAGE.test(w) && lightDarkImage(w) !== false)) {
       if (layer.image !== undefined) return null;
       layer.image = lower === 'none' ? 'none' : backgroundImageSpecified(w);
       i += 1;
