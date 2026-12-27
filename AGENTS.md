@@ -6472,7 +6472,11 @@ each styled all of the page again. Six things are load-bearing:
   and not `<Html>`'s** (`takeMade`, `parserInserted`): a mutation record
   a node, and its custom elements connected, from the handler's `addNode`.
   `<Html>` parsed it and restyles for it itself, so none of it goes
-  through `_tell`.
+  through `_tell`. Its records are one batch, which the realm is told of
+  with `__mutated` once they are all queued (`_moHeld`): told of the first
+  as it was queued, with no script running, the observers' microtask ran
+  between two of them. **Anything new the host queues several records for
+  outside an op holds them the same way.**
 - **A frame's document with a script in it is parsed by the view that draws
   it, as a page's is** (`parseInto`, `HtmlSource.readInto`). The page's realm
   reads its markup once, for whether it has a script and so takes a realm of
@@ -9502,6 +9506,10 @@ scroll at a document's load does not yet.
 - **What a thread is told it hears as a task, and a thread keeps no process
   alive.** `PageWorkers`' `background` unrefs a service worker's thread: it has no
   page to answer for it, and held the process 30 seconds past its last client.
+- **A module the map has still runs only where its script may** (`_scriptFrom`'s
+  `mapped`): the policies are asked of the script that names it, a preload's
+  being another request, and one that names an `integrity` the body was not
+  held to has its own fetch, since a policy may have let it through by it.
 - **Whether a worker started is its script's end to say, and its thread's**
   (`started`, `_threadGone`), never an error it reported: one whose queued
   microtask threw as its script ran is registered in every engine, where any
@@ -10793,6 +10801,12 @@ UA sheet names it for. And one is not Chrome's: on a Mac Chrome answers
 `"system-ui"` for `BlinkMacSystemFont`, and a page reads what it wrote, as on
 WebKit. **Anything new that sets `fontFamily` sets `fontFamilyText` too**, or
 a page reads the list before it.
+
+**The registered faces are the app's, and each document's policies are its
+own** (`WebFonts.refuses`): a face another document loaded is ready at once
+only where this one's `font-src` lets its files through, and is else asked for
+again, to be refused and told of. **Anything new that takes a face from the
+registry asks `_refused` first**, in `setFaces` as in `_load`.
 
 **A family's name is read in one place** (`readFamilyName`, `css/parse.ts`),
 whoever asks: a `font-family`, a `font`, a drawing's, a `@font-face`'s and

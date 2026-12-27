@@ -13139,7 +13139,7 @@ export function animatedFields(
   if (color) return [color];
   // an offset property that runs runs in the passive record, an entry at a
   // time (`passive-mix.ts`)
-  if (MIXED_PASSIVE.has(prop)) return ['passive'];
+  if (MIXED_PASSIVE.has(prop) || prop === 'interest-delay') return ['passive'];
   if (MIXED_PASSIVE_INHERITED.has(prop)) return ['passiveInherited'];
   return INHERIT_TARGETS[prop] ?? null;
 }
