@@ -1,6 +1,6 @@
 # HTML drawn into a canvas (design)
 
-Status: **design, nothing built.** The question: a page's script can now ask
+Status: **design; phases 0 to 2 agreed, nothing built yet.** The question: a page's script can now ask
 the browser to draw a piece of the document into a `<canvas>` and read the
 pixels back. Should `<Html scripts>` do it, and how, without handing a page
 something it may not see?
@@ -106,8 +106,8 @@ Four things the proposal does not have, or that are ours:
    `getComputedStyle` answers `Highlight` and `AccentColor` with the palette's.
    Drawing them would therefore reveal little that is new, but the picture is
    the wrong place to widen it. A drawable canvas's content is styled with the
-   fixed colours a page's other-scheme controls have now. Closing
-   `getComputedStyle` as well is a separate question for the user.
+   fixed colours a page's other-scheme controls have now. `getComputedStyle`
+   is closed as well, in a change of its own.
 2. **When the `paint` event comes is a leak too.** Told whenever anything in the
    element repaints, it would say when a frame of another origin changed. So
    what is left out may not cause the event: it is decided by comparing
@@ -253,15 +253,12 @@ If it is left out, nothing breaks that works now: a page that looks for
 `drawElementImage` finds none, as in Firefox and Safari, and we stay some 252
 tests short of the whole, 0.35% of the suite.
 
-## For the user to decide
+## Decided (2026-12-28)
 
-1. **Build phases 0 to 2 now, or wait** until a second browser ships it?
-   Recommended: build them.
-2. **On with scripts, or a switch of its own?** A page gets a new way to read
-   what it shows. Recommended: on, as a browser has it, with a prop that turns it
-   off.
+1. **Phases 0 to 2 are built now.** Phase 3 on waits until HTML has merged the
+   API or a second browser ships it.
+2. **On wherever scripts are**, with a prop that turns it off.
 3. **Stricter than Chrome** in two places: find-in-page marks and the text a link
-   named are left out of the picture. Recommended: yes.
-4. **Should `getComputedStyle` stop telling a page the desktop's colours?** It
-   does today, whatever is decided here. Recommended: yes, as a change of its
-   own.
+   named are left out of the picture.
+4. **`getComputedStyle` stops telling a page the desktop's colours**, as a change
+   of its own.
