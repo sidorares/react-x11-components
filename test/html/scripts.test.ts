@@ -24457,15 +24457,19 @@ test("an element in a frame's document measures from the frame's viewport as the
       'onload = function () { var f = document.getElementById("f"), w = f.contentWindow, d = f.contentDocument;' +
       '  var p = d.getElementById("p"), r = d.getElementById("r"), said = [], base = null;' +
       '  function read() { var range = d.createRange(); range.selectNodeContents(p);' +
-      '    var now = [p.getBoundingClientRect().top, p.getClientRects()[0].top, range.getBoundingClientRect().top,' +
-      '      r.getBoundingClientRect().top, r.getScreenCTM().f].map(Math.round);' +
-      '    base = base || now; said.push(now.map(function (n, i) { return n - base[i]; }).join(" ")); }' +
-      // each once the frame's view has drawn what came before
-      '  var steps = [function () {}, function () { w.scrollTo(0, 150); }, function () { scrollTo(0, 300); }, function () { w.scrollTo(0, 0); }];' +
-      '  function frames(n, go) { if (!n) return go(); requestAnimationFrame(function () { setTimeout(function () { frames(n - 1, go); }); }); }' +
+      '    return [p.getBoundingClientRect().top, p.getClientRects()[0].top, range.getBoundingClientRect().top,' +
+      '      r.getBoundingClientRect().top, r.getScreenCTM().f].map(Math.round); }' +
+      // each read once what came before it is there to be seen: a scroll of
+      // the page is its own to say, since it moves nothing in the frame
+      '  var steps = [[function () {}, function (n) { return n[0] === 200; }],' +
+      '    [function () { w.scrollTo(0, 150); }, function (n) { return n[0] === 50; }],' +
+      '    [function () { scrollTo(0, 300); }, function () { return scrollY === 300; }],' +
+      '    [function () { w.scrollTo(0, 0); }, function (n) { return n[0] === 200; }]];' +
       '  (function next() { var step = steps.shift();' +
-      '    if (!step) { document.getElementById("out").textContent = said.join("|") + "|" + base[0]; return; }' +
-      '    frames(3, function () { step(); frames(3, function () { read(); next(); }); }); })(); };' +
+      '    if (!step) { document.getElementById("out").textContent = said.join("|"); return; }' +
+      '    step[0](); (function look() { var now = read();' +
+      '      if (!step[1](now)) return setTimeout(look, 5);' +
+      '      base = base || now; said.push(now.map(function (n, i) { return n - base[i]; }).join(" ")); next(); })(); })(); };' +
       '</script></body>',
     {
       'tall.html':
@@ -24497,7 +24501,7 @@ test("an element in a frame's document measures from the frame's viewport as the
       (t) => t !== '',
       6000,
     ),
-    '0 0 0 0 0|-150 -150 -150 -150 -150|-150 -150 -150 -150 -150|0 0 0 0 0|200',
+    '0 0 0 0 0|-150 -150 -150 -150 -150|-150 -150 -150 -150 -150|0 0 0 0 0',
     logs.join('\n'),
   );
 });
