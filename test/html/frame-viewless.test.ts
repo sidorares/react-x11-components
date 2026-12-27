@@ -7,12 +7,13 @@
 // `offsetTop` in it at once.
 import { afterEach, test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanup } from 'react-x11/test';
+import { cleanup, waitFor } from 'react-x11/test';
+import type { DrawnNode } from 'react-x11';
 
 import { HtmlViewNode } from '../../src/html/node.js';
 import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { scriptedPage } from './harness.js';
+import { boxOf, scriptedPage } from './harness.js';
 import { mulberry32 } from '../mulberry32.js';
 
 afterEach(cleanup);
@@ -119,24 +120,39 @@ test("a vh in a frame's document is of the frame, and so is a query on its heigh
   // taken for 600 (WPT's mathml lengths-vi-vb-units)
   const page = await scriptedPage(
     '<script>' +
-      'onload = async () => {' +
-      '  await new Promise((go) => setTimeout(go, 50));' +
+      'onload = () => {' +
       '  const f = document.createElement("iframe");' +
       '  f.style.cssText = "border: 0; width: 300px; height: 150px";' +
       '  document.body.append(f);' +
       '  f.contentDocument.body.innerHTML = "<style>@media (max-height: 200px)' +
-      ' { p { color: rgb(1, 2, 3) } }</style><p style=\\"width: 10vh; height: 10vmax\\">";' +
+      ' { p { color: rgb(1, 2, 3) } }</style><p id=\\"p\\" style=\\"width: 10vh; height: 10vmax\\">";' +
       '  const p = f.contentDocument.querySelector("p");' +
-      '  const read = () => [p.offsetWidth, p.offsetHeight,' +
-      '    f.contentWindow.getComputedStyle(p).color, f.contentWindow.innerHeight];' +
-      '  const was = read();' +
-      '  await new Promise((go) => setTimeout(go, 400));' +
-      '  console.log("heights " + JSON.stringify([was, read()]));' +
+      '  console.log("heights " + JSON.stringify([p.offsetWidth, p.offsetHeight,' +
+      '    f.contentWindow.getComputedStyle(p).color, f.contentWindow.innerHeight]));' +
       '};' +
       '</script>',
   );
-  const as = [15, 30, 'rgb(1, 2, 3)', 150];
-  assert.deepStrictEqual(JSON.parse(await page.until('heights')), [as, as]);
+  assert.deepStrictEqual(JSON.parse(await page.until('heights')), [
+    15,
+    30,
+    'rgb(1, 2, 3)',
+    150,
+  ]);
+  // and the frame's own view, once it is mounted, lays it out so
+  const views = () => {
+    const found: HtmlViewNode[] = [];
+    const walk = (n: DrawnNode) => {
+      if (n instanceof HtmlViewNode) found.push(n);
+      for (const kid of n.children) walk(kid as DrawnNode);
+    };
+    walk(page.result.windowNode as unknown as DrawnNode);
+    return found;
+  };
+  await waitFor(() => {
+    assert.strictEqual(views().length, 2, 'the frame has its view');
+    const box = boxOf(views()[1], 'p');
+    assert.deepStrictEqual([box.width, box.height], [15, 30]);
+  });
   page.result.unmount();
 });
 
