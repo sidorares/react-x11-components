@@ -3810,7 +3810,7 @@ A selection from one tree into another — a shadow tree and the document, or tw
 `caretPositionFromPoint` and `caretRangeFromPoint` answer where a press at the point would put the caret, from what is hit there first (CSSOM View 6): in a text field its own text, an offset into what it shows where its widget is mounted, and 0 for `caretRangeFromPoint`, as Firefox has both; a media element's place in its parent; a canvas, and what an inline drawing draws but its text, at 0; and the text nearest the point otherwise.
 A position in a shadow tree is its host's place in the host's parent, but where the tree holds one of the `shadowRoots` the page names, and a document with no window has no viewport to answer from, and answers null.
 `elementFromPoint` and `elementsFromPoint` take a point of the asked document's viewport: a frame's document's is the frame's, hit-tested in the view that draws it, and a document no frame shows, or one with no root element, answers null and an empty list.
-The corner a page reads of a box's rect is a point in the box.
+The corner a page reads of a box's rect is a point in the box, its right and bottom are not, and a shape of a drawing or an image map holds its whole outline.
 `modify()` moves or extends the focus by a
 character or a word through the text the document draws, past white space
 it collapses and on from one element's text into the next's, as an arrow
@@ -11134,8 +11134,8 @@ has its header row at the left with the rows under it.
 - `font-palette` (a keyword or a palette's name) and `@font-palette-values`
   (`base-palette`, `override-colors`, by family, in layers and under
   `@media`): the colours a colour font's `COLR` version 0 glyphs are painted
-  in, where the text engine draws them, as ntk does from 8.32. A
-  `palette-mix()`, which two palettes run through in an animation, is read
+  in, where the text engine draws them, as ntk does from 8.32, each character
+  in the palette of the family it is drawn from. A `palette-mix()`, which two palettes run through in an animation, is read
   back and painted in the font's first palette
 - `text-align` (with `justify`: a line but a paragraph's last, or one a forced
   break ends, is widened at its spaces to fill its box — by the text engine
@@ -11188,6 +11188,8 @@ has its header row at the left with the rows under it.
   since spacing is in addition to kerning, while the text of an element with
   its own `letter-spacing` is shaped apart from its neighbours, as a browser
   shapes it (on ntk's engine; CoreText drops a spaced glyph's pairs)
+- text shaped across text nodes and elements as one, but for across an inline
+  box's margin, border or padding
 - no `letter-spacing` in a word of a script whose letters join, Arabic among
   them (CSS Text 4, 8.2.1), which a gap would break; the text around it is
   spaced
