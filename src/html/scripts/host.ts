@@ -473,6 +473,7 @@ import {
 import type { Bridge, Primitive } from './dom.js';
 import { PageCrypto, keySecrets } from './subtle.js';
 import { PageCodecs } from './codecs.js';
+import type { CodecRelay } from './codecs.js';
 import { PageImageDecoders } from './image-decoding.js';
 import {
   LiveRange,
@@ -1946,6 +1947,10 @@ export interface HostSeams {
     name: string,
     message: string,
   ): void;
+  /** An op of a video codec that is the platform's, where this realm's
+   *  process has none: a worker's, whose page's process does it
+   *  (`codecs.ts`) and tells `codecSaid`. */
+  codec?(op: CodecRelay): void;
   userAgent: string;
   language: string;
   /** `navigator.globalPrivacyControl`. */
@@ -28736,8 +28741,13 @@ export class DomHost {
    *  document's. */
   private _codecs(): PageCodecs {
     return (this._codecsHeld ??= new PageCodecs((id, kind, said) => {
-      if (!this._disposed) this.entries?.call('__codec', [id, kind, said]);
-    }));
+      this.codecSaid(id, kind, said);
+    }, this._seams.codec));
+  }
+  /** What a codec came to, told to the realm: this process's, or a worker's
+   *  page's process's (`HostSeams.codec`). */
+  codecSaid(id: number, kind: string, said: unknown): void {
+    if (!this._disposed) this.entries?.call('__codec', [id, kind, said]);
   }
   private _crypto: PageCrypto | null = null;
   /** The host's half of `crypto.subtle`, made as it is first asked for: what

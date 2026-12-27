@@ -47,6 +47,8 @@ import type { HtmlWebTransport } from '../transport.js';
 import { TransportRelay } from './transport-relay.js';
 import type { TransportAsk, TransportTell } from './transport-relay.js';
 import { SocketRelay } from './socket-relay.js';
+import { PageCodecs } from './codecs.js';
+import type { CodecRelay } from './codecs.js';
 import { MLRelay, mlInit } from './ml-relay.js';
 import type { MLAsk, MLInit, MLTell } from './ml-relay.js';
 import type { HtmlWebNN } from '../webnn.js';
@@ -279,6 +281,8 @@ export type FromWorker =
       message: string;
       memory?: Beside;
     }
+  /** An op of a codec of the platform's, which is the page process's. */
+  | { kind: 'codec'; op: CodecRelay }
   | TransportAsk
   | SocketAsk
   | MLAsk
@@ -299,6 +303,8 @@ export type ToWorker =
   | { kind: 'notification'; id: number; told: string }
   /** A pressure source's state, for one of the worker's connections. */
   | { kind: 'pressure'; id: number; state: string; time: number }
+  /** What a codec of the platform's came to (`CodecRelay`). */
+  | { kind: 'codec'; id: number; said: string; what: unknown }
   /** What another channel of the worker's channel's posted. */
   | { kind: 'bc'; id: number; message: string; memory?: Beside }
   | {
@@ -457,6 +463,8 @@ interface Running {
   lockClients: Map<string, string>;
   /** Its `BroadcastChannel`s, closed as its thread ends. */
   channels: Map<number, { key: string; end: ChannelEnd }>;
+  /** The platform's codecs the worker has open. */
+  codecs: PageCodecs | null;
   nested: {
     workers: PageWorkers;
     ids: Map<number, number>;
@@ -860,6 +868,7 @@ export class PageWorkers implements PageWorkersLike {
       nested: null,
       lockClients: new Map(),
       channels: new Map(),
+      codecs: null,
     };
     this._running.set(id, running);
     if (index) {
@@ -1165,6 +1174,7 @@ export class PageWorkers implements PageWorkersLike {
     running.transports?.dispose();
     running.sockets?.dispose();
     running.ml?.dispose();
+    running.codecs?.dispose();
     for (const shown of running.shown.values()) closeNotification(shown);
     for (const stop of running.pressure.values()) stop();
     running.pressure.clear();
@@ -1827,6 +1837,19 @@ export class PageWorkers implements PageWorkersLike {
       case 'bc':
         this._broadcast(id, running, m);
         return;
+      case 'codec': {
+        running.codecs ??= new PageCodecs((codec, said, what) => {
+          if (this._running.get(id) !== running) return;
+          running.thread.postMessage({
+            kind: 'codec',
+            id: codec,
+            said,
+            what,
+          } satisfies ToWorker);
+        });
+        running.codecs.op(...m.op);
+        return;
+      }
       case 'abort':
         running.fetches.get(m.id)?.abort();
         running.fetches.delete(m.id);
