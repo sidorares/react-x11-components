@@ -1363,9 +1363,10 @@ test("a frame's document written with open, write and close tells the frame load
       'f.onload = function () {' +
       '  loads += 1; r.push(f.contentDocument.body.innerHTML);' +
       '  if (loads === 1) {' +
-      // a second round, on a frame that has loaded, tells it again
-      '    var d = f.contentDocument; d.open(); d.write("<i>second</i>"); d.close();' +
-      '    r.push("wrote");' +
+      // a second round, on a frame that has loaded, tells it again: from
+      // the listener itself it is muted (HTML 8.4.2)
+      '    setTimeout(function () { var d = f.contentDocument; d.open(); d.write("<i>second</i>"); d.close();' +
+      '    r.push("wrote"); }, 0);' +
       '  } else setTimeout(function () {' +
       '    r.push(loads); document.getElementById("out").textContent = r.join("|");' +
       '  }, 20);' +
@@ -1750,6 +1751,58 @@ test('a frame taken out and held by nothing keeps nothing of its realm', async (
   assert.equal(kept.deref() ? 'held' : 'gone', 'gone', logs.join('\n'));
 });
 
+test('the frames a page takes out are collected at the next collection, whatever they ran', async () => {
+  // what V8 keeps in its compilation cache it keeps across collections, and
+  // Node keeps each script's and module's `import()` callback, and a module's
+  // object, for as long: that held the realm of every frame a page ever took
+  // out, and Speedometer's later iterations spent most of their time
+  // collecting around them
+  v8.setFlagsFromString('--expose-gc');
+  const gc = vm.runInNewContext('gc') as () => void;
+  const realms = () => v8.getHeapStatistics().number_of_native_contexts;
+  gc();
+  const before = realms();
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><div id="d"></div><script>' +
+      'var pages = ["c.html", "m.html", "w.html"], n = 0;' +
+      'function next() {' +
+      '  if (n === 18) { document.getElementById("out").textContent = "done"; return; }' +
+      '  var f = document.createElement("iframe");' +
+      '  f.onload = function () {' +
+      '    setTimeout(function () { f.remove(); next(); }, 50);' +
+      '  };' +
+      '  f.src = pages[n++ % 3];' +
+      '  document.getElementById("d").appendChild(f);' +
+      '}' +
+      'next();' +
+      '</script>',
+    {
+      'c.html':
+        '<script>var kept = 1; setTimeout(function () {}, 1e6);</script>',
+      'm.html': '<script type="module">window.kept = 1;</script>',
+      // a worklet's scope, a context with a callback of its own, whose
+      // module, served as no script, does not come
+      'w.html':
+        '<script>new OfflineAudioContext(1, 128, 44100).audioWorklet' +
+        '.addModule("w.js");</script>',
+      'w.js': '',
+    },
+  );
+  const out = () => text('page', 'out');
+  assert.equal(
+    await until(out, (t) => t === 'done', 20_000),
+    'done',
+    logs.join('\n'),
+  );
+  for (let i = 0; i < 2; i++) {
+    await settle(20);
+    gc();
+  }
+  // the page's own realm and the watchdog's, and none of the frames'
+  const left = realms() - before;
+  assert.ok(left < 5, `${left} realms left of the 18 frames taken out`);
+});
+
 test("a frame's initial about:blank keeps its URL once the frame goes on to another document", async () => {
   // a document's URL is its own (WPT's the-window-object/Window-document)
   const { text, logs } = await hostedFrames(
@@ -1859,6 +1912,33 @@ test("a History member called on a same-origin frame's History acts in the frame
       (t) => t !== '',
     ),
     '#x||2|2',
+    logs.join('\n'),
+  );
+});
+
+test("an animation runs on the document timeline of a same-origin frame's realm, and answers with it", async () => {
+  // WPT's web-animations/timing-model/timelines/sibling-iframe-timeline: the
+  // frame's is of another realm's class, and was no timeline here
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><div id="t" style="height: 10px">t</div><iframe id="f" src="f.html"></iframe><script>' +
+      'f.onload = function () {' +
+      '  var there = f.contentWindow.document.timeline, r = [there === document.timeline];' +
+      '  var a = t.animate({ opacity: [1, 0] }, { duration: 1000, timeline: there });' +
+      '  r.push(a.timeline === there);' +
+      '  a.ready.then(function () {' +
+      '    r.push(a.playState, Math.abs(there.currentTime - a.startTime) < 500);' +
+      '    a.timeline = null; r.push(a.timeline); a.timeline = there; r.push(a.timeline === there);' +
+      '    try { new Animation(null, {}); } catch (e) { r.push(e.name); }' +
+      '    out.textContent = r.join(); }); };' +
+      '</script>',
+    { 'f.html': '<script>var x = 1;</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'false,true,running,true,,true,TypeError',
     logs.join('\n'),
   );
 });
@@ -4808,8 +4888,12 @@ test(
       },
     );
     const upAtSpare: number[] = [];
-    t.mock.method(Worker.prototype, 'unref', function () {
+    // unref'd all the same, or the spare holds this process for its half
+    // minute
+    const { unref } = Worker.prototype;
+    t.mock.method(Worker.prototype, 'unref', function (this: Worker) {
       upAtSpare.push(up);
+      unref.call(this);
     });
     for (let i = 0; i < 3; i += 1) start(`postMessage("w${i}");`);
     await until(() => said.posted === 3);
@@ -5616,6 +5700,28 @@ test('a worker’s global inherits from its own interface and WorkerGlobalScope�
   );
 });
 
+test("a strict script in a worker puts its own scheduler, performance and origin in place of the global's", async () => {
+  // Web IDL's `[Replaceable]` (WPT's scheduler-replaceable in a worker): the
+  // global inherits them, and a strict write to one was a ReferenceError
+  const probe =
+    '"use strict"; var r = [typeof scheduler.postTask, Object.hasOwn(self, "scheduler")];' +
+    'scheduler = "a"; performance = "b"; origin = "c";' +
+    'r.push(scheduler, performance, origin, Object.hasOwn(self, "scheduler"));' +
+    'delete self.scheduler; r.push(typeof scheduler.postTask); postMessage(r.join());';
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      `var w = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(probe)}], { type: "application/javascript" })));` +
+      'w.onmessage = function (e) { document.getElementById("out").textContent = e.data; };' +
+      'w.onerror = function (e) { document.getElementById("out").textContent = e.message; };' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 20000),
+    'function,false,a,b,c,true,function',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a worker reads a blob URL its page made, by fetch, XHR and importScripts, and a data: URL's worker, of no origin, reads none", async () => {
   // WPT's SharedWorker_blobUrl and dedicated-worker-blob-url: the blob URL
   // store is the agent's, and a worker had only its own realm's
@@ -6309,6 +6415,79 @@ test('timers run, and a cleared one does not', async () => {
   );
 });
 
+test("a timer's string is at no file in a stack, and at the page's address to onerror", async () => {
+  // the stack as Chrome writes it, and WPT's runtime-error-in-setTimeout and
+  // compile-error-in-setTimeout, which Firefox and Safari pass
+  const doc = await hosted(
+    '<!doctype html><p id="out"></p><script>var all = [];' +
+      'function say(what) { all.push(what); if (all.length === 4) document.getElementById("out").textContent = all.join("|"); }' +
+      'onerror = function (m, f, l, c) { say([m, f, l, c].join()); return true; };' +
+      'setTimeout("say(new Error().stack.split(String.fromCharCode(10))[1].trim())", 0);' +
+      'setTimeout("throw new Error(\'x\')", 5);' +
+      'setTimeout("var 1", 10);' +
+      'setTimeout("setTimeout(\'say(new Error().stack.split(String.fromCharCode(10))[1].trim())\', 5)", 10);' +
+      '</script>',
+  );
+  await settled(doc, 'out', (text) => text !== '');
+  const [stack, threw, syntax, nested] = doc.text('out').split('|');
+  assert.match(stack, /^at (?:\S+ \()?<anonymous>:1:\d+\)?$/);
+  assert.ok(threw.startsWith(`Uncaught Error: x,${PAGE},1,`), threw);
+  assert.ok(syntax.startsWith('Uncaught SyntaxError: '), syntax);
+  assert.ok(syntax.includes(`,${PAGE},1,`), syntax);
+  assert.match(nested, /^at (?:\S+ \()?<anonymous>:1:\d+\)?$/);
+});
+
+test('a string handed to a timer is run as the script that set it, whose base URL and nonce its import() has', async () => {
+  // HTML 8.6, the timer initialization steps, step 9: the initiating
+  // script's. WPT's dynamic-import/string-compilation-*
+  const value = (name: string) => `export const name = '${name}';`;
+  const timed =
+    'setTimeout("import(\'./v.js\').then((m) => told(m.name), (e) => told(e.name))");';
+  const doc = await hosted(
+    '<!doctype html><html><head>' +
+      '<meta http-equiv="content-security-policy" content="script-src \'nonce-n\' \'unsafe-eval\'">' +
+      '<base href="lib/"></head><body><p id="out"></p>' +
+      '<script nonce="n">' +
+      'window.all = [];' +
+      'window.told = (name) => { all.push(name); if (all.length === 6) ' +
+      "document.getElementById('out').textContent = all.sort().join(' '); };" +
+      "document.querySelector('base').href = 'https://example.test/other/';" +
+      // a global of its own, and an error the page's
+      'setTimeout("let mine = 1; var ours = 2;");' +
+      // one a string sets has that string's script too
+      'setTimeout(\'setTimeout("import(`./v.js`).then((m) => told(m.name + 2), (e) => told(e.name))")\');' +
+      // and a function's is the script it is in, whichever calls it: the two
+      // are on one line of the page
+      'window.later = () => ' +
+      "setTimeout('import(`./v.js`).then((m) => told(m.name + 3), (e) => told(e.name))');" +
+      'setTimeout("told(mine + ours + \' \' + window.ours)");' +
+      timed +
+      '</script>' +
+      '<script nonce="n">later();</script>' +
+      '<script nonce="n" src="https://example.test/dir/far/loader.js"></script>' +
+      '<script nonce="n" type="module" src="https://example.test/dir/mod/m.js"></script>',
+    {
+      scripts: {
+        'https://example.test/dir/lib/v.js': value('lib'),
+        'https://example.test/dir/far/loader.js': {
+          text: timed,
+          url: 'https://example.test/dir/landed/loader.js',
+        },
+        'https://example.test/dir/landed/v.js': value('landed'),
+        'https://example.test/dir/mod/m.js': timed,
+        'https://example.test/dir/mod/v.js': value('module'),
+        'https://example.test/other/v.js': value('other'),
+      },
+    },
+  );
+  await settled(doc, 'out', (text) => text !== '');
+  assert.equal(
+    doc.text('out'),
+    '3 2 landed lib lib2 lib3 module',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a timer's callback has the window for its this, strict or not, and nothing it writes through this changes the timer", async () => {
   // HTML 8.6: the timer initialization steps invoke the callback with the
   // global's WindowProxy as its this, which a strict callback is handed
@@ -6397,6 +6576,71 @@ test('fetch is the page’s own origin’s, and answers as the network does', as
       ],
     ],
   );
+});
+
+// a body that has all arrived is held by its response alone, so one a page
+// never reads goes with it: held by the page's runtime for good, a page that
+// polled and read only the status grew without end
+test("a fetch's body a page never reads is let go with its response", async () => {
+  v8.setFlagsFromString('--expose-gc');
+  const gc = vm.runInNewContext('gc') as () => void;
+  const collect = async () => {
+    gc();
+    await settle(20);
+    gc();
+    await settle(20);
+    return process.memoryUsage().arrayBuffers;
+  };
+  await hosted('<p>x</p>');
+  const before = await collect();
+  const size = 4 << 20;
+  const doc = await hosted(
+    '<p id="out"></p><script>var n = 0;' +
+      "for (var i = 0; i < 8; i++) fetch('body' + i).then(function () {" +
+      " document.getElementById('out').textContent = ++n; });</script>",
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [],
+        body: '',
+        chunks: (async function* () {
+          yield new Uint8Array(size);
+        })(),
+      }),
+    },
+  );
+  await settled(doc, 'out', (n) => n === '8');
+  await settle(100);
+  const held = (await collect()) - before;
+  assert.ok(held < 4 * size, `${held >> 20} MB still held`);
+});
+
+test('an abort errors a body that has all arrived and is not yet read', async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>var c = new AbortController();' +
+      "fetch('body', { signal: c.signal }).then(function (r) {" +
+      ' setTimeout(function () { c.abort(); r.text().then(' +
+      "function () { document.getElementById('out').textContent = 'read'; }," +
+      "function (e) { document.getElementById('out').textContent = e.name; });" +
+      ' }, 50); });</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [],
+        body: '',
+        chunks: (async function* () {
+          yield new TextEncoder().encode('all of it');
+        })(),
+      }),
+    },
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'AbortError');
 });
 
 test("fetch's URL is parsed in UTF-8, whatever the document's encoding", async () => {
@@ -6620,6 +6864,46 @@ test('another origin answers a page where CORS lets it: simple requests, preflig
         "Access to fetch at 'https://api.example.test/closed' from origin 'https://example.test' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header",
       ),
     ),
+    doc.logs.join('\n'),
+  );
+});
+
+test('a script the parser met is prepared once the observers have heard of it, an async one among them', async () => {
+  // HTML 13.2.6.4.8: a microtask checkpoint comes before "prepare the script
+  // element" (WPT's microtask_before_prepare_the_script_element-01)
+  const doc = await hosted(
+    '<!doctype html><body><p id=out></p><script>var ran = [];' +
+      'new MutationObserver(function (list) { list.forEach(function (r) { r.addedNodes.forEach(function (n) {' +
+      '  if (n.tagName === "SCRIPT") n.setAttribute("type", "text/plain"); }); }); })' +
+      '.observe(document.body, { childList: true, subtree: true });' +
+      'onload = function () { setTimeout(function () { document.getElementById("out").textContent = "ran " + ran; }, 50); };</script>' +
+      '<script>ran.push("classic");</script><script type="module">ran.push("module");</script>' +
+      '<script src="a.js" async></script><script src="d.js" defer></script></body>',
+    {
+      scripts: {
+        [new URL('a.js', PAGE).href]: 'ran.push("async");',
+        [new URL('d.js', PAGE).href]: 'ran.push("defer");',
+      },
+    },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'ran ',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a value an external script throws uncaught is reported at that script, at the line it starts', async () => {
+  // WPT's script-element/data-url: no runtime says where a `throw 1` was
+  const doc = await hosted(
+    '<p id=out></p><script>var got = []; onerror = function (m, url, line, col, e) { got.push([m, url.split("/").pop(), line, col, typeof e]);' +
+      ' document.getElementById("out").textContent = got.join("|"); };</script>' +
+      '<script src="t.js"></script>',
+    { scripts: { [new URL('t.js', PAGE).href]: 'throw 1' } },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'Uncaught 1,t.js,1,1,number',
     doc.logs.join('\n'),
   );
 });
@@ -8268,6 +8552,44 @@ test("a classic script's import() is fetched under its fetch options, its nonce 
   assert.equal(doc.text('out'), 'v eval', doc.logs.join('\n'));
 });
 
+test('one text two documents compile, or two scripts of one, is each its own: its import() is no other document’s, nor resolved against another’s URL', async () => {
+  // V8 keeps a compiled `eval` and `Function` by its text, across contexts.
+  // WPT's dynamic-import/code-cache-base-url and code-cache-nonce
+  const compiled =
+    'for (const make of [() => Function("return import(\'./v.js\')")(),' +
+    ' () => (0, eval)("import(\'./v.js\')"),' +
+    ' () => (async () => {}).constructor("return import(\'./v.js\')")()])' +
+    ' window.all.push(make().then((m) => m.name, (e) => e.name));';
+  const value = (name: string) =>
+    `window.ranIn = document.title; export const name = '${name}';`;
+  for (const title of ['first', 'second']) {
+    const doc = await hosted(
+      `<title>${title}</title><p id="out"></p>` +
+        '<script>window.all = [];</script>' +
+        '<script src="https://example.test/dir/alpha/s.js"></script>' +
+        '<script src="https://example.test/dir/beta/s.js"></script>' +
+        '<script>Promise.all(window.all).then((names) => {' +
+        "document.getElementById('out').textContent = window.ranIn + ' ' + names.join(' '); });" +
+        '</script>',
+      {
+        scripts: {
+          'https://example.test/dir/alpha/s.js': compiled,
+          'https://example.test/dir/beta/s.js': compiled,
+          'https://example.test/dir/alpha/v.js': value(`${title}-alpha`),
+          'https://example.test/dir/beta/v.js': value(`${title}-beta`),
+        },
+      },
+    );
+    await settled(doc, 'out', (text) => text !== '');
+    assert.equal(
+      doc.text('out'),
+      `${title} ${Array(3).fill(`${title}-alpha`).join(' ')} ${Array(3).fill(`${title}-beta`).join(' ')}`,
+      doc.logs.join('\n'),
+    );
+    cleanup();
+  }
+});
+
 test("an import map's keys are URLs as specifiers are, and a key mapped to nothing or a step above a prefix is an error no other map is asked past", async () => {
   const doc = await hosted(
     '<p id="out"></p>' +
@@ -9451,6 +9773,35 @@ test("XMLSerializer declares each namespace once, generates a prefix for an attr
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     '<root xmlns="urn:bar"><outer xmlns=""><inner>v</inner></outer></root>|<root xmlns:ns1="uri1" ns1:attr1="v1"/>|<root xmlns:p1="u1"><child xmlns:p2="u1"><p2:child2/></child></root>',
+    doc.logs.join('\n'),
+  );
+});
+
+test("an option selected by its select equals one that is not, and keeps its attribute's say", async () => {
+  // DOM 4.4, "equals", is of attributes, not of selectedness (WPT's
+  // sethtml-tree-construction)
+  const doc = await hosted(
+    '<p id=out></p><select id=s><option>a</option><option>b</option></select><script>' +
+      'var s = document.getElementById("s"), o = document.createElement("option"); o.textContent = "b";' +
+      's.selectedIndex = 1; var r = [s.options[1].isEqualNode(o)]; o.setAttribute("selected", ""); r.push(s.options[1].isEqualNode(o));' +
+      'document.getElementById("out").textContent = r.join();' +
+      '</script>',
+  );
+  assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), 'true,false');
+});
+
+test('XMLSerializer writes an attribute whose prefix is bound to no namespace with the name it was set by', async () => {
+  // WPT's send-entity-body-document-bogus: no `ns1` is made up for it
+  const doc = await hosted(
+    '<p id=out></p><script>' +
+      'var d = document.implementation.createDocument(null, null, null);' +
+      'd.appendChild(d.createElement("test:test")); d.documentElement.setAttribute("test:test", "gee");' +
+      'document.getElementById("out").textContent = new XMLSerializer().serializeToString(d);' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '<test:test test:test="gee"/>',
     doc.logs.join('\n'),
   );
 });
@@ -11165,7 +11516,8 @@ test("a MediaSource's members answer as Chrome's do, and SourceBuffer takes only
     0,
     false,
     false,
-    false,
+    // a dedicated worker has one
+    true,
     "TypeError: Failed to execute 'isTypeSupported' on 'MediaSource': 1 argument required, but only 0 present.",
     "TypeError: Failed to execute 'addSourceBuffer' on 'MediaSource': The type provided is empty",
     "TypeError: Failed to execute 'addSourceBuffer' on 'MediaSource': 1 argument required, but only 0 present.",
@@ -11276,7 +11628,7 @@ test('a MediaSource opens on one element at a time, again once it is closed, and
       '    r.push("x error", x.error.code, gone.readyState);' +
       '    document.getElementById("out").textContent = JSON.stringify(r);' +
       '  });' +
-      '  var u = URL.createObjectURL(gone); x.src = u; URL.revokeObjectURL(u);' +
+      '  var u = URL.createObjectURL(gone); URL.revokeObjectURL(u); x.src = u;' +
       '}' +
       '</script>',
     { network: true },
@@ -11297,19 +11649,22 @@ test('a MediaSource opens on one element at a time, again once it is closed, and
   ]);
 });
 
-test("a worker's global has no MediaSource, as canConstructInDedicatedWorker says", async () => {
+test("a dedicated worker's global has MediaSource, as canConstructInDedicatedWorker says, and a shared one's has none", async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
-      'var src = "postMessage([typeof MediaSource, typeof SourceBuffer, typeof SourceBufferList].join())";' +
-      'var w = new Worker(URL.createObjectURL(new Blob([src], { type: "application/javascript" })));' +
-      'w.onmessage = function (e) {' +
-      '  document.getElementById("out").textContent =' +
-      '    MediaSource.canConstructInDedicatedWorker + "|" + e.data; };' +
+      'var said = "[typeof MediaSource, typeof SourceBuffer, typeof SourceBufferList].join()", r = [];' +
+      'function url(src) { return URL.createObjectURL(new Blob([src], { type: "application/javascript" })); }' +
+      'function heard(at) { return function (e) { r[at] = e.data; if (r[0] && r[1])' +
+      '  document.getElementById("out").textContent = [MediaSource.canConstructInDedicatedWorker].concat(r).join("|"); }; }' +
+      'var w = new Worker(url("postMessage(" + said + ")"));' +
+      'w.onmessage = heard(0);' +
+      'var s = new SharedWorker(url("onconnect = function (e) { e.ports[0].postMessage(" + said + ") }"));' +
+      's.port.onmessage = heard(1);' +
       '</script>',
   );
   assert.equal(
     await settled(doc, 'out', (t) => t !== '', 15000),
-    'false|undefined,undefined,undefined',
+    'true|function,function,function|undefined,undefined,undefined',
     doc.logs.join('\n'),
   );
 });
@@ -13051,11 +13406,13 @@ test("upgrade() upgrades its own registry's elements, and a copy of no registry 
   assert.strictEqual(doc.text('out'), 'false|true||true', doc.logs.join('\n'));
 });
 
-test("an adopted element takes its parent's effective global registry, none in a root that keeps none or a scoped one", async () => {
-  // DOM 4.5, "adopt": an element of no registry, or of another document's
-  // global one, takes its parent's registry where that is global and none
-  // where it is scoped or null, so what is in a root that keeps none stays
-  // in none (WPT's custom-elements/registries/scoped-registry-append)
+test("an adopted element of no registry takes its parent's effective global one, none in a root that keeps none or a scoped one, and one of a global registry its new document's", async () => {
+  // DOM 4.5, "adopt": an element of no registry takes its parent's where
+  // that is global and none where it is scoped or null, so what is in a root
+  // that keeps none stays in none, and one of another document's global one
+  // takes its new document's whatever root it is in (WPT's
+  // custom-elements/registries/scoped-registry-append and
+  // adoption-global-registry)
   const doc = await hosted(
     '<p id="out"></p>' +
       '<template id="t"><div id="h"><template shadowrootmode="open" shadowrootclonable shadowrootcustomelementregistry><x-a><x-a></x-a></x-a></template></div></template>' +
@@ -13069,14 +13426,15 @@ test("an adopted element takes its parent's effective global registry, none in a
       'new CustomElementRegistry().initialize(root);' +
       'root.append(document.createElement("y-a", { customElementRegistry: null }), document.createElement("y-b"));' +
       'into.append(c);' +
-      'r.push(root.querySelector("y-a").customElementRegistry, root.querySelector("y-b").customElementRegistry);' +
+      'r.push(root.querySelector("y-a").customElementRegistry, root.querySelector("y-b").customElementRegistry === f.contentWindow.customElements);' +
       'c = t.content.cloneNode(true).firstElementChild; c.append(document.createElement("z-a"));' +
       'into.append(c);' +
       'r.push(c.querySelector("z-a").customElementRegistry === f.contentWindow.customElements);' +
+      'var gone = f.contentDocument, had = f.contentWindow.customElements; f.remove(); r.push(gone.customElementRegistry === had);' +
       "document.getElementById('out').textContent = r.join('|');" +
       '</script>',
   );
-  assert.strictEqual(doc.text('out'), '||||true', doc.logs.join('\n'));
+  assert.strictEqual(doc.text('out'), '|||true|true|true', doc.logs.join('\n'));
 });
 
 test('an adopted element keeps the registry it took from its parent as it was adopted, wherever it is moved after', async () => {
@@ -15116,6 +15474,26 @@ test('a page’s selector matches what a :has() holds as the document’s, as it
   );
 });
 
+test(':scope asked of a document is its root element, and an element with no parent is an nth-child(n)', async () => {
+  // WPT's selectors/scope-selector and child-indexed-pseudo-class
+  const doc = await hosted(
+    '<div id="a"><b></b></div><p id="out"></p><script>' +
+      'var said = [], f = document.createDocumentFragment(), d = document.createElement("div");' +
+      'said.push(document.querySelector(":scope") === document.documentElement, document.querySelectorAll(":scope > body, :scope #a").length);' +
+      'f.append(d);' +
+      'said.push(String(f.querySelector(":scope")), f.querySelectorAll(":scope > div").length);' +
+      '[":nth-child(n)", ":nth-last-child( n + 1 )", ":nth-of-type(+n)", ":nth-last-of-type(n-3)", ":nth-child(2n)", ":not(:nth-child(n))"].forEach(function (s) {' +
+      '  said.push([document.documentElement, document.createElement("i"), d].map(function (e) { return e.matches(s) ? 1 : 0; }).join("")); });' +
+      'document.getElementById("out").textContent = said.join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true 2 null 0 111 111 111 111 000 000',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a selector compiled apart from a :has() has the scope of the query it is in', async () => {
   const doc = await hosted(
     '<section id="w"><div class="p" id="t"></div><div class="a"></div></section>' +
@@ -15945,6 +16323,21 @@ test('Tab goes on from where the focus was, once what had it is taken out, disab
   assert.equal(await after('w.remove()'), 'c', 'its parent removed');
   assert.equal(await after('b.disabled = true'), 'c', 'disabled');
   assert.equal(await after('b.blur()'), 'c', 'blurred');
+  // a `focus()` of what takes none, which WebDriver's Element Send Keys runs
+  // of the body, leaves the keys the document's (WPT's user-action-pseudo-
+  // classes-in-has): once a stop held the focus, Tab started again at the
+  // window's first
+  await act(() => doc.run('make(); b.focus()'));
+  await settle();
+  await act(() => doc.run('b.remove(); document.body.focus()'));
+  await settle();
+  await userEvent.tab();
+  await settle();
+  assert.equal(
+    doc.handle.activeElement?.attribs.id,
+    'c',
+    'removed, and the body asked to take the focus',
+  );
 });
 
 test('Tab straight after a script put a focusable element in goes to it, before the layout that would report it', async () => {
@@ -16303,6 +16696,24 @@ test("a control the parser makes in an open element a script moved out of its fo
   assert.equal(doc.text('out'), 'false true 1 true 0', doc.logs.join('\n'));
 });
 
+test('a modal dialog takes the focus as it shows whatever around it is inert, and only its own inert keeps it from it', async () => {
+  // HTML 6.3.2: a modal dialog escapes the `inert` of what is around it
+  // (WPT's inert-with-modal-dialog-003)
+  const doc = await hosted(
+    `<div id="w" inert><dialog id="d"><input id="i"></dialog></div><p id="out"></p>
+     <script>
+       const d = document.getElementById('d'), r = [];
+       const at = () => { r.push(document.activeElement.id || document.activeElement.localName); document.activeElement.blur(); };
+       d.showModal(); at(); d.close();
+       d.inert = true; d.showModal(); at(); d.close();
+       d.inert = false; d.show(); at(); d.close();
+       document.getElementById('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), 'i body body', doc.logs.join('\n'));
+});
+
 test('a link that cannot navigate is not followed: an <area> in no document, and either in a document with no browsing context', async () => {
   // HTML 7.4.2.2, "follow the hyperlink", step 1 (WPT's
   // activation-behavior.window): an <a> in no document still goes. Every
@@ -16499,6 +16910,27 @@ test('interest-delay is a shorthand of its start and its end, as a style keeps t
   );
 });
 
+test('an interest-delay-start and -end compute to seconds, and run between two times, never under nothing', async () => {
+  // WPT's interestfor-css-properties.tentative
+  const doc = await hosted(
+    `<style>@keyframes d { from { interest-delay: 1s } to { interest-delay: 2000ms 3s } }
+       .d { animation: d 100s linear paused }</style>
+     <p id="out"></p><div id="a" style="interest-delay: 123ms normal"></div>
+     <div id="b" class="d" style="animation-delay: -50s"></div>
+     <div id="c" class="d" style="animation-delay: -50s; animation-timing-function: cubic-bezier(0, -9, 0, -9)"></div>
+     <script>
+       const read = (id) => { const s = getComputedStyle(document.getElementById(id)); return s.interestDelayStart + ',' + s.interestDelayEnd; };
+       document.getElementById('out').textContent = ['a', 'b', 'c'].map(read).join('|');
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    '0.123s,normal|1.5s,2s|0s,0s',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a window's document is referred by what sent the window there, and a tab opened noreferrer by nothing", async () => {
   // HTML 7.4.2.2 and Referrer Policy 3, 8.3: the document that sent it, under
   // its policy, an origin alone across origins. A tab's document read none
@@ -16524,6 +16956,62 @@ test("a window's document is referred by what sent the window there, and a tab o
   assert.deepEqual(
     doc.tabs.map((t) => t?.referrer ?? null),
     [PAGE, null],
+  );
+});
+
+test("MathML's <a> has the members of a link, each a TypeError off an element, and is written as an object", async () => {
+  // WPT's mathml/idlharness: `href` is no stringifier there, as it is of an
+  // HTML <a>, and a member read off the prototype asked the host for no node
+  const doc = await hosted(
+    `<math><a id="m" href="b" target="t"></a></math><p id="out"></p>
+     <script>
+       const m = document.getElementById('m');
+       const kind = Object.getPrototypeOf(m);
+       const thrown = (run) => { try { return String(run()); } catch (e) { return e.name; } };
+       m.rel = 'noopener';
+       document.getElementById('out').textContent = [
+         m.href, m.target, m.getAttribute('rel'), String(m),
+         thrown(() => kind.href), thrown(() => kind.target),
+         thrown(() => { kind.href = 'c'; }),
+         thrown(() => Object.getOwnPropertyDescriptor(kind, 'rel').get.call({})),
+         Object.getOwnPropertyDescriptor(kind, 'href').get.name,
+         Object.getOwnPropertyDescriptor(kind, 'href').set.name,
+       ].join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    'https://example.test/dir/b t noopener [object MathMLAnchorElement]' +
+      ' TypeError TypeError TypeError TypeError get href set href',
+    doc.logs.join('\n'),
+  );
+});
+
+test("a link a script clicks opens a tab under the link's own referrer policy", async () => {
+  // HTML 4.6.4 and 7.4.2.2 (WPT's mathml/relations/html5-tree/a-rel-policy):
+  // `rel=noreferrer` was dropped on the way to the host
+  const doc = await hosted(
+    `<a target="_blank" href="${PAGE}?a"></a>
+     <a target="_blank" rel="noreferrer" href="${PAGE}?b"></a>
+     <a target="_blank" rel="noopener opener noreferrer" href="${PAGE}?c"></a>
+     <a target="_blank" referrerpolicy="origin" href="${PAGE}?d"></a>
+     <a target="_blank" referrerpolicy="no-referrer" href="${PAGE}?e"></a>
+     <script>
+       document.querySelectorAll('a').forEach(function (a) { a.click(); });
+     </script>`,
+  );
+  await settle();
+  assert.deepEqual(
+    doc.tabs.map((t) => [t?.referrer ?? null, t?.referrerPolicy]),
+    [
+      [PAGE, ''],
+      [null, ''],
+      [null, ''],
+      [PAGE, 'origin'],
+      [null, ''],
+    ],
+    doc.logs.join('\n'),
   );
 });
 
@@ -16671,6 +17159,78 @@ test("a select's selectedcontent holds a copy of what its selected option holds"
   assert.equal(
     doc.text('out'),
     '<b>one</b>|true|two|1|true|two|three|one',
+    doc.logs.join('\n'),
+  );
+});
+
+test("a click on interactive content in a label is that content's, and one beside it is still the label's", async () => {
+  // HTML 4.10.4 (WPT's clicking-interactive-content): a click on a select, a
+  // details or a link beside the label's button clicked the button too
+  const doc = await hosted(
+    `<p id="out"></p><label id="l"><button id="b" type="button"></button><i id="i">text</i></label>
+     <script>
+       const label = document.getElementById('l');
+       let clicked = 0;
+       document.getElementById('b').addEventListener('click', () => { clicked += 1; });
+       const on = (html) => {
+         const box = document.createElement('div');
+         box.innerHTML = html;
+         label.appendChild(box);
+         clicked = 0;
+         const el = box.firstElementChild;
+         el.click();
+         const inner = document.createElement('span');
+         el.appendChild(inner);
+         inner.click();
+         box.remove();
+         return clicked;
+       };
+       document.getElementById('out').textContent = [
+         '<select></select>', '<details></details>', '<label>x</label>', '<input>',
+         '<img usemap="">', '<iframe></iframe>', '<video controls></video>',
+         '<img>', '<b>x</b>',
+       ].map(on).join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), '0 0 0 0 0 0 0 2 2', doc.logs.join('\n'));
+});
+
+test("the custom elements a selectedcontent's copies hold run their reactions before what selected the option returns", async () => {
+  // WPT's selectedcontent-custom-element-reactions: they waited for a later
+  // change to the tree, and the old copy's went first
+  const doc = await hosted(
+    `<p id="out"></p>
+     <form id="f"><select id="s"><button><selectedcontent></selectedcontent></button>
+       <option><x-log>zero</x-log></option><option id="one"><x-log>one</x-log></option></select></form>
+     <script>
+       let log = [];
+       customElements.define('x-log', class extends HTMLElement {
+         constructor() { super(); log.push('new ' + this.textContent); }
+         connectedCallback() { log.push('in ' + this.textContent); }
+         disconnectedCallback() { log.push('out ' + this.textContent); }
+       });
+       const s = document.getElementById('s');
+       const r = [];
+       const after = (change) => { log = []; change(); r.push(log.join(',')); };
+       after(() => { s.selectedIndex = 1; });
+       after(() => { s.options[0].selected = true; });
+       after(() => { s.selectedIndex = 1; });
+       after(() => { document.getElementById('f').reset(); });
+       after(() => { s.options[0].remove(); });
+       setTimeout(() => {
+         r.push(log.join(','));
+         document.getElementById('out').textContent = r.join('|');
+       }, 0);
+     </script>`,
+  );
+  await settled(doc, 'out', (text) => text !== '');
+  const one = 'new one,in one,out zero';
+  const zero = 'new zero,in zero,out one';
+  assert.equal(
+    doc.text('out'),
+    // a removal's copy waits for the end of the task
+    [one, zero, one, zero, 'out zero', `out zero,${one}`].join('|'),
     doc.logs.join('\n'),
   );
 });
@@ -20698,8 +21258,9 @@ test('Selection.modify moves through the text the document draws, from one node 
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
     // `abc`, `XYZ` and `def` are one word: nothing in the text parts them;
-    // and after the `a` is 4 into `\n  abc`
-    'XYZ:1|XYZ:2|def ghi:3|Zdef|abc:0|abc:4',
+    // and before the `a` is 3 into `\n  abc`, past what collapses, as Chrome
+    // answers it
+    'XYZ:1|XYZ:2|def ghi:3|Zdef|abc:3|abc:4',
     doc.logs.join('\n'),
   );
 });
@@ -25625,6 +26186,10 @@ metric(
            out.heard = heard;
            const bad = new FontFace('Bad', 'not a source');
            out.bad = [bad.status, await bad.loaded.catch((e) => e.name)];
+           // every source of a format that is none, as WPT's
+           // format-specifiers-variations has it
+           const other = new FontFace('Other', 'url(brand.ttf) format("wof")');
+           out.other = await other.load().catch((e) => e.name);
            const worse = new FontFace('Worse', 'url(a.ttf)', { weight: 'heavy' });
            out.worse = await worse.loaded.catch((e) => e.name);
            const junk = new FontFace('Junk', new Uint8Array([1, 2, 3]));
@@ -25667,6 +26232,7 @@ metric(
       checked: true,
       heard: [],
       bad: ['error', 'SyntaxError'],
+      other: 'SyntaxError',
       worse: 'SyntaxError',
       // bytes that are no font are a `SyntaxError`, a URL's a `NetworkError`
       // (CSS Font Loading 3, 2.1.1; WPT's fontface-invalid-arraybuffer)
@@ -27949,6 +28515,40 @@ metric(
     await settle(40);
     assert.equal(await differing(doc, 't1', 'r1'), 0, 'cut by the glyphs');
     assert.equal(await differing(doc, 't2', 'r2'), 0, 'whole where none');
+    assert.notEqual(await differing(doc, 't1', 't2'), 0, 'the two differ');
+  },
+);
+
+metric(
+  "a highlight's underline goes under the text where the element's does: on a vertical line, and where text-underline-position says so",
+  async () => {
+    // WPT's custom-highlight-logical-metrics-002, whose reference is the
+    // element's own underline
+    const doc = await hosted(
+      '<style>body { margin: 0; font: 20px/40px sans-serif }' +
+        ' p { margin: 0 }' +
+        ' ::highlight(lines), .r { text-decoration: underline #008000 2px }' +
+        ' .far::highlight(lines), .r.far { text-underline-offset: 6px }' +
+        ' .v { writing-mode: vertical-lr; height: 100px }' +
+        ' .u { text-underline-position: under }</style>' +
+        '<p id="t1" class="v">one two</p><p id="r1" class="v r">one two</p>' +
+        '<p id="t2" class="v far">one two</p>' +
+        '<p id="r2" class="v r far">one two</p>' +
+        '<p id="t3" class="u">one two</p><p id="r3" class="u r">one two</p>' +
+        '<p id="out"></p><script>' +
+        'var h = new Highlight();' +
+        'for (var id of ["t1", "t2", "t3"]) {' +
+        '  var r = new Range(); var p = document.getElementById(id);' +
+        '  r.setStart(p.firstChild, 0); r.setEnd(p.firstChild, 7); h.add(r); }' +
+        'CSS.highlights.set("lines", h);' +
+        'document.getElementById("out").textContent = "set";' +
+        '</script>',
+    );
+    await settled(doc, 'out', (t) => t === 'set');
+    await settle(40);
+    assert.equal(await differing(doc, 't1', 'r1'), 0, 'vertical');
+    assert.equal(await differing(doc, 't2', 'r2'), 0, 'as far from it');
+    assert.equal(await differing(doc, 't3', 'r3'), 0, 'under');
     assert.notEqual(await differing(doc, 't1', 't2'), 0, 'the two differ');
   },
 );
@@ -30502,6 +31102,28 @@ test('getAnimations() lists a CSS transition under way as a CSSTransition, befor
   );
 });
 
+test("baseline-shift computes its lengths, so an animation of it in em runs and follows its element's font", async () => {
+  // WPT's web-animations/responsive/baselineShift
+  const doc = await hosted(
+    '<p id="d" style="font-size: 10px">x</p><p id="out"></p><script>' +
+      'var d = document.getElementById("d"), r = [];' +
+      'var read = function () { r.push(getComputedStyle(d).baselineShift); };' +
+      'd.style.baselineShift = "2em"; read();' +
+      'd.style.baselineShift = "super"; read();' +
+      'd.style.baselineShift = "50%"; read();' +
+      'var a = d.animate([{ baselineShift: "3em" }, { baselineShift: "5em" }], 10);' +
+      'a.pause(); a.currentTime = 5; read();' +
+      'd.style.fontSize = "20px"; read();' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '20px|super|50%|40px|80px',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a page that seeks an animation or a transition of an element reads what its box takes as the seek has it', async () => {
   // A read takes an inset or a size from the element's box, where layout
   // put it (`_usedBox`), and a seek of the element's own animation was laid
@@ -31141,6 +31763,31 @@ test('a paused animation is drawn where its time is set, and runs on from there 
   assert.ok(Math.abs(sought - 0.932) < 1e-3, `sought ${sought}`);
 });
 
+test("a keyframe's composite replaces its effect's, a replace as much as an add", async () => {
+  // Web Animations 1, 5.4.4, and WPT's
+  // web-animations/animation-model/combining-effects/effect-composition
+  const doc = await hosted(
+    '<p id="d" style="margin-left: 10px">x</p><p id="out"></p><script>' +
+      'var d = document.getElementById("d"), r = [];' +
+      'var half = function (frames, options, later) {' +
+      '  var a = d.animate(frames, options); if (later) a.effect.composite = later;' +
+      '  a.currentTime = 50; r.push(getComputedStyle(d).marginLeft); a.cancel(); };' +
+      'var own = function (first) { return [{ marginLeft: "10px", composite: first }, { marginLeft: "20px" }]; };' +
+      '["add", "accumulate"].forEach(function (composite) {' +
+      '  half(own("replace"), { duration: 100, composite: composite });' +
+      '  half(own("replace"), 100, composite);' +
+      '  half(own("auto"), { duration: 100, composite: composite });' +
+      '  half(own(composite), 100); });' +
+      'document.getElementById("out").textContent = r.join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '20px 20px 25px 20px 20px 20px 25px 20px',
+    doc.logs.join('\n'),
+  );
+});
+
 test("an animation's delay, iterations, direction and easing are drawn as Web Animations times them, and a delay is waited out", async (t) => {
   const clock = holdClock(t, animationClock);
   const doc = await hosted(
@@ -31197,6 +31844,36 @@ test('a cancelled animation leaves the element its own style, and one finished w
     (await drawnUntil(doc, 'c', (s) => s.opacity === 0.2)).opacity,
     0.2,
     'cancelled',
+  );
+});
+
+test('an animation given to an element in no document runs once the element is in one, from where it has come to', async () => {
+  // WPT's web-animations/animation-model/keyframe-effects/
+  // effect-value-context, reparenting
+  const doc = await hosted(
+    '<div id="a" style="font-size: 10px"></div><div id="b" style="font-size: 20px"></div>' +
+      '<p id="out"></p><script>' +
+      'var r = [], $ = function (i) { return document.getElementById(i); };' +
+      'var read = function (el) { r.push(getComputedStyle(el).marginLeft); };' +
+      'var frames = [{ marginLeft: "10em" }, { marginLeft: "20em" }];' +
+      'onload = async function () {' +
+      '  var box = document.createElement("div"), el = document.createElement("div"); box.append(el);' +
+      '  var held = el.animate(frames, 1000); held.pause(); await held.ready; held.currentTime = 500;' +
+      '  $("a").append(box); read(el); $("b").append(box); read(el);' +
+      // one that plays is where its own time says
+      '  var on = document.createElement("div"), a = on.animate(frames, 1e6);' +
+      '  a.currentTime = 5e5; await new Promise(function (ok) { setTimeout(ok, 30); });' +
+      '  $("a").append(on); r.push(Math.round(parseFloat(getComputedStyle(on).marginLeft)));' +
+      // and one cancelled while it was out does nothing
+      '  var off = document.createElement("div"), c = off.animate(frames, 1e6); c.cancel();' +
+      '  $("a").append(off); read(off);' +
+      '  $("out").textContent = r.join("|"); };' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '150px|300px|150|0px',
+    doc.logs.join('\n'),
   );
 });
 
@@ -33996,6 +34673,125 @@ test("a frame in a realm of its own is one with the page's history too: its push
   );
 });
 
+test("a frame's document its onload writes is told no load of its own, so the handler that wrote it does not run again", async () => {
+  // HTML 8.4.2, "document open steps", and 4.8.5: the mute iframe load flag
+  // (WPT's trusted-types/inheriting-csp-for-local-schemes wrote without end)
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="p.html"></iframe><p id="out"></p><p id="later"></p><script>' +
+      'var f = document.getElementById("f"), n = 0;' +
+      'function write(t) { var d = f.contentDocument; d.open(); d.write("<p id=t>" + t + "</p><script>parent.ran = " + n + ";<\\/script>"); d.close(); }' +
+      'f.onload = function () { n++; if (n < 5) write("w" + n); };' +
+      'onload = function () { setTimeout(function () {' +
+      '  document.getElementById("out").textContent = n + "," + window.ran + "," + f.contentDocument.getElementById("t").textContent;' +
+      '  f.onload = function () { document.getElementById("later").textContent = "heard"; }; write("again");' +
+      '}, 200); };' +
+      '</script>',
+    { 'p.html': '<!doctype html><p>p</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    '1,1,w1',
+    logs.join('\n'),
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'later'),
+      (t) => t !== '',
+      8000,
+    ),
+    'heard',
+  );
+});
+
+test("a frame's document written as its frame hears its load is told no second, and one written past it is, as Chrome tells them", async () => {
+  // read off Chrome: a frame a script puts in hears its `about:blank`'s load
+  // inside that call, so what a promise writes comes after it, where one that
+  // loaded a page hears it from a task, whose promises run inside the event.
+  // A second load is waited for however long a slow machine takes over it,
+  // and only one that is not to come is given up on by the clock
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'function run(src, how) { return new Promise(function (done) {' +
+      '  var f = document.createElement("iframe"), n = 0; if (src) f.src = src;' +
+      '  function write() { var d = f.contentDocument; d.open(); d.write("<p>w</p><script>var x;<\\/script>"); d.close(); }' +
+      '  f.onload = function () { if (++n > 1) return done(n);' +
+      '    if (how === "sync") write(); else if (how === "promise") Promise.resolve().then(write); else setTimeout(write, 0);' +
+      '    if (how === "sync" || (src && how === "promise")) setTimeout(function () { done(n); }, 2000); };' +
+      '  document.body.appendChild(f); }); }' +
+      'var all = []; ["", "p.html"].forEach(function (src) { ["sync", "promise", "timer"].forEach(function (how) { all.push(run(src, how)); }); });' +
+      'Promise.all(all).then(function (r) { document.getElementById("out").textContent = r.join(); });' +
+      '</script>',
+    { 'p.html': '<!doctype html><p>p</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      30000,
+    ),
+    '1,2,2,1,1,2',
+    logs.join('\n'),
+  );
+});
+
+test("a frame's document its onload writes, written again before that load is due, tells the second", async () => {
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="p.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f"), n = 0;' +
+      'function write(t) { var d = f.contentDocument; d.open(); d.write("<p id=t>" + t + "</p><script>var x;<\\/script>"); d.close(); }' +
+      'f.onload = function () { n++; if (n === 1) { write("one"); setTimeout(function () { write("two"); }, 0); }' +
+      '  else document.getElementById("out").textContent = n + f.contentDocument.getElementById("t").textContent; };' +
+      '</script>',
+    { 'p.html': '<!doctype html><p>p</p><script>var own;</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    '2two',
+    logs.join('\n'),
+  );
+});
+
+test("a link a frame's own realm follows is one step of the page's history, however soon the document it comes to is in", async () => {
+  // the frame's step was told to the page a task later, and an answer that
+  // came first was taken for a step of its own, where an earlier pushState
+  // had been told
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="p.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f"), before = history.length;' +
+      'f.onload = function () {' +
+      '  if (!/q\\.html$/.test(f.contentWindow.location.href)) return;' +
+      '  setTimeout(function () {' +
+      '    document.getElementById("out").textContent = before + "," + history.length;' +
+      '  }, 100);' +
+      '};' +
+      '</script>',
+    {
+      'p.html':
+        '<!doctype html><body><a href="q.html">q</a><script>history.pushState(null, "", "p2.html");' +
+        'onload = function () { setTimeout(function () { document.querySelector("a").click(); }, 100); };' +
+        '</script>',
+      'q.html': '<!doctype html><p>q</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    '1,3',
+    logs.join('\n'),
+  );
+});
+
 test("a step a frame in a realm of its own takes in its document, a fragment or a pushState, is counted by the page's history.length at once", async () => {
   // HTML 7.4.2.3.3, "finalize a same-document navigation": the step is the
   // traversable's as the frame takes it, where the page read the length
@@ -34202,6 +34998,72 @@ test("a frame's push clears the page's forward entries, each disposed, and the p
     ),
     '0,0,4|0,1,2|2|1|AbortError|1|0|1,1,3',
     logs.join('\n'),
+  );
+});
+
+test("a frame's location.replace() to a document with a script keeps its forward entries", async () => {
+  // WPT's entries-after-cross-document-replace-with-forward-entries
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="a.html"></iframe><p id="out"></p><script>' +
+      'var r = [], f = document.getElementById("f");' +
+      'function n() { return f.contentWindow.navigation; }' +
+      'function went(go) { return new Promise(function (done) {' +
+      '  f.onload = function () { setTimeout(done, 0); }; go(); }); }' +
+      'function said() { r.push(n().entries().map(function (e) { return e.url.split("/").pop(); }).join(",") + " " + n().currentEntry.index + " " + history.length); }' +
+      'window.onload = function () { setTimeout(async function () {' +
+      '  await went(function () { f.contentWindow.location = "b.html"; });' +
+      '  await went(function () { f.contentWindow.location = "c.html"; });' +
+      '  await went(function () { n().back(); });' +
+      '  said();' +
+      '  await went(function () { f.contentWindow.location.replace("d.html"); });' +
+      '  said();' +
+      '  await went(function () { n().forward(); });' +
+      '  said();' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '}, 0); };' +
+      '</script>',
+    {
+      'a.html': '<!doctype html><p>a</p>',
+      'b.html': '<!doctype html><p>b</p>',
+      'c.html': '<!doctype html><p>c</p>',
+      'd.html': '<!doctype html><p>d</p><script>var d = 1;</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    'a.html,b.html,c.html 1 3|a.html,d.html,c.html 1 3|a.html,d.html,c.html 2 3',
+    logs.join('\n'),
+  );
+});
+
+test("what a script run at a frame's window declares is that window's, and not the page's", async () => {
+  // WPT's opening-the-input-stream/tasks and multiple-globals: run in a
+  // function, a `var` and a function were gone, and a name only assigned the
+  // page's
+  const doc = await hosted(
+    '<!doctype html><p id="out"></p><iframe id="f"></iframe><script>' +
+      'var r = [], w = document.getElementById("f").contentWindow;' +
+      'window.shared = "page";' +
+      'r.push(w.eval("var a = 1; function go() { return a + b; } b = 2; ({ c, d } = { c: 3, d: 4 }); window === self && a + b"));' +
+      'r.push([w.a, w.b, w.c, w.d, w.go()].join(","), typeof a, typeof b, typeof go);' +
+      'r.push(w.eval("a = 5; var a; go()"), w.a);' +
+      'r.push(w.eval("\'use strict\'; typeof window.document"));' +
+      'r.push(w.eval("shared"), w.locationbar instanceof w.BarProp);' +
+      'var s = w.document.createElement("script");' +
+      's.text = "function said() { return kept + document.URL; } var kept = 7;";' +
+      'w.document.body.append(s);' +
+      'r.push(w.said(), w.kept, typeof said);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '3|1,2,3,4,3|undefined|undefined|undefined|7|5|object|page|true|7about:blank|7|undefined',
+    doc.logs.join('\n'),
   );
 });
 
@@ -35266,12 +36128,14 @@ test("a frame's about:blank a script wrote a script into runs it in a realm of i
       'var f = document.createElement("iframe");' +
       'var r = [];' +
       'addEventListener("message", function (e) { r.push(e.data); document.getElementById("out").textContent = r.join("|"); });' +
-      'f.onload = function () {' +
+      // from a promise, as the harness awaits the load: written in the
+      // listener itself, HTML mutes the load that follows
+      'new Promise(function (go) { f.onload = go; }).then(function () {' +
       '  f.onload = function () { r.push("written"); f.contentWindow.postMessage("ping", "*"); };' +
       '  f.contentDocument.open(); f.contentDocument.write(' +
       JSON.stringify(written).replace(/<\//g, '<\\/') +
       '); f.contentDocument.close();' +
-      '};' +
+      '});' +
       'document.body.appendChild(f);' +
       '</script>',
     {},
@@ -35281,6 +36145,45 @@ test("a frame's about:blank a script wrote a script into runs it in a realm of i
     (t) => t.includes('ping'),
   );
   assert.equal(page, 'written|ping,number,true,true', logs.join('\n'));
+});
+
+test('what a script put inside the block the adoption agency moves takes it in no circle: the block is dropped, through a shadow root and a template too', async () => {
+  // WPT's adoption-agency-reparenting-*-cycle, whose tree held itself and
+  // ran every walk of it out of stack
+  const cases: Record<string, string> = {
+    plain: 'fb.appendChild(ca)',
+    inner: 'fb.appendChild(ca)',
+    shadow:
+      'var h = document.createElement("span"), r = h.attachShadow({ mode: "open" }); fb.appendChild(h); r.appendChild(ca)',
+    template:
+      'var t = document.createElement("template"); fb.appendChild(t); t.content.appendChild(ca)',
+  };
+  const files: Record<string, string> = {};
+  for (const [name, move] of Object.entries(cases)) {
+    files[`${name}.html`] =
+      `<!doctype html><body><div id=ca><b>${name === 'inner' ? '<i>' : ''}<p id=fb><script>` +
+      'var fb = document.getElementById("fb"), ca = document.getElementById("ca");' +
+      `document.body.appendChild(fb); ${move};</script></b></div>` +
+      `<script>parent.say("${name}", [document.body.contains(fb), fb.parentNode === null, ca.contains(fb)].join())</script>`;
+  }
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var said = [];' +
+      'function say(name, what) { said.push(name + " " + what);' +
+      '  if (said.length === 4) document.getElementById("out").textContent = said.sort().join("|"); }</script>' +
+      Object.keys(files)
+        .map((f) => `<iframe src="${f}"></iframe>`)
+        .join(''),
+    files,
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    'inner false,false,false|plain false,true,false|shadow false,true,false|template false,true,false',
+    logs.join('\n'),
+  );
 });
 
 test("a frame's document is parsed as its scripts run: one sees what came before it, and a handler of its element writes at the insertion point", async () => {
@@ -35785,9 +36688,10 @@ test('scrollIntoView in a frame goes on through what scrolls around it, in a rea
   assert.equal(page, '300|300|205|205|0', logs.join('\n'));
 });
 
-test("an SVG document's fragment scrolls that document and nothing around its frame, where a page's in a frame scrolls both", async () => {
+test("an SVG document's fragment in a frame scrolls neither that document nor what is around the frame, where a page's scrolls both", async () => {
   // svgwg#1219, as browsers have it (WPT's
-  // embedded-svg-document-fragment-does-not-scroll-parent)
+  // embedded-svg-document-fragment-does-not-scroll-parent and
+  // -svg-document)
   const scrolled: number[][] = [];
   const at = { scrollX: 0, scrollY: 0 };
   const { logs } = await hostedFrames(
@@ -35795,7 +36699,9 @@ test("an SVG document's fragment scrolls that document and nothing around its fr
       ' iframe { display: block; border: 5px solid; width: 200px; height: 80px }</style>' +
       '<div class="gap"></div><iframe id="svg" src="mark.svg#g"></iframe>' +
       '<div class="gap"></div><iframe id="plain" src="plain.html#t"></iframe>' +
-      '<div class="gap"></div>',
+      '<div class="gap"></div><script>var n = 0, t = setInterval(function () {' +
+      ' if (!(frames[1].scrollY > 0) && ++n < 60) return; clearInterval(t);' +
+      ' console.log("in " + frames[0].scrollY + " " + (frames[1].scrollY > 0)); }, 20);</script>',
     {
       'mark.svg':
         '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="900"><rect id="g" y="700" width="9" height="9"/></svg>',
@@ -35830,6 +36736,11 @@ test("an SVG document's fragment scrolls that document and nothing around its fr
   await settle(100);
   // the second frame's content box at the top, and the first's never
   assert.deepEqual(scrolled, [[0, 2095]], logs.join('\n'));
+  await until(
+    () => logs.join('\n'),
+    (t) => t.includes('log: in'),
+  );
+  assert.ok(logs.includes('log: in 0 true'), logs.join('\n'));
 });
 
 test('a scriptless frame is scrolled to its fragment, its scroll-margin taken off, after the page hears its load', async () => {

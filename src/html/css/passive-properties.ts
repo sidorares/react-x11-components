@@ -16,6 +16,7 @@ import { parseMathFactor, parseMathNumberWith } from './calc.js';
 import { AUTO, parseLength } from './values.js';
 import type { Len, UnitContext } from './values.js';
 import { mathAngle } from './math.js';
+import { fontPaletteComputed, fontPaletteText } from './palette-mix.js';
 import { parseAngle } from './transform.js';
 import { basicShapeSpecified, shapeOutsideSpecified } from './shape-outside.js';
 
@@ -345,12 +346,27 @@ const LENGTH_UNIT =
 
 /** A length, a percentage where `percent`, or a unitless zero as `0px`;
  *  a math function as written. */
+/** Whether a text that starts as a function ends where that one does:
+ *  `calc(2em), 0` is a function and more. */
+const isOneFunction = (text: string): boolean => {
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === '(') depth += 1;
+    else if (text[i] === ')' && (depth -= 1) === 0) {
+      return i === text.length - 1;
+    }
+  }
+  return false;
+};
+
 const lengthOf = (
   token: string,
   percent: boolean,
   nonNegative = false,
 ): string | null => {
-  if (/^(?:calc|min|max|clamp)\(/i.test(token)) return token;
+  if (/^(?:calc|min|max|clamp)\(/i.test(token)) {
+    return isOneFunction(token) ? token : null;
+  }
   const m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)$/i.exec(
     token,
   );
@@ -626,16 +642,19 @@ function rangeWeight(w: string, lengths?: (t: string) => number | null) {
   return f === null ? null : f * 100;
 }
 
+/** A percentage as `rangeWeight` reads one, its lengths the element's. */
+function percentIn(w: string, ctx: UnitContext): number | null {
+  return rangeWeight(w, (token) => {
+    const len = parseLength(token, ctx);
+    return typeof len === 'number' ? len / ctx.scale : null;
+  });
+}
+
 /** What a `dynamic-range-limit` computes to: its weights, each keyword's
  *  share of the whole, a keyword alone where it has all of it, and a mix of
  *  those with any share in the order `RANGE_LIMITS` has them. */
 function rangeLimitComputed(taken: string, ctx: UnitContext): string {
-  const read = rangeLimit(taken, (w) =>
-    rangeWeight(w, (token) => {
-      const len = parseLength(token, ctx);
-      return typeof len === 'number' ? len / ctx.scale : null;
-    }),
-  );
+  const read = rangeLimit(taken, (w) => percentIn(w, ctx));
   if (!read) return taken;
   const kept = RANGE_LIMITS.map((name, i) => ({
     name,
@@ -672,11 +691,17 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // which baseline an inline-level box sits on (CSS Inline 3, 4.1):
     // read by an atomic's own baseline (`ownBaseline` in layout/inline.ts)
     'baseline-source': own('auto', keyword('auto', 'first', 'last')),
-    'baseline-shift': own('0px', (v) => {
-      const w = v.trim().toLowerCase();
-      if (/^(?:sub|super|baseline|top|center|bottom)$/.test(w)) return w;
-      return lengthOf(w, true);
-    }),
+    'baseline-shift': {
+      ...own('0px', (v) => {
+        const w = v.trim().toLowerCase();
+        if (/^(?:sub|super|baseline|top|center|bottom)$/.test(w)) return w;
+        return lengthOf(w, true);
+      }),
+      computed: (v: string, ctx: UnitContext) =>
+        /^(?:sub|super|baseline|top|center|bottom)$/.test(v)
+          ? v
+          : lengthComputed(v, ctx),
+    },
     // read by the columns as well, for a forced break (`forces` in
     // layout/multicol.ts): a change of one is a change of the style, which
     // lays the columns out again as any other does
@@ -726,11 +751,11 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // 3.1.2): read by the element view as it works out the active one
     // (`noteScrollMarkers`)
     'scroll-target-group': own('none', keyword('none', 'auto')),
-    'font-palette': inherited('normal', (v) => {
-      const w = v.trim();
-      if (/^(?:normal|light|dark)$/i.test(w)) return w.toLowerCase();
-      return /^--[\w-]+$/.test(w) ? w : null;
-    }),
+    'font-palette': {
+      ...inherited('normal', fontPaletteText),
+      computed: (v: string, ctx: UnitContext) =>
+        fontPaletteComputed(v, (math) => percentIn(math, ctx)),
+    },
     'font-synthesis-weight': inherited('auto', keyword('auto', 'none')),
     'font-synthesis-style': inherited(
       'auto',
@@ -777,8 +802,14 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     'math-shift': inherited('normal', keyword('normal', 'compact')),
     // how long an interest invoker waits (HTML's interest invokers,
     // tentative): `normal` or a time, nothing negative
-    'interest-delay-start': own('normal', interestDelayTake),
-    'interest-delay-end': own('normal', interestDelayTake),
+    'interest-delay-start': {
+      ...own('normal', interestDelayTake),
+      computed: interestDelayComputed,
+    },
+    'interest-delay-end': {
+      ...own('normal', interestDelayTake),
+      computed: interestDelayComputed,
+    },
     'offset-anchor': {
       ...own('auto', (v) =>
         /^auto$/i.test(v.trim()) ? 'auto' : positionOrdered(v),
@@ -952,7 +983,9 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
           .join(' ') || 'filled'
       );
     }),
-    'text-emphasis-position': inherited('over right', (v) => {
+    // CSS Text Decoration 4, 3.5, whose initial value is `auto`: over the
+    // text, and under it where it is Chinese set across (`emphasisOf`)
+    'text-emphasis-position': inherited('auto', (v) => {
       const words = wordsOf(v);
       if (words.length === 1 && words[0] === 'auto') return 'auto';
       const side = words.find((w) => w === 'over' || w === 'under');
@@ -1081,6 +1114,13 @@ function interestDelayTake(value: string): string | null {
   if (/^normal$/i.test(v)) return 'normal';
   const m = /^\+?(\d*\.?\d+(?:e[+-]?\d+)?)(s|ms)$/i.exec(v);
   return m ? `${m[1]}${m[2].toLowerCase()}` : null;
+}
+
+/** An `interest-delay-start` or `-end` as it computes: a time in seconds. */
+function interestDelayComputed(value: string): string {
+  const m = /^(.*[\d.])ms$/.exec(value);
+  const seconds = m ? Number(m[1]) / 1000 : Number(value.slice(0, -1));
+  return value === 'normal' ? value : `${Number(seconds.toFixed(6))}s`;
 }
 
 /** `interest-delay` as its two longhands, the end the start where it says

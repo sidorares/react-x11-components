@@ -41,6 +41,19 @@ test('break-all adds a place between letters and none at punctuation', () => {
   );
 });
 
+test('a line may break after a space, whatever comes next', () => {
+  // as Chrome and Safari have it, and ntk's own lines, where UAX #14 keeps
+  // a slash, a mark or a closing bracket with the space before it
+  // (WPT's white-space-pre-wrap-justify-004)
+  const of = (text: string) => places(text, [rule(text)]);
+  assert.deepEqual(of('Home / Shop'), [5, 7, 11]);
+  assert.deepEqual(of('six, !seven )'), [5, 6, 12, 13]);
+  // a run of spaces and tabs hangs whole, so none is inside it
+  assert.deepEqual(of('a \t  ) b'), [5, 7, 8]);
+  // a no-break space keeps what is after it, and a forced break its line
+  assert.deepEqual(of('six\u00a0! a \nb'), [6, 9, 10]);
+});
+
 test('break-all keeps a mark with what it marks', () => {
   const text = 'हिंदी';
   assert.deepEqual(

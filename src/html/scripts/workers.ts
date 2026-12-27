@@ -23,6 +23,7 @@ import {
 import type { ReferrerPolicy } from '../referrer.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import { trustworthy } from '../fetch-metadata.js';
+import { originOf } from './fetch-hops.js';
 import { embedderPolicyOf, type EmbedderPolicy } from './coop.js';
 import { nodeModule, threadEntry } from './platform.js';
 import type {
@@ -47,6 +48,11 @@ import type { HtmlWebTransport } from '../transport.js';
 import { TransportRelay } from './transport-relay.js';
 import type { TransportAsk, TransportTell } from './transport-relay.js';
 import { SocketRelay } from './socket-relay.js';
+import { PageCodecs } from './codecs.js';
+import type { CodecRelay } from './codecs.js';
+import { MLRelay, mlInit } from './ml-relay.js';
+import type { MLAsk, MLInit, MLTell } from './ml-relay.js';
+import type { HtmlWebNN } from '../webnn.js';
 import type { SocketAsk, SocketTell } from './socket-relay.js';
 import type { HtmlWebSocket } from '../socket.js';
 import type { HtmlGLContext, HtmlGLOptions, HtmlWebGL } from '../webgl.js';
@@ -59,6 +65,8 @@ import type {
 } from '../notifications.js';
 import type { HtmlPressure, HtmlPressureSource } from '../devices.js';
 import type { ChannelRelay } from './peers.js';
+import { answerDatabases } from './idb-remote.js';
+import type { DatabasesAsk } from './idb-remote.js';
 import { FsError, opfsOp, releaseOwner } from './opfs.js';
 import {
   closeChannel,
@@ -71,6 +79,7 @@ import {
 } from './page-channels.js';
 import type { ChannelEnd } from './page-channels.js';
 import type { HtmlCacheAnswer, HtmlCacheAsk } from '../cache-storage.js';
+import type { HtmlIndexedDB } from '../storage.js';
 import { arrived, besideText } from './shared-memory.js';
 import type { Beside } from './shared-memory.js';
 
@@ -104,6 +113,9 @@ export interface PageWorkersSeams {
   /** What a worker's WebGL contexts draw through: the page's own seam, read
    *  as each context opens. */
   readonly webgl?: HtmlWebGL;
+  /** What a worker's WebNN runs its graphs on: the page's own engine, read as
+   *  each context is made. */
+  readonly webnn?: HtmlWebNN;
   /** The page's text engine, which a worker's canvases set their text in:
    *  asked as each string is drawn or measured. */
   canvasText?(): CanvasText | null;
@@ -146,6 +158,10 @@ export interface PageWorkersSeams {
   ): void;
   /** What a worker's `caches` ask, in the store the page's are kept in. */
   caches?(origin: string, ask: HtmlCacheAsk): Promise<HtmlCacheAnswer>;
+  /** Where a worker's IndexedDB databases are kept: the store its page's
+   *  are, so what either writes the other reads. Absent or null, a worker's
+   *  are its thread's own memory. */
+  databases?(): HtmlIndexedDB | null;
   /** What a service worker's `cookieStore` asks of the jar (`DomHost`'s
    *  `cookie` op: `list` or `store`, for `url`), which this process holds:
    *  held here to the worker's own origin, whatever the thread says. */
@@ -156,7 +172,11 @@ export interface PageWorkersSeams {
   /** A script a worker imports, where it does not come from the network: a
    *  service worker's, from those it was installed with, and `type` where it
    *  imports a JSON or a text module. */
-  script?(id: number, url: string, type?: ValueModule): Promise<string | null>;
+  script?(
+    id: number,
+    url: string,
+    type?: ValueModule,
+  ): Promise<string | null | { source: string; url: string }>;
   /** A worker's thread started, or ended, whoever ended it. */
   started?(id: number, init: WorkerInit): void;
   exited?(id: number): void;
@@ -177,12 +197,18 @@ export interface WorkerThreadData {
   stopped: SharedArrayBuffer;
   /** Where each permission stands, which `permissionMoved` keeps current. */
   permissions: Record<string, string>;
+  /** Whether the page process keeps the worker's IndexedDB databases, and
+   *  whether that store keeps blobs apart from their records; null where
+   *  they are the thread's own. */
+  databases: { blobs: boolean } | null;
   /** Whether the page has anything to show a notification with. */
   notifies: boolean;
   /** Whether the page has a GPU, which the thread may open one of its own
    *  on (`gpuWebGL`): its contexts then draw here, where the page's thread
    *  is not held up by a glass panel's frames. */
   gpu: boolean;
+  /** What the page's WebNN engine runs, or null where it has none. */
+  webnn: MLInit | null;
   /** The lock every thread takes its turns at the GPU by (`useGpuLock`). */
   gpuLock: SharedArrayBuffer;
   /** One word: the frames this thread shipped that the page has not taken. */
@@ -260,8 +286,11 @@ export type FromWorker =
       message: string;
       memory?: Beside;
     }
+  /** An op of a codec of the platform's, which is the page process's. */
+  | { kind: 'codec'; op: CodecRelay }
   | TransportAsk
   | SocketAsk
+  | MLAsk
   | ChannelRelay;
 
 /** What this side tells the thread. A message has the shared memory its text
@@ -279,6 +308,8 @@ export type ToWorker =
   | { kind: 'notification'; id: number; told: string }
   /** A pressure source's state, for one of the worker's connections. */
   | { kind: 'pressure'; id: number; state: string; time: number }
+  /** What a codec of the platform's came to (`CodecRelay`). */
+  | { kind: 'codec'; id: number; said: string; what: unknown }
   /** What another channel of the worker's channel's posted. */
   | { kind: 'bc'; id: number; message: string; memory?: Beside }
   | {
@@ -314,6 +345,7 @@ export type ToWorker =
     }
   | TransportTell
   | SocketTell
+  | MLTell
   | ChannelRelay;
 
 const threadSource = threadEntry(
@@ -341,6 +373,8 @@ type SyncAsk =
        *  (`Sec-Fetch-Dest`, `-Mode`). */
       destination?: string;
       mode?: FetchMode;
+      /** Whether it is a module's, whose type is judged with its graph. */
+      module?: boolean;
       credentials?: 'omit' | 'same-origin' | 'include';
     }
   | { id: number; request: FetchRequest }
@@ -348,6 +382,9 @@ type SyncAsk =
   /** An op on the origin private file system (`opfs.ts`), which this
    *  process holds for the worker's page and its workers alike. */
   | { id: number; opfs: [string, string, string, string, string] }
+  /** An op on the store its IndexedDB databases are kept in
+   *  (`PageWorkersSeams.databases`). */
+  | { id: number; databases: DatabasesAsk }
   /** A blob URL the worker's page made (`PageWorkersSeams.blob`). */
   | { id: number; blob: string }
   /** Whether the page's pressure source is supported (`pressure.ts`). */
@@ -416,6 +453,7 @@ interface Running {
   transports: TransportRelay | null;
   /** Its WebSockets, made the first time it opens one. */
   sockets: SocketRelay | null;
+  ml: MLRelay | null;
   /** Its notifications that are showing. */
   shown: Map<number, HtmlShownNotification | null>;
   /** Its pressure connections, by its number for each. */
@@ -432,6 +470,8 @@ interface Running {
   lockClients: Map<string, string>;
   /** Its `BroadcastChannel`s, closed as its thread ends. */
   channels: Map<number, { key: string; end: ChannelEnd }>;
+  /** The platform's codecs the worker has open. */
+  codecs: PageCodecs | null;
   nested: {
     workers: PageWorkers;
     ids: Map<number, number>;
@@ -514,6 +554,9 @@ export function useSpareThreads(on: boolean): Promise<void> {
   const spare = spareThread;
   if (on || !spare) return Promise.resolve();
   dropSpare(spare);
+  // it holds the process open while its end is waited for, or a caller with
+  // nothing else to do ends in the middle of the wait
+  if (!spare.gone) spare.thread.ref();
   return spare.exited;
 }
 
@@ -538,7 +581,6 @@ function primeSpare(): void {
     eval: typeof source === 'string',
     resourceLimits: { ...workerResourceLimits },
   });
-  thread.unref();
   let exit = (): void => {};
   const spare: SpareThread = {
     exited: new Promise<void>((resolve) => (exit = resolve)),
@@ -555,6 +597,8 @@ function primeSpare(): void {
     if (m.kind === 'up') spare.up = true;
     if (spare.taken) for (const fn of spare.heard.message) fn(m);
   });
+  // after its listener: Node refs a worker again as it is given one
+  thread.unref();
   thread.on('error', (error: Error) => {
     if (spare.taken) for (const fn of spare.heard.error) fn(error);
     else dropSpare(spare);
@@ -788,6 +832,12 @@ export class PageWorkers implements PageWorkersLike {
     const { port1, port2 } = new MessageChannel();
     const flag = new SharedArrayBuffer(4);
     const gpuInflight = new SharedArrayBuffer(4);
+    // an opaque origin's databases are its own, a data: URL worker's among
+    // them, whatever keeps its page's
+    const databases =
+      init.origin === 'null' || /^data:/i.test(init.url)
+        ? null
+        : (this._seams.databases?.() ?? null);
     const data: WorkerThreadData = {
       init,
       userAgent: this._seams.userAgent,
@@ -798,8 +848,10 @@ export class PageWorkers implements PageWorkersLike {
       frozen: this._frozen,
       stopped: this._stopped,
       permissions: this._seams.permissions?.() ?? {},
+      databases: databases && { blobs: !!databases.blobs },
       notifies: !!this._seams.notifications,
       gpu: !!this._seams.webgl,
+      webnn: mlInit(this._seams.webnn),
       gpuLock: gpuLockBuffer(),
       gpuInflight,
       born: performance.timeOrigin + performance.now(),
@@ -823,9 +875,11 @@ export class PageWorkers implements PageWorkersLike {
       text: null,
       transports: null,
       sockets: null,
+      ml: null,
       nested: null,
       lockClients: new Map(),
       channels: new Map(),
+      codecs: null,
     };
     this._running.set(id, running);
     if (index) {
@@ -866,6 +920,7 @@ export class PageWorkers implements PageWorkersLike {
       this._ending.delete(running);
       running.transports?.dispose();
       running.sockets?.dispose();
+      running.ml?.dispose();
       port1.close();
     });
     if (this._background) thread.unref();
@@ -905,6 +960,26 @@ export class PageWorkers implements PageWorkersLike {
           // a jar's throw is no answer the thread can be left without
         }
         answer({ id: m.id, value });
+        return;
+      }
+      if ('databases' in m) {
+        try {
+          answer({
+            id: m.id,
+            value:
+              databases &&
+              answerDatabases(
+                databases,
+                init.storage ?? init.origin,
+                m.databases,
+              ),
+          });
+        } catch (error) {
+          answer({
+            id: m.id,
+            failed: String((error as Error)?.message ?? error),
+          });
+        }
         return;
       }
       if ('blob' in m) {
@@ -1000,6 +1075,7 @@ export class PageWorkers implements PageWorkersLike {
           own,
           m.credentials,
           referrer,
+          m.module,
         )
       ).then((loaded) =>
         answer(
@@ -1109,6 +1185,8 @@ export class PageWorkers implements PageWorkersLike {
     running.channels.clear();
     running.transports?.dispose();
     running.sockets?.dispose();
+    running.ml?.dispose();
+    running.codecs?.dispose();
     for (const shown of running.shown.values()) closeNotification(shown);
     for (const stop of running.pressure.values()) stop();
     running.pressure.clear();
@@ -1165,8 +1243,9 @@ export class PageWorkers implements PageWorkersLike {
             memory: besideText(message),
           } satisfies ToWorker);
         },
-        frozen: () => this._kept,
-        evict: () => this._seams.letGo(),
+        // none of `frozen` here: what is posted while its page is kept waits
+        // for the thread to go on, and lets go of no page (Chrome, Firefox
+        // and Safari, WPT's broadcastchannel/dedicatedworker)
       };
       running.channels.set(m.id, { key, end });
       openChannel(key, end);
@@ -1315,6 +1394,7 @@ export class PageWorkers implements PageWorkersLike {
     /** Where its `Referer` is made from, and under what policy: the owner's,
      *  for the worker's own script. Absent, the network's client's. */
     referrer?: { from: string | null; policy: ReferrerPolicy },
+    module = false,
   ): Promise<
     | string
     | null
@@ -1338,13 +1418,18 @@ export class PageWorkers implements PageWorkersLike {
       // so, whatever its scheme (HTML 8.1.5.1, "fetch a classic
       // worker-imported script"), where the worker's own script is held to
       // its type over HTTP(S) alone
-      const typed =
-        own || mode === 'cors' || !read || isClassicScriptType(read.type);
+      const typed = own || !read || isClassicScriptType(read.type);
       const source =
         read && typed ? new TextDecoder().decode(read.bytes) : null;
       return own ? { source, policy: '' } : source;
     }
     try {
+      // the worker's own script is a `same-origin` request, a module's root
+      // as much as a classic one (HTML 8.1.4.2, "fetch a classic worker
+      // script" and "fetch a single module script"), and so are the requests
+      // its redirects make: one that leaves the origin is a network error,
+      // though it come back (Fetch 4.4, step 7, and 4.1)
+      const home = originOf(url);
       const response = await this._seams.fetch(
         {
           url,
@@ -1353,6 +1438,10 @@ export class PageWorkers implements PageWorkersLike {
           body: null,
           mode,
           destination,
+          ...(module && { module }),
+          ...(own && {
+            nextHop: (to: string) => (originOf(to) === home ? to : null),
+          }),
           ...(credentials ? { credentials } : {}),
           // worked out for the first hop, and again at each redirect the
           // network follows (Fetch 4.1, step 9; 4.4)
@@ -1369,13 +1458,18 @@ export class PageWorkers implements PageWorkersLike {
         new AbortController().signal,
         id,
       );
+      // and by where it landed, where the network could not ask
+      if (own && response.url && originOf(response.url) !== home) {
+        void response.chunks?.[Symbol.asyncIterator]().return?.();
+        return null;
+      }
       // a classic worker's script and what it imports, over HTTP(S), are
       // scripts only where their response says so (HTML 8.1.5.1, "fetch a
       // classic worker script" and "fetch a classic worker-imported
       // script"): `text/plain` is a network error, as a 404 is. A module's
       // type is judged where its graph is (`judgeScript`)
       const typed =
-        mode === 'cors' ||
+        module ||
         !/^https?:/i.test(response.url || url) ||
         isClassicScriptType(
           (response.headers.find(([k]) => /^content-type$/i.test(k))?.[1] ?? '')
@@ -1770,6 +1864,19 @@ export class PageWorkers implements PageWorkersLike {
       case 'bc':
         this._broadcast(id, running, m);
         return;
+      case 'codec': {
+        running.codecs ??= new PageCodecs((codec, said, what) => {
+          if (this._running.get(id) !== running) return;
+          running.thread.postMessage({
+            kind: 'codec',
+            id: codec,
+            said,
+            what,
+          } satisfies ToWorker);
+        });
+        running.codecs.op(...m.op);
+        return;
+      }
       case 'abort':
         running.fetches.get(m.id)?.abort();
         running.fetches.delete(m.id);
@@ -1803,6 +1910,18 @@ export class PageWorkers implements PageWorkersLike {
           },
         );
         running.sockets.heard(m);
+        return;
+      case 'ml':
+        // a graph of its WebNN's, on the page's own engine
+        running.ml ??= new MLRelay(
+          () => this._seams.webnn,
+          (tell) => {
+            if (this._running.get(id) === running) {
+              running.thread.postMessage(tell);
+            }
+          },
+        );
+        running.ml.heard(m);
         return;
       case 'fetch': {
         const controller = new AbortController();
