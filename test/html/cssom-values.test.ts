@@ -576,6 +576,26 @@ test("an animation named for one of the shorthand's keywords keeps its name thro
   ]);
 });
 
+test('an animation of 0s keeps its duration as the shorthand is read back, which is not the initial auto', async () => {
+  // WPT's scroll-animations/css/progress-based-animation-animation-longhand-
+  // properties: written back without it, it was `auto`, all of the timeline
+  const out = await inPage(
+    '<p id="a"></p>',
+    `var a = document.getElementById('a');
+     return ['0s linear k forwards', 'k', 'auto k', '0s 1s k', 'k, 0s j'].map(function (v) {
+       a.style.animation = v;
+       return [a.style.animation, a.getAttribute('style'), a.style.animationDuration, getComputedStyle(a).animation].join(' | ');
+     });`,
+  );
+  assert.deepEqual(out, [
+    '0s linear forwards k | animation: 0s linear forwards k; | 0s | linear forwards k',
+    'k | animation: k; | auto | k',
+    'k | animation: k; | auto | k',
+    '0s 1s k | animation: 0s 1s k; | 0s | 0s 1s k',
+    'k, 0s j | animation: k, 0s j; | auto, 0s | k, j',
+  ]);
+});
+
 test('a grid shorthand in cssText is its longhands, read back as the longest shorthand they make', async () => {
   // WPT's css/css-grid/parsing/grid-shorthand-serialization: `cssText`
   // keeps `grid` as its six longhands, as `el.style.grid` does, and writes
