@@ -234,6 +234,8 @@ import {
   copyComputedStyle,
   CONTAIN_LAYOUT,
   CONTAIN_SIZE,
+  SAID_NONE,
+  SCOPE_READS,
   decorate,
   inherit,
   initialAtZoom,
@@ -1936,11 +1938,12 @@ export interface TransitionPart {
     | 'new';
   name: string | null;
   classes: readonly string[];
-  onlyChild: boolean;
+  /** What `:only-child` or `:not(:only-child)` asks, null for neither. */
+  onlyChild: boolean | null;
 }
 
 const TRANSITION_PART =
-  /::view-transition(?:-(group-children|group|image-pair|old|new)\(\s*([^()]*?)\s*\))?(:only-child)?$/i;
+  /::view-transition(?:-(group-children|group|image-pair|old|new)\(\s*([^()]*?)\s*\))?(:only-child|:not\(\s*:only-child\s*\))?$/i;
 
 /** What each rule for a view transition's pseudo-element styles, by the
  *  rule for its originating element (`splitTransitionPart`). */
@@ -1986,7 +1989,7 @@ function splitTransitionPart(
     part: (m[1]?.toLowerCase() ?? 'view-transition') as TransitionPart['part'],
     name,
     classes,
-    onlyChild: !!m[3],
+    onlyChild: m[3] ? !/^:not/i.test(m[3]) : null,
   };
   const specificity =
     specificityOf(head) + (typed ? 1 : 0) + (m[3] ? 1_000 : 0);
@@ -6010,7 +6013,10 @@ export class Cascade {
    *  2, 2.2.1, step 5): each has layout containment and
    *  `view-transition-scope: all` for the transition's length, over what its
    *  rules give it, and a style of its own. */
-  transitionScopes: ReadonlySet<Element> | null = null;
+  transitionScopes: ReadonlyMap<
+    Element,
+    { width: number; height: number } | null
+  > | null = null;
   /** The author's rules that could style a shape in a drawing: the ones
    *  that declare a property a shape has (`shapes.ts`) and whose subject
    *  is no element of HTML's alone. They are in `_index` too, for the
@@ -10472,11 +10478,31 @@ export class Cascade {
     if (this.visitedLink) {
       shared = this._withVisited(el, parentStyle, inFlexContainer, shared);
     }
-    if (!this.transitionScopes?.has(el)) return shared;
+    const size = this.transitionScopes?.get(el);
+    if (size === undefined) return shared;
     // a transition's scope: its own style, and a key nothing else has
     const style = copyStyle(shared.style);
+    SCOPE_READS.set(style, shared.style);
     style.viewTransitionScope = 'all';
     style.contain |= CONTAIN_LAYOUT;
+    // it is captured itself, as the document's root is, by the same name
+    // where no rule gives it one or says `none`, as Chromium has it
+    if (
+      style.viewTransitionName === 'none' &&
+      style.viewTransitionNameTree !== SAID_NONE
+    ) {
+      style.viewTransitionName = 'root';
+      style.viewTransitionNameTree = shadowRootAround(el);
+    }
+    // and while its update runs it keeps the size it was captured at, as
+    // though `contain: size` and that size were its rules'
+    if (size) {
+      style.contain |= CONTAIN_SIZE;
+      style.containIntrinsicWidth = size.width;
+      style.containIntrinsicHeight = size.height;
+      style.containIntrinsicAutoWidth = false;
+      style.containIntrinsicAutoHeight = false;
+    }
     return { style, key: this._nextShareKey++ };
   }
 
@@ -11094,7 +11120,7 @@ export class Cascade {
             p.part === part &&
             (p.name === null || p.name === name) &&
             p.classes.every((c) => classes.includes(c)) &&
-            (!p.onlyChild || onlyChild)
+            (p.onlyChild === null || p.onlyChild === onlyChild)
           );
         },
       );
@@ -16197,7 +16223,9 @@ function noteTree(
       style.animationTimelineTree = tree;
       return;
     case 'view-transition-name':
-      style.viewTransitionNameTree = tree;
+      if (style.viewTransitionName !== 'none') {
+        style.viewTransitionNameTree = tree;
+      }
       return;
     case 'view-transition-class':
       style.viewTransitionClassTree = tree;

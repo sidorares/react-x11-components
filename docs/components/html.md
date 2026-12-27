@@ -3941,10 +3941,24 @@ pseudo-elements are there.
   element has a transition of its own, beside the document's and any
   other element's, and one started on the root element is the document's.
   One started on an element with no box that can hold the tree — none, an
-  inline box, `display: contents` — is skipped with `InvalidStateError`.
-  What it does not do yet: hold the element's rendering while its update
-  runs, keep the element at the size it had while its children change,
-  and hit-test through its captured parts.
+  inline box, `display: contents` — is skipped with `InvalidStateError`, as
+  is one whose element comes to have none, or to be the document's root,
+  while its update runs.
+  The element is captured itself, as `root` where no rule names it, as in
+  Chromium; `view-transition-name: none` leaves it out.
+  While its update runs the element is drawn as it was, and keeps the size
+  it had, as under `contain: size`; `getComputedStyle` says neither
+  containment.
+  Its tree is over it as the top layer is over a document: neither the
+  element's scroll moves it nor its `overflow` cuts it.
+  An element that clips holds the groups of what is in it, cut as it cuts
+  them, unless a rule gives it a `view-transition-group`, as in Chromium.
+  A transition started inside another's element is drawn in the pictures of
+  the outer one.
+  An element another transition is drawing is not captured a second time:
+  the later transition is skipped with `InvalidStateError`.
+  What it does not do yet: draw the tree over an element that is an image, a
+  control or an `<svg>`, which no browser does either.
 - **Nested groups** (CSS View Transitions 2, 3.3). `view-transition-group`
   puts an element's group in the group of a named element around it:
   `contain` holds the groups of the named elements in it, `nearest` goes

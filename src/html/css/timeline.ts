@@ -145,6 +145,8 @@ export interface Running {
   /** Whether a page's script cancelled it (`CSSAnimation.cancel()`): it
    *  draws nothing while `animation-name` still names it. */
   pageCancelled?: boolean;
+  /** Whether a page's script set where its time is (`seekAnimation`). */
+  pageSought?: boolean;
   /** Where its time is on a scroll's timeline, which `start` and `hold`,
    *  the clock's, are not (`ScrollRun`). */
   scroll?: ScrollRun;
@@ -2115,6 +2117,7 @@ export class AnimationTimeline {
           if (!run || RUN_KEYS.get(run) !== key) continue;
           // played again after a cancel, it starts over from there
           run.pageCancelled = false;
+          run.pageSought = true;
           // a page's `play()`, `pause()`, `reverse()` or start time stands
           // over its `animation-play-state` from then on, and a seek does
           // not (CSS Animations 2, 4.2)

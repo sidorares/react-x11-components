@@ -118,6 +118,7 @@ import {
   shapePolygons,
   strokeBands,
 } from './css/basic-shape.js';
+import type { HeldPicture } from './transition.js';
 import type { FillRule } from './css/basic-shape.js';
 import {
   drawnThrough,
@@ -230,6 +231,7 @@ import {
   TEXT_RAISES,
   TEXT_SHIFTS,
   TRANSITION_IMAGES,
+  SCOPE_TREES,
   TRANSITION_KEYS,
   inlineFade,
   textFade,
@@ -746,6 +748,10 @@ export interface PaintOptions {
    *  tree, it and all it holds, and is a hole where it is laid out — a
    *  layer in it that a context outside it paints too. */
   captured?: ReadonlySet<Box> | null;
+  /** The elements a view transition was started on whose update runs, each
+   *  with its picture, which is drawn in its place: nothing it holds is
+   *  rendered until the transition is ready (CSS View Transitions 2, 2.2). */
+  held?: ReadonlyMap<Element, HeldPicture> | null;
   /** @internal The boxes of the 3D rendering context being painted that
    *  its root paints sorted by depth (`paint3d`), and the boxes they are in
    *  leave out where they stand. */
@@ -2119,6 +2125,45 @@ export type TransitionDraw = (
   lighter: boolean,
 ) => void;
 
+/** The box of the element a transition's tree hangs in. */
+export function scopeBoxOf(tree: Box): Box {
+  let at = tree.parent!;
+  while (!at.el && at.parent) at = at.parent;
+  return at;
+}
+
+/** An element its own transition captured, which is a hole but for the
+ *  transition's tree: that is drawn over where the element is, under none
+ *  of the element's clip, opacity, mask or filter, which its images have in
+ *  them (CSS View Transitions 2, 2.2). */
+function paintScopeTree(
+  ctx: PaintContext,
+  box: Box,
+  options: PaintOptions,
+): void {
+  const top = SCOPE_TREES.get(box);
+  if (top && !capturedAround(box, options)) paintBox(ctx, top, options);
+}
+
+/** A box a view transition holds drawn as it was captured
+ *  (`PaintOptions.held`), whatever its update has made of it; false for any
+ *  other. */
+function paintHeld(
+  ctx: PaintContext,
+  box: Box,
+  options: PaintOptions,
+): boolean {
+  const held = box.el && !box.pseudo ? options.held!.get(box.el) : undefined;
+  if (!held || options.captured?.has(box) || !ctx.drawImage) return false;
+  if (capturedAround(box, options)) return true;
+  ctx.drawImage(
+    held.surface,
+    Math.round(box.x + options.originX + held.inkX),
+    Math.round(frameY(box) + options.originY + held.inkY),
+  );
+  return true;
+}
+
 /** Whether a box is in one a view transition captured
  *  (`PaintOptions.captured`), short of the box a capture paints. */
 function capturedAround(box: Box, options: PaintOptions): boolean {
@@ -3199,12 +3244,16 @@ function paintOwnBox(ctx: PaintContext, box: Box, options: PaintOptions): void {
       return;
     }
   }
+  if (options.held && paintHeld(ctx, box, options)) return;
+  if (options.captured?.has(box)) {
+    paintScopeTree(ctx, box, options);
+    return;
+  }
   // a box past a clamp point paints nothing, but where it is the group of
   // what escapes it (`escapeGroup`), which says itself what it meets
   const group = CLAMPED.has(box) && escapeGroup(box);
   if (
     options.lifted?.has(box) ||
-    options.captured?.has(box) ||
     (!group && !intersects(box, options)) ||
     COLLAPSED_CELLS.has(box) ||
     (CLAMPED.has(box) && !group)
@@ -3457,7 +3506,7 @@ function paintTurned(ctx: PaintContext, box: Box, options: PaintOptions): void {
   }
   if (
     options.lifted?.has(box) ||
-    options.captured?.has(box) ||
+    (options.captured?.has(box) && !SCOPE_TREES.get(box)) ||
     !intersects(box, options) ||
     COLLAPSED_CELLS.has(box) ||
     CLAMPED.has(box)
@@ -4639,6 +4688,10 @@ function turns(box: Box): boolean {
  * matrix, in its own (`paintTransformed`).
  */
 function paintPlaced(ctx: PaintContext, box: Box, options: PaintOptions): void {
+  if (options.captured?.has(box)) {
+    paintScopeTree(ctx, box, options);
+    return;
+  }
   const opacity = opacityOf(box);
   if (opacity <= 0) return;
   const fade = opacity < 1 && typeof ctx.globalAlpha === 'number';
@@ -12323,7 +12376,11 @@ function paintPositioned(
   const clips = options.clips;
   if (clips?.length && box.outOfFlow) {
     let escaped = clips.length;
-    const containing = containingBlockOf(box);
+    // a transition's tree is over its scope, not cut by its overflow
+    const containing =
+      TRANSITION_KEYS.get(box) === 'view-transition'
+        ? scopeBoxOf(box).parent
+        : containingBlockOf(box);
     if (containing) {
       escaped = 0;
       for (let i = clips.length - 1; i >= 0; i -= 1) {
@@ -22146,7 +22203,29 @@ function replacedOverflow(
   const w = box.contentWidth;
   const h = box.contentHeight;
   if (w <= 0 || h <= 0) return null;
-  const at = fitted(box, x, y, w, h);
+  let at = fitted(box, x, y, w, h);
+  // a view transition's picture draws its element's ink, past its box
+  const ink = TRANSITION_IMAGES.get(box)?.ink;
+  if (ink) {
+    const sx = at.w / box.intrinsic.width;
+    const sy = at.h / box.intrinsic.height;
+    // but for the part of a pixel its picture was rounded out to, which
+    // would have a scaled group drawn from a surface of its own
+    if (
+      ink.x > -1 &&
+      ink.y > -1 &&
+      ink.x + ink.width < box.intrinsic.width + 1 &&
+      ink.y + ink.height < box.intrinsic.height + 1
+    ) {
+      return null;
+    }
+    at = {
+      x: at.x + ink.x * sx,
+      y: at.y + ink.y * sy,
+      w: ink.width * sx,
+      h: ink.height * sy,
+    };
+  }
   return at.x < x || at.y < y || at.x + at.w > x + w || at.y + at.h > y + h
     ? at
     : null;

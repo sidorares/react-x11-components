@@ -2226,8 +2226,8 @@ function isSelector(s: string, supports = false): boolean {
   // pseudo-classes of its state, `:checked` among them (CSS Shadow Parts
   // 1, 4.2; CSS Scoping 1, 3.2.2)
   let shadowed: string | null = null;
-  // and a view transition's named one by `:only-child` alone (CSS View
-  // Transitions 1, 3.2)
+  // and a view transition's named one by `:only-child` alone, or not (CSS
+  // View Transitions 1, 3.2)
   let transition = false;
   while (i < n) {
     const c = s[i];
@@ -2260,7 +2260,9 @@ function isSelector(s: string, supports = false): boolean {
                 USER_ACTIONS.test(readIdent(s, i + 1).value)) ||
               (shadowed !== null && followsShadow(shadowed, s, i, supports)) ||
               (transition &&
-                asciiLower(readIdent(s, i + 1).value) === 'only-child') ||
+                /^:(?:only-child(?![-\w(])|not\(\s*:only-child\s*\))/i.test(
+                  s.slice(i),
+                )) ||
               // a scroll button's state (CSS Overflow 5, 4.1)
               (endedBy === 'scroll-button' &&
                 /^(?:enabled|disabled)$/i.test(readIdent(s, i + 1).value)) ||

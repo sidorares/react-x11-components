@@ -40990,6 +40990,13 @@ export function installDom(
     );
   };
 
+  /** Why a capture failed: a name two elements share, or a scope with no
+   *  box, which the host says with a space no name starts with. */
+  const sharedOr = (why: string): string =>
+    why.startsWith(' ')
+      ? 'The element has no box to transition'
+      : `Unexpected duplicate view-transition-name: ${why}`;
+
   /** The new state captured (7.4, "activate"): skipped where two elements
    *  share a name, and otherwise ready, and over once the animations of
    *  its pseudo-elements are (7.9). */
@@ -41001,10 +41008,7 @@ export function installDom(
     if (shared) {
       skipTransition(
         vt,
-        new DOMException(
-          `Unexpected duplicate view-transition-name: ${shared}`,
-          'InvalidStateError',
-        ),
+        new DOMException(sharedOr(shared), 'InvalidStateError'),
       );
       return;
     }
@@ -41020,8 +41024,9 @@ export function installDom(
       let left = Number(transitionOp(vt, 'vtRemaining'));
       // and the page's own animations of them, running or paused, and the
       // promises `waitUntil()` was handed
-      if (left === 0 && (scriptedTransition(vt._doc) || vt._waiting > 0)) {
-        left = -1;
+      if (left >= 0) {
+        const own = vt._waiting > 0 ? Infinity : scriptedTransition(vt);
+        left = own === Infinity ? -1 : Math.max(left, own);
       }
       if (left === -2) {
         skipTransition(
@@ -41105,21 +41110,29 @@ export function installDom(
     return true;
   };
 
-  /** Whether a page's script animates one of the active transition's
-   *  pseudo-elements, running or paused: what keeps it going (7.9). */
-  const scriptedTransition = (doc: Any): boolean => {
+  /** How long a page's script animates one of the active transition's
+   *  pseudo-elements yet, which keeps it going (7.9): 0 for not at all, and
+   *  Infinity for a paused one. */
+  const scriptedTransition = (vt: Any): number => {
+    const on = vt._scope ?? vt._doc.documentElement;
+    let left = 0;
     for (const a of [...liveAnimations, ...heldCssAnimations]) {
       const effect = a.effect;
       if (
-        effect?.target === doc.documentElement &&
-        typeof effect.pseudoElement === 'string' &&
-        transitionPseudoKey(effect.pseudoElement) !== null &&
-        (a.playState === 'running' || a.playState === 'paused')
+        effect?.target !== on ||
+        typeof effect.pseudoElement !== 'string' ||
+        transitionPseudoKey(effect.pseudoElement) === null
       ) {
-        return true;
+        continue;
       }
+      if (a.playState === 'paused') return Infinity;
+      if (a.playState !== 'running') continue;
+      const rate = a._effRate();
+      const at = a._cur() ?? 0;
+      const go = rate < 0 ? at / -rate : (a._effectEnd() - at) / rate;
+      left = Math.max(left, go > 0 ? go : 1);
     }
-    return false;
+    return left;
   };
 
   /** Each document's update callback queue (7, "schedule the update
@@ -41457,10 +41470,7 @@ export function installDom(
       if (shared) {
         skipTransition(
           vt,
-          new DOMException(
-            `Unexpected duplicate view-transition-name: ${shared}`,
-            'InvalidStateError',
-          ),
+          new DOMException(sharedOr(shared), 'InvalidStateError'),
         );
         return;
       }

@@ -15560,6 +15560,17 @@ padding box (`_placementOf`'s `scope`). A scope's style comes out with
 `_runOfElement`**, never `_vt` alone, or the document's transition answers
 for an element's; and anything that walks every live run goes through
 `_runs()`.
+A scope is captured itself, by the name `root` where no rule names it, so
+it is a hole that holds its own tree: **anything new that passes over a
+captured box paints `SCOPE_TREES`' tree of it** (`paintScopeTree`), which
+the fix-up may have put in an anonymous block, so nothing looks for it among
+the scope's children. An image of a transition leaves out its own tree and
+draws the tree of one started inside it. While the update runs the scope is
+its picture (`PaintOptions.held`) and is held to its size
+(`Cascade.transitionScopes`), and what its style is without either is kept
+for a page (`SCOPE_READS`): **anything new a scope's style is given for the
+transition is read back through that**. And the tree is not the scope's to
+scroll or to cut (`staysPut`, `scopeBoxOf`).
 
 **A nested group is placed from its container's group-children, and a
 container comes first** (`containingGroups`, `nestedMatrix`, `parentOf`).

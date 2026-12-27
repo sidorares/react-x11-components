@@ -1724,6 +1724,9 @@ export interface ComputedStyle {
   /** `view-transition-group` (CSS View Transitions 2, 3.3): `normal`,
    *  `contain`, `nearest`, or the name of the ancestor whose group this
    *  element's nests in, as written. */
+  /** '' where no rule says, which is `normal` for all but a transition's
+   *  scope that clips: that holds the groups of what is in it (CSS View Transitions 2,
+   *  3.3). */
   viewTransitionGroup: string;
   /** Where `translate` moves the box after layout (CSS Transforms 2): a
    *  length or a percentage of its own border box across and down, and a
@@ -2710,7 +2713,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     viewTransitionClassTree: null,
     viewTransitionClass: 'none',
     viewTransitionScope: 'none',
-    viewTransitionGroup: 'normal',
+    viewTransitionGroup: '',
     willChange: 0,
     translate: null,
     rotate: null,
@@ -4807,7 +4810,10 @@ export function applyDeclaration(
     }
     case 'view-transition-name': {
       const name = viewTransitionName(value);
-      if (name !== null) style.viewTransitionName = name;
+      if (name !== null) {
+        style.viewTransitionName = name;
+        style.viewTransitionNameTree = name === 'none' ? SAID_NONE : null;
+      }
       return;
     }
     case 'view-transition-class': {
@@ -7505,6 +7511,14 @@ export function settleContainer(style: ComputedStyle): void {
 }
 
 /** `contain`'s containments (CSS Containment 2, 3). */
+/** A view transition's scope's style, by what its rules make it without the
+ *  containment and the size the transition holds it to, which a page is not
+ *  told of (`Cascade.transitionScopes`). */
+export const SCOPE_READS = new WeakMap<ComputedStyle, ComputedStyle>();
+/** `ComputedStyle.viewTransitionNameTree` where a rule said `none`, which a
+ *  transition's scope is not named over. */
+export const SAID_NONE = {};
+
 export const CONTAIN_SIZE = 1;
 export const CONTAIN_INLINE_SIZE = 2;
 export const CONTAIN_LAYOUT = 4;
