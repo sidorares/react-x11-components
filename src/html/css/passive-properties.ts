@@ -792,8 +792,14 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     'math-shift': inherited('normal', keyword('normal', 'compact')),
     // how long an interest invoker waits (HTML's interest invokers,
     // tentative): `normal` or a time, nothing negative
-    'interest-delay-start': own('normal', interestDelayTake),
-    'interest-delay-end': own('normal', interestDelayTake),
+    'interest-delay-start': {
+      ...own('normal', interestDelayTake),
+      computed: interestDelayComputed,
+    },
+    'interest-delay-end': {
+      ...own('normal', interestDelayTake),
+      computed: interestDelayComputed,
+    },
     'offset-anchor': {
       ...own('auto', (v) =>
         /^auto$/i.test(v.trim()) ? 'auto' : positionOrdered(v),
@@ -1098,6 +1104,13 @@ function interestDelayTake(value: string): string | null {
   if (/^normal$/i.test(v)) return 'normal';
   const m = /^\+?(\d*\.?\d+(?:e[+-]?\d+)?)(s|ms)$/i.exec(v);
   return m ? `${m[1]}${m[2].toLowerCase()}` : null;
+}
+
+/** An `interest-delay-start` or `-end` as it computes: a time in seconds. */
+function interestDelayComputed(value: string): string {
+  const m = /^(.*[\d.])ms$/.exec(value);
+  const seconds = m ? Number(m[1]) / 1000 : Number(value.slice(0, -1));
+  return value === 'normal' ? value : `${Number(seconds.toFixed(6))}s`;
 }
 
 /** `interest-delay` as its two longhands, the end the start where it says

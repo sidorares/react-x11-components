@@ -2792,7 +2792,13 @@ function documentInteraction(
       // and core's, where a widget or a stop of it still has it: its blur
       // finds nothing holding the element, and tells nothing
       const node = focusedNode(view.current);
-      if (node && owner(node) === el) node.blur();
+      if (node && owner(node) === el) {
+        node.blur();
+        // and the document keeps the keys, as after a `blur()`: Tab goes on
+        // from where the element stood, where core's own started again at
+        // the window's first stop
+        now?.stops.hold();
+      }
     },
     blur: () => {
       const now = live.current;

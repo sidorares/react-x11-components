@@ -16010,6 +16010,21 @@ test('Tab goes on from where the focus was, once what had it is taken out, disab
   assert.equal(await after('w.remove()'), 'c', 'its parent removed');
   assert.equal(await after('b.disabled = true'), 'c', 'disabled');
   assert.equal(await after('b.blur()'), 'c', 'blurred');
+  // a `focus()` of what takes none, which WebDriver's Element Send Keys runs
+  // of the body, leaves the keys the document's (WPT's user-action-pseudo-
+  // classes-in-has): once a stop held the focus, Tab started again at the
+  // window's first
+  await act(() => doc.run('make(); b.focus()'));
+  await settle();
+  await act(() => doc.run('b.remove(); document.body.focus()'));
+  await settle();
+  await userEvent.tab();
+  await settle();
+  assert.equal(
+    doc.handle.activeElement?.attribs.id,
+    'c',
+    'removed, and the body asked to take the focus',
+  );
 });
 
 test('Tab straight after a script put a focusable element in goes to it, before the layout that would report it', async () => {
@@ -16560,6 +16575,27 @@ test('interest-delay is a shorthand of its start and its end, as a style keeps t
   assert.equal(
     doc.text('out'),
     '0.23s,450ms,0.23s 450ms,2|450ms,450ms,450ms,2|normal,0.23s,normal 0.23s,2|,,,0|,,,0',
+    doc.logs.join('\n'),
+  );
+});
+
+test('an interest-delay-start and -end compute to seconds, and run between two times, never under nothing', async () => {
+  // WPT's interestfor-css-properties.tentative
+  const doc = await hosted(
+    `<style>@keyframes d { from { interest-delay: 1s } to { interest-delay: 2000ms 3s } }
+       .d { animation: d 100s linear paused }</style>
+     <p id="out"></p><div id="a" style="interest-delay: 123ms normal"></div>
+     <div id="b" class="d" style="animation-delay: -50s"></div>
+     <div id="c" class="d" style="animation-delay: -50s; animation-timing-function: cubic-bezier(0, -9, 0, -9)"></div>
+     <script>
+       const read = (id) => { const s = getComputedStyle(document.getElementById(id)); return s.interestDelayStart + ',' + s.interestDelayEnd; };
+       document.getElementById('out').textContent = ['a', 'b', 'c'].map(read).join('|');
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    '0.123s,normal|1.5s,2s|0s,0s',
     doc.logs.join('\n'),
   );
 });
