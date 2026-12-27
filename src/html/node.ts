@@ -10671,7 +10671,14 @@ export class HtmlViewNode extends Node {
           y: rect.bare.y - rect.y,
           height: rect.bare.height,
         }
-      : { x: border + 6, y: border, height: rect.height - 2 * border };
+      : {
+          x: border + 6 + (rect.inset?.left ?? 0),
+          y: border + (rect.inset?.top ?? 0),
+          height:
+            rect.height -
+            2 * border -
+            (rect.inset ? rect.inset.top + rect.inset.bottom : 0),
+        };
     const x0 = inner.x;
     const y0 = inner.y;
     return [
@@ -10726,6 +10733,14 @@ export class HtmlViewNode extends Node {
             width: r.width / s,
             height: r.height / s,
             fontSize: r.fontSize / s,
+            ...(r.inset && {
+              inset: {
+                top: r.inset.top / s,
+                right: r.inset.right / s,
+                bottom: r.inset.bottom / s,
+                left: r.inset.left / s,
+              },
+            }),
             ...(r.clip && {
               clip: {
                 x: r.clip.x / s,
@@ -33275,6 +33290,10 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.follow?.x !== q.follow?.x ||
       p.follow?.y !== q.follow?.y ||
       p.range?.key !== q.range?.key ||
+      p.inset?.top !== q.inset?.top ||
+      p.inset?.right !== q.inset?.right ||
+      p.inset?.bottom !== q.inset?.bottom ||
+      p.inset?.left !== q.inset?.left ||
       p.switchFlow !== q.switchFlow ||
       !sameClip(p.clip, q.clip) ||
       !sameBare(p.bare, q.bare) ||

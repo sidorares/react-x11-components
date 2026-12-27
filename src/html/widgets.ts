@@ -82,7 +82,6 @@ import {
   HELD_AT_VIEWPORT,
   SIZES_CONTROL,
   between,
-  buttonLabel,
   optionsOf,
   selectedOption,
 } from './controls.js';
@@ -2009,12 +2008,6 @@ export function madeUpByCore(ev: unknown): boolean {
   );
 }
 
-/** Whether a widget's click is the keyboard's: one of no count, or one core
- *  made up for Space or Enter, which it counts as 1 (`madeUpByCore`). */
-function byKeyboard(ev: unknown): boolean {
-  return !(ev as { detail?: number }).detail || madeUpByCore(ev);
-}
-
 /**
  * Whether a node takes the focus: core's rule, which it keeps to itself
  * (`isFocusable` in its a11y.js) — `focusable` or a `tabIndex` where the
@@ -2151,7 +2144,9 @@ function renderControl(
     rect.colorScheme && rect.colorScheme !== look.colorScheme
       ? rect.colorScheme
       : null;
-  const field = rect.bare ? bareField(rect.bare) : fieldChrome(look, browser);
+  const field = rect.bare
+    ? bareField(rect.bare)
+    : fieldChrome(look, browser, rect.inset);
   const order = tabOrder(el);
   // what an assistive technology is told the control is called: its
   // accessible name, a `<label>`'s or an `aria-label`'s, which core's own
@@ -2238,26 +2233,6 @@ function renderControl(
       );
       break;
     }
-    case 'button':
-      widget = h(Button, {
-        label: buttonLabel(el),
-        disabled,
-        ...order,
-        ...named,
-        ...(ownFont && { native: false }),
-        style: { width: '100%', height: '100%', cursor },
-        // a key that presses it is a click of no count, and no pointer's
-        onPress: (ev) =>
-          ctx.click(
-            el,
-            {
-              ...modifiersOf(ev),
-              ...(byKeyboard(ev) && { detail: 0 }),
-            },
-            () => ctx.press(el),
-          ),
-      });
-      break;
     case 'file': {
       const several = attr(el, 'multiple') !== undefined;
       const choose = (ev: Partial<X11MouseEvent<DrawnNode>>) =>
@@ -3052,15 +3027,21 @@ function renderMessage(
  * scheme: a `Field` ground, `FieldText` ink, and the grey edge Blink's
  * UA sheet gives a text area.
  */
-function fieldChrome(look: RootLook, browser: 'light' | 'dark' | null): Style {
+function fieldChrome(
+  look: RootLook,
+  browser: 'light' | 'dark' | null,
+  /** What the page's own padding keeps clear inside the frame. */
+  inset?: ControlRect['inset'],
+): Style {
   const palette = browser && BROWSER_CONTROLS[browser];
   return {
     backgroundColor: palette ? palette.background : look.surface,
     borderWidth: look.controlBorder,
     borderColor: palette ? palette.border : look.borderColor,
     borderRadius: look.controlRadius,
-    paddingLeft: 6,
-    paddingRight: 6,
+    paddingLeft: 6 + (inset?.left ?? 0),
+    paddingRight: 6 + (inset?.right ?? 0),
+    ...(inset && { paddingTop: inset.top, paddingBottom: inset.bottom }),
     color: browser ? browserSystemColor('fieldtext', browser) : look.color,
   };
 }

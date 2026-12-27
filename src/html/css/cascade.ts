@@ -11883,9 +11883,7 @@ export class Cascade {
   firstLetterRules(
     el: Element,
     /** Its `::details-content`'s, for the box that is. */
-    which:
-      | 'first-letter'
-      | 'details-content-first-letter' = 'first-letter',
+    which: 'first-letter' | 'details-content-first-letter' = 'first-letter',
   ): FirstLetterRules | null {
     const candidates = this._pseudoCandidates(el, which);
     if (!candidates?.length) return null;
@@ -14146,11 +14144,10 @@ export class Cascade {
       style.lineHeightIsLength = false;
     }
     // a button is laid out as one, whatever `display` it was given, and
-    // so is an input button the page draws (`styledControl`)
+    // so is an input button
     if (
       own &&
-      ((el.name.length === 6 && tagOf(el) === 'button') ||
-        (style.styledControl && isInputButton(el)))
+      ((el.name.length === 6 && tagOf(el) === 'button') || isInputButton(el))
     ) {
       settleButton(style);
     }

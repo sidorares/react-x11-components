@@ -272,6 +272,13 @@ export interface ControlRect {
    */
   placeholderColor?: string;
   /**
+   * What a page's padding, on a field whose widget is the palette's, keeps
+   * clear inside the frame the widget draws, a side each: its look takes no
+   * padding away (CSS UI 4, 7.2), so its text starts that much further in,
+   * as every engine sets it. Absent where there is none.
+   */
+  inset?: { top: number; right: number; bottom: number; left: number };
+  /**
    * A drop-down `<select>`'s `color`, where its widget is the palette's:
    * the colour its caption is drawn in where the page set one other than
    * its field's text (`renderControl`), as a browser draws a select's text
@@ -611,6 +618,24 @@ export function controlRectsOf(
       };
     }
     if (box.replaced === 'select' && !rect.bare) rect.ink = box.style.color;
+    if (
+      !rect.bare &&
+      (box.replaced === 'input' || box.replaced === 'textarea') &&
+      (box.horizontalExtra || box.verticalExtra)
+    ) {
+      const { x, y, width, height } = onPage(box, {
+        x: box.contentX,
+        y: box.contentY,
+        width: box.contentWidth,
+        height: box.contentHeight,
+      });
+      rect.inset = {
+        top: y - rect.y,
+        right: rect.x + rect.width - x - width,
+        bottom: rect.y + rect.height - y - height,
+        left: x - rect.x,
+      };
+    }
     if (
       placeholderOf &&
       (box.replaced === 'input' || box.replaced === 'textarea') &&
@@ -1213,16 +1238,6 @@ export function measureControl(
       }
       return { width: box, height: box };
     }
-    case 'button': {
-      const label = buttonLabel(el);
-      return {
-        width: Math.max(
-          Math.round(ch * label.length + padding * 2 + chrome),
-          Math.round(em * 3),
-        ),
-        height: lineHeight + chrome,
-      };
-    }
     // Blink's, in CSS pixels whatever its font, and the same way round
     // whichever way it runs: `Builder._replaced` turns one that runs down
     // the page
@@ -1768,26 +1783,6 @@ function runOf(style: ComputedStyle) {
     style: style.fontStyle === 'normal' ? 'normal' : 'italic',
     stretch: style.fontStretch,
   } as const;
-}
-
-/** The label a `<button>` or an `<input type=submit>` shows. */
-export function buttonLabel(el: Element): string {
-  if (tagOf(el) === 'button') {
-    let text = '';
-    for (const child of el.children) {
-      if (child.type === 'text') text += child.data;
-    }
-    const trimmed = text.trim();
-    if (trimmed) return trimmed;
-  }
-  const type = (attr(el, 'type') ?? '').trim().toLowerCase();
-  // an image button with no image yet says what the image would have
-  if (type === 'image') return attr(el, 'alt') || attr(el, 'value') || 'Submit';
-  const value = attr(el, 'value');
-  if (value) return value;
-  if (type === 'submit') return 'Submit';
-  if (type === 'reset') return 'Reset';
-  return attr(el, 'alt') ?? 'Button';
 }
 
 /** A `<select>`'s options, as the widget's item list. */

@@ -5841,13 +5841,18 @@ class Builder {
     // Chromium and Gecko draw one, where it was an empty box of no size
     // (WPT's img-empty-alt-replaced). One with no `alt` is a box an icon's
     // size (`_replaced`), and one of `alt=""` represents nothing.
+    // An image button with no image is one too (15.4.2), saying what it is
+    // for — its `alt`, or what it is — in its line where its `display` puts
+    // it there (WPT's input-image-inline-alt).
     const brokenAlt =
-      replaced === 'image' &&
-      tag === 'img' &&
-      !this._options.imageSize(el) &&
-      (this._options.imageBroken?.(el) || namesNoImage(el))
-        ? (attr(el, 'alt') ?? null)
-        : null;
+      replaced === 'button' && isImageButton(el, tag)
+        ? attr(el, 'alt') || attr(el, 'value') || 'Submit'
+        : replaced === 'image' &&
+            tag === 'img' &&
+            !this._options.imageSize(el) &&
+            (this._options.imageBroken?.(el) || namesNoImage(el))
+          ? (attr(el, 'alt') ?? null)
+          : null;
     // and what a document came to has what it will have: listed, it was
     // news at every image after it
     if (
@@ -7045,7 +7050,7 @@ class Builder {
    * A customizable drop-down's content (CSS UI 4), as Chromium's shadow
    * tree has it: its first child where that is a `<button>`, which the UA
    * sheet makes `display: contents`, or else the label of its selected
-   * option; its `::picker-icon`; and while its picker is open, its
+   * option, between its `::before` and its `::after`; its `::picker-icon`; and while its picker is open, its
    * `::picker(select)`, a box in the top layer anchored to it and placed
    * by `position-area`, holding the rest of what it holds. A closed one
    * has no picker, and its options no boxes.
@@ -7059,11 +7064,13 @@ class Builder {
     const cascade = this._options.cascade;
     const first = el.children.find(isElement) as Element | undefined;
     const button = first && tagOf(first) === 'button' ? first : null;
+    this._pseudo(el, 'before', style, into);
     if (button) this._element(button, into, style, true, key);
     else {
       const selected = selectedOptions(el)[0];
       this._textNode(selected ? optionShown(selected) : '', into, style, el);
     }
+    this._pseudo(el, 'after', style, into);
     const icon = cascade.selectPartStyleFor(el, 'picker-icon', style);
     if (icon) this._pseudo(el, 'picker-icon', style, into, icon);
     if (!isPickerOpen(el)) return;
@@ -9891,9 +9898,10 @@ function isDroppableWhitespace(box: Box): boolean {
 
 /**
  * Whether a control is drawn by the document, a box like any other, rather
- * than mounted as the palette's widget. An input button the page styles is
- * a `<button>` with its label in it (CSS UI 4, 7.2.1): a black pill with
- * white text was a framed white button half as wide again. A checkbox or a
+ * than mounted as the palette's widget. An input button is a `<button>` with
+ * its label in it (CSS UI 4, 7.2.1), styled or not: a black pill with white
+ * text was a framed white button half as wide again, and one left alone was
+ * of another ground and another size than the `<button>` beside it. A checkbox or a
  * radio button at `appearance: none` has no look of its own at all, in
  * every engine, and is the page's box, its `::before` and `::after` with
  * it: a design system draws its ticks and its switches so. Pressed, keyed
@@ -9902,7 +9910,7 @@ function isDroppableWhitespace(box: Box): boolean {
 export function drawnControl(el: Element, style: ComputedStyle): boolean {
   if (el.name !== 'input' && tagOf(el) !== 'input') return false;
   if (style.appearance === 'none' && isCheckable(el)) return true;
-  return style.styledControl && isInputButton(el);
+  return isInputButton(el);
 }
 
 /** The label an input button shows: its `value`, or what a submit or a

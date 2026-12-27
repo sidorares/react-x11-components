@@ -557,8 +557,7 @@ select:-rx-base-select option:not([selected])::checkmark { visibility: hidden; }
    and a 32px min-height, and leaves the 1px above and below the label, and
    the border box the minimum holds, to the browser. One the page left alone
    is the palette's control instead, below the rest of this sheet. An input
-   button the page styles is drawn as one, its label in its box; one left
-   alone is the palette's button widget. */
+   button is drawn as one, its label in its box. */
 button, input[type=button], input[type=submit], input[type=reset],
 ::scroll-button(*) {
   vertical-align: baseline;
@@ -808,17 +807,21 @@ img[align=right i]:where(:-rx-quirks) { margin-left: 3px; }
  */
 function chromeText(look: RootLook): string {
   return `
-button, ::scroll-button(*) {
-  padding-block: ${look.controlPadY}px;
-  padding-inline: 0.75em;
-  border: ${look.controlBorder}px solid ButtonBorder;
-  border-radius: ${look.controlRadius}px;
-}
 input, input[type], textarea, select {
   padding: 0;
   border: 0;
   background-color: transparent;
 }
 input, textarea { border-radius: ${look.controlRadius}px; }
+button, input[type=button], input[type=submit], input[type=reset],
+::scroll-button(*) {
+  padding-block: ${look.controlPadY}px;
+  padding-inline: 0.75em;
+  border: ${look.controlBorder}px solid ButtonBorder;
+  border-radius: ${look.controlRadius}px;
+}
+input[type=button], input[type=submit], input[type=reset] {
+  background-color: ButtonFace;
+}
 `;
 }
