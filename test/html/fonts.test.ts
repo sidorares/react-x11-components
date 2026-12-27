@@ -340,7 +340,7 @@ test("font-palette is the font's light or dark palette, or what @font-palette-va
     of('c'),
     {
       base: 'dark',
-      faces: new Map([
+      faces: new Map<string, object>([
         ['c', { base: 'dark' }],
         ['b', second],
       ]),

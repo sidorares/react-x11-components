@@ -291,6 +291,21 @@ async function readBack(cases: [string, string][]): Promise<string[]> {
   return out;
 }
 
+test('a colour half way between two reads at its own alpha, not at the nearest byte', async () => {
+  // WPT's background-color-interpolation: 0.625 read as 0.624
+  const page = await scriptedPage(
+    `<div id="e"></div><script>
+    var a = document.getElementById('e').animate(
+      { backgroundColor: ['rgba(0, 0, 255, 0.5)', 'rgba(0, 255, 0, 0.75)'] }, 1000);
+    a.pause();
+    a.currentTime = 500;
+    console.log('out ' + getComputedStyle(document.getElementById('e')).backgroundColor);</script>`,
+  );
+  const out = await page.until('out');
+  page.result.unmount();
+  assert.equal(out, 'rgba(0, 153, 102, 0.625)');
+});
+
 test('a colour computes to the alpha a browser writes, one mixed by two weights of nothing is seen through, and a hue is no percentage', async () => {
   // WPT's computed-color, color-computed-color-mix-function,
   // color-computed-relative-color and color-invalid-relative-color
@@ -300,7 +315,6 @@ test('a colour computes to the alpha a browser writes, one mixed by two weights 
     console.log('out ' + JSON.stringify([
       '#00800080',
       'rgba(0, 0, 0, 0.7)',
-      'rgba(0, 0, 0, 0.625)',
       'rgb(0 0 0 / 1%)',
       'color-mix(in srgb, color(srgb .1 .2 .3) 0%, color(srgb .5 .6 .7) 0%)',
       'color-mix(in lch, lch(10% 20 30deg / .4) 0%, lch(50% 60 70deg / .8) 0%)',
@@ -319,9 +333,6 @@ test('a colour computes to the alpha a browser writes, one mixed by two weights 
   assert.deepEqual(out, [
     'rgba(0, 128, 0, 0.5)',
     'rgba(0, 0, 0, 0.7)',
-    // between two bytes, as one half way through an animation is (WPT's
-    // background-color-interpolation)
-    'rgba(0, 0, 0, 0.625)',
     'rgba(0, 0, 0, 0.01)',
     'color(srgb 0.3 0.4 0.5 / 0)',
     'lch(36.6667 46.6667 50 / 0)',

@@ -14803,11 +14803,11 @@ test("the corner a page reads of a box's rect is in the box, its right and botto
 });
 
 test('two boxes that end in one place read the same right and bottom', async () => {
-  // WPT's css-flexbox/align-content-stretch-rounding: 43.0875 and 5.0125
-  // come to a last bit under 48.1
+  // WPT's css-flexbox/align-content-stretch-rounding: 8.1 and 20.2 come to
+  // a last bit under 28.3
   const doc = await hosted(
-    '<style>body{margin:8px} #f{height:40.1px;width:40.1px;position:relative}' +
-      ' #f div{position:absolute;left:35.0875px;top:35.0875px;width:5.0125px;height:5.0125px}</style>' +
+    '<style>body{margin:8px} #f{height:20.3px;width:20.3px;position:relative}' +
+      ' #f div{position:absolute;left:0.1px;top:0.1px;width:20.2px;height:20.2px}</style>' +
       '<div id="f"><div id="l"></div></div><p id="out"></p><script>' +
       'var f = document.getElementById("f").getBoundingClientRect(),' +
       '  l = document.getElementById("l").getBoundingClientRect(),' +
@@ -14818,7 +14818,7 @@ test('two boxes that end in one place read the same right and bottom', async () 
   );
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
-    '48.1,48.1,48.1,48.1,48.1,true',
+    '28.3,28.3,28.3,28.3,28.3,true',
     doc.logs.join('\n'),
   );
 });

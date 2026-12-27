@@ -1634,7 +1634,7 @@ metric(
     last.data = 'VAV';
     DomUtils.appendChild(two, rest as never);
     DomUtils.appendChild(two, last as never);
-    el.refresh();
+    el.touchDocument();
     await act();
     const width = (id: string) =>
       el.elementRect(findById(el.document, id)!)!.width;
