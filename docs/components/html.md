@@ -5310,6 +5310,8 @@ browser: it selects. A page that cancels `dragstart`, and a press on
 anything else, leaves the gesture what it was: a selection, or a drag of the
 page's own over pointer events. After `dragstart` the pointer is the drag's, so
 a page hears `pointercancel`, and no `mouseup` or `click` comes of it.
+A drag goes from a frame's document to the page around it or to another
+frame's, and goes on where the page takes its source out at `dragstart`.
 
 Text and files from another application land where the host hands
 `onDropFiles`, which is given the paths and answers with `HtmlFile`s:
@@ -6668,6 +6670,11 @@ document, so a drag across it selects the text around it. A transport bar
 is an application's to draw, around the document. An `<audio>` is not a
 video: see [Audio](#audio).
 
+**Its size is its box's from its metadata on.** Where a page's scripts load
+the source, the size its container says is the video's natural size as
+`loadedmetadata` is told, whether or not anything plays it; until then it is
+its poster's, or the ratio its `width` and `height` say.
+
 ## Audio
 
 ```jsx
@@ -6691,8 +6698,11 @@ const plays = useSupports('mediaPlayback');
 AVFoundation on macOS, and a `<Frame>` pane's host for a pane. One is
 mounted for each audio element a page's script plays, in the document or
 made with `new Audio()` and never put in it, as a child of `<Html>` that
-takes no room. HTML's `<audio>` without `controls` is `display: none`, and
-there is no bar drawn for one with them.
+takes no room. HTML's `<audio>` without `controls` is `display: none`.
+One with `controls` is a bar the document draws, 300 by 54 as Chromium's is:
+a button that plays and pauses it, and a track.
+Tab reaches it, and a press or Space on it plays or pauses.
+Its time, its volume and a place to seek to are not drawn.
 
 **Nothing is asked for until it is played.** An `<audio>` is asked for as
 `kind: 'audio'` the first time the handle's `setMediaState` is told it plays
@@ -14185,7 +14195,9 @@ palette has no look for it, so one the page leaves alone is the web's.
 The arrow keys, Page Up, Page Down, Home and End move its selection and
 scroll to show it, and Shift extends it in one that takes many.
 In a vertical writing mode the arrows are the left and right ones.
-Typing does not find an option, and an `<optgroup>` draws no label.
+Typing does not find an option.
+An `<optgroup>`'s label is a row over its options, unless a `<legend>` in it
+stands for it.
 
 **A list box at `appearance: base-select` is a customizable select's**
 (CSS UI 4), as Chrome 158 draws one.
@@ -14202,10 +14214,10 @@ colour over it.
 It is pushed in the cascade as the UA's where the author's winning
 `appearance` is `base-select`, so a page's own rules for it win, and its
 options' rules are under an internal `:-rx-base-select`.
-**A drop-down at `appearance: base-select` is drawn by the document**, where
-its `::picker(select)` is at `base-select` too, as Chrome asks of both: one
-whose picker is not is the palette's widget, where Chrome drops its own menu
-under the page's button.
+**A drop-down at `appearance: base-select` is drawn by the document**, its
+button and its picker each by its own `appearance`, as Chrome has it.
+One whose `::picker(select)` is not at `base-select` has its button drawn all
+the same, and its picker is framed as a menu is.
 It is an inline flex box of its button and its `::picker-icon`, a disclosure
 triangle at the end of its row, with Chromium's base look: a border of its
 colour with `0.5em` corners, padded `0.25em` and `0.5em`, a hover tinting it.
@@ -14218,12 +14230,16 @@ has the focus: a box in the top layer anchored to it, below it and as wide
 at least by `position-area` and its fallbacks, framed, holding its options
 as the page styles them, each with its `::checkmark`.
 A press on an option picks it as the button comes up and shuts the picker;
-a press anywhere else, a second press on the select, Enter, Space and Escape
+a press outside it, a second press on the select, Enter, Space and Escape
 shut it, and its `:open` follows.
+A press on anything else in the picker, text or a button, leaves it open.
+The arrow keys, Home and End move among its options.
+A picker longer than its room scrolls, by the wheel, its bar and the keys, and
+opens at its selected option.
+It shuts as its select is taken out, or is made a list box.
 A closed picker has no boxes, so its options have none.
-Not yet: arrow keys moving among the options of an open picker, typing to
-find one, and a `<select multiple>` drop-down, which Chrome draws as a
-popup of checkboxes.
+Not yet: typing to find an option, and a `<select multiple>` drop-down, which
+Chrome draws as a popup of checkboxes.
 
 **A meter and a progress bar are the size HTML gives them.** 5em and 10em
 wide, 1em tall, border-box, as Blink and WebKit size them; they took no room

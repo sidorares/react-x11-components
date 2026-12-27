@@ -2933,15 +2933,15 @@ Blink, Gecko and WebKit lay one out.
 **Anything that sizes a size-contained box as though it held nothing reads a
 grid's `GRID_TRACKS` `empty`**, as `intrinsicWidth` and `finishHeight` do.
 
-**An input button the page styles is a `<button>`, not a widget.** One the
-page gives a border, a ground or `appearance: none` (`styledControl`) is
-built as a box with its label in it and drawn by the document, its press
-and its keyboard activation a `<button>`'s (`pressableAt`, `activate`); one
-it leaves alone is the palette's widget. **Anything that asks whether a box
-is a button asks `isButton` or `isButtonBlock`**, which answer for both,
-and a restyle that turns the styling on or off builds the box again
-(`drawnControl` in `_restyleInPlace`): a black pill was the palette's
-white framed button, half as wide again. A checkbox or a radio button at
+**An input button is a `<button>`, not a widget** (`isInputButton`), whether
+or not the page styles it: a box with its label in it that the document
+draws, its press and its keyboard activation a `<button>`'s (`pressableAt`,
+`activate`). It was the palette's widget where the page left it alone, and
+its label stood elsewhere than a `<button>`'s beside it. **Anything that asks
+whether a box is a button asks `isButton` or `isButtonBlock`**, which answer
+for both, and a test that presses one uses the harness's `pressButton`, since
+there is no widget to find. An image button with no image is its alternative
+text in an inline box. A checkbox or a radio button at
 `appearance: none` is the same, a box the document draws with its
 `::before` and `::after`, ticked by a press and by Space: **anything that
 asks whether a control is mounted or drawn asks `drawnControl`**.
@@ -2986,6 +2986,23 @@ release toggled the picker as a press on the button does.
 one of): the host asks the view that draws it (`_hidePickers`, `hidePickers`),
 from the `popoverOpen` op and a dialog's `open` coming, and a manual popover
 leaves it.
+**What a customizable drop-down holds is in its picker, but for its button**
+(`inPicker`): a press on any of it leaves the picker open, and `:hover`,
+`:active` and `:focus-within` pass from it to nothing around it, since the
+picker is in the top layer (`userActionParentOf`).
+**And a select has no picker open once it is taken out or made a list box**
+(`_shutPicker`), in the op that did it: `:open` is asked in the same task.
+**The picker scrolls as an element's box does, though it is none**
+(`PICKER_SCROLLS`, `scrollElementOf`): its offset is kept by its select. So
+**anything that finds a scroll container by its element asks `_scrollerOf`
+and then `_pickerOf`**, or a long picker is cut off where it ends.
+**What a select looks like at `base-select` is two questions**: the select's
+own `appearance` draws its button and its options (`BASE_SELECTS`,
+`:-rx-base-option`), and its `::picker(select)`'s draws the picker
+(`BASE_PICKERS`, `:-rx-base-picker`). The button's look when hovered, pressed
+or disabled is chosen as its candidates are gathered
+(`BASE_DROPDOWN_DECLARATIONS`), and by no user agent rule, since whether it is
+a base-select one is known only once its own rules have matched.
 
 **A picker shuts when its select comes to be the other kind**, a
 customizable drop-down for a native one or the other way round, by a
@@ -10502,7 +10519,9 @@ connection meets that first.
   press that starts no selection, as one past a text's end does, is declined
   in `defaultMouseDown` and never cancelled. Core reads `dragData` before
   `onDragStart`, so the root's is fixed, thunks that answer from `active`,
-  this process's drag. **A
+  this process's drag. **A drag that starts in a frame bubbles to the page's
+  root, which leaves it be**: turned down there, as a press on nothing is, no
+  drag of a frame's ever began. **A
   `<Frame>` pane on a Mac has neither half of it**: no `attachDropTransport`,
   so `_initDnd` makes no drop session and core takes every drag for one over
   another application; and no `beginDrag`. `onDrag` answers what is inside the
