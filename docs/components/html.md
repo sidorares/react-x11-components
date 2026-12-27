@@ -3736,6 +3736,9 @@ By a line it goes to the nearest line below or above, wherever its box is, into 
 A line in a vertical block is one across the page, the way the block stacks them.
 By a paragraph it goes a line at a time until it is in another paragraph, past a `<br>` or out of its block, and by a line's boundary to where its line begins or ends: to the left is the end in a block that runs right to left.
 An empty line a `<br>` holds is a place of its own, before the `<br>`, a letter past a block's end is the start of the next block, and a word ends with its block.
+A press in an editing host moves its caret, with any button, and a drag, a double click and a triple click select in it and go no further than it.
+Shift extends the selection, but in a link, and a secondary press on what is selected leaves it selected.
+A host that takes the focus has its caret before its first letter or `<br>`, however deep, before its `focus` is told.
 A move never leaves the editing host the focus is in.
 What an editing host holds that is not editable is passed over whole.
 The arrow keys, Home and End move the caret of a focused editing host so, and with Shift the selection's focus: an arrow by a letter or a line, or with Ctrl (Option on a Mac) by a word, Home and End to the line's ends, or with Ctrl the host's, and Command and an arrow there on a Mac.

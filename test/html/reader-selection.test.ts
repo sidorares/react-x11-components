@@ -329,3 +329,25 @@ test('any button moves an editing host’s caret, Shift extends its selection, a
   await p.press(p.on('ree'), 1, false, 2);
   assert.equal(p.said(), 'h||one two three:10|one two three:10|none');
 });
+
+test('an editing host that takes the focus has its caret at the first place one goes, before its focus is told', async () => {
+  // WPT's selection/contenteditable/initial-selection-on-focus and
+  // initial-selection-during-focus-event-propagation
+  const p = await page(
+    '<div id="t" contenteditable></div>' +
+      '<script>const t = document.getElementById("t");' +
+      't.addEventListener("focus", () => say("focus"));' +
+      'for (const html of ["<p>abc</p>", "<p> </p><p> <b> abc</b></p>", "<p><br></p>", "<ul><li><br></li></ul>",' +
+      ' "<div><input>abc</div>", "<div><span></span><span contenteditable=false>no</span>abc</div>", ""]) {' +
+      ' t.blur(); getSelection().removeAllRanges(); t.innerHTML = html; t.focus(); }</script>',
+  );
+  assert.deepEqual(p.log, [
+    'focus||abc:0|abc:0|none',
+    'focus|| abc:1| abc:1|none',
+    'focus||P:0|P:0|none',
+    'focus||LI:0|LI:0|none',
+    'focus||DIV:0|DIV:0|none',
+    'focus||DIV:0|DIV:0|none',
+    'focus||DIV:0|DIV:0|none',
+  ]);
+});
