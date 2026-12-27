@@ -3829,6 +3829,7 @@ A move never leaves the editing host the focus is in.
 What an editing host holds that is not editable is passed over whole.
 Generated content holds no caret: a move by a line goes past it, into the text beside it.
 The arrow keys, Home and End move the caret of a focused editing host so, and with Shift the selection's focus: an arrow by a letter or a line, or with Ctrl (Option on a Mac) by a word, Home and End to the line's ends, or with Ctrl the host's, and Command and an arrow there on a Mac.
+A key that starts a selection there tells `selectstart` first, and a page that cancels it keeps its caret.
 Up and Down keep to the place across the page they set out from, over a shorter line between.
 A selection collapses to the end an arrow points at, and a press past the end of a wrapped line puts the caret at that line's end and not at the start of the next.
 A sentence, and a paragraph's or the document's boundary, move nothing yet.
@@ -4676,8 +4677,12 @@ the markers, `cx` to `ry`, a path's `d` as `path("…")`, and the rest, for ever
 element, and `el.style` keeps each in its canonical form.
 `marker` reads back where its three longhands are one value, and an inherited
 `currentcolor` is the color of the element it reaches.
-An outermost `<svg>`'s `currentScale` and `currentTranslate` zoom and pan what
-it draws, and what a script measures in it.
+An SVG document's `currentScale` and `currentTranslate` zoom and pan what it
+draws, and what a script measures in it.
+An `<svg>` in an HTML document keeps the two and is drawn as it was, as in
+Firefox and Safari.
+A `<script>` in a drawing has `async`, as an HTML one does.
+A percentage in a `<pattern>`'s tile is of the viewport.
 The attributes of
 CSS's own properties that SVG has as presentation attributes, `color`,
 `opacity`, `display`, `visibility` and the font's among them, are

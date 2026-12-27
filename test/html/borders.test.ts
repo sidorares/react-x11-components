@@ -3452,3 +3452,32 @@ test('a border shape computes to its shapes, each box it has by default left out
     undefined,
   );
 });
+
+test('a border image goes over to another at the half-way point, and no gradient runs into another', () => {
+  // CSS Backgrounds 3, 5.1: an image is discrete (WPT's border-image-source-
+  // interpolation, down further since #4654, which ran one at either end)
+  const stops = (a: string, b: string) => [{ color: a }, { color: b }];
+  const image = (angle: number, a: string, b: string, slice: number) =>
+    ({
+      ...NO_BORDER_IMAGE,
+      source: { kind: 'linear', angle, stops: stops(a, b) },
+      sourceText: `linear-gradient(${angle}deg, ${a}, ${b})`,
+      slice: [slice, slice, slice, slice],
+    }) as unknown as BorderImage;
+  const from = image(-45, '#ff0000', '#ffff00', 10);
+  const to = image(45, '#0000ff', '#ffa500', 10);
+  // nothing in the two runs, so a transition does not run on it
+  assert.equal(interpolateField('borderImage', from, to, 0.3), undefined);
+  assert.equal(interpolateField('borderImage', from, to, 0), from);
+  assert.equal(interpolateField('borderImage', from, to, 1), to);
+  // and where the slice runs, the image goes over beside it
+  const wide = image(45, '#0000ff', '#ffa500', 30);
+  const at = (q: number) =>
+    interpolateField('borderImage', from, wide, q) as BorderImage;
+  assert.deepEqual(at(0.25).slice, [15, 15, 15, 15]);
+  assert.equal(at(0.25).source, from.source);
+  assert.equal(at(0.25).sourceText, from.sourceText);
+  assert.deepEqual(at(0.75).slice, [25, 25, 25, 25]);
+  assert.equal(at(0.75).source, wide.source);
+  assert.equal(at(0.75).sourceText, wide.sourceText);
+});

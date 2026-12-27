@@ -917,6 +917,82 @@ test('what a select holds and a contenteditable=false island are taken whole, an
   );
 });
 
+test('designMode turned on leaves a selection that is in an editing host where it is, in a frame as in the page', async () => {
+  // WPT's selection-in-contentEditable-at-turning-designMode-on-off, down
+  // since a frame's document was edited (#4657)
+  const p = await open(`<p id=x contenteditable>ab</p><p id=y>cd</p>
+    <iframe id=f srcdoc="<body contenteditable>abc</body>"></iframe><script>
+      function report(...xs) { document.getElementById('out').textContent = JSON.stringify(xs); }
+      report();
+    </script>`);
+  await waitFor(async () => {
+    assert.deepEqual(
+      await p.run(
+        `report(document.getElementById('f').contentDocument.body.textContent)`,
+      ),
+      ['abc'],
+    );
+  }, WAIT);
+  assert.deepEqual(
+    await p.run(`
+      const at = (doc) => {
+        const s = doc.getSelection();
+        return s.anchorNode.nodeName + ' ' + s.anchorOffset;
+      };
+      const turned = (doc, node, offset) => {
+        doc.getSelection().collapse(node, offset);
+        doc.designMode = 'on';
+        const on = at(doc);
+        doc.designMode = 'off';
+        return on;
+      };
+      const inner = document.getElementById('f').contentDocument;
+      report(
+        turned(inner, inner.body, 1),
+        turned(document, document.getElementById('x').firstChild, 1),
+        turned(document, document.getElementById('y').firstChild, 1));`),
+    ['BODY 1', '#text 1', '#document 0'],
+  );
+});
+
+test('Shift and an arrow, Home or End tell selectstart as they start a selection in an editing host, and a page that cancels it keeps its caret', async () => {
+  // Selection API 4.2 (WPT's onselectstart-on-key-in-contenteditable, down
+  // since the keys move the caret, #4527)
+  const p = await open(`<div id=x contenteditable>abc<br>def</div><script>
+      function report(...xs) { document.getElementById('out').textContent = JSON.stringify(xs); }
+      window.told = []; window.no = false;
+      document.addEventListener('selectstart', (e) => {
+        told.push(e.target.nodeName + ' ' + e.isTrusted + ' ' + getSelection().isCollapsed);
+        if (no) e.preventDefault();
+      });
+      window.put = (n) => {
+        told.length = 0;
+        document.getElementById('x').focus();
+        getSelection().collapse(document.getElementById('x').firstChild, n);
+      };
+      window.said = () => report(...told, getSelection().anchorOffset + '-' + getSelection().focusOffset);
+      report();
+    </script>`);
+  const keyed = async (at: number, ...keys: string[]) => {
+    await p.run(`put(${at}); report(0);`);
+    for (const key of keys) await p.type(key);
+    return p.run('said();');
+  };
+  const start = '#text true true';
+  assert.deepEqual(await keyed(1, 'Shift+ArrowRight'), [start, '1-2']);
+  assert.deepEqual(
+    await keyed(1, 'Shift+ArrowLeft', 'Shift+End'),
+    [start, '1-3'],
+    'told once, for the selection it starts',
+  );
+  assert.deepEqual(await keyed(1, 'Shift+Home'), [start, '1-0']);
+  assert.deepEqual(await keyed(0, 'Shift+ArrowLeft'), ['0-0'], 'none starts');
+  assert.deepEqual(await keyed(1, 'ArrowRight'), ['2-2'], 'nor does a caret');
+  await p.run('no = true; report(0);');
+  assert.deepEqual(await keyed(1, 'Shift+ArrowRight'), [start, '1-1']);
+  assert.deepEqual(await keyed(1, 'Shift+End'), [start, '1-1']);
+});
+
 test('designMode makes the document the editing host, and an empty paragraph deleted in it leaves the body', async () => {
   const p = await open(`<p id=x>ab</p><script>
       function report(...xs) { document.getElementById('out').textContent = JSON.stringify(xs); }

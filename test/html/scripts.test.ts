@@ -17313,10 +17313,16 @@ test("a click on interactive content in a label is that content's, and one besid
          '<img usemap="">', '<iframe></iframe>', '<video controls></video>',
          '<img>', '<b>x</b>',
        ].map(on).join(' ');
+       // SVG has no <details>: one in its namespace is only a name
+       // (clicking-noninteractive-unlabelable-content, down since #4595)
+       clicked = 0;
+       const drawn = label.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'details'));
+       drawn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+       document.getElementById('out').textContent += ' ' + clicked;
      </script>`,
   );
   await settle();
-  assert.equal(doc.text('out'), '0 0 0 0 0 0 0 2 2', doc.logs.join('\n'));
+  assert.equal(doc.text('out'), '0 0 0 0 0 0 0 2 2 1', doc.logs.join('\n'));
 });
 
 test("the custom elements a selectedcontent's copies hold run their reactions before what selected the option returns", async () => {

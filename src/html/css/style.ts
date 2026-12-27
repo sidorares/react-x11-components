@@ -531,6 +531,18 @@ function validPadding(len: Len | null): boolean {
   return notNegative(len);
 }
 
+/** One side's `scroll-padding`: a math function that comes to less than
+ *  nought is nought, where a literal below it is no value (CSS Values 4,
+ *  10.12). A physical name and a logical pair both read a side with it. */
+function scrollPaddingOf(value: string, ctx: UnitContext): Len | null {
+  const len = parseLength(value, ctx);
+  return typeof len === 'number' &&
+    len < 0 &&
+    /^(?:calc|min|max|clamp)\(/i.test(value)
+    ? 0
+    : len;
+}
+
 /** `scroll-padding` takes what `padding` does and `auto` (CSS Scroll Snap 1,
  *  6.1), a percentage being of the scrollport. */
 function validScrollPadding(len: Len | null): boolean {
@@ -4830,17 +4842,7 @@ export function applyDeclaration(
     case 'scroll-padding-right':
     case 'scroll-padding-bottom':
     case 'scroll-padding-left': {
-      // a math function that comes to less than nought is nought, where a
-      // literal below it is no value (CSS Values 4, 10.12)
-      const words = splitValue(value);
-      const parts = words.map((p, i) => {
-        const len = parseLength(p, ctx);
-        return typeof len === 'number' &&
-          len < 0 &&
-          /^(?:calc|min|max|clamp)\(/i.test(words[i])
-          ? 0
-          : len;
-      });
+      const parts = splitValue(value).map((p) => scrollPaddingOf(p, ctx));
       if (!parts.length || parts.length > (name.length > 14 ? 1 : 4)) return;
       if (!parts.every(validScrollPadding)) return;
       setScrollSides(style, 'scrollPadding', name.slice(14), parts as Len[]);
@@ -12809,7 +12811,7 @@ const LOGICAL: Record<string, Logical> = (() => {
     [
       'scroll-padding',
       (side) => `scroll-padding-${side}`,
-      (part, ctx) => validScrollPadding(parseLength(part, ctx)),
+      (part, ctx) => validScrollPadding(scrollPaddingOf(part, ctx)),
     ],
   ];
   for (const [group, physical, valid] of groups) {

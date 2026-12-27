@@ -1529,13 +1529,19 @@ function interpolateBorderImage(a: unknown, b: unknown, q: number): unknown {
         out.fill = v === undefined && q >= 0.5 ? b.fill : a.fill;
       continue;
     }
+    // no image runs into another: it goes over at the half-way point, and
+    // what a page reads of it with it, as in Firefox (CSS Backgrounds 3, 5)
+    if (k === 'source') {
+      const other = !same(x, y) || !same(a.sourceText, b.sourceText);
+      if (other) discrete = true;
+      out[k] = q < 0.5 ? x : y;
+      out.sourceText = q < 0.5 ? a.sourceText : b.sourceText;
+      continue;
+    }
     const v = mix(x, y, q);
     if (v === undefined) return undefined;
     if (!same(x, y)) runs = true;
     out[k] = v;
-  }
-  if ('sourceText' in a) {
-    out.sourceText = same(out.source, b.source) ? b.sourceText : a.sourceText;
   }
   // where nothing that differs runs, the property goes over whole, as one
   // a transition does not run on
