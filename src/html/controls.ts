@@ -49,7 +49,7 @@ import type {
 } from './date-fields.js';
 import { browserSystemColor, fadeColor, rgbaOf } from './css/color.js';
 import { cursorKeyword, inkColor, parseColor, resolve } from './css/values.js';
-import { CONTAIN_SIZE, verticalMode } from './css/style.js';
+import { drawnShadows, CONTAIN_SIZE, verticalMode } from './css/style.js';
 import type { ComputedStyle } from './css/style.js';
 import type { WidgetPart } from './css/cascade.js';
 import { invert, matrixOf } from './css/transform.js';
@@ -177,6 +177,9 @@ export interface ControlRect {
    * palette's accent.
    */
   accent?: string;
+  /** A text field's caret, where its element's `caret-color` names a colour.
+   *  Missing for `auto`. */
+  caret?: string;
   /**
    * What the pointer shows over it: the element's computed `cursor`, as a
    * keyword (`shownCursor`). A widget is a node of core's that names its
@@ -461,6 +464,9 @@ export function controlRectsOf(
       fontSize: box.style.fontSize,
       colorScheme: box.style.colorScheme,
       ...(accentOf(box.style) && { accent: accentOf(box.style)! }),
+      ...(box.style.caretColor !== null && {
+        caret: inkColor(box.style.caretColor, box.style.color),
+      }),
       cursor: shownCursor(box.style.cursor, box.replaced),
       ...(passedOver(box, inert) && { passedOver: true as const }),
       ...((box.replaced === 'input' || box.replaced === 'textarea') &&
@@ -739,7 +745,7 @@ function rangePart(style: ComputedStyle, scale: number): RangePart {
   const height = px(style.height);
   // a share of the box, the round thumb's `50%`, which a slot has no word for
   const round = typeof radius === 'object' && radius.pct >= 50;
-  const shadow = style.boxShadow?.find((s) => !s.inset);
+  const shadow = drawnShadows(style.boxShadow)?.find((s) => !s.inset);
   // a `transform: translateY()` moves a thumb after Blink has put it at the
   // track's top, as its `margin-top` does, which is how a page centres one
   // (`translateY(calc(-50% + track / 2))`): percentages are of its own box

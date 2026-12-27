@@ -345,6 +345,77 @@ test("a flex or grid fieldset's rendered legend is in its block-start border, an
   }
 });
 
+test("a fieldset's content either side of its rendered legend is one run, changed in place as built whole", async () => {
+  // HTML 15.3.13: all but the legend is in a box of its own, so the text
+  // before the legend and after it is on one line. The legend broke it in
+  // two (WPT's fieldset-content-before-legend, fieldset-generated-content)
+  const page = (before: string) =>
+    '<style>fieldset{display:inline-block;padding:0;margin:0}legend{' +
+    'padding:0}.g::before{content:"X"}.f{display:inline-flex}</style>' +
+    `<fieldset id="t">${before} <legend id="l">A</legend> Y</fieldset>` +
+    `<fieldset id="r"><legend>A</legend>${before} Y</fieldset>` +
+    '<fieldset id="tg" class="g"><legend>A</legend>Y</fieldset>' +
+    '<fieldset id="rg"><legend>A</legend>XY</fieldset>' +
+    '<fieldset id="tf" class="f">X<legend>A</legend>Y</fieldset>' +
+    '<fieldset id="rf" class="f"><legend>A</legend>XY</fieldset>' +
+    // and after a block, the run is on its own, before the legend or not
+    '<fieldset id="tb"><p>P</p>X <legend>A</legend>Y</fieldset>' +
+    '<fieldset id="rb"><legend>A</legend><p>P</p>X Y</fieldset>';
+  const { node } = await render(page('XXXX'), 800);
+  const el = view(node);
+  const size = (id: string) => {
+    const r = boxOf(el, id);
+    return [r.width, r.height];
+  };
+  const same = (when: string) => {
+    for (const k of ['', 'g', 'f', 'b']) {
+      const [t, r] = [size(`t${k}`), size(`r${k}`)];
+      assert.strictEqual(t[1], r[1], `${when}, ${k}`);
+      // each run of text is rounded up to a 64th on its own
+      assert.ok(Math.abs(t[0] - r[0]) < 0.1, `${when}, ${k}: ${t[0]} ${r[0]}`);
+    }
+  };
+  same('built');
+  const wide = size('t')[0];
+  // a change to the legend, and one to the text before it
+  const text = (id: string, at: number, data: string) => {
+    const parent = findById(el.document, id)!;
+    const target = parent.children[at] as unknown as { data: string };
+    target.data = data;
+    return act(() =>
+      el.touchDocument([
+        { type: 'characterData', target: target as never, oldValue: null },
+      ] as never),
+    );
+  };
+  await text('l', 0, '');
+  assert.deepStrictEqual(size('t')[0], wide, 'the legend emptied');
+  await text('l', 0, 'A');
+  await text('t', 0, 'X ');
+  assert.ok(size('t')[0] < wide, 'the text before it shorter');
+  await text('t', 0, 'XXXX ');
+  same('put back');
+});
+
+test("an inline flex fieldset stands by its last baseline on its content's last line, and not on its legend's", async () => {
+  // WPT's css-inline/baseline-source/baseline-source-last-002: with the
+  // legend after the content, the line it is on was taken for the last
+  const { node } = await render(
+    '<style>body{margin:0;font:16px/20px serif}legend{padding:0}' +
+      'fieldset{display:inline-flex;flex-direction:column;margin:0;' +
+      'padding:0;border:10px solid;baseline-source:last}</style>' +
+      '<div id="a"><i id="x">x</i><fieldset>one<br>two</fieldset></div>' +
+      '<div id="b"><i id="y">x</i><fieldset>one<br>two<legend>l</legend>' +
+      '</fieldset></div>',
+  );
+  const el = view(node);
+  const down = (id: string, line: string) =>
+    el.elementRect(findById(el.document, id) as never)!.y - boxOf(el, line).y;
+  // the legend's line makes the border 10px deeper, and moves the content
+  // and the line beside it as far
+  assert.equal(down('y', 'b') - down('x', 'a'), 10);
+});
+
 test('a size-contained fieldset is sized as though it had no legend, and a set height is not grown for one', async () => {
   // WPT's contain-size-fieldset-002/-003: under size containment the
   // legend counts for nothing, as what else the fieldset holds does; and

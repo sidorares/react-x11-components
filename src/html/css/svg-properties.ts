@@ -14,6 +14,8 @@
 // percentage as it is, and its colours as `rgb()`. Every answer is
 // Chromium's, which WPT's `svg/*/parsing` tests hold it to.
 import { serializeMath } from './calc-tree.js';
+import { colorValid } from './color-syntax.js';
+import { mathNumber } from './math.js';
 import { pathSegments, pathText } from './shape-outside.js';
 import { parseColor, parseLength } from './values.js';
 import type { UnitContext } from './values.js';
@@ -41,6 +43,9 @@ export interface SvgUnits {
   color: string;
   /** A colour as `getComputedStyle` writes one (`cssomColor`). */
   colorText(value: string): string;
+  /** A colour in the element's colour scheme: the system colours in it and
+   *  the `light-dark()`s (`Cascade.inScheme`). */
+  inScheme(value: string): string;
 }
 
 export interface SvgProperty {
@@ -275,7 +280,8 @@ function paintComputed(specified: string, units: SvgUnits): string {
         : colorComputed(part, units);
   return parts.map(one).join(' ');
 }
-function colorComputed(value: string, units: SvgUnits): string {
+function colorComputed(written: string, units: SvgUnits): string {
+  const value = units.inScheme(written);
   // a colour in a space of its own keeps it, as every colour property's
   // computed value does (CSS Color 4, 15.1)
   if (isModernColor(value)) return colorFormText(value) ?? value;
@@ -290,7 +296,10 @@ function color(value: string): string | null {
   const v = value.trim();
   const word = v.toLowerCase();
   if (word === 'currentcolor') return 'currentcolor';
-  if (/^[a-z-]+$/.test(word)) return parseColor(word) !== null ? word : null;
+  if (/^[a-z-]+$/.test(word)) {
+    // a system colour is a keyword of its own, whatever scheme it is read in
+    return parseColor(word) !== null || colorValid(word) === true ? word : null;
+  }
   // a hexadecimal colour and the legacy functions are `rgb()` (CSS Color 4,
   // 15.1), the rest canonical in their own form
   if (v.startsWith('#') || /^(?:rgba?|hsla?|hwb)\(/i.test(v)) {
@@ -302,7 +311,11 @@ function color(value: string): string | null {
       ? `rgb(${r}, ${g}, ${b})`
       : `rgba(${r}, ${g}, ${b}, ${numberText(Math.round(a * 1000) / 1000)})`;
   }
-  return specifiedColorText(v) ?? (parseColor(v) !== null ? v : null);
+  // one a scheme has a say in is as it was written
+  return (
+    specifiedColorText(v) ??
+    (parseColor(v) !== null || colorValid(v) === true ? v : null)
+  );
 }
 
 /** A `<number>` or a `<percentage>` the opacities take (CSS Color 4,
@@ -315,13 +328,24 @@ function alpha(value: string): string | null {
   if (MATH.test(v)) return serializeMath(v);
   return null;
 }
-const alphaComputed = (specified: string): string => {
-  const plain = /^calc\((.*)\)$/i.exec(specified)?.[1] ?? specified;
-  const n = Number(plain);
-  return Number.isFinite(n)
-    ? numberText(Math.min(1, Math.max(0, n)))
-    : specified;
+const alphaComputed = (specified: string, units: SvgUnits): string => {
+  const n = numberIn(specified, units);
+  return n === null ? specified : numberText(Math.min(1, Math.max(0, n)));
 };
+
+/** What a specified `<number>` comes to: a calculation's own, or one a
+ *  length of the element's decides (`sign(1em - 1px)`), read as so many
+ *  pixels. Null where nothing here says. */
+function numberIn(specified: string, units: SvgUnits): number | null {
+  const plain = /^calc\((.*)\)$/i.exec(specified)?.[1] ?? specified;
+  const pct = plain.endsWith('%');
+  const n = Number(pct ? plain.slice(0, -1) : plain);
+  if (Number.isFinite(n)) return pct ? n / 100 : n;
+  const px = /^(-?[\d.]+)px$/.exec(
+    lengthComputed(`calc(${specified} * 1px)`, units),
+  );
+  return px && Number(px[1]);
+}
 
 /** `paint-order` (SVG 2, 13.6), in its shortest form: what is left of the
  *  three after those written is in their usual order, so a word is left
@@ -452,9 +476,14 @@ export const SVG_PROPERTIES: Readonly<Record<string, SvgProperty>> = {
     specified: (value) => {
       const v = value.trim();
       if (NUMBER.test(v)) return Number(v) < 0 ? null : numberText(Number(v));
-      return MATH.test(v) ? serializeMath(v) : null;
+      return MATH.test(v) ? (mathNumber(v) ?? null) : null;
     },
-    computed: asIs,
+    // a calculation below nought comes to nought, as any does that its
+    // property's range leaves out (CSS Values 4, 10.12)
+    computed: (specified, units) => {
+      const n = numberIn(specified, units);
+      return n === null ? specified : numberText(Math.max(0, n));
+    },
     kind: 'number',
   },
   'stroke-dasharray': {

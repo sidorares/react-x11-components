@@ -87,6 +87,22 @@ async function run(body: string, markup = ''): Promise<unknown> {
   return JSON.parse(logs[0]);
 }
 
+test("a text's box is anchored by the text-anchor a rule or its style gives it, as by its attribute", async () => {
+  // mermaid and every chart library measure a label by getBBox, and one a
+  // class centred was measured from its point on
+  const out = (await run(
+    'const box = (id) => { const b = document.getElementById(id).getBBox(); return [Math.round(b.x + b.width / 2), Math.round(b.x + b.width)]; };' +
+      'return ["a", "b", "c", "d"].map(box);',
+    '<style>#b { text-anchor: middle } .e { text-anchor: end }</style>' +
+      '<text id="a" x="100" y="20" text-anchor="middle">label</text>' +
+      '<text id="b" x="100" y="20">label</text>' +
+      '<g class="e"><text id="c" x="100" y="20">label</text></g>' +
+      '<text id="d" x="100" y="20" style="text-anchor: end">label</text>',
+  )) as number[][];
+  assert.deepEqual([out[0][0], out[1][0]], [100, 100], 'about its middle');
+  assert.deepEqual([out[2][1], out[3][1]], [100, 100], 'up to its end');
+});
+
 test("an SVG length in a container's units is of the nearest size container, and setting it writes user units", async () => {
   // CSS Conditional 5, 3.1: they were the viewport's, 400 wide (WPT's
   // container-units-svglength)
@@ -1240,6 +1256,33 @@ test("a chart library's page sets its geometry through baseVal and reads it back
   );
 });
 
+test("a shape's box and its used size are the ones its rules, its style and its attributes come to", async () => {
+  const out = await run(
+    'const at = (id) => document.getElementById(id);' +
+      'const box = (id) => { const b = at(id).getBBox(); return [b.x, b.y, b.width, b.height]; };' +
+      'const size = (id) => { const c = getComputedStyle(at(id)); return [c.width, c.height, c.pointerEvents]; };' +
+      'at("g").style.pointerEvents = "visibleFill";' +
+      'return [box("r"), box("g"), at("r").getCTM().a, size("r"), size("f"), size("none"),' +
+      ' getComputedStyle(at("g")).pointerEvents, at("g").style.pointerEvents];',
+    '<style>#r { width: 50%; height: 2em; font-size: 10px; x: 5px; transform: scale(3) }' +
+      ' #f { width: 40px; height: 25% }</style>' +
+      '<rect id="r" width="1" height="1" transform="scale(2)"/>' +
+      '<g id="g"><rect style="width:30px;height:calc(10px + 5px)"/></g>' +
+      '<foreignObject id="f"></foreignObject>' +
+      '<rect id="none" width="-5" height="7"/>',
+  );
+  assert.deepEqual(out, [
+    [5, 0, 100, 20],
+    [0, 0, 30, 15],
+    3,
+    ['100px', '20px', 'auto'],
+    ['40px', '25px', 'auto'],
+    ['0px', '7px', 'auto'],
+    'visiblefill',
+    'visiblefill',
+  ]);
+});
+
 test('a computed `d` is absolute, `23.` is no number, and a move alone is a point', async () => {
   // WPT's svg/path/property/serialization.svg and d-interpolation-*.svg, and
   // svg/path/parsing's number-error-trailing-decimal, number-exponent and
@@ -1355,29 +1398,19 @@ test("a drawing's <script> is SVG's, and XLink's href stays beside one in no nam
   );
 });
 
-test("a shape's box and its used size are the ones its rules, its style and its attributes come to", async () => {
+test("a shape's side that inherits reads as its parent's, and what a drawing never draws reads as it computes", async () => {
+  // WPT's css-viewport/zoom/svg-computed-style and svg/render/foreignObject-
+  // in-non-rendered-getComputedStyle: each read 0px
   const out = await run(
     'const at = (id) => document.getElementById(id);' +
-      'const box = (id) => { const b = at(id).getBBox(); return [b.x, b.y, b.width, b.height]; };' +
-      'const size = (id) => { const c = getComputedStyle(at(id)); return [c.width, c.height, c.pointerEvents]; };' +
-      'at("g").style.pointerEvents = "visibleFill";' +
-      'return [box("r"), box("g"), at("r").getCTM().a, size("r"), size("f"), size("none"),' +
-      ' getComputedStyle(at("g")).pointerEvents, at("g").style.pointerEvents];',
-    '<style>#r { width: 50%; height: 2em; font-size: 10px; x: 5px; transform: scale(3) }' +
-      ' #f { width: 40px; height: 25% }</style>' +
-      '<rect id="r" width="1" height="1" transform="scale(2)"/>' +
-      '<g id="g"><rect style="width:30px;height:calc(10px + 5px)"/></g>' +
-      '<foreignObject id="f"></foreignObject>' +
-      '<rect id="none" width="-5" height="7"/>',
+      'const size = (id) => { const c = getComputedStyle(at(id)); return [c.width, c.height]; };' +
+      'at("r").ownerSVGElement.style.width = "9px";' +
+      'return [size("r"), size("f")];',
+    '<rect id="r" width="200" height="100" style="width: inherit"/>' +
+      '<pattern><foreignObject id="f"></foreignObject></pattern>',
   );
   assert.deepEqual(out, [
-    [5, 0, 100, 20],
-    [0, 0, 30, 15],
-    3,
-    ['100px', '20px', 'auto'],
-    ['40px', '25px', 'auto'],
-    ['0px', '7px', 'auto'],
-    'visiblefill',
-    'visiblefill',
+    ['9px', '100px'],
+    ['auto', 'auto'],
   ]);
 });

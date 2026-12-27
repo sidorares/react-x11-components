@@ -1236,6 +1236,33 @@ test('a column that wraps fits an item to its line again where the line is wider
   assert.deepStrictEqual(at('p'), [10, 65, 20], 'less its margin');
 });
 
+test("a column's item with a ratio and a least height of its own is as tall as the ratio makes its width before the line flexes it", async () => {
+  // WPT's css-flexbox/intrinsic-size/col-wrap-018: the item is 60 wide and
+  // tall as the column finds its own width, on the line of the first and
+  // the last, and half the column once that has one. Taken for its
+  // content's 200, it was on a line of its own, and the column 200 wide.
+  const float = '<div style="float:left;width:30px;height:200px"></div>';
+  const { node } = await render(
+    '<style>body{margin:0}.f{display:flex;flex-flow:column wrap;' +
+      'height:100px;position:relative}.f>div{min-height:0}</style>' +
+      '<div id="f" class="f" style="width:max-content">' +
+      '<div style="width:100px;flex:0 0 30px"></div>' +
+      `<div id="r" style="width:50%;aspect-ratio:1/1;flex:none">${float}` +
+      `${float}</div>` +
+      '<div id="l" style="width:40px;flex:0 0 10px"></div></div>' +
+      // and one whose automatic least height holds it to what is in it
+      '<div class="f"><div id="a" style="width:50px;aspect-ratio:1/1;' +
+      `flex:none;min-height:auto">${float}</div></div>`,
+    400,
+  );
+  const el = view(node);
+  const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+  assert.strictEqual(rect('f').width, 100);
+  assert.strictEqual(rect('r').height, 50);
+  assert.strictEqual(rect('l').x, 0);
+  assert.strictEqual(rect('a').height, 200);
+});
+
 test('a row aligned by baselines laid out again for a ratio keeps each margin across it once', async () => {
   // An image stretched across a row of a height takes its width from that
   // through its ratio, and the row is laid out again for it; with its
@@ -1425,6 +1452,72 @@ metric(
     );
   },
 );
+
+test('an absolute box in a flex box in the flow of a vertical box is where it would be as its one item', async () => {
+  // CSS Flexbox 4.1 in the page's axes, and Chrome's numbers. Read as the
+  // page's in a frame that is turned, a `flex-start` was the other end. And
+  // in columns, WPT's css-break/flexbox/single-line-row-flex-
+  // fragmentation-031 and out-of-flow-in-multicolumn-119
+  const flex = (style: string) =>
+    `<div style="display:flex;inline-size:100px;block-size:150px;${style}">` +
+    '<div id="a" style="inline-size:30px;block-size:20px;' +
+    'position:absolute"></div></div>';
+  const columns = (held: string) =>
+    '<div style="columns:2;column-fill:auto;gap:0;inline-size:100px;' +
+    `block-size:100px">${held}</div>`;
+  for (const [mode, html, rects] of [
+    ['vertical-rl', flex(''), '180,0,20,30'],
+    [
+      'vertical-rl',
+      flex('align-items:flex-end;justify-content:flex-end'),
+      '50,70,20,30',
+    ],
+    ['vertical-lr', flex(''), '0,0,20,30'],
+    [
+      'vertical-lr',
+      flex('align-items:flex-end;justify-content:center'),
+      '130,35,20,30',
+    ],
+    ['sideways-lr', flex(''), '0,170,20,30'],
+    [
+      'vertical-rl',
+      flex('flex-direction:column;justify-content:flex-end'),
+      '50,0,20,30',
+    ],
+    [
+      'vertical-rl',
+      columns(
+        '<div style="display:flex;block-size:200px;align-items:flex-end;' +
+          'position:relative"><div id="a" style="inline-size:100px;' +
+          'block-size:100px;position:absolute"></div></div>',
+      ),
+      '100,50,100,100',
+    ],
+    [
+      'vertical-rl',
+      columns(
+        '<div style="display:flex;block-size:160px;position:relative;' +
+          'border-block:20px solid"><div id="a" style="inline-size:100%;' +
+          'block-size:160px;position:absolute"></div></div>',
+      ),
+      '100,0,80,50 120,50,80,50',
+    ],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style><div style="position:' +
+        `relative;width:200px;height:200px;writing-mode:${mode}">${html}</div>`,
+    );
+    const n = view(node);
+    assert.strictEqual(
+      n
+        .elementRects(findById(n.document, 'a') as never)!
+        .map((r) => [r.x, r.y, r.width, r.height].join())
+        .join(' '),
+      rects,
+      `${mode}, ${html}`,
+    );
+  }
+});
 
 metric(
   'an absolute box in a flex box or a grid is in none of its items',

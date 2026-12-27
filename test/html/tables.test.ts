@@ -471,6 +471,38 @@ test('border-spacing clamps a calculation that comes to less than nothing, and r
   assert.strictEqual(boxOf(el, 'b2').x - boxOf(el, 'b1').x, 14);
 });
 
+test("a child of more than a cell's height overflows the cell, which is as tall as its rows", async () => {
+  // Chrome's heights, of the cell and of what is in it; WPT's css-break/
+  // table/table-cell-expansion-002 has the first in columns
+  const cell = (style: string, kid: string, more = '', after = '') =>
+    `<table cellspacing="0"><tr><td id="c" style="padding:0;${style}">` +
+    `<div id="k" style="width:50px;height:${kid}"></div>${more}</td>` +
+    `${after}</tr></table>`;
+  const tall = (height: number) => `<div style="height:${height}px"></div>`;
+  for (const [html, c, k] of [
+    [cell('height:200px', '200%'), 200, 400],
+    [cell('height:200px', '50%'), 200, 100],
+    // with something taller in the cell, or beside it, it is of the row
+    [cell('height:100px', '200%', tall(150)), 150, 300],
+    [
+      cell('height:100px', '200%', '', `<td style="padding:0">${tall(180)}`),
+      180,
+      360,
+    ],
+    [cell('height:100px;padding:10px;box-sizing:border-box', '150%'), 100, 120],
+  ] as const) {
+    const { node } = await render(html);
+    const n = view(node);
+    assert.deepStrictEqual(
+      ['c', 'k'].map(
+        (id) => n.elementRects(findById(n.document, id) as never)![0].height,
+      ),
+      [c, k],
+      html,
+    );
+  }
+});
+
 test('a cell of a table with a height of its own sizes a scroll container that takes a percentage of its height to its least height, while that height is not known', async () => {
   // Blink's `IsRestrictedBlockSizeTableCellChild` (WPT's
   // percentage-sizing-of-table-cell-007 and the last case of
@@ -2155,6 +2187,37 @@ test("a row's background is its cells', and a row group has no borders", async (
     'one fill a cell, none across the spacing',
   );
   assert.ok(!fills.some((f) => f.style === parseColor('#00ff00')), 'no border');
+});
+
+test("a row group's background stays where its cells were laid out as a row or a cell is transformed", async () => {
+  // CSS Transforms 1, 3: a transform moves what the row draws and holds,
+  // and not what is around it. The group's background, painted in the area
+  // of each cell, went with the row (WPT's html/rendering/
+  // tr-transform-and-will-change)
+  const page = (row: string, cell: string) =>
+    '<style>table{border-spacing:0}tbody{background:#ff0000}' +
+    'tr{background:#0000ff}td{width:20px;height:10px;padding:0}</style>' +
+    `<table><tbody><tr style="${row}"><td style="${cell}"></td></tr>` +
+    '</tbody></table>';
+  const areas = async (row: string, cell: string) => {
+    const { node } = await render(page(row, cell));
+    const fills = await fillsOf(view(node));
+    const of = (color: string) =>
+      fills
+        .filter((f) => f.style === parseColor(color))
+        .map((f) => [f.x, f.y, f.w, f.h]);
+    const out = { group: of('#ff0000'), row: of('#0000ff') };
+    cleanup();
+    return out;
+  };
+  const still = await areas('', '');
+  assert.strictEqual(still.group.length, 1);
+  const [x, y, w, h] = still.row[0];
+  const moved = await areas('transform:translate(5px,3px)', '');
+  assert.deepStrictEqual(moved.group, still.group, 'under a moved row');
+  assert.deepStrictEqual(moved.row, [[x + 5, y + 3, w, h]], 'the row itself');
+  const cell = await areas('', 'translate:7px');
+  assert.deepStrictEqual(cell, still, 'under a moved cell');
 });
 
 test("white space between a table's parts is no cell, kept or not", async () => {
