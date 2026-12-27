@@ -38338,12 +38338,13 @@ export function installDom(
     set designMode(v: Any) {
       const value = str(v).toLowerCase();
       if (value === 'on' && !this._designMode) {
-        this._designMode = true;
         // one that is in an editing host already is the page's, and stays, as
-        // in every engine
+        // in every engine: asked before, since all of the document is after
         const sel = selectionOf(this);
         const at = sel.anchorNode;
-        if (editsIn(this) && !(at && editingHostOf(at))) sel.collapse(this, 0);
+        const held = !!at && !!editingHostOf(at);
+        this._designMode = true;
+        if (editsIn(this) && !held) sel.collapse(this, 0);
       } else if (value === 'off') this._designMode = false;
     }
     getElementById(id: Any): Any {

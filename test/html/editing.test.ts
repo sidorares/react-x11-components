@@ -925,6 +925,14 @@ test('designMode turned on leaves a selection that is in an editing host where i
       function report(...xs) { document.getElementById('out').textContent = JSON.stringify(xs); }
       report();
     </script>`);
+  await waitFor(async () => {
+    assert.deepEqual(
+      await p.run(
+        `report(document.getElementById('f').contentDocument.body.textContent)`,
+      ),
+      ['abc'],
+    );
+  }, WAIT);
   assert.deepEqual(
     await p.run(`
       const at = (doc) => {
