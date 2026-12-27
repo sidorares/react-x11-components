@@ -8,7 +8,10 @@ import { PNG } from 'pngjs';
 import { act, cleanup, renderX11, waitFor } from 'react-x11/test';
 import { Html, useHtmlHandle } from '../../src/index.js';
 import type { HtmlHandle } from '../../src/index.js';
-import type { ResourceRequest, ResourceResult } from '../../src/index.js';
+import type {
+  ResourceRequest,
+  ResourceResult,
+} from '../../src/html/index.js';
 import { FONTS, findById } from './harness.js';
 
 const h = React.createElement;
