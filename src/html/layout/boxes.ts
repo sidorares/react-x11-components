@@ -53,6 +53,7 @@ import {
   isQuirksDocument,
   placeholderSize,
   mediaCues,
+  isDrawableCanvas,
 } from '../dom.js';
 import { XML_DOCUMENTS } from '../dom.js';
 import type { CueNode, ShownCue } from '../dom.js';
@@ -1815,6 +1816,9 @@ export interface BuildOptions {
    *  takes its scripts away (HTML 4.12.5, "the element instead represents
    *  its fallback content"). */
   canvasFallback?: boolean;
+  /** Whether a `<canvas content="drawable">` lays its children out for a
+   *  script to draw into it (`CANVAS_AREAS`). */
+  canvasContent?: boolean;
   /** A view transition's tree, where one is under way: what hangs off the
    *  root element in the top layer (`TransitionTree`). */
   transition?:
@@ -5854,6 +5858,15 @@ class Builder {
     const drawnButton = drawn && replaced === 'button';
     if (replaced !== 'none' && !drawn && !brokenAlt) {
       this._replaced(el, tag, replaced, style, into);
+      // what a script may draw into a canvas, laid out over it
+      if (
+        tag === 'canvas' &&
+        this._options.canvasContent &&
+        isDrawableCanvas(el)
+      ) {
+        const box = into.children[into.children.length - 1];
+        this._canvasContent(el, box, style, key);
+      }
       return;
     }
 
@@ -6631,6 +6644,46 @@ class Builder {
       this._cueNodes(el, root, cueStyle, cue.nodes, stand, size, cue.styles);
       this._endLine();
     }
+    this._ws = ws;
+    this._lettered = lettered;
+    this._firstLetter = letter;
+  }
+
+  /** What a drawable canvas holds, laid out in a box over its content box
+   *  (`CANVAS_AREAS`): the elements it holds, no text of its own, since only
+   *  an element is drawn. */
+  private _canvasContent(
+    el: Element,
+    canvas: Box,
+    style: ComputedStyle,
+    parentKey: number,
+  ): void {
+    const own = inherit(style, this._options.cascade.initial);
+    own.display = 'block';
+    own.position = 'absolute';
+    // its content box, from the padding box it is positioned against
+    own.left = style.paddingLeft;
+    own.right = style.paddingRight;
+    own.top = style.paddingTop;
+    own.bottom = style.paddingBottom;
+    own.overflowX = 'clip';
+    own.overflowY = 'clip';
+    own.opacity = 0;
+    const area = new Box('block', null, own);
+    placeInFlow(area, own, canvas);
+    canvas.append(area);
+    CANVAS_AREAS.add(area);
+    const ws = this._ws;
+    const lettered = this._lettered;
+    const letter = this._firstLetter;
+    this._firstLetter = null;
+    this._ws = 'start';
+    for (const child of flatChildrenOf(el)) {
+      if (isElement(child)) {
+        this._element(child, area, style, false, parentKey, false);
+      }
+    }
+    this._endLine();
     this._ws = ws;
     this._lettered = lettered;
     this._firstLetter = letter;
@@ -8873,6 +8926,16 @@ export const CUE_VIDEOS = new WeakMap<Box, Element>();
 /** The box over a video the regions its cues are shown in are laid out in
  *  (`_cues`), positioned against it as its cue boxes are. */
 export const CUE_REGIONS = new WeakSet<Box>();
+
+/**
+ * The box what a drawable canvas holds is laid out in (HTML in canvas), over
+ * the canvas's content box and positioned against it as a cue's is. No
+ * paint of the document draws it: it is wholly transparent, and clips, so
+ * that it is no part of the page's ink, covers nothing and makes the page no
+ * larger. A drawable in it is painted alone, by a capture of its box
+ * (`paintCapture`), which asks nothing of what is around it.
+ */
+export const CANVAS_AREAS = new WeakSet<Box>();
 
 export const CUE_BOXES = new WeakMap<
   Box,

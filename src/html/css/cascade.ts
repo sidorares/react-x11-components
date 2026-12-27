@@ -98,6 +98,9 @@ import {
   attributeNamespaceOf,
   isQuirksDocument,
   EXTRA_ATTRIBUTES,
+  drawableCanvasOf,
+  isDrawable,
+  isDrawableCanvas,
 } from '../dom.js';
 import { QUIRKY, quirkyLength, svgAttributeLengths } from './quirks.js';
 import type { StyleGate } from '../dom.js';
@@ -6177,6 +6180,9 @@ export class Cascade {
   /** Whether the host runs the document's scripts: what a `scripting`
    *  media query is answered from (`<Html scripting>`). */
   scripting = false;
+  /** Whether a `<canvas content="drawable">` lays its children out for a
+   *  script to draw (`HtmlScripts.htmlInCanvas`). */
+  canvasContent = false;
   /** The screen's size in CSS pixels, which `device-width` and its kin are
    *  answered from: the page's viewport for a frame's document, and null
    *  for a page's, whose screen is its own viewport. */
@@ -10968,7 +10974,9 @@ export class Cascade {
       tag === 'table' ||
       'popover' in el.attribs ||
       isFullscreen(el) ||
-      isMathMLElement(el)
+      isMathMLElement(el) ||
+      // and one a canvas lays out the `drawable` attributes above it
+      (this.canvasContent && drawableCanvasOf(el) !== null)
     );
   }
 
@@ -13978,7 +13986,22 @@ export class Cascade {
     ) {
       style.float = 'none';
     }
-    blockify(style, inFlexContainer || (own && root));
+    // what a drawable canvas holds is laid out in the canvas, each child of
+    // it a block in its flow, and what a script may draw is a picture of its
+    // own, so a group of its own
+    let drawnAsBlock = false;
+    if (own && this.canvasContent) {
+      const around = flatParentOf(el);
+      if (around?.name === 'canvas' && isDrawableCanvas(around)) {
+        style.position = 'static';
+        style.float = 'none';
+        drawnAsBlock = true;
+      }
+      if (el.attribs.drawable !== undefined && isDrawable(el)) {
+        style.isolation = 'isolate';
+      }
+    }
+    blockify(style, inFlexContainer || (own && root) || drawnAsBlock);
     // a MathML element lays each of its children out as a box, so one that
     // would be inline — an `<annotation>` given `display: initial` — is a
     // block, where an inline box is on no line and drew nothing. But for a

@@ -6928,6 +6928,7 @@ export class HtmlViewNode extends Node {
     this._cascade.displaySource = props.foldingScreen ?? null;
     const scripting = props.scripting ?? false;
     this._cascade.scripting = scripting;
+    this._cascade.canvasContent = scripting;
     this._cascade.styleGate = scripting
       ? styleGateOf(this._source.document)
       : null;
@@ -8808,6 +8809,7 @@ export class HtmlViewNode extends Node {
             this._props().frameElement?.name ?? '',
           ),
           canvasFallback: this._props().canvasFallback,
+          canvasContent: this._cascade!.canvasContent,
           sizePending: (el) => this._sizePending(el),
           urlSize: (url, style) =>
             this._resources.imageSize(url, !!style && storedAsWritten(style)),

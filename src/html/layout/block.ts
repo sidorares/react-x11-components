@@ -195,6 +195,7 @@ import {
   START_TRIMMED,
   BOX_RAISES,
   Box,
+  CANVAS_AREAS,
   CUE_BOXES,
   CUE_REGIONS,
   CLAMP_ESCAPES,
@@ -2359,6 +2360,14 @@ function layoutDocumentPass(
     for (const child of video.children) {
       if (CUE_BOXES.has(child) || CUE_REGIONS.has(child)) {
         ctx.positioned.push({ box: child, containing: video });
+      }
+    }
+  }
+  // and what a drawable canvas holds, against its content box
+  for (const canvas of tree.embedded) {
+    for (const child of canvas.children) {
+      if (CANVAS_AREAS.has(child)) {
+        ctx.positioned.push({ box: child, containing: canvas });
       }
     }
   }
