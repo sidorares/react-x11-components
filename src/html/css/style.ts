@@ -13211,6 +13211,18 @@ export function animatedFields(
   return INHERIT_TARGETS[prop] ?? null;
 }
 
+/** The longhands of `font` whose computed text no field of theirs says
+ *  (`fontUnsaidText`), and that go over whole: an animation of one goes
+ *  over as its declaration, which sets the text as well, and a transition
+ *  named for one runs on that text (`transitionFields`). */
+export const READ_ALONE: ReadonlySet<string> = new Set([
+  'font-variant-east-asian',
+  'font-variant-alternates',
+  'font-variant-emoji',
+  'font-optical-sizing',
+  'font-language-override',
+]);
+
 /** The fields a transition of `name` runs on: `animatedFields`, and for a
  *  list of the mask's layers the one field they all are in, which only
  *  `mask-position` interpolates and any other goes over in under
@@ -13263,6 +13275,7 @@ export function maskFrom(
 export function propertyOfField(field: string, named: string): string {
   const own = transitionedFields(named);
   if (own?.length === 1 && own[0] === field) return named;
+  if (field === 'fontUnsaidText' && READ_ALONE.has(named)) return named;
   if (!FIELD_PROPERTIES) {
     FIELD_PROPERTIES = new Map();
     for (const name of [

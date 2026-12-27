@@ -770,6 +770,7 @@ import { cornersOf as boxCorners } from './paint.js';
 import type {
   MarginLength,
   PaintContext,
+  EmbedderScheme,
   PaintOptions,
   SpriteSource,
   TransitionDraw,
@@ -1076,7 +1077,7 @@ export interface HtmlViewProps {
   onPaint?: () => void;
   /** The colour scheme of what it is embedded in, for a frame's document,
    *  which a root in another is drawn on an opaque canvas against. */
-  embedderScheme?: 'light' | 'dark';
+  embedderScheme?: EmbedderScheme;
   /** The frame this document is shown in (`Cascade.frameElement`). */
   frameElement?: Element;
   /** The origin of the document that frame is in, which the document's
@@ -2818,6 +2819,9 @@ export class HtmlViewNode extends Node {
   /** How many views no window draws were made (`viewlessOf`): a test holds
    *  a page of frames nothing reads to none. */
   static viewlessMade = 0;
+  /** Whether this is one of those: it is in no window, and its viewport is
+   *  the box it was made at (`_viewportHeight`). */
+  private _isViewless = false;
 
   /** The views no window draws that a page's script read the document in
    *  before this one was mounted, the first and the last (`startsFrom`). */
@@ -2995,6 +2999,7 @@ export class HtmlViewNode extends Node {
     // where core's layout would put it, which no window lays out here:
     // `abs` is readonly to an element and a plain field core writes
     const s = node.scale;
+    node._isViewless = true;
     (node as unknown as { abs: unknown }).abs = {
       x: 0,
       y: 0,
@@ -7521,6 +7526,7 @@ export class HtmlViewNode extends Node {
   }
 
   private _viewportHeight(): number {
+    if (this._isViewless) return this.abs.height;
     // The viewport a `vh` resolves against is the one the document is seen
     // through, not the document — a document taller than it does not make
     // `100vh` taller with it. That is the box that scrolls the element,
@@ -23421,6 +23427,9 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     if (!tree) return;
     const timeline = this._timeline;
+    // what is cancelled had come to now, and not to where the last frame of
+    // the document's was, which may be some way back
+    timeline.now = animationClock.now();
     for (const change of changes) {
       // a move (`moveBefore`) keeps them, where it puts the node
       if (change.type !== 'childList' || isMove(change)) continue;
