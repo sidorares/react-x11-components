@@ -49,6 +49,10 @@ export class FloatContext {
   readonly left: number;
   readonly right: number;
 
+  /** How far down the initial letters placed in it reach, which the next
+   *  one's block starts below (CSS Inline 3, 7.8). */
+  initialFoot = -Infinity;
+
   constructor(left: number, right: number) {
     this.left = left;
     this.right = right;

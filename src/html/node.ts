@@ -16197,7 +16197,7 @@ export class HtmlViewNode extends Node {
     }
     const rules = cascade.firstLetterRules(element);
     return rules
-      ? cascade.firstLetterStyle(rules, style)
+      ? cascade.firstLetterStyle(rules, style, true)
       : inherit(style, cascade.initial);
   }
 

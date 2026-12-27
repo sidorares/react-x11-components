@@ -788,8 +788,8 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // is the image as its file stores it, with no EXIF turn (CSS Images
     // 3, 5.3)
     'image-orientation': inherited('from-image', keyword('from-image', 'none')),
-    // nothing lays a letter out by it yet, and a page reads it as it computes
-    // (CSS Inline 3, 7.2; WPT's various-values-important)
+    // a `::first-letter`'s is read by the cascade (`_sizeInitialLetter`) and
+    // where its block's lines are laid out (CSS Inline 3, 7)
     'initial-letter': {
       ...own('normal', (v) => GRAMMARS['initial-letter'](v.trim()) ?? null),
       computed: initialLetterComputed,

@@ -11,6 +11,7 @@
 // inline pass ask "how wide is the line at this y" without knowing whose
 // formatting context it is inside.
 import type { AnyNode, Document, Element } from 'domhandler';
+import { initialLetterOf, initialLetters } from '../css/initial-letter.js';
 import {
   BASE_SELECTS,
   implicitAnchorOf,
@@ -4227,10 +4228,13 @@ function layoutInlineContent(
   box: Box,
   ctx: LayoutContext,
   floats: FloatContext,
-  contentTop: number,
+  top: number,
   contentWidth: number,
   contentLeft: number,
 ): number {
+  const initial = initialLetters.any ? initialIn(box, ctx, floats, top) : null;
+  const lead = initial?.lead ?? 0;
+  const contentTop = top + lead;
   // a line-clamp container whose clamp point is at its start shows none of
   // its own lines
   const clamp = ctx.clamp ?? null;
@@ -4268,12 +4272,23 @@ function layoutInlineContent(
     firstStrut: MARKER_ROOM.get(box),
     floatBoxes: floated
       ? {
-          size: (child: Box) => sizeFloat(child, ctx, contentWidth),
-          place: (child: Box, y: number) =>
+          size: (child: Box) => {
+            const width = sizeFloat(child, ctx, contentWidth);
+            if (child === initial?.box) standInitial(initial);
+            return width;
+          },
+          place: (child: Box, y: number) => {
             // among a line's content, where it is placed beside the lines
             // and goes on with them, not pushed on its own (WPT's
             // css-break/float-010)
-            placeFloat(child, floats, y, contentLeft, contentWidth, ctx, false),
+            placeFloat(child, floats, y, contentLeft, contentWidth, ctx, false);
+            if (child === initial?.box) {
+              floats.initialFoot = Math.max(
+                floats.initialFoot,
+                child.y + child.height + child.marginBottom,
+              );
+            }
+          },
         }
       : undefined,
     // the lines the clamp leaves, where it cuts rather than counts
@@ -4341,7 +4356,11 @@ function layoutInlineContent(
       ctx.fonts,
       establishesBFC,
       clearedAfter(box),
+      initial?.raised,
     );
+    // the letter with the first line, where an annotation moved that
+    const moved = initial && result.lines.length ? result.lines[0].y : 0;
+    if (moved > 0) translate(initial!.box, 0, moved);
   }
   if (clamp !== null) {
     countLines(clamp, box, result, contentTop, options.clamp, ctx.fonts);
@@ -4381,7 +4400,68 @@ function layoutInlineContent(
     for (const edge of line.edges ?? []) edge.x += contentLeft;
   }
   box.lines = result.lines;
-  return result.height;
+  return result.height + lead;
+}
+
+/** A block's initial letter, and where it stands on the block's lines. */
+interface Initial {
+  box: Box;
+  /** How far down the block its lines start: for what of the letter is over
+   *  the first of them, and past the letters of the blocks before it. */
+  lead: number;
+  /** As much of that as is over it. */
+  raised: number;
+  /** Its baseline, and the foot of the line it sinks to, from there. */
+  baseline: number;
+  foot: number;
+}
+
+/** The initial letter of a block's lines (CSS Inline 3, 7): the float the
+ *  cascade made of its `::first-letter` (`_sizeInitialLetter`). */
+function initialIn(
+  box: Box,
+  ctx: LayoutContext,
+  floats: FloatContext,
+  top: number,
+): Initial | null {
+  const find = (at: Box): Box | null => {
+    for (const child of at.children) {
+      if (child.pseudo === 'first-letter') return child;
+      const found = child.kind === 'inline' ? find(child) : null;
+      if (found) return found;
+    }
+    return null;
+  };
+  const letter = ctx.fonts && find(box);
+  const how = letter?.isFloat ? initialLetterOf(letter.style) : null;
+  if (!letter || !how) return null;
+  const strut = strutOf(ctx.fonts!, box.style);
+  const line = strut.ascent + strut.descent;
+  // a letter that sinks less than it is tall stands over the first line,
+  // which goes down by as much
+  const raised = Math.max(0, how.size - how.sink) * line;
+  return {
+    box: letter,
+    lead: Math.max(0, floats.initialFoot - top) + raised,
+    raised,
+    // its cap height is level with the first line's, raised or not
+    baseline: strut.ascent + (how.size - 1) * line - raised,
+    foot: how.sink * line,
+  };
+}
+
+/** Set an initial letter's margins so that, placed as a float at the top of
+ *  the first line, it stands where it goes, and what is beside it goes
+ *  around it down to the line it sinks to. */
+function standInitial({ box, baseline, foot }: Initial): void {
+  const line = box.lines?.[0];
+  if (!line) return;
+  const top = baseline - (line.y + line.baseline - box.y);
+  box.marginTop += top;
+  box.marginBottom = Math.max(
+    box.marginBottom,
+    foot - box.marginTop - box.height,
+  );
 }
 
 /**
