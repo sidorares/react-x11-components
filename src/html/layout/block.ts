@@ -4277,18 +4277,12 @@ function layoutInlineContent(
             if (child === initial?.box) standInitial(initial);
             return width;
           },
-          place: (child: Box, y: number) => {
+          place: (child: Box, y: number) =>
             // among a line's content, where it is placed beside the lines
             // and goes on with them, not pushed on its own (WPT's
             // css-break/float-010)
             placeFloat(child, floats, y, contentLeft, contentWidth, ctx, false);
-            if (child === initial?.box) {
-              floats.initialFoot = Math.max(
-                floats.initialFoot,
-                child.y + child.height + child.marginBottom,
-              );
-            }
-          },
+
         }
       : undefined,
     // the lines the clamp leaves, where it cuts rather than counts
@@ -12122,6 +12116,10 @@ function placeFloat(
     shape: box.style.shapeOutside
       ? floatShapeOf(box, containingWidth, ctx.shapeImages)
       : null,
+    initial:
+      initialLetters.any &&
+      box.pseudo === 'first-letter' &&
+      initialLetterOf(box.style) !== null,
   });
 }
 

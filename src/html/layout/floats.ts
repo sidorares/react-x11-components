@@ -23,6 +23,8 @@ export interface FloatBox {
    *  left, which lines go around in place of the margin box (CSS Shapes
    *  1, 6); absent for the margin box. */
   shape?: FloatShape | null;
+  /** Whether it is an initial letter. */
+  initial?: boolean;
 }
 
 /** The horizontal band available at a height. */
@@ -48,10 +50,6 @@ export class FloatContext {
   /** The BFC's own content edges, which is what a band is clipped to. */
   readonly left: number;
   readonly right: number;
-
-  /** How far down the initial letters placed in it reach, which the next
-   *  one's block starts below (CSS Inline 3, 7.8). */
-  initialFoot = -Infinity;
 
   constructor(left: number, right: number) {
     this.left = left;
@@ -229,6 +227,16 @@ export class FloatContext {
         this._lowestLeft = Math.max(this._lowestLeft, float.bottom);
       else this._lowestRight = Math.max(this._lowestRight, float.bottom);
     }
+  }
+
+  /** How far down the initial letters in it reach, which the next one's
+   *  block starts below (CSS Inline 3, 7.8). */
+  get initialFoot(): number {
+    let foot = -Infinity;
+    for (const { initial, bottom } of this._boxes) {
+      if (initial && bottom > foot) foot = bottom;
+    }
+    return foot;
   }
 
   /** How far down the floats reach — what a container that establishes a
