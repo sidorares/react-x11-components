@@ -57,6 +57,8 @@ test('el.style keeps text-box as its two longhands', () => {
     ['trim-start', 'trim-start', 'auto', 'trim-start'],
     ['cap alphabetic', 'trim-both', 'cap alphabetic', 'cap alphabetic'],
     ['text text trim-end', 'trim-end', 'text', 'trim-end text'],
+    ['trim-end alphabetic', 'trim-end', 'alphabetic', 'trim-end alphabetic'],
+    ['text alphabetic', 'trim-both', 'alphabetic', 'alphabetic'],
     ['inherit', 'inherit', 'inherit', 'inherit'],
   ]) {
     const map = kept(value);

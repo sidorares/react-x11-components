@@ -907,6 +907,7 @@ export class ScriptRunner {
               this._workerFetch(request, signal, id),
             caches: (origin, ask) =>
               Promise.resolve(this.host.askCaches(origin, ask)),
+            databases: () => this.host.databases(),
             started: (id, init) => this._workerClient(id, init),
             exited: (id) => {
               this._workerClients.get(id)?.detach();
@@ -920,6 +921,9 @@ export class ScriptRunner {
             },
             get webgl() {
               return _options.webgl;
+            },
+            get webnn() {
+              return _options.webnn;
             },
             canvasText: () => _options.handle.canvasText?.() ?? null,
             // a blob URL this document made, which its workers read as their
@@ -1180,6 +1184,7 @@ export class ScriptRunner {
           webTransport: options.webTransport,
           webSocket: options.webSocket,
           webgl: options.webgl,
+          webnn: options.webnn,
           canvasText: () => options.handle.canvasText?.() ?? null,
           notifications: options.notifications,
           permissions: () => this.host.permissionStates(),
@@ -1191,6 +1196,7 @@ export class ScriptRunner {
           mayIsolate: options.crossOriginIsolation === 'concrete',
         }),
         caches: (origin, ask) => this.host.askCaches(origin, ask),
+        databases: () => this.host.keptDatabases(),
         blob: (url) => this._blobOf(url),
         workerAllowed: (url) => {
           this.host.cspScan();
@@ -1808,14 +1814,11 @@ export class ScriptRunner {
       };
       if (!this._preparedLater(request, prepare)) prepare();
     }
-    // a module the realm's map has, an `import()`'s or a preload's, is this
-    // script's with no request of its own, and the engine takes it from there
-    const mapped =
-      module && request.src ? this.engine.mappedModule(request.src) : null;
-    if (mapped) {
-      queued.base = request.src!;
-      queued.source = mapped.then((came) => (came ? '' : null));
-    } else if (request.src) {
+    if (request.src) {
+      // a module the realm's map has, an `import()`'s or a preload's, is this
+      // script's with no request of its own, and the engine takes it from
+      // there, where the document's policies let this script have it
+      const mapped = module ? this.engine.mappedModule(request.src) : null;
       queued.base = request.src;
       queued.source = request.src.startsWith('blob:')
         ? Promise.resolve(
@@ -1823,15 +1826,22 @@ export class ScriptRunner {
               ? this._blobSource(request.src)
               : null,
           )
-        : this._scriptFrom(request.src, request.element, module).then(
-            (judged) => {
-              queued.muted = judged?.muted ?? false;
-              queued.policy = judged?.policy;
-              // a script's base URL is where its response landed
-              if (judged) queued.base = judged.url;
-              return judged && judged.text;
-            },
-          );
+        : this._scriptFrom(
+            request.src,
+            request.element,
+            module,
+            undefined,
+            undefined,
+            null,
+            null,
+            mapped,
+          ).then((judged) => {
+            queued.muted = judged?.muted ?? false;
+            queued.policy = judged?.policy;
+            // a script's base URL is where its response landed
+            if (judged) queued.base = judged.url;
+            return judged && judged.text;
+          });
     }
     const { source } = queued;
     // one a page's script put in and set `async` false on runs in the order
@@ -2033,6 +2043,7 @@ export class ScriptRunner {
       this.engine.call(now ? '__parserInserted' : '__mutated', [
         made.body,
         made.media,
+        made.observed,
       ]);
     }
   }
@@ -2779,6 +2790,10 @@ export class ScriptRunner {
   /** A script's source from the host, and what this document may have of
    *  it: by CORS where it is a module's, or its element says so, and as what
    *  a module was imported as. */
+  /** The `integrity` a module's body was last found to match, by the URL it
+   *  was asked for at: a script of the same one takes it from the map. */
+  private readonly _verified = new Map<string, string>();
+
   private async _scriptFrom(
     url: string,
     element: Element | null,
@@ -2799,6 +2814,10 @@ export class ScriptRunner {
       policy: string;
       integrity?: string;
     } | null = null,
+    /** Whether the module at this URL came, where the realm's map has it: a
+     *  script held to the document's policies takes it from there, with no
+     *  request, and an empty text, which nothing runs. */
+    mapped: Promise<boolean> | null = null,
   ): Promise<{
     text: string;
     muted: boolean;
@@ -2865,6 +2884,15 @@ export class ScriptRunner {
     ) {
       return null;
     }
+    // one the map has is taken from there, but where this script names other
+    // integrity than its body was held to: a policy may have let the script
+    // through by it, so the body is asked for and held to it (WPT's
+    // script-src-strict_dynamic_modulepreload_integrity_mismatch)
+    if (mapped && (!metadata || this._verified.get(url) === metadata)) {
+      return (await mapped)
+        ? { text: '', muted: false, policy: '', url }
+        : null;
+    }
     // and at each hop a redirect makes, before it is asked for
     const nextHop = this.host.csp.policies.length
       ? (to: string) => {
@@ -2902,6 +2930,7 @@ export class ScriptRunner {
     if (metadata && !integrityMatches(metadata, judged.text, !judged.muted)) {
       return null;
     }
+    if (metadata && module) this._verified.set(url, metadata);
     if (csp.destination === 'script' && this.host.csp.policies.length) {
       this.host.csp.reportHash(sent, judged.text, judged.muted);
     }
