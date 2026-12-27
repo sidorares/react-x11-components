@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.84.0](https://github.com/sidorares/react-x11-components/compare/v0.83.0...v0.84.0) (2026-12-27)
+
+
+### Features
+
+* **html:** alignment-baseline sets any of a box's baselines on its parent's ([467fc89](https://github.com/sidorares/react-x11-components/commit/467fc896e76d0a4d5ca8d25b20ec57d7af1199ac))
+* **html:** alignment-baseline, baseline-shift and dominant-baseline ([#4684](https://github.com/sidorares/react-x11-components/issues/4684)) ([467fc89](https://github.com/sidorares/react-x11-components/commit/467fc896e76d0a4d5ca8d25b20ec57d7af1199ac))
+* **html:** baseline-shift raises a box, or sets it in the middle of its line ([467fc89](https://github.com/sidorares/react-x11-components/commit/467fc896e76d0a4d5ca8d25b20ec57d7af1199ac))
+
+
+### Bug Fixes
+
+* **html:** a page that sets document.domain reaches no about:blank of another origin's, where it was handed that blank's window ([#4685](https://github.com/sidorares/react-x11-components/issues/4685)) ([d36815c](https://github.com/sidorares/react-x11-components/commit/d36815cdd4ed46e8d40b4aea39a5690e110f2cb4))
+* **html:** a tspan is raised by its baseline-shift ([467fc89](https://github.com/sidorares/react-x11-components/commit/467fc896e76d0a4d5ca8d25b20ec57d7af1199ac))
+* **html:** line-height takes a number that turns on a length ([467fc89](https://github.com/sidorares/react-x11-components/commit/467fc896e76d0a4d5ca8d25b20ec57d7af1199ac))
+
 ## [0.83.0](https://github.com/sidorares/react-x11-components/compare/v0.82.0...v0.83.0) (2026-12-27)
 
 
