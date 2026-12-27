@@ -647,6 +647,9 @@ metric(
     // and the one inside the base, with one after the ruby or without
     await near('<ruby>m <rt>i</rt></ruby><ruby>m<rt>i</rt></ruby>', plain);
     await near('<ruby>m <rt>i</rt></ruby> <ruby>m<rt>i</rt></ruby>', plain);
+    // an annotation over nothing leaves one space of the two beside it
+    const box = '<b style="display:inline-block;width:20px"></b>';
+    await near(`m <rt>${box}</rt> m`, `m ${box}m`);
     // white space round a container's one base is none of it
     const rbc = '<rbc style="display:ruby-base-container">';
     await near(

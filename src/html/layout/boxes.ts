@@ -6138,10 +6138,7 @@ class Builder {
     // none of its base's or of what follows (CSS Ruby 1, 2.5): but a space
     // its base ends in is still before what is after the ruby
     const annotates = flow === 'inline' && isAnnotation(box);
-    const spaced =
-      annotates &&
-      around === 'space' &&
-      endsInSpace(into.children[into.children.length - 2]);
+    const spaced = annotates && around === 'space' && endsInSpace(into);
     if (annotates) this._ws = 'start';
     // A first letter is looked for in the first line of a block container,
     // down through its inline content and its first blocks. A float, a
@@ -10320,17 +10317,25 @@ function blankText(box: Box | undefined): boolean {
   return box?.kind === 'text' && isBlank(box.text);
 }
 
-/** Whether the space the content before an annotation ends in is a base's,
- *  and not one between the two or at a container's end, which goes. */
-function endsInSpace(before: Box | undefined): boolean {
+/** Whether the space the content before an annotation ends in stays on the
+ *  line, the annotation being `into`'s last child: a base's, or one before a
+ *  run of annotations outside a ruby, and not one between a base and its
+ *  annotation or at a container's end, which goes. */
+function endsInSpace(into: Box): boolean {
+  const { children } = into;
+  const before = children[children.length - 2];
+  if (blankText(before)) {
+    const base = children[children.length - 3];
+    return (
+      into.style.rubyKind === null &&
+      !(base && (isAnnotation(base) || isRubyBase(base)))
+    );
+  }
   let at = before;
   while (at?.kind === 'inline' && at.children.length) {
     at = at.children[at.children.length - 1];
   }
-  return (
-    !blankText(at) ||
-    (at !== before && at!.parent!.style.rubyKind !== 'ruby-base-container')
-  );
+  return !blankText(at) || at!.parent!.style.rubyKind !== 'ruby-base-container';
 }
 
 /** Whether a box is a base of a ruby's of its own element, or a container
@@ -10538,6 +10543,10 @@ function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
     if (blankText(child)) {
       const after = next(i);
       if (!after || isAnnotation(after)) return;
+      // nor before the first of it
+      if (!out.length && !segment.bases.length && !segment.levels.length) {
+        return;
+      }
       if (
         segment.levels.length ||
         segment.container ||
