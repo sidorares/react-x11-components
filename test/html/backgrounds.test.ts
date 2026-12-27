@@ -23,7 +23,7 @@ import {
 import { parseColor } from '../../src/html/css/values.js';
 import { specifiedValue } from '../../src/html/css/specified.js';
 import { absoluteImageText } from '../../src/html/css/image-text.js';
-import { backgroundImageText } from '../../src/html/computed.js';
+import { backgroundImageText, cssomStyle } from '../../src/html/computed.js';
 import { blend, mixIn } from '../../src/html/css/color.js';
 import type { ComputedStyle } from '../../src/html/css/style.js';
 import { SvgDrawing } from '../../src/html/svg.js';
@@ -3418,6 +3418,38 @@ test("background-repeat's space and round fit whole tiles", async () => {
   );
 });
 
+test('a rounded background stops a pixel under an opaque border, which hides its edge, and goes out to it under any other', async () => {
+  // Out to the border's own edge, both were smoothed over the same pixels at
+  // each corner, and the background showed as a fringe round the border
+  // (WPT's css-backgrounds/background-image-centered-with-border-radius)
+  const box = (style: string) =>
+    '<div style="width:40px;height:20px;border-radius:8px;' +
+    `background:#ff0000;${style}"></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      box('border:4px solid #00ff00') +
+      // a hair of a border, one that lets it through, one with gaps and one
+      // with a side missing
+      box('border:1px solid #00ff00') +
+      box('border:4px solid rgba(0,255,0,0.5)') +
+      box('border:4px dashed #00ff00') +
+      box('border:4px solid #00ff00;border-top:none') +
+      // and square, whose edges fall on whole pixels
+      box('border:4px solid #00ff00;border-radius:0'),
+  );
+  const red = (await fillsOf(view(node)))
+    .filter((f) => f.style === parseColor('#ff0000'))
+    .map((f) => [f.x, f.y, f.w, f.h, f.radii?.[0] ?? 0]);
+  assert.deepStrictEqual(red, [
+    [1, 1, 46, 26, 7],
+    [0, 28, 42, 22, 8],
+    [0, 50, 48, 28, 8],
+    [0, 78, 48, 28, 8],
+    [0, 106, 48, 24, 8],
+    [0, 130, 48, 28, 0],
+  ]);
+});
+
 test("background-repeat: space sets an image's tiles from the box's own edge, on the pixels each falls nearest", async () => {
   // A box a fraction of a pixel down the page had that counted twice, so
   // its tiles were a pixel off the colour under them (WPT's
@@ -4372,6 +4404,24 @@ test("a gradient computes with a conic's angle in degrees, a currentcolor its bo
     shapeOutsideText('linear-gradient(45deg, red, blue)', 1),
     'linear-gradient(45deg, rgb(255, 0, 0), rgb(0, 0, 255))',
   );
+});
+
+test("a mask image's lengths compute in the element's own font size, as a background's do", async () => {
+  // WPT's mask-image-computed: read back, an `em` was of 16px
+  const gradient =
+    'radial-gradient(circle 1em at calc(-1em + 10px) 1lh, red, blue)';
+  const { node } = await render(
+    `<style>div { font-size: 40px; line-height: 2 } #a { mask-image: ${gradient} }` +
+      ` #b { mask: ${gradient} }</style><div id="a"></div><div id="b"></div>`,
+  );
+  for (const id of ['a', 'b']) {
+    const style = (boxOf(view(node), id) as unknown as { style: ComputedStyle })
+      .style;
+    assert.equal(
+      cssomStyle(style, 1, null)['mask-image'],
+      'radial-gradient(40px at -30px 80px, rgb(255, 0, 0), rgb(0, 0, 255))',
+    );
+  }
 });
 
 test('a mask on an inline box masks a block that breaks it', async () => {

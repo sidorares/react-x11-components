@@ -307,6 +307,46 @@ test('the observers’ microtask is queued as a record is, or a removed node is 
   ]);
 });
 
+test('nodes moved out of an observed subtree again and again in one task are observed once each', async () => {
+  // each move took on what every node around it was observed by, so the
+  // list doubled a move until the op overflowed (WPT's
+  // input-events-exec-command)
+  const out = await laterInPage(
+    `var box = document.getElementById('box'), heard = 0;
+     var mo = new MutationObserver(function (list) { heard += list.length; });
+     mo.observe(document, { childList: true, subtree: true });
+     var a = document.createElement('i'), b = document.createElement('b');
+     box.append(a, b);
+     for (var turn = 0; turn < 30; turn++) {
+       a.append(b); box.append(b); b.append(a); box.append(a);
+     }
+     await task();
+     return [heard, box.childNodes.length];`,
+  );
+  assert.deepEqual(out, [241, 2]);
+});
+
+test('what the parser puts in between two scripts is one batch of records to an observer', async () => {
+  // WPT's dom/nodes/MutationObserver-document, which heard the first node
+  // alone and the rest after the next script had disconnected it
+  const page = await scriptedPage(
+    `<script>
+     var heard = [];
+     var mo = new MutationObserver(function (list) {
+       heard.push(list.map(function (r) {
+         return r.target.nodeName + '+' + r.addedNodes[0].nodeName; }).join());
+     });
+     mo.observe(document, { subtree: true, childList: true });
+     </script><p></p><script>
+     mo.disconnect();
+     console.log('out ' + JSON.stringify(heard));
+     </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, ['BODY+P,BODY+SCRIPT,SCRIPT+#text']);
+});
+
 test('a textarea’s value has line feeds, and wrap=hard breaks what a form sends at its cols', async () => {
   // HTML 4.10.11; WPT forms/the-textarea-element/wrapping-transformation
   const out = await inPage(
@@ -1879,6 +1919,17 @@ test('an element named for a property of Object.prototype is an element like any
     ['__proto__', true, '__proto__', true],
     ['tostring', true, 'toString', true],
   ]);
+});
+
+test('a selector of any namespace finds an attribute of one with no prefix, in any case on an HTML element', async () => {
+  // Selectors 4, 6.4.3 (WPT's dom/nodes/Element-matches, `[*|TiTlE]`)
+  const out = await inPage(
+    `document.body.insertAdjacentHTML('beforeend', '<i id="attr-i"></i>');
+     var i = document.getElementById('attr-i');
+     i.setAttributeNS('http://www.example.org/ns', 'title', '');
+     return ['[*|TiTlE]', '[*|title]', '[title]', '[*|other]'].map(function (s) { return i.matches(s); });`,
+  );
+  assert.deepEqual(out, [true, true, false, false]);
 });
 
 test('an attribute in a namespace is no HTML attribute, and two may share a name, in the order they were set', async () => {

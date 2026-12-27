@@ -3215,7 +3215,11 @@ line is laid out from is `laidRuns`, and what follows it is `segment`'s**:
 anything new that asks what is past the line reads the segment, or it finds
 the start's end for the paragraph's. And **order is the paragraph's levels'
 to say** (`levelPieces`), whatever a start's resolve to, so a start wrongly
-taken costs a fragment split and never an order. **A paragraph nothing in
+taken costs a fragment split and never an order. An isolate's marks have a
+level too, that of what is around it, though they take no room: **anything
+new that orders a line's pieces, or splits one, keeps that level between the
+two it parts** (`isolateBetween`), or a word and the `<bdi>` after it are one
+run to reverse, and change places. **A paragraph nothing in
 which reads right to left has its lines from a start too** (`lineOfStart`),
 for the engines that do not shorten such text themselves, as ntk does: one
 layout of a start of some two lines, kept where a place a line is certain
@@ -3909,12 +3913,16 @@ one value is the style of a whole subtree: it is read once, from the build's
 styles, and never put in `tree.backgrounds`, which an image's arrival walks.
 
 **A lazy image is asked for from the boxes, and by nothing else** (HTML
-2.5.7, `_waitsLazily`, `_askNear`). An `<img loading="lazy">` in a document
+2.5.7, `_toAsk`, `_askNear`). An `<img loading="lazy">` in a document
 whose scripts run is not asked for as the markup is read or as its source is
-chosen. Nothing is kept of which images wait: one waits for as long as the
-store has never heard of what it shows, so an image whose URL something else
-asked for shows it as it lands, and one with no box, under `display: none` or
-in no document, waits until it has one. A paint asks what has come near: from
+chosen. Each waits by itself (`_asked`): its request is set up as its source is
+chosen, against the base the document has then, and is unavailable until it is
+made, whatever another element has brought in of that URL since
+(whatwg/html#10671). Only an image that is in as it is chosen shows at once. One
+with no box, under `display: none` or in no document, waits until it has one.
+So **anything new that reads an `<img>`'s image from the store asks
+`_imageUrl` or `_requestOf`**, never `imageUrlOf`: an image that waits would be
+drawn or measured as another's. A paint asks what has come near: from
 the boxes as they are laid out, within `LAZY_NEAR_PX` of what can be seen and
 of the scrollport of each box around that scrolls, clips and transforms
 counted (`_lazyAway`). With scripting off an image never waits, since a server
@@ -3940,8 +3948,8 @@ names where they differ. Eight things are load-bearing.
   read (`_settle`), and a read brings in no image: `complete`, `naturalWidth`
   and `decode()` go on saying it has not come. So asking for a lazy image is no
   work for a slice or a forced layout to run.
-- **Anything new that asks for an `<img>`'s image asks `_waitsLazily` first**,
-  and passes `'lazily'` where it says the image has waited (`_waited`): HTML
+- **Anything new that asks for an `<img>`'s image asks `_toAsk` where**,
+  which is null while it waits, and passes `'lazily'` where it says the image has waited (`_waited`): HTML
   settles "delay load event" before an image waits, so one in view holds no
   `load`, and it stays so if `loading` turns eager. Anything else that asks
   for its URL holds `load` from then on (`request`), and repaints as any
@@ -3964,10 +3972,6 @@ names where they differ. Eight things are load-bearing.
   escape is a read: a scroll-spy that reads `offsetTop` on a timer settles what
   is owed, as any read does, which is what is left of the cost on the longest
   articles at 4,000 pixels a second.
-
-A `<base>` changed after an image started to wait resolves it against the new
-one, where HTML has it resolved as it starts (WPT's
-`image-loading-lazy-base-url`).
 
 **A lazy `<iframe>`'s navigation waits in the realm that loads it, and the
 view says when it is near** (`DomHost._waitsLazily`, `lazyFramesPainted`,
@@ -6094,6 +6098,25 @@ copied from another realm is not the object handed in**, so `getRangeAt(0)`
 answers this realm's copy, where a browser, whose nodes are one object
 whatever realm reads them, answers the same range.
 
+**A double click's word and a triple click's paragraph are `<Html>`'s, not
+core's** (`_pressSelects`, `_dragSelects`, `src/html/text-units.ts`). Core
+takes letters up to white space, and a whole element for a paragraph, and a
+document's text runs one block's straight on into the next one's: its double
+click on a paragraph's last word took the next one's first as well, and its
+triple click the whole document. So core is told of one press, which begins
+its drag, and the unit is set over it, and a drag from it is `<Html>`'s own.
+Four things are load-bearing. **A place in the text says whether it is a
+block's end** (`TextPlace.end`), since the next block's start is the same
+unit, **and which character the point is on** (`on`), which the nearest
+boundary does not: on the right half of a word's last letter that is the mark
+after it. **A press leaves the page a caret** (`_pressCaret`, a DOM point,
+since the text may change before the page reads it), which `selectionKey`
+says and no paint does, so the press asks the page itself (`onPaint`). **A
+word a caret moves by is the same word** (`wordStep`): anything new that finds
+a word asks `text-units.ts`. And **a press counts from the first at its place
+this document heard, that was not dragged away** (`pressesBefore`), as the
+page's `detail` does.
+
 **`Selection.modify` by a line walks the lines the boxes hold, and a point is
 told which line it is on** (`lineAt`, `lineStep`, in `node.ts`). Two blocks'
 texts meet at one unit of the document's text, with nothing between them,
@@ -6106,6 +6129,14 @@ before. A line is only compared with lines laid out in the same
 coordinates, those of the nearest box drawn through a matrix: a vertical
 frame's lines are across the page from where their numbers say, and a
 `vertical-lr` frame's run up its numbers (`reflectFrame`).
+An arrow key, Home and End in an editing host are `modify`'s too
+(`caretKey` in the facade), so a place a caret cannot get to by `modify` is
+one the reader cannot get to. A `<br>` is a line feed in the text and a place
+of its own, all an empty line has, and no text node is there: **anything new
+that turns a unit into a caret's point goes through `pointInText`**, and
+anything that reads a point as a unit hands `unitOfPoint` its `breakAt`, or a
+caret skips every empty line. And a break that ends a block starts no line, so
+the last place on it is before the break (`ends`).
 
 **What the page selects of a drawing's text is painted from its nodes**
 (`_svgSelected`, `svgSelectionPaint`, `withSelected` in `paintSvg`). A
@@ -6442,7 +6473,11 @@ each styled all of the page again. Six things are load-bearing:
   and not `<Html>`'s** (`takeMade`, `parserInserted`): a mutation record
   a node, and its custom elements connected, from the handler's `addNode`.
   `<Html>` parsed it and restyles for it itself, so none of it goes
-  through `_tell`.
+  through `_tell`. Its records are one batch, which the realm is told of
+  with `__mutated` once they are all queued (`_moHeld`): told of the first
+  as it was queued, with no script running, the observers' microtask ran
+  between two of them. **Anything new the host queues several records for
+  outside an op holds them the same way.**
 - **A frame's document with a script in it is parsed by the view that draws
   it, as a page's is** (`parseInto`, `HtmlSource.readInto`). The page's realm
   reads its markup once, for whether it has a script and so takes a realm of
@@ -7111,6 +7146,18 @@ closes a way out a DOM binding opens by accident:
   `Reflect.setPrototypeOf` and the `__proto__` setter refuse to move any
   object of the global's chain, walked as it is: **the facade moves it with
   `setPrototypeOwn`**, as `__becomeWorker` does.
+- **A text two documents compile is two functions**, which V8 has to be told
+  (`keepCompiledApart`). It keeps what an indirect `eval` and `Function`
+  compile by the text alone, whichever context asks, and hands over with it
+  whose `import()` it is: a sandboxed frame's module ran in the page around
+  it. The callback cannot say which context asked, and a page's `eval` cannot
+  be wrapped and stay a direct one, so `--no-compilation-cache` is set before
+  any page's context is made. **That is a flag of the whole process's**, the
+  application's code included, so only `engine.ts` sets it, as the engine
+  loads, and nothing an app imports to show a document with scripts off may
+  reach it. Bun keeps no such cache, and nothing is set there. **Anything new
+  that is told of a script by what V8 hands back for it (`_classic`,
+  `_optionsOf`) stands on that flag.**
 - **A page's stacks are its own frames** (`stacks.ts`). Every task is
   entered from the host, and the runtime wrote every frame into an error's
   `stack`: any page read the user's home directory and the install's
@@ -9112,6 +9159,9 @@ scroll at a document's load does not yet.
   the realm above a task later, so a realm linked to it is told at once that
   one is coming (`__frameStepComing`), which its `history.length` counts for
   that task: a page that set its frame's hash read the length before the step.
+  **Anything new that puts a frame's next document in tells the steps that wait
+  first** (`_tellFrameSteps`), or a document in before its own step is told is
+  counted twice.
   And **a document that goes to
   another before it has loaded is aborted** (`ScriptRunner.abortLoad`, HTML
   7.4.2.2): it tells no `load` at its window or its frame, which is why a
@@ -9457,6 +9507,10 @@ scroll at a document's load does not yet.
 - **What a thread is told it hears as a task, and a thread keeps no process
   alive.** `PageWorkers`' `background` unrefs a service worker's thread: it has no
   page to answer for it, and held the process 30 seconds past its last client.
+- **A module the map has still runs only where its script may** (`_scriptFrom`'s
+  `mapped`): the policies are asked of the script that names it, a preload's
+  being another request, and one that names an `integrity` the body was not
+  held to has its own fetch, since a policy may have let it through by it.
 - **Whether a worker started is its script's end to say, and its thread's**
   (`started`, `_threadGone`), never an error it reported: one whose queued
   microtask threw as its script ran is registered in every engine, where any
@@ -10338,8 +10392,11 @@ connection meets that first.
   store and an index are their ids, so a rename is a change to the schema
   alone. A transaction that writes keeps its writes on the host (the
   engine's `Overlay`), which its reads see over the store's and a commit
-  hands the store at once; an abort drops them. Five things are
-  load-bearing. **An index's entries are kept, never worked out from the
+  hands the store at once; an abort drops them. A worker's store is its
+  page's process's (`idb-remote.ts`), asked and slept on for each method,
+  so **a method added to `HtmlIndexedDB` joins `ASKED` there**, or a worker
+  finds none of it; whose records it is asked for is that process's to say.
+  Five things are load-bearing. **An index's entries are kept, never worked out from the
   records**: the realm computes each record's index keys as it writes it
   (`indexKeys`, since a key path reads a page's objects), and `createIndex`
   fills a new index a page of records at a time (`idbPopulate`), as a step
@@ -10746,6 +10803,12 @@ UA sheet names it for. And one is not Chrome's: on a Mac Chrome answers
 WebKit. **Anything new that sets `fontFamily` sets `fontFamilyText` too**, or
 a page reads the list before it.
 
+**The registered faces are the app's, and each document's policies are its
+own** (`WebFonts.refuses`): a face another document loaded is ready at once
+only where this one's `font-src` lets its files through, and is else asked for
+again, to be refused and told of. **Anything new that takes a face from the
+registry asks `_refused` first**, in `setFaces` as in `_load`.
+
 **A family's name is read in one place** (`readFamilyName`, `css/parse.ts`),
 whoever asks: a `font-family`, a `font`, a drawing's, a `@font-face`'s and
 `getComputedStyle`. What it takes and refuses is Chrome's, read back from that
@@ -10772,6 +10835,15 @@ font sets every longhand to a marker that reads back as ''. The cascade's
 **anything new `font` takes is read in both**, or a page reads back a value
 the text is not set in. A family is written unquoted where its words read
 back as it (`familyNameText`), which `getComputedStyle` reads too.
+
+**A shorthand kept as its longhands is written back whole, in the attribute
+as in `cssText`** (`STORED_SHORTHANDS` in `scripts/host.ts`). A `style`
+attribute is what a page serializes, compares and copies, and `overflow-x:
+hidden; overflow-y: hidden` is in no browser's. So **anything new
+`expandShorthand` splits joins `STORED_SHORTHANDS`** where the cascade reads
+the two the same, which also has a block that declares the shorthand read as
+its longhands; one it would refuse half of stays out, as the alignment
+shorthands do.
 
 **What `el.style` keeps of `background` is its longhands, where the layers'
 grammar reads it** (`background-shorthand.ts`: `backgroundLonghands`,
@@ -11625,6 +11697,21 @@ tells it the image's `<svg>` is `:root` (the cascade's own `:root` is
 the cascade, and the cascade must not import `svg.ts` back — which is why
 `svgSizeHint` lives in `cascade.ts`.
 
+**A property of a drawing's text is one `SvgView` reads, and reaches it by
+three ways** (`text-anchor`, `dominant-baseline`, `letter-spacing` and their
+kin in `shapes.ts`): a rule, which only a property in `PROPS` gives; the page
+around the drawing, for those its box inherits (`textInherited`, and
+`ROOT_BOX_PROPS` so the root takes no rule of them twice); and a `style`,
+which `SvgView` reads itself but for a `font`, whose shorthand has the element
+resolved (`INLINE_FONT`). What measures text reads each through
+`styledProperty`, or a label is measured where it is not drawn.
+
+**A rule by type alone reaches a drawing's element only where its type is in
+`SHAPE_TAGS`** (`css/shapes.ts`), which files a bare `feFlood { … }` or
+`foreignObject { … }` for drawings. The gradients, `pattern`, `marker`,
+`filter` and its primitives and `textPath` were not in it, so such a rule did
+nothing. **Anything new a drawing's copy reads a rule's property of joins it.**
+
 **A custom property a rule sets on a drawing's element is the element's**
 (`_ruleCustoms`, `_customQueue`). The drawing's cascade asks the rules of its
 shapes' properties alone, so `rect { --length: 100px }` set nothing any
@@ -11769,8 +11856,18 @@ for what a paint asked for), and the copy leaves its layer out
 engine draws the element whole there, and none at all under two such layers.
 **The boxes are of the geometry a rule gives** (`placedBox`): a rectangle
 `rect { width: 100px }` sizes has no size by its attributes, and its fill
-box was the viewport, so every tile was placed in the wrong area. And
-**layers are added whatever `mask-composite` says**.
+box was the viewport, so every tile was placed in the wrong area. And **what a
+`<mask>` holds is only ever added together**, so layers `mask-composite`
+combines any other way are one object of the copy's the document draws
+(`ShapeMaskStack`, `paintMaskStack`), each layer on a surface of its own; with
+a `<mask>` among them, which the document cannot draw so, they are added.
+
+**What a drawing draws on a surface of its own is no part of the window**
+(`ForeignPainter`'s `apart`): a masked `<foreignObject>` is painted on the
+surface its mask is laid over, from that surface's corner, and cut to the
+window's damage it was drawn only where the two happened to meet. **Anything
+new that a drawing hands over to be painted takes no `damage` where it is
+`apart`.**
 
 **A `<use>`'s copy is matched in a tree of its own.** A selector sees
 nothing above the element the `<use>` names and nothing beside it, and the
@@ -12499,6 +12596,17 @@ reads back as one. A transition a page sought with its effect filling
 forwards holds its end (`Transit.holds`) until a change of the style
 replaces it, where it had gone with its duration and read the after-change
 style's.
+
+**A mask's lists are one field, `mask`, and a transition runs only those its
+`transition-property` names** (`maskFrom`, `transitionedFields`): what it
+starts from is the named lists as they were and the rest as they are now, or
+a `mask-size` changed beside the `mask-position` in transition stops it, or
+goes with it. `animatedFields` still says a mask's other lists are no field,
+since two animations of two of them would each set the whole record. **Two
+shapes run as what they compute to** (`mixShapes`, `insetEdges`), a `rect()`
+and an `xywh()` as the `inset()` they are, so anything new that computes to
+another shape is made that shape before it is asked whether the two are one
+kind.
 
 **An `aspect-ratio` runs by the logarithm of its ratio, in both its
 fields** (`interpolateRatios`, CSS Values 4, 5.9.1): `aspectRatio`, which
@@ -15484,6 +15592,10 @@ re-snap runs after the layout has said how far the document reaches
 (`_scrollPaneTo`): inside the pass the pane still has the extent from
 before, and clamped an area that the layout moved down past it to where
 the document used to end.
+And `scroll-state(scrolled)` hears a relative one alone: **anything new that
+scrolls to a place, and not a way, goes through `_toPlace`, or
+`_viewportToPlace` for the window**, or a page that hides its header as it is
+scrolled down hides it for a `scrollTo()`.
 
 **A scroll marker group's active link is worked out where a scroll button's
 state is** (`scroll-target-group.ts`, `_noteScrollMarkers`): after each
