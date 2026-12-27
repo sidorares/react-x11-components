@@ -14772,9 +14772,9 @@ test("the corner a page reads of a box's rect is in the box, its right and botto
     doc.logs.join('\n'),
   );
   // rows and columns of touching boxes whose edges are sums no page is told
-  // to the last bit
+  // to the last bit: floats, since a flex box places its items in 32 bits
   const grid = await hosted(
-    '<style>body{margin:0} .r{display:flex} .r div{flex:none}</style>' +
+    '<style>body{margin:0} .r{display:flow-root} .r div{float:left}</style>' +
       '<div id="g"></div><p id="out"></p><script>' +
       'var sizes = [20.1, 7 + 1 / 3, 33.7, 10 + 2 / 3, 18.41, 5.0000000004, 26.77], n = sizes.length;' +
       'document.getElementById("g").innerHTML = sizes.map(function (h, j) {' +
