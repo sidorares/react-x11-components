@@ -3312,15 +3312,17 @@ function settled(length: number): number {
 /**
  * A point of a viewport's, in the view's own pixels. A page hands back what
  * it read of a rectangle, which may be half a billionth short of the edge it
- * is of (`settled`), so the point is taken a billionth on: a box's own
- * corner is in it (WPT's elementFromPoint-subpixel).
+ * is of (`settled`), and a billionth where it is a right or a bottom, the
+ * sum of two such numbers. So the point is taken two on: a box's own corner
+ * is in it (WPT's elementFromPoint-subpixel), its right and bottom are not,
+ * and the edge two boxes share is the second's.
  */
 function pointOf(
   v: { left: number; top: number; zoom: number },
   x: number,
   y: number,
 ): [number, number] {
-  return [v.left + (x + 1e-9) * v.zoom, v.top + (y + 1e-9) * v.zoom];
+  return [v.left + (x + 2e-9) * v.zoom, v.top + (y + 2e-9) * v.zoom];
 }
 
 /** A declaration block's declarations, from its text: an element's

@@ -14750,7 +14750,7 @@ test('elementsFromPoint lists every box under the point, the topmost first, and 
   );
 });
 
-test("the corner a page reads of a box's rect is in the box", async () => {
+test("the corner a page reads of a box's rect is in the box, its right and bottom are not, and an edge two boxes share is the second's", async () => {
   // 500px less each of these ends a hair past the number a page is told
   // (WPT's elementFromPoint-subpixel)
   const doc = await hosted(
@@ -14770,6 +14770,31 @@ test("the corner a page reads of a box's rect is in the box", async () => {
     await settled(doc, 'out', (t) => t !== ''),
     Array(4).fill('b,b,c').join(),
   );
+  // rows and columns of touching boxes whose edges are sums no page is told
+  // to the last bit
+  const grid = await hosted(
+    '<style>body{margin:0} .r{display:flex} .r div{flex:none}</style>' +
+      '<div id="g"></div><p id="out"></p><script>' +
+      'var sizes = [20.1, 7 + 1 / 3, 33.7, 10 + 2 / 3, 18.41, 5.0000000004, 26.77], n = sizes.length;' +
+      'document.getElementById("g").innerHTML = sizes.map(function (h, j) {' +
+      '  return "<div class=r>" + sizes.map(function (w, i) {' +
+      '    return "<div id=b" + j + "_" + i + " style=\\"width:" + w + "px;height:" + h + "px\\"></div>"; }).join("") + "</div>";' +
+      '}).join("");' +
+      'var bad = [], asked = 0, at = function (x, y, want) { asked++;' +
+      '  var one = document.elementFromPoint(x, y).id;' +
+      '  var all = document.elementsFromPoint(x, y).filter(function (e) { return /^b/.test(e.id); });' +
+      '  if (one !== want || all.length !== 1 || all[0].id !== want) bad.push(want + ":" + one + ":" + all.length); };' +
+      'for (var j = 0; j < n - 1; j++) for (var i = 0; i < n - 1; i++) {' +
+      '  var q = document.getElementById("b" + j + "_" + i).getBoundingClientRect();' +
+      '  at(q.left, q.top, "b" + j + "_" + i);' +
+      '  at(q.right, q.top, "b" + j + "_" + (i + 1));' +
+      '  at(q.x + q.width, q.top, "b" + j + "_" + (i + 1));' +
+      '  at(q.left, q.bottom, "b" + (j + 1) + "_" + i);' +
+      '  at(q.right, q.bottom, "b" + (j + 1) + "_" + (i + 1));' +
+      '}' +
+      'document.getElementById("out").textContent = asked + " " + bad.join();</script>',
+  );
+  assert.equal(await settled(grid, 'out', (t) => t !== ''), '180 ');
 });
 
 test("a point of elementFromPoint is of the asked document's viewport: a frame's in the frame, and none of a document no frame shows or one with no root", async () => {
