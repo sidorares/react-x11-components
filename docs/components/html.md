@@ -2809,7 +2809,12 @@ to the network; `navigationPreload`, `clients.get`, `matchAll`, `claim`,
 document answered by a worker is at the address that was asked for, whatever
 URL its response came from, which is how an application's shell answers every
 route of it. A hard reload asks past the worker (`network.document`'s
-`serviceWorkers: 'bypass'`), and what it brings is uncontrolled. A worker's
+`serviceWorkers: 'bypass'`), and what it brings is uncontrolled.
+A secure response of the page's own site that says `Clear-Site-Data:
+"storage"`, or `"*"`, unregisters its origin's workers at once, those that
+control a page among them, and empties the `caches` kept with them. The
+pages' own `localStorage` and IndexedDB stay.
+A worker's
 requests go to the network the host gave it and no worker hears them.
 
 **A worker's routes are asked before its `fetch` event** (Service Workers'
@@ -3354,7 +3359,14 @@ longest ago going first, and one no entry is of any more going as soon as
 that is so: a push from an earlier entry drops the entries ahead, and the
 documents they were of. A document is kept where its scripts run, it has
 loaded, and it holds no WebSocket or peer connection open, its own or a
-worker's, which its server or its peer would see held. A WebTransport
+worker's, which its server or its peer would see held.
+A WebSocket of its own is asked about once its `pagehide` is told, so a page
+that closes its sockets there is kept, and hears their `close` once it is
+shown again.
+One that leaves a socket open goes instead, the socket closed with 1001: it
+has heard `pagehide` with `persisted` true and hears no `unload`, as HTML
+has it.
+A WebTransport
 session does not keep it out, as its spec has it and as Chrome and Safari
 Technology Preview do, where Firefox does not pass WPT's test of it: the
 session ends as the document goes in, after `pagehide`, a worker's and a
@@ -6085,7 +6097,8 @@ the response's `disposition`, `dispositionOf` reads it, and `size` and `whole`
 are there to save it with; `downloadSource(response, '')` makes the source. What
 to do about it is the host's: the example browser saves what says `attachment`
 and what is of a type it cannot show, and the tab stays on what it was showing.
-A frame's navigation answered with `attachment` is a download in the same way:
+A frame's navigation answered with `attachment` is a download in the same way,
+and so is an `<iframe>`'s answered with `application/octet-stream`:
 the frame goes on showing what it showed, hears no `load`, and the URL is handed
 to `onDownload` with the name the response gave, unless the frame's sandbox
 saves no file. A traversal to one, or to a 204 or a 205, moves no entry.

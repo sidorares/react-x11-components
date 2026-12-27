@@ -167,12 +167,13 @@ export class PageSockets {
 
   constructor(private readonly _seams: SocketSeams) {}
 
-  /** Whether a socket is open, or opening, or closing: what keeps a
-   *  document out of the back-forward cache, where its server would see
-   *  it held. */
+  /** Whether a socket is open, or opening: what keeps a document out of the
+   *  back-forward cache, where its server would see it held. One closing is
+   *  over but for the server's word, which the page hears once it is shown
+   *  again (WebSockets 7, "make disappear", does nothing to it). */
   get open(): boolean {
     for (const s of this._sockets.values()) {
-      if (s.state !== 'closed') return true;
+      if (s.state === 'open' || s.state === 'connecting') return true;
     }
     return false;
   }
