@@ -1,5 +1,61 @@
 # Changelog
 
+## [0.83.0](https://github.com/sidorares/react-x11-components/compare/v0.82.0...v0.83.0) (2026-12-27)
+
+
+### Features
+
+* **examples:** the browser hands a page WebNN where onnxruntime-node is installed ([#4682](https://github.com/sidorares/react-x11-components/issues/4682)) ([9fcf350](https://github.com/sidorares/react-x11-components/commit/9fcf3503c4eab8aeab42587c9aac692a12b1a576))
+* **html:** each character is drawn in the palette of its own face ([d7fabf6](https://github.com/sidorares/react-x11-components/commit/d7fabf6a1dc9ab0d0d6703406674bbe0967a30c3))
+
+
+### Bug Fixes
+
+* **html:** a block trimmed at its start overlaps nothing above it in the columns ([c2e2070](https://github.com/sidorares/react-x11-components/commit/c2e2070880daca2c3c0b965079bcf66f79890cdf))
+* **html:** a border image goes over to another at the half-way point ([9cee676](https://github.com/sidorares/react-x11-components/commit/9cee67658fc1459c87e964db7dc287aed7d13e3d))
+* **html:** a break drops the margin of a block that breaks an inline box after another block ([c2e2070](https://github.com/sidorares/react-x11-components/commit/c2e2070880daca2c3c0b965079bcf66f79890cdf))
+* **html:** a broken image's width and height are its alt text's as it is drawn ([c2e2070](https://github.com/sidorares/react-x11-components/commit/c2e2070880daca2c3c0b965079bcf66f79890cdf))
+* **html:** a colour half way through an animation reads at its own alpha ([d7fabf6](https://github.com/sidorares/react-x11-components/commit/d7fabf6a1dc9ab0d0d6703406674bbe0967a30c3))
+* **html:** a column's own last baseline is its last line's, though one before it reaches lower ([c2e2070](https://github.com/sidorares/react-x11-components/commit/c2e2070880daca2c3c0b965079bcf66f79890cdf))
+* **html:** a drawing's script has async ([9cee676](https://github.com/sidorares/react-x11-components/commit/9cee67658fc1459c87e964db7dc287aed7d13e3d))
+* **html:** a frame in a document that is navigated away from hears beforeunload, and one unloading unloads once ([cc6ed20](https://github.com/sidorares/react-x11-components/commit/cc6ed2028bd20965bde9d34024b80de08e653087))
+* **html:** a frame takes its document's size only where its head said so as its body came in ([cc6ed20](https://github.com/sidorares/react-x11-components/commit/cc6ed2028bd20965bde9d34024b80de08e653087))
+* **html:** a frame's history takes a state holding the page's own ImageData or Blob ([cc6ed20](https://github.com/sidorares/react-x11-components/commit/cc6ed2028bd20965bde9d34024b80de08e653087))
+* **html:** a frame's load comes with the end of its parse, before the messages its scripts posted ([cc6ed20](https://github.com/sidorares/react-x11-components/commit/cc6ed2028bd20965bde9d34024b80de08e653087))
+* **html:** a grid lanes container's last baseline is the lowest of its lanes' ([c2e2070](https://github.com/sidorares/react-x11-components/commit/c2e2070880daca2c3c0b965079bcf66f79890cdf))
+* **html:** a line break in the source after a zero width space is no space, with an inline box between the two ([7482a2a](https://github.com/sidorares/react-x11-components/commit/7482a2a3980cca6e70bef3f8626e258317a0350b))
+* **html:** a masked inline box around a block breaks in columns as one with no mask ([7482a2a](https://github.com/sidorares/react-x11-components/commit/7482a2a3980cca6e70bef3f8626e258317a0350b))
+* **html:** a multicol container that says both its column count and their width is as wide as what they hold ([c2e2070](https://github.com/sidorares/react-x11-components/commit/c2e2070880daca2c3c0b965079bcf66f79890cdf))
+* **html:** a multicol container the columns about it cut reaches no further than its pieces ([c2e2070](https://github.com/sidorares/react-x11-components/commit/c2e2070880daca2c3c0b965079bcf66f79890cdf))
+* **html:** a percentage in a pattern's tile is of the viewport ([9cee676](https://github.com/sidorares/react-x11-components/commit/9cee67658fc1459c87e964db7dc287aed7d13e3d))
+* **html:** a positioned box that hangs out of its column holds no columns after it ([c2e2070](https://github.com/sidorares/react-x11-components/commit/c2e2070880daca2c3c0b965079bcf66f79890cdf))
+* **html:** a rounded background stops under its border at a shaped corner too, and in a box with a side that has no border ([7482a2a](https://github.com/sidorares/react-x11-components/commit/7482a2a3980cca6e70bef3f8626e258317a0350b))
+* **html:** a scroller that is content-visibility: hidden reads its width without its scrollbars ([7482a2a](https://github.com/sidorares/react-x11-components/commit/7482a2a3980cca6e70bef3f8626e258317a0350b))
+* **html:** a shape's far edge is its own again ([d7fabf6](https://github.com/sidorares/react-x11-components/commit/d7fabf6a1dc9ab0d0d6703406674bbe0967a30c3))
+* **html:** a system font is the size it is at any zoom ([d7fabf6](https://github.com/sidorares/react-x11-components/commit/d7fabf6a1dc9ab0d0d6703406674bbe0967a30c3))
+* **html:** a text area keeps its height whatever white-space a page gives it ([7482a2a](https://github.com/sidorares/react-x11-components/commit/7482a2a3980cca6e70bef3f8626e258317a0350b))
+* **html:** a worker's global has no TimeRanges ([cc6ed20](https://github.com/sidorares/react-x11-components/commit/cc6ed2028bd20965bde9d34024b80de08e653087))
+* **html:** an area of several of a subgrid's tracks ends where the last of them does, though its gap is wider ([c2e2070](https://github.com/sidorares/react-x11-components/commit/c2e2070880daca2c3c0b965079bcf66f79890cdf))
+* **html:** an item a break pushes on in a flex box of a height of its own moves nothing after the box ([c2e2070](https://github.com/sidorares/react-x11-components/commit/c2e2070880daca2c3c0b965079bcf66f79890cdf))
+* **html:** an lh in a zoomed element's line height is its parent's line, zoomed ([d7fabf6](https://github.com/sidorares/react-x11-components/commit/d7fabf6a1dc9ab0d0d6703406674bbe0967a30c3))
+* **html:** an SVG details in a label is no interactive content ([9cee676](https://github.com/sidorares/react-x11-components/commit/9cee67658fc1459c87e964db7dc287aed7d13e3d))
+* **html:** currentScale and currentTranslate zoom an SVG document, and no svg in an HTML one ([9cee676](https://github.com/sidorares/react-x11-components/commit/9cee67658fc1459c87e964db7dc287aed7d13e3d))
+* **html:** finish() finishes an animation however old its timeline is, where rounding left it running until a later frame ([#4675](https://github.com/sidorares/react-x11-components/issues/4675)) ([756faec](https://github.com/sidorares/react-x11-components/commit/756faec4f8b0f8b2b47efe0edd8dbe321fd6e556))
+* **html:** run 18's drops in columns, grids and broken images ([#4680](https://github.com/sidorares/react-x11-components/issues/4680)) ([c2e2070](https://github.com/sidorares/react-x11-components/commit/c2e2070880daca2c3c0b965079bcf66f79890cdf))
+* **html:** run 18's drops in editing, forms, CSS parsing and drawings ([#4678](https://github.com/sidorares/react-x11-components/issues/4678)) ([9cee676](https://github.com/sidorares/react-x11-components/commit/9cee67658fc1459c87e964db7dc287aed7d13e3d))
+* **html:** run 18's drops in frames, scripts, navigation and workers ([#4681](https://github.com/sidorares/react-x11-components/issues/4681)) ([cc6ed20](https://github.com/sidorares/react-x11-components/commit/cc6ed2028bd20965bde9d34024b80de08e653087))
+* **html:** run 18's drops in hit edges, fonts and colours, and each character is drawn in the palette of its own face ([#4677](https://github.com/sidorares/react-x11-components/issues/4677)) ([d7fabf6](https://github.com/sidorares/react-x11-components/commit/d7fabf6a1dc9ab0d0d6703406674bbe0967a30c3))
+* **html:** run 18's drops in rounded backgrounds, columns, legends, text areas, line breaks and scroller widths ([#4679](https://github.com/sidorares/react-x11-components/issues/4679)) ([7482a2a](https://github.com/sidorares/react-x11-components/commit/7482a2a3980cca6e70bef3f8626e258317a0350b))
+* **html:** scroll-padding-block and scroll-padding-inline take a calculation below nought as nought ([9cee676](https://github.com/sidorares/react-x11-components/commit/9cee67658fc1459c87e964db7dc287aed7d13e3d))
+* **html:** Shift and an arrow, Home or End tell selectstart as they start a selection, and a page that cancels it keeps its caret ([9cee676](https://github.com/sidorares/react-x11-components/commit/9cee67658fc1459c87e964db7dc287aed7d13e3d))
+* **html:** the text of a legend with display: contents is not taken for the fieldset's legend ([7482a2a](https://github.com/sidorares/react-x11-components/commit/7482a2a3980cca6e70bef3f8626e258317a0350b))
+* **html:** turning designMode on leaves a selection that is in an editing host where it is ([9cee676](https://github.com/sidorares/react-x11-components/commit/9cee67658fc1459c87e964db7dc287aed7d13e3d))
+* **html:** two boxes that end in one place read the same right and bottom ([d7fabf6](https://github.com/sidorares/react-x11-components/commit/d7fabf6a1dc9ab0d0d6703406674bbe0967a30c3))
+* **html:** two texts of an inline box with a border kern as one ([d7fabf6](https://github.com/sidorares/react-x11-components/commit/d7fabf6a1dc9ab0d0d6703406674bbe0967a30c3))
+* **html:** what a deletion empties before a last line feed is held by the feed, with no br after it ([9cee676](https://github.com/sidorares/react-x11-components/commit/9cee67658fc1459c87e964db7dc287aed7d13e3d))
+* **html:** what a token fosters twice follows a table a script moved between the two ([cc6ed20](https://github.com/sidorares/react-x11-components/commit/cc6ed2028bd20965bde9d34024b80de08e653087))
+* **html:** what is positioned past a spanner in a vertical flow makes the row before it no taller ([c2e2070](https://github.com/sidorares/react-x11-components/commit/c2e2070880daca2c3c0b965079bcf66f79890cdf))
+
 ## [0.82.0](https://github.com/sidorares/react-x11-components/compare/v0.81.0...v0.82.0) (2026-12-27)
 
 
