@@ -1750,6 +1750,58 @@ test('a frame taken out and held by nothing keeps nothing of its realm', async (
   assert.equal(kept.deref() ? 'held' : 'gone', 'gone', logs.join('\n'));
 });
 
+test('the frames a page takes out are collected at the next collection, whatever they ran', async () => {
+  // what V8 keeps in its compilation cache it keeps across collections, and
+  // Node keeps each script's and module's `import()` callback, and a module's
+  // object, for as long: that held the realm of every frame a page ever took
+  // out, and Speedometer's later iterations spent most of their time
+  // collecting around them
+  v8.setFlagsFromString('--expose-gc');
+  const gc = vm.runInNewContext('gc') as () => void;
+  const realms = () => v8.getHeapStatistics().number_of_native_contexts;
+  gc();
+  const before = realms();
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><div id="d"></div><script>' +
+      'var pages = ["c.html", "m.html", "w.html"], n = 0;' +
+      'function next() {' +
+      '  if (n === 18) { document.getElementById("out").textContent = "done"; return; }' +
+      '  var f = document.createElement("iframe");' +
+      '  f.onload = function () {' +
+      '    setTimeout(function () { f.remove(); next(); }, 50);' +
+      '  };' +
+      '  f.src = pages[n++ % 3];' +
+      '  document.getElementById("d").appendChild(f);' +
+      '}' +
+      'next();' +
+      '</script>',
+    {
+      'c.html':
+        '<script>var kept = 1; setTimeout(function () {}, 1e6);</script>',
+      'm.html': '<script type="module">window.kept = 1;</script>',
+      // a worklet's scope, a context with a callback of its own, whose
+      // module, served as no script, does not come
+      'w.html':
+        '<script>new OfflineAudioContext(1, 128, 44100).audioWorklet' +
+        '.addModule("w.js");</script>',
+      'w.js': '',
+    },
+  );
+  const out = () => text('page', 'out');
+  assert.equal(
+    await until(out, (t) => t === 'done', 20_000),
+    'done',
+    logs.join('\n'),
+  );
+  for (let i = 0; i < 2; i++) {
+    await settle(20);
+    gc();
+  }
+  // the page's own realm and the watchdog's, and none of the frames'
+  const left = realms() - before;
+  assert.ok(left < 5, `${left} realms left of the 18 frames taken out`);
+});
+
 test("a frame's initial about:blank keeps its URL once the frame goes on to another document", async () => {
   // a document's URL is its own (WPT's the-window-object/Window-document)
   const { text, logs } = await hostedFrames(
@@ -8266,6 +8318,44 @@ test("a classic script's import() is fetched under its fetch options, its nonce 
   );
   await settled(doc, 'out', (text) => text !== '');
   assert.equal(doc.text('out'), 'v eval', doc.logs.join('\n'));
+});
+
+test('one text two documents compile, or two scripts of one, is each its own: its import() is no other document’s, nor resolved against another’s URL', async () => {
+  // V8 keeps a compiled `eval` and `Function` by its text, across contexts.
+  // WPT's dynamic-import/code-cache-base-url and code-cache-nonce
+  const compiled =
+    'for (const make of [() => Function("return import(\'./v.js\')")(),' +
+    ' () => (0, eval)("import(\'./v.js\')"),' +
+    ' () => (async () => {}).constructor("return import(\'./v.js\')")()])' +
+    ' window.all.push(make().then((m) => m.name, (e) => e.name));';
+  const value = (name: string) =>
+    `window.ranIn = document.title; export const name = '${name}';`;
+  for (const title of ['first', 'second']) {
+    const doc = await hosted(
+      `<title>${title}</title><p id="out"></p>` +
+        '<script>window.all = [];</script>' +
+        '<script src="https://example.test/dir/alpha/s.js"></script>' +
+        '<script src="https://example.test/dir/beta/s.js"></script>' +
+        '<script>Promise.all(window.all).then((names) => {' +
+        "document.getElementById('out').textContent = window.ranIn + ' ' + names.join(' '); });" +
+        '</script>',
+      {
+        scripts: {
+          'https://example.test/dir/alpha/s.js': compiled,
+          'https://example.test/dir/beta/s.js': compiled,
+          'https://example.test/dir/alpha/v.js': value(`${title}-alpha`),
+          'https://example.test/dir/beta/v.js': value(`${title}-beta`),
+        },
+      },
+    );
+    await settled(doc, 'out', (text) => text !== '');
+    assert.equal(
+      doc.text('out'),
+      `${title} ${Array(3).fill(`${title}-alpha`).join(' ')} ${Array(3).fill(`${title}-beta`).join(' ')}`,
+      doc.logs.join('\n'),
+    );
+    cleanup();
+  }
 });
 
 test("an import map's keys are URLs as specifiers are, and a key mapped to nothing or a step above a prefix is an error no other map is asked past", async () => {
@@ -15920,6 +16010,21 @@ test('Tab goes on from where the focus was, once what had it is taken out, disab
   assert.equal(await after('w.remove()'), 'c', 'its parent removed');
   assert.equal(await after('b.disabled = true'), 'c', 'disabled');
   assert.equal(await after('b.blur()'), 'c', 'blurred');
+  // a `focus()` of what takes none, which WebDriver's Element Send Keys runs
+  // of the body, leaves the keys the document's (WPT's user-action-pseudo-
+  // classes-in-has): once a stop held the focus, Tab started again at the
+  // window's first
+  await act(() => doc.run('make(); b.focus()'));
+  await settle();
+  await act(() => doc.run('b.remove(); document.body.focus()'));
+  await settle();
+  await userEvent.tab();
+  await settle();
+  assert.equal(
+    doc.handle.activeElement?.attribs.id,
+    'c',
+    'removed, and the body asked to take the focus',
+  );
 });
 
 test('Tab straight after a script put a focusable element in goes to it, before the layout that would report it', async () => {
@@ -16470,6 +16575,27 @@ test('interest-delay is a shorthand of its start and its end, as a style keeps t
   assert.equal(
     doc.text('out'),
     '0.23s,450ms,0.23s 450ms,2|450ms,450ms,450ms,2|normal,0.23s,normal 0.23s,2|,,,0|,,,0',
+    doc.logs.join('\n'),
+  );
+});
+
+test('an interest-delay-start and -end compute to seconds, and run between two times, never under nothing', async () => {
+  // WPT's interestfor-css-properties.tentative
+  const doc = await hosted(
+    `<style>@keyframes d { from { interest-delay: 1s } to { interest-delay: 2000ms 3s } }
+       .d { animation: d 100s linear paused }</style>
+     <p id="out"></p><div id="a" style="interest-delay: 123ms normal"></div>
+     <div id="b" class="d" style="animation-delay: -50s"></div>
+     <div id="c" class="d" style="animation-delay: -50s; animation-timing-function: cubic-bezier(0, -9, 0, -9)"></div>
+     <script>
+       const read = (id) => { const s = getComputedStyle(document.getElementById(id)); return s.interestDelayStart + ',' + s.interestDelayEnd; };
+       document.getElementById('out').textContent = ['a', 'b', 'c'].map(read).join('|');
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    '0.123s,normal|1.5s,2s|0s,0s',
     doc.logs.join('\n'),
   );
 });
@@ -20700,8 +20826,9 @@ test('Selection.modify moves through the text the document draws, from one node 
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
     // `abc`, `XYZ` and `def` are one word: nothing in the text parts them;
-    // and after the `a` is 4 into `\n  abc`
-    'XYZ:1|XYZ:2|def ghi:3|Zdef|abc:0|abc:4',
+    // and before the `a` is 3 into `\n  abc`, past what collapses, as Chrome
+    // answers it
+    'XYZ:1|XYZ:2|def ghi:3|Zdef|abc:3|abc:4',
     doc.logs.join('\n'),
   );
 });
@@ -27956,6 +28083,40 @@ metric(
 );
 
 metric(
+  "a highlight's underline goes under the text where the element's does: on a vertical line, and where text-underline-position says so",
+  async () => {
+    // WPT's custom-highlight-logical-metrics-002, whose reference is the
+    // element's own underline
+    const doc = await hosted(
+      '<style>body { margin: 0; font: 20px/40px sans-serif }' +
+        ' p { margin: 0 }' +
+        ' ::highlight(lines), .r { text-decoration: underline #008000 2px }' +
+        ' .far::highlight(lines), .r.far { text-underline-offset: 6px }' +
+        ' .v { writing-mode: vertical-lr; height: 100px }' +
+        ' .u { text-underline-position: under }</style>' +
+        '<p id="t1" class="v">one two</p><p id="r1" class="v r">one two</p>' +
+        '<p id="t2" class="v far">one two</p>' +
+        '<p id="r2" class="v r far">one two</p>' +
+        '<p id="t3" class="u">one two</p><p id="r3" class="u r">one two</p>' +
+        '<p id="out"></p><script>' +
+        'var h = new Highlight();' +
+        'for (var id of ["t1", "t2", "t3"]) {' +
+        '  var r = new Range(); var p = document.getElementById(id);' +
+        '  r.setStart(p.firstChild, 0); r.setEnd(p.firstChild, 7); h.add(r); }' +
+        'CSS.highlights.set("lines", h);' +
+        'document.getElementById("out").textContent = "set";' +
+        '</script>',
+    );
+    await settled(doc, 'out', (t) => t === 'set');
+    await settle(40);
+    assert.equal(await differing(doc, 't1', 'r1'), 0, 'vertical');
+    assert.equal(await differing(doc, 't2', 'r2'), 0, 'as far from it');
+    assert.equal(await differing(doc, 't3', 'r3'), 0, 'under');
+    assert.notEqual(await differing(doc, 't1', 't2'), 0, 'the two differ');
+  },
+);
+
+metric(
   'a change that turns a ::highlight() rule on paints its text again in the new look',
   async () => {
     // the class tests only a highlight's rule, and restyles no element
@@ -33900,6 +34061,39 @@ test("a frame in a realm of its own is one with the page's history too: its push
   );
 });
 
+test("a link a frame's own realm follows is one step of the page's history, however soon the document it comes to is in", async () => {
+  // the frame's step was told to the page a task later, and an answer that
+  // came first was taken for a step of its own, where an earlier pushState
+  // had been told
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="p.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f"), before = history.length;' +
+      'f.onload = function () {' +
+      '  if (!/q\\.html$/.test(f.contentWindow.location.href)) return;' +
+      '  setTimeout(function () {' +
+      '    document.getElementById("out").textContent = before + "," + history.length;' +
+      '  }, 100);' +
+      '};' +
+      '</script>',
+    {
+      'p.html':
+        '<!doctype html><body><a href="q.html">q</a><script>history.pushState(null, "", "p2.html");' +
+        'onload = function () { setTimeout(function () { document.querySelector("a").click(); }, 100); };' +
+        '</script>',
+      'q.html': '<!doctype html><p>q</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    '1,3',
+    logs.join('\n'),
+  );
+});
+
 test("a step a frame in a realm of its own takes in its document, a fragment or a pushState, is counted by the page's history.length at once", async () => {
   // HTML 7.4.2.3.3, "finalize a same-document navigation": the step is the
   // traversable's as the frame takes it, where the page read the length
@@ -35185,6 +35379,45 @@ test("a frame's about:blank a script wrote a script into runs it in a realm of i
     (t) => t.includes('ping'),
   );
   assert.equal(page, 'written|ping,number,true,true', logs.join('\n'));
+});
+
+test('what a script put inside the block the adoption agency moves takes it in no circle: the block is dropped, through a shadow root and a template too', async () => {
+  // WPT's adoption-agency-reparenting-*-cycle, whose tree held itself and
+  // ran every walk of it out of stack
+  const cases: Record<string, string> = {
+    plain: 'fb.appendChild(ca)',
+    inner: 'fb.appendChild(ca)',
+    shadow:
+      'var h = document.createElement("span"), r = h.attachShadow({ mode: "open" }); fb.appendChild(h); r.appendChild(ca)',
+    template:
+      'var t = document.createElement("template"); fb.appendChild(t); t.content.appendChild(ca)',
+  };
+  const files: Record<string, string> = {};
+  for (const [name, move] of Object.entries(cases)) {
+    files[`${name}.html`] =
+      `<!doctype html><body><div id=ca><b>${name === 'inner' ? '<i>' : ''}<p id=fb><script>` +
+      'var fb = document.getElementById("fb"), ca = document.getElementById("ca");' +
+      `document.body.appendChild(fb); ${move};</script></b></div>` +
+      `<script>parent.say("${name}", [document.body.contains(fb), fb.parentNode === null, ca.contains(fb)].join())</script>`;
+  }
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var said = [];' +
+      'function say(name, what) { said.push(name + " " + what);' +
+      '  if (said.length === 4) document.getElementById("out").textContent = said.sort().join("|"); }</script>' +
+      Object.keys(files)
+        .map((f) => `<iframe src="${f}"></iframe>`)
+        .join(''),
+    files,
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    'inner false,false,false|plain false,true,false|shadow false,true,false|template false,true,false',
+    logs.join('\n'),
+  );
 });
 
 test("a frame's document is parsed as its scripts run: one sees what came before it, and a handler of its element writes at the insertion point", async () => {
