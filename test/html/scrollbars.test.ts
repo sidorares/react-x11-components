@@ -14,12 +14,17 @@ import { appendChild, createElement } from '../../src/html/dom.js';
 import { parseColor } from '../../src/html/css/values.js';
 import { snapClock } from '../../src/html/node.js';
 import { holdClock } from '../held-clock.js';
+import { scrollBarsOf, thumbRect } from '../../src/html/layout/scroll.js';
+import type { Box } from '../../src/html/layout/boxes.js';
+import { onPage } from '../../src/html/layout/writing.js';
 import {
   boxOf,
   fillsOf,
   findById,
   h,
   paneOf,
+  metric,
+  pixelsIn,
   render,
   renderScrolled,
   view,
@@ -265,6 +270,19 @@ test("a container's units count the bar of overflow: auto as its own, and leave 
   );
 });
 
+test("the window's two bars go where each was there for the other alone", async () => {
+  const { el, resize } = await renderScrolled(
+    '<!DOCTYPE html><style>body{margin:0}div{width:390px;height:290px}' +
+      '</style><div></div>',
+    200,
+    300,
+    CLASSIC,
+  );
+  assert.deepEqual(el.viewportBarRoom(), { width: BAR, height: BAR });
+  await resize(300, 400);
+  assert.deepEqual(el.viewportBarRoom(), { width: 0, height: 0 });
+});
+
 test('a ::-webkit-scrollbar says how thick a classic bar is', async () => {
   const { node } = await render(
     '<style>body{margin:0}#s{width:100px;height:100px;overflow:scroll}' +
@@ -507,7 +525,7 @@ test("a classic bar is a track beside the content with a thumb in it, in scrollb
   ]);
   // one thumb, half as long as the track, 3px inside it: nothing overflows
   // across
-  assert.deepEqual(of('#ff0000'), [[92, 4, BAR - 6, 42.5]]);
+  assert.deepEqual(of('#ff0000'), [[92, 4, BAR - 6, 43]]);
   // its background is under the bars, to its border
   const [ground] = of('#00ff00');
   assert.deepEqual(ground.slice(2), [108, 108]);
@@ -648,6 +666,79 @@ test("a drag of the window's thumb is held till its release, where the page snap
   assert.equal(Math.round(pane.scrollY), 200, 'the nearest section');
   assert.ok(!blue());
 });
+
+test('a thumb in a vertical flow is where what it shows is, and a press finds it', async () => {
+  // it was drawn from the other end of its track, and looked for where the
+  // frame of the flow has it and not where the page does
+  for (const bars of ['classic', 'overlay']) {
+    for (const outer of [
+      'vertical-rl',
+      'vertical-lr',
+      'sideways-rl',
+      'sideways-lr',
+    ]) {
+      for (const inner of [outer, 'horizontal-tb']) {
+        const { el } = await renderScrolled(
+          '<!doctype html><style>body{margin:0}</style>' +
+            `<div style="position:absolute;left:20px;top:10px;writing-mode:${outer}">` +
+            `<div id="s" style="writing-mode:${inner};width:200px;height:120px;` +
+            'overflow:scroll"><div id="c" style="width:400px;height:300px"></div>' +
+            '</div></div>',
+          300,
+          400,
+          { scrollbars: bars },
+        );
+        const name = `${bars}, ${inner} in ${outer}`;
+        const target = el as unknown as DrawnNode;
+        const box = boxOf(el, 's') as unknown as Box;
+        const s = findById(el.document, 's')!;
+        const c = findById(el.document, 'c')!;
+        // each bar as the page has it: across or down, its track and thumb
+        const drawn = () =>
+          scrollBarsOf(box, 1, undefined, bars === 'classic').map((bar) => {
+            const thumb = onPage(box, thumbRect(bar));
+            const across = thumb.width > thumb.height;
+            return { bar, thumb, across };
+          });
+        const start = (across: boolean): number => {
+          const corner = el.elementRect(s)!;
+          const held = el.elementRect(c)!;
+          return across ? corner.x - held.x : corner.y - held.y;
+        };
+        const place = (across: boolean) => {
+          const { bar, thumb } = drawn().find((b) => b.across === across)!;
+          const from = across ? thumb.x - 20 : thumb.y - 10;
+          return (from / bar.travel) * bar.range;
+        };
+        const at = (x: number, y: number) => ({
+          dx: x - (el.abs.x + el.abs.width / 2),
+          dy: y - (el.abs.y + el.abs.height / 2),
+        });
+        for (const across of [true, false]) {
+          near(place(across), start(across), 2, `${name}: at first`);
+          // dragged to the middle of its track
+          const { thumb, bar } = drawn().find((b) => b.across === across)!;
+          const x = thumb.x + thumb.width / 2;
+          const y = thumb.y + thumb.height / 2;
+          const by = start(across) > 0 ? -bar.travel / 2 : bar.travel / 2;
+          const to = across ? at(x + by, y) : at(x, y + by);
+          await act(async () => fireEvent.mouseDown(target, at(x, y)));
+          await act(async () => fireEvent.mouseMove(target, to));
+          await act(async () => fireEvent.mouseUp(target, to));
+          await act();
+          near(start(across), bar.range / 2, 4, `${name}: dragged`);
+          near(place(across), start(across), 2, `${name}: after it`);
+        }
+        cleanup();
+      }
+    }
+  }
+});
+
+/** Two numbers within `by` of each other. */
+function near(got: number, want: number, by: number, what: string): void {
+  assert.ok(Math.abs(got - want) <= by, `${what}: ${got}, not ${want}`);
+}
 
 test('a press on the bar of a box that is scaled, turned, fixed or in a vertical flow is found where the bar is drawn', async () => {
   const source =
@@ -948,5 +1039,54 @@ test("the viewport's classic bars cover nothing it shows: a sticky box, what is 
     });
     const [frame, own] = [200 - BAR, 100 - BAR];
     assert.equal(text(), [frame, 200, frame, own, own].join(' '));
+  },
+);
+
+metric(
+  'a bar in a vertical flow a fraction of a pixel down the page is drawn on whole pixels, its thumb as well',
+  async () => {
+    // WPT's css-flexbox/cross-axis-scrollbar: turned with the fraction left
+    // in the turn, every edge of a bar was half covered
+    for (const mode of ['vertical-lr', 'vertical-rl', 'horizontal-tb']) {
+      const { result } = await render(
+        '<body style="margin:0">' +
+          `<div style="writing-mode:${mode};position:absolute;left:10.3px;top:10.4px">` +
+          '<div style="width:80px;height:60px;overflow:scroll;background:#008000;' +
+          'scrollbar-color:#000080 #c0c0c0"><div style="width:171px;height:133px">' +
+          '</div></div></div>',
+        120,
+        CLASSIC,
+      );
+      const W = 120;
+      const data = await pixelsIn(result.ctx, {
+        x: 0,
+        y: 0,
+        width: W,
+        height: 90,
+      });
+      const at = (x: number, y: number): string =>
+        [0, 1, 2].map((i) => data[(y * W + x) * 4 + i]).join(' ');
+      // each pixel is the page, the box, a track or a thumb, across the bar
+      // at the side and the one below: through a thumb, clear of its round
+      // ends, and past it
+      const flat = new Set([
+        '255 255 255',
+        '0 128 0',
+        '192 192 192',
+        '0 0 128',
+      ]);
+      const seen = new Set<string>();
+      for (const y of [20, 34, 48])
+        for (let x = 0; x < W; x += 1) seen.add(at(x, y));
+      for (const x of [25, 42, 60])
+        for (let y = 26; y < 90; y += 1) seen.add(at(x, y));
+      assert.equal(seen.has('0 0 128') && seen.has('192 192 192'), true, mode);
+      assert.deepEqual(
+        [...seen].filter((c) => !flat.has(c)),
+        [],
+        mode,
+      );
+      result.unmount();
+    }
   },
 );
