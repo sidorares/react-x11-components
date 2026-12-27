@@ -31286,6 +31286,45 @@ test('a CSS transition tells the page as it runs, starts, ends and is cut short,
   );
 });
 
+test('a transition and an animation cut short by taking their elements out say how far they had come, with no frame since they began', async (t) => {
+  // a slow runner took one out before the document's next frame, and heard
+  // of a transition cancelled at 0
+  const clock = holdClock(t, animationClock);
+  const doc = await hosted(
+    '<style>@keyframes k { to { opacity: 0 } } p { transition: opacity 100s linear }</style>' +
+      '<p id="a">a</p><p id="b">b</p><p id="on"></p><p id="out"></p><script>' +
+      'var a = document.getElementById("a"), b = document.getElementById("b"), on = [], out = [];' +
+      'var tell = function (id, list) { document.getElementById(id).textContent = list.sort().join("|"); };' +
+      'a.addEventListener("transitionstart", function () { on.push("a"); tell("on", on); });' +
+      'b.addEventListener("animationstart", function () { on.push("b"); tell("on", on); });' +
+      'a.addEventListener("transitioncancel", function (e) { out.push("a " + e.elapsedTime); tell("out", out); });' +
+      'b.addEventListener("animationcancel", function (e) { out.push("b " + e.elapsedTime); tell("out", out); });' +
+      'getComputedStyle(a).opacity; a.style.opacity = "0"; b.style.animation = "k 100s linear";' +
+      '</script>',
+  );
+  for (let i = 0; i < 20 && doc.text('on') !== 'a|b'; i += 1) {
+    await frames(clock, 1);
+  }
+  assert.equal(doc.text('on'), 'a|b', 'both have begun');
+  const began = clock.time;
+  clock.pass(200);
+  doc.run('a.remove(); b.remove();');
+  await settled(doc, 'out', (text) => text.includes('|'));
+  const [a, b] = doc
+    .text('out')
+    .split('|')
+    .map((line) => Number(line.slice(2)) * 1000);
+  for (const [name, ms] of [
+    ['the transition', a],
+    ['the animation', b],
+  ] as const) {
+    assert.ok(
+      ms >= 200 - 0.01 && ms <= began + 200,
+      `${name} had come 200ms and what it ran before: ${doc.text('out')}`,
+    );
+  }
+});
+
 test('a page with nothing listening for CSS events is not taken for one that hears them, as its animations start and end', async () => {
   // Telling the page of an animation made its object, which asked the host
   // for the element's animations, and a host asked so takes the page for

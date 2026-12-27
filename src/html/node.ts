@@ -23093,6 +23093,9 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     if (!tree) return;
     const timeline = this._timeline;
+    // what is cancelled had come to now, and not to where the last frame of
+    // the document's was, which may be some way back
+    timeline.now = animationClock.now();
     for (const change of changes) {
       // a move (`moveBefore`) keeps them, where it puts the node
       if (change.type !== 'childList' || isMove(change)) continue;
