@@ -16155,6 +16155,9 @@ block is the viewport as the pane has it, turned, and a scroll of the pane
 owes a layout (`_scrolledSinceLaidOut`), which a page's read settles as
 well as a paint. Painting it at the viewport through the frame's turn is
 what would lift the layout a scroll costs.
+**A layout asked for is not one made**: `_laidAtScroll` is a layout's to set,
+and what notices a scroll only asks (`_scrollLayoutAsked`, `_refitOwed`),
+since a frame notices it and runs the page's callbacks in one turn.
 
 **A vertical page whose lines run upwards starts at its bottom**
 (`viewportStartsBottom`, `VIEWPORT_SHIFT_Y`, `scrollOriginY`): the right
@@ -16314,7 +16317,11 @@ compares them on the page**, as `clippedAway` does: an anchor in the
 turn-back frame and the scroller around it are in two. And **a scroll
 container's bars are drawn through its frames' turn** (`frameMatrixOf`),
 on the sides the page has at its right and bottom (`scrollBarsOf`): until
-this, a scroller in any vertical flow drew none. A `vertical-lr` flow's
+this, a scroller in any vertical flow drew none. A bar's thumb is never put
+at the other end for it: how far a box is scrolled is in its frames' axes,
+as its content is, and a press on a bar is taken into them (`_intoBox`). And
+where a scroller starts is its own writing mode's to say, read on the page
+and turned into its frames (`endOrigins`). A `vertical-lr` flow's
 frame, which `reflectFrame` puts back across after its layout, holds them
 too: **`reflectFrame` moves a turn-back root with the rest and goes no
 further into it**, since what is in it is laid out across the page and is

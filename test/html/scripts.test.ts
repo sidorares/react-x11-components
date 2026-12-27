@@ -30395,6 +30395,25 @@ test('a focus in a snap container rests at the snap position nearest where it br
   );
 });
 
+test('a smooth scrollBy() of the window sets out from where the page is in quirks mode, whose root reads a scrollTop of 0', async () => {
+  const doc = await hosted(
+    '<div style="height: 3000px"></div><p id="out"></p><script>' +
+      'var seen = [];' +
+      'onload = function () { scrollTo(0, 300);' +
+      '  addEventListener("scroll", function () { seen.push(scrollY); });' +
+      '  addEventListener("scrollend", function () { if (scrollY !== 400) return;' +
+      '    document.getElementById("out").textContent = [document.compatMode, Math.min.apply(null, seen), scrollY].join("|"); });' +
+      '  scrollBy({ top: 100, behavior: "smooth" }); };' +
+      '</script>',
+    { pane: 300 },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'BackCompat|300|400',
+    doc.logs.join('\n'),
+  );
+});
+
 test('scroll-state(scrolled) hears a smooth scrollBy(), of a list and of the window, after a scrollTop that went the other way', async () => {
   // WPT's scroll-state-scrolled-multiple-scrollers: each step but the last
   // was told as a scroll to a place, and the last had nowhere left to go
