@@ -4304,6 +4304,12 @@ page for its switch.
 `caretPositionFromPoint` and `caretRangeFromPoint` of such a document answer for its viewport, and a mouse event's `clientX` and `clientY` there are the frame's, however either is scrolled.
 What the user drags over there to select is not in that document's `getSelection()` yet, so a command after a drag edits where the press put the caret.
 
+**An editing host keeps the caret a place to be.**
+A deletion that empties one leaves it a `<br>` and none of the inline elements that held its text, and one that empties a line after a kept line feed holds that line with a `<br>`.
+A press on an element with nothing in it, shown by its padding alone, puts the caret in it.
+Space on an editable button or summary that has the focus presses it, and is a letter of its label where the focus is in a host around it.
+On a Mac, Option with Backspace or Delete takes a word, as Option with an arrow moves by one.
+
 **`execCommand` is the W3C editing specification's**
 ([execCommand](https://w3c.github.io/editing/docs/execCommand/)): every
 command it defines, `bold` to `insertHTML`, links, lists, `formatBlock`,
