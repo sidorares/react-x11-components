@@ -2387,6 +2387,86 @@ test('what comes after a spanner in a block it is in is laid out, in a first lay
   );
 });
 
+test('a row of a flex box a break grew ends under its item’s margin, and its items end where their own heights do', async () => {
+  // WPT's css-break/flexbox/single-line-row-flex-fragmentation-041, and
+  // Chrome's rectangles: the box, the item beside the one that grew, and
+  // what comes after the box
+  const pushed =
+    '<div style="height:50px"></div>' +
+    '<div style="height:60px;break-inside:avoid"></div>';
+  for (const [display, margin, held, beside, rects] of [
+    // stretched to the row, which the margin is in
+    [
+      'flex',
+      40,
+      pushed,
+      '',
+      '0,0,50,100 50,0,50,100 | 25,0,25,100 75,0,25,100 | 100,0,50,10',
+    ],
+    [
+      'flex;flex-wrap:wrap',
+      40,
+      pushed,
+      '',
+      '0,0,50,100 50,0,50,100 | 25,0,25,100 75,0,25,100 | 100,0,50,10',
+    ],
+    // where nothing pushed the content on, the margin is where it was
+    [
+      'flex',
+      40,
+      '<div style="height:110px"></div>',
+      '',
+      '0,0,50,100 50,0,50,50 | 25,0,25,100 75,0,25,50 | 50,50,50,10',
+    ],
+    // a height of its own is not stretched
+    [
+      'flex',
+      40,
+      pushed,
+      'align-self:flex-start;height:130px',
+      '0,0,50,100 50,0,50,100 | 25,0,25,100 75,0,25,30 | 100,0,50,10',
+    ],
+    // and one at the row's end is where the uncut row has it
+    [
+      'flex;align-items:flex-end',
+      40,
+      pushed,
+      'height:30px',
+      '0,0,50,100 50,0,50,100 | 75,20,25,30 | 100,0,50,10',
+    ],
+    // a grid's row is its track, which leaves the margin out
+    [
+      'grid;grid-template-columns:25px 25px',
+      40,
+      pushed,
+      '',
+      '0,0,50,100 50,0,50,60 | 25,0,25,100 75,0,25,60 | 50,60,50,10',
+    ],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style><div style="columns:4;' +
+        'gap:0;column-fill:auto;width:200px;height:100px">' +
+        `<div id="a" style="display:${display}">` +
+        `<div style="width:25px;margin-bottom:${margin}px">${held}</div>` +
+        `<div id="e" style="width:25px;${beside}"></div></div>` +
+        '<div id="f" style="height:10px"></div></div>',
+    );
+    const n = view(node);
+    assert.strictEqual(
+      ['a', 'e', 'f']
+        .map((id) =>
+          n
+            .elementRects(findById(n.document, id) as never)!
+            .map((r) => [r.x, r.y, r.width, r.height].join())
+            .join(' '),
+        )
+        .join(' | '),
+      rects,
+      `${display} ${beside}`,
+    );
+  }
+});
+
 test('a forced break after an item beside another belongs to the row, and goes out to the row around its grid', async () => {
   // Chrome's numbers, from WPT's css-break/grid/grid-item-fragmentation-047:
   // a nested grid in the outer grid's first row holds two items side by
@@ -3863,6 +3943,57 @@ test('an item too tall to keep whole starts a column, and the row it is in goes 
   assert.deepStrictEqual(at(el, 'p', 'm').slice(0, 2), [160, 40]);
 });
 
+test('a grid item a negative margin draws up over the row before its own goes to the next column with its row', async () => {
+  // WPT's css-break/grid/grid-item-fragmentation-027, and Chrome's
+  // rectangles: the grid breaks between its rows, at 90px, and the item
+  // is as far above its row there as it was
+  for (const [columns, items, grid, item] of [
+    [
+      '50px',
+      '<div></div><div id="d" style="margin-top:-10px;height:100px"></div>',
+      '0,0,50,90 50,0,50,90',
+      '50,-10,50,100',
+    ],
+    // beside another
+    [
+      '25px 25px',
+      '<div></div><div></div><div id="d" style="margin-top:-10px;' +
+        'height:100px"></div><div></div>',
+      '0,0,50,90 50,0,50,90',
+      '50,-10,25,100',
+    ],
+    // and with something in it, whole or in lines
+    [
+      '50px',
+      '<div></div><div id="d" style="margin-top:-10px">' +
+        '<div style="height:30px;break-inside:avoid"></div></div>',
+      '0,0,50,90 50,0,50,90',
+      '50,-10,50,100',
+    ],
+    [
+      '50px',
+      '<div></div><div id="d" style="margin-top:-10px;line-height:20px;' +
+        'font-size:10px">a<br>b<br>c</div>',
+      '0,0,50,90 50,0,50,90',
+      '50,-10,50,100',
+    ],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style><div style="height:90px;' +
+        'columns:2;gap:0;width:100px"><div id="g" style="display:grid;' +
+        `grid-template:90px 90px / ${columns}">${items}</div></div>`,
+    );
+    const n = view(node);
+    const rects = (id: string) =>
+      n
+        .elementRects(findById(n.document, id) as never)!
+        .map((r) => [r.x, r.y, r.width, r.height].join())
+        .join(' ');
+    assert.strictEqual(rects('g'), grid, items);
+    assert.strictEqual(rects('d'), item, items);
+  }
+});
+
 test('items one under another in a lane of grid lanes break in it as one, a break avoided before one going before the one ahead', async () => {
   // grid-lanes/column-early-breaks-001: in the first of two lanes, a box
   // 20px tall, a blue one 40px and an orange one 60px that a break is
@@ -4272,6 +4403,37 @@ test('the last line of a box goes on with its end padding where the padding does
       [50, 0, 100],
     ],
   );
+});
+
+test('a box a forced break inside it ends in a column fills that column to its foot', async () => {
+  // WPT's css-break/flexbox/auto-block-size-with-max-block-size, and Chrome's
+  // rectangles: a break leaves the rest of the column to the box, whether it
+  // was forced or what comes next did not fit
+  const items =
+    '<div class="i"></div><div class="i"></div><div class="i"></div>';
+  for (const [style, last] of [
+    ['', 20],
+    ['display:grid', 20],
+    ['display:flex;flex-flow:row wrap;align-content:start', 20],
+    ['display:flex;flex-flow:column', 20],
+    ['padding-bottom:10px;border-bottom:5px solid', 35],
+    ['display:flex;flex-flow:column;padding-bottom:10px', 30],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}.i{flex:none;width:100px;' +
+        'height:20px}.i:not(:last-child){break-after:column}</style>' +
+        '<div style="columns:1;gap:0;column-fill:auto;width:100px;' +
+        `height:100px"><div id="f" style="${style}">${items}</div></div>`,
+    );
+    const n = view(node);
+    assert.deepStrictEqual(
+      n
+        .elementRects(findById(n.document, 'f') as never)!
+        .map((r) => [r.x, r.y, r.width, r.height].join()),
+      ['0,0,100,100', '100,0,100,100', `200,0,100,${last}`],
+      style,
+    );
+  }
 });
 
 test('a box that clones its edges at a break has them in every column, and they take room', async () => {
@@ -5915,6 +6077,90 @@ test('an inline box that starts with a box out of the flow after a forced break 
   assert.ok(a.y >= 32, `on the second line, at ${a.y}`);
 });
 
+test('the rows of a grid its items leave empty are room of its height, which the columns cut', async () => {
+  // Chrome's rectangles. A row with nothing in it was no part of where the
+  // columns broke, so what is after it stood in the column before, at the
+  // top of it
+  const item = (id: string, row: number, style: string) =>
+    `<div id="${id}" style="grid-row:${row};${style}"></div>`;
+  for (const [grid, items, ids, rects] of [
+    [
+      'grid-template-rows:100px 100px 100px',
+      item('a', 1, 'height:50px') + item('b', 3, 'height:50px'),
+      'gabz',
+      [
+        '0,0,100,100 100,0,100,100 200,0,100,100',
+        '0,0,100,50',
+        '200,0,100,50',
+        '300,0,100,10',
+      ],
+    ],
+    [
+      'grid-template-rows:60px 60px 60px;row-gap:10px',
+      item('a', 1, '') + item('b', 3, 'contain:size'),
+      'gabz',
+      [
+        '0,0,100,100 100,0,100,100',
+        '0,0,100,60',
+        '100,40,100,60',
+        '200,0,100,10',
+      ],
+    ],
+    // under the last item, and over the first
+    [
+      'grid-template-rows:60px 70px 30px;row-gap:5px',
+      item('a', 1, 'height:20px'),
+      'gaz',
+      ['0,0,100,100 100,0,100,70', '0,0,100,20', '100,70,100,10'],
+    ],
+    [
+      'grid-template-rows:60px 60px 60px',
+      item('b', 3, 'contain:size'),
+      'gbz',
+      ['0,0,100,100 100,0,100,80', '100,20,100,60', '100,80,100,10'],
+    ],
+    // and under an item's margin, with the grid's padding after it
+    [
+      '',
+      item('a', 1, 'height:90px;margin-bottom:30px'),
+      'gaz',
+      ['0,0,100,100 100,0,100,20', '0,0,100,90', '100,20,100,10'],
+    ],
+    [
+      'grid-template-rows:90px 20px;padding-bottom:20px',
+      item('a', 1, 'height:90px'),
+      'gaz',
+      ['0,0,100,100 100,0,100,30', '0,0,100,90', '100,30,100,10'],
+    ],
+    // but not a margin inside an item, which a break drops
+    [
+      '',
+      '<div id="a"><div style="height:80px"></div><div id="b" ' +
+        'style="margin-top:33px;contain:size;height:90px"></div></div>',
+      'b',
+      ['100,0,100,90'],
+    ],
+  ] as const) {
+    const { node } = await render(
+      '<style>body{margin:0}</style><div style="columns:5;gap:0;' +
+        'column-fill:auto;width:500px;height:100px">' +
+        `<div id="g" style="display:grid;${grid}">${items}</div>` +
+        '<div id="z" style="height:10px"></div></div>',
+    );
+    const n = view(node);
+    assert.deepStrictEqual(
+      [...ids].map((id) =>
+        n
+          .elementRects(findById(n.document, id) as never)!
+          .map((r) => [r.x, r.y, r.width, r.height].join())
+          .join(' '),
+      ),
+      rects,
+      `${grid} ${ids}`,
+    );
+  }
+});
+
 test('a grid in columns goes where Chromium has it: under cloned edges, in rows of columns, in nested columns, in a table that repeats its header, and with an item that goes whole', async () => {
   // every rectangle Chromium's, from
   // `scripts/conformance/grid-row-contexts.ts`; the cases it knows differ
@@ -6779,6 +7025,57 @@ test('a spanner in a container of one column comes under the floats before it', 
   assert.deepStrictEqual([s.x, s.y, s.width], [0, 20, 300], 'the spanner');
   assert.strictEqual(boxOf(el, 'c').y, 40, 'the float after it');
 });
+
+metric(
+  'the lines either side of a block in an inline box are one paragraph to the columns, and what is positioned in the inline box is placed by all its pieces',
+  async () => {
+    // the line after the block stays at the foot of the first column, since
+    // `orphans` counts the ones before the block with it (CSS Fragmentation
+    // 3, 3.3), as Blink and Gecko do. The lines after the block went to the
+    // second column, and what is positioned in the inline box was a column
+    // too wide, since they were moved there whole (WPT's css-position/
+    // position-absolute-in-inline-007b)
+    const x = (n: number) => '<i></i>'.repeat(n);
+    const page = (direction: string, after: number[]) =>
+      '<!doctype html><style>body{margin:0}#c{width:320px;height:60px;' +
+      `columns:2;column-gap:0;column-fill:auto;direction:${direction};` +
+      'font-size:10px;line-height:20px}#r{position:relative}' +
+      'i{display:inline-block;width:20px;height:20px;vertical-align:top}' +
+      '#b{height:20px}#p{position:absolute;inset:0}</style><div id="c">' +
+      `${x(3)}<span id="r">${x(4)}<br><div id="b"></div>` +
+      `${after.map(x).join('<br>')}<div id="p"></div></span></div>`;
+    const rects = async (source: string) => {
+      const { el, result } = await renderScrolled(source, 400, 400);
+      const out = el
+        .elementRects(findById(el.document, 'p')!)!
+        // across, and the lines it is on, whatever the font's own height
+        .map((r) => [
+          Math.round(r.x),
+          Math.round(r.width),
+          Math.ceil((r.y + r.height) / 20),
+        ]);
+      result.unmount();
+      return out;
+    };
+    assert.deepStrictEqual(await rects(page('ltr', [5, 8, 5, 5])), [
+      [60, 40, 3],
+      [220, 40, 3],
+    ]);
+    assert.deepStrictEqual(await rects(page('rtl', [5, 8, 5, 5])), [
+      [220, 40, 3],
+      [60, 40, 3],
+    ]);
+    // and where the lines after the block do go to the second column whole
+    const tall = page('ltr', [5, 5]).replace(
+      '#b{height:20px',
+      '#b{height:40px',
+    );
+    assert.deepStrictEqual(await rects(tall), [
+      [60, 40, 3],
+      [220, 40, 2],
+    ]);
+  },
+);
 
 test('a multicol container in a positioned box in columns has its rows cut where those columns end', async () => {
   // CSS Multi-column 1, 8.1; WPT's css-break/out-of-flow-in-multicolumn-027,

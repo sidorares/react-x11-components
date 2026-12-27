@@ -315,6 +315,8 @@ when:
   of `resource`. The buffer is 250 entries until
   `setResourceTimingBufferSize` says other, and `resourcetimingbufferfull`
   fires at `performance` as it fills. A `data:` or a `blob:` URL makes none.
+  What a frame's document asks for is its own page's entries, where that has a
+  realm of its own, and none of its container's.
   - **The times are what the host stamped** (`ResourceRequest.timing`):
     `HtmlNetwork` stamps when each request on the way was sent and
     answered, and when the body ended. A host that stamps nothing makes an
@@ -919,6 +921,12 @@ When it arrives, the text that can be seen is set in it at the next frame,
 and the rest a slice at a time, nearest first, once nothing is being scrolled
 or typed, so a face never holds up what is under the pointer for text nobody
 can see. A script that reads the layout finds all of it set.
+A `font-display` of `optional` or `fallback` says how long the text waits: a
+face that comes more than a tenth of a second after its text first wants it,
+or three seconds more for `fallback`, sets nothing in that document, which
+keeps the family it has been read in, and is there for the next one that asks.
+`block` hides no text while its face is on its way: it is set in the next
+family, as `swap`'s is.
 
 **A family is no face for a character its `unicode-range` leaves out.** A
 text engine knows a file and not its rule, and sets any character the file
@@ -3810,6 +3818,7 @@ Shift extends the selection, but in a link, and a secondary press on what is sel
 A host that takes the focus has its caret before its first letter or `<br>`, however deep, before its `focus` is told.
 A move never leaves the editing host the focus is in.
 What an editing host holds that is not editable is passed over whole.
+Generated content holds no caret: a move by a line goes past it, into the text beside it.
 The arrow keys, Home and End move the caret of a focused editing host so, and with Shift the selection's focus: an arrow by a letter or a line, or with Ctrl (Option on a Mac) by a word, Home and End to the line's ends, or with Ctrl the host's, and Command and an arrow there on a Mac.
 Up and Down keep to the place across the page they set out from, over a shorter line between.
 A selection collapses to the end an arrow points at, and a press past the end of a wrapped line puts the caret at that line's end and not at the start of the next.
@@ -7278,13 +7287,34 @@ The order is HTML's and UI Events', and three places in it are worth knowing:
   Each is asked for as a header's preload is, held to the 103's own policies,
   and its entry says `initiatorType: "early-hints"`; the final response's
   same link is that preload, and no second one.
-  They are asked for once the document is in, not as the 103 arrives.
+  `HtmlNetwork` asks for a script's, a sheet's, a font's or an image's as the
+  103 arrives, since a server may hold its final response until they have been,
+  and the document takes each as it asks for it.
+  One a policy of the 103's could refuse, or with a `media`, a `type` or an
+  `imagesrcset` to go by, is asked for once the document is in.
+- **A `Link` header's `rel=modulepreload`, and a 103's, is fetched into the
+  document's module map** as a `<link>`'s is, and tells nobody what it came
+  to.
+- **A `Link` header's preload `as=fetch` or `as=track`, and a 103's, is the
+  document's preloaded resource**, which the first request of its key takes.
 - **A `<link rel=prefetch>` a script puts in is the document's own
   request**, sent as a `fetch` is, no-cors, and held to its policies at
   each hop, and told by its `load` or its `error`. WPT's security-features
   tests ask for a resource that way and wait for one or the other, so each
-  waited out its time where it was told neither. One the parser met is not
-  asked for.
+  waited out its time where it was told neither.
+  It asks for what a navigation does (`Accept`), since one may be answered with
+  it, and says `Sec-Purpose: prefetch`.
+  Any response is its `load`, a 404 as much as a 200, and only a network error
+  its `error`.
+- **A `<link>` that comes to name something else fetches that**: a new `href`,
+  `rel`, `as`, `type`, `media` or `crossorigin` on a prefetch or a preload is
+  asked for as it is set, and the same thing once.
+- **A preload whose `media` the viewport does not match fetches nothing**, a
+  `Link` header's as much as the markup's, and one with a `media` waits for the
+  first layout.
+- **What a preload fetched is held to the document's policies again as
+  something takes it**, so an image one brought before a `<meta>` forbade it is
+  an `error`.
 
 A `mousemove` is told at every move the pointer makes over what the
 document draws, a hit test each, which is why a host decides what crossing
@@ -8609,9 +8639,12 @@ once `vertical-align: baseline` has moved it down to the row's baseline, and
 not more room under that move (CSS 2.1 17.5.3), as in Chrome.
 That height is of the box the cell's `box-sizing` names, at least its padding
 and border where that is the border box, and the cell's `min-height` and
-`max-height` count for nothing in it, as in Chrome; the quirks-mode rule that
-takes every cell's height as a border box is not followed, since `<Html>` has
-no quirks mode.
+`max-height` count for nothing in it, as in Chrome. In a document in quirks
+mode a cell's length `height` is its border box's whatever its `box-sizing`,
+as browsers have it there.
+And a cell with no width of its own is there as wide as the images side by
+side in it, with nothing between them, so a picture cut in slices stays whole
+in a table set narrower than it.
 A cell spanning rows asks its first row for its baseline and the rows for its
 content and height alone, as Chrome does, so content the baseline moved down
 can hang out of it.
@@ -8913,13 +8946,19 @@ On Windows, and on macOS before that, each thing drawn is faded on its own, so
 where two of its boxes overlap the lower shows through: CoreGraphics drew a
 surface under an alpha at more cost than drawing again what was on it.
 A box fixed to the viewport inside one fades each thing too.
+A box in the group that a clip around the group does not cut, being positioned
+from outside it, is faded, masked and blended with the rest: the clip goes
+inside the group, around what it does cut.
 An inline element under 1 fades what it holds: its text, with the decorations,
 shadows and selection drawn with it, its background, borders and outline, the
 inline-blocks and images on its lines, and a block inside it.
 All but the block are drawn on its block's lines, where a paragraph's text is
 one batch of glyphs that no context fades a part of, so each is faded on its
-own, the text in the colours it is set in, and its background shows through
-its text where a browser's group would not let it.
+own, the text in the colours it is set in.
+One with a background, a border or a shadow under its text, its own or an inline
+element's in it, is faded as the group it is, so that none of them shows through
+the text: it is laid out apart from the text around it and painted among the
+positioned boxes, as a browser paints it.
 The floats and positioned boxes in it are faded as an element's are, and a
 hover or an animation that changes its opacity sets its text again in the new
 colours where it is, as a change of colour does — `filter` (and
@@ -9123,8 +9162,11 @@ An `inset` or an `outset` side on a rounded box takes its share in its shade,
 as a solid side takes it in its colour, so a field or a button the page gave
 only a radius, its UA border `2px inset` or `outset`, is a ring of two shades
 that change on the same line.
-A dotted, dashed, double, groove or ridge side on a rounded box has its border
-drawn straight.
+A dotted, a dashed or a double border that is one rule on all four sides
+follows the corners of a rounded box, its dashes and dots spaced to go round a
+whole number of times, as an outline of one does.
+Where its sides differ, and for a groove or a ridge, a rounded box has its
+border drawn straight.
 
 A script's `el.style` takes the borders' properties only as their grammars
 have them, as Chromium keeps them (`borders-specified.ts`): a width, a style
@@ -9231,10 +9273,9 @@ first of the block-start, inline-start, block-end and inline-end sides whose
 style is not `none`, the inline sides following `direction`.
 Two shapes are the area between them, filled in that colour, the first on the
 border box and the second on the padding box unless named.
-The background is cut to the outer shape, or to the inner one under
-`background-clip: padding-box` or `content-box`, or to the border's own area
-under `border-area`, the stroke's band or the area between the two shapes,
-past the border box where they reach; outer shadows are cast from
+The background is cut to the shape, or to the inner one of two, or, under
+`border-area`, to the border's own area, the stroke's band or the area between
+the two shapes, past the border box where they reach; outer shadows are cast from
 the outer edge, grown by their spread and by half a stroke, or moved in by a
 spread below nought, and drawn only outside the shape; inset shadows are cast
 inside the inner shape — a single shape's stroke's inner edge — moved in by
@@ -9245,12 +9286,17 @@ layout is as it was: the border still takes its widths.
 A replaced element's picture is cut there too, an `<img>` with a shaped border
 and `overflow: hidden` drawn inside its stroke.
 A shape that reaches past the border box is ink there.
-Curves are cut into chords within a quarter of a device pixel, and the stroke
-has round joins.
-Not done: `shape()`, which makes the value none; hit testing and the outline,
-which are the border box's, as the
-specification leaves them; a stroke's style, which is always solid; and a box
-with a shaped border is not cut by a layer's clip, so what animates inside one
+The outline goes round the shape, moved out by its offset, and a point of the
+border box outside the shape is not on the box for a press or a hover.
+A single circle, ellipse or rounded rectangle has the shadows and the outline
+of the rounded box it looks like.
+The stroke's corners are mitred out to ten halves of its width, and bevelled
+past that.
+`getComputedStyle` reads each shape and leaves out a box that is its default,
+and two values with their shapes in the same boxes run shape by shape.
+Not done: a stroke's style, which is always solid, and an outline's style
+round any other shape but `dashed`, `dotted` and `double`, which is solid; and
+a box with a shaped border is not cut by a layer's clip, so what animates inside one
 that clips is not lifted.
 
 Two solid sides of different colours share their corner on its diagonal, from
@@ -11045,6 +11091,9 @@ has its header row at the left with the rows under it.
   list, at the smaller size a browser sets it at: see [Fonts](#fonts)), the
   families a document brings with `@font-face` ([Fonts](#fonts)), the
   `font-variant` longhands
+- small capitals made of a face's capitals where it has none, a letter whose
+  capital is more characters written out as those: a `ß` is SS, and an `ﬁ` is
+  FI, each spaced as a letter
 - `font-kerning` and `font-feature-settings` (the font's own OpenType
   features: small capitals where the font has them, none synthesized; a
   setting may be a math function, rounded to an integer and held at nought)
@@ -12979,6 +13028,8 @@ scrolled across is no scroll a box follows.
 A scroll container in a vertical writing mode is scrolled, and read, in the
 page's axes, from its right in `vertical-rl` (`scrollLeft` negative), whatever
 axes its frame lays it out in.
+One of another writing mode than the flow it stands in, a horizontal one in a
+`vertical-rl` page, starts where its own flow does.
 Not done: each anchor reference's own remembered scroll offset — a layout
 takes every anchor where it is scrolled to then — and a root in a vertical
 writing mode whose viewport a box is placed in (WPT's

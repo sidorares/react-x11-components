@@ -1921,6 +1921,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     cssEventsHeard: props._cssEventsHeard,
     onSnapsOwed: props._onSnapsOwed,
     onImage: imageTold ? handleImage : undefined,
+    onHeaderLink: props._onHeaderLink,
     canvasImage: props.canvasImage,
     canvasOpaque: props.canvasOpaque,
     canvasLayer: props.canvasLayer,
@@ -1941,6 +1942,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onLayout: lifecycle.onLayout,
     onSheet: onDomEvent ? handleSheet : undefined,
     batched: props._batched,
+    takesPreload: props._takesPreload,
     parserCustom: props._parserCustom,
     ref: viewRef as React.Ref<unknown>,
     // grown with the component, where an application grows it: the root's
@@ -2272,6 +2274,8 @@ export function makeHtmlHandle(
     updateContentVisibility: () => nodeRef.current?.updateContentVisibility(),
     revealSkipped: (element: Element) =>
       nodeRef.current?.revealSkipped(element) ?? false,
+    skipsElement: (element: Element) =>
+      nodeRef.current?.skipsElement(element) ?? false,
     hiddenFromUser: (element: Element) =>
       nodeRef.current?.hiddenFromUser(element) ?? false,
     rememberSizes: () => nodeRef.current?.rememberSizes(),
@@ -2391,6 +2395,8 @@ export function makeHtmlHandle(
     seekAnimation: (key, currentTime, paused, overrides) =>
       nodeRef.current?.seekAnimation(key, currentTime, paused, overrides),
     timeAnimation: (key, timing) => nodeRef.current?.timeAnimation(key, timing),
+    effectAnimation: (key, effect) =>
+      nodeRef.current?.effectAnimation(key, effect),
     rangeAnimation: (key, end, edge) =>
       nodeRef.current?.rangeAnimation(key, end, edge),
     timelineAnimation: (key, kind, el, axis) =>

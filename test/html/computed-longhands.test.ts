@@ -239,6 +239,44 @@ test('aspect-ratio is kept by el.style as both its numbers, auto first', async (
   ]);
 });
 
+test('a -webkit-inline-box that clamps its lines reads as the inline block it is', async () => {
+  // as a `-webkit-box` reads as `flow-root` there (CSS Overflow 4, 5.1.1;
+  // WPT's css-overflow/parsing/webkit-box-computed), and a floated one as
+  // the block kind of what it is
+  const cases: [string, string][] = [
+    ['', '-webkit-inline-box'],
+    ['-webkit-box-orient:vertical', '-webkit-inline-box'],
+    ['-webkit-line-clamp:3', '-webkit-inline-box'],
+    [
+      '-webkit-box-orient:vertical;-webkit-line-clamp:none',
+      '-webkit-inline-box',
+    ],
+    ['-webkit-box-orient:vertical;-webkit-line-clamp:3', 'inline-block'],
+    ['-webkit-box-orient:vertical;line-clamp:2', 'inline-block'],
+    ['float:left', '-webkit-box'],
+    ['-webkit-box-orient:vertical;-webkit-line-clamp:3;float:left', 'block'],
+  ];
+  const page = await scriptedPage(
+    cases
+      .map(
+        ([css]) =>
+          `<div class="t" style="display:-webkit-inline-box;${css}">x</div>`,
+      )
+      .join('') +
+      `<script>
+      console.log('out ' + JSON.stringify([...document.querySelectorAll('.t')].map(function (el) {
+        return getComputedStyle(el).display;
+      })));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out')) as string[];
+  page.result.unmount();
+  assert.deepEqual(
+    cases.map(([css], i) => [css, out[i]]),
+    cases,
+  );
+});
+
 test('overflow-clip-margin computes to its box first and its length, each left out where it says nothing', async () => {
   // CSS Overflow 4, 3.2, as Chromium writes it: the padding box is left
   // out, and a length of nothing beside another box. `getComputedStyle`

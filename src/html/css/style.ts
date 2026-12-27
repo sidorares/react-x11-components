@@ -625,8 +625,46 @@ export type ShapeBox = ClipBox | 'half-border-box';
  * one shape, and to the border box and the padding box for two.
  */
 export interface BorderShape {
-  outer: { shape: BasicShape; box: ShapeBox };
-  inner: { shape: BasicShape; box: ShapeBox } | null;
+  outer: BorderShapePart;
+  inner: BorderShapePart | null;
+}
+export interface BorderShapePart {
+  shape: BasicShape;
+  box: ShapeBox;
+  /** Whether a circle or an ellipse said where it is (`ClipPath.atGiven`). */
+  atGiven: boolean;
+}
+
+/** A shape as the `clip-path` it would be in a border box, which is what
+ *  runs between two and writes them. */
+export function shapeAsClip(part: BorderShapePart): ClipPath {
+  const { shape, atGiven } = part;
+  const box = 'border-box' as const;
+  if (shape.kind === 'polygon') {
+    return {
+      ...NO_SHAPE,
+      box,
+      shape: 'polygon',
+      points: shape.points,
+      fillRule: shape.rule,
+    };
+  }
+  if ('lengths' in shape) {
+    const { kind, lengths, radii, radiiY } = shape;
+    return { ...NO_SHAPE, box, shape: kind, lengths, radii, radiiY };
+  }
+  return { ...NO_SHAPE, box, shape: 'basic', basic: shape, atGiven };
+}
+
+/** The shape a `clip-path` is; null for a box or a `url()`. */
+export function clipAsShape(clip: ClipPath): BasicShape | null {
+  if (clip.shape === 'basic') return clip.basic ?? null;
+  if (clip.shape === 'polygon') {
+    return { kind: 'polygon', points: clip.points!, rule: clip.fillRule };
+  }
+  if (!clip.shape || clip.shape === 'url') return null;
+  const { shape: kind, lengths, radii, radiiY } = clip;
+  return { kind, lengths, radii, radiiY };
 }
 
 /** The boxes `border-shape` names. */
@@ -638,13 +676,17 @@ const SHAPE_BOXES: Record<string, ShapeBox> = {
  * `none`, or one or two basic shapes, each with the box it is laid down in
  * after it; undefined for anything else, which leaves the value as it was.
  */
-function parseBorderShape(
+export function parseBorderShape(
   value: string,
   ctx: UnitContext,
 ): BorderShape | null | undefined {
   const v = value.trim();
   if (/^none$/i.test(v)) return null;
-  const read: { shape: BasicShape; box: ShapeBox | null }[] = [];
+  const read: {
+    shape: BasicShape;
+    box: ShapeBox | null;
+    atGiven: boolean;
+  }[] = [];
   for (const part of splitValue(v)) {
     const word = part.toLowerCase();
     const box = SHAPE_BOXES[word] ?? CLIP_BOXES[word];
@@ -656,18 +698,26 @@ function parseBorderShape(
     }
     const shape = parseBasicShape(part, ctx, (radii) => parseRadii(radii, ctx));
     if (!shape || read.length === 2) return undefined;
-    read.push({ shape, box: null });
+    read.push({ shape, box: null, atGiven: saysWhere(part) });
   }
   if (!read.length) return undefined;
-  if (read.length === 1) {
+  const [outer, inner] = read;
+  // two that are one shape in one box are that shape's stroke, as Chromium
+  // reads it back
+  const one =
+    !inner ||
+    (outer.box !== null &&
+      outer.box === inner.box &&
+      sameValue(outer.shape, inner.shape));
+  if (one) {
     return {
-      outer: { shape: read[0].shape, box: read[0].box ?? 'half-border-box' },
+      outer: { ...outer, box: outer.box ?? 'half-border-box' },
       inner: null,
     };
   }
   return {
-    outer: { shape: read[0].shape, box: read[0].box ?? 'border-box' },
-    inner: { shape: read[1].shape, box: read[1].box ?? 'padding-box' },
+    outer: { ...outer, box: outer.box ?? 'border-box' },
+    inner: { ...inner, box: inner.box ?? 'padding-box' },
   };
 }
 
@@ -15443,6 +15493,9 @@ export function settleButton(style: ComputedStyle): void {
 export function settleFieldset(style: ComputedStyle): void {
   const written = style.display;
   style.displayAsWritten = null;
+  // nor is it a line-clamp container: what it holds is in a box of its own,
+  // which no engine clamps (WPT's line-clamp-form-fieldset-001)
+  style.lineClamp = null;
   // a ruby box too: no fix-up pairs what a fieldset holds
   if (style.rubyKind) {
     const block = style.display === 'block';

@@ -33,7 +33,7 @@ import {
 } from '../css/font-specified.js';
 import { INTRINSIC_AUTO, REMEMBERING } from '../layout/remembered.js';
 import { FRAMED_VIDEOS } from '../paint-timing.js';
-import { linksOf } from '../link-header.js';
+import { EARLY_HINT_LINKS, linksOf } from '../link-header.js';
 import {
   ceremonyJson,
   creationRequestOf,
@@ -63,7 +63,7 @@ import {
 } from '../css/filter.js';
 import type { FilterStep } from '../css/filter.js';
 import { compileFilter } from '../css/svg-filter.js';
-import { trustworthy } from '../fetch-metadata.js';
+import { DOCUMENT_ACCEPT, trustworthy } from '../fetch-metadata.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import type { SubmittedEntry } from '../form.js';
 import { inEncoding } from '../url.js';
@@ -884,6 +884,9 @@ export interface WorkerInit {
   name: string;
   source: string | null;
   origin: string;
+  /** What an owner of an opaque origin keys its channels by, for a worker
+   *  made of one of its blobs, which is of the same origin. */
+  opaque?: string;
   /** Its owner's storage key (`DomHost.storageKey`), which its caches and,
    *  for a shared worker, which thread it connects to go by: its origin
    *  alone where its owner is first-party. */
@@ -1148,6 +1151,16 @@ const NOT_MODULE_DESTINATIONS = new Set([
   'xslt',
 ]);
 
+/** The attributes of a `<link>` that say what it preloads or prefetches. */
+const LINK_FETCH_ATTRIBUTES = new Set([
+  'rel',
+  'href',
+  'as',
+  'type',
+  'media',
+  'crossorigin',
+]);
+
 /** A request's preload key (HTML 4.6.7.12): what a preload and the request
  *  that consumes it agree on. */
 const preloadKey = (request: PageRequest): string =>
@@ -1394,6 +1407,9 @@ export interface HandleInternals {
   /** And its timing, as a page's `updateTiming()` set it on its effect: a
    *  JSON object of what it set (`HtmlViewNode.timeAnimation`). */
   timeAnimation(key: number, timing: string): void;
+  /** And its effect, as a page gave it another or set its keyframes
+   *  (`HtmlViewNode.effectAnimation`). */
+  effectAnimation(key: number, effect: string): void;
   /** And an end of its range, as a page's `rangeStart` or `rangeEnd` set
    *  it (`HtmlViewNode.rangeAnimation`). */
   rangeAnimation(key: number, end: boolean, edge: string): void;
@@ -1456,7 +1472,7 @@ export interface HandleInternals {
         /** Where it is in the iteration, null where it is placed nowhere. */
         computed: number | null;
         easing: string;
-        composite: 'auto' | 'replace';
+        composite: 'auto' | 'replace' | 'add' | 'accumulate';
         values: Record<string, string>;
       }[]
     | null;
@@ -1702,6 +1718,9 @@ export interface HandleInternals {
   /** Whether what a `content-visibility` other than `auto` skips holds an
    *  element (`HtmlViewNode.hiddenFromUser`). */
   hiddenFromUser?(element: Element): boolean;
+  /** Whether an element is in what a `content-visibility` skips, which a
+   *  `ResizeObserver` tells nothing of (`HtmlViewNode.skipsElement`). */
+  skipsElement?(element: Element): boolean;
   /** The resize step's last remembered sizes (`HtmlViewNode.rememberSizes`). */
   rememberSizes?(): void;
   /** What the document has painted, as Paint Timing marks it: 0 nothing,
@@ -3818,6 +3837,16 @@ function declarationValue(
   if (read.some((d) => d.important !== read[0].important)) return '';
   const wide = read.find((d) => CSS_WIDE_VALUE.test(d.value));
   if (wide && read.some((d) => d.value !== wide.value)) return '';
+  // and one every longhand has is the shorthand's, whether or not its own
+  // grammar composes it (`animation`, `column-rule`)
+  if (
+    wide &&
+    READ_SHORTHANDS[name]?.every(
+      (longhand) => standingDeclaration(decls, longhand)?.value === wide.value,
+    )
+  ) {
+    return wide.value;
+  }
   return composed ?? '';
 }
 
@@ -3829,13 +3858,21 @@ function readValue(block: string | null | undefined, name: string): string {
 }
 
 /** `getPropertyPriority`: 'important' where the block's last declaration
- *  of the property is, '' otherwise. */
+ *  of the property is, or, of a shorthand the block keeps as its longhands,
+ *  every one of those is (CSSOM 6.7.2), '' otherwise. */
 function declarationPriority(
   block: string | null | undefined,
   name: string,
 ): string {
-  const found = standingDeclaration(declarationsIn(block), blockName(name));
-  return found?.important ? 'important' : '';
+  name = blockName(name);
+  const decls = declarationsIn(block);
+  const found = standingDeclaration(decls, name);
+  if (found) return found.important ? 'important' : '';
+  return READ_SHORTHANDS[name]?.every(
+    (longhand) => standingDeclaration(decls, longhand)?.important,
+  )
+    ? 'important'
+    : '';
 }
 
 /** A `@font-face` block's descriptors (`font-face-descriptors.ts`): each
@@ -7616,7 +7653,7 @@ export class DomHost {
       if (node.name === 'link') {
         if (this._linksAsked.has(node)) continue;
         this._linksAsked.add(node);
-        this._preloadLink(node);
+        this._preloadLink(node, true);
       } else this._parsedLinks(node.children);
     }
   }
@@ -12013,8 +12050,13 @@ export class DomHost {
               .map((id) => this._node(Number(id)) as ChildNode)
           : [];
         const before = nodes.map((n) => assignedSlot(n));
-        assignToSlot(slot, nodes);
+        const other = assignToSlot(slot, nodes);
         this._slotsMoved(slot);
+        // one named other nodes is signalled though it can show none of
+        // them, being no children of its host, as every engine has it
+        if (other && this._slotsWatched && shadowRootAround(slot)) {
+          this._signalSlot(slot);
+        }
         for (const was of before) if (was) this._slotsMoved(was);
         // and drawn: the flat tree of each host whose slot it moved is
         // another, which no node's place says, so its boxes are built again
@@ -12028,6 +12070,25 @@ export class DomHost {
           this._tell(host, { type: 'shadowRoot', target: host });
         }
         return null;
+      },
+    ],
+    // whether a node, or one it is in, is a child of a shadow host that no
+    // slot takes, and so in no flat tree
+    [
+      'unslotted',
+      function (op, a, b, c, d) {
+        let at: AnyNode | null = this._node(a) as AnyNode;
+        for (; at?.parent; at = at.parent as AnyNode) {
+          const { parent } = at;
+          if (
+            isElement(parent as AnyNode) &&
+            shadowRootOf(parent as Element) &&
+            !assignedSlot(at as ChildNode)
+          ) {
+            return true;
+          }
+        }
+        return false;
       },
     ],
     // the slot a node is assigned to (DOM 4.2.2.3), where its tree is
@@ -12201,8 +12262,10 @@ export class DomHost {
         if (!c) return '';
         const found: number[] = [];
         this._customWalk(this._node(c), (el) => {
+          // by its local name: a prefix an XML document wrote is no part of it
+          const own = el.namespace === undefined ? el.name : localNameOf(el);
           if (
-            el.name !== local ||
+            own !== local ||
             (el.namespace && el.namespace !== HTML_NAMESPACE)
           ) {
             return;
@@ -13313,6 +13376,8 @@ export class DomHost {
           ...init,
           source: typeof b === 'string' ? b : null,
           origin: this._origin(),
+          ...(this.originless &&
+            typeof b === 'string' && { opaque: String(this._token) }),
           storage: this.storageKey(),
           // whatever the facade says of a third party's
           ...(init.shared &&
@@ -15527,12 +15592,13 @@ export class DomHost {
     // comma separated) in one call, where it was three for each (`offset`,
     // `computed` for its display and writing mode, `edges`): for each, its
     // offset geometry, display, writing mode and edges as those ops answer
-    // them, or null where it has no offset geometry
+    // them, or null where it has no offset geometry, and 0 where a
+    // `content-visibility` skips it
     [
       'resizeBoxes',
       function (op, a, b, c, d) {
         this.flush();
-        const out: Array<[string, string, string, string] | null> = [];
+        const out: Array<[string, string, string, string] | 0 | null> = [];
         for (const id of text(a).split(',')) {
           let element: Element;
           try {
@@ -15541,12 +15607,19 @@ export class DomHost {
             out.push(null);
             continue;
           }
-          const r = this._handle.offsetRect(element);
+          // each by the view that draws its document, a frame's its own
+          const view = (this._drawing(element) ?? this._handle) as HtmlHandle &
+            Partial<HandleInternals>;
+          if (view.skipsElement?.(element)) {
+            out.push(0);
+            continue;
+          }
+          const r = view.offsetRect(element);
           if (!r) {
             out.push(null);
             continue;
           }
-          const style = this._handle.computedStyle(element, null);
+          const style = view.computedStyle(element, null);
           const n = (name: string) => parseFloat(style?.[name] ?? '0') || 0;
           out.push([
             `${this.idOf(r.parent)},${r.x},${r.y},${r.width},${r.height},${r.pageX},${r.pageY}`,
@@ -15562,8 +15635,8 @@ export class DomHost {
                   n('border-right-width'),
                   n('border-bottom-width'),
                   n('border-left-width'),
-                  this._handle.effectiveZoom?.(element) ?? 1,
-                  ...(this._handle.barRoom?.(element) ?? []),
+                  view.effectiveZoom?.(element) ?? 1,
+                  ...(view.barRoom?.(element) ?? []),
                 ].join(',')
               : '',
           ]);
@@ -16547,6 +16620,14 @@ export class DomHost {
       'timeAnimation',
       function (op, a, b, c, d) {
         this._cssView(a)?.timeAnimation?.(Number(a), String(b));
+        return null;
+      },
+    ],
+    // and an effect it gave it, or keyframes it set on its own
+    [
+      'effectAnimation',
+      function (op, a, b, c, d) {
+        this._cssView(a)?.effectAnimation?.(Number(a), String(b));
         return null;
       },
     ],
@@ -19960,8 +20041,19 @@ export class DomHost {
         attributeName: name!,
         oldValue,
       });
-      if (target instanceof Element)
+      if (target instanceof Element) {
         this._renderBlocking.changed(target, name!);
+        // a link that comes to name something else fetches that (HTML
+        // 4.6.7.12 to 4.6.7.15, "the appropriate times to fetch and process
+        // this type of link")
+        if (
+          target.name === 'link' &&
+          LINK_FETCH_ATTRIBUTES.has(name!) &&
+          this._inDocument(target)
+        ) {
+          this._preloadLink(target, true);
+        }
+      }
       // a frame's `name` set is its navigable's name (HTML 4.8.5)
       if (
         name === 'name' &&
@@ -25726,6 +25818,17 @@ export class DomHost {
     }
   }
 
+  /** What each `<link>` last fetched here (`_preloadLink`). */
+  private readonly _linkFetches = new WeakMap<Element, string>();
+
+  /** A link of the document's response, or of an Early Hints one, that is
+   *  this realm's to fetch and to keep (HTML 4.6.4 and 7.4.6): a
+   *  `modulepreload`, or a preload `as=fetch` or `as=track`, asked for as an
+   *  element's is and told nothing, as no element waits on it. */
+  preloadHeaderLink(el: Element): void {
+    this._preloadLink(el, false, false);
+  }
+
   /**
    * A `<link rel=preload>` or `modulepreload` a page's script put in, of
    * anything but what `<Html>` asks for itself and tells of (`preloadKind`:
@@ -25735,9 +25838,22 @@ export class DomHost {
    * here. A page's loader can wait on it before it puts the script in, as
    * Squoosh's does: with neither told, its editor never loaded.
    */
-  private _preloadLink(el: Element): void {
+  private _preloadLink(
+    el: Element,
+    /** One asked for before, where what it asks for may have changed: the
+     *  same thing is asked for once. */
+    again = false,
+    /** Whether an element waits to hear what it came to. */
+    told = true,
+  ): void {
     const { rel, href } = el.attribs;
     if (!rel || !href || isForeign(el) || preloadKind(el)) return;
+    const asks = (kind: string, url: string): boolean => {
+      const key = `${kind} ${el.attribs.crossorigin ?? '-'} ${url}`;
+      const same = again && this._linkFetches.get(el) === key;
+      this._linkFetches.set(el, key);
+      return !same;
+    };
     const prefetch = /(?:^|\s)prefetch(?:\s|$)/i.test(rel);
     const dictionary = /(?:^|\s)compression-dictionary(?:\s|$)/i.test(rel);
     if (
@@ -25747,9 +25863,9 @@ export class DomHost {
     ) {
       return;
     }
-    const id = this.idOf(el);
+    const id = told ? this.idOf(el) : 0;
     const tell = (type: string) => {
-      if (!this._disposed) this.entries?.call('__fire', [id, type]);
+      if (id && !this._disposed) this.entries?.call('__fire', [id, type]);
     };
     if (dictionary) {
       // a dictionary, fetched for a later response to be coded against
@@ -25760,7 +25876,7 @@ export class DomHost {
       // `load` or `error`. One whose URL does not parse asks for nothing
       // and is told nothing, against its own document's base
       const url = this._resolve(href, el, true);
-      if (!url) return;
+      if (!url || !asks('dictionary', url)) return;
       void this._fetchDictionary(
         url,
         el.attribs.crossorigin,
@@ -25771,18 +25887,22 @@ export class DomHost {
     if (prefetch) {
       // a prefetch is the document's own request, held to its policies and
       // to Mixed Content at each hop as a `fetch` is (HTML 4.6.7.15; Fetch's
-      // destination "", no-cors): it is heard of by its `load` or `error`
-      let url: string;
-      try {
-        url = this._resolve(href);
-      } catch {
-        return;
-      }
+      // destination "", no-cors): it is heard of by its `load` or `error`.
+      // One whose URL does not parse asks for nothing and is told nothing
+      const url = this._resolve(href, null, true);
+      if (!url || !asks('prefetch', url)) return;
       const cors = el.attribs.crossorigin;
       this._timedFetch({
         url,
         method: 'GET',
-        headers: [],
+        // for a navigation as much as for the document, so it asks for what
+        // one does, and says what it is (Fetch 4.5, "HTTP-network-or-cache
+        // fetch": a request of the `prefetch` initiator)
+        headers: [
+          ['accept', DOCUMENT_ACCEPT],
+          ['sec-purpose', 'prefetch'],
+        ],
+        uaHeaders: ['accept', 'sec-purpose'],
         body: null,
         // a potential-CORS request, by its `crossorigin` (HTML 4.6.7.15)
         mode: cors !== undefined ? 'cors' : 'no-cors',
@@ -25796,12 +25916,10 @@ export class DomHost {
         destination: '',
         initiator: 'link',
       }).then(
+        // anything but a network error, a 404 as much as a 200
         (response) => {
           release(response);
-          const { status } = response;
-          tell(
-            status === 0 || (status >= 200 && status < 300) ? 'load' : 'error',
-          );
+          tell('load');
         },
         () => tell('error'),
       );
@@ -25815,12 +25933,11 @@ export class DomHost {
     if (!/(?:^|\s)modulepreload(?:\s|$)/i.test(rel)) {
       const as = hostPreload(el);
       if (!as) return;
-      let url: string;
-      try {
-        url = this._resolve(href);
-      } catch {
-        return;
-      }
+      // nor of a `media` the document's environment does not match
+      const media = el.attribs.media?.trim();
+      if (media && !this._handle.matchMedia(media)) return;
+      const url = this._resolve(href, null, true);
+      if (!url || !asks(as, url)) return;
       const cors = el.attribs.crossorigin;
       const withCredentials =
         cors !== undefined && cors.toLowerCase() === 'use-credentials';
@@ -25843,14 +25960,16 @@ export class DomHost {
           cors === undefined || withCredentials ? 'include' : 'same-origin',
         redirect: 'follow',
         destination: as === 'fetch' ? '' : 'track',
-        initiator: 'link',
+        // a 103's says so (HTML 7.4.6)
+        initiator: EARLY_HINT_LINKS.has(el) ? 'early-hints' : 'link',
       };
       const key = preloadKey(request);
       const made = this._timedFetch(request);
       // where one of the same key is on its way already, this is the one
       // a request takes, and that one's response goes
       this._preloads.get(key)?.then(release, () => {});
-      this._preloads.set(key, made);
+      // a blob URL is read again by what asks for it, with no network
+      if (!/^blob:/i.test(url)) this._preloads.set(key, made);
       made.then(
         (response) => {
           const { status } = response;
@@ -25871,12 +25990,8 @@ export class DomHost {
     }
     // one whose `media` holds nowhere is no preload (`hostPreload`)
     if (sheetConditions(el.attribs.media ?? '') === false) return;
-    let url: string;
-    try {
-      url = this._resolve(href);
-    } catch {
-      return;
-    }
+    const url = this._resolve(href, null, true);
+    if (!url || !asks('module', url)) return;
     // into the realm's module map, where an `import()` of it finds it, and
     // the two are one fetch
     const preload = this.entries?.preloadModule;
@@ -25926,6 +26041,14 @@ export class DomHost {
   /** A request the document makes for a link, timed as a page's `fetch`
    *  is, so the page reads its resource timing entry (`_markTiming`). */
   private _timedFetch(request: PageRequest): Promise<FetchResponse> {
+    // no network has a blob URL: it is what it names as the request is made,
+    // which a page may revoke straight after (Fetch 4.2, "blob")
+    if (/^blob:/i.test(request.url)) {
+      const held = this._blobResponse(request.url);
+      return held
+        ? Promise.resolve(held)
+        : Promise.reject(new TypeError('Failed to fetch'));
+    }
     const clock: ResourceClock = { start: performance.now(), hops: [] };
     return this._fetchFor(request, new AbortController().signal, clock).then(
       (response) => {
@@ -30933,7 +31056,11 @@ export class DomHost {
    */
   private _takePreload(request: PageRequest): Promise<FetchResponse> | null {
     if (!this._preloads.size || request.method !== 'GET') return null;
-    if (request.integrity || request.initiator === 'link') return null;
+    if (request.integrity) return null;
+    // a preload itself takes none
+    if (request.initiator === 'link' || request.initiator === 'early-hints') {
+      return null;
+    }
     const key = preloadKey(request);
     const made = this._preloads.get(key);
     if (!made) return null;

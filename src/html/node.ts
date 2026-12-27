@@ -49,7 +49,7 @@ import {
 import { INTRINSIC_AUTO, REMEMBERING, forget } from './layout/remembered.js';
 import { rememberSize } from './layout/block.js';
 import type { ImageOutcome } from './parsed.js';
-import { connected as elementConnected, laidApart } from './layout/boxes.js';
+import { connected as elementConnected } from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
 import {
   isInputButton,
@@ -97,7 +97,7 @@ import type {
 import type { Style } from 'react-x11/style';
 import { Element, Text } from 'domhandler';
 import type { AnyNode, ChildNode, ParentNode } from 'domhandler';
-import { pointOfUnit, unitOfPoint } from './dom-text.js';
+import { isNodeText, pointOfUnit, unitOfPoint } from './dom-text.js';
 import { drawnTextOf, renderedText } from './inner-text.js';
 import { accessibleElement } from './accessibility.js';
 import type { AccessibilitySeams, AccessibleElement } from './accessibility.js';
@@ -153,6 +153,7 @@ import {
   madeByParser,
   heldSheet,
   preloadCors,
+  hostPreload,
   preloadKind,
   preloadsFromSet,
   relTokens,
@@ -248,6 +249,7 @@ import {
 import type { SvgUnits } from './css/svg-properties.js';
 import { hasVar } from './css/vars.js';
 import type { UsedBox } from './computed.js';
+import { compositionsOf } from './css/cascade.js';
 import {
   Cascade,
   CHANGES_BELOW,
@@ -304,6 +306,7 @@ import type {
   Declaration,
   ImportLayer,
   ImportStep,
+  Keyframe,
   KeyframesRule,
   MediaCondition,
   SheetSource,
@@ -320,6 +323,7 @@ import {
   ease,
   easingText,
   overTiming,
+  parseEasing,
   timingAt,
 } from './css/animation.js';
 import type { TimingOverride } from './css/animation.js';
@@ -340,7 +344,7 @@ import type {
   ViewPlace,
 } from './css/triggers.js';
 import { AUTO, resolve as resolveLen } from './css/values.js';
-import { ScriptAnimations } from './css/scripted.js';
+import { ScriptAnimations, readEffect } from './css/scripted.js';
 import { usedColorScheme } from './css/color.js';
 import type {
   ComputedStyle,
@@ -360,12 +364,14 @@ import {
   CONTAIN_SIZE,
   NO_SNAP_ALIGN,
   SVG_INHERITED,
+  animatedFields,
   copyStyle,
   inherit,
   isItemStyle,
   marksInside,
   physicalDeclarations,
   preferredSchemeOf,
+  propertyOfField,
   sameComputedOverflow,
   sameVisited,
   sameValue,
@@ -422,12 +428,16 @@ import {
   TEXT_SHIFTS,
   TRANSITION_IMAGES,
   TRANSITION_KEYS,
+  UNDRAWN_MARKERS,
   TRANSITION_STYLES,
   anonymousMade,
   awaitedIntrinsics,
   columned,
   fittedFace,
   intrinsicsOf,
+  hasGround,
+  laidApart,
+  namesFade,
   textFade,
   CUE_VIDEOS,
 } from './layout/boxes.js';
@@ -713,6 +723,7 @@ import {
   inkMeets,
   shadowOutsets,
   outlineGrowth,
+  outsideShapedBorder,
   coverersAfter,
   drawnAtViewport,
   scaleAround,
@@ -921,6 +932,20 @@ import { FRAME_VIEWPORTS } from './frame-viewport.js';
 /** The element name — registration key, `node.kind` and JSX tag alike. */
 export const ELEMENT = 'htmlview';
 
+/** The stand-ins read of the `Link` header of the response a document came
+ *  in (`HtmlViewNode._headerLinks`), by the document: a frame's has a second
+ *  view, which asks for the same preloads and no more. */
+const HEADER_LINKS = new WeakMap<
+  Document,
+  {
+    headers: unknown;
+    earlyHints: unknown;
+    links: Element[];
+    /** Its realm's to fetch (`onHeaderLink`), until the host is told. */
+    theirs: Element[];
+  }
+>();
+
 /** The ntk connection a node is built against, derived from `Node`'s own
  *  constructor rather than named, so it cannot drift from core's. */
 export type NtkApp = ConstructorParameters<typeof Node>[2];
@@ -1066,6 +1091,10 @@ export interface HtmlViewProps {
    *  of is watched, one in no document with the rest, and a host with no
    *  use for it leaves it out and pays for none of that. */
   onImage?: (element: Element, outcome: ImageOutcome) => void;
+  /** A link of the response's `Link` header, or of an Early Hints one's,
+   *  once each, whose preload is the realm's to fetch and to keep: a
+   *  `modulepreload`, and a preload `as=fetch` or `as=track`. */
+  onHeaderLink?: (link: Element, document: Document) => void;
   /** The pane that scrolls the element — the nearest scroll container
    *  around it, the host's — scrolled: noticed as the element paints, which
    *  a scroll that moves the document under the pane's viewport makes it
@@ -1152,6 +1181,9 @@ export interface HtmlViewProps {
   /** Host work that tells the page several things in a row, run under one
    *  watchdog where the page's scripts run (`ScriptRunner.batched`). */
   batched?: (fn: () => void) => void;
+  /** Whether what a preload fetched may answer a request, as the document's
+   *  policies stand (`ResourceStore.takesPreload`). */
+  takesPreload?: (request: ResourceRequest) => boolean;
   /** What constructs the page's custom elements as the parse meets their
    *  start tags past a script it waited at (`HtmlSource.custom`), where the
    *  page's scripts run. */
@@ -2125,7 +2157,7 @@ export class HtmlViewNode extends Node {
     if (pseudo === 'marker') {
       const box = this._boxOf(tree, el);
       const marker = box?.marker;
-      if (!marker) return UNRENDERED;
+      if (!marker) return (box && UNDRAWN_MARKERS.get(box)) ?? UNRENDERED;
       return marker.style && marker.style !== box.style ? marker.style : null;
     }
     if (
@@ -2758,6 +2790,9 @@ export class HtmlViewNode extends Node {
       this._lifecycle();
     };
     this._resources.imageDocument = (svg) => this._imageDocument(svg);
+
+    this._resources.takesPreload = (url, request) =>
+      this._props().takesPreload?.({ ...request, url }) ?? true;
     this._images = new ImageSources({
       request: (url, element) => {
         const key = this._toAsk(element, url);
@@ -4147,7 +4182,7 @@ export class HtmlViewNode extends Node {
       // them (WPT's `preloader-link-media`)
       const sheet = !!applies && applies !== 'no' && !heldSheet(el);
       const preload = applies ? null : preloadKind(el);
-      if (!sheet && !preload) return;
+      if (!sheet && !(preload && this._preloadMatches(el))) return;
       if (!href && preload !== 'image') return;
       url = href;
       if (preload === 'image') {
@@ -4242,8 +4277,13 @@ export class HtmlViewNode extends Node {
       return;
     }
     // nothing reads it yet, so its arrival changes nothing, and the element
-    // finds it here as it asks
-    this._resources.request(request, true);
+    // finds it here as it asks; and what only a preload asked for is a
+    // preload's still, held to the policies of when something takes it
+    this._resources.request(
+      request,
+      true,
+      tagOf(el) === 'link' && !!preloadKind(el) && 'preload',
+    );
   }
 
   /** The base a speculated element's URLs are resolved against: the
@@ -4759,6 +4799,7 @@ export class HtmlViewNode extends Node {
     for (const el of [...this._headerLinks(), ...facts.resources]) {
       const tag = tagOf(el);
       const preload = tag === 'link' ? preloadKind(el) : null;
+      if (preload && !this._preloadMatches(el)) continue;
       const url =
         preload === 'image'
           ? this._preloadImageUrl(el)
@@ -4804,15 +4845,13 @@ export class HtmlViewNode extends Node {
         this._watchImage(el);
       }
     }
+    if (props.onHeaderLink) {
+      const theirs = HEADER_LINKS.get(this._source.document)?.theirs;
+      for (const el of theirs?.splice(0) ?? []) {
+        props.onHeaderLink(el, this._source.document);
+      }
+    }
   }
-
-  /** The document the `Link` header's preloads were read for, and them. */
-  private _headerLinksOf: {
-    document: Document;
-    headers: unknown;
-    earlyHints: unknown;
-    links: Element[];
-  } | null = null;
 
   /**
    * A stand-in `<link>` for each `rel=preload` link of the `Link` header of
@@ -4831,15 +4870,16 @@ export class HtmlViewNode extends Node {
   private _headerLinks(): Element[] {
     const props = this._props();
     const document = this._source.document;
-    const kept = this._headerLinksOf;
+    const kept = HEADER_LINKS.get(document);
     if (
-      kept?.document === document &&
+      kept &&
       kept.headers === props.headers &&
       kept.earlyHints === props.earlyHints
     ) {
       return kept.links;
     }
     const links: Element[] = [];
+    const theirs: Element[] = [];
     const base = props.baseUrl;
     const self = base ? originOf(base) : '';
     const hinted = new Set<string>();
@@ -4856,17 +4896,24 @@ export class HtmlViewNode extends Node {
         (p) => p.disposition === 'enforce',
       );
       for (const { href, params } of linksOf(headers)) {
-        if (
-          !/(?:^|[\t\n\f\r ])preload(?:[\t\n\f\r ]|$)/i.test(params.rel ?? '')
-        ) {
-          continue;
-        }
+        const rel = relTokens(params.rel);
+        const module = rel.includes('modulepreload');
+        if (!module && !rel.includes('preload')) continue;
         const attribs: Record<string, string> = {};
         for (const name of LINK_HEADER_ATTRIBUTES) {
           if (Object.hasOwn(params, name)) attribs[name] = params[name];
         }
         attribs.href = base ? resolveUrl(href, base) : href;
         const link = new Element('link', attribs);
+        if (module || hostPreload(link)) {
+          // held to the document's policies as the realm fetches it
+          if (early) {
+            EARLY_HINT_LINKS.add(link);
+            hinted.add(sameAs(link));
+          } else if (hinted.has(sameAs(link))) continue;
+          theirs.push(link);
+          continue;
+        }
         const kind = preloadKind(link);
         // a preload with no `as`, or one no destination is, preloads
         // nothing (HTML 4.6.4, "process a link header"), where it went on
@@ -4909,12 +4956,12 @@ export class HtmlViewNode extends Node {
       read(props.earlyHints, true);
     }
     read(props.headers ?? [], false);
-    this._headerLinksOf = {
-      document,
+    HEADER_LINKS.set(document, {
       headers: props.headers,
       earlyHints: props.earlyHints,
       links,
-    };
+      theirs,
+    });
     return links;
   }
 
@@ -4966,21 +5013,35 @@ export class HtmlViewNode extends Node {
   /**
    * Ask for what each `<link rel=preload as=image imagesrcset>`, of the
    * markup and of the response's `Link` header, chooses for the viewport the
-   * document is about to be laid out in, where it chose nothing before it.
+   * document is about to be laid out in, where it chose nothing before it,
+   * and for each whose `media` that viewport matches.
    */
   private _preloadSets(width: number, height: number): void {
     const facts = this._source.facts();
     for (const el of [...this._headerLinks(), ...facts.resources]) {
-      if (tagOf(el) !== 'link' || preloadKind(el) !== 'image') continue;
-      if (!preloadsFromSet(el) || this._preloadChoices.has(el)) continue;
-      const url = this._preloadImageUrl(el, { width, height });
+      const kind = tagOf(el) === 'link' ? preloadKind(el) : null;
+      if (!kind) continue;
+      const set = kind === 'image' && preloadsFromSet(el);
+      if (set ? this._preloadChoices.has(el) : !attr(el, 'media')) continue;
+      if (!this._preloadMatches(el, width)) continue;
+      const url =
+        kind === 'image'
+          ? this._preloadImageUrl(el, { width, height })
+          : preloadSheetUrl(el);
       if (!url) continue;
-      this._resources.request(
-        { url, kind: 'image', element: el },
-        true,
-        'preload',
-      );
+      if (kind === 'script' || kind === 'font') this._askPreload(el, url, kind);
+      else this._resources.request({ url, kind, element: el }, true, 'preload');
     }
+  }
+
+  /** Whether a preload's `media` matches the document's environment: one
+   *  that does not fetches nothing and is told nothing (HTML 4.6.7.12), and
+   *  before there is a viewport to ask it of it waits for the first layout
+   *  (`_preloadSets`). */
+  private _preloadMatches(el: Element, width = this._laidOutWidth): boolean {
+    const media = attr(el, 'media')?.trim();
+    if (!media) return true;
+    return width > 0 && this.matchMedia(media, width);
   }
 
   /** What each `<link rel=preload>` of a script or a font was last asked
@@ -5112,7 +5173,15 @@ export class HtmlViewNode extends Node {
       const url = imageUrlOf(el);
       const state = url ? this._resources.state(url) : null;
       if (state === 'ready' || (state === 'failed' && !loadsLazily(el))) {
-        this._toAsk(el, url!);
+        const key = this._toAsk(el, url!);
+        // but what a preload brought, which it takes by asking for it
+        if (key !== null && this._resources.preloaded(url!)) {
+          this._resources.request(
+            { url: key, kind: 'image', element: el },
+            false,
+            true,
+          );
+        }
         this._watchImage(el, true);
         return;
       }
@@ -7315,8 +7384,10 @@ export class HtmlViewNode extends Node {
   }
 
   /** Where the pane had the viewport for the last layout handed one
-   *  (`setViewport`), or where a scroll since was last found. */
+   *  (`setViewport`). */
   private _laidAtScroll: Viewport | null = null;
+  /** Whether a layout for a scroll since is asked for (`_placeAgainstPane`). */
+  private _scrollLayoutAsked = false;
 
   /** The boxes `_followViewport` places, without what it tells of the
    *  scroll: all core's pass over what is mounted beside the document needs
@@ -7326,9 +7397,15 @@ export class HtmlViewNode extends Node {
     // a fixed box in the frame a vertical root element turns was placed
     // against the viewport as its layout had it (`placedAtScroll`), and a
     // scroll since is a layout owed
-    if (this._scrolledSinceLaidOut()) {
-      this._laidAtScroll = this._viewportAt();
-      void Promise.resolve().then(() => this._invalidate(Stale.Layout));
+    if (!this._scrollLayoutAsked && this._scrolledSinceLaidOut()) {
+      // asked for once, and no more than asked for: a frame that finds the
+      // scroll runs the page's callbacks in the same turn, ahead of this,
+      // and what they read is laid out for them (`_settle`)
+      this._scrollLayoutAsked = true;
+      void Promise.resolve().then(() => {
+        this._scrollLayoutAsked = false;
+        if (this._scrolledSinceLaidOut()) this._invalidate(Stale.Layout);
+      });
     }
     const boxes = tree && VIEWPORT_STICKY.get(tree);
     // and what is anchored across the pane's scroll: fixed to the viewport
@@ -7442,8 +7519,15 @@ export class HtmlViewNode extends Node {
     if (refitAnchored(root, this._fromOrigin(viewport))) {
       // asked as a paint reads where the boxes are: the layout is the
       // next frame's — or the read's that asked, now (`_settleRead`)
-      if (this._reading) this._refitOwed = true;
-      else void Promise.resolve().then(() => this._invalidate(Stale.Layout));
+      this._refitOwed = true;
+      if (!this._reading) {
+        void Promise.resolve().then(() => {
+          // but where a read in the same turn had it first
+          if (!this._refitOwed) return;
+          this._refitOwed = false;
+          this._invalidate(Stale.Layout);
+        });
+      }
     }
     if (!updatePositionVisibility(root, viewport).length) return false;
     stackLayers(root);
@@ -7998,7 +8082,7 @@ export class HtmlViewNode extends Node {
       // is for is told nothing more as it comes to style the document
       const held = heldSheet(el);
       const preload = held ? null : preloadKind(el);
-      if (!held && !preload) continue;
+      if (!held && !(preload && this._preloadMatches(el))) continue;
       const href =
         preload === 'image' ? this._preloadImageUrl(el) : preloadSheetUrl(el);
       if (!href) continue;
@@ -13017,6 +13101,10 @@ export class HtmlViewNode extends Node {
   selectPoints(
     points: { sc: AnyNode; so: number; ec: AnyNode; eo: number } | null,
   ): void {
+    // what it holds is relevant to the user, skipped or not, and shows as it
+    // is selected (`_relevantToUser`)
+    this._pageSelection = points;
+    if (this._autoElements.size) this._selectionRelevance();
     // what a point is in the document's text is the boxes', and where they
     // are is the frame's: ProseMirror sets the selection at every edit
     this._prepareBoxes(this._width);
@@ -13028,9 +13116,6 @@ export class HtmlViewNode extends Node {
     this._selectingFrom = null;
     this._clickedUnit = null;
     if (!surface) return;
-    // its ends make what they are in relevant to the user, skipped or not
-    // (`_relevantToUser`)
-    this._pageSelection = points && { sc: points.sc, ec: points.ec };
     this._pageRange = points;
     const { props, theme } = surface as unknown as {
       props: { selectionColor?: string };
@@ -13222,6 +13307,12 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     if (!tree?.text) return null;
     const text = tree.text;
+    // in a `<br>`, where a page may put it, it is before it
+    if (isElement(node) && node.name === 'br' && node.parent) {
+      const { parent } = node;
+      offset = parent.children.indexOf(node);
+      node = parent as AnyNode;
+    }
     // a `<br>` is a place of its own, which is all an empty line has
     const breakAt = (br: Element): number | null => {
       const box = this._boxOf(tree, br);
@@ -13273,7 +13364,11 @@ export class HtmlViewNode extends Node {
       const index = parent.children.indexOf(island);
       const after =
         at >= unitOf(parent, index + 1) || (at > unitOf(island, 0) && !back);
-      return { node: parent, offset: after ? index + 1 : index };
+      // after it is the start of the text that follows, where one does
+      const next = after ? parent.children[index + 1] : null;
+      return next && isText(next)
+        ? { node: next, offset: 0 }
+        : { node: parent, offset: after ? index + 1 : index };
     };
     if (granularity !== 'character' && granularity !== 'word') {
       const goal = this._lineGoal;
@@ -14476,8 +14571,8 @@ export class HtmlViewNode extends Node {
    * preference for motion and whether it is scripted — so a page's script
    * and its sheets never disagree about which side of a query it is on.
    */
-  matchMedia(query: string): boolean {
-    return this._mediaHolds([parseMediaQuery(query)]);
+  matchMedia(query: string, width?: number): boolean {
+    return this._mediaHolds([parseMediaQuery(query)], width);
   }
 
   /**
@@ -15089,10 +15184,13 @@ export class HtmlViewNode extends Node {
 
   /** Whether media conditions hold, as the document's `@media` rules are
    *  matched (`matchMedia`). */
-  private _mediaHolds(conditions: MediaCondition[][]): boolean {
+  private _mediaHolds(
+    conditions: MediaCondition[][],
+    /** The viewport's width, where the element has yet to be given it. */
+    width = this.abs.width || this._cascade?.viewportWidth || 1,
+  ): boolean {
     const props = this._props();
     const s = this._scale;
-    const width = this.abs.width || this._cascade?.viewportWidth || 1;
     return mediaMatches(
       conditions,
       Math.max(1, Math.floor(width)) / s,
@@ -16156,17 +16254,27 @@ export class HtmlViewNode extends Node {
       at = parent;
     }
     if (!style) return null;
+    const above = style;
+    const down = (): ComputedStyle => {
+      let at = above;
+      for (let i = chain.length - 1; i >= 0; i -= 1) {
+        at = cascade.styleFor(
+          chain[i],
+          slotStyleAbove(cascade, chain[i], at),
+          false,
+        );
+        unboxed.set(chain[i], at);
+      }
+      return at;
+    };
     // nothing of it is rendered, so no starting style is asked of it
     cascade.unrendered = true;
     try {
-      for (let i = chain.length - 1; i >= 0; i -= 1) {
-        style = cascade.styleFor(
-          chain[i],
-          slotStyleAbove(cascade, chain[i], style),
-          false,
-        );
-        unboxed.set(chain[i], style);
-      }
+      // and a scroll moves none of what a `content-visibility` skips
+      style =
+        this._animating() && inSkipped(tree, chain[chain.length - 1])
+          ? this._timeline.holding(down)
+          : down();
     } finally {
       cascade.unrendered = false;
     }
@@ -18476,6 +18584,17 @@ export class HtmlViewNode extends Node {
         inked.add(box);
       }
       if (box.kind === 'inline') {
+        // its text comes to be laid out apart from its lines, or no longer
+        // is, which only a layout does
+        if (laidApart(box, style) !== laidApart(box)) return false;
+        // nor does that of a faded box around it, where it is given a
+        // ground or loses the one it had
+        if (hasGround(style) !== hasGround(box.style)) {
+          for (let at = box.parent; at?.kind === 'inline'; at = at.parent) {
+            const to = next.get(at);
+            if (namesFade(at.style) || (to && namesFade(to))) return false;
+          }
+        }
         if (style.opacity !== box.style.opacity) refaded = true;
         const decoration = inlineDecoration(fonts, box, style);
         if ((decoration === null) !== (box.decoration === null)) {
@@ -19094,9 +19213,56 @@ export class HtmlViewNode extends Node {
   /** Whether a decision waits for the paint that asked for it to end. */
   private _autoAfterPaint = false;
 
-  /** What a page selected last, as DOM points, whose ends make what they
-   *  are in relevant to the user (`selectPoints`). */
-  private _pageSelection: { sc: AnyNode; ec: AnyNode } | null = null;
+  /** What a page selected last, as DOM points, which makes what it holds
+   *  relevant to the user (`selectPoints`). */
+  private _pageSelection: {
+    sc: AnyNode;
+    so: number;
+    ec: AnyNode;
+    eo: number;
+  } | null = null;
+
+  /** The `content-visibility: auto` elements the selection reached last. */
+  private _autoSelected: Element[] = [];
+
+  /** Whether the page's selection holds an element, or an end of it is in
+   *  the element, a shadow tree's in its host. */
+  private _selectionReaches(el: Element): boolean {
+    const at = this._pageSelection;
+    if (!at) return false;
+    for (const end of [at.sc, at.ec]) {
+      for (let n = end as Element | null; n; n = flatParentOf(n)) {
+        if (n === el) return true;
+      }
+    }
+    return (
+      topOf(at.sc) === topOf(el) &&
+      topOf(at.ec) === topOf(el) &&
+      comparePoints(at.sc, at.so, el, 0) < 0 &&
+      comparePoints(at.ec, at.eo, el, 0) > 0
+    );
+  }
+
+  /** What `content-visibility: auto` skips and the page selects shows as it
+   *  is selected, and what it lets go of is skipped again where nothing
+   *  else keeps it (CSS Containment 2, 4.1.1), at once, as Blink has it: a
+   *  page reads the size of what it selected straight after. */
+  private _selectionRelevance(): void {
+    const was = this._autoSelected;
+    const reached: Element[] = [];
+    for (const el of this._autoElements) {
+      if (this._selectionReaches(el)) reached.push(el);
+    }
+    this._autoSelected = reached;
+    if (
+      reached.length === was.length &&
+      reached.every((el, i) => el === was[i])
+    ) {
+      return;
+    }
+    this._prepare(this._width);
+    this.updateContentVisibility();
+  }
 
   /**
    * Decide which `content-visibility: auto` elements are relevant to the
@@ -19187,8 +19353,7 @@ export class HtmlViewNode extends Node {
       return false;
     };
     if (within(this._focus.element)) return true;
-    const selected = this._pageSelection;
-    if (selected && (within(selected.sc) || within(selected.ec))) return true;
+    if (this._selectionReaches(el)) return true;
     for (const top of topLayerOf(el)) if (within(top)) return true;
     // and while it holds an anchor a box outside it was last placed by,
     // which skipping it would take away (`anchorsFoundIn`)
@@ -19275,6 +19440,15 @@ export class HtmlViewNode extends Node {
     if (!tree || this._ownBoxOf(tree, element)) return false;
     const holder = this._skipperOf(tree, element);
     return !!holder && this._styleOf(holder)?.contentVisibility !== 'auto';
+  }
+
+  /** Whether an element has no box because a `content-visibility`, `auto`
+   *  as much as `hidden`, skips what it is in. Laid out first. */
+  skipsElement(element: Element): boolean {
+    this._prepare(this._width);
+    const tree = this._tree;
+    if (!tree || this._ownBoxOf(tree, element)) return false;
+    return !tree.styles.has(element) && inSkipped(tree, element);
   }
 
   private _containersMoved(tree: BoxTree): Set<Element> | null {
@@ -19801,6 +19975,17 @@ export class HtmlViewNode extends Node {
     if (!holder) return null;
     const found = this._measuredBoxOf(tree, holder);
     if (!found || found.box.el !== holder) return null;
+    return this._skippedIn(tree, found.box, holder, element);
+  }
+
+  /** An element's box in the layout of what `holder`, whose box is `held`,
+   *  skips (`_skippedBoxOf`), the holder itself among them. */
+  private _skippedIn(
+    tree: BoxTree,
+    held: Box,
+    holder: Element,
+    element: Element,
+  ): { tree: BoxTree; box: Box } | null {
     const at = treeGeneration();
     let kept = this._skippedTrees;
     if (
@@ -19817,7 +20002,7 @@ export class HtmlViewNode extends Node {
     }
     let side = kept.of.get(holder);
     if (side === undefined) {
-      side = this._layOutSkipped(found.box, holder);
+      side = this._layOutSkipped(held, holder);
       kept.of.set(holder, side);
     }
     if (!side) return null;
@@ -20578,6 +20763,22 @@ export class HtmlViewNode extends Node {
     }
     this._timeline.now = animationClock.now();
     if (this._timeline.timeAnimation(key, over)) this._scheduleFrame();
+  }
+
+  /**
+   * A page gave a CSS animation another effect, or set its own effect's
+   * keyframes: `json` is the effect as `readEffect` reads it, `null` for one
+   * that draws nothing here — none, or another element's — and empty for
+   * its `@keyframes` (`AnimationTimeline.effectAnimation`).
+   */
+  effectAnimation(key: number, json: string): void {
+    if (!this._animating()) return;
+    const effect =
+      json && json !== 'null' ? readEffect(json, this._urls.base) : null;
+    this._timeline.now = animationClock.now();
+    if (this._timeline.effectAnimation(key, json ? effect : undefined)) {
+      this._scheduleFrame();
+    }
   }
 
   /**
@@ -25472,13 +25673,13 @@ export class HtmlViewNode extends Node {
 
   scrollStateOf(element: Element): ElementScroll | null {
     this._prepare(this._width);
-    let box = this._scrollerOf(element) ?? this._skippedScrollerOf(element);
+    let box = this._skippedScrollerOf(element) ?? this._scrollerOf(element);
     if (!box) return null;
     // how far what it holds reaches, where what it holds waits: a handler
     // that reads `scrollTop` of what holds none of it settles nothing
     if (this._owes(box)) {
       this._settle();
-      box = this._scrollerOf(element) ?? this._skippedScrollerOf(element);
+      box = this._skippedScrollerOf(element) ?? this._scrollerOf(element);
       if (!box) return null;
     }
     const state = scrollStateOf(box);
@@ -25914,7 +26115,10 @@ export class HtmlViewNode extends Node {
   ): ScrollOffset | null {
     this._settle();
     const box = this._scrollerOf(element);
-    if (!box) return this._scrollSkipped(element, to);
+    if (!box || box.style.skipsContents) {
+      const skipped = this._scrollSkipped(element, to);
+      if (skipped || !box) return skipped;
+    }
     this._scrolledBy.add(element);
     const state = scrollStateOf(box);
     const s = this._scale;
@@ -26193,11 +26397,14 @@ export class HtmlViewNode extends Node {
   /**
    * A CSS animation's keyframes as `getKeyframes()` lists them (CSS
    * Animations 2, 4.3): its `@keyframes`' frames in order of offset, each
-   * with its easing — `ease` where it gives none — and its properties'
-   * values as written, frames at one offset and of one easing merged, the
-   * later's values over the earlier's; and where the rule has no frame at
-   * 0 or at 1, one made of the values the element has there, which the
-   * animation runs from or to (`composite: 'replace'`). Of the element's
+   * with its easing — the animation's where it gives none — how it
+   * composites, and its longhands' computed values, frames at one offset,
+   * of one easing and one composite merged, the later's values over the
+   * earlier's. What the rule sets nowhere at 0 or at 1 is the value the
+   * element has there, which the animation runs from or to: in the frame
+   * there that gives no easing and no composite, or in one made for them
+   * (`composite: 'replace'`). No frame at all where the rule sets nothing;
+   * and a custom property is listed by no engine. Of the element's
    * own animation, its `::before`'s or `::after`'s, or a view transition's
    * pseudo-element's (`pseudo`, '' for its own); null where there is none.
    */
@@ -26210,7 +26417,7 @@ export class HtmlViewNode extends Node {
         offset: number | { rangeName: string; pct: number };
         computed: number | null;
         easing: string;
-        composite: 'auto' | 'replace';
+        composite: 'auto' | 'replace' | 'add' | 'accumulate';
         values: Record<string, string>;
       }[]
     | null {
@@ -26218,11 +26425,13 @@ export class HtmlViewNode extends Node {
     const cascade = this._cascade;
     const rule = cascade?.keyframes(name) ?? null;
     if (!rule) return null;
+    // one that sets nothing an animation runs has no frames
+    if (!rule.frames.some((f) => f.declarations.length)) return [];
     type Frame = {
       offset: number | { rangeName: string; pct: number };
       computed: number | null;
       easing: string;
-      composite: 'auto' | 'replace';
+      composite: 'auto' | 'replace' | 'add' | 'accumulate';
       values: Record<string, string>;
     };
     const {
@@ -26259,27 +26468,53 @@ export class HtmlViewNode extends Node {
           writing.direction === 'rtl',
           writing.writingMode,
         )) || [[d.prop, d.value]];
+    // each frame's longhands and what they compute to for the element
+    const computedOf = (frame: Keyframe): [string, string][] => {
+      const own = frame.declarations.filter((d) => !d.custom);
+      if (!own.length) return [];
+      const read = this._frameRecord(element, pseudo, frame.declarations);
+      const values: [string, string][] = [];
+      for (const d of own) {
+        for (const [prop, value] of declared(d)) {
+          if (!read) values.push([prop, value]);
+          else if (Object.hasOwn(read, prop)) values.push([prop, read[prop]]);
+          else {
+            // a shorthand, as the longhands it sets
+            const names = new Set(
+              (animatedFields(prop) ?? []).map((f) => propertyOfField(f, prop)),
+            );
+            let any = false;
+            for (const longhand of names) {
+              if (!Object.hasOwn(read, longhand)) continue;
+              values.push([longhand, read[longhand]]);
+              any = true;
+            }
+            if (!any) values.push([prop, value]);
+          }
+        }
+      }
+      return values;
+    };
     for (const frame of rule.frames) {
-      const easing = frame.easing ?? animationEasing;
+      // one no engine reads as a function, a `var()` among them, is none
+      const own = frame.easing === null ? null : parseEasing(frame.easing);
+      const easing = own ? easingText(own) : animationEasing;
+      const composite = frame.composite ?? 'auto';
+      const values = computedOf(frame);
       for (const offset of frame.offsets) {
         let into = frames.find(
-          (f) => f.offset === offset && f.easing === easing,
+          (f) =>
+            f.offset === offset &&
+            f.easing === easing &&
+            f.composite === composite,
         );
         if (!into) {
-          into = {
-            offset,
-            computed: offset,
-            easing,
-            composite: 'auto',
-            values: {},
-          };
+          into = { offset, computed: offset, easing, composite, values: {} };
           frames.push(into);
         }
-        for (const d of frame.declarations) {
-          for (const [prop, value] of declared(d)) {
-            into.values[prop] = value;
-            animated.add(prop);
-          }
+        for (const [prop, value] of values) {
+          into.values[prop] = value;
+          animated.add(prop);
         }
       }
       // a timeline offset's frame merged into an earlier one of the same
@@ -26291,21 +26526,20 @@ export class HtmlViewNode extends Node {
             typeof f.offset === 'object' &&
             f.offset.rangeName === range.name &&
             f.offset.pct === range.pct &&
-            f.easing === easing,
+            f.easing === easing &&
+            f.composite === composite,
         );
         const was = at < 0 ? null : placed.splice(at, 1)[0];
         const into: Frame = {
           offset: { rangeName: range.name, pct: range.pct },
           computed: place?.(range) ?? null,
           easing,
-          composite: 'auto',
+          composite,
           values: { ...was?.values },
         };
-        for (const d of frame.declarations) {
-          for (const [prop, value] of declared(d)) {
-            into.values[prop] = value;
-            if (progress) animated.add(prop);
-          }
+        for (const [prop, value] of values) {
+          into.values[prop] = value;
+          if (progress) animated.add(prop);
         }
         placed.push(into);
       }
@@ -26335,6 +26569,19 @@ export class HtmlViewNode extends Node {
         values[prop] = record[prop];
         any = true;
       }
+      // in the frame there that says nothing of its own
+      const there = any
+        ? frames.find(
+            (f) =>
+              f.offset === at &&
+              f.easing === animationEasing &&
+              f.composite === 'auto',
+          )
+        : undefined;
+      if (there) {
+        Object.assign(there.values, values);
+        return null;
+      }
       return any
         ? {
             offset: at,
@@ -26347,7 +26594,10 @@ export class HtmlViewNode extends Node {
     };
     const first = implicit(0);
     const last = implicit(1);
-    if (first) frames.unshift(first);
+    // after those the rule has at 0
+    if (first) {
+      frames.splice(frames.filter((f) => f.offset === 0).length, 0, first);
+    }
     if (last) frames.push(last);
     return [...frames, ...order.map(([f]) => f)];
   }
@@ -26415,6 +26665,37 @@ export class HtmlViewNode extends Node {
     };
   }
 
+  /** What an element's style comes to with a keyframe's declarations over
+   *  it, as `getComputedStyle` writes it, a transform as its list: null for
+   *  a pseudo-element's, whose frames are read as they are written. */
+  private _frameRecord(
+    element: Element,
+    pseudo: string,
+    frame: readonly Declaration[],
+  ): Record<string, string> | null {
+    const tree = this._tree;
+    const cascade = this._cascade;
+    if (pseudo || !tree || !cascade) return null;
+    const parent = flatParentOf(element);
+    const parentStyle =
+      (parent && isElement(parent) ? this._styleOf(parent) : null) ??
+      tree.root.style;
+    const style = cascade.underlyingStyleFor(
+      element,
+      parentStyle,
+      parentStyle.display === 'flex' || parentStyle.display === 'inline-flex',
+      frame,
+    );
+    const read = cssomStyle(style, this._scale, null, true);
+    // a translation of nothing down is written across alone, as each engine
+    // writes a frame's
+    const list = read.transform?.replace(
+      /\b(translate\([^(),]*), 0px\)/g,
+      '$1)',
+    );
+    return list ? { ...read, transform: list } : read;
+  }
+
   /** An element's style under its animations, or a view transition's
    *  pseudo-element's, as `getComputedStyle` writes it: its `::before`'s
    *  and `::after`'s as they are drawn. Null where it has none. */
@@ -26461,6 +26742,17 @@ export class HtmlViewNode extends Node {
       box && this._edgesOf(box, style),
       true,
     );
+  }
+
+  /** The style of a list item's `::marker` that its rules give it, drawn
+   *  or not; undefined where none reaches it. */
+  private _markerStyleOf(
+    tree: BoxTree,
+    el: Element,
+  ): ComputedStyle | undefined {
+    const box = this._boxOf(tree, el);
+    if (!box) return undefined;
+    return box.marker?.style ?? UNDRAWN_MARKERS.get(box);
   }
 
   /** The style of an element's `::before` or `::after` that has no box,
@@ -26565,7 +26857,7 @@ export class HtmlViewNode extends Node {
         order.set(el, (order.get(root) ?? 0) + i / (all.size + 1));
       }
     }
-    const PSEUDO_ORDER = ['', 'marker', 'before', 'after'];
+    const PSEUDO_ORDER = ['', 'marker', 'before', 'backdrop', 'after'];
     const listed = this._timeline
       .cssAnimations()
       .filter((a) => !this._shapeMotion.isCopy(a.el))
@@ -26623,12 +26915,17 @@ export class HtmlViewNode extends Node {
           : a.pseudo === 'before' || a.pseudo === 'after'
             ? (generatedStyle(this._pseudoBoxOf(tree, el, a.pseudo)) ??
               this._unboxedPseudo(el, a.pseudo))
-            : transitionBoxes.get(a)?.style;
+            : a.pseudo === 'backdrop'
+              ? this._backdropOf(tree, el)?.style
+              : a.pseudo === 'marker'
+                ? this._markerStyleOf(tree, el)
+                : transitionBoxes.get(a)?.style;
       if (!style) continue;
       const lists = style.animations;
       const i = a.index;
       const at = <T>(list: readonly T[]): T => list[i % list.length];
       const timing = overTiming(timingAt(lists, i), a.run.timing);
+      const compositions = compositionsOf(style);
       const ref =
         a.run.timeline ??
         (style.animationTimeline.length
@@ -26706,6 +27003,7 @@ export class HtmlViewNode extends Node {
         direction: timing.direction,
         fill: timing.fill,
         easing: easingText(at(lists.easings)),
+        composite: compositions.length ? at(compositions) : 'replace',
         // held as it is drawn: by its play state or the page, or by a
         // trigger it waits for or that paused it
         paused:
@@ -26726,6 +27024,9 @@ export class HtmlViewNode extends Node {
         ...(a.run.pageCancelled ? { cancelled: true } : null),
         currentTime:
           a.run.hold ?? (a.run.trig?.rate ?? 1) * (now - a.run.start),
+        // and when it began, which says its start is the one it had: not of
+        // one a trigger plays, which may play it back from there
+        ...(a.run.hold === null && !a.run.trig ? { began: a.run.start } : null),
         // on a scroll's, where the scroll has it
         ...(timeline.kind === 'scroll' || timeline.kind === 'view'
           ? {
@@ -26766,7 +27067,7 @@ export class HtmlViewNode extends Node {
     if (!tree) return [];
     const order = new Map<object, number>();
     for (const el of tree.styles.keys()) order.set(el, order.size);
-    const PSEUDO_ORDER = ['', 'marker', 'before', 'after'];
+    const PSEUDO_ORDER = ['', 'marker', 'before', 'backdrop', 'after'];
     const within = (el: Element): boolean => {
       if (!element || el === element) return true;
       if (!subtree) return false;
@@ -28198,11 +28499,17 @@ export class HtmlViewNode extends Node {
   }
 
   /** An element's box, where it is a scroll container. */
-  /** A scroll container `content-visibility: hidden` skips, as a page's
-   *  read of it lays it out (`_skippedBoxOf`). */
+  /** A scroll container `content-visibility: hidden` skips, or one that
+   *  skips what it holds itself, as a page's read of it lays it out
+   *  (`_skippedBoxOf`). */
   private _skippedScrollerOf(element: Element): Box | null {
     const tree = this._tree;
-    const found = tree && this._skippedBoxOf(tree, element);
+    if (!tree) return null;
+    const own = this._scrollerOf(element);
+    if (own && !own.style.skipsContents) return null;
+    const found = own
+      ? this._skippedIn(tree, own, element, element)
+      : this._skippedBoxOf(tree, element);
     return found && isScroller(found.box) ? found.box : null;
   }
 
@@ -32148,6 +32455,8 @@ export interface CssAnimationInfo {
   direction: string;
   fill: string;
   easing: string;
+  /** Its `animation-composition`. */
+  composite: 'replace' | 'add' | 'accumulate';
   paused: boolean;
   /** Whether its `animation-play-state` pauses it, whatever the page did,
    *  which a page's object follows as `pause()` and `play()` would. */
@@ -32164,6 +32473,8 @@ export interface CssAnimationInfo {
    *  `getAnimations()` lists no longer. */
   cancelled?: boolean;
   currentTime: number;
+  /** When it began, on the clock its run is on, where it plays. */
+  began?: number;
   /** On a scroll's timeline, where its time is, in percentages of the
    *  timeline: its time as last sampled, null where its timeline was
    *  inactive; the start time a page set, null while it is aligned to its
@@ -33354,6 +33665,14 @@ function caretLines(tree: BoxTree): CaretLine[] {
       for (const text of line.texts) {
         const natural = text.layout.lines[text.layoutLine];
         if (!natural || !seenText(text, boxes)) continue;
+        // no caret is in generated content
+        if (
+          text.textEnd > text.textStart &&
+          generatedAt(tree, text.textStart) &&
+          generatedAt(tree, text.textEnd - 1)
+        ) {
+          continue;
+        }
         texts.push(text);
         left = Math.min(left, text.drawX + natural.x);
         right = Math.max(right, text.drawX + natural.x + natural.width);
@@ -33445,7 +33764,12 @@ function lineStep(
     }
   }
   const natural = text.layout.lines[text.layoutLine]!;
-  const to = textOffsetAt(text, x, text.drawY + natural.y + natural.height / 2);
+  let to = textOffsetAt(text, x, text.drawY + natural.y + natural.height / 2);
+  // out of generated content on it, to the text beside it
+  if (generatedAt(tree, to)) {
+    while (to < text.textEnd && generatedAt(tree, to)) to += 1;
+    while (to > text.textStart && generatedAt(tree, to - 1)) to -= 1;
+  }
   // before the line break that ends the line, never after it
   const place = to > text.textStart && tree.text[to - 1] === '\n' ? to - 1 : to;
   return {
@@ -33548,8 +33872,14 @@ function pointInText(
   pastCollapsed = false,
 ): { node: AnyNode; offset: number } | null {
   if (!end && tree.text[unit] === '\n') {
-    const [lo] = blockSpan(tree, unit, false);
+    let [lo] = blockSpan(tree, unit, false);
+    // what generated content is before it on the line is no text of its own
+    while (lo < unit && generatedAt(tree, lo)) lo += 1;
     if (unit === lo || tree.text[unit - 1] === '\n') {
+      // after a line feed that is a text's own, in that text
+      if (unit > lo && !breakBoxAt(tree.root, unit - 1)) {
+        return pointOfUnit(tree, unit, true);
+      }
       const br = breakBoxAt(tree.root, unit)?.el;
       const parent = br?.parent as Element | null | undefined;
       if (br && parent) {
@@ -33568,6 +33898,12 @@ function islandIn(within: AnyNode, node: AnyNode): Element | null {
     if (isElement(at) && !isEditable(at)) out = at;
   }
   return out;
+}
+
+/** Whether a unit of the document's text is one no caret goes in: a
+ *  `::before`'s or an `::after`'s, a counter's, a control's label. */
+function generatedAt(tree: BoxTree, unit: number): boolean {
+  return !isNodeText(tree, unit) && !breakBoxAt(tree.root, unit);
 }
 
 /** The box of the `<br>` whose line feed is at a unit of the text. */
@@ -34454,7 +34790,9 @@ function deepestAt(
       inside &&
       hasRect(child) &&
       ((isButton(child) && !style.styledControl) ||
-        !outsideCorners(style, child, x, y));
+        !(
+          outsideCorners(style, child, x, y) || outsideShapedBorder(child, x, y)
+        ));
     // a block an inline box broke around is in that box, which has a
     // fragment around it across the box it is in and as tall as its border
     // box (`elementRect`, CSS 2.1 9.2.1.1): its margins there are the inline
@@ -37084,7 +37422,8 @@ function takesInPlace(
   now: ComputedStyle,
   diff: HoverChange,
 ): boolean {
-  if (box.kind === 'inline' && laidApart(was) !== laidApart(now)) return false;
+  if (box.kind === 'inline' && laidApart(box, was) !== laidApart(box, now))
+    return false;
   if (!diff.wills && !diff.stacks) return true;
   if (box.kind === 'inline') return false;
   const before = askedIn(box, was, stacksLayers);

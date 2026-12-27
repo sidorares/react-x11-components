@@ -484,6 +484,14 @@ export class ResourceStore {
    *  is kept (`keyOf`). */
   settled: ((key: string) => void) | null = null;
 
+  /** Whether what a `<link rel=preload>` fetched may answer a request of
+   *  something else, as the document's policies stand now. One that may not
+   *  is asked for as though nothing had fetched it, which is refused, and
+   *  reported, as any request is (HTML 4.6.7.12: a preloaded resource is
+   *  consumed from the request's own fetch, which is held to them). */
+  takesPreload: ((url: string, request: ResourceRequest) => boolean) | null =
+    null;
+
   /** How many of the requests the document's `load` waits for are on their
    *  way: asked for, and neither answered nor failed, an image's decode
    *  included. A lazy image holds no `load` (HTML's "delay load event"), and
@@ -554,7 +562,15 @@ export class ResourceStore {
     const lazily = how === 'lazily';
     const preload = how === 'preload';
     const late = !!how && !preload;
-    const known = this._entries.get(url);
+    let known = this._entries.get(url);
+    if (
+      known?.preload &&
+      !preload &&
+      this.takesPreload?.(corsOfKey(url).url, request) === false
+    ) {
+      this._entries.delete(url);
+      known = undefined;
+    }
     if (known) {
       if (!paintOnly) known.layout = true;
       if (!lazily) known.lazily = false;
@@ -1117,6 +1133,13 @@ export class ResourceStore {
           ratio: size.ratio > 0 ? 1 / size.ratio : 0,
         }
       : size;
+  }
+
+  /** Whether only a `<link rel=preload>` has asked for a URL, and what it
+   *  brought is taken by nothing yet: what takes it asks (`request`), and is
+   *  held to the document's policies as it does. */
+  preloaded(url: string): boolean {
+    return !!this._entries.get(this._key(url))?.preload;
   }
 
   /** Where a resource is: asked for and on its way, arrived, failed — a

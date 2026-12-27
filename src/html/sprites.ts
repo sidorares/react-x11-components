@@ -83,6 +83,7 @@ import {
   drawsOwn,
   hasRect,
   holds,
+  holdsUncut,
   inkMeets,
   outlineGrowth,
   ownBounds,
@@ -281,13 +282,16 @@ export function liftOf(
     transform ||= moves;
     const run = runs?.[index];
     // nor one a trigger plays, which may turn it back or hold it at any
-    // time, as a page's script may, nor one the page cancelled
+    // time, as a page's script may, nor one the page cancelled or gave an
+    // effect or a timing of its own, which the longhands do not say
     if (
       !run ||
       run.name !== name ||
       run.hold !== null ||
       run.trig ||
-      run.pageCancelled
+      run.pageCancelled ||
+      run.effect !== undefined ||
+      run.timing
     ) {
       return null;
     }
@@ -752,6 +756,9 @@ function liftableBox(
       if (holds(box, fixed) && !aboveInTopLayer(box, fixed)) return false;
     }
   }
+  // nor is one holding a box that a clip around it does not cut, which its
+  // layer, cut to the clip, would cut (`escapedFrom` in `paint.ts`)
+  if (holdsUncut(box, host.tree.root)) return false;
   // up to the box whose layer its own goes in, which carries its fade, its
   // turn and its animation, and was asked about the rest — or to a box in
   // the top layer, which nothing around it fades or turns

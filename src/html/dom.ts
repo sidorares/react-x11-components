@@ -1772,9 +1772,14 @@ const MANUAL_ASSIGNED = new WeakMap<Element, ChildNode[]>();
 const MANUAL_SLOT = new WeakMap<ChildNode, Element>();
 
 /** `slot.assign(...nodes)` (HTML 4.12.4): `nodes` are the slot's, in
- *  their order and once each, and no other slot's. */
-export function assignToSlot(slot: Element, nodes: readonly ChildNode[]): void {
-  for (const node of MANUAL_ASSIGNED.get(slot) ?? EMPTY) {
+ *  their order and once each, and no other slot's. Whether they are other
+ *  nodes than it had. */
+export function assignToSlot(
+  slot: Element,
+  nodes: readonly ChildNode[],
+): boolean {
+  const before = MANUAL_ASSIGNED.get(slot) ?? EMPTY;
+  for (const node of before) {
     if (MANUAL_SLOT.get(node) === slot) MANUAL_SLOT.delete(node);
   }
   const set: ChildNode[] = [];
@@ -1790,6 +1795,7 @@ export function assignToSlot(slot: Element, nodes: readonly ChildNode[]): void {
   }
   MANUAL_ASSIGNED.set(slot, set);
   treesChanged();
+  return before.length !== set.length || set.some((n, i) => n !== before[i]);
 }
 
 /** The elements the parser made with a `customelementregistry` attribute,
@@ -2451,7 +2457,9 @@ export function isDefinedElement(el: Element): boolean {
   if (CUSTOMIZED.has(el)) return true;
   // made in another namespace, or none (`''`): never a custom element
   if (isForeign(el)) return true;
-  return !(isCustomElementName(el.name) || isValueOf(el) !== undefined);
+  // by its local name, which a prefix is no part of
+  const name = el.namespace === undefined ? el.name : localNameOf(el);
+  return !(isCustomElementName(name) || isValueOf(el) !== undefined);
 }
 export const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
 

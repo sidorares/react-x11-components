@@ -437,8 +437,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^3.16.1` — what a consumer must supply.
-- `devDependencies.react-x11` is `^3.16.1` — what the suite runs against.
+- `peerDependencies.react-x11` is `^3.17.0` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.17.0` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -1033,6 +1033,17 @@ it up. **The floor is a running one and moves often** — every move since
   Mac — rewind.haveibeenpwned.com's whole "@" among them. No seam here changed
   for it; the floor moves for what a Mac strokes a drawing with.
 
+- `^3.17.0` — a focused `<textarea>` scrolled away from its caret
+  (react-x11#1146): the view went back to the caret at every paint, so a
+  wheel, the bar and a page's `scrollTop` did nothing in a field being
+  edited, `<Html>`'s text areas among them, whose scroll is the widget's
+  (`scrollControl`). The same release has VoiceOver, Voice Control and
+  Accessibility Inspector read and drive an app on macOS (react-x11#1141,
+  over @windowkit/appkit 0.41.0): core's tree is what they are told, so what
+  is mounted for an element reaches them through the role and the name
+  `accessibleNow` gives it, as it reached AT-SPI and UI Automation. No seam
+  here changed for either.
+
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.
 
@@ -1302,7 +1313,9 @@ language added there has its file's header read first**
 package holds every platform's build, 307 MB of each CI job. So
 `test/html/onnx.test.ts` runs its second half only where it is installed, and
 CI holds the model `onnx-model.ts` writes and not what comes of it: **a change
-to either is run with it, `npm install --no-save onnxruntime-node`**, those
+to either is run with it, `npm install --no-save -D onnxruntime-node`** (without
+the `-D` npm installs nothing of a peer this package calls optional, and says
+nothing, and each `--no-save` takes out what the last put in), those
 tests and WPT's `webnn/`. The library's `run()` answers a promise and works on
 the thread that called it, so every session of the process is on one worker
 (`onnx-thread.ts`), which ends itself when told to: terminated from outside in
@@ -6423,9 +6436,15 @@ marked (`EARLY_HINT_LINKS`, which `initiatorOf` names `early-hints`), and a
 final link the same as one is that preload. Two things are load-bearing.
 **A host that loads a document hands its `earlyHints` on** with its
 `headers`, `scripts.earlyHints` where scripts run, or nothing is preloaded
-early. And **they are asked for once the document is in, not as the 103
-comes**: a server that holds its final response until the preload arrives
-(WPT's `preload-finished-before-final-response`) waits out its time.
+early. And **the network asks for them as the 103 comes**
+(`HtmlNetwork._preloadHints`), since a server may hold its final response
+until they are asked for (WPT's `preload-finished-before-final-response`),
+and what it asked for waits in `_hinted` for the document's own request of
+the same key, which takes it once, whatever the cache may keep. It asks only
+for what the document is sure to ask for the same way: one a policy of the
+103's holds, or with a `media`, a `type` or an `imagesrcset`, waits for the
+document. **Anything new that goes in where `load` keeps a resource goes in
+`_keyOf`**, or the document's request misses its preload and is a second one.
 
 **A paint timing entry is marked by what the host says the document
 painted** (`paint-timing.ts`, `HtmlViewNode.paintTiming`, Paint Timing 1,
@@ -7846,9 +7865,11 @@ closes a way out a DOM binding opens by accident:
   up with a height, kept beside `percentHeightBase` (`QUIRK_BASE`) since
   only such a box takes it.
   **Anything new that hands a box its percentage base in a quirks document
-  hands it `QUIRK_BASE` too.** Nothing else lays a quirks document out
-  otherwise yet: its tables and its body's height are a standards
-  document's. Its line heights take the line height calculation quirk
+  hands it `QUIRK_BASE` too.** A cell's length `height` is its border box's
+  there, whatever its `box-sizing` (`quirkCellHeight`, which
+  `specifiedHeight` answers less its padding and border, and
+  `withOwnHeight`), so anything new that reads a cell's `height` asks one of
+  the two. Its line heights take the line height calculation quirk
   (3.3, `QUIRK_STRUTS`, `quirkLine`): the block's strut holds a line open
   only where the block holds text on it outside every inline box, a line
   of a `<br>` alone is as tall as the `<br>`'s own line height, and a
@@ -11229,6 +11250,14 @@ A page's `font-variation-settings` is the run's own `variations` from the start 
 Where a face of the document's has a point of its own, the page's axes go over it (`overSetting`), as CSS Fonts 4, 7.7 applies them last, and the pair is one object too.
 So **anything new that sets a run's `variations` keeps it an object a value**, as both of these do, or a paragraph is set a run a word.
 
+**A face that came too late for its `font-display` has loaded, and sets no
+text** (`Face.late`, `SWAP_MS`, CSS Fonts 4, 4.9.1). `optional` has a tenth of
+a second from when a style first wants the face, and `fallback` three seconds
+more, both kept by the face's key for the document's life, since any change
+to its sheets makes its faces anew and finds the file registered. So
+**anything new that asks whether a face sets text asks `isReady`**, never its
+`state`, which is what `document.fonts` tells a page of.
+
 **A face's rule sets its size and its lines, in the same layer.**
 `size-adjust` scales the run's size there, and `layout/axes.ts` answers
 `match` with a face whose metrics are the rule's — its own at the scaled
@@ -14422,6 +14451,16 @@ does. A height's limit of a keyword is the content's, which only
 `finishHeight` has, so `clampHeight` is handed it there and answers without
 that limit everywhere else.
 
+**A clip goes inside a group that holds something it does not cut**
+(`escapedFrom`, `PaintOptions.within`). An opacity, a mask, a `clip-path` and a
+blend are of all an element holds, and an overflow clip only of what is in it
+by its containing block, so where a box in the group is positioned from outside
+the clip, the clip is pushed around what the group holds (`paintWithin`) and not
+around the group: pushed around it, the box was painted once the clip had ended,
+at full strength, or was cut by it. **Anything new that makes a box a group
+which is no containing block joins `grouped`**, and one with such a box in it
+goes on no layer (`holdsUncut`), whose clip would cut it.
+
 **An inline element's opacity is in the colours its text is set in.**
 What an inline box holds is drawn on its block's lines, and a paragraph's
 text is one batch of glyphs, so the fade of the inline boxes around a run
@@ -14434,6 +14473,13 @@ and all, and re-inks every run under an inline box whose opacity changed
 is on the lines is faded where it is painted (`inlineFade`), and none of
 it may be text faded through the context's alpha, which ntk's glyphs do
 not take (`fadesGlyphs`).
+One with a ground under its text, its own or an inline box's in it, is a group
+instead (`groupFades`):
+laid out apart (`laidApart`), painted as a layer onto a surface
+(`paintFadedLines`), and what is in it kept at full strength by `inlineFade`.
+**What turns `laidApart` for an inline box is no restyle in place**, since only
+a layout sets its text apart: its own style, and in a faded box the ground of
+one inside it.
 
 **An inline element's filter is run over what it has on its lines, and lent
 to what stands outside them** (`paintApart`, `lendFilter`). Its text is laid
@@ -15296,7 +15342,7 @@ items are in its parent's rows, so a laned grid's subgrid lanes its own
 rows (`Gathered.subgrid`) and they become lanes of the row it is in.
 Set one after another, the second item of a subgrid's row went on in the
 column the first ended in.
-**A grid's row is its tracks, not its items' boxes** (`gridAreaBottoms`):
+**A grid's row is its tracks, not its items' boxes** (`gridAreaSpans`):
 an item is cut where its area ends, so what it reaches past its row is
 overflow, cut into the columns its own height reaches, and neither makes
 the row below one with it nor follows that row to a later column.
@@ -15395,7 +15441,9 @@ of the flow with the line its static position is on, which leaves it a
 strip place, though it is laid out against the multicol container after:
 a box positioned in it took that for a containing block in the strip, and
 was cut into a column a column away. So anything new that asks whether a
-box is in the columns asks `inColumns`, which climbs past such a box. An
+box is in the columns asks `inColumns`, which climbs past such a box. Where the
+strip had a line is `columnShiftOf`'s to say, never `stripShiftOf`'s alone: a
+block the columns moved whole notes no line of its own. An
 inline anchor in the columns is the rectangle around its fragments where
 the columns put them to a box outside them (`columnedInlineRect`), and
 unfragmented to one in the strip, as a block anchor is. And **lines a cut
@@ -16138,6 +16186,9 @@ block is the viewport as the pane has it, turned, and a scroll of the pane
 owes a layout (`_scrolledSinceLaidOut`), which a page's read settles as
 well as a paint. Painting it at the viewport through the frame's turn is
 what would lift the layout a scroll costs.
+**A layout asked for is not one made**: `_laidAtScroll` is a layout's to set,
+and what notices a scroll only asks (`_scrollLayoutAsked`, `_refitOwed`),
+since a frame notices it and runs the page's callbacks in one turn.
 
 **A vertical page whose lines run upwards starts at its bottom**
 (`viewportStartsBottom`, `VIEWPORT_SHIFT_Y`, `scrollOriginY`): the right
@@ -16297,7 +16348,11 @@ compares them on the page**, as `clippedAway` does: an anchor in the
 turn-back frame and the scroller around it are in two. And **a scroll
 container's bars are drawn through its frames' turn** (`frameMatrixOf`),
 on the sides the page has at its right and bottom (`scrollBarsOf`): until
-this, a scroller in any vertical flow drew none. A `vertical-lr` flow's
+this, a scroller in any vertical flow drew none. A bar's thumb is never put
+at the other end for it: how far a box is scrolled is in its frames' axes,
+as its content is, and a press on a bar is taken into them (`_intoBox`). And
+where a scroller starts is its own writing mode's to say, read on the page
+and turned into its frames (`endOrigins`). A `vertical-lr` flow's
 frame, which `reflectFrame` puts back across after its layout, holds them
 too: **`reflectFrame` moves a turn-back root with the rest and goes no
 further into it**, since what is in it is laid out across the page and is
