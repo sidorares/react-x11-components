@@ -281,7 +281,11 @@ import {
 } from '../css/align-specified.js';
 import { BOX_SHORTHANDS, BOX_SPECIFIED } from '../css/box-specified.js';
 import { GRID_SHORTHANDS, GRID_SPECIFIED } from '../css/grid-specified.js';
-import { borderDeclared, collapseBorders } from '../css/borders-specified.js';
+import {
+  borderDeclared,
+  collapseBorders,
+  colorRead,
+} from '../css/borders-specified.js';
 import {
   BACKGROUND_LONGHANDS,
   backgroundLonghands,
@@ -3793,6 +3797,13 @@ function declarationValue(
   const wide = read.find((d) => CSS_WIDE_VALUE.test(d.value));
   if (wide && read.some((d) => d.value !== wide.value)) return '';
   return composed ?? '';
+}
+
+/** `declarationValue` as a page reads it: a colour inside another colour as
+ *  an `rgb()` of bytes (`colorRead`), and a custom property as written. */
+function readValue(block: string | null | undefined, name: string): string {
+  const value = declarationValue(block, name);
+  return name.startsWith('--') ? value : colorRead(value);
 }
 
 /** `getPropertyPriority`: 'important' where the block's last declaration
@@ -11618,7 +11629,7 @@ export class DomHost {
     [
       'style',
       function (op, a, b, c, d) {
-        return declarationValue(this._inlineStyle(this._element(a)), text(b));
+        return readValue(this._inlineStyle(this._element(a)), text(b));
       },
     ],
     [
@@ -11714,7 +11725,7 @@ export class DomHost {
           ? faceDeclarationValue(text(a), text(b))
           : c === 'page'
             ? pageDeclarationValue(text(a), text(b))
-            : declarationValue(text(a), text(b));
+            : readValue(text(a), text(b));
       },
     ],
     [
