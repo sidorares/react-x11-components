@@ -119,6 +119,7 @@ import type { MarginLength } from '../paint.js';
 import type { ImageResponse } from '../resources.js';
 import type { MediaEventKind } from '../media.js';
 import {
+  CONTENT_HOSTS,
   PLACEHOLDER_SIZE,
   MEDIA_CUES,
   attachShadow,
@@ -2491,10 +2492,6 @@ function isTemplate(node: AnyNode): boolean {
  *  for it: the realms over one document share its templates. */
 const TEMPLATE_CONTENTS = new WeakMap<Element, Document>();
 const CONTENT_FRAGMENTS = new WeakSet<AnyNode>();
-/** Each content fragment's template, its host (DOM's "host-including
- *  inclusive ancestor" goes on through it, so nothing holding a template is
- *  put in its content, however many boundaries apart). */
-const CONTENT_HOSTS = new WeakMap<AnyNode, Element>();
 /** Each document's inert template document, and the documents that are
  *  one (`_inertDocumentOf`). By the node, as the templates are. */
 const TEMPLATE_DOCUMENTS = new WeakMap<Document, Document>();

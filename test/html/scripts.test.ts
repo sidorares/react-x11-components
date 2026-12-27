@@ -35318,6 +35318,45 @@ test("a frame's about:blank a script wrote a script into runs it in a realm of i
   assert.equal(page, 'written|ping,number,true,true', logs.join('\n'));
 });
 
+test('what a script put inside the block the adoption agency moves takes it in no circle: the block is dropped, through a shadow root and a template too', async () => {
+  // WPT's adoption-agency-reparenting-*-cycle, whose tree held itself and
+  // ran every walk of it out of stack
+  const cases: Record<string, string> = {
+    plain: 'fb.appendChild(ca)',
+    inner: 'fb.appendChild(ca)',
+    shadow:
+      'var h = document.createElement("span"), r = h.attachShadow({ mode: "open" }); fb.appendChild(h); r.appendChild(ca)',
+    template:
+      'var t = document.createElement("template"); fb.appendChild(t); t.content.appendChild(ca)',
+  };
+  const files: Record<string, string> = {};
+  for (const [name, move] of Object.entries(cases)) {
+    files[`${name}.html`] =
+      `<!doctype html><body><div id=ca><b>${name === 'inner' ? '<i>' : ''}<p id=fb><script>` +
+      'var fb = document.getElementById("fb"), ca = document.getElementById("ca");' +
+      `document.body.appendChild(fb); ${move};</script></b></div>` +
+      `<script>parent.say("${name}", [document.body.contains(fb), fb.parentNode === null, ca.contains(fb)].join())</script>`;
+  }
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var said = [];' +
+      'function say(name, what) { said.push(name + " " + what);' +
+      '  if (said.length === 4) document.getElementById("out").textContent = said.sort().join("|"); }</script>' +
+      Object.keys(files)
+        .map((f) => `<iframe src="${f}"></iframe>`)
+        .join(''),
+    files,
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    'inner false,false,false|plain false,true,false|shadow false,true,false|template false,true,false',
+    logs.join('\n'),
+  );
+});
+
 test("a frame's document is parsed as its scripts run: one sees what came before it, and a handler of its element writes at the insertion point", async () => {
   // HTML 13.2.6.4.8; WPT's script-onload-insertion-point and its kin, and
   // move-back-iframe-*
