@@ -4861,8 +4861,12 @@ test(
       },
     );
     const upAtSpare: number[] = [];
-    t.mock.method(Worker.prototype, 'unref', function () {
+    // unref'd all the same, or the spare holds this process for its half
+    // minute
+    const { unref } = Worker.prototype;
+    t.mock.method(Worker.prototype, 'unref', function (this: Worker) {
       upAtSpare.push(up);
+      unref.call(this);
     });
     for (let i = 0; i < 3; i += 1) start(`postMessage("w${i}");`);
     await until(() => said.posted === 3);
@@ -6381,6 +6385,79 @@ test('timers run, and a cleared one does not', async () => {
   assert.ok(
     text.includes('a') && text.includes('r') && !text.includes('X'),
     text,
+  );
+});
+
+test("a timer's string is at no file in a stack, and at the page's address to onerror", async () => {
+  // the stack as Chrome writes it, and WPT's runtime-error-in-setTimeout and
+  // compile-error-in-setTimeout, which Firefox and Safari pass
+  const doc = await hosted(
+    '<!doctype html><p id="out"></p><script>var all = [];' +
+      'function say(what) { all.push(what); if (all.length === 4) document.getElementById("out").textContent = all.join("|"); }' +
+      'onerror = function (m, f, l, c) { say([m, f, l, c].join()); return true; };' +
+      'setTimeout("say(new Error().stack.split(String.fromCharCode(10))[1].trim())", 0);' +
+      'setTimeout("throw new Error(\'x\')", 5);' +
+      'setTimeout("var 1", 10);' +
+      'setTimeout("setTimeout(\'say(new Error().stack.split(String.fromCharCode(10))[1].trim())\', 5)", 10);' +
+      '</script>',
+  );
+  await settled(doc, 'out', (text) => text !== '');
+  const [stack, threw, syntax, nested] = doc.text('out').split('|');
+  assert.match(stack, /^at (?:\S+ \()?<anonymous>:1:\d+\)?$/);
+  assert.ok(threw.startsWith(`Uncaught Error: x,${PAGE},1,`), threw);
+  assert.ok(syntax.startsWith('Uncaught SyntaxError: '), syntax);
+  assert.ok(syntax.includes(`,${PAGE},1,`), syntax);
+  assert.match(nested, /^at (?:\S+ \()?<anonymous>:1:\d+\)?$/);
+});
+
+test('a string handed to a timer is run as the script that set it, whose base URL and nonce its import() has', async () => {
+  // HTML 8.6, the timer initialization steps, step 9: the initiating
+  // script's. WPT's dynamic-import/string-compilation-*
+  const value = (name: string) => `export const name = '${name}';`;
+  const timed =
+    'setTimeout("import(\'./v.js\').then((m) => told(m.name), (e) => told(e.name))");';
+  const doc = await hosted(
+    '<!doctype html><html><head>' +
+      '<meta http-equiv="content-security-policy" content="script-src \'nonce-n\' \'unsafe-eval\'">' +
+      '<base href="lib/"></head><body><p id="out"></p>' +
+      '<script nonce="n">' +
+      'window.all = [];' +
+      'window.told = (name) => { all.push(name); if (all.length === 6) ' +
+      "document.getElementById('out').textContent = all.sort().join(' '); };" +
+      "document.querySelector('base').href = 'https://example.test/other/';" +
+      // a global of its own, and an error the page's
+      'setTimeout("let mine = 1; var ours = 2;");' +
+      // one a string sets has that string's script too
+      'setTimeout(\'setTimeout("import(`./v.js`).then((m) => told(m.name + 2), (e) => told(e.name))")\');' +
+      // and a function's is the script it is in, whichever calls it: the two
+      // are on one line of the page
+      'window.later = () => ' +
+      "setTimeout('import(`./v.js`).then((m) => told(m.name + 3), (e) => told(e.name))');" +
+      'setTimeout("told(mine + ours + \' \' + window.ours)");' +
+      timed +
+      '</script>' +
+      '<script nonce="n">later();</script>' +
+      '<script nonce="n" src="https://example.test/dir/far/loader.js"></script>' +
+      '<script nonce="n" type="module" src="https://example.test/dir/mod/m.js"></script>',
+    {
+      scripts: {
+        'https://example.test/dir/lib/v.js': value('lib'),
+        'https://example.test/dir/far/loader.js': {
+          text: timed,
+          url: 'https://example.test/dir/landed/loader.js',
+        },
+        'https://example.test/dir/landed/v.js': value('landed'),
+        'https://example.test/dir/mod/m.js': timed,
+        'https://example.test/dir/mod/v.js': value('module'),
+        'https://example.test/other/v.js': value('other'),
+      },
+    },
+  );
+  await settled(doc, 'out', (text) => text !== '');
+  assert.equal(
+    doc.text('out'),
+    '3 2 landed lib lib2 lib3 module',
+    doc.logs.join('\n'),
   );
 });
 
@@ -16765,6 +16842,35 @@ test("a window's document is referred by what sent the window there, and a tab o
   );
 });
 
+test("MathML's <a> has the members of a link, each a TypeError off an element, and is written as an object", async () => {
+  // WPT's mathml/idlharness: `href` is no stringifier there, as it is of an
+  // HTML <a>, and a member read off the prototype asked the host for no node
+  const doc = await hosted(
+    `<math><a id="m" href="b" target="t"></a></math><p id="out"></p>
+     <script>
+       const m = document.getElementById('m');
+       const kind = Object.getPrototypeOf(m);
+       const thrown = (run) => { try { return String(run()); } catch (e) { return e.name; } };
+       m.rel = 'noopener';
+       document.getElementById('out').textContent = [
+         m.href, m.target, m.getAttribute('rel'), String(m),
+         thrown(() => kind.href), thrown(() => kind.target),
+         thrown(() => { kind.href = 'c'; }),
+         thrown(() => Object.getOwnPropertyDescriptor(kind, 'rel').get.call({})),
+         Object.getOwnPropertyDescriptor(kind, 'href').get.name,
+         Object.getOwnPropertyDescriptor(kind, 'href').set.name,
+       ].join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    'https://example.test/dir/b t noopener [object MathMLAnchorElement]' +
+      ' TypeError TypeError TypeError TypeError get href set href',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a link a script clicks opens a tab under the link's own referrer policy", async () => {
   // HTML 4.6.4 and 7.4.2.2 (WPT's mathml/relations/html5-tree/a-rel-policy):
   // `rel=noreferrer` was dropped on the way to the host
@@ -25963,6 +26069,10 @@ metric(
            out.heard = heard;
            const bad = new FontFace('Bad', 'not a source');
            out.bad = [bad.status, await bad.loaded.catch((e) => e.name)];
+           // every source of a format that is none, as WPT's
+           // format-specifiers-variations has it
+           const other = new FontFace('Other', 'url(brand.ttf) format("wof")');
+           out.other = await other.load().catch((e) => e.name);
            const worse = new FontFace('Worse', 'url(a.ttf)', { weight: 'heavy' });
            out.worse = await worse.loaded.catch((e) => e.name);
            const junk = new FontFace('Junk', new Uint8Array([1, 2, 3]));
@@ -26005,6 +26115,7 @@ metric(
       checked: true,
       heard: [],
       bad: ['error', 'SyntaxError'],
+      other: 'SyntaxError',
       worse: 'SyntaxError',
       // bytes that are no font are a `SyntaxError`, a URL's a `NetworkError`
       // (CSS Font Loading 3, 2.1.1; WPT's fontface-invalid-arraybuffer)
@@ -34307,15 +34418,17 @@ test("a frame's document its onload writes is told no load of its own, so the ha
 test("a frame's document written as its frame hears its load is told no second, and one written past it is, as Chrome tells them", async () => {
   // read off Chrome: a frame a script puts in hears its `about:blank`'s load
   // inside that call, so what a promise writes comes after it, where one that
-  // loaded a page hears it from a task, whose promises run inside the event
+  // loaded a page hears it from a task, whose promises run inside the event.
+  // A second load is waited for however long a slow machine takes over it,
+  // and only one that is not to come is given up on by the clock
   const { text, logs } = await hostedFrames(
     '<p id="out"></p><script>' +
       'function run(src, how) { return new Promise(function (done) {' +
       '  var f = document.createElement("iframe"), n = 0; if (src) f.src = src;' +
       '  function write() { var d = f.contentDocument; d.open(); d.write("<p>w</p><script>var x;<\\/script>"); d.close(); }' +
-      '  f.onload = function () { if (++n > 1) return;' +
+      '  f.onload = function () { if (++n > 1) return done(n);' +
       '    if (how === "sync") write(); else if (how === "promise") Promise.resolve().then(write); else setTimeout(write, 0);' +
-      '    setTimeout(function () { done(n); }, 900); };' +
+      '    if (how === "sync" || (src && how === "promise")) setTimeout(function () { done(n); }, 2000); };' +
       '  document.body.appendChild(f); }); }' +
       'var all = []; ["", "p.html"].forEach(function (src) { ["sync", "promise", "timer"].forEach(function (how) { all.push(run(src, how)); }); });' +
       'Promise.all(all).then(function (r) { document.getElementById("out").textContent = r.join(); });' +
@@ -34326,7 +34439,7 @@ test("a frame's document written as its frame hears its load is told no second, 
     await until(
       () => text('page', 'out'),
       (t) => t !== '',
-      9000,
+      30000,
     ),
     '1,2,2,1,1,2',
     logs.join('\n'),

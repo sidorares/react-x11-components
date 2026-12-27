@@ -4782,6 +4782,27 @@ function faceVariations(
   return Object.freeze(out);
 }
 
+/** The words `format()` takes as keywords (CSS Fonts 4, 11.1). */
+export const FONT_FORMATS: ReadonlySet<string> = new Set([
+  'collection',
+  'embedded-opentype',
+  'opentype',
+  'svg',
+  'truetype',
+  'woff',
+  'woff2',
+]);
+
+/** Whether a string in `format()` names a format: a keyword, or a variable
+ *  font's as it was first written. */
+export function namesFormat(text: string): boolean {
+  const word = text.toLowerCase();
+  return (
+    FONT_FORMATS.has(word) ||
+    /^(?:woff2?|truetype|opentype)-variations$/.test(word)
+  );
+}
+
 /** The entries of a `src`, those that are none left out. */
 function faceSources(src: string, base: string | null): FontFaceSource[] {
   const sources: FontFaceSource[] = [];
@@ -4805,6 +4826,8 @@ function faceSources(src: string, base: string | null): FontFaceSource[] {
       item.slice(end),
     );
     const format = hint ? (hint[1] ?? hint[2] ?? hint[3]).toLowerCase() : null;
+    // one of no format there is stays out of the list (4.3.4)
+    if (format !== null && !namesFormat(format)) continue;
     sources.push({ url: resolveUrl(url, base), format });
   }
   return sources;
@@ -4972,7 +4995,7 @@ export function withoutQuotedGenerics(list: string): string {
 
 /** A family name as a face or a list keys it: marked where a string gave
  *  a generic family's name (`QUOTED_GENERIC`). */
-function keyedFamily(family: FamilyName): string {
+export function keyedFamily(family: FamilyName): string {
   return family.quoted && GENERIC_FAMILIES.has(family.name.toLowerCase())
     ? QUOTED_GENERIC + family.name
     : family.name;

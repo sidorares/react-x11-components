@@ -1062,10 +1062,13 @@ Fonts 4 (5.2) narrows a family's faces by width, then slant, then weight: at
 or under normal width the nearest narrower face, then the nearest wider;
 over it the other way round. A family that declares a condensed face beside
 its regular sets text at 80% in the condensed one, whatever its weight, and
-asks for that file only when there is such text. The font manager picks
+asks for that file only when there is such text. An oblique tries every
+oblique face before an italic one, the ones that lean its way first, and an
+italic the italic faces before an oblique. The font manager picks
 among one name's faces by weight and slant alone, so the faces of each width
 are registered under a name of their own, and each run is handed the list
-with its width's name first. A family the system has is the engine's to
+with its width's name first; so are the faces of each range of weights, where
+one is declared beside faces of others. A family the system has is the engine's to
 match, and neither engine matches by width: `font-family: "Helvetica Neue";
 font-stretch: condensed` is set at the family's normal width.
 
@@ -1151,7 +1154,9 @@ against them as a style is matched — the face nearest its weight, slant and
 width in each of a family's unicode ranges, less those whose range holds
 none of `text` — loads them as a style's wanting them would, and resolves
 with them once they are in; `check()` says whether they are, and `ready`
-waits for every face on its way. A loader such as FontFaceObserver polls
+waits for every face on its way. A generic family's name in quotes is a
+family's: `load('16px "serif"')` is of a face so named, and `load('16px
+serif')` of none. A loader such as FontFaceObserver polls
 `load()` until it hands a face over, and gives up at its timeout:
 facebook.com draws its login QR code only once Instagram Sans Condensed is
 in, and an answer of no faces left the code blank.
@@ -2471,8 +2476,21 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   FLAC on libav.js's thread where libav.js is installed; AAC, MP3 and
   Vorbis are unsupported, as `isConfigSupported` says.
   `VideoDecoder` decodes VP8 and VP9 profiles 0 and 1 at 8 bits on the
-  same thread, to I420, I422 or I444 frames; H.264, HEVC and AV1 are
-  unsupported.
+  same thread, to I420, I422 or I444 frames; AV1 is unsupported.
+  H.264 and HEVC are the platform's, encoded and decoded, as a call's H.264
+  is: core's `videoCodecs(app)`, VideoToolbox on a Mac, and unsupported on
+  X11, Wayland and Windows, which have none yet.
+  Each is a page's in the `avc` or `hevc` form, whose parameter sets are in
+  `decoderConfig.description`, and as Annex B.
+  A decoder's frames are I420 and come in the order they are shown, held for
+  as many as the stream says may be out of order, or for none under
+  `optimizeForLatency`; an H.264 encoder writes its colours into the stream,
+  and H.264 past 4096×2304 is not encoded.
+  An HEVC stream's colours are neither written nor read, so a decoder whose
+  config names none has BT.709.
+  The platform's encoder codes with no delay whatever `latencyMode` says and
+  takes `hardwareAcceleration` as a hint; it has no temporal layers here and
+  no `quantizer` mode.
   `VideoEncoder` encodes VP8 and VP9's profile 0 the same way, at the
   configured size from any frame, RGB converted in BT.601 at limited
   range, with temporal layers `L1T2` and `L1T3`; the `quantizer` bitrate
@@ -3767,6 +3785,7 @@ A position in a shadow tree is its host's place in the host's parent, but where 
 character or a word through the text the document draws, past white space
 it collapses and on from one element's text into the next's, as an arrow
 key moves a caret.
+To the left or the right it goes by the letters as they are drawn: back over English in a block that runs right to left, and on over Hebrew in one that runs left to right.
 A word is the double click's: it ends with its block and before generated
 content, and where Hangul meets Latin letters.
 By a line it goes to the nearest line below or above, wherever its box is, into a table's caption or cell and out again, and onto a flex or grid item's, at the same place across.
@@ -4348,7 +4367,9 @@ around a block, a blank line around a paragraph, a tab between a row's cells
 and a line feed between its rows, and nothing of what is `display: none`,
 hidden, inside a replaced element or in a closed `<details>`. An
 `<option>`'s text in a `<select>` counts, though a widget draws it, and so
-does a drawing's `<text>`. An element that is not rendered answers its text
+does a drawing's `<text>`.
+A formula's text is in it too, a line for each of its boxes as in Chrome.
+An element that is not rendered answers its text
 content. What `::first-line` and `::first-letter` transform is not in
 it. The `innerText` and `outerText` setters make a `<br>` of every line
 break, and `outerText` joins the text either side of it.
@@ -7655,6 +7676,8 @@ A `::marker` rule takes what applies to a marker alone (CSS Pseudo 4, 4.3):
 the font, `color`, `content`, `white-space`, the animation and transition
 properties, and the text properties Chromium adds to them, `letter-spacing`,
 `text-shadow`, `text-emphasis` and their kin.
+It takes `counter-reset`, `counter-increment` and `counter-set` too, as in
+Firefox: a marker counts as a `::before` does, the first thing its item holds.
 A `position`, a `float`, an `opacity` or a `list-style` in one, or in a
 frame of its animation, is dropped, and reads its initial value on the
 marker, as in Chromium; `-webkit-text-fill-color` is taken, as Gecko takes
@@ -7673,6 +7696,11 @@ longhands to 10¹⁶, `ethiopic-numeric` — one an `@counter-style` rule define
 them or extending them, or `symbols()`; the marker is the style's prefix,
 number and suffix, set off by the suffix's space in its own face, or against
 the text where the suffix has none, as `、` does, and its direction is its own.
+A `@counter-style`'s integers may be calculations, a relative length in one of
+the initial font.
+`disclosure-closed` points the way its text runs and `disclosure-open` the way
+its lines stack, in a vertical writing mode and right to left too, and so does
+a style that extends one.
 A string `list-style-type` is the marker as it is written, and an outside
 marker of a right-to-left item stands at its right, reading right to left.
 A `<details>` shows its first `<summary>` and nothing more until it is `open`,
@@ -8941,8 +8969,9 @@ and the colour functions and the blur are run over its pixels here, a round
 trip late: it shows from the paint after the read lands.
 So is one with a `drop-shadow()` in its list on every backend, a shadow cast by
 what is behind the box and cut to the box.
-It is not drawn where the box's own background is opaque, which hides it, or
-the box is drawn through a transform.
+It is not drawn where the box's own background is opaque, which hides it.
+One a transform turns, scales or shows in perspective has what is behind it
+where it is drawn, cut to it as it is drawn.
 A box with a backdrop filter is never lifted onto a layer of its own —
 `isolation` — `isolate` makes a box a stacking context, positioned or not,
 painted whole among the positioned boxes as one under full opacity is, so a
@@ -9304,6 +9333,11 @@ them, a shape's subpaths filled together by its rule; and a `url()` naming an
 SVG `<clipPath>` cuts to its paths, rectangles, circles, ellipses and
 polygons, in CSS pixels from the box's corner or in fractions of the box under
 `clipPathUnits="objectBoundingBox"`.
+Where that is not all it holds — text, a `<use>`, a clip path of its own or on
+one of its shapes, a shape the rules size or hide — it is drawn, and cuts the
+box as a mask does, and so is one of another document, `url(clips.svg#id)`,
+once that is in and where the page may read it.
+A press, a move and `elementFromPoint` go by what it shows either way.
 A `url()` naming nothing that is a `<clipPath>` cuts nothing, and an inline
 box that is not atomic is not cut.
 A `shape()` is written back as CSS Shapes 2 has it — through `el.style`, which
@@ -10970,6 +11004,9 @@ has its header row at the left with the rows under it.
 - `line-height` (`normal` is the first available font's own line at the size
   `font-size-adjust` sets it)
 - `font-variation-settings`, read back as an animation or a transition runs it
+- `font-palette` as a page reads it: a keyword, a palette's name or a
+  `palette-mix()`, which two palettes run through in an animation. Nothing is
+  painted by it yet
 - `text-align` (with `justify`: a line but a paragraph's last, or one a forced
   break ends, is widened at its spaces to fill its box — by the text engine
   where it says it takes `justify` (`fonts.justifies`, ntk's and react-x11's
@@ -11369,6 +11406,7 @@ document's order there, which a selection across it shows.
   `math-shift`, `math-depth` and `font-size: math`, which `getComputedStyle`
   reads back; `display: math` on an element that is no MathML element, and on
   a pseudo-element, is `inline` or `block`
+- a calculation in `math-depth` and in its `add()`, to the nearest integer
 - the attributes MathML Core maps to CSS: `dir`, `mathcolor`,
   `mathbackground`, `mathsize`, `displaystyle`, `scriptlevel` and `<mi
 mathvariant="normal">`
@@ -11385,11 +11423,16 @@ stretchiness, symmetry, size and limits are its form's entry in the
 dictionary (`layout/math-operators.ts`, generated by
 `scripts/mathml-operators.mjs` from MathML Core's Appendix B as WPT keeps it),
 or its own attributes.
+Its spaces are kept in 64ths of a pixel, as Blink and WebKit keep every length,
+so `lspace="0.22222em"` is the dictionary's 4/18em.
 A stretchy operator is stretched to cover the ink of the row around it, or
 across the widest of an under-over's children, from the variants and the
 assembly its MATH table gives, and a large one is set at
 `displayOperatorMinHeight` in display style; its glyphs are drawn from their
 outlines by id, in place of its text.
+In a right-to-left formula a character is drawn as the one Unicode mirrors it
+to, and one it mirrors to none, a radical's sign, in the face's own mirrored
+form (`rtlm`) where it has one.
 A fraction's bar, a radical's overbar and its sign, stretched as an operator
 is, are drawn after the text, in the element's colour, where it is visible.
 A formula's elements are the box tree's blocks, so their backgrounds,
@@ -11404,6 +11447,8 @@ parent and its place among its siblings; text and elements of another
 language in an element that lays out MathML children are not rendered, a
 float in one is none, and `::first-line` and `::first-letter` do not reach
 into one.
+A MathML child of such an element is a box of its own whatever its `display`,
+so an `<annotation>` shown with `display: initial` is a block.
 `font-family: math` is the text engine's generic family: the face an
 application registers under `math` sets a formula, and the conformance
 runners register STIX Two Math, as Chrome sets one on a Mac.
@@ -11454,13 +11499,20 @@ over its neighbours and a ruby reference widens its column for.
 - `::before` and `::after`, and CSS 2's `:before` and `:after`, as boxes of
   their own `display` holding what `content` comes to: strings with their
   escapes, images
+- a gradient in `content`, an image of no size of its own: as wide as the box
+  and as tall, where the box has a height
+- `content: url(…)` on a `<video>`, shown where its poster was, as in Chrome
 - `attr()`
 - `counter()` and `counters()` in any counter style
 - `open-quote`/`close-quote` over `quotes`, whose initial `auto` is the marks
-  of the element's language, from its `lang` or the page's `content-language`,
-  as CLDR has them and Chrome sets them: a `<q>` in a French page is «un
-  ‹deux› trois» in Switzerland and «un «deux» trois» in France, and English's
-  marks are for any language with none of its own.
+  of the language around the element, its parent's `lang` or the page's
+  `content-language`, as CLDR has them and Chrome sets them: a `<q>` in a
+  French page is «un ‹deux› trois» in Switzerland and «un «deux» trois» in
+  France, and English's marks are for any language with none of its own. So a
+  `<q lang="ja">` in an English sentence has English marks, as in Firefox,
+  where Chrome and Safari take its own language's
+- `quotes: match-parent`, which has a quotation in a quotation keep the marks of
+  the one around it, whatever language it is in
 
 An image is asked for through `onResource`, as a background image is, and is
 an inline image in the pseudo-element's line, of its own size once it arrives
@@ -11650,6 +11702,8 @@ every `rex`, `rcap`, `rch` and `ric` with it the same way.
 A math function comes down to pixels and a percentage, which layout resolves
 as it does any percentage; `min(100%, 600px)`, a comparison with a percentage
 in it, is resolved against each width it meets.
+One that comes to less than its property takes, `line-height: calc(-1)`, is held
+to the least it takes, where `line-height: -1` is dropped.
 `getComputedStyle` writes such a comparison as it is kept, its lengths in
 pixels: `text-indent: min(5em, 10%)` reads `min(50px, 10%)`.
 A percentage that cannot resolve makes the whole value `auto` where a plain
@@ -13592,9 +13646,13 @@ of the name, those of each tree around it out to the document's. A shadow
 tree's `@keyframes` are its own; a `::part()` rule of the page's finds the
 page's, whatever the part's tree has; and a component's `animation: spin`
 finds the page's `spin` where it has none of its own — the spec's lookup,
-and Safari's, where Chrome looks in the one tree. `@font-face` and
-`@counter-style` rules in a shadow tree are not read: the document's are
-what count, and no browser reads a shadow tree's `@font-face`.
+and Safari's, where Chrome looks in the one tree. `@font-face` rules in a
+shadow tree are not read: the document's are what count, and no browser reads
+a shadow tree's `@font-face`.
+A counter style's name is found the same way: from the tree of the rule whose
+`list-style-type` or `counter()` names it, outward, and the names a
+`@counter-style` says itself, in `extends` and `fallback`, from the tree that
+rule is in.
 
 A `mode` is kept and changes nothing: closed keeps a page's scripts out,
 and nothing here runs one. `handle.document` is walked as a browser's

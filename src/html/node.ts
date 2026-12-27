@@ -116,8 +116,16 @@ import {
   withoutFragmentDirective,
 } from './text-fragments.js';
 import type { TextDirective } from './text-fragments.js';
-import { paragraphAt, wordAt, wordStep } from './text-units.js';
-import type { TextUnit } from './text-units.js';
+import {
+  besideAt,
+  edgeAt,
+  goesBack,
+  paragraphAt,
+  turnedLine,
+  wordAt,
+  wordStep,
+} from './text-units.js';
+import type { TextUnit, TurnedLine } from './text-units.js';
 import { compareDocumentPosition, findOne, textContent } from 'domutils';
 
 import { codePointAtOffset, codeUnitOffsets } from '../internal/text.js';
@@ -654,6 +662,7 @@ import {
   lineHeightOf,
   runFor,
   fontOf,
+  TURNS_RTL,
   uncutLine,
 } from './layout/inline.js';
 import type { DocumentRun, FontsLike } from './layout/inline.js';
@@ -663,6 +672,7 @@ import {
   drawnBox,
   shapeSize,
   strokeBoxOf,
+  inClipElement,
   svgAnswer,
   svgElementAt,
   unrendered,
@@ -708,6 +718,7 @@ import {
   holds,
   holdsAbsolute,
   inClip,
+  drawnClipOf,
   inClipPath,
   inOverflowClip,
   intersectionClips,
@@ -871,7 +882,13 @@ import { CanvasText } from './canvas-text.js';
 import { WebFonts } from './fonts.js';
 import type { DeclaredFace, DocumentFontFace, FontMatch } from './fonts.js';
 import { encodingOf } from './encoding.js';
-import { corsKeyed, corsOfKey, resolveUrl, UrlResolver } from './url.js';
+import {
+  CORS_MARK,
+  corsKeyed,
+  corsOfKey,
+  resolveUrl,
+  UrlResolver,
+} from './url.js';
 import {
   EARLY_HINT_LINKS,
   LINK_HEADER_ATTRIBUTES,
@@ -2023,6 +2040,7 @@ export class HtmlViewNode extends Node {
     animates: (box) => !!box.el && !box.pseudo && this._timeline.isLive(box.el),
     animatesWithin: (box) => this._animatesWithin(box),
     stale: (box) => this._sprites?.takeStale(box) ?? null,
+    unfinished: (box) => this._sprites?.unfinished(box),
     context: (surface) =>
       this._sprites?.context(surface as SurfaceLike) ?? undefined,
     keep: (box, width, height, key, animated) =>
@@ -2057,13 +2075,14 @@ export class HtmlViewNode extends Node {
     pseudo: string,
   ): ComputedStyle | typeof UNRENDERED | null => {
     const tree = this._tree;
-    if (!tree) return UNRENDERED;
+    if (!tree) return this._shownBefore(el, pseudo);
     // a container query answered from a layout styles an element again in
     // the one update, which is one style change event: what it changes from
     // is what the document drew before the update, and nothing where it
     // drew none of it (WPT's container-queries/transition-scrollbars)
     const began = this._beganWith;
-    if (began && (began === 'nothing' || !began.has(el))) return UNRENDERED;
+    if (began === 'nothing') return this._shownBefore(el, pseudo);
+    if (began && !began.has(el)) return UNRENDERED;
     // one new to the tree had no style before whatever the sheets did
     const kept = (began && pseudo === '' ? began : tree.styles).get(el)?.style;
     if (!kept) return UNRENDERED;
@@ -2779,6 +2798,47 @@ export class HtmlViewNode extends Node {
   /** How many views no window draws were made (`viewlessOf`): a test holds
    *  a page of frames nothing reads to none. */
   static viewlessMade = 0;
+
+  /** The views no window draws that a page's script read the document in
+   *  before this one was mounted, the first and the last (`startsFrom`). */
+  private _standIns: readonly HtmlViewNode[] = [];
+
+  /**
+   * The document was read before this view of it was mounted, in views no
+   * window draws (`viewlessOf`): what those reads computed is what a change
+   * since is a change from, so its transitions run from there (CSS
+   * Transitions 1, 3, the before-change style). Its first build, which would
+   * find each element new, asks them.
+   */
+  startsFrom(views: readonly HtmlViewNode[]): void {
+    if (!this._tree) this._standIns = views;
+  }
+
+  /** The style an element had in the views that stood in for this one, for
+   *  its first build: the first's that styled it, since what a later one
+   *  read may be the end of a transition none of them runs. None where the
+   *  sheets read otherwise since, as for a view of its own that sheets came
+   *  to (`_sheetsCame`). */
+  private _shownBefore(
+    el: Element,
+    pseudo: string,
+  ): ComputedStyle | typeof UNRENDERED | null {
+    const now = this._sheetsRead;
+    for (const view of this._standIns) {
+      const then = view._sheetsRead;
+      if (
+        !view._tree?.styles.has(el) ||
+        !now ||
+        !then ||
+        now.texts.length !== then.texts.length ||
+        now.texts.some((text, i) => text !== then.texts[i])
+      ) {
+        continue;
+      }
+      return view._previousStyle(el, pseudo);
+    }
+    return UNRENDERED;
+  }
 
   /**
    * A view of `document` that no window draws, for what a page's script
@@ -4616,6 +4676,12 @@ export class HtmlViewNode extends Node {
         }
       }
     }
+    // and what chooses its source keeps the base there is as it is met
+    for (const el of facts.pictures) {
+      if (!this._asked.has(el) && !this._choosesFrom.has(el)) {
+        this._noteChoosesFrom(el);
+      }
+    }
     // what the document's response preloads goes first, as it came before
     // anything the markup names (`_headerLinks`)
     for (const el of [...this._headerLinks(), ...facts.resources]) {
@@ -4962,7 +5028,11 @@ export class HtmlViewNode extends Node {
       // `_update` chooses for it now, whatever it was due out of the document
       this._imagesDue.delete(el);
       this._imagesOwed.add(el);
-      void Promise.resolve().then(() => this._images.settle(el));
+      this._choosesFrom.delete(el);
+      void Promise.resolve().then(() => {
+        this._images.settle(el);
+        if (!this._asked.has(el)) this._noteChoosesFrom(el);
+      });
       return;
     }
     // what the store has is there as it is asked for
@@ -5057,6 +5127,34 @@ export class HtmlViewNode extends Node {
     { url: string; key: string; waits: boolean }
   >();
 
+  /**
+   * The base each image that chooses its source is to resolve its first
+   * choice against: the document's as HTML would have chosen, at the end of
+   * the task that put it in, where `_update` chooses once there is a viewport
+   * to choose for. A script may have moved the `<base>` in between.
+   */
+  private _choosesFrom = new WeakMap<Element, string>();
+
+  private _noteChoosesFrom(el: Element): void {
+    const base = this._urls.base;
+    if (base && (this._props().scripting ?? false)) {
+      this._choosesFrom.set(el, base);
+    }
+  }
+
+  /** Where the store keeps the first URL an element chose, resolved against
+   *  the base it was met under, or as it resolves now. */
+  private _firstKey(el: Element, url: string): string {
+    const base = this._choosesFrom.get(el);
+    this._choosesFrom.delete(el);
+    if (!base || base === this._urls.base) return this._resources.keyOf(url);
+    const mark = url.indexOf(CORS_MARK);
+    const end = mark < 0 ? url.length : mark;
+    return (
+      resolveUrl(url.slice(0, end), base, this._urls.encoding) + url.slice(end)
+    );
+  }
+
   /** Whether an image waits for `url` still, its request not made. */
   private _waits(el: Element, url: string): boolean {
     const asked = this._asked.get(el);
@@ -5124,7 +5222,7 @@ export class HtmlViewNode extends Node {
       asked = {
         url,
         // with no base there is nothing to keep it by: the host's to resolve
-        key: this._urls.base ? this._resources.keyOf(url) : url,
+        key: this._urls.base ? this._firstKey(el, url) : url,
         waits: this._resources.state(url) !== 'ready',
       };
       this._asked.set(el, asked);
@@ -8525,6 +8623,7 @@ export class HtmlViewNode extends Node {
           // and one that keeps styles ends the transitions of the elements
           // it left out, taken out of the document
           if (kept) timeline?.endOutside(tree.styles, skipped);
+          tree.inClip = this._inClip;
           return tree;
         };
         // a build of subtrees changes the styles it is handed where they are
@@ -13019,7 +13118,7 @@ export class HtmlViewNode extends Node {
     const rtl =
       (direction === 'left' || direction === 'right') &&
       lineAt(tree.root, at, atEnd)?.box.style.direction === 'rtl';
-    const back =
+    let back =
       direction === 'backward' || direction === (rtl ? 'right' : 'left');
     const lowest = within ? unitOf(within, 0) : 0;
     const highest = within ? unitOf(within, sizeOf(within)) : text.length;
@@ -13078,6 +13177,39 @@ export class HtmlViewNode extends Node {
       else at += high(at) && low(at + 1) ? 2 : 1;
       return true;
     };
+    // to the left or the right on a line some of which reads right to left:
+    // by the line as it is drawn, and past its end on through the text
+    const turned =
+      direction === 'left' || direction === 'right'
+        ? this._turnedLineAt(tree, at, atEnd)
+        : null;
+    if (turned) {
+      const left = direction === 'left';
+      const was = this._edgeGoal;
+      const edge =
+        was?.node === node && was.offset === offset
+          ? was.edge
+          : edgeAt(turned, at);
+      back = goesBack(turned, edge, left);
+      end = !back;
+      if (granularity === 'character') {
+        // over both halves of a surrogate pair
+        let to = besideAt(turned, edge, left);
+        while (to && low(to.units) && high(to.units - 1)) {
+          to = besideAt(turned, to.edge, left);
+        }
+        if (to) {
+          at = to.units;
+          end = at >= turned.end;
+          keepIn();
+          const point = whole(pointInText(tree, at, end));
+          this._edgeGoal = point && { ...point, edge: to.edge };
+          return point;
+        }
+        at = back ? turned.start : turned.end;
+        atEnd = !back;
+      }
+    }
     if (granularity === 'character') {
       // from a block's last place to the next block's first, and back: the
       // two are one unit of the text, or a line break apart
@@ -13117,6 +13249,37 @@ export class HtmlViewNode extends Node {
    *  as an arrow key held down keeps its column: good while the caret is
    *  where that move left it. */
   private _lineGoal: { node: AnyNode; offset: number; x: number } | null = null;
+
+  /** The side of a line's letters the last move to the left or the right put
+   *  a caret at, which its place in the text does not say between letters
+   *  that read in different directions. */
+  private _edgeGoal: { node: AnyNode; offset: number; edge: number } | null =
+    null;
+
+  /** The line a place is on as it is drawn, or null where all of it reads
+   *  left to right. */
+  private _turnedLineAt(
+    tree: BoxTree,
+    at: number,
+    atEnd: boolean,
+  ): TurnedLine | null {
+    const on = lineAt(tree.root, at, atEnd);
+    if (!on) return null;
+    const paragraph = paragraphAt(tree, at, atEnd);
+    const { direction, unicodeBidi } = on.box.style;
+    if (
+      direction !== 'rtl' &&
+      !TURNS_RTL.test(tree.text.slice(paragraph.start, paragraph.end))
+    ) {
+      return null;
+    }
+    return turnedLine(
+      tree.text,
+      paragraph,
+      { start: on.line.textStart, end: on.line.textEnd },
+      unicodeBidi === 'plaintext' ? 'auto' : direction,
+    );
+  }
 
   // --- the caret ------------------------------------------------------------
   //
@@ -14278,6 +14441,15 @@ export class HtmlViewNode extends Node {
       holds: (node) =>
         comparePoints(sc, so, node, 0) <= 0 &&
         comparePoints(ec, eo, node, 0) > 0,
+      // nor is what comes after a table's cell or its row, where the range
+      // goes on to no other or starts past it
+      ends: (node) => {
+        const at = node.children.length;
+        return (
+          comparePoints(sc, so, node, at) <= 0 &&
+          comparePoints(ec, eo, node, at) > 0
+        );
+      },
       skip: (node) => {
         const parent = node.parent;
         if (!parent || !isElement(parent)) return false;
@@ -14363,6 +14535,29 @@ export class HtmlViewNode extends Node {
     this._prepare(this._width);
     return this._svgMeasureNow();
   }
+
+  /** `BoxTree.inClip`: the point in the box's user space, which its border
+   *  box's corner is the origin of. */
+  private _inClip = (
+    clip: Element,
+    box: Box,
+    x: number,
+    y: number,
+  ): boolean => {
+    const unit = this._scale * box.style.effectiveZoom;
+    return inClipElement(
+      clip,
+      this._svgMeasureNow(),
+      (x - box.x) / unit,
+      (y - box.y) / unit,
+      () => ({
+        x: 0,
+        y: 0,
+        width: box.width / unit,
+        height: box.height / unit,
+      }),
+    );
+  };
 
   /** `svgMeasure` of the document as it stands, which a paint asks. */
   private _svgMeasureNow(): SvgMeasure {
@@ -30138,7 +30333,7 @@ export class HtmlViewNode extends Node {
         undefined,
         undefined,
         animationClock,
-      )),
+      )).painting(),
     };
   }
 }
@@ -33719,7 +33914,16 @@ function deepestAt(
     // nothing not drawn is under a pointer: a label a page hides for a
     // screen reader alone under `clip-path: inset(50%)` took the hover and
     // the press of what was drawn where it lay.
-    if (pathClips(child) && !inClipPath(child, x, y)) return;
+    if (pathClips(child)) {
+      const drawn = tree.inClip && drawnClipOf(child);
+      if (
+        drawn
+          ? !tree.inClip!(drawn.clip, child, x, y)
+          : !inClipPath(child, x, y)
+      ) {
+        return;
+      }
+    }
     // `clip` is that rule for the part of an absolute box it names (CSS 2.1
     // 11.1.2): past it nothing is drawn of the box, nor of what it holds, a
     // fixed box as much as one positioned against something outside it
