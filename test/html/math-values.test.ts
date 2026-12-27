@@ -75,7 +75,7 @@ test('what is wrong with one, its syntax or its types, is refused, and what it c
   for (const [prop, value] of [
     ['width', 'calc(anchor(top) + 1px)'],
     ['background-position', 'calc(2px + 3px) calc(4px + 5px)'],
-    ['line-height', 'calc(1px + 1px)'],
+    ['scroll-margin-top', 'calc(1px + 1px)'],
     ['width', '10px'],
   ]) {
     assert.equal(specifiedMath(prop, value), undefined, `${prop}: ${value}`);
