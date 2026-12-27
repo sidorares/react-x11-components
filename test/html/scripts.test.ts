@@ -34119,7 +34119,10 @@ test("the page's history is one with its frames: a frame's push is a step `histo
 test("a frame's first javascript: URL runs with the frame for its frameElement, and the load its about:blank holds comes after it, or never where it took the frame out", async () => {
   // WPT's javascript-url-src-removes-container: the URL's script reads the
   // frame's own `frameElement`, and the frame's `load` waits for the URL to
-  // have run (HTML 4.8.5), so a frame it removed hears none
+  // have run (HTML 4.8.5), so a frame it removed hears none. Read a while
+  // after the last frame's `load`, and never by a timer set as the page
+  // starts: one due before a slow page has started runs ahead of that `load`,
+  // which comes all the same
   const { text, logs } = await hostedFrames(
     '<p id="out"></p><script>' +
       'var r = []; window.ran = function (n, fe) { r.push("ran " + n + " " + fe); };' +
@@ -34130,10 +34133,10 @@ test("a frame's first javascript: URL runs with the frame for its frameElement, 
       '  document.body.append(e);' +
       '}' +
       'const kept = document.createElement("iframe");' +
-      'kept.onload = function () { r.push("kept load"); };' +
+      'kept.onload = function () { r.push("kept load"); setTimeout(show, 100); };' +
       'kept.src = "javascript:parent.ran(\'kept\', frameElement.localName), undefined";' +
       'document.body.append(kept);' +
-      'setTimeout(function () { document.getElementById("out").textContent = r.join("|") + "|" + document.querySelectorAll("iframe, frame").length; }, 500);' +
+      'function show() { document.getElementById("out").textContent = r.join("|") + "|" + document.querySelectorAll("iframe, frame").length; }' +
       '</script>',
     {},
   );
