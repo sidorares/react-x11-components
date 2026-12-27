@@ -160,8 +160,9 @@ const EAST_ASIAN =
 
 /**
  * A quotation mark between two East Asian characters, which UAX #14 lets a
- * line break beside (LB19a), and which `linebreak` breaks beside nowhere,
- * as UAX #14 did before Unicode 15.1. A browser breaks before an opening
+ * line break beside (LB19a). `linebreak` does from 2.0, so these places are
+ * read here for what the rules take back, and the engine's own breaking is
+ * not asked. A browser breaks before an opening
  * quote and after a closing one there: `中“中` in two characters' room is
  * `中` and `“中`, and `中”中` is `中”` and `中` (WPT's
  * line-break-quotation-double-cjk-001 and -002).
@@ -209,6 +210,8 @@ const WORD_LETTER = /[\p{L}\p{N}\p{M}]/u;
 /** A closing bracket or quote, which `keep-all` keeps with the letter
  *  after it. */
 const CLOSES_WORD = /[\p{Pe}\p{Pf}"']/u;
+/** An opening bracket or quote, which it keeps with the letter before it. */
+const OPENS_WORD = /[\p{Ps}\p{Pi}]/u;
 
 let graphemes: Intl.Segmenter | null = null;
 
@@ -342,20 +345,23 @@ export function breakOpportunities(
       }
     }
   }
-  // keep-all keeps a word whole where a closing bracket or quote is inside
-  // it, which UAX #14 breaks after: Chromium, Firefox and WebKit set
-  // `（普通席）は` and `"라고` on one line, and still break after `、`
-  // (WPT's word-break-keep-all-001 and -002)
+  // keep-all keeps a word whole where a bracket or quote is inside it,
+  // which UAX #14 breaks after a closing one and before an East Asian
+  // opening one: Chromium, Firefox and WebKit set `（普通席）は` and `"라고`
+  // on one line, and still break after `、` (WPT's word-break-keep-all-001
+  // and -002)
   if (rules.some((r) => r.wordBreak === 'keep-all')) {
     for (const [at, required] of out) {
       if (required || at <= 0 || at >= text.length) continue;
       const a = ruleAt(at - 1);
       const b = ruleAt(at);
       if (a?.wordBreak !== 'keep-all' || b?.wordBreak !== 'keep-all') continue;
+      const prev = before(text, at);
+      const next = after(text, at);
       if (
-        WORD_LETTER.test(after(text, at)) &&
-        (WORD_LETTER.test(before(text, at)) ||
-          CLOSES_WORD.test(before(text, at)))
+        (WORD_LETTER.test(next) &&
+          (WORD_LETTER.test(prev) || CLOSES_WORD.test(prev))) ||
+        (WORD_LETTER.test(prev) && OPENS_WORD.test(next))
       ) {
         out.delete(at);
       }
@@ -394,12 +400,16 @@ export function breakOpportunities(
     const quote = quoted.index + 1;
     const opens = text[quote] === '\u2018' || text[quote] === '\u201C';
     const at = opens ? quote : quote + 1;
-    if (out.has(at)) continue;
     const a = ruleAt(at - 1);
     const b = ruleAt(at);
-    if (!a?.wraps || !b?.wraps) continue;
-    if (a.wordBreak === 'keep-all' || b.wordBreak === 'keep-all') continue;
-    out.set(at, false);
+    if (
+      !a?.wraps ||
+      !b?.wraps ||
+      a.wordBreak === 'keep-all' ||
+      b.wordBreak === 'keep-all'
+    ) {
+      out.delete(at);
+    } else if (!out.has(at)) out.set(at, false);
   }
   // anywhere: between grapheme clusters
   graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
