@@ -356,6 +356,7 @@ import {
   parseDeclarations,
   parseMediaQuery,
   parseStylesheet,
+  plainFlags,
   qualifiedSelector,
   scopeRuleParts,
   scriptFontFace,
@@ -3149,6 +3150,42 @@ const ALIGN_SHORTHANDS: Record<string, readonly string[]> = {
   ...GRID_SHORTHANDS,
 };
 
+/** The shorthands besides `ALIGN_SHORTHANDS` a block keeps as their longhands
+ *  and writes back as they compose, as `el.style` sets them: `true` for one the text a block
+ *  keeps says too, which the cascade reads. */
+const LISTED_SHORTHANDS: Record<string, boolean> = Object.assign(
+  Object.create(null),
+  {
+    animation: true,
+    'scroll-margin-block': true,
+    'scroll-margin-inline': true,
+    'scroll-padding-block': true,
+    'scroll-padding-inline': true,
+    'animation-range': false,
+    'scroll-timeline': false,
+    'view-timeline': false,
+    offset: false,
+    'position-try': false,
+    'column-rule': false,
+    'row-rule': false,
+    rule: false,
+  },
+);
+
+/** Every shorthand a block writes back from its longhands, and
+ *  those the text it keeps says too. */
+const READ_SHORTHANDS: Record<string, readonly string[]> = {
+  ...ALIGN_SHORTHANDS,
+};
+const KEPT_SHORTHANDS: Record<string, readonly string[]> = {
+  ...STORED_SHORTHANDS,
+};
+for (const name in LISTED_SHORTHANDS) {
+  const names = expandShorthand(name, 'none')!.map(([n]) => n);
+  READ_SHORTHANDS[name] = names;
+  if (LISTED_SHORTHANDS[name]) KEPT_SHORTHANDS[name] = names;
+}
+
 /** A declaration block as CSSOM serializes one (6.7.2), which is what a
  *  browser writes into a `style` attribute it changes: each declaration
  *  ended with a `;`, so that text appended to it is a declaration of its
@@ -3195,16 +3232,29 @@ function borderImageSource(token: string): string | null {
 const BOX_LENGTH =
   /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|(?:margin|padding)-(?:top|right|bottom|left|block-start|block-end|inline-start|inline-end)|top|right|bottom|left|inset-(?:block|inline)-(?:start|end))$/;
 
-function declarationsIn(block: string | null | undefined) {
+/** A keyword every property takes in lower case, as a block keeps it (CSSOM
+ *  6.7.2, "serialize a CSS value"), and any other value as it is. */
+function wideKeyword(value: string): string {
+  return CSS_WIDE_VALUE.test(value) ? value.trim().toLowerCase() : value;
+}
+
+/** A block's declarations as CSSOM keeps them, of the properties `takes`
+ *  answers for: asked as each is read, before a shorthand is its longhands,
+ *  so one the block does not take sets none it does. */
+function declarationsIn(
+  block: string | null | undefined,
+  takes?: (prop: string) => boolean,
+) {
   if (!block) return [];
   const out = parseDeclarations(block).flatMap((d) => {
+    if (takes && !takes(d.prop)) return [];
     d = legacyNamed(d);
     // a property no browser has is no declaration of the block's, whatever
     // its value (CSS Syntax 3, 5.4.6; WPT's variable-cssText)
     if (!d.custom && !styleNameSet().has(d.prop.toLowerCase())) return [];
     // a custom property's value is serialized exactly as it was written
     // (CSS Variables 1, 2.4): its `url()` tokens, numbers and strings too
-    const value = d.custom ? d.value : tidyValue(d.value);
+    const value = d.custom ? d.value : wideKeyword(tidyValue(d.value));
     // `font` and `font-variant` are their longhands, as `cssText` and the
     // attribute write them back (`collapseFonts`)
     if (d.prop === 'font' || d.prop === 'font-variant') {
@@ -3255,6 +3305,14 @@ function declarationsIn(block: string | null | undefined) {
           ? null
           : maskLonghands(specified ?? value);
       if (mask) return mask.map(([prop, v]) => ({ ...d, prop, value: v }));
+    }
+    // and each shorthand of `LISTED_SHORTHANDS`, read the same way
+    if (LISTED_SHORTHANDS[d.prop] !== undefined) {
+      const longhands = listedLonghands(d.prop, value);
+      if (longhands === null) return [];
+      if (longhands) {
+        return longhands.map(([prop, v]) => ({ ...d, prop, value: v }));
+      }
     }
     // a colour is kept in its canonical form, a hex as the `rgb()` it is,
     // as `el.style` keeps one it is set to (`specifiedValue`), so a rule
@@ -3366,6 +3424,9 @@ function supersededBackgrounds<D extends { prop: string; important: boolean }>(
 const CSS_WIDE_VALUE =
   /^\s*(?:inherit|initial|unset|revert|revert-layer|revert-rule)\s*$/i;
 
+/** A value that is none until something is substituted in it. */
+const PENDING_VALUE = /(?<![\w-])(?:var|env|attr)\(/i;
+
 /** The legacy name aliases of the UI properties (CSS UI 4, 7.2.2): the
  *  `-webkit-` name every engine reads `appearance` under, which a block
  *  keeps as `appearance` and reads back under both, and `word-wrap`
@@ -3445,8 +3506,29 @@ function standingDeclaration(
   return at >= 0 && coveredByAll(name) ? decls[at] : undefined;
 }
 
-/** The longhands of the alignment, gap and flex shorthands. */
-const ALIGN_LONGHAND = new Set(Object.values(ALIGN_SHORTHANDS).flat());
+/** What a shorthand of `LISTED_SHORTHANDS` declares, as its longhands: null
+ *  for a value it does not take, and undefined where it is no value yet, a
+ *  `var()` in it, which leaves the shorthand as written. */
+function listedLonghands(
+  name: string,
+  value: string,
+): readonly [string, string][] | null | undefined {
+  if (CSS_WIDE_VALUE.test(value)) {
+    const wide = value.trim().toLowerCase();
+    return READ_SHORTHANDS[name].map((n) => [n, wide]);
+  }
+  const specified = specifiedValue(name, value);
+  if (specified === null) return null;
+  if (specified === undefined && declarationTaken(name, value) === false) {
+    return null;
+  }
+  return specified === undefined
+    ? undefined
+    : (expandShorthand(name, specified) ?? undefined);
+}
+
+/** The longhands of the shorthands a block writes back. */
+const SHORTHAND_LONGHAND = new Set(Object.values(READ_SHORTHANDS).flat());
 
 /** A block's declarations with the alignment, gap and flex shorthands
  *  said where the block has all of a shorthand's longhands, each as
@@ -3456,24 +3538,23 @@ function withAlignShorthands(
   decls: { prop: string; value: string; important: boolean }[],
   stored = false,
 ): { prop: string; value: string; important: boolean }[] {
-  if (!decls.some((d) => ALIGN_LONGHAND.has(d.prop))) return decls;
+  if (!decls.some((d) => SHORTHAND_LONGHAND.has(d.prop))) return decls;
+  const table = stored ? KEPT_SHORTHANDS : READ_SHORTHANDS;
   const out: { prop: string; value: string; important: boolean }[] = [];
   const said = new Set<string>();
   for (const d of decls) {
     if (said.has(d.prop)) continue;
     // the text a block keeps, which the cascade reads, says no alignment
-    // shorthand (`STORED_SHORTHANDS`): one would drop both its
+    // shorthand (`KEPT_SHORTHANDS`): one would drop both its
     // halves where the cascade refuses one, as Chromium's refuses
     // `align-content: last baseline`. Of the shorthands a longhand is in,
     // the one with the most longhands is tried first, and the next where
     // its value makes none: `grid`, then `grid-template` (CSSOM 6.7.2)
-    const shorthands = Object.keys(
-      stored ? STORED_SHORTHANDS : ALIGN_SHORTHANDS,
-    )
-      .filter((s) => ALIGN_SHORTHANDS[s].includes(d.prop))
-      .sort((a, b) => ALIGN_SHORTHANDS[b].length - ALIGN_SHORTHANDS[a].length);
+    const shorthands = Object.keys(table)
+      .filter((s) => table[s].includes(d.prop))
+      .sort((a, b) => table[b].length - table[a].length);
     const composed = shorthands.find((shorthand) => {
-      const names = ALIGN_SHORTHANDS[shorthand];
+      const names = table[shorthand];
       const parts = names.map((n) => decls.find((e) => e.prop === n));
       if (!parts.every((p) => p && p.important === d.important)) return false;
       // nor where a declaration between its first longhand and its last is
@@ -3499,10 +3580,18 @@ function withAlignShorthands(
       ) {
         return false;
       }
-      const value = composeShorthand(
-        shorthand,
-        (n) => decls.find((e) => e.prop === n)?.value ?? null,
-      );
+      // a keyword every property takes is the shorthand's only where every
+      // longhand has it, and a substitution is of the longhand it is in
+      const first = parts[0]!.value;
+      const wide = parts.some((p) => CSS_WIDE_VALUE.test(p!.value));
+      if (wide && parts.some((p) => p!.value !== first)) return false;
+      if (parts.some((p) => PENDING_VALUE.test(p!.value))) return false;
+      const value = wide
+        ? first
+        : composeShorthand(
+            shorthand,
+            (n) => decls.find((e) => e.prop === n)?.value ?? null,
+          );
       if (!value) return false;
       out.push({ prop: shorthand, value, important: d.important });
       for (const n of names) said.add(n);
@@ -3613,7 +3702,7 @@ function pendingShorthandOverridden(
   decls: readonly { prop: string; value: string; important: boolean }[],
   found: { prop: string; value: string; important: boolean },
 ): boolean {
-  if (!/(?<![\w-])(?:var|env|attr)\(/i.test(found.value)) return false;
+  if (!PENDING_VALUE.test(found.value)) return false;
   const at = decls.lastIndexOf(found);
   const prefix = `${found.prop}-`;
   for (let i = at + 1; i < decls.length; i += 1) {
@@ -3638,12 +3727,24 @@ function declarationValue(
   // (WPT's variable-reference-shorthands and border-shorthand-keyword)
   if (found && pendingShorthandOverridden(decls, found)) return '';
   // a longhand a system font set says nothing of itself (CSS Fonts 4, 2.8)
-  if (found) return isSystemFontValue(found.value) ? '' : found.value;
+  if (found && (found.prop === name || name === 'all')) {
+    return isSystemFontValue(found.value) ? '' : found.value;
+  }
   if (name === 'all') return '';
-  const composed = composeShorthand(
-    name,
-    (longhand) => standingDeclaration(decls, longhand)?.value ?? null,
-  );
+  // a shorthand is its longhands as they stand, each its own declaration or
+  // the `all` before it, and says something only where they are all of one
+  // priority (CSSOM 6.7.2, `getPropertyValue`)
+  const read: { prop: string; value: string; important: boolean }[] = [];
+  const composed = composeShorthand(name, (longhand) => {
+    const d = standingDeclaration(decls, longhand);
+    if (d) read.push(d);
+    return d?.value ?? null;
+  });
+  // what no longhand was declared of after an `all` is the `all`'s
+  if (found && read.every((d) => d === found)) return found.value;
+  if (read.some((d) => d.important !== read[0].important)) return '';
+  const wide = read.find((d) => CSS_WIDE_VALUE.test(d.value));
+  if (wide && read.some((d) => d.value !== wide.value)) return '';
   return composed ?? '';
 }
 
@@ -3920,7 +4021,8 @@ function withDeclaration(
   priority: Primitive,
 ): string | null {
   name = blockName(name);
-  const raw = closeBrackets(value);
+  const closed = closeBrackets(value);
+  const raw = name.startsWith('--') ? closed : wideKeyword(closed);
   const specified = raw && specifiedValue(name, raw);
   if (specified === null) return null;
   // and where no grammar is read, what the cascade makes of it
@@ -4444,15 +4546,20 @@ function withoutHostArguments(selector: string): string {
   return out;
 }
 
+/** A pseudo-class of a child's place that every child has: `:nth-child(n)`,
+ *  `:nth-last-of-type(n+1)`. */
+const EVERY_NTH =
+  /:nth-(?:last-)?(?:child|of-type)\(\s*\+?1?n(?:\s*\+\s*0*1?|\s*-\s*\d+)?\s*\)/gi;
+
 /** What css-select takes and a sheet's parser refuses: a pseudo-class that
  *  takes an identifier, or a list of them, or a list of integers
  *  (`:heading()`), which css-select reads as any text; a `:has()` or a
  *  `:not()`, which forgive nothing (`:has(123)`); what follows a
  *  `::part()` or a `::slotted()`, which css-select never sees
- *  (`::part(a):host`); and a `*` after a simple selector in one compound
- *  (`.foo*`). */
+ *  (`::part(a):host`); a `*` after a simple selector in one compound
+ *  (`.foo*`); and a name straight after an attribute's (`[a]i`). */
 const TAKES_AN_IDENT =
-  /:(?:state|dir|lang|heading|has|not|host|host-context|part|slotted)\(|[\w)\]]\*(?!=)/i;
+  /:(?:state|dir|lang|heading|has|not|host|host-context|part|slotted)\(|[\w)\]]\*(?!=)|\][\w-]/i;
 
 /** What a page's own selector can ask, beyond css-select: a function, or
  *  a string for one of css-select's aliases to take over
@@ -11653,10 +11760,11 @@ export class DomHost {
       'keyframeBlock',
       function (op, a, b, c, d) {
         return serializeDeclarations(
-          declarationsIn(text(a)).filter(
-            (x) =>
-              !/^animation(?:-|$)/.test(x.prop) ||
-              /^animation-(?:timing-function|composition)$/.test(x.prop),
+          declarationsIn(
+            text(a),
+            (prop) =>
+              !/^animation(?:-|$)/.test(prop) ||
+              /^animation-(?:timing-function|composition)$/.test(prop),
           ),
         );
       },
@@ -20651,7 +20759,7 @@ export class DomHost {
     // no namespace is declared for a query, so a prefix makes it none
     const namespaced = qualifiedSelector(selector);
     if (namespaced === null) throw new Error('an undeclared namespace prefix');
-    const qualified = withoutHostArguments(namespaced);
+    const qualified = plainFlags(withoutHostArguments(namespaced));
     const options = {
       ...this._queryOptions(),
       ...(xml && XML_QUERY),
@@ -20671,15 +20779,26 @@ export class DomHost {
         host: (el: Element) => el === host,
       };
     }
+    // a document's `:scope` is its root element (Selectors 4, 6.1), and a
+    // fragment's or a shadow root's no element
+    const context =
+      keeps ||
+      (scope instanceof Document &&
+        !(scope instanceof ShadowRoot) &&
+        !this._isFragment(scope))
+        ? undefined
+        : (scope as Element);
     const compiled = (text: string): ((el: Element) => boolean) =>
       compileHoisted(
-        text,
-        options.pseudos,
+        // every child is an `n`th, one with no parent too, of which
+        // css-select says none is
+        text.replace(EVERY_NTH, ':-rx-any'),
+        { ...options.pseudos, '-rx-any': () => true },
         (one, pseudos) =>
           compile(
             one,
             { ...options, pseudos } as Parameters<typeof compile>[1],
-            keeps ? undefined : (scope as Element),
+            context,
           ) as unknown as (el: Element) => boolean,
         xml,
       );
