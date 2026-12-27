@@ -281,7 +281,11 @@ import {
 } from '../css/align-specified.js';
 import { BOX_SHORTHANDS, BOX_SPECIFIED } from '../css/box-specified.js';
 import { GRID_SHORTHANDS, GRID_SPECIFIED } from '../css/grid-specified.js';
-import { borderDeclared, collapseBorders } from '../css/borders-specified.js';
+import {
+  borderDeclared,
+  collapseBorders,
+  colorRead,
+} from '../css/borders-specified.js';
 import {
   BACKGROUND_LONGHANDS,
   backgroundLonghands,
@@ -1783,7 +1787,7 @@ export interface HandleInternals {
     x: number,
     y: number,
     target?: Element | null,
-    relative?: boolean,
+    relative?: boolean | 'step',
     /** Where a relative scroll began, as the page has it, in CSS pixels
      *  from the viewport's corner: ahead of the pane, which a scroll made
      *  earlier in the task may not have moved yet. */
@@ -1799,7 +1803,7 @@ export interface HandleInternals {
     x: number,
     y: number,
     target: Element | null,
-    relative: boolean,
+    relative: boolean | 'step',
     /** Whether the page named the alignment `target` comes in with. */
     named?: boolean,
   ): void;
@@ -3264,6 +3268,28 @@ function borderImageSource(token: string): string | null {
   return specified === undefined ? token : specified;
 }
 
+/**
+ * A rectangle as it crosses to a page: four numbers, each to the nearest
+ * billionth of a pixel, so that none holds the last bits of a double. A page
+ * compares what it reads: `576mm` of units came to 576.0000000000001, and
+ * the difference of two edges in one place to 1.4e-14, where a browser's
+ * layout keeps 64ths and reads 576 and 0 (WPT's mathml lengths-2 and
+ * attribute-overflow).
+ */
+export function rectText(rect: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}): string {
+  return `${settled(rect.x)},${settled(rect.y)},${settled(rect.width)},${settled(rect.height)}`;
+}
+
+/** A length to a billionth, up to where a double has no such digit. */
+function settled(length: number): number {
+  return Math.abs(length) < 4e6 ? Math.round(length * 1e9) / 1e9 : length;
+}
+
 /** A declaration block's declarations, from its text: an element's
  *  `style` attribute, or what a rule's braces hold. */
 /** The longhands of a box's size, margins, paddings and insets, whose
@@ -3793,6 +3819,13 @@ function declarationValue(
   const wide = read.find((d) => CSS_WIDE_VALUE.test(d.value));
   if (wide && read.some((d) => d.value !== wide.value)) return '';
   return composed ?? '';
+}
+
+/** `declarationValue` as a page reads it: a colour inside another colour as
+ *  an `rgb()` of bytes (`colorRead`), and a custom property as written. */
+function readValue(block: string | null | undefined, name: string): string {
+  const value = declarationValue(block, name);
+  return name.startsWith('--') ? value : colorRead(value);
 }
 
 /** `getPropertyPriority`: 'important' where the block's last declaration
@@ -8344,7 +8377,7 @@ export class DomHost {
       number[],
       number?,
     ][];
-    const rect = (r: Rect) => `${r.x},${r.y},${r.width},${r.height}`;
+    const rect = (r: Rect) => rectText(r);
     return observers
       .map(([rootId, margin, ids, docId]) => {
         const rootDoc = docId ? this._nodes.get(docId) : null;
@@ -8465,7 +8498,7 @@ export class DomHost {
     ids: number[],
     margin: MarginLength[] | null,
   ): string {
-    const rect = (r: Rect) => `${r.x},${r.y},${r.width},${r.height}`;
+    const rect = (r: Rect) => rectText(r);
     const view = this._s.drawn.get(doc) as
       (HtmlHandle & Partial<HandleInternals>) | undefined;
     const elements = ids.map((id) => {
@@ -8504,7 +8537,7 @@ export class DomHost {
    * in none, and no part shown where a frame above it shows none of it.
    */
   private _throughFrames(el: Element, margin: MarginLength[] | null): string {
-    const rect = (r: Rect) => `${r.x},${r.y},${r.width},${r.height}`;
+    const rect = (r: Rect) => rectText(r);
     let doc = this._ownerOf(el);
     const view = (
       doc === this.document ? this._seams.handle : this._s.drawn.get(doc)
@@ -11618,7 +11651,7 @@ export class DomHost {
     [
       'style',
       function (op, a, b, c, d) {
-        return declarationValue(this._inlineStyle(this._element(a)), text(b));
+        return readValue(this._inlineStyle(this._element(a)), text(b));
       },
     ],
     [
@@ -11714,7 +11747,7 @@ export class DomHost {
           ? faceDeclarationValue(text(a), text(b))
           : c === 'page'
             ? pageDeclarationValue(text(a), text(b))
-            : declarationValue(text(a), text(b));
+            : readValue(text(a), text(b));
       },
     ],
     [
@@ -15398,7 +15431,7 @@ export class DomHost {
         const element = this._element(a);
         const rect =
           this._handle.elementRect(element) ?? this._foreignRect(element);
-        return rect ? `${rect.x},${rect.y},${rect.width},${rect.height}` : '';
+        return rect ? rectText(rect) : '';
       },
     ],
     // each fragment, flat, four numbers a rectangle; '' where the element
@@ -15409,9 +15442,7 @@ export class DomHost {
         this.flush();
         const rects = this._handle.elementRects?.(this._element(a));
         if (!rects || rects.length < 2) return '';
-        return rects
-          .map((r) => `${r.x},${r.y},${r.width},${r.height}`)
-          .join(',');
+        return rects.map((r) => rectText(r)).join(',');
       },
     ],
     // a pseudo-element's box, the edge it names, four numbers or '' where
@@ -15428,7 +15459,7 @@ export class DomHost {
             ? edge
             : 'border',
         );
-        return rect ? `${rect.x},${rect.y},${rect.width},${rect.height}` : '';
+        return rect ? rectText(rect) : '';
       },
     ],
     // the axes a scroll of the viewport moves an element on: none for one
@@ -15971,7 +16002,7 @@ export class DomHost {
         const to = this._handle.scrollElementTo(
           el,
           { x, y },
-          d === true,
+          d === true || (d === 'step' && d),
           typeof d === 'number' ? this._element(Math.abs(d)) : null,
           // the target's id negated where the page named the alignment
           typeof d === 'number' && d < 0,
@@ -15996,8 +16027,10 @@ export class DomHost {
         const named = typeof c === 'number' && c < 0;
         // relative where `d` is true, or where it is where the scroll
         // began as the page reads it
-        const relative = d === true || typeof d === 'string';
-        const began = typeof d === 'string' ? d.split(',').map(Number) : null;
+        const step = d === 'step';
+        const relative = step ? 'step' : d === true || typeof d === 'string';
+        const began =
+          typeof d === 'string' && !step ? d.split(',').map(Number) : null;
         const from =
           began && began.every(Number.isFinite)
             ? {
@@ -17165,7 +17198,7 @@ export class DomHost {
           Number(x) || 0,
           Number(y) || 0,
           target,
-          relative === '1',
+          relative === '1' || (relative === '2' && 'step'),
           typeof d === 'number' && d < 0,
         );
         return null;
@@ -22810,6 +22843,12 @@ export class DomHost {
   /** Each frame's first `about:blank` document, its initial one (HTML
    *  7.3.1), whose navigations a page's `navigation` tells nothing of. */
   private _initialBlank = new WeakSet<Document>();
+  /** Whether a frame's document is that one still, which no page opened to
+   *  write in: one a view draws on what is behind the frame, whatever
+   *  scheme that is in (csswg-drafts#9624). */
+  isFirstBlank(doc: Document): boolean {
+    return this._initialBlank.has(doc) && !this._openedBlank.has(doc);
+  }
   /** The document whose focused element is hearing its `focusout` and
    *  `blur` as the focus moves on (`dispatch`), which `active` answers the
    *  body for. */

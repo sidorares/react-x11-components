@@ -119,6 +119,7 @@ import {
   rgbaOf,
   SYSTEM_COLOR,
   systemColorTable,
+  systemColors,
   usedColorScheme,
 } from './color.js';
 import {
@@ -212,6 +213,7 @@ import {
   drawnShadows,
   motionAgain,
   ANCHOR_SIZE_UNSET,
+  READ_ALONE,
   animatedFields,
   applyDeclaration,
   fontQuery,
@@ -12257,6 +12259,17 @@ export class Cascade {
     this._normalLines.clear();
   }
 
+  /** A colour as an element of a colour scheme computes it from: the system
+   *  colours in it the palette's or a browser's, and the branch of each
+   *  `light-dark()` the scheme picks. */
+  inScheme(value: string, scheme: 'light' | 'dark' | null): string {
+    const read = SYSTEM_COLOR.test(value)
+      ? systemColors(value, this.systemColors)
+      : value;
+    if (!LIGHT_DARK.test(read)) return read;
+    return lightDark(read, scheme ?? this.initial.colorScheme) ?? value;
+  }
+
   /** What one of a unit comes to in a computed style, in device pixels:
    *  an `SVGLength`'s `value`, which a script reads for an `ex` or a `vw`
    *  in a drawing (`svg-dom.ts`). Null for a unit this has no answer for. */
@@ -13119,7 +13132,15 @@ export class Cascade {
             continue;
           }
         }
-        const fields = animatedFields(prop);
+        // as its declaration only where that is of the property alone: a
+        // `font` in a frame would set every longhand it names again, over
+        // the ones that have run already
+        const alone = (f: typeof from): boolean =>
+          !f?.declaration || f.declaration.prop === prop;
+        const fields =
+          READ_ALONE.has(prop) && alone(from) && alone(to)
+            ? null
+            : animatedFields(prop);
         if (!fields) {
           // a property whose values this cannot read goes over half-way,
           // as its declaration: the element's own, where that end is it

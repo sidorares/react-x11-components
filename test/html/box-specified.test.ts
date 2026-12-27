@@ -509,6 +509,35 @@ test('overflow is one or two axis keywords, set as its longhands and read back a
   assert.strictEqual(read('hidden', null), '');
 });
 
+test("border-spacing's lengths are each kept with their math in canonical order", () => {
+  // a sum reads back with its terms sorted by unit, whichever way it was
+  // written (CSS Values 4, 10.13; WPT's css-tables/parsing/border-spacing-
+  // valid)
+  const cases: [string, string | null][] = [
+    [
+      'calc(10px + 0.5em) calc(10px - 0.5em)',
+      'calc(0.5em + 10px) calc(-0.5em + 10px)',
+    ],
+    ['calc(1px + 2px)', 'calc(3px)'],
+    ['4px calc(10px + 1em)', '4px calc(1em + 10px)'],
+    // a percentage and an angle are no lengths
+    ['calc(10px + 5%)', null],
+    ['2px calc(1deg)', null],
+  ];
+  assert.deepStrictEqual(
+    cases.map(([value]) => [value, specifiedValue('border-spacing', value)]),
+    cases,
+  );
+  for (const plain of ['0px', '10px 20px', 'var(--x) 2px']) {
+    assert.ok(
+      [undefined, plain].includes(
+        specifiedValue('border-spacing', plain) as never,
+      ),
+      plain,
+    );
+  }
+});
+
 test('overflow-clip-margin is kept as its box first and its length, each left out where it says nothing', () => {
   // CSS Overflow 4, 3.2, as Chromium writes it (WPT's css-overflow/
   // parsing/overflow-clip-margin): the padding box left out, a length of

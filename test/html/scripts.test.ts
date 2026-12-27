@@ -30320,6 +30320,70 @@ test('a focus in a snap container rests at the snap position nearest where it br
   );
 });
 
+test('scroll-state(scrolled) hears a smooth scrollBy(), of a list and of the window, after a scrollTop that went the other way', async () => {
+  // WPT's scroll-state-scrolled-multiple-scrollers: each step but the last
+  // was told as a scroll to a place, and the last had nowhere left to go
+  const doc = await hosted(
+    '<!doctype html><style>html, #s { container-type: scroll-state } body { margin: 0 }' +
+      ' #s { width: 100px; height: 100px; overflow-y: scroll } .tall { height: 2000px }' +
+      ' p { margin: 0; --way: none }' +
+      ' @container scroll-state(scrolled: top) { p { --way: up } }' +
+      ' @container scroll-state(scrolled: bottom) { p { --way: down } }</style>' +
+      '<p id="page">p</p><div id="s"><p id="list">l</p><div class="tall"></div></div>' +
+      '<div class="tall"></div><p id="out"></p><script>' +
+      'var s = document.getElementById("s"), r = [];' +
+      'var way = function (id) { return getComputedStyle(document.getElementById(id)).getPropertyValue("--way"); };' +
+      'var ended = function (on) { return new Promise(function (go) { on.addEventListener("scrollend", go, { once: true }); }); };' +
+      'var frames = function () { return new Promise(function (go) { requestAnimationFrame(function () { requestAnimationFrame(go); }); }); };' +
+      'onload = async function () {' +
+      '  var over = ended(s); s.scrollTop = 300; s.scrollBy({ top: -150, behavior: "smooth" });' +
+      '  await over; await frames(); r.push(s.scrollTop, way("list"));' +
+      '  over = ended(document); scrollTo(0, 300); scrollBy({ top: -150, behavior: "smooth" });' +
+      '  await over; await frames(); r.push(scrollY, way("page"));' +
+      // and one at once, which the pane takes in one pass with the scrollTo()
+      '  over = ended(document); scrollTo(0, 0); scrollBy(0, 40);' +
+      '  await over; await frames(); r.push(scrollY, way("page"));' +
+      // one to where the page is already takes nothing from the next
+      '  scrollTo(0, 40); await frames();' +
+      '  over = ended(document); scrollBy(0, -10);' +
+      '  await over; await frames(); r.push(scrollY, way("page"));' +
+      '  document.getElementById("out").textContent = r.join("|"); };' +
+      '</script>',
+    { pane: 300 },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '150|up|150|up|40|down|30|up',
+    doc.logs.join('\n'),
+  );
+});
+
+test('what a page whose root snaps is snapped to is asked again after a scrollTop', async () => {
+  // WPT's scroll-state-snapped-change: a scroll to a place forgot where the
+  // viewport had been, so nothing was seen to have moved
+  const doc = await hosted(
+    '<!doctype html><style>html { scroll-snap-type: y mandatory } body { margin: 0 }' +
+      ' .snap { container-type: scroll-state; scroll-snap-align: start; height: 100px; margin-bottom: 100px }' +
+      ' @container scroll-state(snapped: y) { span { --snapped: yes } }</style>' +
+      '<div class="snap"><span id="a"></span></div><div class="snap"><span id="b"></span></div>' +
+      '<div style="height: 3000px"></div><p id="out"></p><script>' +
+      'var r = [], read = function () { r.push(scrollY); ["a", "b"].forEach(function (id) {' +
+      '  r.push(getComputedStyle(document.getElementById(id)).getPropertyValue("--snapped") || "no"); }); };' +
+      'var frames = function (then) { requestAnimationFrame(function () { requestAnimationFrame(then); }); };' +
+      'var to = function (y, then) { addEventListener("scroll", function () { frames(function () { read(); then(); }); }, { once: true });' +
+      '  document.documentElement.scrollTop = y; };' +
+      'onload = function () { to(300, function () { to(20, function () {' +
+      '  document.getElementById("out").textContent = r.join("|"); }); }); };' +
+      '</script>',
+    { pane: 300 },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '200|no|yes|0|yes|no',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a page that scrolls the viewport as it loads reads back where it went, before the pane takes it, and the viewport reaches as far as what is positioned out of the flow', async () => {
   // the default seams, in a pane of core's, which holds a scroll its extent
   // cannot take yet for its next pass
@@ -31432,6 +31496,45 @@ test('a CSS transition tells the page as it runs, starts, ends and is cut short,
     ],
     doc.logs.join('\n'),
   );
+});
+
+test('a transition and an animation cut short by taking their elements out say how far they had come, with no frame since they began', async (t) => {
+  // a slow runner took one out before the document's next frame, and heard
+  // of a transition cancelled at 0
+  const clock = holdClock(t, animationClock);
+  const doc = await hosted(
+    '<style>@keyframes k { to { opacity: 0 } } p { transition: opacity 100s linear }</style>' +
+      '<p id="a">a</p><p id="b">b</p><p id="on"></p><p id="out"></p><script>' +
+      'var a = document.getElementById("a"), b = document.getElementById("b"), on = [], out = [];' +
+      'var tell = function (id, list) { document.getElementById(id).textContent = list.sort().join("|"); };' +
+      'a.addEventListener("transitionstart", function () { on.push("a"); tell("on", on); });' +
+      'b.addEventListener("animationstart", function () { on.push("b"); tell("on", on); });' +
+      'a.addEventListener("transitioncancel", function (e) { out.push("a " + e.elapsedTime); tell("out", out); });' +
+      'b.addEventListener("animationcancel", function (e) { out.push("b " + e.elapsedTime); tell("out", out); });' +
+      'getComputedStyle(a).opacity; a.style.opacity = "0"; b.style.animation = "k 100s linear";' +
+      '</script>',
+  );
+  for (let i = 0; i < 20 && doc.text('on') !== 'a|b'; i += 1) {
+    await frames(clock, 1);
+  }
+  assert.equal(doc.text('on'), 'a|b', 'both have begun');
+  const began = clock.time;
+  clock.pass(200);
+  doc.run('a.remove(); b.remove();');
+  await settled(doc, 'out', (text) => text.includes('|'));
+  const [a, b] = doc
+    .text('out')
+    .split('|')
+    .map((line) => Number(line.slice(2)) * 1000);
+  for (const [name, ms] of [
+    ['the transition', a],
+    ['the animation', b],
+  ] as const) {
+    assert.ok(
+      ms >= 200 - 0.01 && ms <= began + 200,
+      `${name} had come 200ms and what it ran before: ${doc.text('out')}`,
+    );
+  }
 });
 
 test('a page with nothing listening for CSS events is not taken for one that hears them, as its animations start and end', async () => {
