@@ -199,6 +199,9 @@ interface Parallel {
    *  stretches it to: what it holds under its content is no room it takes
    *  in a column, where the row is taller by being broken. */
   stretched: boolean[];
+  /** In a row of a flex box, the bottom margin of each lane's item: the row
+   *  is as tall as what a break grew the item to and that. */
+  margins?: number[];
 }
 
 /** Where `fill` set a unit of a lane: the columns it starts and ends in,
@@ -830,7 +833,10 @@ function gather(
     }
   };
   // where each item of a grid ends its area, down the strip
-  const areas = gridAreaBottoms(box);
+  const areas = gridAreaSpans(box);
+  // and those a negative margin draws up over the row before theirs, with
+  // where that starts and the first unit of each
+  const drawnUp: [number, number, number][] = [];
   // a fieldset's rendered legend, which is in its border (`placeLegend`)
   const legend = legendsPlaced.any ? LEGEND_PLACE.get(box)?.legend : undefined;
   for (const child of emptyGrid
@@ -876,7 +882,10 @@ function gather(
     // past the row it is in is cut into the columns after as overflow is,
     // and is no part of the row below it (CSS Grid 1, 12; WPT's
     // css-break/grid/grid-item-fragmentation-028)
-    const area = areas?.get(child);
+    const [areaTop, area] = areas?.get(child) ?? [child.y, undefined];
+    if (child.y < areaTop - EPS) {
+      drawnUp.push([into.units.length, areaTop, child.y]);
+    }
     // — one that starts past it, pushed there by a margin, is placed where
     // its margin puts it, and goes on to the column that reaches (WPT's
     // css-break/grid/grid-item-fragmentation-026)
@@ -1147,8 +1156,27 @@ function gather(
     box.style.gridLanes &&
     !lanesAreRows(box.style) &&
     itemsAt.every(([b]) => Math.abs(b.width - itemsAt[0][0].width) < EPS);
+  // an item breaks with its row, wherever a negative margin draws it up to:
+  // the break before the row comes before all of it (WPT's css-break/grid/
+  // grid-item-fragmentation-027)
+  for (const [from, areaTop, y] of drawnUp) {
+    for (let i = from; i < into.units.length; i += 1) {
+      const unit = into.units[i];
+      if (unit.top > y + EPS) break;
+      if (!(unit.bottom > areaTop + EPS)) continue;
+      unit.top = Math.max(unit.top, areaTop);
+      // and is held in the column before by no height of its own there
+      unit.pinned = undefined;
+    }
+  }
   if (laning) laneSets(itemsAt, into, lined || stacked, areas);
   else if (flowing) flowSets(itemsAt, into);
+  // and what a grid's items leave of its rows is room of its height as well
+  for (const room of gridRooms(box, unitsFrom, into)) {
+    clipped(room, clip, stay);
+    if (!first || room.top < first.top - EPS) first = room;
+    if (!last || room.bottom > last.bottom + EPS) last = room;
+  }
   into.after = pending;
   into.avoidAfter = shunning;
   return first && last ? [first, last] : null;
@@ -1182,21 +1210,65 @@ function flexRoom(into: Gathered, from: number, box: Box): Unit | null {
   return lead;
 }
 
-/** Where each item of a grid ends its area down the strip, the end of the
- *  last row it spans: none for a grid lanes container, whose items are
- *  placed down their lanes rather than in rows. */
-function gridAreaBottoms(box: Box): Map<Box, number> | null {
+/** Room for what of a grid's rows its items leave empty down the strip: a
+ *  row with nothing in it, and what is under a short one's items. The grid
+ *  is as tall as its rows, so a break falls in there as in a box with
+ *  nothing in it (CSS Grid 1, 12; WPT's css-break/grid/grid-item-008),
+ *  where the gutters between them are truncated as margins are. */
+function gridRooms(box: Box, from: number, into: Gathered): Unit[] {
+  const tracks = GRID_TRACKS.get(box);
+  if (!tracks || tracks.lanes.stack || rowSubgrid(box)) return [];
+  const covers = into.units
+    .slice(from)
+    .filter((u) => u.bottom > u.top + EPS)
+    .map((u): [number, number] => [u.top, u.bottom]);
+  if (!covers.length) return [];
+  // an item is all of its box: a margin between what it holds is none of
+  // the grid's room, and a break drops it (WPT's css-break/
+  // soft-break-before-margin-001)
+  for (const child of box.children) {
+    if (!flows(child) || child.height <= EPS) continue;
+    covers.push([child.y, child.y + child.height]);
+  }
+  covers.sort((a, b) => a[0] - b[0]);
+  const rooms: Unit[] = [];
+  let i = 0;
+  let reached = -Infinity;
+  for (const track of tracks.lanes.rows) {
+    const end = box.contentY + track[1];
+    let at = Math.max(box.contentY + track[0], reached);
+    while (i < covers.length && covers[i][0] < end - EPS) {
+      if (covers[i][0] > at + EPS) {
+        rooms.push(space(at, covers[i][0], box, into));
+      }
+      reached = Math.max(reached, covers[i][1]);
+      at = Math.max(at, reached);
+      i += 1;
+    }
+    if (end > at + EPS) rooms.push(space(at, end, box, into));
+  }
+  return rooms;
+}
+
+/** Where each item of a grid starts and ends its area down the strip, the
+ *  start of the first row it spans and the end of the last: none for a grid
+ *  lanes container, whose items are placed down their lanes rather than in
+ *  rows. */
+function gridAreaSpans(box: Box): Map<Box, [number, number]> | null {
   const tracks = GRID_TRACKS.get(box);
   if (!tracks || tracks.lanes.stack) return null;
   const { rows, areas, items } = tracks.lanes;
-  let bottoms: Map<Box, number> | null = null;
+  let spans: Map<Box, [number, number]> | null = null;
   for (let i = 0; i < items.length; i += 1) {
     const [, , row, span] = areas[i];
     const track = rows[row + span - 1];
     if (!track) continue;
-    (bottoms ??= new Map()).set(items[i], box.contentY + track[1]);
+    (spans ??= new Map()).set(items[i], [
+      box.contentY + (rows[row] ?? track)[0],
+      box.contentY + track[1],
+    ]);
   }
-  return bottoms;
+  return spans;
 }
 
 /** A unit of a grid item cut at the end of its area: the item is broken as
@@ -1228,9 +1300,9 @@ function laneSets(
   /** Whether the lanes are a column flex box's lines, each the items one
    *  under another across from the same place. */
   lines = false,
-  /** Where each item of a grid ends its area, which its row ends at,
-   *  whatever it overflows it by (`gridAreaBottoms`). */
-  areas: Map<Box, number> | null = null,
+  /** Where each item of a grid starts and ends its area, which its row
+   *  does, whatever it overflows it by (`gridAreaSpans`). */
+  areas: Map<Box, [number, number]> | null = null,
 ): void {
   const items: { box: Box; units: Unit[] }[] = [];
   for (let i = 0; i < made.length; i += 1) {
@@ -1295,7 +1367,11 @@ function laneSets(
     });
     return;
   }
-  items.sort((a, b) => a.box.y - b.box.y);
+  // a grid's item starts its row where its area does, wherever a negative
+  // margin draws it up to
+  const startOf = ({ box }: { box: Box }): number =>
+    Math.max(box.y, areas?.get(box)?.[0] ?? -Infinity);
+  items.sort((a, b) => startOf(a) - startOf(b));
   let row: { box: Box; units: Unit[] }[] = [];
   let bottom = -Infinity;
   const close = (): void => {
@@ -1311,6 +1387,12 @@ function laneSets(
       }
       const lanes: Unit[][] = [];
       const stretched: boolean[] = [];
+      // a grid's row is its track, which no margin grows once it is broken
+      const { parent } = row[0].box;
+      const margins =
+        parent && flexRows(parent)
+          ? row.map((item) => Math.max(0, item.box.marginBottom))
+          : undefined;
       for (const item of row) {
         // a table's cell is as tall as its rows, whatever its own height
         const tall =
@@ -1357,15 +1439,25 @@ function laneSets(
         lanes,
         stretched,
         forces: breaks,
+        margins,
       });
     }
     row = [];
   };
+  // the items of a flex box's line are one row, however far apart their
+  // alignment sets them: all of them where it does not wrap, and where it
+  // does those whose margin boxes are beside one another
+  const holder = items[0]?.box.parent;
+  const inLines = !!holder && flexRows(holder);
+  const oneLine = inLines && holder.style.flexWrap === 'nowrap';
   for (const item of items) {
-    if (row.length && item.box.y >= bottom - EPS) close();
+    if (row.length && !oneLine && startOf(item) >= bottom - EPS) close();
     row.push(item);
-    const end = item.box.y + item.box.height;
-    bottom = Math.max(bottom, Math.min(end, areas?.get(item.box) ?? end));
+    const end =
+      item.box.y +
+      item.box.height +
+      (inLines ? Math.max(0, item.box.marginBottom) : 0);
+    bottom = Math.max(bottom, Math.min(end, areas?.get(item.box)?.[1] ?? end));
   }
   close();
 }
@@ -2297,8 +2389,19 @@ function fill(
       goesOn = false;
       return true;
     }
-    for (const e of ends) {
-      if (e.column === end) reach = Math.max(reach, e.bottom - e.top);
+    for (const [index, e] of ends.entries()) {
+      if (e.column !== end) continue;
+      // with as much of its item's margin as the row has under it, which is
+      // none where the row's end is what the lane itself holds (WPT's
+      // css-break/flexbox/single-line-row-flex-fragmentation-041)
+      const under = Math.min(set.margins?.[index] ?? 0, set.bottom - e.bottom);
+      reach = Math.max(
+        reach,
+        Math.min(
+          e.bottom - e.top + under,
+          Math.max(tall(end), e.bottom - e.top),
+        ),
+      );
     }
     for (const own of placed) {
       for (const [unit, place] of own) {
@@ -5536,6 +5639,13 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       box.parent?.style.gridLanes &&
       (box.style.height !== AUTO || !!box.style.heightSize)
     ) &&
+    // nor an item of a row with a height of its own
+    !(
+      !laned.set.lines &&
+      box.kind !== 'table-cell' &&
+      box.kind !== 'table' &&
+      (box.style.height !== AUTO || !!box.style.heightSize)
+    ) &&
     box.y + box.height >= laned.set.bottom - EPS;
   if (stretched) last = Math.max(last, laned.end);
   if (span && first === last && !gathered.loose.has(box)) {
@@ -5763,7 +5873,13 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
         hung !== undefined && hung > to.room(c) && hung > from
           ? Math.max(to.room(c), Math.min(hung, end))
           : to.room(c);
-      let until = c === last ? end : toRowEnd ? foot : Math.min(end, foot);
+      // a box that goes on in the next column fills this one to its foot,
+      // whatever ended the column: a forced break ends it sooner than what
+      // the box holds came to (WPT's css-break/flexbox/auto-block-size-with-
+      // max-block-size)
+      const goesOn = c < last && to.tops[c + 1] < end - EPS;
+      let until =
+        c === last ? end : toRowEnd || goesOn ? foot : Math.min(end, foot);
       // a box whose last child's bottom margin a break falls in ends at the
       // column's foot, the rest of the margin truncated (`MARGIN_TAILS`)
       const tail = MARGIN_TAILS.get(box);
