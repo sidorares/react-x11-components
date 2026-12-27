@@ -580,8 +580,6 @@ class BuildPool {
       };
       for (let i = 0; i < count; i++) {
         const worker = new Worker(new Url('./build-worker.js', here));
-        // An idle pool must not keep the process alive.
-        worker.unref?.();
         const slot = { worker, busy: 0, style: 0 };
         worker.on('message', (value) => {
           const result = value as BuildResult;
@@ -590,6 +588,9 @@ class BuildPool {
           this._jobs.delete(result.job);
           done?.(result);
         });
+        // An idle pool must not keep the process alive. After the listener:
+        // Node refs a worker again as it is given one.
+        worker.unref?.();
         worker.on('error', () => {
           this.failed = true;
         });

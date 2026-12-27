@@ -50,6 +50,7 @@
 import type { Element } from 'domhandler';
 
 import { Fmp4Reader, initSegment, mediaSegment } from './fmp4.js';
+import { MP3_CODEC, MpegAudioReader, packedStart } from './mpeg-audio.js';
 import type { Fmp4Track, SegmentSample } from './fmp4.js';
 
 /** A segment's longest, in seconds: the playlist's target duration. */
@@ -77,13 +78,18 @@ const MOST_FAILURES = 3;
  *  for a session to start there: a stream's first frame is often a frame or
  *  two in. */
 const START_SLACK = 0.5;
+/** And from its beginning, as `mse.ts`'s `START_GAP` has it play. */
+const START_GAP = 1;
 
 type Kind = 'video' | 'audio';
 
 /** The codecs a feed takes, as RFC 6381 names them: H.264 and AAC, which
  *  the player decodes in HLS's fragmented MP4. */
 const VIDEO_CODEC = /^avc[13](?:\.[0-9a-f]{6}|\.\d+\.\d+)?$/i;
-const AUDIO_CODEC = /^mp4a(?:\.40\.0?(?:2|5|29)|\.40)?$/i;
+const AUDIO_CODEC = /^mp4a\.40\.0?(?:2|5|29)$/i;
+/** Raw MPEG audio (`mpeg-audio.ts`), whose types have no `codecs` parameter
+ *  (its byte stream format, 2). */
+const MPEG_AUDIO = new Set(['audio/mpeg', 'audio/aac']);
 
 /** A MIME type's essence and parameters, quoted values unquoted. */
 function parseType(type: string): {
@@ -116,14 +122,22 @@ function parseType(type: string): {
   return { essence: parts[0].trim().toLowerCase(), params };
 }
 
+/** Whether a buffer of `type` makes its frames' times itself (MSE 3.3's
+ *  generate timestamps flag): one of raw MPEG audio, whose frames have
+ *  none. */
+export function generatesTimes(type: string): boolean {
+  return MPEG_AUDIO.has(parseType(type).essence);
+}
+
 /**
  * Whether a feed takes a `SourceBuffer` of `type`: MP4 whose codecs are all
- * H.264 or AAC, and none at all, which Chrome takes too. Its other
- * parameters — `width`, `bitrate`, YouTube's `decode-to-texture` — are no
- * part of the answer, as they are none of Chrome's.
+ * H.264 or AAC, and none at all, which Chrome takes too, or raw MPEG audio.
+ * Its other parameters — `width`, `bitrate`, YouTube's `decode-to-texture` —
+ * are no part of the answer, as they are none of Chrome's.
  */
 export function feedTakes(type: string): boolean {
   const { essence, params } = parseType(type);
+  if (MPEG_AUDIO.has(essence)) return !params.has('codecs');
   if (essence !== 'video/mp4' && essence !== 'audio/mp4') return false;
   const codecs = params.get('codecs');
   if (codecs === undefined) return true;
@@ -314,6 +328,13 @@ class TrackBuffer {
     } else if (start >= last[0] - fudge && start <= last[1] + fudge) {
       last[0] = Math.min(last[0], start);
       last[1] = Math.max(last[1], end);
+      // a frame that shows before one decoded ahead of it closes what was
+      // between them: a B-frame between its two references
+      const before = ranges[ranges.length - 2];
+      if (before && last[0] <= before[1] + fudge) {
+        before[1] = Math.max(before[1], last[1]);
+        ranges.pop();
+      }
     } else if (start > last[1]) {
       ranges.push([start, end]);
     } else {
@@ -336,6 +357,14 @@ class TrackBuffer {
     }
     this._ranges = out;
     return out;
+  }
+
+  /** Where its last frame to show starts, and where its frames end: what
+   *  MSE's duration change asks (3.15.6). */
+  extent(): { last: number; end: number } {
+    let last = -Infinity;
+    for (const f of this.frames) if (f.pts > last) last = f.pts;
+    return { last, end: this._end };
   }
 
   /** Whether `time` is buffered, and where what it is in ends. */
@@ -372,6 +401,10 @@ export interface AppendParams {
   windowStart: number;
   windowEnd: number;
   time: number;
+  /** MSE's group start timestamp, where a `sequence` buffer was given one
+   *  since its last append: a time, or `'end'` for where its last group
+   *  ended. */
+  group?: number | 'end';
 }
 
 /** What an append came to, as the page's realm reads it. */
@@ -379,10 +412,16 @@ export interface FeedAnswer {
   ranges: [number, number][];
   /** The stream cannot be read any further. */
   failed?: true;
+  /** Part of a media segment is here, which its timestamps cannot be moved
+   *  in the middle of (MSE's append state PARSING_MEDIA_SEGMENT). */
+  parsing?: true;
   /** Its first initialization segment, once it has had one. */
   init?: { width: number; height: number; duration: number | null };
   /** `timestampOffset`, where a `sequence` buffer moved it. */
   offset?: number;
+  /** Where the frames it added end, at most: MSE's group end timestamp,
+   *  which makes a shorter stream longer (3.5.8). */
+  end?: number;
   /** The buffer is too full to take the bytes, and took none of them:
    *  `appendBuffer` throws `QuotaExceededError` (MSE 3.5.10). */
   refused?: true;
@@ -390,15 +429,38 @@ export interface FeedAnswer {
 
 /** A `SourceBuffer`'s bytes and frames. */
 class SourceStore {
-  readonly reader = new Fmp4Reader();
+  reader: Fmp4Reader | MpegAudioReader;
+  /** MSE's generate timestamps flag (`generatesTimes`). */
+  private _generates = false;
   readonly tracks = new Map<Kind, TrackBuffer>();
   /** Which of its kinds each `track_ID` of the last init segment is. */
   private _ids = new Map<number, { kind: Kind; config: Config }>();
   initialized = false;
-  /** Where a `sequence` buffer's next group starts. */
+  /** MSE's group end timestamp, and its group start timestamp where a
+   *  `sequence` buffer has one. */
   private _groupEnd = 0;
+  private _groupStart: number | null = null;
 
-  constructor(readonly feed: Feed) {}
+  constructor(
+    readonly feed: Feed,
+    type: string,
+  ) {
+    this.reader = this._readerOf(type);
+  }
+
+  private _readerOf(type: string): Fmp4Reader | MpegAudioReader {
+    this._generates = generatesTimes(type);
+    return this._generates
+      ? new MpegAudioReader(parseType(type).essence)
+      : new Fmp4Reader();
+  }
+
+  /** MSE 3.5's `changeType`: what is appended next is of `type`, from an
+   *  initialization segment of its own on. */
+  changeType(type: string): void {
+    this.reset();
+    this.reader = this._readerOf(type);
+  }
 
   bytes(): number {
     let n = 0;
@@ -414,6 +476,10 @@ class SourceStore {
       return { ranges: this.ranges(), refused: true };
     }
     let offset = params.offset;
+    const sequence = params.mode === 'sequence';
+    if (params.group !== undefined) {
+      this._groupStart = params.group === 'end' ? this._groupEnd : params.group;
+    }
     for (const item of this.reader.push(bytes)) {
       if ('init' in item) {
         if (!this._initialize(item.init.tracks, item.init.duration, out)) {
@@ -427,28 +493,47 @@ class SourceStore {
       if (!held) continue;
       const buffer = this.tracks.get(held.kind)!;
       const scale = held.config.track.timescale;
-      if (params.mode === 'sequence' && buffer.lastDts === null) {
-        // 3.5.8 step 1.3: a group follows on from where the last ended
-        offset = this._groupEnd - sample.pts / scale;
-        out.offset = offset;
-      }
-      const frame: Frame = {
-        pts: sample.pts / scale + offset,
-        dts: sample.dts / scale + offset,
-        duration: sample.duration / scale,
-        sync: sample.sync,
-        data: sample.data,
-        config: held.config,
+      const at = (): Frame => {
+        if (sequence && this._groupStart !== null) {
+          // 3.5.8 step 1.3: a group starts where it was told to
+          offset = this._groupStart - sample.pts / scale;
+          out.offset = offset;
+          this._groupEnd = this._groupStart;
+          this._groupStart = null;
+          for (const t of this.tracks.values()) t.needKey = true;
+        }
+        return {
+          pts: sample.pts / scale + offset,
+          dts: sample.dts / scale + offset,
+          duration: sample.duration / scale,
+          sync: sample.sync,
+          data: sample.data,
+          config: held.config,
+        };
       };
-      // 3.5.8 step 6: a discontinuity starts every track's group again
+      let frame = at();
+      // 3.5.8 step 6: a discontinuity starts every track's group again, a
+      // `sequence` buffer's where the last ended
       if (
         buffer.lastDts !== null &&
         (frame.dts < buffer.lastDts ||
           frame.dts - buffer.lastDts > 2 * buffer.lastDuration)
       ) {
         for (const t of this.tracks.values()) t.resetGroup();
+        if (sequence) {
+          this._groupStart = this._groupEnd;
+          frame = at();
+        } else {
+          this._groupEnd = frame.pts;
+        }
       }
       const end = frame.pts + frame.duration;
+      if (this._generates) {
+        // the last step, which Chrome takes for a frame the window drops as
+        // well: the next frame goes where this one ends
+        offset = end;
+        out.offset = offset;
+      }
       if (frame.pts < params.windowStart || end > params.windowEnd) {
         buffer.needKey = true;
         continue;
@@ -459,8 +544,10 @@ class SourceStore {
       }
       buffer.add(frame);
       this._groupEnd = Math.max(this._groupEnd, end);
+      out.end = Math.max(out.end ?? 0, end);
     }
     if (this.reader.failed) out.failed = true;
+    if (this.reader.parsing) out.parsing = true;
     out.ranges = this.ranges();
     return out;
   }
@@ -477,7 +564,7 @@ class SourceStore {
       const takes =
         track.kind === 'video'
           ? VIDEO_CODEC.test(track.codec)
-          : AUDIO_CODEC.test(track.codec);
+          : this._generates || AUDIO_CODEC.test(track.codec);
       // an encrypted track, and one of another codec, is none the player
       // is handed anything of
       if (!takes) return false;
@@ -542,13 +629,34 @@ class SourceStore {
     for (const t of this.tracks.values()) t.resetGroup();
   }
 
-  /** A `SourceBuffer`'s `buffered`: what all its tracks have. */
-  ranges(): [number, number][] {
+  /** A `SourceBuffer`'s `buffered` (MSE 3.2): what all its tracks have,
+   *  and once the stream has `ended`, each track's last range as long as
+   *  the longest of them. */
+  ranges(ended = false): [number, number][] {
+    const highest = ended ? this.extent().end : 0;
     let out: [number, number][] | null = null;
     for (const t of this.tracks.values()) {
-      out = out ? intersect(out, t.ranges()) : t.ranges().slice();
+      let ranges = t.ranges();
+      const last = ranges[ranges.length - 1];
+      if (ended && last && last[1] < highest) {
+        ranges = [...ranges.slice(0, -1), [last[0], highest]];
+      }
+      out = out ? intersect(out, ranges) : ranges.slice();
     }
     return out ?? [];
+  }
+
+  /** Its tracks' furthest: the last frame to show, and where the last
+   *  ends. */
+  extent(): { last: number; end: number } {
+    let last = -Infinity;
+    let end = -Infinity;
+    for (const t of this.tracks.values()) {
+      const of = t.extent();
+      last = Math.max(last, of.last);
+      end = Math.max(end, of.end);
+    }
+    return { last, end };
   }
 }
 
@@ -648,6 +756,10 @@ class Session {
 
 /** What a feed needs of the host. */
 export interface FeedSeams {
+  /** Whether there is a player to hand anything to: with none, what a page
+   *  appends is kept for its `buffered` and its own clock, and no stream of
+   *  it is made. */
+  plays(): boolean;
   /** What the element's player is to play, or null for nothing any more,
    *  and where in it, in seconds, it is to start. */
   show(element: Element, url: string | null, at?: number): void;
@@ -690,6 +802,7 @@ export class Feed {
   private _ended = false;
   private _origin: Promise<string> | null = null;
   private _failures: number[] = [];
+  private readonly _plays: boolean;
   disposed = false;
 
   constructor(
@@ -701,6 +814,7 @@ export class Feed {
     time: number,
   ) {
     this._want = time;
+    this._plays = this._seams.plays();
   }
 
   /** The config a track's frames are appended under: one the feed had, if
@@ -744,7 +858,7 @@ export class Feed {
   /** What the page appended or removed: a session started where one is
    *  owed, and what follows on listed. */
   changed(): void {
-    if (this.disposed || !this._ready()) return;
+    if (this.disposed || !this._plays || !this._ready()) return;
     if (this._want !== null) this._start(this._want);
     const s = this._session;
     if (!s || s.ended) return;
@@ -793,6 +907,7 @@ export class Feed {
   private _start(time: number): void {
     const video = this._track('video');
     const audio = this._track('audio');
+    const slack = time < 0.0005 ? START_GAP : START_SLACK;
     let origin: number;
     let decodeOrigin: number;
     if (video) {
@@ -808,7 +923,7 @@ export class Feed {
         }
         if (
           f.pts > time &&
-          f.pts <= time + START_SLACK &&
+          f.pts <= time + slack &&
           (at < 0 || f.pts < frames[at].pts)
         ) {
           at = i;
@@ -827,8 +942,7 @@ export class Feed {
       const f =
         audio.frames.find(
           (g) => g.pts <= time + 0.0005 && time < g.pts + g.duration,
-        ) ??
-        audio.frames.find((g) => g.pts > time && g.pts <= time + START_SLACK);
+        ) ?? audio.frames.find((g) => g.pts > time && g.pts <= time + slack);
       if (!f) return;
       origin = f.pts;
       decodeOrigin = f.pts;
@@ -1124,6 +1238,20 @@ export class Feed {
         body: [initSegment(config.track)],
       };
     }
+    m = /^a(\d+)\.mp3$/.exec(name);
+    if (m) {
+      const seg = s.segments[Number(m[1])];
+      const frames = seg?.audio?.frames;
+      if (!frames) return { status: seg ? 410 : 404 };
+      return {
+        status: 200,
+        type: 'audio/mpeg',
+        body: [
+          packedStart(Math.max(0, frames[0].pts - s.origin)),
+          ...frames.map((f) => f.data),
+        ],
+      };
+    }
     m = /^([va])(\d+)\.m4s$/.exec(name);
     if (m) {
       const seg = s.segments[Number(m[2])];
@@ -1229,14 +1357,18 @@ export class Feed {
     }
     s.segments.slice(0, count).forEach((seg, i) => {
       const part = kind === 'video' ? seg.video : seg.audio;
+      const packed = part?.config.track.codec === MP3_CODEC;
       if (!part) {
         // nothing of this kind in this span: a gap the player passes over
         lines.push('#EXT-X-GAP');
-      } else if (part.config.id !== map) {
+      } else if (!packed && part.config.id !== map) {
         map = part.config.id;
         lines.push(`#EXT-X-MAP:URI="${letter}i${map}.mp4"`);
       }
-      lines.push(`#EXTINF:${seg.duration.toFixed(6)},`, `${letter}${i}.m4s`);
+      lines.push(
+        `#EXTINF:${seg.duration.toFixed(6)},`,
+        `${letter}${i}.${packed ? 'mp3' : 'm4s'}`,
+      );
     });
     if (s.ended && count === s.segments.length) lines.push('#EXT-X-ENDLIST');
     lines.push('');
@@ -1297,14 +1429,20 @@ export class Feeds {
   /** A `SourceBuffer` for the element whose source the page set as
    *  `pageSrc`, by the id it is to be known by; `time` is where its clock
    *  is. */
-  open(id: number, element: Element, pageSrc: string, time: number): void {
+  open(
+    id: number,
+    element: Element,
+    pageSrc: string,
+    time: number,
+    type: string,
+  ): void {
     let feed = this._feeds.get(element);
     if (!feed || feed.disposed || feed.pageSrc !== pageSrc) {
       feed?.dispose();
       feed = new Feed(element, pageSrc, this._seams, time);
       this._feeds.set(element, feed);
     }
-    const store = new SourceStore(feed);
+    const store = new SourceStore(feed, type);
     feed.stores.add(store);
     this._stores.set(id, store);
   }
@@ -1330,9 +1468,26 @@ export class Feeds {
     return out;
   }
 
+  /** What a buffer holds, as it reads with its stream `ended` or not, and
+   *  its tracks' furthest, where there is any (`SourceStore.extent`). */
+  measure(
+    id: number,
+    ended: boolean,
+  ): { ranges: [number, number][]; last?: number; end?: number } {
+    const store = this._stores.get(id);
+    if (!store) return { ranges: [] };
+    const { last, end } = store.extent();
+    const ranges = store.ranges(ended);
+    return Number.isFinite(end) ? { ranges, last, end } : { ranges };
+  }
+
   /** `abort()`, and `changeType()` to a type a feed takes. */
   reset(id: number): void {
     this._stores.get(id)?.reset();
+  }
+
+  changeType(id: number, type: string): void {
+    this._stores.get(id)?.changeType(type);
   }
 
   end(id: number): void {
