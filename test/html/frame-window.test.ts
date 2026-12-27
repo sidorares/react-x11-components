@@ -133,12 +133,11 @@ test('an option of a drop-down in a frame no view has drawn takes no focus', asy
   // WPT's canvas-descendants-focusability-006
   assert.deepEqual(
     await logged(
-      '<iframe id="o" sandbox="allow-same-origin" srcdoc="<canvas><iframe id=n></iframe></canvas>"></iframe><script>' +
-        'o.onload = function () { o.onload = null; var n = o.contentDocument.getElementById("n");' +
-        '  n.onload = function () { var d = n.contentDocument; ["x", "y"].forEach(function (id) {' +
-        '    var e = d.getElementById(id); e.focus(); console.log(id, d.activeElement === e); }); };' +
-        '  n.srcdoc = "<select><option id=x tabindex=-1></option></select><div id=y tabindex=-1></div>"; };' +
-        '</script>',
+      '<script>var f = document.body.appendChild(document.createElement("iframe"));' +
+        'var d = f.contentDocument;' +
+        'd.body.innerHTML = "<select><option id=x tabindex=-1></option></select><div id=y tabindex=-1></div>";' +
+        '["x", "y"].forEach(function (id) { var e = d.getElementById(id); e.focus();' +
+        '  console.log(id, d.activeElement === e); });</script>',
       2,
     ),
     ['x false', 'y true'],

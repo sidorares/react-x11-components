@@ -9079,7 +9079,8 @@ closes a way out a DOM binding opens by accident:
   `follow` answers true wherever the document has flags, so no caller takes
   its false for leave to open a tab. **A document with no runner has its
   window opened for it**: a frame's by the page's runner (`openFor`, from
-  `send` in `frames.ts`), and a top-level one's through `openWindowApart`, the
+  `send` in `frames.ts`, and from `followSandboxed` for a link a script
+  clicks there, which is the page's realm's to follow), and a top-level one's through `openWindowApart`, the
   engine loaded for it (`heldByFlags`, `ScriptProps.openApart`). **With scripts
   off, a document's own `<Html>` holds its links** (`_linksAlone`, from
   `<Html headers>`), and nothing else, since a frame's view has no `scripts`
