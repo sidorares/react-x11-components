@@ -4281,8 +4281,7 @@ function layoutInlineContent(
             // among a line's content, where it is placed beside the lines
             // and goes on with them, not pushed on its own (WPT's
             // css-break/float-010)
-            placeFloat(child, floats, y, contentLeft, contentWidth, ctx, false);
-
+            placeFloat(child, floats, y, contentLeft, contentWidth, ctx, false),
         }
       : undefined,
     // the lines the clamp leaves, where it cuts rather than counts
