@@ -4687,3 +4687,56 @@ metric(
     );
   },
 );
+
+metric('a justified line shares its room out after its last tab', async () => {
+  // CSS Text 3, 7.3 (WPT's text-align-justify-tabs-*): what is before a
+  // tab was spaced too, and moved what the tab sets to a stop
+  const text = 'a b\tc d\te f';
+  const p = (id: string, body: string, style = '') =>
+    `<p id="${id}" style="margin:0;font:20px monospace;white-space:pre-wrap;width:400px;${style}">${body}</p>`;
+  const { node } = await render(
+    p('plain', text) +
+      p('one', text, 'text-align-last:justify') +
+      // a piece at a time, where an inline box has an edge
+      p(
+        'pieces',
+        text.replace('c d', '<b style="font-weight:400;padding:0 1px">c d</b>'),
+        'text-align-last:justify',
+      ) +
+      p(
+        'same',
+        text.replace('c d', '<b style="font-weight:400;padding:0 1px">c d</b>'),
+      ),
+    600,
+  );
+  const el = view(node);
+  const inkOf = (id: string): number[] => {
+    const start = boxOf(el, id).x;
+    const at: number[] = [];
+    for (const t of linesOf(el, id)[0].texts) {
+      const line = t.layout.lines[t.layoutLine] as unknown as {
+        runs: { start: number; x: number; width: number; text?: string }[];
+      };
+      for (const run of line.runs) {
+        const piece = el
+          .textContent()
+          .slice(t.textStart, t.textEnd)
+          .slice(run.start - t.layout.lines[t.layoutLine].start);
+        if (/^[a-f]/.test(piece)) at.push(t.drawX + run.x - start);
+      }
+    }
+    return at;
+  };
+  for (const [id, as] of [
+    ['one', 'plain'],
+    ['pieces', 'same'],
+  ]) {
+    const got = inkOf(id);
+    const want = inkOf(as);
+    // what starts at a stop is at it still, and the last letter alone moves
+    assert.ok(Math.abs(got[1] - want[1]) < 0.5, `${id}: ${got} for ${want}`);
+    assert.ok(Math.abs(got[2] - want[2]) < 0.5, `${id}: ${got} for ${want}`);
+    const [line] = linesOf(el, id);
+    assert.ok(Math.abs(line.width - 400) < 1, `${id} fills: ${line.width}`);
+  }
+});

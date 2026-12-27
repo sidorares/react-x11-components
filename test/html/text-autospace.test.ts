@@ -149,7 +149,10 @@ metric(
     assert.ok(Math.abs(width('keeps') - width('off') - 5) < 0.5);
     // the word before it whole, in one run
     const [line] = linesOf(el, 'word');
-    const runs = line.texts[0].layout.lines[line.texts[0].layoutLine].runs;
+    const [laid] = line.texts;
+    const { runs } = laid.layout.lines[laid.layoutLine] as unknown as {
+      runs: { start: number; end: number }[];
+    };
     assert.equal(runs[0].end - runs[0].start, 2);
     // and what a reader copies has none of it
     assert.ok(!/\u56fd /.test(el.textContent()));

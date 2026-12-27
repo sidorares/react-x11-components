@@ -4593,8 +4593,12 @@ function layoutOwnBreaks(
     const x = xs.get(at);
     if (x !== undefined) return x;
     offsets ??= codeUnitOffsets(text);
-    const { x: caret } = one.caretPosition(codePointAtOffset(offsets, at));
-    return rtl ? -caret : caret;
+    const caret = one.caretPosition(codePointAtOffset(offsets, at));
+    if (!rtl) return caret.x;
+    // which counts in where its line is, as a run's place does not
+    let line = one.lines[0];
+    for (const l of one.lines) if (l.start <= at) line = l;
+    return line.x - caret.x;
   };
   // the white space a line ends on hangs past it, but for the spaces
   // `break-spaces` keeps, which take room
@@ -4663,18 +4667,21 @@ function layoutOwnBreaks(
     // letters that join stay joined where a line breaks between them (CSS
     // Text 3, 5.6): a joiner at each end, no text of the document's
     const joined = [joinsAt(text, from), joinsAt(text, to)];
-    if (joined[0]) spans.add(0, 1);
     let piece = 0;
+    let done = 0;
     for (let k = 0; k < items.length; k += 1) {
       const start = starts[k];
       const end = start + runs[k].text.length;
       if (end <= from || start >= to) continue;
       const lo = Math.max(start, from);
+      const hi = Math.min(end, to);
+      if (joined[0] && !piece) spans.add(items[k].start + (lo - start), 1);
       spans.add(
         items[k].start + (lo - start),
-        Math.min(end, to) - lo,
+        hi - lo,
         items[k].control ? null : items[k].box,
       );
+      done = items[k].start + (hi - start);
       // the spaces `break-spaces` keeps as no-break spaces, which an
       // engine measures, aligns and never hangs (`layoutBreakSpaces`)
       if (rules[k].breakSpaces) own[piece] = keptRun(own[piece]);
@@ -4684,7 +4691,7 @@ function layoutOwnBreaks(
     if (joined[1]) {
       const end = own.length - 1;
       own[end] = { ...own[end], text: own[end].text + '\u200d' };
-      spans.add(0, 1);
+      spans.add(done, 1);
     }
     // a layout of its own, as a `break-spaces` line is
     let layout = fonts.layout(own, base, {
@@ -8275,9 +8282,11 @@ function collect(
         );
         // shaping is broken across a margin, a border or a padding (CSS
         // Text 3, 7.3), and the engine shapes a word that runs across spans
-        // shaped alike as one. At both of the box's sides, the one with no
-        // edge among them, as the engine takes it
-        if (start !== 0 || end !== 0) shapeBoxApart(out, from);
+        // shaped alike as one. At the side that has one alone: the other
+        // joins what is beside it (WPT's boundary-shaping-003)
+        if (start !== 0 || end !== 0) {
+          shapeBoxApart(out, from, start !== 0, end !== 0);
+        }
         if (controls) {
           pushControls(out, controls[1], child, child.subtreeTextEnd, inner);
         }
@@ -8297,11 +8306,16 @@ function collect(
 }
 
 /** The text of an inline box that has edges, `items` from `from` on, shaped
- *  apart from what is before the box and after it, and not from itself:
+ *  apart from what is before the box, after it or both, and not from itself:
  *  two text nodes in it, or a text and a `<b>`'s, kern and join as one text
  *  does (WPT's block-in-inline-remove-002, where a script took out what was
  *  between them). */
-function shapeBoxApart(items: readonly Item[], from: number): void {
+function shapeBoxApart(
+  items: readonly Item[],
+  from: number,
+  before: boolean,
+  after: boolean,
+): void {
   let first: DocumentRun | null = null;
   let last: DocumentRun | null = null;
   for (let i = from; i < items.length; i += 1) {
@@ -8312,10 +8326,14 @@ function shapeBoxApart(items: readonly Item[], from: number): void {
   }
   if (!first || !last) return;
   // of a box in this one that is apart already, the side it lacks
-  const side = first.shapeApart;
-  first.shapeApart = side && side !== 'before' ? true : 'before';
-  const other = last.shapeApart;
-  last.shapeApart = other && other !== 'after' ? true : 'after';
+  if (before) {
+    const side = first.shapeApart;
+    first.shapeApart = side && side !== 'before' ? true : 'before';
+  }
+  if (after) {
+    const side = last.shapeApart;
+    last.shapeApart = side && side !== 'after' ? true : 'after';
+  }
 }
 
 /** What each ruby column was last made to hang over beside it, and the
@@ -10186,7 +10204,8 @@ function setTabs(
         ...tabRun,
         text: spaceIn(item.box),
         letterSpacing: (tabRun.letterSpacing ?? 0) + (extra.get(at + p) ?? 0),
-      });
+        tab: true,
+      } as TabRun);
       done = p + 1;
     }
     if (done < text.length) {
@@ -14333,7 +14352,7 @@ function justifiedRuns(
     const spaces: number[] = [];
     const at = sharesIn(
       text,
-      line.start,
+      Math.max(line.start, afterTabs(runs, line.start, end)),
       end,
       { shared: true, owed: false },
       between,
@@ -14543,7 +14562,20 @@ function justifyLine(open: OpenLine, free: number, how: LineJustify): number {
   const ahead = new Map<number, number>();
   const state: Sharing = { shared: true, owed: false };
   let count = 0;
-  for (let i = 0; i < order.length; i += 1) {
+  // the text that holds the line's last tab, and the place after it
+  let tabbed = order.length - 1;
+  let tabEnd = -1;
+  for (; tabbed >= 0; tabbed -= 1) {
+    const placed = order[tabbed];
+    if (placed.kind !== 'text') continue;
+    const { layout, layoutLine } = placed.item;
+    const kept = LAYOUT_RUNS.get(layout);
+    const line = layout.lines[layoutLine];
+    if (!line || !kept?.length || typeof kept[0] === 'number') continue;
+    tabEnd = afterTabs(kept as TextRun[], line.start, line.end);
+    if (tabEnd >= 0) break;
+  }
+  for (let i = Math.max(0, tabbed); i < order.length; i += 1) {
     const placed = order[i];
     if (placed.kind === 'atomic') {
       if (state.owed) {
@@ -14574,7 +14606,7 @@ function justifyLine(open: OpenLine, free: number, how: LineJustify): number {
     const none = unjustifiedIn(runs);
     const { before, shares } = sharesIn(
       all,
-      line.start,
+      i === tabbed ? tabEnd : line.start,
       to,
       state,
       how.between,
@@ -14636,6 +14668,30 @@ function justifyLine(open: OpenLine, free: number, how: LineJustify): number {
  *  whose spaces take no share. No engine reads it. */
 type UnjustifiedRun = DocumentRun & { unjustified?: true };
 
+/** A preserved tab, laid out as a space spaced out to its stop
+ *  (`setTabs`). No engine reads it. */
+type TabRun = DocumentRun & { tab?: true };
+
+/**
+ * Where the room a justified line leaves starts to be shared out: after the
+ * last of its tabs from `start` to `end`, so that what is set to a stop
+ * stays at it (CSS Text 3, 7.3), or -1 where it has none.
+ */
+function afterTabs(
+  runs: readonly TextRun[],
+  start: number,
+  end: number,
+): number {
+  let out = -1;
+  let at = 0;
+  for (const run of runs) {
+    if (at >= end) break;
+    if ((run as TabRun).tab && at >= start) out = at + run.text.length;
+    at += run.text.length;
+  }
+  return out;
+}
+
 /** The offsets of the spaces in those of a paragraph's runs; null where it
  *  has none. */
 function unjustifiedIn(runs: readonly TextRun[]): Set<number> | null {
@@ -14690,6 +14746,7 @@ function engineShares(
   return runs.every(
     (run) =>
       !(run as UnjustifiedRun).unjustified &&
+      !(run as TabRun).tab &&
       (between === its || !IDEOGRAPHIC.test(run.text)),
   );
 }
@@ -14843,7 +14900,7 @@ export function blockIndents(
 
 const NO_INDENTS = { first: 0, forced: 0, soft: 0 };
 
-function indentOf(style: ComputedStyle, width: number): number {
+export function indentOf(style: ComputedStyle, width: number): number {
   const indent = style.textIndent;
   if (typeof indent === 'number') return indent;
   if (indent === 'auto') return 0;

@@ -7718,7 +7718,7 @@ class Builder {
         ws === 'pre-line'
           ? data.replace(/[ \t]+/g, ' ').replace(/ *\n */g, '\n')
           : COLLAPSIBLE.test(data)
-            ? collapseWhiteSpace(data)
+            ? collapseWhiteSpace(data, owner)
             : data;
       // A space at the start of a line goes, and so does one after another
       // space, across element boundaries (CSS 2.1 16.6.1): `<p>\n  Hi` has
@@ -9913,23 +9913,62 @@ const BLANK = /^[ \t\n\r\f]*$/;
  * a zero width space is beside it, and where the characters either side of
  * it are both full-width, wide or half-width and neither is Hangul — a line
  * break in the source between two Chinese or Japanese characters is no
- * space between them. Next to the start or the end of the text the
- * character there is not known, and the run is a space.
+ * space between them. In Chinese, Japanese and Yi one beside a punctuation
+ * mark of those widths goes whatever is on its other side, which sets the
+ * two apart itself, as Firefox has it. A character nothing is drawn for, a
+ * variation selector, is no character either side. Next to the start or the
+ * end of the text the character there is not known, and the run is a space.
  */
-function collapseWhiteSpace(data: string): string {
+function collapseWhiteSpace(data: string, owner: Element | null): string {
   // most text holds nothing that could take a segment break away
   if (!MAY_JOIN.test(data)) return data.replace(/[\t\n\r\f ]+/g, ' ');
   return data.replace(/[\t\n\r\f ]+/g, (run, at: number) => {
     if (!/[\n\r]/.test(run)) return ' ';
-    const before = data.codePointAt(
-      at - 1 - (isLowSurrogate(data, at - 1) ? 1 : 0),
-    );
-    const after = data.codePointAt(at + run.length);
+    const before = drawnBefore(data, at);
+    const after = drawnFrom(data, at + run.length);
     if (before === undefined || after === undefined) return ' ';
     if (before === 0x200b || after === 0x200b) return '';
-    return removesSegmentBreak(before) && removesSegmentBreak(after) ? '' : ' ';
+    const first = removesSegmentBreak(before);
+    const last = removesSegmentBreak(after);
+    if (first && last) return '';
+    return ((first && isPunctuation(before) && !isHangul(after)) ||
+      (last && isPunctuation(after) && !isHangul(before))) &&
+      owner &&
+      EAST_ASIAN_LANGUAGE.test(languageOf(owner))
+      ? ''
+      : ' ';
   });
 }
+
+/** The character before a place in a text, past what draws nothing but a
+ *  zero width space; undefined where there is none. */
+function drawnBefore(text: string, at: number): number | undefined {
+  for (let end = at; end > 0;) {
+    const start = end - 1 - (isLowSurrogate(text, end - 1) ? 1 : 0);
+    const cp = text.codePointAt(start)!;
+    if (cp === 0x200b || !IGNORABLE.test(String.fromCodePoint(cp))) return cp;
+    end = start;
+  }
+  return undefined;
+}
+
+/** And the one from it. */
+function drawnFrom(text: string, at: number): number | undefined {
+  for (let start = at; start < text.length;) {
+    const cp = text.codePointAt(start)!;
+    const ch = String.fromCodePoint(cp);
+    if (cp === 0x200b || !IGNORABLE.test(ch)) return cp;
+    start += ch.length;
+  }
+  return undefined;
+}
+
+const IGNORABLE = /\p{Default_Ignorable_Code_Point}/u;
+/** A punctuation mark, and the full-width tilde, which is written as one. */
+const isPunctuation = (cp: number): boolean =>
+  /[\p{P}\uff5e]/u.test(String.fromCodePoint(cp));
+const isHangul = (cp: number): boolean => HANGUL.test(String.fromCodePoint(cp));
+const EAST_ASIAN_LANGUAGE = /^(?:zh|ja|ii)(?:-|$)/i;
 
 function isLowSurrogate(text: string, at: number): boolean {
   const c = text.charCodeAt(at);

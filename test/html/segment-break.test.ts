@@ -65,3 +65,33 @@ test('a segment break after a zero width space goes, whatever inline boxes are b
     );
   }
 });
+
+test('a segment break beside a wide punctuation mark goes in Chinese and Japanese, and a variation selector is no character beside one', async () => {
+  // WPT's css-text/line-breaking/segment-break-transformation-punctuation-*
+  // and -ignorable-1
+  const { node } = await render(
+    '<p lang="ja">\u5834\u5408\u3001\nEdge</p>' +
+      '<p lang="zh-Hant">ab\n\uff08\u4e2d</p>' +
+      '<p lang="ja">5E\n\uff5e\nFF</p>' +
+      '<p lang="ja">\u845b\u{e0100}\n\u845b\ufe00\n\u845b</p>' +
+      // not in another language, nor beside a letter, nor Hangul
+      '<p lang="en">\u5834\u3001\ncd</p>' +
+      '<p lang="ja">\u5834\u5408\nef</p>' +
+      '<p lang="ja">\u3002\n\ud14c</p>',
+  );
+  const text = view(node).textContent();
+  for (const want of [
+    '\u5834\u5408\u3001Edge',
+    'ab\uff08\u4e2d',
+    '5E\uff5eFF',
+    '\u845b\u{e0100}\u845b\ufe00\u845b',
+    '\u5834\u3001 cd',
+    '\u5834\u5408 ef',
+    '\u3002 \ud14c',
+  ]) {
+    assert.ok(
+      text.includes(want),
+      `${JSON.stringify(want)} in ${JSON.stringify(text)}`,
+    );
+  }
+});

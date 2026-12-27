@@ -28098,6 +28098,15 @@ for (const scale of [1, 2]) {
         drawn.left >= at - 1 && drawn.right <= at + 2 * scale,
         `inside the padding, at ${at}: ${drawn.left}..${drawn.right}`,
       );
+      // and past an indent, which what is typed there starts after (WPT's
+      // text-indent-caret-001)
+      doc.run('ed.style.textIndent = "50px"');
+      await settle();
+      const indented = await pixelsOfColour(doc, region, [0, 0, 255]);
+      assert.ok(
+        Math.abs(indented.left - drawn.left - 50 * scale) <= 1,
+        `indented: ${drawn.left} to ${indented.left}`,
+      );
     },
   );
 }
