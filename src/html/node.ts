@@ -26650,6 +26650,9 @@ export class HtmlViewNode extends Node {
         ...(a.run.pageCancelled ? { cancelled: true } : null),
         currentTime:
           a.run.hold ?? (a.run.trig?.rate ?? 1) * (now - a.run.start),
+        // and when it began, which says its start is the one it had: not of
+        // one a trigger plays, which may play it back from there
+        ...(a.run.hold === null && !a.run.trig ? { began: a.run.start } : null),
         // on a scroll's, where the scroll has it
         ...(timeline.kind === 'scroll' || timeline.kind === 'view'
           ? {
@@ -32074,6 +32077,8 @@ export interface CssAnimationInfo {
    *  `getAnimations()` lists no longer. */
   cancelled?: boolean;
   currentTime: number;
+  /** When it began, on the clock its run is on, where it plays. */
+  began?: number;
   /** On a scroll's timeline, where its time is, in percentages of the
    *  timeline: its time as last sampled, null where its timeline was
    *  inactive; the start time a page set, null while it is aligned to its

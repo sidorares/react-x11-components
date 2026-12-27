@@ -10286,6 +10286,9 @@ export function installDom(
     _on: Any = null;
     _onPseudo: string | null = null;
     _made: Any = null;
+    /** When its run began, on the cascade's clock, as it was last brought
+     *  to it (`applyCss`): the same, its start time is too. */
+    _began: number | undefined = undefined;
     /** While a page gives it an effect. */
     _effectSet = false;
     /** What of its effect the cascade was last told (`_tellEffect`). */
@@ -10805,7 +10808,9 @@ export function installDom(
     }
   };
   /** How far apart a run's start is, as the cascade says it from its last
-   *  style and as its object holds it, where both are the one start. */
+   *  style and as its object holds it, where both are the one start: of a
+   *  run whose start moved since, as a page's seek moves it, which its
+   *  object did itself. */
   const SAME_START_MS = 50;
   const applyCssInfo = (a: Any, info: Any): void => {
     // an effect the page gave it has a timing of its own
@@ -10936,9 +10941,14 @@ export function installDom(
       // the cascade's time is its last style's, and worked out from that
       // it moved by as long as that was ago
       const start = a._timeline._time() - info.currentTime;
-      if (a._start === null || Math.abs(a._start - start) > SAME_START_MS) {
+      const same = info.began !== undefined && info.began === a._began;
+      if (
+        a._start === null ||
+        (!same && Math.abs(a._start - start) > SAME_START_MS)
+      ) {
         a._start = start;
       }
+      a._began = info.began;
       // one that had finished and has more to run now is under way again
       if (a._finishedDone) a._updateFinished(false, false);
     }

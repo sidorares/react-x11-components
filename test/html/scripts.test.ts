@@ -31202,16 +31202,13 @@ test("getAnimations() lists what a ::marker and a ::backdrop run, and a list ite
       'l.className = "m"; list(l);' +
       'getComputedStyle(l).color; l.className = "m n"; list(l);' +
       'd.showModal(); list(d); d.close(); list(d);' +
-      'var told = 0; l.addEventListener("transitioncancel", function (e) { told += e.pseudoElement === "::marker" ? 1 : 10; });' +
-      'requestAnimationFrame(function () { requestAnimationFrame(function () {' +
-      '  l.style.display = "block"; list(l);' +
-      '  (function wait(n) { if (n && !told) return requestAnimationFrame(function () { wait(n - 1); });' +
-      '    said.push(told); document.getElementById("out").textContent = said.join(" "); })(120); }); });' +
+      'l.addEventListener("transitioncancel", function (e) { said.push(e.pseudoElement); document.getElementById("out").textContent = said.join(" "); });' +
+      'requestAnimationFrame(function () { requestAnimationFrame(function () { l.style.display = "block"; list(l); }); });' +
       '</script>',
   );
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
-    '::markerk ::markercolor,::markerk ::backdropk none none 1',
+    '::markerk ::markercolor,::markerk ::backdropk none none ::marker',
     doc.logs.join('\n'),
   );
 });
@@ -32471,7 +32468,7 @@ test("a CSS animation's start time stands as a style changes its duration", asyn
       'a.ready.then(function () {' +
       '  var was = a.startTime;' +
       '  requestAnimationFrame(function () { requestAnimationFrame(function () {' +
-      '    var until = performance.now() + 12; while (performance.now() < until);' +
+      '    var until = performance.now() + 80; while (performance.now() < until);' +
       '    t.style.animationDuration = "200s";' +
       '    said.push(t.getAnimations()[0] === a, a.startTime === was, a.effect.getTiming().duration);' +
       '    document.getElementById("out").textContent = said.join(" "); }); });' +
