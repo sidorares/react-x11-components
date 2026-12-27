@@ -1103,6 +1103,74 @@ export type ContentSize =
   | 'stretch'
   | { fit: Len };
 
+/** `alignment-baseline`'s keywords (CSS Inline 3, 4.2.1). */
+export type AlignmentBaseline =
+  | 'baseline'
+  | 'text-bottom'
+  | 'alphabetic'
+  | 'ideographic'
+  | 'middle'
+  | 'central'
+  | 'mathematical'
+  | 'hanging'
+  | 'text-top';
+/** `baseline-shift` as it computes (CSS Inline 3, 4.2.2). */
+export type BaselineShift =
+  'sub' | 'super' | 'top' | 'center' | 'bottom' | number | Pct;
+
+const ALIGNMENT_BASELINES: ReadonlySet<string> = new Set([
+  'baseline',
+  'text-bottom',
+  'alphabetic',
+  'ideographic',
+  'middle',
+  'central',
+  'mathematical',
+  'hanging',
+  'text-top',
+]);
+const isAlignmentBaseline = (v: string): v is AlignmentBaseline =>
+  ALIGNMENT_BASELINES.has(v);
+
+/** A `baseline-shift`, or null for what is none. SVG 1.1's `baseline` is a
+ *  shift of nothing. */
+function baselineShiftOf(
+  value: string,
+  ctx: UnitContext,
+): BaselineShift | null {
+  const v = value.trim().toLowerCase();
+  switch (v) {
+    case 'sub':
+    case 'super':
+    case 'top':
+    case 'center':
+    case 'bottom':
+      return v;
+    case 'baseline':
+      return 0;
+  }
+  const len = parseLength(value, ctx);
+  return len === AUTO ? null : len;
+}
+
+/** Whether a box sits on its parent's baseline by its own and no more:
+ *  `vertical-align: baseline`. */
+export function onBaseline(style: ComputedStyle): boolean {
+  return style.alignmentBaseline === 'baseline' && style.baselineShift === 0;
+}
+
+/** The line box's edge, or its middle, that a `baseline-shift` sets a box
+ *  against, and what is in it with it; null for one raised from its parent's
+ *  baseline. */
+export function lineEdgeOf(
+  style: ComputedStyle,
+): 'top' | 'center' | 'bottom' | null {
+  const shift = style.baselineShift;
+  return shift === 'top' || shift === 'bottom' || shift === 'center'
+    ? shift
+    : null;
+}
+
 export interface ComputedStyle {
   // --- inherited ------------------------------------------------------------
   color: string;
@@ -1863,19 +1931,14 @@ export interface ComputedStyle {
    *  (`AnimationTimeline.transition`). */
   transitions: Transitions;
   zIndex: number | 'auto';
-  /** A keyword, a length to raise the box by, or a percentage of its own
-   *  line height. */
-  verticalAlign:
-    | 'baseline'
-    | 'top'
-    | 'middle'
-    | 'bottom'
-    | 'sub'
-    | 'super'
-    | 'text-top'
-    | 'text-bottom'
-    | number
-    | Pct;
+  /** `alignment-baseline`: which baseline of the box goes on the same one of
+   *  its parent's. With `baselineShift` and `baseline-source`, a longhand of
+   *  `vertical-align` (CSS Inline 3, 4.2). */
+  alignmentBaseline: AlignmentBaseline;
+  /** `baseline-shift`: how far the box is raised from there, as a length or
+   *  a percentage of its own line height, or the edge or the middle of the
+   *  line box it is set against instead. */
+  baselineShift: BaselineShift;
 
   width: Len;
   height: Len;
@@ -2805,7 +2868,8 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     triggerScope: 'none',
     transitions: NO_TRANSITIONS,
     zIndex: AUTO,
-    verticalAlign: 'baseline',
+    alignmentBaseline: 'baseline',
+    baselineShift: 0,
 
     width: AUTO,
     height: AUTO,
@@ -5194,29 +5258,42 @@ export function applyDeclaration(
       }
       return;
     }
-    case 'vertical-align': {
+    case 'alignment-baseline': {
       const v = value.toLowerCase();
-      if (
-        v === 'baseline' ||
-        v === 'top' ||
-        v === 'middle' ||
-        v === 'bottom' ||
-        v === 'sub' ||
-        v === 'super' ||
-        v === 'text-top' ||
-        v === 'text-bottom'
-      ) {
-        style.verticalAlign = v;
-      } else {
-        // a percentage is of the element's own line height, which layout
-        // knows
-        const len = parseLength(value, ctx);
-        if (len !== null && len !== AUTO) style.verticalAlign = len;
-        else return;
+      if (isAlignmentBaseline(v)) style.alignmentBaseline = v;
+      return;
+    }
+    case 'baseline-shift': {
+      const shift = baselineShiftOf(value, ctx);
+      if (shift !== null) style.baselineShift = shift;
+      return;
+    }
+    case 'vertical-align': {
+      // each of its longhands at most once and in any order, and one it
+      // leaves out at its initial value
+      let source: string | null = null;
+      let alignment: AlignmentBaseline | null = null;
+      let shift: BaselineShift | null = null;
+      for (const word of splitValue(value)) {
+        const v = word.toLowerCase();
+        if (v === 'first' || v === 'last') {
+          if (source !== null) return;
+          source = v;
+        } else if (isAlignmentBaseline(v)) {
+          if (alignment !== null) return;
+          alignment = v;
+        } else {
+          if (shift !== null) return;
+          shift = baselineShiftOf(word, ctx);
+          if (shift === null) return;
+        }
       }
-      // a shorthand of `baseline-source` among the rest (CSS Inline 3,
-      // 4.2), which a value that names none sets back to `auto`
-      if (style.passive['baseline-source'] !== undefined) {
+      if (source === null && alignment === null && shift === null) return;
+      style.alignmentBaseline = alignment ?? 'baseline';
+      style.baselineShift = shift ?? 0;
+      if (source !== null) {
+        style.passive = { ...style.passive, 'baseline-source': source };
+      } else if (style.passive['baseline-source'] !== undefined) {
         const passive = { ...style.passive };
         delete passive['baseline-source'];
         style.passive = passive;
@@ -14871,7 +14948,9 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   'backface-visibility': ['backfaceVisibility'],
   '-webkit-backface-visibility': ['backfaceVisibility'],
   'z-index': ['zIndex'],
-  'vertical-align': ['verticalAlign'],
+  'alignment-baseline': ['alignmentBaseline'],
+  'baseline-shift': ['baselineShift'],
+  'vertical-align': ['alignmentBaseline', 'baselineShift'],
   'text-decoration': [
     'textDecorationLine',
     'textDecorationColor',
@@ -15037,7 +15116,7 @@ function logicalTakes(logical: Logical, value: string): boolean | undefined {
 /**
  * The properties the cascade is not asked about, since what it drops of
  * theirs includes values each takes: their newer keywords and forms
- * (`vertical-align: central`, `font-style: oblique 10deg`, a gap rule's
+ * (`font-style: oblique 10deg`, a gap rule's
  * `repeat()` lists, `content`'s alternative text), or every value, where a
  * field is kept with no parse of its own yet (`box-shadow-color`). Each was
  * found by WPT's `css/*\/parsing/*-valid` tests, which a value refused here
@@ -15081,7 +15160,6 @@ const UNASKED = new Set([
   'text-group-align',
   'text-overflow',
   'text-spacing',
-  'vertical-align',
   'word-break',
 ]);
 

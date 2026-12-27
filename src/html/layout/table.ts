@@ -13,6 +13,7 @@
 // algorithm is too slow — which, on a table with a thousand rows, it is.
 import { AUTO, isPct, resolveOrNull } from '../css/values.js';
 import type { Len } from '../css/values.js';
+import { lineEdgeOf } from '../css/style.js';
 import type { ComputedStyle } from '../css/style.js';
 import { Box, clipCell, COLLAPSED_CELLS, isBlank } from './boxes.js';
 import {
@@ -1913,7 +1914,7 @@ function lengthAgainst(len: Len, base: number): number | null {
  */
 function cellAlign(style: ComputedStyle): string {
   const text = style.alignContentText;
-  if (!text || text === 'normal') return style.verticalAlign as string;
+  if (!text || text === 'normal') return ownCellAlign(style);
   const word = text.replace(/^(?:safe|unsafe) /, '');
   switch (word) {
     case 'center':
@@ -1927,7 +1928,7 @@ function cellAlign(style: ComputedStyle): string {
     case 'first baseline':
       return 'baseline';
     case 'last baseline':
-      return style.verticalAlign as string;
+      return ownCellAlign(style);
     default:
       return 'top';
   }
@@ -2096,4 +2097,13 @@ function growRows(
   } else if (empty.length && empty.length + setFull === last - first + 1) {
     grow(nothingSetEmpty.length ? nothingSetEmpty : empty, true);
   } else grow(full, false);
+}
+
+/** `vertical-align` as a cell takes it (CSS 2.1 17.5.3): `top`, `middle`
+ *  or `bottom`, by its shift to the line box's edge or its middle or by
+ *  `alignment-baseline: middle`, and the row's baseline for the rest. */
+function ownCellAlign(style: ComputedStyle): string {
+  const edge = lineEdgeOf(style);
+  if (edge) return edge === 'center' ? 'middle' : edge;
+  return style.alignmentBaseline === 'middle' ? 'middle' : 'baseline';
 }

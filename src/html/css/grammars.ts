@@ -279,6 +279,7 @@ const ALIGNMENT_BASELINES = new Set([
   'middle',
   'central',
   'mathematical',
+  'hanging',
   'text-top',
 ]);
 const SHIFTS = new Set(['sub', 'super', 'top', 'center', 'bottom']);
@@ -728,6 +729,11 @@ export const GRAMMARS: Readonly<
   'text-decoration': textDecoration,
   'text-overflow': textOverflow,
   'vertical-align': verticalAlign,
+  'alignment-baseline': oneOf(...ALIGNMENT_BASELINES),
+  'baseline-shift': (word) =>
+    word.toLowerCase() === 'baseline' || SHIFTS.has(word.toLowerCase())
+      ? word.toLowerCase()
+      : lengthPercentage(word),
   display,
   opacity,
   'image-orientation': imageOrientation,

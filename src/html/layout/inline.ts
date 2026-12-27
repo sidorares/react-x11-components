@@ -45,7 +45,11 @@ import {
   scrolls,
   THICKNESS_FROM_FONT,
   undecorated,
+  lineEdgeOf,
+  onBaseline,
 } from '../css/style.js';
+import { fileBaselines } from '../font-baselines.js';
+import type { BaseFace, FileBaselines } from '../font-baselines.js';
 import {
   AUTO,
   inkColor,
@@ -2217,8 +2221,8 @@ function layLinesOf(
     } else if (item.kind === 'edge') {
       hasEdges = true;
       if (
-        item.box.style.verticalAlign !== 'baseline' ||
-        (central && fonts && offCentre(fonts, item.box)) ||
+        !onBaseline(item.box.style) ||
+        (fonts && offDominant(fonts, item.box, central)) ||
         ownsLeading(fonts, block.style, item.box.style) ||
         tallerStrut(fonts, block.style, item.box)
       ) {
@@ -5610,7 +5614,7 @@ function finishLine(
   const lifted = lifts ? open.texts.map((text) => lifts.of(text)) : null;
   let edges: Map<
     Box,
-    { to: 'top' | 'bottom'; ascent: number; descent: number }
+    { to: 'top' | 'center' | 'bottom'; ascent: number; descent: number }
   > | null = null;
   for (let i = 0; i < open.texts.length; i += 1) {
     if (emphasized) placeMarks(emphasized, open.texts[i]);
@@ -5708,16 +5712,19 @@ function finishLine(
       descent = Math.max(descent, room.descent - room.raise);
     }
   }
-  // `top` and `bottom` boxes are set against the line's edges rather than
-  // its baseline, so all they ask of it is to be as tall as they are
+  // `top`, `bottom` and `center` boxes are set against the line's edges or
+  // its middle rather than its baseline, so all they ask of it is to be as
+  // tall as they are
   let top = 0;
+  let middle = 0;
   let bottom = 0;
   for (const placed of open.atomics) {
     const box = placed.box;
     const h = box.height + box.marginTop + box.marginBottom;
-    const va = box.style.verticalAlign;
-    if (va === 'top' || va === 'bottom') {
-      if (va === 'top') top = Math.max(top, h);
+    const edge = lineEdgeOf(box.style);
+    if (edge) {
+      if (edge === 'top') top = Math.max(top, h);
+      else if (edge === 'center') middle = Math.max(middle, h);
       else bottom = Math.max(bottom, h);
       continue;
     }
@@ -5732,6 +5739,7 @@ function finishLine(
     for (const room of edges.values()) {
       const h = room.ascent + room.descent;
       if (room.to === 'top') top = Math.max(top, h);
+      else if (room.to === 'center') middle = Math.max(middle, h);
       else bottom = Math.max(bottom, h);
     }
   }
@@ -5745,6 +5753,11 @@ function finishLine(
   if (bottom > height) {
     baseline += bottom - height;
     height = bottom;
+  }
+  // one set by its middle reaches as far past the rest above as below
+  if (middle > height) {
+    baseline += (middle - height) / 2;
+    height = middle;
   }
   height = Math.max(height, top);
 
@@ -5828,9 +5841,9 @@ function finishLine(
     const lift = lifted?.[i];
     if (lift) {
       const room = lift.edge && edges!.get(lift.edge.box)!;
-      if (lift.edge?.to === 'top') at = y + room!.ascent - lift.raise;
-      else if (lift.edge) at = y + height - room!.descent - lift.raise;
-      else at -= lift.raise;
+      if (lift.edge) {
+        at = y + edgeBaseline(lift.edge.to, room!, height) - lift.raise;
+      } else at -= lift.raise;
       if (at !== y + baseline) {
         TEXT_RAISES.set(text, y + baseline - at);
         SHIFTED_LINES.add(line);
@@ -5849,9 +5862,7 @@ function finishLine(
           const room = edges!.get(placed.edge);
           if (!room) break;
           const own =
-            placed.edge.style.verticalAlign === 'top'
-              ? y + room.ascent
-              : y + height - room.descent;
+            y + edgeBaseline(lineEdgeOf(placed.edge.style), room, height);
           let raises = LINE_BOX_RAISES.get(line);
           if (!raises) LINE_BOX_RAISES.set(line, (raises = new Map()));
           raises.set(at2, y + baseline - (own - placed.raise));
@@ -6747,14 +6758,29 @@ const LEFT_TO_RIGHT =
 /** Where an atomic's top edge sits, relative to the line box top. */
 function alignAtomic(placed: AtomicPlacement, line: LineBox): number {
   const box = placed.box;
-  switch (box.style.verticalAlign) {
+  const h = box.height + box.marginTop + box.marginBottom;
+  switch (lineEdgeOf(box.style)) {
     case 'top':
       return 0;
+    case 'center':
+      return (line.height - h) / 2;
     case 'bottom':
-      return line.height - (box.height + box.marginTop + box.marginBottom);
+      return line.height - h;
     default:
       return line.baseline - atomicBaseline(box) - (placed.raise ?? 0);
   }
+}
+
+/** Where the baseline of a box set against a line's edge or its middle is,
+ *  from the line's top (`baseline-shift: top`, `center` and `bottom`). */
+function edgeBaseline(
+  to: 'top' | 'center' | 'bottom' | null,
+  room: { ascent: number; descent: number },
+  height: number,
+): number {
+  if (to === 'top') return room.ascent;
+  if (to === 'bottom') return height - room.descent;
+  return (height - room.ascent - room.descent) / 2 + room.ascent;
 }
 
 /**
@@ -6785,10 +6811,27 @@ function atomicRaise(
   parent: ComputedStyle,
   vertical: boolean,
 ): number {
-  const va = box.style.verticalAlign;
-  switch (va) {
+  if (lineEdgeOf(box.style)) return 0;
+  return (
+    alignmentRaise(fonts, box, parent, vertical) +
+    shiftRaise(fonts, box.style, parent)
+  );
+}
+
+/** How far an atomic's `alignment-baseline` raises its baseline above its
+ *  parent's alphabetic one. */
+function alignmentRaise(
+  fonts: FontsLike,
+  box: Box,
+  parent: ComputedStyle,
+  vertical: boolean,
+): number {
+  const to = box.style.alignmentBaseline;
+  switch (to) {
     case 'baseline':
-      if (!vertical || !centralBaseline(parent)) return 0;
+      if (!vertical || !centralBaseline(parent)) {
+        return baselineRaise(fonts, box, parent, 'alphabetic');
+      }
       // by its middle where it has no baseline, and by its own central
       // one where it has: its first or last line's, in its own font
       {
@@ -6812,17 +6855,16 @@ function atomicRaise(
           centralLift(fonts, parent) - (lift || centralLift(fonts, box.style))
         );
       }
-    case 'top':
-    case 'bottom':
-      return 0;
-    case 'sub':
-      return -(parent.fontSize / 5 + parent.fontSize / 16);
-    case 'super':
-      return parent.fontSize / 3 + parent.fontSize / 16;
+    case 'alphabetic':
+    case 'ideographic':
+    case 'central':
+    case 'mathematical':
+    case 'hanging':
+      return baselineRaise(fonts, box, parent, to);
   }
   const h = box.height + box.marginTop + box.marginBottom;
   const b = atomicBaseline(box);
-  switch (va) {
+  switch (to) {
     case 'text-top':
       return faceExtent(fonts, parent).ascent - b;
     case 'text-bottom':
@@ -6835,11 +6877,115 @@ function atomicRaise(
         vertical && centralBaseline(parent) ? centralLift(fonts, parent) : 0;
       return over + xHeightOf(fonts, parent) / 2 + h / 2 - b;
     }
-    default:
-      return typeof va === 'number'
-        ? va
-        : resolve(va, lineHeightOf(fonts, box.style));
   }
+}
+
+/**
+ * How far one of an atomic's baselines on the same one of its parent's
+ * raises its own above the parent's alphabetic baseline (CSS Inline 3,
+ * 4.2.1): by its own font's where it has a baseline, and by an edge or the
+ * middle of its margin box where it has none (Appendix A.3), its line-under
+ * one for the alphabetic and the ideographic baselines, its line-over one
+ * for the hanging and half way between for the other two.
+ */
+function baselineRaise(
+  fonts: FontsLike,
+  box: Box,
+  parent: ComputedStyle,
+  name: BaselineName,
+): number {
+  const at = baselinesOf(fonts, parent)[name];
+  if (name === 'alphabetic' && at === 0) {
+    const own = baselinesOf(fonts, box.style).alphabetic;
+    return own === 0 || ownBaseline(box) === null ? 0 : -own;
+  }
+  const own = ownBaseline(box);
+  if (own !== null) return at - baselinesOf(fonts, box.style)[name];
+  switch (name) {
+    case 'alphabetic':
+    case 'ideographic':
+      return at;
+    case 'hanging':
+      return at - madeUpBaseline(box);
+    default: {
+      const h = box.height + box.marginTop + box.marginBottom;
+      return at + h / 2 - madeUpBaseline(box);
+    }
+  }
+}
+
+/** How far a `baseline-shift` raises a box, by its parent's size for the
+ *  two keywords and a percentage of its own line height (CSS Inline 3,
+ *  4.2.2). */
+function shiftRaise(
+  fonts: FontsLike,
+  style: ComputedStyle,
+  parent: ComputedStyle,
+): number {
+  const shift = style.baselineShift;
+  if (typeof shift === 'number') return shift;
+  switch (shift) {
+    case 'sub':
+      return -(parent.fontSize / 5 + parent.fontSize / 16);
+    case 'super':
+      return parent.fontSize / 3 + parent.fontSize / 16;
+    case 'top':
+    case 'center':
+    case 'bottom':
+      return 0;
+  }
+  return resolve(shift, lineHeightOf(fonts, style));
+}
+
+/** The baselines a font has of its own (CSS Inline 3, 4.1). */
+type BaselineName =
+  'alphabetic' | 'ideographic' | 'central' | 'mathematical' | 'hanging';
+
+/**
+ * Where a style's font has each baseline, in pixels above the origin its
+ * glyphs are set on: as its BASE table says, and where it says nothing the
+ * alphabetic one there, and the others made up from its ascent and descent
+ * as a drawing's text has them (`baselineShift` in svg-geometry.ts).
+ */
+function baselinesOf(
+  fonts: FontsLike,
+  style: ComputedStyle,
+): Readonly<Record<BaselineName, number>> {
+  const { baselines } = faceExtentsOf(fonts);
+  let known = baselines.get(style);
+  if (known) return known;
+  const face = faceExtent(fonts, style);
+  const size = style.textSize;
+  let file: FileBaselines = {};
+  try {
+    file = fileBaselines(
+      fonts.match(style.fontFamily, {
+        size,
+        weight: style.fontWeight,
+        style: style.fontStyle,
+      }) as BaseFace,
+    );
+  } catch {
+    // no font to ask
+  }
+  const under = file.ideographic;
+  const over = file.ideographicOver;
+  known = {
+    alphabetic: (file.alphabetic ?? 0) * size,
+    ideographic: under === undefined ? -face.descent : under * size,
+    central:
+      under === undefined || over === undefined
+        ? liftOf(face)
+        : ((under + over) / 2) * size,
+    mathematical:
+      file.mathematical === undefined
+        ? face.ascent / 2
+        : file.mathematical * size,
+    hanging:
+      file.hanging === undefined ? face.ascent * 0.8 : file.hanging * size,
+  };
+  baselines.set(style, known);
+  return known;
 }
 
 /** Whether a vertical line in `style` has the central baseline for its
@@ -6889,20 +7035,30 @@ export function dominantLift(fonts: FontsLike, style: ComputedStyle): number {
     : 0;
 }
 
-/** Whether an inline box's font has another central baseline than its
- *  parent's, which a vertical line lines it up by (`centralBaseline`). */
-function offCentre(fonts: FontsLike, box: Box): boolean {
-  const parent = box.parent;
-  return (
-    parent !== null &&
-    centralLift(fonts, box.style) !== centralLift(fonts, parent.style)
-  );
+/** Whether an inline box's font has its dominant baseline elsewhere than its
+ *  parent's, which the line lines the two up by: the central one of a
+ *  vertical line (`centralBaseline`), and otherwise the alphabetic one, on
+ *  the glyphs' origin in nearly every font. */
+function offDominant(fonts: FontsLike, box: Box, central: boolean): boolean {
+  const parent = box.parent?.style;
+  if (!parent) return false;
+  const style = box.style;
+  if (
+    style.textSize === parent.textSize &&
+    style.fontFamily === parent.fontFamily &&
+    style.fontWeight === parent.fontWeight &&
+    style.fontStyle === parent.fontStyle
+  ) {
+    return false;
+  }
+  const name = central ? 'central' : 'alphabetic';
+  return baselinesOf(fonts, style)[name] !== baselinesOf(fonts, parent)[name];
 }
 
 /** How far a font's central baseline is above its alphabetic one
  *  (`liftOf`). */
 function centralLift(fonts: FontsLike, style: ComputedStyle): number {
-  return liftOf(faceExtent(fonts, style));
+  return baselinesOf(fonts, style).central;
 }
 
 /** A face's reach about its baseline as a line with a central one takes it
@@ -8189,14 +8345,17 @@ function collect(
             child.style.borderRadius.some((r) => r !== 0)) ||
           outlineAlone(child) ||
           laidApart(child) ||
-          child.style.verticalAlign !== 'baseline' ||
+          !onBaseline(child.style) ||
           (fonts !== null && ownsLeading(fonts, block, child.style)) ||
-          // and one a vertical line lines up by its own middle
+          // and one its line lines up by another place in its font
           (fonts !== null &&
-            framed.any &&
-            block.writingMode !== 'horizontal-tb' &&
-            centralBaseline(block) &&
-            offCentre(fonts, child));
+            offDominant(
+              fonts,
+              child,
+              framed.any &&
+                block.writingMode !== 'horizontal-tb' &&
+                centralBaseline(block),
+            ));
         if (edged) {
           out.push({ kind: 'edge', box: child, side: 'start', width: start });
         }
@@ -9577,6 +9736,7 @@ const FACE_EXTENTS = new WeakMap<
   {
     byStyle: WeakMap<ComputedStyle, InlineDecoration>;
     byFace: Map<string, InlineDecoration>;
+    baselines: WeakMap<ComputedStyle, Readonly<Record<BaselineName, number>>>;
   }
 >();
 
@@ -9620,7 +9780,11 @@ function faceExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {
 function faceExtentsOf(fonts: FontsLike) {
   let cache = FACE_EXTENTS.get(fonts);
   if (!cache) {
-    cache = { byStyle: new WeakMap(), byFace: new Map() };
+    cache = {
+      byStyle: new WeakMap(),
+      byFace: new Map(),
+      baselines: new WeakMap(),
+    };
     FACE_EXTENTS.set(fonts, cache);
   }
   return cache;
@@ -10741,7 +10905,7 @@ function boxFonts(
     for (let at = parent; at?.kind === 'inline'; at = at.parent) {
       const style = boxed.styleOf(at);
       // one raised off the baseline is `Lifts`' to place
-      if (style.verticalAlign !== 'baseline') break;
+      if (!onBaseline(style)) break;
       if (style.lineHeight !== 'normal') continue;
       const room = strutOf(boxed.fonts, style);
       ascent = Math.max(ascent, room.ascent);
@@ -15000,7 +15164,7 @@ interface Lift {
    *  font takes: its content on the line adds to it (`finishLine`). */
   edge: {
     box: Box;
-    to: 'top' | 'bottom';
+    to: 'top' | 'center' | 'bottom';
     ascent: number;
     descent: number;
   } | null;
@@ -15073,7 +15237,7 @@ class Lifts {
       const room = strutOf(this.fonts, this.styleOf(edge));
       to = {
         box: edge,
-        to: this.styleOf(edge).verticalAlign === 'top' ? 'top' : 'bottom',
+        to: lineEdgeOf(this.styleOf(edge)) ?? 'bottom',
         ascent: room.ascent,
         descent: room.descent,
       };
@@ -15105,10 +15269,9 @@ class Lifts {
     if (box.kind !== 'inline' || !box.parent) return NO_LIFT;
     const known = this._boxes.get(box);
     if (known) return known;
-    const va = this.styleOf(box).verticalAlign;
     const own = ownsLeading(this.fonts, this.block, this.styleOf(box));
     let lift: { raise: number; edge: Box | null; lead: boolean };
-    if (va === 'top' || va === 'bottom') {
+    if (lineEdgeOf(this.styleOf(box))) {
       // what is in it is raised from its baseline, which the line's edge
       // sets, whatever is around it
       lift = { raise: 0, edge: box, lead: own };
@@ -15128,49 +15291,51 @@ class Lifts {
   /** How far a box's own `vertical-align` raises it from its parent's
    *  baseline. */
   private _own(box: Box, parent: Box): number {
-    const va = this.styleOf(box).verticalAlign;
-    const size = this.styleOf(parent).fontSize;
-    switch (va) {
+    const own = this.styleOf(box);
+    const around = this.styleOf(parent);
+    return this._aligned(own, around) + shiftRaise(this.fonts, own, around);
+  }
+
+  /** And its `alignment-baseline` alone. */
+  private _aligned(style: ComputedStyle, parent: ComputedStyle): number {
+    const to = style.alignmentBaseline;
+    switch (to) {
       case 'baseline':
-        // its middle on its parent's, both above their alphabetic ones
-        return this.central
-          ? centralLift(this.fonts, this.styleOf(parent)) -
-              centralLift(this.fonts, this.styleOf(box))
-          : 0;
-      case 'top':
-      case 'bottom':
-        return 0;
-      case 'sub':
-        return -(size / 5 + size / 16);
-      case 'super':
-        return size / 3 + size / 16;
+      case 'alphabetic':
+      case 'ideographic':
+      case 'central':
+      case 'mathematical':
+      case 'hanging': {
+        // the dominant one on its parent's, each as far above its font's
+        // origin as that font has it
+        const name =
+          to !== 'baseline' ? to : this.central ? 'central' : 'alphabetic';
+        return (
+          baselinesOf(this.fonts, parent)[name] -
+          baselinesOf(this.fonts, style)[name]
+        );
+      }
       case 'text-top':
         return (
-          faceExtent(this.fonts, this.styleOf(parent)).ascent -
-          strutOf(this.fonts, this.styleOf(box)).ascent
+          faceExtent(this.fonts, parent).ascent -
+          strutOf(this.fonts, style).ascent
         );
       case 'text-bottom':
         return (
-          strutOf(this.fonts, this.styleOf(box)).descent -
-          faceExtent(this.fonts, this.styleOf(parent)).descent
+          strutOf(this.fonts, style).descent -
+          faceExtent(this.fonts, parent).descent
         );
       case 'middle': {
         // half the parent's x-height above its dominant baseline, the
         // central one in a vertical line with one (`atomicRaise`)
-        const own = strutOf(this.fonts, this.styleOf(box));
-        const over = this.central
-          ? centralLift(this.fonts, this.styleOf(parent))
-          : 0;
+        const own = strutOf(this.fonts, style);
+        const over = this.central ? centralLift(this.fonts, parent) : 0;
         return (
           over +
-          xHeightOf(this.fonts, this.styleOf(parent)) / 2 -
+          xHeightOf(this.fonts, parent) / 2 -
           (own.ascent - own.descent) / 2
         );
       }
-      default:
-        return typeof va === 'number'
-          ? va
-          : resolve(va, lineHeightOf(this.fonts, this.styleOf(box)));
     }
   }
 }
