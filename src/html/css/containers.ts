@@ -111,6 +111,24 @@ export interface ContainerSize {
   /** Whether its writing mode is vertical, where `inline-size` is its
    *  height and `block-size` its width. */
   vertical?: boolean;
+  /** What classic scrollbars that come and go take of it across and down,
+   *  which its container units count as its own (`unitSide`). */
+  barsWidth?: number;
+  barsHeight?: number;
+}
+
+/**
+ * The side of a container its units are a hundredth of: its content box,
+ * with the room of a bar `overflow: auto` shows, since what the units size
+ * would decide whether it does; a bar that always shows, and a gutter
+ * `scrollbar-gutter: stable` keeps, are left out, as the viewport units
+ * leave them out (CSS Values 4, 6.1.2; csswg-drafts#10043; WPT's
+ * scrollbar-container-units-block and -inline).
+ */
+export function unitSide(size: ContainerSize, inline: boolean): number {
+  return inline
+    ? size.width + (size.barsWidth ?? 0)
+    : size.height + (size.barsHeight ?? 0);
 }
 
 /**
