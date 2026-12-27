@@ -1,8 +1,10 @@
 // <Html> — vertical-align, and boxes raised and lowered on their line.
 import { afterEach } from 'node:test';
 import assert from 'node:assert';
-import { cleanup } from 'react-x11/test';
+import { readFileSync } from 'node:fs';
+import { cleanup, waitFor } from 'react-x11/test';
 import {
+  FONTS,
   baselinesOf,
   boxOf,
   fillsOf,
@@ -11,6 +13,7 @@ import {
   metric,
   render,
   view,
+  withFileMetrics,
 } from './harness.js';
 import type { PaintOp } from './harness.js';
 
@@ -138,6 +141,88 @@ metric(
     // bottom at that font's bottom
     assert.ok(at('c').at < line - 4, 'text-top is high');
     assert.ok(at('d').at > line, 'text-bottom is low');
+  },
+);
+
+metric(
+  "alignment-baseline sets a box's baseline on the same one of its parent's, where each font has it",
+  async () => {
+    // CSS Inline 3, 4.2.1 (WPT's css-inline/alignment-baseline): the font's
+    // BASE table says, and an image, which has none, goes by an edge of its
+    // margin box or its middle
+    const at = { romn: 0.05, ideo: -0.05, idtp: 0.75, math: 0.45, hang: 0.65 };
+    const plain = readFileSync(FONTS!['sans-serif']);
+    const bytes = withFileMetrics(new Uint8Array(plain), [0.8, 0.2], at);
+    // each baseline in em, and how far up its bottom an image has it
+    const cases: [string, number, number][] = [
+      ['baseline', at.romn, 0],
+      ['alphabetic', at.romn, 0],
+      ['ideographic', at.ideo, 0],
+      ['central', (at.ideo + at.idtp) / 2, 10],
+      ['mathematical', at.math, 10],
+      ['hanging', at.hang, 20],
+    ];
+    const { node } = await render(
+      '<style>@font-face{font-family:Based;src:url(based.ttf)}' +
+        'p{margin:0;font:100px/1 Based}span{font-size:50px}</style>' +
+        cases
+          .map(
+            ([name]) =>
+              `<p id="${name}">x<span style="alignment-baseline:${name}">y</span>` +
+              `<img id="i-${name}" width="20" height="20" src="x.png" ` +
+              `style="alignment-baseline:${name}"></p>`,
+          )
+          .join(''),
+      600,
+      {
+        baseUrl: 'https://example.test/',
+        onResource: ({ kind }: { kind: string }) =>
+          kind === 'font' ? { kind: 'font', bytes } : null,
+      },
+    );
+    const el = view(node);
+    const near = (a: number, b: number, what: string) =>
+      assert.ok(Math.abs(a - b) < 0.06, `${what}: ${a}, not ${b}`);
+    await waitFor(() => {
+      for (const [name, em, up] of cases) {
+        const line = linesOf(el, name)[0];
+        const base =
+          line.y + (line as unknown as { baseline: number }).baseline;
+        const y = baselinesOf(el, name).find((f) => f.text === 'y')!;
+        near(base - y.at, (100 - 50) * em, name);
+        const img = boxOf(el, `i-${name}`);
+        near(base - (img.y + 20), 100 * em - up, `an image, ${name}`);
+      }
+    });
+  },
+);
+
+metric(
+  'baseline-shift raises a box, or sets it against an edge or the middle of its line',
+  async () => {
+    // CSS Inline 3, 4.2.2 (WPT's css-inline/baseline-shift)
+    const { node } = await render(
+      '<style>p{margin:0;font-size:16px;line-height:20px}' +
+        'img{width:10px;height:10px}#tall{height:100px;baseline-shift:center}' +
+        '#t{baseline-shift:top}#c{baseline-shift:center}' +
+        '#b{baseline-shift:bottom}#up{baseline-shift:6px}' +
+        '#down{baseline-shift:-50%}' +
+        // both longhands, each what it would be alone
+        '#both{vertical-align:text-top 5px}#one{vertical-align:text-top}' +
+        '</style><p id="p"><img id="tall" src="x.png"><img id="t" src="x.png">' +
+        '<img id="c" src="x.png"><img id="b" src="x.png">' +
+        '<span id="up">u</span><span id="down">d</span>' +
+        '<img id="both" src="x.png"><img id="one" src="x.png"></p>',
+    );
+    const el = view(node);
+    const y = (id: string) => boxOf(el, id).y;
+    assert.strictEqual(linesOf(el, 'p')[0].height, 100, 'as tall as the image');
+    assert.deepStrictEqual([y('tall'), y('t'), y('c'), y('b')], [0, 0, 45, 90]);
+    const all = baselinesOf(el, 'p');
+    const text = (t: string) => all.find((f) => f.text === t)!;
+    assert.ok(Math.abs(text('u').line - text('u').at - 6) < 0.01, 'a length');
+    assert.ok(Math.abs(text('d').at - text('d').line - 10) < 0.01, 'a share');
+    assert.ok(Math.abs(y('one') - y('both') - 5) < 0.01, 'on top of the other');
   },
 );
 

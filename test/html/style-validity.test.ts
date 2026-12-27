@@ -553,6 +553,12 @@ test('a keyword property takes its keywords each at most once, as the three brow
     ['vertical-align', 'baseline 0', 'baseline'],
     ['vertical-align', 'sub super', ''],
     ['vertical-align', 'none', ''],
+    ['alignment-baseline', 'hanging', 'hanging'],
+    ['alignment-baseline', 'top', ''],
+    ['baseline-shift', '0', '0px'],
+    ['baseline-shift', 'center', 'center'],
+    ['baseline-shift', '5', ''],
+    ['baseline-shift', '20px sub', ''],
     ['display', 'list-item flow-root inline', 'inline flow-root list-item'],
     ['display', 'flex inline', 'inline-flex'],
     ['display', 'ruby block', 'block ruby'],
@@ -827,6 +833,52 @@ test('a document in quirks mode takes a bare number for a length where the unitl
   const standards = await run('<!doctype html>');
   assert.deepEqual(standards.slice(0, 5), ['CSS1Compat', '', '', '3', '0']);
   assert.notEqual(standards[5], '40');
+});
+
+test('vertical-align is a shorthand of alignment-baseline and baseline-shift, each its own to set', async () => {
+  // CSS Inline 3, 4.2 (WPT's css-inline/parsing): the longhands read as
+  // though nothing had set them, and the shorthand's newer values were lost
+  const cases: [string, string, string, string][] = [
+    ['vertical-align: middle', 'middle', '0px', 'middle'],
+    ['vertical-align: 10px', 'baseline', '10px', '10px'],
+    ['vertical-align: center', 'baseline', 'center', 'center'],
+    [
+      'vertical-align: last hanging 1em',
+      'hanging',
+      '40px',
+      'last hanging 40px',
+    ],
+    [
+      'vertical-align: sub; alignment-baseline: central',
+      'central',
+      'sub',
+      'central sub',
+    ],
+    [
+      'baseline-shift: 20%; vertical-align: baseline',
+      'baseline',
+      '0px',
+      'baseline',
+    ],
+    [
+      'vertical-align: middle 5px; baseline-shift: initial',
+      'middle',
+      '0px',
+      'middle',
+    ],
+  ];
+  const page = await scriptedPage(
+    `<div id="e"></div><script>
+    var e = document.getElementById('e');
+    console.log('out ' + JSON.stringify(${JSON.stringify(cases)}.map(function (c) {
+      e.setAttribute('style', 'font-size: 40px;' + c[0]);
+      var s = getComputedStyle(e);
+      return [c[0], s.alignmentBaseline, s.baselineShift, s.verticalAlign];
+    })));</script>`,
+  );
+  const out = JSON.parse((await page.until('out')).trim());
+  page.result.unmount();
+  assert.deepEqual(out, cases);
 });
 
 test('flex-line-count is a whole number of one or more, and a math function computes to one', async () => {
