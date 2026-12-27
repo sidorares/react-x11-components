@@ -30,6 +30,9 @@ export interface FileBaselines {
    *  way between. */
   ideographic?: number;
   ideographicOver?: number;
+  /** The bottom and the top of what an ideograph inks (`ideographic-ink`). */
+  ideographicInk?: number;
+  ideographicInkOver?: number;
   mathematical?: number;
   hanging?: number;
 }
@@ -54,6 +57,8 @@ export function fileBaselines(face: BaseFace): FileBaselines {
     alphabetic: at('romn'),
     ideographic: at('ideo'),
     ideographicOver: at('idtp'),
+    ideographicInk: at('icfb'),
+    ideographicInkOver: at('icft'),
     mathematical: at('math'),
     hanging: at('hang'),
   };
