@@ -10055,14 +10055,40 @@ function paintColumnPieces(
         Math.max(piece.x + piece.width, box.boundsX + box.boundsWidth) +
           options.originX,
       );
+      // and as far down as its columns go, where that is past the piece
+      const foot = columnsFoot(box, piece, rules);
+      const lower = foot > piece.y + piece.height + 0.5;
+      const end = lower ? Math.round(foot + options.originY) : bottom + under;
       ctx.save();
       ctx.beginPath();
-      ctx.rect(from, top - over, to - from, bottom - top + over + under);
+      ctx.rect(from, top - over, to - from, end - top + over);
       ctx.clip();
-      pieceGapRules(ctx, box, piece, rules, options);
+      pieceGapRules(ctx, box, piece, rules, options, foot);
       ctx.restore();
     }
   }
+}
+
+/** How far down a piece of a multicol container its row of columns goes,
+ *  which is past the piece where what is positioned in it fills columns its
+ *  flow does not: the rules between those are as tall as they are (WPT's
+ *  css-multicol/multicol-nested-column-rule-002). The piece's own foot for
+ *  any other box. */
+function columnsFoot(
+  box: Box,
+  piece: ColumnPiece,
+  rules: { x: number; y: number },
+): number {
+  let foot = piece.y + piece.height;
+  if (!box.style.columns) return foot;
+  const dy = piece.wholeY + (piece.unclone ?? 0) - rules.y;
+  for (const row of COLUMN_BOXES.get(box) ?? []) {
+    const top = box.contentY + row.top + dy;
+    if (top >= piece.y - 0.5 && top < piece.y + piece.height - 0.5) {
+      foot = Math.max(foot, top + row.height);
+    }
+  }
+  return foot;
 }
 
 /** A piece's part of the rules of a box columns broke, drawn where the
@@ -10073,6 +10099,7 @@ function pieceGapRules(
   piece: ColumnPiece,
   rules: { x: number; y: number; frame?: FlexFrame },
   options: PaintOptions,
+  foot = piece.y + piece.height,
 ): void {
   const dx = piece.x - rules.x;
   const dy = piece.wholeY + (piece.unclone ?? 0) - rules.y;
@@ -10084,7 +10111,7 @@ function pieceGapRules(
       originX: options.originX + dx,
       originY: options.originY + dy,
     },
-    [piece.y - dy, piece.y + piece.height - dy],
+    [piece.y - dy, foot - dy],
     rules.frame,
   );
 }

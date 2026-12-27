@@ -2067,9 +2067,14 @@ export function layoutDocument(
   // what is absolutely positioned in it too, which is laid out after it:
   // where that moved, the document is laid out once more with what it
   // reached, and only once (`stripReach`)
-  const outer = { decided: stripReach.decided, reached: stripReach.reached };
+  const outer = {
+    decided: stripReach.decided,
+    reached: stripReach.reached,
+    tallest: stripReach.tallest,
+  };
   stripReach.decided = [];
   stripReach.reached = new Map();
+  stripReach.tallest = new Map();
   try {
     // Where the pane shows the document is where the last layout drew it, for
     // each pass of this one: the shift a pass leaves is of nothing the pane
@@ -2116,6 +2121,7 @@ export function layoutDocument(
   } finally {
     stripReach.decided = outer.decided;
     stripReach.reached = outer.reached;
+    stripReach.tallest = outer.tallest;
   }
 }
 
@@ -15998,8 +16004,16 @@ function staticAlignment(
   }
   // a vertical flex box is its frame, laid out in the frame's axes, where
   // the fractions are the page's (`flexStaticAlignment`)
-  const turn =
-    framed.any && FRAME_ROOTS.has(container) ? frameTurn(container) : null;
+  // — and so is one in the flow of a vertical box, which makes no frame of
+  // its own: it is laid out in the frame around it
+  let turn: WritingMode | null = null;
+  if (framed.any) {
+    if (FRAME_ROOTS.has(container)) turn = frameTurn(container);
+    else {
+      const turns = quarterTurnsOf(container);
+      if (turns & 1) turn = turns === 1 ? 'vertical-rl' : 'sideways-lr';
+    }
+  }
   return flexStaticAlignment(own, style, turn);
 }
 
