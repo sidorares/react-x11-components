@@ -3873,3 +3873,39 @@ metric(
     assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
   },
 );
+
+metric(
+  'a table in a grid shrunk to fit is measured at its narrowest, whatever it was laid out at just before',
+  async () => {
+    // Chromium's numbers. A box with a ratio in it has a grid measure its
+    // narrowest inside its widest, where an item before the table wraps:
+    // the table, asked for its widest first and laid out so, was read as
+    // though that were its narrowest, and the grid ran out of the page by
+    // the rest of the table's words
+    const word = '<s style="display:inline-block;width:60px;height:10px"></s> ';
+    const beside = {
+      ratio: '<b style="aspect-ratio:2"></b>',
+      picture: '<svg viewBox="0 0 2 1" style="width:34px"></svg>',
+    };
+    for (const [name, box] of Object.entries(beside)) {
+      for (const wrap of ['float:left', 'display:inline-block']) {
+        const { node } = await render(
+          '<style>body{margin:0;font-size:0}' +
+            '.g{display:grid;grid-template-columns:auto 1fr;gap:2px}</style>' +
+            `<div style="${wrap}"><div class="g" id="g"><i>${word}${word}</i>${box}` +
+            `<div id="t" style="display:table">${word.repeat(5)}</div>` +
+            '</div></div>',
+          200,
+        );
+        const el = view(node);
+        const table = boxOf(el, 't');
+        assert.deepStrictEqual(
+          [boxOf(el, 'g').width, table.width, table.height],
+          [200, name === 'ratio' ? 178 : 164, 30],
+          `${name}, ${wrap}`,
+        );
+        cleanup();
+      }
+    }
+  },
+);
