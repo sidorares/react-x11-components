@@ -595,12 +595,13 @@ test("a page's padding on a field it left its look keeps its text clear of the f
       '<textarea placeholder="area" style="padding:10px 0 20px 5px"></textarea>',
   );
   const pads = (placeholder: string) => {
-    const style = Object.assign(
-      {},
-      ...[(screen.getByPlaceholder(placeholder) as DrawnNode).props.style].flat(
-        Infinity as 1,
-      ),
-    ) as Record<string, number>;
+    const { props } = screen.getByPlaceholder(placeholder) as unknown as {
+      props: { style?: unknown };
+    };
+    const style = Object.assign({}, ...[props.style].flat(Infinity)) as Record<
+      string,
+      number
+    >;
     return [
       style.paddingTop,
       style.paddingRight,

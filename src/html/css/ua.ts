@@ -192,6 +192,14 @@ h3 { font-size: 1.17em; font-weight: bold; margin-block: 1em; }
 h4 { font-size: 1em;    font-weight: bold; margin-block: 1.33em; }
 h5 { font-size: 0.83em; font-weight: bold; margin-block: 1.67em; }
 h6 { font-size: 0.67em; font-weight: bold; margin-block: 2.33em; }
+/* and one a \`headingoffset\` moves is drawn as its level is (15.3.7), each
+   filed by its tag */
+h1:heading(2) { font-size: 1.5em; margin-block: 0.83em; }
+h1:heading(3), h2:heading(3) { font-size: 1.17em; margin-block: 1em; }
+h1:heading(4), h2:heading(4), h3:heading(4) { font-size: 1em; margin-block: 1.33em; }
+h1:heading(5), h2:heading(5), h3:heading(5), h4:heading(5) { font-size: 0.83em; margin-block: 1.67em; }
+h1:heading(6, 7, 8, 9), h2:heading(6, 7, 8, 9), h3:heading(6, 7, 8, 9),
+h4:heading(6, 7, 8, 9), h5:heading(6, 7, 8, 9) { font-size: 0.67em; margin-block: 2.33em; }
 
 /* HTML's lists (15.3.7), a dir and a menu as a ul: an ol, a ul and a menu
    count their items, and a dir none, so what is in a dir counts in the list
