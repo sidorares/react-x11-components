@@ -476,3 +476,47 @@ test('an <Html> rendered again with the props it had is not repainted whole', as
   win.invalidate = was;
   assert.deepEqual(claimed, []);
 });
+
+test('a drag goes on once its source is taken out, and goes from one frame into another', async () => {
+  // WPT's html/editing/dnd/remove and dnd/images between frames
+  const shown = await page(
+    `<div id=a draggable=true>drag</div><div id=b>drop</div>${WATCH}<script>
+      a.addEventListener('dragstart', (e) => {
+        e.dataTransfer.setData('text/plain', 'carried');
+        a.remove();
+      });
+      b.addEventListener('dragover', (e) => e.preventDefault());
+      b.addEventListener('drop', (e) => console.log('got', e.dataTransfer.getData('text/plain')));
+    </script>`,
+  );
+  await shown.drag('a', 'b');
+  assert.equal(await shown.until('got'), 'carried');
+  await cleanup();
+
+  const doc = (body: string) =>
+    `srcdoc="<body style='margin:0'>${body}<script>parent.ready()<\/script>"`;
+  const frames = await page(
+    `<style>iframe{border:0}</style><script>
+      var left = 2;
+      window.ready = () => { if (!--left) console.log('ready'); };
+    </script><iframe id=a ${doc(
+      "<div draggable=true style='height:40px'>drag</div>",
+    )}></iframe><iframe id=b ${doc(
+      "<div style='height:40px'>drop</div>",
+    )}></iframe><script>
+      onload = () => {
+        frames[0].document.addEventListener('dragstart', (e) =>
+          e.dataTransfer.setData('text/plain', 'carried'));
+        const to = frames[1].document;
+        to.addEventListener('dragover', (e) => e.preventDefault());
+        to.addEventListener('drop', (e) =>
+          console.log('got', e.target.textContent, e.dataTransfer.getData('text/plain')));
+        console.log('listening');
+      };
+    </script>`,
+  );
+  await frames.until('listening');
+  await frames.settle();
+  await frames.drag('a', 'b');
+  assert.equal(await frames.until('got'), 'drop carried');
+});

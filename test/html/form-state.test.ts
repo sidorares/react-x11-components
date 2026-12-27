@@ -591,3 +591,63 @@ test('radios are grouped as they go in and out of trees and forms, and a click t
     ['11', '01', '011', 0, 1, '0 0'],
   );
 });
+
+test("a summary that is not its details' own, a form taken out as it is sent, a popover that takes no focus, and the focus given back by a dialog", async () => {
+  // WPT's activation-behavior, form-submission-algorithm, popover-focus and
+  // focus-after-close
+  assert.deepStrictEqual(
+    await inPage(
+      '<input id="i"><dialog id="d"><button id="in">b</button></dialog>' +
+        '<div popover id="p">text</div>' +
+        '<details id="t"><summary>1</summary><summary id="two">2</summary></details>' +
+        '<form id="f"><input name="a"></form>',
+      `var id = function (n) { return document.getElementById(n); };
+       var out = [];
+       id('two').click();
+       out.push(id('t').open);
+       id('f').onformdata = function () { id('f').remove(); };
+       id('f').submit();
+       out.push(id('f') === null);
+       id('i').focus();
+       id('p').showPopover();
+       id('p').focus();
+       out.push(document.activeElement.id);
+       id('p').hidePopover();
+       [true, false].forEach(function (modal) {
+         var i = id('i');
+         i.focus();
+         if (modal) id('d').showModal(); else id('d').show();
+         out.push(document.activeElement.id);
+         document.body.appendChild(i);
+         id('d').close();
+         out.push(document.activeElement.id || document.activeElement.tagName);
+         document.body.insertBefore(i, id('d'));
+         i.focus();
+         if (modal) id('d').showModal(); else id('d').show();
+         var host = document.body.appendChild(document.createElement('div'));
+         host.id = 'host';
+         host.attachShadow({ mode: 'open' }).appendChild(i);
+         id('d').close();
+         out.push(document.activeElement.id || document.activeElement.tagName);
+         document.body.insertBefore(i, id('d'));
+         host.remove();
+       });
+       var area = document.createElement('textarea');
+       area.textContent = 'foobar';
+       area.selectionStart = 3;
+       area.selectionEnd = 5;
+       area.firstChild.remove();
+       out.push(area.selectionStart, area.selectionEnd);
+       area.appendChild(document.createTextNode('foobar'));
+       out.push(area.selectionStart, area.selectionEnd);
+       return out;`,
+    ),
+    [
+      false,
+      true,
+      'i',
+      ...['in', 'i', 'host', 'in', 'i', 'host'],
+      ...[0, 0, 0, 0],
+    ],
+  );
+});

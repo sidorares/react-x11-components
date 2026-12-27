@@ -18632,7 +18632,11 @@ export function installDom(
       const active = focusedIn(document);
       // in the dialog in the flat tree: in a shadow tree in it, or slotted
       // into it from outside (whatwg/html#8904)
-      if (wasModal || (active && flatHolds(el, active))) previous.focus();
+      // and with nothing scrolled for it (HTML 4.11.4, "close the dialog",
+      // step 10.3)
+      if (wasModal || (active && flatHolds(el, active))) {
+        previous.focus({ preventScroll: true });
+      }
     }
     // a dialog that held the focus itself, with nothing to give it back
     // to, is no longer rendered to hold it (HTML 6.6.5, the focus fixup)
@@ -64196,6 +64200,9 @@ export function installDom(
     if (image && submitter.name) {
       formData.append(submitter.name, submitter.value ?? '');
     }
+    // a `formdata` listener may have taken the form out (HTML 4.10.21.3,
+    // step 9), which then goes nowhere
+    if (!form.isConnected) return;
     const post = method === 'post';
     // the action as it is for a `javascript:` URL, GET or POST (HTML
     // 4.10.21.3, its scheme's "plan to navigate to parsed action")

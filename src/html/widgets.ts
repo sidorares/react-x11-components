@@ -1238,10 +1238,13 @@ export function useForms(options: FormsOptions): Forms {
     // a customizable drop-down's picker goes on a press anywhere but on it
     // or its select, as a popover's light dismiss has it
     const open = picker.current;
-    if (open && isBaseDropDown(open) && at?.element !== open) {
-      if (at?.kind !== 'option' || at.control !== open) {
-        pickerChanged(open, false);
-      }
+    if (
+      open &&
+      isBaseDropDown(open) &&
+      at?.element !== open &&
+      !inPicker(open, elementAt(ev))
+    ) {
+      pickerChanged(open, false);
     }
     // a list box takes its option as the button goes down, as Blink's
     // does, where the page let the press go; a drop-down's picker takes
@@ -1653,6 +1656,8 @@ export function useForms(options: FormsOptions): Forms {
     activate: (el) => {
       const tag = tagOf(el);
       if (tag === 'summary') {
+        // the first of its details' alone (HTML 4.11.2)
+        if (!isSummaryOf(el)) return false;
         toggleDetails(el);
         return true;
       }
@@ -1825,6 +1830,26 @@ type Pressable =
   | { kind: 'picker'; element: Element; inside?: boolean }
   | { kind: 'label'; element: Element; control: Element };
 
+/** The document's element under a press. */
+function elementAt(ev: X11MouseEvent<DrawnNode>): Element | null {
+  const target = ev.target as {
+    elementAtPoint?: (x: number, y: number) => Element | null;
+  } | null;
+  return typeof target?.elementAtPoint === 'function'
+    ? target.elementAtPoint(ev.x, ev.y)
+    : null;
+}
+
+/** Whether an element a customizable drop-down holds is in its picker: any
+ *  but its button, `select > button:first-child`, and what is in that. */
+function inPicker(select: Element, el: Element | null): boolean {
+  for (let at = el; at; at = at.parent as Element | null) {
+    if (at.parent !== select) continue;
+    return !(tagOf(at) === 'button' && select.children.find(isElement) === at);
+  }
+  return false;
+}
+
 /**
  * The thing a press lands on: the nearest `<button>`, image button,
  * `<label>` or details' summary around the element under it. A link inside
@@ -1832,13 +1857,9 @@ type Pressable =
  * with nothing to label is only text.
  */
 function pressableAt(ev: X11MouseEvent<DrawnNode>): Pressable | null {
-  const target = ev.target as {
-    elementAtPoint?: (x: number, y: number) => Element | null;
-  } | null;
-  let node =
-    typeof target?.elementAtPoint === 'function'
-      ? target.elementAtPoint(ev.x, ev.y)
-      : null;
+  const target = ev.target;
+  const pressed = elementAt(ev);
+  let node = pressed;
   let interactive = false;
   for (
     ;
@@ -1872,7 +1893,9 @@ function pressableAt(ev: X11MouseEvent<DrawnNode>): Pressable | null {
           ) => { element: Element; which: string } | null;
         }
       ).pseudoAtPoint?.(ev.x, ev.y);
-      const inside = on?.element === node && on.which === 'picker';
+      const inside =
+        inPicker(node, pressed) ||
+        (on?.element === node && on.which === 'picker');
       return { kind: 'picker', element: node, ...(inside && { inside }) };
     }
     if (tag === 'input' && inputType(node) === 'image') {
@@ -1898,7 +1921,8 @@ function pressableAt(ev: X11MouseEvent<DrawnNode>): Pressable | null {
       const control = interactive ? null : labeledControl(node);
       return control ? { kind: 'label', element: node, control } : null;
     }
-    if (tag === 'summary' && isSummaryOf(node)) {
+    // nor of a summary around an `<embed>`, an image map or a control in it
+    if (tag === 'summary' && !interactive && isSummaryOf(node)) {
       return { kind: 'summary', element: node };
     }
     if (isInteractiveContent(node)) interactive = true;

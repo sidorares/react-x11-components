@@ -25839,7 +25839,14 @@ export class HtmlViewNode extends Node {
       const v = axis === 'x' ? box.style.overflowX : box.style.overflowY;
       return (v === 'auto' || v === 'scroll') && scrollsAlong(box.style, axis);
     };
-    return user('x') || user('y');
+    if (!user('x') && !user('y')) return false;
+    // and only one with somewhere to go, as every engine has it: a popover
+    // is `overflow: auto`, and one that holds little takes no focus
+    const st = scrollStateOf(box);
+    return (
+      (user('x') && maxScroll(st, 'x') > 0) ||
+      (user('y') && maxScroll(st, 'y') > 0)
+    );
   }
 
   /**
