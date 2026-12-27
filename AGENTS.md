@@ -5457,10 +5457,11 @@ A replaced item has no baseline but a field's, a select's and an input
 button's, the text it shows, as on a line (`replacedBaseline`, read by
 `childBaseline` and flex.ts's `itemBaseline`): **anything new that reads a
 flex or grid item's baseline asks `replacedBaseline` of a replaced one**, or
-an `<input>` in an inline grid stands the grid on its bottom edge. In a
-vertical line it is still the alphabetic one of the field's own face, where
-a line aligns by central baselines: what is left of WPT's
-`grid-item-input-type-*`.
+an `<input>` in an inline grid stands the grid on its bottom edge. It is the
+central one where a dominant baseline is asked for (`withDominant`), and a
+vertical line raises an atomic by the lift of the line its baseline comes
+from (`contentBaseline` in `atomicRaise`), which may be in another font than
+the atomic's own.
 
 **An inline-level box's `baseline-source` picks which of those it sits on**
 (`ownBaseline`, CSS Inline 3, 4.1): `first` is `firstBaselineIn`, `last` is
