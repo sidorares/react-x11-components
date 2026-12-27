@@ -34121,8 +34121,8 @@ test("a frame's first javascript: URL runs with the frame for its frameElement, 
   // frame's own `frameElement`, and the frame's `load` waits for the URL to
   // have run (HTML 4.8.5), so a frame it removed hears none. Read as the
   // last frame's `load` comes, which one of theirs would come before, and
-  // never by a timer set as the page starts: one due before a slow page has started runs ahead of that `load`,
-  // which comes all the same
+  // never by a timer set as the page starts: one due before a slow page has
+  // started runs ahead of that `load`, which comes all the same
   const { text, logs } = await hostedFrames(
     '<p id="out"></p><script>' +
       'var r = []; window.ran = function (n, fe) { r.push("ran " + n + " " + fe); };' +
