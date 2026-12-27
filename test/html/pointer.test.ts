@@ -2788,6 +2788,23 @@ test('what a box clips is under no point past the curve of its corners', async (
   assert.strictEqual(at(5, 150), 'q', 'on the border over what is cut');
 });
 
+test("a button's corners are its own to the pointer in its native look, and rounded off where the page styles it", async () => {
+  // a browser's native button is a rectangle to the pointer, where the
+  // palette rounds one's corners (WPT's video-stacking-hit-test)
+  const size = 'position:absolute;top:0;width:60px;height:40px';
+  const { node } = await render(
+    `<style>body{margin:0}</style><button id="n" style="${size};left:0">a</button>` +
+      `<button id="s" style="${size};left:80px;background:lime;border-radius:20px">b</button>`,
+  );
+  const el = view(node);
+  const { abs } = el as unknown as DrawnNode;
+  const at = (x: number, y: number) =>
+    el.elementAtPoint(abs.x + x, abs.y + y)?.attribs.id ?? null;
+  assert.strictEqual(at(0, 0), 'n');
+  assert.strictEqual(at(81, 1), null);
+  assert.strictEqual(at(110, 20), 's');
+});
+
 test("a point in an inline box's padding is its own, but where a corner rounds off", async () => {
   // WPT's css-break hit-test-inline-fragmentation-with-border-radius: a
   // fragment is a border box on each line, its corners rounded where the
@@ -2817,6 +2834,68 @@ test("a point in an inline box's padding is its own, but where a corner rounds o
   assert.strictEqual(at(two.left + 2, two.bottom - 2), 'a', 'from the first');
   assert.strictEqual(at(two.right - 2, two.bottom - 2), 'd', 'off its end');
   assert.strictEqual(at(two.right + 5, two.top + 30), 'd', 'and past it');
+});
+
+test('a point in an anonymous table cell is the element the cell is made in', async () => {
+  // Chrome's answers, which Firefox and Safari share
+  const inner = '<div id="i" style="width:20px;height:20px"></div>';
+  const row = `<div id="r" style="display:table-row">${inner}</div>`;
+  const group = (html: string) =>
+    `<div id="g" style="display:table-row-group">${html}</div>`;
+  for (const [html, spacing, points] of [
+    [row, 0, { '10,10': 'i', '50,10': 'r' }],
+    [group(inner), 0, { '10,10': 'i', '50,10': 'g' }],
+    [group(row), 0, { '10,10': 'i', '50,10': 'r' }],
+    [inner, 0, { '10,10': 'i', '50,10': 't' }],
+    // and the room between cells is the table's
+    [row, 10, { '5,5': 't', '15,15': 'i', '50,15': 'r', '50,5': 't' }],
+  ] as const) {
+    const { node } = await render(
+      '<style>body{margin:0}</style><div id="t" style="display:table;' +
+        `width:100px;border-spacing:${spacing}px">${html}</div>`,
+    );
+    const el = view(node);
+    for (const [at, id] of Object.entries(points)) {
+      const [x, y] = at.split(',').map(Number);
+      const found = el.elementAtPoint(x, y);
+      assert.strictEqual(found?.attribs.id, id, `${html} at ${at}`);
+    }
+  }
+});
+
+test('a table header repeated at the head of a column is under the pointer there', async () => {
+  // WPT's css-break/table/repeated-section/hit-test-relative-in-transform
+  for (const [transform, by] of [
+    ['', 0],
+    ['transform:translateX(30px)', 30],
+    ['transform:translateX(30px) scale(1)', 30],
+  ] as const) {
+    const { node } = await render(
+      '<style>body{margin:0}</style><div style="columns:2;width:200px;' +
+        `gap:0;column-fill:auto;height:100px"><div style="${transform}">` +
+        '<div style="display:table;width:100%"><div id="h" style="display:' +
+        'table-header-group;break-inside:avoid"><div id="i" style="position:' +
+        'relative;left:30px;width:20px;height:20px"></div></div>' +
+        '<div style="display:table-row;break-inside:avoid"><div id="a" ' +
+        'style="height:60px"></div></div><div style="display:table-row;' +
+        'break-inside:avoid"><div id="b" style="height:60px"></div></div>' +
+        '</div></div></div>',
+    );
+    const el = view(node);
+    for (const [x, y, id] of [
+      [29, 10, 'h'],
+      [40, 10, 'i'],
+      [61, 10, 'h'],
+      [40, 30, 'a'],
+      [129, 10, 'h'],
+      [140, 10, 'i'],
+      [151, 10, 'h'],
+      [140, 30, 'b'],
+    ] as const) {
+      const found = el.elementAtPoint(x + by, y);
+      assert.strictEqual(found?.attribs.id, id, `${transform} at ${x},${y}`);
+    }
+  }
 });
 
 test('a point in a corner a box rounds off is no point of the box', async () => {
