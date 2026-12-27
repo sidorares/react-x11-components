@@ -710,8 +710,8 @@ metric(
   async () => {
     // WPT's floating-inside-mathml-with-block-display: laid out in no width,
     // it was its longest word wide, and the float was under the line
-    const node = await renderMath(
-      '<math><mrow id="r" style="display:block">' +
+    const { node } = await render(
+      '<body style="margin:0;font:20px serif"><math><mrow id="r" style="display:block">' +
         '<mspace id="m" style="display:inline-block;width:50px;height:50px"/>' +
         '<mspace id="f" style="float:left;width:100px;height:100px"/></mrow></math>' +
         '<math><mrow id="w" style="display:block">one two three</mrow></math>',
