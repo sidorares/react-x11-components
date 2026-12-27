@@ -38,8 +38,6 @@ export interface GeometryDeps {
 export interface GeometryInstall {
   /** The interfaces, and the names a window keeps for them besides. */
   classes: Record<string, unknown>;
-  /** A `DOMRect` of a box as a page reads it (`settled`). */
-  boxRect(x: number, y: number, width: number, height: number): unknown;
   /** A `DOMMatrix` of the six numbers of a 2D matrix, `a` to `f`. */
   matrix2D(values: ArrayLike<number>): unknown;
   /** The six numbers a `DOMMatrix2DInit` comes to, validated and fixed up
@@ -92,8 +90,6 @@ export function installGeometry(deps: GeometryDeps): GeometryInstall {
   const atan2 = Math.atan2;
   const min = Math.min;
   const max = Math.max;
-  const round = Math.round;
-  const abs = Math.abs;
   const RAD = Math.PI / 180;
 
   /** Whether this realm is a window's (`worker`). */
@@ -929,21 +925,6 @@ export function installGeometry(deps: GeometryDeps): GeometryInstall {
     }
   }
 
-  /** A length to a billionth of a pixel, up to where a double has no such
-   *  digit, as the host hands a rectangle over (`rectText`), and never -0. */
-  const settled = (length: number): number =>
-    abs(length) < 4e6 ? round(length * 1e9) / 1e9 + 0 : length;
-  /**
-   * Where a rectangle ends, `from` and `size` along it. One of a box
-   * (`boxRect`, whose slots are one more) ends to the same billionth as it
-   * starts: two edges in one place are sums of other numbers, and the last
-   * item of a flex box ended at 48.099999999999994 where the box ended at
-   * 48.1 (WPT's css-flexbox/align-content-stretch-rounding). A page's
-   * own rectangle is the sum of what the page gave it.
-   */
-  const endOf = (r: Any, from: number, size: number): number =>
-    r.length > 4 ? settled(from + size) : from + size;
-
   // --- DOMRect ------------------------------------------------------------------
 
   /** A rectangle as `getBoundingClientRect` hands one over: the viewport's
@@ -970,19 +951,19 @@ export function installGeometry(deps: GeometryDeps): GeometryInstall {
     }
     get top(): number {
       const r = slotsIn(RECTS, this);
-      return min(r[1], endOf(r, r[1], r[3]));
+      return min(r[1], r[1] + r[3]);
     }
     get right(): number {
       const r = slotsIn(RECTS, this);
-      return max(r[0], endOf(r, r[0], r[2]));
+      return max(r[0], r[0] + r[2]);
     }
     get bottom(): number {
       const r = slotsIn(RECTS, this);
-      return max(r[1], endOf(r, r[1], r[3]));
+      return max(r[1], r[1] + r[3]);
     }
     get left(): number {
       const r = slotsIn(RECTS, this);
-      return min(r[0], endOf(r, r[0], r[2]));
+      return min(r[0], r[0] + r[2]);
     }
     toJSON(): Any {
       const r = slotsIn(RECTS, this);
@@ -991,10 +972,10 @@ export function installGeometry(deps: GeometryDeps): GeometryInstall {
         y: r[1],
         width: r[2],
         height: r[3],
-        top: min(r[1], endOf(r, r[1], r[3])),
-        right: max(r[0], endOf(r, r[0], r[2])),
-        bottom: max(r[1], endOf(r, r[1], r[3])),
-        left: min(r[0], endOf(r, r[0], r[2])),
+        top: min(r[1], r[1] + r[3]),
+        right: max(r[0], r[0] + r[2]),
+        bottom: max(r[1], r[1] + r[3]),
+        left: min(r[0], r[0] + r[2]),
       };
     }
   }
@@ -1531,13 +1512,6 @@ export function installGeometry(deps: GeometryDeps): GeometryInstall {
       // worker's global drops (`dom.ts`, `WINDOW_ONLY`)
       WebKitCSSMatrix: DOMMatrix,
     },
-    boxRect: (x, y, width, height) =>
-      made(
-        DOMRect,
-        RECTS,
-        new F64([settled(x), settled(y), settled(width), settled(height), 1]),
-        true,
-      ),
     matrix2D: (v) =>
       matrixOf({ m: of2D(v[0], v[1], v[2], v[3], v[4], v[5]), is2D: true }),
     values2D: (init, fail) =>

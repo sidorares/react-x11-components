@@ -15188,7 +15188,7 @@ export function installDom(
       const r = docRect(this);
       if (!r) return new DOMRect();
       const v = scrollAround(this);
-      return GEOMETRY.boxRect(r[0] - v.scrollX, r[1] - v.scrollY, r[2], r[3]);
+      return new DOMRect(r[0] - v.scrollX, r[1] - v.scrollY, r[2], r[3]);
     }
     getClientRects(): Any {
       // a rectangle a fragment: each piece columns broke a box into, each
@@ -15200,7 +15200,7 @@ export function installDom(
         const out: Any[] = [];
         for (let i = 0; i + 3 < n.length; i += 4) {
           out.push(
-            GEOMETRY.boxRect(
+            new DOMRect(
               n[i] - v.scrollX,
               n[i + 1] - v.scrollY,
               n[i + 2],
@@ -16862,7 +16862,7 @@ export function installDom(
       const n = svgNumbers(this, 'drawn');
       if (!n) return new DOMRect();
       const v = scrollAround(this);
-      return GEOMETRY.boxRect(n[0] - v.scrollX, n[1] - v.scrollY, n[2], n[3]);
+      return new DOMRect(n[0] - v.scrollX, n[1] - v.scrollY, n[2], n[3]);
     }
     override getClientRects(): Any {
       return docRect(this)
@@ -40144,7 +40144,7 @@ export function installDom(
       const out: Any[] = [];
       for (let i = 0; i + 3 < n.length; i += 4) {
         out.push(
-          GEOMETRY.boxRect(
+          new DOMRect(
             n[i] - v.scrollX,
             n[i + 1] - v.scrollY,
             n[i + 2],
@@ -40168,7 +40168,7 @@ export function installDom(
         right = Math.max(right, r.right);
         bottom = Math.max(bottom, r.bottom);
       }
-      return GEOMETRY.boxRect(left, top, right - left, bottom - top);
+      return new DOMRect(left, top, right - left, bottom - top);
     }
     /** The element a range that holds no text drawn measures as: the one
      *  around it, where that is in the document. */
@@ -40399,7 +40399,7 @@ export function installDom(
         const v = scrollAround(el);
         for (let i = 0; i + 3 < n.length; i += 4) {
           out.push(
-            GEOMETRY.boxRect(
+            new DOMRect(
               n[i] - v.scrollX,
               n[i + 1] - v.scrollY,
               n[i + 2],
@@ -40423,7 +40423,7 @@ export function installDom(
         right = Math.max(right, r.right);
         bottom = Math.max(bottom, r.bottom);
       }
-      return GEOMETRY.boxRect(left, top, right - left, bottom - top);
+      return new DOMRect(left, top, right - left, bottom - top);
     }
   }
   let makingOpaqueRange = false;

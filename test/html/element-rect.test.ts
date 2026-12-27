@@ -8,10 +8,8 @@ import {
   metric,
   render,
   render2x,
-  scriptedPage,
   view,
 } from './harness.js';
-import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import { rectText } from '../../src/html/scripts/host.js';
 
 afterEach(cleanup);
@@ -33,30 +31,6 @@ test("a rect a page reads has none of a double's last bits in it", () => {
     `0.3,40.1,0.333333333,${5e7 + 1 / 3}`,
   );
 });
-
-test(
-  "a box's rect ends where the box it is flush with ends, and a page's own rect is the sum of what it was given",
-  {
-    skip: !SCRIPTS_CONTAINED && 'needs --experimental-vm-modules',
-  },
-  async () => {
-    // WPT's css-flexbox/align-content-stretch-rounding
-    const page = await scriptedPage(
-      '<style>#f{position:absolute;top:0;width:10px;height:0.3px}' +
-        '#l{position:absolute;top:0.1px;width:10px;height:0.2px}</style>' +
-        '<div id="f"><div id="l"></div></div><script>onload=function(){' +
-        'var f=document.getElementById("f").getBoundingClientRect(),' +
-        'l=document.getElementById("l").getBoundingClientRect(),' +
-        'o=new DOMRect(0,0.1,1,0.2);' +
-        'console.log("ends",f.bottom,l.bottom,l.toJSON().bottom,o.bottom)}' +
-        '</script>',
-    );
-    assert.strictEqual(
-      await page.until('ends'),
-      '0.3 0.3 0.3 0.30000000000000004',
-    );
-  },
-);
 
 metric(
   "an inline element's rect leaves out a positioned box inside it",
