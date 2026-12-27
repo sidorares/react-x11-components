@@ -1068,9 +1068,12 @@ export function specifiedValue(
     }
     return backgroundImageSpecified(word);
   }
-  // the background layers' properties and `box-shadow`
+  // the background layers' properties, `box-shadow` and `text-shadow`
   // (`backgrounds-specified.ts`), a shadow held to what the cascade takes
-  if (name === 'box-shadow' && cascadeTakes(name, value) === false) {
+  if (
+    (name === 'box-shadow' || name === 'text-shadow') &&
+    cascadeTakes(name, value) === false
+  ) {
     return null;
   }
   const layer = backgroundSpecified(name, value);
@@ -2564,7 +2567,11 @@ function transformText(word: string): string {
   let rest = word;
   while ((m = fns.exec(word))) {
     const lower = m[1].toLowerCase();
-    const name = lower.replace(/[xyz]$/, (axis) => axis.toUpperCase());
+    // an axis is the last letter of `scaleX` and its kin, and of no `matrix`
+    const name = lower.replace(
+      /^(translate|scale|rotate|skew)([xyz])$/,
+      (_, fn: string, axis: string) => fn + axis.toUpperCase(),
+    );
     let args = m[2]
       .split(',')
       .map((a) => a.trim())

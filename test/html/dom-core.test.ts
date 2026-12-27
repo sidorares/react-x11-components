@@ -1881,6 +1881,17 @@ test('an element named for a property of Object.prototype is an element like any
   ]);
 });
 
+test('a selector of any namespace finds an attribute of one with no prefix, in any case on an HTML element', async () => {
+  // Selectors 4, 6.4.3 (WPT's dom/nodes/Element-matches, `[*|TiTlE]`)
+  const out = await inPage(
+    `document.body.insertAdjacentHTML('beforeend', '<i id="attr-i"></i>');
+     var i = document.getElementById('attr-i');
+     i.setAttributeNS('http://www.example.org/ns', 'title', '');
+     return ['[*|TiTlE]', '[*|title]', '[title]', '[*|other]'].map(function (s) { return i.matches(s); });`,
+  );
+  assert.deepEqual(out, [true, true, false, false]);
+});
+
 test('an attribute in a namespace is no HTML attribute, and two may share a name, in the order they were set', async () => {
   const out = await inPage(
     `var ns = 'https://example.com/attributes';
