@@ -76,6 +76,10 @@ parts.
   experimental, off by default: `<Html scripts>` 2d canvases replayed on
   CoreGraphics instead of the realm's JS rasterizer, what it keeps and
   where a canvas goes back to the realm, and what it measured on wland.
+- [HTML drawn into a canvas](prd-html-in-canvas.md) — design:
+  `drawElementImage` as Chrome shipped it, everything a page could read back
+  that it may not and how the host keeps it out, how a snapshot answers at once
+  on each backend, and which phases to build.
 - [SVG filters on the GPU](prd-svg-filters-gpu.md) — design: what the
   JavaScript path still costs on FreeHand and nnnoise, a context verb that runs
   a compiled filter graph and draws it, the graph as data, Metal, Direct2D and
