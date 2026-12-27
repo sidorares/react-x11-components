@@ -328,7 +328,7 @@ export function takesEmphasis(char: string): boolean {
   return !NO_EMPHASIS.test(char);
 }
 
-const NO_EMPHASIS = /^[\p{Z}\p{P}\p{Cc}\p{Cf}\s]$/u;
+const NO_EMPHASIS = /^[\p{Z}\p{P}\p{Cc}\p{Cf}\p{Cn}\s]$/u;
 
 /**
  * Where emphasis marks go about the text they are on, as a ruby annotation
