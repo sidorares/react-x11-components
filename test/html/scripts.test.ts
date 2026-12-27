@@ -6474,6 +6474,71 @@ test('fetch is the page’s own origin’s, and answers as the network does', as
   );
 });
 
+// a body that has all arrived is held by its response alone, so one a page
+// never reads goes with it: held by the page's runtime for good, a page that
+// polled and read only the status grew without end
+test("a fetch's body a page never reads is let go with its response", async () => {
+  v8.setFlagsFromString('--expose-gc');
+  const gc = vm.runInNewContext('gc') as () => void;
+  const collect = async () => {
+    gc();
+    await settle(20);
+    gc();
+    await settle(20);
+    return process.memoryUsage().arrayBuffers;
+  };
+  await hosted('<p>x</p>');
+  const before = await collect();
+  const size = 4 << 20;
+  const doc = await hosted(
+    '<p id="out"></p><script>var n = 0;' +
+      "for (var i = 0; i < 8; i++) fetch('body' + i).then(function () {" +
+      " document.getElementById('out').textContent = ++n; });</script>",
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [],
+        body: '',
+        chunks: (async function* () {
+          yield new Uint8Array(size);
+        })(),
+      }),
+    },
+  );
+  await settled(doc, 'out', (n) => n === '8');
+  await settle(100);
+  const held = (await collect()) - before;
+  assert.ok(held < 4 * size, `${held >> 20} MB still held`);
+});
+
+test('an abort errors a body that has all arrived and is not yet read', async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>var c = new AbortController();' +
+      "fetch('body', { signal: c.signal }).then(function (r) {" +
+      ' setTimeout(function () { c.abort(); r.text().then(' +
+      "function () { document.getElementById('out').textContent = 'read'; }," +
+      "function (e) { document.getElementById('out').textContent = e.name; });" +
+      ' }, 50); });</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [],
+        body: '',
+        chunks: (async function* () {
+          yield new TextEncoder().encode('all of it');
+        })(),
+      }),
+    },
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'AbortError');
+});
+
 test("fetch's URL is parsed in UTF-8, whatever the document's encoding", async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +

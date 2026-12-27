@@ -45946,10 +45946,20 @@ export function installDom(
   };
   const fetches = new Map<
     number,
-    { resolve: Any; reject: Any; streamed?: boolean; head?: boolean }
+    {
+      resolve: Any;
+      reject: Any;
+      streamed?: boolean;
+      head?: boolean;
+      /** Its body's feeder, weakly: what an abort errors once all of it has
+       *  arrived. */
+      body?: Any;
+    }
   >();
   /** The bodies still arriving, by request: the controller of the stream
-   *  each response reads (`__fetchChunk`, `__fetchEnd`). */
+   *  each response reads (`__fetchChunk`, `__fetchEnd`). One that has all
+   *  arrived is held by its stream's reads alone, so a body a page never
+   *  reads goes with its response. */
   const fetchBodies = new Map<number, Any>();
   /**
    * A body as it arrives, held here until a reader asks, and handed over as
@@ -46422,18 +46432,21 @@ export function installDom(
       // connection. A `Request` whose bytes a page read as a stream still
       // has them.
       const sourceless = !!extracted?.stream && !extracted.bytes;
-      fetches.set(id, {
+      const pending = {
         resolve,
         reject,
         streamed: sourceless,
         head: method === 'HEAD',
-      });
+        body: null as Any,
+      };
+      fetches.set(id, pending);
       signal?.addEventListener?.('abort', () => {
-        // after the headers, an abort errors the body that is arriving
-        const body = fetchBodies.get(id);
+        // after the headers, an abort errors the body that is arriving, or
+        // that has arrived and is not read to its end
+        const arrived = pending.body?.deref();
+        const body = fetchBodies.get(id) ?? arrived;
         if (body) {
-          fetchBodies.delete(id);
-          call('abortFetch', id);
+          if (fetchBodies.delete(id)) call('abortFetch', id);
           keepaliveDone(id);
           body.failed(aborted());
           return;
@@ -77464,9 +77477,10 @@ export function installDom(
       let body: Any = null;
       if (none) body = null;
       else if (answer.streaming) {
+        let feeder: Any = null;
         const fed = streamInternals.fedBytes(
           () => {
-            if (fetchBodies.get(id)?.pulled()) fetchBodies.delete(id);
+            if (feeder.pulled()) fetchBodies.delete(id);
           },
           () => {
             if (fetchBodies.delete(id)) call('abortFetch', id);
@@ -77475,7 +77489,11 @@ export function installDom(
         );
         // a keepalive request's quota is held until the body is in
         keepaliveEnds.set(id, () => {});
-        fetchBodies.set(id, fetchedBody(fed));
+        feeder = fetchedBody(fed);
+        fetchBodies.set(id, feeder);
+        pending.body = RealWeakRef
+          ? new RealWeakRef(feeder)
+          : { deref: () => feeder };
         body = fed.stream;
       } else if (typeof answer.base64 !== 'string') body = answer.body;
       const response = new Response(body, {
@@ -77509,10 +77527,9 @@ export function installDom(
     keepaliveDone(id);
     const body = fetchBodies.get(id);
     if (!body) return false;
-    if (failed) {
-      fetchBodies.delete(id);
-      body.failed(new TypeError(failed));
-    } else if (body.ended()) fetchBodies.delete(id);
+    fetchBodies.delete(id);
+    if (failed) body.failed(new TypeError(failed));
+    else body.ended();
     return true;
   });
 
