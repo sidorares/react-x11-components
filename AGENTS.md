@@ -6120,6 +6120,13 @@ a word asks `text-units.ts`. And **a press counts from the first at its place
 this document heard, that was not dragged away** (`pressesBefore`), as the
 page's `detail` does.
 
+**`Selection.modify` to the left or the right goes by the line as it is
+drawn** (`turnedLine`, `besideAt` in `text-units.ts`), wherever some of it
+reads right to left. Between two letters that read in different directions one
+place in the text is two on the line, so `movedPoint` keeps the edge it came
+to (`_edgeGoal`), as a move by a line keeps how far across it set out from
+(`_lineGoal`).
+
 **`Selection.modify` by a line walks the lines the boxes hold, and a point is
 told which line it is on** (`lineAt`, `lineStep`, in `node.ts`). Two blocks'
 texts meet at one unit of the document's text, with nothing between them,
