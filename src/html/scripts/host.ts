@@ -1213,8 +1213,11 @@ export interface HandleInternals {
    *  it renders, is rendered again. */
   showSelection(select: Element): void;
   /** Every element under a point of the window, the topmost first
-   *  (`HtmlViewNode.elementsAtPoint`): `elementsFromPoint`. */
-  elementsAt(x: number, y: number): Element[];
+   *  (`HtmlViewNode.elementsAtPoint`): `elementsFromPoint`. A box takes
+   *  the point `on` further across and down (`pointOf`). */
+  elementsAt(x: number, y: number, on?: number): Element[];
+  /** The topmost of them: `elementFromPoint`. */
+  pageElementAt(x: number, y: number, on: number): Element | null;
   /** How far the viewport's scrollable overflow reaches, across and down,
    *  in CSS pixels (`HtmlViewNode.documentSize`): the root's
    *  `scrollWidth` and `scrollHeight`, laid out first. */
@@ -3321,14 +3324,26 @@ function settled(length: number): number {
  * is of (`settled`), and a billionth where it is a right or a bottom, the
  * sum of two such numbers. So the point is taken two on: a box's own corner
  * is in it (WPT's elementFromPoint-subpixel), its right and bottom are not,
- * and the edge two boxes share is the second's.
+ * and the edge two boxes share is the second's. A box alone takes it so, by
+ * the third number: a shape in a drawing and an image map's area hold their
+ * whole outline, and a point on its far edge is in them where it is.
  */
 function pointOf(
   v: { left: number; top: number; zoom: number },
   x: number,
   y: number,
-): [number, number] {
-  return [v.left + (x + 2e-9) * v.zoom, v.top + (y + 2e-9) * v.zoom];
+): [x: number, y: number, on: number] {
+  return [v.left + x * v.zoom, v.top + y * v.zoom, 2e-9 * v.zoom];
+}
+
+/** What is hit at a page's point (`pointOf`). */
+function elementOn(
+  handle: HtmlHandle & Partial<HandleInternals>,
+  [x, y, on]: [x: number, y: number, on: number],
+): Element | null {
+  return handle.pageElementAt
+    ? handle.pageElementAt(x, y, on)
+    : handle.elementAt(x, y);
 }
 
 /** A declaration block's declarations, from its text: an element's
@@ -11218,8 +11233,10 @@ export class DomHost {
         const x = Number(a);
         const y = Number(b);
         if (!(x >= 0 && y >= 0 && x < v.width && y < v.height)) return '';
-        const [px, py] = pointOf(v, x, y);
-        const hit = handle.elementAt(px, py);
+        const point = pointOf(v, x, y);
+        const hit = elementOn(handle, point);
+        const px = point[0] + point[2];
+        const py = point[1] + point[2];
         const caret = hit && this._caretOn(handle, hit, px, py, c === 'range');
         if (caret) return `${this.idOf(caret.node)},${caret.offset}`;
         const at = handle.textPointAt?.(px, py);
@@ -15901,7 +15918,7 @@ export class DomHost {
         const x = Number(a);
         const y = Number(b);
         if (!(x >= 0 && y >= 0 && x < v.width && y < v.height)) return 0;
-        return this.idOf(handle.elementAt(...pointOf(v, x, y)));
+        return this.idOf(elementOn(handle, pointOf(v, x, y)));
       },
     ],
     // every element under the point, the topmost first, as ids joined by

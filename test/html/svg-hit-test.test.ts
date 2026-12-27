@@ -226,6 +226,33 @@ test('pointer-events: bounding-box hits all of a box, and a text by the paint of
   );
 });
 
+test("a shape's far edge is its own, in a drawing and in an image map", async () => {
+  // where a box's right and bottom are not in it: #4670 took every point a
+  // hair on for a box's sake (WPT's svg/interact/scripted/rect-hittest-002
+  // and svg-pointer-events-bbox, and the-area-element/area-shape)
+  const body = `<svg width="200" height="100" style="display:block">
+      <rect id="a" x="20" y="20" width="60" height="40" fill="none" stroke="red" stroke-width="20"/>
+      <circle id="b" cx="150" cy="50" r="30" pointer-events="bounding-box"/>
+    </svg>
+    <map name="m"><area id="tri" shape="poly" coords="10,10,30,10,10,30"></map>
+    <img id="img" usemap="#m" style="display:block;width:100px;height:50px">`;
+  assert.deepEqual(
+    await hits(body, [
+      [10, 10],
+      [90, 10],
+      [90, 70],
+      [10, 70],
+      [30, 30],
+      [180, 80],
+      [11, 111],
+      [29, 111],
+      [11, 129],
+      [28, 128],
+    ]),
+    ['a', 'a', 'a', 'a', 'a', 'b', 'tri', 'tri', 'tri', 'img'],
+  );
+});
+
 test('a shape with no area is under no point, however wide its stroke', async () => {
   // WPT's svg/shapes/scripted/disabled-shapes-not-hit
   const body = `<svg width="200" height="100" style="display:block" stroke="red" stroke-width="60">

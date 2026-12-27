@@ -7977,7 +7977,6 @@ export function emptyBoxPoint(
     block.style,
     false,
     undefined,
-    false,
     1,
     seek,
   );
@@ -8061,9 +8060,6 @@ function collect(
   /** Where each absolutely positioned box among the content is: before the
    *  item at `index`. No item of the stream, which reads none of them. */
   statics?: StaticMark[],
-  /** Whether the text is an inline box's that has a margin, border or
-   *  padding at a side, which parts it from the text beside it. */
-  apart = false,
   /** How much the inline boxes the text is in fade it (`inlineFade`). */
   fade = 1,
   /** A box to note the place of among the content, as `statics` notes an
@@ -8091,11 +8087,6 @@ function collect(
             runFor(heldText(child), child.style, child.el),
             fade,
           );
-          // shaping is broken across the edge (CSS Text 3, 7.3), and the
-          // engine shapes a word that runs across spans shaped alike as one:
-          // its text is shaped on its own. At both of its sides, the one
-          // with no edge among them, as the engine takes it
-          if (apart) run.shapeApart = true;
           if (child.style.textJustify === 'none') {
             (run as UnjustifiedRun).unjustified = true;
           }
@@ -8201,6 +8192,7 @@ function collect(
           child.subtreeTextEnd > child.subtreeTextStart
             ? bidiControls(child.style, false)
             : null;
+        const from = out.length;
         if (controls) {
           pushControls(out, controls[0], child, child.subtreeTextStart, inner);
         }
@@ -8212,10 +8204,14 @@ function collect(
           block,
           floats,
           statics,
-          start !== 0 || end !== 0,
           inner,
           seek,
         );
+        // shaping is broken across a margin, a border or a padding (CSS
+        // Text 3, 7.3), and the engine shapes a word that runs across spans
+        // shaped alike as one. At both of the box's sides, the one with no
+        // edge among them, as the engine takes it
+        if (start !== 0 || end !== 0) shapeBoxApart(out, from);
         if (controls) {
           pushControls(out, controls[1], child, child.subtreeTextEnd, inner);
         }
@@ -8232,6 +8228,28 @@ function collect(
     }
   }
   return floated;
+}
+
+/** The text of an inline box that has edges, `items` from `from` on, shaped
+ *  apart from what is before the box and after it, and not from itself:
+ *  two text nodes in it, or a text and a `<b>`'s, kern and join as one text
+ *  does (WPT's block-in-inline-remove-002, where a script took out what was
+ *  between them). */
+function shapeBoxApart(items: readonly Item[], from: number): void {
+  let first: DocumentRun | null = null;
+  let last: DocumentRun | null = null;
+  for (let i = from; i < items.length; i += 1) {
+    const item = items[i];
+    if (item.kind !== 'text' || item.control) continue;
+    last = item.run;
+    first ??= last;
+  }
+  if (!first || !last) return;
+  // of a box in this one that is apart already, the side it lacks
+  const side = first.shapeApart;
+  first.shapeApart = side && side !== 'before' ? true : 'before';
+  const other = last.shapeApart;
+  last.shapeApart = other && other !== 'after' ? true : 'after';
 }
 
 /** What each ruby column was last made to hang over beside it, and the

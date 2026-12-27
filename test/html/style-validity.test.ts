@@ -300,6 +300,7 @@ test('a colour computes to the alpha a browser writes, one mixed by two weights 
     console.log('out ' + JSON.stringify([
       '#00800080',
       'rgba(0, 0, 0, 0.7)',
+      'rgba(0, 0, 0, 0.625)',
       'rgb(0 0 0 / 1%)',
       'color-mix(in srgb, color(srgb .1 .2 .3) 0%, color(srgb .5 .6 .7) 0%)',
       'color-mix(in lch, lch(10% 20 30deg / .4) 0%, lch(50% 60 70deg / .8) 0%)',
@@ -318,6 +319,9 @@ test('a colour computes to the alpha a browser writes, one mixed by two weights 
   assert.deepEqual(out, [
     'rgba(0, 128, 0, 0.5)',
     'rgba(0, 0, 0, 0.7)',
+    // between two bytes, as one half way through an animation is (WPT's
+    // background-color-interpolation)
+    'rgba(0, 0, 0, 0.625)',
     'rgba(0, 0, 0, 0.01)',
     'color(srgb 0.3 0.4 0.5 / 0)',
     'lch(36.6667 46.6667 50 / 0)',

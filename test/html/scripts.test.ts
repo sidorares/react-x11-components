@@ -14802,6 +14802,27 @@ test("the corner a page reads of a box's rect is in the box, its right and botto
   );
 });
 
+test('two boxes that end in one place read the same right and bottom', async () => {
+  // WPT's css-flexbox/align-content-stretch-rounding: 43.0875 and 5.0125
+  // come to a last bit under 48.1
+  const doc = await hosted(
+    '<style>body{margin:8px} #f{height:40.1px;width:40.1px;position:relative}' +
+      ' #f div{position:absolute;left:35.0875px;top:35.0875px;width:5.0125px;height:5.0125px}</style>' +
+      '<div id="f"><div id="l"></div></div><p id="out"></p><script>' +
+      'var f = document.getElementById("f").getBoundingClientRect(),' +
+      '  l = document.getElementById("l").getBoundingClientRect(),' +
+      '  c = document.getElementById("l").getClientRects()[0], made = new DOMRect(0.1, 0, 0.2, 0);' +
+      'document.getElementById("out").textContent = [f.bottom, l.bottom, l.right, c.right, l.toJSON().bottom,' +
+      // and one a page made is added up as it is
+      '  made.right === 0.1 + 0.2].join();</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '48.1,48.1,48.1,48.1,48.1,true',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a point of elementFromPoint is of the asked document's viewport: a frame's in the frame, and none of a document no frame shows or one with no root", async () => {
   const { text, logs } = await hostedFrames(
     '<style>body{margin:0} #page{position:absolute;left:0;top:0;width:40px;height:40px}</style>' +
