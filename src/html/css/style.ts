@@ -1925,12 +1925,12 @@ export interface ComputedStyle {
   scrollSnapAlign: readonly [SnapAlign, SnapAlign];
   /** `scroll-snap-stop`. */
   scrollSnapStop: 'normal' | 'always';
-  /** `touch-action` (Pointer Events 3, 11), as the axes it lets a finger
-   *  pan: `'xy'` for `auto`, `''` for `none`. Its zooms are nothing here,
-   *  so `manipulation` is `'xy'` and `pinch-zoom` alone is `''`. */
-  touchAction: '' | 'x' | 'y' | 'xy';
-  /** `touch-action` as a page reads it: which way is which is all
-   *  `touchAction` keeps. */
+  /** `touch-action` (Pointer Events 3, 11), as the ways it lets a finger
+   *  set off to scroll: `'lrud'` for `auto`, `''` for `none`. Its zooms are
+   *  nothing here, so `manipulation` is `'lrud'` and `pinch-zoom` alone is
+   *  `''`. */
+  touchAction: string;
+  /** `touch-action` as a page reads it. */
   touchActionText: string;
   /** `scroll-initial-target` (CSS Scroll Snap 2, 3.1): whether the box is
    *  what its nearest scroll container is first scrolled to. */
@@ -2759,7 +2759,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     scrollSnapType: null,
     scrollSnapAlign: NO_SNAP_ALIGN,
     scrollSnapStop: 'normal',
-    touchAction: 'xy',
+    touchAction: 'lrud',
     touchActionText: 'auto',
     scrollInitialTarget: 'none',
     scrollPaddingTop: AUTO,
@@ -15712,10 +15712,6 @@ function axisList(value: string): string | null {
   return out.length ? out.join(', ') : null;
 }
 
-/** `touch-action`'s value as the axes a finger may pan, or null where it is
- *  none of the property's: `auto | none | [pan-x | pan-left | pan-right] ||
- *  [pan-y | pan-up | pan-down] || pinch-zoom | manipulation`. A direction is
- *  its axis here, since nothing pans one way only. */
 /** A `touch-action` that parsed, its words in the order Chrome writes them:
  *  across, then down, then `pinch-zoom`. */
 function touchActionText(value: string): string {
@@ -15733,22 +15729,28 @@ function touchActionText(value: string): string {
     .join(' ');
 }
 
-function parseTouchAction(value: string): '' | 'x' | 'y' | 'xy' | null {
+/** `touch-action`'s value as the ways a finger may set off to scroll, `l`,
+ *  `r`, `u` and `d`, or null where it is none of the property's: `auto |
+ *  none | [pan-x | pan-left | pan-right] || [pan-y | pan-up | pan-down] ||
+ *  pinch-zoom | manipulation`. */
+function parseTouchAction(value: string): string | null {
   const words = value.trim().toLowerCase().split(/\s+/);
   if (words.length === 1) {
-    if (words[0] === 'auto' || words[0] === 'manipulation') return 'xy';
+    if (words[0] === 'auto' || words[0] === 'manipulation') return 'lrud';
     if (words[0] === 'none' || words[0] === 'pinch-zoom') return '';
   }
-  let x = false;
-  let y = false;
+  let x = '';
+  let y = '';
   let zoom = false;
   for (const w of words) {
-    if (/^pan-(?:x|left|right)$/.test(w) && !x) x = true;
-    else if (/^pan-(?:y|up|down)$/.test(w) && !y) y = true;
-    else if (w === 'pinch-zoom' && !zoom) zoom = true;
+    if (/^pan-(?:x|left|right)$/.test(w) && !x) {
+      x = w === 'pan-x' ? 'lr' : w[4];
+    } else if (/^pan-(?:y|up|down)$/.test(w) && !y) {
+      y = w === 'pan-y' ? 'ud' : w[4];
+    } else if (w === 'pinch-zoom' && !zoom) zoom = true;
     else return null;
   }
-  return x && y ? 'xy' : x ? 'x' : y ? 'y' : null;
+  return x + y || null;
 }
 
 /** An alignment as `match-parent` takes it from a parent (CSS Text 3, 7.1):

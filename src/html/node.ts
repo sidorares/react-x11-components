@@ -27048,19 +27048,19 @@ export class HtmlViewNode extends Node {
    */
   private _touchAction(x: number, y: number): string {
     const tree = this._tree;
-    if (!tree) return 'xy';
+    if (!tree) return 'lrud';
     const boxes = this._firstBoxesOf(tree);
-    let allowed = 'xy';
+    let allowed = 'lrud';
     for (let el = this._drawnAt(x, y); el; el = flatParentOf(el)) {
       const box = boxes.get(el);
       if (!box) continue;
       const own = box.style.touchAction;
-      allowed = [...allowed].filter((axis) => own.includes(axis)).join('');
+      allowed = [...allowed].filter((way) => own.includes(way)).join('');
       // a range's thumb goes along its own axis with the finger, so only
       // the other pans, whatever its `touch-action` says
       if (tagOf(el) === 'input' && inputType(el) === 'range') {
-        const along = box.style.writingMode === 'horizontal-tb' ? 'x' : 'y';
-        allowed = allowed.replace(along, '');
+        const across = box.style.writingMode === 'horizontal-tb';
+        allowed = allowed.replace(across ? /[lr]/g : /[ud]/g, '');
       }
       if (isScroller(box)) break;
     }
@@ -27071,28 +27071,28 @@ export class HtmlViewNode extends Node {
    * The finger down moved by logical pixels: what it pans scrolls the other
    * way, as the content follows the finger. Answers whether the finger is
    * panning: false where `touch-action` keeps its press a press, which a
-   * page then goes on hearing. What it pans is chosen at its first move
-   * that has an axis to go on.
+   * page then goes on hearing, and `'still'` where nothing can move the way
+   * it went, which every engine cancels the pointer for all the same. What
+   * it pans is chosen at its first move that has an axis to go on.
    */
-  touchPan(dx: number, dy: number): boolean {
+  touchPan(dx: number, dy: number): boolean | 'still' {
     const pan = this._pan;
     if (!pan) return false;
-    const mx = pan.allowed.includes('x') ? dx : 0;
-    const my = pan.allowed.includes('y') ? dy : 0;
+    const mx = /[lr]/.test(pan.allowed) ? dx : 0;
+    const my = /[ud]/.test(pan.allowed) ? dy : 0;
     if (pan.key === undefined) {
       // the way the finger set off says whether it pans at all: one across
       // what pans down alone is the page's for as long as it is down, and
       // drifts into no pan, as Chromium filters a touch (Pointer Events 3,
-      // 11.1)
+      // 11.1). One that sets off the one way it may goes on either way
       const off = Math.abs(dx) - Math.abs(dy);
-      if (off && !pan.allowed.includes(off > 0 ? 'x' : 'y')) return false;
+      const way = off > 0 ? (dx < 0 ? 'r' : 'l') : dy < 0 ? 'd' : 'u';
+      if (off && !pan.allowed.includes(way)) return false;
       if (!mx && !my) return false;
       pan.key = this._latch(pan.at, -mx, -my);
     }
     const key = pan.key;
-    // where nothing can move the way it went, it pans nothing, and is the
-    // page's to go on hearing
-    if (!key) return false;
+    if (!key) return 'still';
     const box = this._gestureBox(key);
     if (box === undefined) return true;
     if (!box) {
@@ -27156,8 +27156,8 @@ export class HtmlViewNode extends Node {
     }
     if (!pan?.key) return;
     const fast = Math.hypot(vx, vy) >= FLING_MIN_SPEED;
-    const mx = fast && pan.allowed.includes('x') ? vx : 0;
-    const my = fast && pan.allowed.includes('y') ? vy : 0;
+    const mx = fast && /[lr]/.test(pan.allowed) ? vx : 0;
+    const my = fast && /[ud]/.test(pan.allowed) ? vy : 0;
     this._comeToRest(pan.key, -mx * FLING_TAU_MS, -my * FLING_TAU_MS);
   }
 

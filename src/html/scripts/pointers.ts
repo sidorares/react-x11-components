@@ -662,7 +662,13 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       lightDismiss('pointerdown', to, at.init.clientX, at.init.clientY);
       return go && touchGo;
     }
-    if (!state.held) return true;
+    if (!state.held) {
+      // the touch of a pointer that was cancelled ends as the finger lifts
+      const at = pointAt({ ...e, buttons: 0 }, mods);
+      touchEvent('touchend', at, false);
+      state.quiet = state.tapCancelled = false;
+      return true;
+    }
     state.held = 0;
     const at = pointAt({ ...e, buttons: 0 }, mods, e.detail ?? 1);
     at.finger = true;
@@ -850,7 +856,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       state.held &= ~bitOf(2);
     },
     touchMoved: (e, target, mods) => {
-      if (!state.held || !state.touchTarget) return true;
+      if (!state.touchTarget) return true;
       inDocumentOf(target);
       const at = pointAt({ ...(e as Any), button: 0 }, mods);
       state.touchMoveTold = true;
@@ -893,8 +899,9 @@ export function installPointers(deps: PointerDeps): PointerInternals {
         to,
         atPointer('pointercancel', at, { button: -1, cancelable: false }),
       );
-      // the finger is the page's no more: its touch ends here
-      touchEvent('touchcancel', at, false);
+      // the finger is the page's no more: its touch ends here, but where it
+      // pans nothing
+      if (!(e as Any).touchGoesOn) touchEvent('touchcancel', at, false);
       state.touchMoveTold = false;
       state.held = 0;
       state.pending = null;

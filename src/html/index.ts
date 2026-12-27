@@ -2968,6 +2968,9 @@ function useDocumentEvents(
     samples: [number, number, number][];
     panning: boolean;
     held?: boolean;
+    /** Whether it pans nothing, there being nothing that can go that way:
+     *  its pointer is cancelled, and its touch told to its end. */
+    still?: boolean;
   } | null>(null);
   /** Whether the last press was a finger's that panned, or that went as far
    *  and was the page's: neither is a tap. */
@@ -3212,6 +3215,11 @@ function useDocumentEvents(
     const last = f.samples[f.samples.length - 1];
     f.samples.push([nowMs(), ev.x, ev.y]);
     if (f.samples.length > 8) f.samples.shift();
+    if (f.still) {
+      const target = pressed.current;
+      if (onDomEvent && target) fire('touchmove', target, mouse(ev));
+      return true;
+    }
     if (!f.panning) {
       if (f.held) return false;
       if (Math.hypot(ev.x - f.x, ev.y - f.y) < TOUCH_SLOP_PX) return false;
@@ -3224,9 +3232,19 @@ function useDocumentEvents(
         return false;
       }
       // the whole way from the press, as the content follows the finger
-      if (!node.touchPan(ev.x - f.x, ev.y - f.y)) {
+      const pans = node.touchPan(ev.x - f.x, ev.y - f.y);
+      if (!pans) {
         f.held = true;
         return false;
+      }
+      // a pan of nothing, where nothing can scroll that way: the pointer is
+      // the browser's all the same, and the touch goes on being told
+      if (pans === 'still') {
+        f.still = true;
+        if (onDomEvent && target) {
+          fire('pointercancel', target, { ...mouse(ev), touchGoesOn: true });
+        }
+        return true;
       }
       f.panning = true;
       if (onDomEvent && target) fire('pointercancel', target, mouse(ev));
@@ -3356,7 +3374,7 @@ function useDocumentEvents(
         }
         // nor is a finger that went past the slop a tap, whoever kept it
         // from panning: its release clicks nothing
-        if (f.held) panned.current = true;
+        if (f.held || f.still) panned.current = true;
       }
       if (barPress.current) return;
       if (!onDomEvent) return;
