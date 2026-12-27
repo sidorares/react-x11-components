@@ -1860,6 +1860,10 @@ export interface HostSeams {
     cluster: string;
     incapable: boolean;
   };
+  /** A window's first document that no view draws yet: `viewport` is its
+   *  opener's until one does (`Popup.seams`), and is no size it was shown
+   *  at. */
+  unshown?: boolean;
   /** The pane the document is shown in, in CSS pixels — its size and its
    *  scroll — with the page's zoom and the device's scale, and where its
    *  top left is in the window, in logical pixels. */
@@ -8569,7 +8573,10 @@ export class DomHost {
     const v = this._seams.viewport();
     if (id === 1) {
       const media = this._seams.handle.mediaEnvironment?.() ?? '';
-      return `${v.width} ${v.height} ${v.dpr} ${media}`;
+      // a window no view draws yet is shown at no size: told its opener's, it
+      // heard a `resize` before the host had shown it
+      const size = this._seams.unshown ? '-1 -1' : `${v.width} ${v.height}`;
+      return `${size} ${v.dpr} ${media}`;
     }
     const doc = this._nodes.get(id);
     if (!(doc instanceof Document) || !this._frameOf.has(doc)) return '0 0';

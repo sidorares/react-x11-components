@@ -43131,6 +43131,8 @@ export function installDom(
   const NOT_SHOWN: [number, number] = [-1, -1];
   /** How many frames it has been looked at with no size. */
   let showingFrames = 0;
+  /** And with no view to draw it, which a paint wakes a frame for after. */
+  let unshownFrames = 0;
   /** The frames' viewports something here watches: a `resize` listener on
    *  its window or its `visualViewport`, a media query list's listener, an
    *  animation frame callback. One nothing watches any more is let go at
@@ -43279,6 +43281,15 @@ export function installDom(
       // at (`resizeWindow`)
       if (v === ownViewport && windowSize) [width, height] = windowSize;
       const was = v.size;
+      // a window no view draws yet, which changes size for nobody: a paint
+      // wakes a frame once one does, however long that is
+      if (width < 0) {
+        if (was === NOT_SHOWN && unshownFrames < 60) {
+          unshownFrames += 1;
+          renderingOwed = true;
+        }
+        return;
+      }
       // a window just opened, whose view is in and not laid out yet: looked
       // at again at the next frame, as nothing says when it is, but for one
       // that stays of no size
