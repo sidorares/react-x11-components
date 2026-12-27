@@ -11295,6 +11295,9 @@ annotation over several bases spanning them, and a `ruby-base-container` or a
 A column is an atomic inline, so a line breaks between columns and never
 inside one, as wide as the widest of what it holds, each part centred in it
 but where `ruby-align: start` says otherwise.
+A line breaks beside a ruby only where it may beside its base's letters: an
+opening bracket stays with the ruby after it, and a closing one with the ruby
+before it.
 An annotation is set against what its base holds, over it or under it by
 `ruby-position`: its em box on the em box of the base's text, or on a box on
 the base's line, whatever the ruby's own font.
@@ -11421,6 +11424,7 @@ A mark is drawn over or under each character but a space, a separator, a
 punctuation mark and a control or format character, centred on it and not on
 the `letter-spacing` after it, and where a ruby annotation of the mark would
 be: at half the text's size, its em box against the text's (`placeMarks`).
+In a vertical line it stands upright, a letter too.
 Marks take the room annotations take between lines, so a paragraph with marks
 is laid out a line at a time.
 The five shapes filled and open, and a string's first character; a shape left

@@ -16194,14 +16194,18 @@ an annotation of it would be** (`fixUpRuby`, `placeRuby`, `placeMarks`).
 The cascade keeps a ruby's boxes `inline`, with `rubyKind` saying which
 they are, and the fix-up pairs what a ruby holds into atomic inlines, one
 a column (`RUBY_COLUMNS`): an anonymous block for the base and one for
-each annotation level, the base first. So the box tree, the line breaker
-and the intrinsic widths know nothing of ruby; only three things do. A
+each annotation level, the base first. So the box tree and the intrinsic
+widths know nothing of ruby; only four things do. A
 column is laid out as any inline-block and then `placeRuby` moves its
 annotations past its base, em box against em box (`partReach`), and makes it
 as tall as the base alone, after every `layoutAtomic`, the one `layoutOwn`
 keeps among them, which is why it moves each block by how far it is from
 where it goes. `ownBaseline` asks the base for a column's, since its last
-line is an annotation's. And an annotation that is in no ruby is wrapped in one
+line is an annotation's. A line breaks beside a column only where it may
+between the letters of the base and of what is beside it (`columnText`,
+`runsOn`), where an atomic has a place to break either side: **anything new
+that asks whether a line may break at an atomic asks `columnText` first**.
+And an annotation that is in no ruby is wrapped in one
 (`wrapAnnotations`), but in a column's own blocks (`ANNOTATION_HOLDERS`)
 and in a `ruby-text-container`, or the fix-up wraps its own work for good.
 Three things are load-bearing. **The base is before its annotations in a
@@ -16222,6 +16226,11 @@ would put them: `placeRuby` reads the base's reach without them, moves each
 from its own text once the annotations are placed, and counts them in the
 column's reach last. It is asked again of a base no layout laid out since, so
 a mark keeps how far it was moved (`PlacedMark.out`).
+**In a vertical line a mark is an upright cell** (`markLayout`, `uprightRuns`),
+drawn after the frame with the line's own (`paintUpright`) and left out of it
+(`drawMark`). It is centred by its cell, since a layout's width leaves out what
+fills one, and on its character less the page's own `letter-spacing`, since an
+upright character's run has the filling in it.
 `ruby-position`, `ruby-align` and `text-emphasis-style` are read from the
 passive records, though they are laid out by.
 
