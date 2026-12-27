@@ -324,6 +324,19 @@ test("the root's overscroll-behavior keeps a wheel the viewport has no room for 
   assert.equal(plain.canScroll(0, -1), false, 'auto chains');
 });
 
+test('a box positioned in a scaled one makes the document as large as it is drawn, not as it was laid out', async () => {
+  // CSS Overflow 3, 2.2 (WPT's svg/text/reftests/transform-dynamic-change,
+  // whose scroll bars said so): 1500 by 2000
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}#s{position:absolute;left:0;top:0;transform-origin:0 0;transform:scale(.4)}' +
+      '#b{position:absolute;left:0;top:0;width:1500px;height:2000px}</style>' +
+      '<div id="s"><div id="b"></div></div>',
+    300,
+  );
+  await act();
+  assert.deepEqual(node.documentSize(), { width: 600, height: 800 });
+});
+
 test('a document wider than its window scrolls the pane around it across, as far as its scrollable overflow reaches, and a fixed box stays', async () => {
   // CSS Overflow 3, 2.2: the viewport's scrollable overflow is the root's
   // and what it holds; the element stays its window's width, and a box of
@@ -3310,6 +3323,25 @@ test('a scroll across held where the pane was short is handed over once the box 
   await act(() => node.reachMarked());
   await act();
   assert.equal(pane.scrollX, 2400, 'taken at the paint the box asked for');
+});
+
+test('a scroll container whose contents are skipped keeps its place for when they are back, and tells no scroll', async () => {
+  // WPT's css-contain/content-visibility/content-visibility-081
+  const told: string[] = [];
+  const { el: node } = await renderScrolled(LIST, 300, 400, {
+    onElementScroll: (element: El) => void told.push(element.attribs.id),
+  });
+  const list = el(node, 's');
+  node.scrollElementTo(list, { y: 200 });
+  told.length = 0;
+  list.attribs.style = 'content-visibility:hidden';
+  node.touchDocument(null);
+  await act();
+  assert.deepEqual(told, []);
+  delete list.attribs.style;
+  node.touchDocument(null);
+  await act();
+  assert.equal(node.scrollStateOf(list)?.y, 200);
 });
 
 test('a layout that leaves a scroll container less to scroll keeps it where that put it, and tells a scroll', async () => {

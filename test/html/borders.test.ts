@@ -2,8 +2,8 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
 import { cleanup, expectPixel, renderX11, screen } from 'react-x11/test';
-import { parseColor } from '../../src/html/css/values.js';
-import { NO_BORDER_IMAGE } from '../../src/html/css/style.js';
+import { isTransparent, parseColor } from '../../src/html/css/values.js';
+import { NO_BORDER_IMAGE, drawnShadows } from '../../src/html/css/style.js';
 import type { BorderImage, ComputedStyle } from '../../src/html/css/style.js';
 import { SurfaceCache } from '../../src/html/surfaces.js';
 import {
@@ -520,6 +520,23 @@ test("getComputedStyle reads each corner's shape, which a border shape leaves as
     'superellipse(0) superellipse(2)',
   ]);
 });
+
+metric(
+  'an outline is drawn round an empty inline box on a line with something on it, and round none alone',
+  async () => {
+    // WPT's css-inline/empty-span-size-001: it was drawn round neither
+    const empty = '<i style="outline:2px solid rgb(1,2,3)"></i>';
+    const ink = async (line: string) =>
+      (await fillsIn(`<p style="margin:9px">${line}</p>`, 'rgb(1,2,3)')).length;
+    assert.ok((await ink(`${empty}<b>x</b>`)) > 0, 'before a word');
+    assert.ok((await ink(`<b>x</b>${empty}`)) > 0, 'after one');
+    assert.ok(
+      (await ink(`<b style="border:1px solid"></b>${empty}`)) > 0,
+      'after an edge',
+    );
+    assert.equal(await ink(empty), 0, 'alone');
+  },
+);
 
 test("an inline box's outline is drawn over its text", async () => {
   // an outline is drawn over its box's content (CSS UI 4, 5.1): a negative
@@ -2310,8 +2327,11 @@ test('box-shadow: offsets, blur, spread, a colour and inset in either place', as
   const shadowOf = (id: string) =>
     (boxOf(el, id) as unknown as { style: { boxShadow: unknown } }).style
       .boxShadow;
-  // the transparent one, Tailwind's placeholder, is left out
-  assert.deepStrictEqual(shadowOf('a'), [
+  // the transparent one, Tailwind's placeholder, is kept and not drawn
+  const a = shadowOf('a') as never;
+  const last = { x: 0, y: 0, blur: 0, spread: 0, color: '#0000', inset: false };
+  assert.deepStrictEqual((a as unknown[])[2], last);
+  assert.deepStrictEqual(drawnShadows(a), [
     {
       x: 0,
       y: 1,
@@ -2331,6 +2351,66 @@ test('box-shadow: offsets, blur, spread, a colour and inset in either place', as
     { x: 1, y: 1, blur: 0, spread: 0, color: 'currentColor', inset: false },
   ]);
   assert.strictEqual(shadowOf('d'), null);
+});
+
+test('a shadow in no colour is read back and runs with the one in its place, and draws nothing', async () => {
+  // Tailwind's `shadow-sm` beside `ring-2 shadow-sm`: the ring is first in
+  // the list, and each runs from its own placeholder
+  const { node } = await render(
+    '<style>body{margin:0}div{width:40px;height:40px}</style>' +
+      '<div id="none" style="box-shadow:0 0 #0000,0 0 #0000"></div>' +
+      '<div id="plain" style="box-shadow:0 0 #0000,0 1px 2px red"></div>' +
+      '<div id="ring" style="box-shadow:0 0 0 2px blue,0 1px 2px red"></div>',
+  );
+  const el = view(node);
+  const read = (id: string) =>
+    el.computedStyle(findById(el.document, id) as never)!['box-shadow'];
+  assert.equal(
+    read('none'),
+    'rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px',
+  );
+  assert.equal(
+    read('plain'),
+    'rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgb(255, 0, 0) 0px 1px 2px 0px',
+  );
+  const shadows = (id: string) =>
+    (boxOf(el, id) as unknown as { style: ComputedStyle }).style.boxShadow!;
+  assert.equal(drawnShadows(shadows('none')), null);
+  assert.equal(drawnShadows(shadows('plain'))!.length, 1);
+  assert.equal(drawnShadows(shadows('ring')), shadows('ring'));
+  const half = interpolateField(
+    'boxShadow',
+    shadows('plain'),
+    shadows('ring'),
+    0.5,
+  ) as { spread: number; blur: number; color: string }[];
+  assert.deepEqual(
+    half.map(({ spread, blur }) => [spread, blur]),
+    [
+      [1, 0],
+      [0, 2],
+    ],
+  );
+  assert.equal(parseColor(half[1].color), parseColor('red'));
+  // and a shorter list is as long as the other at its own end
+  const nothing = { x: 0, y: 0, blur: 0, spread: 0, inset: false };
+  for (const [from, to, q] of [
+    [null, shadows('plain'), 0],
+    [shadows('plain'), null, 1],
+  ] as const) {
+    const end = interpolateField('boxShadow', from, to, q) as {
+      color: string;
+    }[];
+    assert.deepEqual(
+      end.map(({ color, ...rest }) => [isTransparent(color), rest]),
+      [
+        [true, nothing],
+        [true, nothing],
+      ],
+    );
+  }
+  const reds = (await fillsOf(el)).filter((f) => f.style === '#0000');
+  assert.equal(reds.length, 0);
 });
 
 test('a ring is the band between a box and its spread, and needs no clip', async () => {

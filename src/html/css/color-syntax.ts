@@ -79,7 +79,9 @@ const MATH =
 const NONE_IN_MATH = /(?<![\w-])none(?![\w(-])/i;
 
 /** The spaces a mix interpolates in, and which of them are polar. */
-const RECTANGULAR = new Set([
+/** The colour spaces an interpolation may be in with no hue, and with one,
+ *  and the ways round for that hue (CSS Color 4, 12.1). */
+export const RECTANGULAR: ReadonlySet<string> = new Set([
   'srgb',
   'srgb-linear',
   'display-p3',
@@ -93,8 +95,18 @@ const RECTANGULAR = new Set([
   'xyz-d50',
   'xyz-d65',
 ]);
-const POLAR = new Set(['hsl', 'hwb', 'lch', 'oklch']);
-const HUE_METHODS = new Set(['shorter', 'longer', 'increasing', 'decreasing']);
+export const POLAR: ReadonlySet<string> = new Set([
+  'hsl',
+  'hwb',
+  'lch',
+  'oklch',
+]);
+export const HUE_METHODS: ReadonlySet<string> = new Set([
+  'shorter',
+  'longer',
+  'increasing',
+  'decreasing',
+]);
 /** `color()`'s spaces. */
 const PREDEFINED = new Set([
   'srgb',

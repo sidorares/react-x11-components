@@ -146,3 +146,34 @@ test('a page that makes frames and reads nothing of them makes no view for them,
   assert.strictEqual(HtmlViewNode.viewlessMade - was, 1);
   read.result.unmount();
 });
+
+test("a change made after a frame's document was read runs its transition once the frame's view is mounted", async () => {
+  // the read is the before-change style, whichever view answered it. WPT's
+  // dom/nodes/moveBefore/css-transition-cross-document
+  const page = await scriptedPage(
+    '<script>function go() { if (go.done) return; go.done = true;' +
+      '  const f = document.getElementById("f"), d = f.contentDocument;' +
+      '  const style = d.createElement("style");' +
+      '  style.textContent = "#item, #still { position: absolute; left: 0; width: 9px; height: 9px }' +
+      ' #item { transition: left 100s }";' +
+      '  d.head.append(style);' +
+      '  const item = d.createElement("div"), still = d.createElement("div"), late = d.createElement("div");' +
+      '  item.id = "item"; still.id = "still"; late.id = "item";' +
+      '  d.body.append(item, still);' +
+      '  const out = [item.getBoundingClientRect().x];' +
+      '  item.addEventListener("transitionstart", () => out.push("started"));' +
+      '  item.style.left = still.style.left = "400px";' +
+      // one more read, after which the change is no news to the last view
+      '  item.offsetWidth;' +
+      // one nothing read before it was given its place starts there
+      '  late.style.left = "300px"; d.body.append(late);' +
+      '  setTimeout(() => {' +
+      '    const x = (el) => el.getBoundingClientRect().x;' +
+      '    out.push(x(item) < 100, x(still), x(late), item.getAnimations().length);' +
+      '    console.log("ran " + out.join(" "));' +
+      '  }, 700);' +
+      '}</script><iframe id="f" onload="go()"></iframe>',
+    10000,
+  );
+  assert.equal(await page.until('ran'), '0 started true 400 300 1');
+});
