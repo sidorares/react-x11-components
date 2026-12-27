@@ -2439,6 +2439,16 @@ export interface RootLook {
   borderColor: string;
   mutedColor: string;
   background: string;
+  /** Whether the colours are a browser's own and not the palette's
+   *  (`browserColors`): a document's whose scripts can read them. */
+  webColors?: boolean;
+  /** The edge round a field, and a `::placeholder`'s colour, where they are
+   *  not `borderColor` and `mutedColor`. */
+  fieldBorder?: string;
+  placeholder?: string;
+  /** What the document's fields are written in where a widget's palette is
+   *  not the document's (`ownInk`). */
+  fieldInk?: string;
   /** Which scheme the palette is — what `@media (prefers-color-scheme)`
    *  is answered from. */
   colorScheme: 'light' | 'dark';

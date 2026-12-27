@@ -1014,6 +1014,10 @@ export interface InternalHtmlProps extends HtmlProps {
   /** The scheme a frame's document is told the reader prefers, its
    *  `<iframe>`'s (`RootLook.preferredScheme`). */
   _preferredScheme?: 'light' | 'dark';
+  /** Whether a page's scripts can read this document though none of its own
+   *  runs, a frame's: it is drawn in a browser's colours and not the
+   *  palette's, as one with scripts is (`browserColors`). */
+  _webColors?: boolean;
   /** False where the viewport shows no classic scrollbars whatever its
    *  document says: an `<iframe scrolling="no">`'s. */
   _viewportBars?: false;

@@ -3100,7 +3100,9 @@ function ownInk(
   browser: 'light' | 'dark' | null,
 ): boolean {
   if (rect.ink === undefined) return false;
-  const field = browser ? browserSystemColor('fieldtext', browser) : look.color;
+  const field = browser
+    ? browserSystemColor('fieldtext', browser)
+    : (look.fieldInk ?? look.color);
   const a = rgbaOf(rect.ink);
   const b = rgbaOf(field);
   if (!a || !b) return rect.ink !== field;

@@ -104,6 +104,7 @@ import type {
   HtmlDomEventType,
 } from './dom-events.js';
 import { inputType, isDisabled } from './form.js';
+import { browserColors } from './css/color.js';
 import type { RootLook } from './css/style.js';
 import type {
   MatchedRule as HtmlMatchedRule,
@@ -1426,6 +1427,23 @@ function deriveLook(
   };
 }
 
+/**
+ * The look of a document a page's scripts can read: a browser's colours in
+ * the palette's scheme, and core's own focus ring, so that nothing it reads
+ * back is the user's desktop's. A `selectionColor` is the application's to
+ * choose, and stands.
+ */
+function webLook(look: RootLook, props: HtmlProps): RootLook {
+  const web: RootLook = {
+    ...look,
+    ...browserColors(look.colorScheme),
+    ...(props.selectionColor && { selection: props.selectionColor }),
+    webColors: true,
+  };
+  delete web.focusRing;
+  return web;
+}
+
 /** What a document sets in the code face: the elements the UA sheet puts in
  *  it, and a style sheet that names `monospace`, in either case. */
 const CODE_MARKUP = /<(?:code|pre|kbd|samp|tt|listing|xmp)\b|monospace/i;
@@ -1675,7 +1693,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     [outerRef, interactive],
   );
 
-  const look = React.useMemo(
+  const paletteLook = React.useMemo(
     () => deriveLook(theme, props),
     [
       theme,
@@ -1687,6 +1705,18 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       (props as InternalHtmlProps)._preferredScheme,
       props.preferredColorScheme,
     ],
+  );
+  const readable =
+    !!props.scripting || !!(props as InternalHtmlProps)._webColors;
+  const look = React.useMemo(
+    () => (readable ? webLook(paletteLook, props) : paletteLook),
+    [paletteLook, readable, props.selectionColor],
+  );
+  // the widgets over it are the palette's all the same: no script reads
+  // what one is drawn in. A control's ink is asked against the document's
+  const widgetLook = React.useMemo(
+    () => (readable ? { ...paletteLook, fieldInk: look.color } : paletteLook),
+    [paletteLook, readable, look],
   );
   // a document with code in it sets that code in the mono family, and its
   // render is the head start its first layout would otherwise wait on the
@@ -1995,7 +2025,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
   // order core's Tab goes through a subtree in where the document hands it
   // on: into the document at its first, and out of it after its last. A
   // widget that is no stop keeps its place after the one before it.
-  const { widgets, message } = forms.render(controls, look);
+  const { widgets, message } = forms.render(controls, widgetLook);
   const boxes = stops.render();
   const placed: { order: number; at: number; node: ReactNode }[] = [];
   let last = -1;

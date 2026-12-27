@@ -2416,6 +2416,15 @@ widget draws in reads its colours from the theme in force, or from
 `fieldChrome`'s scheme**, never from `look` directly, and the UA sheet's
 control rules name system colours rather than the look's values, so a
 control the page styles builds on its scheme's colours as well.
+**A document a script can read has no colour of the palette's in its
+styles** (`webLook` in `index.ts`, over `browserColors`): with scripts on,
+and in every frame of such a page (`_webColors`), the look the cascade is
+made with has a browser's colours in the palette's scheme, since
+`getComputedStyle`, a system colour and a canvas's `fillStyle` each read them
+back. The widgets are handed the palette's look beside it (`widgetLook`),
+which nothing reads. So **anything new `RootLook` takes from the theme that a
+style can come to is set in `webLook` as well**, or a page reads the user's
+desktop off it.
 **`Highlight` is the colour the selection is lit in** (`RootLook.selection`,
 `FROM_PALETTE`), in the palette's scheme: a browser lights a selection in
 `Highlight`, and a page that paints its own in it matches (WPT's

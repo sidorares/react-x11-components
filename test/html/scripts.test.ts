@@ -207,6 +207,8 @@ async function hosted(
     userAgent?: string;
     globalPrivacyControl?: boolean;
     scheme?: 'light' | 'dark';
+    /** Colours of the desktop's own, over the scheme's palette. */
+    palette?: Record<string, string>;
     pane?: number;
     scale?: number;
     animate?: boolean;
@@ -373,7 +375,10 @@ async function hosted(
   out.result = await renderX11(
     h(
       ThemeProvider,
-      { colorScheme: options.scheme ?? 'light' } as Record<string, unknown>,
+      {
+        colorScheme: options.scheme ?? 'light',
+        ...(options.palette && { value: options.palette }),
+      } as Record<string, unknown>,
       h(
         'box',
         {
@@ -14670,13 +14675,13 @@ test("a control's validity is one answer to a rule, to matches() and to the scri
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
     [
-      'rgb(45, 52, 54)|true|true|true',
+      'rgb(0, 0, 0)|true|true|true',
       'rgb(255, 0, 0)|true|true|no|true|false|false',
-      'rgb(45, 52, 54)|true|true',
+      'rgb(0, 0, 0)|true|true',
       'rgb(255, 0, 0)|true|true',
-      'rgb(45, 52, 54)',
+      'rgb(0, 0, 0)',
       'true|false',
-      'false|false|false|rgb(45, 52, 54)',
+      'false|false|false|rgb(0, 0, 0)',
     ].join('|'),
   );
 });
@@ -15131,9 +15136,9 @@ test("a box's indeterminate is a script's, a click takes it off, and :has() foll
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
     [
-      'false|false|rgb(45, 52, 54)',
+      'false|false|rgb(0, 0, 0)',
       'true|true|rgb(255, 0, 0)',
-      'false|true|false|rgb(45, 52, 54)',
+      'false|true|false|rgb(0, 0, 0)',
       'true|true',
       'true|-1',
       'false|0.5|0.5',
@@ -15228,6 +15233,84 @@ test('a document in quirks mode matches an id and a class with no regard to ASCI
   assert.deepStrictEqual(standards.slice(9), ['0', 'false']);
 });
 
+for (const scheme of ['light', 'dark'] as const) {
+  test(`a page reads none of the desktop's colours, by a style, a system colour, a frame or a canvas, in a ${scheme} palette`, async () => {
+    // every colour the palette has, each one no browser draws
+    const palette = {
+      text: '#a10b01',
+      textMuted: '#a10b02',
+      accent: '#a10b03',
+      background: '#a10b04',
+      surface: '#a10b05',
+      border: '#a10b06',
+      focusRing: '#a10b07',
+    };
+    const names =
+      'AccentColor ButtonBorder ButtonFace ButtonText Canvas CanvasText Field FieldText GrayText Highlight LinkText';
+    const doc = await hosted(
+      '<style>#f:focus-visible{outline:auto 1px -webkit-focus-ring-color}</style>' +
+        '<p id="p">x</p><a id="a" href="#x">x</a><blockquote id="q">x</blockquote><hr id="h">' +
+        '<input id="f" placeholder="x"><button id="b">x</button><select id="s"></select>' +
+        '<iframe id="i" srcdoc="<p>x</p><a href=x>x</a>"></iframe><p id="out"></p><script>' +
+        'onload = function () {' +
+        '  var r = [], $ = function (id) { return document.getElementById(id) };' +
+        '  var read = function (el, pseudo) { var s = getComputedStyle(el, pseudo);' +
+        '    ["color", "backgroundColor", "borderLeftColor", "borderTopColor", "outlineColor"].forEach(function (k) { r.push(s[k]) }) };' +
+        '  $("f").focus();' +
+        '  [document.documentElement, document.body, $("p"), $("a"), $("q"), $("h"), $("f"), $("b"), $("s")].forEach(function (el) { read(el) });' +
+        '  read($("f"), "::placeholder"); read($("p"), "::selection");' +
+        '  var inner = $("i").contentDocument;' +
+        '  read(inner.body); read(inner.querySelector("a"));' +
+        '  var c = document.createElement("canvas").getContext("2d");' +
+        `  ${JSON.stringify(names)}.split(" ").forEach(function (n) {` +
+        '    $("p").style.color = n; r.push(getComputedStyle($("p")).color);' +
+        '    c.fillStyle = "#123456"; c.fillStyle = n; r.push(c.fillStyle);' +
+        '    c.fillRect(0, 0, 1, 1); r.push("rgb(" + [].slice.call(c.getImageData(0, 0, 1, 1).data, 0, 3).join(", ") + ")") });' +
+        '  $("out").textContent = r.join("|") + "|end" };' +
+        '</script>',
+      { scheme, palette },
+    );
+    const said = await settled(doc, 'out', (t) => t.endsWith('|end'));
+    assert.match(said, /\|end$/, doc.logs.join('\n'));
+    const leaked = said
+      .split('|')
+      .filter((c) => /rgba?\(161, 11, |#a10b0/.test(c));
+    assert.deepStrictEqual(leaked, []);
+    // and what it is told instead is a browser's
+    const dark = scheme === 'dark';
+    assert.strictEqual(
+      said.split('|')[0],
+      dark ? 'rgb(255, 255, 255)' : 'rgb(0, 0, 0)',
+    );
+  });
+}
+
+test('a document no script can read is drawn in the palette, as before', async () => {
+  let handle!: HtmlHandle;
+  function App() {
+    const own = useHtmlHandle();
+    handle = own;
+    return h(
+      ThemeProvider,
+      { value: { text: '#a10b01', accent: '#a10b03' } } as Record<
+        string,
+        unknown
+      >,
+      h(Html, {
+        source: '<p id="p">x</p><a id="a" href="x">x</a>',
+        partial: false,
+        ref: own.ref,
+      }),
+    );
+  }
+  await renderX11(h(App), { backend: 'mock' });
+  await act();
+  const color = (id: string) =>
+    handle.computedStyle(findById(handle.document, id) as DocElement)!.color;
+  assert.strictEqual(color('p'), 'rgb(161, 11, 1)');
+  assert.strictEqual(color('a'), 'rgb(161, 11, 3)');
+});
+
 test('a custom element’s states are :state(), a rule’s and a query’s, and a :has() follows them', async () => {
   const doc = await hosted(
     '<style>x-on:state(open){color:#ff0000}.w:has(:state(open)) b{color:#ff0000}</style>' +
@@ -15251,7 +15334,7 @@ test('a custom element’s states are :state(), a rule’s and a query’s, and 
       'document.getElementById("out").textContent = r.join("|");' +
       '</script>',
   );
-  const plain = 'rgb(45, 52, 54)';
+  const plain = 'rgb(0, 0, 0)';
   const lit = 'rgb(255, 0, 0)';
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
@@ -20941,8 +21024,8 @@ test('a change in a shadow tree restyles the host whose :host:has() reads it', a
       'rgb(0, 0, 255)',
       'rgb(135, 206, 235)',
       'rgb(0, 0, 255)',
-      'rgb(45, 52, 54)',
-      'rgb(45, 52, 54)',
+      'rgb(0, 0, 0)',
+      'rgb(0, 0, 0)',
     ].join('|'),
     doc.logs.join('\n'),
   );
@@ -24474,7 +24557,7 @@ test("a rule inserted into a <link>'s sheet styles the document, and one deleted
   );
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
-    '100 rgb(45, 52, 54) 30 rgb(45, 52, 54)',
+    '100 rgb(0, 0, 0) 30 rgb(0, 0, 0)',
     doc.logs.join('\n'),
   );
 });

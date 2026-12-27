@@ -12587,6 +12587,16 @@ or a function to write out, such as the background's layers, `box-shadow`,
 `object-position: left top` reads as `0px 0px`, and `unicode-bidi` on a block
 as `normal`.
 
+A document whose scripts run, and a frame in one, is drawn in a browser's
+colours for the palette's scheme and in none of the palette's own: a page
+reads what it is drawn in, and the desktop's colours are the user's.
+Its default text, link and selection colours, its fields' edges and every
+system colour below are Chrome's there, for a canvas's `fillStyle` as for a
+style.
+The palette's scheme it is told, by `prefers-color-scheme`, a
+`selectionColor` you pass is yours, and the widgets over the document stay the
+palette's, which no script can read.
+
 A system colour (CSS Color 4) is the palette's where the element's colour
 scheme is the palette's — `Canvas` its ground, `CanvasText` its text,
 `LinkText` and `AccentColor` its accent, `ButtonFace`, `ButtonText` and

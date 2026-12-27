@@ -740,6 +740,7 @@ function FrameDocument({
         _sandbox: sandbox,
         _embedderScheme: host.isFirstBlank(document) ? 'any' : scheme,
         _preferredScheme: preferred,
+        _webColors: true,
         ...(SCROLLS_NOT.test(frame.attribs.scrolling ?? '') && {
           _viewportBars: false,
         }),
