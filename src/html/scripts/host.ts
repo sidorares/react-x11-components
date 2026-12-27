@@ -6028,7 +6028,8 @@ export class DomHost {
     origin: () => this._cspSelf(),
     referrer: () => this.referrer,
     status: () => (/^https?:/i.test(this.url) ? 200 : 0),
-    tell: (v, target) => this._tellViolation(v, target, this.document),
+    tell: (v, target) =>
+      this._tellViolation(v, target, target && this._ownerOf(target)),
     send: (url, body, type) => this._sendReport(url, body, type),
     endpoint: (group) => endpointUrl(this.reportEndpoints.get(group), this.url),
     // at once where nothing of the page's is running, so the next script is
@@ -25182,6 +25183,10 @@ export class DomHost {
    *  (`script-src-attr`), told once a name and a value. */
   private _handlerAllowed(el: Element, name: string, value: string): boolean {
     if (!this._policed(el)) return true;
+    // what a template's content holds is of a document with no browsing
+    // context, which has no policy (WPT's no-violation-for-inline-handler-in-
+    // document-without-browsing-context): judged once it is in another
+    if (INERT_TEMPLATE_DOCUMENTS.has(this._ownerOf(el))) return true;
     let judged = this._handlersJudged.get(el);
     if (!judged) this._handlersJudged.set(el, (judged = new Map()));
     const key = `${name}\u0000${value}`;
@@ -25200,6 +25205,8 @@ export class DomHost {
    *  came to run it. */
   private _judgeSet(parent: AnyNode, kids: readonly AnyNode[]): void {
     if (!this.csp.policies.length) return;
+    // a template's are its content's, which no policy holds
+    if (parent instanceof Element && tagOf(parent) === 'template') return;
     if (this._ownerOf(parent) === this.document) this._judgeMade(kids);
   }
   /** The `on…` attributes of what the parser made, judged as they were set
@@ -26655,9 +26662,10 @@ export class DomHost {
   private _tellViolation(
     v: CspViolation,
     target: Element | null,
-    /** The document whose policy it is, where one it left is no target of
-     *  it: told of an element moved into a frame since, it is the
-     *  document's (CSP 3, 5.5, "report a violation", step 3). */
+    /** The document its element was of as it was refused, where one it left
+     *  is no target of it: told of an element moved into a frame since, it is
+     *  the document's (CSP 3, 5.5, "report a violation", step 3). One of a
+     *  frame's own document, which this realm runs, has left nothing. */
     of: Document | null = null,
   ): void {
     const id = target ? this.idOf(target) : 0;
