@@ -67,7 +67,9 @@ import type {
   HtmlCacheAsk,
   HtmlCacheStore,
 } from '../cache-storage.js';
+import { MemoryIndexedDB } from './idb-memory.js';
 import { defaultStorage } from '../storage.js';
+import type { HtmlIndexedDB } from '../storage.js';
 import type { CookieListItem } from '../cookies.js';
 
 declare const URL: UrlClass;
@@ -177,6 +179,9 @@ export interface ServiceClientSeams {
     mayIsolate?: boolean;
   };
   caches(origin: string, ask: HtmlCacheAsk): HtmlCacheAnswer;
+  /** Where its host keeps IndexedDB databases past the document, or null
+   *  for nowhere. */
+  databases?(): HtmlIndexedDB | null;
   /** A blob URL its realm made, for a worker of its origin that reads it. */
   blob?(url: string): { type: string; base64: string } | null;
   /** Whether its policies let a module service worker it registers import
@@ -199,6 +204,8 @@ interface Version {
     | 'redundant';
   registration: Registration;
   scripts: Map<string, HtmlServiceWorkerScript>;
+  /** Where those a redirect took elsewhere landed, by their URLs. */
+  landed: Map<string, string>;
   /** What its main script's response said of its referrers
    *  (`Referrer-Policy`), which its thread's requests are made under. */
   referrerPolicy: string;
@@ -549,6 +556,12 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
   /** The memory `caches` where no client's host hands a store. */
   private _ownCaches: HtmlCacheStore | null = null;
 
+  /** Where a worker's IndexedDB databases are kept: where the host of the
+   *  client that came last keeps its own, which is the origin's store, or a
+   *  memory the workers have to themselves where none keeps any past its
+   *  document. */
+  private _databases: HtmlIndexedDB | null = null;
+
   constructor(private readonly _keeper: HtmlServiceWorkers) {}
 
   // --- clients ---------------------------------------------------------------
@@ -571,6 +584,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     const client = new ServiceClient(this, reserved ?? uuid(), seams, parent);
     this._clients.set(client.id, client);
     this._latest = client;
+    this._databases = seams.databases?.() ?? this._databases;
     if (!/^https?:/i.test(url)) client.controller = parent?.controller ?? null;
     else if (!this._keeper.bypassing.delete(key)) {
       client.controller = this._match(url, client.key)?.active ?? null;
@@ -685,6 +699,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     version.referrerPolicy = record.referrerPolicy ?? '';
     version.csp = record.csp ?? [];
     version.embedder = record.embedder ?? 'unsafe-none';
+    version.landed = new Map(record.landed ?? []);
     version.routes = (record.routes as RouterRule[] | undefined) ?? [];
     for (const script of record.scripts) {
       version.scripts.set(script.url, script);
@@ -705,6 +720,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       state: 'parsed',
       registration,
       scripts: new Map(),
+      landed: new Map(),
       referrerPolicy: '',
       csp: [],
       embedder: 'unsafe-none',
@@ -741,6 +757,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         type: v.type,
         handlesFetch: v.handlesFetch ?? true,
         scripts: [...v.scripts.values()],
+        ...(v.landed.size ? { landed: [...v.landed] } : {}),
         ...(v.referrerPolicy ? { referrerPolicy: v.referrerPolicy } : {}),
         ...(v.csp.length ? { csp: v.csp } : {}),
         ...(v.embedder !== 'unsafe-none' ? { embedder: v.embedder } : {}),
@@ -898,6 +915,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       script: (id, url, type) => this._importScript(id, url, type),
       exited: (id) => this._threadGone(id),
       caches: (origin, ask) => Promise.resolve(this.caches(origin, ask)),
+      databases: () => (this._databases ??= new MemoryIndexedDB()),
       cookie: (thread, op, url, arg) => this._cookie(thread, op, url, arg),
       // a blob URL one of its origin's clients made: the store is the
       // agent's, and a worker has no page of its own to ask (File API 8.3)
@@ -1216,11 +1234,17 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     thread: number,
     url: string,
     type?: ValueModule,
-  ): Promise<string | null> {
+  ): Promise<string | null | { source: string; url: string }> {
     const version = this._byThread.get(thread);
     if (!version) return null;
+    // with where it landed, which says whose it is: what another origin's
+    // throws is a `NetworkError`, as one a page's worker imports is
+    const answer = (body: Uint8Array) => ({
+      source: textOf(body),
+      url: version.landed.get(url) ?? url,
+    });
     const kept = version.scripts.get(url);
-    if (kept) return textOf(kept.body);
+    if (kept) return answer(kept.body);
     if (version.state !== 'parsed' && version.state !== 'installing') {
       return null;
     }
@@ -1239,10 +1263,12 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         referrerPolicy: _policy,
         csp: _csp,
         embedder: _embedder,
+        landed,
         ...kept
       } = script;
       version.scripts.set(url, kept);
-      return textOf(script.body);
+      if (landed) version.landed.set(url, landed);
+      return answer(script.body);
     } catch {
       return null;
     }
@@ -1487,6 +1513,8 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       referrerPolicy: string;
       csp: [string, string][];
       embedder: EmbedderPolicy;
+      /** Where a redirect took it. */
+      landed?: string;
     }
   > {
     // a `data:` URL's is its own response, as any script's is (Fetch,
@@ -1615,6 +1643,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       csp: cspHeadersOf(response.headers),
       // and its embedder policy, which a service worker's realm is under
       embedder: embedderPolicyOf(response.headers, true),
+      ...(response.url && response.url !== url ? { landed: response.url } : {}),
     };
   }
 

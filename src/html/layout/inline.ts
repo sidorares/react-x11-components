@@ -109,6 +109,7 @@ import type {
 import type { FloatContext } from './floats.js';
 import {
   FRAMES,
+  awaitsReflection,
   framed,
   inFrame,
   liftOf,
@@ -144,7 +145,7 @@ import {
 } from './spacing-trim.js';
 import type { TrimLanguage } from './spacing-trim.js';
 import { MATH_BASELINES, mathml } from './math-boxes.js';
-import { LEGEND_PLACE, legendsPlaced, renderedLegend } from './fieldset.js';
+import { legendPlacedIn, renderedLegend } from './fieldset.js';
 import type { BreakAt, BreakRule } from './word-break.js';
 import type { PrettySetting } from './pretty.js';
 
@@ -3018,12 +3019,16 @@ function layLinesOf(
       ).layout;
       const tail: LineBox[] = [];
       const lift = layoutLift(layout);
+      // lines that do not wrap were given no width to align in, and are
+      // placed in the room as the one-layout paths place them
+      const place = wraps(style) ? null : unwrappedPlacer(style, available);
       for (let i = 0; i < layout.lines.length; i += 1) {
         const natural = layout.lines[i];
+        const left = band.left + (place ? place(natural) : 0);
         const text: LineText = {
           layout,
           layoutLine: i,
-          drawX: band.left - Math.min(0, natural.x),
+          drawX: place ? left : left - Math.min(0, natural.x),
           drawY: y - lift,
           textStart: segment.spans.documentAt(natural.start),
           textEnd: segment.spans.documentAt(natural.end),
@@ -3032,7 +3037,7 @@ function layLinesOf(
         };
         segment.spans.giveGaps(text, natural.start, natural.end);
         tail.push({
-          x: band.left + natural.x,
+          x: left + natural.x,
           y: y + natural.y,
           width: natural.width,
           height: natural.height,
@@ -6514,7 +6519,17 @@ function atomicRaise(
         if (middle !== null && middle !== own) {
           return centralLift(fonts, parent) - own + middle;
         }
-        return centralLift(fonts, parent) - centralLift(fonts, box.style);
+        // the line it is on may be in another font than the box, as a
+        // field's text in an inline grid is (WPT's css-align/baseline-
+        // rules/grid-item-input-type-text)
+        const from = contentBaseline(box);
+        const lift =
+          from === null || box.kind === 'replaced'
+            ? 0
+            : from - withDominant(fonts, () => contentBaseline(box))!;
+        return (
+          centralLift(fonts, parent) - (lift || centralLift(fonts, box.style))
+        );
       }
     case 'top':
     case 'bottom':
@@ -6702,20 +6717,25 @@ function ownBaseline(box: Box): number | null {
   ) {
     return null;
   }
-  const baseline =
-    source === 'first'
-      ? firstBaselineIn(box)
-      : source === 'last'
-        ? alignmentLast(box)
-        : box.kind === 'table'
-          ? tableBaseline(box)
-          : // an inline flex box sits on its first (CSS Flexbox 8.5), where an
-            // inline block sits on its last line's
-            box.kind === 'flex'
-            ? firstBaselineIn(box)
-            : lastBaselineIn(box);
+  madeUpBy = null;
+  const baseline = contentBaseline(box);
   if (baseline === null) return null;
   return box.marginTop + (putBack(box, baseline) - box.y);
+}
+
+/** The baseline an atomic takes from what is in it, in document coordinates,
+ *  each line's its dominant one where `withDominant` asks (`ownBaseline`). */
+function contentBaseline(box: Box): number | null {
+  switch (passiveValue(box.style.passive, 'baseline-source')) {
+    case 'first':
+      return firstBaselineIn(box);
+    case 'last':
+      return alignmentLast(box);
+  }
+  if (box.kind === 'table') return tableBaseline(box);
+  // an inline flex box sits on its first (CSS Flexbox 8.5), where an inline
+  // block sits on its last line's
+  return box.kind === 'flex' ? firstBaselineIn(box) : lastBaselineIn(box);
 }
 
 /**
@@ -6726,12 +6746,16 @@ function ownBaseline(box: Box): number | null {
  * and the line beside it was lined up with its other line. The line the
  * baseline is on is followed down to through what holds it, each block,
  * flex box and grid put back across its content box and each table's cells
- * across the table's;
- * the baseline as read where it is on no line found so.
+ * across the table's. And one an item made up from its border box is where
+ * the item will be, at the edge it is at now: on the right of a grid whose
+ * item it is that runs from the left, the boxes beside it on the line were
+ * lined up with the grid's other side (WPT's grid-container-baseline-001).
+ * The baseline as read where it is on neither.
  */
 function putBack(box: Box, baseline: number): number {
   if (!framed.any) return baseline;
-  const path = baselinePath(box, baseline, 0);
+  const path =
+    baselinePath(box, baseline, 0) ?? madeUpPath(box, baseline, madeUpBy);
   if (!path) return baseline;
   // how far what is being put back has been moved so far
   let moved = 0;
@@ -6759,7 +6783,36 @@ function putBack(box: Box, baseline: number): number {
     if (!('kind' in next)) return at + (next as LineBox).baseline;
     moved = at - y;
   }
-  return baseline;
+  return baseline + moved;
+}
+
+/** The boxes from an atomic down to the item whose border box its baseline
+ *  is made up from (`madeUpBy`), each one put back across what holds it;
+ *  null where that is no item in it, or something on the way is not put
+ *  back as a block is. */
+function madeUpPath(
+  box: Box,
+  baseline: number,
+  item: Box | null,
+): Box[] | null {
+  if (
+    item === null ||
+    (baseline !== item.y + item.height && baseline !== item.y + item.height / 2)
+  ) {
+    return null;
+  }
+  const path = [item];
+  for (let at = item.parent; at; at = at.parent) {
+    if (
+      at.style.writingMode !== 'vertical-lr' ||
+      (at.kind !== 'block' && at.kind !== 'flex')
+    ) {
+      return null;
+    }
+    path.unshift(at);
+    if (at === box) return path;
+  }
+  return null;
 }
 
 /** The boxes from an atomic down to the line its baseline is on, each one
@@ -6853,8 +6906,12 @@ function flexBaseline(box: Box, last = false): number | null {
   }
   const items: Box[] = [];
   let reordered = false;
+  // a fieldset's rendered legend is no item of it (`legendPlacedIn`): by a
+  // legend after its content, one aligned by its last baseline stood by the
+  // legend's line (WPT's css-inline baseline-source-last-002)
+  const legend = legendPlacedIn(box);
   for (const child of box.children) {
-    if (child.outOfFlow || child.isFloat) continue;
+    if (child.outOfFlow || child.isFloat || child === legend) continue;
     if (child.kind === 'text' || child.kind === 'break') continue;
     if (child.style.order !== 0) reordered = true;
     items.push(child);
@@ -6960,8 +7017,14 @@ export function itemBaselineOf(item: Box, last = false): number {
   const found = last
     ? alignmentLast(item)
     : childBaseline(item, firstBaselineIn);
-  return found ?? item.y + (madeUpMiddles ? item.height / 2 : item.height);
+  if (found !== null) return found;
+  madeUpBy = item;
+  return item.y + (madeUpMiddles ? item.height / 2 : item.height);
 }
+
+/** The item `itemBaselineOf` made a baseline up for last, which `putBack`
+ *  finds where that will be by. */
+let madeUpBy: Box | null = null;
 
 /** Whether an item with no baseline makes one up in its middle, as one in
  *  a vertical line's central baseline does, while `middleBaseline` asks. */
@@ -6997,18 +7060,28 @@ function lineBaseline(block: Box, line: LineBox): number {
     : base;
   if (!mirroredLines) return at;
   // where it is once the line is put back across, whole, in its block's
-  // content box (`reflectFrame`): as far from the line's other edge as it
-  // is from this one, and as far from the block's bottom as the line is
-  // from its content's top, past the block's own edges there
-  // (`mirroredBaselineIn`)
-  const above = block.contentY - block.y;
-  const below = block.y + block.height - block.contentY - block.contentHeight;
-  return 2 * line.y + line.height - at + below - above;
+  // content box (`reflectFrame`), and that block in what holds it, up to
+  // the box asked about: as far down each from its top as `down`
+  let down = at - line.y;
+  let { y, height } = line;
+  for (let up: Box | null = block; up; up = up.parent) {
+    const top = up.contentY;
+    down +=
+      (awaitsReflection(up) ? 2 * top + up.contentHeight - y - height : y) -
+      up.y;
+    y = up.y;
+    height = up.height;
+    if (up === mirroredIn) break;
+  }
+  // read as far from that box's top as it will be from its bottom
+  return y + height - down;
 }
 
 /** Whether `lineBaseline` reads a line as it is put back across
  *  (`mirroredBaselineIn`). */
 let mirroredLines = false;
+/** The box whose baseline is read so. */
+let mirroredIn: Box | null = null;
 
 /**
  * `firstAlignedBaselineIn` for a box a `vertical-lr` frame puts back across
@@ -7024,11 +7097,14 @@ export function mirroredBaselineIn(
   fonts: FontsLike | null,
 ): number | null {
   const was = mirroredLines;
+  const wasIn = mirroredIn;
   mirroredLines = true;
+  mirroredIn = box;
   try {
     return firstAlignedBaselineIn(box, fonts);
   } finally {
     mirroredLines = was;
+    mirroredIn = wasIn;
   }
 }
 
@@ -7040,11 +7116,14 @@ export function mirroredLastBaselineIn(
   fonts: FontsLike | null,
 ): number | null {
   const was = mirroredLines;
+  const wasIn = mirroredIn;
   mirroredLines = true;
+  mirroredIn = box;
   try {
     return lastAlignedBaselineIn(box, fonts);
   } finally {
     mirroredLines = was;
+    mirroredIn = wasIn;
   }
 }
 
@@ -7121,7 +7200,7 @@ function alignmentLast(box: Box): number | null {
   // by the legend's line (WPT's css-flexbox flex-align-baseline-fieldset-001).
   // One no layout placed so, in a vertical flow, is in the flow after the
   // content (`legendToPlace`), and its line is the last
-  const legend = legendsPlaced.any ? LEGEND_PLACE.get(box)?.legend : undefined;
+  const legend = legendPlacedIn(box);
   for (let i = box.children.length - 1; i >= 0; i -= 1) {
     const child = box.children[i];
     if (child === legend) continue;
@@ -7289,15 +7368,21 @@ function firstLineOf(
  * it shows, as on a line (`ownBaseline`), and anything else replaced has
  * none, and has one made up from its border box. Taken for one with none,
  * an `<input>` in an inline grid stood the grid on its bottom edge, where
- * every engine stands it on the field's text.
+ * every engine stands it on the field's text. In a vertical line it is that
+ * text's central baseline where its dominant one is asked for, by `fonts` or
+ * around it (`withDominant`).
  */
-export function replacedBaseline(box: Box): number | null {
+export function replacedBaseline(
+  box: Box,
+  fonts: FontsLike | null = dominantFonts,
+): number | null {
   if (box.style.contain & CONTAIN_LAYOUT) return null;
   const control = CONTROL_BASELINES.get(box);
   if (!control || control === 'border') return null;
   // `baseline-source` is an inline-level box's
   if (control.line !== undefined) return null;
-  return box.y + controlTextBaseline(box, control);
+  const at = box.y + controlTextBaseline(box, control);
+  return fonts ? at - dominantLift(fonts, box.style) : at;
 }
 
 function childBaseline(

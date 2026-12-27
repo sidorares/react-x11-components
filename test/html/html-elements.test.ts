@@ -326,6 +326,25 @@ test("a flex or grid fieldset's rendered legend is in its block-start border, an
   }
 });
 
+test("an inline flex fieldset stands by its last baseline on its content's last line, and not on its legend's", async () => {
+  // WPT's css-inline/baseline-source/baseline-source-last-002: with the
+  // legend after the content, the line it is on was taken for the last
+  const { node } = await render(
+    '<style>body{margin:0;font:16px/20px serif}legend{padding:0}' +
+      'fieldset{display:inline-flex;flex-direction:column;margin:0;' +
+      'padding:0;border:10px solid;baseline-source:last}</style>' +
+      '<div id="a"><i id="x">x</i><fieldset>one<br>two</fieldset></div>' +
+      '<div id="b"><i id="y">x</i><fieldset>one<br>two<legend>l</legend>' +
+      '</fieldset></div>',
+  );
+  const el = view(node);
+  const down = (id: string, line: string) =>
+    el.elementRect(findById(el.document, id) as never)!.y - boxOf(el, line).y;
+  // the legend's line makes the border 10px deeper, and moves the content
+  // and the line beside it as far
+  assert.equal(down('y', 'b') - down('x', 'a'), 10);
+});
+
 test('a size-contained fieldset is sized as though it had no legend, and a set height is not grown for one', async () => {
   // WPT's contain-size-fieldset-002/-003: under size containment the
   // legend counts for nothing, as what else the fieldset holds does; and

@@ -950,6 +950,18 @@ export function allUpright(layout: TextLayoutLike): boolean {
  *  since is not put back twice. */
 const REFLECTED = new WeakMap<Box, number>();
 
+/** Whether what a box holds is still to be put back across it: it runs left
+ *  to right, and `reflectFrame` has not been over its last layout. A layout
+ *  kept from an earlier pass over the frame has been, and its lines are
+ *  where they go. */
+export function awaitsReflection(box: Box): boolean {
+  const mode = box.style.writingMode;
+  return (
+    (mode === 'vertical-lr' || mode === 'sideways-lr') &&
+    REFLECTED.get(box) !== box.layoutSerial
+  );
+}
+
 /** For a grid, or grid lanes, in a `vertical-lr` frame, the height its
  *  rows, or its lanes' stacking, were put back across in (`reflectFrame`):
  *  laid out from its content box's top, as `vertical-rl`'s, a row at
@@ -1432,4 +1444,18 @@ function drawnAt<T>(
   const out = [...frame] as [T, T, T, T];
   for (let i = 0; i < 4; i += 1) out[FRAME_SIDES.indexOf(sides[i])] = frame[i];
   return out;
+}
+
+/** Whether an item's lines stack the other way across a vertical flex box
+ *  or grid from the box's own: the one left to right, the other right to
+ *  left. */
+export function stacksAgainst(
+  container: ComputedStyle,
+  item: ComputedStyle,
+): boolean {
+  const c = container.writingMode;
+  const i = item.writingMode;
+  if (c === 'horizontal-tb' || i === 'horizontal-tb') return false;
+  const ltr = (m: string) => m === 'vertical-lr' || m === 'sideways-lr';
+  return ltr(c) !== ltr(i);
 }

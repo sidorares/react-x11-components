@@ -12,6 +12,7 @@
 // formatting context it is inside.
 import type { AnyNode, Document, Element } from 'domhandler';
 import {
+  BASE_SELECTS,
   implicitAnchorOf,
   isInputButton,
   isRootElement,
@@ -2064,6 +2065,12 @@ export function layoutDocument(
   stripReach.decided = [];
   stripReach.reached = new Map();
   try {
+    // Where the pane shows the document is where the last layout drew it, for
+    // each pass of this one: the shift a pass leaves is of nothing the pane
+    // has yet. Taken from the pass before, the second pass a classic
+    // scrollbar asks for had an `rtl` page's viewport the page's width away
+    // (WPT's anchor-scroll-position-try-002).
+    const drawn = { x: viewportShiftOf(tree), y: viewportShiftYOf(tree) };
     const args = [
       tree,
       fonts,
@@ -2073,6 +2080,7 @@ export function layoutDocument(
       until,
       above,
       seenAt,
+      drawn,
     ] as const;
     let result = layoutDocumentPass(...args);
     const moved = stripReach.settle();
@@ -2117,6 +2125,9 @@ function layoutDocumentPass(
   until?: number,
   above?: number,
   seenAt?: { box: Box; below: number },
+  /** How far the last layout the pane has shown moved the document
+   *  (`VIEWPORT_SHIFT`). */
+  drawn = { x: 0, y: 0 },
 ): LayoutResult {
   // what the last layout set aside is laid out, or set aside again
   putBack(tree);
@@ -2184,7 +2195,7 @@ function layoutDocumentPass(
     placedTransition: PLACED_TRANSITIONS.get(tree),
     ...(tree.anchors
       ? {
-          viewport: unshifted(viewportOf(tree), shifted, shiftedDown),
+          viewport: unshifted(viewportOf(tree), drawn.x, drawn.y),
           scrollOf: (box: Box) => wantedScroll(tree, box),
           question: QUESTIONS.has(tree),
         }
@@ -2496,21 +2507,37 @@ function layoutDocumentPass(
   let turned = tree.vertical && !root.el;
   const inTurn = (box: Box): boolean =>
     framed.any && inFrame(box) && (turned = true);
+  // And one drawn through a matrix, its own or that of a box around it, is
+  // where that puts it and as large, which its place in the layout is not:
+  // a drawing 2,384px wide in a box scaled to a third made the page scroll
+  // across all of it (WPT's svg/text/reftests/transform-dynamic-change).
+  // Asked only where it would reach past the rest as it was laid out
+  const inMatrix = (box: Box): boolean => underMatrix(box) && (turned = true);
   for (const box of ctx.keptPositioned ?? []) {
     if (box.style.position === 'fixed' || clipsFor(box, root).length) continue;
     if (inkOnly(box) || atViewport(box) || inTurn(box)) continue;
-    bottom = Math.max(bottom, OUT_OF_FLOW_REACH.get(box) ?? box.y + box.height);
+    const foot = OUT_OF_FLOW_REACH.get(box) ?? box.y + box.height;
+    if (foot > bottom && inMatrix(box)) continue;
+    bottom = Math.max(bottom, foot);
   }
   for (const { box } of ctx.positioned) {
     if (box.style.position === 'fixed') continue;
     if (clipsFor(box, root).length || inkOnly(box) || atViewport(box)) continue;
     if (inTurn(box)) continue;
-    positionedRight = Math.max(positionedRight, box.x + box.width);
+    const foot = OUT_OF_FLOW_REACH.get(box) ?? box.y + box.height;
+    const right = box.x + box.width;
+    if ((foot > bottom || right > viewportWidth + 0.5) && inMatrix(box)) {
+      continue;
+    }
+    // but one with no area, which scrolls nothing (`viewportReach`)
+    if (box.width > 0 && box.height > 0) {
+      positionedRight = Math.max(positionedRight, right);
+    }
     // and what it holds, where it does not clip it: a page set in an
     // absolute wrapper 497px tall runs on below it, and the document with
     // it — design 094 was a window tall and no taller, its text past the
     // end of the scroll
-    bottom = Math.max(bottom, OUT_OF_FLOW_REACH.get(box) ?? box.y + box.height);
+    bottom = Math.max(bottom, foot);
   }
   // and what a frame holds past its foot: what the frame a vertical root
   // element turns holds, which the root, filling the viewport's height,
@@ -2550,6 +2577,15 @@ function layoutDocumentPass(
     readsViewportHeight: ctx.under.read || !!tree.classicBars?.viewport,
     partial: (aside?.size ?? 0) > 0,
   };
+}
+
+/** Whether a box is drawn through a matrix, its own or that of a box around
+ *  it, which holds all that is positioned in it. */
+function underMatrix(box: Box): boolean {
+  for (let at: Box | null = box; at; at = at.parent) {
+    if (drawnThrough(at.style)) return true;
+  }
+  return false;
 }
 
 /** How far across a box reaches, its border box or what it inks. */
@@ -2724,6 +2760,8 @@ export function layoutApart(
     const now = OUT_OF_FLOW_REACH.get(box) ?? box.y + box.height;
     if (old === now) continue;
     if (!(old < was.height)) return null;
+    // where a matrix draws it is measured with the document (`inMatrix`)
+    if (now > height && underMatrix(box)) return null;
     height = Math.max(height, now);
   }
   // and its width, which a box laid out alone moves only where it reached
@@ -9129,8 +9167,11 @@ function fitsContent(box: Box): boolean {
   const n = box.el.name.length;
   // and a list box, a `<select>` that shows rows, which is as wide as its
   // options at any display, as a drop-down, a replaced box, is (WPT's
-  // grid-lanes-contain-intrinsic-size-009)
-  if (n === 6 && box.el.name === 'select' && !box.pseudo) return true;
+  // grid-lanes-contain-intrinsic-size-009). A customizable one is a box
+  // like any, and fills its line (customizable-select-listbox-appearance-grid)
+  if (n === 6 && box.el.name === 'select' && !box.pseudo) {
+    return !BASE_SELECTS.has(box.el);
+  }
   return (n === 6 || n === 5) && isButton(box);
 }
 
@@ -9424,8 +9465,17 @@ export function contentSizedWidth(
   // and the box its ratio's width of it. Not kept on the box, since it is
   // of `percentBase`.
   const edges = edgesOfContent(box, percentBase);
+  // and so is a `repeat()` of what fits in a percentage greatest width
+  const most = repeatsWithin(box, percentBase);
+  const apart = edges !== undefined || most !== null;
   const measure = (at: number): number => {
-    const measured = measureIntrinsicWidth(box, ctx, at, true, edges);
+    if (most !== null) GREATEST_ACROSS.set(box, most);
+    let measured: number;
+    try {
+      measured = measureIntrinsicWidth(box, ctx, at, true, edges);
+    } finally {
+      GREATEST_ACROSS.delete(box);
+    }
     if (edges === undefined) return measured;
     const across = box.horizontalExtra;
     resolveEdges(box, 0);
@@ -9436,7 +9486,7 @@ export function contentSizedWidth(
   // and a probe of the box at no width answered the probe's width
   const widest = given
     ? widestOf(box, ctx)
-    : edges !== undefined
+    : apart
       ? measure(Infinity)
       : box.intrinsicMaxContent >= 0
         ? box.intrinsicMaxContent
@@ -9449,7 +9499,7 @@ export function contentSizedWidth(
   let narrowest = box.intrinsicMinContent;
   if (size !== 'max-content') {
     if (given) narrowest = narrowestOf(box, ctx);
-    else if (edges !== undefined) narrowest = measure(MIN_CONTENT_PROBE);
+    else if (apart) narrowest = measure(MIN_CONTENT_PROBE);
     else if (narrowest < 0) {
       narrowest = box.intrinsicMinContent = measureIntrinsicWidth(
         box,
@@ -9476,6 +9526,27 @@ export function contentSizedWidth(
     max,
     Math.max(min, fitRoom(box, size, available, percentBase)),
   );
+}
+
+/** A grid's greatest width where that is a percentage, its border box's or
+ *  its content's as `box-sizing` has it, while its content's width is
+ *  measured for a containing block that has one (`contentSizedWidth`). */
+export const GREATEST_ACROSS = new WeakMap<Box, number>();
+
+/**
+ * What a percentage `max-width` comes to of the width around a grid whose
+ * columns are a `repeat()` of what fits, which counts them against it where
+ * the grid has no width of its own (CSS Grid 1, 7.2.3.2): `width:
+ * min-content; max-width: 50%` of 600px has three columns of 100px, and had
+ * one (WPT's grid-auto-repeat-max-size-002). Null for any other box, whose
+ * content is as wide whatever is around it.
+ */
+function repeatsWithin(box: Box, percentBase: number): number | null {
+  const { grid, gridColumns, maxWidth } = box.style;
+  if (!grid || !gridColumns?.repeat) return null;
+  if (maxWidth === 'none' || !isPct(maxWidth)) return null;
+  if (!Number.isFinite(percentBase)) return null;
+  return resolveOrNull(maxWidth, percentBase);
 }
 
 /** The height a box's content took its percentages of when its intrinsic
@@ -10980,7 +11051,7 @@ export function intrinsicWidth(
     return (
       intrinsicContained(box, 'width') ??
       (box.style.grid ? GRID_TRACKS.get(box)?.empty?.width : undefined) ??
-      columnsWide(box, 0)
+      columnsWide(box, 0, Number.isFinite(box.width))
     );
   }
   // a formula wraps nowhere, so it is as wide at its narrowest as at its
@@ -15521,6 +15592,10 @@ function brokenContainingBlock(
     while (block && block.kind === 'inline') block = block.parent;
     const out: CbRect[] = [];
     for (const line of block?.lines ?? []) {
+      // nor is one on a phantom line, which an empty piece has where its box
+      // is laid out apart (`laidApart`): measured by its font, it started an
+      // ascent above the line (WPT's out-of-flow-in-multicolumn-089)
+      if (!line.height && phantom(piece)) continue;
       const span = spanOn(line, piece);
       if (!span) continue;
       const [top, bottom] = fragmentRow(line, piece, face, false);
@@ -16228,7 +16303,7 @@ export function intrinsicContained(
 
 /** Whether `content-visibility` skips what a box holds, which is when its
  *  last remembered size stands for its `contain-intrinsic-size`. */
-function skipsItsContents(box: Box): boolean {
+export function skipsItsContents(box: Box): boolean {
   return box.style.skipsContents && containmentApplies(box, CONTAIN_SIZE);
 }
 

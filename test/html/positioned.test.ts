@@ -2834,6 +2834,32 @@ test('an inline box broken around blocks is the containing block of what is posi
   }
 });
 
+test('a broken inline box that is empty before its first block contains from where that block of it starts, whatever lays it out apart', async () => {
+  // WPT css-break/out-of-flow-in-multicolumn-089. A filter, or an inset,
+  // has the empty piece on a line of no height, and its rectangle started
+  // the font's ascent above that line: in columns, in the one before
+  const contained = async (css: string, columns: string) => {
+    const { node } = await render(
+      `<style>body{margin:0}#m{font:16px/20px serif;width:100px;height:100px;${columns}}` +
+        '.a{position:absolute}#f{position:fixed;top:0;left:0;width:50px;height:200px}' +
+        '</style><div id="m"><div style="height:200px"></div>' +
+        `<span style="${css}"><div style="height:200px"></div><div class="a">` +
+        '<div id="f"></div></div></span></div>',
+    );
+    const { x, y, width, height } = boxOf(view(node), 'f');
+    return [x, y, width, height];
+  };
+  const columns = 'columns:2;column-gap:0;column-fill:auto';
+  for (const css of [
+    'filter:blur(0px)',
+    'will-change:filter',
+    'will-change:filter;position:relative;top:0',
+  ]) {
+    assert.deepEqual(await contained(css, ''), [0, 200, 50, 200], css);
+    assert.deepEqual(await contained(css, columns), [100, 0, 100, 100], css);
+  }
+});
+
 test('an anchor in a horizontal scroller in a vertical flow is followed and seen, and the scroller has its bar at the right', async () => {
   // WPT anchor-center-scroll-vertical-wm-001: the scroller is a frame in
   // the vertical flow's frame, which turns back what that one turned. What
