@@ -14754,7 +14754,7 @@ test("the corner a page reads of a box's rect is in the box, its right and botto
   // 500px less each of these ends a hair past the number a page is told
   // (WPT's elementFromPoint-subpixel)
   const doc = await hosted(
-    '<style>body{margin:0} #c{display:flex;width:500px;height:500px;align-items:flex-end}' +
+    '<style>body{margin:0} #c{display:flex;width:500px;height:200px;align-items:flex-end}' +
       ' #m{flex:1 1 auto} #b{flex:0 0 auto}</style>' +
       '<div id="c"><div id="m"></div><div id="b"></div></div><p id="out"></p><script>' +
       'var b = document.getElementById("b"), r = [];' +
