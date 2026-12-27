@@ -4889,8 +4889,9 @@ interface FrameArrival {
   origin: string;
   src: string;
   crossed: boolean;
-  /** The origin of the hop it is at. */
+  /** The origin of the hop it is at, and how many it was told of. */
   last: string;
+  hops: number;
 }
 
 /** What a frame's `about:blank` takes of the document that navigated it
@@ -23805,6 +23806,7 @@ export class DomHost {
                 nextHop: (to: string) => {
                   arriving.crossed ||= originOf(to) !== arriving.last;
                   arriving.last = originOf(to);
+                  arriving.hops += 1;
                   const upgraded = this.csp.upgrade(to);
                   if (mixed && insecureUrl(upgraded)) return null;
                   return this.csp.request({ url: src!, destination }, frame, [
@@ -23864,6 +23866,9 @@ export class DomHost {
             mode: 'navigate',
           });
         }
+        // a network that followed redirects and named none may have gone by
+        // any origin
+        if (response.redirected && !arriving.hops) arriving.crossed = true;
         // where redirects took it is held to the policies too
         if (
           response.url &&
@@ -28982,6 +28987,7 @@ export class DomHost {
       src,
       crossed: false,
       last: originOf(src),
+      hops: 0,
     };
     this._frameArriving.set(frame, arriving);
     return arriving;

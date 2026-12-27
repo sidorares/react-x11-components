@@ -242,6 +242,110 @@ test('a token lifts its own flag, and what it does not know lifts nothing', () =
   );
 });
 
+pressing(
+  'a press in a frame is behind its next document only where that is of its origin and nothing of another sent it there, redirected it or took its origin away',
+  async () => {
+    // HTML 7.4.6.1, stickyActivationToCarryOver: the sticky half alone, which
+    // a prompt to unload and a page's history go by
+    const says = script(
+      'console.log("next", navigator.userActivation.hasBeenActive, navigator.userActivation.isActive);',
+    );
+    const goes = (to: string): string =>
+      `<body style="margin:0;height:200px">${script(
+        `onclick = () => { ${to ? `location.href = ${JSON.stringify(to)};` : 'parent.postMessage("pressed", "*");'} };`,
+      )}`;
+    const cases: {
+      name: string;
+      /** Where the frame is, where it goes, and who sends it there. */
+      from: string;
+      to: string;
+      byPage?: boolean;
+      sandbox?: string;
+      headers?: [string, string][];
+      /** The origins its request went by, or null for a network that
+       *  followed redirects and named none. */
+      hops?: string[] | null;
+      carries: boolean;
+    }[] = [
+      { name: 'itself', from: APP, to: APP, carries: true },
+      { name: 'the page', from: APP, to: APP, byPage: true, carries: true },
+      { name: 'itself, elsewhere', from: OTHER, to: OTHER, carries: true },
+      { name: 'to another', from: APP, to: OTHER, carries: false },
+      { name: 'from another', from: OTHER, to: APP, carries: false },
+      {
+        name: 'the page, of another origin',
+        from: OTHER,
+        to: OTHER,
+        byPage: true,
+        carries: false,
+      },
+      {
+        name: 'by another and back',
+        from: APP,
+        to: APP,
+        hops: [`${OTHER}r`, `${APP}next`],
+        carries: false,
+      },
+      {
+        name: 'by its own',
+        from: APP,
+        to: APP,
+        hops: [`${APP}r`, `${APP}next`],
+        carries: true,
+      },
+      {
+        name: 'by nobody says where',
+        from: APP,
+        to: APP,
+        hops: null,
+        carries: false,
+      },
+      {
+        name: 'a sandbox',
+        from: APP,
+        to: APP,
+        sandbox: 'allow-scripts',
+        carries: false,
+      },
+      {
+        name: "a response's sandbox",
+        from: APP,
+        to: APP,
+        headers: [['content-security-policy', 'sandbox allow-scripts']],
+        carries: false,
+      },
+    ];
+    for (const c of cases) {
+      const s = await scene(
+        `<iframe id=f width=400 height=200 style="border:0" ${
+          c.sandbox ? `sandbox="${c.sandbox}"` : ''
+        } src="${c.from}frame"></iframe>${script(
+          `onmessage = () => { document.getElementById("f").src = "${c.to}next"; };`,
+        )}`,
+        {},
+        {
+          fetch: async (request) => {
+            const next = request.url.endsWith('next');
+            if (next) for (const hop of c.hops ?? []) request.nextHop?.(hop);
+            return {
+              url: request.url,
+              status: 200,
+              statusText: '',
+              redirected: next && c.hops !== undefined,
+              headers: [...HTML, ...((next && c.headers) || [])],
+              body: next ? says : goes(c.byPage ? '' : `${c.to}next`),
+            };
+          },
+        },
+      );
+      await settle();
+      await s.click(20, 20);
+      assert.equal(await until(s, 'next '), `${c.carries} false`, c.name);
+      await cleanup();
+    }
+  },
+);
+
 test("a sandboxed frame of the page's own address has an origin of none, and the page's window is a number to it", async () => {
   const s = await scene(
     `${script(`
