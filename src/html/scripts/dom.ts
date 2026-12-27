@@ -16418,13 +16418,10 @@ export function installDom(
       return this._name;
     }
   }
-  /** MathML's `<a>` (MathML Core 3.2.4): a hyperlink, with
-   *  HTMLHyperlinkElementUtils as an HTML `<a>` has them (`MATHML_LINK`). */
-  class MathMLAnchorElement extends MathMLElement {
-    override toString(): string {
-      return (this as Any).href;
-    }
-  }
+  /** MathML's `<a>` (MathML Core 3.2.4): a hyperlink, with an HTML `<a>`'s
+   *  members, but that its `href` is no stringifier: it is written as any
+   *  object is. */
+  class MathMLAnchorElement extends MathMLElement {}
   /** What the host works out of a drawing (`svg-geometry.ts`), as numbers,
    *  or null where the element is in none that is laid out. */
   const svgNumbers = (
@@ -43436,6 +43433,9 @@ export function installDom(
     number,
     {
       fn: Any;
+      /** A string's initiating script, by the number the engine knows it
+       *  by, or 0 (`ScriptEngine.initiatorAt`). */
+      from: number;
       args: Any[];
       repeat: boolean;
       level: number;
@@ -43478,6 +43478,7 @@ export function installDom(
     if (level > 5 && timeout < 4) timeout = 4;
     timers.set(id, {
       fn,
+      from: page && typeof fn !== 'function' ? call('initiator') : 0,
       args,
       repeat,
       level,
@@ -70178,7 +70179,28 @@ export function installDom(
       HTMLAnchorElement.prototype,
       name,
     );
-    if (d) Object.defineProperty(MathMLAnchorElement.prototype, name, d);
+    if (!d?.get) continue;
+    const { get, set } = d;
+    const linkOf = (self: Any): Any => {
+      if (typeof self?._id !== 'number') {
+        throw new TypeError('Illegal invocation');
+      }
+      return self;
+    };
+    // named for the member, as Web IDL names an attribute's accessors
+    const named = (f: Any, as: string): Any =>
+      Object.defineProperty(f, 'name', { value: `${as} ${name}` });
+    Object.defineProperty(MathMLAnchorElement.prototype, name, {
+      ...d,
+      get: named(function (this: Any): Any {
+        return get.call(linkOf(this));
+      }, 'get'),
+      ...(set && {
+        set: named(function (this: Any, v: Any) {
+          set.call(linkOf(this), v);
+        }, 'set'),
+      }),
+    });
   }
 
   // --- `Origin` (HTML 7.1.1.3) -------------------------------------------------
@@ -76546,7 +76568,14 @@ export function installDom(
     // (HTML 8.1.3.2, "create a classic script")
     else {
       try {
-        NativeEval(str(timer.fn));
+        // as the script that set it, whose base URL and nonce an `import()`
+        // in it has (HTML 8.6, step 9.7)
+        if (!timer.from) NativeEval(str(timer.fn));
+        else if (call('runString', str(timer.fn), timer.from) === 'threw') {
+          const thrown = G.__thrown;
+          G.__thrown = undefined;
+          throw thrown;
+        }
       } catch (error) {
         if (!(error instanceof SyntaxError)) throw error;
         report(error, true);

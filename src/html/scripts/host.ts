@@ -107,6 +107,7 @@ import type {
   HtmlHandle,
 } from '../index.js';
 import type {
+  HtmlViewNode,
   CssAnimationInfo,
   CssTransitionInfo,
   CssEventInfo,
@@ -1722,6 +1723,11 @@ export interface HandleInternals {
     frame: Element,
     canvasFallback: boolean,
   ): HtmlHandle | null;
+  /** The view itself, for `startsFrom`. */
+  viewNode?(): HtmlViewNode | null;
+  /** The views no window draws that the document was read in before this
+   *  one was mounted (`HtmlViewNode.startsFrom`). */
+  startsFrom?(views: readonly HtmlHandle[]): void;
   /** Where a press at a logical window point would put a text field's
    *  caret, an offset into what it shows; null where it has no widget. */
   controlIndexAt(element: Element, x: number, y: number): number | null;
@@ -4615,7 +4621,11 @@ export interface Entries {
     code: string,
     url: string,
     muted?: boolean,
+    initiator?: number,
   ): 'ran' | 'threw' | 'muted' | null;
+  /** The script whose code is at a place in a file, as `runNested` takes it
+   *  (`ScriptEngine.initiatorAt`). */
+  initiatorAt?(file: string, line: number, column: number): number;
   /** A page's classic script, run as a script of its own with the element
    *  of `script`'s id its `currentScript` (`ScriptEngine.exec`): whether
    *  it ran to its end. */
@@ -18471,6 +18481,34 @@ export class DomHost {
         return this._cacheUsage();
       },
     ],
+    // the script a page's code is in now, which a string it hands a timer is
+    // run as (HTML 8.6, the timer initialization steps' "initiating script")
+    [
+      'initiator',
+      function (op, a, b, c, d) {
+        const at = this.entries?.running ? runningScriptAt() : null;
+        return at?.sourceFile
+          ? (this.entries?.initiatorAt?.(
+              at.sourceFile,
+              at.lineNumber ?? 1,
+              at.columnNumber ?? 1,
+            ) ?? 0)
+          : 0;
+      },
+    ],
+    [
+      'runString',
+      function (op, a, b, c, d) {
+        return (
+          this.entries?.runNested?.(
+            text(a) ?? '',
+            this.url,
+            false,
+            Number(b),
+          ) ?? null
+        );
+      },
+    ],
     [
       'timer',
       function (op, a, b, c, d) {
@@ -21205,10 +21243,37 @@ export class DomHost {
     return view;
   }
 
-  /** A frame's document's view mounted, or the document changed: the view
-   *  no window draws that stood in for it goes (`_viewless`). */
-  dropViewless(doc: Document): void {
+  /** The first and the last view a frame's document was read in that no
+   *  window draws, since a change let each go: what its own view starts
+   *  from (`HtmlViewNode.startsFrom`). */
+  private _standIns = new WeakMap<
+    Document,
+    { first: HtmlHandle; last: HtmlHandle }
+  >();
+
+  /** The document changed: the view no window draws that stood in for its
+   *  own goes, and the next read makes another. */
+  private _viewlessGone(doc: Document): void {
+    const kept = this._viewlessViews.get(doc);
+    if (!kept) return;
     this._viewlessViews.delete(doc);
+    const held = this._standIns.get(doc);
+    if (held) held.last = kept.view;
+    else this._standIns.set(doc, { first: kept.view, last: kept.view });
+  }
+
+  /** A frame's document's view mounted: the view no window draws that stood
+   *  in for it goes (`_viewless`), and it starts from what the reads made of
+   *  the document. */
+  dropViewless(doc: Document, mounted?: HtmlHandle): void {
+    this._viewlessGone(doc);
+    const held = this._standIns.get(doc);
+    this._standIns.delete(doc);
+    if (held) {
+      (mounted as Partial<HandleInternals> | undefined)?.startsFrom?.(
+        held.first === held.last ? [held.first] : [held.first, held.last],
+      );
+    }
   }
 
   /** This realm's `BroadcastChannel`s, compression streams and what it
@@ -21703,7 +21768,7 @@ export class DomHost {
     this._s.foreignChanges += 1;
     // what stood in for a view, which no change reaches, is made again at
     // the next read (`_viewless`)
-    if (this._viewlessViews.size) this._viewlessViews.delete(doc);
+    if (this._viewlessViews.size) this._viewlessGone(doc);
     // no view draws it: where that is because it is shown as a picture, the
     // picture no longer says what the document does
     if (this._xml.has(doc)) this._goLive(doc);

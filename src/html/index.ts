@@ -2323,6 +2323,13 @@ export function makeHtmlHandle(
     },
     textPointAt: (x: number, y: number) =>
       nodeRef.current?.textPointAt(x, y) ?? null,
+    viewNode: () => nodeRef.current,
+    startsFrom: (views) =>
+      nodeRef.current?.startsFrom(
+        views.flatMap(
+          (view) => (view as Partial<HandleInternals>).viewNode?.() ?? [],
+        ),
+      ),
     controlIndexAt: (element: Element, x: number, y: number) =>
       nodeRef.current?.interactive?.controlIndexAt(element, x, y) ??
       nodeRef.current?.fieldIndexAt(element, x, y) ??
