@@ -2900,7 +2900,11 @@ off, at the size its box came to, moved to where that box is and hung from
 its parent in no list of it, so that what reads up from a box — a
 containing block, an offset parent, a transform — reads the document's.
 Built only as a read asks and kept until the boxes move (`_geometry`), so a
-page that reads nothing there pays nothing. Four things are load-bearing.
+page that reads nothing there pays nothing. Five things are load-bearing.
+**It has the document's classic scrollbars** (`classicBars`, less the
+viewport's), and the hidden box's own `auto` ones are the document's layout's
+to say (`decided`): bars are kept by element, so settled here, one came to a
+box that shows none of what it holds.
 **What a page measures asks `_measuredBoxOf`**, never `_ownBoxOf`: a rect,
 the offsets, a client box, a used style, a scroll container's state and
 its scroll. **Nothing else does**: a hit test, the focus, `checkVisibility`,
@@ -8045,9 +8049,11 @@ closes a way out a DOM binding opens by accident:
   **Anything new that answers a page in `elementRect`'s coordinates
   measures from it, through `_pageShift`**, and what core asks — paint, damage, the cursor, the
   text accessors — keeps `abs`, as core's own nodes do until the pass.
-  A rect crosses to a page rounded to a billionth (`rectText`), which may
-  be short of the edge it is of, so **anything new that hit-tests a point a
-  page names takes it through `pointOf`**, or a box's own corner misses it.
+  A rect crosses to a page rounded to a billionth (`rectText`), and is made
+  there with `GEOMETRY.boxRect`, never `new DOMRect`, so that its `right` and
+  `bottom` are rounded too. The rounding may be short of the edge it is of,
+  so **anything new that hit-tests a point a page names takes it through
+  `pointOf`**, or a box's own corner misses it.
   So a rect cannot say whether a scroll moves its box, and what scrolls
   for an element asks, through `HandleInternals` (which
   `useHtmlHandle`'s handle has and `HtmlHandle` does not declare):

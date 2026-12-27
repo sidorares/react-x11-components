@@ -397,6 +397,20 @@ test("a fieldset's content either side of its rendered legend is one run, change
   same('put back');
 });
 
+test('the text of a display: contents legend is no rendered legend, and a legend in it is', async () => {
+  // WPT's css-display/display-contents-fieldset-nested-legend: a text is its
+  // element's, and the outer legend's was taken for the legend it is in
+  const { node } = await render(
+    '<fieldset id="nested"><legend style="display:contents">P' +
+      '<legend>legend</legend>ASS</legend></fieldset>' +
+      '<fieldset id="plain">P<legend>legend</legend>ASS</fieldset>',
+  );
+  const el = view(node);
+  const height = (id: string) =>
+    el.elementRect(findById(el.document, id) as never)!.height;
+  assert.equal(height('nested'), height('plain'));
+});
+
 test("an inline flex fieldset stands by its last baseline on its content's last line, and not on its legend's", async () => {
   // WPT's css-inline/baseline-source/baseline-source-last-002: with the
   // legend after the content, the line it is on was taken for the last

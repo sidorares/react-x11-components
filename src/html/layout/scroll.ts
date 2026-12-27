@@ -1846,7 +1846,9 @@ export function settleBars(
   const seen = autoBarred;
   autoBarred = new Set();
   const moved: Box[] = [];
+  const decided = tree.classicBars?.decided;
   for (const box of seen) {
+    if (decided && box.el === decided) continue;
     const state = scrollStateOf(box);
     const gutter = GUTTERS.get(box) ?? NO_GUTTER;
     const was = AUTO_BARS.get(box.el!) ?? 0;

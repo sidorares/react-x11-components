@@ -7707,7 +7707,7 @@ class Builder {
       text = data;
       if (!text) return;
       // preserved spaces do not collapse with the ones after them
-      this._ws = text.endsWith('\n') ? 'start' : 'content';
+      this._ws = endsIn(text);
     } else {
       text =
         ws === 'pre-line'
@@ -7723,13 +7723,20 @@ class Builder {
       // (CSS Text 3, 4.1.1 and 5.1), which is after the space there is
       // (`BREAKS_AT_END`). A `nowrap` span's `12345 ` and a space after it
       // broke nowhere (WPT's white-space-wrap-after-nowrap)
-      if (text.charCodeAt(0) === 32 && this._ws !== 'content') {
+      // And a segment break goes after a zero width space, whatever inline
+      // boxes start and end between the two (4.1.3): that one ends the text
+      // of another node here, where `collapseWhiteSpace` has only this one's
+      if (
+        text.charCodeAt(0) === 32 &&
+        this._ws !== 'content' &&
+        (this._ws !== 'zero' || STARTS_IN_BREAK.test(data))
+      ) {
         text = text.slice(1);
         if (this._ws === 'space' && ws !== 'nowrap') this._breakAtSpace();
       }
       if (!text) return;
-      const last = text.charCodeAt(text.length - 1);
-      this._ws = last === 32 ? 'space' : last === 10 ? 'start' : 'content';
+      this._ws =
+        text.charCodeAt(text.length - 1) === 32 ? 'space' : endsIn(text);
     }
     // after the white space collapses and before the case changes, so an
     // expanded separator neither collapses nor is left out of `full-width`
@@ -7803,6 +7810,7 @@ class Builder {
       floated &&
       start === 0 &&
       wsIn !== 'content' &&
+      wsIn !== 'zero' &&
       ws !== 'pre' &&
       ws !== 'pre-wrap'
     ) {
@@ -8664,7 +8672,17 @@ function letteredAfterFlow(
  *  else. `held` is a space that still collapses the one after it, with a
  *  float's or a positioned box's text pushed after it: it is no longer the
  *  last chunk, so the line's end cannot take it back (`_endLine`). */
-type Collapse = 'start' | 'space' | 'held' | 'content';
+type Collapse = 'start' | 'space' | 'held' | 'content' | 'zero';
+
+/** What the content ends in after a text that ends in no space: a line's
+ *  start, a zero width space, or any other. */
+function endsIn(text: string): Collapse {
+  const last = text.charCodeAt(text.length - 1);
+  return last === 10 ? 'start' : last === 0x200b ? 'zero' : 'content';
+}
+
+/** A text whose first white space holds a segment break. */
+const STARTS_IN_BREAK = /^[ \t\f]*[\n\r]/;
 
 /**
  * Where a text's first letter is (CSS Pseudo 4, 2.4): `[start, end]` in

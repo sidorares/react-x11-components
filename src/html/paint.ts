@@ -3117,8 +3117,8 @@ function clipArea(
       )
     : null;
   // and in from the edge where the border hides it
-  if (corners && !corners.shape && !(t || r || b || l)) {
-    if (hidesEdge(box, style)) t = r = b = l = 1;
+  if (corners && !(t || r || b || l)) {
+    [t, r, b, l] = hiddenEdges(box, style, corners);
   }
   const x = Math.round(left + l);
   const y = Math.round(top + t);
@@ -3140,30 +3140,48 @@ function clipArea(
 }
 
 /**
- * Whether a rounded box's border hides the edge of a background painted out
- * to it: a solid, opaque one on every side, and two device pixels wide at
- * least. The background then stops a pixel short, under the border, as
- * browsers have it stop: both are smoothed over the same pixels at the
- * corners, and what the border leaves of one is the page's and not the
- * background's. A red image under a green border showed a red fringe round
- * each corner (WPT's background-image-centered-with-border-radius).
+ * How far a rounded box's background stops short of each side it is painted
+ * out to: a pixel where the border hides its edge there, which is a solid,
+ * opaque one two device pixels wide at least. Both are smoothed over the
+ * same pixels at the corners, and what the border leaves of one is the
+ * page's and not the background's, as browsers have it: a red image under a
+ * green border showed a red fringe round each corner (WPT's
+ * background-image-centered-with-border-radius). None of them stops short
+ * where a rounded corner has a side that is not hidden; a side with square
+ * corners alone may be any, or have no border at all, as a box's first piece
+ * has none at a column's foot (WPT's css-break/borders-003).
  */
-function hidesEdge(box: Frame, style: ComputedStyle): boolean {
-  if (style.borderImage.source || style.borderShape) return false;
+function hiddenEdges(
+  box: Frame,
+  style: ComputedStyle,
+  corners: Corners,
+): [number, number, number, number] {
+  if (style.borderImage.source || style.borderShape) return [0, 0, 0, 0];
   const covers = (width: number, line: string, color: string | null): boolean =>
     width >= 2 &&
     line === 'solid' &&
     (rgbaOf(inkColor(color ?? 'currentColor', style.color))?.[3] ?? 0) >= 1;
-  return (
-    covers(box.borderTop, style.borderTopStyle, style.borderTopColor) &&
-    covers(box.borderRight, style.borderRightStyle, style.borderRightColor) &&
-    covers(
-      box.borderBottom,
-      style.borderBottomStyle,
-      style.borderBottomColor,
-    ) &&
-    covers(box.borderLeft, style.borderLeftStyle, style.borderLeftColor)
+  const top = covers(box.borderTop, style.borderTopStyle, style.borderTopColor);
+  const right = covers(
+    box.borderRight,
+    style.borderRightStyle,
+    style.borderRightColor,
   );
+  const bottom = covers(
+    box.borderBottom,
+    style.borderBottomStyle,
+    style.borderBottomColor,
+  );
+  const left = covers(
+    box.borderLeft,
+    style.borderLeftStyle,
+    style.borderLeftColor,
+  );
+  const hidden = [top && left, top && right, bottom && right, bottom && left];
+  for (let i = 0; i < 4; i += 1) {
+    if (corners.x[i] > 0 && corners.y[i] > 0 && !hidden[i]) return [0, 0, 0, 0];
+  }
+  return [+top, +right, +bottom, +left];
 }
 
 /** What the background and border painters read of a box — which an

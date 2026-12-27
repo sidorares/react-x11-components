@@ -3488,6 +3488,38 @@ test('a rounded background stops a pixel under an opaque border, which hides its
   ]);
 });
 
+test('a background stops under the border at a rounded corner of any shape, and whatever a side with square corners has', async () => {
+  // WPT's css-break/borders-003 and -004, whose reference has a box a column
+  // and the columns one box, and css-borders/corner-shape/corner-shape-square
+  const own =
+    'width:40px;border:4px solid #00ff00;border-radius:8px;background:#ff0000;';
+  const red = async (body: string) => {
+    const { node } = await render(`<style>body{margin:0}</style>${body}`, 300);
+    const fills = (await fillsOf(view(node))).filter(
+      (f) => f.style === parseColor('#ff0000'),
+    );
+    cleanup();
+    return fills.map((f) => [f.x, f.y, f.w, f.h]);
+  };
+  assert.deepStrictEqual(
+    await red(
+      `<div style="${own}height:20px;border-bottom:none;` +
+        'border-bottom-left-radius:0;border-bottom-right-radius:0"></div>',
+    ),
+    [[1, 1, 46, 23]],
+  );
+  // round at one corner and square at the others, by its shape or its radii
+  const shaped = await red(
+    `<div style="${own}height:20px;` +
+      'corner-shape:square square round square"></div>',
+  );
+  assert.deepStrictEqual(shaped, [[1, 1, 46, 26]]);
+  assert.deepStrictEqual(
+    await red(`<div style="${own}height:20px;border-radius:0 0 8px 0"></div>`),
+    shaped,
+  );
+});
+
 test("background-repeat: space sets an image's tiles from the box's own edge, on the pixels each falls nearest", async () => {
   // A box a fraction of a pixel down the page had that counted twice, so
   // its tiles were a pixel off the colour under them (WPT's

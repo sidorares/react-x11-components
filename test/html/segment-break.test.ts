@@ -42,3 +42,26 @@ test('a segment break between Chinese or Japanese characters is no space', async
   // the first two paragraphs both lose theirs
   assert.equal(text.split('一些中文').length - 1, 2, JSON.stringify(text));
 });
+
+test('a segment break after a zero width space goes, whatever inline boxes are between them', async () => {
+  // WPT's css-text/white-space/seg-break-transformation-018
+  const { node } = await render(
+    '<p>ab<span>\u200b</span>\ncd</p>' +
+      '<p>ef<b><i>\u200b</i></b><u> \n </u> gh</p>' +
+      // a space is no break, and other text between them is
+      '<p>ij<span>\u200b</span> kl</p>' +
+      '<p>mn<span>\u200bo</span>\npq</p>',
+  );
+  const text = view(node).textContent();
+  for (const want of [
+    'ab\u200bcd',
+    'ef\u200b gh',
+    'ij\u200b kl',
+    'mn\u200bo pq',
+  ]) {
+    assert.ok(
+      text.includes(want),
+      `${JSON.stringify(want)} in ${JSON.stringify(text)}`,
+    );
+  }
+});

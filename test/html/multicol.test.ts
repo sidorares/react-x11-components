@@ -6764,6 +6764,32 @@ test("a multicol fieldset's legend is in its border, and in none of its columns"
   assert.ok(a.y >= l.y + l.height, 'under the legend');
 });
 
+test('a line of no height after a block that broke an inline box is no line of the paragraph for orphans and widows', async () => {
+  // WPT's css-masking/mask-image/mask-image-ib-split: an inline box with a
+  // mask is laid out apart, and its piece after the block has such a line,
+  // which kept the block in the first line's column
+  const places = async (css: string) => {
+    const { node } = await render(
+      '<!doctype html><style>body{margin:8px;column-width:40px;' +
+        'column-gap:0}' +
+        'div{padding-left:40px;margin:1em 0;border-bottom:3px solid}' +
+        `span{margin-right:-2px}x{${css}}</style>` +
+        '<body><x><span></span><div id="d"></div></x></body>',
+      800,
+    );
+    const el = view(node);
+    const { x, y } = el.elementRect(findById(el.document, 'd') as never)!;
+    cleanup();
+    return [x, y];
+  };
+  const plain = await places('');
+  assert.ok(plain[0] > 40, `in the second column: ${plain}`);
+  assert.deepStrictEqual(
+    await places('mask-image:linear-gradient(#000,#000)'),
+    plain,
+  );
+});
+
 test('orphans give way where a break is avoided before a block and nothing before it can take the break', async () => {
   // WPT's css-break/grid/grid-item-fragmentation-035: a grid row of 70px,
   // and an item of two lines, 30px and 70px, after it, a break avoided
