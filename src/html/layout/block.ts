@@ -4845,10 +4845,34 @@ function layoutAtomic(
   if (ruby) placeRuby(box, ruby, ctx);
 }
 
-/** Whether a box holds anything in its flow: a float or an absolute box
- *  is none of it. */
+/** How far down the floats a formatting context holds reach, by where they
+ *  stand now. */
+function floatsFoot(box: Box): number {
+  let foot = -Infinity;
+  for (const child of box.children) {
+    if (child.outOfFlow) continue;
+    if (child.isFloat) {
+      foot = Math.max(foot, child.y + child.height + child.marginBottom);
+    } else if (
+      child.kind === 'inline' ||
+      (child.kind === 'block' && !establishesBFC(child))
+    ) {
+      foot = Math.max(foot, floatsFoot(child));
+    }
+  }
+  return foot;
+}
+
+/** Whether a box that made no line holds anything in its flow: a float or an
+ *  absolute box is none of it, nor inline boxes with nothing in them. */
 function inFlowIn(box: Box): boolean {
-  return box.children.some((child) => !child.outOfFlow && !child.isFloat);
+  return box.children.some(
+    (child) =>
+      !child.outOfFlow &&
+      !child.isFloat &&
+      child.kind !== 'text' &&
+      (child.kind !== 'inline' || inFlowIn(child)),
+  );
 }
 
 /**
@@ -4874,19 +4898,28 @@ function placeRuby(column: Box, ruby: RubyColumn, ctx: LayoutContext): void {
   if (fonts) {
     const line = base.lines?.[0];
     let baseline: number | null = line ? line.y + line.baseline : null;
+    let font = base.style;
     if (reach) ({ over, under } = reach);
-    else if (!base.lines?.length && !inFlowIn(base)) {
-      // a base with nothing in it, or nothing in its flow, is still a line
-      // of the ruby's: as tall as its strut, on that strut's baseline, as a
-      // ruby base is an inline box of nothing in Blink and Gecko (WPT's
-      // empty-ruby-base-container and ruby-base-container-float)
-      const strut = strutOf(fonts, base.style);
+    else if (
+      !base.lines?.length &&
+      ruby.annotations.length > 0 &&
+      !inFlowIn(base)
+    ) {
+      // under an annotation, a base with nothing in it, or nothing in its
+      // flow, is still a line of the ruby's: as tall as its strut, on that
+      // strut's baseline, as a ruby base is an inline box of nothing in
+      // Blink and Gecko (WPT's empty-ruby-base-container and
+      // ruby-base-container-float), in the font of the `<rb>` it is, where
+      // it is one
+      font =
+        base.children.find((child) => child.kind === 'inline')?.style ?? font;
+      const strut = strutOf(fonts, font);
       base.height = strut.ascent + strut.descent;
       EMPTY_BASE_BASELINES.set(base, strut.ascent);
       baseline = base.y + strut.ascent;
     }
     if (!reach && baseline !== null) {
-      const em = emBoxOfStyle(fonts, base.style);
+      const em = emBoxOfStyle(fonts, font);
       over = baseline - em.ascent;
       under = baseline + em.descent;
     }
@@ -6002,12 +6035,11 @@ function layoutBoxAt(
   const clamped = box.style.lineClamp !== null;
   if (clamped) CLAMP_CUT.add(box);
   else CLAMP_CUT.delete(box);
+  // where a trim moved the lines, what floats among them moved with them
+  const foot = trimmed && ownFloats ? floatsFoot(box) : floats.bottom;
   const withFloats =
     ownFloats && !clamped
-      ? Math.max(
-          height,
-          floats.bottom === -Infinity ? 0 : floats.bottom - box.contentY,
-        )
+      ? Math.max(height, foot === -Infinity ? 0 : foot - box.contentY)
       : height;
   if (rows !== null) finishHeight(box, rows - trimmed);
   else if (columns) {
@@ -7321,6 +7353,16 @@ function trimTextBox(box: Box, height: number, fonts: FontsLike): number {
       const by = roomPast(fonts, line, holder.style, startsUnder(holder));
       END_TRIMMED.set(line, by);
       if (by) {
+        // what floats after the line was put at its foot, which is higher now
+        const foot = line.y + line.height;
+        for (const float of holder.children) {
+          if (
+            float.isFloat &&
+            Math.abs(float.y - float.marginTop - foot) < 1e-6
+          ) {
+            moveTo(float, float.x, float.y - by);
+          }
+        }
         for (const between of path) between.height -= by;
         height -= by;
         // a `<br>` that clears the floats after the line still clears
