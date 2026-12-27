@@ -552,6 +552,7 @@ export function installDom(
     'frameNth',
     'framesRestored',
     'adoptedCount',
+    'sheetsOf',
     'sandboxRefusesNavigation',
     'frameNavigable',
     'gpu',
@@ -13200,7 +13201,7 @@ export function installDom(
     set adoptedStyleSheets(sheets: Any) {
       const held = rootSheets(this);
       held.settle();
-      setAdopted(held.sheets, sheets, 'ShadowRoot', held.changed);
+      setAdopted(held.sheets, sheets, 'ShadowRoot', this, held.changed);
     }
   }
   /** What has the focus in a document, wherever it is in its trees, and
@@ -13902,6 +13903,17 @@ export function installDom(
   const docRect = (el: Any): number[] | null => {
     const r = call('rect', el._id);
     return typeof r === 'string' && r ? r.split(',').map(Number) : null;
+  };
+  /** Where the viewport of a node's document is scrolled to: the page's, or
+   *  its frame's for a document of this realm's that one shows, which the
+   *  frame's own view scrolls and the page's scroll moves nothing of. */
+  const scrollAround = (
+    node: Any,
+  ): { readonly scrollX: number; readonly scrollY: number } => {
+    const own = node?.ownerDocument ?? node;
+    if (!own || own === document) return viewport();
+    const [x, y] = String(call('viewScroll', own._id)).split(',').map(Number);
+    return { scrollX: x || 0, scrollY: y || 0 };
   };
   /** Where an element is as the offset attributes measure it, from one
    *  walk up its boxes: its `offsetParent`'s id, then x, y, width and
@@ -14994,7 +15006,7 @@ export function installDom(
     getBoundingClientRect(): Any {
       const r = docRect(this);
       if (!r) return new DOMRect();
-      const v = viewport();
+      const v = scrollAround(this);
       return new DOMRect(r[0] - v.scrollX, r[1] - v.scrollY, r[2], r[3]);
     }
     getClientRects(): Any {
@@ -15003,7 +15015,7 @@ export function installDom(
       const flat = String(call('rects', this._id) ?? '');
       if (flat) {
         const n = flat.split(',').map(Number);
-        const v = viewport();
+        const v = scrollAround(this);
         const out: Any[] = [];
         for (let i = 0; i + 3 < n.length; i += 4) {
           out.push(
@@ -16649,7 +16661,7 @@ export function installDom(
       // the document's, and none for an element in no document, whose
       // screen CTM is its CTM
       if (this.isConnected) {
-        const v = viewport();
+        const v = scrollAround(this);
         n[4] -= v.scrollX;
         n[5] -= v.scrollY;
       }
@@ -16661,7 +16673,7 @@ export function installDom(
       if (docRect(this)) return super.getBoundingClientRect();
       const n = svgNumbers(this, 'drawn');
       if (!n) return new DOMRect();
-      const v = viewport();
+      const v = scrollAround(this);
       return new DOMRect(n[0] - v.scrollX, n[1] - v.scrollY, n[2], n[3]);
     }
     override getClientRects(): Any {
@@ -21368,6 +21380,7 @@ export function installDom(
     'Request',
     'Response',
     'AbortSignal',
+    'CSSStyleSheet',
   ];
   /** The static methods of a constructor in `BASED_PER_WINDOW` that parse a
    *  URL, or set a timer, which a frame window's own runs with its document
@@ -35461,6 +35474,9 @@ export function installDom(
     /** The number the host has it by, from the first time a shadow root
      *  adopts it (`tellSheet`). */
     _adopted = 0;
+    /** Its constructor document, the only one whose trees may adopt it
+     *  (CSSOM 6.1.2): of the window whose constructor made it. */
+    _maker: Any = constructingIn ?? document;
     get parentStyleSheet(): Any {
       return this._ownerRule?.parentStyleSheet ?? null;
     }
@@ -36095,13 +36111,19 @@ export function installDom(
   /** Whether a page may adopt a sheet: one it constructed. What is no
    *  `CSSStyleSheet` at all fails Web IDL's conversion first, a TypeError
    *  (Web IDL 3.2.30, an observable array's indexed value). */
-  const adoptable = (sheet: Any, on: string): void => {
+  const adoptable = (sheet: Any, on: string, root: Any): void => {
     if (!(sheet instanceof CSSStyleSheet)) {
       throw new TypeError(
         `Failed to set the 'adoptedStyleSheets' property on '${on}': Failed to convert value to 'CSSStyleSheet'.`,
       );
     }
-    if (!sheet._constructed) {
+    const doc = root === sheet._maker ? root : (root.ownerDocument ?? root);
+    if (
+      !sheet._constructed ||
+      // of another document, a template's content being its template's
+      (doc !== sheet._maker &&
+        wrap(Number(call('sheetsOf', root._id))) !== sheet._maker)
+    ) {
       throw new DOMException(
         `Failed to set the 'adoptedStyleSheets' property on '${on}': Sharing constructed stylesheets in multiple documents is not allowed`,
         'NotAllowedError',
@@ -36113,6 +36135,8 @@ export function installDom(
   const adoptedArray = (
     sheets: Any[],
     on: string,
+    /** The tree's root, or null for the realm's own document. */
+    root: Any,
     changed: () => void,
     settle: () => void = () => {},
   ): Any =>
@@ -36123,7 +36147,7 @@ export function installDom(
       },
       set(target: Any, key: Any, value: Any): boolean {
         if (typeof key === 'string' && /^\d+$/.test(key)) {
-          adoptable(value, on);
+          adoptable(value, on, root ?? document);
         }
         target[key] = value;
         changed();
@@ -36140,10 +36164,11 @@ export function installDom(
     sheets: Any[],
     value: Any,
     on: string,
+    root: Any,
     changed: () => void,
   ): void => {
     const list = Array.from(value ?? []);
-    for (const sheet of list) adoptable(sheet, on);
+    for (const sheet of list) adoptable(sheet, on, root);
     // defined, never set: `splice` sets each index, which reaches a setter
     // a page put on `Array.prototype` and hands it the backing list
     sheets.length = 0;
@@ -36177,7 +36202,7 @@ export function installDom(
       ),
     );
   };
-  const adopted: Any = adoptedArray(adoptedSheets, 'Document', adopt);
+  const adopted: Any = adoptedArray(adoptedSheets, 'Document', null, adopt);
 
   /** How many sheets the host has been told of (`tellSheet`). */
   let toldSheets = 0;
@@ -36192,12 +36217,13 @@ export function installDom(
       sheet.disabled ? '' : hostSheetText(sheet),
     );
   };
-  /** Each shadow root's adopted sheets, from the first time it is asked:
+  /** Each shadow root's adopted sheets, and those of a document other than
+   *  the realm's own, a frame's, from the first time it is asked:
    *  the sheets, the array a page edits them in, and the numbers the host
    *  was last told, which a `push`, a write and then a `length`, leaves as
    *  the write told them. */
   const heldBy = new WeakMap<object, Any>();
-  const rootSheets = (root: Any): Any => {
+  const rootSheets = (root: Any, on = 'ShadowRoot'): Any => {
     let held = heldBy.get(root);
     if (held) return held;
     const sheets: Any[] = [];
@@ -36223,7 +36249,7 @@ export function installDom(
       sheets,
       changed,
       settle,
-      array: adoptedArray(sheets, 'ShadowRoot', changed, settle),
+      array: adoptedArray(sheets, on, root, changed, settle),
     };
     heldBy.set(root, held);
     return held;
@@ -37682,11 +37708,15 @@ export function installDom(
      *  after the document's own, as CSSOM orders them: an array a page
      *  may set whole or edit in place, as Chrome's is. */
     get adoptedStyleSheets(): Any {
-      return this === document ? adopted : [];
+      return this === document ? adopted : rootSheets(this, 'Document').array;
     }
     set adoptedStyleSheets(sheets: Any) {
-      if (this !== document) return;
-      setAdopted(adoptedSheets, sheets, 'Document', adopt);
+      if (this === document) {
+        setAdopted(adoptedSheets, sheets, 'Document', this, adopt);
+        return;
+      }
+      const held = rootSheets(this, 'Document');
+      setAdopted(held.sheets, sheets, 'Document', this, held.changed);
     }
     get styleSheets(): Any {
       return heldList(this, 'styleSheets', () =>
@@ -39833,7 +39863,7 @@ export function installDom(
         );
       }
       const n = flat.split(',').map(Number);
-      const v = viewport();
+      const v = scrollAround(this.startContainer);
       const out: Any[] = [];
       for (let i = 0; i + 3 < n.length; i += 4) {
         out.push(
@@ -40089,7 +40119,7 @@ export function installDom(
       const out: Any[] = [];
       if (flat) {
         const n = flat.split(',').map(Number);
-        const v = viewport();
+        const v = scrollAround(el);
         for (let i = 0; i + 3 < n.length; i += 4) {
           out.push(
             new DOMRect(
@@ -52932,12 +52962,22 @@ export function installDom(
         'same-origin',
         'RequestCredentials',
       );
+      // a third party's has the `SameSite=None` cookies alone, whether it
+      // asks or not, and may not ask for the rest (HTML 10.2.6.4, "the
+      // SharedWorker constructor": its storage key is no first party's)
+      const firstParty = !!call('firstParty');
       const sameSiteCookies = member(
         'sameSiteCookies',
         ['all', 'none'],
-        'all',
+        firstParty ? 'all' : 'none',
         'SameSiteCookiesType',
       );
+      if (sameSiteCookies === 'all' && !firstParty) {
+        throw new DOMException(
+          "Failed to construct 'SharedWorker': SharedWorkers can only have 'sameSiteCookies' set to 'all' in first-party contexts.",
+          'SecurityError',
+        );
+      }
       const extendedLifetime = !!named.extendedLifetime;
       const optionsKey = JSON.stringify([
         type,
@@ -52945,7 +52985,17 @@ export function installDom(
         extendedLifetime,
         sameSiteCookies,
       ]);
-      const { resolved, source } = workerScript(url, 'SharedWorker');
+      // one that runs already is found by its URL, which another window of
+      // the page made the blob of, or has let go since (HTML 10.2.6.4, by
+      // its constructor URL, before anything is fetched)
+      const runs =
+        typeof url === 'string' &&
+        /^blob:/.test(url) &&
+        !ttOf?.required &&
+        !!call('sharedWorkerRuns', url, name);
+      const { resolved, source } = runs
+        ? { resolved: url as string, source: null }
+        : workerScript(url, 'SharedWorker');
       const key = `${resolved}\u0000${name}`;
       let id = sharedThreads.get(key);
       // one of that script and name with other options is no connection to
@@ -52966,6 +53016,8 @@ export function installDom(
               credentials,
               shared: true,
               sharedOptions: optionsKey,
+              ...(extendedLifetime && { extended: true }),
+              ...(sameSiteCookies === 'none' && { sameSiteCookies }),
             }),
             source,
           ),
