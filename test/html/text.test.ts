@@ -661,6 +661,49 @@ metric('text that does not wrap is aligned in its box', async () => {
   assert.ok(Math.abs(extents('wide')[0][0]) < 0.5, 'right, centred');
 });
 
+metric(
+  'the lines after a larger one are aligned in the box where the text does not wrap',
+  async () => {
+    // a line of its own height is made on its own, and the rest of the
+    // paragraph is one layout, which was aligned within its widest line and
+    // stood at the box's left: a price over its unit, the unit at the far
+    // side (WPT's css-overflow/line-clamp/reference/line-clamp-with-text-
+    // overflow-string-005-ref)
+    const page = (space: string) =>
+      '<style>body{margin:0}div{font:10px/20px sans-serif;width:300px;' +
+      `white-space:${space}}b{font:30px/40px sans-serif}</style>` +
+      ['text-align:right', 'text-align:center', 'direction:rtl', '']
+        .map(
+          (style, i) =>
+            `<div id="d${i}" style="${style}"><b>12.50</b><br>per month` +
+            '<br>all in</div>',
+        )
+        .join('');
+    const drawn: Awaited<ReturnType<typeof snapshot>>[] = [];
+    for (const space of ['nowrap', 'normal']) {
+      const { node, result } = await render(page(space));
+      const el = view(node);
+      const lines = (id: string) =>
+        linesOf(el, id).map((line) => extentOf(line.texts[0]));
+      for (const [from, to] of lines('d1')) {
+        assert.ok(Math.abs(from + to - 300) < 0.5, `centred: ${from}..${to}`);
+      }
+      for (const id of ['d0', 'd2']) {
+        assert.strictEqual(lines(id).length, 3);
+        for (const [, to] of lines(id)) {
+          assert.ok(Math.abs(to - 300) < 0.5, `${space} ${id} ends at ${to}`);
+        }
+      }
+      for (const [from] of lines('d3')) assert.ok(Math.abs(from) < 0.5);
+      drawn.push(await snapshot(result, el));
+      result.unmount();
+    }
+    // and drawn where they are placed: text that fits is drawn alike
+    // whether or not it may wrap
+    assert.strictEqual(bytesApart(drawn[0], drawn[1]), 0);
+  },
+);
+
 test('an underline reaches the text of what is inside, in its own colour', async () => {
   // CSS 2.1 16.3.1: a decoration is propagated to an element's in-flow
   // descendants, drawn in the colour of the element that set it, so an
@@ -1601,6 +1644,34 @@ metric(
 );
 
 metric(
+  'overflow-wrap: break-word cuts a word a letter to a line in less room than a letter, and is as wide as the word where a width is asked',
+  async () => {
+    // The engines keep a word whole where no letter of it fits, which is what
+    // a min-content width asks, and a box that narrow kept its word whole too
+    // (WPT's overflow-wrap-cluster-001)
+    const { node } = await render(
+      '<style>body{margin:0;font:20px monospace;overflow-wrap:break-word}' +
+        'div{width:0}.f{float:left;clear:left;width:min-content}</style>' +
+        '<div id="a">abc de</div>' +
+        '<div id="b" style="width:5px">a\u0301b\u0301</div>' +
+        '<div id="n" style="white-space:nowrap">abc de</div>' +
+        '<div id="o" style="overflow-wrap:normal">abc de</div>' +
+        '<div class="f" id="m">abc de</div>',
+      800,
+    );
+    const el = view(node);
+    const said = (id: string) => lineTextsOf(el, id).map((s) => s.trimEnd());
+    assert.deepStrictEqual(said('a'), ['a', 'b', 'c', 'd', 'e']);
+    assert.deepStrictEqual(said('b'), ['a\u0301', 'b\u0301']);
+    assert.deepStrictEqual(said('n'), ['abc de']);
+    assert.deepStrictEqual(said('o'), ['abc', 'de']);
+    assert.deepStrictEqual(said('m'), ['abc', 'de']);
+    const { width } = boxOf(el, 'm');
+    assert.ok(Math.abs(width - 36) < 1, `as wide as abc: ${width}`);
+  },
+);
+
+metric(
   'a space that collapses between two nowrap elements is a break',
   async () => {
     // CSS Text 3, 4.1.1: a space after another collapses away and keeps its
@@ -2418,6 +2489,27 @@ metric(
         `centred in the whole width: ${line.x}, ${line.width}`,
       );
     }
+  },
+);
+
+metric(
+  'balancing breaks no word the lines as they are keep whole',
+  async () => {
+    // `overflow-wrap` lets a word be broken that no line holds, and at the
+    // width balancing tried the first word was one (WPT's
+    // text-wrap-balance-overflow-001)
+    const { node } = await render(
+      '<style>body{margin:0}p{margin:0;width:15ch;font:20px monospace;' +
+        'overflow-wrap:break-word;text-wrap:balance}</style>' +
+        '<p id="a">CONTROLLING YOUR BU</p>' +
+        '<p id="b">AAAAAAAAAAAAAAAAAAAA BB CC DD EE FF</p>',
+    );
+    const el = view(node);
+    const text = el.textContent();
+    const words = (id: string) =>
+      linesOf(el, id).map((l) => text.slice(l.textStart, l.textEnd).trim());
+    assert.deepStrictEqual(words('a'), ['CONTROLLING', 'YOUR BU']);
+    assert.ok(words('b').length > 2, 'a word no line holds is still cut');
   },
 );
 

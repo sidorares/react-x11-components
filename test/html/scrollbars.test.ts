@@ -10,12 +10,16 @@ import type { DrawnNode } from 'react-x11';
 import { Html } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
+import { appendChild, createElement } from '../../src/html/dom.js';
 import { parseColor } from '../../src/html/css/values.js';
+import { snapClock } from '../../src/html/node.js';
+import { holdClock } from '../held-clock.js';
 import {
   boxOf,
   fillsOf,
   findById,
   h,
+  paneOf,
   render,
   renderScrolled,
   view,
@@ -157,6 +161,110 @@ test('a bar a container query is answered by stays, where without it the content
   assert.deepEqual(now(), [100 - BAR, 50], 'and after a change');
 });
 
+test("a container's units are of it without the bars that come and go, and a bar shown before it had a size goes", async () => {
+  // w3c/csswg-drafts#10043; WPT's container-queries/scrollbar-container-units-*
+  // and container-units-sharing-via-rule-node, where the first layout, whose
+  // unsized container handed out the viewport's size, left the page a bar
+  const box = (id: string, css: string) =>
+    `<div class="c" style="${css}"><div id="${id}"></div></div>`;
+  const { el } = await renderScrolled(
+    '<!doctype html><style>body{margin:0}.c{width:100px;height:40px;' +
+      'container-type:size}.c>div{width:100cqw;height:80px}' +
+      '#t{width:100cqw;height:100cqh}</style>' +
+      box('auto', 'overflow-y:auto').replace('<div ', '<div id="holder" ') +
+      box('scroll', 'overflow-y:scroll') +
+      box('stable', 'overflow-y:auto;scrollbar-gutter:stable') +
+      box('t', 'position:relative'),
+    200,
+    400,
+    CLASSIC,
+  );
+  assert.deepEqual(
+    ['auto', 'scroll', 'stable', 't'].map((id) => boxOf(el, id).width),
+    [100, 100 - BAR, 100 - BAR, 100],
+  );
+  assert.equal(laid(el, 'holder').contentWidth, 100 - BAR, 'its bar');
+  assert.equal(boxOf(el, 't').height, 40);
+  const body = el.document.children.find((c) => 'attribs' in c) as never;
+  assert.equal(el.elementRect(body)!.width, 400, 'the page has no bar');
+});
+
+test('what a container query answers once a bar has shown is no change to run a transition from', async () => {
+  // WPT's container-queries/transition-scrollbars
+  const { node } = await render(
+    '<style>#s{overflow:auto;width:100px;height:50px}#c{container-type:' +
+      'inline-size}#in{height:80px;background-color:#000}' +
+      '@container (max-width:99px){#in{background-color:#008000;' +
+      'transition:2s steps(2,start) background-color}}</style>' +
+      '<div id="p"></div>',
+    400,
+    CLASSIC,
+  );
+  const el = view(node);
+  // put in a document already drawn, so none of it had a style before
+  const holder = findById(el.document, 'p')!;
+  const made = createElement('div', { id: 's' }, [
+    createElement('div', { id: 'c' }, [createElement('div', { id: 'in' })]),
+  ]);
+  appendChild(holder, made);
+  el.touchDocument([
+    { type: 'childList', target: holder, addedNodes: [made], removedNodes: [] },
+  ]);
+  const read = el.computedStyle(findById(el.document, 'in') as never)!;
+  assert.equal(
+    (read as Record<string, string>)['background-color'],
+    'rgb(0, 128, 0)',
+  );
+});
+
+test("a fixed box's insets are of what the viewport's bars leave, and a box says what room its own take", async () => {
+  // WPT's position-fixed-at-bottom-right-on-viewport, resize-observer's
+  // scrollbars-2
+  const { el } = await renderScrolled(
+    '<!doctype html><style>body{margin:0;width:800px;height:800px}' +
+      '#f{position:fixed;right:0;bottom:0;width:50px;height:50px}' +
+      '#s{width:100px;height:100px;overflow:scroll}</style>' +
+      '<div id="f"></div><div id="s"></div>',
+    200,
+    400,
+    CLASSIC,
+  );
+  const read = el.computedStyle(findById(el.document, 'f') as never)! as Record<
+    string,
+    string
+  >;
+  assert.deepEqual([read.right, read.bottom], ['0px', '0px']);
+  assert.deepEqual(el.barRoomOf(findById(el.document, 's')!), [0, BAR, BAR, 0]);
+  assert.equal(el.barRoomOf(findById(el.document, 'f')!), null);
+});
+
+test("a container's units count the bar of overflow: auto as its own, and leave out one that always shows", async () => {
+  // WPT's scrollbar-container-units-inline and -block: what the units size
+  // would decide whether an auto one shows
+  const { node } = await render(
+    '<style>body{margin:0}.c{width:100px;height:100px}' +
+      '.i{container-type:inline-size}.i div{width:100cqw;height:200px}' +
+      '.b{container-type:size}.b div{width:200px;height:100cqh}</style>' +
+      '<div class="c i" style="overflow-y:scroll"><div id="a"></div></div>' +
+      '<div class="c i" style="overflow-y:auto"><div id="b"></div></div>' +
+      '<div class="c i" style="overflow-y:auto;scrollbar-gutter:stable">' +
+      '<div id="c"></div></div>' +
+      '<div class="c b" style="overflow-x:scroll"><div id="d"></div></div>' +
+      '<div class="c b" style="overflow-x:auto"><div id="e"></div></div>',
+    400,
+    CLASSIC,
+  );
+  const el = view(node);
+  assert.deepEqual(
+    ['a', 'b', 'c'].map((id) => boxOf(el, id).width),
+    [100 - BAR, 100, 100 - BAR],
+  );
+  assert.deepEqual(
+    ['d', 'e'].map((id) => boxOf(el, id).height),
+    [100 - BAR, 100],
+  );
+});
+
 test('a ::-webkit-scrollbar says how thick a classic bar is', async () => {
   const { node } = await render(
     '<style>body{margin:0}#s{width:100px;height:100px;overflow:scroll}' +
@@ -243,6 +351,84 @@ test('the viewport has classic bars where the document is taller than the pane t
   // and overlay ones take none
   const { el } = await renderScrolled(doc(500), 200, 400);
   assert.equal(boxOf(el, 'tall').width, 400);
+});
+
+test('a fixed box anchored in a page that scrolls from its right is placed by where the anchor is, with a classic bar as with none', async () => {
+  // the bar has the document laid out a second time, which took the pane to
+  // be the page's width away, so the anchor was out of view and the box took
+  // its fallback (WPT's anchor-scroll-position-try-002 and -005)
+  for (const scrollbars of ['overlay', 'classic']) {
+    const { el, result } = await renderScrolled(
+      '<!doctype html><html dir="rtl"><style>body{margin:0}' +
+        '#anchor{anchor-name:--a;width:50px;height:50px;margin-right:100px}' +
+        '#wide{width:10px;height:1px}' +
+        '#f{display:none;position:fixed;width:50px;height:50px;' +
+        'position-anchor:--a;' +
+        'top:anchor(top);left:anchor(right);position-try-fallbacks:--p}' +
+        '@position-try --p{left:auto;right:anchor(left)}</style>' +
+        '<div id="anchor"></div><div id="wide"></div><div id="f"></div>',
+      200,
+      400,
+      { scrollbars },
+    );
+    await act();
+    // shown as the page comes to need the bar, so placed for the first time
+    // in the layout that has it
+    const style = (id: string, text: string) => {
+      const at = findById(el.document, id) as {
+        attribs: Record<string, string>;
+      };
+      at.attribs.style = text;
+    };
+    style('wide', 'width:4000px');
+    style('f', 'display:block');
+    el.touchDocument(null);
+    await act();
+    const rect = (id: string) =>
+      el.elementRect(findById(el.document, id) as never)!;
+    const anchor = rect('anchor');
+    assert.equal(rect('f').x, anchor.x + anchor.width, scrollbars);
+    result.unmount();
+  }
+});
+
+test('a box with no area brings up no bar of the viewport, and a vertical page scrolls to the end of its last margin', async () => {
+  const across = async (source: string) => {
+    const { el, result } = await renderScrolled(
+      `<!doctype html>${source}`,
+      200,
+      400,
+      CLASSIC,
+    );
+    const bar = el.viewportBarRoom().height;
+    const width = (el as unknown as { _documentWidth: number })._documentWidth;
+    result.unmount();
+    return [bar, width];
+  };
+  // an empty block moved over by its offset, and an empty absolute one
+  // (WPT's run-in-contains-relpos-block-001, top-layer-containing-block)
+  const box = (style: string) => across(`<div style="${style}"></div>`);
+  assert.deepEqual(await box('position:relative;left:48px'), [0, 400]);
+  assert.deepEqual(
+    await box('position:absolute;left:1000px;width:20px'),
+    [0, 400],
+  );
+  assert.deepEqual(
+    await box('position:absolute;left:1000px;width:20px;height:1px'),
+    [BAR, 1020],
+  );
+  // a body 500px across the page, with its margins, in a root that is as
+  // wide as the viewport and no wider (WPT's sizing-orthog-htb-in-vlr-001)
+  for (const mode of ['vertical-lr', 'vertical-rl', 'sideways-lr']) {
+    assert.deepEqual(
+      await across(
+        `<style>html{writing-mode:${mode}}body{margin:0 100px}` +
+          'div{width:500px;height:50px}</style><div></div>',
+      ),
+      [BAR, 700],
+      mode,
+    );
+  }
 });
 
 test('vw and vh leave out the bars the viewport always has, and count the ones that come and go, as media queries count both', async () => {
@@ -423,6 +609,44 @@ test("a press on a classic bar's track pages what it scrolls and a drag of its t
   assert.equal(pane(), 200, 'a page of the document');
   await press(outer, 75, 250);
   assert.equal(pane(), 400, 'its thumb dragged to the end');
+});
+
+test("a drag of the window's thumb is held till its release, where the page snaps, and goes to a place and no way", async (t) => {
+  // WPT's scrollsnapchanging-on-user-root-scroll, by its scroll bar, and
+  // scroll-state-scrolled-mouse-drag-scroll
+  const clock = holdClock(t, snapClock);
+  const { el } = await renderScrolled(
+    '<!DOCTYPE html><style>html{scroll-snap-type:y mandatory;' +
+      'container-type:scroll-state}body{margin:0}' +
+      'section{height:200px;scroll-snap-align:start}#way{color:#000000}' +
+      '@container scroll-state(scrolled: bottom){#way{color:#0000ff}}</style>' +
+      '<section id="way"></section><section></section><section></section>',
+    200,
+    400,
+    CLASSIC,
+  );
+  const node = el as unknown as DrawnNode;
+  const pane = paneOf(el);
+  const blue = () =>
+    el.computedStyle(findById(el.document, 'way') as never)!.color ===
+    'rgb(0, 0, 255)';
+  const at = (y: number) => ({
+    dx: 400 - BAR / 2 - el.abs.width / 2,
+    dy: y - el.abs.height / 2,
+  });
+  // the thumb is a third of the 200px track, and 90px down it is 270px on
+  await act(async () => fireEvent.mouseDown(node, at(10)));
+  await act(async () => fireEvent.mouseMove(node, at(100)));
+  await act();
+  assert.equal(Math.round(pane.scrollY), 270, 'where the drag has it');
+  assert.ok(el.scrollGestureOwed(null), 'and under way');
+  assert.ok(!blue(), 'which is no way it was scrolled');
+  await act(async () => fireEvent.mouseUp(node, at(100)));
+  await clock.finish();
+  await act();
+  assert.ok(!el.scrollGestureOwed(null), 'at rest');
+  assert.equal(Math.round(pane.scrollY), 200, 'the nearest section');
+  assert.ok(!blue());
 });
 
 test('a press on the bar of a box that is scaled, turned, fixed or in a vertical flow is found where the bar is drawn', async () => {
@@ -687,5 +911,42 @@ test("the viewport's classic bars cover nothing it shows: a sticky box, what is 
       assert.ok(text(), 'the frame has run');
     });
     assert.equal(text(), `400x200 ${400 - BAR}x200 200x100 ${200 - BAR}x100 1`);
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  "a frame's bars go and come with its scrolling attribute, and an observer reads a content box without its own",
+  async () => {
+    // WPT's iframe-modify-scrolling-attr-to-no and -yes, and
+    // resize-observer/scrollbars-2
+    const { el } = await renderScrolled(
+      '<!doctype html><style>body{margin:0}#s{width:100px;height:100px;' +
+        'padding:3px;overflow:scroll}</style>' +
+        '<iframe srcdoc="&lt;div style=height:400px>" width="200" height="100">' +
+        '</iframe><div id="s"></div><p id="out"></p><script>' +
+        'var f = document.querySelector("iframe"), out = [];' +
+        'function wide() { return f.contentDocument.documentElement.clientWidth; }' +
+        'function later(go) { requestAnimationFrame(function () { setTimeout(go, 50); }); }' +
+        'addEventListener("load", function () { later(function () {' +
+        '  out.push(wide()); f.scrolling = "no"; later(function () {' +
+        '    out.push(wide()); f.scrolling = "yes"; later(function () {' +
+        '      out.push(wide()); new ResizeObserver(function (es) {' +
+        '        var size = es[0].contentBoxSize[0];' +
+        '        out.push(size.inlineSize, size.blockSize);' +
+        '        document.getElementById("out").textContent = out.join(" ");' +
+        '      }).observe(document.getElementById("s"));' +
+        '    }); }); }); });</script>',
+      400,
+      400,
+      { ...CLASSIC, scripts: true },
+    );
+    const text = () =>
+      (findById(el.document, 'out')?.children[0] as { data?: string })?.data;
+    await waitFor(async () => {
+      await act();
+      assert.ok(text(), 'the observer has answered');
+    });
+    const [frame, own] = [200 - BAR, 100 - BAR];
+    assert.equal(text(), [frame, 200, frame, own, own].join(' '));
   },
 );
