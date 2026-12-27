@@ -7768,6 +7768,8 @@ export function installDom(
     /** The document it is the default timeline of, where that is not the
      *  realm's own (`timelineOf`): inactive while it has no window. */
     _doc: Any = null;
+    /** Another realm's timeline that it stands for here (`timelineHere`). */
+    _for: Any = null;
     constructor(options: Any = {}) {
       super();
       this._origin = Number(options?.originTime ?? 0);
@@ -7789,6 +7791,27 @@ export function installDom(
       found = new DocumentTimeline();
       found._doc = doc;
       otherTimelines.set(doc, found);
+    }
+    return found;
+  };
+  /** A timeline a page hands an animation, as this realm runs it, or null
+   *  where it is none. A document's of a same-origin frame is of that realm's
+   *  class, and its time is this realm's: the two read one clock. */
+  const realmTimelines = new WeakMap<Any, Any>();
+  const timelineHere = (v: Any): Any => {
+    if (v instanceof AnimationTimeline) return v;
+    if (
+      !v ||
+      Object.prototype.toString.call(v) !== '[object DocumentTimeline]' ||
+      typeof v._origin !== 'number'
+    ) {
+      return null;
+    }
+    let found = realmTimelines.get(v);
+    if (!found) {
+      found = new DocumentTimeline({ originTime: v._origin });
+      found._for = v;
+      realmTimelines.set(v, found);
     }
     return found;
   };
@@ -9000,9 +9023,13 @@ export function installDom(
     if (!finishedNow) takeAll();
     if (finishedNow || callbacks.length || videoDue.length) {
       // queued from a microtask, after the finish notifications the
-      // update queued, so the events they tell come first
+      // update queued, so the events they tell come first — and one more on,
+      // after the replaced animations those finishes have removed
+      // (`removeReplacedSoon`), whose `remove` comes before the callbacks
+      // too (WPT's update-and-send-events-replacement)
       frameTimer = -1;
-      Promise.resolve().then(() => {
+      const settled = Promise.resolve().then(() => {});
+      settled.then(() => {
         frameTimer = setTimer(
           () => {
             frameTimer = 0;
@@ -9131,6 +9158,31 @@ export function installDom(
    *  `getAnimations` lists, those that are relevant (Web Animations 1,
    *  5.4.4). */
   const liveAnimations = new Set<Any>();
+  /** The playback events animations owe, each told in a task of its own,
+   *  in the order of the times they were scheduled for — one on no clock's
+   *  timeline first — and then of the animations' composite order, and the
+   *  order they were queued in (Web Animations 1, 4.4.19): an animation
+   *  that finishes and replaces another tells `finish` ahead of the other's
+   *  `remove`, and three replaced at once tell theirs as they were made. */
+  interface PendingAnimationEvent {
+    at: number | null;
+    animation: Any;
+    tell: () => void;
+  }
+  const pendingAnimationEvents: PendingAnimationEvent[] = [];
+  const compositeRank = (a: Any): number =>
+    a instanceof CSSTransition ? 0 : a instanceof CSSAnimation ? 1 : 2;
+  const inEventOrder = (
+    a: PendingAnimationEvent,
+    b: PendingAnimationEvent,
+  ): number => {
+    if (a.at !== b.at) {
+      if (a.at === null) return -1;
+      return b.at === null ? 1 : a.at - b.at;
+    }
+    const rank = compositeRank(a.animation) - compositeRank(b.animation);
+    return rank || a.animation._hostId - b.animation._hostId;
+  };
   /** The animations a script made that came to their end since the last
    *  frame, whose finished state the frame updates (`runFrame`). */
   const dueAnimations = new Set<Any>();
@@ -9240,8 +9292,11 @@ export function installDom(
     _notifyToken = 0;
     constructor(effect: Any = null, timeline?: Any) {
       super();
-      const tl = timeline === undefined ? documentTimeline : timeline;
-      if (tl !== null && !(tl instanceof AnimationTimeline)) {
+      const tl =
+        timeline === undefined
+          ? documentTimeline
+          : timeline && timelineHere(timeline);
+      if (!tl && timeline !== null) {
         throw new TypeError(
           "Failed to construct 'Animation': parameter 2 is not of type 'AnimationTimeline'.",
         );
@@ -9391,12 +9446,12 @@ export function installDom(
       removeReplacedSoon();
     }
     get timeline(): Any {
-      return this._timeline;
+      return this._timeline?._for ?? this._timeline;
     }
     /** Web Animations 2, 4.4.1, "set the timeline of an animation". */
     set timeline(v: Any) {
-      const tl = v ?? null;
-      if (tl !== null && !(tl instanceof AnimationTimeline)) {
+      const tl = v === null || v === undefined ? null : timelineHere(v);
+      if (!tl && v !== null && v !== undefined) {
         throw new TypeError(
           "Failed to set the 'timeline' property on 'Animation': The provided value is not of type 'AnimationTimeline'.",
         );
@@ -9791,7 +9846,10 @@ export function installDom(
       this._ready = Promise.resolve(this);
     }
     persist(): void {
+      const removed = this._replaced === 'removed';
       this._replaced = 'persisted';
+      // one removed before is in its element's effect stack again
+      if (removed) this._changed();
     }
     /**
      * Its effect's values as they come to now, written into its target's
@@ -9981,7 +10039,13 @@ export function installDom(
       removeReplacedSoon();
       const settle = this._finishedSettle;
       settle?.resolve(this);
-      this._tell('finish', this._out(this._cur()));
+      // scheduled for when it reached its end, on a clock's timeline
+      let at: number | null = null;
+      if (this._timeline?._monotonic && this._start !== null) {
+        const end = this._rate > 0 ? this._effectEnd() : 0;
+        at = this._rate === 0 ? this._start : this._start + end / this._rate;
+      }
+      this._tell('finish', this._out(this._cur()), at);
     }
 
     // -- what it tells the host, and when it looks again
@@ -10117,22 +10181,33 @@ export function installDom(
       call('animation', target._id, this._hostId, described, play);
     }
     /** Whether it may be replaced by later ones: finished, filling, not
-     *  persisted, and of an element (Web Animations 1, 5.5). */
+     *  persisted, and of an element (Web Animations 1, 5.5). Finished as its
+     *  finish was told, since its time runs on between frames: past its end
+     *  by the clock alone, it went before it told `finish`. */
     _replaceable(): boolean {
       const fill = this._effect?.getTiming().fill;
       return (
         this._replaced === 'active' &&
+        this._finishedDone &&
         this.playState === 'finished' &&
         (fill === 'forwards' || fill === 'both') &&
         this._effect?.target instanceof Element
       );
     }
     /** An event of its own, told in a task after the change, as the
-     *  document's pending animation events are (Web Animations 1, 4.4.18). */
-    _tell(type: string, currentTime: Any): void {
+     *  document's pending animation events are (Web Animations 1, 4.4.18):
+     *  `at` is the time on its timeline it is scheduled for, now where it
+     *  says none. */
+    _tell(
+      type: string,
+      currentTime: Any,
+      at: number | null = this._timeline?._monotonic ? this._tlTime() : null,
+    ): void {
       const timelineTime = this._timeline ? this._timeline.currentTime : null;
-      setTimer(
-        () => {
+      pendingAnimationEvents.push({
+        at: at === null ? null : at + (this._timeline?._origin ?? 0),
+        animation: this,
+        tell: () => {
           const ev = new AnimationPlaybackEvent(type, {
             currentTime,
             timelineTime,
@@ -10140,10 +10215,9 @@ export function installDom(
           ev.isTrusted = true;
           dispatch(this, ev);
         },
-        0,
-        [],
-        false,
-      );
+      });
+      pendingAnimationEvents.sort(inEventOrder);
+      setTimer(() => pendingAnimationEvents.shift()?.tell(), 0, [], false);
     }
   }
   for (const type of ['finish', 'cancel', 'remove']) {
@@ -14093,6 +14167,34 @@ export function installDom(
   }
   // an attribute is a node (DOM 4.9): `Attr` inherits `Node`
   Object.setPrototypeOf(Attr.prototype, Node.prototype);
+  /** An `Attr` a page handed over, as this realm has one: another realm's
+   *  is no instance of this class and has no node behind it, so one that is
+   *  no element's is made here again, of its name and its value. Null for
+   *  what is none. */
+  const ownAttr = (given: Any): Any => {
+    if (given instanceof Attr) return given;
+    if (
+      given === null ||
+      typeof given !== 'object' ||
+      given.nodeType !== 2 ||
+      Object.prototype.toString.call(given) !== '[object Attr]' ||
+      typeof given.name !== 'string'
+    ) {
+      return null;
+    }
+    if (given.ownerElement) {
+      throw new DOMException(
+        'The node provided is an attribute node that is already an attribute of another Element; attribute nodes must be explicitly cloned.',
+        'InUseAttributeError',
+      );
+    }
+    const made = document.createAttributeNS(
+      given.namespaceURI ?? null,
+      given.name,
+    );
+    made.value = given.value;
+    return made;
+  };
   Object.setPrototypeOf(Attr, Node);
   const attrNodes = new WeakMap<object, Map<string, Any>>();
   const attrsOf = (el: Any): Map<string, Any> => {
@@ -14372,8 +14474,9 @@ export function installDom(
       const key = this._attrNS(ns, name);
       return key === null ? null : attrOf(this, key);
     }
-    setAttributeNode(attr: Any): Any {
-      if (!(attr instanceof Attr)) {
+    setAttributeNode(given: Any): Any {
+      const attr = ownAttr(given);
+      if (!attr) {
         throw new TypeError("parameter 1 is not of type 'Attr'.");
       }
       // DOM's "set an attribute", in its order: the value Trusted Types
@@ -14418,15 +14521,43 @@ export function installDom(
      *  its own, a DOMParser's: one moved into another window's document is
      *  that window's to hold. */
     _trustedAttrValue(local: string, ns: string | null, value: Any): Any {
-      if (!ttOf?.required || !ttHoldsHere(this)) return value;
+      // what can be a sink of one: an `on…` of any element, and a frame's
+      // or a script's own, asked first, as every attribute set comes here
+      if (
+        !ttOf ||
+        !(
+          (local[0] === 'o' && local[1] === 'n') ||
+          this instanceof HTMLScriptElement ||
+          this instanceof HTMLIFrameElement ||
+          this instanceof SVGScriptElement
+        )
+      ) {
+        return value;
+      }
       const sink = ttOf.sinkOfAttribute(
         this.localName,
         this.namespaceURI ?? HTML_NS,
         local,
         ns,
-        this.constructor?.name ?? 'Element',
       );
-      return sink ? trustedString(value, sink[0], sink[1]) : value;
+      if (!sink) return value;
+      if (this.ownerDocument === document) {
+        return trustedString(value, sink[0], sink[1]);
+      }
+      // a document another realm runs is that realm's to ask
+      const [type, name] = sink;
+      const held = ttOf.dataOfType(value, type);
+      if (held !== undefined) return held;
+      const said = call('ttElsewhere', this._id, type, name, str(value));
+      if (typeof said === 'string') return said.slice(1);
+      if (said === null) {
+        throw new TypeError(
+          `${name}: This document requires '${type}' assignment.`,
+        );
+      }
+      return said && ttHoldsHere(this)
+        ? trustedString(value, type, name)
+        : value;
     }
     setAttributeNodeNS(attr: Any): Any {
       return this.setAttributeNode(attr);
@@ -16361,13 +16492,10 @@ export function installDom(
       return this._name;
     }
   }
-  /** MathML's `<a>` (MathML Core 3.2.4): a hyperlink, with
-   *  HTMLHyperlinkElementUtils as an HTML `<a>` has them (`MATHML_LINK`). */
-  class MathMLAnchorElement extends MathMLElement {
-    override toString(): string {
-      return (this as Any).href;
-    }
-  }
+  /** MathML's `<a>` (MathML Core 3.2.4): a hyperlink, with an HTML `<a>`'s
+   *  members, but that its `href` is no stringifier: it is written as any
+   *  object is. */
+  class MathMLAnchorElement extends MathMLElement {}
   /** What the host works out of a drawing (`svg-geometry.ts`), as numbers,
    *  or null where the element is in none that is laid out. */
   const svgNumbers = (
@@ -17649,10 +17777,12 @@ export function installDom(
       return call('text', this._id);
     }
     override set textContent(v: Any) {
-      const text =
-        v === null
-          ? ''
-          : trustedString(v, 'TrustedScript', 'HTMLScriptElement textContent');
+      // null is the empty string, which is no `TrustedScript` either
+      const text = trustedString(
+        v ?? '',
+        'TrustedScript',
+        'HTMLScriptElement textContent',
+      );
       // first, as a connected script is prepared as its text changes
       call('scriptText', this._id, text);
       call('setText', this._id, text);
@@ -17661,10 +17791,11 @@ export function installDom(
       return super.innerText;
     }
     override set innerText(v: Any) {
-      const text =
-        v === null
-          ? ''
-          : trustedString(v, 'TrustedScript', 'HTMLScriptElement innerText');
+      const text = trustedString(
+        v === null ? '' : v,
+        'TrustedScript',
+        'HTMLScriptElement innerText',
+      );
       call('scriptText', this._id, text);
       super.innerText = text;
     }
@@ -29170,6 +29301,19 @@ export function installDom(
     /** Where what is buffered at the clock ends, which a `MediaSource`'s
      *  clock stops at (`mediaBuffered`); null for any other source. */
     limit: number | null;
+    /** Where a seek landed in a moment with nothing buffered, and where what
+     *  is buffered after it starts (`mediaBuffered`). */
+    late: [number, number] | null;
+    /** The load whose `loadeddata` was told. */
+    data: number;
+    /** The `MediaSource` its `src` named as the load began, by the URL. */
+    named: [string, Any] | null;
+    /** Waits for the picture's next size (`mediaSized`). */
+    sizer: number | null;
+    /** What a seek under way is finished by, once what it needs is there,
+     *  and the events that come after its `seeked`. */
+    land: (() => void) | null;
+    landed: (() => void)[];
     /** When the clock last started, on `now()`, while it runs. */
     since: number | null;
     ticker: number | null;
@@ -29313,6 +29457,12 @@ export function installDom(
         abort: null,
         source: null,
         limit: null,
+        late: null,
+        data: -1,
+        named: null,
+        sizer: null,
+        land: null,
+        landed: [],
         since: null,
         ticker: null,
         stallTimer: null,
@@ -29507,6 +29657,8 @@ export function installDom(
       if (!mediaRuns(ask)) return;
     }
     fireMedia(el, 'timeupdate');
+    // a page that sought or paused it as it heard has it from here
+    if (!mediaRuns(ask)) return;
     if (!Number.isFinite(ask.duration) || mediaTime(ask) < ask.duration) {
       return;
     }
@@ -29525,6 +29677,7 @@ export function installDom(
     ask.time = Number.isFinite(ask.duration) ? ask.duration : mediaTime(ask);
     mediaRan(ask, ask.time);
     ask.since = null;
+    if (ask.source) mediaSized(el);
     ask.ended = true;
     ask.paused = true;
     call('mediaState', el._id, 'paused', true);
@@ -29590,10 +29743,9 @@ export function installDom(
     ask.seeking = true;
     ask.ended = false;
     ask.time = time;
+    ask.late = null;
     ask.poster = false;
     mediaSync(el);
-    // what a `MediaSource` has there, or a wait for what the page appends
-    if (ask.source) mediaBuffered(el);
     const load = ask.load;
     mediaTask(() => {
       if (ask.load !== load || !ask.seeking) return;
@@ -29605,14 +29757,22 @@ export function installDom(
           return;
         }
         ask.seeking = false;
+        ask.land = null;
+        const after = ask.landed;
+        ask.landed = [];
+        for (const fn of after) mediaTask(fn, el);
         mediaSync(el);
         // the cues follow it as a seek, which misses none on the way
         textTracksOf?.timeMarchesOn(el, true);
         fireMedia(el, 'timeupdate');
         fireMedia(el, 'seeked');
       };
+      ask.land = done;
       mediaTask(done);
     });
+    // what a `MediaSource` has there, or a wait for what the page appends,
+    // whose `waiting` is told after `seeking`
+    if (ask.source) mediaBuffered(el);
   };
   /** HTML's "notify about playing": `playing`, and the promises kept. */
   const notifyPlaying = (el: Any): void => {
@@ -29663,6 +29823,17 @@ export function installDom(
       mediaTask(() => {
         if (ask.load === load) fn();
       }, el);
+    // a seek under way lands with what came, and what says it can play is
+    // told after its `seeked`, as browsers have it
+    const plays = (fn: () => void): void => {
+      if (!ask.seeking) step(fn);
+      else {
+        ask.landed.push(() => {
+          if (ask.load === load) fn();
+        });
+      }
+    };
+    if (ready >= 3 && ask.land) mediaTask(ask.land, el);
     // past its metadata, it goes to where it was to start (4.8.11.5)
     if (was < 1 && ask.startAt > 0 && !ask.stream) {
       const start = ask.startAt;
@@ -29679,16 +29850,23 @@ export function installDom(
       });
       step(() => fireMedia(el, 'loadedmetadata'));
     }
-    if (was < 2 && ready >= 2) step(() => fireMedia(el, 'loadeddata'));
+    // the first time since it loaded, and not again after a seek
+    if (was < 2 && ready >= 2 && ask.data !== load) {
+      ask.data = load;
+      step(() => fireMedia(el, 'loadeddata'));
+    }
     if (was < 3 && ready >= 3) {
-      step(() => {
+      // whether it plays is asked now: a `play()` before the event is told
+      // says `playing` itself
+      const playing = ask.paused === false;
+      plays(() => {
         fireMedia(el, 'canplay');
-        if (ask.paused === false) notifyPlaying(el);
+        if (playing && ask.paused === false) notifyPlaying(el);
       });
     }
     if (ready >= 4) {
       // `canplaythrough` before an autoplay's `play`, as browsers fire them
-      step(() => {
+      plays(() => {
         if (was < 4) fireMedia(el, 'canplaythrough');
         if (
           ask.autoplaying &&
@@ -29717,6 +29895,8 @@ export function installDom(
     const was = ask.ready;
     if (ready >= was) return;
     ask.ready = ready;
+    // what a seek holds back is owed again as it can play again
+    if (ready < 3) ask.landed = [];
     mediaSync(el);
     if (was < 3 || ready > 2 || ask.paused !== false || ask.ended) return;
     const load = ask.load;
@@ -29730,12 +29910,26 @@ export function installDom(
    *  the end of it, metadata alone, and the clock waits there; with some of
    *  it ahead, future data, and with enough, enough. A stream that has
    *  ended plays to its end. */
-  const mediaBuffered = (el: Any): void => {
+  const mediaBuffered = (el: Any, then?: () => void): void => {
     const ask = askOf(el);
     const source = ask.source;
     if (!source || ask.ready < 1) return;
     const at = mediaTime(ask);
-    const ahead = MSE.ahead(source, at);
+    mediaSized(el);
+    let ahead = MSE.ahead(source, at);
+    if (ahead < 0) {
+      // a page that seeks to where it then appends may find its first frame
+      // a moment later, a clip's video starting after its audio: played from
+      // there, as a stream's start is
+      if (ask.seeking) {
+        const start = MSE.late(source, at);
+        ask.late = start === null ? null : [at, start];
+      }
+      if (ask.late && at >= ask.late[0] && at < ask.late[1]) {
+        const more = MSE.ahead(source, ask.late[1]);
+        if (more > 0) ahead = ask.late[1] - at + more;
+      }
+    }
     if (ahead < 0) {
       if (MSE.ended(source)) return;
       ask.limit = at;
@@ -29743,7 +29937,53 @@ export function installDom(
       return;
     }
     ask.limit = MSE.ended(source) ? null : at + ahead;
+    if (then && ask.ready < 2 && ask.data !== ask.load) {
+      // the first of it: loaded, the append that brought it over, and only
+      // then playable, with enough of it asked in a task of its own — a
+      // browser has decoded some by then, and a page that listens for
+      // `canplaythrough` as its append ends hears it
+      const load = ask.load;
+      mediaReady(el, 2);
+      then();
+      mediaReady(el, 3);
+      mediaTask(() => {
+        if (ask.load === load) mediaBuffered(el);
+      }, el);
+      return;
+    }
     mediaReady(el, ahead >= MEDIA_ENOUGH || MSE.ended(source) ? 4 : 3);
+  };
+  /** The picture's size where the clock is, of a stream appended in more
+   *  than one (HTML 4.8.8): `resize` as it changes, watched for between two
+   *  ticks of the clock. */
+  const mediaSized = (el: Any): void => {
+    const ask = askOf(el);
+    if (ask.sizer !== null) clearTimer(ask.sizer);
+    ask.sizer = null;
+    if (!ask.source || ask.ready < 1) return;
+    const at = mediaTime(ask);
+    const size = MSE.size(ask.source, at);
+    if (!size) return;
+    const load = ask.load;
+    if (size.width !== ask.width || size.height !== ask.height) {
+      ask.width = size.width;
+      ask.height = size.height;
+      mediaTask(() => {
+        if (ask.load === load) fireMedia(el, 'resize');
+      }, el);
+    }
+    const wait = ((size.until - at) / ask.playbackRate) * 1000;
+    if (ask.since !== null && wait > 0 && wait < 250) {
+      ask.sizer = setTimer(
+        () => {
+          ask.sizer = null;
+          if (ask.load === load) mediaSized(el);
+        },
+        Math.ceil(wait),
+        [],
+        false,
+      );
+    }
   };
   /** The resource fetch failed (HTML 4.8.11.5): where it chooses among
    *  its `<source>`s, the candidate failed and the next is tried
@@ -29876,11 +30116,10 @@ export function installDom(
         // and come back when it first spoke
         if (MSE.streams(source)) ask.player = true;
         mediaReady(el, 1);
-        mediaBuffered(el);
       },
       // HTML 4.8.11.7, as MSE 3.5.11's coded frame processing has it: what
       // is buffered at the clock, and a little on from it, is enough to go on
-      buffered: () => mediaBuffered(el),
+      buffered: (then) => mediaBuffered(el, then),
       // all of it is in, so enough of it; and it stays loading, as Chrome's
       // does, since a page may append again
       ended(): void {
@@ -30350,7 +30589,10 @@ export function installDom(
    *  something does (`mediaResume`). */
   const mediaResource = (el: Any, url: string): void => {
     const ask = askOf(el);
-    const source = mediaSourceUrls.get(url);
+    const source =
+      mediaSourceUrls.get(url) ??
+      (ask.named?.[0] === url ? ask.named[1] : undefined);
+    ask.named = null;
     if (source) {
       // the page's own stream holds no `load`: it may never append
       mediaDelay(el, false);
@@ -30586,6 +30828,11 @@ export function installDom(
       for (const p of pending) p.resolve();
     }
     ask.load += 1;
+    // its `src`'s `MediaSource` as the page set it: one whose URL is revoked
+    // straight after, as pages do, is what it plays still
+    const src = str(el.getAttribute('src') ?? '');
+    const named = mediaSourceUrls.get(src);
+    ask.named = named ? [src, named] : null;
     ask.abort?.();
     ask.abort = null;
     mediaUnwatch(ask);
@@ -30629,6 +30876,9 @@ export function installDom(
         }
       }
       ask.seeking = false;
+      ask.land = null;
+      ask.landed = [];
+      ask.late = null;
       const time = mediaTime(ask);
       ask.since = null;
       ask.runFrom = null;
@@ -30985,7 +31235,7 @@ export function installDom(
       if (ask.stream) return;
       call('mediaState', this._id, 'currentTime', time);
       if (ask.source) MSE.sought(ask.source, time);
-      if (mediaLoads() || ask.handle) {
+      if (mediaLoads() || ask.source || ask.handle) {
         if (ask.ready === 0) {
           ask.time = time;
           ask.startAt = time;
@@ -37795,6 +38045,10 @@ export function installDom(
     execCommand(id: Any, _showUI?: Any, value: Any = ''): boolean {
       htmlCommands(this, 'execCommand');
       const name = commandName(id);
+      // markup a command puts in is a sink of Trusted Types'
+      if (name === 'inserthtml') {
+        value = trustedString(value, 'TrustedHTML', 'Document execCommand');
+      }
       if (CLIPBOARD_COMMANDS.has(name)) return clipboardCommand(name);
       const field = fieldFor(name);
       if (field) return fieldCommand(field, name, str(value));
@@ -43070,6 +43324,8 @@ export function installDom(
   const NOT_SHOWN: [number, number] = [-1, -1];
   /** How many frames it has been looked at with no size. */
   let showingFrames = 0;
+  /** And with no view to draw it, which a paint wakes a frame for after. */
+  let unshownFrames = 0;
   /** The frames' viewports something here watches: a `resize` listener on
    *  its window or its `visualViewport`, a media query list's listener, an
    *  animation frame callback. One nothing watches any more is let go at
@@ -43218,6 +43474,15 @@ export function installDom(
       // at (`resizeWindow`)
       if (v === ownViewport && windowSize) [width, height] = windowSize;
       const was = v.size;
+      // a window no view draws yet, which changes size for nobody: a paint
+      // wakes a frame once one does, however long that is
+      if (width < 0) {
+        if (was === NOT_SHOWN && unshownFrames < 60) {
+          unshownFrames += 1;
+          renderingOwed = true;
+        }
+        return;
+      }
       // a window just opened, whose view is in and not laid out yet: looked
       // at again at the next frame, as nothing says when it is, but for one
       // that stays of no size
@@ -43372,6 +43637,9 @@ export function installDom(
     number,
     {
       fn: Any;
+      /** A string's initiating script, by the number the engine knows it
+       *  by, or 0 (`ScriptEngine.initiatorAt`). */
+      from: number;
       args: Any[];
       repeat: boolean;
       level: number;
@@ -43414,6 +43682,7 @@ export function installDom(
     if (level > 5 && timeout < 4) timeout = 4;
     timers.set(id, {
       fn,
+      from: page && typeof fn !== 'function' ? call('initiator') : 0,
       args,
       repeat,
       level,
@@ -45882,10 +46151,20 @@ export function installDom(
   };
   const fetches = new Map<
     number,
-    { resolve: Any; reject: Any; streamed?: boolean; head?: boolean }
+    {
+      resolve: Any;
+      reject: Any;
+      streamed?: boolean;
+      head?: boolean;
+      /** Its body's feeder, weakly: what an abort errors once all of it has
+       *  arrived. */
+      body?: Any;
+    }
   >();
   /** The bodies still arriving, by request: the controller of the stream
-   *  each response reads (`__fetchChunk`, `__fetchEnd`). */
+   *  each response reads (`__fetchChunk`, `__fetchEnd`). One that has all
+   *  arrived is held by its stream's reads alone, so a body a page never
+   *  reads goes with its response. */
   const fetchBodies = new Map<number, Any>();
   /**
    * A body as it arrives, held here until a reader asks, and handed over as
@@ -46358,18 +46637,21 @@ export function installDom(
       // connection. A `Request` whose bytes a page read as a stream still
       // has them.
       const sourceless = !!extracted?.stream && !extracted.bytes;
-      fetches.set(id, {
+      const pending = {
         resolve,
         reject,
         streamed: sourceless,
         head: method === 'HEAD',
-      });
+        body: null as Any,
+      };
+      fetches.set(id, pending);
       signal?.addEventListener?.('abort', () => {
-        // after the headers, an abort errors the body that is arriving
-        const body = fetchBodies.get(id);
+        // after the headers, an abort errors the body that is arriving, or
+        // that has arrived and is not read to its end
+        const arrived = pending.body?.deref();
+        const body = fetchBodies.get(id) ?? arrived;
         if (body) {
-          fetchBodies.delete(id);
-          call('abortFetch', id);
+          if (fetchBodies.delete(id)) call('abortFetch', id);
           keepaliveDone(id);
           body.failed(aborted());
           return;
@@ -69956,6 +70238,9 @@ export function installDom(
     getAttr: svgAttr,
     animAttr: (el: Any, name: string) => SMIL.animAttr(el, name),
     animEpoch: () => SMIL.generation(),
+    isTrusted: (value: Any) =>
+      value !== null && typeof value === 'object' && !!ttOf?.isTrusted(value),
+
     panned: (svg: Any, x: number, y: number) => {
       svg._pan = [x, y];
       zoomSvg(svg);
@@ -70105,7 +70390,28 @@ export function installDom(
       HTMLAnchorElement.prototype,
       name,
     );
-    if (d) Object.defineProperty(MathMLAnchorElement.prototype, name, d);
+    if (!d?.get) continue;
+    const { get, set } = d;
+    const linkOf = (self: Any): Any => {
+      if (typeof self?._id !== 'number') {
+        throw new TypeError('Illegal invocation');
+      }
+      return self;
+    };
+    // named for the member, as Web IDL names an attribute's accessors
+    const named = (f: Any, as: string): Any =>
+      Object.defineProperty(f, 'name', { value: `${as} ${name}` });
+    Object.defineProperty(MathMLAnchorElement.prototype, name, {
+      ...d,
+      get: named(function (this: Any): Any {
+        return get.call(linkOf(this));
+      }, 'get'),
+      ...(set && {
+        set: named(function (this: Any, v: Any) {
+          set.call(linkOf(this), v);
+        }, 'set'),
+      }),
+    });
   }
 
   // --- `Origin` (HTML 7.1.1.3) -------------------------------------------------
@@ -73328,6 +73634,7 @@ export function installDom(
   // service worker's lose them (`WINDOW_ONLY`).
   const MSE = mse({
     DOMException,
+    QuotaExceededError,
     EventTarget,
     setHandler,
     Event,
@@ -76473,7 +76780,14 @@ export function installDom(
     // (HTML 8.1.3.2, "create a classic script")
     else {
       try {
-        NativeEval(str(timer.fn));
+        // as the script that set it, whose base URL and nonce an `import()`
+        // in it has (HTML 8.6, step 9.7)
+        if (!timer.from) NativeEval(str(timer.fn));
+        else if (call('runString', str(timer.fn), timer.from) === 'threw') {
+          const thrown = G.__thrown;
+          G.__thrown = undefined;
+          throw thrown;
+        }
       } catch (error) {
         if (!(error instanceof SyntaxError)) throw error;
         report(error, true);
@@ -77397,9 +77711,10 @@ export function installDom(
       let body: Any = null;
       if (none) body = null;
       else if (answer.streaming) {
+        let feeder: Any = null;
         const fed = streamInternals.fedBytes(
           () => {
-            if (fetchBodies.get(id)?.pulled()) fetchBodies.delete(id);
+            if (feeder.pulled()) fetchBodies.delete(id);
           },
           () => {
             if (fetchBodies.delete(id)) call('abortFetch', id);
@@ -77408,7 +77723,11 @@ export function installDom(
         );
         // a keepalive request's quota is held until the body is in
         keepaliveEnds.set(id, () => {});
-        fetchBodies.set(id, fetchedBody(fed));
+        feeder = fetchedBody(fed);
+        fetchBodies.set(id, feeder);
+        pending.body = RealWeakRef
+          ? new RealWeakRef(feeder)
+          : { deref: () => feeder };
         body = fed.stream;
       } else if (typeof answer.base64 !== 'string') body = answer.body;
       const response = new Response(body, {
@@ -77442,10 +77761,9 @@ export function installDom(
     keepaliveDone(id);
     const body = fetchBodies.get(id);
     if (!body) return false;
-    if (failed) {
-      fetchBodies.delete(id);
-      body.failed(new TypeError(failed));
-    } else if (body.ended()) fetchBodies.delete(id);
+    fetchBodies.delete(id);
+    if (failed) body.failed(new TypeError(failed));
+    else body.ended();
     return true;
   });
 
@@ -79148,6 +79466,17 @@ export function installDom(
           : (el?.ownerDocument ?? document);
     cspOf?.violation(str(json), target);
     return true;
+  });
+  // what an attribute of an element in this realm's document is set to by
+  // another realm's code, as this one's policies have it: the string it
+  // may be, or null where it may be none (`_trustedAttrValue`)
+  entry('__ttComply', () => {
+    const [text, type, sink] = input();
+    try {
+      return `=${ttOf ? ttOf.comply(str(text), str(type), str(sink), true) : str(text)}`;
+    } catch {
+      return null;
+    }
   });
   // a script's text as it is prepared where it is not its `[[ScriptText]]`
   // (Trusted Types, 4.9.1): what the default policy makes of it under the
