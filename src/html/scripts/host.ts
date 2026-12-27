@@ -69,6 +69,7 @@ import { inEncoding } from '../url.js';
 import {
   determineReferrer,
   linkReferrerPolicy,
+  referredUnder,
   referrerPolicyOf,
   referrerPolicyOfHeaders,
   referrerPolicyOfMeta,
@@ -566,6 +567,8 @@ import { PageRecorders } from './recorders.js';
 import { Parser } from 'htmlparser2';
 import type { HtmlGLOptions, HtmlWebGL } from '../webgl.js';
 import type { HtmlWebGPU } from '../webgpu.js';
+import type { HtmlWebNN } from '../webnn.js';
+import { PageML } from './ml.js';
 import { PagePeers } from './peers.js';
 import type { ChannelRelay } from './peers.js';
 import { PageTransports } from './transports.js';
@@ -1680,6 +1683,9 @@ export interface HandleInternals {
   /** An element's effective zoom, its zooms multiplied down to it
    *  (`HtmlViewNode.effectiveZoomOf`). */
   effectiveZoom?(element: Element): number;
+  /** The room an element's classic scrollbars take inside its border, top
+   *  first, in CSS pixels (`HtmlViewNode.barRoomOf`), or null for none. */
+  barRoom?(element: Element): readonly [number, number, number, number] | null;
   /** Whether the page waits to hear of its viewport, given how long its
    *  tasks have taken so far (`HtmlViewNode.viewportHeld`). */
   viewportHeld(busy: number): boolean;
@@ -2000,6 +2006,9 @@ export interface HostSeams {
   /** What a page's `navigator.gpu` runs on (`HtmlScripts`' `webgpu`).
    *  Absent, a page has no `navigator.gpu`. */
   webgpu?: HtmlWebGPU;
+  /** What a page's `navigator.ml` runs its graphs on (`HtmlScripts`'
+   *  `webnn`). Absent, a page has no `navigator.ml`. */
+  webnn?: HtmlWebNN;
   /** A thread's own GPU made a frame for the page process to show: its
    *  pixels go there, moved, under the number it knows them by. */
   shipFrame?(id: number): void;
@@ -3087,6 +3096,9 @@ const NODE_READS = new Set([
   'vtEnd',
   'vtRemaining',
 ]);
+
+/** Those that move the focus or ask who has it (`DomHost._viewOfNode`). */
+const FOCUS_OPS = new Set(['active', 'blur', 'focus']);
 
 /** The properties a block's declarations are held to the grammars of as
  *  CSSOM reads them, and the shorthands it writes back from their
@@ -5087,6 +5099,14 @@ export class DomHost {
       if (!this._disposed) this.entries?.call(entry, value);
     },
   });
+  /** A page's WebNN, where the host has an engine (`ml.ts`). */
+  private readonly _ml = new PageML({
+    engine: () => this._seams.webnn,
+    tell: (value) => {
+      if (!this._disposed) this.entries?.call('__ml', value);
+    },
+    warn: (message) => this._seams.log('warn', message),
+  });
   /** Every address the media an element has was asked for at, its
    *  redirects' among them, which says whether it is the page's to read
    *  (`_imageClean`). */
@@ -5719,6 +5739,7 @@ export class DomHost {
       samples: event.samples,
       pointerType: event.pointerType,
       swiped: event.swiped,
+      touchGoesOn: event.touchGoesOn,
       width: event.width,
       height: event.height,
       pressure: event.pressure,
@@ -6300,12 +6321,14 @@ export class DomHost {
     target: string,
     noreferrer: boolean,
     user?: boolean,
+    /** A link's own (`linkReferrerPolicy`). */
+    policy: ReferrerPolicy = '',
   ): void {
     if (this.sandbox & SB_POPUPS) return;
     const name = /^_blank$/i.test(target) ? '' : target;
     if (this.popupSandbox) {
       const features = { popup: false, noreferrer };
-      this.windows?.apart({ url, name, features, post: null });
+      this.windows?.apart({ url, name, features, post: null, policy });
     } else {
       // and refers it as any navigation, but where the page said not to
       const source = this.tabSource(user, url);
@@ -6314,7 +6337,7 @@ export class DomHost {
         'tab',
         null,
         name,
-        noreferrer ? { ...source, referrer: null } : source,
+        referredUnder(source, noreferrer ? 'no-referrer' : policy),
       );
     }
   }
@@ -7804,6 +7827,9 @@ export class DomHost {
     }
     const el = this._seams.handle.pointerElement?.() ?? null;
     if (!el || el === this._under) return;
+    // `:hover` first, as a move has it: a page's `mouseover` listener reads
+    // the style of what it is told the pointer is over
+    this._seams.handle.hoverAgain?.();
     this.dispatch({
       ...NO_MODIFIERS,
       type: 'mouseover',
@@ -8968,6 +8994,7 @@ export class DomHost {
     this._mse.clear();
     this._contexts.dispose();
     this._gpu.dispose();
+    this._ml.dispose();
     for (const body of this._bodies.values()) void body.return?.();
     this._bodies.clear();
     this._observers.clear();
@@ -9993,7 +10020,13 @@ export class DomHost {
     if (!NODE_READS.has(op)) return null;
     const node = typeof id === 'number' ? this._nodes.get(id) : undefined;
     if (!node) return null;
-    const view = this._drawing(node);
+    // the focus is a mounted view's to hold and to tell the page of: one no
+    // window draws (`_viewless`) has no widget and no stop, and tells no one,
+    // so until the frame's view mounts the page's holds it (WPT's
+    // shadow-dom/untriaged/events, which focus in a frame just made)
+    const view = FOCUS_OPS.has(op)
+      ? (this._s.drawn.get(treeRootOf(node) as Document) ?? null)
+      : this._drawing(node);
     return view && view !== this._seams.handle ? view : null;
   }
 
@@ -13996,7 +14029,11 @@ export class DomHost {
     [
       'frameDocument',
       function (op, a, b, c, d) {
-        const doc = this._frameDocument(this._element(a));
+        const frame = this._element(a);
+        // an `<object>` or an `<embed>` that waits to be rendered has no
+        // navigable, and a page that asks for its document loads nothing
+        if (this._embedsWaiting.has(frame)) return 0;
+        const doc = this._frameDocument(frame);
         return doc ? this.idOf(doc) : 0;
       },
     ],
@@ -14921,6 +14958,7 @@ export class DomHost {
           n('border-bottom-width'),
           n('border-left-width'),
           this._handle.effectiveZoom?.(element) ?? 1,
+          ...(this._handle.barRoom?.(element) ?? []),
         ].join(',');
       },
     ],
@@ -15125,6 +15163,7 @@ export class DomHost {
                   n('border-bottom-width'),
                   n('border-left-width'),
                   this._handle.effectiveZoom?.(element) ?? 1,
+                  ...(this._handle.barRoom?.(element) ?? []),
                 ].join(',')
               : '',
           ]);
@@ -16657,7 +16696,11 @@ export class DomHost {
         // whether the page asked for the focus to show, or not (FocusOptions'
         // `focusVisible`), or left it to the document
         const visible = b === undefined ? undefined : b === 1;
+        // a listener that hears of the focus may move it on or let it go,
+        // before `focus()` has returned: it is not this element's then
+        const asked = (this._focusAsks += 1);
         if (this._handle.focus(el, visible)) {
+          if (this._focusAsks !== asked) return null;
           // a stop the render to come mounts the box of, which core's focus
           // follows only then: the element has the focus now, as `focus()`
           // gives it before it returns, and brings it into view — a slide
@@ -16694,6 +16737,7 @@ export class DomHost {
     [
       'blur',
       function (op, a, b, c, d) {
+        this._focusAsks += 1;
         if (!this._opView || this._focusing === this._node(a)) {
           this._focusing = null;
         }
@@ -17456,11 +17500,14 @@ export class DomHost {
     [
       'windowTab',
       function (op, a, b, c, d) {
+        // `window.open` says whether by `noreferrer`, and a link its policy
+        const policy = typeof b === 'string' ? referrerPolicyOf(b) : '';
         this._openTab(
           text(a),
           text(c),
-          !!b,
+          b === true || policy === 'no-referrer',
           typeof d === 'boolean' ? d : undefined,
+          policy,
         );
         return null;
       },
@@ -17576,6 +17623,7 @@ export class DomHost {
           noopener,
           noreferrer,
           null,
+          referrerPolicyOf(text(d)),
         );
         return made ?? false;
       },
@@ -18895,6 +18943,32 @@ export class DomHost {
         return null;
       },
     ],
+    // a page's WebNN, where the host has an engine (`ml.ts`)
+    [
+      'ml',
+      function (op, a, b, c, d) {
+        switch (text(a)) {
+          case 'has':
+            return this._ml.has();
+          case 'ask':
+            this._ml.ask(Number(b), text(c), text(d));
+            return null;
+          case 'constant':
+            this._ml.constant(Number(b), Number(c), text(d));
+            return null;
+          case 'write':
+            this._ml.write(Number(b), text(c));
+            return null;
+          case 'dispatch':
+            this._ml.dispatch(Number(b), text(c));
+            return null;
+          case 'free':
+            this._ml.free(text(b), Number(c));
+            return null;
+        }
+        return null;
+      },
+    ],
     // a page's WebGL contexts, where the host has a GL (`gl.ts`)
     [
       'glOpen',
@@ -19300,6 +19374,16 @@ export class DomHost {
         shadowIncludingRoot(target) instanceof Document
       ) {
         this._noteReferrer(target, true);
+      }
+      // a frame's `scrolling` says whether the view over it shows bars, which
+      // has no box moved to be drawn again for (WPT's
+      // iframe-modify-scrolling-attr-to-no and -yes)
+      if (
+        name === 'scrolling' &&
+        target instanceof Element &&
+        target.name === 'iframe'
+      ) {
+        this._s.framesChanged();
       }
       // a `nonce` set is the element's nonce (HTML 2.6.3)
       if (name === 'nonce' && target instanceof Element) {
@@ -22166,6 +22250,8 @@ export class DomHost {
    *  `blur` as the focus moves on (`dispatch`), which `active` answers the
    *  body for. */
   private _unfocusing: Document | null = null;
+  /** How many times a script has moved the focus, or let it go. */
+  private _focusAsks = 0;
   /** The initial `about:blank` documents a `document.open()` made no
    *  longer so (`frameInitialBlank`), which keep the rest of what being
    *  one says: the encoding they take, among others. */
@@ -22610,7 +22696,11 @@ export class DomHost {
     // for the frame, so a later same-origin document starts a history of
     // its own rather than pushing past the gap
     if (foreign && navigated && this.entries) {
-      this.entries.call('__forgetFrameWindow', [this.idOf(frame), src]);
+      this.entries.call('__forgetFrameWindow', [
+        this.idOf(frame),
+        src,
+        this._frameAt.get(frame) ?? '',
+      ]);
     }
     // an `<object>` nothing fetches for fires `error` and shows its
     // fallback (HTML 4.8.7, "determine what the object element represents")
@@ -24313,8 +24403,12 @@ export class DomHost {
    *  is looked at again after each paint. */
   private _plugInRendered(el: Element): boolean {
     this._embedsWaiting.delete(el);
-    // a handle that cannot say has no document to hold it back
-    const rendered = this._seams.handle.embedRendered?.(el);
+    // the view that draws its document says, a frame's as much as the page's,
+    // which has no style for what is in a frame; a handle that cannot say
+    // has no document to hold it back
+    const view = this._drawing(el) as
+      (HtmlHandle & Partial<HandleInternals>) | null;
+    const rendered = view?.embedRendered?.(el);
     if (rendered === undefined || rendered) return true;
     this._embedsWaiting.add(el);
     return false;

@@ -941,7 +941,9 @@ function Tab(props: {
   useEffect(() => {
     // what a window opened by a page is on its way to may have moved since
     const to = popup ? popup.url : opening.current;
-    if (to && to !== 'about:blank') {
+    // `about:blank` with a query or a fragment is the document it opened with
+    // as much: nothing loads it, and an error page took its place
+    if (to && !/^about:blank(?:[?#]|$)/i.test(to)) {
       load(to, undefined, popup?.post, popup?.source ?? props.source);
     }
     opening.current = null;
@@ -1958,31 +1960,17 @@ async function driver(
   // its `keydown` is heard asks for the next while the last has a `keyUp`
   // to go, and interleaved they hold each other's modifiers
   const turn = sequences.then(() => {
-    const corner =
-      fronting?.(at ?? null, asking) === false && asking
-        ? frameCorner(asking)
-        : null;
-    return perform(server, corner ? movedBy(actions, corner) : actions);
+    // where the frame is as each move is made, and not as the command came:
+    // what the command before it told a page may have moved it since
+    const inFrame = fronting?.(at ?? null, asking) === false && asking;
+    return perform(
+      server,
+      actions,
+      inFrame ? () => frameCorner(inFrame) : undefined,
+    );
   });
   sequences = turn.catch(() => {});
   return turn;
-}
-
-/** Actions whose places are in a frame's viewport, in its window's. */
-function movedBy(
-  actions: Array<{ type: string; actions: Array<Record<string, unknown>> }>,
-  corner: { x: number; y: number },
-): typeof actions {
-  return actions.map((source) => ({
-    ...source,
-    actions: source.actions.map((a) =>
-      typeof a.x === 'number' &&
-      typeof a.y === 'number' &&
-      (a.origin === undefined || a.origin === 'viewport')
-        ? { ...a, x: a.x + corner.x, y: a.y + corner.y }
-        : a,
-    ),
-  }));
 }
 
 /** A cookie as WebDriver serializes one. */
@@ -2112,10 +2100,11 @@ let touching = false;
  *  backend's do. */
 let contact: { width?: number; height?: number; pressure?: number } = {};
 const TAGGED = new Set(['mousedown', 'mouseup', 'mousemove']);
-/** The pixels the turn just injected is to say it scrolled, which the
- *  window's next `wheel` carries in notches of core's 48px
- *  (`WHEEL_NOTCH_PX`), with `smooth` as XI2's valuators have it. */
-let wheelOwed: { x: number; y: number } | null = null;
+/** The pixels each turn just injected is to say it scrolled, in order — two
+ *  wheel sources turn in one tick — which the window's next `wheel`s carry
+ *  in notches of core's 48px (`WHEEL_NOTCH_PX`), with `smooth` as XI2's
+ *  valuators have it. */
+let wheelsOwed: { x: number; y: number }[] = [];
 const WHEEL_NOTCH_PX = 48;
 const tagged = new WeakSet<object>();
 
@@ -2130,13 +2119,13 @@ function tagInput(win: unknown): void {
     if (touching && TAGGED.has(name) && ev && typeof ev === 'object') {
       Object.assign(ev, { pointerType: 'touch', touchId: 1, ...contact });
     }
-    if (name === 'wheel' && wheelOwed && ev && typeof ev === 'object') {
-      Object.assign(ev, {
-        deltaX: wheelOwed.x / WHEEL_NOTCH_PX,
-        deltaY: wheelOwed.y / WHEEL_NOTCH_PX,
+    const owed = name === 'wheel' && ev ? wheelsOwed.shift() : undefined;
+    if (owed) {
+      Object.assign(ev as object, {
+        deltaX: owed.x / WHEEL_NOTCH_PX,
+        deltaY: owed.y / WHEEL_NOTCH_PX,
         smooth: true,
       });
-      wheelOwed = null;
     }
     return emit.call(this, name, ev, ...rest);
   };
@@ -2151,6 +2140,8 @@ const isFinger = (source: Record<string, unknown>): boolean =>
 async function perform(
   server: Server,
   actions: Array<{ type: string; actions: Array<Record<string, unknown>> }>,
+  /** Where the frame whose viewport the places are in is in its window. */
+  corner?: () => { x: number; y: number } | null,
 ): Promise<string> {
   // a driver is a round trip away: what a page asked for just now, a frame's
   // worth of focus among it, has been done by the time it arrives
@@ -2186,6 +2177,11 @@ async function perform(
   tagInput(harness?.window);
   for (let tick = 0; tick < ticks; tick++) {
     let lifted = false;
+    // a tick takes as long as its longest pause, counted from its start and
+    // not ahead of the source after it: a pause a test puts beside a move
+    // is time for what the move brings about
+    const started = Date.now();
+    let lasts = 0;
     for (const source of actions) {
       const a = source.actions[tick];
       if (!a) continue;
@@ -2199,7 +2195,7 @@ async function perform(
         }
       }
       if (type === 'pause') {
-        await wait(Math.min(Number(a.duration ?? 0), 2000));
+        lasts = Math.max(lasts, Math.min(Number(a.duration ?? 0), 2000));
       } else if (type === 'pointerMove' || type === 'scroll') {
         const x = Number(a.x ?? 0);
         const y = Number(a.y ?? 0);
@@ -2210,8 +2206,10 @@ async function perform(
           place.x += x;
           place.y += y;
         } else {
-          place.x = x;
-          place.y = y;
+          const viewport = a.origin === undefined || a.origin === 'viewport';
+          const from = viewport ? corner?.() : null;
+          place.x = x + (from?.x ?? 0);
+          place.y = y + (from?.y ?? 0);
         }
         if (fromX !== px || fromY !== py) goTo({ x: fromX, y: fromY });
         px = place.x;
@@ -2236,7 +2234,7 @@ async function perform(
           // whole notches made 100px 96
           const button = dy ? (dy > 0 ? 5 : 4) : dx > 0 ? 7 : 6;
           if (dx || dy) {
-            wheelOwed = { x: dx, y: dy };
+            wheelsOwed.push({ x: dx, y: dy });
             server.injectButton(button, true);
             server.injectButton(button, false);
           }
@@ -2277,10 +2275,12 @@ async function perform(
       }
     }
     await pump(16);
+    const left = started + lasts - Date.now();
+    if (left > 0) await wait(left);
     // the finger's release has been heard as one, and the turn as its
     // pixels
     if (lifted) touching = false;
-    wheelOwed = null;
+    wheelsOwed = [];
   }
   pointerX = px;
   pointerY = py;

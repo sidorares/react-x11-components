@@ -16383,6 +16383,24 @@ test("a control the parser makes in an open element a script moved out of its fo
   assert.equal(doc.text('out'), 'false true 1 true 0', doc.logs.join('\n'));
 });
 
+test('a modal dialog takes the focus as it shows whatever around it is inert, and only its own inert keeps it from it', async () => {
+  // HTML 6.3.2: a modal dialog escapes the `inert` of what is around it
+  // (WPT's inert-with-modal-dialog-003)
+  const doc = await hosted(
+    `<div id="w" inert><dialog id="d"><input id="i"></dialog></div><p id="out"></p>
+     <script>
+       const d = document.getElementById('d'), r = [];
+       const at = () => { r.push(document.activeElement.id || document.activeElement.localName); document.activeElement.blur(); };
+       d.showModal(); at(); d.close();
+       d.inert = true; d.showModal(); at(); d.close();
+       d.inert = false; d.show(); at(); d.close();
+       document.getElementById('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), 'i body body', doc.logs.join('\n'));
+});
+
 test('a link that cannot navigate is not followed: an <area> in no document, and either in a document with no browsing context', async () => {
   // HTML 7.4.2.2, "follow the hyperlink", step 1 (WPT's
   // activation-behavior.window): an <a> in no document still goes. Every
@@ -16625,6 +16643,33 @@ test("a window's document is referred by what sent the window there, and a tab o
   assert.deepEqual(
     doc.tabs.map((t) => t?.referrer ?? null),
     [PAGE, null],
+  );
+});
+
+test("a link a script clicks opens a tab under the link's own referrer policy", async () => {
+  // HTML 4.6.4 and 7.4.2.2 (WPT's mathml/relations/html5-tree/a-rel-policy):
+  // `rel=noreferrer` was dropped on the way to the host
+  const doc = await hosted(
+    `<a target="_blank" href="${PAGE}?a"></a>
+     <a target="_blank" rel="noreferrer" href="${PAGE}?b"></a>
+     <a target="_blank" rel="noopener opener noreferrer" href="${PAGE}?c"></a>
+     <a target="_blank" referrerpolicy="origin" href="${PAGE}?d"></a>
+     <a target="_blank" referrerpolicy="no-referrer" href="${PAGE}?e"></a>
+     <script>
+       document.querySelectorAll('a').forEach(function (a) { a.click(); });
+     </script>`,
+  );
+  await settle();
+  assert.deepEqual(
+    doc.tabs.map((t) => [t?.referrer ?? null, t?.referrerPolicy]),
+    [
+      [PAGE, ''],
+      [null, ''],
+      [null, ''],
+      [PAGE, 'origin'],
+      [null, ''],
+    ],
+    doc.logs.join('\n'),
   );
 });
 
@@ -34276,6 +34321,45 @@ test("a frame's push clears the page's forward entries, each disposed, and the p
   );
 });
 
+test("a frame's location.replace() to a document with a script keeps its forward entries", async () => {
+  // WPT's entries-after-cross-document-replace-with-forward-entries
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="a.html"></iframe><p id="out"></p><script>' +
+      'var r = [], f = document.getElementById("f");' +
+      'function n() { return f.contentWindow.navigation; }' +
+      'function went(go) { return new Promise(function (done) {' +
+      '  f.onload = function () { setTimeout(done, 0); }; go(); }); }' +
+      'function said() { r.push(n().entries().map(function (e) { return e.url.split("/").pop(); }).join(",") + " " + n().currentEntry.index + " " + history.length); }' +
+      'window.onload = function () { setTimeout(async function () {' +
+      '  await went(function () { f.contentWindow.location = "b.html"; });' +
+      '  await went(function () { f.contentWindow.location = "c.html"; });' +
+      '  await went(function () { n().back(); });' +
+      '  said();' +
+      '  await went(function () { f.contentWindow.location.replace("d.html"); });' +
+      '  said();' +
+      '  await went(function () { n().forward(); });' +
+      '  said();' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '}, 0); };' +
+      '</script>',
+    {
+      'a.html': '<!doctype html><p>a</p>',
+      'b.html': '<!doctype html><p>b</p>',
+      'c.html': '<!doctype html><p>c</p>',
+      'd.html': '<!doctype html><p>d</p><script>var d = 1;</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    'a.html,b.html,c.html 1 3|a.html,d.html,c.html 1 3|a.html,d.html,c.html 2 3',
+    logs.join('\n'),
+  );
+});
+
 test('a frame the page sends from a document of another origin to one of its own by a push is one more step of the history, and a step back loads the document it left', async () => {
   // WPT's traverseTo-with-cross-origin-in-history and
   // cross-document-away-and-back: the page cannot see the frame's history
@@ -35895,9 +35979,10 @@ test('scrollIntoView in a frame goes on through what scrolls around it, in a rea
   assert.equal(page, '300|300|205|205|0', logs.join('\n'));
 });
 
-test("an SVG document's fragment scrolls that document and nothing around its frame, where a page's in a frame scrolls both", async () => {
+test("an SVG document's fragment in a frame scrolls neither that document nor what is around the frame, where a page's scrolls both", async () => {
   // svgwg#1219, as browsers have it (WPT's
-  // embedded-svg-document-fragment-does-not-scroll-parent)
+  // embedded-svg-document-fragment-does-not-scroll-parent and
+  // -svg-document)
   const scrolled: number[][] = [];
   const at = { scrollX: 0, scrollY: 0 };
   const { logs } = await hostedFrames(
@@ -35905,7 +35990,9 @@ test("an SVG document's fragment scrolls that document and nothing around its fr
       ' iframe { display: block; border: 5px solid; width: 200px; height: 80px }</style>' +
       '<div class="gap"></div><iframe id="svg" src="mark.svg#g"></iframe>' +
       '<div class="gap"></div><iframe id="plain" src="plain.html#t"></iframe>' +
-      '<div class="gap"></div>',
+      '<div class="gap"></div><script>var n = 0, t = setInterval(function () {' +
+      ' if (!(frames[1].scrollY > 0) && ++n < 60) return; clearInterval(t);' +
+      ' console.log("in " + frames[0].scrollY + " " + (frames[1].scrollY > 0)); }, 20);</script>',
     {
       'mark.svg':
         '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="900"><rect id="g" y="700" width="9" height="9"/></svg>',
@@ -35940,6 +36027,11 @@ test("an SVG document's fragment scrolls that document and nothing around its fr
   await settle(100);
   // the second frame's content box at the top, and the first's never
   assert.deepEqual(scrolled, [[0, 2095]], logs.join('\n'));
+  await until(
+    () => logs.join('\n'),
+    (t) => t.includes('log: in'),
+  );
+  assert.ok(logs.includes('log: in 0 true'), logs.join('\n'));
 });
 
 test('a scriptless frame is scrolled to its fragment, its scroll-margin taken off, after the page hears its load', async () => {

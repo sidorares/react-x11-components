@@ -2788,6 +2788,23 @@ test('what a box clips is under no point past the curve of its corners', async (
   assert.strictEqual(at(5, 150), 'q', 'on the border over what is cut');
 });
 
+test("a button's corners are its own to the pointer in its native look, and rounded off where the page styles it", async () => {
+  // a browser's native button is a rectangle to the pointer, where the
+  // palette rounds one's corners (WPT's video-stacking-hit-test)
+  const size = 'position:absolute;top:0;width:60px;height:40px';
+  const { node } = await render(
+    `<style>body{margin:0}</style><button id="n" style="${size};left:0">a</button>` +
+      `<button id="s" style="${size};left:80px;background:lime;border-radius:20px">b</button>`,
+  );
+  const el = view(node);
+  const { abs } = el as unknown as DrawnNode;
+  const at = (x: number, y: number) =>
+    el.elementAtPoint(abs.x + x, abs.y + y)?.attribs.id ?? null;
+  assert.strictEqual(at(0, 0), 'n');
+  assert.strictEqual(at(81, 1), null);
+  assert.strictEqual(at(110, 20), 's');
+});
+
 test("a point in an inline box's padding is its own, but where a corner rounds off", async () => {
   // WPT's css-break hit-test-inline-fragmentation-with-border-radius: a
   // fragment is a border box on each line, its corners rounded where the
