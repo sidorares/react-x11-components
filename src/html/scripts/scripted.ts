@@ -56,6 +56,7 @@ import { NO_MEDIA_DEVICES } from '../media-devices.js';
 import type { HtmlMediaDevices } from '../media-devices.js';
 import type { HtmlWebGL } from '../webgl.js';
 import type { HtmlWebGPU } from '../webgpu.js';
+import type { HtmlWebNN } from '../webnn.js';
 import { NO_WEBRTC } from '../rtc.js';
 import type { HtmlWebRTC } from '../rtc.js';
 import { NO_WEBTRANSPORT } from '../transport.js';
@@ -80,6 +81,7 @@ import type { HtmlPermissions } from '../permissions.js';
 import type { HtmlDocumentCookies } from '../cookies.js';
 import type { HtmlStorage } from '../storage.js';
 import type { MediaEventHandler } from '../media.js';
+import type { ImageOutcome } from '../parsed.js';
 import { expectsNoLinkedResources } from '../speculate.js';
 import { speculationRefused, throughWorker, useScripts } from './hook.js';
 import type { ScriptProps } from './hook.js';
@@ -870,6 +872,14 @@ export interface HtmlScripts {
    */
   webgpu?: HtmlWebGPU;
   /**
+   * What a page's `navigator.ml` (WebNN) runs its graphs on. Default none, and
+   * then a page has no `navigator.ml`, as in Firefox and Safari, and runs its
+   * models in WebAssembly. An engine is handed graphs that are checked twice
+   * and tensors as bytes, and is counted against its `maxMemory`: see
+   * `src/html/webnn.ts`.
+   */
+  webnn?: HtmlWebNN;
+  /**
    * Scripts the host runs in each document's realm as it is made, before
    * any of the document's own, at its global scope, in order — as a
    * browser's `Page.addScriptToEvaluateOnNewDocument` runs them: what a
@@ -1021,7 +1031,7 @@ export interface InternalHtmlProps extends HtmlProps {
    *  (`HtmlViewProps.onSnapsOwed`). */
   _onSnapsOwed?: () => void;
   /** What an `<img>` came to (`HtmlViewProps`). */
-  _onImage?: (element: Element, outcome: 'load' | 'error') => void;
+  _onImage?: (element: Element, outcome: ImageOutcome) => void;
   /** A link of the response's `Link` header whose preload the realm fetches
    *  and keeps (`DomHost.preloadHeaderLink`). */
   _onHeaderLink?: (link: Element, document: Document) => void;
@@ -1332,6 +1342,7 @@ export function useScriptedHtml(
     mediaDevices: config.mediaDevices ?? NO_MEDIA_DEVICES,
     webgl: config.webgl,
     webgpu: config.webgpu,
+    webnn: config.webnn,
     preludes: config.preludes,
     cookies: config.cookies,
     storage: config.storage,
@@ -1643,8 +1654,9 @@ export function useScriptedHtml(
     [scripts.onElementScroll],
   );
   const onImage = useCallback(
-    (element: Element, outcome: 'load' | 'error') => {
+    (element: Element, outcome: ImageOutcome) => {
       scripts.imageSettled?.(element, outcome);
+      if (outcome === 'none') return;
       void fireDomEvent(latest.current.props.onDomEvent, outcome, element);
     },
     [scripts.imageSettled],

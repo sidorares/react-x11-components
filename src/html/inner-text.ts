@@ -173,6 +173,12 @@ function blockLevel(style: ComputedStyle, inFlex: boolean): boolean {
   return inFlex && !d.startsWith('table');
 }
 
+/** Whether an item is text with something other than white space in it. */
+const written = (item: Item): boolean =>
+  /[^ \t\n\r\f]/.test(
+    item instanceof Spaced ? item.text : typeof item === 'string' ? item : '',
+  );
+
 /** The element children of a node, in tree order. */
 function elementsOf(node: Element): Element[] {
   return node.children.filter((c): c is Element => isTag(c));
@@ -404,6 +410,13 @@ export function renderedText(
         style.display === 'inline-flex' ||
         style.display === 'inline-table')
     ) {
+      // a selection's text breaks at no block in one that has no text: the
+      // engines read `a`, an inline-flex box around an empty button and `b`
+      // as `ab` (WPT's plain-text-copy-paste-of-paragraph-ending-with-non-
+      // layed-out-content), where `innerText` counts its line breaks
+      if (seams.part && !items.slice(start).some(written)) {
+        items.length = start;
+      }
       // the lines of an inline-block are its own, and it is an atom on
       // the line it is on
       items.splice(start, 0, MARKS[ATOM]!, MARKS[OPEN]!);

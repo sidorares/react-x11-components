@@ -1925,12 +1925,12 @@ export interface ComputedStyle {
   scrollSnapAlign: readonly [SnapAlign, SnapAlign];
   /** `scroll-snap-stop`. */
   scrollSnapStop: 'normal' | 'always';
-  /** `touch-action` (Pointer Events 3, 11), as the axes it lets a finger
-   *  pan: `'xy'` for `auto`, `''` for `none`. Its zooms are nothing here,
-   *  so `manipulation` is `'xy'` and `pinch-zoom` alone is `''`. */
-  touchAction: '' | 'x' | 'y' | 'xy';
-  /** `touch-action` as a page reads it: which way is which is all
-   *  `touchAction` keeps. */
+  /** `touch-action` (Pointer Events 3, 11), as the ways it lets a finger
+   *  set off to scroll: `'lrud'` for `auto`, `''` for `none`. Its zooms are
+   *  nothing here, so `manipulation` is `'lrud'` and `pinch-zoom` alone is
+   *  `''`. */
+  touchAction: string;
+  /** `touch-action` as a page reads it. */
   touchActionText: string;
   /** `scroll-initial-target` (CSS Scroll Snap 2, 3.1): whether the box is
    *  what its nearest scroll container is first scrolled to. */
@@ -2759,7 +2759,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     scrollSnapType: null,
     scrollSnapAlign: NO_SNAP_ALIGN,
     scrollSnapStop: 'normal',
-    touchAction: 'xy',
+    touchAction: 'lrud',
     touchActionText: 'auto',
     scrollInitialTarget: 'none',
     scrollPaddingTop: AUTO,
@@ -4364,7 +4364,7 @@ export function applyDeclaration(
         style.shapeImage = null;
       } else if (isShapeImage(v)) {
         style.shapeOutside = absoluteImageText(v, ctx);
-        style.shapeImage = backgroundImageOf(v, ctx) ?? null;
+        style.shapeImage = imageByCors(backgroundImageOf(v, ctx) ?? null);
       } else if (shapeOutsideSpecified(v)) {
         style.shapeImage = null;
         const shape = parseClipPath(v, ctx);
@@ -6308,9 +6308,11 @@ export function applyDeclaration(
           lines.push(v);
           continue;
         }
-        if (v === 'none') {
+        if (v === 'none' || ERROR_LINES.has(v)) {
+          // each the whole of the value
           if (none || lines.length) return;
           none = true;
+          if (v !== 'none') lines.push(v);
           continue;
         }
         if (name !== 'text-decoration') return;
@@ -7181,6 +7183,14 @@ const LINE_KEYWORDS = new Set([
   'overline',
   'line-through',
   'blink',
+]);
+
+/** The lines a user agent marks an error with (CSS Text Decoration 4, 2.1),
+ *  each in a colour of its own, which `text-decoration-color` does not
+ *  change: a wavy underline, as Chromium draws them. */
+const ERROR_LINES: ReadonlyMap<string, string> = new Map([
+  ['spelling-error', '#ff0000'],
+  ['grammar-error', '#008000'],
 ]);
 
 const DECORATION_STYLES = new Set([
@@ -8219,6 +8229,12 @@ function maskImageOf(
   ctx: UnitContext,
 ): BackgroundImage | undefined {
   const image = backgroundImageOf(text, ctx);
+  return image && imageByCors(image);
+}
+
+/** An image asked for by CORS: a mask layer's, and a `shape-outside`'s, which
+ *  a page reads by where the lines beside its float go (CSS Shapes 1, 3.2). */
+function imageByCors(image: BackgroundImage): BackgroundImage {
   if (typeof image === 'string') return byCors(image);
   return image && 'url' in image ? { ...image, url: byCors(image.url) } : image;
 }
@@ -8259,7 +8275,9 @@ export function maskPropertyOf(
       }
       if (images.length) {
         const imageTexts = splitCommas(value).map((part) =>
-          /^\s*none\s*$/i.test(part) ? null : part.trim(),
+          /^\s*none\s*$/i.test(part)
+            ? null
+            : absoluteImageText(part.trim(), ctx),
         );
         return { ...mask, images, imageTexts };
       }
@@ -8383,7 +8401,7 @@ function readMask(value: string, ctx: UnitContext): MaskLayers | null {
         const read = maskImageOf(part, ctx);
         if (read === undefined) return null;
         image = read;
-        imageText = v === 'none' ? null : part;
+        imageText = v === 'none' ? null : absoluteImageText(part, ctx);
         i += 1;
       } else if (v === 'repeat-x' || v === 'repeat-y' || REPEATS.has(v)) {
         if (!once(2)) return null;
@@ -12174,6 +12192,7 @@ function parseBoxShadow(
     let color: string | null = null;
     let source: string | null = null;
     const lengths: number[] = [];
+    let blurIsMath = false;
     // the lengths are written together, with nothing between them
     let closed = false;
     for (const token of splitValue(part.trim())) {
@@ -12187,6 +12206,7 @@ function parseBoxShadow(
       if (typeof len === 'number') {
         if (closed || lengths.length === (text ? 3 : 4)) return undefined;
         lengths.push(len);
+        if (lengths.length === 3) blurIsMath = isMathFunction(token);
         continue;
       }
       const c = parseColor(token);
@@ -12196,8 +12216,14 @@ function parseBoxShadow(
       closed = lengths.length > 0;
     }
     if (lengths.length < 2) return undefined;
-    const [x, y, blur = 0, spread = 0] = lengths;
-    if (blur < 0) return undefined;
+    const [x, y, , spread = 0] = lengths;
+    let blur = lengths[2] ?? 0;
+    // no blur is negative, and a calculation that comes to one is held to
+    // none (CSS Values 4, 10.12)
+    if (blur < 0) {
+      if (!blurIsMath) return undefined;
+      blur = 0;
+    }
     const ink = color ?? 'currentColor';
     if (alphaOf(ink) === 0 || isTransparent(ink)) continue;
     out.push(
@@ -13089,6 +13115,14 @@ const INHERITED_NAMES = new Set<string>([
   'math-depth',
   'orphans',
   'widows',
+  'tab-size',
+  '-moz-tab-size',
+  'caption-side',
+  'text-shadow',
+  'text-underline-offset',
+  'font-width',
+  '-webkit-writing-mode',
+  '-webkit-text-orientation',
 ]);
 
 /**
@@ -13111,9 +13145,54 @@ export function animatedFields(
   if (color) return [color];
   // an offset property that runs runs in the passive record, an entry at a
   // time (`passive-mix.ts`)
-  if (MIXED_PASSIVE.has(prop)) return ['passive'];
+  if (MIXED_PASSIVE.has(prop) || prop === 'interest-delay') return ['passive'];
   if (MIXED_PASSIVE_INHERITED.has(prop)) return ['passiveInherited'];
   return INHERIT_TARGETS[prop] ?? null;
+}
+
+/** The fields a transition of `name` runs on: `animatedFields`, and for a
+ *  list of the mask's layers the one field they all are in, which only
+ *  `mask-position` interpolates and any other goes over in under
+ *  `allow-discrete`. */
+export function transitionedFields(
+  name: string,
+): readonly (keyof ComputedStyle)[] | null {
+  return maskListOf(name) ? ['mask'] : animatedFields(name);
+}
+
+/** The list of a mask's layers a longhand is, or undefined. */
+export function maskListOf(name: string): keyof MaskLayers | undefined {
+  return MASK_LISTS[name];
+}
+
+/**
+ * What a transition of a mask starts from, from `was` to `to`: the lists
+ * its `transition-property` names as they were, and the rest as they are
+ * now, since one field holds them all — run whole, a `mask-size` changed
+ * beside it went with the `mask-position` a page put in transition.
+ */
+export function maskFrom(
+  properties: readonly string[],
+  was: unknown,
+  to: unknown,
+): unknown {
+  if (!was || !to || typeof was !== 'object' || typeof to !== 'object') {
+    return was;
+  }
+  const from: Record<string, unknown> = { ...to };
+  for (const name of properties) {
+    const list = maskListOf(name);
+    if (!list) {
+      if (name === 'all' || transitionedFields(name)?.includes('mask')) {
+        return was;
+      }
+      continue;
+    }
+    from[list] = (was as MaskLayers)[list];
+    const beside = MASK_COMPANIONS[list];
+    if (beside) from[beside] = (was as MaskLayers)[beside];
+  }
+  return from;
 }
 
 /** The longhand a transition on `field` is of, as `transitionProperty`
@@ -13121,7 +13200,7 @@ export function animatedFields(
  *  alone, and otherwise the first longhand that does — the one a shorthand
  *  or `all` stands for. */
 export function propertyOfField(field: string, named: string): string {
-  const own = animatedFields(named);
+  const own = transitionedFields(named);
   if (own?.length === 1 && own[0] === field) return named;
   if (!FIELD_PROPERTIES) {
     FIELD_PROPERTIES = new Map();
@@ -14518,6 +14597,7 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
     'textDecorationStyle',
   ],
   'text-decoration-line': ['textDecorationLine'],
+  'text-decoration-color': ['textDecorationColor'],
   'text-decoration-style': ['textDecorationStyle'],
   'text-decoration-thickness': [
     'textDecorationThickness',
@@ -14931,6 +15011,13 @@ export function decorate(style: ComputedStyle, parent?: ComputedStyle): void {
     style.textDecorationThicknessPct !== THICKNESS_FROM_FONT
       ? null
       : usedThickness(style);
+  const error = ERROR_LINES.get(own);
+  if (error) {
+    style.underline = error;
+    style.underlineStyle = 'wavy';
+    style.underlineThickness = null;
+    style.underlineOffset = null;
+  }
   if (lines.includes('underline')) {
     style.underline = inkColor(
       style.textDecorationColor ?? 'currentColor',
@@ -15631,10 +15718,6 @@ function axisList(value: string): string | null {
   return out.length ? out.join(', ') : null;
 }
 
-/** `touch-action`'s value as the axes a finger may pan, or null where it is
- *  none of the property's: `auto | none | [pan-x | pan-left | pan-right] ||
- *  [pan-y | pan-up | pan-down] || pinch-zoom | manipulation`. A direction is
- *  its axis here, since nothing pans one way only. */
 /** A `touch-action` that parsed, its words in the order Chrome writes them:
  *  across, then down, then `pinch-zoom`. */
 function touchActionText(value: string): string {
@@ -15652,22 +15735,28 @@ function touchActionText(value: string): string {
     .join(' ');
 }
 
-function parseTouchAction(value: string): '' | 'x' | 'y' | 'xy' | null {
+/** `touch-action`'s value as the ways a finger may set off to scroll, `l`,
+ *  `r`, `u` and `d`, or null where it is none of the property's: `auto |
+ *  none | [pan-x | pan-left | pan-right] || [pan-y | pan-up | pan-down] ||
+ *  pinch-zoom | manipulation`. */
+function parseTouchAction(value: string): string | null {
   const words = value.trim().toLowerCase().split(/\s+/);
   if (words.length === 1) {
-    if (words[0] === 'auto' || words[0] === 'manipulation') return 'xy';
+    if (words[0] === 'auto' || words[0] === 'manipulation') return 'lrud';
     if (words[0] === 'none' || words[0] === 'pinch-zoom') return '';
   }
-  let x = false;
-  let y = false;
+  let x = '';
+  let y = '';
   let zoom = false;
   for (const w of words) {
-    if (/^pan-(?:x|left|right)$/.test(w) && !x) x = true;
-    else if (/^pan-(?:y|up|down)$/.test(w) && !y) y = true;
-    else if (w === 'pinch-zoom' && !zoom) zoom = true;
+    if (/^pan-(?:x|left|right)$/.test(w) && !x) {
+      x = w === 'pan-x' ? 'lr' : w[4];
+    } else if (/^pan-(?:y|up|down)$/.test(w) && !y) {
+      y = w === 'pan-y' ? 'ud' : w[4];
+    } else if (w === 'pinch-zoom' && !zoom) zoom = true;
     else return null;
   }
-  return x && y ? 'xy' : x ? 'x' : y ? 'y' : null;
+  return x + y || null;
 }
 
 /** An alignment as `match-parent` takes it from a parent (CSS Text 3, 7.1):

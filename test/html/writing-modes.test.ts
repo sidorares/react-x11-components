@@ -34,7 +34,7 @@ import {
   view,
 } from './harness.js';
 import type { PaintOp, Region } from './harness.js';
-import type { DocumentRun } from '../../src/html/layout/inline.js';
+import type { DocumentRun, FontsLike } from '../../src/html/layout/inline.js';
 import {
   FRAMES,
   uprightCells,
@@ -1793,6 +1793,35 @@ metric(
 );
 
 metric(
+  'an upright character whose baseline is half a pixel down is drawn on the pixel below, as one a hair further on is',
+  async () => {
+    // a cell is a hair short of its em, which put such a baseline just above
+    // the half and its glyph a pixel up from the same character's in a run
+    // after another (WPT's css-ruby/ruby-overhang-spaces-vertical-003)
+    const size = 32;
+    const { node } = await render(PAGE + '<div>x</div>', 200);
+    const { fonts } = view(node).app as unknown as { fonts: FontsLike };
+    const { ascent } = fonts.match('sans-serif', { size }).metrics(size);
+    cleanup();
+    // the leading is whole pixels, so the baseline's fraction is the ascent's
+    // and the indent's: a box is drawn from a whole pixel, its line is not
+    const half = 1.5 - (ascent % 1);
+    const at = (down: number) =>
+      inkOf(
+        '<div style="writing-mode:vertical-rl;text-orientation:upright;' +
+          `font-size:${size}px;line-height:1;text-indent:${down}px">H</div>`,
+      );
+    const [before, on, after] = [
+      await at(half - 0.05),
+      await at(half),
+      await at(half + 0.05),
+    ];
+    assert.strictEqual(after.y, before.y + 1, 'the two are either side of it');
+    assert.strictEqual(on.y, after.y);
+  },
+);
+
+metric(
   'what a vertical line sets upright is drawn upright, where its cell is',
   async () => {
     const upright = await inkOf(
@@ -2036,6 +2065,37 @@ metric(
     }
   },
 );
+
+test('a block in another vertical mode than its parent is a formatting context, and goes beside a float in it', async () => {
+  // CSS Writing Modes 4, 3.1: laid out as a block of the flow it was under
+  // the float (WPT's slr-alongside-vlr-floats, srl-alongside-vrl-floats)
+  for (const [outer, inner] of [
+    ['vertical-lr', 'sideways-lr'],
+    ['vertical-rl', 'sideways-rl'],
+  ]) {
+    const { node } = await render(
+      `<style>body{margin:0}</style><div style="writing-mode:${outer};` +
+        'height:100px;width:200px">' +
+        '<div id="f" style="float:left;height:60px;width:50px"></div>' +
+        `<div id="b" style="writing-mode:${inner};height:70px;width:30px">` +
+        '</div></div>' +
+        `<div style="writing-mode:${outer};height:100px;width:200px">` +
+        '<div style="float:left;height:60px;width:50px"></div>' +
+        '<div id="same" style="height:70px;width:30px"></div></div>',
+    );
+    const el = view(node);
+    const f = rectOf(el, 'f');
+    const b = rectOf(el, 'b');
+    // no room for it down the line beside the float, so it is past it
+    if (outer === 'vertical-lr') assert.ok(b.x >= f.x + f.width, `${b.x}`);
+    else assert.ok(b.x + b.width <= f.x, `${b.x}`);
+    // where one in its parent's own mode is under it
+    const same = rectOf(el, 'same');
+    const start = outer === 'vertical-lr' ? same.x : same.x + same.width;
+    assert.strictEqual(start, outer === 'vertical-lr' ? 0 : 200);
+    cleanup();
+  }
+});
 
 metric(
   "a vertical subgrid's text is laid out the same whether or not a frame is elsewhere on the page",

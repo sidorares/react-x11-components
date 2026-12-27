@@ -144,7 +144,7 @@ import {
 } from './spacing-trim.js';
 import type { TrimLanguage } from './spacing-trim.js';
 import { MATH_BASELINES, mathml } from './math-boxes.js';
-import { LEGEND_PLACE, legendsPlaced, renderedLegend } from './fieldset.js';
+import { legendPlacedIn, renderedLegend } from './fieldset.js';
 import type { BreakAt, BreakRule } from './word-break.js';
 import type { PrettySetting } from './pretty.js';
 
@@ -717,9 +717,11 @@ function widestCluster(
  * a line holds one at least: in less room than its widest letter, it is
  * laid out at that, a letter or so to a line, as a browser lays it out in
  * none. The engines keep a word whole where no letter of it fits, which is
- * right for `overflow-wrap: break-word`, whose cuts are no part of the
- * min-content width, and wrong for these: a float of `overflow-wrap:
- * anywhere` in no room was as wide as its longest word.
+ * right for `overflow-wrap: break-word` while a width is asked, whose cuts
+ * are no part of the min-content width, and wrong for these: a float of
+ * `overflow-wrap: anywhere` in no room was as wide as its longest word. Where
+ * the box is laid out in that room, `break-word` cuts as they do
+ * (`InlineOptions.cutsInNoRoom`).
  */
 function roomForCluster(
   block: Box,
@@ -727,7 +729,13 @@ function roomForCluster(
   items: readonly Item[],
 ): InlineOptions {
   const fonts = options.fonts;
-  const how = breaksBetweenLetters(block.style);
+  const how =
+    breaksBetweenLetters(block.style) ??
+    (options.cutsInNoRoom &&
+    block.style.overflowWrap === 'break-word' &&
+    wraps(block.style)
+      ? 'anywhere'
+      : null);
   if (!fonts || !how) return options;
   // no letter is wider than its font's size twice over, nearly
   const size = block.style.fontSize;
@@ -1083,6 +1091,10 @@ export interface InlineOptions {
    *  `text-wrap: pretty` scales its scores by, as Blink scales them by its
    *  zoom, so that the same breaks win at any display scale. 1 if absent. */
   scale?: number;
+  /** Whether the lines are the box's and no width is being asked of them: a
+   *  word `overflow-wrap: break-word` cuts is cut in less room than a letter
+   *  of it takes, a letter to a line (`roomForCluster`). */
+  cutsInNoRoom?: boolean;
   /** Whether a `::first-line` style applies to the block, which keeps
    *  `text-wrap: pretty` off its lines as Blink keeps it off (a block with
    *  one is no block its score line breaker takes). */
@@ -1954,6 +1966,10 @@ function layLinesOf(
   }
   // small capitals the face does not have, made of its capitals
   synthesizeSmallCaps(items, fonts);
+  // a `::first-line`'s own word spacing goes on its spaces, runs of their own
+  if (options.firstLineStyle) {
+    spacesApart(items, block, options.firstLineStyle);
+  }
   // the characters a vertical line sets upright, each in an em of its own
   // (`uprightItems`); and `vertical-lr`'s lines, made a piece at a time so
   // that each can be put back across the frame alone (`reflectFrame`)
@@ -2496,9 +2512,19 @@ function layLinesOf(
       const width = layoutOptions.maxWidth;
       const whole = clamped;
       const count = whole?.shown ?? layout.lines.length;
+      // no word is broken to even the lines out that the lines as they are
+      // keep whole (WPT's text-wrap-balance-overflow-001)
+      let balancing = layoutOptions;
+      if (!whole && layoutOptions.overflowWrap !== 'normal') {
+        const kept: typeof layoutOptions = {
+          ...layoutOptions,
+          overflowWrap: 'normal',
+        };
+        if (within(fonts.layout(runs, base, kept), width)) balancing = kept;
+      }
       const laidAt = (at: number) =>
         fonts.layout(whole ? wholeRuns : runs, base, {
-          ...layoutOptions,
+          ...balancing,
           maxWidth: at,
         });
       const fits = whole
@@ -2506,7 +2532,13 @@ function layLinesOf(
             const at = clampAt(mid, laidAt(mid));
             return at.kept >= whole.kept && at.layout.lines.length <= count;
           }
-        : (mid: number) => laidAt(mid).lines.length <= count;
+        : (mid: number) => {
+            const at = laidAt(mid);
+            return (
+              at.lines.length <= count &&
+              (balancing === layoutOptions || within(at, mid))
+            );
+          };
       const at = balancedWidth(fits, width, layout, count);
       if (at < width) {
         if (whole) ({ layout, runs, spans } = clampAt(at, laidAt(at)));
@@ -2986,12 +3018,16 @@ function layLinesOf(
       ).layout;
       const tail: LineBox[] = [];
       const lift = layoutLift(layout);
+      // lines that do not wrap were given no width to align in, and are
+      // placed in the room as the one-layout paths place them
+      const place = wraps(style) ? null : unwrappedPlacer(style, available);
       for (let i = 0; i < layout.lines.length; i += 1) {
         const natural = layout.lines[i];
+        const left = band.left + (place ? place(natural) : 0);
         const text: LineText = {
           layout,
           layoutLine: i,
-          drawX: band.left - Math.min(0, natural.x),
+          drawX: place ? left : left - Math.min(0, natural.x),
           drawY: y - lift,
           textStart: segment.spans.documentAt(natural.start),
           textEnd: segment.spans.documentAt(natural.end),
@@ -3000,7 +3036,7 @@ function layLinesOf(
         };
         segment.spans.giveGaps(text, natural.start, natural.end);
         tail.push({
-          x: band.left + natural.x,
+          x: left + natural.x,
           y: y + natural.y,
           width: natural.width,
           height: natural.height,
@@ -4728,6 +4764,12 @@ type Placed =
       from?: { para: number; runs: TextRun[]; spans: SpanMap };
       /** Its UAX #9 level, once `levelPieces` has found it one. */
       level?: number;
+      /** Where its first letter is in the paragraph, and where its last one
+       *  ends, with that level. */
+      letters?: [number, number];
+      /** The level of an isolate's mark between it and the piece before it,
+       *  the lowest of several (`isolateBetween`). */
+      apart?: number;
     }
   | {
       kind: 'atomic';
@@ -4736,6 +4778,8 @@ type Placed =
       /** Its object replacement character's place in the paragraph. */
       para?: number;
       level?: number;
+      /** As a text's is. */
+      apart?: number;
     }
   | { kind: 'edge'; at: number; item: EdgePlacement };
 
@@ -5571,22 +5615,36 @@ function reorderLine(open: OpenLine, rtl: boolean): void {
     ? (given as number[])
     : readingLevels(order, content, rtl);
   const isRtl = levels.map((level) => (level & 1) === 1);
-  const visual = content.map((_, k) => k);
+  // An isolate's marks are at the level of what is around it, and end a run
+  // of one above that though they take no room: a word and a `<bdi>` after
+  // it were reversed as one run, and changed places. Each stands among the
+  // pieces, past the last of them, until they are in order.
+  const visual: number[] = [];
+  const ranks = [...levels];
+  for (let k = 0; k < content.length; k += 1) {
+    const p = order[content[k]];
+    const apart = p.kind === 'edge' ? undefined : p.apart;
+    if (apart !== undefined && k > 0) {
+      visual.push(ranks.length);
+      ranks.push(apart);
+    }
+    visual.push(k);
+  }
   for (let level = Math.max(0, ...levels); level >= 1; level -= 1) {
     for (let a = 0; a < visual.length;) {
-      if (levels[visual[a]] < level) {
+      if (ranks[visual[a]] < level) {
         a += 1;
         continue;
       }
       let b = a;
-      while (b < visual.length && levels[visual[b]] >= level) b += 1;
+      while (b < visual.length && ranks[visual[b]] >= level) b += 1;
       for (let i = a, j = b - 1; i < j; i += 1, j -= 1) {
         [visual[i], visual[j]] = [visual[j], visual[i]];
       }
       a = b;
     }
   }
-  const seq = visual.map((k) => content[k]);
+  const seq = visual.filter((k) => k < content.length).map((k) => content[k]);
 
   const elements = new Map<Box, { start: number | null; end: number | null }>();
   for (let i = 0; i < n; i += 1) {
@@ -5788,6 +5846,12 @@ function isControl(c: number): boolean {
   );
 }
 
+/** Whether a character opens or closes an isolate, which has a level of its
+ *  own though it is a control (`isolateBetween`). */
+function isIsolate(c: number): boolean {
+  return c >= 0x2066 && c <= 0x2069;
+}
+
 /** The paired brackets UAX #9 resolves together (N0), which may pair
  *  across a piece's end. */
 const BRACKETS =
@@ -5987,7 +6051,8 @@ function orderedAlone(
     for (let at = 0; at < end; at += 1) {
       if (segment.spans.isGap(at)) continue;
       if (levels[at] === bidi.levels[para + at]) continue;
-      if (!isControl(text.charCodeAt(at))) return false;
+      const c = text.charCodeAt(at);
+      if (!isControl(c) || isIsolate(c)) return false;
     }
     return true;
   };
@@ -6044,6 +6109,16 @@ function levelPieces(open: OpenLine, line: LineLevels): boolean {
   let off = false;
   const order: Placed[] = [];
   const texts: LineText[] = [];
+  /** Where the last letter before ends in the paragraph, or -1. */
+  let past = -1;
+  const apart = (from: number, to: number): number | undefined => {
+    const between =
+      bidi.explicit && past >= 0
+        ? isolateBetween(bidi.text, past, from, levelAt)
+        : undefined;
+    past = to;
+    return between;
+  };
   for (const p of open.order) {
     if (p.kind === 'edge') {
       order.push(p);
@@ -6051,11 +6126,13 @@ function levelPieces(open: OpenLine, line: LineLevels): boolean {
     }
     if (p.kind === 'atomic') {
       p.level = p.para === undefined ? bidi.base : levelAt(p.para);
+      if (p.para !== undefined) p.apart = apart(p.para, p.para + 1);
       off ||= p.level > 0;
       order.push(p);
       continue;
     }
     for (const piece of levelled(p, levelAt, line)) {
+      if (piece.letters) piece.apart = apart(...piece.letters);
       off ||= piece.level! > 0;
       order.push(piece);
       texts.push(piece.item);
@@ -6064,6 +6141,25 @@ function levelPieces(open: OpenLine, line: LineLevels): boolean {
   open.order = order;
   open.texts = texts;
   return off;
+}
+
+/** The lowest level of the marks that open and close an isolate in a stretch
+ *  of a paragraph, or undefined where it has none. X9 leaves them in the
+ *  text, at the level of what is around the isolate, where it removes an
+ *  embedding's. */
+function isolateBetween(
+  text: string,
+  from: number,
+  to: number,
+  levelAt: (at: number) => number,
+): number | undefined {
+  let lowest: number | undefined;
+  for (let at = from; at < to; at += 1) {
+    if (!isIsolate(text.charCodeAt(at))) continue;
+    const level = levelAt(at);
+    if (lowest === undefined || level < lowest) lowest = level;
+  }
+  return lowest;
 }
 
 /** A fragment of a line as the pieces it is ordered in (`levelPieces`). */
@@ -6081,7 +6177,8 @@ function levelled(
   // A bidi control takes no room and has no level of its own, whether
   // `unicode-bidi` stands for it or the document holds it: X9 removes it,
   // and bidi-js gives it the level of what is before it, which may be
-  // another piece's. It is no end of a piece, nor of a run of one level.
+  // another piece's. It is no end of a piece, nor of a run of one level,
+  // but where it opens or closes an isolate below that (`isolateBetween`).
   const quiet = (at: number): boolean =>
     spans.isGap(at) || isControl(paragraph.charCodeAt(para + at));
   let lowest = Infinity;
@@ -6094,13 +6191,19 @@ function levelled(
     lowest = Math.min(lowest, levelAt(para + at));
   }
   if (first < 0) return [{ ...p, level: base }];
+  // an isolate's marks between its letters are at a level of their own
+  if (line.bidi.explicit) {
+    const marks = isolateBetween(paragraph, para + first, para + last, levelAt);
+    if (marks !== undefined) lowest = Math.min(lowest, marks);
+  }
   if (
     levelAt(para + first) === lowest &&
     levelAt(para + last) === lowest &&
     (plainlyLevelled(line.bidi, p.from, first, last, levelAt) ||
-      laidAsLevelled(p.from, natural, levelAt, base))
+      laidAsLevelled(p.from, natural, first, last, levelAt, base))
   ) {
-    return [{ ...p, level: lowest }];
+    const letters: [number, number] = [para + first, para + last + 1];
+    return [{ ...p, level: lowest, letters }];
   }
   const starts = runStarts(runs);
   const out: TextPlaced[] = [];
@@ -6173,7 +6276,14 @@ function levelled(
       spans: laidSpans,
     };
     laidSpans.giveGaps(item, 0, laidSpans.laidOut);
-    out.push({ kind: 'text', at, item, reads: null, level });
+    out.push({
+      kind: 'text',
+      at,
+      item,
+      reads: null,
+      level,
+      letters: [para + from, para + to],
+    });
     ranges.push([from, to]);
     // the room it takes, its white space at its end with it, which the
     // engine hangs past the layout's width: from caret to caret
@@ -6189,7 +6299,10 @@ function levelled(
   for (let o = first + 1; o <= last; o += 1) {
     if (quiet(o)) continue;
     const l = levelAt(para + o);
-    if (l !== level) {
+    const marks = line.bidi.explicit
+      ? isolateBetween(paragraph, para + prev + 1, para + o, levelAt)
+      : undefined;
+    if (l !== level || (marks !== undefined && marks < l)) {
       piece(from, prev + 1, level);
       from = o;
       level = l;
@@ -6260,12 +6373,18 @@ function plainlyLevelled(
   );
 }
 
-/** Whether the engine, laying a fragment out alone, gave its letters the
- *  levels the paragraph gives them: with its line's end white space back
- *  at the paragraph's level (L1), as the engine's own line ends there. */
+/** Whether the engine, laying a fragment out alone, gave its letters, and the
+ *  isolates' marks between them, the levels the paragraph gives them: with
+ *  its line's end white space back at the paragraph's level (L1), as the
+ *  engine's own line ends there. A mark is a neutral, whose level turns on
+ *  the letters either side of the isolate, and the one after it may be in
+ *  the piece after. */
 function laidAsLevelled(
   from: NonNullable<TextPlaced['from']>,
   natural: TextLayoutLike['lines'][number],
+  /** Where its first letter and its last are. */
+  first: number,
+  last: number,
   levelAt: (at: number) => number,
   base: number,
 ): boolean {
@@ -6281,7 +6400,10 @@ function laidAsLevelled(
     hung -= 1;
   }
   for (let at = natural.start; at < natural.end; at += 1) {
-    if (quiet(at)) continue;
+    if (quiet(at)) {
+      const mark = isIsolate(text.charCodeAt(at));
+      if (!mark || at < first || at > last) continue;
+    }
     const alone = at >= hung ? base : levels[at];
     if (alone !== levelAt(from.para + at)) return false;
   }
@@ -6735,8 +6857,12 @@ function flexBaseline(box: Box, last = false): number | null {
   }
   const items: Box[] = [];
   let reordered = false;
+  // a fieldset's rendered legend is no item of it (`legendPlacedIn`): by a
+  // legend after its content, one aligned by its last baseline stood by the
+  // legend's line (WPT's css-inline baseline-source-last-002)
+  const legend = legendPlacedIn(box);
   for (const child of box.children) {
-    if (child.outOfFlow || child.isFloat) continue;
+    if (child.outOfFlow || child.isFloat || child === legend) continue;
     if (child.kind === 'text' || child.kind === 'break') continue;
     if (child.style.order !== 0) reordered = true;
     items.push(child);
@@ -7003,7 +7129,7 @@ function alignmentLast(box: Box): number | null {
   // by the legend's line (WPT's css-flexbox flex-align-baseline-fieldset-001).
   // One no layout placed so, in a vertical flow, is in the flow after the
   // content (`legendToPlace`), and its line is the last
-  const legend = legendsPlaced.any ? LEGEND_PLACE.get(box)?.legend : undefined;
+  const legend = legendPlacedIn(box);
   for (let i = box.children.length - 1; i >= 0; i -= 1) {
     const child = box.children[i];
     if (child === legend) continue;
@@ -8912,8 +9038,7 @@ export function inlineDecoration(
     !!s.filter?.some((f) => f.fn === 'url');
   if (!decorated) return null;
   if (!fonts) return NO_EXTENT;
-  const face = faceExtent(fonts, s);
-  return s.textBoxTrim === 'none' ? face : trimmedExtent(fonts, s, face);
+  return contentAreaOf(fonts, s);
 }
 
 /**
@@ -8973,6 +9098,19 @@ export function faceExtentOf(
   style: ComputedStyle,
 ): InlineDecoration {
   return faceExtent(fonts, style);
+}
+
+/** An inline box's content area above and below its baseline: its face's,
+ *  trimmed by its own `text-box-trim`, as its background is drawn
+ *  (`inlineDecoration`). */
+export function contentAreaOf(
+  fonts: FontsLike,
+  style: ComputedStyle,
+): InlineDecoration {
+  const face = faceExtent(fonts, style);
+  return style.textBoxTrim === 'none'
+    ? face
+    : trimmedExtent(fonts, style, face);
 }
 
 function faceExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {
@@ -9107,10 +9245,7 @@ function firstLineSetting(
   justify: LineJustify | null,
 ): FirstLineSetting {
   const style = how.style;
-  const of = (box: Box): ComputedStyle =>
-    box === block || !box.parent
-      ? style
-      : styleOnFirstLine(box, of(box.parent), how.styler);
+  const of = (box: Box): ComputedStyle => onFirstLine(box, block, how);
   // and in its `text-transform` where the line has one of its own, which
   // the boxes' text was not made with: a word carried from one run into
   // the next, as the box builder carries it (`letteredAfter`)
@@ -9121,6 +9256,11 @@ function firstLineSetting(
     const own = item.box.style;
     const on = of(item.box);
     let run = restyledRun(item.run, own, on, item.box);
+    // the word spacing the line has in place of the box's (`spacesApart`)
+    const spacing = on.wordSpacing - own.wordSpacing;
+    if (spacing && !item.control && WORD_SPACES.test(run.text)) {
+      run = { ...run, letterSpacing: (run.letterSpacing ?? 0) + spacing };
+    }
     const transform = on.textTransform;
     if (
       !item.control &&
@@ -9171,6 +9311,58 @@ const ON_FIRST_LINE = new WeakMap<
   Box,
   { parent: ComputedStyle; style: ComputedStyle }
 >();
+
+/** The spaces word spacing goes after, a run of them being one item. */
+const WORD_SPACES = /^[ \u00a0]+$/;
+
+/**
+ * The text of the boxes whose `word-spacing` is another on the first line,
+ * cut at its spaces (`wordSpaced`), so that the line can space them
+ * (`firstLineSetting`). In every line's items, since the first line's are
+ * the same ones restyled, by one index; a space cut so and not spaced kerns
+ * as it did in its text.
+ */
+function spacesApart(
+  items: Item[],
+  block: Box,
+  how: NonNullable<InlineOptions['firstLineStyle']>,
+): void {
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (item.kind !== 'text' || item.control) continue;
+    const on = onFirstLine(item.box, block, how);
+    if (on.wordSpacing === item.box.style.wordSpacing) continue;
+    const { text } = item.run;
+    const cuts: Item[] = [];
+    let from = 0;
+    for (const word of text.split(/([ \u00a0]+)/)) {
+      if (!word) continue;
+      const run: TextRun = { ...item.run, text: word };
+      if (WORD_SPACES.test(word)) run.kernAcross = true;
+      cuts.push({
+        ...item,
+        run,
+        start: item.start + from,
+        length: word.length,
+      });
+      from += word.length;
+    }
+    if (cuts.length < 2) continue;
+    items.splice(i, 1, ...cuts);
+    i += cuts.length - 1;
+  }
+}
+
+/** A box's style on the first line of the block it is in. */
+function onFirstLine(
+  box: Box,
+  block: Box,
+  how: NonNullable<InlineOptions['firstLineStyle']>,
+): ComputedStyle {
+  return box === block || !box.parent
+    ? how.style
+    : styleOnFirstLine(box, onFirstLine(box.parent, block, how), how.styler);
+}
 
 /** A box's style on a first line, where its parent's there is `parent`. */
 function styleOnFirstLine(
@@ -13049,6 +13241,12 @@ function balancedLines(
     });
   }
   return balanced;
+}
+
+/** Whether every line of a layout is within `width`: one with a word wider
+ *  than that, which nothing may break, is not. */
+function within(layout: TextLayoutLike, width: number): boolean {
+  return layout.lines.every((line) => line.width <= width + FIT_SLACK);
 }
 
 /** The most lines `text-wrap: balance` evens out, as in Chrome: a heading,
