@@ -69,6 +69,7 @@ import { inEncoding } from '../url.js';
 import {
   determineReferrer,
   linkReferrerPolicy,
+  referredUnder,
   referrerPolicyOf,
   referrerPolicyOfHeaders,
   referrerPolicyOfMeta,
@@ -6320,12 +6321,14 @@ export class DomHost {
     target: string,
     noreferrer: boolean,
     user?: boolean,
+    /** A link's own (`linkReferrerPolicy`). */
+    policy: ReferrerPolicy = '',
   ): void {
     if (this.sandbox & SB_POPUPS) return;
     const name = /^_blank$/i.test(target) ? '' : target;
     if (this.popupSandbox) {
       const features = { popup: false, noreferrer };
-      this.windows?.apart({ url, name, features, post: null });
+      this.windows?.apart({ url, name, features, post: null, policy });
     } else {
       // and refers it as any navigation, but where the page said not to
       const source = this.tabSource(user, url);
@@ -6334,7 +6337,7 @@ export class DomHost {
         'tab',
         null,
         name,
-        noreferrer ? { ...source, referrer: null } : source,
+        referredUnder(source, noreferrer ? 'no-referrer' : policy),
       );
     }
   }
@@ -17497,11 +17500,14 @@ export class DomHost {
     [
       'windowTab',
       function (op, a, b, c, d) {
+        // `window.open` says whether by `noreferrer`, and a link its policy
+        const policy = typeof b === 'string' ? referrerPolicyOf(b) : '';
         this._openTab(
           text(a),
           text(c),
-          !!b,
+          b === true || policy === 'no-referrer',
           typeof d === 'boolean' ? d : undefined,
+          policy,
         );
         return null;
       },
@@ -17617,6 +17623,7 @@ export class DomHost {
           noopener,
           noreferrer,
           null,
+          referrerPolicyOf(text(d)),
         );
         return made ?? false;
       },

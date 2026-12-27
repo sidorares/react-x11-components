@@ -62927,6 +62927,7 @@ export function installDom(
           target,
           anchor.getAttribute('rel') ?? '',
           userInitiated,
+          linkReferrerPolicy({ sourceElement: anchor }),
         );
       }
       if (goesNowhere(anchor)) return false;
