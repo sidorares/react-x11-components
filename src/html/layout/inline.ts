@@ -47,6 +47,7 @@ import {
   undecorated,
 } from '../css/style.js';
 import {
+  AUTO,
   inkColor,
   isTransparent,
   parseColor,
@@ -148,6 +149,7 @@ import {
 } from './spacing-trim.js';
 import type { TrimLanguage } from './spacing-trim.js';
 import { MATH_BASELINES, mathml } from './math-boxes.js';
+import { MIN_CONTENT_PROBE, quirkHeights } from './block.js';
 import { legendPlacedIn, renderedLegend } from './fieldset.js';
 import type { BreakAt, BreakRule } from './word-break.js';
 import type { PrettySetting } from './pretty.js';
@@ -2960,6 +2962,7 @@ function layLinesOf(
         open.x + pendingWidth + outer + held > roomWidth + FIT_SLACK &&
         wraps(breakDecider(lineItems, index, box, block).style) &&
         !open.glued &&
+        !stuckImages(block, options.width, lineItems, index) &&
         (!text ||
           breaksAfterLine(open, style, fonts, lineBase, text, breaksAnywhere))
       ) {
@@ -3473,7 +3476,10 @@ function layLinesOf(
           if (!text) continue;
           const m = hung.exec(text);
           if (!m) break;
-          if (!trailing) placed.trailRun = segment.runs[i];
+          if (!trailing) {
+            placed.trailRun = segment.runs[i];
+            placed.trailAt = runStarts(segment.runs)[i] + text.length - 1;
+          }
           trailing = m[0] + trailing;
           if (m[0].length < text.length) break;
         }
@@ -5279,6 +5285,38 @@ function breakDecider(
 }
 
 /**
+ * The table cell width calculation quirk (Quirks Mode Standard 3): whether
+ * two images, one straight after the other, are not to be broken between.
+ * They are not where a quirks-mode document's cell of no width of its own is
+ * asked how narrow it comes, so its column is as wide as a picture sliced in
+ * pieces is. In the width the cell gets, its lines break as any do, as in
+ * Blink (`IsStickyImagesQuirkForContentSize`).
+ */
+function stuckImages(
+  block: Box,
+  width: number,
+  items: readonly Item[],
+  /** Where the second of them is. */
+  index: number,
+): boolean {
+  if (
+    !quirkHeights.any ||
+    width !== MIN_CONTENT_PROBE ||
+    block.kind !== 'table-cell' ||
+    block.style.width !== AUTO ||
+    block.style.widthKeyword !== null
+  ) {
+    return false;
+  }
+  const picture = (item: Item | undefined): boolean =>
+    item?.kind === 'atomic' && item.box.replaced === 'image';
+  // whatever inline boxes open or close between the two
+  let before = index - 1;
+  while (items[before]?.kind === 'edge') before -= 1;
+  return picture(items[index]) && picture(items[before]);
+}
+
+/**
  * The most `unbreakableAfter` could come to, with no layout: the edges on
  * the way, and the text up to its first white space at half again its size
  * a character, which no glyph a document sets words in is wider than, and
@@ -6562,6 +6600,7 @@ function levelled(
   if (text.trail && text.trailRun && lastHang > 0) {
     tail.item.trail = lastHang;
     tail.item.trailRun = lastRuns[lastRuns.length - 2];
+    tail.item.trailAt = runStarts(lastRuns)[lastRuns.length - 1] - 1;
   }
   if (text.hung) {
     const rtl = (tail.level! & 1) === 1;
@@ -7455,10 +7494,12 @@ function alignmentLast(box: Box): number | null {
  * Chromium takes it: a row of empty cells of other borders, stretched to
  * the row, stood on the cell with the thinnest (WPT's
  * flex-align-baseline-table-001). Not the table's bottom: a table of
- * empty rows stands on its first one, and the rest hang below the line.
+ * empty rows stands on its first one, and the rest hang below the line. A
+ * first row of no cells at all gives its top, as in Chromium, however
+ * tall it is (WPT's css-tables baseline-table).
  */
 function tableBaseline(table: Box, last = false): number | null {
-  const { cells } = tableGrid(table);
+  const { rows, cells } = tableGrid(table);
   // its last baseline is its last row's, taken the same way
   let row = 0;
   if (last) for (const cell of cells) row = Math.max(row, cell.row);
@@ -7471,7 +7512,7 @@ function tableBaseline(table: Box, last = false): number | null {
     const b = cell.box;
     first ??= b.y + b.height - b.borderBottom;
   }
-  return first;
+  return first ?? (rows.length && !last ? rows[0].y : null);
 }
 
 /**

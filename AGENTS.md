@@ -6424,9 +6424,15 @@ marked (`EARLY_HINT_LINKS`, which `initiatorOf` names `early-hints`), and a
 final link the same as one is that preload. Two things are load-bearing.
 **A host that loads a document hands its `earlyHints` on** with its
 `headers`, `scripts.earlyHints` where scripts run, or nothing is preloaded
-early. And **they are asked for once the document is in, not as the 103
-comes**: a server that holds its final response until the preload arrives
-(WPT's `preload-finished-before-final-response`) waits out its time.
+early. And **the network asks for them as the 103 comes**
+(`HtmlNetwork._preloadHints`), since a server may hold its final response
+until they are asked for (WPT's `preload-finished-before-final-response`),
+and what it asked for waits in `_hinted` for the document's own request of
+the same key, which takes it once, whatever the cache may keep. It asks only
+for what the document is sure to ask for the same way: one a policy of the
+103's holds, or with a `media`, a `type` or an `imagesrcset`, waits for the
+document. **Anything new that goes in where `load` keeps a resource goes in
+`_keyOf`**, or the document's request misses its preload and is a second one.
 
 **A paint timing entry is marked by what the host says the document
 painted** (`paint-timing.ts`, `HtmlViewNode.paintTiming`, Paint Timing 1,
@@ -7847,9 +7853,11 @@ closes a way out a DOM binding opens by accident:
   up with a height, kept beside `percentHeightBase` (`QUIRK_BASE`) since
   only such a box takes it.
   **Anything new that hands a box its percentage base in a quirks document
-  hands it `QUIRK_BASE` too.** Nothing else lays a quirks document out
-  otherwise yet: its tables and its body's height are a standards
-  document's. Its line heights take the line height calculation quirk
+  hands it `QUIRK_BASE` too.** A cell's length `height` is its border box's
+  there, whatever its `box-sizing` (`quirkCellHeight`, which
+  `specifiedHeight` answers less its padding and border, and
+  `withOwnHeight`), so anything new that reads a cell's `height` asks one of
+  the two. Its line heights take the line height calculation quirk
   (3.3, `QUIRK_STRUTS`, `quirkLine`): the block's strut holds a line open
   only where the block holds text on it outside every inline box, a line
   of a `<br>` alone is as tall as the `<br>`'s own line height, and a
@@ -15396,7 +15404,9 @@ of the flow with the line its static position is on, which leaves it a
 strip place, though it is laid out against the multicol container after:
 a box positioned in it took that for a containing block in the strip, and
 was cut into a column a column away. So anything new that asks whether a
-box is in the columns asks `inColumns`, which climbs past such a box. An
+box is in the columns asks `inColumns`, which climbs past such a box. Where the
+strip had a line is `columnShiftOf`'s to say, never `stripShiftOf`'s alone: a
+block the columns moved whole notes no line of its own. An
 inline anchor in the columns is the rectangle around its fragments where
 the columns put them to a box outside them (`columnedInlineRect`), and
 unfragmented to one in the strip, as a block anchor is. And **lines a cut

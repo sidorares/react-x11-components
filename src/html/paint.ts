@@ -27797,7 +27797,8 @@ function fragmentsOn(
     // background as under its underline (`trailOf`)
     const trail = trailMark(text, natural);
     if (trail) {
-      const owner = boxAt.call(text.spans, trail.start);
+      const at = text.trailAt ?? trail.start;
+      const owner = boxAt.call(text.spans, at);
       if (owner) {
         marks.push({
           left: x + natural.width,
@@ -27805,7 +27806,7 @@ function fragmentsOn(
           boxes: decoratedAncestors(owner),
           place,
           t: i,
-          c: trail.start,
+          c: at,
         });
       }
     }

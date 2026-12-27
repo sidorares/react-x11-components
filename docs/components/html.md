@@ -315,6 +315,8 @@ when:
   of `resource`. The buffer is 250 entries until
   `setResourceTimingBufferSize` says other, and `resourcetimingbufferfull`
   fires at `performance` as it fills. A `data:` or a `blob:` URL makes none.
+  What a frame's document asks for is its own page's entries, where that has a
+  realm of its own, and none of its container's.
   - **The times are what the host stamped** (`ResourceRequest.timing`):
     `HtmlNetwork` stamps when each request on the way was sent and
     answered, and when the body ended. A host that stamps nothing makes an
@@ -3810,6 +3812,7 @@ Shift extends the selection, but in a link, and a secondary press on what is sel
 A host that takes the focus has its caret before its first letter or `<br>`, however deep, before its `focus` is told.
 A move never leaves the editing host the focus is in.
 What an editing host holds that is not editable is passed over whole.
+Generated content holds no caret: a move by a line goes past it, into the text beside it.
 The arrow keys, Home and End move the caret of a focused editing host so, and with Shift the selection's focus: an arrow by a letter or a line, or with Ctrl (Option on a Mac) by a word, Home and End to the line's ends, or with Ctrl the host's, and Command and an arrow there on a Mac.
 Up and Down keep to the place across the page they set out from, over a shorter line between.
 A selection collapses to the end an arrow points at, and a press past the end of a wrapped line puts the caret at that line's end and not at the start of the next.
@@ -7267,13 +7270,34 @@ The order is HTML's and UI Events', and three places in it are worth knowing:
   Each is asked for as a header's preload is, held to the 103's own policies,
   and its entry says `initiatorType: "early-hints"`; the final response's
   same link is that preload, and no second one.
-  They are asked for once the document is in, not as the 103 arrives.
+  `HtmlNetwork` asks for a script's, a sheet's, a font's or an image's as the
+  103 arrives, since a server may hold its final response until they have been,
+  and the document takes each as it asks for it.
+  One a policy of the 103's could refuse, or with a `media`, a `type` or an
+  `imagesrcset` to go by, is asked for once the document is in.
+- **A `Link` header's `rel=modulepreload`, and a 103's, is fetched into the
+  document's module map** as a `<link>`'s is, and tells nobody what it came
+  to.
+- **A `Link` header's preload `as=fetch` or `as=track`, and a 103's, is the
+  document's preloaded resource**, which the first request of its key takes.
 - **A `<link rel=prefetch>` a script puts in is the document's own
   request**, sent as a `fetch` is, no-cors, and held to its policies at
   each hop, and told by its `load` or its `error`. WPT's security-features
   tests ask for a resource that way and wait for one or the other, so each
-  waited out its time where it was told neither. One the parser met is not
-  asked for.
+  waited out its time where it was told neither.
+  It asks for what a navigation does (`Accept`), since one may be answered with
+  it, and says `Sec-Purpose: prefetch`.
+  Any response is its `load`, a 404 as much as a 200, and only a network error
+  its `error`.
+- **A `<link>` that comes to name something else fetches that**: a new `href`,
+  `rel`, `as`, `type`, `media` or `crossorigin` on a prefetch or a preload is
+  asked for as it is set, and the same thing once.
+- **A preload whose `media` the viewport does not match fetches nothing**, a
+  `Link` header's as much as the markup's, and one with a `media` waits for the
+  first layout.
+- **What a preload fetched is held to the document's policies again as
+  something takes it**, so an image one brought before a `<meta>` forbade it is
+  an `error`.
 
 A `mousemove` is told at every move the pointer makes over what the
 document draws, a hit test each, which is why a host decides what crossing
@@ -8598,9 +8622,12 @@ once `vertical-align: baseline` has moved it down to the row's baseline, and
 not more room under that move (CSS 2.1 17.5.3), as in Chrome.
 That height is of the box the cell's `box-sizing` names, at least its padding
 and border where that is the border box, and the cell's `min-height` and
-`max-height` count for nothing in it, as in Chrome; the quirks-mode rule that
-takes every cell's height as a border box is not followed, since `<Html>` has
-no quirks mode.
+`max-height` count for nothing in it, as in Chrome. In a document in quirks
+mode a cell's length `height` is its border box's whatever its `box-sizing`,
+as browsers have it there.
+And a cell with no width of its own is there as wide as the images side by
+side in it, with nothing between them, so a picture cut in slices stays whole
+in a table set narrower than it.
 A cell spanning rows asks its first row for its baseline and the rows for its
 content and height alone, as Chrome does, so content the baseline moved down
 can hang out of it.
