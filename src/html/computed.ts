@@ -3061,10 +3061,17 @@ const SHORTHANDS: Record<string, Composer> = {
       composeShorthand('animation', (part) => {
         if (/^animation-(?:timeline|range)/.test(part)) return all[part];
         const list = splitCommas(all[part]);
-        return Array.from(
-          { length: count },
-          (_, i) => list[i % list.length],
-        ).join(', ');
+        const delays = splitCommas(all['animation-delay']);
+        return Array.from({ length: count }, (_, i) => {
+          const value = list[i % list.length];
+          // an `auto` duration computes to `0s`, which is left out where no
+          // delay follows it, as the initial one is
+          return part === 'animation-duration' &&
+            value === '0s' &&
+            delays[i % delays.length] === '0s'
+            ? 'auto'
+            : value;
+        }).join(', ');
       }) ?? ''
     );
   },

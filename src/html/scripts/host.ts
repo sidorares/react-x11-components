@@ -3821,6 +3821,16 @@ function declarationValue(
   if (read.some((d) => d.important !== read[0].important)) return '';
   const wide = read.find((d) => CSS_WIDE_VALUE.test(d.value));
   if (wide && read.some((d) => d.value !== wide.value)) return '';
+  // and one every longhand has is the shorthand's, whether or not its own
+  // grammar composes it (`animation`, `column-rule`)
+  if (
+    wide &&
+    READ_SHORTHANDS[name]?.every(
+      (longhand) => standingDeclaration(decls, longhand)?.value === wide.value,
+    )
+  ) {
+    return wide.value;
+  }
   return composed ?? '';
 }
 
@@ -3832,13 +3842,21 @@ function readValue(block: string | null | undefined, name: string): string {
 }
 
 /** `getPropertyPriority`: 'important' where the block's last declaration
- *  of the property is, '' otherwise. */
+ *  of the property is, or, of a shorthand the block keeps as its longhands,
+ *  every one of those is (CSSOM 6.7.2), '' otherwise. */
 function declarationPriority(
   block: string | null | undefined,
   name: string,
 ): string {
-  const found = standingDeclaration(declarationsIn(block), blockName(name));
-  return found?.important ? 'important' : '';
+  name = blockName(name);
+  const decls = declarationsIn(block);
+  const found = standingDeclaration(decls, name);
+  if (found) return found.important ? 'important' : '';
+  return READ_SHORTHANDS[name]?.every(
+    (longhand) => standingDeclaration(decls, longhand)?.important,
+  )
+    ? 'important'
+    : '';
 }
 
 /** A `@font-face` block's descriptors (`font-face-descriptors.ts`): each
