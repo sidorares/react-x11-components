@@ -152,6 +152,8 @@ import {
   placedMatrix,
   placed3d,
   depth3d,
+  backHidden,
+  drawn4,
   threeDParent,
   threeDRootOf,
   preserves3d,
@@ -172,6 +174,8 @@ import {
   REPEATED,
 } from './layout/multicol.js';
 import { LEGEND_PLACE, legendsPlaced } from './layout/fieldset.js';
+import { paintOrder } from './layout/planes.js';
+import type { Corner, Piece, Plane } from './layout/planes.js';
 import { ownBorders } from './layout/gutters.js';
 import { gapSegments, ruled } from './gap-rules.js';
 import type { FlexFrame, RuleEnd, RuleSegment } from './gap-rules.js';
@@ -3500,8 +3504,10 @@ function paintTransformed(
   ctx: PaintContext,
   box: Box,
   options: PaintOptions,
+  /** What of it is painted, where another plane crosses it (`paint3d`). */
+  cut: PlaneCut | null = null,
 ): void {
-  paintTurned(ctx, box, options);
+  paintTurned(ctx, box, options, cut);
   // what a vertical flow sets upright, over its frame (`paintUpright`)
   if (framed.any && FRAME_ROOTS.has(box)) paintUpright(ctx, box, options);
 }
@@ -3562,7 +3568,12 @@ function wholeTurn(
 }
 
 /** `paintTransformed`'s box, through its matrix. */
-function paintTurned(ctx: PaintContext, box: Box, options: PaintOptions): void {
+function paintTurned(
+  ctx: PaintContext,
+  box: Box,
+  options: PaintOptions,
+  cut: PlaneCut | null,
+): void {
   const matrix = placedMatrix(box);
   if (!matrix) {
     paintBox(ctx, box, options);
@@ -3649,7 +3660,7 @@ function paintTurned(ctx: PaintContext, box: Box, options: PaintOptions): void {
       return;
     }
   }
-  paintThrough(ctx, box, options, matrix, null);
+  paintThrough(ctx, box, options, matrix, null, box, cut);
 }
 
 /** Whether a box is laid out in a multicol container's columns: one is
@@ -3814,6 +3825,65 @@ function fragmentRegion(
   };
 }
 
+/**
+ * Where a box drawn through a matrix is painted from. In the window's
+ * coordinates, where the document's origin is the options', the matrix is
+ * T(origin) · matrix · T(-origin). And about an origin moved with the box's
+ * corner to the pixel it is drawn from (`ox`, `oy`): what is painted is
+ * snapped to the pixel grid a box at a time, so a box a fraction of a pixel
+ * down the page is drawn from a whole one, and turned about where it was
+ * laid out it came back off the grid — a square mirrored onto itself showed
+ * a line of what was under it along each side. A browser snaps a transformed
+ * box's corner before its transform the same way.
+ *
+ * Before its transform: the shift of the transform itself, which layout has
+ * moved the box by, is drawn as it is (`dx`, `dy`, the part of it that is no
+ * whole pixel), and what the box holds is painted as it is without it
+ * (`on`). Snapped with the corner, a box turned about an origin off its
+ * plane was drawn half a pixel from the same box turned between two shifts
+ * that come to that (WPT's transform3d-translate3d-001 and
+ * transform3d-translatez-001), and one moved by a third of a pixel was that
+ * far out (svg/coordinate-systems/outer-svg-transform-attribute-002).
+ */
+function snappedCorner(
+  box: Box,
+  corner: { x: number; y: number },
+  options: PaintOptions,
+): { on: PaintOptions; ox: number; oy: number; dx: number; dy: number } {
+  let on = options;
+  let dx = 0;
+  let dy = 0;
+  // a fragment's is its own matrix's (`fragmentMatrix`)
+  if (corner === box) {
+    const [tx, ty] = translationOf(box);
+    dx = fractionOf(tx);
+    dy = fractionOf(ty);
+    if (dx || dy) {
+      on = {
+        ...options,
+        originX: options.originX - dx,
+        originY: options.originY - dy,
+      };
+    }
+  }
+  const left = corner.x + on.originX;
+  const top = corner.y + on.originY;
+  return {
+    on,
+    ox: on.originX + Math.round(left) - left,
+    oy: on.originY + Math.round(top) - top,
+    dx,
+    dy,
+  };
+}
+
+/** What of a shift is no whole pixel, less what a whole one in single
+ *  precision comes to (`matrixOf`). */
+function fractionOf(shift: number): number {
+  const part = shift - Math.round(shift);
+  return Math.abs(part) < 1e-3 ? 0 : part;
+}
+
 /** `paintTurned`'s box through `matrix`, and only what `region` holds of it
  *  where one is given (`fragmentRegion`). */
 function paintThrough(
@@ -3825,40 +3895,31 @@ function paintThrough(
   /** The corner snapped to the pixel grid: the box's, or the fragment's
    *  for one of a box columns broke. */
   corner: { x: number; y: number } = box,
+  /** What of it is painted, drawn in perspective (`paint3d`). */
+  cut: PlaneCut | null = null,
 ): void {
-  // In the window's coordinates, where the document's origin is the
-  // options': T(origin) · matrix · T(-origin). And about an origin moved
-  // with the box's corner to the pixel it is drawn from: what is painted is
-  // snapped to the pixel grid a box at a time, so a box a fraction of a
-  // pixel down the page is drawn from a whole one, and turned about where
-  // it was laid out it came back off the grid — a square mirrored onto
-  // itself showed a line of what was under it along each side. A browser
-  // snaps a transformed box's corner before its transform the same way: the
-  // corner layout gave it, and none of the transform's own translation,
-  // which layout moved the box by (`translationOf`) and which keeps its
-  // fraction here (WPT's svg/coordinate-systems/outer-svg-transform-
-  // attribute-002, a third of a pixel out).
-  const left = corner.x + options.originX;
-  const top = corner.y + options.originY;
-  const ox = options.originX + Math.round(left) - left;
-  const oy = options.originY + Math.round(top) - top;
+  const { on, ox, oy, dx, dy } = snappedCorner(box, corner, options);
+  let within = on;
   if (matrix.length === 9) {
-    paintProjected(ctx, box, options, projectionMoved(matrix, ox, oy));
+    const moved = projectionMoved(matrix, ox, oy);
+    paintProjected(
+      ctx,
+      box,
+      within,
+      dx || dy ? projectionAfter([1, 0, 0, 1, dx, dy], moved) : moved,
+      cut,
+    );
     return;
   }
   const [a, b, c, d] = matrix;
-  const [tx, ty] = translationOf(box);
-  const toX = options.originX + Math.round(left - tx) - (left - tx);
-  const toY = options.originY + Math.round(top - ty) - (top - ty);
   let through: Matrix = [
     a,
     b,
     c,
     d,
-    matrix[4] + toX - (a * ox + c * oy),
-    matrix[5] + toY - (b * ox + d * oy),
+    matrix[4] + ox + dx - (a * ox + c * oy),
+    matrix[5] + oy + dy - (b * ox + d * oy),
   ];
-  let within = options;
   if (framed.any && FRAME_ROOTS.has(box) && axisAligned(a, b, c, d)) {
     const whole = wholeTurn(matrix, options.originX, options.originY);
     through = whole.through;
@@ -4231,6 +4292,7 @@ function paintProjected(
   box: Box,
   options: PaintOptions,
   through: Projection,
+  cut: PlaneCut | null = null,
 ): void {
   const opacity = opacityOf(box);
   if (opacity <= 0) return;
@@ -4240,7 +4302,7 @@ function paintProjected(
   // turned in a box came out three resamples soft, and its view
   // transition's image, drawn through the same matrix once, sharp (WPT's
   // css-view-transitions/new-content-flat-transform-ancestor)
-  const sole = soleTransformedChild(box);
+  const sole = cut ? null : soleTransformedChild(box);
   if (sole) {
     if (options.lifted?.has(sole) || options.captured?.has(sole)) return;
     const inner = placedMatrix(sole)!;
@@ -4288,14 +4350,35 @@ function paintProjected(
   const back = invertProjection(total);
   if (!back) return;
   const reach = options.damage ?? options.canvas ?? null;
-  const bound =
+  let bound =
     reach && outer
       ? mapRect(outer, reach.x, reach.y, reach.width, reach.height)
       : reach;
+  if (cut && !outer) {
+    const at = partsRect(cut.drawn, options);
+    bound = bound ? meet(bound, at) : at;
+    if (!bound) return;
+  }
   // nothing of it lands in the damage: the tiles would all miss, and a
   // hero scrolled out of the viewport is not drawn again for a strip
   if (bound && !meetsProjected(total, box, options, bound)) return;
   const tolerance = TILE_ERROR * (options.scale ?? 1);
+  // what it draws, from the pixel its corner is snapped to: a surface is
+  // made a pixel larger where the corner has a fraction in it, and tiles cut
+  // from that were others than the same box's a fraction away
+  const all = ownBounds(box);
+  const cornerX = box.x + options.originX;
+  const cornerY = box.y + options.originY;
+  const inkX = all.x + options.originX + Math.round(cornerX) - cornerX;
+  const inkY = all.y + options.originY + Math.round(cornerY) - cornerY;
+  const ink: Rect = {
+    x: Math.floor(inkX + HAIR),
+    y: Math.floor(inkY + HAIR),
+    width: 0,
+    height: 0,
+  };
+  ink.width = Math.ceil(inkX + all.width - HAIR) - ink.x;
+  ink.height = Math.ceil(inkY + all.height - HAIR) - ink.y;
   ctx.save();
   try {
     if (undo) {
@@ -4304,9 +4387,30 @@ function paintProjected(
     const colour = box.style.filter && colourOf(box.style.filter);
     // under the box and faded with it; one a filter runs over is in what
     // the filter is handed
-    const under =
-      !runsOverPixels(colour) &&
-      paintBackdropThrough(ctx, box, options, total, opacity);
+    let under = false;
+    if (!runsOverPixels(colour)) {
+      ctx.save();
+      // under a part of the box, no more than that part of it: the rest is
+      // under what the box crosses, which is painted already (`paint3d`)
+      if (cut) {
+        if (outer) {
+          ctx.transform!(
+            outer[0],
+            outer[1],
+            outer[2],
+            outer[3],
+            outer[4],
+            outer[5],
+          );
+        }
+        clipToParts(ctx, cut.drawn, options.originX, options.originY);
+        if (undo) {
+          ctx.transform!(undo[0], undo[1], undo[2], undo[3], undo[4], undo[5]);
+        }
+      }
+      under = paintBackdropThrough(ctx, box, options, total, opacity);
+      ctx.restore();
+    }
     const inside = under ? { ...options, backdropPainted: box } : options;
     const filtered = runsOverPixels(colour)
       ? filteredFor(ctx, box, options, total, colour!)
@@ -4314,7 +4418,8 @@ function paintProjected(
     // a filtered box with nothing read for it yet draws nothing
     if (filtered === undefined) return;
     const kept =
-      filtered ?? (options.sprites ? spriteFor(box, inside, total) : null);
+      filtered ??
+      (options.sprites && !cut ? spriteFor(box, inside, total) : null);
     if (kept) {
       const { surface, x, y, width, height } = kept;
       drawProjected(
@@ -4328,6 +4433,7 @@ function paintProjected(
         opacity,
         bound,
         tolerance,
+        ink,
       );
       return;
     }
@@ -4375,11 +4481,19 @@ function paintProjected(
     const surface = options.surface(w, h);
     if (!surface) return;
     try {
-      paintUnfaded(
-        surface.getContext('2d') as PaintContext,
-        box,
-        onSurface(inside, x0, y0, w, h),
-      );
+      const on = surface.getContext('2d') as PaintContext;
+      if (cut) {
+        // as the box is painted, from the pixel its corner is snapped to
+        const left = box.x + options.originX;
+        const top = box.y + options.originY;
+        clipToParts(
+          on,
+          cut.own,
+          options.originX + Math.round(left) - left - x0,
+          options.originY + Math.round(top) - top - y0,
+        );
+      }
+      paintUnfaded(on, box, onSurface(inside, x0, y0, w, h));
       drawProjected(
         ctx,
         surface,
@@ -4391,6 +4505,7 @@ function paintProjected(
         opacity,
         bound,
         tolerance,
+        ink,
       );
     } finally {
       surface.destroy?.();
@@ -4460,6 +4575,10 @@ function projectionTimes(a: Projection, b: Projection): Projection {
  *  crosses from one tile to the next can be off by where it does. */
 const TILE_ERROR = 0.25;
 
+/** What a transform's arithmetic is off by, and nothing drawn shows, in
+ *  pixels. */
+const HAIR = 1e-4;
+
 /** A tile no wider and no taller than this is not cut again, whatever its
  *  matrix is off by, and past this many tiles none is: only near the
  *  horizon, where a pixel of the device is a field of the surface's. */
@@ -4492,17 +4611,24 @@ function drawProjected(
   opacity: number,
   bound: Rect | null,
   tolerance: number,
+  /** What the box draws, which the surface may be a pixel larger than, or no
+   *  more than a part of. */
+  all: Rect,
 ): void {
+  // no more of it than is on the surface: tiles cut from all of a box far
+  // larger than the window were others than the same picture's in a small one
+  const ink = meet(all, { x: x0, y: y0, width, height });
+  if (!ink) return;
   // where the part of it in front of the viewer lands
   let X0 = Infinity;
   let Y0 = Infinity;
   let X1 = -Infinity;
   let Y1 = -Infinity;
   for (const [x, y] of inFront(p, [
-    [x0, y0],
-    [x0 + width, y0],
-    [x0 + width, y0 + height],
-    [x0, y0 + height],
+    [ink.x, ink.y],
+    [ink.x + ink.width, ink.y],
+    [ink.x + ink.width, ink.y + ink.height],
+    [ink.x, ink.y + ink.height],
   ])) {
     const to = project(p, x, y);
     if (!to) continue;
@@ -4511,10 +4637,12 @@ function drawProjected(
     X1 = Math.max(X1, to[0]);
     Y1 = Math.max(Y1, to[1]);
   }
-  X0 = Math.max(Math.floor(X0), -FIXED_LIMIT);
-  Y0 = Math.max(Math.floor(Y0), -FIXED_LIMIT);
-  X1 = Math.min(Math.ceil(X1), FIXED_LIMIT);
-  Y1 = Math.min(Math.ceil(Y1), FIXED_LIMIT);
+  // on the pixel an edge is a hair from: two transforms that come to the same
+  // are that far apart, and with a pixel more to cut one had other tiles
+  X0 = Math.max(Math.floor(X0 + HAIR), -FIXED_LIMIT);
+  Y0 = Math.max(Math.floor(Y0 + HAIR), -FIXED_LIMIT);
+  X1 = Math.min(Math.ceil(X1 - HAIR), FIXED_LIMIT);
+  Y1 = Math.min(Math.ceil(Y1 - HAIR), FIXED_LIMIT);
   // The tiles are cut from all of it, whatever the bound, and those the
   // bound misses are passed over before they are cut again: a paint of part
   // of the box draws the very tiles a paint of all of it does there. Cut
@@ -12646,9 +12774,10 @@ function paintPositioned(
  * of the box it is in, and the furthest from the viewer first
  * (`depth3d`), the paint order where two are as far. Each paints what it
  * holds but the boxes the context sorts, which it leaves out where they
- * stand (`PaintOptions.hoisted`). The depth is of each box's centre, where
- * a browser splits planes that cross each other: two that cross are drawn
- * one over the other.
+ * stand (`PaintOptions.hoisted`). The depth is of each box's centre, and
+ * where that puts two the wrong way round, or they cross, the planes are
+ * sorted for themselves and one that crosses another is painted a piece at a
+ * time (`paintOrder`).
  */
 function paint3d(ctx: PaintContext, root: Box, options: PaintOptions): void {
   const { hoisted, order } = planesOf(root);
@@ -12658,38 +12787,199 @@ function paint3d(ctx: PaintContext, root: Box, options: PaintOptions): void {
     return;
   }
   const within: PaintOptions = { ...options, hoisted };
-  for (const box of order) {
-    if (box === root) {
-      if (turns(root)) paintTransformed(ctx, root, within);
-      else paintBox(ctx, root, within);
+  // whole, where nothing is cut to a part
+  const cuts = canClip(ctx) && ctx.moveTo && ctx.lineTo && ctx.closePath;
+  const seen = new Set<Box>();
+  for (const { box, parts } of order) {
+    if (!parts || !cuts) {
+      if (!seen.has(box)) paintIn3d(ctx, box, root, within);
+      seen.add(box);
       continue;
     }
-    if (
-      within.lifted?.has(box) ||
-      within.captured?.has(box) ||
-      COLLAPSED_CELLS.has(box) ||
-      CLAMPED.has(box)
-    ) {
+    // A box in perspective is drawn a tile at a time, and a clip that is no
+    // rectangle is a mask as large as the window for each: it is cut on the
+    // surface it is painted on, where the line two planes cross along is a
+    // line as well.
+    const matrix = box === root ? placedMatrix(root) : placed3d(box);
+    const back =
+      matrix?.length === 9 && !box.style.filter
+        ? invertProjection(matrix)
+        : null;
+    if (back) {
+      paintIn3d(ctx, box, root, within, {
+        drawn: parts,
+        own: parts.map((part) =>
+          part.flatMap(([x, y]) => {
+            const at = project(back, x, y);
+            return at ? [at] : [];
+          }),
+        ),
+      });
       continue;
     }
-    const matrix = placed3d(box);
-    if (matrix && typeof ctx.transform !== 'function') continue;
-    // painted by the root, past the boxes it is in, so cut by what of
-    // theirs would have cut it there
-    const pushed = pushContextClips(ctx, box, root, within);
+    ctx.save();
+    clipToParts(ctx, parts, options.originX, options.originY);
     try {
-      if (!matrix) paintBox(ctx, box, within);
-      else paintThrough(ctx, box, within, matrix, null);
+      paintIn3d(ctx, box, root, within);
     } finally {
-      for (let i = 0; i < pushed; i += 1) ctx.restore();
+      ctx.restore();
     }
   }
 }
 
+/** The part of a box of a 3D rendering context that is painted at once
+ *  (`paint3d`), as polygons in the document's coordinates. */
+interface PlaneCut {
+  /** Where it is drawn. */
+  drawn: readonly (readonly (readonly number[])[])[];
+  /** In the box's own plane, as it was laid out. */
+  own: readonly (readonly (readonly number[])[])[];
+}
+
+/** The whole pixels of the window the parts of a box are drawn in. */
+function partsRect(parts: PlaneCut['drawn'], options: PaintOptions): Rect {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const part of parts) {
+    for (const [x, y] of part) {
+      x0 = Math.min(x0, x);
+      y0 = Math.min(y0, y);
+      x1 = Math.max(x1, x);
+      y1 = Math.max(y1, y);
+    }
+  }
+  const x = Math.floor(x0 + options.originX) - 1;
+  const y = Math.floor(y0 + options.originY) - 1;
+  return {
+    x,
+    y,
+    width: Math.ceil(x1 + options.originX) + 1 - x,
+    height: Math.ceil(y1 + options.originY) + 1 - y,
+  };
+}
+
+function clipToParts(
+  ctx: PaintContext,
+  parts: PlaneCut['own'],
+  dx: number,
+  dy: number,
+): void {
+  ctx.beginPath!();
+  for (const part of parts) {
+    part.forEach(([x, y], i) => {
+      if (i) ctx.lineTo!(x + dx, y + dy);
+      else ctx.moveTo!(x + dx, y + dy);
+    });
+    if (part.length) ctx.closePath!();
+  }
+  ctx.clip!();
+}
+
+/** One of the boxes a 3D rendering context sorts, or its root, painted
+ *  where it is in the order (`paint3d`). */
+function paintIn3d(
+  ctx: PaintContext,
+  box: Box,
+  root: Box,
+  within: PaintOptions,
+  cut: PlaneCut | null = null,
+): void {
+  if (box === root) {
+    if (turns(root)) paintTransformed(ctx, root, within, cut);
+    else paintBox(ctx, root, within);
+    return;
+  }
+  if (
+    within.lifted?.has(box) ||
+    within.captured?.has(box) ||
+    COLLAPSED_CELLS.has(box) ||
+    CLAMPED.has(box)
+  ) {
+    return;
+  }
+  const matrix = placed3d(box);
+  if (matrix && typeof ctx.transform !== 'function') return;
+  // painted by the root, past the boxes it is in, so cut by what of
+  // theirs would have cut it there
+  const pushed = pushContextClips(ctx, box, root, within);
+  try {
+    if (!matrix) paintBox(ctx, box, within);
+    else paintThrough(ctx, box, within, matrix, null, box, cut);
+  } finally {
+    for (let i = 0; i < pushed; i += 1) ctx.restore();
+  }
+}
+
+/** Where a box of a 3D rendering context draws, for the order it is painted
+ *  in (`paintOrder`): the corners of its border box where it draws one, and
+ *  of what it holds in its own plane, through all it is drawn through. Null
+ *  where it draws nothing there, as the box around a cube's faces does. */
+function planeOf(box: Box, hoisted: ReadonlySet<Box>): Plane | null {
+  const ink = backHidden(box) ? null : planeInk(box, hoisted);
+  if (!ink) return null;
+  const m = drawn4(box);
+  const corners = (r: Rect): Corner[] =>
+    [
+      [r.x, r.y],
+      [r.x + r.width, r.y],
+      [r.x + r.width, r.y + r.height],
+      [r.x, r.y + r.height],
+    ].map(([x, y]) => [
+      m[0] * x + m[4] * y + m[12],
+      m[1] * x + m[5] * y + m[13],
+      m[2] * x + m[6] * y + m[14],
+      m[3] * x + m[7] * y + m[15],
+    ]);
+  return { corners: corners(ink), reach: corners(union(ink, ownBounds(box))) };
+}
+
+function planeInk(box: Box, hoisted: ReadonlySet<Box>): Rect | null {
+  if (box.style.opacity <= 0) return null;
+  const style = box.style;
+  let ink: Rect | null =
+    !hidden(box) &&
+    (drawsOwn(box) ||
+      box.kind === 'replaced' ||
+      !!box.marker ||
+      style.boxShadow !== null ||
+      style.backdropFilter !== null ||
+      (style.outlineStyle !== 'none' && style.outlineWidth > 0) ||
+      (box.lines?.length ?? 0) > 0)
+      ? { x: box.x, y: box.y, width: box.width, height: box.height }
+      : null;
+  for (const child of box.children) {
+    if (hoisted.has(child) || child.topLayer || drawsNothing(child)) continue;
+    // one that hands the context on holds boxes that are sorted for
+    // themselves, which its bounds take in
+    const own =
+      preserves3d(child) && !placedMatrix(child)
+        ? planeInk(child, hoisted)
+        : child.boundsWidth > 0 && child.boundsHeight > 0
+          ? {
+              x: child.boundsX,
+              y: child.boundsY,
+              width: child.boundsWidth,
+              height: child.boundsHeight,
+            }
+          : null;
+    if (own) ink = ink ? union(ink, own) : own;
+  }
+  return ink;
+}
+
+/** A box of a 3D rendering context where it is in the order its root paints,
+ *  and the part of it that is: all of it where `parts` is null. */
+interface PlacedPlane {
+  box: Box;
+  parts: Piece['parts'];
+}
+
 /** The boxes the root of a 3D rendering context paints apart from where
  *  they stand, and those with the root itself in the order it paints them,
- *  the furthest first. */
-function planesOf(root: Box): { hoisted: Set<Box>; order: Box[] } {
+ *  the furthest first, one that crosses another a piece at a time. */
+function planesOf(root: Box): { hoisted: Set<Box>; order: PlacedPlane[] } {
   const items: Box[] = [root];
   const hoisted = new Set<Box>();
   const gather = (context: Box) => {
@@ -12708,13 +12998,20 @@ function planesOf(root: Box): { hoisted: Set<Box>; order: Box[] } {
     }
   };
   gather(root);
-  if (!hoisted.size) return { hoisted, order: items };
+  if (!hoisted.size) return { hoisted, order: [{ box: root, parts: null }] };
   const depth = new Map<Box, number>();
   for (const box of items) depth.set(box, depth3d(box));
-  const order = items
+  const byDepth = items
     .map((box, i) => ({ box, i }))
     .sort((a, b) => depth.get(a.box)! - depth.get(b.box)! || a.i - b.i)
-    .map(({ box }) => box);
+    .map(({ i }) => i);
+  const pieces = paintOrder(
+    items.map((box) => planeOf(box, hoisted)),
+    byDepth,
+  );
+  const order = pieces
+    ? pieces.map(({ index, parts }) => ({ box: items[index], parts }))
+    : byDepth.map((i) => ({ box: items[i], parts: null }));
   return { hoisted, order };
 }
 
@@ -12739,7 +13036,7 @@ export function planesAround(
   }
   if (!root) return null;
   const { order, hoisted: under } = planesOf(root);
-  const from = order.indexOf(plane ?? root);
+  const from = order.findIndex(({ box: at }) => at === (plane ?? root));
   if (plane) under.delete(plane);
   if (from < 0) return null;
   const drawn = (of: Box, r: Rect): Rect => {
@@ -12747,8 +13044,8 @@ export function planesAround(
     return matrix ? mapRect(matrix, r.x, r.y, r.width, r.height) : r;
   };
   const shown = drawn(plane ?? root, box);
-  const covered = order.slice(from + 1).some((nearer) => {
-    if (drawsNothing(nearer)) return false;
+  const covered = order.slice(from + 1).some(({ box: nearer }) => {
+    if (nearer === (plane ?? root) || drawsNothing(nearer)) return false;
     const over = drawn(nearer, ownBounds(nearer));
     return (
       over.x + 1 < shown.x + shown.width &&
@@ -12800,7 +13097,8 @@ function pushContextClips(
           ctx.save();
           pushed += 1;
           ctx.transform!(...through);
-          if (pushEdgeClip(ctx, clipEdge(at, options))) pushed += 1;
+          const { on } = snappedCorner(at, at, options);
+          if (pushEdgeClip(ctx, clipEdge(at, on))) pushed += 1;
           ctx.transform!(...back);
         }
       }
@@ -12814,18 +13112,15 @@ function pushContextClips(
  *  coordinates, about its corner snapped to the pixel grid, as
  *  `paintThrough` draws it. */
 function throughOf(box: Box, options: PaintOptions, matrix: Matrix): Matrix {
-  const left = box.x + options.originX;
-  const top = box.y + options.originY;
-  const ox = options.originX + Math.round(left) - left;
-  const oy = options.originY + Math.round(top) - top;
+  const { ox, oy, dx, dy } = snappedCorner(box, box, options);
   const [a, b, c, d] = matrix;
   return [
     a,
     b,
     c,
     d,
-    matrix[4] + ox - (a * ox + c * oy),
-    matrix[5] + oy - (b * ox + d * oy),
+    matrix[4] + ox + dx - (a * ox + c * oy),
+    matrix[5] + oy + dy - (b * ox + d * oy),
   ];
 }
 
