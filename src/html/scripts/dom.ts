@@ -616,6 +616,7 @@ export function installDom(
     'shadowHost',
     'shadowFlags',
     'assignedSlot',
+    'unslotted',
     'assignedNodes',
     'shadowMode',
     'shadowDelegates',
@@ -42169,6 +42170,36 @@ export function installDom(
   ]) {
     Object.defineProperty(Document.prototype, name, { enumerable: true });
   }
+  // operations as Web IDL has them: enumerable, held to what they are called
+  // on and then to how many arguments (3.7.7)
+  for (const [Interface, name, n] of [
+    [Document, 'getSelection', 0],
+    [Element, 'setPointerCapture', 1],
+    [Element, 'releasePointerCapture', 1],
+    [Element, 'hasPointerCapture', 1],
+  ] as [Any, string, number][]) {
+    const own = Interface.prototype[name];
+    const value = {
+      [name](this: Any, ...args: Any[]): Any {
+        if (!(this instanceof Interface)) {
+          throw new TypeError(
+            `Failed to execute '${name}' on '${Interface.name}': Illegal invocation`,
+          );
+        }
+        if (args.length < n) {
+          throw new TypeError(
+            `Failed to execute '${name}' on '${Interface.name}': ${n} argument required, but only 0 present.`,
+          );
+        }
+        return reflectApply(own, this, args);
+      },
+    }[name];
+    Object.defineProperty(value, 'length', { value: n });
+    Object.defineProperty(Interface.prototype, name, {
+      value,
+      enumerable: true,
+    });
+  }
   Object.defineProperty(Element.prototype, 'requestPointerLock', {
     enumerable: true,
   });
@@ -67639,6 +67670,11 @@ export function installDom(
       this._set(here, false, null, true);
     }
     removeRange(range: Any): void {
+      if (!(range instanceof Range) && !range?.startContainer) {
+        throw new TypeError(
+          "Failed to execute 'removeRange' on 'Selection': parameter 1 is not of type 'Range'.",
+        );
+      }
       if (range !== this._range) {
         throw new DOMException('The range is not selected.', 'NotFoundError');
       }
@@ -67733,6 +67769,8 @@ export function installDom(
     containsNode(node: Any, partly: Any = false): boolean {
       const r = this._range;
       if (!r || node.getRootNode() !== this._doc) return false;
+      // what no slot takes is nowhere in what is drawn, and selected nowhere
+      if (call('unslotted', idOf(node)) === true) return false;
       if (partly) return r.intersectsNode(node);
       const parent = node.parentNode;
       if (!parent) return false;

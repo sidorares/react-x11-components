@@ -11994,6 +11994,25 @@ export class DomHost {
         return null;
       },
     ],
+    // whether a node, or one it is in, is a child of a shadow host that no
+    // slot takes, and so in no flat tree
+    [
+      'unslotted',
+      function (op, a, b, c, d) {
+        let at: AnyNode | null = this._node(a) as AnyNode;
+        for (; at?.parent; at = at.parent as AnyNode) {
+          const { parent } = at;
+          if (
+            isElement(parent as AnyNode) &&
+            shadowRootOf(parent as Element) &&
+            !assignedSlot(at as ChildNode)
+          ) {
+            return true;
+          }
+        }
+        return false;
+      },
+    ],
     // the slot a node is assigned to (DOM 4.2.2.3), where its tree is
     // open, or whatever its tree where the flat tree is asked for
     [
