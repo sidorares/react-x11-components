@@ -78,8 +78,13 @@ scripted(
         return new Promise(function (done) {
           l.onload = function () { done('load'); };
           l.onerror = function () { done('error'); };
-          setTimeout(function () { done('none'); }, 300);
         });
+      }
+      // what is told nothing, by the time a prefetch made after it is
+      function toldBefore(l, after) {
+        return Promise.race([told(l), told(prefetch(after)).then(function () {
+          return new Promise(function (done) { setTimeout(done, 0, 'none'); });
+        })]);
       }
       function prefetch(href) {
         var l = document.createElement('link');
@@ -90,14 +95,14 @@ scripted(
       }
       (async function () {
         var out = [];
-        out.push(await told(prefetch('https://example.com\u0000mozilla.org')));
+        out.push(await toldBefore(prefetch('https://example.com\u0000mozilla.org'), '/first'));
         var l = prefetch('/a');
         out.push(await told(l));
         l.href = '/b';
         out.push(await told(l));
         l.href = '/b';
         l.title = 'the same';
-        out.push(await told(l));
+        out.push(await toldBefore(l, '/last'));
         console.log('out ' + out.join('|'));
       })();
     </script>`,
@@ -105,7 +110,7 @@ scripted(
     assert.equal(await page.until('out'), 'none|load|load|none');
     assert.deepEqual(
       page.sent.map((r) => r.url),
-      ['https://example.test/a', 'https://example.test/b'],
+      ['first', 'a', 'b', 'last'].map((p) => `https://example.test/${p}`),
     );
     const headers = new Map(page.sent[0].headers);
     assert.equal(

@@ -548,9 +548,10 @@ test('what a frame’s document asks for is an entry of its own and none of its 
     '<link rel=stylesheet href="s.css"><link rel=preload as=script href="p.js">' +
     '<body><img src="i.png"><script src="a.js"></script>' +
     '<script>onload = function () {' +
-    "var s = document.createElement('script'); s.src = 'p.js'; s.onload = function () { setTimeout(function () {" +
+    "var s = document.createElement('script'); s.src = 'p.js'; s.onload = function look() {" +
     "var of = function (w) { return w.performance.getEntriesByType('resource').map(function (e) { return e.initiatorType + ':' + e.name.split('/').pop() }).sort().join(',') };" +
-    "console.log('own:' + of(window) + ' page:' + of(parent)) }, 20) }; document.body.append(s) }</script>";
+    "if (of(window).split(',').length < 4 || !of(parent)) return setTimeout(look, 5);" +
+    "console.log('own:' + of(window) + ' page:' + of(parent)) }; document.body.append(s) }</script>";
   const asked: string[] = [];
   const doc = await hosted(
     '<iframe src="f.html"></iframe>',

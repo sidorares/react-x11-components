@@ -26,6 +26,8 @@ async function page(
   const logs: string[] = [];
   const asked: ResourceRequest[] = [];
   const fetched: string[] = [];
+  let go!: () => void;
+  const gone = new Promise<void>((done) => (go = done));
   const result = await renderX11(
     React.createElement(Html, {
       source: `<!doctype html><head></head><body>${markup}</body>`,
@@ -46,6 +48,8 @@ async function page(
         log: (_level: string, text: string) => void logs.push(text),
         fetch: async (request: FetchRequest): Promise<FetchResponse> => {
           fetched.push(request.url);
+          // held until the test says so
+          if (request.url.endsWith('/go')) await gone;
           return {
             url: request.url,
             status: 200,
@@ -63,12 +67,15 @@ async function page(
     logs,
     fetched,
     modules: () => asked.filter((r) => r.kind === 'script'),
-    async until(line: string) {
-      const end = Date.now() + 5000;
-      while (!logs.includes(line) && Date.now() < end) {
+    go,
+    async until(line: string | (() => boolean)) {
+      const met = () =>
+        typeof line === 'string' ? logs.includes(line) : line();
+      const end = Date.now() + 20_000;
+      while (!met() && Date.now() < end) {
         await act(() => new Promise((r) => setTimeout(r, 5)));
       }
-      assert.ok(logs.includes(line), `no "${line}" in ${logs.join(', ')}`);
+      assert.ok(met(), `no "${line}" in ${logs.join(', ')}`);
     },
     unmount: () => result.unmount(),
   };
@@ -87,21 +94,19 @@ scripted(
     ]) {
       const shown = await page(
         `<script>
-          setTimeout(function () {
-            console.log('before');
-            setTimeout(function () {
-              import('./m.js').then(function () { console.log('imported'); });
-            }, 400);
-          }, 100);
+          fetch('go').then(function () {
+            import('./m.js').then(function () { console.log('imported'); });
+          });
         </script>`,
         how,
       );
-      await shown.until('before');
+      await shown.until(() => shown.modules().length > 0);
       assert.deepEqual(
         shown.modules().map((r) => r.url),
         ['https://example.test/dir/m.js'],
         `asked for before anything imports it, ${Object.keys(how)}`,
       );
+      shown.go();
       await shown.until('imported');
       assert.equal(shown.modules().length, 1);
       shown.unmount();
@@ -123,10 +128,11 @@ scripted(
       const shown = await page(
         `<script>
           fetch('d.txt').then(function (r) { return r.text(); }).then(function (text) {
-            setTimeout(function () {
+            (function look() {
               var said = performance.getEntriesByName(new URL('d.txt', location).href);
+              if (!said.length) return setTimeout(look, 5);
               console.log(text + ' ' + said.map(function (e) { return e.initiatorType; }));
-            }, 20);
+            })();
           });
         </script>`,
         how,

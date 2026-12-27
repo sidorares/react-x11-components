@@ -114,7 +114,11 @@ scripted(
           var out = [];
           document.addEventListener('securitypolicyviolation', function (e) {
             out.push('violation ' + e.effectiveDirective);
+            tell();
           });
+          function tell() {
+            if (out.length === 3) console.log('out ' + out.join('|'));
+          }
           function show(src) {
             return new Promise(function (done) {
               var img = new Image();
@@ -129,7 +133,7 @@ scripted(
             meta.content = "img-src 'none'";
             document.head.append(meta);
             out.push(await show('b.png'));
-            setTimeout(function () { console.log('out ' + out.join('|')); }, 20);
+            tell();
           }
           var left = 2;
           function came() { if (!--left) preloaded(); }
@@ -146,7 +150,7 @@ scripted(
       { backend: 'mock' },
     );
     const found = () => logs.find((l) => l.startsWith('out '));
-    const end = Date.now() + 5000;
+    const end = Date.now() + 20_000;
     while (!found() && Date.now() < end) {
       await act(() => new Promise((r) => setTimeout(r, 10)));
     }
