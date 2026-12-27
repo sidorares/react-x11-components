@@ -186,8 +186,9 @@ export interface SanitizeSeams {
  * attributes it does not allow, and has its template contents, its shadow
  * root and its children sanitized in turn. A comment goes unless comments
  * are kept, and a processing instruction unless its target is. The list
- * that comes back is what is left, in order; text either side of a replaced
- * element is not joined.
+ * that comes back is what is left, in order, with text either side of what
+ * went joined: HTML sanitizes as it parses, and a character goes into the
+ * text already before it (13.2.6.1, "insert a character").
  */
 export function sanitizeNodes(
   nodes: readonly ChildNode[],
@@ -195,9 +196,14 @@ export function sanitizeNodes(
   seams: SanitizeSeams = {},
 ): ChildNode[] {
   const out: ChildNode[] = [];
+  const text = (node: Text): void => {
+    const last = out[out.length - 1];
+    if (last instanceof Text) last.data += node.data;
+    else out.push(node);
+  };
   for (const node of nodes) {
     if (node instanceof Text) {
-      out.push(node);
+      text(node);
       continue;
     }
     if (node.type === 'comment') {
@@ -226,7 +232,10 @@ export function sanitizeNodes(
     if (action === 'replace') {
       const kids = node.children.slice();
       setChildren(node, []);
-      out.push(...kids);
+      for (const kid of kids) {
+        if (kid instanceof Text) text(kid);
+        else out.push(kid);
+      }
       continue;
     }
     for (const key of Object.keys(node.attribs)) {
