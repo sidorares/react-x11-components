@@ -1751,6 +1751,58 @@ test('a frame taken out and held by nothing keeps nothing of its realm', async (
   assert.equal(kept.deref() ? 'held' : 'gone', 'gone', logs.join('\n'));
 });
 
+test('the frames a page takes out are collected at the next collection, whatever they ran', async () => {
+  // what V8 keeps in its compilation cache it keeps across collections, and
+  // Node keeps each script's and module's `import()` callback, and a module's
+  // object, for as long: that held the realm of every frame a page ever took
+  // out, and Speedometer's later iterations spent most of their time
+  // collecting around them
+  v8.setFlagsFromString('--expose-gc');
+  const gc = vm.runInNewContext('gc') as () => void;
+  const realms = () => v8.getHeapStatistics().number_of_native_contexts;
+  gc();
+  const before = realms();
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><div id="d"></div><script>' +
+      'var pages = ["c.html", "m.html", "w.html"], n = 0;' +
+      'function next() {' +
+      '  if (n === 18) { document.getElementById("out").textContent = "done"; return; }' +
+      '  var f = document.createElement("iframe");' +
+      '  f.onload = function () {' +
+      '    setTimeout(function () { f.remove(); next(); }, 50);' +
+      '  };' +
+      '  f.src = pages[n++ % 3];' +
+      '  document.getElementById("d").appendChild(f);' +
+      '}' +
+      'next();' +
+      '</script>',
+    {
+      'c.html':
+        '<script>var kept = 1; setTimeout(function () {}, 1e6);</script>',
+      'm.html': '<script type="module">window.kept = 1;</script>',
+      // a worklet's scope, a context with a callback of its own, whose
+      // module, served as no script, does not come
+      'w.html':
+        '<script>new OfflineAudioContext(1, 128, 44100).audioWorklet' +
+        '.addModule("w.js");</script>',
+      'w.js': '',
+    },
+  );
+  const out = () => text('page', 'out');
+  assert.equal(
+    await until(out, (t) => t === 'done', 20_000),
+    'done',
+    logs.join('\n'),
+  );
+  for (let i = 0; i < 2; i++) {
+    await settle(20);
+    gc();
+  }
+  // the page's own realm and the watchdog's, and none of the frames'
+  const left = realms() - before;
+  assert.ok(left < 5, `${left} realms left of the 18 frames taken out`);
+});
+
 test("a frame's initial about:blank keeps its URL once the frame goes on to another document", async () => {
   // a document's URL is its own (WPT's the-window-object/Window-document)
   const { text, logs } = await hostedFrames(
@@ -20806,8 +20858,9 @@ test('Selection.modify moves through the text the document draws, from one node 
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
     // `abc`, `XYZ` and `def` are one word: nothing in the text parts them;
-    // and after the `a` is 4 into `\n  abc`
-    'XYZ:1|XYZ:2|def ghi:3|Zdef|abc:0|abc:4',
+    // and before the `a` is 3 into `\n  abc`, past what collapses, as Chrome
+    // answers it
+    'XYZ:1|XYZ:2|def ghi:3|Zdef|abc:3|abc:4',
     doc.logs.join('\n'),
   );
 });
@@ -34091,6 +34144,39 @@ test("a frame's document its onload writes, written again before that load is du
       8000,
     ),
     '2two',
+    logs.join('\n'),
+  );
+});
+
+test("a link a frame's own realm follows is one step of the page's history, however soon the document it comes to is in", async () => {
+  // the frame's step was told to the page a task later, and an answer that
+  // came first was taken for a step of its own, where an earlier pushState
+  // had been told
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="p.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f"), before = history.length;' +
+      'f.onload = function () {' +
+      '  if (!/q\\.html$/.test(f.contentWindow.location.href)) return;' +
+      '  setTimeout(function () {' +
+      '    document.getElementById("out").textContent = before + "," + history.length;' +
+      '  }, 100);' +
+      '};' +
+      '</script>',
+    {
+      'p.html':
+        '<!doctype html><body><a href="q.html">q</a><script>history.pushState(null, "", "p2.html");' +
+        'onload = function () { setTimeout(function () { document.querySelector("a").click(); }, 100); };' +
+        '</script>',
+      'q.html': '<!doctype html><p>q</p>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    '1,3',
     logs.join('\n'),
   );
 });
