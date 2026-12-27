@@ -3785,6 +3785,7 @@ export class HtmlNetwork {
           request.quirks ? page : null,
           sniffed,
           !!request.markup,
+          !!request.cors,
         );
       });
     };
@@ -4524,13 +4525,15 @@ function answered(
  * linked resource"; Fetch 3.5, nosniff): `text/css`, or no type at all —
  * one that is no MIME type, `oops`, being none — but under `nosniff`, which
  * takes only `text/css`; and any type where a quirks-mode document asked
- * for a sheet of its own origin, every hop of it (`quirksPage`). A sheet
+ * for a sheet of its own origin (`quirksPage`): where it landed, for one
+ * asked for by CORS, and every hop of it for one that was not. A sheet
  * served as anything else is none: Acid3 links a page served as text/html,
  * and its heading went red.
  */
 function sheetTypeAllowed(
   fetched: Fetched,
   quirksPage: string | null,
+  cors: boolean,
 ): boolean {
   const type = MIME_TYPE.test(fetched.type) ? fetched.type : '';
   if (type === 'text/css') return true;
@@ -4538,9 +4541,8 @@ function sheetTypeAllowed(
   if (!type) return true;
   if (!quirksPage) return false;
   const origin = originOf(quirksPage);
-  return [...(fetched.through ?? []), fetched.url].every(
-    (url) => originOf(url) === origin,
-  );
+  const way = cors ? [fetched.url] : [...(fetched.through ?? []), fetched.url];
+  return way.every((url) => originOf(url) === origin);
 }
 
 /** A MIME type's essence, as `contentType` lowercases it (MIME Sniffing,
@@ -4643,9 +4645,11 @@ export function resourceResult(
   /** Whether markup is read as a document whatever its type says, as the
    *  one a `<use>` names an element of is (`ResourceRequest.markup`). */
   markup = false,
+  /** Whether it was asked for by CORS. */
+  cors = false,
 ): ResourceResult | null {
   if (kind === 'stylesheet') {
-    if (!sheetTypeAllowed(fetched, quirksPage)) return null;
+    if (!sheetTypeAllowed(fetched, quirksPage, cors)) return null;
     return {
       kind: 'stylesheet',
       bytes: fetched.bytes,

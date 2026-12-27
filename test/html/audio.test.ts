@@ -249,6 +249,15 @@ scriptedTest(
     await act(() => player.state(true));
     await act(() => player.time(4.5));
     assert.equal(await now(), '9.72/4.5/false', 'the time the player said');
+    // what it plays is in its lists once its metadata is
+    await doc.exec(
+      'document.getElementById("now").textContent = [a.audioTracks.length,' +
+        ' a.audioTracks[0].enabled, a.audioTracks.getTrackById("2") === a.audioTracks[0],' +
+        ' a.videoTracks.length, a.videoTracks.selectedIndex,' +
+        ' new Audio().audioTracks.length].join()',
+    );
+    await settle();
+    assert.equal(doc.text('now'), '1,true,true,0,-1,0');
     // a player silent for longer than it reports is waiting, and so is the
     // clock, half a second on
     await new Promise((r) => setTimeout(r, 800));

@@ -22020,6 +22020,8 @@ export function installDom(
       initial: boolean;
       /** The frame's navigable it is of (`frameNavigable`). */
       navigable: number;
+      /** What it was made with, which is none of a page's. */
+      madeWith: Set<PropertyKey>;
       setDoc: (doc: Any, fresh: boolean) => void;
     }
   >();
@@ -22834,6 +22836,7 @@ export function installDom(
       doc,
       initial,
       navigable: Number(call('frameNavigable', frame._id)),
+      madeWith,
       setDoc: (d: Any, fresh: boolean) => {
         if (fresh) {
           basedFor.doc = current;
@@ -26618,6 +26621,60 @@ export function installDom(
             how,
           ),
         this._howOf(),
+      );
+      if (
+        this._settings.colorType === 'float16' &&
+        source instanceof ImageBitmap &&
+        sw === dw &&
+        sh === dh
+      ) {
+        this._keepWide(state, bitmapOf(source), sx, sy, sw, sh, dx, dy);
+      }
+    }
+    /** An opaque bitmap with colours past sRGB, drawn at its own size on
+     *  whole pixels over what was there: a `float16` canvas holds them as they
+     *  are, where its bytes have them clipped to its gamut (`putWide`). */
+    _keepWide(
+      state: CanvasState,
+      bitmap: Any,
+      sx: number,
+      sy: number,
+      sw: number,
+      sh: number,
+      dx: number,
+      dy: number,
+    ): void {
+      const wide = bitmap.wide;
+      const st = this._state;
+      const [a, b, c, d, e, f] = this._matrix;
+      const ox = dx + e - sx;
+      const oy = dy + f - sy;
+      if (
+        !wide ||
+        a !== 1 ||
+        b !== 0 ||
+        c !== 0 ||
+        d !== 1 ||
+        ![sx, sy, sw, sh, ox, oy].every(Number.isInteger) ||
+        st.globalAlpha !== 1 ||
+        st.globalCompositeOperation !== 'source-over' ||
+        this._clipNow() ||
+        this._filterReach() ||
+        state.base
+      ) {
+        return;
+      }
+      for (let i = 3; i < wide.length; i += 4) if (wide[i] !== 255) return;
+      putWide(
+        state,
+        { data: wide, width: bitmap.width, colorSpace: 'display-p3' },
+        this._settings.colorSpace,
+        Math.max(0, sx, -ox),
+        Math.max(0, sy, -oy),
+        Math.min(bitmap.width, sx + sw, state.width - ox),
+        Math.min(bitmap.height, sy + sh, state.height - oy),
+        ox,
+        oy,
       );
     }
     // the current path, its points mapped by the transform as they are added
@@ -31732,10 +31789,10 @@ export function installDom(
       return stream;
     }
     get audioTracks(): Any {
-      return trackListOf(this, AudioTrackList);
+      return playedTracks(this, false);
     }
     get videoTracks(): Any {
-      return trackListOf(this, VideoTrackList);
+      return playedTracks(this, true);
     }
     /**
      * HTML 4.8.11.8, the play steps: a source selected where it has none
@@ -32091,8 +32148,92 @@ export function installDom(
     }
   }
   class TextTrackList extends TrackList {}
-  class AudioTrackList extends TrackList {}
-  class VideoTrackList extends TrackList {}
+  /** What a media element plays of a kind (HTML 4.8.11.10): one track of
+   *  each its container holds, once its metadata is in, which is as much as
+   *  its head is read for. */
+  const MEDIA_TRACK = Symbol('media track');
+  class MediaTrack {
+    _media: Any;
+    constructor(key?: Any, media?: Any) {
+      if (key !== MEDIA_TRACK) throw new TypeError('Illegal constructor');
+      keptBy(this, '_media', media);
+    }
+    get id(): string {
+      return this instanceof AudioTrack ? '2' : '1';
+    }
+    get kind(): string {
+      return 'main';
+    }
+    get label(): string {
+      return '';
+    }
+    get language(): string {
+      return '';
+    }
+  }
+  class AudioTrack extends MediaTrack {
+    /** Whether it is heard, which a page may turn off as `muted` does. */
+    get enabled(): boolean {
+      return !silencedMedia.has(this._media);
+    }
+    set enabled(on: Any) {
+      const media = this._media;
+      if (!!on === this.enabled) return;
+      if (on) silencedMedia.delete(media);
+      else silencedMedia.add(media);
+      call('mediaState', media._id, 'muted', !on || media.muted);
+      const list = trackListOf(media, AudioTrackList);
+      mediaTask(() => fireTrusted(list, 'change'), media);
+    }
+  }
+  class VideoTrack extends MediaTrack {
+    /** The one there is, which is what the element shows. */
+    get selected(): boolean {
+      return true;
+    }
+    set selected(_on: Any) {}
+  }
+  /** The media elements whose audio track a page turned off. */
+  const silencedMedia = new WeakSet<object>();
+  class PlayedTrackList extends TrackList {
+    override get length(): number {
+      return Object.hasOwn(this, '0') ? 1 : 0;
+    }
+    override getTrackById(id?: Any): Any {
+      const track = (this as Any)[0];
+      return track && track.id === String(id) ? track : null;
+    }
+    override [Symbol.iterator](): Iterator<Any> {
+      return Array.prototype[Symbol.iterator].call(this as Any);
+    }
+  }
+  class AudioTrackList extends PlayedTrackList {}
+  class VideoTrackList extends PlayedTrackList {
+    get selectedIndex(): number {
+      return this.length ? 0 : -1;
+    }
+  }
+  /** A list of what a media element plays, as its metadata says now. */
+  const playedTracks = (media: Any, video: boolean): Any => {
+    const list = trackListOf(media, video ? VideoTrackList : AudioTrackList);
+    const ask = askOf(media);
+    const kinds =
+      ask.ready >= 1 && !ask.stream
+        ? ask.kinds ||
+          (ask.width > 0 ? 'v' : media instanceof HTMLAudioElement ? 'a' : '')
+        : '';
+    const has = kinds.includes(video ? 'v' : 'a');
+    if (has !== Object.hasOwn(list, '0')) {
+      if (has) {
+        Object.defineProperty(list, '0', {
+          value: new (video ? VideoTrack : AudioTrack)(MEDIA_TRACK, media),
+          configurable: true,
+          enumerable: true,
+        });
+      } else delete list[0];
+    }
+    return list;
+  };
   const trackLists = new WeakMap<object, Map<Any, Any>>();
   const trackListOf = (media: Any, Kind: Any): Any => {
     let lists = trackLists.get(media);
@@ -71898,7 +72039,9 @@ export function installDom(
     HTMLEmbedElement,
     HTMLSlotElement,
     TextTrackList,
+    AudioTrack,
     AudioTrackList,
+    VideoTrack,
     VideoTrackList,
     RemotePlayback,
     HTMLBodyElement,
@@ -79839,7 +79982,10 @@ export function installDom(
       keptWindowTraps({
         get(_t, key) {
           if (key === 'postMessage') return deliverInto(global, frame, 0);
-          return Reflect.get(global, key, global);
+          // the parent's `window` and `self` are it, as here, and so are its
+          // `parent` and `top` where it is the top
+          const value = Reflect.get(global, key, global);
+          return value === global ? window : value;
         },
         set: (_t, key, value) => Reflect.set(global, key, value, global),
         has: (_t, key) => key in global,
@@ -79862,6 +80008,15 @@ export function installDom(
     parentWindow = global.__frameParent?.(frame) ?? window;
     topWindow = top === global ? window : top;
     frameElementNow = () => global.__frameElement(frame);
+    const kept = global.__frameKept?.(frame);
+    if (kept) {
+      for (const name of kept.names) {
+        const d = Object.getOwnPropertyDescriptor(kept.win, name);
+        if (d) Reflect.defineProperty(G, name, d);
+      }
+      Object.assign(windowTarget._listeners, kept.listeners);
+      Object.assign(windowTarget._handlers, kept.handlers);
+    }
     return true;
   });
   /** What this realm calls the document at the top of its frames, where it
@@ -80145,6 +80300,28 @@ export function installDom(
   // the window of the document a frame of this page's is in, for that
   // frame's `parent`, where it is no document of this realm's own but one a
   // frame shows with no realm of its own: null where it is this realm's
+  // what a page put on the window of a frame's initial `about:blank`, for the
+  // document that takes its place in a realm of its own: of this origin, it
+  // is that window (HTML 7.4.6.2, "initialize the document object"). Once,
+  // since the document after that one is another window
+  Object.defineProperty(G, '__frameKept', {
+    value: (id: number): Any => {
+      const frame = wrap(id);
+      const last = frame && keptFrameWindows.get(frame);
+      if (!last?.initial) return null;
+      if (last.navigable !== Number(call('frameNavigable', frame._id))) {
+        return null;
+      }
+      keptFrameWindows.delete(frame);
+      const target = frameTargets.get(last.doc);
+      return {
+        win: last.win,
+        names: Reflect.ownKeys(last.win).filter((k) => !last.madeWith.has(k)),
+        listeners: target?._listeners ?? {},
+        handlers: target?._handlers ?? {},
+      };
+    },
+  });
   Object.defineProperty(G, '__frameParent', {
     value: (id: Any) => {
       const doc = wrap(Number(id))?.ownerDocument;

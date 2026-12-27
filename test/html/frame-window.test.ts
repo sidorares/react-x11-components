@@ -1,0 +1,142 @@
+// A frame's window as its page and its own document see it: the window of its
+// initial `about:blank` is the first document's that takes its place (HTML
+// 7.4.6.2, "initialize the document object"), and its parent is one object
+// however it is read (HTML 7.2.3). And what a page makes in that first
+// document, which goes before any view may have drawn it.
+import { afterEach, test as nodeTest } from 'node:test';
+import assert from 'node:assert/strict';
+import React from 'react';
+import { act, cleanup, renderX11 } from 'react-x11/test';
+
+import { Html } from '../../src/html/index.js';
+import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import type { FetchRequest } from '../../src/html/scripts/host.js';
+import { FONTS, RED_PNG } from './harness.js';
+
+afterEach(cleanup);
+await preloadHtmlScripts();
+
+const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
+
+/** A page over documents served from `files`, and what it and its frames
+ *  logged once there are `lines` of it. */
+async function logged(
+  body: string,
+  lines: number,
+  files: Record<string, string> = {},
+): Promise<string[]> {
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source: `<!doctype html><body>${body}`,
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      onResource: async ({ kind }) =>
+        kind === 'image' ? { kind: 'image', bytes: RED_PNG } : null,
+      scripts: {
+        log: (_level: string, text: string) => void logs.push(text),
+        fetch: async ({ url }: FetchRequest) => ({
+          url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [['content-type', 'text/html']],
+          body: files[new URL(url).pathname] ?? '',
+        }),
+      },
+    }),
+    FONTS ? { width: 400, height: 300, fonts: FONTS } : { backend: 'mock' },
+  );
+  const end = Date.now() + 15000;
+  while (logs.length < lines && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  return logs.map((l) => l.replace(/^(?:\[frame [^\]]*\] )+/, ''));
+}
+
+test('a frame’s parent is one object, its own window and parent among its members', async () => {
+  // WPT's same_origin_parentage
+  assert.deepEqual(
+    await logged('<iframe src="/child.html"></iframe>', 2, {
+      '/child.html':
+        '<iframe src="/grandchild.html"></iframe><script>console.log("child", ' +
+        'parent !== window, parent.parent === parent, parent.self === parent, top === parent)</script>',
+      '/grandchild.html':
+        '<script>console.log("grandchild", parent !== window, ' +
+        'parent.parent !== parent, parent.window === parent, top === parent.parent)</script>',
+    }),
+    ['child true true true true', 'grandchild true true true true'],
+  );
+});
+
+test('what a page puts on a frame’s window before its document comes is there for that document’s scripts, once', async () => {
+  // WPT's resource-selection-source-media-env-change sets what the frame's
+  // script calls straight after the frame goes in
+  assert.deepEqual(
+    await logged(
+      '<iframe src="/one.html"></iframe><script>var w = window[0];' +
+        'w.told = function (x) { console.log("told", x); };' +
+        'w.addEventListener("ping", function () { console.log("ping"); });' +
+        'w.onpong = 1; w.onmessage = function (e) { console.log(e.data); };' +
+        '</script>',
+      4,
+      {
+        '/one.html':
+          '<script>told(typeof told); dispatchEvent(new Event("ping"));' +
+          'postMessage("message", "*");' +
+          'onmessage = (function (was) { return function (e) { was(e); location.href = "/two.html"; }; })(onmessage);</script>',
+        '/two.html': '<script>console.log("two", typeof told)</script>',
+      },
+    ),
+    ['told function', 'ping', 'message', 'two undefined'],
+  );
+});
+
+test('an image a page makes in a frame’s first document loads, though the frame’s own document takes that one’s place', async () => {
+  // WPT's image-decode-iframe
+  assert.deepEqual(
+    await logged(
+      '<iframe id="f" srcdoc="x"></iframe><script>' +
+        'var img = f.contentDocument.createElement("img"); img.src = "/a.png";' +
+        'img.onload = function () { console.log("load"); f.remove();' +
+        '  img.decode().then(null, function (e) { console.log(e.name); }); };' +
+        '</script>',
+      2,
+    ),
+    ['load', 'EncodingError'],
+  );
+});
+
+test('an embed that shows a drawing is its size when it hears load, and an object of a javascript: URL hears error', async () => {
+  // WPT's embed-change-src-2 and object-allowed-schemas
+  assert.deepEqual(
+    await logged(
+      '<script>var e = document.body.appendChild(document.createElement("embed"));' +
+        'e.onload = function () { console.log(e.getBoundingClientRect().width);' +
+        '  var o = document.createElement("object");' +
+        '  o.onload = o.onerror = function (ev) { console.log(ev.type); };' +
+        '  o.data = "javascript:1"; document.body.append(o); };' +
+        `e.src = 'data:image/svg+xml,<svg height="100" width="100" xmlns="http://www.w3.org/2000/svg"/>';` +
+        '</script>',
+      2,
+    ),
+    ['100', 'error'],
+  );
+});
+
+test('an option of a drop-down in a frame no view has drawn takes no focus', async () => {
+  // WPT's canvas-descendants-focusability-006
+  assert.deepEqual(
+    await logged(
+      '<iframe id="o" sandbox="allow-same-origin" srcdoc="<canvas><iframe id=n></iframe></canvas>"></iframe><script>' +
+        'o.onload = function () { o.onload = null; var n = o.contentDocument.getElementById("n");' +
+        '  n.onload = function () { var d = n.contentDocument; ["x", "y"].forEach(function (id) {' +
+        '    var e = d.getElementById(id); e.focus(); console.log(id, d.activeElement === e); }); };' +
+        '  n.srcdoc = "<select><option id=x tabindex=-1></option></select><div id=y tabindex=-1></div>"; };' +
+        '</script>',
+      2,
+    ),
+    ['x false', 'y true'],
+  );
+});

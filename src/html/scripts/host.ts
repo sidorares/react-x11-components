@@ -1536,6 +1536,9 @@ export interface HandleInternals {
     height: number;
     data: Uint8Array;
   } | null> | null;
+  /** Told once the image an element shows is in or has failed
+   *  (`HtmlViewNode.imageCame`). */
+  imageCame(element: Element, run: () => void): void;
   /** What a page reads of an `<img>`: `complete` and its kin
    *  (`HtmlViewNode.imageState`). */
   imageState(element: Element): {
@@ -2413,6 +2416,13 @@ type HostUrlPattern = {
 type HostUrlPatternClass = new (...args: unknown[]) => HostUrlPattern;
 
 /** The elements that hold a document of their own: a frame's. */
+/** Whether an element is in a document's tree, its shadow trees aside. */
+function connectedIn(el: Element, doc: Document): boolean {
+  let at: AnyNode | null = el;
+  while (at.parent) at = at.parent as AnyNode;
+  return at === (doc as AnyNode);
+}
+
 const FRAME_TAGS = new Set(['iframe', 'frame', 'object', 'embed']);
 
 /** Where each frame of a document a step came back to was as it was left
@@ -5184,6 +5194,9 @@ export class DomShared {
    *  window's events are dispatched, for a frame's document with no realm
    *  of its own the realm of the document its frame is in. */
   readonly runs = new WeakMap<Document, DomHost>();
+  /** The images a page moved to a document another realm runs, by the
+   *  realm that moved each (`DomHost.imageCameElsewhere`). */
+  readonly imagesFrom = new WeakMap<Element, DomHost>();
 
   /** Each `<canvas>`'s pixels, whichever realm's script drew them, and who
    *  is told as they change. */
@@ -8029,6 +8042,9 @@ export class DomHost {
     }, 0);
   }
 
+  /** The `javascript:` address each `<object>` was refused, told once. */
+  private _objectsRefused = new WeakMap<Element, string>();
+
   /** What an `<object>` no outcome was noted for represents now: one that
    *  is loading is deciding, one that holds a document what it names, and
    *  any other its fallback. */
@@ -9572,7 +9588,11 @@ export class DomHost {
     if (!visible) return true;
     // a frame's document no view draws yet has no boxes to ask about
     const doc = this._ownerOf(el);
-    if (doc !== this.document && !this._s.drawn.has(doc)) return true;
+    // but an option of a drop-down has none while its picker is shut
+    if (doc !== this.document && !this._s.drawn.has(doc)) {
+      const select = tagOf(el) === 'option' ? selectOf(el) : null;
+      return !select || !isDropDown(select) || isPickerOpen(select);
+    }
     const asks = { opacity: false, visibility: false };
     if (visible(el, asks) || tagOf(el) === 'area') return true;
     const between: Element[] = [el];
@@ -9704,7 +9724,14 @@ export class DomHost {
     else this._owners.set(node, doc);
     // an `<img>` whose node document changed updates its image data again
     // (HTML 4.8.4.3.8's relevant mutations), now the new document's to load
-    if (old !== doc) this._imagesMade([node]);
+    if (old !== doc) {
+      // one that goes to a document another realm runs is loaded by that
+      // document's view, which tells its own realm: this one's wrapper of
+      // it has the listeners a page here put on it (`imageCameElsewhere`)
+      const there = this._s.runs.get(doc);
+      if (there && there !== this) there._imagesTaken(node, this);
+      this._imagesMade([node]);
+    }
   }
 
   /** A copy of a node, its document's (DOM 4.5, "clone"). */
@@ -18584,6 +18611,7 @@ export class DomHost {
             "A node of another origin's is none of this document's.",
           );
         }
+        if (handed.host !== this) this._imagesTaken(handed.node, handed.host);
         return this.idOf(handed.node);
       },
     ],
@@ -21369,13 +21397,33 @@ export class DomHost {
   private _imageDrawn(el: Element): Partial<HandleInternals> | null {
     if (this._inTemplate(el)) return null;
     const owner = this._ownerOf(el);
-    return (
-      ((owner === this.document
-        ? this._seams.handle
-        : this._s.drawn.get(owner)) as Partial<HandleInternals> | undefined) ??
-      null
-    );
+    const handle = this._seams.handle as Partial<HandleInternals> | undefined;
+    if (owner === this.document) return handle ?? null;
+    // one a page made in a frame's first `about:blank`, or in a document no
+    // view draws yet, and put nowhere is the page's own view's to load: that
+    // document goes as the frame's own comes, and its view with it, and the
+    // image was told nothing
+    const apart = !connectedIn(el, owner);
+    if (apart && (this._imagesApart.has(el) || this._initialBlank.has(owner))) {
+      this._imagesApart.add(el);
+      return handle ?? null;
+    }
+    const drawn = this._s.drawn.get(owner) as
+      Partial<HandleInternals> | undefined;
+    if (drawn) return drawn;
+    if (
+      apart &&
+      [...this._s.frameList].some((frame) => this._frames.get(frame) === owner)
+    ) {
+      this._imagesApart.add(el);
+      return handle ?? null;
+    }
+    return null;
   }
+
+  /** The images the page's own view loads though they are a frame's
+   *  document's (`_imageDrawn`). */
+  private _imagesApart = new WeakSet<Element>();
 
   /** The `<img>`s in what a page's script made out of the document, which
    *  `<Html>` meets in no tree it reads: `innerHTML` on an element of its
@@ -21423,6 +21471,22 @@ export class DomHost {
         : null;
     // every one, since each takes the place of the one before it
     this.entries.call('__imageUpdate', [this.idOf(el), now, pictured]);
+  }
+
+  /** A node another realm made came to this one: what its images come to is
+   *  that realm's to hear as well. */
+  private _imagesTaken(node: AnyNode, from: DomHost): void {
+    for (const el of DomUtils.findAll(isImage, [node])) {
+      this._s.imagesFrom.set(el, from);
+    }
+  }
+
+  /** An image this realm's document shows came to `outcome`: told in the
+   *  realm that put it here as well, where that is another. */
+  imageCameElsewhere(el: Element, outcome: 'load' | 'error'): void {
+    const from = this._s.imagesFrom.get(el);
+    if (!from || from === this || from._disposed) return;
+    from.entries?.call('__fire', [from.idOf(el), outcome]);
   }
 
   /** An `<img>` chose no image at all, which no event tells: what waits to
@@ -23276,7 +23340,7 @@ export class DomHost {
    *  eager goes where it was waiting to (HTML 2.5.7, its attribute change
    *  steps). */
   private _lazyLoadingChanged(frame: Element): void {
-    if (frame.name === 'img') {
+    if (frame.name === 'img' || frame.name === 'video') {
       this._imageDrawn(frame)?.imageLoadingChanged?.(frame);
       return;
     }
@@ -24477,6 +24541,27 @@ export class DomHost {
     // page mounts over the frame asks for (`_waitsForView`). Owed before
     // anything hears of the document, so no view can say it is loaded first.
     const owed = !realm && this._waitsForView(frame);
+    // and a drawing an `<object>` or an `<embed>` shows as a picture is the
+    // store's image as well as this document, whose arrival sizes its box:
+    // told before it, a page read the size of one with nothing in it from
+    // its `load` (WPT's embed-change-src-2)
+    if (
+      !realm &&
+      type === 'image/svg+xml' &&
+      (frame.name === 'object' || frame.name === 'embed') &&
+      !drawnAsDocument(doc)
+    ) {
+      const told = loaded;
+      loaded = () => {
+        const drawn = this._imageDrawn(frame);
+        if (!drawn?.imageCame) told();
+        else {
+          drawn.imageCame(frame, () => {
+            if (!this._disposed) told();
+          });
+        }
+      };
+    }
     if (owed) this._loadsOwed.set(doc, loaded);
     this._keepFocusIn(frame, doc);
     this._showDocument(frame, doc);
@@ -25179,7 +25264,17 @@ export class DomHost {
       frame.name === 'object' &&
       (!frame.attribs.data || /^\s*javascript:/i.test(frame.attribs.data))
     ) {
-      this._objectShown(frame, 'fallback');
+      // and hears that it failed, where one that names nothing hears
+      // nothing
+      const data = frame.attribs.data;
+      if (
+        data &&
+        this._loadsFrame(frame) &&
+        this._objectsRefused.get(frame) !== data
+      ) {
+        this._objectsRefused.set(frame, data);
+        this._objectFailed(frame);
+      } else this._objectShown(frame, 'fallback');
       return;
     }
     if (

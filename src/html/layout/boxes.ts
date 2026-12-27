@@ -6247,7 +6247,7 @@ class Builder {
     box.replaced = replaced;
     into.append(box);
     if (tag === 'video') this._media.push(box);
-    else if (replaced === 'frame') this._embedded.push(box);
+    else if (replaced === 'frame' && tag !== 'audio') this._embedded.push(box);
     if (replaced === 'svg' || focusableElement(el, tag)) {
       this._focusables.push(box);
     }
@@ -6402,7 +6402,11 @@ class Builder {
       const natural =
         tag === 'iframe'
           ? frameSizingIntrinsic(el, style, scale)
-          : { width: 300 * scale, height: 150 * scale };
+          : tag === 'audio'
+            ? // its controls, at Chrome's size (HTML 15.4.1 leaves it to the
+              // browser)
+              { width: 300 * scale, height: 54 * scale }
+            : { width: 300 * scale, height: 150 * scale };
       box.intrinsic = { ...natural, missing: 0, ratio: 0 };
       return;
     }
@@ -9203,6 +9207,8 @@ function replacedKind(el: Element, tag: string): ReplacedKind {
       return 'svg';
     case 'iframe':
     case 'video':
+    // with no controls it is not displayed at all
+    case 'audio':
     case 'embed':
     case 'canvas':
       return 'frame';

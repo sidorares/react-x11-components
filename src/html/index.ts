@@ -2217,6 +2217,10 @@ export function makeHtmlHandle(
     imagePixelsAt: (element, width, height) =>
       nodeRef.current?.imagePixelsAt(element, width, height) ?? null,
     sheetResponse: (element) => nodeRef.current?.sheetResponse(element) ?? null,
+    imageCame: (element, run) => {
+      if (nodeRef.current) nodeRef.current.imageCame(element, run);
+      else run();
+    },
     imageState: (element) =>
       nodeRef.current?.imageState(element) ?? {
         complete: true,

@@ -20,6 +20,7 @@ import type { DecodedStylesheet } from './css/decode.js';
 import { svgFromBytes } from './svg.js';
 import type { IntrinsicSize, NestedImage, SvgDrawing } from './svg.js';
 import { decodeBmp } from './bmp.js';
+import { decodeIco } from './ico.js';
 import { GifCanvas, readGif } from './gif.js';
 import {
   AnimatedImage,
@@ -1373,6 +1374,9 @@ function decodeImage(bytes: Uint8Array): ImageLike | Promise<ImageLike> | null {
     // a BMP, which the ladder reads only under Bun (`bmp.ts`)
     const bmp = decodeBmp(bytes);
     if (bmp) return makeImage(bmp);
+    // a Windows icon, the largest of its images (`ico.ts`)
+    const icon = decodeIco(bytes);
+    if (icon) return 'png' in icon ? decodeImage(icon.png) : makeImage(icon);
     if (!isPng(bytes)) return imageDecoder.decode(bytes);
     // a PNG as a browser's decoder reads it (`keyMasked`); and one the
     // ladder refuses is read again with its CRCs mended, which no browser
