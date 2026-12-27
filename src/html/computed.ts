@@ -1096,7 +1096,12 @@ function display(style: ComputedStyle): string {
     return style.display === 'list-item' ? 'flow-root list-item' : 'flow-root';
   }
   if (style.webkitBox === 'block') return '-webkit-box';
-  if (style.webkitBox === 'inline') return '-webkit-inline-box';
+  if (style.webkitBox === 'inline') {
+    // a line clamp makes it an inline block, and being floated or positioned
+    // the block kind of whichever it is
+    if (style.display === 'inline-flex') return '-webkit-inline-box';
+    return style.display === 'flex' ? '-webkit-box' : style.display;
+  }
   if (style.rubyKind === 'ruby') {
     return style.display === 'block' ? 'block ruby' : 'ruby';
   }
