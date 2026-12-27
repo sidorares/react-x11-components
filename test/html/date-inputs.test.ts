@@ -679,13 +679,14 @@ scriptTest(
         'document.getElementById("b").onclick = function () {' +
         '  s.showPicker(); s.className = "own";' +
         '  var r = [getComputedStyle(s, "::picker(select)").appearance, s.matches(":open")];' +
-        '  requestAnimationFrame(function () { setTimeout(function () {' +
-        '    r.push(s.matches(":open")); console.log("seen " + r.join(" ")); }, 100); }); };' +
+        '  requestAnimationFrame(function look() {' +
+        '    if (s.matches(":open")) return requestAnimationFrame(look);' +
+        '    console.log("seen " + r.join(" ")); }); };' +
         'console.log("ready");</script>',
     );
     await page.until('ready');
     await userEvent.click(screen.getByText('open', { exact: true }));
-    assert.strictEqual(await page.until('seen'), 'auto true false');
+    assert.strictEqual(await page.until('seen'), 'auto true');
   },
 );
 
