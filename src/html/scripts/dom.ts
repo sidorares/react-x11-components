@@ -21351,6 +21351,9 @@ export function installDom(
     // a signal its `timeout` makes aborts only while its document is fully
     // active (HTML 8.6)
     'AbortSignal',
+    // its script's too (HTML 10.2.6.3 and 10.2.6.4)
+    'Worker',
+    'SharedWorker',
   ]);
   /** The document a frame window's own constructor is making something
    *  for: what its `WebSocket` and its `EventSource` make resolves its URL
@@ -21376,6 +21379,8 @@ export function installDom(
     'Request',
     'Response',
     'AbortSignal',
+    'Worker',
+    'SharedWorker',
     'CSSStyleSheet',
   ];
   /** The static methods of a constructor in `BASED_PER_WINDOW` that parse a
