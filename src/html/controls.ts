@@ -1620,6 +1620,37 @@ function entryLine(style: ComputedStyle, fonts: FontsLike | null): number {
   return Math.max(own, normal);
 }
 
+/** The line height a single-line text field is set at, where that is more
+ *  than its own, and null where it is its own or the element is none. */
+export function usedEntryLine(
+  el: Element,
+  style: ComputedStyle,
+  fonts: FontsLike | null,
+): number | null {
+  if (tagOf(el) !== 'input') return null;
+  const type = (attr(el, 'type') ?? 'text').trim().toLowerCase();
+  if (NOT_TEXT_ENTRY.has(type)) return null;
+  const line = entryLine(style, fonts);
+  return line > fieldLine(style, fonts) ? line : null;
+}
+const NOT_TEXT_ENTRY = new Set([
+  'hidden',
+  'date',
+  'month',
+  'week',
+  'time',
+  'datetime-local',
+  'range',
+  'color',
+  'checkbox',
+  'radio',
+  'file',
+  'submit',
+  'image',
+  'reset',
+  'button',
+]);
+
 /** The text fields `field-sizing: content` sizes by what they hold: those
  *  a user types a line in (HTML 4.10.5.1), a date's and a time's being a
  *  row of segments of their own (`date-fields.ts`). */

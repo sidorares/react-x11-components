@@ -58,6 +58,7 @@ import {
   modalBlockerOf,
   topLayerOf,
   classOf,
+  BASE_SELECTS,
 } from './dom.js';
 import type { Videos } from './videos.js';
 import {
@@ -217,6 +218,7 @@ import {
   inputType,
   labeledControl,
   legendMovedIn,
+  optionElements,
   typedText,
 } from './form.js';
 import type { FieldSelection, SubmittedEntry } from './form.js';
@@ -810,6 +812,7 @@ import {
   fieldTextWidth,
   textAreaContent,
   textAreaIndexAt,
+  usedEntryLine,
 } from './controls.js';
 import {
   drawnFocusables,
@@ -820,6 +823,7 @@ import {
   isEditingHost,
   isInert,
   isPlace,
+  isSummaryOf,
   holds as holdsElement,
   isTabbable,
   precedes,
@@ -4725,7 +4729,7 @@ export class HtmlViewNode extends Node {
    * reads boxes (URL Fragment Text Directives, 3.5.1, which finds text in
    * content hidden until found). Null where there is none.
    */
-  textFragmentHidden(): Element | null {
+  textFragmentHidden(): AnyNode | null {
     const t = this._targetText;
     if (!t?.directives.length || t.ranges.every(Boolean)) return null;
     const wanted = t.directives
@@ -4733,14 +4737,36 @@ export class HtmlViewNode extends Node {
       .map((d) => foldQuery(d.start).trim())
       .filter(Boolean);
     if (!wanted.length) return null;
+    const holds = (node: AnyNode): boolean => {
+      const text = foldQuery(textContent(node));
+      return wanted.some((w) => text.includes(w));
+    };
     const found = findOne(
       (el) =>
-        (attr(el, 'hidden') ?? '').toLowerCase() === 'until-found' &&
-        wanted.some((w) => foldQuery(textContent(el)).includes(w)),
+        (attr(el, 'hidden') ?? '').toLowerCase() === 'until-found' && holds(el),
       this._source.document.children,
       true,
     );
-    return found ?? null;
+    if (found) return found;
+    // and what a closed `<details>` holds besides its summary, whose
+    // `::details-content` is hidden until found: the innermost one's child
+    // that has the text, which everything around is revealed for
+    let held: AnyNode | null = null;
+    const walk = (nodes: readonly AnyNode[]): void => {
+      for (const node of nodes) {
+        if (!isElement(node) || !holds(node)) continue;
+        if (tagOf(node) === 'details' && attr(node, 'open') === undefined) {
+          held =
+            node.children.find(
+              (child) =>
+                !(isElement(child) && isSummaryOf(child)) && holds(child),
+            ) ?? held;
+        }
+        walk(node.children);
+      }
+    };
+    walk(this._source.document.children);
+    return held;
   }
 
   /**
@@ -15494,11 +15520,21 @@ export class HtmlViewNode extends Node {
     }
     const own = (box && this._placedStyle(box)) ?? style;
     const parent = flatParentOf(element);
-    const read = cascade.styleAsRead(
+    let read = cascade.styleAsRead(
       element,
       own,
       (parent && this._styleOf(parent)) ?? tree.root.style,
     );
+    // a text field's used line height, which a page reads, is no less than
+    // `normal` makes it (HTML 15.5.1)
+    if (!computed && read.lineHeight !== 'normal') {
+      const line = usedEntryLine(element, read, this._layoutFonts());
+      if (line !== null) {
+        read = copyStyle(read);
+        read.lineHeight = line;
+        read.lineHeightIsLength = true;
+      }
+    }
     if (!box) {
       const out = cssomStyle(
         read,
@@ -35985,6 +36021,25 @@ function bodiesMovedIn(change: HtmlChange): Element[] {
   );
 }
 
+/** The customizable selects whose options' selectedness a change may move
+ *  (`:-rx-option-selected`): one marked, disabled, put in or taken out. */
+function selectsMoved(changes: readonly HtmlChange[]): Set<Element> {
+  const out = new Set<Element>();
+  for (const change of changes) {
+    let at: ParentNode | null = null;
+    if (change.type === 'attributes') {
+      const name = change.attributeName;
+      if (name === 'selected' || name === 'disabled') at = change.target;
+    } else if (change.type === 'childList') at = change.target;
+    for (; at && isElement(at); at = at.parent) {
+      if (at.name !== 'select') continue;
+      if (BASE_SELECTS.has(at)) out.add(at);
+      break;
+    }
+  }
+  return out;
+}
+
 /**
  * What a list of changes changed that no record says, as records of the
  * attributes nothing has that `:valid` and its kin and `:dir()` read: an
@@ -36013,6 +36068,11 @@ function derivedChanges(
     // read of the `style` alone, which restyles the body and no more
     for (const body of bodiesMovedIn(change))
       disabled.push(told(body, 'style'));
+  }
+  for (const select of selectsMoved(changes)) {
+    for (const option of optionElements(select)) {
+      disabled.push(told(option, '-rx-option'));
+    }
   }
   if (!controls && !direction) return disabled;
   const reached = new Set<Element>();

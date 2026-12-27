@@ -6566,9 +6566,10 @@ metric(
       }
     )._tree;
     const widgets = () => tree.controls.map((b) => b.el.attribs.id);
-    // drawn by the document, where one whose picker is not at base-select
-    // is the palette's widget, as Chrome drops its own menu for it
-    assert.deepStrictEqual(widgets(), ['half']);
+    // drawn by the document, one whose picker is not at base-select among
+    // them, as Chrome draws its button over a menu of its own (WPT's
+    // select-single-base-appearance-rendering)
+    assert.deepStrictEqual(widgets(), []);
     const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
     assert.strictEqual(style('d').display, 'inline-flex');
     assert.strictEqual(style('d')['border-top-left-radius'], '8px');

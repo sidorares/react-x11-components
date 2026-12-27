@@ -1646,7 +1646,7 @@ export interface HandleInternals {
   textFragmentElement?(): Element | null;
   /** The element hidden until found that holds what a text directive not
    *  found yet names (`HtmlViewNode.textFragmentHidden`). */
-  textFragmentHidden?(): Element | null;
+  textFragmentHidden?(): AnyNode | null;
   /** `window.find()`'s search (`HtmlViewNode.findText`). */
   findText?(
     query: string,
@@ -16151,7 +16151,7 @@ export class DomHost {
         // where what it names is hidden until found, that element, for the
         // page to reveal and ask again: `r` and its id
         const hidden = this._handle.textFragmentHidden?.() ?? null;
-        return hidden && documentHolding(hidden) === this.document
+        return hidden && documentHolding(hidden as Element) === this.document
           ? `r${this.idOf(hidden)}`
           : 0;
       },

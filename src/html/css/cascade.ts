@@ -41,7 +41,7 @@ import {
   mixRegistered,
   mixesRegistered,
 } from './registered-mix.js';
-import { isFirstLegend, isFormAssociated } from '../form.js';
+import { isFirstLegend, isFormAssociated, optionChecked } from '../form.js';
 import {
   NON_RENDERED,
   isForeign,
@@ -70,6 +70,7 @@ import {
   isCheckable,
   hasPicker,
   isDropDown,
+  BASE_PICKERS,
   BASE_SELECTS,
   isPickerOpen,
   isPopoverOpen,
@@ -224,6 +225,7 @@ import {
   settleAlign,
   settleButton,
   settleFieldset,
+  settleLegend,
   settleContainer,
   settleContentVisibility,
   settleDecorationInset,
@@ -4725,6 +4727,11 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   // style says, and so a change of that style restyles what it holds
   '-rx-base-select': [],
   '-rx-base-dropdown': ['a:multiple', 'a:size'],
+  '-rx-base-picker': ['a:multiple', 'a:size'],
+  // an option's selectedness, a drop-down's first option's among them, which
+  // no attribute says and a change to another option moves: told of every
+  // option of a customizable select as a change of an attribute nothing has
+  '-rx-option-selected': ['a:selected', 'a:-rx-option'],
   fullscreen: ['a:-rx-fullscreen'],
   // a video in a Picture-in-Picture window, which the script engine tells
   // as a change of this attribute nothing has (`DomHost`'s `pip`)
@@ -14155,6 +14162,19 @@ export class Cascade {
     if (own && el.name.length === 8 && tagOf(el) === 'fieldset') {
       settleFieldset(style);
     }
+    // and its rendered legend, a block whatever it says (HTML 15.3.13)
+    if (
+      own &&
+      el.name.length === 6 &&
+      style.display !== 'block' &&
+      style.float === 'none' &&
+      style.position !== 'absolute' &&
+      style.position !== 'fixed' &&
+      tagOf(el) === 'legend' &&
+      isFirstLegend(el)
+    ) {
+      settleLegend(style);
+    }
     // each `@position-try` rule its fallbacks name, cascaded with the
     // element's own declarations at the position fallback origin (CSS
     // Anchor Positioning 1, 4.2): over its normal declarations, and under
@@ -15896,10 +15916,11 @@ export class Cascade {
    * through `-internal-auto-base()`: the base values over the UA sheet's
    * own, and under every author's, pushed as the UA's of the greatest
    * specificity. Noted in `BASE_SELECTS` for its options' rules. A
-   * drop-down is one only where its `::picker(select)` is at
-   * `base-select` too, as Chrome asks of both: one whose picker is not is
-   * the palette's widget, where Chrome drops its own menu under the
-   * page's button.
+   * drop-down whose `::picker(select)` is not at `base-select` too has its
+   * button drawn so all the same, as Chrome draws it over a menu of its
+   * own; the picker here is the document's either way, which of the two it
+   * is noted in `BASE_PICKERS`, since a picker shuts as it turns from one
+   * to the other.
    */
   private _baseSelect(
     el: Element,
@@ -15907,15 +15928,15 @@ export class Cascade {
     tree: { depth: number; root: ShadowRoot | null },
   ): void {
     const dropDown = isDropDown(el);
-    if (
-      tagOf(el) !== 'select' ||
-      !authorBaseSelect(out) ||
-      (dropDown && !authorBaseSelect(this._partCandidates(el, 'picker')))
-    ) {
+    if (tagOf(el) !== 'select' || !authorBaseSelect(out)) {
       BASE_SELECTS.delete(el);
+      BASE_PICKERS.delete(el);
       return;
     }
     BASE_SELECTS.add(el);
+    if (dropDown && authorBaseSelect(this._partCandidates(el, 'picker'))) {
+      BASE_PICKERS.add(el);
+    } else BASE_PICKERS.delete(el);
     pushRule(
       out,
       {
@@ -16779,6 +16800,8 @@ const PSEUDOS = {
   '-rx-base-select': (el: Element) => BASE_SELECTS.has(el),
   // and a drop-down one, a button and a picker
   '-rx-base-dropdown': (el: Element) => BASE_SELECTS.has(el) && isDropDown(el),
+  '-rx-base-picker': (el: Element) => BASE_PICKERS.has(el),
+  '-rx-option-selected': (el: Element) => optionChecked(el),
   // a popover a page's scripts showed (`isPopoverOpen`)
   'popover-open': (el: Element) => isPopoverOpen(el),
   // what started the navigation going on (CSS Navigation 1,
@@ -18206,6 +18229,8 @@ function presentationHints(
       // rendering, "align descendants"): the table a `<td align="center">`
       // or a `<div align="center">` holds is centred in it
       push('text-align', `-webkit-${side}`);
+    } else if (tag === 'legend') {
+      // which its rules place (`justify-self`), and its text as it was
     } else if (side === 'center') push('text-align', 'center');
     else if (v === 'left' || v === 'right' || v === 'justify')
       push('text-align', v);
@@ -18820,9 +18845,14 @@ function cellBorders(
   push: (prop: string, value: string) => void,
 ): void {
   const width = tableBorderWidth(table);
+  // the table's `bordercolor` is its cells' too, and a CSS colour of its
+  // own is not (WPT's table-border-color-not-inherited)
+  const color = attr(table, 'bordercolor');
+  const ink = color === undefined ? null : legacyColor(color);
   if (width && width !== '0px') {
     push('border-width', '1px');
     push('border-style', 'inset');
+    if (ink) push('border-color', ink);
   }
   const rules = tableRules(table);
   if (!rules) return;

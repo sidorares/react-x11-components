@@ -8,7 +8,7 @@ import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import type { Element, HtmlViewNode } from '../../src/html/index.js';
 import { PLAYING_AUDIO } from '../../src/html/dom.js';
-import { findById, scriptedPage } from './harness.js';
+import { boxOf, findById, scriptedPage } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -314,5 +314,136 @@ test('an <audio controls> is a bar of a size, which a press plays and pauses', a
     seen.push(PLAYING_AUDIO.has(audio));
   }
   assert.deepStrictEqual(seen, [true, false]);
+  page.result.unmount();
+});
+
+test("a button's and a rendered legend's display read as they were written, and an input's overflow is the user agent's", async () => {
+  // WPT's button-layout computed-style, legend-display and
+  // legend-display-ruby
+  assert.deepStrictEqual(
+    await inPage(
+      `<style>legend { width: initial }</style>
+       <button id="b"></button><input id="i" type="submit">
+       <fieldset><legend id="r">x</legend></fieldset>
+       <fieldset><legend id="l">x</legend></fieldset>`,
+      `var shown = function (id, value) {
+         $(id).style.display = value;
+         return getComputedStyle($(id)).display;
+       };
+       $('i').style.overflow = 'visible';
+       var wide = getComputedStyle($('r')).width;
+       return [['inline', 'table', 'table-cell', 'list-item'].map(
+                 function (v) { return shown('b', v) + ' ' + shown('i', v); }),
+               ['inline', 'table-column', 'ruby', 'ruby-text', 'block ruby'].map(
+                 function (v) {
+                   return shown('l', v) + ' ' +
+                     (getComputedStyle($('l')).width === wide);
+                 }),
+               getComputedStyle($('i')).overflow];`,
+    ),
+    [
+      [
+        'inline inline',
+        'table table',
+        'table-cell table-cell',
+        'list-item list-item',
+      ],
+      [
+        'inline true',
+        'table-column true',
+        'ruby true',
+        'ruby-text true',
+        'block ruby true',
+      ],
+      'clip',
+    ],
+  );
+});
+
+test("a legend's align leaves its text alone, a bordercolor is its cells', and a field's line height is no less than normal", async () => {
+  // WPT's legend-align-text-align, table-border-color-not-inherited and
+  // input-line-height-computed
+  assert.deepStrictEqual(
+    await inPage(
+      `<fieldset><legend id="l" align="right">x</legend></fieldset>
+       <table border="1" bordercolor="red"><td id="c">x</td></table>
+       <input id="i" style="line-height:1px">
+       <input id="j" style="line-height:90px">`,
+      `var css = function (id, name) { return getComputedStyle($(id))[name]; };
+       return [css('l', 'textAlign'), css('c', 'borderTopColor'),
+               parseFloat(css('i', 'lineHeight')) > 10,
+               css('j', 'lineHeight'),
+               $('i').computedStyleMap().get('line-height') + ''];`,
+    ),
+    ['start', 'rgb(255, 0, 0)', true, '90px', '1px'],
+  );
+});
+
+nodeTest(
+  'a pattern that would go back over its value for ever is finished',
+  { skip: !SCRIPTS_CONTAINED || 'Bun' in globalThis },
+  async () => {
+    // WPT's infinite_backtracking: 40 digits, each twice the time of one less
+    assert.deepStrictEqual(
+      await inPage(
+        `<input id="a" pattern="(\\d+)*$"
+           value="12345678901234567890123456789123456789z">
+         <input id="b" pattern="(\\d+)*$" value="123">
+         <input id="c" pattern="[^a].\\p{L}" value="\u{1F600}xé">`,
+        `return ['a', 'b', 'c'].map(function (id) {
+           return $(id).validity.patternMismatch;
+         });`,
+      ),
+      [true, false, false],
+    );
+  },
+);
+
+test('a text fragment opens the closed details that has its text', async () => {
+  // WPT's auto-expand-details-text-fragment
+  const page = await scriptedPage(
+    '<details id="out"><summary>needle no</summary>' +
+      '<details id="in"><summary>s</summary>some haystack</details></details>' +
+      '<script>addEventListener("load", function () {' +
+      '  requestAnimationFrame(function () { setTimeout(function () {' +
+      '    console.log("open " + document.getElementById("out").open + " " +' +
+      '      document.getElementById("in").open); }, 0); }); });</script>',
+    5000,
+    {},
+    1,
+    '<!doctype html>',
+    {},
+    { baseUrl: 'https://example.test/page.html#:~:text=haystack' },
+  );
+  assert.strictEqual(await page.until('open'), 'true true');
+  page.result.unmount();
+});
+
+test('a select alone at base-select is drawn so with its picker, whose first option is checked until another is', async () => {
+  // WPT's select-single-base-appearance-rendering and
+  // select-appearance-default-button
+  const page = await scriptedPage(
+    '<select id="s" style="appearance:base-select;font:20px sans-serif">' +
+      '<option id="a">one</option><option id="b">two</option></select>' +
+      '<script>console.log("ready")</script>',
+  );
+  await page.until('ready');
+  const node = screen.all((n) => n.kind === 'htmlview')[0] as DrawnNode;
+  const el = node as unknown as HtmlViewNode;
+  const marks = () =>
+    ['a', 'b'].map((id) => {
+      const box = boxOf(el, id) as unknown as {
+        children: { style: { visibility: string } }[];
+      };
+      return box.children[0].style.visibility;
+    });
+  const s = findById(el.document, 's')! as unknown as Element;
+  assert.strictEqual(el.computedStyle(s)!.display, 'inline-flex');
+  await act(async () => void el.interactive!.showPicker(s));
+  await act();
+  assert.deepStrictEqual(marks(), ['visible', 'hidden']);
+  await act(async () => el.interactive!.setControlValue(s, 'two'));
+  await act();
+  assert.deepStrictEqual(marks(), ['hidden', 'visible']);
   page.result.unmount();
 });

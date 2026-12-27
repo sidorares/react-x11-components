@@ -455,8 +455,11 @@ input[type=image] {
 }
 /* and an input draws nothing past its padding box (HTML 15.5.1), an image
    button's picture past its content box */
-input:not([type=range i], [type=checkbox i], [type=radio i]) { overflow: clip; }
-input[type=image i] { overflow-clip-margin: content-box; }
+input:not([type=range i], [type=checkbox i], [type=radio i]) {
+  overflow: clip !important;
+  overflow-clip-margin: 0 !important;
+}
+input[type=image i] { overflow-clip-margin: content-box !important; }
 input[type=color] {
   box-sizing: border-box;
   inline-size: 50px;
@@ -549,7 +552,7 @@ select:-rx-base-dropdown::picker(select) {
   position: fixed; display: block; box-sizing: border-box;
   width: fit-content; height: fit-content;
   border: 1px solid currentColor; border-radius: 0; padding: 0; margin: 0;
-  color: CanvasText; background-color: Canvas; white-space: normal;
+  background-color: Canvas; white-space: normal;
   inset: auto; min-inline-size: anchor-size(self-inline); min-block-size: 1lh;
   max-block-size: stretch; overflow: auto;
   position-area: self-block-end span-self-inline-end;
@@ -558,10 +561,16 @@ select:-rx-base-dropdown::picker(select) {
     self-block-end span-self-inline-start,
     self-block-start span-self-inline-start;
 }
-/* by the \`selected\` attribute, which is an option's selectedness here
-   (\`setSelectedness\`): a pseudo-element's rule that tests \`:checked\`
-   builds the boxes again at every tick of a radio in the document */
-select:-rx-base-select option:not([selected])::checkmark { visibility: hidden; }
+/* and one whose \`::picker(select)\` is at its base look is in the text
+   colour of what it stands on, where any other has its select's */
+select:-rx-base-picker::picker(select) { color: CanvasText; }
+/* by a pseudo-class of its own, an option's selectedness: a
+   pseudo-element's rule that tests \`:checked\` builds the boxes again at
+   every tick of a radio in the document */
+select:-rx-base-select option:not(:-rx-option-selected)::checkmark { visibility: hidden; }
+select:-rx-base-select optgroup legend {
+  padding-inline: 0.5em; min-block-size: 1lh; font-weight: bolder;
+}
 /* A <button> is drawn rather than mounted: its content is the document's —
    an icon, a label in spans, a pill of the page's own design, which is what
    most buttons on the web are — and the page restyles it as it restyles

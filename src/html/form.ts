@@ -1720,12 +1720,21 @@ function patternOf(source: string): RegExp | null {
     // the pattern is compiled alone first (HTML 2.3.8's "compile a pattern
     // attribute"), so `a)(b` cannot close the group it is put in
     new RegExp(source, flags);
-    return new RegExp(`^(?:${source})$`, flags);
+    // one that says the same with no flag is compiled with none, which V8
+    // can finish in time in proportion to the text where it would go back
+    // over it for ever (`(\d+)*$`; `keepCompiledApart` turns that on)
+    const plain = /^[\x20-\x7e]*$/.test(source) && !NEEDS_UNICODE.test(source);
+    return new RegExp(`^(?:${source})$`, plain ? '' : flags);
   } catch {
     // one `v` mode refuses is no constraint, even where `u` would take it
     return null;
   }
 }
+
+/** What a pattern of ASCII says only in a unicode mode, or says there
+ *  otherwise: a property, a code point, a set's operators, and a `.` or a
+ *  class taken out, which stand for half a character past the BMP without. */
+const NEEDS_UNICODE = /\\[pPuqkDSW]|\[\^|--|&&|\[[^\]]*\[|\./;
 
 /** Whether the runtime has `v` mode at all. */
 const V_FLAG = ((): boolean => {

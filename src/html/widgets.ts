@@ -59,6 +59,7 @@ import {
   attr,
   autofocusProcessed,
   isDropDown,
+  BASE_PICKERS,
   isBaseDropDown,
   isPickerOpen,
   isElement,
@@ -525,7 +526,7 @@ export function useForms(options: FormsOptions): Forms {
     // where the focus is in the picker that goes: back to its select
     const focused = view.current?.focusedElement ?? owedTo.current;
     picker.current = open ? el : null;
-    pickerBase.current = open && isBaseDropDown(el);
+    pickerBase.current = open && BASE_PICKERS.has(el);
     if (was && was !== el) tellPicker(was, false);
     tellPicker(el, open);
     setPicker(picker.current);
@@ -552,7 +553,7 @@ export function useForms(options: FormsOptions): Forms {
   // switch-picker-appearance)
   React.useEffect(() => {
     const open = picker.current;
-    if (open && pickerBase.current !== isBaseDropDown(open)) {
+    if (open && pickerBase.current !== BASE_PICKERS.has(open)) {
       pickerChanged(open, false);
     }
   });

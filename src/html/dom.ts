@@ -2256,6 +2256,10 @@ export function hasPicker(el: Element): boolean {
  */
 export const BASE_SELECTS = new WeakSet<Element>();
 
+/** Those of them that are drop-downs whose `::picker(select)` is at
+ *  `base-select` as well (`Cascade._baseSelect`). */
+export const BASE_PICKERS = new WeakSet<Element>();
+
 /** The select an option or an optgroup is in, through an optgroup, where
  *  that select is a base-select one (`BASE_SELECTS`); null otherwise. */
 export function baseSelectOf(el: Element): Element | null {
