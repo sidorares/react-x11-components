@@ -1750,6 +1750,58 @@ test('a frame taken out and held by nothing keeps nothing of its realm', async (
   assert.equal(kept.deref() ? 'held' : 'gone', 'gone', logs.join('\n'));
 });
 
+test('the frames a page takes out are collected at the next collection, whatever they ran', async () => {
+  // what V8 keeps in its compilation cache it keeps across collections, and
+  // Node keeps each script's and module's `import()` callback, and a module's
+  // object, for as long: that held the realm of every frame a page ever took
+  // out, and Speedometer's later iterations spent most of their time
+  // collecting around them
+  v8.setFlagsFromString('--expose-gc');
+  const gc = vm.runInNewContext('gc') as () => void;
+  const realms = () => v8.getHeapStatistics().number_of_native_contexts;
+  gc();
+  const before = realms();
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><div id="d"></div><script>' +
+      'var pages = ["c.html", "m.html", "w.html"], n = 0;' +
+      'function next() {' +
+      '  if (n === 18) { document.getElementById("out").textContent = "done"; return; }' +
+      '  var f = document.createElement("iframe");' +
+      '  f.onload = function () {' +
+      '    setTimeout(function () { f.remove(); next(); }, 50);' +
+      '  };' +
+      '  f.src = pages[n++ % 3];' +
+      '  document.getElementById("d").appendChild(f);' +
+      '}' +
+      'next();' +
+      '</script>',
+    {
+      'c.html':
+        '<script>var kept = 1; setTimeout(function () {}, 1e6);</script>',
+      'm.html': '<script type="module">window.kept = 1;</script>',
+      // a worklet's scope, a context with a callback of its own, whose
+      // module, served as no script, does not come
+      'w.html':
+        '<script>new OfflineAudioContext(1, 128, 44100).audioWorklet' +
+        '.addModule("w.js");</script>',
+      'w.js': '',
+    },
+  );
+  const out = () => text('page', 'out');
+  assert.equal(
+    await until(out, (t) => t === 'done', 20_000),
+    'done',
+    logs.join('\n'),
+  );
+  for (let i = 0; i < 2; i++) {
+    await settle(20);
+    gc();
+  }
+  // the page's own realm and the watchdog's, and none of the frames'
+  const left = realms() - before;
+  assert.ok(left < 5, `${left} realms left of the 18 frames taken out`);
+});
+
 test("a frame's initial about:blank keeps its URL once the frame goes on to another document", async () => {
   // a document's URL is its own (WPT's the-window-object/Window-document)
   const { text, logs } = await hostedFrames(
