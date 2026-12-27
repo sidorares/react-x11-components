@@ -6896,7 +6896,13 @@ the styles and for this walk alike.
 **An underline leaves out the glyphs it crosses, glyph by glyph**
 (`text-decoration-skip-ink`, `inkGapsOf` in `paint.ts`, the `InkGaps`
 `paintRunRules` takes). `auto` is the initial value, so every underlined
-link on a page goes this way. Four things are load-bearing. **A glyph's ink
+link on a page goes this way. Five things are load-bearing. **Ink that
+reaches less than half a pixel into the rule is drawn through**
+(`INK_INTO`), as Blink draws it: a round letter dips a little under the
+baseline, and once a baseline is a whole pixel a dotted rule on it was
+broken under every C and S. A dotted or dashed stroke an odd number of
+pixels wide starts half a pixel higher, and is looked at from its top row.
+**A glyph's ink
 across the rule's band is worked out once** (`glyphInk`): from its outline,
 for each contour the extent across of its edges inside the band, kept by
 face, size, glyph and the band's place on the glyph to a quarter of a
@@ -11229,6 +11235,19 @@ ntk turns `liga`, `clig`, `dlig` and `hlig` off under whatever features it is ha
 **Anything new that hands a letter-spaced run features asks `OPTIONAL_LIGATURES` first.**
 A list with a scaled face in it is cut at the characters its other faces draw (`adjustedByFace`, `WebFonts.unscaled`), since the descriptor is its own face's: **anything new that sizes a run by its list's first face asks which face draws each character**, or a fallback letter is scaled with it.
 And the face whose range has U+0020 is loaded for any document with text (`WebFonts._measure`), as it holds its lines open whether or not a space is drawn.
+
+**A face's line metrics are whole pixels, and a face is asked for them so**
+(`metrics(size, true)`, and `wholePixelMetrics` on every layout, which
+`fontAxes` adds; sidorares/ntk#601, in 8.31.0). Blink rounds a font's
+ascent, descent and line gap each to a device pixel and takes their sum for
+`line-height: normal`, a rule's overrides rounded with them (`ruledLine`).
+An engine that takes neither answers its own metrics and lays out by them,
+so nothing here asks which engine it is. **Anything new that reads an
+ascent, a descent or a line height for a line asks with `true`**, or it
+stands a fraction of a pixel off the text the engine set; what reads a
+width, an aspect or a height of a letter need not. And **a multiple handed
+to a widget of core's is `widgetLineHeight`'s**, since core sets its own
+text by the metrics as they are.
 
 **A font-relative length in what picks a face is the parent's font's**
 (`FONT_PARENT_UNITS`, `ctxFont`; w3c/csswg-drafts#8169): `font-weight`,

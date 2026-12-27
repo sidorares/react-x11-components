@@ -2645,13 +2645,18 @@ withFonts(
           match(
             f: string,
             o: object,
-          ): { metrics(size: number): { ascent: number; descent: number } };
+          ): {
+            metrics(
+              size: number,
+              whole: boolean,
+            ): { ascent: number; descent: number };
+          };
         };
       }
     ).fonts;
     const [first, second] = boxOf(node, 'own').style.fontFamily.split(', ');
-    const own = fonts.match(first, {}).metrics(40);
-    const other = fonts.match(second, {}).metrics(40);
+    const own = fonts.match(first, {}).metrics(40, true);
+    const other = fonts.match(second, {}).metrics(40, true);
     assert.ok(
       other.ascent > own.ascent + 20 && other.descent > own.descent + 20,
       'the second face is the taller, or this tests nothing',
@@ -2710,7 +2715,10 @@ withFonts(
             f: string,
             o: object,
           ): {
-            metrics(size: number): {
+            metrics(
+              size: number,
+              whole: boolean,
+            ): {
               ascent: number;
               descent: number;
               lineHeight: number;
@@ -2720,8 +2728,8 @@ withFonts(
       }
     ).fonts;
     const [first] = boxOf(node, 'own').style.fontFamily.split(', ');
-    const deep = fonts.match(first, {}).metrics(40);
-    const high = fonts.match('sans-serif', {}).metrics(40);
+    const deep = fonts.match(first, {}).metrics(40, true);
+    const high = fonts.match('sans-serif', {}).metrics(40, true);
     assert.ok(
       high.ascent > deep.ascent + 1 &&
         deep.descent > high.descent + 1 &&
@@ -4227,7 +4235,7 @@ withFonts(
 );
 
 /** A face's metrics at a size, as the font manager answers for a family
- *  list at a weight. */
+ *  list at a weight, its line in whole pixels as a document measures it. */
 function metricsOf(
   app: unknown,
   family: string,
@@ -4240,11 +4248,18 @@ function metricsOf(
         match(
           f: string,
           o: object,
-        ): { metrics(size: number): { xHeight: number; lineHeight: number } };
+        ): {
+          metrics(
+            size: number,
+            whole: boolean,
+          ): { xHeight: number; lineHeight: number };
+        };
       };
     }
   ).fonts;
-  return fonts.match(family, { size, weight, style: 'normal' }).metrics(size);
+  return fonts
+    .match(family, { size, weight, style: 'normal' })
+    .metrics(size, true);
 }
 
 /** A length a computed style holds, in pixels. */

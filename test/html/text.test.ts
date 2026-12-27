@@ -4332,6 +4332,27 @@ metric(
 );
 
 metric(
+  'an underline is drawn through ink that reaches less than half a pixel into it, and broken by more',
+  async () => {
+    // a round letter dips under the baseline by a seventieth of its size:
+    // Chromium draws a rule on the baseline whole under an O of 34px, and
+    // leaves the O out of it from 36px
+    const { node } = await render(
+      '<style>body{margin:0;font-family:sans-serif}' +
+        'div{text-decoration:underline 2px;text-underline-offset:0}</style>' +
+        '<div style="font-size:16px;color:#ff0000">OOO</div>' +
+        '<div style="font-size:64px;color:#0000ff">OOO</div>',
+      300,
+    );
+    const fills = await fillsOf(view(node));
+    const pieces = (color: string) =>
+      fills.filter((f) => f.style === parseColor(color) && f.h <= 2).length;
+    assert.strictEqual(pieces('#ff0000'), 1, 'whole under a small O');
+    assert.ok(pieces('#0000ff') > 1, `and not a big: ${pieces('#0000ff')}`);
+  },
+);
+
+metric(
   'text-decoration-skip-ink cuts an underline from its glyphs’ outlines, reading no layout’s coverage',
   async () => {
     // a layout read whole costs some 0.75 ms a paragraph of links, at every
