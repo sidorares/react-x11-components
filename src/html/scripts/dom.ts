@@ -62811,6 +62811,25 @@ export function installDom(
     return !!win && str(win.name) === target;
   };
 
+  /** Whether a link's address has a scheme and is no URL, which sends no
+   *  window anywhere (HTML 4.6.4, "follow the hyperlink", "if urlString is
+   *  failure, then return"). A relative one with nothing to resolve it
+   *  against is the host's to read, as it is written. */
+  const goesNowhere = (anchor: Any): boolean => {
+    const written =
+      anchor instanceof SVGAElement
+        ? str((anchor as Any).href.baseVal)
+        : str(anchor.getAttribute('href') ?? '');
+    if (!/^[\0- ]*[a-z][a-z0-9+.-]*:/i.test(written)) return false;
+    const doc = anchor.ownerDocument ?? document;
+    try {
+      encodingParse(written, str(doc.baseURI), doc);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+
   const followLink = (anchor: Any, userInitiated: boolean): boolean => {
     if (!linkHasHref(anchor)) return true;
     // a link in a document no longer fully active, one its frame has
@@ -62907,6 +62926,7 @@ export function installDom(
           userInitiated,
         );
       }
+      if (goesNowhere(anchor)) return false;
       const href = address();
       if (keepsPlannedSubmission(anchor, framed.session, href)) return false;
       navigateTo(
@@ -62922,6 +62942,7 @@ export function installDom(
       );
       return false;
     }
+    if (goesNowhere(anchor)) return false;
     const s = sessionOfElement(anchor);
     const href = address();
     const went = navigateTo(s, href, pushOrReplace(s, href, false), {
@@ -77562,6 +77583,12 @@ export function installDom(
     const target = frame && keptFromLast(frame, Number(far));
     if (!jointOn || !target) return false;
     jointStep = stepIn(forgottenEntries.get(frame)!, target);
+    // another document's stands for the entry where this realm runs it, as
+    // one this realm takes the frame to does (`applyStep`): told nothing, it
+    // was a push after them all
+    if (call('frameStepsAway', frame._id, Number(far))) {
+      apartTraversals.set(frame, target);
+    }
     return true;
   });
   // the focus came to a document's frame or left it (`DomHost.focusCameTo`):
@@ -77794,6 +77821,14 @@ export function installDom(
           ...(foreign && { origin: 'null' }),
           step: jointStep,
         });
+      } else if (how === 'replace' && left[s.index]) {
+        // under its key and its step, at the address that took its place
+        left[s.index] = {
+          ...sessionEntry(went, left[s.index].key, -1),
+          other: true,
+          ...(foreign && { origin: 'null' }),
+          step: left[s.index].step,
+        };
       }
       forgottenEntries.set(frame, left);
     }
@@ -77812,21 +77847,62 @@ export function installDom(
   entry('__forgetFrameWindow', () => {
     // and the address it went to, which only a step back to that document's
     // entry reads, to load it again: no API shows another origin's entry
-    const [id, went] = input();
+    const [id, went, from] = input();
     const frame = wrap(id);
     if (!frame) return false;
     const last = frameApart(frame, str(went ?? ''), true);
     frameLocations.delete(frame);
     // gone on to another origin since what this realm asked: where that was
     // a push, its step is one the tree has and no session here does
+    // — with the entry it is of, or a step back from there found the frame
+    // where it was already and moved nothing
     if (jointOn && !last && frameArrivals.get(frame) === 'push') {
-      jointPush(null, null, true);
-      jointFrames = true;
-      unseenSteps.set(frame, [...(unseenSteps.get(frame) ?? []), jointStep]);
+      frameGone(frame, str(went ?? ''), str(from ?? ''), false);
     }
     frameArrivals.delete(frame);
     return true;
   });
+  /** A frame this realm keeps no session of went on to `url` by a push, from
+   *  `from`: a step of the joint history, and the entry of it kept apart,
+   *  after the one the frame showed where this realm has none of its yet,
+   *  which is what a step back to before the push finds to load
+   *  (`applyStep`). */
+  const frameGone = (
+    frame: Any,
+    url: string,
+    from: string,
+    nested: boolean,
+  ): void => {
+    const left = forgottenEntries.get(frame) ?? [];
+    const leftStep = unseenSteps.get(frame)?.at(-1) ?? childStartStep(frame);
+    const shown =
+      !left.length && from
+        ? [
+            {
+              ...sessionEntry(from, undefined, -1),
+              other: true,
+              api: null,
+              step: leftStep,
+            },
+          ]
+        : left;
+    jointPush(null, null, true);
+    jointFrames = true;
+    unseenSteps.set(frame, [...(unseenSteps.get(frame) ?? []), jointStep]);
+    // and an entry of another document's, as one the frame left for another
+    // origin's is (`forgottenEntries`): what a session this realm keeps for
+    // the frame later starts with, the step and the address with it
+    forgottenEntries.set(frame, [
+      ...shown,
+      {
+        ...sessionEntry(url, undefined, -1),
+        other: true,
+        api: null,
+        step: jointStep,
+        ...(nested && { nested: true }),
+      },
+    ]);
+  };
   // A frame whose document runs in a realm of its own pushed an entry
   // (`DomHost.frameStepped`): a step of the joint history that no session
   // here keeps, the frame's, which `history.length` counts and a later push
@@ -77856,43 +77932,15 @@ export function installDom(
       call('frameStepped', str(kind), str(url), true);
       return true;
     }
+    // it goes on from wherever a step was taking it
+    apartTraversals.delete(frame);
     // a replace takes the place of the frame's last entry here, and is no
     // step; the next document this realm keeps a session for takes it
     if (kind === 'replace') {
       selfArrivals.set(frame, 'replace');
       return true;
     }
-    // the entry the frame shows now, where this realm has none of its yet:
-    // what a step back to before this push finds to load (`applyStep`)
-    const left = forgottenEntries.get(frame) ?? [];
-    const leftStep = unseenSteps.get(frame)?.at(-1) ?? childStartStep(frame);
-    const shown =
-      !left.length && str(from)
-        ? [
-            {
-              ...sessionEntry(str(from), undefined, -1),
-              other: true,
-              api: null,
-              step: leftStep,
-            },
-          ]
-        : left;
-    jointPush(null, null, true);
-    jointFrames = true;
-    unseenSteps.set(frame, [...(unseenSteps.get(frame) ?? []), jointStep]);
-    // and an entry of another document's, as one the frame left for another
-    // origin's is (`forgottenEntries`): what a session this realm keeps for
-    // the frame later starts with, the step and the address with it
-    forgottenEntries.set(frame, [
-      ...shown,
-      {
-        ...sessionEntry(str(url), undefined, -1),
-        other: true,
-        api: null,
-        step: jointStep,
-        ...(nested && { nested: true }),
-      },
-    ]);
+    frameGone(frame, str(url), str(from), !!nested);
     if (kind === 'away') selfArrivals.set(frame, 'push');
     return true;
   });
@@ -77915,8 +77963,11 @@ export function installDom(
     if (s.ctx.disabled?.() || entryOrigin(currentOf(s)) === 'null') return '';
     const how = made.slot?.pending ?? 'push';
     if (how !== 'push' && how !== 'replace') return '';
+    // a push drops the entries ahead, and a replace leaves them
+    const kept = how === 'push' ? s.entries.slice(0, s.index + 1) : s.entries;
     return JSON.stringify({
-      entries: s.entries.slice(0, s.index + 1).map((e) => ({
+      index: s.index,
+      entries: kept.map((e) => ({
         url: e.url,
         key: e.key,
         id: e.id,

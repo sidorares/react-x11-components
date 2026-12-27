@@ -10645,6 +10645,10 @@ not before. Three things are load-bearing:
   element since the last build, and `_styleOf` then answers from a cascade
   that has not seen it. One that is not rendered waits (`_embedsWaiting`), and
   is looked at after each paint, which is what loads one a script shows.
+  The view asked is the one that draws the element's document (`_drawing`),
+  a frame's as much as the page's: the page's has no style for what is in a
+  frame, and asked, no `<object>` or `<embed>` there ever loaded. And a read
+  of a waiting one's `contentDocument` answers null and loads nothing.
   A box that is replaced by nothing has `replaced` `'none'`, a string, so
   **anything that asks whether an `<object>` shows what it names asks
   `replaced !== 'none'`**: read as truthy, every `<embed>` in an `<object>`'s

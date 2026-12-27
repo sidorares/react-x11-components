@@ -34276,6 +34276,45 @@ test("a frame's push clears the page's forward entries, each disposed, and the p
   );
 });
 
+test("a frame's location.replace() to a document with a script keeps its forward entries", async () => {
+  // WPT's entries-after-cross-document-replace-with-forward-entries
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="a.html"></iframe><p id="out"></p><script>' +
+      'var r = [], f = document.getElementById("f");' +
+      'function n() { return f.contentWindow.navigation; }' +
+      'function went(go) { return new Promise(function (done) {' +
+      '  f.onload = function () { setTimeout(done, 0); }; go(); }); }' +
+      'function said() { r.push(n().entries().map(function (e) { return e.url.split("/").pop(); }).join(",") + " " + n().currentEntry.index + " " + history.length); }' +
+      'window.onload = function () { setTimeout(async function () {' +
+      '  await went(function () { f.contentWindow.location = "b.html"; });' +
+      '  await went(function () { f.contentWindow.location = "c.html"; });' +
+      '  await went(function () { n().back(); });' +
+      '  said();' +
+      '  await went(function () { f.contentWindow.location.replace("d.html"); });' +
+      '  said();' +
+      '  await went(function () { n().forward(); });' +
+      '  said();' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '}, 0); };' +
+      '</script>',
+    {
+      'a.html': '<!doctype html><p>a</p>',
+      'b.html': '<!doctype html><p>b</p>',
+      'c.html': '<!doctype html><p>c</p>',
+      'd.html': '<!doctype html><p>d</p><script>var d = 1;</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    'a.html,b.html,c.html 1 3|a.html,d.html,c.html 1 3|a.html,d.html,c.html 2 3',
+    logs.join('\n'),
+  );
+});
+
 test('a frame the page sends from a document of another origin to one of its own by a push is one more step of the history, and a step back loads the document it left', async () => {
   // WPT's traverseTo-with-cross-origin-in-history and
   // cross-document-away-and-back: the page cannot see the frame's history
