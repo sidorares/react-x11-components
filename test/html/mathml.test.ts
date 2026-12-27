@@ -850,6 +850,42 @@ metric(
   },
 );
 
+metric(
+  "a token is as tall as its glyph's outline, and not as its raster is moved to the pixel grid",
+  async () => {
+    const { node } = await render(
+      '<body style="margin:0;font:20px serif">' +
+        [17, 18, 19, 20, 21, 22, 23]
+          .map(
+            (size) =>
+              `<math style="font-size:${size}px"><mi id=x${size} mathvariant=normal>x</mi></math>`,
+          )
+          .join(''),
+    );
+    const { fonts } = view(node).app as unknown as {
+      fonts: {
+        match(style: { family: string; size: number }): {
+          glyphIdFor(cp: number): number;
+          fk: {
+            unitsPerEm: number;
+            getGlyph(id: number): { cbox: { minY: number; maxY: number } };
+          };
+        };
+      };
+    };
+    for (let size = 17; size <= 23; size += 1) {
+      const box = boxIn(node, `x${size}`);
+      const face = fonts.match({ family: box.style.fontFamily, size });
+      const { cbox } = face.fk.getGlyph(face.glyphIdFor(0x78));
+      const tall = ((cbox.maxY - cbox.minY) * size) / face.fk.unitsPerEm;
+      assert.ok(
+        Math.abs(box.height - tall) < 0.02,
+        `${size}px: ${box.height} for ${tall}`,
+      );
+    }
+  },
+);
+
 // --- against Chrome, in STIX Two Math ---------------------------------------
 
 const STIX = '/System/Library/Fonts/Supplemental/STIXTwoMath.otf';

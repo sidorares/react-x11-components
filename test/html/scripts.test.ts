@@ -31498,6 +31498,45 @@ test('a CSS transition tells the page as it runs, starts, ends and is cut short,
   );
 });
 
+test('a transition and an animation cut short by taking their elements out say how far they had come, with no frame since they began', async (t) => {
+  // a slow runner took one out before the document's next frame, and heard
+  // of a transition cancelled at 0
+  const clock = holdClock(t, animationClock);
+  const doc = await hosted(
+    '<style>@keyframes k { to { opacity: 0 } } p { transition: opacity 100s linear }</style>' +
+      '<p id="a">a</p><p id="b">b</p><p id="on"></p><p id="out"></p><script>' +
+      'var a = document.getElementById("a"), b = document.getElementById("b"), on = [], out = [];' +
+      'var tell = function (id, list) { document.getElementById(id).textContent = list.sort().join("|"); };' +
+      'a.addEventListener("transitionstart", function () { on.push("a"); tell("on", on); });' +
+      'b.addEventListener("animationstart", function () { on.push("b"); tell("on", on); });' +
+      'a.addEventListener("transitioncancel", function (e) { out.push("a " + e.elapsedTime); tell("out", out); });' +
+      'b.addEventListener("animationcancel", function (e) { out.push("b " + e.elapsedTime); tell("out", out); });' +
+      'getComputedStyle(a).opacity; a.style.opacity = "0"; b.style.animation = "k 100s linear";' +
+      '</script>',
+  );
+  for (let i = 0; i < 20 && doc.text('on') !== 'a|b'; i += 1) {
+    await frames(clock, 1);
+  }
+  assert.equal(doc.text('on'), 'a|b', 'both have begun');
+  const began = clock.time;
+  clock.pass(200);
+  doc.run('a.remove(); b.remove();');
+  await settled(doc, 'out', (text) => text.includes('|'));
+  const [a, b] = doc
+    .text('out')
+    .split('|')
+    .map((line) => Number(line.slice(2)) * 1000);
+  for (const [name, ms] of [
+    ['the transition', a],
+    ['the animation', b],
+  ] as const) {
+    assert.ok(
+      ms >= 200 - 0.01 && ms <= began + 200,
+      `${name} had come 200ms and what it ran before: ${doc.text('out')}`,
+    );
+  }
+});
+
 test('a page with nothing listening for CSS events is not taken for one that hears them, as its animations start and end', async () => {
   // Telling the page of an animation made its object, which asked the host
   // for the element's animations, and a host asked so takes the page for
@@ -32736,6 +32775,32 @@ test('a named timeline is never one a removed element declared, while the docume
   );
 });
 
+test('a scroll-driven animation in what content-visibility: hidden skips stands where it was, and follows the scroll once it shows', async () => {
+  // WPT's css-contain/content-visibility/content-visibility-animation-with-
+  // scroll-timeline-in-hidden-subtree: a read of it followed the scroll
+  const doc = await hosted(
+    '<style>@keyframes f { from { opacity: 1 } to { opacity: 0 } }' +
+      ' #s { height: 100px; overflow-y: scroll; scroll-timeline: --t }' +
+      ' #t { height: 10px; animation: f auto linear; animation-timeline: --t }</style>' +
+      '<div id="s"><div id="c"><div id="t"></div></div><div style="height: 500px"></div></div>' +
+      '<p id="out"></p><script>' +
+      'var said = [], s = document.getElementById("s"), c = document.getElementById("c"), t = document.getElementById("t");' +
+      'function read() { said.push(getComputedStyle(t).opacity); }' +
+      'function frames(n, go) { if (!n) return go(); requestAnimationFrame(function () { frames(n - 1, go); }); }' +
+      's.scrollTop = 1000;' +
+      'frames(3, function () { read(); c.style.contentVisibility = "hidden";' +
+      '  frames(2, function () { read(); s.scrollTop = 0; read();' +
+      '    frames(2, function () { read(); c.style.contentVisibility = "";' +
+      '      frames(3, function () { read(); document.getElementById("out").textContent = said.join(" "); }); }); }); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '0 0 0 0 1',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a rate the page gave a CSS animation on the clock stays its own on a scroll timeline a style moves it to', async () => {
   // Web Animations 1, 4.4.3: a new timeline changes no playback rate; the
   // cascade's run on the scroll's timeline is told the page's (`carried`)
@@ -33941,6 +34006,83 @@ test('a ResizeObserver tells device pixels as the box is painted, each edge on a
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
     '33x20 34x20 33x20 100x60',
+  );
+});
+
+test('a ResizeObserver tells nothing of what content-visibility skips, and its size once it shows', async () => {
+  // CSS Containment 2, 4.1 (WPT's css-contain/content-visibility/content-
+  // visibility-031): it was laid out to be measured, and told
+  const doc = await hosted(
+    '<div id="box"><div id="t" style="width: 50px; height: 50px"></div></div><p id="out"></p><script>' +
+      'var said = [], box = document.getElementById("box"), t = document.getElementById("t");' +
+      'new ResizeObserver(function (es) { said.push(es[0].contentRect.width); }).observe(t);' +
+      'function frames(n, go) { if (!n) return go(); requestAnimationFrame(function () { frames(n - 1, go); }); }' +
+      'frames(3, function () { box.style.contentVisibility = "hidden"; t.style.width = "100px";' +
+      '  frames(3, function () { said.push("shown"); box.style.contentVisibility = "";' +
+      '    frames(3, function () { document.getElementById("out").textContent = said.join(" "); }); }); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '50 shown 100',
+    doc.logs.join('\n'),
+  );
+});
+
+test("a ResizeObserver of the page's measures what a frame's document holds, one target or several, by the frame's own boxes", async () => {
+  // WPT's resize-observer/iframe-same-origin observes one; several are read
+  // in one call, which asked the page's boxes for them all
+  const { text, logs } = await hostedFrames(
+    '<div id="own" style="width: 20px; height: 5px"></div>' +
+      '<iframe id="f" srcdoc="<p id=a style=\'width: 50px; height: 30px\'>a</p><p id=b style=\'width: 60px; height: 40px\'>b</p>"></iframe>' +
+      '<p id="out"></p><script>' +
+      'var alone = [], together = [];' +
+      'function note(into) { return function (es) { es.forEach(function (e) { into.push(e.contentRect.width + "x" + e.contentRect.height); });' +
+      '  if (alone.length && together.length) document.getElementById("out").textContent = alone.join(" ") + "|" + together.join(" "); }; }' +
+      'document.getElementById("f").onload = function () {' +
+      '  var d = this.contentDocument, a = d.getElementById("a"), all = new ResizeObserver(note(together));' +
+      '  new ResizeObserver(note(alone)).observe(a);' +
+      '  [document.getElementById("own"), a, d.getElementById("b")].forEach(function (el) { all.observe(el); });' +
+      '};</script>',
+    {},
+    true,
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    '50x30|20x5 50x30 60x40',
+    logs.join('\n'),
+  );
+});
+
+test('what a page selects of content-visibility: auto far off shows as it is selected, all the selection holds, and is skipped again once let go', async () => {
+  // CSS Containment 2, 4.1.1 (WPT's css-contain/content-visibility/content-
+  // visibility-071): only the elements the selection's ends were in, and a
+  // frame later
+  const doc = await hosted(
+    '<style>body { margin: 0 } .c { contain-intrinsic-size: 10px 20px; content-visibility: auto } .k { height: 10px }</style>' +
+      '<div style="height: 3000px"></div>' +
+      [1, 2, 3, 4, 5]
+        .map(
+          (n) => `<div class="c"><div class="k" id="k${n}">hello</div></div>`,
+        )
+        .join('') +
+      '<p id="out"></p><script>' +
+      'var said = [], s = getSelection();' +
+      'function read() { said.push(Array.from(document.querySelectorAll(".c")).map(function (c) { return c.getBoundingClientRect().height; }).join()); }' +
+      'function k(n) { return document.getElementById("k" + n); }' +
+      'requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '  read(); var r = document.createRange(); r.selectNodeContents(k(2)); s.addRange(r); read();' +
+      '  s.extend(k(4), 0); read(); s.extend(k(2), 1); read(); s.removeAllRanges(); read();' +
+      '  document.getElementById("out").textContent = said.join("|"); }); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '20,20,20,20,20|20,10,20,20,20|20,10,10,10,20|20,10,20,20,20|20,20,20,20,20',
+    doc.logs.join('\n'),
   );
 });
 

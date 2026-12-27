@@ -777,6 +777,7 @@ import { cornersOf as boxCorners } from './paint.js';
 import type {
   MarginLength,
   PaintContext,
+  EmbedderScheme,
   PaintOptions,
   SpriteSource,
   TransitionDraw,
@@ -1083,7 +1084,7 @@ export interface HtmlViewProps {
   onPaint?: () => void;
   /** The colour scheme of what it is embedded in, for a frame's document,
    *  which a root in another is drawn on an opaque canvas against. */
-  embedderScheme?: 'light' | 'dark';
+  embedderScheme?: EmbedderScheme;
   /** The frame this document is shown in (`Cascade.frameElement`). */
   frameElement?: Element;
   /** The origin of the document that frame is in, which the document's
@@ -2825,6 +2826,9 @@ export class HtmlViewNode extends Node {
   /** How many views no window draws were made (`viewlessOf`): a test holds
    *  a page of frames nothing reads to none. */
   static viewlessMade = 0;
+  /** Whether this is one of those: it is in no window, and its viewport is
+   *  the box it was made at (`_viewportHeight`). */
+  private _isViewless = false;
 
   /** The views no window draws that a page's script read the document in
    *  before this one was mounted, the first and the last (`startsFrom`). */
@@ -3002,6 +3006,7 @@ export class HtmlViewNode extends Node {
     // where core's layout would put it, which no window lays out here:
     // `abs` is readonly to an element and a plain field core writes
     const s = node.scale;
+    node._isViewless = true;
     (node as unknown as { abs: unknown }).abs = {
       x: 0,
       y: 0,
@@ -7528,6 +7533,7 @@ export class HtmlViewNode extends Node {
   }
 
   private _viewportHeight(): number {
+    if (this._isViewless) return this.abs.height;
     // The viewport a `vh` resolves against is the one the document is seen
     // through, not the document — a document taller than it does not make
     // `100vh` taller with it. That is the box that scrolls the element,
@@ -13018,6 +13024,10 @@ export class HtmlViewNode extends Node {
   selectPoints(
     points: { sc: AnyNode; so: number; ec: AnyNode; eo: number } | null,
   ): void {
+    // what it holds is relevant to the user, skipped or not, and shows as it
+    // is selected (`_relevantToUser`)
+    this._pageSelection = points;
+    if (this._autoElements.size) this._selectionRelevance();
     // what a point is in the document's text is the boxes', and where they
     // are is the frame's: ProseMirror sets the selection at every edit
     this._prepareBoxes(this._width);
@@ -13029,9 +13039,6 @@ export class HtmlViewNode extends Node {
     this._selectingFrom = null;
     this._clickedUnit = null;
     if (!surface) return;
-    // its ends make what they are in relevant to the user, skipped or not
-    // (`_relevantToUser`)
-    this._pageSelection = points && { sc: points.sc, ec: points.ec };
     this._pageRange = points;
     const { props, theme } = surface as unknown as {
       props: { selectionColor?: string };
@@ -16157,17 +16164,27 @@ export class HtmlViewNode extends Node {
       at = parent;
     }
     if (!style) return null;
+    const above = style;
+    const down = (): ComputedStyle => {
+      let at = above;
+      for (let i = chain.length - 1; i >= 0; i -= 1) {
+        at = cascade.styleFor(
+          chain[i],
+          slotStyleAbove(cascade, chain[i], at),
+          false,
+        );
+        unboxed.set(chain[i], at);
+      }
+      return at;
+    };
     // nothing of it is rendered, so no starting style is asked of it
     cascade.unrendered = true;
     try {
-      for (let i = chain.length - 1; i >= 0; i -= 1) {
-        style = cascade.styleFor(
-          chain[i],
-          slotStyleAbove(cascade, chain[i], style),
-          false,
-        );
-        unboxed.set(chain[i], style);
-      }
+      // and a scroll moves none of what a `content-visibility` skips
+      style =
+        this._animating() && inSkipped(tree, chain[chain.length - 1])
+          ? this._timeline.holding(down)
+          : down();
     } finally {
       cascade.unrendered = false;
     }
@@ -19095,9 +19112,56 @@ export class HtmlViewNode extends Node {
   /** Whether a decision waits for the paint that asked for it to end. */
   private _autoAfterPaint = false;
 
-  /** What a page selected last, as DOM points, whose ends make what they
-   *  are in relevant to the user (`selectPoints`). */
-  private _pageSelection: { sc: AnyNode; ec: AnyNode } | null = null;
+  /** What a page selected last, as DOM points, which makes what it holds
+   *  relevant to the user (`selectPoints`). */
+  private _pageSelection: {
+    sc: AnyNode;
+    so: number;
+    ec: AnyNode;
+    eo: number;
+  } | null = null;
+
+  /** The `content-visibility: auto` elements the selection reached last. */
+  private _autoSelected: Element[] = [];
+
+  /** Whether the page's selection holds an element, or an end of it is in
+   *  the element, a shadow tree's in its host. */
+  private _selectionReaches(el: Element): boolean {
+    const at = this._pageSelection;
+    if (!at) return false;
+    for (const end of [at.sc, at.ec]) {
+      for (let n = end as Element | null; n; n = flatParentOf(n)) {
+        if (n === el) return true;
+      }
+    }
+    return (
+      topOf(at.sc) === topOf(el) &&
+      topOf(at.ec) === topOf(el) &&
+      comparePoints(at.sc, at.so, el, 0) < 0 &&
+      comparePoints(at.ec, at.eo, el, 0) > 0
+    );
+  }
+
+  /** What `content-visibility: auto` skips and the page selects shows as it
+   *  is selected, and what it lets go of is skipped again where nothing
+   *  else keeps it (CSS Containment 2, 4.1.1), at once, as Blink has it: a
+   *  page reads the size of what it selected straight after. */
+  private _selectionRelevance(): void {
+    const was = this._autoSelected;
+    const reached: Element[] = [];
+    for (const el of this._autoElements) {
+      if (this._selectionReaches(el)) reached.push(el);
+    }
+    this._autoSelected = reached;
+    if (
+      reached.length === was.length &&
+      reached.every((el, i) => el === was[i])
+    ) {
+      return;
+    }
+    this._prepare(this._width);
+    this.updateContentVisibility();
+  }
 
   /**
    * Decide which `content-visibility: auto` elements are relevant to the
@@ -19188,8 +19252,7 @@ export class HtmlViewNode extends Node {
       return false;
     };
     if (within(this._focus.element)) return true;
-    const selected = this._pageSelection;
-    if (selected && (within(selected.sc) || within(selected.ec))) return true;
+    if (this._selectionReaches(el)) return true;
     for (const top of topLayerOf(el)) if (within(top)) return true;
     // and while it holds an anchor a box outside it was last placed by,
     // which skipping it would take away (`anchorsFoundIn`)
@@ -19276,6 +19339,15 @@ export class HtmlViewNode extends Node {
     if (!tree || this._ownBoxOf(tree, element)) return false;
     const holder = this._skipperOf(tree, element);
     return !!holder && this._styleOf(holder)?.contentVisibility !== 'auto';
+  }
+
+  /** Whether an element has no box because a `content-visibility`, `auto`
+   *  as much as `hidden`, skips what it is in. Laid out first. */
+  skipsElement(element: Element): boolean {
+    this._prepare(this._width);
+    const tree = this._tree;
+    if (!tree || this._ownBoxOf(tree, element)) return false;
+    return !tree.styles.has(element) && inSkipped(tree, element);
   }
 
   private _containersMoved(tree: BoxTree): Set<Element> | null {
@@ -19802,6 +19874,17 @@ export class HtmlViewNode extends Node {
     if (!holder) return null;
     const found = this._measuredBoxOf(tree, holder);
     if (!found || found.box.el !== holder) return null;
+    return this._skippedIn(tree, found.box, holder, element);
+  }
+
+  /** An element's box in the layout of what `holder`, whose box is `held`,
+   *  skips (`_skippedBoxOf`), the holder itself among them. */
+  private _skippedIn(
+    tree: BoxTree,
+    held: Box,
+    holder: Element,
+    element: Element,
+  ): { tree: BoxTree; box: Box } | null {
     const at = treeGeneration();
     let kept = this._skippedTrees;
     if (
@@ -19818,7 +19901,7 @@ export class HtmlViewNode extends Node {
     }
     let side = kept.of.get(holder);
     if (side === undefined) {
-      side = this._layOutSkipped(found.box, holder);
+      side = this._layOutSkipped(held, holder);
       kept.of.set(holder, side);
     }
     if (!side) return null;
@@ -23441,6 +23524,9 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     if (!tree) return;
     const timeline = this._timeline;
+    // what is cancelled had come to now, and not to where the last frame of
+    // the document's was, which may be some way back
+    timeline.now = animationClock.now();
     for (const change of changes) {
       // a move (`moveBefore`) keeps them, where it puts the node
       if (change.type !== 'childList' || isMove(change)) continue;
@@ -25483,13 +25569,13 @@ export class HtmlViewNode extends Node {
 
   scrollStateOf(element: Element): ElementScroll | null {
     this._prepare(this._width);
-    let box = this._scrollerOf(element) ?? this._skippedScrollerOf(element);
+    let box = this._skippedScrollerOf(element) ?? this._scrollerOf(element);
     if (!box) return null;
     // how far what it holds reaches, where what it holds waits: a handler
     // that reads `scrollTop` of what holds none of it settles nothing
     if (this._owes(box)) {
       this._settle();
-      box = this._scrollerOf(element) ?? this._skippedScrollerOf(element);
+      box = this._skippedScrollerOf(element) ?? this._scrollerOf(element);
       if (!box) return null;
     }
     const state = scrollStateOf(box);
@@ -25925,7 +26011,10 @@ export class HtmlViewNode extends Node {
   ): ScrollOffset | null {
     this._settle();
     const box = this._scrollerOf(element);
-    if (!box) return this._scrollSkipped(element, to);
+    if (!box || box.style.skipsContents) {
+      const skipped = this._scrollSkipped(element, to);
+      if (skipped || !box) return skipped;
+    }
     this._scrolledBy.add(element);
     const state = scrollStateOf(box);
     const s = this._scale;
@@ -28209,11 +28298,17 @@ export class HtmlViewNode extends Node {
   }
 
   /** An element's box, where it is a scroll container. */
-  /** A scroll container `content-visibility: hidden` skips, as a page's
-   *  read of it lays it out (`_skippedBoxOf`). */
+  /** A scroll container `content-visibility: hidden` skips, or one that
+   *  skips what it holds itself, as a page's read of it lays it out
+   *  (`_skippedBoxOf`). */
   private _skippedScrollerOf(element: Element): Box | null {
     const tree = this._tree;
-    const found = tree && this._skippedBoxOf(tree, element);
+    if (!tree) return null;
+    const own = this._scrollerOf(element);
+    if (own && !own.style.skipsContents) return null;
+    const found = own
+      ? this._skippedIn(tree, own, element, element)
+      : this._skippedBoxOf(tree, element);
     return found && isScroller(found.box) ? found.box : null;
   }
 
