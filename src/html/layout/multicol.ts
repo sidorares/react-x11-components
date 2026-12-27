@@ -3330,7 +3330,15 @@ export function layoutColumns(
             : rowHeight(j),
         lefts: Array.from({ length: holding }, (_, k) => left(first + k)),
         width: columns.width,
-        every: { count, left: origin, step: rtl ? -step : step },
+        // a row the columns about it cut has a rule before each column its
+        // content runs on past its own height into, as the one row of a
+        // container on its own has (WPT's
+        // css-multicol/multicol-rule-nested-balancing-004)
+        every: {
+          count: grid ? count : Math.max(count, holding),
+          left: origin,
+          step: rtl ? -step : step,
+        },
         wrap,
       });
     }

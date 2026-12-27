@@ -6361,6 +6361,30 @@ test('a float `break-inside: avoid` cannot keep whole, taller than a column, bre
   );
 });
 
+test('a container the columns about it cut has a rule before the column its content overflows into', async () => {
+  // CSS Multi-column 1, 4.3 and 8.2; WPT's css-multicol/
+  // multicol-rule-nested-balancing-004: 600px of content in a container
+  // 500px tall and one column wide, 300px of it in each outer column. The
+  // second row is 200px tall, and the last 100px overflow it across
+  const { node, result } = await render(
+    '<style>body{margin:20px 0 0 8px}</style>' +
+      '<div style="columns:1;column-gap:10px;column-fill:auto;width:100px;height:300px">' +
+      '<div id="i" style="columns:1;column-gap:20px;column-rule:4px solid red;height:500px">' +
+      '<div style="height:600px"></div></div></div>',
+  );
+  // down the container's strip, which paint moves a piece at a time
+  const rules = gapSegments(boxOf(view(node), 'i') as never)!.columns;
+  assert.deepStrictEqual(
+    rules.map((r) => [r.at, r.from, r.to]),
+    [[8 + 100 + 10, 20 + 300, 20 + 500]],
+  );
+  // and past that piece's side, in the second outer column, 110px across
+  await expectPixel(result.ctx, 228, 25, '#ff0000');
+  await expectPixel(result.ctx, 228, 215, '#ff0000');
+  await expectPixel(result.ctx, 228, 225, '#ffffff');
+  await expectPixel(result.ctx, 118, 25, '#ffffff');
+});
+
 test('a spanner in a container of one column comes under the floats before it', async () => {
   // CSS Multi-column 1, 6.1; WPT's css-multicol/multicol-span-float-002:
   // one column is a multicol container all the same, its spanner the end
