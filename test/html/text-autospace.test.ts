@@ -139,6 +139,9 @@ metric(
         `<p id="fits" style="width:${wide + 2}px">\u56fd\u56fd\u56fdX</p>` +
         '<p id="keeps" style="width:fit-content;white-space:nowrap">\u56fdX</p>' +
         '<p id="off" style="width:fit-content;text-autospace:no-autospace">\u56fdX</p>' +
+        '<p id="kern" style="width:fit-content;font-family:sans-serif">\u56fdA</p>' +
+        '<p id="unkerned" style="width:fit-content;font-family:sans-serif;text-autospace:no-autospace">\u56fdA</p>' +
+        '<p id="fitted" style="width:400px;white-space:pre;text-fit:grow">\u56fdX</p>' +
         '<p id="word">fi\u56fd</p>',
     );
     const el = view(node);
@@ -147,6 +150,11 @@ metric(
     const width = (id: string) =>
       el.elementRect(findById(el.document, id)!)!.width;
     assert.ok(Math.abs(width('keeps') - width('off') - 5) < 0.5);
+    // nor kerned with a letter that is set nearer a space, as Times's A is
+    assert.ok(Math.abs(width('kern') - width('unkerned') - 5) < 0.5);
+    // and scaled with the text a line is fitted to
+    const [fitted] = linesOf(el, 'fitted');
+    assert.ok(Math.abs(fitted.width - 400) < 1, `${fitted.width}`);
     // the word before it whole, in one run
     const [line] = linesOf(el, 'word');
     const [laid] = line.texts;

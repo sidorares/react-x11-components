@@ -1911,7 +1911,19 @@ function scaleForFit(
   };
   for (let k = 0; k < items.length; k += 1) {
     const item = items[k];
-    if (item.kind !== 'text' || item.control) continue;
+    if (item.kind !== 'text') continue;
+    if (item.control) {
+      // the autospace room, which is ems of the text's size
+      const f = factors[lineOf(item.start)];
+      if (item.room && f !== 1) {
+        item.run = {
+          ...item.run,
+          size: (item.run.size ?? base) * f,
+          letterSpacing: (item.run.letterSpacing ?? 0) * f,
+        };
+      }
+      continue;
+    }
     // cut at the first line start inside it; the rest is the next item
     const end = item.start + item.length;
     const cut = starts.find((s) => s > item.start && s < end);
@@ -9294,7 +9306,9 @@ function autospaced(
           ...run,
           text,
           letterSpacing: extra,
-          kernAcross: true,
+          // nor kerned with the letter after it: Times moves an `A` in to a
+          // space, which would take from the room
+          kernAcross: false,
           autospace: size ? extra / size : 0,
         };
         out.push({
