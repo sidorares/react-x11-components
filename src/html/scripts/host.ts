@@ -1278,6 +1278,9 @@ export interface HandleInternals {
    *  told still holds its `load`, which is told again once it is in
    *  (`HtmlViewNode.loadHeldAgain`). */
   loadHeldAgain?(): boolean;
+  /** Lays the document out where that is all its `load` waits for
+   *  (`HtmlViewNode.loadSoon`). */
+  loadSoon?(): void;
   /** What the parser put in the tree since this was last asked, once the
    *  page's scripts have begun to run (`HtmlViewNode.parserMade`). */
   parserMade(): readonly ChildNode[];

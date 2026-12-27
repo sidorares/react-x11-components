@@ -4286,6 +4286,28 @@ export class HtmlViewNode extends Node {
     return held;
   }
 
+  /**
+   * The layout the document's scripts left owed is made now, where it is all
+   * its `load` waits for: `load` is told from a layout, and one left to the
+   * window's next frame tells it up to a frame late, where a browser's waits
+   * for no rendering. Nothing where a sheet, an image or a face is on its
+   * way, whose arrival lays out again.
+   */
+  loadSoon(): void {
+    if (
+      this.destroyed ||
+      !this._source.complete ||
+      this._loadedOf === this._source.document ||
+      this._resources.pending > 0 ||
+      this._svgRastersWaiting > 0 ||
+      this._webFonts.loading ||
+      this._stale === Stale.Nothing
+    ) {
+      return;
+    }
+    this._prepare(this.abs.width);
+  }
+
   parserResume(script: Element): void {
     if (this.destroyed || this._source.held !== script) return;
     if (this._source.resume(script)) this._parsedOnTo();
