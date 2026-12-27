@@ -39,6 +39,7 @@ import {
   COLLAPSED_CELLS,
   END_TRIMMED,
   GRID_TRACKS,
+  SCOPE_TREES,
   clampBox,
   unclampBox,
 } from './boxes.js';
@@ -411,7 +412,7 @@ export function scrollContent(
   // how far its content is moved from where its layout put it
   const moved = { x: to.x - state.originX, y: to.y - state.originY };
   if (dx || dy) {
-    const stays = (child: Box) => escapes(child, box);
+    const stays = (child: Box) => staysPut(child, box);
     moveLines(box.lines, -dx, -dy);
     for (const child of box.children) {
       if (!stays(child)) move(child, -dx, -dy, stays);
@@ -478,7 +479,7 @@ export function scrollBack(box: Box, move: MoveBox): void {
   const at = APPLIED.get(box);
   if (!at) return;
   APPLIED.delete(box);
-  const stays = (child: Box) => escapes(child, box);
+  const stays = (child: Box) => staysPut(child, box);
   moveLines(box.lines, at.x, at.y);
   for (const child of box.children) {
     if (!stays(child)) move(child, at.x, at.y, stays);
@@ -542,6 +543,13 @@ function clampOffset(v: number, max: number): number {
 export function escapes(box: Box, scroller: Box): boolean {
   if (!box.outOfFlow) return false;
   return !holds(scroller, containingBlockOf(box));
+}
+
+/** What a scroll container's scroll leaves where it is: what escapes it, and
+ *  the tree of a view transition started on it, which stands over it as the
+ *  top layer does over a document (CSS View Transitions 2, 6). */
+export function staysPut(box: Box, scroller: Box): boolean {
+  return SCOPE_TREES.get(scroller) === box || escapes(box, scroller);
 }
 
 function moveLines(
@@ -1567,7 +1575,7 @@ function extentOf(box: Box, at: ScrollOffset | undefined): Extent {
     left,
     box.lines,
     box.children,
-    (child) => escapes(child, box),
+    (child) => staysPut(child, box),
     box,
     -(at?.y ?? 0),
     null,

@@ -1461,11 +1461,17 @@ export interface TransitionImageBox {
   style: ComputedStyle;
   width: number;
   height: number;
+  /** Where what it shows was drawn, from its corner, which is past its box
+   *  where its element's ink was. */
+  ink: { x: number; y: number; width: number; height: number } | null;
 }
 
 /** Each box of a view transition's tree, by the pseudo-element it is as
  *  its styles are keyed: `view-transition`, `view-transition-group(a)`… */
 export const TRANSITION_KEYS = new WeakMap<Box, string>();
+/** The `::view-transition` box of a transition started on an element, by
+ *  the element's box, which may hold it in an anonymous block. */
+export const SCOPE_TREES = new WeakMap<Box, Box>();
 
 /** The style a box of a view transition's tree has, where the box is laid
  *  out by another: `::view-transition`, against the snapshot containing
@@ -1477,7 +1483,12 @@ export const TRANSITION_STYLES = new WeakMap<Box, ComputedStyle>();
 /** The box of a view transition's old or new image, by what it shows. */
 export const TRANSITION_IMAGES = new WeakMap<
   Box,
-  { name: string; which: 'old' | 'new'; scope: Element }
+  {
+    name: string;
+    which: 'old' | 'new';
+    scope: Element;
+    ink: TransitionImageBox['ink'];
+  }
 >();
 
 /** The blocks that broke an inline box under full opacity in pieces, and
@@ -6926,7 +6937,8 @@ class Builder {
     if (laid) laid.position = 'fixed';
     const root = make(laid ?? tree.style, into, 'view-transition');
     if (laid) TRANSITION_STYLES.set(root, tree.style);
-    if (!scoped) root.topLayer = true;
+    if (scoped) SCOPE_TREES.set(into, root);
+    else root.topLayer = true;
     // each group in its container's group-children, which comes after
     // the container's image pair (CSS View Transitions 2, 3.3); none where
     // its container is not drawn
@@ -6957,7 +6969,12 @@ class Builder {
           pair.append(box);
           GENERATED_FROM.set(box, el);
           TRANSITION_KEYS.set(box, `view-transition-${which}(${g.name})`);
-          TRANSITION_IMAGES.set(box, { name: g.name, which, scope: el });
+          TRANSITION_IMAGES.set(box, {
+            name: g.name,
+            which,
+            scope: el,
+            ink: image.ink,
+          });
         }
       }
       if (g.children && g.children.display !== 'none') {
