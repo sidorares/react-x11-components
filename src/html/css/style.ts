@@ -68,6 +68,7 @@ import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
 import { unprefixedGradient } from './webkit-gradient.js';
 import {
   joinFamilies,
+  keyedFamily,
   withoutQuotedGenerics,
   parseModifiedUrl,
   parseUrl,
@@ -5913,18 +5914,20 @@ export function applyDeclaration(
         return;
       }
       // none of it below nought, which drops the declaration (CSS 2.1
-      // 10.8.1)
+      // 10.8.1), but a calculation, which comes to nought (CSS Values 4,
+      // 10.12)
+      const math = isMathFunction(v);
       const n = parseNumber(value);
       if (n !== null) {
-        if (n < 0) return;
-        style.lineHeight = n;
+        if (n < 0 && !math) return;
+        style.lineHeight = Math.max(0, n);
         style.lineHeightIsLength = false;
         return;
       }
       const len = parseLength(value, ctx);
       if (typeof len === 'number') {
-        if (len < 0) return;
-        style.lineHeight = len;
+        if (len < 0 && !math) return;
+        style.lineHeight = Math.max(0, len);
         style.lineHeightIsLength = true;
       } else if (len && typeof len === 'object') {
         // a percentage of the element's own font size, the one it is
@@ -5934,8 +5937,8 @@ export function applyDeclaration(
         // 12px …; line-height: 100% }` under a `.lead { font-size: 16px }`
         // set sixteen-pixel text on twelve-pixel lines
         const px = resolve(len, ctx.em);
-        if (px < 0) return;
-        style.lineHeight = px;
+        if (px < 0 && !math) return;
+        style.lineHeight = Math.max(0, px);
         style.lineHeightIsLength = true;
       }
       return;
@@ -11158,7 +11161,9 @@ function applyFontShorthand(
 /** What a `font` asks of the faces a document declares (`fontQuery`). */
 export interface FontQuery {
   /** The families, unquoted, the generic ones left out: a document's
-   *  `@font-face` names a family, never a generic one. */
+   *  `@font-face` names a family, never a generic one. Each as a face is
+   *  keyed by, so `"serif"` is the face a rule named with a string
+   *  (`keyedFamily`). */
   families: string[];
   weight: number;
   italic: boolean;
@@ -11190,7 +11195,7 @@ export function fontQuery(value: string): FontQuery | null {
   return {
     families: font.names
       .filter((n) => n.quoted || !GENERIC_FAMILY.has(n.name.toLowerCase()))
-      .map((n) => n.name)
+      .map(keyedFamily)
       .filter(Boolean),
     weight: font.weight
       ? (shorthandWeight(font.weight, QUERY_UNITS) ??

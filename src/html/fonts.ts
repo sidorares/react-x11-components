@@ -479,8 +479,15 @@ export class WebFonts implements FontFamilies {
         // width's the group's: the engine picks among a name's faces by
         // weight and slant alone
         const sloped = members.some((m) => m.rule.oblique);
+        // and one for each range of weights where a face declares one beside
+        // faces of others: the engine has one weight a face, so text at 430
+        // went past a face of `420 440`, registered at 420, to one of 450
+        const weighed =
+          members.some((m) => m.rule.weight[0] < m.rule.weight[1]) &&
+          new Set(members.map((m) => m.rule.weight.join('-'))).size > 1;
         const nameKey = (rule: FontFaceRule) =>
-          sloped ? `${widthKey(rule)}/${slantKind(rule)}` : widthKey(rule);
+          (sloped ? `${widthKey(rule)}/${slantKind(rule)}` : widthKey(rule)) +
+          (weighed ? `/${rule.weight.join('-')}` : '');
         const widths = new Map<string, string>();
         for (const m of members) widths.set(nameKey(m.rule), name);
         if (widths.size > 1) {
@@ -554,6 +561,10 @@ export class WebFonts implements FontFamilies {
     if (known !== undefined) return known;
     const out: string[] = [];
     const used: Family[] = [];
+    // the system's families in it that stand for a face as it is, which is
+    // every character of theirs: one marked below is a face's at another
+    // size or for a range, and the same family after it is there again
+    const whole = new Set<string>();
     for (const raw of list.split(',')) {
       const name = raw.trim();
       if (!name) continue;
@@ -571,19 +582,17 @@ export class WebFonts implements FontFamilies {
         const ready = group.faces.filter((f) => f.state === 'ready');
         for (const name of namesOf(ready)) out.push(name);
         for (const face of ready) {
-          if (face.local !== null && !out.includes(face.local)) {
+          if (face.local !== null && !whole.has(face.local)) {
+            if (metricsOf(face.rule) || group.ranges) {
+              if (out.includes(face.name)) continue;
+            } else whole.add(face.local);
             out.push(face.local);
             // and a face that sets the alias at another size or its lines
             // at another height says so by its group's name after it,
             // which no engine has, and `setting` takes out again; so does
             // one declared for a range, which is the alias's only under
             // this rule (`rangedAt`)
-            if (
-              (metricsOf(face.rule) || group.ranges) &&
-              !out.includes(face.name)
-            ) {
-              out.push(face.name);
-            }
+            if (!whole.has(face.local)) out.push(face.name);
           }
         }
       }
@@ -2572,7 +2581,7 @@ function slantKind(rule: FontFaceRule): 'normal' | 'italic' | 'oblique' {
  * An oblique of 11deg or more tries the faces whose angles hold it, then
  * the steeper ones, the least steep first, then the shallower down to
  * 0deg; one of less than 11deg the shallower first, then the steeper;
- * either then the italic faces, and last the obliques the other way. A
+ * either then the obliques the other way, and last the italic faces. A
  * negative angle is the same with the angles negated. An italic tries the
  * italic faces, then the obliques as an oblique of 14deg would, which every
  * engine sets an italic at where it has none, its italics left out; an
@@ -2596,7 +2605,7 @@ function slantDistance(
     const [tier, by] = obliqueDistance(angleRange(rule), OBLIQUE);
     return [tier + 1, by];
   }
-  if (kind === 'italic') return [3, 0];
+  if (kind === 'italic') return [4, 0];
   const asked = slant === 'oblique' ? (angle ?? OBLIQUE) : 0;
   return obliqueDistance(angleRange(rule), asked);
 }
@@ -2610,15 +2619,15 @@ function angleRange(rule: FontFaceRule): [number, number] {
 
 /** An oblique face's tier and distance for an angle asked (`slantDistance`):
  *  0 for the angles holding it, 1 and 2 for those on its side of 0deg,
- *  steeper and shallower in the order its steepness puts them, and 4 for
- *  the other side, nearest 0deg first. The italic faces are 3. */
+ *  steeper and shallower in the order its steepness puts them, and 3 for
+ *  the other side, nearest 0deg first. The italic faces are 4. */
 function obliqueDistance(
   [lo, hi]: [number, number],
   asked: number,
 ): [number, number] {
   if (asked < 0) return obliqueDistance([-hi, -lo], -asked);
   if (lo <= asked && asked <= hi) return [0, 0];
-  if (hi < 0) return [4, -hi];
+  if (hi < 0) return [3, -hi];
   const steeper = lo > asked;
   const by = steeper ? lo - asked : asked - hi;
   return [asked >= 11 === steeper ? 1 : 2, by];
