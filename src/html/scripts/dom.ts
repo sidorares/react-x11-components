@@ -11167,7 +11167,7 @@ export function installDom(
     dispatch: dispatchTask,
     call,
     wrap: (id) => wrap(id),
-    view: G,
+    viewOf: (target) => viewOf(target),
     document: () => document,
     scrolled: () => viewport(),
     treeEpoch: () => treeEpoch,
@@ -16258,7 +16258,7 @@ export function installDom(
             bubbles: true,
             cancelable: true,
             composed: true,
-            view: G,
+            view: viewOf(this),
             pointerId: -1,
           }),
         );
@@ -17956,7 +17956,7 @@ export function installDom(
                   bubbles: true,
                   cancelable: true,
                   composed: true,
-                  view: G,
+                  view: viewOf(el),
                   pointerId: -1,
                 }),
               ),
@@ -67788,7 +67788,7 @@ export function installDom(
       bubbles: true,
       cancelable: true,
       composed: true,
-      view: G,
+      view: viewOf(host),
       inputType,
       data,
       dataTransfer: pasted?.transfer ?? null,
@@ -67919,7 +67919,7 @@ export function installDom(
       bubbles: true,
       cancelable: true,
       composed: true,
-      view: G,
+      view: viewOf(field),
       inputType,
       data,
     };
@@ -68009,7 +68009,7 @@ export function installDom(
       bubbles: true,
       cancelable: true,
       composed: true,
-      view: G,
+      view: viewOf(field),
       inputType,
       data: null,
     };
@@ -68677,7 +68677,7 @@ export function installDom(
       bubbles: true,
       cancelable: true,
       composed: true,
-      view: G,
+      view: viewOf(step.host),
       inputType,
       data: null,
     };
@@ -68744,7 +68744,7 @@ export function installDom(
             bubbles: true,
             cancelable: false,
             composed: true,
-            view: G,
+            view: viewOf(host),
             inputType: COMMAND_INPUT_TYPES[name] ?? '',
             data: inputData(name, value),
           }),
@@ -69024,7 +69024,7 @@ export function installDom(
           bubbles: true,
           cancelable: type !== 'dragleave' && type !== 'dragend',
           composed: true,
-          view: G,
+          view: viewOf(target),
           clientX,
           clientY,
           button: 0,
@@ -69147,7 +69147,7 @@ export function installDom(
           bubbles: true,
           cancelable: true,
           composed: true,
-          view: G,
+          view: viewOf(target),
           data: text,
         }),
       ),
@@ -69251,7 +69251,7 @@ export function installDom(
       bubbles: true,
       cancelable: true,
       composed: true,
-      view: G,
+      view: viewOf(field),
       ...typed,
     };
     const told = opEpoch;
@@ -69297,7 +69297,7 @@ export function installDom(
       bubbles: true,
       cancelable: true,
       composed: true,
-      view: G,
+      view: viewOf(field),
       inputType: 'insertReplacementText',
       data: next,
     };
@@ -69456,6 +69456,14 @@ export function installDom(
       view: at?.ownerDocument ? windowOfDocument(at.ownerDocument) : null,
       ...init,
     });
+
+  /** The `view` of an event the user agent tells at a node (UI Events 3.1):
+   *  the window of the document it is in, a frame's where that is a frame's
+   *  document this realm runs. */
+  const viewOf = (at: Any): Any =>
+    at === G || at === document || !(at instanceof Node)
+      ? G
+      : windowOfDocument(at.ownerDocument ?? at);
 
   /** What `screen.orientation.lock()` takes (Screen Orientation, 6). */
   const ORIENTATION_LOCKS = [
@@ -75746,7 +75754,7 @@ export function installDom(
               bubbles: true,
               cancelable: true,
               composed: true,
-              view: G,
+              view: viewOf(target),
               detail: e.detail ?? 1,
               clientX,
               clientY,
@@ -75810,7 +75818,7 @@ export function installDom(
               bubbles: true,
               cancelable: cancelableOnWay(target, 'wheel'),
               composed: true,
-              view: G,
+              view: viewOf(target),
               clientX: (e.x ?? 0) - v.scrollX,
               clientY: (e.y ?? 0) - v.scrollY,
               deltaX: e.deltaX ?? 0,
@@ -75832,7 +75840,7 @@ export function installDom(
               bubbles: true,
               cancelable: true,
               composed: true,
-              view: G,
+              view: viewOf(target),
               clientX: Math.floor((e.x ?? 0) - v.scrollX),
               clientY: Math.floor((e.y ?? 0) - v.scrollY),
               screenX: e.screenX,
@@ -75858,7 +75866,7 @@ export function installDom(
           bubbles: true,
           cancelable: true,
           composed: true,
-          view: G,
+          view: viewOf(target),
           key,
           code,
           location: keyLocationOf(code),
@@ -75931,10 +75939,13 @@ export function installDom(
       case 'dragleave':
       case 'drop':
       case 'dragend': {
+        // the move that made the press a drag comes before it, as in every
+        // engine, and with it a capture the press asked for
+        if (e.type === 'dragstart') POINTERS.dragStarts(e, target, mods);
         const go = dragEvent(e.type, target, e, mods);
         // the pointer is the drag's from here, and no release of it will be
         // told (Pointer Events 3, 5.1.2)
-        if (e.type === 'dragstart' && go) POINTERS.dragged(target);
+        if (e.type === 'dragstart' && go) POINTERS.dragged(e, target, mods);
         return go;
       }
       case 'input': {
@@ -75946,7 +75957,7 @@ export function installDom(
             new InputEvent('input', {
               bubbles: true,
               composed: true,
-              view: G,
+              view: viewOf(target),
               inputType: typed?.inputType ?? '',
               data: typed?.data ?? null,
             }),
@@ -75967,7 +75978,7 @@ export function installDom(
                 bubbles: true,
                 cancelable: false,
                 composed: true,
-                view: G,
+                view: viewOf(target),
                 inputType: 'insertCompositionText',
                 data,
                 isComposing: true,
@@ -75985,7 +75996,7 @@ export function installDom(
               bubbles: true,
               cancelable: e.type === 'compositionstart',
               composed: true,
-              view: G,
+              view: viewOf(target),
               data,
             }),
           ),
