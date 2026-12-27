@@ -1702,6 +1702,9 @@ export interface HandleInternals {
   /** Whether what a `content-visibility` other than `auto` skips holds an
    *  element (`HtmlViewNode.hiddenFromUser`). */
   hiddenFromUser?(element: Element): boolean;
+  /** Whether an element is in what a `content-visibility` skips, which a
+   *  `ResizeObserver` tells nothing of (`HtmlViewNode.skipsElement`). */
+  skipsElement?(element: Element): boolean;
   /** The resize step's last remembered sizes (`HtmlViewNode.rememberSizes`). */
   rememberSizes?(): void;
   /** What the document has painted, as Paint Timing marks it: 0 nothing,
@@ -15510,12 +15513,13 @@ export class DomHost {
     // comma separated) in one call, where it was three for each (`offset`,
     // `computed` for its display and writing mode, `edges`): for each, its
     // offset geometry, display, writing mode and edges as those ops answer
-    // them, or null where it has no offset geometry
+    // them, or null where it has no offset geometry, and 0 where a
+    // `content-visibility` skips it
     [
       'resizeBoxes',
       function (op, a, b, c, d) {
         this.flush();
-        const out: Array<[string, string, string, string] | null> = [];
+        const out: Array<[string, string, string, string] | 0 | null> = [];
         for (const id of text(a).split(',')) {
           let element: Element;
           try {
@@ -15524,12 +15528,19 @@ export class DomHost {
             out.push(null);
             continue;
           }
-          const r = this._handle.offsetRect(element);
+          // each by the view that draws its document, a frame's its own
+          const view = (this._drawing(element) ?? this._handle) as HtmlHandle &
+            Partial<HandleInternals>;
+          if (view.skipsElement?.(element)) {
+            out.push(0);
+            continue;
+          }
+          const r = view.offsetRect(element);
           if (!r) {
             out.push(null);
             continue;
           }
-          const style = this._handle.computedStyle(element, null);
+          const style = view.computedStyle(element, null);
           const n = (name: string) => parseFloat(style?.[name] ?? '0') || 0;
           out.push([
             `${this.idOf(r.parent)},${r.x},${r.y},${r.width},${r.height},${r.pageX},${r.pageY}`,
@@ -15545,8 +15556,8 @@ export class DomHost {
                   n('border-right-width'),
                   n('border-bottom-width'),
                   n('border-left-width'),
-                  this._handle.effectiveZoom?.(element) ?? 1,
-                  ...(this._handle.barRoom?.(element) ?? []),
+                  view.effectiveZoom?.(element) ?? 1,
+                  ...(view.barRoom?.(element) ?? []),
                 ].join(',')
               : '',
           ]);
