@@ -19067,8 +19067,27 @@ function paintPartBackgrounds(
       // in each as its own piece in that column stands, or as the whole
       // part where it has none there
       const cellPieces = columned.any ? COLUMN_PIECES.get(box) : undefined;
+      // where the cell was laid out: a transform of the cell, or of its row,
+      // moves the cell and not the background of what holds it (CSS
+      // Transforms 1, 3; WPT's tr-transform-and-will-change)
+      let [dx, dy] = translationOf(box);
+      const row = grid.rows[cell.row];
+      if (row && part !== row) {
+        const [rx, ry] = translationOf(row);
+        dx += rx;
+        dy += ry;
+      }
       for (const cp of cellPieces ?? [null]) {
-        const rect = cp ?? box;
+        const from = cp ?? box;
+        const rect =
+          dx || dy
+            ? {
+                x: from.x - dx,
+                y: from.y - dy,
+                width: from.width,
+                height: from.height,
+              }
+            : from;
         let placed = at;
         if (columns && stacked) {
           // a column is laid out nowhere, and has no piece to go by: its
