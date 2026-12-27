@@ -4590,8 +4590,14 @@ and `y` its element's lists give it or where the one before ended, moved by
 `getNumberOfChars()`, `getSubStringLength()`, `getStartPositionOfChar()`,
 `getEndPositionOfChar()`, `getExtentOfChar()`, `getRotationOfChar()` and
 `getCharNumAtPosition()` read them, down the line where `writing-mode` runs
-it down. A `textPath` is laid out as a line, and `textLength` stretches
-nothing.
+it down.
+What a `<textPath>` holds is on its path, its own `path`'s or that of the
+shape its `href` names, from its `startOffset`, on its `side`, and what falls
+past the path's end is not drawn.
+`textLength` spreads an element's characters or, with `lengthAdjust`,
+stretches their glyphs; what reads from right to left is in its order on the
+line and anchored by the side it starts at; and a mark that combines with a
+letter goes with it, as the one glyph the face has of the two.
 
 **A path's `d` is segments to a script** (SVG Paths, `SVGPathData`,
 `src/html/scripts/path-data.ts`). `getPathData()` reads the attribute as
@@ -10389,6 +10395,9 @@ which is what lets it mask on macOS, where the context has no surface of ntk's
 to make.
 A drawing with text in it that a `transform` turns is drawn on a surface on
 X11, as a box with text is, since ntk sets glyphs level.
+Text that a drawing turns itself, by a group's `transform`, a path or a
+`rotate`, is filled there from its glyphs' outlines, and so is text a
+`textLength` stretches.
 Spans and masks are `SvgView`'s: an ntk from before them
 ([sidorares/ntk#523](https://github.com/sidorares/ntk/pull/523)) draws a
 text's spans as one string and a masked element unmasked.
@@ -10803,6 +10812,9 @@ A gradient reads back as Chromium writes one, in `el.style` and in
 shape or centre, and left out where it is the stops' own, `to bottom`,
 `ellipse`, `farthest-corner` and a centre `at center` left out, a position's
 sides across then down, and a stop's colour before its positions.
+`getComputedStyle` has a colour at two positions as the two stops it is short
+for, in a background, a `list-style-image`, a `content` and a `shape-outside`
+alike.
 `el.style` keeps a stop's colour in its canonical form, an `hwb()` and a hex
 as an `rgb()`, and `getComputedStyle` has a centre as a percentage or a length
 on each axis, every length in pixels and a conic stop's angle in degrees.
@@ -12124,6 +12136,8 @@ argument, held to the property's type and simplified around:
 `calc(sibling-index() * 2rad * pi)` is `calc(360deg * sibling-index())` in a
 `rotate`, and `sibling-index(1)` or `calc(1px * sibling-index())` in an angle
 is refused.
+A colour's channel takes one the same way: `rgb(calc(sibling-index() * 10) 2 3)`
+is kept as `rgb(calc(10 * sibling-index()) 2 3)`.
 
 **`ident()`** (CSS Values 5, 6.2) makes one name of its arguments, strings,
 integers and names, `ident("--item-" sibling-index())`, wherever a property
@@ -12304,6 +12318,10 @@ image draw them there as the file has them, where an sRGB canvas, and the
 document, draw them clipped to sRGB.
 A `display-p3` canvas is had as a file in P3, a PNG whose `cICP` says so,
 and a bitmap of a P3 canvas or a P3 `ImageData` keeps its colours.
+A colour inside another, a `color-mix()`'s or a relative colour's origin, is
+computed from as it was given, and `el.style` reads a legacy one there as an
+`rgb()` of whole bytes: `hsl(180 0% 50%)` in one reads `rgb(128, 128, 128)`
+and is 127.5 grey.
 What a page reads back is not mapped: `getComputedStyle` reads the colour as
 its computed value keeps it, and `rgb()`'s channels are clamped as they are
 parsed, as is a sum of colours an animation adds past the gamut.
@@ -12315,6 +12333,8 @@ mixed with `transparent` keeps its hue: Tailwind 4's `bg-blue-500/50` is
 written that way; with no space named it mixes in `oklab`.
 A percentage may be a math function that comes to one, clamped to 0% to 100%:
 `calc(var(--focus) * 100%)`.
+Two weights that come to nothing mix the colours evenly, seen through whole:
+`color-mix(in srgb, red 0%, blue 0%)` is `color(srgb 0.5 0 0.5 / 0)`.
 A component that is `none` on one side takes the other's, and on both stays
 `none` (CSS Color 4, 12.2), as a grey's hue does.
 `contrast-color()` (CSS Color 5) is white or black, whichever has the greater
@@ -12460,6 +12480,8 @@ scheme is the palette's — `Canvas` its ground, `CanvasText` its text,
 this renderer's platform, and Chrome's in the other scheme, in an SVG image
 and for the ones the palette has none of.
 The deprecated ones are the colours they are the same as.
+A `<mark>` is drawn in `Mark` and `MarkText`, yellow under black, as the HTML
+standard has it.
 `light-dark()` takes its first colour where the element's colour scheme is
 light and its second where it is dark (CSS Color 5), in any value a colour
 stands in, a custom property's included.
@@ -12474,7 +12496,10 @@ names no scheme light, on white, whatever the reader prefers, and Zen Garden
 215, which names none and leaves its canvas bare under a panel of 90% white,
 came out grey over a dark palette's ground.
 The palette still answers `prefers-color-scheme` and the scheme `light dark`
-takes there, since those are the reader's preference.
+takes there, since those are the reader's preference — but where the page's
+`<meta name="color-scheme">` leaves the reader's scheme out, `content="dark"`
+for a reader who prefers light: then both are the page's, its dark rules and
+its `<source media>`s with them, as in Firefox.
 A page's `<meta name="color-scheme">` is its root element's `color-scheme`
 where no rule sets one, as HTML has it.
 Where the root element's scheme is the palette's, the document is drawn on the
@@ -12490,6 +12515,8 @@ window is.
 Its form controls are a browser's in that scheme too (see [Forms](#forms)).
 The rest of what the palette gives stays the palette's: the UA sheet's borders
 and rules, and the shape of a control's widget.
+Where an image goes it takes two images, `none` among them, which is an image
+of transparency there, and an image beside a colour is no value.
 
 **Selectors:**
 

@@ -5617,6 +5617,9 @@ the cascade works out (`legacyMath`).
 function's to twelve digits. Rounded, `oklch(from hsl(180 0% 50%) l c h)`
 computed from 128 grey, not 127.5. **Anything new that rewrites a colour
 nested in another goes through `nestedColor`**, never `colorSpecified`.
+A page reads it in bytes, as every engine writes one (`colorRead`, in the ops
+a style block's property is read by), so **a new way for a page to read a
+declaration's value goes through `readValue`**.
 Every other colour a colour property is set to is kept in its canonical form
 (`colorPropertySpecified`, CSS Color 4, 15.2), as Chromium and WebKit keep
 it: a hex, an `hsl()` and an `hwb()` as the `rgb()` they are, a keyword in
@@ -6204,6 +6207,26 @@ that turns a unit into a caret's point goes through `pointInText`**, and
 anything that reads a point as a unit hands `unitOfPoint` its `breakAt`, or a
 caret skips every empty line. And a break that ends a block starts no line, so
 the last place on it is before the break (`ends`).
+
+**A drawing's text is laid out once, for a script and for the eye**
+(`placedChars` in `svg-geometry.ts`, SVG 2, 11.8). ntk's `SvgView` sets a
+`<text>` with lists of places and anchors, and that is what draws one that
+needs no more. One on a path, with a `textLength` or a `rotate`, down a line,
+with a bidi control, a list over combining marks, a letter and a mark that
+come to one character, or its letters spaced by a glyph of its font
+(`needsPlacing`), and on X11 any the drawing turns or stretches, is a group of
+its placed characters in the copy (`lettered` in `svg.ts`, over `TextPlacer`),
+glyphs as outlines where the context would set them level (`outlines`, for one
+with no `scalesText`). Two characters side by side are measured as a pair, so
+that one placed by itself is kerned as in a run: by the order they are drawn
+in, since bidi may have parted two that are neighbours in the text.
+Three things are load-bearing. **What `needsPlacing` leaves to `SvgView` has to
+come to the places `placedChars` gives**, or a script is told of another text
+than the one drawn. **Anything new that changes where a character is, or what
+is drawn for it, goes in `placedChars`**, with the line's own two axes apart
+until its end, so a line that runs down gets it as well. And **the copy is
+made again by `TextPlacer.key`**, so anything else a placement comes to read
+of the document joins it.
 
 **What the page selects of a drawing's text is painted from its nodes**
 (`_svgSelected`, `svgSelectionPaint`, `withSelected` in `paintSvg`). A
@@ -14918,8 +14941,10 @@ scheme** (`RootLook.preferredScheme`, `frameSchemeOf`, CSS Color Adjust 1,
 the way down. `look.colorScheme` is the palette's, which the UA sheet's
 colours are made from, and stays so in the frame. So **anything new that
 answers `prefers-color-scheme`, or picks between `light` and `dark` by the
-reader, reads `preferredSchemeOf` or the cascade's `preferredScheme`**,
-never `look.colorScheme`, or a dark widget in a light page takes its light
+reader, reads the node's `_preferredScheme()` or the cascade's
+`preferredScheme`**, which the page's `<meta name="color-scheme">` has a say
+in, never `preferredSchemeOf(look)`, which is the reader's alone, nor
+`look.colorScheme`, or a dark widget in a light page takes its light
 branch. The page's own reads of a frame's document with no realm
 (`_frameComputed`, `_frameMedia`) ask the view that draws the element, at
 once, since a page sets the element's scheme and reads the frame straight

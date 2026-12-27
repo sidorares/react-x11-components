@@ -312,6 +312,7 @@ import type {
   MaskImagePainter,
   PicturePainter,
   SurfaceMaker,
+  TextPlacer,
 } from './svg.js';
 import { maskImageTiles } from './css/shape-masks.js';
 import type {
@@ -802,6 +803,9 @@ export interface PaintOptions {
   /** @internal What a `rem` and a `vw` in a drawing's geometry are of
    *  (`BoxTree.drawingUnits`). */
   drawingUnits?: (() => DrawingUnits) | null;
+  /** @internal What sets a drawing's text where ntk's `SvgView` would set it
+   *  otherwise (`TextPlacer`). */
+  drawingText?: TextPlacer | null;
   /** @internal The HTML of the tree's `<foreignObject>`s, where it has
    *  any (`BoxTree.foreign`), which its drawings paint (`paintForeign`). */
   foreign?: ReadonlyMap<Element, ForeignObject> | null;
@@ -9139,6 +9143,9 @@ function paintOwnBackground(
   painting = box;
   try {
     paintBackgroundOf(ctx, box, options);
+    if (box.style.backgroundClipText && !hidden(box)) {
+      paintFadedClips(ctx, box, box, options, false);
+    }
     if (options.classicBars) paintClassicBars(ctx, box, options);
   } finally {
     painting = was;
@@ -12126,9 +12133,13 @@ function rectClipEdge(box: Box, options: ClipSpace): ClipEdge {
   // length that moves the edge in, cuts further: what lies past the padding
   // box is scrolled to, never shown beside it, so `border-box` and a
   // length out are nothing there (WPT's overflow-clip-margin-018 to -022)
+  // — and a content box is the user agent's for a picture, which an `<img>`
+  // that draws its alternative text is none of: it scrolls to its padding
+  // edge as any box does (overflow-img-scroll-non-replaced)
   const scroller = scrolls(style);
   const narrows =
     scroller &&
+    !(box.replaced === 'none' && box.el?.name === 'img') &&
     style.overflowClipBox !== 'border-box' &&
     (style.overflowClipBox === 'content-box' || style.overflowClipMargin < 0);
   if (
@@ -22636,6 +22647,7 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
       drawing.filteredWith(shapes) ? drawingFilterPainter(box, options) : null,
       shapesMaskImage(shapes) ? maskImagePainter(box, options) : null,
       drawingImagePainter(box, options),
+      options.drawingText ?? null,
     );
   // from a raster where the context draws in whole pixels of its own, as an
   // SVG image is (`drawSvg`), and it is cut to the raster: a page's icons
@@ -25481,6 +25493,9 @@ function paintClippedText(
   options: PaintOptions,
   /** What of the lines another part of them paints (`LinePart`). */
   skip?: ReadonlySet<unknown>,
+  /** The box whose background is painted, as it is under text faded within
+   *  it (`paintFadedClips`); none for the rest of the text's. */
+  only?: Box,
 ): void {
   if (!ctx.save || !ctx.restore || !ctx.beginPath || !ctx.rect || !ctx.clip)
     return;
@@ -25526,6 +25541,7 @@ function paintClippedText(
       for (const run of natural.runs) {
         const clip = clipBoxOf(text.spans.boxAt?.(run.start) ?? null);
         if (!clip) continue;
+        if (only ? clip !== only : fadedUnder(block, clip)) continue;
         let byLayout = parts.get(clip);
         if (!byLayout) parts.set(clip, (byLayout = new Map()));
         let part = byLayout.get(text.layout);
@@ -25674,6 +25690,55 @@ function paintClippedText(
     }
     picture?.surface.destroy?.();
   }
+}
+
+/**
+ * A box's background through the text of what it holds that an opacity or a
+ * filter in it is over: painted with the box, since what fades the text
+ * fades none of the background seen through it (WPT's
+ * clip-text-stacking-context-child), and not in the text's group as the rest
+ * is with its line (`paintClippedText`).
+ */
+function paintFadedClips(
+  ctx: PaintContext,
+  clip: Box,
+  at: Box,
+  options: PaintOptions,
+  faded: boolean,
+): void {
+  for (const child of at.children) {
+    if (child.kind === 'text' || child.kind === 'break') continue;
+    if (child.outOfFlow || clipsOwnText(child)) continue;
+    const under = faded || fadesText(child);
+    if (under && CLIPPED_TEXT.has(child) && child.lines) {
+      paintClippedText(ctx, child, child.lines, options, undefined, clip);
+    }
+    paintFadedClips(ctx, clip, child, options, under);
+  }
+}
+
+/** Whether a block's text is faded between it and the box whose background
+ *  it shows, so that `paintFadedClips` has painted that. */
+function fadedUnder(block: Box, clip: Box): boolean {
+  let faded = false;
+  for (let at: Box | null = block; at && at !== clip; at = at.parent) {
+    if (clipsOwnText(at)) return false;
+    if (fadesText(at)) faded = true;
+  }
+  return faded;
+}
+
+function fadesText({ style }: Box): boolean {
+  return style.opacity < 1 || style.filter !== null;
+}
+
+/** Whether a box draws its text elsewhere than its background's box has it,
+ *  or less of it, or through its own background: where it stands is the only
+ *  place to paint what shows through it. */
+function clipsOwnText(box: Box): boolean {
+  return (
+    box.style.backgroundClipText || clipsOverflow(box) || !!placedMatrix(box)
+  );
 }
 
 /** Whether any of a background's layers is an image, not a gradient. */
@@ -26468,7 +26533,7 @@ interface InkLine {
 
 /** A run's glyphs and the face they are in, as ntk shapes them: an id and
  *  the advance and offsets each is placed by. Structural. */
-interface GlyphRun {
+export interface GlyphRun {
   font: {
     outline(glyphId: number, size: number): readonly ArrayLike<number>[];
   };
@@ -26476,7 +26541,7 @@ interface GlyphRun {
   glyphs: readonly { id: number; ax: number; dx: number; dy: number }[];
 }
 
-function glyphRunOf(run: unknown): GlyphRun | null {
+export function glyphRunOf(run: unknown): GlyphRun | null {
   const r = run as Partial<GlyphRun> | null | undefined;
   return r &&
     Array.isArray(r.glyphs) &&

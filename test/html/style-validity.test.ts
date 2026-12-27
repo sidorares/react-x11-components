@@ -185,6 +185,50 @@ const VALID: [string, string][] = [
   ['all', 'revert-layer'],
 ];
 
+test('an SVG paint takes a system colour and a light-dark(), in the scheme of the element they are on, and a mark is drawn in Mark', async () => {
+  // WPT's system-color-compute and system-color-consistency: `fill: Menu`
+  // was no paint, and a `<mark>` had colours of its own
+  const page = await scriptedPage(
+    `<style>.menu { fill: Menu; stroke: light-dark(red, blue) }
+      .child { fill: inherit; stroke: inherit }</style>
+    <div class="menu" style="color-scheme: light">
+      <i class="menu" style="color-scheme: dark"></i>
+      <b class="child" style="color-scheme: dark"></b></div>
+    <mark>m</mark><div id="e"></div><script>
+    var read = function (at) {
+      var s = getComputedStyle(document.querySelector(at));
+      return [s.fill, s.stroke];
+    };
+    var e = document.getElementById('e');
+    e.style.fill = 'Menu';
+    e.style.stroke = 'Nothing';
+    var mark = getComputedStyle(document.querySelector('mark'));
+    e.style.color = 'MarkText';
+    e.style.backgroundColor = 'Mark';
+    var named = getComputedStyle(e);
+    console.log('out ' + JSON.stringify([
+      read('div.menu'), read('i'), read('b'), [e.style.fill, e.style.stroke],
+      mark.color === named.color && mark.backgroundColor === named.backgroundColor,
+    ]));</script>`,
+  );
+  const out = JSON.parse(await page.until('out')) as [
+    string[],
+    string[],
+    string[],
+    string[],
+    boolean,
+  ];
+  page.result.unmount();
+  const [light, dark, inherited, kept, same] = out;
+  assert.match(light[0], /^rgb\(/);
+  assert.match(dark[0], /^rgb\(/);
+  assert.notEqual(light[0], dark[0], 'a menu’s ground in each scheme');
+  assert.deepEqual(inherited, light, 'inherited as it computed');
+  assert.deepEqual([light[1], dark[1]], ['rgb(255, 0, 0)', 'rgb(0, 0, 255)']);
+  assert.deepEqual(kept, ['menu', ''], 'as el.style keeps it');
+  assert.ok(same, 'a mark in Mark and MarkText');
+});
+
 test('a value its property does not take is refused alike by the setter, setProperty, cssText and CSS.supports()', async () => {
   const out = await answers(INVALID);
   assert.deepEqual(
@@ -247,6 +291,86 @@ async function readBack(cases: [string, string][]): Promise<string[]> {
   return out;
 }
 
+test('a colour computes to the alpha a browser writes, one mixed by two weights of nothing is seen through, and a hue is no percentage', async () => {
+  // WPT's computed-color, color-computed-color-mix-function,
+  // color-computed-relative-color and color-invalid-relative-color
+  const page = await scriptedPage(
+    `<div id="e"></div><script>
+    var e = document.getElementById('e');
+    console.log('out ' + JSON.stringify([
+      '#00800080',
+      'rgba(0, 0, 0, 0.7)',
+      'rgb(0 0 0 / 1%)',
+      'color-mix(in srgb, color(srgb .1 .2 .3) 0%, color(srgb .5 .6 .7) 0%)',
+      'color-mix(in lch, lch(10% 20 30deg / .4) 0%, lch(50% 60 70deg / .8) 0%)',
+      'rgb(from rgb(none none none / none) r g b)',
+      'hsl(from red 10% s l)',
+      'hsl(from red calc(10%) s l)',
+      'hsl(from red calc(h + 10) 50% l / 50%)',
+    ].map(function (v) {
+      e.style.color = '';
+      e.style.color = v;
+      return e.style.color === '' ? 'none' : getComputedStyle(e).color;
+    })));</script>`,
+  );
+  const out = JSON.parse(await page.until('out')) as string[];
+  page.result.unmount();
+  assert.deepEqual(out, [
+    'rgba(0, 128, 0, 0.5)',
+    'rgba(0, 0, 0, 0.7)',
+    'rgba(0, 0, 0, 0.01)',
+    'color(srgb 0.3 0.4 0.5 / 0)',
+    'lch(36.6667 46.6667 50 / 0)',
+    'color(srgb none none none / none)',
+    'none',
+    'none',
+    'color(srgb 0.75 0.333333 0.25 / 0.5)',
+  ]);
+});
+
+test('a legacy colour inside another reads back in bytes, and is computed from as it was given', async () => {
+  // WPT's color-valid-color-mix-function, color-valid-relative-color and
+  // alpha-color-parsing-valid
+  const page = await scriptedPage(
+    `<style>#r { color: color-mix(in srgb, hsl(180 0% 50%), hsl(180 0% 50%)) }</style>
+    <div id="e"></div><script>
+    var e = document.getElementById('e');
+    var out = [
+      'color-mix(hsl(120deg 10% 20%), hwb(30deg 30% 40%))',
+      'hwb(from hwb(120deg 20% 50% / .5) h w none / alpha)',
+      'alpha(from hsl(120 50% 50%) / 0.5)',
+      'oklch(from hsl(180 0% 50%) l c h)',
+      'color-mix(in srgb, hsl(180 0% 50%), hsl(180 0% 50%))',
+    ].map(function (v) {
+      e.style.color = v;
+      return [e.style.color, getComputedStyle(e).color];
+    });
+    e.style.setProperty('--c', 'color-mix(rgb(1.5, 2.5, 3.5), red)');
+    out.push([e.style.getPropertyValue('--c'),
+      document.styleSheets[1].cssRules[0].style.color]);
+    console.log('out ' + JSON.stringify(out));</script>`,
+  );
+  const out = JSON.parse(await page.until('out')) as string[][];
+  page.result.unmount();
+  assert.deepEqual(
+    out.map(([read]) => read),
+    [
+      'color-mix(rgb(46, 56, 46), rgb(153, 115, 77))',
+      'hwb(from rgba(51, 128, 51, 0.5) h w none / alpha)',
+      'alpha(from rgb(64, 191, 64) / 0.5)',
+      'oklch(from rgb(128, 128, 128) l c h)',
+      'color-mix(in srgb, rgb(128, 128, 128), rgb(128, 128, 128))',
+      // a custom property's is as written
+      'color-mix(rgb(1.5, 2.5, 3.5), red)',
+    ],
+  );
+  // 127.5 grey, where 128's is 0.501961
+  assert.equal(out[4][1], 'color(srgb 0.5 0.5 0.5)');
+  assert.equal(
+    out[5][1],
+    'color-mix(in srgb, rgb(128, 128, 128), rgb(128, 128, 128))',
+  );
+});
 test('a value Chromium, Firefox and WebKit all take is kept in the form all three write it back in', async () => {
   const cases: [string, string, string][] = [
     // a tag and a number, the number a math function or a tree count
