@@ -1,0 +1,190 @@
+// When a frame hears `load` (HTML 13.2.7, "the end", and 4.8.5, "iframe load
+// event steps"): once its document is parsed, its scripts have run and
+// nothing it asked for is on its way, without a wait for the window to draw.
+// A page listens to a frame from its `load`, so one told late loses what the
+// frame's document posts before it.
+import { afterEach, test as nodeTest } from 'node:test';
+import assert from 'node:assert/strict';
+import React from 'react';
+import { act, cleanup, renderX11 } from 'react-x11/test';
+
+import { Html } from '../../src/html/index.js';
+import { boxLayoutsMade } from '../../src/html/layout/block.js';
+import { HtmlViewNode } from '../../src/html/node.js';
+import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import type {
+  FetchRequest,
+  FetchResponse,
+} from '../../src/html/scripts/host.js';
+
+afterEach(cleanup);
+await preloadHtmlScripts();
+
+const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
+
+interface Framed {
+  window?: { requestAnimationFrame?: (run: () => void) => unknown } | null;
+}
+
+/** A page that puts frames in once it has loaded (`body`, run then), what it
+ *  logged, and what it asked for of `/held…`, answered as `release` is
+ *  called. `/frame.html` is `frame`, answered in `answersIn` ms, and any other
+ *  document says nothing. */
+async function framed(body: string, frame: string, answersIn = 0) {
+  const logs: string[] = [];
+  const held: (() => void)[] = [];
+  const wait = (url: string): Promise<void> =>
+    url.includes('/held')
+      ? new Promise((go) => void held.push(go))
+      : Promise.resolve();
+  const result = await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><script>function log(x) { console.log(x); }' +
+        'function add(style, into) { var i = document.createElement("iframe");' +
+        '  i.src = "/frame.html"; i.style.cssText = style || "";' +
+        '  i.onload = function () { log("load"); };' +
+        '  (into || document.body).appendChild(i); return i; }' +
+        'onload = function () { log("ready"); setTimeout(function () {' +
+        `${body} }, 100); };</script>`,
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      onResource: async (request) => {
+        await wait(request.url);
+        return null;
+      },
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+        fetch: async (request: FetchRequest): Promise<FetchResponse> => {
+          await wait(request.url);
+          if (answersIn) await new Promise((r) => setTimeout(r, answersIn));
+          return {
+            url: request.url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [['content-type', 'text/html']],
+            body: request.url.endsWith('/frame.html') ? frame : '<p>inner',
+          };
+        },
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const until = async (
+    done: () => boolean,
+    step = () => act(() => new Promise((r) => setTimeout(r, 10))),
+  ) => {
+    const end = Date.now() + 5000;
+    while (!done() && Date.now() < end) {
+      await step();
+    }
+  };
+  await until(() => logs.length > 0);
+  assert.deepEqual(logs, ['ready']);
+  logs.length = 0;
+  /** `until`, in a window that draws `ms` after it is asked, and is drawn by
+   *  nothing else, as `act` draws it. */
+  const untilDrawn = (ms: number, done: () => boolean): Promise<void> => {
+    const { window } = (result as unknown as { windowNode: Framed }).windowNode;
+    window!.requestAnimationFrame = (run) => setTimeout(run, ms);
+    return until(done, () => new Promise((r) => setTimeout(r, 10)));
+  };
+  return { logs, until, untilDrawn, held };
+}
+
+/** A frame's document that posts `said` in the first task it can, once its
+ *  script has run, and whose parse goes on past the script, which leaves it
+ *  to be laid out again. */
+const SAYS =
+  '<!doctype html><p>frame<script>' +
+  'setTimeout(function () { parent.postMessage("said", "*"); }, 0);' +
+  '</script><p>more';
+const LISTENS =
+  'i.addEventListener("load", function () {' +
+  '  addEventListener("message", function (e) { log(e.data); }); });';
+
+for (const [name, style] of [
+  ['', ''],
+  [', where it has no box as well', 'display: none'],
+]) {
+  test(`a page that listens to a frame from its load hears what the frame posts in the task after its script${name}`, async () => {
+    // answered once the page has laid the frame's box out, as over a network
+    const page = await framed(`var i = add("${style}"); ${LISTENS}`, SAYS, 350);
+    await page.untilDrawn(100, () => page.logs.length > 1);
+    assert.deepEqual(page.logs, ['load', 'said']);
+  });
+}
+
+test("a frame's load comes after what its script posted as it ran, and before what it posts in a task of its own", async () => {
+  const page = await framed(
+    'addEventListener("message", function (e) { log(e.data); }); add();',
+    SAYS.replace('<script>', '<script>parent.postMessage("ran", "*");'),
+    350,
+  );
+  await page.untilDrawn(100, () => page.logs.length > 2);
+  assert.deepEqual(page.logs, ['ran', 'load', 'said']);
+});
+
+test('a frame shown as it loads hears one load, and its page what it then posts', async () => {
+  const page = await framed(
+    'var box = document.createElement("div"); box.hidden = true; document.body.appendChild(box);' +
+      `var i = add("", box); ${LISTENS} setTimeout(function () { box.hidden = false; }, 0);`,
+    SAYS,
+  );
+  await page.until(() => page.logs.length > 1);
+  await act(() => new Promise((r) => setTimeout(r, 100)));
+  assert.deepEqual(page.logs, ['load', 'said']);
+});
+
+for (const [name, markup] of [
+  ['an image', '<img src="/held.png">'],
+  ['a style sheet', '<link rel="stylesheet" href="/held.css">'],
+  ['a frame of its own', '<iframe src="/held.html"></iframe>'],
+  [
+    'an image its DOMContentLoaded put in',
+    '<script>addEventListener("DOMContentLoaded", function () {' +
+      ' document.body.appendChild(document.createElement("img")).src = "/held.png"; });</script>',
+  ],
+]) {
+  test(`a frame's load waits for ${name}, and its pageshow comes after`, async () => {
+    const page = await framed(
+      'add();',
+      `<!doctype html><body>${markup}<script>` +
+        'addEventListener("load", function () { parent.log("window load"); });' +
+        'addEventListener("pageshow", function () { parent.log("pageshow"); });' +
+        '</script>',
+    );
+    await page.until(() => page.held.length > 0);
+    await act(() => new Promise((r) => setTimeout(r, 150)));
+    assert.deepEqual(page.logs, [], 'nothing while it is on its way');
+    assert.ok(page.held.length > 0, 'it was asked for');
+    for (const go of page.held) go();
+    await page.until(() => page.logs.length > 2);
+    assert.deepEqual(page.logs, ['window load', 'load', 'pageshow']);
+  });
+}
+
+test("the layout a frame's load is told from is the one it is drawn with", async (t) => {
+  // each frame's script leaves its document to be laid out again
+  const body =
+    `<!doctype html><body>${'<p>some text to lay out'.repeat(20)}<script>` +
+    'document.body.appendChild(document.createElement("p")).textContent = "more";</script>';
+  const cost = async (): Promise<number> => {
+    const page = await framed('for (var n = 0; n < 4; n++) add();', body, 350);
+    const before = boxLayoutsMade();
+    const end = Date.now() + 1200;
+    await page.untilDrawn(16, () => Date.now() > end);
+    assert.deepEqual(page.logs, ['load', 'load', 'load', 'load']);
+    const made = boxLayoutsMade() - before;
+    await cleanup();
+    return made;
+  };
+  const soon = await cost();
+  t.mock.method(HtmlViewNode.prototype, 'loadSoon', () => {});
+  const late = await cost();
+  t.diagnostic(`boxes laid out: ${soon}, and ${late} at the window's frame`);
+  assert.ok(soon <= late, `${soon} boxes laid out, and ${late} without`);
+});
