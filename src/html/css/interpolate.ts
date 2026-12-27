@@ -32,6 +32,8 @@ import type { AutoInset } from './decoration-inset.js';
 import type { FilterFunction } from './filter.js';
 import type {
   BoxShadow,
+  BorderShape,
+  BorderShapePart,
   ClipPath,
   ComputedStyle,
   CornerShapes,
@@ -76,7 +78,13 @@ import { snapBorderWidth } from './values.js';
 import type { Len, Pct } from './values.js';
 import { addPassive, mixPassive } from './passive-mix.js';
 import type { ShapeMix } from './passive-mix.js';
-import { OUTLINE_INSET, computedShapeOf, snapOffset } from './style.js';
+import {
+  OUTLINE_INSET,
+  clipAsShape,
+  computedShapeOf,
+  shapeAsClip,
+  snapOffset,
+} from './style.js';
 import { shapeOutsideText } from '../computed.js';
 
 /**
@@ -290,6 +298,13 @@ export function interpolateField(
         ? { ...out, atGiven: false }
         : out;
     }
+    // each shape as a `clip-path`'s goes, in one box at both ends
+    case 'borderShape':
+      return interpolateBorderShapes(
+        a as BorderShape | null,
+        b as BorderShape | null,
+        q,
+      );
     // a shape as `clip-path`'s goes, an image over at the middle, and
     // where a circle is said where either end said it
     case 'shapeOutside': {
@@ -650,6 +665,26 @@ function interpolateInsets(a: unknown, b: unknown, q: number): unknown {
  * record of lengths where both are another shape of one kind. Undefined
  * where they cannot be, and the value goes over at the half-way point.
  */
+function interpolateBorderShapes(
+  a: BorderShape | null,
+  b: BorderShape | null,
+  q: number,
+): BorderShape | undefined {
+  if (!a || !b || !a.inner !== !b.inner) return undefined;
+  const part = (
+    x: BorderShapePart,
+    y: BorderShapePart,
+  ): BorderShapePart | null => {
+    if (x.box !== y.box) return null;
+    const clip = (p: BorderShapePart) => shapeAsClip({ ...p, atGiven: true });
+    const out = interpolateClipPaths(clip(x), clip(y), q);
+    const shape = out ? clipAsShape(out as ClipPath) : null;
+    return shape && { shape, box: x.box, atGiven: x.atGiven || y.atGiven };
+  };
+  const outer = part(a.outer, b.outer);
+  const inner = a.inner && b.inner ? part(a.inner, b.inner) : null;
+  return outer && (inner || !a.inner) ? { outer, inner } : undefined;
+}
 function interpolateClipPaths(
   a: ClipPath | null,
   b: ClipPath | null,

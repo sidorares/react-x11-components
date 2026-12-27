@@ -50,6 +50,7 @@ import {
   fontVariantText,
   physicalSide,
   positionCountsOf,
+  shapeAsClip,
   listGradientOf,
   OUTLINE_INSET,
   THICKNESS_FROM_FONT,
@@ -61,7 +62,10 @@ import { CONTENT_ALT, matchesParent } from './css/content.js';
 import type { FilterFunction } from './css/filter.js';
 import type {
   BackgroundRepeat,
+  BorderShape,
+  BorderShapePart,
   ClipPath,
+  ShapeBox,
   ComputedStyle,
   ContentSize,
   GapRule,
@@ -1177,6 +1181,23 @@ export function clipPathText(path: ClipPath | null, scale: number): string {
   }
   if (!shape) return path.box;
   return path.box === 'border-box' ? shape : `${shape} ${path.box}`;
+}
+
+/** A computed `border-shape` (CSS Borders 4, 7): `none`, or each shape with
+ *  its box where that is not the one it is in by default. */
+export function borderShapeText(
+  value: BorderShape | null,
+  scale: number,
+): string {
+  if (!value) return 'none';
+  const text = (part: BorderShapePart, box: ShapeBox): string => {
+    const shape = clipPathText(shapeAsClip(part), scale);
+    return part.box === box ? shape : `${shape} ${part.box}`;
+  };
+  const { outer, inner } = value;
+  return inner
+    ? `${text(outer, 'border-box')} ${text(inner, 'padding-box')}`
+    : text(outer, 'half-border-box');
 }
 
 /**
@@ -3073,6 +3094,8 @@ const SHORTHANDS: Record<string, Composer> = {
     webkitRadiusText(radiusText(style, scale)),
   'border-spacing': (_, style, scale) =>
     pair(px(style.borderSpacing, scale), px(style.borderSpacingY, scale)),
+  'border-shape': (_, style, scale) =>
+    borderShapeText(style.borderShape, scale),
   'corner-shape': (_, style) =>
     shortest(style.cornerShape.map(cornerShapeText)),
   // and each corner's, in `border-radius`'s order, which a `border-shape`
