@@ -1239,7 +1239,7 @@ export interface DocumentInteraction {
   controlScrolled?(el: Element): { along: number; down: number } | null;
   showPicker(el: Element): boolean;
   /** Shut whatever control's picker is down (`Forms.hidePickers`). */
-  hidePickers?(): void;
+  hidePickers?(but?: Element): void;
   pickFiles(el: Element): void;
   setFiles(el: Element, files: readonly HtmlFile[]): void;
   download(request: HtmlDownloadRequest): boolean;

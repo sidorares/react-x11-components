@@ -438,7 +438,10 @@ export function installDom(
     // 4.13.6), so a script put in with a custom element runs before the
     // element hears it was connected
     const opQueue: Any[] | null =
-      takesNotes && mutatesHas.call(MUTATES, op) ? [] : null;
+      takesNotes &&
+      (mutatesHas.call(MUTATES, op) || mutatesHas.call(SELECTS, op))
+        ? []
+        : null;
     let r: Any;
     if (opQueue) {
       reactionStack.push(opQueue);
@@ -490,6 +493,15 @@ export function installDom(
         op !== 'setStyle'
       ) {
         afterFullscreenOp();
+      }
+    } else if (opQueue) {
+      reactionStack.push(opQueue);
+      opReactions += 1;
+      try {
+        takeReactions(false);
+      } finally {
+        opReactions -= 1;
+        invokeReactions(reactionStack.pop()!);
       }
     } else if (
       customElementsDefined &&
@@ -789,6 +801,10 @@ export function installDom(
     'fillOwn',
     'fillDocument',
   ]);
+  /** The ops that may change what a select has selected, and so copy the
+   *  option into its `<selectedcontent>`: the custom elements copied and
+   *  let go are told as each returns, as after an op of `MUTATES`. */
+  const SELECTS = new Set(['optionSelect', 'selectIndex', 'setValue', 'reset']);
   /** The ids of a list answer, whose nodes the host numbered for the first
    *  time come with what each is (`_handOut`): their wrappers are made from
    *  that, with no `info` asked. */
@@ -36086,6 +36102,9 @@ export function installDom(
    *  on a form's control holds what the form submits until it is over
    *  (`holdSubmissions`), so its own submission takes the place of one
    *  its listeners made. */
+  const INTERACTIVE_CONTENT =
+    'a[href], audio[controls], button, details, embed, iframe, img[usemap], ' +
+    'input:not([type=hidden i]), label, select, textarea, video[controls]';
   const activated = (target: Any, event: Any): boolean => {
     // inline, with no frame of its own, which would stand between a page's
     // listener and the page's `click()` in an error's stack
@@ -36228,6 +36247,16 @@ export function installDom(
         if (at instanceof HTMLLabelElement) {
           const control = at.control;
           if (!control) continue;
+          // a click on interactive content in the label is that content's,
+          // and the label does nothing (HTML 4.10.4)
+          if (
+            control !== target &&
+            path
+              .slice(0, path.indexOf(at))
+              .some((inner) => inner.matches(INTERACTIVE_CONTENT))
+          ) {
+            continue;
+          }
           if (control !== target && !control.contains(target)) {
             control.click();
             control.focus?.();
