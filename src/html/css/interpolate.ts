@@ -42,7 +42,8 @@ import type {
   WrittenPart,
   WrittenTrack,
 } from './style.js';
-import type { ShapeFunction } from './shape-function.js';
+import { insetEdges } from './basic-shape.js';
+import type { ShapeCommand, ShapeFunction } from './shape-function.js';
 import { halfCorner, shapeAtHalfCorner } from './corner-shape.js';
 import { firstOf, single } from './gap-rule.js';
 import type { RuleList } from './gap-rule.js';
@@ -109,10 +110,22 @@ export function interpolateField(
     );
     if (list !== undefined) return list;
   }
+  // and a shorter list of shadows has shadows of nothing for the longer's, at
+  // its end as anywhere (CSS Backgrounds 3, 7.2; WPT's box-shadow-
+  // interpolation and box-shadow-composition)
+  if (key === 'boxShadow' && (q === 0 || q === 1)) {
+    const [from, to] = [a, b] as (readonly BoxShadow[] | null)[];
+    if ((from?.length ?? 0) !== (to?.length ?? 0)) {
+      return interpolateShadows(from, to, q) ?? (q ? b : a);
+    }
+  }
   // a repeatable list is repeated to the length both divide at its ends
   // too, where an animation between two of other lengths is at either
-  if (key === 'backgroundPositions' || key === 'backgroundSizes') {
+  if (key === 'backgroundPositions') {
     return repeatedLists(a, b, (x, y) => mix(x, y, q));
+  }
+  if (key === 'backgroundSizes') {
+    return repeatedLists(a, b, (x, y) => sizeInRange(mix(x, y, q)));
   }
   // a colour that is no legacy sRGB colour, which `colorEnd` hands over
   // as an `oklab()`, runs in Oklab, and is one at either end as well (CSS
@@ -133,6 +146,8 @@ export function interpolateField(
     );
   }
   if (same(a, b)) return a;
+  // a mask's positions are such a list, in the one field its layers are
+  if (key === 'mask') return maskPositions(a, b, (x, y) => mix(x, y, q));
   if (!MIXED_AT_ENDS.has(key)) {
     if (q === 0) return a;
     if (q === 1) return b;
@@ -180,6 +195,18 @@ export function interpolateField(
       return typeof a === 'number' && typeof b === 'number'
         ? clamp(a + (b - a) * q, 0, 1)
         : undefined;
+    case 'zoom': {
+      // one of nothing or less is `normal`, as every engine has `zoom: 0`
+      // (CSS Viewport 1, 3; WPT's zoom-interpolation)
+      const zoom = mix(a, b, q);
+      return typeof zoom === 'number' && !(zoom > 0) ? 1 : zoom;
+    }
+    case 'fontSizeAdjust': {
+      const adjust = mix(a, b, q) as { value?: unknown } | null | undefined;
+      return adjust && typeof adjust.value === 'number' && adjust.value < 0
+        ? { ...adjust, value: 0 }
+        : adjust;
+    }
     case 'widthSize':
     case 'heightSize':
     case 'minWidthSize':
@@ -200,10 +227,10 @@ export function interpolateField(
       );
       return list ? list.map(inRange) : list;
     }
-    case 'mask':
-      return maskPositions(a, b, (x, y) => mix(x, y, q));
     case 'borderImage':
       return interpolateBorderImage(a, b, q);
+    case 'backgroundSize':
+      return sizeInRange(mix(a, b, q));
     case 'columnRule':
     case 'rowRule':
       return interpolateGapRule(
@@ -306,6 +333,18 @@ export function interpolateField(
     return Math.max(AT_LEAST_ONE.has(key) ? 1 : -Infinity, Math.round(value));
   }
   return NOT_NEGATIVE.has(key) ? Math.max(0, value) : value;
+}
+
+/** A background's size no smaller than nothing, as an easing that overshoots
+ *  takes one (CSS Backgrounds 3, 2.9: negative values are invalid; WPT's
+ *  background-size-interpolation). */
+function sizeInRange(size: unknown): unknown {
+  if (!Array.isArray(size)) return size;
+  return size.map((side) =>
+    typeof side === 'number'
+      ? Math.max(0, side)
+      : notBelowNothing('width', side),
+  );
 }
 
 /**
@@ -618,11 +657,109 @@ function interpolateClipPaths(
   const x = asShape(a);
   const y = asShape(b);
   if (x && y && a!.box === b!.box) {
-    const shape = mix(x, y, q) as ShapeFunction | undefined;
+    // two `path()`s are the paths they are at either end, and one between
+    const path = isPath(a!) && isPath(b!);
+    if (path && (q === 0 || q === 1)) return q ? b : a;
+    const shape = mixShapes(x, y, q);
     if (shape === undefined) return undefined;
-    return { ...a!, basic: { kind: 'shape', shape } };
+    return { ...a!, basic: { kind: 'shape', shape, ...(path && { path }) } };
+  }
+  if (a && b && a.box === b.box && reachesASide(a) + reachesASide(b)) {
+    return undefined;
+  }
+  // `rect()` and `xywh()` run as the `inset()` they are, with an `inset()`
+  // or with one another, and square corners as corners of nothing
+  const inA = insetOf(a);
+  const inB = insetOf(b);
+  if (inA && inB && inA.box === inB.box) {
+    const none = [0, 0, 0, 0] as const;
+    const round = inA.radii || inB.radii;
+    const down = inA.radiiY || inB.radiiY;
+    const edges = mix(inA.lengths, inB.lengths, q);
+    const radii = round && mix(inA.radii ?? none, inB.radii ?? none, q);
+    const radiiY =
+      down &&
+      mix(inA.radiiY ?? inA.radii ?? none, inB.radiiY ?? inB.radii ?? none, q);
+    if (!edges || radii === undefined || radiiY === undefined) return undefined;
+    return { ...inA, lengths: edges, radii, radiiY };
   }
   return clampRadii(mix(a, b, q));
+}
+
+/** Whether a clip path is a `path()`, or one between two. */
+function isPath({ basic }: ClipPath): boolean {
+  return basic?.kind === 'path' || (basic?.kind === 'shape' && !!basic.path);
+}
+
+/** An `inset()`, or what a `rect()` or an `xywh()` is as one; null for any
+ *  other shape. */
+function insetOf(c: ClipPath | null): ClipPath | null {
+  if (c?.shape !== 'inset' && c?.shape !== 'rect' && c?.shape !== 'xywh') {
+    return null;
+  }
+  return { ...c, shape: 'inset', lengths: insetEdges(c.shape, c.lengths) };
+}
+
+/** 1 for a circle or an ellipse with a radius that is a side it reaches,
+ *  said or by default, which runs with nothing but itself (CSS Shapes 1,
+ *  4.1); 0 for any other. */
+function reachesASide(c: ClipPath): number {
+  const basic = c.shape === 'basic' ? c.basic : null;
+  const radii =
+    basic?.kind === 'circle'
+      ? [basic.r]
+      : basic?.kind === 'ellipse'
+        ? [basic.rx, basic.ry]
+        : [];
+  return radii.some((r) => typeof r === 'string') ? 1 : 0;
+}
+
+/**
+ * Two `shape()`s command by command (CSS Shapes 2, 4.3), as any record of
+ * lengths but for an arc: one size and sweep to another is a number between
+ * nothing and all of it, which is the `large` or the `cw` for anything past
+ * nothing, and a radius beside two is a circle's, where it is a length.
+ */
+function mixShapes(
+  x: ShapeFunction,
+  y: ShapeFunction,
+  q: number,
+): ShapeFunction | undefined {
+  if (x.commands.length !== y.commands.length) return undefined;
+  const set = (a: boolean, b: boolean): boolean =>
+    a === b ? a : (a ? 1 - q : q) > 0;
+  const flags: { cw: boolean; large: boolean }[] = [];
+  const plain = (c: ShapeCommand, other: ShapeCommand): unknown => {
+    if (c.op !== 'arc' || other.op !== 'arc') return c;
+    const { cw: _cw, large: _large, ...rest } = c;
+    const [r] = c.radii;
+    const two =
+      c.radii.length === 1 && other.radii.length === 2 && typeof r === 'number';
+    return two ? { ...rest, radii: [r, r] } : rest;
+  };
+  const from: unknown[] = [];
+  const to: unknown[] = [];
+  for (let i = 0; i < x.commands.length; i += 1) {
+    const a = x.commands[i];
+    const b = y.commands[i];
+    from.push(plain(a, b));
+    to.push(plain(b, a));
+    flags.push(
+      a.op === 'arc' && b.op === 'arc'
+        ? { cw: set(a.cw, b.cw), large: set(a.large, b.large) }
+        : { cw: false, large: false },
+    );
+  }
+  const mixed = mix({ ...x, commands: from }, { ...y, commands: to }, q) as
+    ShapeFunction | undefined;
+  return (
+    mixed && {
+      ...mixed,
+      commands: mixed.commands.map((c, i) =>
+        c.op === 'arc' ? { ...c, ...flags[i] } : c,
+      ),
+    }
+  );
 }
 
 /** A circle's or an ellipse's radius run past either end, by an easing that
@@ -641,8 +778,11 @@ function clampRadii(value: unknown): unknown {
   if (!shape || (shape.kind !== 'circle' && shape.kind !== 'ellipse')) {
     return value;
   }
-  const floor = (r: unknown): unknown =>
-    typeof r === 'number' && r < 0 ? 0 : r;
+  const floor = (r: unknown): unknown => {
+    const sum = linear(r);
+    if (!sum || sum.pct > 0 || sum.px > 0) return r;
+    return typeof r === 'number' ? 0 : { pct: 0 };
+  };
   const next =
     shape.kind === 'circle'
       ? { ...shape, r: floor(shape.r) }
@@ -942,6 +1082,9 @@ const MIXED_AT_ENDS: ReadonlySet<string> = new Set([
   // a length run to a percentage is `calc(0% + 10px)` at its start
   'borderRadius',
   'borderRadiusY',
+  // so is one of a shape's, and a `path()` run with a `shape()` is one
+  'clipPath',
+  'shapeOutside',
   // `10px` run to `20px, 30px` is `10px, 10px` at its start
   'columnRule',
   'rowRule',
@@ -1051,6 +1194,16 @@ const NOT_NEGATIVE = new Set([
   // interpolation saw once #2451 had the property compute
   'containIntrinsicWidth',
   'containIntrinsicHeight',
+  // and the rest whose grammars take nothing below it: `border-spacing`
+  // ran from 0px to 20px at -0.3 to -6px, which drew a table's cells over
+  // one another (WPT's border-spacing-interpolation)
+  'borderSpacing',
+  'borderSpacingY',
+  'scrollPaddingTop',
+  'scrollPaddingRight',
+  'scrollPaddingBottom',
+  'scrollPaddingLeft',
+  'shapeMargin',
 ]);
 
 /**

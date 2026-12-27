@@ -661,6 +661,9 @@ space or after another entry, and `100vw` for the whole list in an image
 that is not lazy. An image that is
 `display: none` is not laid out, so `auto` is the width it last had, or is
 passed over.
+An image taken out of the document has no such width from then on.
+A `loading` set eager after the source was chosen chooses nothing again: it
+asks for what was chosen.
 
 ### Lazy images
 
@@ -694,8 +697,14 @@ WebKit, and `<Html>` does what all three do unless the line says otherwise.
   sight by a box that does not scroll, like `overflow: clip`. `visibility:
 hidden` has a box, and is asked for.
 - **`loading` set to anything but `lazy`** asks at once for what waited.
-- **A URL the document has shows in a lazy image at any distance,** and the
-  image hears its `load`. It is one request.
+- **A URL whose image is in as the lazy image chooses it shows at any
+  distance,** and the image hears its `load`. It is one request.
+- **A lazy image that waits is told nothing of another's request.** An image
+  of the same URL loaded after it began to wait changes neither its
+  `complete` nor its size, and it hears its own `load` once it is near, with
+  no second request, as HTML and Firefox have it.
+- **It is asked for at the URL it had as it began to wait.** A `<base>` or a
+  `pushState` after that moves nothing of it.
 - **`loading` set after `src` in one task counts,** since an image is asked
   for at the end of the task that set its source.
 
@@ -1053,10 +1062,13 @@ Fonts 4 (5.2) narrows a family's faces by width, then slant, then weight: at
 or under normal width the nearest narrower face, then the nearest wider;
 over it the other way round. A family that declares a condensed face beside
 its regular sets text at 80% in the condensed one, whatever its weight, and
-asks for that file only when there is such text. The font manager picks
+asks for that file only when there is such text. An oblique tries every
+oblique face before an italic one, the ones that lean its way first, and an
+italic the italic faces before an oblique. The font manager picks
 among one name's faces by weight and slant alone, so the faces of each width
 are registered under a name of their own, and each run is handed the list
-with its width's name first. A family the system has is the engine's to
+with its width's name first; so are the faces of each range of weights, where
+one is declared beside faces of others. A family the system has is the engine's to
 match, and neither engine matches by width: `font-family: "Helvetica Neue";
 font-stretch: condensed` is set at the family's normal width.
 
@@ -1142,7 +1154,9 @@ against them as a style is matched — the face nearest its weight, slant and
 width in each of a family's unicode ranges, less those whose range holds
 none of `text` — loads them as a style's wanting them would, and resolves
 with them once they are in; `check()` says whether they are, and `ready`
-waits for every face on its way. A loader such as FontFaceObserver polls
+waits for every face on its way. A generic family's name in quotes is a
+family's: `load('16px "serif"')` is of a face so named, and `load('16px
+serif')` of none. A loader such as FontFaceObserver polls
 `load()` until it hands a face over, and gives up at its timeout:
 facebook.com draws its login QR code only once Instagram Sans Condensed is
 in, and an answer of no faces left the code blank.
@@ -1578,6 +1592,7 @@ since this component navigates nowhere by itself:
 | `visibility`     | none: always shown        | Whether the page's window is hidden (`HtmlVisibility`): what `document.visibilityState` answers, and a view transition under way is skipped as it is hidden.                        |
 | `webgl`          | none: draws nothing       | What a page's WebGL contexts draw through (`HtmlWebGL`). `await gpuWebGL()` is one, on the GPU through x11-dri. See below.                                                          |
 | `webgpu`         | none: no `navigator.gpu`  | What a page's `navigator.gpu` runs on: an object shaped like WebGPU's `GPU` (`HtmlWebGPU`). `await dawnWebGPU()` is one, Dawn's own `webgpu` package. See below.                    |
+| `webnn`          | none: no `navigator.ml`   | What a page's `navigator.ml` (WebNN) runs its graphs on: an engine of graphs, handed checked ones and tensors as bytes (`HtmlWebNN`). `await onnxWebNN()` is one. See below.        |
 | `preludes`       | none                      | Scripts run in each new document's realm before any of its own, at its global scope, in order — `Page.addScriptToEvaluateOnNewDocument`'s. A top-level document's, not its frames'. |
 | `cookies`        | none: no cookies          | What `document.cookie`, `navigator.cookieEnabled` and `cookieStore` read and write (`HtmlDocumentCookies`): a `CookieJar`, the one the network sends with. See below.               |
 | `storage`        | memory, per process       | Where `localStorage`, `sessionStorage`, IndexedDB and `caches` are kept (`HtmlStorage`). `HtmlProfile`'s keeps them on disk, shared by every process that opens it. See below.      |
@@ -2461,8 +2476,21 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   FLAC on libav.js's thread where libav.js is installed; AAC, MP3 and
   Vorbis are unsupported, as `isConfigSupported` says.
   `VideoDecoder` decodes VP8 and VP9 profiles 0 and 1 at 8 bits on the
-  same thread, to I420, I422 or I444 frames; H.264, HEVC and AV1 are
-  unsupported.
+  same thread, to I420, I422 or I444 frames; AV1 is unsupported.
+  H.264 and HEVC are the platform's, encoded and decoded, as a call's H.264
+  is: core's `videoCodecs(app)`, VideoToolbox on a Mac, and unsupported on
+  X11, Wayland and Windows, which have none yet.
+  Each is a page's in the `avc` or `hevc` form, whose parameter sets are in
+  `decoderConfig.description`, and as Annex B.
+  A decoder's frames are I420 and come in the order they are shown, held for
+  as many as the stream says may be out of order, or for none under
+  `optimizeForLatency`; an H.264 encoder writes its colours into the stream,
+  and H.264 past 4096×2304 is not encoded.
+  An HEVC stream's colours are neither written nor read, so a decoder whose
+  config names none has BT.709.
+  The platform's encoder codes with no delay whatever `latencyMode` says and
+  takes `hardwareAcceleration` as a hint; it has no temporal layers here and
+  no `quantizer` mode.
   `VideoEncoder` encodes VP8 and VP9's profile 0 the same way, at the
   configured size from any frame, RGB converted in BT.601 at limited
   range, with temporal layers `L1T2` and `L1T3`; the `quantizer` bitrate
@@ -2523,6 +2551,8 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   appended is played as it is appended, over a playlist the host serves
   ([Video](#video)). So YouTube's watch page plays, and hls.js streams
   through it as it does on Safari, where it set its playlist as the `src`.
+  Raw MP3 and AAC go in as well (`audio/mpeg`, `audio/aac`), each frame after
+  the one before it.
   `addSourceBuffer` takes one thing more, VP9 in WebM, where the host's
   player plays VP9 (`canPlayType` of `video/mp4; codecs="vp09…"`), and
   `isTypeSupported` still says no to it: a page that does not ask and
@@ -2530,8 +2560,30 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   scroll. When that stream ends the player is handed a file of it, so
   nothing shows until then. Every other type throws `NotSupportedError`, the
   path such a page has for a type it cannot decode, and on X11 and Wayland,
-  with no player, every type does. A window's alone: a worker has none, and
-  `canConstructInDedicatedWorker` is false.
+  with no player, every type does. Where a host says the types play and the app
+  has no player, a stream plays by the page's own clock, as a file does there,
+  and shows nothing.
+- **`ManagedMediaSource`** is a `MediaSource` that says when it wants more:
+  `streaming` is true and `startstreaming` is told while less than 10 seconds
+  is buffered past the clock, and `endstreaming` once there are 30, or the
+  stream has ended.
+  Its buffers are `ManagedSourceBuffer`s, which tell each change of what they
+  hold with a `bufferedchange`, a `BufferedChangeEvent` of the ranges that
+  came and the ranges that went.
+  It opens whether or not `disableRemotePlayback` is set, since nothing here
+  plays anywhere else.
+  hls.js uses one where it finds it.
+- **A dedicated worker has `MediaSource` as well**, and hands the page its
+  `handle`, a `MediaSourceHandle`, which a media element takes as its
+  `srcObject` (`canConstructInDedicatedWorker` is true).
+  What the worker appends stays with it: its own thread keeps the buffers and
+  serves the player its stream, so a page's busy thread holds up no append.
+  The element's `buffered`, `seekable` and `duration` are what the source last
+  said, a message later than in a window.
+  A handle is transferred, never copied, and opens its source once.
+  A worker terminated while its stream plays takes the stream with it.
+  A shared worker and a service worker have none of it, and a handle posted to
+  one is a `messageerror`.
 - **Encrypted Media Extensions, for Clear Key alone**
   (`src/html/scripts/eme.ts`): `navigator.requestMediaKeySystemAccess`,
   `MediaKeySystemAccess`, `MediaKeys`, `MediaKeySession` and its
@@ -3688,9 +3740,20 @@ reader selects in the document — a press and a drag, a double click, Ctrl+A
 range between the text nodes it covers; and a range the page selects
 (`addRange`, `setBaseAndExtent`, `selectAllChildren`) is drawn and copied
 as the reader's is. A caret the page puts somewhere is no selection of
-the reader's, and leaves theirs none; and the reader's going away — at a
-press, at a key — leaves the page's as it was, so an edit at a caret is
-made where the page has it. In an editing host that has the focus, the
+the reader's, and leaves theirs none; and the reader's going away at a
+key leaves the page's as it was, so an edit at a caret is made where the
+page has it.
+A click collapses the page's selection to a caret where it was, and tells
+`selectionchange`, as in every engine; on a button, or on what
+`user-select: none` keeps out, it leaves the selection alone.
+A double click takes the word it is on, ICU's word, up to a mark and no
+further than its block, and a triple click its paragraph: the block's text,
+or its part between two `<br>`s.
+A drag from either goes on by whole words or paragraphs, and any drag stays
+as it was while it is over what `user-select: none` keeps out.
+A double click on a box that holds no text, an overlay or a picture, takes
+no word.
+In an editing host that has the focus, the
 caret is drawn, as a browser draws it: a line as tall as the line it is
 on, or at the start of the content of a block with no text, in the
 element's `caret-color` (its text's colour for `auto`, nothing for
@@ -3699,8 +3762,9 @@ blinking at the desktop's rate (`useDesktopSettings()`, solid where it
 asks for a still caret), while the window has the keyboard. It is drawn
 over the document after everything else, so a blink repaints its
 rectangle and nothing more, and something the page draws over the host
-does not cover it. A selection's direction is not the reader's to
-tell: one read back is forward.
+does not cover it.
+A selection's `direction` is the way the reader dragged, and `none` for a
+double or a triple click's, as Firefox and Safari have it.
 A selection from one tree into another — a shadow tree and the document, or two shadow trees — keeps its two points: `getComposedRanges()` answers them, each in a shadow tree not handed in taken to its host's tree, and the selection is drawn between them, while `getRangeAt(0)` is collapsed at the later one, as the Selection API has it.
 `caretPositionFromPoint` and `caretRangeFromPoint` answer where a press at the point would put the caret, from what is hit there first (CSSOM View 6): in a text field its own text, an offset into what it shows where its widget is mounted, and 0 for `caretRangeFromPoint`, as Firefox has both; a media element's place in its parent; a canvas, and what an inline drawing draws but its text, at 0; and the text nearest the point otherwise.
 A position in a shadow tree is its host's place in the host's parent, but where the tree holds one of the `shadowRoots` the page names, and a document with no window has no viewport to answer from, and answers null.
@@ -3709,10 +3773,16 @@ A position in a shadow tree is its host's place in the host's parent, but where 
 character or a word through the text the document draws, past white space
 it collapses and on from one element's text into the next's, as an arrow
 key moves a caret.
+To the left or the right it goes by the letters as they are drawn: back over English in a block that runs right to left, and on over Hebrew in one that runs left to right.
+A word is the double click's: it ends with its block and before generated
+content, and where Hangul meets Latin letters.
 By a line it goes to the nearest line below or above, wherever its box is, into a table's caption or cell and out again, and onto a flex or grid item's, at the same place across.
 A line in a vertical block is one across the page, the way the block stacks them.
 By a paragraph it goes a line at a time until it is in another paragraph, past a `<br>` or out of its block, and by a line's boundary to where its line begins or ends: to the left is the end in a block that runs right to left.
 An empty line a `<br>` holds is a place of its own, before the `<br>`, a letter past a block's end is the start of the next block, and a word ends with its block.
+A press in an editing host moves its caret, with any button, and a drag, a double click and a triple click select in it and go no further than it.
+Shift extends the selection, but in a link, and a secondary press on what is selected leaves it selected.
+A host that takes the focus has its caret before its first letter or `<br>`, however deep, before its `focus` is told.
 A move never leaves the editing host the focus is in.
 What an editing host holds that is not editable is passed over whole.
 The arrow keys, Home and End move the caret of a focused editing host so, and with Shift the selection's focus: an arrow by a letter or a line, or with Ctrl (Option on a Mac) by a word, Home and End to the line's ends, or with Ctrl the host's, and Command and an arrow there on a Mac.
@@ -4285,7 +4355,9 @@ around a block, a blank line around a paragraph, a tab between a row's cells
 and a line feed between its rows, and nothing of what is `display: none`,
 hidden, inside a replaced element or in a closed `<details>`. An
 `<option>`'s text in a `<select>` counts, though a widget draws it, and so
-does a drawing's `<text>`. An element that is not rendered answers its text
+does a drawing's `<text>`.
+A formula's text is in it too, a line for each of its boxes as in Chrome.
+An element that is not rendered answers its text
 content. What `::first-line` and `::first-letter` transform is not in
 it. The `innerText` and `outerText` setters make a `<br>` of every line
 break, and `outerText` joins the text either side of it.
@@ -4685,6 +4757,9 @@ history, as a tab's, and keeps its `opener` across them.
 answers null. A `target` that is a name, or `_blank` with `rel=opener`, has an
 opener, so `<a target=side>` opens a window as `window.open(url, 'side')` does,
 and a form's `target` carries its POST there (`navigate`'s third argument).
+A link's own `referrerpolicy`, and its `rel=noreferrer`, is the policy of the
+`source` the host is handed, for a tab, for a window it opens and for one its
+`target` names.
 
 **A name finds the window it names**: this window, `_parent`, `_top`, a frame of
 the document or of one around it of its origin, then any window of its group, by
@@ -5335,7 +5410,10 @@ longer grows with it.
 Transactions in two tabs are not held back for one another, as a browser holds
 them: the later commit wins, record by record, and an upgrade in one tab is seen
 by the next `open` in another.
-A worker's IndexedDB is the worker's alone.
+A worker's databases are its page's: they are kept in the page's process,
+which a worker asks and waits for, so what either writes the other reads. A
+service worker's are in the host's `storage`, and with none are in a memory its
+origin's service workers have to themselves.
 A `Blob` or `File` in a record is kept apart from it, in
 `indexeddb-blobs.sqlite` in a profile, and read back a range at a time as the
 page reads it: a database that holds gigabytes of files opens with none of them
@@ -5913,6 +5991,45 @@ A first `speak()` with no user activation behind the page is refused with a `not
 `SpeechRecognition`, its events, `SpeechGrammarList` and `SpeechRecognitionPhrase` are a secure window's.
 There is no recognizer: `start()` ends in an `error` event of `service-not-allowed`, then `end`.
 `available()` answers `unavailable` once its language tags are tags, and `install()` false, where the `install-on-device-speech-recognition` policy lets a document ask.
+
+### Neural networks (WebNN)
+
+`navigator.ml` is there where the host hands it an engine, `scripts.webnn`, in a window and in dedicated, shared and service workers of a secure context.
+With none a page has no `navigator.ml` and none of its interfaces, as in Firefox and Safari: a library that uses WebNN tests for it and runs the model in WebAssembly instead, which a `createContext()` that always failed would not send it to as surely.
+
+- **The interfaces** are `ML`, `MLContext`, `MLGraphBuilder` with every operation of the specification, `MLOperand`, `MLGraph` and `MLTensor`, over the ten data types of it the engine says it runs. `opSupportLimits()` is worked out from what the engine says (`HtmlWebNN.support`): its data types, ranks, largest tensor, and the types it lacks for an operation.
+- **Every graph is validated where the page builds it**, with the operation and its `label` in the message, and once more on the host before the engine sees it.
+- **What happens to a context's tensors happens in order**: a write, a dispatch, a read and a build each start when what was asked before them is done, and the page's thread waits for none of it.
+- **Memory is counted.** A document's tensors and constants come out of `HtmlWebNN.maxMemory`, two gigabytes by default, and so do a graph's operands at any one moment of its run; past that `createTensor()` and `build()` reject.
+- **`accelerated` answers what the engine is**, not what was asked for, and `powerPreference` is handed to it as the preference it is.
+- **The Permissions Policy feature** is `webnn`, `'self'` by default.
+- **A worker's graphs** run on the engine of the process the page is in, its bytes carried across its thread.
+
+#### Over ONNX Runtime
+
+```tsx
+import { Html, onnxWebNN } from '@react-x11/components/html';
+
+const webnn = (await onnxWebNN()) ?? undefined;
+<Html scripts={{ webnn }} />;
+```
+
+`onnxWebNN()` is an engine over `onnxruntime-node`, an optional peer an application installs itself: 307 MB, every platform's build in one package.
+It is null where the package is not installed, or has no build for the platform, an Intel Mac among them.
+
+- **It runs on a thread of its own**, one for the process, started with the first context and ended ten seconds after the last, so a model that takes a second holds no frame of the page's.
+- **`providers`** are ONNX Runtime's execution providers in the order they are tried, `['cpu']` by default. `accelerated` is true only where another is named: a page that asks for the GPU over the default reads `false`.
+- **`threads`** is how many one operation runs over, half the processor's and four at most by default, and **`maxMemory`** the seam's.
+- **Every operation is there**, for tensors of up to eight dimensions and 256 MB, in all the data types but `bfloat16` and `float8e4m3`. What an operation lacks besides, `opSupportLimits()` says: `div` takes no `uint64`, `maxPool2d` no 64-bit integer, and `pow` neither of those nor `uint32`.
+- **Where ONNX Runtime has no kernel for a data type**, the operation runs in a wider one and its result is cast back, `float16` in `float32` among them.
+- **An index out of its dimension is held to it**, and an integer divided by 0 is 0, where the library would refuse the run and the processor end the process.
+
+A page's model runs in the host's process, in native code with no sandbox round it, as a page's WebGPU does over Dawn: hand it to pages you would hand that to.
+
+Where the specification's text and its tests part, a page gets what the tests and Chromium have.
+A fraction cast to an integer loses its fraction, a stride or a dilation larger than what it steps over is refused, a bigint is no floating-point number, two inputs of one name are refused as the graph is built, and a tensor that was destroyed is an `InvalidStateError`.
+
+Not here: a context made of a `GPUDevice` and a tensor exported to one, which are refused with `NotSupportedError`, and `MLGraph.devices`, which is in the tests and not in the specification's IDL.
 
 ### Hardware there is none of
 
@@ -7162,9 +7279,10 @@ in the order Chromium has it, which is what WPT holds a browser to:
   [Scroll containers](#scroll-containers)): the page hears `pointercancel`,
   then `pointerout` and `pointerleave`, and nothing more of it, no `click`
   among it.
-  One that goes as far and pans nothing, for `touch-action` or for want of
-  anything to scroll that way, is the page's to its `pointerup`, and is no
-  tap: no mouse's events and no `click` follow.
+  One `touch-action` keeps from panning is the page's to its `pointerup`,
+  and is no tap: no mouse's events and no `click` follow.
+  One that goes a way nothing can scroll has its pointer cancelled all the
+  same, as in every engine, and its `touchmove`s and `touchend` told.
   A tap clicks what is under the finger as it ends.
 - A finger is told as Touch Events too, each after the pointer's event it
   goes with, as Chromium orders them: `touchstart` after `pointerdown`,
@@ -7211,7 +7329,8 @@ it answers nothing, as all three browsers have it.
 A click on a control's widget — a checkbox, a radio, a button — is the
 widget's to tell, as it ticks or presses; a click on what the document draws
 is the root's. A press on a `<label>` is a click on the label and then one on
-its control, as HTML's activation behaviour is; Enter on a link is a click
+its control, as HTML's activation behaviour is, but on a link, another control
+or other interactive content in the label, which keeps it; Enter on a link is a click
 whose `detail` is 0, and to a page a click of no pointer, whose `pointerId` is
 -1 and whose `pointerType` is empty. `x` and `y` are in the document's coordinates in
 logical pixels, as `elementRect` is, and `button` is the DOM's numbering.
@@ -7544,6 +7663,8 @@ A `::marker` rule takes what applies to a marker alone (CSS Pseudo 4, 4.3):
 the font, `color`, `content`, `white-space`, the animation and transition
 properties, and the text properties Chromium adds to them, `letter-spacing`,
 `text-shadow`, `text-emphasis` and their kin.
+It takes `counter-reset`, `counter-increment` and `counter-set` too, as in
+Firefox: a marker counts as a `::before` does, the first thing its item holds.
 A `position`, a `float`, an `opacity` or a `list-style` in one, or in a
 frame of its animation, is dropped, and reads its initial value on the
 marker, as in Chromium; `-webkit-text-fill-color` is taken, as Gecko takes
@@ -7562,6 +7683,11 @@ longhands to 10¹⁶, `ethiopic-numeric` — one an `@counter-style` rule define
 them or extending them, or `symbols()`; the marker is the style's prefix,
 number and suffix, set off by the suffix's space in its own face, or against
 the text where the suffix has none, as `、` does, and its direction is its own.
+A `@counter-style`'s integers may be calculations, a relative length in one of
+the initial font.
+`disclosure-closed` points the way its text runs and `disclosure-open` the way
+its lines stack, in a vertical writing mode and right to left too, and so does
+a style that extends one.
 A string `list-style-type` is the marker as it is written, and an outside
 marker of a right-to-left item stands at its right, reading right to left.
 A `<details>` shows its first `<summary>` and nothing more until it is `open`,
@@ -8086,9 +8212,10 @@ wide as a height it has makes it, and as a block would be where it has none,
 or as its row makes it where `justify-self` does not stretch it across;
 `stretch`, the grid's or the item's own, stretches those too, and an item
 stretched down its area is as wide as its ratio makes that height.
-A checkbox, a radio button and a range are no images there: `normal` stretches
-them across their area and down it, as Chromium and Firefox do, where a text
-field keeps its own width.
+A form control is no image there: `normal` stretches a field, a drop-down, a
+`<textarea>`, a button, a checkbox, a radio button and a range across their area
+and down it, as Chromium and Firefox do, where a colour well, a `<progress>` and
+a `<meter>` keep their own size.
 In a flex box `normal` is `stretch`.
 A table among the items is stretched across its area too, as Chrome stretches
 one, where in a block's flow it is as wide as its columns.
@@ -8830,8 +8957,9 @@ and the colour functions and the blur are run over its pixels here, a round
 trip late: it shows from the paint after the read lands.
 So is one with a `drop-shadow()` in its list on every backend, a shadow cast by
 what is behind the box and cut to the box.
-It is not drawn where the box's own background is opaque, which hides it, or
-the box is drawn through a transform.
+It is not drawn where the box's own background is opaque, which hides it.
+One a transform turns, scales or shows in perspective has what is behind it
+where it is drawn, cut to it as it is drawn.
 A box with a backdrop filter is never lifted onto a layer of its own —
 `isolation` — `isolate` makes a box a stacking context, positioned or not,
 painted whole among the positioned boxes as one under full opacity is, so a
@@ -9193,6 +9321,11 @@ them, a shape's subpaths filled together by its rule; and a `url()` naming an
 SVG `<clipPath>` cuts to its paths, rectangles, circles, ellipses and
 polygons, in CSS pixels from the box's corner or in fractions of the box under
 `clipPathUnits="objectBoundingBox"`.
+Where that is not all it holds — text, a `<use>`, a clip path of its own or on
+one of its shapes, a shape the rules size or hide — it is drawn, and cuts the
+box as a mask does, and so is one of another document, `url(clips.svg#id)`,
+once that is in and where the page may read it.
+A press, a move and `elementFromPoint` go by what it shows either way.
 A `url()` naming nothing that is a `<clipPath>` cuts nothing, and an inline
 box that is not atomic is not cut.
 A `shape()` is written back as CSS Shapes 2 has it — through `el.style`, which
@@ -9200,6 +9333,9 @@ keeps it canonical and does not set one the property does not take, and
 through `getComputedStyle`, its positions percentages — and two of the same
 commands interpolate command by command, a `path()` read as the `shape()` it
 is.
+An `inset()`, a `rect()` and an `xywh()` interpolate with one another, each as
+the `inset()` it computes to, and square corners with rounded ones; no radius
+comes to less than none where an easing overshoots.
 The other basic shapes are kept canonical through `el.style` too
 (`shape-outside.ts`): a `<position>` across first, of two values or four, a
 radius at its default left out, `inset()` as short as it goes, `nonzero`
@@ -9208,6 +9344,9 @@ dropped.
 back and animated, a shape as `clip-path` reads one and computed as Chromium
 writes it, `rect()` and `xywh()` as the `inset()` they are, about the margin
 box where it names none.
+A mask runs its `mask-position` and no other of its lists: a `mask-image` in
+transition goes over half way under `allow-discrete`, and a list no transition
+names is what it is now.
 And a float's lines go around it (CSS Shapes 1, 6–7): its float area is the
 shape — a circle, an ellipse, an `inset()` with its corners, a polygon, a
 `path()`, or a box named alone, rounded by `border-radius` (the margin box's
@@ -9225,6 +9364,8 @@ over the content box, once they are in — the document is laid out again as
 they arrive — and an SVG image what it fills, where its fill's alpha is; a
 linear or a radial gradient is worked out a pixel at a time from its line or
 its rings.
+An image is asked for by CORS, as in a browser, and lines go round the margin
+box of one of another origin that does not let the page have it.
 Only lines go around it: another float and a box with a formatting context of
 its own keep to the margin box.
 Not yet: a float in a vertical writing mode, which keeps its margin box, and
@@ -10208,6 +10349,12 @@ in turn, eight deep, and the image is in once they are.
 An inline drawing's text is set in its box's font where it names none, as a
 browser sets it, so a family it gives as `var(--font-sans)`, which only the
 page could answer, is the page's.
+So are its `letter-spacing`, `word-spacing`, `text-transform` and
+`white-space`.
+Each of those, `text-anchor`, `dominant-baseline` and `alignment-baseline` is
+read from a rule as well as from an attribute or a `style`, and measured so by
+`getBBox`: a chart's `.label { text-anchor: middle }` centres its labels.
+A `font` in a `style` sets the text it is on, or in, as one in a rule does.
 A mask in a drawing is drawn on the surfaces the document's own masks are,
 which is what lets it mask on macOS, where the context has no surface of ntk's
 to make.
@@ -10845,6 +10992,9 @@ has its header row at the left with the rows under it.
 - `line-height` (`normal` is the first available font's own line at the size
   `font-size-adjust` sets it)
 - `font-variation-settings`, read back as an animation or a transition runs it
+- `font-palette` as a page reads it: a keyword, a palette's name or a
+  `palette-mix()`, which two palettes run through in an animation. Nothing is
+  painted by it yet
 - `text-align` (with `justify`: a line but a paragraph's last, or one a forced
   break ends, is widened at its spaces to fill its box — by the text engine
   where it says it takes `justify` (`fonts.justifies`, ntk's and react-x11's
@@ -11049,6 +11199,8 @@ that under the baseline, a pixel each at the least — the font size of the
 element that set it, so one line runs through whatever is inside (CSS Text
 Decoration 4, 2.4 and 2.9; neither text engine reports a face's own underline,
 so `from-font` is `auto`).
+`spelling-error` and `grammar-error` are a wavy underline in red and in green,
+whatever `text-decoration-color` says (CSS Text Decoration 4, 2.1).
 `text-underline-position: under` puts it a pixel under the element's content
 area, or as far under as `text-underline-offset` says, and `auto` does so on a
 vertical line.
@@ -11181,6 +11333,9 @@ annotation over several bases spanning them, and a `ruby-base-container` or a
 A column is an atomic inline, so a line breaks between columns and never
 inside one, as wide as the widest of what it holds, each part centred in it
 but where `ruby-align: start` says otherwise.
+A line breaks beside a ruby only where it may beside its base's letters: an
+opening bracket stays with the ruby after it, and a closing one with the ruby
+before it.
 An annotation is set against what its base holds, over it or under it by
 `ruby-position`: its em box on the em box of the base's text, or on a box on
 the base's line, whatever the ruby's own font.
@@ -11239,6 +11394,7 @@ document's order there, which a selection across it shows.
   `math-shift`, `math-depth` and `font-size: math`, which `getComputedStyle`
   reads back; `display: math` on an element that is no MathML element, and on
   a pseudo-element, is `inline` or `block`
+- a calculation in `math-depth` and in its `add()`, to the nearest integer
 - the attributes MathML Core maps to CSS: `dir`, `mathcolor`,
   `mathbackground`, `mathsize`, `displaystyle`, `scriptlevel` and `<mi
 mathvariant="normal">`
@@ -11255,11 +11411,16 @@ stretchiness, symmetry, size and limits are its form's entry in the
 dictionary (`layout/math-operators.ts`, generated by
 `scripts/mathml-operators.mjs` from MathML Core's Appendix B as WPT keeps it),
 or its own attributes.
+Its spaces are kept in 64ths of a pixel, as Blink and WebKit keep every length,
+so `lspace="0.22222em"` is the dictionary's 4/18em.
 A stretchy operator is stretched to cover the ink of the row around it, or
 across the widest of an under-over's children, from the variants and the
 assembly its MATH table gives, and a large one is set at
 `displayOperatorMinHeight` in display style; its glyphs are drawn from their
 outlines by id, in place of its text.
+In a right-to-left formula a character is drawn as the one Unicode mirrors it
+to, and one it mirrors to none, a radical's sign, in the face's own mirrored
+form (`rtlm`) where it has one.
 A fraction's bar, a radical's overbar and its sign, stretched as an operator
 is, are drawn after the text, in the element's colour, where it is visible.
 A formula's elements are the box tree's blocks, so their backgrounds,
@@ -11274,6 +11435,8 @@ parent and its place among its siblings; text and elements of another
 language in an element that lays out MathML children are not rendered, a
 float in one is none, and `::first-line` and `::first-letter` do not reach
 into one.
+A MathML child of such an element is a box of its own whatever its `display`,
+so an `<annotation>` shown with `display: initial` is a block.
 `font-family: math` is the text engine's generic family: the face an
 application registers under `math` sets a formula, and the conformance
 runners register STIX Two Math, as Chrome sets one on a Mac.
@@ -11307,6 +11470,7 @@ A mark is drawn over or under each character but a space, a separator, a
 punctuation mark and a control or format character, centred on it and not on
 the `letter-spacing` after it, and where a ruby annotation of the mark would
 be: at half the text's size, its em box against the text's (`placeMarks`).
+In a vertical line it stands upright, a letter too.
 Marks take the room annotations take between lines, so a paragraph with marks
 is laid out a line at a time.
 The five shapes filled and open, and a string's first character; a shape left
@@ -11323,13 +11487,20 @@ over its neighbours and a ruby reference widens its column for.
 - `::before` and `::after`, and CSS 2's `:before` and `:after`, as boxes of
   their own `display` holding what `content` comes to: strings with their
   escapes, images
+- a gradient in `content`, an image of no size of its own: as wide as the box
+  and as tall, where the box has a height
+- `content: url(…)` on a `<video>`, shown where its poster was, as in Chrome
 - `attr()`
 - `counter()` and `counters()` in any counter style
 - `open-quote`/`close-quote` over `quotes`, whose initial `auto` is the marks
-  of the element's language, from its `lang` or the page's `content-language`,
-  as CLDR has them and Chrome sets them: a `<q>` in a French page is «un
-  ‹deux› trois» in Switzerland and «un «deux» trois» in France, and English's
-  marks are for any language with none of its own.
+  of the language around the element, its parent's `lang` or the page's
+  `content-language`, as CLDR has them and Chrome sets them: a `<q>` in a
+  French page is «un ‹deux› trois» in Switzerland and «un «deux» trois» in
+  France, and English's marks are for any language with none of its own. So a
+  `<q lang="ja">` in an English sentence has English marks, as in Firefox,
+  where Chrome and Safari take its own language's
+- `quotes: match-parent`, which has a quotation in a quotation keep the marks of
+  the one around it, whatever language it is in
 
 An image is asked for through `onResource`, as a background image is, and is
 an inline image in the pseudo-element's line, of its own size once it arrives
@@ -11521,6 +11692,8 @@ every `rex`, `rcap`, `rch` and `ric` with it the same way.
 A math function comes down to pixels and a percentage, which layout resolves
 as it does any percentage; `min(100%, 600px)`, a comparison with a percentage
 in it, is resolved against each width it meets.
+One that comes to less than its property takes, `line-height: calc(-1)`, is held
+to the least it takes, where `line-height: -1` is dropped.
 `getComputedStyle` writes such a comparison as it is kept, its lengths in
 pixels: `text-indent: min(5em, 10%)` reads `min(50px, 10%)`.
 A percentage that cannot resolve makes the whole value `auto` where a plain
@@ -13052,6 +13225,8 @@ surface keeps its finger; its zooms are nothing here, so `manipulation` is
 `auto`.
 The way the finger set off decides: one that set off across what pans down
 alone pans nothing until it lifts.
+`pan-left`, `pan-right`, `pan-up` and `pan-down` say the way it may set off,
+and it may come back from there.
 A range keeps a finger along it, which drags its thumb, and a scroll bar is
 the mouse's: a finger on one pans what the bar is drawn over. Let go while it moves — its speed read across the last tenth of a
 second, as a browser's velocity tracker reads it — it flings on in the
@@ -13212,7 +13387,9 @@ a page's `::-webkit-scrollbar` at `display: none` — or the vertical one at
 `width: 0`, the horizontal at `height: 0` — which is how carousels hide
 theirs; `scrollbar-color`'s thumb colour is the thumb's. A drag of the
 thumb scrolls, and a press on its track pages toward the press; neither is
-a click, a link followed or an event of the page's. The bars are drawn at
+a click or a link followed, and the page hears the press and its release at
+the scroller, which is what `elementFromPoint` answers there, as in every
+browser. The bars are drawn at
 their container's place in the paint order, as Chrome draws them, cut by the
 boxes that clip it: over what it scrolls and the positioned boxes it holds,
 and under what is painted after it, a box positioned over its edge among it.
@@ -13366,6 +13543,7 @@ gutter it always keeps (`scrollbar-gutter: stable`), as in Chrome, and count
 one that comes and goes.
 `getComputedStyle(el).width` counts the box's bar, as in Firefox, so a page
 that writes back what it read keeps the box as it was.
+A `ResizeObserver` is told of the content box the bar leaves.
 A page laid out in a browser on Linux or Windows is laid out so; one on a Mac
 with a trackpad has overlay bars, which is why they are the default here.
 
@@ -13458,9 +13636,13 @@ of the name, those of each tree around it out to the document's. A shadow
 tree's `@keyframes` are its own; a `::part()` rule of the page's finds the
 page's, whatever the part's tree has; and a component's `animation: spin`
 finds the page's `spin` where it has none of its own — the spec's lookup,
-and Safari's, where Chrome looks in the one tree. `@font-face` and
-`@counter-style` rules in a shadow tree are not read: the document's are
-what count, and no browser reads a shadow tree's `@font-face`.
+and Safari's, where Chrome looks in the one tree. `@font-face` rules in a
+shadow tree are not read: the document's are what count, and no browser reads
+a shadow tree's `@font-face`.
+A counter style's name is found the same way: from the tree of the rule whose
+`list-style-type` or `counter()` names it, outward, and the names a
+`@counter-style` says itself, in `extends` and `fallback`, from the tree that
+rule is in.
 
 A `mode` is kept and changes nothing: closed keeps a page's scripts out,
 and nothing here runs one. `handle.document` is walked as a browser's

@@ -50,6 +50,27 @@ test("a keyframe-like object's getters are called for its animatable properties 
   assert.deepEqual(out, [order, order]);
 });
 
+test('an animation a page starts in a frame’s document is in what getComputedStyle reads there', async () => {
+  // WPT's web-animations/responsive/fill-forwards-viewport-units: a length
+  // was read from the frame's sheets, which know of no script's animation
+  const page = await scriptedPage(
+    '<iframe id="f" style="width:200px" srcdoc="<style>div{width:0;opacity:1}</style><div id=e><b id=b>x</b></div>"></iframe>' +
+      `<script>onload = () => { const d = f.contentDocument, e = d.getElementById('e');
+       const read = () => { const s = f.contentWindow.getComputedStyle(e); return s.width + ' ' + s.opacity; };
+       const out = [read()];
+       const a = e.animate([{ width: '10vw', opacity: 0, color: 'red' }, { width: '50vw', opacity: 0.5, color: 'blue' }], { duration: 1000, fill: 'forwards' });
+       a.currentTime = 500; out.push(read());
+       a.finish(); out.push(read(), getComputedStyle(d.getElementById('b')).color);
+       a.cancel(); out.push(read());
+       console.log('out ' + out.join('|')); };</script>`,
+  );
+  assert.equal(
+    await page.until('out'),
+    '0px 1|60px 0.25|100px 0.5|rgb(0, 0, 255)|0px 1',
+  );
+  page.result.unmount();
+});
+
 test('Web Animations’ interfaces are in Web IDL’s shape', async () => {
   const out = await inPage(
     `function threw(f) { try { f(); return 'none'; } catch (e) { return e.name; } }
@@ -430,6 +451,46 @@ test('a filling animation another replaces is removed after the call that finish
     'active',
     'removed',
     'active',
+  ]);
+});
+
+test('a replaced animation tells remove after what replaced it finished, in composite order, and persists', async () => {
+  const page = await scriptedPage(
+    `<div id="d" style="opacity: 0.1"></div><script>
+     var d = document.getElementById('d');
+     var o = { duration: 1, fill: 'forwards' };
+     var told = [];
+     var all = ['A', 'B', 'C', 'D'].map(function (name, i) {
+       var a = d.animate({ opacity: 0.2 + i / 10 }, o);
+       a.onremove = function () { told.push('remove ' + name); };
+       a.onfinish = function () { told.push('finish ' + name); };
+       return a;
+     });
+     all[0].finished.then(function () { requestAnimationFrame(function () { told.push('frame'); }); });
+     requestAnimationFrame(function wait() {
+       if (told.length < 8) return requestAnimationFrame(wait);
+       var before = getComputedStyle(d).opacity;
+       all[3].cancel();
+       var under = getComputedStyle(d).opacity;
+       all[1].persist();
+       console.log('out ' + JSON.stringify([told, before, under, getComputedStyle(d).opacity]));
+     });
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    [
+      'finish A',
+      'finish B',
+      'finish C',
+      'finish D',
+      'remove A',
+      'remove B',
+      'remove C',
+      'frame',
+    ],
+    '0.5',
+    '0.1',
+    '0.3',
   ]);
 });
 

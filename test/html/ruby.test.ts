@@ -6,7 +6,15 @@ import { act, cleanup } from 'react-x11/test';
 import { EMPHASIS_MARKS } from '../../src/html/layout/inline.js';
 import { RUBY_COLUMNS } from '../../src/html/layout/boxes.js';
 import type { Box, LineBox } from '../../src/html/layout/boxes.js';
-import { boxOf, findById, metric, render, treeLines, view } from './harness.js';
+import {
+  boxOf,
+  findById,
+  metric,
+  pixelsIn,
+  render,
+  treeLines,
+  view,
+} from './harness.js';
 import { mulberry32 } from '../mulberry32.js';
 
 type LaidBox = Box;
@@ -350,6 +358,51 @@ metric(
 );
 
 metric(
+  "a line breaks beside a ruby only where it may beside its base's letters",
+  async () => {
+    // a column was an atomic, with a place to break either side of it, so an
+    // opening bracket was left at a line's end and a closing one began the
+    // next (WPT's line-break-around-ruby-001 and ruby-line-breaking-002)
+    const ruby = '<ruby>漢<rt>k</rt></ruby>';
+    const { node } = await render(
+      '<style>body{margin:0}p{margin:0;font:20px/2 monospace;width:2.2ch}' +
+        '</style>' +
+        `<p id="open">あ（${ruby}か</p>` +
+        `<p id="close">あ${ruby}）か</p>` +
+        `<p id="both" style="width:3.2ch">あ（${ruby}）か</p>` +
+        `<p id="edge">あ（<i style="padding:0 1px">${ruby}</i>か</p>` +
+        // and between two bases: ideographs part, a word does not
+        `<p id="kanji">あ<ruby>漢<rt>k</rt>字<rt>j</rt></ruby></p>` +
+        `<p id="word" style="width:6.2ch">to <ruby>mi<rt>k</rt>le<rt>j</rt></ruby>s</p>`,
+    );
+    const el = view(node);
+    const starts = (id: string) => {
+      const box = boxIn(el, id);
+      const text = el.textContent();
+      return (box.lines as LineBox[]).map((line) => {
+        const [first] = [
+          ...line.texts.map((t) => ({
+            x: t.drawX,
+            text: text.slice(t.textStart, t.textEnd).trim(),
+          })),
+          ...line.atomics.map(({ box: column }) => ({
+            x: column.x,
+            text: textIn(parts(column as never).base),
+          })),
+        ].sort((a, b) => a.x - b.x);
+        return first.text.slice(0, 1);
+      });
+    };
+    assert.deepStrictEqual(starts('open'), ['あ', '（', 'か']);
+    assert.deepStrictEqual(starts('close'), ['あ', '漢', 'か']);
+    assert.deepStrictEqual(starts('both'), ['あ', '（', 'か']);
+    assert.deepStrictEqual(starts('edge'), ['あ', '（', 'か']);
+    assert.deepStrictEqual(starts('kanji'), ['あ', '字']);
+    assert.deepStrictEqual(starts('word'), ['t', 'm']);
+  },
+);
+
+metric(
   "an annotation is against its base's own text, whatever the ruby's font, and against the baseline where the base has none",
   async () => {
     // it was against the edge of the ruby's font, so inside the text of a
@@ -379,6 +432,48 @@ metric(
     assert.ok(Math.abs(none) < 0.5, `on the baseline: ${none}`);
     assert.ok(Math.abs(tall - 50) < 0.5, `over the box: ${tall}`);
     assert.ok(Math.abs(block - plain) < 1e-6, `${block}, as ${plain}`);
+  },
+);
+
+metric('table cells a ruby holds are an inline table in its base', async () => {
+  // WPT's ruby-inlinize-blocks-003: a table between two lines
+  const cells =
+    'a<i style="display:table-cell">b</i><i style="display:table-cell">c</i>d';
+  const { node } = await render(
+    `<p id=p style="font: 20px/1 monospace"><ruby>${cells}<rt>e</rt></ruby></p>`,
+  );
+  const el = view(node);
+  const [{ base }] = columnsIn(boxIn(el, 'p')).map(parts);
+  assert.equal(base.lines?.length, 1);
+  assert.equal(textIn(base), 'abcd');
+  assert.ok(base.height < 40, `one line: ${base.height}`);
+});
+
+metric(
+  "an annotation is on the right of its base in both vertical modes, and the base on the line's middle",
+  async () => {
+    // the over side of a line is at the right in vertical-lr as well (CSS
+    // Writing Modes 4, 6.3), where the column was put back across with the
+    // blocks (WPT's ruby-overhang-spaces-vertical-006)
+    for (const mode of ['vertical-rl', 'vertical-lr']) {
+      const { node } = await render(
+        `<p style="writing-mode:${mode};margin:0;font:20px/3 monospace">` +
+          '<b id="out">漢</b><ruby><b id="base">漢</b>' +
+          '<rt><i id="over">k</i></rt></ruby></p>',
+      );
+      const el = view(node);
+      const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+      const [out, base, over] = ['out', 'base', 'over'].map(rect);
+      assert.ok(
+        over.x > base.x + base.width / 2,
+        `${mode}: the annotation at ${over.x}, the base at ${base.x}`,
+      );
+      assert.ok(
+        Math.abs(out.x - base.x) < 0.6,
+        `${mode}: the base at ${base.x}, the line at ${out.x}`,
+      );
+      cleanup();
+    }
   },
 );
 
@@ -472,9 +567,15 @@ metric(
 
 metric('a mark is over each character but spaces and punctuation', async () => {
   const { node } = await render(
-    '<p id=p style="font: 20px/1 sans-serif; text-emphasis: dot">ab, c</p>',
+    '<p id=p style="font: 20px/1 sans-serif; text-emphasis: dot">ab, c</p>' +
+      // nor over a character Unicode has not assigned, which says nothing of
+      // what it is (CSS Text Decoration 3, 3.1; WPT's
+      // text-emphasis-style-property-010Cn)
+      '<p id=q style="font: 20px/1 sans-serif; text-emphasis: dot">a\ufdd0b</p>',
   );
-  assert.equal(marksOf(boxIn(view(node), 'p')).length, 3);
+  const el = view(node);
+  assert.equal(marksOf(boxIn(el, 'p')).length, 3);
+  assert.equal(marksOf(boxIn(el, 'q')).length, 2);
 });
 
 metric('a mark is where a ruby annotation of it would be', async () => {
@@ -567,6 +668,53 @@ metric(
       const away = alone.baseline - baselineOf(base);
       assert.ok(side === 'over' ? away > 0 : away < -10, `${side}: ${away}`);
       assert.ok(Math.abs(away) < 30, `against its text: ${away}`);
+    }
+  },
+);
+
+metric(
+  'a mark on a vertical line stands upright in the middle of its character, as an annotation of it does',
+  async () => {
+    // WPT's text-emphasis-position-property-003 and -004,
+    // text-emphasis-line-height-003 and text-emphasis-style-property-005
+    const drawn = async (body: string) => {
+      const { result } = await render(
+        `<style>body{margin:10px}rt{text-orientation:upright}</style>${body}`,
+        120,
+      );
+      const area = { x: 0, y: 0, width: 120, height: 120 };
+      const data = await pixelsIn(result.ctx, area);
+      await result.unmount();
+      return data;
+    };
+    const cases = [
+      ['vertical-rl', 'right over', 'over', '\u25cf', 'circle'],
+      ['vertical-rl', 'left over', 'under', '\u25cf', 'circle'],
+      ['vertical-lr', 'right over', 'over', '\u25cf', 'circle'],
+      ['vertical-rl', 'right over', 'over', 'V', "'V'"],
+    ];
+    for (const [mode, position, side, mark, style] of cases) {
+      const own = `font:20px/3 sans-serif;writing-mode:${mode}`;
+      const marked = await drawn(
+        `<div style="${own};text-emphasis:${style};` +
+          `text-emphasis-position:${position}">試験</div>`,
+      );
+      // a line of `vertical-lr` is where one of `vertical-rl` is, alone in
+      // its block, and WPT's references are in that
+      const ruby = await drawn(
+        `<div style="${own.replace('vertical-lr', 'vertical-rl')};` +
+          `ruby-position:${side}">` +
+          `<ruby>試<rt>${mark}</rt>験<rt>${mark}</rt></ruby></div>`,
+      );
+      const plain = await drawn(`<div style="${own}">試験</div>`);
+      const differ = (a: ArrayLike<number>, b: ArrayLike<number>) => {
+        let n = 0;
+        for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) n += 1;
+        return n;
+      };
+      const what = `${mode}, ${position}, ${style}`;
+      assert.ok(differ(marked, plain) > 60, `${what}: marks are drawn`);
+      assert.equal(differ(marked, ruby), 0, what);
     }
   },
 );
