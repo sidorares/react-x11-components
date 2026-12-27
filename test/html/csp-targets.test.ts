@@ -66,6 +66,70 @@ scripted(
 );
 
 scripted(
+  "a handler in a template's content is no violation until it is put in the document",
+  async () => {
+    // WPT's no-violation-for-inline-handler-in-document-without-browsing-context
+    const page = await policed(
+      POLICY,
+      `<script nonce="n">
+        const said = [];
+        document.addEventListener('securitypolicyviolation', (e) =>
+          said.push(e.effectiveDirective + ' ' + e.target.nodeName));
+        const wait = () => new Promise((go) => setTimeout(go, 60));
+        const written = document.createElement('template');
+        written.innerHTML = '<div onclick="void 0"></div>';
+        const set = document.createElement('template');
+        set.content.append(document.createElement('p'));
+        set.content.firstChild.setAttribute('onclick', 'void 0');
+        wait().then(() => {
+          said.push('then');
+          document.body.append(written.content.firstChild, set.content.firstChild);
+          document.querySelector('div').click();
+          document.querySelector('p').click();
+          return wait();
+        }).then(() => console.log('out ' + said.join('|')));
+      </script>`,
+    );
+    assert.equal(
+      await page.until('out'),
+      'then|script-src-attr DIV|script-src-attr P',
+    );
+    page.unmount();
+  },
+);
+
+scripted(
+  "a violation of a frame's own element is told in the frame, a handler's and a frame's put in there",
+  async () => {
+    // WPT's targeting-for-inline-handler-on-subframe-element and
+    // inheritance/frame-src-javascript-url: each was told at the page
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="script-src 'nonce-n'; frame-src 'none'">`,
+      `<iframe id="f"></iframe><script nonce="n">
+        const said = [];
+        const inner = document.getElementById('f').contentDocument;
+        const tell = (where) => (e) =>
+          said.push(where + ' ' + e.effectiveDirective + ' ' + e.target.nodeName);
+        inner.addEventListener('securitypolicyviolation', tell('frame'));
+        document.addEventListener('securitypolicyviolation', tell('page'));
+        const el = inner.createElement('div');
+        el.setAttribute('onclick', 'void 0');
+        inner.body.append(el);
+        const frame = inner.createElement('iframe');
+        frame.src = 'https://example.test/other.html';
+        inner.body.append(frame);
+        setTimeout(() => console.log('out ' + said.sort().join('|')), 100);
+      </script>`,
+    );
+    assert.equal(
+      await page.until('out'),
+      'frame frame-src IFRAME|frame script-src-attr DIV',
+    );
+    page.unmount();
+  },
+);
+
+scripted(
   "what a frame's document refuses of its markup is told once the scripts before it are listening",
   async () => {
     // the frame's document is parsed whole, its image refused before any of

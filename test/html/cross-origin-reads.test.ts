@@ -10,7 +10,15 @@ import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, test as nodeTest } from 'node:test';
-import { act, cleanup, renderX11 } from 'react-x11/test';
+import {
+  act,
+  cleanup,
+  expectPixel,
+  renderX11,
+  screen,
+  waitFor,
+} from 'react-x11/test';
+import type { DrawnNode } from 'react-x11';
 import { Element } from 'domhandler';
 
 import { Html, HtmlNetwork, preloadHtmlScripts } from '../../src/html/index.js';
@@ -31,7 +39,7 @@ import {
   redirectTainted,
 } from '../../src/html/scripts/fetch-hops.js';
 import { registrableSite } from '../../src/html/scripts/agent-cluster.js';
-import { FONTS, h } from './harness.js';
+import { findById, FONTS, h, view } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -2343,3 +2351,73 @@ test("a stylesheet's rules are the page's to read by where the sheet came from, 
   // where nothing says, by the address it was asked for at
   assert.equal(await seen(logs, 'said.css'), 'SecurityError');
 });
+
+const drawn = FONTS ? nodeTest : nodeTest.skip;
+
+drawn(
+  "a mask's and a shape-outside's image is asked for by CORS, and another origin's is used only where it lets the page have it",
+  async () => {
+    // CSS Masking 1, 7.1 and CSS Shapes 1, 3.2: what the image holds shows in
+    // what a mask lets through and in where the lines beside a float go. Both
+    // were asked for as a background is, and any image was used (WPT's
+    // css-masking mask-image-cors-001 and css-backgrounds
+    // background-image-cors-no-reload)
+    const asked: ResourceRequest[] = [];
+    const left = new TextEncoder().encode(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">' +
+        '<rect width="20" height="20"/></svg>',
+    );
+    const mask = (url: string) =>
+      `<div style="width:40px;height:20px;background:#0000ff;` +
+      `mask-image:url(${url})"></div>`;
+    const shape = (url: string, id: string) =>
+      '<div style="height:20px;font-size:10px"><div style="float:left;' +
+      `width:40px;height:20px;shape-outside:url(${url})"></div>` +
+      `<span id="${id}">x</span></div>`;
+    const { ctx } = await renderX11(
+      h(Html, {
+        source:
+          '<!doctype html><body style="margin:0;background:#ffffff">' +
+          mask('own.svg') +
+          mask(`${OTHER}let.svg`) +
+          mask(`${OTHER}shut.svg`) +
+          `<div style="width:40px;height:20px;background:url(${OTHER}shut.svg)"></div>` +
+          shape(`${OTHER}let.svg`, 'let') +
+          shape(`${OTHER}shut.svg`, 'shut'),
+        partial: false,
+        baseUrl: APP,
+        onResource: async (r: ResourceRequest) => {
+          asked.push(r);
+          return {
+            kind: 'image' as const,
+            bytes: left,
+            url: r.url,
+            headers: r.url.includes('let') ? ANY : [],
+          };
+        },
+        'data-testname': 'doc',
+      }),
+      { width: 320, height: 200, fonts: FONTS! },
+    );
+    await expectPixel(ctx, 10, 10, '#0000ff', { message: 'the page’s own' });
+    await expectPixel(ctx, 30, 10, '#ffffff', { message: 'and it masks' });
+    await expectPixel(ctx, 10, 30, '#0000ff', { message: 'one let through' });
+    await expectPixel(ctx, 10, 50, '#ffffff', { message: 'one that is not' });
+    await expectPixel(ctx, 10, 70, '#000000', { message: 'as a background' });
+    const el = view(screen.getByTestName('doc') as DrawnNode);
+    const x = (id: string) =>
+      Math.round(el.elementRect(findById(el.document, id)!)!.x);
+    await waitFor(() => {
+      assert.ok(x('let') === 20, 'the line is beside the shape');
+    });
+    assert.equal(x('shut'), 40, 'and beside the float where it is refused');
+    const modes = (name: string) =>
+      asked
+        .filter((r) => r.url.endsWith(name))
+        .map((r) => r.cors?.mode ?? 'none')
+        .sort();
+    assert.deepEqual(modes('own.svg'), ['anonymous']);
+    assert.deepEqual(modes('let.svg'), ['anonymous'], 'once for the two');
+    assert.deepEqual(modes('shut.svg'), ['anonymous', 'none']);
+  },
+);

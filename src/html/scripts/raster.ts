@@ -635,8 +635,9 @@ export function installRaster(
   const parseSvgPath = (text: string, path: Path): void => {
     // read as it goes, so a character that is no path data ends it (a `#`
     // was passed over, and what came after it drawn), and a flag is one
-    // character, as `a5 5 0 102 2` writes two flags and a number together
-    const NUMBER = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
+    // character, as `a5 5 0 102 2` writes two flags and a number together;
+    // and `23.` is no number (`../path-data.ts`)
+    const NUMBER = /[-+]?(?:\d*\.\d+|\d+(?![\d.]))(?:[eE][-+]?\d+)?/y;
     let i = 0;
     const space = (): void => {
       while (i < text.length && /[\s,]/.test(text[i])) i += 1;
