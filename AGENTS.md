@@ -6097,6 +6097,25 @@ copied from another realm is not the object handed in**, so `getRangeAt(0)`
 answers this realm's copy, where a browser, whose nodes are one object
 whatever realm reads them, answers the same range.
 
+**A double click's word and a triple click's paragraph are `<Html>`'s, not
+core's** (`_pressSelects`, `_dragSelects`, `src/html/text-units.ts`). Core
+takes letters up to white space, and a whole element for a paragraph, and a
+document's text runs one block's straight on into the next one's: its double
+click on a paragraph's last word took the next one's first as well, and its
+triple click the whole document. So core is told of one press, which begins
+its drag, and the unit is set over it, and a drag from it is `<Html>`'s own.
+Four things are load-bearing. **A place in the text says whether it is a
+block's end** (`TextPlace.end`), since the next block's start is the same
+unit, **and which character the point is on** (`on`), which the nearest
+boundary does not: on the right half of a word's last letter that is the mark
+after it. **A press leaves the page a caret** (`_pressCaret`, a DOM point,
+since the text may change before the page reads it), which `selectionKey`
+says and no paint does, so the press asks the page itself (`onPaint`). **A
+word a caret moves by is the same word** (`wordStep`): anything new that finds
+a word asks `text-units.ts`. And **a press counts from the first at its place
+this document heard, that was not dragged away** (`pressesBefore`), as the
+page's `detail` does.
+
 **`Selection.modify` by a line walks the lines the boxes hold, and a point is
 told which line it is on** (`lineAt`, `lineStep`, in `node.ts`). Two blocks'
 texts meet at one unit of the document's text, with nothing between them,
@@ -11686,6 +11705,15 @@ tells it the image's `<svg>` is `:root` (the cascade's own `:root` is
 the cascade, and the cascade must not import `svg.ts` back — which is why
 `svgSizeHint` lives in `cascade.ts`.
 
+**A property of a drawing's text is one `SvgView` reads, and reaches it by
+three ways** (`text-anchor`, `dominant-baseline`, `letter-spacing` and their
+kin in `shapes.ts`): a rule, which only a property in `PROPS` gives; the page
+around the drawing, for those its box inherits (`textInherited`, and
+`ROOT_BOX_PROPS` so the root takes no rule of them twice); and a `style`,
+which `SvgView` reads itself but for a `font`, whose shorthand has the element
+resolved (`INLINE_FONT`). What measures text reads each through
+`styledProperty`, or a label is measured where it is not drawn.
+
 **A rule by type alone reaches a drawing's element only where its type is in
 `SHAPE_TAGS`** (`css/shapes.ts`), which files a bare `feFlood { … }` or
 `foreignObject { … }` for drawings. The gradients, `pattern`, `marker`,
@@ -12576,6 +12604,17 @@ reads back as one. A transition a page sought with its effect filling
 forwards holds its end (`Transit.holds`) until a change of the style
 replaces it, where it had gone with its duration and read the after-change
 style's.
+
+**A mask's lists are one field, `mask`, and a transition runs only those its
+`transition-property` names** (`maskFrom`, `transitionedFields`): what it
+starts from is the named lists as they were and the rest as they are now, or
+a `mask-size` changed beside the `mask-position` in transition stops it, or
+goes with it. `animatedFields` still says a mask's other lists are no field,
+since two animations of two of them would each set the whole record. **Two
+shapes run as what they compute to** (`mixShapes`, `insetEdges`), a `rect()`
+and an `xywh()` as the `inset()` they are, so anything new that computes to
+another shape is made that shape before it is asked whether the two are one
+kind.
 
 **An `aspect-ratio` runs by the logarithm of its ratio, in both its
 fields** (`interpolateRatios`, CSS Values 4, 5.9.1): `aspectRatio`, which
