@@ -476,6 +476,7 @@ import {
 import type { Bridge, Primitive } from './dom.js';
 import { PageCrypto, keySecrets } from './subtle.js';
 import { PageCodecs } from './codecs.js';
+import type { CodecRelay } from './codecs.js';
 import { PageImageDecoders } from './image-decoding.js';
 import {
   LiveRange,
@@ -1955,6 +1956,10 @@ export interface HostSeams {
     name: string,
     message: string,
   ): void;
+  /** An op of a video codec that is the platform's, where this realm's
+   *  process has none: a worker's, whose page's process does it
+   *  (`codecs.ts`) and tells `codecSaid`. */
+  codec?(op: CodecRelay): void;
   userAgent: string;
   language: string;
   /** `navigator.globalPrivacyControl`. */
@@ -6208,15 +6213,12 @@ export class DomHost {
       this._tellViolation(v, target, target && this._ownerOf(target)),
     send: (url, body, type) => this._sendReport(url, body, type),
     endpoint: (group) => endpointUrl(this.reportEndpoints.get(group), this.url),
-    // at once where nothing of the page's is running, so the next script is
-    // guarded, and else once what runs has returned: an entry entered
-    // inside another would take the input the outer one has yet to read
+    // at once, so that the line after the one that put a `<meta>` in is held
+    // to it (HTML 4.2.5.3, run as it is inserted): every entry has read its
+    // input before it runs any of the page's code, so one entered from an op
+    // takes nothing from the one it is in
     changed: (said) => {
-      const tell = () => {
-        if (!this._disposed) this.entries?.call('__cspPolicy', [said]);
-      };
-      if (this.entries?.running) void Promise.resolve().then(tell);
-      else tell();
+      if (!this._disposed) this.entries?.call('__cspPolicy', [said]);
     },
     // the page's code that caused it, where some is running, else the
     // element's place in the document its parser read (CSP 3, 5.3)
@@ -18941,6 +18943,24 @@ export class DomHost {
         return this._cspOp(text(a), b, c, d);
       },
     ],
+    // a value for an attribute that is a sink of Trusted Types, on an
+    // element whose document this realm's own is not: held to the policies
+    // of the realm that runs that document (Trusted Types 4.1.3, the node
+    // document's relevant global). What it may be, null where it may not
+    // be set, and true where no realm but this one runs it
+    [
+      'ttElsewhere',
+      function (op, a, b, c, d) {
+        const el = this._node(a);
+        const doc = el && this._ownerOf(el);
+        const other = doc && (this._s.runs.get(doc) as DomHost | undefined);
+        if (!other || other === this) return true;
+        const said = other.csp.requiresTrustedTypes
+          ? other.entries?.call('__ttComply', [text(d), text(b), text(c)])
+          : `=${text(d)}`;
+        return typeof said === 'string' ? said : null;
+      },
+    ],
     // whether this document, or a document of this realm's a page names,
     // may use a policy-controlled feature (`_featureAllowed`)
     // a device's sensors (`sensors.ts`): what one is, the watch the realm
@@ -29064,8 +29084,13 @@ export class DomHost {
    *  document's. */
   private _codecs(): PageCodecs {
     return (this._codecsHeld ??= new PageCodecs((id, kind, said) => {
-      if (!this._disposed) this.entries?.call('__codec', [id, kind, said]);
-    }));
+      this.codecSaid(id, kind, said);
+    }, this._seams.codec));
+  }
+  /** What a codec came to, told to the realm: this process's, or a worker's
+   *  page's process's (`HostSeams.codec`). */
+  codecSaid(id: number, kind: string, said: unknown): void {
+    if (!this._disposed) this.entries?.call('__codec', [id, kind, said]);
   }
   private _crypto: PageCrypto | null = null;
   /** The host's half of `crypto.subtle`, made as it is first asked for: what

@@ -7099,6 +7099,11 @@ function columnsHeightOf(
 }
 
 function columnLimit(box: Box): number {
+  // a table cell's height is the least it is, and its `max-height` nothing
+  // (CSS 2.1, 17.5.3 and 10.7): its columns are as tall as what they hold,
+  // as every engine has them (WPT's css-multicol/table/multicol-table-cell-
+  // height-002, whose cell of no height had a hundred columns of a pixel)
+  if (box.kind === 'table-cell') return Infinity;
   // a flex or grid item stretched to a height it is given has columns that
   // tall, as one of a height of its own has (CSS Flexbox 9.8, definite
   // after stretching; WPT's css-multicol/multicol-fill-balance-029)
@@ -7400,7 +7405,7 @@ function whiteSpaceAlone(box: Box): boolean {
   );
 }
 
-function firstLineIn(box: Box): LineBox | null {
+export function firstLineIn(box: Box): LineBox | null {
   if (box.lines?.length) return box.lines[0];
   for (const child of box.children) {
     if (child.outOfFlow || child.isFloat) continue;
