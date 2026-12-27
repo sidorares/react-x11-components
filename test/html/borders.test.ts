@@ -3314,3 +3314,19 @@ metric(
     }
   },
 );
+
+test('a border is run at the whole pixels it computes to, and a border image’s percentage is a sum at its end', () => {
+  // WPT's border-width-interpolation and border-image-width-interpolation
+  assert.equal(interpolateField('borderLeftWidth', 3, 13, -0.25), 1);
+  assert.equal(interpolateField('outlineWidth', 3, 13, 0.57), 8);
+  assert.equal(interpolateField('borderTopWidth', 3, 13, -1), 0);
+  assert.deepEqual(
+    interpolateField(
+      'borderImageWidth',
+      [{ pct: 10 }, 0, 0, 0],
+      [20, 0, 0, 0],
+      1,
+    ),
+    [{ pct: 0, px: 20 }, 0, 0, 0],
+  );
+});

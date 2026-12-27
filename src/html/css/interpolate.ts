@@ -339,6 +339,9 @@ export function interpolateField(
   if (INTEGERS.has(key)) {
     return Math.max(AT_LEAST_ONE.has(key) ? 1 : -Infinity, Math.round(value));
   }
+  // a border's and an outline's width computes to whole device pixels, as
+  // it is run as much as where it is declared (CSS Values 4, 6.1.3)
+  if (BORDER_WIDTHS.has(key)) return snapBorderWidth(Math.max(0, value));
   return NOT_NEGATIVE.has(key) ? Math.max(0, value) : value;
 }
 
@@ -1089,6 +1092,7 @@ const MIXED_AT_ENDS: ReadonlySet<string> = new Set([
   // a length run to a percentage is `calc(0% + 10px)` at its start
   'borderRadius',
   'borderRadiusY',
+  'borderImageWidth',
   // so is one of a shape's, and a `path()` run with a `shape()` is one
   'clipPath',
   'shapeOutside',
@@ -1165,6 +1169,15 @@ const INTEGERS = new Set([
  *  stops at a line, and at a column (CSS Fragmentation 3, 4.3; CSS
  *  Multi-column 1, 3.2). */
 const AT_LEAST_ONE = new Set(['orphans', 'widows', 'columnCount']);
+
+/** The widths snapped as a border's is (`snapBorderWidth`). */
+const BORDER_WIDTHS = new Set([
+  'borderTopWidth',
+  'borderRightWidth',
+  'borderBottomWidth',
+  'borderLeftWidth',
+  'outlineWidth',
+]);
 
 /** The fields that are lengths and numbers no negative value is one of:
  *  an easing that overshoots stops at nothing. */
