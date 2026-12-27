@@ -37,6 +37,7 @@ import {
 import {
   CLAMPED,
   COLLAPSED_CELLS,
+  COLUMN_BOXES,
   END_TRIMMED,
   GRID_TRACKS,
   SCOPE_TREES,
@@ -1409,6 +1410,18 @@ function reachOf(
     // and what overflows a box of layout containment is ink, and no one's to
     // scroll (CSS Containment 2, 3.3)
     if (contained(child, CONTAIN_LAYOUT)) return;
+    // each column of a multicol container is a box that overflows it, as wide
+    // as a column whatever margins what is in it has (as Blink's fragments
+    // are; WPT's css-multicol/multicol-overflowing-001)
+    if (child.style.columns) {
+      for (const row of COLUMN_BOXES.get(child) ?? []) {
+        for (const x of row.lefts) {
+          const x1 = child.contentX + x + dx;
+          const y1 = child.contentY + row.top + dy;
+          take(x1, y1, x1 + row.width, y1 + row.height, outOfFlow, true);
+        }
+      }
+    }
     linesOf(child.lines, outOfFlow, dx, dy, true);
     for (const inner of child.children) walk(inner, outOfFlow, false, dx, dy);
     aside(child, outOfFlow, dy, true);
