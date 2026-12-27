@@ -6912,11 +6912,11 @@ function baselineRaise(
   parent: ComputedStyle,
   name: Exclude<BaselineName, 'ideographicOver'>,
 ): number {
-  const at = baselinesOf(fonts, parent)[name];
-  if (name === 'alphabetic' && at === 0) {
-    const own = baselinesOf(fonts, box.style).alphabetic;
+  if (name === 'alphabetic' && baselineIn(fonts, parent, 'alphabetic') === 0) {
+    const own = baselineIn(fonts, box.style, 'alphabetic');
     return own === 0 || ownBaseline(box) === null ? 0 : -own;
   }
+  const at = baselinesOf(fonts, parent)[name];
   const own = ownBaseline(box);
   if (own !== null) return at - baselinesOf(fonts, box.style)[name];
   switch (name) {
@@ -6980,18 +6980,7 @@ export function baselinesOf(
   if (known) return known;
   const face = faceExtent(fonts, style);
   const size = style.textSize;
-  let file: FileBaselines = {};
-  try {
-    file = fileBaselines(
-      fonts.match(style.fontFamily, {
-        size,
-        weight: style.fontWeight,
-        style: style.fontStyle,
-      }) as BaseFace,
-    );
-  } catch {
-    // no font to ask
-  }
+  const file = fileBaselinesOf(fonts, style);
   const under = file.ideographic;
   const over = file.ideographicOver;
   known = {
@@ -7013,6 +7002,40 @@ export function baselinesOf(
   };
   baselines.set(style, known);
   return known;
+}
+
+/** The baselines the file of a style's font has, in ems. */
+function fileBaselinesOf(
+  fonts: FontsLike,
+  style: ComputedStyle,
+): FileBaselines {
+  try {
+    return fileBaselines(
+      fonts.match(style.fontFamily, {
+        size: style.textSize,
+        weight: style.fontWeight,
+        style: style.fontStyle,
+      }) as BaseFace,
+    );
+  } catch {
+    // no font to ask
+    return {};
+  }
+}
+
+/** One of a style's font's baselines, above its glyphs' origin. The
+ *  alphabetic one, which each inline box in another font than its parent's
+ *  is asked for, is its file's alone: what the others are made up from is a
+ *  question to the engine for each style. */
+function baselineIn(
+  fonts: FontsLike,
+  style: ComputedStyle,
+  name: BaselineName,
+): number {
+  if (name !== 'alphabetic') return baselinesOf(fonts, style)[name];
+  const known = faceExtentsOf(fonts).baselines.get(style);
+  if (known) return known.alphabetic;
+  return (fileBaselinesOf(fonts, style).alphabetic ?? 0) * style.textSize;
 }
 
 /** Whether a vertical line in `style` has the central baseline for its
@@ -7080,7 +7103,7 @@ function offDominant(fonts: FontsLike, box: Box, central: boolean): boolean {
     return false;
   }
   const name = central ? 'central' : 'alphabetic';
-  return baselinesOf(fonts, style)[name] !== baselinesOf(fonts, parent)[name];
+  return baselineIn(fonts, style, name) !== baselineIn(fonts, parent, name);
 }
 
 /** How far a font's central baseline is above its alphabetic one
@@ -15340,8 +15363,8 @@ class Lifts {
         const name =
           to !== 'baseline' ? to : this.central ? 'central' : 'alphabetic';
         return (
-          baselinesOf(this.fonts, parent)[name] -
-          baselinesOf(this.fonts, style)[name]
+          baselineIn(this.fonts, parent, name) -
+          baselineIn(this.fonts, style, name)
         );
       }
       case 'text-top':
