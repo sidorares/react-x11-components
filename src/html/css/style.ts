@@ -2463,6 +2463,16 @@ function outlineColorOf(v: string, ctx: UnitContext): string | null {
   return parseColor(v);
 }
 
+/** What `outlineColorSource` keeps of a colour: `invert`, which nothing here
+ *  can draw, asks for no colour by name, so it is `auto` as the initial one
+ *  is, and a ring keeps its own. */
+function outlineSourceOf(v: string, color: string): string | null {
+  const lower = v.trim().toLowerCase();
+  return lower === 'invert' || lower === 'auto'
+    ? 'auto'
+    : keptColorText(v, color);
+}
+
 export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
   // `medium`, in device pixels
   const medium = BORDER_WIDTH_KEYWORDS.medium * scale;
@@ -5406,7 +5416,7 @@ export function applyDeclaration(
         const c = outlineColorOf(part, ctx);
         if (c === null) return;
         color = c;
-        source = keptColorText(part, c);
+        source = outlineSourceOf(part, c);
       }
       style.outlineStyle = outline;
       style.outlineWidth = width;
@@ -5429,10 +5439,7 @@ export function applyDeclaration(
       const c = outlineColorOf(value, ctx);
       if (c === null) return;
       style.outlineColor = c;
-      style.outlineColorSource =
-        value.trim().toLowerCase() === 'auto'
-          ? 'auto'
-          : keptColorText(value, c);
+      style.outlineColorSource = outlineSourceOf(value, c);
       return;
     }
     case 'outline-offset': {
