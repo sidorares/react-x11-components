@@ -77,6 +77,7 @@ import {
   transformParts,
   upperIn,
 } from '../css/text-transform.js';
+import { renderedLegend } from './fieldset.js';
 import { frameOf, holdsTurnBack, makeFrame } from './writing.js';
 import { GUTTERS, gutters } from './gutters.js';
 import type { ClassicBars } from './gutters.js';
@@ -2288,6 +2289,7 @@ export function buildSubtrees(
       // outside it is another.
       if (old.end > old.start !== made.text.length > 0) {
         for (let at: Box | null = old.parent; at; at = at.parent) {
+          if (LEGENDS_IN_TEXT.has(at)) return null;
           if ((at.outOfFlow || at.isFloat) && mayFollowSpace(at)) return null;
         }
       }
@@ -4011,6 +4013,8 @@ export function canRebuild(
   // what it made beside itself goes with what is around it: a carousel whose
   // class gave it its buttons kept them once the class was gone
   if (HAS_BESIDE.has(box)) return false;
+  // the line around a legend in the middle of one is its fieldset's
+  if (LEGENDS_IN_TEXT.has(box)) return false;
   const tag = tagOf(el);
   return tag !== 'html' && tag !== 'body';
 }
@@ -6088,6 +6092,7 @@ class Builder {
     }
     const childInFlex =
       style.display === 'flex' || style.display === 'inline-flex';
+    if (legendInText(box, into)) LEGENDS_IN_TEXT.add(box);
     const flow = flowOf(style, box);
     const around = this._ws;
     const aroundAt = this._length;
@@ -8846,6 +8851,32 @@ function placeInFlow(box: Box, style: ComputedStyle, into: Box): void {
   }
 }
 
+/** The rendered legends that came straight after inline content of their
+ *  fieldset (`legendInText`). */
+const LEGENDS_IN_TEXT = new WeakSet<Box>();
+
+/**
+ * Whether a box just put in `into` is a fieldset's rendered legend with
+ * inline content straight before it. The legend is laid out in the
+ * fieldset's border and what else the fieldset holds in a box of its own
+ * (HTML 15.3.13), so the content either side of the legend is one run, which
+ * the legend is no more part of than a float is: `X<legend>A</legend>Y` is
+ * one line under the legend. Taken for a block of the flow, the legend broke
+ * it in two (WPT's fieldset-content-before-legend, and
+ * fieldset-generated-content, whose `X` is a `::before`'s).
+ */
+function legendInText(box: Box, into: Box): boolean {
+  if (!box.el || tagOf(box.el) !== 'legend' || !isBlockLevel(box)) return false;
+  if (renderedLegend(into) !== box) return false;
+  for (let i = into.children.indexOf(box) - 1; i >= 0; i -= 1) {
+    const kid = into.children[i];
+    if (kid.outOfFlow || kid.isFloat) continue;
+    if (collapsesAway(kid, into.kind === 'flex')) continue;
+    return !isBlockLevel(kid);
+  }
+  return false;
+}
+
 /**
  * How a box sits in its parent's inline content, for white space. An inline
  * box's content is its parent's own; an atomic inline — an inline-block, an
@@ -8857,6 +8888,7 @@ function flowOf(
   box: Box,
 ): 'inline' | 'atomic' | 'block' | 'out' {
   if (box.outOfFlow || box.isFloat) return 'out';
+  if (LEGENDS_IN_TEXT.has(box)) return 'out';
   // an image told to be a table's part is an inline one (`isBlockLevel`)
   if (box.kind === 'replaced' && style.display.startsWith('table-')) {
     return 'atomic';
@@ -9310,6 +9342,11 @@ function fixUpOwn(box: Box, anonymous: AnonymousStyle): void {
   let inlineFrom: Box | null = null;
   let outFrom: Box | null = null;
   for (const child of box.children) {
+    // a legend in the middle of a run goes before it, and breaks none
+    if (LEGENDS_IN_TEXT.has(child)) {
+      next.push(child);
+      continue;
+    }
     // A float or an absolutely positioned box sits in whichever context it
     // finds itself; it does not force an anonymous block on its own. In a
     // flex container or a grid it is in no item (CSS Flexbox 1, 4.1): the

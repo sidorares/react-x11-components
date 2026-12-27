@@ -1253,6 +1253,12 @@ charset }` — the `<script>` is the request's `element`, and the root
   owner's cookies by default. A `SharedWorker` that names a shared worker
   already running with another `type`, `credentials`, `extendedLifetime` or
   `sameSiteCookies` connects to nothing and hears `error`, a task later.
+  One made with `extendedLifetime` goes on for 30 seconds once no page is
+  connected to it, for the next one of its window group to connect to.
+  What one with `sameSiteCookies: "none"` asks for, its script among it, carries
+  and sets the `SameSite=None` cookies alone.
+  A third party's is `"none"` whether it says so or not, and `"all"` there is a
+  `SecurityError`.
   A dedicated or a shared worker starts workers of its own, each a thread
   of the page's process as the page's are, counted in the page's 64: what
   one posts and throws is told to the worker that started it, and it ends
@@ -4254,6 +4260,8 @@ A shadow root's (`root.adoptedStyleSheets`) are its tree's alone, after the
 tree's own `<style>`s: a sheet may be shared by any number of roots, an edit
 reaches each, and a change builds the host and what it holds and leaves the
 rest of the document as it was.
+A frame's document keeps its own the same way, and a document or a shadow
+root takes only the sheets its own window's `CSSStyleSheet` made.
 
 Four decisions that look like gaps and are not:
 
@@ -11579,6 +11587,8 @@ in `selectionColor`.
 Selected text keeps its own decorations and shadows.
 A selection over glyphs taller than their line covers them, and one over a
 tall line fills it.
+An image in the selection is lit in the same colour, an opaque one at half its
+strength so that the image shows through; an inline `<svg>` is lit by its text.
 
 **Custom highlights:** with scripts on, a page's `CSS.highlights` (CSS
 Highlight API 1) holds `Highlight`s, sets of `Range`s and `StaticRange`s by
@@ -13875,10 +13885,8 @@ out after it: a percentage height in it is of the fieldset's height less the
 legend's room past the border.
 The border is drawn through the middle of a legend taller than it, its
 background from there down, and none of the border behind the legend.
-Not yet: a fieldset that is a flex box or a grid lays its legend out as an
-item, one in a vertical writing mode or in columns lays it out in its flow,
-and inline content before the legend and after it is two anonymous blocks,
-where a browser wraps it as one.
+Inline content either side of the legend is one run, which the legend does not
+break: `X<legend>A</legend>Y` is one line under the legend.
 
 And a button's `width: auto` is
 `fit-content`, as the same layout has it: a button set `display: block`,
