@@ -56,6 +56,7 @@ import type { FontSizeBasis, Len, Pct, UnitContext } from './values.js';
 import { firstOf, mapList, ruleInset, ruleList, single } from './gap-rule.js';
 import type { RuleInset, RuleList } from './gap-rule.js';
 import { cornerShapeOf } from './corner-shape.js';
+import { parseCursor } from './cursor.js';
 import { textIndentParts } from './text-indent.js';
 import { CALC_SIZE, calcSizeOf } from './calc-size.js';
 import {
@@ -1909,9 +1910,16 @@ export interface ComputedStyle {
   outlineStyle: BorderStyle | 'auto';
   outlineWidth: number;
   outlineColor: string;
-  /** The colour `outlineColor` was read from, as `colorSource`. */
+  /** The colour `outlineColor` was read from, as `colorSource`; `auto`
+   *  where it is the keyword, which is `currentColor` to all but a ring. */
   outlineColorSource: string | null;
+  /** Its gap from the border box, `OUTLINE_INSET` for `inset` until
+   *  `settleOutline` makes it a length. */
   outlineOffset: number;
+  /** What a page reads of its width, its offset, its colour and that one's
+   *  source where what is drawn is other than what was written: the
+   *  palette's ring, and an `inset` offset. Null where they are the same. */
+  outlineRead: readonly [number, number, string, string | null] | null;
   /** The rules drawn in a multicol, flex or grid container's gaps (CSS
    *  Gap Decorations 1): down the column gaps and across the row gaps,
    *  each a width, a border style and a colour, as an outline is. */
@@ -2431,22 +2439,50 @@ export function settleOutline(
   look: RootLook,
   scale: number,
 ): void {
-  if (style.outlineStyle !== 'auto') return;
-  style.outlineWidth = look.focusRingWidth ?? FOCUS_RING.width * scale;
-  style.outlineOffset += look.focusRingOffset ?? FOCUS_RING.offset * scale;
-  if (style.outlineColor === 'currentColor') {
-    style.outlineColor = look.focusRing ?? FOCUS_RING.color;
+  const auto = style.outlineStyle === 'auto';
+  const inset = style.outlineOffset === OUTLINE_INSET;
+  if (!auto && !inset) return;
+  // what a page reads is what was written, as every browser answers it
+  style.outlineRead = [
+    style.outlineWidth,
+    style.outlineOffset,
+    style.outlineColor,
+    style.outlineColorSource,
+  ];
+  if (auto) {
+    style.outlineWidth = look.focusRingWidth ?? FOCUS_RING.width * scale;
+    // the text's own colour where it was asked for by name
+    if (style.outlineColorSource === 'auto') {
+      style.outlineColor = look.focusRing ?? FOCUS_RING.color;
+    }
   }
+  // `inset` brings the outline's outer edge to the border box's
+  if (inset) style.outlineOffset = -style.outlineWidth;
+  else style.outlineOffset += look.focusRingOffset ?? FOCUS_RING.offset * scale;
 }
+
+/** `outline-offset: inset` (CSS UI 4, 5.4), which is no length until the
+ *  outline's width is known (`settleOutline`). */
+export const OUTLINE_INSET = -Infinity;
 
 /** `-webkit-focus-ring-color`, a colour of an outline's. */
 function outlineColorOf(v: string, ctx: UnitContext): string | null {
   const lower = v.trim().toLowerCase();
-  if (lower === 'invert') return 'currentColor';
+  if (lower === 'invert' || lower === 'auto') return 'currentColor';
   if (lower === '-webkit-focus-ring-color') {
     return ctx.focusRing ?? FOCUS_RING.color;
   }
   return parseColor(v);
+}
+
+/** What `outlineColorSource` keeps of a colour: `invert`, which nothing here
+ *  can draw, asks for no colour by name, so it is `auto` as the initial one
+ *  is, and a ring keeps its own. */
+function outlineSourceOf(v: string, color: string): string | null {
+  const lower = v.trim().toLowerCase();
+  return lower === 'invert' || lower === 'auto'
+    ? 'auto'
+    : keptColorText(v, color);
 }
 
 export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
@@ -2758,8 +2794,9 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     outlineStyle: 'none',
     outlineWidth: medium,
     outlineColor: 'currentColor',
-    outlineColorSource: null,
+    outlineColorSource: 'auto',
     outlineOffset: 0,
+    outlineRead: null,
     columnRule: noRule(medium),
     rowRule: noRule(medium),
     ruleOverlap: 'row-over-column',
@@ -5378,7 +5415,7 @@ export function applyDeclaration(
       let width = BORDER_WIDTH_KEYWORDS.medium * ctx.scale;
       let outline: ComputedStyle['outlineStyle'] = 'none';
       let color = 'currentColor';
-      let source: string | null = null;
+      let source: string | null = 'auto';
       for (const part of splitValue(value)) {
         const v = part.toLowerCase();
         const kind = outlineStyleOf(v);
@@ -5394,7 +5431,7 @@ export function applyDeclaration(
         const c = outlineColorOf(part, ctx);
         if (c === null) return;
         color = c;
-        source = keptColorText(part, c);
+        source = outlineSourceOf(part, c);
       }
       style.outlineStyle = outline;
       style.outlineWidth = width;
@@ -5417,18 +5454,19 @@ export function applyDeclaration(
       const c = outlineColorOf(value, ctx);
       if (c === null) return;
       style.outlineColor = c;
-      style.outlineColorSource = keptColorText(value, c);
+      style.outlineColorSource = outlineSourceOf(value, c);
       return;
     }
     case 'outline-offset': {
       // snapped as a line width, its sign kept (csswg-drafts#12906), as
       // `outline-width` is: a 0.5px offset is a device pixel out, and a
       // 1.5px one is one
-      const len = parseLength(value, ctx);
-      if (typeof len === 'number') {
-        style.outlineOffset =
-          len < 0 ? -snapBorderWidth(-len) : snapBorderWidth(len);
+      if (value.trim().toLowerCase() === 'inset') {
+        style.outlineOffset = OUTLINE_INSET;
+        return;
       }
+      const len = parseLength(value, ctx);
+      if (typeof len === 'number') style.outlineOffset = snapOffset(len);
       return;
     }
     case 'column-rule':
@@ -6423,19 +6461,20 @@ export function applyDeclaration(
       return;
     }
     case 'cursor': {
-      // images to try, each with its hot spot, and a keyword to fall back
-      // on, which is not optional (CSS UI 4, 5.1): anything else is no
-      // cursor, and the declaration is dropped — Acid3's `cursor: bogus`
-      const items = splitCommas(value).map((item) => item.trim());
-      const keyword = items[items.length - 1]?.toLowerCase();
-      if (
-        !keyword ||
-        !CURSORS.has(keyword) ||
-        !items.slice(0, -1).every((item) => CURSOR_IMAGE.test(item))
-      ) {
-        return;
+      // its images are none this loads, so the keyword is what shows
+      // (`cursorKeyword`); a hot spot's calculation is worked out, a length
+      // in it the element's (WPT's css-ui/cursor-calc-hotspot)
+      const read = parseCursor(value);
+      if (!read) return;
+      const items: string[] = [];
+      for (const { image, spot } of read.images) {
+        const at = (spot ?? []).map(
+          (word) => parseNumber(word) ?? mathNumberIn(word, ctx),
+        );
+        if (at.includes(null)) return;
+        items.push([image, ...at].join(' '));
       }
-      style.cursor = [...items.slice(0, -1), keyword].join(', ');
+      style.cursor = [...items, read.keyword].join(', ');
       return;
     }
     case 'user-select': {
@@ -7974,6 +8013,12 @@ function borderWidth(value: string, ctx: UnitContext): number | null {
   // to the range the property takes (CSS Values 4, 10.12)
   if (len < 0) return MATH_FUNCTION.test(value.trim()) ? 0 : null;
   return snapBorderWidth(len);
+}
+
+/** An `outline-offset` in whole device pixels, as `snapBorderWidth` has a
+ *  width, its sign kept (csswg-drafts#12906). */
+export function snapOffset(offset: number): number {
+  return offset < 0 ? -snapBorderWidth(-offset) : snapBorderWidth(offset);
 }
 
 const HORIZONTAL: Record<string, number> = { left: 0, center: 50, right: 100 };
@@ -12068,53 +12113,6 @@ function svgPointerEvents(style: ComputedStyle, v: string | undefined): void {
 
 /** `pointer-events`' values besides `none` (CSS UI 4, SVG 2 15.6). */
 const USER_SELECT = new Set(['auto', 'text', 'none', 'contain', 'all']);
-
-/** The cursors CSS UI 4 names (5.1), and the prefixed ones Chrome takes. */
-const CURSORS = new Set([
-  'auto',
-  'default',
-  'none',
-  'context-menu',
-  'help',
-  'pointer',
-  'progress',
-  'wait',
-  'cell',
-  'crosshair',
-  'text',
-  'vertical-text',
-  'alias',
-  'copy',
-  'move',
-  'no-drop',
-  'not-allowed',
-  'grab',
-  'grabbing',
-  'e-resize',
-  'n-resize',
-  'ne-resize',
-  'nw-resize',
-  's-resize',
-  'se-resize',
-  'sw-resize',
-  'w-resize',
-  'ew-resize',
-  'ns-resize',
-  'nesw-resize',
-  'nwse-resize',
-  'col-resize',
-  'row-resize',
-  'all-scroll',
-  'zoom-in',
-  'zoom-out',
-  '-webkit-grab',
-  '-webkit-grabbing',
-  '-webkit-zoom-in',
-  '-webkit-zoom-out',
-]);
-/** A cursor's image, and the hot spot after it. */
-const CURSOR_IMAGE =
-  /^(?:url\(.*\)|(?:-webkit-)?image-set\(.*\))(?:\s+[-+]?[\d.]+\s+[-+]?[\d.]+)?$/is;
 
 export const POINTER_EVENTS: ReadonlySet<string> = new Set([
   'auto',

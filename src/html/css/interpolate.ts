@@ -76,7 +76,7 @@ import { snapBorderWidth } from './values.js';
 import type { Len, Pct } from './values.js';
 import { addPassive, mixPassive } from './passive-mix.js';
 import type { ShapeMix } from './passive-mix.js';
-import { computedShapeOf } from './style.js';
+import { OUTLINE_INSET, computedShapeOf, snapOffset } from './style.js';
 import { shapeOutsideText } from '../computed.js';
 
 /**
@@ -200,6 +200,13 @@ export function interpolateField(
     case 'opacity':
       return typeof a === 'number' && typeof b === 'number'
         ? clamp(a + (b - a) * q, 0, 1)
+        : undefined;
+    // snapped as the length it comes to is where it is declared, and
+    // `inset` is no length (csswg-drafts#12906)
+    case 'outlineOffset':
+      if (a === OUTLINE_INSET || b === OUTLINE_INSET) return undefined;
+      return typeof a === 'number' && typeof b === 'number'
+        ? snapOffset(a + (b - a) * q)
         : undefined;
     case 'zoom': {
       // one of nothing or less is `normal`, as every engine has `zoom: 0`

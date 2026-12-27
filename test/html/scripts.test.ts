@@ -11628,7 +11628,7 @@ test('a MediaSource opens on one element at a time, again once it is closed, and
       '    r.push("x error", x.error.code, gone.readyState);' +
       '    document.getElementById("out").textContent = JSON.stringify(r);' +
       '  });' +
-      '  var u = URL.createObjectURL(gone); x.src = u; URL.revokeObjectURL(u);' +
+      '  var u = URL.createObjectURL(gone); URL.revokeObjectURL(u); x.src = u;' +
       '}' +
       '</script>',
     { network: true },

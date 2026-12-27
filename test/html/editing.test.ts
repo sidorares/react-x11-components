@@ -4,7 +4,7 @@
 import { afterEach, test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement as h } from 'react';
-import { act, cleanup, fireEvent, renderX11 } from 'react-x11/test';
+import { act, cleanup, fireEvent, renderX11, waitFor } from 'react-x11/test';
 import {
   XK_BACKSPACE,
   XK_DELETE,
@@ -26,7 +26,7 @@ import type {
   ScriptsOptions,
 } from '../../src/html/scripts/runner.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { FONTS } from './harness.js';
+import { FONTS, pixelsIn } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -51,6 +51,7 @@ interface Page {
    *  `Control+z`. */
   type(...keys: string[]): Promise<void>;
   logs: string[];
+  result: Awaited<ReturnType<typeof renderX11>>;
 }
 
 /** The modifiers a chord in these tests is typed with. */
@@ -112,7 +113,7 @@ async function open(source: string): Promise<Page> {
       ...scripts,
     });
   }
-  await renderX11(
+  const result = await renderX11(
     h(
       ThemeProvider,
       { colorScheme: 'light' } as Record<string, unknown>,
@@ -130,6 +131,7 @@ async function open(source: string): Promise<Page> {
   };
   return {
     logs,
+    result,
     async run(code) {
       if (code) {
         await act(async () => runner!()?.engine.exec(code, 'test', 0));
@@ -1050,4 +1052,75 @@ test('an editing host in a shadow tree is edited as any is, by a command and by 
     ),
     ['ad', 1],
   );
+});
+
+test('a line the caret is in is not cut for its ellipsis, and is again once the caret leaves it', async (t) => {
+  // what the user types past an ellipsis they could not see (CSS Overflow 3,
+  // 5.1; WPT's css-overflow/text-overflow-ellipsis-editable-div-with-caret)
+  if (!FONTS) return t.skip('no fonts');
+  const page = (cut: string, first = '') =>
+    open(
+      '<style>body{margin:0}#out{display:none}div{font:20px/30px sans-serif;' +
+        'width:100px;white-space:nowrap;overflow:hidden;outline:none;' +
+        `caret-color:transparent;${cut}}</style>` +
+        '<div contenteditable="true" id="a">This is a very long text</div>' +
+        '<div contenteditable="true" id="b">And so is this one here</div>' +
+        '<script>function caret(id) { var el = document.getElementById(id);' +
+        '  el.focus(); getSelection().collapse(el.firstChild, 3); }' +
+        `function done() { out.textContent = '0'; }${first}</script>`,
+    );
+  const lines = async ({ result }: Page) => {
+    const drawn: string[] = [];
+    for (const y of [0, 30]) {
+      const px = await pixelsIn(result.ctx, {
+        x: 0,
+        y,
+        width: 200,
+        height: 30,
+      });
+      drawn.push(Buffer.from(px).toString('base64'));
+    }
+    return drawn;
+  };
+  // each state is waited for, and none is the one before it
+  const limit = { timeout: 20_000 };
+  const atRest = async (of: Page) => {
+    let drawn: string[] = [];
+    await waitFor(async () => {
+      drawn = await lines(of);
+      assert.ok(drawn[0] !== drawn[1], 'two lines of text are drawn');
+    }, limit);
+    return drawn;
+  };
+  const plain = await page('');
+  const whole = await atRest(plain);
+  plain.result.unmount();
+  const cutPage = await page('text-overflow:ellipsis');
+  const cut = await atRest(cutPage);
+  assert.ok(cut[0] !== whole[0], 'an ellipsis is drawn at rest');
+  const states = (of: Page, expected: string[], what: string) =>
+    waitFor(async () => {
+      const drawn = await lines(of);
+      const read = drawn.map((line, i) =>
+        line === whole[i] ? 'whole' : line === cut[i] ? 'cut' : 'neither',
+      );
+      assert.deepStrictEqual(read, expected, what);
+    }, limit);
+  await cutPage.run('caret("a"); done()');
+  await states(cutPage, ['whole', 'cut'], 'the caret in the first line');
+  await cutPage.run('caret("b"); done()');
+  await states(cutPage, ['cut', 'whole'], 'and in the second');
+  await cutPage.run('document.activeElement.blur(); done()');
+  await states(cutPage, ['cut', 'cut'], 'and the focus gone');
+  cutPage.result.unmount();
+  // put there before the page was laid out, and in an editable body, which
+  // nothing but the selection focuses
+  for (const first of [
+    'caret("a")',
+    'document.body.contentEditable = "true"; caret("a")',
+  ]) {
+    const early = await page('text-overflow:ellipsis', first);
+    await states(early, ['whole', 'cut'], first);
+    early.result.unmount();
+  }
 });

@@ -827,6 +827,9 @@ export interface FetchRequest {
   /** Its request mode (Fetch): `navigate` for a frame's document. Absent,
    *  `cors`, a script's `fetch`'s. What `Sec-Fetch-Mode` says. */
   mode?: FetchMode;
+  /** Whether it is a module worker's own script, which goes in a classic
+   *  one's mode and is a `script`'s to resource timing. */
+  module?: boolean;
   /** Its destination (Fetch): `iframe`, `worker`, `script`… Absent, none,
    *  a script's `fetch`'s. What `Sec-Fetch-Dest` says. */
   destination?: string;
@@ -1278,6 +1281,9 @@ export interface HandleInternals {
    *  told still holds its `load`, which is told again once it is in
    *  (`HtmlViewNode.loadHeldAgain`). */
   loadHeldAgain?(): boolean;
+  /** Lays the document out where that is all its `load` waits for
+   *  (`HtmlViewNode.loadSoon`). */
+  loadSoon?(): void;
   /** What the parser put in the tree since this was last asked, once the
    *  page's scripts have begun to run (`HtmlViewNode.parserMade`). */
   parserMade(): readonly ChildNode[];
@@ -5217,6 +5223,9 @@ export class DomHost {
   /** What stands in a worker's realm for the element of a page's its
    *  `MediaSource`s are attached to (`serve` in `mse.ts`). */
   private readonly _stands = new Set<Element>();
+  /** Whether the page an element stood for here is in has a player, which a
+   *  worker has no view of its own to ask. */
+  private _pagePlays = true;
   /** The media elements here whose stream is a worker's, which their players
    *  are sought in by its host. */
   private readonly _streamsAcross = new Set<Element>();
@@ -8846,6 +8855,7 @@ export class DomHost {
    *  page's clock, as a file no player is mounted for does. Where no view
    *  can say, it has. */
   private _hasPlayer(): boolean {
+    if (!this._pagePlays) return false;
     const view = this._seams.handle as
       (HtmlHandle & Partial<HandleInternals>) | null;
     return view?.playsMedia?.() !== false;
@@ -9137,11 +9147,18 @@ export class DomHost {
   /** Whether the document has a WebSocket or a peer connection open
    *  (`ScriptRunner.salvageable`). */
   get connected(): boolean {
-    return (
-      !!this._socketsMade?.open ||
-      !!this._peersMade?.open ||
-      !!this.workers?.connected
-    );
+    return this.socketsOpen || this.heldBeside;
+  }
+
+  /** Whether it has a WebSocket of its own open, which its `pagehide` may
+   *  close (`ScriptRunner.freeze`). */
+  get socketsOpen(): boolean {
+    return !!this._socketsMade?.open;
+  }
+
+  /** Whether a connection but its own WebSockets is open. */
+  get heldBeside(): boolean {
+    return !!this._peersMade?.open || !!this.workers?.connected;
   }
 
   dispose(): void {
@@ -19355,6 +19372,7 @@ export class DomHost {
       function (op, a, b, c, d) {
         const stand = new Element('video', {});
         this._stands.add(stand);
+        this._pagePlays = a !== false;
         return this.idOf(stand);
       },
     ],
@@ -23338,13 +23356,33 @@ export class DomHost {
         if (clock && clock.hops.length) {
           clock.end = performance.now();
           clock.bytes = response.bytes?.length ?? response.body?.length ?? 0;
-          if (told) {
-            this._markTiming(clock, {
-              name: asked,
-              initiatorType: frame.name,
-              mode: 'navigate',
-            });
-          }
+        }
+        const disposition = dispositionOf(
+          headerOf(response.headers, 'content-disposition'),
+        );
+        // what it says it is, or where it says nothing, `*/*` among it,
+        // what its first bytes are (MIME Sniffing 7): WPT's
+        // a-type.historical serves `text/plain` with a byte order mark as
+        // `*/*`, and a page with no type at all is HTML where it starts as
+        // HTML
+        const type = computedMimeType(
+          response.headers,
+          response.bytes ??
+            new TextEncoder().encode((response.body ?? '').slice(0, 1445)),
+        );
+        // an attachment is a download, and in an `<iframe>` so is what is no
+        // type of document (HTML 7.4.2.3.3, "handle as a download", and
+        // 7.5.1, "loading a document"), which was shown as text
+        const saved =
+          disposition.attachment ||
+          (frame.name === 'iframe' && type === 'application/octet-stream');
+        // a navigation that comes to no document reports no timing
+        if (clock && clock.hops.length && told && !saved) {
+          this._markTiming(clock, {
+            name: asked,
+            initiatorType: frame.name,
+            mode: 'navigate',
+          });
         }
         // where redirects took it is held to the policies too
         if (
@@ -23365,13 +23403,9 @@ export class DomHost {
           this._frameDone(frame);
           return;
         }
-        // nor is an attachment: a download, which the host's to save where
-        // it saves anything (HTML 7.4.2.3.3, "handle as a download"), and the
-        // frame goes on showing what it was
-        const disposition = dispositionOf(
-          headerOf(response.headers, 'content-disposition'),
-        );
-        if (disposition.attachment) {
+        // nor is a download, which is the host's to save where it saves
+        // anything, and the frame goes on showing what it was
+        if (saved) {
           release(response);
           if (!(sandboxed & SB_DOWNLOADS)) {
             this._handle.download?.({
@@ -23394,16 +23428,6 @@ export class DomHost {
           this._frameRefused(frame, response.url || src!, refused, loaded);
           return;
         }
-        // what it says it is, or where it says nothing, `*/*` among it,
-        // what its first bytes are (MIME Sniffing 7): WPT's
-        // a-type.historical serves `text/plain` with a byte order mark as
-        // `*/*`, and a page with no type at all is HTML where it starts as
-        // HTML
-        const type = computedMimeType(
-          response.headers,
-          response.bytes ??
-            new TextEncoder().encode((response.body ?? '').slice(0, 1445)),
-        );
         // an `<object>` that could not be had shows its fallback (HTML
         // 4.8.7), and an `<embed>` holds a document where it is answered
         // one: an image is its picture, and anything else a plugin's, which

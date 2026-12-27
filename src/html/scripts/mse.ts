@@ -42,6 +42,7 @@
 /** What `installDom` hands this. */
 export interface MseDeps {
   DOMException: unknown;
+  QuotaExceededError: unknown;
   EventTarget: unknown;
   /** Sets a target's `on<type>` handler, which takes its place among
    *  its listeners as it is first set (HTML 8.1.8.1). */
@@ -91,8 +92,9 @@ export interface MseElement {
   failed(error?: string): void;
   /** The stream's head has been read: its length and its picture's size. */
   metadata(duration: number, width: number, height: number): void;
-  /** What is buffered moved. */
-  buffered(): void;
+  /** What is buffered moved. Where that is its first frame, `then` is called
+   *  with `loadeddata` queued and what says it can play not yet. */
+  buffered(then?: () => void): void;
   /** The stream has ended, with something to play. */
   ended(): void;
   /** What its player said, in the page's own time, of a stream another
@@ -115,6 +117,15 @@ export interface MseInstalled {
   seekable(source: unknown): unknown;
   /** Whether it has `time`, and how far on it has it from there. */
   ahead(source: unknown, time: number): number;
+  /** Where what is buffered next starts, where that is a moment after
+   *  `time`, which a seek to `time` lands before; else null. */
+  late(source: unknown, time: number): number | null;
+  /** The size of the picture at `time`, and when it next changes, of a
+   *  stream whose picture has been more than one size; else null. */
+  size(
+    source: unknown,
+    time: number,
+  ): { width: number; height: number; until: number } | null;
   /** Whether a player plays what it holds as it is appended (`feeds.ts`),
    *  so that the element's clock is its player's from the start. */
   streams(source: unknown): boolean;
@@ -151,6 +162,7 @@ export function installMse(deps: MseDeps): MseInstalled {
   type Any = any;
   const D: Any = deps;
   const DOMException: Any = D.DOMException;
+  const QuotaExceededError: Any = D.QuotaExceededError;
   const EventTarget: Any = D.EventTarget;
   const setHandler: Any = D.setHandler;
   const Event: Any = D.Event;
@@ -173,6 +185,9 @@ export function installMse(deps: MseDeps): MseInstalled {
   /** How late a stream may start and still play from 0, in seconds, as
    *  Chrome has it. */
   const START_GAP = 1;
+  /** And how late after where a page seeks, as `feeds.ts`'s `START_SLACK`
+   *  has its player start there. */
+  const START_SLACK = 0.5;
 
   const typeError = (message: string): Any => new TypeError(message);
   const illegal = (): Any => typeError('Illegal invocation');
@@ -666,12 +681,11 @@ export function installMse(deps: MseDeps): MseInstalled {
       // MSE 3.5.10's prepare append: too full even with what is behind the
       // clock evicted, and nothing of it is taken
       if (told.refused) {
-        throw new DOMException(
+        throw new QuotaExceededError(
           sbFailed(
             'appendBuffer',
             'The SourceBuffer is full, and cannot free space to append additional buffers.',
           ),
-          'QuotaExceededError',
         );
       }
       s.group = undefined;
@@ -690,6 +704,7 @@ export function installMse(deps: MseDeps): MseInstalled {
         const aborted = s.aborted === run;
         if (!aborted) s.updating = false;
         setRanges(this, s, told.ranges);
+        s.sizes = told.sizes;
         if (told.offset !== undefined) s.offset = told.offset;
         if (told.failed) {
           if (aborted) return;
@@ -698,6 +713,7 @@ export function installMse(deps: MseDeps): MseInstalled {
           if (media.state === 'open') endStream(s.source, 'decode');
           return;
         }
+        let moved = false;
         // MSE 3.5.7, the initialization segment received algorithm: the
         // first selects its tracks, so the buffer is active from then
         if ((told.init || told.width !== undefined) && !s.activeFlag) {
@@ -714,18 +730,34 @@ export function installMse(deps: MseDeps): MseInstalled {
               told.init.duration > 0 ? told.init.duration : Infinity;
           }
           longer(media, told.end);
-          initialized(media);
+          moved = initialized(media);
         }
         if (told.width !== undefined) {
           media.duration = told.duration;
           media.element?.metadata(told.duration, told.width, told.height);
         }
         longer(media, told.end);
-        media.element?.buffered();
+        const done = (): void => {
+          fire(this, new Event('update'));
+          fire(this, new Event('updateend'));
+        };
+        // the element's `loadedmetadata` or `loadeddata`, queued as the
+        // segment was processed, is told before it, and that it can play
+        // after: a task of its own only then, for the reason above. The
+        // buffer is updating no more by then (MSE 3.5.5), so a listener of
+        // `loadedmetadata` may append again or end the stream
+        let queued = false;
+        const later = (): void => {
+          if (queued || aborted) return;
+          queued = true;
+          task(() => {
+            if (!s.removed) done();
+          });
+        };
+        media.element?.buffered(later);
+        if (moved) later();
         monitor(s.source);
-        if (aborted) return;
-        fire(this, new Event('update'));
-        fire(this, new Event('updateend'));
+        if (!queued && !aborted) done();
       });
     }
     /** MSE 3.5, `abort`: the append under way, whose bytes the host has
@@ -835,6 +867,7 @@ export function installMse(deps: MseDeps): MseInstalled {
         if (s.removed) return;
         s.updating = false;
         setRanges(this, s, told.ranges);
+        s.sizes = told.sizes;
         media.element?.buffered();
         monitor(s.source);
         fire(this, new Event('update'));
@@ -849,12 +882,14 @@ export function installMse(deps: MseDeps): MseInstalled {
   /** MSE 3.5.7's last step: once every buffer has had an initialization
    *  segment, the element has its metadata, the stream's length and the
    *  picture's size. */
-  const initialized = (media: Any): void => {
-    if (media.metadata) return;
+  const initialized = (media: Any): boolean => {
+    if (media.metadata) return false;
     const buffers = slotOf(media.buffers, 'list').items.map((b: Any) =>
       apply(wmGet, slots, [b]),
     );
-    if (!buffers.length || buffers.some((b: Any) => !b.initialized)) return;
+    if (!buffers.length || buffers.some((b: Any) => !b.initialized)) {
+      return false;
+    }
     media.metadata = true;
     const sized = buffers.find((b: Any) => b.init.width > 0)?.init;
     media.element?.metadata(
@@ -862,6 +897,18 @@ export function installMse(deps: MseDeps): MseInstalled {
       sized ? sized.width : 0,
       sized ? sized.height : 0,
     );
+    return true;
+  };
+  /** Where each size of picture starts, of a source whose picture has been
+   *  more than one. */
+  const sizesOf = (source: Any): Any => {
+    const s = slotsOf(source);
+    if (s?.handle) return s.across?.sizes ?? null;
+    for (const b of slotOf(s.buffers, 'list').items) {
+      const { sizes } = apply(wmGet, slots, [b]);
+      if (sizes) return sizes;
+    }
+    return null;
   };
 
   /** What all of a source's active buffers hold (MSE 2.4.5, `buffered`):
@@ -1343,6 +1390,7 @@ export function installMse(deps: MseDeps): MseInstalled {
         duration: s.duration,
         ranges: holds(source),
         live: s.live,
+        sizes: sizesOf(source),
         ended: s.state === 'ended',
         managed: !!s.managed,
         ...more,
@@ -1352,7 +1400,7 @@ export function installMse(deps: MseDeps): MseInstalled {
       (type: Any, x: Any) => {
         if (type === 'attach') {
           if (element) return;
-          const id = Number(host('mseStand'));
+          const id = Number(host('mseStand', x.plays !== false));
           at = +x.time;
           const stand: MseElement = {
             id,
@@ -1361,7 +1409,7 @@ export function installMse(deps: MseDeps): MseInstalled {
             durationChanged: () => post('duration'),
             failed: (error?: string) => post('failed', { error }),
             metadata: (_duration, width, height) =>
-              post('metadata', { width, height }),
+              post('metadata', { width, height, streams: streams(source) }),
             buffered: () => post('buffered'),
             ended: () => post('ended'),
             played: () => {},
@@ -1404,6 +1452,16 @@ export function installMse(deps: MseDeps): MseInstalled {
       () => {},
     );
   };
+  const streams = (source: Any): boolean => {
+    // a worker's takes what plays as it is appended, and nothing else
+    const s = slotsOf(source);
+    if (s?.handle) return s.across?.streams !== false;
+    return (
+      slotOf(s.buffers, 'list').items.some(
+        (b: Any) => apply(wmGet, slots, [b]).stream === true,
+      ) && host('msePlays') !== false
+    );
+  };
   /** The elements here attached to another realm's source, by the host's
    *  number for them, and the handle each is attached by. */
   const attached = new Table();
@@ -1414,6 +1472,9 @@ export function installMse(deps: MseDeps): MseInstalled {
       duration: NaN,
       ranges: [] as [number, number][],
       live: null as [number, number] | null,
+      sizes: null as [number, number, number][] | null,
+      /** Whether the worker's host has a player for it. */
+      streams: true,
       /** A `ManagedMediaSource`, and the time it was last told. */
       managed: false,
       told: 0,
@@ -1429,10 +1490,12 @@ export function installMse(deps: MseDeps): MseInstalled {
         across.duration = x.duration;
         across.ranges = x.ranges;
         across.live = x.live;
+        across.sizes = x.sizes ?? null;
         across.managed = x.managed === true;
         across.state = x.ended ? 'ended' : 'open';
         if (type === 'duration') element.durationChanged(x.duration);
         else if (type === 'metadata') {
+          across.streams = x.streams !== false;
           element.metadata(x.duration, x.width, x.height);
         } else if (type === 'buffered') element.buffered();
         else if (type === 'ended') element.ended();
@@ -1444,7 +1507,10 @@ export function installMse(deps: MseDeps): MseInstalled {
       },
       () => {},
     );
-    s.talk.post('attach', { time: element.time() });
+    s.talk.post('attach', {
+      time: element.time(),
+      plays: host('msePlays') !== false,
+    });
     return true;
   };
 
@@ -1586,19 +1652,22 @@ export function installMse(deps: MseDeps): MseInstalled {
       }
       return ahead;
     },
+    late(source: Any, time: number): number | null {
+      const next = holds(source).find((r) => r[0] > time);
+      return next && next[0] - time <= START_SLACK ? next[0] : null;
+    },
+    size(source: Any, time: number): Any {
+      const sizes = sizesOf(source);
+      if (!sizes?.length) return null;
+      let i = sizes.length - 1;
+      while (i > 0 && sizes[i][0] > time + 1e-7) i -= 1;
+      const [, width, height] = sizes[i];
+      return { width, height, until: sizes[i + 1]?.[0] ?? Infinity };
+    },
     ended(source: Any): boolean {
       const s = slotsOf(source)?.across ?? slotOf(source, 'source');
       return s.state === 'ended';
     },
-    streams(source: Any): boolean {
-      // a worker's takes what plays as it is appended, and nothing else
-      if (slotsOf(source)?.handle) return true;
-      const media = slotOf(source, 'source');
-      return (
-        slotOf(media.buffers, 'list').items.some(
-          (b: Any) => apply(wmGet, slots, [b]).stream === true,
-        ) && host('msePlays') !== false
-      );
-    },
+    streams,
   };
 }

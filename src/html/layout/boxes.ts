@@ -1269,6 +1269,18 @@ export function scrollMarkerGroupBoxes(root: Box): MarkerGroupBoxes[] {
   return out;
 }
 
+/** Which side of its box a scroll container's `::scroll-marker-group` goes
+ *  on (CSS Overflow 5, 3.1), or null for an element that has none: one that
+ *  asks for none, or whose overflow is `visible`. */
+function markerGroupSide(style: ComputedStyle): 'before' | 'after' | null {
+  const side = style.passive['scroll-marker-group']?.split(' ')[0];
+  if (side !== 'before' && side !== 'after') return null;
+  if (style.overflowX === 'visible' && style.overflowY === 'visible') {
+    return null;
+  }
+  return side;
+}
+
 /** Whether `el` is in a scroll container that has a `::scroll-marker-group`
  *  (`MARKER_GROUPS`), as a build of it would leave the group's markers as
  *  they were. */
@@ -6773,9 +6785,8 @@ class Builder {
     box: Box,
     into: Box,
   ): void {
-    const side = style.passive['scroll-marker-group']?.split(' ')[0];
-    if (side !== 'before' && side !== 'after') return;
-    if (style.overflowX === 'visible' && style.overflowY === 'visible') return;
+    const side = markerGroupSide(style);
+    if (!side) return;
     const cascade = this._options.cascade;
     const groupStyle = cascade.scrollMarkerStyleFor(
       el,
@@ -6816,7 +6827,9 @@ class Builder {
           placeInFlow(marker, markerStyle, group);
           if (namesImages(markerStyle)) this._backgrounds.push(marker);
         }
-        visit(child as Element);
+        // what is in a scroll container with a group of its own is in that
+        // one, the nearest, and not in this one as well
+        if (!markerGroupSide(own)) visit(child as Element);
       }
     };
     visit(el);
