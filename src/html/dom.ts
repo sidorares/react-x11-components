@@ -2215,7 +2215,15 @@ export function setPickerOpen(el: Element, open: boolean): boolean {
   if (PICKER_OPEN.has(el) === open) return false;
   if (open) PICKER_OPEN.add(el);
   else PICKER_OPEN.delete(el);
+  pickersOpen += open ? 1 : -1;
   return true;
+}
+let pickersOpen = 0;
+
+/** Whether any control's picker is open: what a change of the tree asks
+ *  before it looks for one it took out. */
+export function anyPickerOpen(): boolean {
+  return pickersOpen > 0;
 }
 
 /** Whether a control's picker is open (HTML's `:open`, 16.6.1): a
@@ -2290,6 +2298,19 @@ export function baseSelectOf(el: Element): Element | null {
  *  is a drop-down (`BASE_SELECTS`), drawn as its button and its picker. */
 export function isBaseDropDown(el: Element): boolean {
   return BASE_SELECTS.has(el) && isDropDown(el);
+}
+
+/** Whether an element a customizable drop-down holds is in its picker: any
+ *  but its button, `select > button:first-child`, and what is in that. */
+export function inPicker(select: Element, el: Element | null): boolean {
+  for (let at = el; at; at = at.parent as Element | null) {
+    if (at.parent !== select) continue;
+    return !(
+      tagOf(at) === 'button' &&
+      select.children.find((child) => child instanceof Element) === at
+    );
+  }
+  return false;
 }
 
 export function isDropDown(el: Element): boolean {
@@ -2379,9 +2400,19 @@ export function inTopLayer(el: Element): boolean {
  *  they match: its parent in the flat tree, but for an element in the top
  *  layer, which passes them on to nothing around it, as Chrome and WebKit
  *  match them (WPT's hover-toplayer, active-toplayer and
- *  focus-within-toplayer tests). */
+ *  focus-within-toplayer tests). What an open picker of a customizable
+ *  drop-down holds is in the top layer with it, so an option passes none
+ *  on to its select. */
 export function userActionParentOf(el: Element): Element | null {
-  return IN_TOP_LAYER.has(el) ? null : flatParentOf(el);
+  if (IN_TOP_LAYER.has(el)) return null;
+  const up = flatParentOf(el);
+  return up &&
+    pickersOpen > 0 &&
+    PICKER_OPEN.has(up) &&
+    isBaseDropDown(up) &&
+    inPicker(up, el)
+    ? null
+    : up;
 }
 
 /** Where an element went into its document's top layer: a later one is

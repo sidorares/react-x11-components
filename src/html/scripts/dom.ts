@@ -21016,6 +21016,8 @@ export function installDom(
   /** The press a light dismiss started at (HTML 6.12, the document's
    *  popover pointerdown target and its dialog pointerdown target). */
   let pressedPopover: Any = null;
+  /** No press of a light dismiss: what a page's own menu came of. */
+  const NO_PRESS = {};
   let pressedDialog: Any = null;
   /** A popover's place in the stacks, from 1, hints after the auto
    *  popovers; 0 for none (HTML's "popover stack position"). */
@@ -29574,6 +29576,8 @@ export function installDom(
     shown: string;
     /** The video source whose size it watches. */
     sized: number;
+    /** Whether `<Html>` was told its size, a video's natural one. */
+    naturalTold: boolean;
     /** The video source the host holds the newest frame of for a canvas
      *  (`keepStreamFrames`), or 0. */
     kept: number;
@@ -29715,6 +29719,7 @@ export function installDom(
         unsize: null,
         shown: '',
         sized: 0,
+        naturalTold: false,
         kept: 0,
         live: false,
         played: false,
@@ -30044,6 +30049,12 @@ export function installDom(
     }
     if (ready <= was) return;
     ask.ready = ready;
+    // its size is known with its metadata, and its box takes it from there
+    // (HTML 4.8.8, a video's natural dimensions), whatever plays it
+    if (was < 1 && ask.width > 0 && el instanceof HTMLVideoElement) {
+      ask.naturalTold = true;
+      call('mediaState', el._id, 'width', `${ask.width} ${ask.height}`);
+    }
     mediaSync(el);
     // its first frame is in: the document's `load` no longer waits for it,
     // and a video shows it, which Paint Timing counts as contentful
@@ -31150,6 +31161,10 @@ export function installDom(
       });
       ask.network = 0;
       ask.ready = 0;
+      if (ask.naturalTold) {
+        ask.naturalTold = false;
+        call('mediaState', el._id, 'width', '0 0');
+      }
       if (ask.paused === false) {
         ask.paused = true;
         call('mediaState', el._id, 'paused', true);
@@ -77194,6 +77209,10 @@ export function installDom(
         );
         // the menu that opens takes the release, which is told to nobody
         if (go) POINTERS.menuOpened();
+        // and where the page's own menu is a popover it shows, the release
+        // of the button that asked for it is outside it, and leaves it
+        // open, as in Chromium
+        else pressedPopover = NO_PRESS;
         return go;
       }
       case 'keydown':

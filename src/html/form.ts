@@ -2136,11 +2136,10 @@ function asciiDomain(address: string): string {
   ) {
     return address;
   }
-  try {
-    return address.slice(0, at + 1) + new URL(`http://${domain}`).hostname;
-  } catch {
-    return address;
-  }
+  const host = /^http:\/\/([^/:]+)\/$/.exec(
+    resolveUrl(`http://${domain}/`, 'http://a/'),
+  );
+  return host ? address.slice(0, at + 1) + host[1] : address;
 }
 const SHOWN_AS_TYPED = new Set(['email', 'url', 'number']);
 

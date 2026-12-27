@@ -171,7 +171,10 @@ import {
   isModal,
   setActiveTransition,
   isDropDown,
+  anyPickerOpen,
+  hasPicker,
   isPickerOpen,
+  setPickerOpen,
   isNavigationSource,
   isPopoverOpen,
   setNavigationSource,
@@ -1673,6 +1676,10 @@ export interface HandleInternals {
   /** Whether an element is a scrollable region, which `focus()` takes and
    *  Tab does not (`HtmlViewNode.scrollableRegion`). */
   scrollableRegion?(element: Element): boolean;
+  /** The size of what a `<video>` loaded, in CSS pixels, as its container
+   *  says it: its box's natural size from there, and none for 0
+   *  (`HtmlViewNode.mediaLoaded`). */
+  mediaSized?(element: Element, width: number, height: number): void;
   /** Whether a scroll container's scroll moves an element: not where the
    *  element, or a box between them, is positioned against something
    *  outside it (`HtmlViewNode.scrollMoves`). */
@@ -16894,6 +16901,11 @@ export class DomHost {
           if (el && tagOf(el) === 'video') FRAMED_VIDEOS.add(el);
           return null;
         }
+        if (name === 'width') {
+          const [width, height] = text(c).split(' ').map(Number);
+          this._handle.mediaSized?.(el, width, height);
+          return null;
+        }
         if (name === 'paused' || name === 'muted') {
           this._handle.setMediaState(el, { [name]: c === true });
           // `:muted` reads it, told as an attribute nothing has
@@ -17247,7 +17259,15 @@ export class DomHost {
       function (op, a, b, c, d) {
         this.flush();
         const el = this._element(a);
-        if (el.name === 'select' && !this._handle.elementRect(el)) {
+        if (
+          el.name === 'select' &&
+          // nor has one `content-visibility: hidden` skips a box
+          (!this._handle.elementRect(el) ||
+            this._handle.checkVisibility?.(el, {
+              opacity: false,
+              visibility: false,
+            }) === false)
+        ) {
           return 'unrendered';
         }
         return this._handle.showPicker(el) ? 'shown' : 'none';
@@ -20223,6 +20243,17 @@ export class DomHost {
       ) {
         this._detailsChanged(target, name, oldValue);
       }
+      // a drop-down made a list box, or an input made one with no picker,
+      // has none open (HTML 16.6.1)
+      if (
+        (name === 'size' || name === 'multiple' || name === 'type') &&
+        anyPickerOpen() &&
+        target instanceof Element &&
+        isPickerOpen(target) &&
+        !hasPicker(target)
+      ) {
+        this._shutPicker(target, target);
+      }
       // a dialog shown, modal or not, hides a control's picker (HTML
       // 4.11.4.1, "hide all popovers until" the document)
       if (
@@ -20374,6 +20405,16 @@ export class DomHost {
         oldValue,
       });
     }
+  }
+
+  /** `el`'s picker shut at once, in the view that draws `at`: it was taken
+   *  out, or has no picker any more. */
+  private _shutPicker(el: Element, at: AnyNode): void {
+    const view = this._drawing(at as Element) as
+      (HtmlHandle & { hidePickers?(but?: Element): void }) | null;
+    view?.hidePickers?.();
+    // where no view drew it any more
+    setPickerOpen(el, false);
   }
 
   /** Shut a control's picker in the view that draws `el`'s document. */
@@ -20862,6 +20903,12 @@ export class DomHost {
       this._textTaken(parent, added);
     }
     if (anyRadio() && !this._moving) this._radiosMoved(added, removed);
+    // what is taken out has no picker open, put back or not
+    if (removed.length && !this._moving && anyPickerOpen()) {
+      for (const el of DomUtils.findAll(isPickerOpen, [...removed])) {
+        this._shutPicker(el, parent);
+      }
+    }
     if (anyNoneSelected()) this._optionsListChanged(parent, added, removed);
     if (anySelectedContent()) this._selectedTouched(parent, added, removed);
     // a policy a `<meta>` brings is the document's once the element is in

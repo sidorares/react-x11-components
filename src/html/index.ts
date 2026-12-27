@@ -2233,6 +2233,8 @@ export function makeHtmlHandle(
       nodeRef.current?.frameSchemeOf(element) ?? null,
     scrollableRegion: (element: Element) =>
       nodeRef.current?.scrollableRegion(element) ?? false,
+    mediaSized: (element: Element, width: number, height: number) =>
+      nodeRef.current?.mediaLoaded(element, width, height),
     checkVisibility: (element, asks) =>
       nodeRef.current?.checkVisibility(element, asks) ?? false,
     isActive: (element: Element) => nodeRef.current?.isActive(element) ?? false,

@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { useState } from 'react';
-import { act, cleanup, renderX11 } from 'react-x11/test';
+import { act, cleanup, fireEvent, renderX11, screen } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 
 import {
@@ -1276,3 +1276,64 @@ type FetchResponseHeaders = {
   get(name: string): string | null;
   entries(): IterableIterator<[string, string]>;
 };
+
+test("a customizable select's picker shuts as it is taken out or made a list box, passes no :hover on, and stays for a press on what is no option", async (t) => {
+  // WPT's customizable-select/select-pseudo-open-size,
+  // select-pseudo-open-move-remove, select-picker-hover-active-pseudo and
+  // button-in-popover, and show-picker-being-cv-hidden
+  if (!(await preloadHtmlScripts())) return t.skip();
+  const page = await shown(
+    '<!doctype html><style>body{margin:0}' +
+      'select,::picker(select){appearance:base-select}</style>' +
+      '<div id="box"><select id="s"><option id="o">one</option>' +
+      '<option>two</option><span id="t">text</span></select></div>' +
+      '<div style="content-visibility:hidden"><select id="h">' +
+      '<option>x</option></select></div>' +
+      '<p id="out"></p><p style="height:200px"></p><script>' +
+      'document.getElementById("out").textContent = "ready";</script>',
+    { scripts: {} },
+  );
+  await until(page, 'out', (s) => s === 'ready');
+  const says = (code: string) => page.handle.evaluate(code)?.text;
+  const el = screen.all((n) => n.kind === 'htmlview')[0] as DrawnNode;
+  const press = async (id: string) => {
+    const node = findById(page.handle.document, id)!;
+    const rect = page.handle.elementRect(node as never)!;
+    const at = {
+      dx: Math.round(rect.x + 6 - el.abs.width / 2),
+      dy: Math.round(rect.y + rect.height / 2 - el.abs.height / 2),
+    };
+    await act(async () => void fireEvent.mouseMove(el, at));
+    await act(async () => void fireEvent.click(el, at));
+    await act();
+  };
+  await press('s');
+  assert.equal(says('s.matches(":open")'), 'true');
+  await press('t');
+  assert.equal(says('s.matches(":open")'), 'true', 'text is no option');
+  assert.equal(says('t.matches(":hover")'), 'true');
+  assert.equal(says('s.matches(":hover")'), 'false', 'it is on the picker');
+  assert.equal(
+    says(
+      's.size = 3; var was = s.matches(":open"); ' +
+        's.removeAttribute("size"); [was, s.matches(":open")].join()',
+    ),
+    '"false,false"',
+  );
+  await act();
+  await press('s');
+  assert.equal(says('s.matches(":open")'), 'true');
+  assert.equal(
+    says(
+      'var q = s; q.remove(); was = q.matches(":open"); ' +
+        'box.append(q); [was, q.matches(":open")].join()',
+    ),
+    '"false,false"',
+  );
+  await act();
+  await press('s');
+  assert.equal(
+    says('try { h.showPicker(); "shown" } catch (e) { e.name }'),
+    '"NotSupportedError"',
+  );
+});

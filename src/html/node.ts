@@ -11957,7 +11957,13 @@ export class HtmlViewNode extends Node {
    * takes its ratio.
    */
   mediaLoaded(element: Element, width: number, height: number): void {
-    if (!(width > 0 && height > 0)) return;
+    if (!(width > 0 && height > 0)) {
+      // a page's load of another source, whose size is not known yet
+      if (this._videoSizes.delete(element)) {
+        this._invalidate(Stale.Boxes, EMPTY_SET);
+      }
+      return;
+    }
     const was = this._videoSizes.get(element);
     if (was?.width === width && was.height === height) return;
     this._videoSizes.set(element, { width, height, ratio: width / height });

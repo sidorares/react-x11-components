@@ -127,6 +127,9 @@ test('a stream in a <video> loads as Media Capture has it: every event once, in 
     await wait(100);
     log('events', seen.join(','));
     log('ready', v.readyState, v.networkState, v.duration, v.videoWidth, v.videoHeight, v.buffered.length, v.seekable.length, v.preload);
+    v.style.height = 'auto';
+    v.style.width = '320px';
+    log('box', v.clientWidth, v.clientHeight);
     v.srcObject = null;
     log('after', v.preload, v.srcObject);
     stream.getTracks().forEach(function (t) { t.stop(); });
@@ -137,6 +140,7 @@ test('a stream in a <video> loads as Media Capture has it: every event once, in 
     'events|loadstart,durationchange,resize,loadedmetadata,loadeddata,canplay,canplaythrough',
   );
   has(logs, 'ready|4|2|Infinity|640|480|0|0|none');
+  has(logs, 'box|320|240');
   has(logs, 'after|metadata|');
 });
 

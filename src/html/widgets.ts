@@ -61,6 +61,7 @@ import {
   isDropDown,
   BASE_PICKERS,
   isBaseDropDown,
+  inPicker,
   isPickerOpen,
   isElement,
   baseSelectOf,
@@ -1838,16 +1839,6 @@ function elementAt(ev: X11MouseEvent<DrawnNode>): Element | null {
   return typeof target?.elementAtPoint === 'function'
     ? target.elementAtPoint(ev.x, ev.y)
     : null;
-}
-
-/** Whether an element a customizable drop-down holds is in its picker: any
- *  but its button, `select > button:first-child`, and what is in that. */
-function inPicker(select: Element, el: Element | null): boolean {
-  for (let at = el; at; at = at.parent as Element | null) {
-    if (at.parent !== select) continue;
-    return !(tagOf(at) === 'button' && select.children.find(isElement) === at);
-  }
-  return false;
 }
 
 /**
