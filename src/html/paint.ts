@@ -4611,9 +4611,14 @@ function drawProjected(
   opacity: number,
   bound: Rect | null,
   tolerance: number,
-  /** What of the surface is drawn on, where it is larger. */
-  ink: Rect = { x: x0, y: y0, width, height },
+  /** What the box draws, which the surface may be a pixel larger than, or no
+   *  more than a part of. */
+  all: Rect,
 ): void {
+  // no more of it than is on the surface: tiles cut from all of a box far
+  // larger than the window were others than the same picture's in a small one
+  const ink = meet(all, { x: x0, y: y0, width, height });
+  if (!ink) return;
   // where the part of it in front of the viewer lands
   let X0 = Infinity;
   let Y0 = Infinity;
