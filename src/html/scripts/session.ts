@@ -610,11 +610,13 @@ export class HtmlSessionHistory {
  * while its documents ran in that realm: the frame is going on to a document
  * that runs in a realm of its own, whose history is this one, and its entries
  * from before are still the frame's (HTML 7.4.1). Each is another document's
- * there; `replace` says the next document takes the last one's place.
+ * there; `index` is the one the frame was at, whose place the next document
+ * takes where `replace` says so.
  */
 export function seedSession(
   session: HtmlSessionHistory,
   records: readonly Omit<SessionRecord, 'scroll'>[],
+  index: number,
   replace: boolean,
 ): void {
   const state = stateOf(session);
@@ -625,7 +627,7 @@ export function seedSession(
     if (doc === undefined) docs.set(r.doc, (doc = ++state.docs));
     return { ...r, doc, scroll: null };
   });
-  state.index = state.entries.length - 1;
+  state.index = index;
   if (replace) state.plan = { type: 'replace' };
 }
 

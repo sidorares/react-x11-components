@@ -45,7 +45,11 @@ import type { HtmlServiceWorkers } from '../service-workers.js';
 import type { ServiceClient } from './sw-registry.js';
 import { makeHtmlHandle } from '../index.js';
 import { reportEndpointsOf, runningScriptAt } from './csp-host.js';
-import { determineReferrer, type ReferrerPolicy } from '../referrer.js';
+import {
+  determineReferrer,
+  referredUnder,
+  type ReferrerPolicy,
+} from '../referrer.js';
 import {
   groupSwitchReports,
   leavesGroup,
@@ -114,6 +118,21 @@ function incumbentRunner(runner: ScriptRunner): ScriptRunner | null {
   return findRealm(runner, (at) => at.engine === engine);
 }
 
+/**
+ * A window of the group handed to a frame's realm that comes to it by its
+ * number: a frame's realm is no window of the group, so nothing linked the
+ * two as windows are linked (`_linkWith`). It is handed the window's global
+ * where they are of one origin-domain, and the link is taken away where they
+ * are not, as each reach finds them.
+ */
+function linkFrameTo(runner: ScriptRunner, slot: WindowSlot): void {
+  const there = slot.runner;
+  if (runner.slot || !there) return;
+  if (sameOriginDomain(runner, there)) {
+    runner.engine.linkWindow(slot.id, there.engine);
+  } else runner.engine.unlinkWindow(slot.id, false);
+}
+
 /** What `viewer` calls `target` (the facade's numbers, `tellMessage`), or
  *  null where it has no name for it. */
 function nameFor(viewer: ScriptRunner, target: ScriptRunner): number | null {
@@ -123,7 +142,13 @@ function nameFor(viewer: ScriptRunner, target: ScriptRunner): number | null {
   if (theirs?.runner === viewer) return theirs.from;
   if (up && theirs && up.runner === theirs.runner) return SIBLING + theirs.from;
   if (viewer.topmost === target) return TOP_REALM;
-  if (!theirs && !up && target.slot && viewer.slot) return -target.slot.id;
+  // a window, to another of the group and to a frame of another alike: with
+  // none for a frame, a message from its window's opener said it was from its
+  // parent, and the answer went there
+  if (!theirs && target.slot && viewer.topmost.slot) {
+    linkFrameTo(viewer, target.slot);
+    return -target.slot.id;
+  }
   // any other frame, however deep and in whichever window of the group
   if (theirs) return DEEP_REALM + target.frameNumber;
   return null;
@@ -216,6 +241,9 @@ export interface PopupAsk {
   /** Whether a user's activation was behind it, as the page had it before
    *  the window spent it: absent, as the host has it now. */
   user?: boolean;
+  /** The referrer policy of the link that opened it, where it has one of its
+   *  own, which its first document is asked for under. */
+  policy?: ReferrerPolicy;
 }
 
 /** A runner made for a document the host asked for. */
@@ -883,7 +911,13 @@ export class Popup implements HtmlPopup {
   ) {
     this.id = id;
     this.openedBy = opener?.host ?? null;
-    const source = opener?.host.navigationSource(ask.url);
+    const sent = opener?.host.navigationSource(ask.url);
+    const source =
+      sent &&
+      referredUnder(
+        sent,
+        ask.features.noreferrer ? 'no-referrer' : (ask.policy ?? ''),
+      );
     this._source =
       source && typeof ask.user === 'boolean'
         ? { ...source, user: ask.user }
@@ -1189,6 +1223,7 @@ export function windowOps(
     noopener: boolean,
     noreferrer: boolean,
     post: FramePost | null,
+    policy?: ReferrerPolicy,
   ): boolean;
 } {
   /** The group this document can reach: none once its window has left it,
@@ -1346,16 +1381,8 @@ export function windowOps(
     find: (name) => {
       const slot = find(name);
       if (!slot) return 0;
-      // a frame's realm is no window of the group, so nothing linked it to
-      // the window it finds by name, as `topOpener` links its top's opener:
-      // handed its global where the two are of one origin-domain (WPT's
-      // duplicate-name-order)
-      const there = slot.runner;
-      if (!runner.slot && there) {
-        if (sameOriginDomain(runner, there)) {
-          runner.engine.linkWindow(slot.id, there.engine);
-        } else runner.engine.unlinkWindow(slot.id, false);
-      }
+      // (WPT's duplicate-name-order)
+      linkFrameTo(runner, slot);
       return slot.id;
     },
     close(id) {
@@ -1464,16 +1491,7 @@ export function windowOps(
       const slot = runner.topmost.slot;
       const opener = slot && !slot.severed ? slot.opener : null;
       if (!opener) return 0;
-      // a frame's realm is no window of the group, so nothing linked it to
-      // the opener as windows are linked (`_linkWith`): it is handed the
-      // opener's global where the two are of one origin-domain, and the link
-      // is taken away where they are not, as each read finds them
-      const there = opener.runner;
-      if (!runner.slot && there) {
-        if (sameOriginDomain(runner, there)) {
-          runner.engine.linkWindow(opener.id, there.engine);
-        } else runner.engine.unlinkWindow(opener.id, false);
-      }
+      linkFrameTo(runner, opener);
       return opener.id;
     },
     documentOf: (id) => slotById(id)?.runner?.host.document ?? null,
@@ -1595,7 +1613,7 @@ export function windowOps(
         ? JSON.stringify({ url: made.from.url, body: made.from.body })
         : '';
     },
-    follow(url, target, noopener, noreferrer, post) {
+    follow(url, target, noopener, noreferrer, post, policy = '') {
       // what comes of it may be no window at all, and is never a tab
       const flags = runner.host.popupSandbox;
       const popups = runner.seams.popups;
@@ -1604,14 +1622,28 @@ export function windowOps(
       if (there) {
         if (maySend(runner, there, url)) {
           there.initiator = policyFrom(runner);
-          there.navigate(url, 'here', post, runner.host.navigationSource(url));
+          there.navigate(
+            url,
+            'here',
+            post,
+            referredUnder(
+              runner.host.navigationSource(url),
+              noreferrer ? 'no-referrer' : policy,
+            ),
+          );
         }
         return true;
       }
       if (noopener && !flags) return false;
       if (popups && !allowed(popups, url)) return true;
       const name = target.toLowerCase() === '_blank' ? '' : target;
-      const ask = { url, name, features: { popup: false, noreferrer }, post };
+      const ask = {
+        url,
+        name,
+        features: { popup: false, noreferrer },
+        post,
+        policy,
+      };
       if (noopener) {
         apart(ask);
         return true;
