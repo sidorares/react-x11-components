@@ -3441,7 +3441,18 @@ separator, and either side of an ideograph, once between two. ntk says so of
 itself (`justifiesIdeographs`), and `engineShares` keeps a paragraph from an
 engine that would share it out otherwise: one with ideographs under
 `inter-word`, or on an engine that spaces only words, and one with an element
-of `text-justify: none` in it.
+of `text-justify: none` in it, or a preserved tab, after the last of which a
+line's room starts (`afterTabs`, CSS Text 3, 7.3).
+
+**The room `text-autospace` puts in is a space of the engine's own**
+(`autospaced`, `Item.room`): a control item with no text of the document's,
+letter spaced to the room it stands for, so that a line may break at it and
+hangs it, and neither a ligature nor a mark is cut from its word. It is never
+kerned, since Times moves an `A` in to a space. **Anything new that scales or
+restyles a paragraph's text reaches the `room` items**, which a test of
+`control` passes over (`scaleForFit`), or the room is of another size than the
+text. A justified block and `break-spaces` take it as letter spacing, as
+their spaces are not left at a line's end.
 
 **A line made a piece at a time is cut for `text-overflow` after the
 lines are placed** (`ellipsizeLines`, CSS Overflow 3, 5.1). A line with an

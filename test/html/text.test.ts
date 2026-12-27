@@ -4717,11 +4717,14 @@ metric('a justified line shares its room out after its last tab', async () => {
       const line = t.layout.lines[t.layoutLine] as unknown as {
         runs: { start: number; x: number; width: number; text?: string }[];
       };
+      const { start: from } = t.layout.lines[t.layoutLine] as unknown as {
+        start: number;
+      };
       for (const run of line.runs) {
         const piece = el
           .textContent()
           .slice(t.textStart, t.textEnd)
-          .slice(run.start - t.layout.lines[t.layoutLine].start);
+          .slice(run.start - from);
         if (/^[a-f]/.test(piece)) at.push(t.drawX + run.x - start);
       }
     }

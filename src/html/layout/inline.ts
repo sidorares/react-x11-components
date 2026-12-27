@@ -4703,7 +4703,8 @@ function layoutOwnBreaks(
     if (joined[1]) {
       const end = own.length - 1;
       own[end] = { ...own[end], text: own[end].text + '\u200d' };
-      spans.add(done, 1);
+      // which ends where the text before it does
+      spans.add(done - 1, 1);
     }
     // a layout of its own, as a `break-spaces` line is
     let layout = fonts.layout(own, base, {
