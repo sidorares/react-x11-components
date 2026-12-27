@@ -109,6 +109,9 @@ interface Face extends Partial<MathFace> {
     glyph: number,
     size: number,
   ): { minX: number; maxX: number; minY: number; maxY: number };
+  /** How far up ntk draws a glyph's raster to set the face's ascender on a
+   *  whole pixel, which its `glyphExtents` reach as far as. */
+  gridShift?(size: number): number;
   unitsPerEm?: number;
   fk?: {
     underlineThickness?: number;
@@ -128,6 +131,22 @@ function faceOf(style: ComputedStyle, ctx: LayoutContext): Face | null {
   } catch {
     return null;
   }
+}
+
+/** A glyph's outline at a size, about its origin: what a formula is laid out
+ *  by, and not the reach of its raster, which is up to half a pixel more
+ *  (`gridShift`): an `x` 9.45 tall was 10.02. */
+function outlineExtents(
+  face: GlyphFace,
+  glyph: number,
+  size: number,
+): { minY: number; maxY: number } {
+  const ext = face.glyphExtents(glyph, size);
+  const up = face.gridShift?.(size) ?? 0;
+  return {
+    minY: ext.minY + Math.max(0, up),
+    maxY: ext.maxY + Math.min(0, up),
+  };
 }
 
 /** A face that can be drawn and measured a glyph at a time. */
@@ -520,7 +539,7 @@ function glyphOf(
   size: number,
   italic: number,
 ): Shaped {
-  const ext = face.glyphExtents(id, size);
+  const ext = outlineExtents(face, id, size);
   return {
     width: face.advanceOf(id, size),
     ascent: -ext.minY,
@@ -576,7 +595,7 @@ function unicodeConstruction(
     if (cp === null) return true;
     const id = face.glyphIdFor(cp);
     if (id === null || id === undefined) return false;
-    const ext = face.glyphExtents(id, upem);
+    const ext = outlineExtents(face, id, upem);
     parts.parts.push({
       glyph: id,
       startConnector: 0,
@@ -722,7 +741,7 @@ function shapeAssembly(
     // bottom up, each part's ink standing on where the last left off
     let y = 0;
     for (const part of sequence) {
-      const ext = face.glyphExtents(part.glyph, size);
+      const ext = outlineExtents(face, part.glyph, size);
       glyphs.push({ id: part.glyph, x: 0, y: y - ext.maxY });
       width = Math.max(width, face.advanceOf(part.glyph, size));
       y -= part.fullAdvance * s - omax;
@@ -735,7 +754,7 @@ function shapeAssembly(
     descent = -Infinity;
     let x = 0;
     for (const part of sequence) {
-      const ext = face.glyphExtents(part.glyph, size);
+      const ext = outlineExtents(face, part.glyph, size);
       glyphs.push({ id: part.glyph, x, y: 0 });
       ascent = Math.max(ascent, -ext.minY);
       descent = Math.max(descent, ext.maxY);
@@ -1398,7 +1417,7 @@ function lineInk(
       }
       let pen = text.drawX + laid.x + r.x;
       for (const g of run.glyphs) {
-        const ext = font.glyphExtents(g.id, run.size);
+        const ext = outlineExtents(font as GlyphFace, g.id, run.size);
         const gy = text.drawY + laid.baseline - g.dy;
         if (ext.maxY > ext.minY) {
           top = Math.min(top, gy + ext.minY);

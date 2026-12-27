@@ -9112,8 +9112,11 @@ An `inset` or an `outset` side on a rounded box takes its share in its shade,
 as a solid side takes it in its colour, so a field or a button the page gave
 only a radius, its UA border `2px inset` or `outset`, is a ring of two shades
 that change on the same line.
-A dotted, dashed, double, groove or ridge side on a rounded box has its border
-drawn straight.
+A dotted, a dashed or a double border that is one rule on all four sides
+follows the corners of a rounded box, its dashes and dots spaced to go round a
+whole number of times, as an outline of one does.
+Where its sides differ, and for a groove or a ridge, a rounded box has its
+border drawn straight.
 
 A script's `el.style` takes the borders' properties only as their grammars
 have them, as Chromium keeps them (`borders-specified.ts`): a width, a style
@@ -9220,10 +9223,9 @@ first of the block-start, inline-start, block-end and inline-end sides whose
 style is not `none`, the inline sides following `direction`.
 Two shapes are the area between them, filled in that colour, the first on the
 border box and the second on the padding box unless named.
-The background is cut to the outer shape, or to the inner one under
-`background-clip: padding-box` or `content-box`, or to the border's own area
-under `border-area`, the stroke's band or the area between the two shapes,
-past the border box where they reach; outer shadows are cast from
+The background is cut to the shape, or to the inner one of two, or, under
+`border-area`, to the border's own area, the stroke's band or the area between
+the two shapes, past the border box where they reach; outer shadows are cast from
 the outer edge, grown by their spread and by half a stroke, or moved in by a
 spread below nought, and drawn only outside the shape; inset shadows are cast
 inside the inner shape — a single shape's stroke's inner edge — moved in by
@@ -9234,12 +9236,17 @@ layout is as it was: the border still takes its widths.
 A replaced element's picture is cut there too, an `<img>` with a shaped border
 and `overflow: hidden` drawn inside its stroke.
 A shape that reaches past the border box is ink there.
-Curves are cut into chords within a quarter of a device pixel, and the stroke
-has round joins.
-Not done: `shape()`, which makes the value none; hit testing and the outline,
-which are the border box's, as the
-specification leaves them; a stroke's style, which is always solid; and a box
-with a shaped border is not cut by a layer's clip, so what animates inside one
+The outline goes round the shape, moved out by its offset, and a point of the
+border box outside the shape is not on the box for a press or a hover.
+A single circle, ellipse or rounded rectangle has the shadows and the outline
+of the rounded box it looks like.
+The stroke's corners are mitred out to ten halves of its width, and bevelled
+past that.
+`getComputedStyle` reads each shape and leaves out a box that is its default,
+and two values with their shapes in the same boxes run shape by shape.
+Not done: a stroke's style, which is always solid, and an outline's style
+round any other shape but `dashed`, `dotted` and `double`, which is solid; and
+a box with a shaped border is not cut by a layer's clip, so what animates inside one
 that clips is not lifted.
 
 Two solid sides of different colours share their corner on its diagonal, from

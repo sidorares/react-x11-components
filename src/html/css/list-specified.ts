@@ -93,6 +93,9 @@ function partsOf(
   };
 }
 
+/** A keyword every property takes. */
+const WIDE = /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i;
+
 const LONGHANDS = [
   'list-style-position',
   'list-style-image',
@@ -134,6 +137,10 @@ export function listStyleLonghands(
   takes: Takes,
 ): [string, string][] | null {
   if (name !== 'list-style') return null;
+  // a keyword every property takes is each longhand's, and no counter
+  // style's name
+  const word = value.trim().toLowerCase();
+  if (WIDE.test(word)) return LONGHANDS.map((longhand) => [longhand, word]);
   const parts = partsOf(value.trim(), specify, takes);
   return LONGHANDS.map((longhand, i) => [
     longhand,
@@ -150,9 +157,7 @@ export function listStyleShorthand(
   if (name !== 'list-style') return null;
   const [position, image, type] = LONGHANDS.map(longhand);
   if (position === null || image === null || type === null) return '';
-  const wide = [position, image, type].filter((v) =>
-    /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i.test(v),
-  );
+  const wide = [position, image, type].filter((v) => WIDE.test(v));
   if (wide.length) {
     return wide.length === 3 && new Set(wide).size === 1 ? wide[0] : '';
   }

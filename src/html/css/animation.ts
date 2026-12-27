@@ -914,7 +914,9 @@ export function easingText(e: Easing): string {
  * One animation of the `animation` shorthand from its longhands' values —
  * duration, easing, delay, iteration count, direction, fill mode, play
  * state and name — each left out where it is the initial one, but the
- * duration where a delay follows it, and `none` where all of them are. One
+ * duration where a delay follows it, and `none` where all of them are. The
+ * initial duration is `auto`: `0s` is written, since on a scroll's timeline
+ * it is none of it, where `auto` is all. One
  * whose keyword the name is stays, since a keyword is what it can be before
  * it is a name: `none forwards` is an animation called `forwards`, and
  * `forwards` alone is none (CSS Animations 1, 4.2).
@@ -925,13 +927,7 @@ export function animationItemText(parts: readonly string[]): string {
   const word = name.toLowerCase();
   const named = word !== 'none';
   const out: string[] = [];
-  if (
-    (duration !== '0s' && duration !== 'auto') ||
-    delayed ||
-    word === 'auto'
-  ) {
-    out.push(duration);
-  }
+  if (duration !== 'auto' || delayed || word === 'auto') out.push(duration);
   if (easing !== 'ease' || (named && parseEasing(word))) out.push(easing);
   if (delayed) out.push(delay);
   if (count !== '1' || word === 'infinite') out.push(count);

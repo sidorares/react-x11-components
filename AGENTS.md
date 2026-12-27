@@ -437,8 +437,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^3.16.1` — what a consumer must supply.
-- `devDependencies.react-x11` is `^3.16.1` — what the suite runs against.
+- `peerDependencies.react-x11` is `^3.17.0` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.17.0` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -1032,6 +1032,17 @@ it up. **The floor is a running one and moves often** — every move since
   `SvgView` drew, in `<Html>` and in core's `<svg>`, came out black on a
   Mac — rewind.haveibeenpwned.com's whole "@" among them. No seam here changed
   for it; the floor moves for what a Mac strokes a drawing with.
+
+- `^3.17.0` — a focused `<textarea>` scrolled away from its caret
+  (react-x11#1146): the view went back to the caret at every paint, so a
+  wheel, the bar and a page's `scrollTop` did nothing in a field being
+  edited, `<Html>`'s text areas among them, whose scroll is the widget's
+  (`scrollControl`). The same release has VoiceOver, Voice Control and
+  Accessibility Inspector read and drive an app on macOS (react-x11#1141,
+  over @windowkit/appkit 0.41.0): core's tree is what they are told, so what
+  is mounted for an element reaches them through the role and the name
+  `accessibleNow` gives it, as it reached AT-SPI and UI Automation. No seam
+  here changed for either.
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.

@@ -3,8 +3,17 @@ import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
 import { cleanup, expectPixel, renderX11, screen } from 'react-x11/test';
 import { isTransparent, parseColor } from '../../src/html/css/values.js';
-import { NO_BORDER_IMAGE, drawnShadows } from '../../src/html/css/style.js';
-import type { BorderImage, ComputedStyle } from '../../src/html/css/style.js';
+import {
+  NO_BORDER_IMAGE,
+  drawnShadows,
+  parseBorderShape,
+} from '../../src/html/css/style.js';
+import { borderShapeText } from '../../src/html/computed.js';
+import type {
+  BorderImage,
+  BorderShape,
+  ComputedStyle,
+} from '../../src/html/css/style.js';
 import { SurfaceCache } from '../../src/html/surfaces.js';
 import {
   halfCorner,
@@ -12,6 +21,7 @@ import {
 } from '../../src/html/css/corner-shape.js';
 import { interpolateField } from '../../src/html/css/interpolate.js';
 import {
+  dashPolygons,
   parseBasicShape,
   pathPolygons,
   shapePolygons,
@@ -910,6 +920,19 @@ async function shapedAt(
       `border-shape:${shape};${extra}">${child}</div>`,
   );
   return inkAt(view(node), { x: 0, y: 0, width: 220, height: 220 });
+}
+
+/** A page's blue ink at a point, `ground` where nothing is painted. */
+async function shapedPage(markup: string) {
+  const { node } = await render(`<style>body{margin:0}</style>${markup}`);
+  const el = view(node);
+  const ink = await inkAt(el, { x: 0, y: 0, width: 220, height: 220 });
+  const blue = parseColor('#0000ff');
+  const pixel = (x: number, y: number): string => {
+    const color = ink(x, y);
+    return color === null ? 'ground' : color === blue ? 'blue' : 'other';
+  };
+  return { el, pixel };
 }
 
 /** The point `r` from 90,90 — the middle of `shapedAt`'s box — at an
@@ -3329,4 +3352,103 @@ test('a border is run at the whole pixels it computes to, and a border image’s
     (interpolateField('borderImage', from, to, q) as typeof from).width[0];
   assert.deepEqual(width(0), { pct: 10 });
   assert.deepEqual(width(1), { pct: 0, px: 20 });
+});
+
+test('dashes and dots go round a closed line a whole number of times', () => {
+  // a square 60 round by its middle, a rule 4 wide: 8 on and 4 off, five of
+  // them; and dots 4 across every 8, seven or eight, whichever is nearer
+  const line = [0, 0, 15, 0, 15, 15, 0, 15];
+  const dashes = dashPolygons(line, 4, 'dashed');
+  assert.equal(dashes.length, 5);
+  const xs = dashes[0].filter((_, i) => !(i & 1));
+  assert.deepEqual([Math.min(...xs), Math.max(...xs)], [0, 8]);
+  assert.equal(dashPolygons(line, 4, 'dotted').length, 8);
+  // a thin dotted one is squares, and a dash of it turns a corner
+  assert.equal(dashPolygons(line, 2, 'dotted')[0].length, 8);
+  const turned = dashes[1];
+  assert.ok(Math.max(...turned.filter((_, i) => i & 1)) > 2, 'down the side');
+  assert.equal(
+    dashPolygons(line, 4, 'dashed', (x) => x > 20).length,
+    0,
+    'none where none is wanted',
+  );
+});
+
+test('a dashed, a dotted and a double border follow the corners of a rounded box', async () => {
+  // each was drawn straight, with the box's square corners
+  for (const style of ['dashed', 'dotted', 'double']) {
+    const { pixel } = await shapedPage(
+      `<div style="margin:20px;width:80px;height:80px;border:10px ${style} #0000ff;border-radius:50px"></div>`,
+    );
+    assert.equal(pixel(22, 22), 'ground', `${style}: the corner is empty`);
+    // the ring, from 40 to 50 out from the middle at 70,70
+    let inked = 0;
+    for (let a = 0; a < 90; a += 1) {
+      const t = (a / 180) * Math.PI;
+      const r = style === 'double' ? 49 : 45;
+      if (pixel(70 - r * Math.cos(t), 70 - r * Math.sin(t)) === 'blue')
+        inked += 1;
+    }
+    const [least, most] = {
+      dashed: [45, 75],
+      dotted: [30, 60],
+      double: [85, 90],
+    }[style] as number[];
+    assert.ok(inked >= least && inked <= most, `${style}: ${inked} of 90`);
+  }
+});
+
+test('the outline of a border shape goes round the shape, and a press outside it is not on the box', async () => {
+  // WPT's border-shape-outline-offset and border-shape-circle-hit-test
+  const { pixel, el } = await shapedPage(
+    '<div id="a" style="margin:20px;width:100px;height:100px;border-shape:circle(50px);' +
+      'outline:4px solid #0000ff;outline-offset:6px"></div>',
+  );
+  // 56 to 60 from the middle at 70,70, on the diagonal and across
+  const d = 58 / Math.SQRT2;
+  assert.equal(pixel(70 - d, 70 - d), 'blue');
+  assert.equal(pixel(70, 12), 'blue');
+  assert.equal(pixel(12, 12), 'ground', 'not round the border box');
+  assert.equal(pixel(70, 17), 'ground', 'the offset');
+  const at = (x: number, y: number) =>
+    el.elementAtPoint(el.abs.x + x, el.abs.y + y)?.attribs.id ?? null;
+  assert.equal(at(70, 70), 'a');
+  assert.equal(at(24, 24), null, 'its border box’s corner');
+});
+
+test('a border shape computes to its shapes, each box it has by default left out, and runs shape by shape', () => {
+  // WPT's border-shape-computed and border-shape-animation
+  const shapeOf = (value: string) =>
+    parseBorderShape(value, { em: 16, rem: 16, vw: 1, vh: 1, scale: 1 })!;
+  for (const [value, read] of [
+    ['circle()', 'circle()'],
+    ['circle() border-box', 'circle() border-box'],
+    ['circle() border-box circle() padding-box', 'circle() circle()'],
+    ['circle() half-border-box circle() half-border-box', 'circle()'],
+    [
+      'polygon(10px 10px, 50px 10px, 10px 50px) inset(1px 2px) content-box',
+      'polygon(10px 10px, 50px 10px, 10px 50px) inset(1px 2px) content-box',
+    ],
+  ]) {
+    assert.equal(borderShapeText(shapeOf(value), 1), read, value);
+  }
+  const half = interpolateField(
+    'borderShape',
+    shapeOf('circle(20px at 10px 20px) circle(10px at 10px 20px)'),
+    shapeOf('circle(40px at 30px 40px) circle(20px at 30px 40px)'),
+    0.5,
+  ) as BorderShape;
+  assert.equal(
+    borderShapeText(half, 1),
+    'circle(30px at 20px 30px) circle(15px at 20px 30px)',
+  );
+  assert.equal(
+    interpolateField(
+      'borderShape',
+      shapeOf('circle()'),
+      shapeOf('inset(1px)'),
+      0.5,
+    ),
+    undefined,
+  );
 });
