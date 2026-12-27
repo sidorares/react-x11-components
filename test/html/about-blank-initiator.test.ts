@@ -274,3 +274,62 @@ for (const by of ['itself', 'the page']) {
     ]);
   });
 }
+
+for (const [name, origin] of [
+  ['its own origin', 'https://example.test'],
+  ['its site', 'https://sub.example.test'],
+  ['another site', 'https://other.test'],
+]) {
+  test(`a page that sets document.domain reaches no blank a frame of ${name} navigated itself to`, async () => {
+    // HTML 7.1.1: the blank has its initiator's origin, whose domain nobody
+    // set (WPT's about-blank-iframe-navigated-by-itself). The page was handed
+    // its window, another site's as much as one of its own
+    const logs: string[] = [];
+    await renderX11(
+      React.createElement(Html, {
+        source:
+          '<!doctype html><html><body><script>' +
+          'function reach() {' +
+          '  try { return frames[0].document.URL + " " + frames[0].origin; }' +
+          '  catch (x) { return x.name; }' +
+          '}' +
+          'var f = document.createElement("iframe");' +
+          `f.src = "${origin}/self.html";` +
+          'f.onload = function () {' +
+          '  f.onload = function () {' +
+          '    document.domain = document.domain;' +
+          '    console.log(reach());' +
+          '    setTimeout(function () { console.log(reach()); }, 20);' +
+          '  };' +
+          '  f.contentWindow.postMessage("about:blank", "*");' +
+          '};' +
+          'document.body.append(f);' +
+          '</script></body></html>',
+        partial: false,
+        baseUrl: 'https://example.test/page.html',
+        scripts: {
+          headers: [['origin-agent-cluster', '?0']],
+          log: (level: string, text: string) =>
+            void (level === 'log' && logs.push(text)),
+          fetch: async (request: FetchRequest): Promise<FetchResponse> => ({
+            url: request.url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [
+              ['content-type', 'text/html'],
+              ['origin-agent-cluster', '?0'],
+            ],
+            body: '<!doctype html><script>onmessage = function (e) { location.href = e.data }</script>',
+          }),
+        },
+      }),
+      { backend: 'mock' },
+    );
+    const end = Date.now() + 5000;
+    while (logs.length < 2 && Date.now() < end) {
+      await act(() => new Promise((r) => setTimeout(r, 10)));
+    }
+    assert.deepEqual(logs, ['SecurityError', 'SecurityError']);
+  });
+}

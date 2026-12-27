@@ -10487,6 +10487,9 @@ So are its `letter-spacing`, `word-spacing`, `text-transform` and
 Each of those, `text-anchor`, `dominant-baseline` and `alignment-baseline` is
 read from a rule as well as from an attribute or a `style`, and measured so by
 `getBBox`: a chart's `.label { text-anchor: middle }` centres its labels.
+A `<tspan>`'s `baseline-shift` raises it, and `top`, `center` and `bottom` set
+it against the line of the chunk it is in, as tall as its text is before any
+of it is moved.
 A `font` in a `style` sets the text it is on, or in, as one in a rule does.
 A mask in a drawing is drawn on the surfaces the document's own masks are,
 which is what lets it mask on macOS, where the context has no surface of ntk's
@@ -11324,7 +11327,8 @@ has its header row at the left with the rows under it.
   as Chrome breaks `中“中` and `中”中`
 - `direction`
 - `unicode-bidi`
-- `vertical-align`
+- `vertical-align`, a shorthand of `alignment-baseline`, `baseline-shift` and
+  `baseline-source` (CSS Inline 3, 4.2), each its own to set
 - `text-box-trim`
 - `text-box-edge` and `text-box` (CSS Inline 3, 5: a block container's first
   formatted line trimmed at its top, and its last at its bottom, to its root
@@ -11424,8 +11428,19 @@ starts, laid out under the one before it; a paragraph with anything but text
 on its lines still takes the first's.
 `vertical-align` raises and lowers text as well as images and inline blocks:
 the UA sheet's `<sup>` and `<sub>`, a length, a percentage of the line height,
-`text-top`, `text-bottom`, `middle`, and `top` and `bottom` against the line
-box, whose height each raised box adds its own line height to.
+`text-top`, `text-bottom`, `middle`, and `top`, `center` and `bottom` against
+the line box, whose height each raised box adds its own line height to.
+`alignment-baseline` sets any other of a box's baselines on the same one of its
+parent's, `alphabetic`, `ideographic`, `central`, `mathematical` or `hanging`,
+each where the font's BASE table has it; a font that says nothing has them made
+up from its ascent and descent, and an image goes by an edge of its margin box
+or its middle.
+A font whose alphabetic baseline is off its glyphs' origin is lined up by that
+baseline with the text around it.
+`dominant-baseline` names the one every box on a line that names none goes by.
+`vertical-align: middle` keeps CSS 2.1's meaning, a box's own middle on its
+parent's, where `alignment-baseline: middle` sets the two fonts' on each other.
+Chrome reads none of these but in a drawing, and Firefox all of them.
 So does an inline box whose own `line-height` is more than its paragraph gives
 its text: a span of 60px lines in a paragraph of 20px ones makes a 60px line,
 with its text in the middle.
