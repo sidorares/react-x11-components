@@ -55,6 +55,7 @@ import {
   imagesIn,
   metric,
   pixelsIn,
+  renderScrolled,
   pixelsPng,
   render,
   render2x,
@@ -1852,6 +1853,43 @@ test('a broken image is an icon’s box with no alt, its alt text where it has o
   assert.equal(text('lateSaid'), 'late fox');
 });
 
+metric(
+  'an image that scrolls its alt text shows it to its padding edge',
+  async () => {
+    // the user agent cuts a picture at its content box, and alternative text
+    // is none: a scroll container of it is cut where a `<div>`'s is (WPT's
+    // css-overflow/overflow-img-scroll-non-replaced)
+    const text = 'WWWWWWWWWWWWWWWWWWWW';
+    const page = (box: string) =>
+      '<!doctype html><style>body{margin:0}.b{display:block;width:60px;' +
+      'height:30px;padding:0 20px;overflow:hidden;font:20px/30px sans-serif}' +
+      `</style>${box}`;
+    const drawn: Uint8ClampedArray[] = [];
+    for (const box of [
+      `<img class="b" src="about:invalid" alt="${text}">`,
+      `<div class="b">${text}</div>`,
+    ]) {
+      const { result } = await renderScrolled(page(box), 60, 200);
+      const area = { x: 0, y: 0, width: 200, height: 40 };
+      drawn.push(new Uint8ClampedArray(await pixelsIn(result.ctx, area)));
+      result.unmount();
+    }
+    // some of it is in the padding, and nothing past it
+    const inked = (from: number, to: number): number => {
+      let n = 0;
+      for (let y = 0; y < 30; y += 1) {
+        for (let x = from; x < to; x += 1) {
+          if (drawn[0][4 * (y * 200 + x)] < 128) n += 1;
+        }
+      }
+      return n;
+    };
+    assert.ok(inked(82, 98) > 0, 'text in the end padding');
+    assert.strictEqual(inked(101, 200), 0);
+    assert.deepStrictEqual(drawn[0], drawn[1]);
+  },
+);
+
 test('an image that names none is its alt text, and nothing where it says nothing', async () => {
   // WPT's blocked-by-csp, whose reference is `<img alt="PASS">`: with no
   // source its request is broken from the start (HTML 4.8.4.3.4)
@@ -2185,6 +2223,47 @@ metric(
     await expectPixel(ctx, 5, 45, '#ff0000', { message: 'inside the clip' });
     await expectPixel(ctx, 20, 45, '#ffffff', { message: 'outside the clip' });
     await expectPixel(ctx, 5, 55, '#ff00ff', { message: 'currentColor' });
+  },
+);
+
+metric(
+  'a gradient in user space has its percentages, and the ends it does not say, of the viewport',
+  async () => {
+    // SVG 2, 14.2.2: `x2` is 100% where nothing says, of the viewport for
+    // `userSpaceOnUse`. `SvgView` reads one user unit, so all but the first
+    // pixel of each shape was the last stop's colour (WPT's css-transforms/
+    // gradientTransform/svg-gradientTransform-combination-001)
+    const stops =
+      '<stop offset="50%" stop-color="#00ff00"/>' +
+      '<stop offset="50%" stop-color="#ff0000"/>';
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}</style>' +
+        '<svg width="80" height="80"><defs>' +
+        `<linearGradient id="a" gradientUnits="userSpaceOnUse">${stops}</linearGradient>` +
+        '<linearGradient id="b" gradientUnits="userSpaceOnUse"' +
+        ` gradientTransform="translate(20 0) translate(20 0)">${stops}</linearGradient>` +
+        // a percentage its template says, in the units it says itself
+        `<linearGradient id="c" x2="50%">${stops}</linearGradient>` +
+        '<linearGradient id="d" gradientUnits="userSpaceOnUse" href="#c"/>' +
+        `<radialGradient id="e" gradientUnits="userSpaceOnUse">${stops}</radialGradient>` +
+        '</defs>' +
+        '<rect fill="url(#a)" width="80" height="10"/>' +
+        '<rect fill="url(#b)" y="10" width="80" height="10"/>' +
+        '<rect fill="url(#d)" y="20" width="80" height="10"/>' +
+        '<rect fill="url(#e)" y="30" width="80" height="20"/></svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    const [green, red] = ['#00ff00', '#ff0000'];
+    await expectPixel(ctx, 35, 5, green, { message: 'the first half' });
+    await expectPixel(ctx, 45, 5, red, { message: 'and the second' });
+    await expectPixel(ctx, 75, 15, green, { message: 'moved by half' });
+    await expectPixel(ctx, 15, 25, green, { message: 'a quarter' });
+    await expectPixel(ctx, 25, 25, red, { message: 'and past it' });
+    // a circle of half the viewport's diagonal about its middle
+    await expectPixel(ctx, 40, 40, green, { message: 'its middle' });
+    await expectPixel(ctx, 55, 40, green, { message: 'in its half' });
+    await expectPixel(ctx, 65, 40, red, { message: 'past its half' });
   },
 );
 

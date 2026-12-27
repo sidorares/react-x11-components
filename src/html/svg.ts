@@ -1568,6 +1568,17 @@ function gradientToSettle(el: Element): boolean {
     const v = el.attribs[name];
     if (v !== undefined && !/^\s*[-+.\deE]+\s*$/.test(v)) return true;
   }
+  // an end it leaves out is a percentage, of the viewport in user space, which
+  // a template may say it is in
+  const units = el.attribs.gradientUnits ?? el.attribs.gradientunits;
+  if (
+    units?.trim() === 'userSpaceOnUse' ||
+    (units === undefined && (el.attribs.href ?? el.attribs['xlink:href']))
+  ) {
+    for (const [name] of GRADIENT_DEFAULTS[localName(el.name)] ?? []) {
+      if (el.attribs[name] === undefined) return true;
+    }
+  }
   return el.children.some(
     (c) =>
       c.type === 'tag' &&
@@ -1576,6 +1587,17 @@ function gradientToSettle(el: Element): boolean {
       ),
   );
 }
+
+/** What a gradient's ends are where nothing says, but for those that are 0
+ *  (SVG 2, 14.2.2 and 14.2.3). */
+const GRADIENT_DEFAULTS: Record<string, readonly [string, string][]> = {
+  lineargradient: [['x2', '100%']],
+  radialgradient: [
+    ['cx', '50%'],
+    ['cy', '50%'],
+    ['r', '50%'],
+  ],
+};
 
 /** A gradient's lengths, and what a percentage of each is of. */
 const GRADIENT_LENGTHS = [
@@ -5376,6 +5398,20 @@ function copyTree(
     for (const name of GRADIENT_LENGTHS) {
       if (attribs[name] !== undefined) {
         attribs[name] = settled(name, attribs[name]);
+      }
+    }
+    // and those it does not say itself: a template's, which may be written for
+    // its shape's box, or the default, which `SvgView` takes for a fraction of
+    // a user unit — `x2`, 100%, was one, and all of the shape past it the last
+    // stop's colour (WPT's svg-gradientTransform-combination-001)
+    if (inUser) {
+      const ends = new Map(GRADIENT_DEFAULTS[localName(el.name)]);
+      for (const name of GRADIENT_LENGTHS) {
+        if (attribs[name] !== undefined) continue;
+        const value = own(name) ?? ends.get(name);
+        if (value !== undefined && !Number.isFinite(Number(value))) {
+          attribs[name] = settled(name, value);
+        }
       }
     }
     const holder = chain.find((from) =>

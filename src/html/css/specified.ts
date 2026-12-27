@@ -698,6 +698,15 @@ export function specifiedValue(
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
     return clipMarginSpecified(word);
   }
+  // `border-spacing`'s lengths, each one's math in its canonical form
+  if (name === 'border-spacing' && value.includes('(')) {
+    const parts = splitValue(value).filter(Boolean);
+    const math = parts.map((part) => specifiedMath(name, part));
+    if (math.includes(null)) return null;
+    if (parts.length <= 2 && math.some((text) => text !== undefined)) {
+      return math.map((text, i) => text ?? parts[i]).join(' ');
+    }
+  }
   // `contain`'s keywords in its grammar's order (CSS Containment 2, 2;
   // CSSOM's canonical order), as `getComputedStyle` writes them: `layout
   // size` is `size layout`. A list that is none of its grammar goes on
