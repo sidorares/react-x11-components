@@ -1059,9 +1059,10 @@ export function installDom(
     const own = frameOf(stack);
     // no frame of its own: the script running now, `reportError(1)`'s; but
     // for an exception a script left uncaught, which was thrown where no
-    // stack now says, the document's address (`whereNow`), never a frame of
-    // the host's entry
-    const at = own ?? (uncaught ? null : frameNow());
+    // stack now says, the start of that script (`runningFrom`), and the
+    // document's address where none is running, never a frame of the host's
+    // entry
+    const at = own ?? (uncaught ? runningFrom : frameNow());
     // a script made of a string, whose frames are `<anonymous>`, is at the
     // document's address, and so is one that did not parse (`made`)
     const madeOfString = made || at?.[1] === '<anonymous>';
@@ -1106,6 +1107,10 @@ export function installDom(
       return '';
     }
   };
+  /** Where the script the engine is running starts, as a frame is read
+   *  (`frameOf`), null while it runs none (`__exec`). */
+  let runningFrom: string[] | null = null;
+  const outerFrom: (string[] | null)[] = [];
   /** The frame of the script running now, where one is: the facade's
    *  frames are no page's (`stacks.ts`). */
   const frameNow = (): string[] | null => {
@@ -13073,11 +13078,12 @@ export function installDom(
       return getHTML(this, options);
     }
     setHTMLUnsafe(html: Any, options: Any = undefined): void {
-      const text = trustedString(
+      const [text, vetted] = vettedHtml(
         html,
-        'TrustedHTML',
+        options,
         'ShadowRoot setHTMLUnsafe',
       );
+      options = vetted;
       // its scripts run where `runScripts` says (HTML 8.5.1)
       const run = runScriptsOf(options);
       call(
@@ -14621,6 +14627,11 @@ export function installDom(
       // set; a name without a namespace has no use for one
       const local = qualified.slice(colon + 1);
       const uri = ns === null || ns === undefined || ns === '' ? null : str(ns);
+      // asked before anything is read of the element, since the default
+      // policy may take the attribute away or put it on another (Trusted
+      // Types' "set an attribute value")
+      const asks = !attrChecked;
+      if (asks) value = this._trustedAttrValue(local, uri, value);
       // one `attribs` cannot hold beside the others (`EXTRA_ATTRIBUTES`):
       // one there already of the namespace and local name, or a new one of
       // a namespace with no prefix, or of a name `attribs` has in another
@@ -14657,9 +14668,11 @@ export function installDom(
       const wasNamespace = settingNamespace;
       settingInNamespace = !!ns;
       settingNamespace = ns ? str(ns) : null;
+      if (asks) attrChecked = true;
       try {
         this._setAttr(key, value);
       } finally {
+        if (asks) attrChecked = false;
         settingInNamespace = was;
         settingNamespace = wasNamespace;
       }
@@ -14754,7 +14767,8 @@ export function installDom(
       return getHTML(this, options);
     }
     setHTMLUnsafe(html: Any, options: Any = undefined): void {
-      const text = trustedString(html, 'TrustedHTML', 'Element setHTMLUnsafe');
+      const [text, vetted] = vettedHtml(html, options, 'Element setHTMLUnsafe');
+      options = vetted;
       // its scripts run where `runScripts` says (HTML 8.5.1)
       const run = runScriptsOf(options);
       call(
@@ -22278,6 +22292,10 @@ export function installDom(
         if (!registry) {
           registry = globalRegistry(() => doc);
           registries.set(doc, registry);
+          // and the document's, once its frame is gone and it has no window
+          if (!documentRegistries.has(doc)) {
+            documentRegistries.set(doc, registry);
+          }
         }
         return registry;
       },
@@ -37365,12 +37383,13 @@ export function installDom(
     static parseHTMLUnsafe(html: Any, options: Any = undefined): Any {
       // held to the Trusted Types of the global this function is of, the
       // current global, whoever calls it (whatwg/html#11778)
-      const text = trustedString(
+      const [text, vetted] = vettedHtml(
         html,
-        'TrustedHTML',
+        options,
         'Document parseHTMLUnsafe',
+        false,
       );
-      const json = sanitizerJson(options, false, 'parseHTMLUnsafe');
+      const json = sanitizerJson(vetted, false, 'parseHTMLUnsafe');
       const doc = wrap(
         Number(call('parseDocument', text, json, undefined, true)),
       );
@@ -43364,8 +43383,10 @@ export function installDom(
     for (const timer of timers.values()) {
       if (timer.page && timer.due < deadline) deadline = timer.due;
     }
-    if (frameCallbacks.size)
+    // the callbacks a frame under way has taken and is still to run too
+    if (frameCallbacks.size || takenFrameCallbacks.get(frameCallbacks)?.size) {
       deadline = Math.min(deadline, now() + IDLE_FRAME_MS);
+    }
     return deadline;
   };
   /** `IdleDeadline` (requestidlecallback, 4): a callback's argument. */
@@ -51981,6 +52002,8 @@ export function installDom(
     'crypto',
     'trustedTypes',
   ];
+  /** Those a page may put its own in place of (`[Replaceable]`). */
+  const WORKER_REPLACEABLE = new Set(['origin', 'performance', 'scheduler']);
   /** What a page's window has that a worker's global does not
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
@@ -65468,12 +65491,14 @@ export function installDom(
     return isGlobalRegistry(now) ? now : null;
   };
   /** An element's registry as adoption leaves it (DOM 4.5, "adopt"): a
-   *  global one made in another document is the effective global one around the
-   *  element now (`effectiveGlobalAround`); a scoped one stays. */
+   *  global one made in another document is the global one of the document it
+   *  is in now, whatever root it is in, or none where that document's is
+   *  none or scoped, which it keeps wherever it goes next (WPT's
+   *  adoption-global-registry); a scoped one stays. */
   const adoptedRegistry = (registry: Any, el: Any): Any => {
-    if (!registry || registryStates.get(registry)?.scoped) return registry;
-    if (documentRegistryOf(el.ownerDocument) === registry) return registry;
-    return effectiveGlobalAround(el);
+    const now = adoptedRootRegistry(registry, el.ownerDocument);
+    if (now !== registry) pinRegistry(el, now);
+    return now;
   };
   const registryOf = (el: Any): Any => {
     const pinned = pinnedRegistryOf(el);
@@ -70214,6 +70239,25 @@ export function installDom(
   // the host's too, and what it settles goes in as each chunk is written.
   /** `runScripts` of an `Unsafe` form's options, read first, as Web IDL
    *  reads a dictionary's members in their order. */
+  /** The markup and the options an `…HTMLUnsafe` insertion takes, the
+   *  options vetted first, before the markup or the place (the parser
+   *  options of Trusted Types), and the markup vetted with them. */
+  const vettedHtml = (
+    html: Any,
+    options: Any,
+    sink: string,
+    runs = true,
+  ): [string, Any] => {
+    const vetting = ttOf
+      ? ttOf.parserOptions(options, sink, runs)
+      : { options, vetted: false };
+    return [
+      vetting.vetted
+        ? ttOf.htmlString(html)
+        : trustedString(html, 'TrustedHTML', sink),
+      vetting.options,
+    ];
+  };
   const runScriptsOf = (options: Any): boolean =>
     options !== undefined &&
     options !== null &&
@@ -70336,16 +70380,13 @@ export function installDom(
         {
           [unsafe](this: Any, html: Any, options: Any = undefined): void {
             needs(this, unsafe, arguments.length);
-            // options vetted first, before the markup or the place (the
-            // parser options of Trusted Types), and markup vetted with them
-            const vetting = ttOf
-              ? ttOf.parserOptions(options, `${owner} ${unsafe}`)
-              : { options, vetted: false };
-            const text = vetting.vetted
-              ? ttOf.htmlString(html)
-              : trustedString(html, 'TrustedHTML', `${owner} ${unsafe}`);
-            const run = runScriptsOf(vetting.options);
-            const json = sanitizerJson(vetting.options, false, unsafe);
+            const [text, vetted] = vettedHtml(
+              html,
+              options,
+              `${owner} ${unsafe}`,
+            );
+            const run = runScriptsOf(vetted);
+            const json = sanitizerJson(vetted, false, unsafe);
             const around = this.parentNode ?? this;
             call(
               'insertHtml',
@@ -75162,14 +75203,17 @@ export function installDom(
   /** Whether each script running under this one muted (`namesUnheard`). */
   const outerMuted: boolean[] = [];
   entry('__exec', () => {
-    const [script, nested, muted] = input();
+    const [script, nested, muted, url, line, column] = input();
     if (nested) {
+      outerFrom.push(runningFrom);
       outerScripts.push(document._current);
       outerMuted.push(namesUnheard);
     } else {
+      outerFrom.length = 0;
       outerScripts.length = 0;
       outerMuted.length = 0;
     }
+    runningFrom = muted ? null : ['', str(url), String(line), String(column)];
     // a script whose root is a shadow root, as it runs, is no document's
     // `currentScript` (HTML 4.12.1.1, "execute the script element"), and one
     // taken out of its shadow tree before it ran is
@@ -75181,6 +75225,7 @@ export function installDom(
   });
   entry('__ran', () => {
     document._current = outerScripts.length ? outerScripts.pop() : null;
+    runningFrom = outerFrom.pop() ?? null;
     namesUnheard = outerMuted.pop() ?? false;
     if (!outerScripts.length && notifyAfterScript) {
       notifyAfterScript = false;
@@ -76969,10 +77014,40 @@ export function installDom(
     // is its prototype's: only the members of an interface that is `[Global]`,
     // as a worker's own is and this one is not, are the global object's own
     // (Web IDL 3.7.6 and 3.7.7; WPT's fetch-on-the-right-interface)
+    // a `[Replaceable]` one with a setter that puts what it is set to on the
+    // global (Web IDL 3.7.6): V8 takes a strict script's write to a value
+    // the global only inherits for one to a name that is not defined
+    const replaceableOf = (key: string, value: Any): PropertyDescriptor => {
+      const made = Object.getOwnPropertyDescriptor(
+        {
+          get [key]() {
+            return value;
+          },
+          set [key](to: Any) {
+            Object.defineProperty(G, key, {
+              value: to,
+              writable: true,
+              enumerable: true,
+              configurable: true,
+            });
+          },
+        },
+        key,
+      )!;
+      markNative(made.get);
+      markNative(made.set);
+      return made;
+    };
     for (const key of WORKER_SCOPE_MEMBERS) {
       const d = Object.getOwnPropertyDescriptor(G, key);
       if (!d || !d.configurable) continue;
-      Object.defineProperty(WorkerGlobalScope.prototype, key, d);
+      Object.defineProperty(
+        WorkerGlobalScope.prototype,
+        key,
+        'value' in d && WORKER_REPLACEABLE.has(key)
+          ? replaceableOf(key, d.value)
+          : d,
+      );
       delete (G as Any)[key];
     }
     // which the host's entries are told by (`DomHost.clockFrom`)
