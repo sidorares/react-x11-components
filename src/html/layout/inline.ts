@@ -3722,7 +3722,7 @@ const REORDERS =
  * ordered a piece at a time, with the rest of the paragraph's levels
  * resolved again for every line of it, at every width of a resize.
  */
-const TURNS_RTL =
+export const TURNS_RTL =
   /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u202b\u202e\u2067]|[\ud802\ud803\ud83a\ud83b]/;
 
 /** Whether a paragraph's edges can be spacers: it reads left to right, and
@@ -6890,6 +6890,11 @@ function ownBaseline(box: Box): number | null {
 /** The baseline an atomic takes from what is in it, in document coordinates,
  *  each line's its dominant one where `withDominant` asks (`ownBaseline`). */
 function contentBaseline(box: Box): number | null {
+  // a ruby column's last line is an annotation's, in another size than the
+  // base it sits on: its central baseline was taken off the base's, which
+  // left the base off the middle of a vertical line
+  const ruby = RUBY_COLUMNS.get(box);
+  if (ruby) return firstBaselineIn(ruby.base);
   switch (passiveValue(box.style.passive, 'baseline-source')) {
     case 'first':
       return firstBaselineIn(box);

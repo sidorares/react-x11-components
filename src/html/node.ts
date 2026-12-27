@@ -116,8 +116,16 @@ import {
   withoutFragmentDirective,
 } from './text-fragments.js';
 import type { TextDirective } from './text-fragments.js';
-import { paragraphAt, wordAt, wordStep } from './text-units.js';
-import type { TextUnit } from './text-units.js';
+import {
+  besideAt,
+  edgeAt,
+  goesBack,
+  paragraphAt,
+  turnedLine,
+  wordAt,
+  wordStep,
+} from './text-units.js';
+import type { TextUnit, TurnedLine } from './text-units.js';
 import { compareDocumentPosition, findOne, textContent } from 'domutils';
 
 import { codePointAtOffset, codeUnitOffsets } from '../internal/text.js';
@@ -654,6 +662,7 @@ import {
   lineHeightOf,
   runFor,
   fontOf,
+  TURNS_RTL,
   uncutLine,
 } from './layout/inline.js';
 import type { DocumentRun, FontsLike } from './layout/inline.js';
@@ -13023,7 +13032,7 @@ export class HtmlViewNode extends Node {
     const rtl =
       (direction === 'left' || direction === 'right') &&
       lineAt(tree.root, at, atEnd)?.box.style.direction === 'rtl';
-    const back =
+    let back =
       direction === 'backward' || direction === (rtl ? 'right' : 'left');
     const lowest = within ? unitOf(within, 0) : 0;
     const highest = within ? unitOf(within, sizeOf(within)) : text.length;
@@ -13082,6 +13091,39 @@ export class HtmlViewNode extends Node {
       else at += high(at) && low(at + 1) ? 2 : 1;
       return true;
     };
+    // to the left or the right on a line some of which reads right to left:
+    // by the line as it is drawn, and past its end on through the text
+    const turned =
+      direction === 'left' || direction === 'right'
+        ? this._turnedLineAt(tree, at, atEnd)
+        : null;
+    if (turned) {
+      const left = direction === 'left';
+      const was = this._edgeGoal;
+      const edge =
+        was?.node === node && was.offset === offset
+          ? was.edge
+          : edgeAt(turned, at);
+      back = goesBack(turned, edge, left);
+      end = !back;
+      if (granularity === 'character') {
+        // over both halves of a surrogate pair
+        let to = besideAt(turned, edge, left);
+        while (to && low(to.units) && high(to.units - 1)) {
+          to = besideAt(turned, to.edge, left);
+        }
+        if (to) {
+          at = to.units;
+          end = at >= turned.end;
+          keepIn();
+          const point = whole(pointInText(tree, at, end));
+          this._edgeGoal = point && { ...point, edge: to.edge };
+          return point;
+        }
+        at = back ? turned.start : turned.end;
+        atEnd = !back;
+      }
+    }
     if (granularity === 'character') {
       // from a block's last place to the next block's first, and back: the
       // two are one unit of the text, or a line break apart
@@ -13121,6 +13163,37 @@ export class HtmlViewNode extends Node {
    *  as an arrow key held down keeps its column: good while the caret is
    *  where that move left it. */
   private _lineGoal: { node: AnyNode; offset: number; x: number } | null = null;
+
+  /** The side of a line's letters the last move to the left or the right put
+   *  a caret at, which its place in the text does not say between letters
+   *  that read in different directions. */
+  private _edgeGoal: { node: AnyNode; offset: number; edge: number } | null =
+    null;
+
+  /** The line a place is on as it is drawn, or null where all of it reads
+   *  left to right. */
+  private _turnedLineAt(
+    tree: BoxTree,
+    at: number,
+    atEnd: boolean,
+  ): TurnedLine | null {
+    const on = lineAt(tree.root, at, atEnd);
+    if (!on) return null;
+    const paragraph = paragraphAt(tree, at, atEnd);
+    const { direction, unicodeBidi } = on.box.style;
+    if (
+      direction !== 'rtl' &&
+      !TURNS_RTL.test(tree.text.slice(paragraph.start, paragraph.end))
+    ) {
+      return null;
+    }
+    return turnedLine(
+      tree.text,
+      paragraph,
+      { start: on.line.textStart, end: on.line.textEnd },
+      unicodeBidi === 'plaintext' ? 'auto' : direction,
+    );
+  }
 
   // --- the caret ------------------------------------------------------------
   //
