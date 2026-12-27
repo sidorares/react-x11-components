@@ -8212,9 +8212,10 @@ wide as a height it has makes it, and as a block would be where it has none,
 or as its row makes it where `justify-self` does not stretch it across;
 `stretch`, the grid's or the item's own, stretches those too, and an item
 stretched down its area is as wide as its ratio makes that height.
-A checkbox, a radio button and a range are no images there: `normal` stretches
-them across their area and down it, as Chromium and Firefox do, where a text
-field keeps its own width.
+A form control is no image there: `normal` stretches a field, a drop-down, a
+`<textarea>`, a button, a checkbox, a radio button and a range across their area
+and down it, as Chromium and Firefox do, where a colour well, a `<progress>` and
+a `<meter>` keep their own size.
 In a flex box `normal` is `stretch`.
 A table among the items is stretched across its area too, as Chrome stretches
 one, where in a block's flow it is as wide as its columns.
