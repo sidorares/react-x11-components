@@ -3231,9 +3231,16 @@ function wideKeyword(value: string): string {
   return CSS_WIDE_VALUE.test(value) ? value.trim().toLowerCase() : value;
 }
 
-function declarationsIn(block: string | null | undefined) {
+/** A block's declarations as CSSOM keeps them, of the properties `takes`
+ *  answers for: asked as each is read, before a shorthand is its longhands,
+ *  so one the block does not take sets none it does. */
+function declarationsIn(
+  block: string | null | undefined,
+  takes?: (prop: string) => boolean,
+) {
   if (!block) return [];
   const out = parseDeclarations(block).flatMap((d) => {
+    if (takes && !takes(d.prop)) return [];
     d = legacyNamed(d);
     // a property no browser has is no declaration of the block's, whatever
     // its value (CSS Syntax 3, 5.4.6; WPT's variable-cssText)
@@ -11666,10 +11673,11 @@ export class DomHost {
       'keyframeBlock',
       function (op, a, b, c, d) {
         return serializeDeclarations(
-          declarationsIn(text(a)).filter(
-            (x) =>
-              !/^animation(?:-|$)/.test(x.prop) ||
-              /^animation-(?:timing-function|composition)$/.test(x.prop),
+          declarationsIn(
+            text(a),
+            (prop) =>
+              !/^animation(?:-|$)/.test(prop) ||
+              /^animation-(?:timing-function|composition)$/.test(prop),
           ),
         );
       },
