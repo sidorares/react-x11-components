@@ -191,6 +191,7 @@ import {
 import type { ColumnGeometry, Columns, SpannedRows } from './multicol.js';
 import {
   END_TRIMMED,
+  START_TRIMMED,
   BOX_RAISES,
   Box,
   CUE_BOXES,
@@ -7282,11 +7283,6 @@ function trimmedMarkerAscent(
 }
 
 /** The first line box anywhere under a box, in layout order. */
-/** The lines a box trimmed at their start (`trimTextBox`), as `END_TRIMMED`
- *  has the ones trimmed at their end: a box trims a line no box in it
- *  trimmed already, since the innermost trim wins (CSS Inline 3, 5.1). */
-const START_TRIMMED = new WeakSet<LineBox>();
-
 /**
  * `text-box-trim` (CSS Inline 3, 5.1): a block container's first formatted
  * line trimmed at its top to its root inline box's over edge, and its last
@@ -7303,11 +7299,11 @@ function trimTextBox(box: Box, height: number, fonts: FontsLike): number {
   if (trim !== 'trim-end') {
     const found = edgeLine(box, false);
     if (found && !START_TRIMMED.has(found.line)) {
-      START_TRIMMED.add(found.line);
       const { line, holder, path } = found;
       // in the font `::first-line` gives the line, where it gives one
       const style = firstLineOf(holder) ?? holder.style;
       const by = roomPast(fonts, line, style, !startsUnder(holder));
+      START_TRIMMED.set(line, by);
       if (by) {
         moveContent(box, -by);
         for (const between of path) {

@@ -80,6 +80,7 @@ import {
   BREAKS_AT_END,
   CLAMPED,
   COLUMN_BOXES,
+  COLUMN_PIECES,
   COLUMN_ROWS,
   columned,
   CONTROL_BASELINES,
@@ -7174,13 +7175,20 @@ function flexBaseline(box: Box, last = false): number | null {
       }
       return highest;
     }
-    // and its last its last lane's, from the end back (`lasts`)
+    // and its last the lowest of its lanes', each its last item's with one
+    // (`lasts`), as a multicol container's is of its columns'
     if (last && tracks?.lasts?.length) {
-      for (const item of tracks.lasts) {
-        const found = alignmentLast(item);
-        if (found !== null) return found;
+      let lowest = -Infinity;
+      for (const lane of tracks.lasts) {
+        for (const item of lane) {
+          const found = alignmentLast(item);
+          if (found === null) continue;
+          lowest = Math.max(lowest, found);
+          break;
+        }
       }
-      return itemBaselineOf(tracks.lasts[0], true);
+      if (lowest !== -Infinity) return lowest;
+      return itemBaselineOf(tracks.lasts[tracks.lasts.length - 1][0], true);
     }
     const item = last ? tracks?.last : tracks?.first;
     if (!item) return null;
@@ -7616,22 +7624,29 @@ const lastOf = (child: Box): number | null =>
  * A multicol container's baseline: its first is the topmost first baseline
  * of its columns, and its last the lowest of their last ones, whichever
  * column it is in (CSS Box Alignment 3, 9.1; WPT's css-multicol/
- * baseline-002). Down a column a line is under the one before it, so it is
- * the topmost, or the lowest, of all its lines.
+ * baseline-002). A column's own is its first or its last in the document's
+ * order, as a block's is, and not its topmost or its lowest: a line past the
+ * box it is in may reach under the one after it (WPT's css-grid/grid-lanes/
+ * baseline/column-grid-lanes-container-baseline-003c).
  */
 function columnsBaseline(
   box: Box,
   of: (child: Box) => number | null,
   first: boolean,
 ): number | null {
-  let best: number | null = null;
-  const take = (y: number | null): void => {
-    if (y === null) return;
-    best = best === null ? y : first ? Math.min(best, y) : Math.max(best, y);
+  const { left, step } = COLUMN_BOXES.get(box)![0].every;
+  const found = new Map<unknown, number>();
+  const take = (y: number | null, column: unknown): void => {
+    if (y !== null && !(first && found.has(column))) found.set(column, y);
   };
+  /** The column a place across the container is in. */
+  const columnAt = (x: number): number =>
+    step === 0 ? 0 : Math.floor((x - left) / Math.abs(step) + 1e-6);
   const walk = (at: Box): void => {
     if (at.lines?.length) {
-      for (const line of at.lines) take(lineBaseline(at, line));
+      for (const line of at.lines) {
+        take(lineBaseline(at, line), columnAt(line.x));
+      }
       return;
     }
     for (const child of at.children) {
@@ -7645,11 +7660,13 @@ function columnsBaseline(
         !(framed.any && FRAMES.has(child)) &&
         !(mathml.any && MATH_BASELINES.has(child));
       if (plain) walk(child);
-      else take(of(child));
+      // one a break cut gives a baseline of any of its columns
+      else take(of(child), COLUMN_PIECES.has(child) ? child : columnAt(child.x));
     }
   };
   walk(box);
-  return best;
+  if (!found.size) return null;
+  return first ? Math.min(...found.values()) : Math.max(...found.values());
 }
 
 /**

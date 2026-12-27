@@ -17756,6 +17756,17 @@ export function installDom(
       const style = getComputedStyle(img);
       const px = /^([\d.]+)px$/.exec(style?.[side] ?? '');
       if (px) return Math.round(Number(px[1]));
+      // its alt text, an inline box (HTML 15.4.2), which computes to no size:
+      // its content's all the same (WPT's current-pixel-density/error)
+      if (style?.[side] === 'auto' && doc === document) {
+        const width = side === 'width';
+        let own = width ? img.offsetWidth : img.offsetHeight;
+        for (const edge of width ? ['Left', 'Right'] : ['Top', 'Bottom']) {
+          own -= parseFloat(style[`padding${edge}`]) || 0;
+          own -= parseFloat(style[`border${edge}Width`]) || 0;
+        }
+        return Math.max(0, Math.round(own));
+      }
     }
     // rendered nowhere: the attribute, read as a non-negative integer, else
     // the image's own size
