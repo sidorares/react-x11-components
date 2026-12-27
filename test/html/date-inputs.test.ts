@@ -42,6 +42,7 @@ import {
   FONTS,
   boxOf,
   findById,
+  pressButton,
   render,
   render2x,
   scriptedPage,
@@ -467,8 +468,8 @@ scriptTest(
     // script is in finds no handler: a slower runtime, Node 20's, pressed
     // first
     await page.until('ready');
-    const open = screen.getByText('open', { exact: true });
-    await userEvent.click(open);
+
+    await pressButton('b');
     assert.strictEqual(await page.until('open'), 'true', ':open at once');
     await screen.findByRole('grid');
     const day = screen
@@ -500,10 +501,9 @@ scriptTest(
         'console.log("ready");</script>',
     );
     await page.until('ready');
-    const button = screen.getByText('open', { exact: true });
-    await userEvent.click(button);
+    await pressButton('b');
     assert.strictEqual(await page.until('seen1'), 'true true false');
-    await userEvent.click(button);
+    await pressButton('b');
     assert.strictEqual(await page.until('seen2'), 'true false');
   },
 );
@@ -526,7 +526,7 @@ scriptTest(
         'console.log("ready");</script>',
     );
     await page.until('ready');
-    await userEvent.click(screen.getByText('open', { exact: true }));
+    await pressButton('b');
     assert.strictEqual(await page.until('seen'), 'true false');
   },
 );
@@ -551,7 +551,7 @@ scriptTest(
         'console.log("ready");</script>',
     );
     await page.until('ready');
-    await userEvent.click(screen.getByText('open', { exact: true }));
+    await pressButton('b');
     assert.strictEqual(await page.until('seen'), 'true true false');
   },
 );
@@ -685,7 +685,7 @@ scriptTest(
         'console.log("ready");</script>',
     );
     await page.until('ready');
-    await userEvent.click(screen.getByText('open', { exact: true }));
+    await pressButton('b');
     assert.strictEqual(await page.until('seen'), 'auto true');
   },
 );

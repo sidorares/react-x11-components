@@ -191,7 +191,16 @@ const BLOCKS_IMPLICIT = new Set([
  *  names none HTML knows. */
 export function inputType(el: Element): string {
   const type = (attr(el, 'type') ?? '').trim().toLowerCase();
+  if (type === 'radio') radioEver = true;
   return INPUT_TYPES.has(type) ? type : 'text';
+}
+
+let radioEver = false;
+
+/** Whether any input has been asked for its type and was a radio button,
+ *  which a tree change asks before it looks for one whose group it moved. */
+export function anyRadio(): boolean {
+  return radioEver;
 }
 
 /**
@@ -460,7 +469,8 @@ export function optionLabel(option: Element): string {
     }
   };
   walk(option);
-  return text.replace(/[\t\n\f\r ]+/g, ' ').trim();
+  // ASCII white space alone, a no-break space being text
+  return stripped(text.replace(/[\t\n\f\r ]+/g, ' '));
 }
 
 /** What an option shows (HTML 4.10.10, its label): its `label` attribute
@@ -898,7 +908,8 @@ export function controlValue(
     case 'url':
       return stripped(raw.replace(/[\r\n]/g, ''));
     case 'number':
-      if (FLOAT.test(raw)) return raw;
+      // and no number past the greatest there is (HTML 2.3.4.3)
+      if (FLOAT.test(raw) && Number.isFinite(Number(raw))) return raw;
       // what the user typed that a number parses from though it is no
       // valid floating-point number, a `1.`, is the number it parses to,
       // as Chromium and Gecko convert it (HTML 4.10.5.1.12's "convert a
@@ -1149,12 +1160,13 @@ function rangePlace(
   el: Element,
   type: string,
   value: number,
-): 'under' | 'over' | 'inside' | null {
+): 'under' | 'over' | 'both' | 'inside' | null {
   const min = attributeNumber(el, 'min', type);
   const max = attributeNumber(el, 'max', type);
   if (min === null && max === null) return null;
   if (type === 'time' && min !== null && max !== null && min > max) {
-    return value >= min || value <= max ? 'inside' : 'over';
+    // past the greatest and short of the least at once
+    return value >= min || value <= max ? 'inside' : 'both';
   }
   if (min !== null && value < min) return 'under';
   if (max !== null && value > max) return 'over';
@@ -1174,11 +1186,33 @@ function offStep(el: Element, type: string, value: number): boolean {
     attributeNumber(el, 'min', type) ??
     attributeNumber(el, 'value', type) ??
     (type === 'week' ? WEEK_BASE : 0);
-  const off = Math.abs(value - base);
-  if (off > 1e15) return false;
-  const rest = Math.abs(off - size * Math.round(off / size));
-  const room = size / 2 ** 24;
-  return room < rest && rest < size - room;
+  if (Math.abs(value - base) > 1e15) return false;
+  // in decimals, as the page wrote them: 17 is no multiple of 3e-15, which
+  // a double cannot tell
+  const [v, b, s] = [value, base, size].map(decimalOf);
+  const exponent = Math.min(v.exponent, b.exponent, s.exponent);
+  const whole = (d: Decimal): bigint =>
+    d.digits * 10n ** BigInt(d.exponent - exponent);
+  const by = whole(s);
+  const off = whole(v) - whole(b);
+  const over = (off < 0n ? -off : off) % by;
+  const rest = over * 2n > by ? by - over : over;
+  return rest * 2n ** 24n > by;
+}
+
+/** A number as the digits it is written with, times a power of ten. */
+interface Decimal {
+  digits: bigint;
+  exponent: number;
+}
+
+function decimalOf(n: number): Decimal {
+  const [mantissa, power] = String(n).split('e');
+  const [whole, fraction = ''] = mantissa.split('.');
+  return {
+    digits: BigInt(whole + fraction),
+    exponent: Number(power ?? 0) - fraction.length,
+  };
 }
 
 // --- the entry list --------------------------------------------------------------
@@ -1801,8 +1835,9 @@ export function constraintErrors(
   if (tag === 'select') {
     if (!required) return out;
     const selected = selectedOptions(el);
+    // the placeholder label option is a drop-down's alone
     const placeholder =
-      !isMultiple(el) &&
+      isDropDown(el) &&
       selected.length === 1 &&
       selected[0] === optionElements(el)[0] &&
       // in no optgroup, whatever it is wrapped in (whatwg/html#12892)
@@ -1819,6 +1854,8 @@ export function constraintErrors(
       : out;
   }
   if (type === 'radio') {
+    // one of no name is in no group, and is never missed (HTML 4.10.5.1.18)
+    if (!attr(el, 'name')) return out;
     const group = [el, ...radioGroup(el)];
     if (!group.some((r) => attr(r, 'required') !== undefined)) return out;
     return group.some((r) => attr(r, 'checked') !== undefined)
@@ -1916,7 +1953,7 @@ export function constraintErrors(
   if (stepped === null) return out;
   const place = rangePlace(el, type, stepped);
   const number = type === 'number';
-  if (place === 'under') {
+  if (place === 'under' || place === 'both') {
     const min = attr(el, 'min')?.trim();
     wrong(
       'rangeUnderflow',
@@ -1924,7 +1961,8 @@ export function constraintErrors(
         ? `Value must be greater than or equal to ${min}.`
         : `Value must be ${min} or later.`,
     );
-  } else if (place === 'over') {
+  }
+  if (place === 'over' || place === 'both') {
     const max = attr(el, 'max')?.trim();
     wrong(
       'rangeOverflow',
@@ -2031,6 +2069,27 @@ export function copyControlState(from: Element, to: Element): void {
 /** What a text control holds where its markup does not say. */
 export function typedText(el: Element): string | undefined {
   return TYPED.get(el);
+}
+
+/**
+ * What a field holds put through its type's value sanitization, which runs
+ * as a script sets the value and as the `type` changes (HTML 4.10.5): what
+ * it takes stays taken, so a date field handed a word holds nothing when it
+ * is made a text field.
+ */
+export function settleTyped(el: Element): void {
+  if (tagOf(el) !== 'input' || !TYPED.has(el)) return;
+  TYPED.set(el, controlValue(el, typedText));
+}
+
+/** The types of `<input>` whose text a script may select in (HTML
+ *  4.10.5.2.10): an email's and a number's are none. */
+const SELECTS_TEXT = new Set(['text', 'search', 'url', 'tel', 'password']);
+
+/** Whether an input of a `type` attribute has a selection a script reads. */
+export function selectsText(type: string | null | undefined): boolean {
+  const name = (type ?? '').trim().toLowerCase();
+  return SELECTS_TEXT.has(INPUT_TYPES.has(name) ? name : 'text');
 }
 
 /**
@@ -2179,8 +2238,10 @@ export class FormState {
   setTyped(el: Element, text: string, script = false): void {
     this.remember(el);
     TYPED.set(el, text);
-    if (script) SET_BY_SCRIPT.add(el);
-    else {
+    if (script) {
+      SET_BY_SCRIPT.add(el);
+      settleTyped(el);
+    } else {
       SET_BY_SCRIPT.delete(el);
       this._edited.add(el);
     }

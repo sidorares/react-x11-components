@@ -17316,7 +17316,7 @@ export function installDom(
     }
     let exposed = field;
     if (category[0] === 'credential') {
-      if (index === 0) return '';
+      if (index === 0) return field;
       index -= 1;
       field = tokens[index];
       category = autofillCategory(field);
@@ -18878,14 +18878,6 @@ export function installDom(
     get form(): Any {
       return formOf(this);
     }
-    get labels(): Any {
-      // a hidden input labels nothing, and keeps its list for when it is
-      // something else again
-      if (this.localName === 'input' && (this as Any).type === 'hidden') {
-        return null;
-      }
-      return labelsOf(this);
-    }
     get willValidate(): boolean {
       return call('willValidate', this._id) === true;
     }
@@ -19898,8 +19890,12 @@ export function installDom(
       call('setFiles', this._id, JSON.stringify(given));
       // its selected files are the File objects it was given, which the
       // getter and the entry list hand back (HTML 4.10.5.4): made again
-      // from what the host holds, `formData.get()` answered another File
-      this._files = listMade(FileList, Array.from(v as Any), null, false, null);
+      // from what the host holds, `formData.get()` answered another File.
+      // And its list is the one it was given, which two inputs may share
+      this._files =
+        v instanceof FileList
+          ? v
+          : listMade(FileList, Array.from(v as Any), null, false, null);
       this._filesAs = str(call('fileList', this._id));
     }
     select(): void {
@@ -20019,7 +20015,7 @@ export function installDom(
       valueSet(this, was);
     }
     get defaultValue(): string {
-      return this.textContent;
+      return childText(this);
     }
     set defaultValue(v: Any) {
       this.textContent = v;
@@ -20821,7 +20817,8 @@ export function installDom(
       : (root.querySelector?.(`#${cssEscape(id)}`) ?? null);
   };
   /** HTML's "popover target element": the popover a button that is not
-   *  disabled, nor a form's submit button, shows and hides. */
+   *  disabled, nor a form's submit or reset button, shows and hides: that
+   *  one's activation is its form's (4.10.6, step 3). */
   const popoverTargetOf = (el: Any): Any => {
     const button =
       el instanceof HTMLButtonElement ||
@@ -20832,7 +20829,7 @@ export function installDom(
       el instanceof HTMLButtonElement
         ? el.type === 'submit'
         : el.type === 'submit' || el.type === 'image';
-    if (submits && el.form) return null;
+    if ((submits || el.type === 'reset') && el.form) return null;
     const target = popoverTargetAttribute(el);
     return popoverType(target) === null ? null : target;
   };
@@ -21080,6 +21077,18 @@ export function installDom(
     if (!same || clicked === top || closedByOf(top) !== 'any') return;
     requestClose(top, null);
   };
+  /** A `ShowPopoverOptions`' `source`, an `HTMLElement` where it has one
+   *  (HTML 6.12). */
+  const invokerOf = (options: Any): Any => {
+    const { source } = options;
+    if (source === undefined) return null;
+    if (source === null || !(typeof source === 'object' && source._id)) {
+      throw new TypeError(
+        "Failed to read the 'source' property from 'ShowPopoverOptions': Failed to convert value to 'HTMLElement'.",
+      );
+    }
+    return source;
+  };
   Object.defineProperties(HTMLElement.prototype, {
     popover: {
       get(this: Any): string | null {
@@ -21095,9 +21104,7 @@ export function installDom(
     showPopover: {
       value(this: Any, options?: Any): void {
         const source =
-          options && typeof options === 'object'
-            ? (options.source ?? null)
-            : null;
+          options && typeof options === 'object' ? invokerOf(options) : null;
         showPopoverOf(this, true, source);
       },
       writable: true,
@@ -21117,7 +21124,7 @@ export function installDom(
         if (typeof options === 'boolean') force = options;
         else if (options && typeof options === 'object') {
           force = options.force;
-          source = options.source ?? null;
+          source = invokerOf(options);
         }
         const showing = popoverShowing(this);
         if (showing && force !== true) hidePopoverOf(this, true, true, true);
@@ -21301,6 +21308,9 @@ export function installDom(
         }
       }
       if (firingSubmission.has(this)) return;
+      // a form that cannot navigate, one in no document, tells no `submit`
+      // (HTML 4.10.21.3, step 1)
+      if (!this.isConnected) return;
       // what its `submit` listeners submit gives way to its own submission
       const held = holdSubmissions(this);
       try {
@@ -21374,16 +21384,11 @@ export function installDom(
       return valid;
     }
     reportValidity(): boolean {
-      // a form-associated custom element's validity is its internals',
-      // which the host's validation does not read
-      let custom = true;
-      for (const el of Array.from(this.elements as Any[])) {
-        const internals = customOf.get(el)?.internals;
-        if (internals && customOf.get(el)?.def?.formAssociated) {
-          if (!internalsCheck(internals)) custom = false;
-        }
-      }
-      return !!call('validate', this._id, 0) && custom;
+      // each control told, as by `checkValidity()` (HTML 4.10.21.2,
+      // "interactively validate the constraints"), and the host then shows
+      // the user what is wrong
+      const valid = this.checkValidity();
+      return !!call('validate', this._id, 0) && valid;
     }
   }
   // an indexed getter and a `length`, so `@@iterator` is the array's
@@ -32261,6 +32266,25 @@ export function installDom(
         : null;
     }
   }
+  // the labelable ones' labels (HTML 4.10.2), which a fieldset is not
+  for (const Kind of [
+    HTMLInputElement,
+    HTMLTextAreaElement,
+    HTMLSelectElement,
+    HTMLButtonElement,
+    HTMLOutputElement,
+  ]) {
+    Object.defineProperty(Kind.prototype, 'labels', {
+      get(this: Any): Any {
+        // a hidden input labels nothing, and keeps its list for when it is
+        // something else again
+        if (this.localName === 'input' && this.type === 'hidden') return null;
+        return labelsOf(this);
+      },
+      enumerable: true,
+      configurable: true,
+    });
+  }
   // a listed element (HTML 4.10.2), with a form owner and the constraint
   // validation members, never a candidate for constraint validation: a
   // form control's, with no labels, since an object is no labelable one
@@ -36824,7 +36848,8 @@ export function installDom(
       if (checkable && (!go || stillCheckable)) {
         if (!go) {
           input.checked = was;
-          if (mixed) input.indeterminate = true;
+          // as it was, whatever a listener made it
+          if (input.type === 'checkbox') input.indeterminate = !!mixed;
           for (const r of radioWas) r.checked = true;
         } else if ((input.type === 'checkbox' || !was) && input.isConnected) {
           // and only one in a document: a detached box's state changes and
@@ -36880,7 +36905,7 @@ export function installDom(
         if (role === 'reset') form._resetForm();
         else {
           if (form.noValidate || owner.hasAttribute('formnovalidate')) {
-            if (!firingSubmission.has(form)) {
+            if (form.isConnected && !firingSubmission.has(form)) {
               const ev = new SubmitEvent('submit', {
                 bubbles: true,
                 cancelable: true,

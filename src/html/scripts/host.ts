@@ -471,6 +471,12 @@ import {
   optionElements,
   optionLabel,
   radioGroup,
+  anyRadio,
+  rootOf,
+  selectsText,
+  settleTyped,
+  textareaDefault,
+  typedText,
   selectNone,
   selectOf,
   selectedDefault,
@@ -9942,6 +9948,47 @@ export class DomHost {
    *  attribute `:checked` reads. */
   private _toldSelectedness(changes: readonly HtmlChange[]): void {
     for (const change of changes) this._tell(change.target, change);
+  }
+
+  /** A text area whose value is its content, some of it taken out: its
+   *  selection is held to what was left of it before anything was `added`
+   *  (HTML 4.10.11). */
+  private _textTaken(el: Element, added: readonly AnyNode[]): void {
+    const at = this._handle.controlSelection(el);
+    if (!at) return;
+    let left = textareaDefault(el).length;
+    for (const node of added) {
+      if (node.type === 'text') left -= (node as Text).data.length;
+    }
+    if (at.end <= left && !at.start && !at.end) return;
+    const end = Math.min(at.end, Math.max(0, left));
+    this._handle.setControlSelection(
+      el,
+      Math.min(at.start, end),
+      end,
+      at.direction,
+    );
+  }
+
+  /** Radios a tree change moved to another group, those put in and those
+   *  taken out that named their form by its id, which reaches none from
+   *  another tree (HTML 4.10.5.1.18). */
+  private _radiosMoved(
+    added: readonly AnyNode[],
+    removed: readonly AnyNode[],
+  ): void {
+    const radios = (nodes: readonly AnyNode[], named: boolean) => {
+      if (!nodes.some((node) => node instanceof Element)) return [];
+      return DomUtils.findAll(
+        (el) =>
+          el.name === 'input' &&
+          el.attribs.type !== undefined &&
+          (!named || el.attribs.form !== undefined),
+        nodes as AnyNode[],
+      );
+    };
+    for (const el of radios(removed, true)) this._radioRegrouped(el);
+    for (const el of radios(added, false)) this._radioRegrouped(el);
   }
 
   /** A radio whose group changed: where it is checked, the other radios
@@ -20193,6 +20240,34 @@ export class DomHost {
         namespaceOf(target) === XHTML_NS
       ) {
         this._radioRegrouped(target);
+        // and what it holds is what its new type leaves of it, with its
+        // caret at the start where the old one had no selection (HTML
+        // 4.10.5, "when an input element's type attribute changes state")
+        if (name === 'type') {
+          settleTyped(target);
+          if (!selectsText(oldValue) && selectsText(target.attribs.type)) {
+            this._handle.setControlSelection(target, 0, 0, 'none');
+          }
+        }
+      }
+      // and so did the group of each that names a form by an id a form
+      // took or gave up
+      if (
+        name === 'id' &&
+        target instanceof Element &&
+        target.name === 'form' &&
+        anyRadio()
+      ) {
+        const now = target.attribs.id;
+        for (const el of DomUtils.findAll(
+          (at) =>
+            at.name === 'input' &&
+            at.attribs.form !== undefined &&
+            (at.attribs.form === now || at.attribs.form === oldValue),
+          [rootOf(target)],
+        )) {
+          this._radioRegrouped(el);
+        }
       }
       // what resets a select's selectedness (HTML 4.10.7, 4.10.10): its
       // `size` or `multiple`, an option's or a group's `disabled`. Where
@@ -20773,6 +20848,15 @@ export class DomHost {
       this._toldSelectedness(selectedTakenOut(parent, removed, previous));
     }
     if (added.length) this._optionsInserted(added);
+    if (
+      removed.length &&
+      parent instanceof Element &&
+      parent.name === 'textarea' &&
+      typedText(parent) === undefined
+    ) {
+      this._textTaken(parent, added);
+    }
+    if (anyRadio() && !this._moving) this._radiosMoved(added, removed);
     if (anyNoneSelected()) this._optionsListChanged(parent, added, removed);
     if (anySelectedContent()) this._selectedTouched(parent, added, removed);
     // a policy a `<meta>` brings is the document's once the element is in

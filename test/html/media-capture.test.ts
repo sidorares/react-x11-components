@@ -14,7 +14,6 @@ import {
   fakeMediaDevices as coreFakes,
   renderX11,
   screen,
-  userEvent,
 } from 'react-x11/test';
 import { useApp } from 'react-x11';
 import type { DrawnNode, NtkApp } from 'react-x11';
@@ -33,7 +32,7 @@ import type {
 } from '../../src/html/index.js';
 import { PageSources } from '../../src/html/scripts/media-sources.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { FONTS, h, pixelsIn } from './harness.js';
+import { FONTS, h, pixelsIn, pressButton } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -94,7 +93,7 @@ async function run(
   while (!logs.includes('done') && Date.now() < end) {
     if (options.press && !pressed && logs.includes('press')) {
       pressed = true;
-      await userEvent.click(screen.getByRole('button') as DrawnNode);
+      await pressButton();
     }
     await act(() => new Promise((r) => setTimeout(r, 10)));
   }

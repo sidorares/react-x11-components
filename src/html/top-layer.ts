@@ -116,10 +116,10 @@ export function commandForElement(el: Element): Element | null {
 }
 
 /** HTML's "popover target element": the popover a button that is not
- *  disabled, nor its form's submit button, shows and hides. */
+ *  disabled, nor its form's submit or reset button, shows and hides. */
 export function popoverTargetOf(el: Element): Element | null {
   if (!isButton(el) || isDisabled(el)) return null;
-  if (buttonType(el) === 'submit' && formOwner(el)) return null;
+  if (buttonType(el) !== 'button' && formOwner(el)) return null;
   const id = attr(el, 'popovertarget');
   const target = id ? byIdInTree(el, id) : null;
   return target && popoverType(target) ? target : null;

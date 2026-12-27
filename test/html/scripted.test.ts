@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { useState } from 'react';
-import { act, cleanup, renderX11, screen, userEvent } from 'react-x11/test';
+import { act, cleanup, renderX11 } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 
 import {
@@ -36,6 +36,7 @@ import {
   drawnText,
   findById,
   h,
+  pressButton,
   mountBetweenFrames,
 } from './harness.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
@@ -421,7 +422,7 @@ test('the handle asks the document whether it may be left: its beforeunload, and
   // nobody has used it: asked, and left with no prompt
   assert.equal(page.handle.beforeUnload(), true);
   assert.equal(prompts, 0);
-  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  await pressButton();
   assert.equal(page.handle.beforeUnload(), false, 'the prompt kept it');
   answer = true;
   assert.equal(page.handle.beforeUnload(), true);
