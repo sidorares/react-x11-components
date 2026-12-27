@@ -649,6 +649,7 @@ import {
   faceLineHeight,
   fadeRun,
   inlineDecoration,
+  isButton,
   lineHeightOf,
   runFor,
   fontOf,
@@ -33670,8 +33671,15 @@ function deepestAt(
         y >= child.y &&
         y < child.y + child.height;
     // and not in a corner its `border-radius` rounds off, which neither
-    // its background nor its border is drawn in (CSS Backgrounds 3, 5.3)
-    const own = inside && hasRect(child) && !outsideCorners(style, child, x, y);
+    // its background nor its border is drawn in (CSS Backgrounds 3, 5.3).
+    // The corners of a button the page left alone are the palette's, where a
+    // browser's native one is a rectangle to the pointer (WPT's
+    // video-stacking-hit-test)
+    const own =
+      inside &&
+      hasRect(child) &&
+      ((isButton(child) && !style.styledControl) ||
+        !outsideCorners(style, child, x, y));
     // a block an inline box broke around is in that box, which has a
     // fragment around it across the box it is in and as tall as its border
     // box (`elementRect`, CSS 2.1 9.2.1.1): its margins there are the inline
