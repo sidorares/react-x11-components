@@ -595,6 +595,7 @@ import type {
 } from '../service-workers.js';
 import type { ServiceClient } from './sw-registry.js';
 import type {
+  HtmlIndexedDB,
   HtmlStorage,
   HtmlStorageArea,
   HtmlStorageChange,
@@ -1205,6 +1206,8 @@ export interface HandleInternals {
    *  directive and all: what `:target` and `::target-text` go by from now
    *  on (`HtmlViewNode.fragmentShown`). */
   fragmentShown?(url: string): void;
+  /** The document's script moved its address (`HtmlViewNode.addressMoved`). */
+  addressMoved?(url: string): void;
   /** The page's script made a canvas, which may draw an `<img>` of an SVG
    *  image (`HtmlViewNode.canvasSeen`). */
   canvasSeen?(): void;
@@ -1447,6 +1450,8 @@ export interface HandleInternals {
   /** What a page's script changed of an `<img>`, or the one it made, is
    *  asked for and watched (`HtmlViewNode.askImage`). */
   askImage(element: Element): void;
+  /** An `<img>`'s `loading` changed (`HtmlViewNode.imageLoadingChanged`). */
+  imageLoadingChanged(element: Element): void;
   /** The URL "update the image data" selects for an `<img>` now
    *  (`HtmlViewNode.imageSelected`). */
   imageSelected(element: Element): string;
@@ -1480,6 +1485,8 @@ export interface HandleInternals {
     available: boolean;
     width: number;
     height: number;
+    naturalWidth?: number;
+    naturalHeight?: number;
     src: string;
     /** Where what it shows came from (`ResourceStore.response`). */
     response?: ImageResponse | null;
@@ -1765,6 +1772,7 @@ export interface HandleInternals {
     ec: AnyNode;
     eo: number;
     key: string;
+    direction: 'forward' | 'backward' | 'none';
   } | null;
   selectPoints(
     points: { sc: AnyNode; so: number; ec: AnyNode; eo: number } | null,
@@ -1895,6 +1903,10 @@ export interface HostSeams {
    *  another thread's: a worker's, whose page holds it (`opfs.ts`). Throws
    *  an `FsError` where the op failed. */
   opfs?(origin: string, op: string, a: string, b: string, c: string): Primitive;
+  /** Where this realm's IndexedDB databases are kept, where that is another
+   *  thread's to hold: a worker's, whose page process does
+   *  (`idb-remote.ts`). */
+  databases?: HtmlIndexedDB;
   /** A blob URL a worker's page made, which the worker's realm reads as its
    *  own (`blobAt`): its type and its bytes as base64, asked of the page
    *  process, which answers for the worker's own origin alone. Null for
@@ -2375,6 +2387,18 @@ function pictureImageAfter(source: Element): Element | null {
     if (next instanceof Element && tagOf(next) === 'img') return next;
   }
   return null;
+}
+
+/** Whether an `<img>` is in a `<picture>` with a source before it to choose
+ *  from. */
+function pictureOffers(img: Element): boolean {
+  if (!(img.parent instanceof Element) || tagOf(img.parent) !== 'picture') {
+    return false;
+  }
+  for (let at = img.prev; at; at = at.prev) {
+    if (at instanceof Element && tagOf(at) === 'source') return true;
+  }
+  return false;
 }
 
 /** Whether an `<img>`'s attribute changing from `was` to `now` is one of
@@ -3076,9 +3100,35 @@ const ALIGN_SPECIFIED = new Set([
   ...BOX_SPECIFIED,
   ...GRID_SPECIFIED,
 ]);
+/** The shorthands a block writes back whole wherever it has all their
+ *  longhands, and its stored text with it, which is the `style` attribute a
+ *  page reads: `el.style.overflow = 'hidden'` writes `overflow: hidden`, as
+ *  every browser does. Only those the cascade reads the same either way. */
+const SIDES = ['top', 'right', 'bottom', 'left'];
+const STORED_SHORTHANDS: Record<string, readonly string[]> = {
+  ...BOX_SHORTHANDS,
+  overflow: ['overflow-x', 'overflow-y'],
+  'overscroll-behavior': ['overscroll-behavior-x', 'overscroll-behavior-y'],
+  'text-decoration': [
+    'text-decoration-line',
+    'text-decoration-thickness',
+    'text-decoration-style',
+    'text-decoration-color',
+  ],
+  'list-style': ['list-style-position', 'list-style-image', 'list-style-type'],
+  transition: [
+    'transition-property',
+    'transition-duration',
+    'transition-timing-function',
+    'transition-delay',
+    'transition-behavior',
+  ],
+  'scroll-margin': SIDES.map((side) => `scroll-margin-${side}`),
+  'scroll-padding': SIDES.map((side) => `scroll-padding-${side}`),
+};
 const ALIGN_SHORTHANDS: Record<string, readonly string[]> = {
   ...ALIGN_ONLY_SHORTHANDS,
-  ...BOX_SHORTHANDS,
+  ...STORED_SHORTHANDS,
   ...GRID_SHORTHANDS,
 };
 
@@ -3220,18 +3270,21 @@ function declarationsIn(block: string | null | undefined) {
     // what a block says of box alignment, the gaps and flex layout is
     // held to their grammars and its shorthands read as their longhands,
     // as `el.style` sets them (`align-specified.ts`)
-    if (!ALIGN_SPECIFIED.has(decl.prop)) return [decl];
+    if (!ALIGN_SPECIFIED.has(decl.prop) && !(decl.prop in STORED_SHORTHANDS)) {
+      return [decl];
+    }
     const specified = specifiedValue(decl.prop, value);
     if (specified === null) return [];
-    if (specified === undefined) return [decl];
-    const longhands = expandShorthand(decl.prop, specified);
+    if (specified === undefined && !CSS_WIDE_VALUE.test(value)) return [decl];
+    const kept = specified ?? value;
+    const longhands = expandShorthand(decl.prop, kept);
     return longhands
       ? longhands.map(([prop, v]) => ({
           prop,
           value: v,
           important: decl.important,
         }))
-      : [{ ...decl, value: specified }];
+      : [{ ...decl, value: kept }];
   });
   // and of those, only a longhand's last declaration stands, as a block
   // that parses one again keeps it (CSSOM 6.7, "set a CSS declaration")
@@ -3391,13 +3444,15 @@ function withAlignShorthands(
   const said = new Set<string>();
   for (const d of decls) {
     if (said.has(d.prop)) continue;
-    // the text a block keeps, which the cascade reads, says only a box's
-    // sides as their shorthand: an alignment shorthand would drop both its
+    // the text a block keeps, which the cascade reads, says no alignment
+    // shorthand (`STORED_SHORTHANDS`): one would drop both its
     // halves where the cascade refuses one, as Chromium's refuses
     // `align-content: last baseline`. Of the shorthands a longhand is in,
     // the one with the most longhands is tried first, and the next where
     // its value makes none: `grid`, then `grid-template` (CSSOM 6.7.2)
-    const shorthands = Object.keys(stored ? BOX_SHORTHANDS : ALIGN_SHORTHANDS)
+    const shorthands = Object.keys(
+      stored ? STORED_SHORTHANDS : ALIGN_SHORTHANDS,
+    )
       .filter((s) => ALIGN_SHORTHANDS[s].includes(d.prop))
       .sort((a, b) => ALIGN_SHORTHANDS[b].length - ALIGN_SHORTHANDS[a].length);
     const composed = shorthands.find((shorthand) => {
@@ -5693,6 +5748,7 @@ export class DomHost {
     // the user's first input or scroll ends Largest Contentful Paint (Largest
     // Contentful Paint 1, 3.3): what paints after it is no candidate
     if (this._lcpOn && LCP_ENDS.has(event.type)) this._lcpOn = false;
+    if (/^(?:mouse|key)/.test(event.type)) this._readerActed = true;
     // a document in the back-forward cache keeps its focus (HTML 6.6.2: "if
     // a document's fully active state changes, its focused area of the
     // document will stay the same"): the blur `<Html>` reports as it is
@@ -5974,7 +6030,8 @@ export class DomHost {
     origin: () => this._cspSelf(),
     referrer: () => this.referrer,
     status: () => (/^https?:/i.test(this.url) ? 200 : 0),
-    tell: (v, target) => this._tellViolation(v, target, this.document),
+    tell: (v, target) =>
+      this._tellViolation(v, target, target && this._ownerOf(target)),
     send: (url, body, type) => this._sendReport(url, body, type),
     endpoint: (group) => endpointUrl(this.reportEndpoints.get(group), this.url),
     // at once where nothing of the page's is running, so the next script is
@@ -7380,7 +7437,8 @@ export class DomHost {
    * of the next one it goes to, `away` — or goes to another in place of its
    * entry, `replace`: what the history its top-level traversable keeps
    * counts as the frame's (`__frameStepped`), with the entry's address, a
-   * task later, since the frame's realm is in an op.
+   * task later, since the frame's realm is in an op, or sooner where a
+   * frame's next document is in first (`_tellFrameSteps`).
    */
   frameStepped(
     frame: Element,
@@ -7390,16 +7448,28 @@ export class DomHost {
     /** A push of a frame in that document's, told on up. */
     nested = false,
   ): void {
-    setTimeout(() => {
-      if (this._disposed || !this.entries) return;
-      this.entries.call('__frameStepped', [
-        this.idOf(frame),
-        kind,
-        url,
-        from,
-        nested,
-      ]);
-    }, 0);
+    this._frameSteps.push([this.idOf(frame), kind, url, from, nested]);
+    setTimeout(() => this._tellFrameSteps(), 0);
+  }
+
+  /** The steps of this document's frames their own realms took that its
+   *  realm is not told of yet (`frameStepped`), in the order taken. */
+  private _frameSteps: [number, string, string, string, boolean][] = [];
+
+  /**
+   * Tells the page's realm the steps its frames took, before a frame's next
+   * document comes in: that document is the step its frame left by, and
+   * where this realm runs it, told of the step after it, it counted the one
+   * navigation twice.
+   */
+  private _tellFrameSteps(): void {
+    const steps = this._frameSteps;
+    if (!steps.length) return;
+    this._frameSteps = [];
+    for (const step of steps) {
+      if (this._disposed) return;
+      this.entries?.call('__frameStepped', step);
+    }
   }
 
   /** This frame's session and its realm's place in the history of the page
@@ -9494,6 +9564,7 @@ export class DomHost {
     }
     const taken = Math.max(0, Math.min(count, length - offset));
     const oldValue = node.data;
+    this._holdReader();
     node.data =
       oldValue.slice(0, offset) + data + oldValue.slice(offset + taken);
     this._ranges.replacedData(node, offset, taken, data.length);
@@ -10932,6 +11003,7 @@ export class DomHost {
         // where its document is this realm's, once its `navigate` lets it
         // (`frameAttributeNavigate`), which the address answered is for
         if (this._sendsFrame(el, name, true)) {
+          if (this._toItsFragment(el)) return null;
           const asked = this._attributeNavigation(el);
           if (asked) return asked;
           this._attributeStep(el);
@@ -13420,9 +13492,25 @@ export class DomHost {
     [
       'documentSelection',
       function (op, a, b, c, d) {
+        this._selectionRead = true;
+        const held = this._readerHeld;
+        this._readerHeld = null;
         const points = this._handle.selectionPoints?.() ?? null;
         const key = points?.key ?? '';
-        if (key === this._selectionTold) return null;
+        const r = held && this._ranges.get(held.id);
+        if (held) this._ranges.drop(held.id);
+        if (key === this._selectionTold) {
+          // changed under the reader's selection before the page read it
+          return r
+            ? JSON.stringify([
+                this.idOf(r.sc),
+                r.so,
+                this.idOf(r.ec),
+                r.eo,
+                held!.direction,
+              ])
+            : null;
+        }
         this._selectionTold = key;
         // the reader's selection is the page's from here
         this._drawnRange = 0;
@@ -13432,6 +13520,7 @@ export class DomHost {
               points.so,
               this.idOf(points.ec),
               points.eo,
+              points.direction,
             ])
           : '';
       },
@@ -16858,7 +16947,7 @@ export class DomHost {
         // nothing draws it: as it would be with no image to wait for
         if (!state) return b === 'complete' ? true : b === 'src' ? '' : 0;
         const read = state[text(b) as keyof typeof state];
-        return typeof read === 'object' ? null : read;
+        return typeof read === 'object' ? null : (read ?? 0);
       },
     ],
     [
@@ -16935,6 +17024,17 @@ export class DomHost {
             'SecurityError',
             "A document's history stays in its origin.",
           );
+        }
+        // its base goes with it, before what the script puts in next; a
+        // `srcdoc` document's is its container's, wherever it goes (HTML
+        // 2.4.1, "fallback base URL")
+        const frame = this._frameOf.get(this.document);
+        if (
+          to.split('#')[0] !== this.url.split('#')[0] &&
+          !/^about:/i.test(to) &&
+          !(frame && this._frameAt.get(frame) === 'about:srcdoc')
+        ) {
+          this._seams.handle.addressMoved?.(to);
         }
         this.url = to;
         // what the document's rules resolve against may have moved
@@ -19636,6 +19736,7 @@ export class DomHost {
       const owner = this._ownerOf(node);
       if (owner !== this.document) this._owners.set(node, owner);
     }
+    this._holdReader();
     this._ranges.removing(node);
     this._iterators.removing(node);
     DomUtils.removeElement(node);
@@ -19652,6 +19753,7 @@ export class DomHost {
     // child at a time, the children go at once: one at a time, each a
     // search of the list and a splice of it, a page that cleared a table
     // of 10,000 rows spent 66 ms in it.
+    this._holdReader();
     const quiet = !this._ranges.watching && !this._iterators.watching;
     for (const kid of removed) {
       if (owner !== this.document) this._owners.set(kid, owner);
@@ -20394,7 +20496,12 @@ export class DomHost {
    * URL, where there is no `src` to select, as the three engines clear it,
    * which HTML has a task do.
    */
-  private _imageUpdateOwed(el: Element): void {
+  private _imageUpdateOwed(
+    el: Element,
+    /** How it changed where a `<picture>` did: whether that has a source
+     *  before it to choose from. */
+    pictured: 'sourced' | 'bare' | '' = '',
+  ): void {
     if (!this.entries) return;
     const drawn = this._imageDrawn(el);
     const now =
@@ -20403,7 +20510,14 @@ export class DomHost {
         ? (drawn?.imageSelected?.(el) ?? '')
         : null;
     // every one, since each takes the place of the one before it
-    this.entries.call('__imageUpdate', [this.idOf(el), now]);
+    this.entries.call('__imageUpdate', [this.idOf(el), now, pictured]);
+  }
+
+  /** An `<img>` chose no image at all, which no event tells: what waits to
+   *  decode it is over (`HtmlViewNode.onImage`). */
+  imageNone(el: Element): void {
+    const id = this._ids.get(el);
+    if (id !== undefined) this.entries?.call('__imageNone', id);
   }
 
   /**
@@ -20441,7 +20555,7 @@ export class DomHost {
     }
     for (const img of touched) {
       this._imageDrawn(img)?.askImage?.(img);
-      this._imageUpdateOwed(img);
+      this._imageUpdateOwed(img, pictureOffers(img) ? 'sourced' : 'bare');
     }
   }
 
@@ -20633,6 +20747,33 @@ export class DomHost {
   /** The reader's selection as the page last heard of it or set it, as
    *  core's range (`documentSelection`). */
   private _selectionTold = '';
+
+  /** Whether the page has ever read its selection: until it does nothing
+   *  is held for it. */
+  private _selectionRead = false;
+  /** Whether the reader has pressed or typed since `_holdReader` looked. */
+  private _readerActed = false;
+  /** The reader's selection as it was before the page changed the tree under
+   *  it, unread: a live range, by its id, which the change moves as it moves
+   *  the page's (WPT's selection/anchor-removal). */
+  private _readerHeld: {
+    id: number;
+    direction: 'forward' | 'backward' | 'none';
+  } | null = null;
+  /** A change to the tree is coming: what the reader selected since the page
+   *  last read its selection is held for it to move. */
+  private _holdReader(): void {
+    if (!this._readerActed || !this._selectionRead) return;
+    this._readerActed = false;
+    const points = this._handle.selectionPoints?.() ?? null;
+    if (!points || points.key === this._selectionTold) return;
+    if (this._readerHeld) this._ranges.drop(this._readerHeld.id);
+    this._selectionTold = points.key;
+    this._drawnRange = 0;
+    const { sc, so, ec, eo, direction } = points;
+    const id = this._ranges.add(new LiveRange(sc, so, ec, eo));
+    this._readerHeld = { id, direction: direction ?? 'none' };
+  }
 
   /** The page's selection, the live range by its id (`documentCaret`). */
   private _caret = 0;
@@ -21695,6 +21836,27 @@ export class DomHost {
   }
 
   /**
+   * A frame whose document runs in a realm of its own, given as its `src`
+   * that document's own address with a fragment: the document goes to the
+   * fragment (HTML 7.4.2.2, "navigate", step 14), and nothing is loaded, nor
+   * asked of `frame-src`, where the frame loaded its document again. Whether
+   * it is one.
+   */
+  private _toItsFragment(frame: Element): boolean {
+    if (frame.name !== 'iframe' && frame.name !== 'frame') return false;
+    if ('srcdoc' in frame.attribs || !this.windows) return false;
+    const doc = this._frames.get(frame);
+    if (!doc || !this._s.realms.has(doc)) return false;
+    const to = this._frameSrc(frame);
+    const at = this._realmOf(doc)?.url;
+    if (!to?.includes('#') || at?.split('#')[0] !== to.split('#')[0]) {
+      return false;
+    }
+    this.navigateFrameFrom(frame, to, null);
+    return true;
+  }
+
+  /**
    * The address a frame of this realm's goes to as its `src` or `srcdoc`
    * changes, where its window's `navigation` is to hear of it first (HTML
    * 7.4.2.2, "navigate": a document of the origin that asked, and no
@@ -22117,6 +22279,10 @@ export class DomHost {
    *  eager goes where it was waiting to (HTML 2.5.7, its attribute change
    *  steps). */
   private _lazyLoadingChanged(frame: Element): void {
+    if (frame.name === 'img') {
+      this._imageDrawn(frame)?.imageLoadingChanged?.(frame);
+      return;
+    }
     if (!lazyFrame(frame)) this._lazyFrames.get(frame)?.();
   }
 
@@ -22437,6 +22603,7 @@ export class DomHost {
       setTimeout(() => {
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
         this._unloadFrameDocument(frame);
+        this._tellFrameSteps();
         if (src) this._frameAt.set(frame, src);
         else {
           // an `about:blank` sent to is referred as a fetched one is, its
@@ -23294,6 +23461,7 @@ export class DomHost {
     }
     // the one it shows unloads first, while it is still the frame's
     this._unloadFrameDocument(frame, { next: address });
+    this._tellFrameSteps();
     if (this._disposed) return;
     // HTML has a frame's `load` wait for its document to be completely
     // loaded (13.2.7, "the end"), images and all, which only the view the
@@ -25064,6 +25232,10 @@ export class DomHost {
    *  (`script-src-attr`), told once a name and a value. */
   private _handlerAllowed(el: Element, name: string, value: string): boolean {
     if (!this._policed(el)) return true;
+    // what a template's content holds is of a document with no browsing
+    // context, which has no policy (WPT's no-violation-for-inline-handler-in-
+    // document-without-browsing-context): judged once it is in another
+    if (INERT_TEMPLATE_DOCUMENTS.has(this._ownerOf(el))) return true;
     let judged = this._handlersJudged.get(el);
     if (!judged) this._handlersJudged.set(el, (judged = new Map()));
     const key = `${name}\u0000${value}`;
@@ -25082,6 +25254,8 @@ export class DomHost {
    *  came to run it. */
   private _judgeSet(parent: AnyNode, kids: readonly AnyNode[]): void {
     if (!this.csp.policies.length) return;
+    // a template's are its content's, which no policy holds
+    if (parent instanceof Element && tagOf(parent) === 'template') return;
     if (this._ownerOf(parent) === this.document) this._judgeMade(kids);
   }
   /** The `on…` attributes of what the parser made, judged as they were set
@@ -26537,9 +26711,10 @@ export class DomHost {
   private _tellViolation(
     v: CspViolation,
     target: Element | null,
-    /** The document whose policy it is, where one it left is no target of
-     *  it: told of an element moved into a frame since, it is the
-     *  document's (CSP 3, 5.5, "report a violation", step 3). */
+    /** The document its element was of as it was refused, where one it left
+     *  is no target of it: told of an element moved into a frame since, it is
+     *  the document's (CSP 3, 5.5, "report a violation", step 3). One of a
+     *  frame's own document, which this realm runs, has left nothing. */
     of: Document | null = null,
   ): void {
     const id = target ? this.idOf(target) : 0;
@@ -28665,9 +28840,17 @@ export class DomHost {
    *  the document's own memory, which goes with it. A sandbox's are its
    *  own memory's whatever the host keeps: every opaque origin is `null`. */
   private _idbEngine: IdbEngine | null = null;
+  /** Where this document's databases are kept, for its workers. */
+  databases(): HtmlIndexedDB {
+    return this._idbOf().store;
+  }
+  /** The same where they outlast it, or null: a service worker does too. */
+  keptDatabases(): HtmlIndexedDB | null {
+    return this._storageOf().indexedDB ?? null;
+  }
   private _idbOf(): IdbEngine {
     if (!this._idbEngine) {
-      const kept = this._storageOf().indexedDB;
+      const kept = this._seams.databases ?? this._storageOf().indexedDB;
       const origin = this._origin();
       this._idbEngine = new IdbEngine(
         kept && origin !== 'null' ? kept : new MemoryIndexedDB(),
@@ -29094,6 +29277,9 @@ export class DomHost {
   private _markTiming(
     clock: ResourceClock,
     context: Omit<ResourceContext, 'origin'>,
+    /** The document of this realm's that fetched it, where that is a
+     *  frame's. */
+    doc: Document = this.document,
   ): void {
     if (this._disposed) return;
     // an entry is a page's record of a fetch, and nothing the fetch itself
@@ -29101,9 +29287,9 @@ export class DomHost {
     try {
       const record = resourceEntry(clock, {
         ...context,
-        origin: this._origin(),
+        origin: this._originOfDocument(doc),
       });
-      if (record) this._entryMade(record);
+      if (record) this._entryMade(record, 0, doc);
     } catch (error) {
       this._seams.log('warn', `A resource timing entry was not made: ${error}`);
     }
@@ -29116,7 +29302,11 @@ export class DomHost {
 
   /** A resource timing entry told, its times moved from `later` before this
    *  thread's clock to the realm's own. */
-  private _entryMade(record: ResourceEntryRecord, later = 0): void {
+  private _entryMade(
+    record: ResourceEntryRecord,
+    later = 0,
+    doc: Document = this.document,
+  ): void {
     const moved = later - this.clockFrom;
     if (moved) {
       for (const key of ENTRY_TIMES) {
@@ -29124,7 +29314,10 @@ export class DomHost {
         if (record[key]) record[key] = Math.max(record[key] + moved, 0.005);
       }
     }
-    this.entries?.call('__resourceTiming', [record]);
+    this.entries?.call('__resourceTiming', [
+      record,
+      doc === this.document ? 0 : this.idOf(doc),
+    ]);
   }
 
   /** A resource the document's host fetched for it, timed as it went
@@ -29132,7 +29325,13 @@ export class DomHost {
   resourceTimed(
     clock: ResourceClock,
     context: Omit<ResourceContext, 'origin'>,
+    /** A frame's document with no realm of its own, which asked for it. */
+    frame?: Document,
   ): void {
+    if (frame) {
+      this._markTiming(clock, context, frame);
+      return;
+    }
     // a preload a render-blocking sheet or script took up is that one's
     // fetch, and blocks as it does
     if (
