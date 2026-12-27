@@ -346,7 +346,7 @@ test("font-palette is the font's light or dark palette, or what @font-palette-va
   assert.deepStrictEqual(of('q'), { base: 5 });
   assert.deepStrictEqual(
     of('r'),
-    { base: 2, colors: { 3: '#ff0000', 0: '#0000ff' } },
+    { base: 2, colors: { 3: 'red', 0: 'blue' } },
     'an index may be a calculation (font-palette-23b)',
   );
   assert.deepStrictEqual(of('s'), {}, 'of a number');
