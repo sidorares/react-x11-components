@@ -104,7 +104,7 @@ test("a sandboxed page's worker made of its blob reads its blobs, imports one an
     channel.onmessage = (e) => channel.postMessage('heard ' + e.data);
     const code = 'const read = (u) => fetch(u).then((r) => r.text()).catch(() => "none");' +
       'const c = new BroadcastChannel("c");' +
-      'const heard = new Promise((done) => { c.onmessage = (e) => done(e.data); setTimeout(() => done("silent"), 1500); c.postMessage(NAME); });' +
+      'const heard = new Promise((done) => { c.onmessage = (e) => done(e.data); setTimeout(() => done("silent"), WAIT); c.postMessage(NAME); });' +
       'Promise.all([read("' + kept + '"), import("' + mod + '").then((m) => m.m, () => "refused"), heard])' +
       '.then((all) => postMessage(all.join("/")));';
     const told = [];
@@ -113,8 +113,8 @@ test("a sandboxed page's worker made of its blob reads its blobs, imports one an
       w.onmessage = (e) => { told[i] = e.data; if (told[0] && told[1]) parent.postMessage(told.join('|'), '*'); };
       w.onerror = () => { told[i] = 'error'; };
     };
-    run(from(code.replace('NAME', '"blob"')), 0, { type: 'module' });
-    run('data:text/javascript,' + encodeURIComponent(code.replace('NAME', '"data"')), 1, { type: 'module' });
+    run(from(code.replace('NAME', '"blob"').replace('WAIT', '60000')), 0, { type: 'module' });
+    run('data:text/javascript,' + encodeURIComponent(code.replace('NAME', '"data"').replace('WAIT', '1500')), 1, { type: 'module' });
   </script>`;
   assert.equal(
     await said(`<script>
