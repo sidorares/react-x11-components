@@ -10050,6 +10050,10 @@ export function installDom(
       if (this._timeline?._monotonic && this._start !== null) {
         const end = this._rate > 0 ? this._effectEnd() : 0;
         at = this._rate === 0 ? this._start : this._start + end / this._rate;
+        // one that ended now, by `finish()`, came to a hair either side of
+        // now where that sum rounds, and after a `cancel()` that follows it
+        const now = this._tlTime();
+        if (now !== null && at > now - 1e-6) at = now;
       }
       this._tell('finish', this._out(this._cur()), at);
     }

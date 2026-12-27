@@ -544,6 +544,36 @@ test('animations that end together finish in one frame, though it comes between 
   ]);
 });
 
+test('finish() is told before the cancel() after it, whatever the length, and animations finished together in composite order', async () => {
+  // WPT's update-and-send-events: a finish was scheduled for its start and
+  // its length added up, which rounds to a hair past now as often as not
+  const out = await scriptedPage(
+    `<div id="d"></div><script>
+     var told = [], order = [];
+     var make = function (length) {
+       return Array.from({ length: 200 }, function (_, i) { return d.animate({ opacity: 0.5 }, length + i * 7.1); });
+     };
+     var a = make(100000), b = make(200000);
+     Promise.all(a.concat(b).map(function (one) { return one.ready; })).then(function () {
+       a.forEach(function (one) {
+         var seen = [];
+         one.onfinish = function () { seen.push('finish'); };
+         one.oncancel = function () { seen.push('cancel'); told.push(seen.join()); };
+         one.finish(); one.cancel();
+       });
+       b.forEach(function (one, i) { one.onfinish = function () { order.push(i); }; one.finish(); });
+     });
+     (function wait() {
+       if (told.length < 200 || order.length < 200) return setTimeout(wait, 5);
+       console.log('out ' + JSON.stringify([
+         told.filter(function (t) { return t !== 'finish,cancel'; }).length,
+         order.filter(function (n, at) { return n !== at; }).length]));
+     })();
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await out.until('out')), [0, 0]);
+});
+
 test('a size an animation is sought to is laid out before a page reads it, and a keyword runs in a min-width', async () => {
   const page = await scriptedPage(
     `<div style="width: 600px; interpolate-size: allow-keywords"><div id="t"><div style="height: 100px; width: 23px"></div></div></div><script>
