@@ -82,11 +82,65 @@ const MEASURING_USES = new Set<Element>();
 /** What a drawing holds and does not draw: it is drawn by what names it. */
 const NEVER_DRAWN =
   /^(defs|symbol|clippath|mask|marker|pattern|lineargradient|radialgradient|filter|desc|title|metadata|style|script|view)$/;
+/** The languages the reader reads, which `SvgView` matches a
+ *  `systemLanguage` against: the runtime's, each and its language alone. */
+let reads: string[] | null = null;
+function languages(): readonly string[] {
+  if (reads) return reads;
+  const nav = (globalThis as { navigator?: { languages?: readonly string[] } })
+    .navigator?.languages;
+  const tags = nav?.length
+    ? nav
+    : [new Intl.DateTimeFormat().resolvedOptions().locale];
+  const out = new Set<string>();
+  for (const tag of tags) {
+    out.add(tag.toLowerCase());
+    out.add(tag.split('-')[0].toLowerCase());
+  }
+  return (reads = [...out]);
+}
+/** Whether an element's `systemLanguage` holds (SVG 2, 5.8.5), as
+ *  `SvgView` reads it: one of its tags is a language the reader reads, or
+ *  is that narrowed by a subtag, or the other way round. */
+function languageHolds(el: Element): boolean {
+  const value = attr(el, 'systemLanguage');
+  if (value === undefined) return true;
+  return value.split(',').some((t) => {
+    const tag = t.trim().toLowerCase();
+    return (
+      !!tag &&
+      languages().some(
+        (l) => l === tag || tag.startsWith(`${l}-`) || l.startsWith(`${tag}-`),
+      )
+    );
+  });
+}
+/** Whether what an element says of when it is drawn keeps it from being: its
+ *  `systemLanguage`, or a `<switch>` around it that draws an earlier child
+ *  (SVG 2, 5.8). */
+function passedOver(el: Element): boolean {
+  if (!languageHolds(el)) return true;
+  const parent = el.parent;
+  if (!(parent instanceof Element) || tag(parent) !== 'switch') return false;
+  for (const child of parent.children) {
+    if (child === el) return false;
+    if (
+      child instanceof Element &&
+      languageHolds(child) &&
+      attr(child, 'requiredExtensions') === undefined
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Whether an element is one nothing renders (SVG 2, w3c/svgwg#1018), which
  *  has a box of nothing, and is no focusable area. */
 export function unrendered(el: Element, measure: SvgMeasure): boolean {
   for (let at: Element | null = el; at; at = at.parent as Element | null) {
     if (!(at instanceof Element) || isSvg(at)) return measure.hidden(el);
+    if (passedOver(at)) return true;
     // what a `<use>` draws is drawn wherever it is kept
     if (NEVER_DRAWN.test(tag(at)) && !MEASURING_USES.size) return true;
   }
@@ -383,6 +437,22 @@ export function screenCtmOf(el: Element, measure: SvgMeasure): Matrix | null {
   return box ? multiply([1, 0, 0, 1, box.x, box.y], out) : null;
 }
 
+/** A number of path data's, which `23.` is not (`../path-data.ts`). */
+const PATH_NUMBER = /[-+]?(?:\d*\.\d+|\d+(?![\d.]))(?:[eE][-+]?\d+)?/y;
+/** Where a path of moves alone is, whose outline has no line of points. */
+function firstMove(d: string): [number, number] | null {
+  const at = /^[ \t\n\r\f]*[Mm][ \t\n\r\f]*/.exec(d);
+  if (!at) return null;
+  PATH_NUMBER.lastIndex = at[0].length;
+  const x = PATH_NUMBER.exec(d);
+  if (!x) return null;
+  const comma = /[ \t\n\r\f]*,?[ \t\n\r\f]*/y;
+  comma.lastIndex = x.index + x[0].length;
+  comma.exec(d);
+  PATH_NUMBER.lastIndex = comma.lastIndex;
+  const y = PATH_NUMBER.exec(d);
+  return y && [Number(x[0]), Number(y[0])];
+}
 /** A path's lines, each a flat list of points: curves cut fine enough for
  *  a box, and arcs each 15° (SVG 2, 9.3.8 and B.2.4); arcs `fine` times
  *  finer, and curves up to four. A length a dash pattern is laid along
@@ -397,9 +467,9 @@ export function pathLines(d: string, fine = 1): number[][] {
   };
   const number = (): number | null => {
     space();
-    NUMBER.lastIndex = i;
-    const m = NUMBER.exec(d);
-    if (!m || m.index !== i) return null;
+    PATH_NUMBER.lastIndex = i;
+    const m = PATH_NUMBER.exec(d);
+    if (!m) return null;
     i += m[0].length;
     return Number(m[0]);
   };
@@ -685,8 +755,12 @@ export function shapeLines(el: Element, measure: SvgMeasure): number[][] {
       return [[across('x1'), down('y1'), across('x2'), down('y2')]];
     case 'polyline':
     case 'polygon': {
-      const points = numbers(attr(el, 'points'));
+      const text = attr(el, 'points') ?? '';
+      // one in error before its first number is of no points
+      const points = /^\s*[-+.\d]/.test(text) ? numbers(text) : [];
       if (points.length < 2) return [];
+      // an odd number at its end is left out (SVG 2, 10.7)
+      if (points.length % 2) points.pop();
       if (tag(el) === 'polygon') points.push(points[0], points[1]);
       return [points];
     }
@@ -1132,15 +1206,9 @@ function textBox(el: Element, measure: SvgMeasure): Box | null {
     return box;
   }
   const pen: Pen = { x: 0, y: 0, box: null };
-  const anchorOf = (at: Element): string => {
-    for (let up: AnyNode | null = at; up; up = up.parent) {
-      if (up instanceof Element) {
-        const a = attr(up, 'text-anchor');
-        if (a) return a;
-      }
-    }
-    return 'start';
-  };
+  const styles = measure.shape && ((at: Element) => measure.shape?.(at));
+  const anchorOf = (at: Element): string =>
+    styledProperty(at, 'text-anchor', styles) ?? 'start';
   const place = (at: Element): void => {
     const em = measure.fontSize(at);
     const x = attr(at, 'x');
@@ -1184,15 +1252,9 @@ function textRuns(
 ): Array<{ el: Element; box: Box }> {
   const out: Array<{ el: Element; box: Box }> = [];
   const pen = { x: 0, y: 0 };
-  const anchorOf = (at: Element): string => {
-    for (let up: AnyNode | null = at; up; up = up.parent) {
-      if (up instanceof Element) {
-        const a = attr(up, 'text-anchor');
-        if (a) return a;
-      }
-    }
-    return 'start';
-  };
+  const styles = measure.shape && ((at: Element) => measure.shape?.(at));
+  const anchorOf = (at: Element): string =>
+    styledProperty(at, 'text-anchor', styles) ?? 'start';
   const place = (at: Element): void => {
     const em = measure.fontSize(at);
     const x = attr(at, 'x');
@@ -1736,7 +1798,11 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
       up instanceof Element;
       up = up.parent
     ) {
-      const a = inheritedProperty(up, 'text-anchor');
+      const a = styledProperty(
+        up,
+        'text-anchor',
+        measure.shape && ((at) => measure.shape?.(at)),
+      );
       if (a) {
         anchor = a;
         break;
@@ -2211,10 +2277,18 @@ export function svgAnswer(
       // has a rectangle, a circle or an ellipse of no size, whose path is
       // none as every engine makes it
       const lines = shapeLines(el, measure);
-      return lines.some((line) => line.length >= 2) &&
+      if (
+        lines.some((line) => line.length >= 2) &&
         !(EMPTY_UNSIZED.test(tag(el)) && totalLength(lines) === 0)
-        ? pointAt(lines, distance)
-        : [NaN];
+      ) {
+        return pointAt(lines, distance);
+      }
+      // a move alone is a point, as every engine answers it
+      const move =
+        tag(el) === 'path'
+          ? firstMove(measure.pathData?.(el) ?? attr(el, 'd') ?? '')
+          : null;
+      return move ?? [NaN];
     }
     case 'inFill':
     case 'inStroke': {

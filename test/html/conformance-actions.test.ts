@@ -26,6 +26,15 @@ const LOAD = `<!doctype html>
 <script src="/resources/testdriver-vendor.js"></script>`;
 const ACTIONS = {
   'resources/testharness.js': HARNESS,
+  // two wheels turned in one tick, each its own way
+  'wheels.html': `${LOAD}<script>
+    var x = 0, y = 0;
+    document.addEventListener('wheel', function (e) { x += e.deltaX; y += e.deltaY; });
+    test_driver_internal.action_sequence([
+      { type: 'wheel', id: 'v', actions: [{ type: 'scroll', x: 5, y: 5, deltaX: 0, deltaY: 50 }] },
+      { type: 'wheel', id: 'w', actions: [{ type: 'scroll', x: 5, y: 5, deltaX: 30, deltaY: 0 }] },
+    ]).then(function () { end([Math.round(x), Math.round(y)].join()); }, function (e) { end('failed: ' + e); });
+  </script>`,
   'centre.html': `${LOAD}<style>
     #t { position: fixed; left: -100px; top: -25px; width: 200px; height: 75px; background: blue }
   </style><div id="t"></div><script>
@@ -55,7 +64,34 @@ const ACTIONS = {
       ] },
     ]).then(function () { end(pressed.join()); }, function (e) { end('failed: ' + e); });
   </script>`,
+  // a pause of another source beside the move, as testdriver writes
+  // `.pointerMove().pause(300).pointerUp()`
+  'pause.html': `${LOAD}<button id="a">a</button><script>
+    var a = document.getElementById('a'), heard = [];
+    a.addEventListener('mouseover', function () {
+      heard.push('over');
+      setTimeout(function () { heard.push('later'); }, 100);
+    });
+    a.addEventListener('mouseup', function () { heard.push('up'); });
+    test_driver_internal.action_sequence([
+      { type: 'none', id: 'n', actions: [
+        { type: 'pause' }, { type: 'pause', duration: 300 }, { type: 'pause' },
+      ] },
+      { type: 'pointer', id: 'p', actions: [
+        { type: 'pointerDown', button: 0 },
+        { type: 'pointerMove', x: 0, y: 0, origin: a },
+        { type: 'pointerUp', button: 0 },
+      ] },
+    ]).then(function () { end(heard.join()); }, function (e) { end('failed: ' + e); });
+  </script>`,
 };
+
+test('two wheel sources turned in one tick each scroll by what they were asked to', async () => {
+  // WPT's uievents/order-of-events/mouse-events/wheel-multiple-sources-
+  // deadlock: the second's pixels took the place of the first's
+  const [outcome] = await runTests(['wheels.html'], ACTIONS, 60000);
+  assert.equal(outcome?.subtests?.[0]?.name, '30,50');
+});
 
 test("an action's element origin is its in-view centre point, and each pointer source presses where it is", async () => {
   const names = async (page: string) =>
@@ -68,4 +104,7 @@ test("an action's element origin is its in-view centre point, and each pointer s
   // each tick runs the first source's action, then the second's: the second
   // moved the pointer to b last, and the first presses at a all the same
   assert.deepEqual(await names('sources.html'), ['a,b']);
+  // a tick is as long as its pause, from its start: the pause is time for
+  // what the move beside it brings about
+  assert.deepEqual(await names('pause.html'), ['over,later,up']);
 });

@@ -723,6 +723,35 @@ test("a subgrid's items share the baselines of their parent's rows with the pare
   );
 });
 
+test("a vertical grid's subgrid shares its rows' baselines with the grid's items, as a horizontal one's does", async () => {
+  // CSS Grid 2, 9 (WPT's css-grid/subgrid/subgrid-baseline-005 to -008): in
+  // a vertical grid each item's baseline is in its middle, and the
+  // subgrid's items met only one another
+  for (const mode of ['vertical-rl', 'vertical-lr']) {
+    const { node } = await render(
+      '<style>body{margin:0}.g{display:grid;grid-template:100px/50px 50px;' +
+        `width:100px;writing-mode:${mode};align-items:baseline}` +
+        '.s{display:grid;grid-template:subgrid/subgrid;border:5px solid;' +
+        'align-items:baseline}' +
+        '</style><div class="g"><div class="s">' +
+        '<div id="a" style="width:20px"></div></div>' +
+        '<div id="b" style="width:60px"></div></div>',
+    );
+    const el = view(node);
+    const middle = (id: string) => {
+      const r = el.elementRect(findById(el.document, id)!)!;
+      return r.x + r.width / 2;
+    };
+    assert.strictEqual(middle('a'), middle('b'), mode);
+    assert.strictEqual(
+      middle('b'),
+      mode === 'vertical-lr' ? 30 : 70,
+      `${mode}: the furthest at the row's start`,
+    );
+    cleanup();
+  }
+});
+
 test('an item aligned by its last baseline across a column takes part in the other group, at the column it ends in', async () => {
   // CSS Box Alignment 3, 9.1: a vertical-rl box's lines stack against the
   // columns, so its first baseline is in its column's last group, at the
@@ -744,6 +773,37 @@ test('an item aligned by its last baseline across a column takes part in the oth
   const el = view(node);
   const left = (id: string) => el.offsetRect(findById(el.document, id)!)!.x;
   assert.deepStrictEqual(['a', 'b', 'c', 'd'].map(left), [100, 100, 10, 10]);
+});
+
+test("an item's automatic minimum leaves room in a fixed track for what its column's baseline moves it by", async () => {
+  // CSS Grid 1, 11.5, step 1: the shim is more margin, for the minimum
+  // contribution and for the room its automatic minimum is cut to. `b` is
+  // moved 50px and has 25px of padding and 25 of content, which a track of
+  // at most 75px has no room for: the track was 100px wide (WPT's
+  // grid-minimum-contribution-baseline-shim-vertical-lr)
+  const { node } = await render(
+    '<style>body{margin:0}.g{display:grid;position:relative;font-size:0;' +
+      'width:0;height:0;grid-template-rows:50px 50px;justify-items:baseline}' +
+      '.g>*{writing-mode:vertical-lr}.g>*::before{content:"";' +
+      'display:inline-block;width:25px;height:25px;vertical-align:top}' +
+      '.b::before{vertical-align:bottom}' +
+      '.t{position:absolute;inset:0;grid-area:1/1/3/2}</style>' +
+      [75, 88, 150]
+        .map(
+          (most) =>
+            `<div class="g" style="grid-template-columns:minmax(auto,${most}px)">` +
+            '<div style="padding-left:25px"></div>' +
+            `<div class="b" id="b${most}" style="padding-right:25px"></div>` +
+            `<div class="t" id="t${most}"></div></div>`,
+        )
+        .join(''),
+  );
+  const el = view(node);
+  assert.deepStrictEqual(
+    [75, 88, 150].map((most) => boxOf(el, `t${most}`).width),
+    [75, 88, 100],
+  );
+  assert.strictEqual(boxOf(el, 'b75').x, 50, 'moved to meet the first');
 });
 
 test('an item with no baseline across the columns of a vertical grid has one half way across it', async () => {
@@ -944,6 +1004,49 @@ test('an auto repetition with no size to count against fits its greatest size, o
     'two columns and two rows',
   );
   assert.strictEqual(boxOf(el, 'e').height, 150, 'a percentage of a height');
+});
+
+test('an auto repetition with no width to count against fits a percentage greatest width, of the width around it then', async () => {
+  // WPT's grid-auto-repeat-max-size-002 and grid-lanes' column-auto-repeat-
+  // 011: the grid's content was measured with no width around it, and had
+  // one column
+  const grid = (id: string, style: string) =>
+    `<div id="${id}" class="g" style="${style}">` +
+    '<div class="i"></div></div>';
+  const page = (width: number) =>
+    '<style>body{margin:0}.g{display:grid;max-width:50%;' +
+    'grid-template-columns:repeat(auto-fill,100px)}.i{height:5px}</style>' +
+    `<div style="width:${width}px">` +
+    grid('n', 'width:min-content') +
+    grid('x', 'width:max-content') +
+    grid('f', 'width:fit-content') +
+    grid('b', 'width:min-content;box-sizing:border-box;padding:0 10px') +
+    grid('l', 'width:min-content;display:grid-lanes') +
+    '</div>';
+  for (const [width, columns] of [
+    [600, 3],
+    [450, 2],
+    [100, 1],
+  ]) {
+    const { node } = await render(page(width), 700);
+    const el = view(node);
+    const most = width / 2;
+    for (const id of ['n', 'x', 'f', 'l']) {
+      assert.strictEqual(
+        boxOf(el, id).width,
+        Math.min(most, columns * 100),
+        `${id} in ${width}`,
+      );
+    }
+    // the padding is in the greatest width, and leaves a column less
+    const inside = Math.max(1, Math.floor((most - 20) / 100));
+    assert.strictEqual(
+      boxOf(el, 'b').width,
+      Math.min(most, inside * 100 + 20),
+      `b in ${width}`,
+    );
+    cleanup();
+  }
 });
 
 test("a grid's gaps carry its rules, down its column gaps and across its row gaps", async () => {
