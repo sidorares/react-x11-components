@@ -20,6 +20,15 @@
 
 import type { PaintOptions } from './paint.js';
 
+/** On a canvas its page tainted, by drawing on it what it may not read: a
+ *  picture another canvas's script can read leaves it out whole. No pixel of
+ *  what tainted it is in it, since none ever reached the page
+ *  (`DomHost._imageClean`). A registered symbol, since the host's copy of
+ *  this module need not be the document's. */
+export const TAINTED_CANVAS = Symbol.for(
+  '@react-x11/components/html tainted canvas',
+);
+
 /**
  * - `same`: nothing of it is anyone's but the page's: a number, a cache, how
  *   something is drawn and not what.

@@ -143,6 +143,7 @@ import {
   classOf,
   drawableCanvasOf,
 } from '../dom.js';
+import { TAINTED_CANVAS } from '../canvas-content.js';
 import type { CanvasPicture } from '../canvas-content.js';
 import type { AdoptedSheet, ParsedReplace, ParserCustom } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
@@ -15652,15 +15653,38 @@ export class DomHost {
         return `${view.canvasPictures?.()?.reading ? '+' : ''}${JSON.stringify(out)}`;
       },
     ],
-    // a canvas's content box as laid out, in CSS pixels
+    // how many of a canvas's own pixels a CSS pixel of its content is,
+    // across and down: by the size it is shown at, `object-fit` and all
     [
-      'canvasBox',
+      'canvasDensity',
       function (op, a, b, c, d) {
         this.flush();
         const style = this._handle.computedStyle(this._element(a));
-        return style
-          ? `${parseFloat(style.width)} ${parseFloat(style.height)}`
-          : '';
+        const w = parseFloat(style?.width ?? '');
+        const h = parseFloat(style?.height ?? '');
+        const [bw, bh] = [Number(b), Number(c)];
+        if (!(w > 0 && h > 0 && bw > 0 && bh > 0)) return '1 1';
+        const contain = Math.max(bw / w, bh / h);
+        const even =
+          style!['object-fit'] === 'contain'
+            ? contain
+            : style!['object-fit'] === 'cover'
+              ? Math.min(bw / w, bh / h)
+              : style!['object-fit'] === 'none'
+                ? 1
+                : style!['object-fit'] === 'scale-down'
+                  ? Math.max(1, contain)
+                  : null;
+        return even === null ? `${bw / w} ${bh / h}` : `${even} ${even}`;
+      },
+    ],
+    // a canvas whose page drew on it what it may not read
+    [
+      'canvasTainted',
+      function (op, a, b, c, d) {
+        const el = this._element(a) as { [TAINTED_CANVAS]?: boolean };
+        el[TAINTED_CANVAS] = true;
+        return null;
       },
     ],
     // the canvas an element may be drawn into by a script, or 0

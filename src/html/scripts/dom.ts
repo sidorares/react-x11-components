@@ -665,7 +665,8 @@ export function installDom(
     'scrollInsets',
     'geometry',
     'canvasPaints',
-    'canvasBox',
+    'canvasDensity',
+    'canvasTainted',
     'drawableIn',
     'contentVisibility',
     'rememberSizes',
@@ -25697,6 +25698,16 @@ export function installDom(
    * (`canvasRaster`). An image is kept as state and drawn as nothing: its
    * pixels are the host's.
    */
+  /** A canvas drawn on with what its page may not read (HTML 4.12.5.1.21),
+   *  which the host is told of too: a picture of it is in no other. */
+  const taintCanvas = (canvas: Any): void => {
+    const state = canvasState(canvas);
+    if (state.tainted) return;
+    state.tainted = true;
+    if (canvas instanceof HTMLCanvasElement) {
+      call('canvasTainted', idOf(canvas));
+    }
+  };
   class CanvasRenderingContext2D {
     _canvas: Any;
     _state: Any = { ...CONTEXT_STATE, [FONT_SIZE]: 10 };
@@ -26519,7 +26530,7 @@ export function installDom(
         native?.rec && canvasState(this._canvas).rec
           ? { data: null as Any, width: native.width, height: native.height }
           : drawnPixels(source, this, 'drawImage');
-      if (!originClean(source)) canvasState(this._canvas).tainted = true;
+      if (!originClean(source)) taintCanvas(this._canvas);
       if (!from || !n.every(Number.isFinite)) return;
       // an image's source rectangle is in its density-corrected natural
       // size, which its EXIF may make other than its pixels' (HTML
@@ -26887,7 +26898,7 @@ export function installDom(
      *  that paints nothing. */
     _drawOf(style: Any): Any {
       this._guard(style);
-      if (TAINTED_PATTERNS.has(style)) canvasState(this._canvas).tainted = true;
+      if (TAINTED_PATTERNS.has(style)) taintCanvas(this._canvas);
       const paint =
         typeof style === 'string'
           ? (() => {
@@ -27725,8 +27736,7 @@ export function installDom(
             // a pattern of what is not this origin's taints the canvas as
             // it is set, whether or not anything is drawn with it (HTML
             // 4.12.5.1.10, the `fillStyle` setter's step 3)
-            if (TAINTED_PATTERNS.has(v))
-              canvasState(this._canvas).tainted = true;
+            if (TAINTED_PATTERNS.has(v)) taintCanvas(this._canvas);
             return;
           }
           const colour = canvasColour(str(v), this._canvas);
@@ -29504,11 +29514,10 @@ export function installDom(
   /** A canvas's own pixels to a CSS pixel of its content box, across and
    *  down. */
   const canvasDensity = (canvas: Any): [number, number] => {
-    const [w, h] = String(call('canvasBox', idOf(canvas))).split(' ');
-    return [
-      Number(w) > 0 ? canvas.width / Number(w) : 1,
-      Number(h) > 0 ? canvas.height / Number(h) : 1,
-    ];
+    const [kx, ky] = String(
+      call('canvasDensity', idOf(canvas), canvas.width, canvas.height),
+    ).split(' ');
+    return [Number(kx), Number(ky)];
   };
   /** The picture a script may draw of an element into a canvas, or the
    *  error it is told. */

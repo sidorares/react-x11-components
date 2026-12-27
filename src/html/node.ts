@@ -60,7 +60,11 @@ import {
   drawableCanvasOf,
   isDrawable,
 } from './dom.js';
-import { readableOptions, samePicture } from './canvas-content.js';
+import {
+  readableOptions,
+  samePicture,
+  TAINTED_CANVAS,
+} from './canvas-content.js';
 import type { CanvasPicture } from './canvas-content.js';
 import type { Videos } from './videos.js';
 import {
@@ -31403,7 +31407,9 @@ export class HtmlViewNode extends Node {
         // pixel they could not read (`DomHost._imageClean`). A frame's
         // document is not drawn yet
         if (box.replaced === 'frame') {
-          return box.el && tagOf(box.el) === 'canvas'
+          return box.el &&
+            tagOf(box.el) === 'canvas' &&
+            !(TAINTED_CANVAS in box.el)
             ? options.imageFor(box)
             : null;
         }

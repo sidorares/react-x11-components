@@ -13994,7 +13994,18 @@ export class Cascade {
     // own, so a group of its own
     let drawnAsBlock = false;
     if (own && this.canvasContent) {
-      const around = flatParentOf(el);
+      // one of no box of its own holds the canvas's children as well
+      let around = flatParentOf(el);
+      if (parentStyle.display === 'contents') {
+        const canvas = drawableCanvasOf(el);
+        while (
+          around &&
+          around !== canvas &&
+          this.stylesOf?.(around)?.display === 'contents'
+        ) {
+          around = flatParentOf(around);
+        }
+      }
       if (around?.name === 'canvas' && isDrawableCanvas(around)) {
         style.position = 'static';
         style.float = 'none';

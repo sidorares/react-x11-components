@@ -53,6 +53,7 @@ import {
   isQuirksDocument,
   placeholderSize,
   mediaCues,
+  isDrawable,
   isDrawableCanvas,
 } from '../dom.js';
 import { XML_DOCUMENTS } from '../dom.js';
@@ -5616,14 +5617,26 @@ class Builder {
 
     // shared with every element that must compute the same style, which in
     // a long document is most of them (`Cascade.sharedStyleFor`)
-    const { style, key } = this._options.cascade.sharedStyleFor(
+    const { style: computed, key } = this._options.cascade.sharedStyleFor(
       el,
       parentStyle,
       parentKey,
       inFlex,
     );
-    this._styles.set(el, { style, inFlex });
-    if (style.display === 'none') return;
+    this._styles.set(el, { style: computed, inFlex });
+    if (computed.display === 'none') return;
+    // what a script may draw is the containing block of all it holds, a
+    // `fixed` box too, as layout containment makes one: the box's, and
+    // nothing its computed style says
+    let style = computed;
+    if (
+      this._options.canvasContent &&
+      el.attribs.drawable !== undefined &&
+      isDrawable(el)
+    ) {
+      style = copyStyle(computed);
+      style.contain |= CONTAIN_LAYOUT;
+    }
     // an `<embed>` with neither a `src` nor a `type` represents nothing
     // (HTML 4.8.6), and is drawn as nothing, its box and background
     // included, as every browser draws it (WPT's embed-represent-nothing)
