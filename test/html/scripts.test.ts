@@ -14750,6 +14750,28 @@ test('elementsFromPoint lists every box under the point, the topmost first, and 
   );
 });
 
+test("the corner a page reads of a box's rect is in the box", async () => {
+  // 500px less each of these ends a hair past the number a page is told
+  // (WPT's elementFromPoint-subpixel)
+  const doc = await hosted(
+    '<style>body{margin:0} #c{display:flex;width:500px;height:500px;align-items:flex-end}' +
+      ' #m{flex:1 1 auto} #b{flex:0 0 auto}</style>' +
+      '<div id="c"><div id="m"></div><div id="b"></div></div><p id="out"></p><script>' +
+      'var b = document.getElementById("b"), r = [];' +
+      '[183.66, 183.1, 60.07, 20.3].forEach(function (size) {' +
+      '  b.style.width = b.style.height = size + "px";' +
+      '  var q = b.getBoundingClientRect();' +
+      '  r.push(document.elementFromPoint(q.x, q.y).id, document.elementsFromPoint(q.x, q.y)[0].id,' +
+      '    document.elementFromPoint(q.x - 0.01, q.y).id);' +
+      '});' +
+      'document.getElementById("out").textContent = r.join();</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    Array(4).fill('b,b,c').join(),
+  );
+});
+
 test("a point of elementFromPoint is of the asked document's viewport: a frame's in the frame, and none of a document no frame shows or one with no root", async () => {
   const { text, logs } = await hostedFrames(
     '<style>body{margin:0} #page{position:absolute;left:0;top:0;width:40px;height:40px}</style>' +
