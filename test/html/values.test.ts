@@ -2721,7 +2721,8 @@ test('every reader of a family reads it the one way', () => {
   assert.strictEqual(fontQuery(`12px 'Foo' Bar`), null);
   assert.deepStrictEqual(
     fontQuery(`12px Foo\\ Bar, 'a\\'b', 'c, d', 'serif', SERIF`)?.families,
-    ['Foo Bar', `a'b`, 'c, d', 'serif'],
+    // a string's generic name is a family of its own, keyed as a face's is
+    ['Foo Bar', `a'b`, 'c, d', '\u0002serif'],
   );
   // and a `@font-face`, whose name the list it is matched with has to read
   // the same
@@ -4983,16 +4984,33 @@ const SHORTHAND_ROWS: readonly (readonly [string, string, string])[] = [
   ],
   ['grid-area', 'grid-area: span 2', 'span 2'],
   ['grid-area', 'display: none', 'auto'],
-  ['list-style', 'list-style: square inside', 'inside none square'],
-  ['list-style', 'list-style: none', 'outside none none'],
+  // what is not initial, as CSSOM has a shorthand and WPT's
+  // list-style-computed, where Chrome writes all three
+  ['list-style', 'list-style: square inside', 'inside square'],
+  ['list-style', 'list-style: none', 'none'],
   [
     'list-style',
     'list-style: lower-roman url(https://example.test/a.png)',
-    'outside url("https://example.test/a.png") lower-roman',
+    'url("https://example.test/a.png") lower-roman',
   ],
-  ['list-style', 'list-style-type: "x"', 'outside none "x"'],
-  ['list-style', 'list-style-position: inside', 'inside none disc'],
-  ['list-style', 'display: none', 'outside none disc'],
+  ['list-style', 'list-style-type: "x"', '"x"'],
+  ['list-style', 'list-style-position: inside', 'inside'],
+  ['list-style', 'display: none', 'outside'],
+  [
+    'list-style-image',
+    'font-size: 40px; list-style-image: radial-gradient(circle calc(-0.5em + 10px) at 1px 2px, red, blue)',
+    'radial-gradient(0px at 1px 2px, rgb(255, 0, 0), rgb(0, 0, 255))',
+  ],
+  [
+    'background-image',
+    'background-image: linear-gradient(black 0% 20px, 25%, green 30% 60%)',
+    'linear-gradient(rgb(0, 0, 0) 0%, rgb(0, 0, 0) 20px, 25%, rgb(0, 128, 0) 30%, rgb(0, 128, 0) 60%)',
+  ],
+  [
+    'content',
+    'content: conic-gradient(from 0.25turn, red 0deg, blue calc(180deg - 10deg))',
+    'conic-gradient(from 90deg, rgb(255, 0, 0) 0deg, rgb(0, 0, 255) 170deg)',
+  ],
   ['list-style-type', 'list-style-type: "x"', '"x"'],
   [
     'background',
@@ -6626,6 +6644,39 @@ function readsApart(
     )
     .map(([name, value]) => `${label}: ${name} ${got(name)}, not ${value}`);
 }
+
+test("an auto margin beside a float comes to all there is to its containing block's edge, the float and all", async () => {
+  // csswg-drafts#9174, WPT's auto-margins-used-values-with-floats
+  const boxes = ['margin:auto', 'margin-left:auto', 'margin-right:auto'];
+  const held = (id: string, style: string, side: string) =>
+    `<div style="display:flow-root;width:90px;${style}">` +
+    `<div style="float:${side};width:20px;height:40px"></div>` +
+    boxes
+      .map(
+        (margin, i) =>
+          `<div id="${id}${i}" style="display:flow-root;width:40px;height:10px;${margin}"></div>`,
+      )
+      .join('') +
+    '</div>';
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      held('r', '', 'right') +
+      held('t', 'direction:rtl', 'right') +
+      held('l', '', 'left') +
+      '<div id="n" style="width:40px;height:10px;margin:auto"></div>',
+  );
+  const el = view(node);
+  const sides = (id: string) => {
+    const style = el.computedStyle(findById(el.document, id)!)!;
+    return `${style['margin-left']} ${style['margin-right']}`;
+  };
+  const read = (id: string) => boxes.map((_, i) => sides(id + i));
+  assert.deepEqual(read('r'), ['15px 35px', '30px 0px', '0px 50px']);
+  assert.deepEqual(read('t'), ['15px 35px', '30px 0px', '0px 50px']);
+  assert.deepEqual(read('l'), ['35px 15px', '50px 0px', '0px 30px']);
+  const [left, right] = sides('n').split(' ');
+  assert.equal(left, right, 'and no float, no more');
+});
 
 test('the flex, alignment and other longhands read as Chromium reads them, a value a shorthand cannot read being refused whole', async () => {
   const { node } = await render(COMPUTED_READS_DOCUMENT, 800);

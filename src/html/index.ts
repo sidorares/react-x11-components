@@ -18,6 +18,7 @@
 import React from 'react';
 import type { ReactElement, ReactNode } from 'react';
 import {
+  canPlayMediaType,
   useDesktopSettings,
   useSystemAppearance,
   useTheme,
@@ -387,6 +388,8 @@ export type { CoreMediaOptions } from './core-media.js';
 export { gpuWebGL } from './webgl.js';
 export { dawnWebGPU } from './webgpu.js';
 export type { HtmlWebGPU } from './webgpu.js';
+export { onnxWebNN } from './onnx.js';
+export type { OnnxWebNNOptions } from './onnx.js';
 export type {
   HtmlWebNN,
   HtmlWebNNContext,
@@ -1338,7 +1341,7 @@ export interface HtmlHandle {
   showPicker(element: Element): boolean;
   /** Shut whatever control's picker is down: an auto popover or a dialog a
    *  page shows hides it. */
-  hidePickers?(): void;
+  hidePickers?(but?: Element): void;
   /** Give an element the focus, as Tab gives it: a control's widget, a
    *  link, a button, an element with a `tabindex`. False where it takes
    *  none. `visible`, where given, is whether its focus shows,
@@ -2240,6 +2243,10 @@ export function makeHtmlHandle(
     snapChanged: (element: Element | null, kind: 'change' | 'changing') =>
       nodeRef.current?.snapChanged(element, kind) ?? null,
     takeSnapsLaidOut: () => nodeRef.current?.takeSnapsLaidOut() ?? [],
+    playsMedia: () => {
+      const app = nodeRef.current?.app;
+      return !app || canPlayMediaType(app, 'video/mp4') !== false;
+    },
     textFragmentElement: () => nodeRef.current?.textFragmentElement() ?? null,
     textFragmentHidden: () => nodeRef.current?.textFragmentHidden() ?? null,
     textTarget: () => nodeRef.current?.textTarget() ?? null,
@@ -2314,6 +2321,13 @@ export function makeHtmlHandle(
     },
     textPointAt: (x: number, y: number) =>
       nodeRef.current?.textPointAt(x, y) ?? null,
+    viewNode: () => nodeRef.current,
+    startsFrom: (views) =>
+      nodeRef.current?.startsFrom(
+        views.flatMap(
+          (view) => (view as Partial<HandleInternals>).viewNode?.() ?? [],
+        ),
+      ),
     controlIndexAt: (element: Element, x: number, y: number) =>
       nodeRef.current?.interactive?.controlIndexAt(element, x, y) ??
       nodeRef.current?.fieldIndexAt(element, x, y) ??
@@ -2541,7 +2555,7 @@ export function makeHtmlHandle(
       nodeRef.current?.controlScroll(element) ?? null,
     showPicker: (element: Element) =>
       nodeRef.current?.interactive?.showPicker(element) ?? false,
-    hidePickers: () => nodeRef.current?.interactive?.hidePickers?.(),
+    hidePickers: (but) => nodeRef.current?.interactive?.hidePickers?.(but),
     pickFiles: (element: Element) =>
       nodeRef.current?.interactive?.pickFiles(element),
     download: (request: HtmlDownloadRequest) =>
@@ -2738,7 +2752,7 @@ function documentInteraction(
       live.current?.forms.scrollField(el, x, y) ?? false,
     controlScrolled: (el) => live.current?.forms.scrolled(el) ?? null,
     showPicker: (el) => live.current?.forms.showPicker(el) ?? false,
-    hidePickers: () => live.current?.forms.hidePickers(),
+    hidePickers: (but) => live.current?.forms.hidePickers(but),
     download: (request) => {
       const save = live.current?.onDownload;
       save?.(request);
@@ -3162,7 +3176,8 @@ function useDocumentEvents(
       forms.controlOf(reached) ??
       stops.elementOf(reached) ??
       node.focusedElement;
-    if (!target || !activatedBySpace(target)) return;
+    // and one a `keydown` listener disabled is activated no more
+    if (!target || !activatedBySpace(target) || isDisabled(target)) return;
     keyActive.current = true;
     // the element alone, as Chromium and Gecko have a key's activation
     node.setActive(target, true);

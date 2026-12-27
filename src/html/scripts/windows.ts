@@ -70,6 +70,8 @@ export interface WindowDeps {
   openInFrame(name: string, href: string | null, noopener: boolean): any;
   /** This window sent to `href`. */
   openHere(href: string, name: string): void;
+  /** This realm's document is the `about:blank` a window opened with. */
+  openedBlank(): void;
   /** The page's document was asked of what it has left to run: true while
    *  it unloads, when `window.open` answers null (HTML 7.2.2.1). */
   unloading(): boolean;
@@ -109,12 +111,14 @@ export interface WindowInternals {
   /** `document.open`, of this realm's document: a window's initial
    *  `about:blank` no longer (HTML 8.4.2, step 10). */
   opened(): void;
-  /** A link goes to a target that is no frame: whether that was seen to. */
+  /** A link goes to a target that is no frame, under the referrer policy of
+   *  its own it has: whether that was seen to. */
   follow(
     href: string,
     target: string,
     rel: string,
     userInitiated: boolean,
+    policy: string,
   ): boolean;
   /** Where this window's features put it, across or down. */
   screen(across: boolean): number;
@@ -551,7 +555,10 @@ export function installWindows(deps: WindowDeps): WindowInternals {
     screenTop = Number(top) || 0;
     if (typeof name === 'string') deps.setWindowName(name);
     isBlank = !!blank;
-    if (blank) baseline = new Set(Object.getOwnPropertyNames(G));
+    if (blank) {
+      baseline = new Set(Object.getOwnPropertyNames(G));
+      deps.openedBlank();
+    }
     return deps.windowName();
   });
   entry('__coopWatch', () => {
@@ -663,7 +670,7 @@ export function installWindows(deps: WindowDeps): WindowInternals {
       call('windowName', name);
     },
     blank: () => isBlank,
-    follow(href, target, rel, userInitiated) {
+    follow(href, target, rel, userInitiated, policy) {
       const keyword = target.toLowerCase();
       if (keyword === '_parent' || keyword === '_top') {
         const win = keyword === '_top' ? G.top : G.parent;
@@ -674,11 +681,11 @@ export function installWindows(deps: WindowDeps): WindowInternals {
       // a new window is made for it, which spends the window's activation,
       // as a popup does (HTML 7.3.1.7, "rules for choosing a navigable")
       if (keyword === '_blank') deps.consumeActivation();
-      if (call('windowFollow', href, target, rel) === true) return true;
+      if (call('windowFollow', href, target, rel, policy) === true) return true;
       // a link a script clicked has no point for the host to find it by, so
       // a new tab is asked for here
       if (userInitiated) return false;
-      call('windowTab', href, false, target);
+      call('windowTab', href, policy, target);
       return true;
     },
     screen: (across) => (across ? screenLeft : screenTop),

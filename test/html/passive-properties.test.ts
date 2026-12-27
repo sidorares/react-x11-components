@@ -312,6 +312,105 @@ test('baseline-shift runs as a length, and adds onto the one under it', async ()
   ]);
 });
 
+test('font-palette takes a palette-mix(), written short and computed', async () => {
+  // WPT's css-fonts/parsing/palette-mix-valid, -invalid and -computed
+  const cases: [string, string, string][] = [
+    [
+      'palette-mix(in oklab, 30% light, dark)',
+      'palette-mix(light 30%, dark 70%)',
+      '',
+    ],
+    [
+      'palette-mix(in xyz, light 50%, dark 50%)',
+      'palette-mix(in xyz-d65, light, dark)',
+      '',
+    ],
+    [
+      'PALETTE-MIX(in LCH shorter hue, Light, --Foo 10%)',
+      'palette-mix(in lch, light 90%, --Foo 10%)',
+      '',
+    ],
+    [
+      'palette-mix(in hsl longer hue, palette-mix(light 30%, normal) 20%, dark)',
+      'palette-mix(in hsl longer hue, palette-mix(light 30%, normal 70%) 20%, dark 80%)',
+      '',
+    ],
+    ['palette-mix(in srgb, dark 100%)', 'palette-mix(in srgb, dark)', ''],
+    ['palette-mix(in srgb, dark 50%)', 'palette-mix(in srgb, dark 50%)', ''],
+    [
+      'palette-mix(in srgb, dark 50%, light, --foo)',
+      'palette-mix(in srgb, dark 50%, light 25%, --foo 25%)',
+      '',
+    ],
+    [
+      'palette-mix(in srgb, light calc(50%), dark)',
+      'palette-mix(in srgb, light calc(50%), dark)',
+      'palette-mix(in srgb, light, dark)',
+    ],
+    [
+      'palette-mix(light calc(sign(1rem - 1px) * 10%), dark 40%)',
+      'palette-mix(light calc(10% * sign(-1px + 1rem)), dark 40%)',
+      'palette-mix(light 10%, dark 40%)',
+    ],
+    ['palette-mix(in oklab dark, light)', '', 'normal'],
+    ['palette-mix(in oklch shorter, dark, light)', '', 'normal'],
+    ['palette-mix(in srgb longer hue, dark, light)', '', 'normal'],
+    ['palette-mix(dark 150%, light)', '', 'normal'],
+    ['palette-mix(dark -10%)', '', 'normal'],
+    ['palette-mix(dark 60%, , light 40%)', '', 'normal'],
+    ['palette-mix(dark 60% light 40%)', '', 'normal'],
+    ['palette-mix(inherit, light)', '', 'normal'],
+  ];
+  const page = await scriptedPage(
+    `<div id="t"></div><script>
+      var t = document.getElementById('t');
+      console.log('out ' + JSON.stringify(${JSON.stringify(cases)}.map(function (c) {
+        t.style.fontPalette = '';
+        t.style.fontPalette = c[0];
+        return [c[0], t.style.fontPalette, getComputedStyle(t).fontPalette];
+      })));
+    </script>`,
+  );
+  assert.deepEqual(
+    JSON.parse(await page.until('out')),
+    cases.map(([value, kept, computed]) => [value, kept, computed || kept]),
+  );
+  page.result.unmount();
+});
+
+test('font-palette runs as a mix of its two ends, and adds nothing', async () => {
+  // WPT's css-fonts/animations/font-palette-interpolation
+  const page = await scriptedPage(
+    `<div id="p" style="font-palette: dark"><div id="t"></div></div><script>
+      var t = document.getElementById('t');
+      var run = function (from, to, at, composite) {
+        var a = t.animate({ fontPalette: [from, to] },
+          { duration: 1000, composite: composite || 'replace' });
+        a.pause();
+        a.currentTime = at;
+        var text = getComputedStyle(t).fontPalette;
+        a.cancel();
+        return text;
+      };
+      console.log('out ' + JSON.stringify([
+        run('light', 'dark', 0), run('light', 'dark', 300),
+        run('light', 'dark', 500), run('normal', 'inherit', 600),
+        run('--a', 'palette-mix(in srgb, dark 30%, --b)', 400),
+        run('light', 'light', 300), run('light', 'normal', 500, 'add')]));
+    </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    'light',
+    'palette-mix(light 70%, dark 30%)',
+    'palette-mix(light, dark)',
+    'palette-mix(normal 40%, dark 60%)',
+    'palette-mix(--a 60%, palette-mix(in srgb, dark 30%, --b 70%) 40%)',
+    'light',
+    'palette-mix(light, normal)',
+  ]);
+  page.result.unmount();
+});
+
 test("dynamic-range-limit runs as a mix of its two ends' shares of each keyword", async () => {
   // CSS Color HDR 1, 5.1: each keyword's share runs, and what it comes to
   // reads as a keyword with all of it or a mix of those with any (WPT's
