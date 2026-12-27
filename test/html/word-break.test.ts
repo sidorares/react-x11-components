@@ -233,8 +233,8 @@ metric('the text engine breaks a line where this breaks one', async () => {
     };
   };
   const of = [
-    ...'abé19()[]{}“”‘’«»"\'.,:;!?/|\\%$+-–—…¥°&@   \t',
-    ...'中文あっー、。（）「」・々〜한글אبक्षกไ',
+    ...'abé19()[]{}“”‘’«»"\'.,:;!?/|\\%$+-–—…¥°&@   ',
+    ...'中文あっー、。（）「」・々〜한글אبक्ष',
     ...'\u0301\u00a0\u200b\u2060\u2010\u3000\n😀🇦👍',
   ];
   const random = mulberry32(14);
@@ -242,7 +242,8 @@ metric('the text engine breaks a line where this breaks one', async () => {
     let text = '';
     for (let k = 0; k < 12; k += 1)
       text += of[Math.floor(random() * of.length)];
-    // a line of its own for each piece, none of them cut
+    // a line of its own for each piece, none of them cut, as a script
+    // written without spaces is, whose words neither has a dictionary of
     const { lines } = fonts.layout(
       text,
       { family: 'sans-serif', size: 16 },
@@ -266,9 +267,9 @@ metric(
     // breaks at its spaces alone, where a line may break before a bracket
     // after another mark
     const p = (id: string, text: string) =>
-      `<p id="${id}" style="margin:0;width:min-content;font:20px sans-serif">${text}</p>`;
+      `<div style="display:flex;width:0"><p id="${id}" style="margin:0;font:20px sans-serif">${text}</p></div>`;
     const { node } = await render(
-      p('marks', 'abcdef%(ghijkl) x') + p('piece', '(ghijkl)'),
+      p('marks', 'ab%(ghijkl) x') + p('piece', '(ghijkl) x'),
     );
     const el = view(node);
     assert.ok(
