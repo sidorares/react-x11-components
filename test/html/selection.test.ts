@@ -1276,6 +1276,36 @@ metric(
 );
 
 metric(
+  'Selection.modify to the left and the right goes by the letters as they are drawn, and past a line’s end on through the text',
+  async () => {
+    // it went by the block's direction: left was back in every block that
+    // runs left to right, its Hebrew too, and on in one that runs the other
+    // way, its English too (WPT's selection/bidi/modify-move-by-character)
+    const page = await scriptedPage(
+      '<div style="font: 16px/20px monospace">' +
+        '<p id="a">ab \u05d0\u05d1\u05d2 cd</p>' +
+        '<p id="b" dir="rtl">one</p><p id="c" dir="rtl">\u05d0\u05d1</p>' +
+        '</div><script>' +
+        'var s = getSelection(), r = [];' +
+        'function walk(id, from, way, times) {' +
+        ' s.collapse(document.getElementById(id).firstChild, from); var out = [];' +
+        ' while (times--) { s.modify("move", way, "character");' +
+        '  out.push((s.focusNode.parentNode.id === id ? "" : s.focusNode.parentNode.id) + s.focusOffset); }' +
+        ' r.push(out.join(" ")); }' +
+        'walk("a", 0, "right", 9); walk("a", 9, "left", 9);' +
+        'walk("b", 0, "right", 3); walk("b", 3, "left", 3);' +
+        'walk("c", 2, "right", 3); walk("c", 0, "left", 2);' +
+        'console.log("turned " + r.join(", "));' +
+        '</script>',
+    );
+    assert.strictEqual(
+      await page.until('turned'),
+      '1 2 3 5 4 6 7 8 9, 8 7 6 4 5 3 2 1 0, 1 2 3, 2 1 0, 1 0 b3, 1 2',
+    );
+  },
+);
+
+metric(
   'Selection.modify stops a word at the end of its block, puts a letter past a block at the next one, and a press or a move past the end of a wrapped line stays on it',
   async () => {
     // two blocks' texts meet with nothing between them, so `abc` and `def`

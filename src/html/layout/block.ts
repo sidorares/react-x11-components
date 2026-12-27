@@ -7096,6 +7096,11 @@ function columnsHeightOf(
 }
 
 function columnLimit(box: Box): number {
+  // a table cell's height is the least it is, and its `max-height` nothing
+  // (CSS 2.1, 17.5.3 and 10.7): its columns are as tall as what they hold,
+  // as every engine has them (WPT's css-multicol/table/multicol-table-cell-
+  // height-002, whose cell of no height had a hundred columns of a pixel)
+  if (box.kind === 'table-cell') return Infinity;
   // a flex or grid item stretched to a height it is given has columns that
   // tall, as one of a height of its own has (CSS Flexbox 9.8, definite
   // after stretching; WPT's css-multicol/multicol-fill-balance-029)
@@ -7397,7 +7402,7 @@ function whiteSpaceAlone(box: Box): boolean {
   );
 }
 
-function firstLineIn(box: Box): LineBox | null {
+export function firstLineIn(box: Box): LineBox | null {
   if (box.lines?.length) return box.lines[0];
   for (const child of box.children) {
     if (child.outOfFlow || child.isFloat) continue;
@@ -9465,8 +9470,17 @@ export function contentSizedWidth(
   // and the box its ratio's width of it. Not kept on the box, since it is
   // of `percentBase`.
   const edges = edgesOfContent(box, percentBase);
+  // and so is a `repeat()` of what fits in a percentage greatest width
+  const most = repeatsWithin(box, percentBase);
+  const apart = edges !== undefined || most !== null;
   const measure = (at: number): number => {
-    const measured = measureIntrinsicWidth(box, ctx, at, true, edges);
+    if (most !== null) GREATEST_ACROSS.set(box, most);
+    let measured: number;
+    try {
+      measured = measureIntrinsicWidth(box, ctx, at, true, edges);
+    } finally {
+      GREATEST_ACROSS.delete(box);
+    }
     if (edges === undefined) return measured;
     const across = box.horizontalExtra;
     resolveEdges(box, 0);
@@ -9477,7 +9491,7 @@ export function contentSizedWidth(
   // and a probe of the box at no width answered the probe's width
   const widest = given
     ? widestOf(box, ctx)
-    : edges !== undefined
+    : apart
       ? measure(Infinity)
       : box.intrinsicMaxContent >= 0
         ? box.intrinsicMaxContent
@@ -9490,7 +9504,7 @@ export function contentSizedWidth(
   let narrowest = box.intrinsicMinContent;
   if (size !== 'max-content') {
     if (given) narrowest = narrowestOf(box, ctx);
-    else if (edges !== undefined) narrowest = measure(MIN_CONTENT_PROBE);
+    else if (apart) narrowest = measure(MIN_CONTENT_PROBE);
     else if (narrowest < 0) {
       narrowest = box.intrinsicMinContent = measureIntrinsicWidth(
         box,
@@ -9517,6 +9531,27 @@ export function contentSizedWidth(
     max,
     Math.max(min, fitRoom(box, size, available, percentBase)),
   );
+}
+
+/** A grid's greatest width where that is a percentage, its border box's or
+ *  its content's as `box-sizing` has it, while its content's width is
+ *  measured for a containing block that has one (`contentSizedWidth`). */
+export const GREATEST_ACROSS = new WeakMap<Box, number>();
+
+/**
+ * What a percentage `max-width` comes to of the width around a grid whose
+ * columns are a `repeat()` of what fits, which counts them against it where
+ * the grid has no width of its own (CSS Grid 1, 7.2.3.2): `width:
+ * min-content; max-width: 50%` of 600px has three columns of 100px, and had
+ * one (WPT's grid-auto-repeat-max-size-002). Null for any other box, whose
+ * content is as wide whatever is around it.
+ */
+function repeatsWithin(box: Box, percentBase: number): number | null {
+  const { grid, gridColumns, maxWidth } = box.style;
+  if (!grid || !gridColumns?.repeat) return null;
+  if (maxWidth === 'none' || !isPct(maxWidth)) return null;
+  if (!Number.isFinite(percentBase)) return null;
+  return resolveOrNull(maxWidth, percentBase);
 }
 
 /** The height a box's content took its percentages of when its intrinsic

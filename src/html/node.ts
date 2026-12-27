@@ -116,8 +116,16 @@ import {
   withoutFragmentDirective,
 } from './text-fragments.js';
 import type { TextDirective } from './text-fragments.js';
-import { paragraphAt, wordAt, wordStep } from './text-units.js';
-import type { TextUnit } from './text-units.js';
+import {
+  besideAt,
+  edgeAt,
+  goesBack,
+  paragraphAt,
+  turnedLine,
+  wordAt,
+  wordStep,
+} from './text-units.js';
+import type { TextUnit, TurnedLine } from './text-units.js';
 import { compareDocumentPosition, findOne, textContent } from 'domutils';
 
 import { codePointAtOffset, codeUnitOffsets } from '../internal/text.js';
@@ -654,6 +662,7 @@ import {
   lineHeightOf,
   runFor,
   fontOf,
+  TURNS_RTL,
   uncutLine,
 } from './layout/inline.js';
 import type { DocumentRun, FontsLike } from './layout/inline.js';
@@ -2023,6 +2032,7 @@ export class HtmlViewNode extends Node {
     animates: (box) => !!box.el && !box.pseudo && this._timeline.isLive(box.el),
     animatesWithin: (box) => this._animatesWithin(box),
     stale: (box) => this._sprites?.takeStale(box) ?? null,
+    unfinished: (box) => this._sprites?.unfinished(box),
     context: (surface) =>
       this._sprites?.context(surface as SurfaceLike) ?? undefined,
     keep: (box, width, height, key, animated) =>
@@ -12681,6 +12691,11 @@ export class HtmlViewNode extends Node {
    *  core's index: null where nothing says, and -1 for a word or a block a
    *  click took whole. */
   private _selectingFrom: number | null = null;
+  /** The editing host the last press was in, which a drag from it stays in
+   *  (`_dragSelects`), as every engine keeps a selection in one. */
+  private _selectingIn: Element | null = null;
+  /** Where that press was, for a drag that comes back to it. */
+  private _hostCaret: { node: AnyNode; offset: number } | null = null;
   /** The word or the block a double or a triple click took, which a drag
    *  from it goes on by, whole words and blocks at a time. */
   private _clickedUnit: (TextUnit & { block: boolean }) | null = null;
@@ -12725,6 +12740,24 @@ export class HtmlViewNode extends Node {
     );
   }
 
+  /** The editing host a logical window point is in what is editable of. */
+  private _hostAt(x: number, y: number): Element | null {
+    let el = this._drawnAt(x, y);
+    if (!el || !isEditable(el)) return null;
+    while (!isEditingHost(el) && isElement(el.parent)) el = el.parent;
+    return isEditingHost(el) ? el : null;
+  }
+
+  /** The text of the editing host a drag began in. */
+  private _hostUnits(): TextUnit | null {
+    const host = this._selectingIn;
+    const tree = this._tree;
+    if (!host || !tree) return null;
+    const start = unitOfPoint(tree, host, 0);
+    const end = unitOfPoint(tree, host, host.children.length);
+    return { start, end: Math.max(start, end) };
+  }
+
   /** Which press of a double or a triple click one is. */
   private _countOf(ev: X11MouseEvent): number {
     return Math.max(1, (ev.detail || 1) - this.pressesBefore);
@@ -12735,21 +12768,23 @@ export class HtmlViewNode extends Node {
    *  letters up to white space, across blocks, and the whole document. */
   private _pressSelects(ev: X11MouseEvent): void {
     this._clickedUnit = null;
+    this._hostCaret = null;
+    this._selectingIn = this._hostAt(ev.x, ev.y);
     const caret = this._pressCaret;
     this._pressCaret = null;
+    const count = this._countOf(ev);
+    const counted = (detail: number): X11MouseEvent =>
+      Object.create(ev, { detail: { value: detail } }) as typeof ev;
     if (ev.shiftKey && this._selectionSurface()) {
-      super.defaultMouseDown?.(ev);
+      super.defaultMouseDown?.(counted(count));
       this._selectingFrom = this.selectionRange ? this._selectingFrom : null;
       this._pressCaret = this.selectionRange ? null : caret;
       return;
     }
     this._presses += 1;
-    const count = this._countOf(ev);
     const unit = count > 1 ? this._unitOf(ev, count > 2) : null;
     // told as one press, core's begins the drag, and the unit is set over it
-    super.defaultMouseDown?.(
-      Object.create(ev, { detail: { value: 1 } }) as typeof ev,
-    );
+    super.defaultMouseDown?.(counted(1));
     if (unit && unit.end > unit.start) {
       this._clickedUnit = { ...unit, block: count > 2 };
       this._selectUnits(unit.start, unit.end);
@@ -12760,7 +12795,14 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     if (!at || !tree || !this._selectionSurface()) return;
     this._selectingFrom = this._toPoints(this._selectable(at.units));
-    this._pressCaret = this._pointAtPlace(tree, at);
+    const point = this._pointAtPlace(tree, at);
+    // in an editing host the page has put its caret there itself, on a line
+    // with no text among them (`editForPress`)
+    if (this._selectingIn) {
+      this._hostCaret = point;
+      return;
+    }
+    this._pressCaret = point;
     this._pressCarets += 1;
     // a caret draws nothing, so no paint is coming that would have the page
     // told of it
@@ -12773,12 +12815,31 @@ export class HtmlViewNode extends Node {
   private _dragSelects(ev: X11MouseEvent): void {
     if (this._unselectableAt(ev.x, ev.y)) return;
     const from = this._clickedUnit;
+    const within = this._hostUnits();
     if (!from) {
-      super.defaultMouseDrag?.(ev);
+      if (within) {
+        const at = this._placeOf(ev);
+        const anchor = this._selectingFrom;
+        if (!at || anchor === null) return;
+        const to = Math.max(within.start, Math.min(at.units, within.end));
+        const self = this as unknown as DrawnNode;
+        this._selectionSurface()?.setSelection(
+          { node: self, index: anchor },
+          { node: self, index: this._toPoints(this._selectable(to)) },
+        );
+        if (this.selectionRange) {
+          this._pressCaret = this._hostCaret;
+          this._pressCarets += 1;
+        }
+      } else super.defaultMouseDrag?.(ev);
       return;
     }
     const to = this._unitOf(ev, from.block);
     if (!to) return;
+    if (within) {
+      to.start = Math.max(within.start, Math.min(to.start, within.end));
+      to.end = Math.max(within.start, Math.min(to.end, within.end));
+    }
     const back = to.start < from.start;
     const anchor = back ? from.end : from.start;
     this._selectUnits(anchor, back ? to.start : Math.max(from.end, to.end));
@@ -12968,7 +13029,7 @@ export class HtmlViewNode extends Node {
     const rtl =
       (direction === 'left' || direction === 'right') &&
       lineAt(tree.root, at, atEnd)?.box.style.direction === 'rtl';
-    const back =
+    let back =
       direction === 'backward' || direction === (rtl ? 'right' : 'left');
     const lowest = within ? unitOf(within, 0) : 0;
     const highest = within ? unitOf(within, sizeOf(within)) : text.length;
@@ -13027,6 +13088,39 @@ export class HtmlViewNode extends Node {
       else at += high(at) && low(at + 1) ? 2 : 1;
       return true;
     };
+    // to the left or the right on a line some of which reads right to left:
+    // by the line as it is drawn, and past its end on through the text
+    const turned =
+      direction === 'left' || direction === 'right'
+        ? this._turnedLineAt(tree, at, atEnd)
+        : null;
+    if (turned) {
+      const left = direction === 'left';
+      const was = this._edgeGoal;
+      const edge =
+        was?.node === node && was.offset === offset
+          ? was.edge
+          : edgeAt(turned, at);
+      back = goesBack(turned, edge, left);
+      end = !back;
+      if (granularity === 'character') {
+        // over both halves of a surrogate pair
+        let to = besideAt(turned, edge, left);
+        while (to && low(to.units) && high(to.units - 1)) {
+          to = besideAt(turned, to.edge, left);
+        }
+        if (to) {
+          at = to.units;
+          end = at >= turned.end;
+          keepIn();
+          const point = whole(pointInText(tree, at, end));
+          this._edgeGoal = point && { ...point, edge: to.edge };
+          return point;
+        }
+        at = back ? turned.start : turned.end;
+        atEnd = !back;
+      }
+    }
     if (granularity === 'character') {
       // from a block's last place to the next block's first, and back: the
       // two are one unit of the text, or a line break apart
@@ -13066,6 +13160,37 @@ export class HtmlViewNode extends Node {
    *  as an arrow key held down keeps its column: good while the caret is
    *  where that move left it. */
   private _lineGoal: { node: AnyNode; offset: number; x: number } | null = null;
+
+  /** The side of a line's letters the last move to the left or the right put
+   *  a caret at, which its place in the text does not say between letters
+   *  that read in different directions. */
+  private _edgeGoal: { node: AnyNode; offset: number; edge: number } | null =
+    null;
+
+  /** The line a place is on as it is drawn, or null where all of it reads
+   *  left to right. */
+  private _turnedLineAt(
+    tree: BoxTree,
+    at: number,
+    atEnd: boolean,
+  ): TurnedLine | null {
+    const on = lineAt(tree.root, at, atEnd);
+    if (!on) return null;
+    const paragraph = paragraphAt(tree, at, atEnd);
+    const { direction, unicodeBidi } = on.box.style;
+    if (
+      direction !== 'rtl' &&
+      !TURNS_RTL.test(tree.text.slice(paragraph.start, paragraph.end))
+    ) {
+      return null;
+    }
+    return turnedLine(
+      tree.text,
+      paragraph,
+      { start: on.line.textStart, end: on.line.textEnd },
+      unicodeBidi === 'plaintext' ? 'auto' : direction,
+    );
+  }
 
   // --- the caret ------------------------------------------------------------
   //
@@ -30087,7 +30212,7 @@ export class HtmlViewNode extends Node {
         undefined,
         undefined,
         animationClock,
-      )),
+      )).painting(),
     };
   }
 }
