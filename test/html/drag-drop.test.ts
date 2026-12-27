@@ -294,6 +294,34 @@ test('the pointer is the drag’s: a pointercancel, and no mouseup or click afte
   assert.ok(!shown.logs.includes('log: told click'), shown.logs.join('\n'));
 });
 
+test('the move that makes a press a drag is told before dragstart, with a capture the press took, and once where the page turns the drag down', async () => {
+  // WPT's pointerevent-drag-interaction
+  const watched = (more: string) =>
+    `<div id=a draggable=true>drag</div><div id=b>drop</div><script>
+      a.addEventListener('pointerdown', (e) => a.setPointerCapture(e.pointerId));
+      for (const type of ['gotpointercapture', 'pointermove', 'dragstart', 'pointercancel', 'lostpointercapture', 'pointerup'])
+        document.addEventListener(type, (e) => { if (e.buttons || type === 'pointerup') console.log('told', type, e.clientX > 0); }, true);
+      ${more}
+    </script>`;
+  const told = (shown: Shown) =>
+    shown.logs.map((l) => l.replace('log: told ', '')).join();
+  const dragged = await page(watched(''));
+  await dragged.drag('a', 'b');
+  assert.equal(
+    told(dragged),
+    'gotpointercapture true,pointermove true,dragstart true,pointercancel true,lostpointercapture true',
+  );
+  await cleanup();
+  const kept = await page(
+    watched("a.addEventListener('dragstart', (e) => e.preventDefault());"),
+  );
+  await kept.drag('a', 'b');
+  assert.equal(
+    told(kept),
+    'gotpointercapture true,pointermove true,dragstart true,pointermove true,pointerup true',
+  );
+});
+
 test('a file a page put in a drag lands as a File, and a kept dataTransfer reads nothing', async () => {
   const shown = await page(
     `<div id=a draggable=true>drag</div><div id=b>drop</div><script>

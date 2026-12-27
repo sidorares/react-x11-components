@@ -48,6 +48,7 @@ import {
 } from './frame-sizing.js';
 import { INTRINSIC_AUTO, REMEMBERING, forget } from './layout/remembered.js';
 import { rememberSize } from './layout/block.js';
+import type { ImageOutcome } from './parsed.js';
 import { connected as elementConnected, laidApart } from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
 import {
@@ -115,6 +116,16 @@ import {
   withoutFragmentDirective,
 } from './text-fragments.js';
 import type { TextDirective } from './text-fragments.js';
+import {
+  besideAt,
+  edgeAt,
+  goesBack,
+  paragraphAt,
+  turnedLine,
+  wordAt,
+  wordStep,
+} from './text-units.js';
+import type { TextUnit, TurnedLine } from './text-units.js';
 import { compareDocumentPosition, findOne, textContent } from 'domutils';
 
 import { codePointAtOffset, codeUnitOffsets } from '../internal/text.js';
@@ -234,7 +245,7 @@ import {
   svgStepsOf,
 } from './css/svg-properties.js';
 import type { SvgUnits } from './css/svg-properties.js';
-import { substitute } from './css/vars.js';
+import { hasVar } from './css/vars.js';
 import type { UsedBox } from './computed.js';
 import {
   Cascade,
@@ -475,6 +486,7 @@ import {
   VIEWPORT_STICKY,
   forgetSizesIn,
   isInlineLevel,
+  skipsItsContents,
   anchorsFoundIn,
   threeDParent,
   threeDRoot,
@@ -482,7 +494,12 @@ import {
   accumulated4,
   backHidden,
 } from './layout/block.js';
-import { containingParent, stripSize } from './layout/multicol.js';
+import {
+  containingParent,
+  REPEATED,
+  stripArea,
+  stripSize,
+} from './layout/multicol.js';
 import { subgridAxisOf } from './layout/css-grid.js';
 import { columnPartArea, columnPartPieces } from './layout/grid.js';
 import type { PlacedTransition } from './layout/block.js';
@@ -641,9 +658,11 @@ import {
   faceLineHeight,
   fadeRun,
   inlineDecoration,
+  isButton,
   lineHeightOf,
   runFor,
   fontOf,
+  TURNS_RTL,
   uncutLine,
 } from './layout/inline.js';
 import type { DocumentRun, FontsLike } from './layout/inline.js';
@@ -653,6 +672,7 @@ import {
   drawnBox,
   shapeSize,
   strokeBoxOf,
+  inClipElement,
   svgAnswer,
   svgElementAt,
   unrendered,
@@ -698,6 +718,7 @@ import {
   holds,
   holdsAbsolute,
   inClip,
+  drawnClipOf,
   inClipPath,
   inOverflowClip,
   intersectionClips,
@@ -861,7 +882,13 @@ import { CanvasText } from './canvas-text.js';
 import { WebFonts } from './fonts.js';
 import type { DeclaredFace, DocumentFontFace, FontMatch } from './fonts.js';
 import { encodingOf } from './encoding.js';
-import { corsKeyed, corsOfKey, resolveUrl, UrlResolver } from './url.js';
+import {
+  CORS_MARK,
+  corsKeyed,
+  corsOfKey,
+  resolveUrl,
+  UrlResolver,
+} from './url.js';
 import {
   EARLY_HINT_LINKS,
   LINK_HEADER_ATTRIBUTES,
@@ -1021,7 +1048,7 @@ export interface HtmlViewProps {
    *  what a page hears as the element's `load` or `error`. An image told
    *  of is watched, one in no document with the rest, and a host with no
    *  use for it leaves it out and pays for none of that. */
-  onImage?: (element: Element, outcome: 'load' | 'error') => void;
+  onImage?: (element: Element, outcome: ImageOutcome) => void;
   /** The pane that scrolls the element — the nearest scroll container
    *  around it, the host's — scrolled: noticed as the element paints, which
    *  a scroll that moves the document under the pane's viewport makes it
@@ -1229,7 +1256,7 @@ export interface DocumentInteraction {
   controlScrolled?(el: Element): { along: number; down: number } | null;
   showPicker(el: Element): boolean;
   /** Shut whatever control's picker is down (`Forms.hidePickers`). */
-  hidePickers?(): void;
+  hidePickers?(but?: Element): void;
   pickFiles(el: Element): void;
   setFiles(el: Element, files: readonly HtmlFile[]): void;
   download(request: HtmlDownloadRequest): boolean;
@@ -1713,10 +1740,18 @@ function containerSizer(
     // a box in a vertical flow's frame is laid out in the frame's axes,
     // which a quarter turn makes the page's other way round: a query's
     // `height` is the page's, its inline size in `vertical-rl`
-    if (tree.vertical && quarterTurnsOf(box) % 2) {
-      return { width: box.contentHeight, height: box.contentWidth };
+    const turned = tree.vertical && quarterTurnsOf(box) % 2 === 1;
+    const size: ContainerSize = turned
+      ? { width: box.contentHeight, height: box.contentWidth }
+      : { width: box.contentWidth, height: box.contentHeight };
+    const gutter = gutters.any ? GUTTERS.get(box) : undefined;
+    if (gutter?.comesX || gutter?.comesY) {
+      const across = gutter.comesY ? gutter.left + gutter.right : 0;
+      const down = gutter.comesX ? gutter.top + gutter.bottom : 0;
+      size.barsWidth = turned ? down : across;
+      size.barsHeight = turned ? across : down;
     }
-    return { width: box.contentWidth, height: box.contentHeight };
+    return size;
   };
 }
 
@@ -1735,6 +1770,9 @@ interface UserScroll {
   /** Where a scroll key's glide is going, in device pixels: what the next
    *  key on the way steps from, as a held key's repeats add up. */
   keyTo?: { x: number; y: number };
+  /** Whether it goes to a place, as a dragged thumb and the End key do, and
+   *  not a way: `scrolled` is not told of it (`_toPlace`). */
+  placed?: boolean;
 }
 
 /** How long the wheel rests on a snap container before it snaps: past the
@@ -2002,6 +2040,7 @@ export class HtmlViewNode extends Node {
     animates: (box) => !!box.el && !box.pseudo && this._timeline.isLive(box.el),
     animatesWithin: (box) => this._animatesWithin(box),
     stale: (box) => this._sprites?.takeStale(box) ?? null,
+    unfinished: (box) => this._sprites?.unfinished(box),
     context: (surface) =>
       this._sprites?.context(surface as SurfaceLike) ?? undefined,
     keep: (box, width, height, key, animated) =>
@@ -2030,14 +2069,22 @@ export class HtmlViewNode extends Node {
    * under an element that was `display: none` — which a starting style
    * stands for.
    */
+  private _beganWith: BoxTree['styles'] | 'nothing' | null = null;
   private readonly _previousStyle = (
     el: Element,
     pseudo: string,
   ): ComputedStyle | typeof UNRENDERED | null => {
     const tree = this._tree;
-    if (!tree) return UNRENDERED;
+    if (!tree) return this._shownBefore(el, pseudo);
+    // a container query answered from a layout styles an element again in
+    // the one update, which is one style change event: what it changes from
+    // is what the document drew before the update, and nothing where it
+    // drew none of it (WPT's container-queries/transition-scrollbars)
+    const began = this._beganWith;
+    if (began === 'nothing') return this._shownBefore(el, pseudo);
+    if (began && !began.has(el)) return UNRENDERED;
     // one new to the tree had no style before whatever the sheets did
-    const kept = tree.styles.get(el)?.style;
+    const kept = (began && pseudo === '' ? began : tree.styles).get(el)?.style;
     if (!kept) return UNRENDERED;
     // taken out of the document since it was styled (`_takenOut`)
     if (this._movedOut.get(el) === kept) return UNRENDERED;
@@ -2692,13 +2739,15 @@ export class HtmlViewNode extends Node {
     this._resources.imageDocument = (svg) => this._imageDocument(svg);
     this._images = new ImageSources({
       request: (url, element) => {
-        if (this._waitsLazily(element, url)) return;
+        const key = this._toAsk(element, url);
+        if (key === null) return;
         this._resources.request(
-          { url, kind: 'image', element },
+          { url: key, kind: 'image', element },
           false,
           this._waited.has(element) && 'lazily',
         );
       },
+      waits: (element, url) => this._waits(element, url),
       state: (url) => this._resources.state(url),
       sized: (url) => this._resources.imageSize(url) !== null,
     });
@@ -2713,6 +2762,26 @@ export class HtmlViewNode extends Node {
       },
       'sans-serif',
     );
+    this._webFonts.refuses = (url) => {
+      const policies = documentPolicies(
+        this._source.document,
+        this._props().headers,
+      );
+      return (
+        policies.length > 0 &&
+        !speculationAllowed(
+          policies,
+          {
+            url,
+            destination: 'font',
+            nonce: '',
+            integrity: '',
+            parserInserted: false,
+          },
+          this._urls.base ? originOf(this._urls.base) : '',
+        )
+      );
+    };
     // before the first scan: a document that runs scripts asks for nothing
     // in a `<noscript>`, from its first render on
     this._source.setScripting(this._props().scripting ?? false);
@@ -2729,6 +2798,47 @@ export class HtmlViewNode extends Node {
   /** How many views no window draws were made (`viewlessOf`): a test holds
    *  a page of frames nothing reads to none. */
   static viewlessMade = 0;
+
+  /** The views no window draws that a page's script read the document in
+   *  before this one was mounted, the first and the last (`startsFrom`). */
+  private _standIns: readonly HtmlViewNode[] = [];
+
+  /**
+   * The document was read before this view of it was mounted, in views no
+   * window draws (`viewlessOf`): what those reads computed is what a change
+   * since is a change from, so its transitions run from there (CSS
+   * Transitions 1, 3, the before-change style). Its first build, which would
+   * find each element new, asks them.
+   */
+  startsFrom(views: readonly HtmlViewNode[]): void {
+    if (!this._tree) this._standIns = views;
+  }
+
+  /** The style an element had in the views that stood in for this one, for
+   *  its first build: the first's that styled it, since what a later one
+   *  read may be the end of a transition none of them runs. None where the
+   *  sheets read otherwise since, as for a view of its own that sheets came
+   *  to (`_sheetsCame`). */
+  private _shownBefore(
+    el: Element,
+    pseudo: string,
+  ): ComputedStyle | typeof UNRENDERED | null {
+    const now = this._sheetsRead;
+    for (const view of this._standIns) {
+      const then = view._sheetsRead;
+      if (
+        !view._tree?.styles.has(el) ||
+        !now ||
+        !then ||
+        now.texts.length !== then.texts.length ||
+        now.texts.some((text, i) => text !== then.texts[i])
+      ) {
+        continue;
+      }
+      return view._previousStyle(el, pseudo);
+    }
+    return UNRENDERED;
+  }
 
   /**
    * A view of `document` that no window draws, for what a page's script
@@ -4237,7 +4347,12 @@ export class HtmlViewNode extends Node {
         without === url ? null : { document: doc, url, without };
     } else this._directiveUrl = null;
     const hash = url ? url.indexOf('#') : -1;
-    const given = url && hash >= 0 ? url.slice(0, hash) : url;
+    let given = url && hash >= 0 ? url.slice(0, hash) : url;
+    // where its script has moved it since the host said (`addressMoved`)
+    const now = this._movedTo;
+    if (now?.document === doc && now.from === this._props().baseUrl) {
+      given = now.url;
+    }
     const href = this._source.facts().base;
     // a query is in the document's encoding, `<base href>`'s as much as any
     const charset = this._props().charset;
@@ -4283,6 +4398,30 @@ export class HtmlViewNode extends Node {
       if (cascade?.targetSensitive) this._invalidate(Stale.Boxes);
     }
     this._noteTextDirectives(directive);
+  }
+
+  /** Where the document's own script moved its address to
+   *  (`addressMoved`), and the `baseUrl` prop it moved it from. */
+  private _movedTo: {
+    document: Document;
+    from: string | null | undefined;
+    url: string;
+  } | null = null;
+
+  /**
+   * The page's script moved the document's address (`history.pushState`),
+   * which is its base where no `<base>` says another (HTML 2.4.1), from then
+   * on: what the script puts in next is resolved against it, and a host that
+   * follows says so only once it has rendered. The `baseUrl` prop is the
+   * document's again when it changes.
+   */
+  addressMoved(url: string): void {
+    this._movedTo = {
+      document: this._source.document,
+      from: this._props().baseUrl,
+      url: url.split('#')[0],
+    };
+    this._updateBase();
   }
 
   /**
@@ -4537,6 +4676,12 @@ export class HtmlViewNode extends Node {
         }
       }
     }
+    // and what chooses its source keeps the base there is as it is met
+    for (const el of facts.pictures) {
+      if (!this._asked.has(el) && !this._choosesFrom.has(el)) {
+        this._noteChoosesFrom(el);
+      }
+    }
     // what the document's response preloads goes first, as it came before
     // anything the markup names (`_headerLinks`)
     for (const el of [...this._headerLinks(), ...facts.resources]) {
@@ -4563,11 +4708,12 @@ export class HtmlViewNode extends Node {
       }
       // what a `<link rel=preload>` fetches is nobody's yet: its arrival
       // changes nothing, until a sheet's link or an image asks for it too
+      const key = tag === 'img' ? this._toAsk(el, url) : url;
       if (tag === 'use') this._askUse(el, url);
-      else if (tag !== 'img' || !this._waitsLazily(el, url)) {
+      else if (key !== null) {
         this._resources.request(
           {
-            url,
+            url: key,
             kind:
               tag === 'link' && preload !== 'image' ? 'stylesheet' : 'image',
             element: el,
@@ -4860,7 +5006,7 @@ export class HtmlViewNode extends Node {
   private _imagesOwed = new Set<Element>();
   /** What the next microtask tells: one outcome an element, and none for
    *  one that asked for something else since. */
-  private _imageTells = new Map<Element, 'load' | 'error'>();
+  private _imageTells = new Map<Element, ImageOutcome>();
   /** The images a page's script changed, which the end of its task asks
    *  for (`_askDue`). */
   private _imagesDue = new Set<Element>();
@@ -4873,18 +5019,28 @@ export class HtmlViewNode extends Node {
    */
   askImage(el: Element): void {
     if (!this._props().onImage) return;
+    // what it asks for from here on is a request of its own, against the
+    // document's base as it is now (`_toAsk`)
+    this._asked.delete(el);
+    this._images.mutated(el);
     const chooses = choosesSource(el);
     if (chooses && inDocument(el, this._source.document)) {
       // `_update` chooses for it now, whatever it was due out of the document
       this._imagesDue.delete(el);
       this._imagesOwed.add(el);
+      this._choosesFrom.delete(el);
+      void Promise.resolve().then(() => {
+        this._images.settle(el);
+        if (!this._asked.has(el)) this._noteChoosesFrom(el);
+      });
       return;
     }
-    // what the store has is there as it is asked for, and no src is no image
+    // what the store has is there as it is asked for
     if (!chooses) {
       const url = imageUrlOf(el);
-      const state = url ? this._resources.state(url) : 'failed';
-      if (state === 'ready' || state === 'failed') {
+      const state = url ? this._resources.state(url) : null;
+      if (state === 'ready' || (state === 'failed' && !loadsLazily(el))) {
+        this._toAsk(el, url!);
         this._watchImage(el, true);
         return;
       }
@@ -4893,6 +5049,19 @@ export class HtmlViewNode extends Node {
       void Promise.resolve().then(() => this._askDue());
     }
     this._imagesDue.add(el);
+  }
+
+  /** An `<img>`'s `loading` was set or taken away: one that waited and is
+   *  lazy no more asks for what it waited with (HTML 2.5.7, its attribute
+   *  change steps), whether or not it is in the document. */
+  imageLoadingChanged(el: Element): void {
+    if (!this._asked.get(el)?.waits || loadsLazily(el)) return;
+    void Promise.resolve().then(() => {
+      const asked = this._asked.get(el);
+      if (asked?.waits && !loadsLazily(el) && !this.destroyed) {
+        this._resumeImage(el, asked);
+      }
+    });
   }
 
   /**
@@ -4913,13 +5082,20 @@ export class HtmlViewNode extends Node {
             this._laidOutWidth > 0 ? this._laidOutWidth : this._width,
             this._viewportHeight(),
           ),
+          !elementConnected(el),
         );
+        if (!elementConnected(el) && !this._apartNoted.has(el)) {
+          this._apartNoted.add(el);
+          this._apart.add(new WeakRef(el));
+        }
       } else {
         const url = imageUrlOf(el);
-        if (url && tagOf(el) === 'use') this._askUse(el, url);
-        else if (url && !this._waitsLazily(el, url)) {
+        const use = tagOf(el) === 'use';
+        const key = url && !use ? this._toAsk(el, url) : null;
+        if (url && use) this._askUse(el, url);
+        else if (key !== null) {
           this._resources.request(
-            { url, kind: 'image', element: el },
+            { url: key, kind: 'image', element: el },
             false,
             true,
           );
@@ -4933,10 +5109,92 @@ export class HtmlViewNode extends Node {
   //
   // HTML's lazy loading (2.5.7): an `<img loading="lazy">` in a document
   // whose scripts run is asked for once it comes near the viewport, and
-  // holds no `load`. Nothing is kept of which images wait: one waits for as
-  // long as what it shows has not been asked for, by it or by anything else
-  // (`_waitsLazily`). An element with no box is near nothing, so one under
-  // `display: none`, or in no document at all, waits until it has one.
+  // holds no `load`. Each waits by itself (`_asked`): its request is set up
+  // as its source is chosen, and is unavailable until it is made, whatever
+  // another element has loaded of the same URL since (whatwg/html#10671).
+  // An element with no box is near nothing, so one under `display: none`,
+  // or in no document at all, waits until it has one.
+
+  /**
+   * What each `<img>` asked for last, or waits to: the URL as it is
+   * written, and where the store keeps it, resolved against the base the
+   * document had then, which the request keeps whatever a `<base>` or a
+   * `pushState` says after (HTML 4.8.4.3.4). `waits` while a lazy one is
+   * not near the viewport. Only where a page's scripts run.
+   */
+  private _asked = new WeakMap<
+    Element,
+    { url: string; key: string; waits: boolean }
+  >();
+
+  /**
+   * The base each image that chooses its source is to resolve its first
+   * choice against: the document's as HTML would have chosen, at the end of
+   * the task that put it in, where `_update` chooses once there is a viewport
+   * to choose for. A script may have moved the `<base>` in between.
+   */
+  private _choosesFrom = new WeakMap<Element, string>();
+
+  private _noteChoosesFrom(el: Element): void {
+    const base = this._urls.base;
+    if (base && (this._props().scripting ?? false)) {
+      this._choosesFrom.set(el, base);
+    }
+  }
+
+  /** Where the store keeps the first URL an element chose, resolved against
+   *  the base it was met under, or as it resolves now. */
+  private _firstKey(el: Element, url: string): string {
+    const base = this._choosesFrom.get(el);
+    this._choosesFrom.delete(el);
+    if (!base || base === this._urls.base) return this._resources.keyOf(url);
+    const mark = url.indexOf(CORS_MARK);
+    const end = mark < 0 ? url.length : mark;
+    return (
+      resolveUrl(url.slice(0, end), base, this._urls.encoding) + url.slice(end)
+    );
+  }
+
+  /** Whether an image waits for `url` still, its request not made. */
+  private _waits(el: Element, url: string): boolean {
+    const asked = this._asked.get(el);
+    return asked?.waits === true && asked.url === url;
+  }
+
+  /** Where the store keeps `url` for an element: as it asked for it, or as
+   *  it resolves now. */
+  private _keptAt(el: Element, url: string): string {
+    const asked = this._asked.get(el);
+    return asked?.url === url ? asked.key : url;
+  }
+
+  /** What an `<img>` shows once it is in: its source or the one it chose,
+   *  where it is kept, and undefined for one that has none or waits. */
+  private _requestOf(el: Element): string | undefined {
+    const url = choosesSource(el)
+      ? this._images.chosen(el)?.url
+      : imageUrlOf(el);
+    return url && !this._waits(el, url) ? this._keptAt(el, url) : undefined;
+  }
+
+  /** A lazy image's request made, by the viewport or by `loading` turned
+   *  eager: told at once where another element has brought it in since. */
+  private _resumeImage(
+    el: Element,
+    asked: { url: string; key: string; waits: boolean },
+  ): void {
+    asked.waits = false;
+    const here = this._resources.state(asked.key);
+    if (this._props().onImage) this._watchImage(el, true);
+    this._resources.request(
+      { url: asked.key, kind: 'image', element: el },
+      false,
+      'lazily',
+    );
+    if (here !== null && here !== 'failed') {
+      this._imageArrived(here === 'ready', this._resources.keyOf(asked.key));
+    }
+  }
 
   /** Whether an image may wait in the document as it is: some did the last
    *  time anything asked, so a paint asks again (`_askNear`). */
@@ -4950,20 +5208,40 @@ export class HtmlViewNode extends Node {
   private _lazySeen: { rect: Rect; geometry: number } | null = null;
 
   /**
-   * Whether an `<img>`'s image waits to be near the viewport: HTML's "will
-   * lazy load element steps", which are false where scripting is disabled,
-   * since a server could read a reader's way down a document from what it
-   * was asked for and when. Not where the URL is in the store, as it is in
-   * HTML's list of available images, and asked for by another element: it
-   * is shown as it arrives.
+   * Where to ask for an `<img>`'s image, or null where it waits to be near
+   * the viewport: HTML's "will lazy load element steps", which are false
+   * where scripting is disabled, since a server could read a reader's way
+   * down a document from what it was asked for and when. Not where the image
+   * is in as it is chosen, HTML's list of available images: that shows at
+   * once.
    */
-  private _waitsLazily(el: Element, url: string): boolean {
-    if (!(this._props().scripting ?? false) || !loadsLazily(el)) return false;
-    if (this._resources.state(url) !== null) return false;
-    this._resources.expect(url);
+  private _toAsk(el: Element, url: string): string | null {
+    if (!(this._props().scripting ?? false)) return url;
+    let asked = this._asked.get(el);
+    if (asked?.url !== url) {
+      asked = {
+        url,
+        // with no base there is nothing to keep it by: the host's to resolve
+        key: this._urls.base ? this._firstKey(el, url) : url,
+        waits: this._resources.state(url) !== 'ready',
+      };
+      this._asked.set(el, asked);
+    }
+    if (!asked.waits) return asked.key;
+    // made eager since it began to wait: resumed by itself, which tells what
+    // it comes to (`imageLoadingChanged`)
+    if (!loadsLazily(el)) {
+      if (this._waited.has(el)) {
+        this.imageLoadingChanged(el);
+        return null;
+      }
+      asked.waits = false;
+      return asked.key;
+    }
+    this._resources.expect(asked.key);
     this._waited.add(el);
     this._lazyWaits = true;
-    return true;
+    return null;
   }
 
   /**
@@ -5001,14 +5279,14 @@ export class HtmlViewNode extends Node {
     // what a `<foreignObject>` holds is in a tree of its own, laid out
     // against the object, and drawn as the drawing is reached
     const foreign = tree.foreign && foreignImages(tree.foreign);
-    const near: { el: Element; url: string; away: number }[] = [];
+    const near: { el: Element; away: number }[] = [];
     let waits = false;
     const ask = (el: Element): void => {
-      if (!loadsLazily(el)) return;
+      if (!this._asked.get(el)?.waits) return;
       const url = choosesSource(el)
         ? this._images.chosen(el)?.url
         : imageUrlOf(el);
-      if (!url || this._resources.state(url) !== null) return;
+      if (!url || !this._waits(el, url)) return;
       const box = boxes.get(el);
       const away = box
         ? this._lazyAway(tree, box, seen, shift)
@@ -5016,7 +5294,7 @@ export class HtmlViewNode extends Node {
           ? 0
           : null;
       if (away === null) waits = true;
-      else near.push({ el, url, away });
+      else near.push({ el, away });
     };
     for (const el of facts.resources) ask(el);
     for (const el of facts.pictures) ask(el);
@@ -5027,13 +5305,9 @@ export class HtmlViewNode extends Node {
     const doc = this._source.document;
     void Promise.resolve().then(() => {
       if (this._source.document !== doc || this.destroyed) return;
-      for (const { el, url } of near) {
-        if (this._props().onImage) this._watchImage(el);
-        this._resources.request(
-          { url, kind: 'image', element: el },
-          false,
-          'lazily',
-        );
+      for (const { el } of near) {
+        const asked = this._asked.get(el);
+        if (asked?.waits) this._resumeImage(el, asked);
       }
     });
   }
@@ -5147,7 +5421,7 @@ export class HtmlViewNode extends Node {
     const chosen = chooses ? this._images.chosen(el) : null;
     if (chosen === undefined) return;
     const url = chooses ? chosen?.url : imageUrlOf(el);
-    const key = url ? this._resources.keyOf(url) : '';
+    const key = url ? this._resources.keyOf(this._keptAt(el, url)) : '';
     const was = this._imageKeys.get(el);
     if (was === key && !again) return;
     const doc = this._source.document;
@@ -5176,25 +5450,23 @@ export class HtmlViewNode extends Node {
       // engine: an empty `srcset`, or a `<picture>` with nothing to offer,
       // is told nothing, which HTML's "uses srcset or picture" would tell
       // — and a `<use>` of its own document fetches nothing
-      if (
-        tagOf(el) === 'use'
-          ? false
-          : isSvgImage(el)
-            ? (el.attribs.href ?? el.attribs['xlink:href']) !== undefined
-            : attr(el, 'src') !== undefined
-      ) {
-        this._tellImage(el, 'error');
-      }
+      if (tagOf(el) === 'use') return;
+      const named = isSvgImage(el)
+        ? (el.attribs.href ?? el.attribs['xlink:href']) !== undefined
+        : attr(el, 'src') !== undefined;
+      this._tellImage(el, named ? 'error' : 'none');
       return;
     }
     if (tagOf(el) === 'use' && /^data:/i.test(url)) {
       this._tellImage(el, 'error');
       return;
     }
-    const state = this._resources.state(url);
+    // one that waits is told nothing of what another's request came to
+    if (this._waits(el, url)) return;
+    const state = this._resources.state(key);
     if (state === 'ready' || state === 'failed') {
       this._imageShown.set(el, key);
-      this._tellImage(el, this._imageOutcome(el, url));
+      this._tellImage(el, this._imageOutcome(el, key));
       return;
     }
     const waiting = this._imagesWaiting.get(key);
@@ -5229,7 +5501,7 @@ export class HtmlViewNode extends Node {
   /** Tell what an image came to, as a task of its own: never inside the
    *  script that asked, and before the document's `load`, which `_lifecycle`
    *  tells a microtask after the one that settled it. */
-  private _tellImage(el: Element, outcome: 'load' | 'error'): void {
+  private _tellImage(el: Element, outcome: ImageOutcome): void {
     // a drawing a page's canvas may draw is a raster first, which its
     // `load` waits for (`_svgRaster`)
     if (outcome === 'load' && tagOf(el) !== 'use') {
@@ -5248,7 +5520,7 @@ export class HtmlViewNode extends Node {
    *  the parse waits at a script, once that script has run: the handler it
    *  sets on what the parser made just before it hears, as in a browser,
    *  whose parser reaches the script before any task of the fetch's. */
-  private _tellAfterScript(el: Element, outcome: 'load' | 'error'): void {
+  private _tellAfterScript(el: Element, outcome: ImageOutcome): void {
     const owed = this._imageTells.size > 0;
     this._imageTells.set(el, outcome);
     if (owed) return;
@@ -5292,7 +5564,9 @@ export class HtmlViewNode extends Node {
   /**
    * What a page reads of an `<img>`: whether its image has come to
    * something (`complete`), its size in CSS pixels at the density it was
-   * chosen at, 0 until that is known and for one that failed, and the URL
+   * chosen at, 0 until that is known and for one that failed — as it is
+   * drawn, and its natural one, turned as its EXIF says whatever its
+   * `image-orientation` does (HTML 4.8.4.3.15) — and the URL
    * it has shown (`_imageShown`). A broken image is complete, and shows
    * nothing (`available`). And where what it shows came from, which a canvas
    * it is drawn on is tainted by (`ResourceStore.response`).
@@ -5302,26 +5576,33 @@ export class HtmlViewNode extends Node {
     available: boolean;
     width: number;
     height: number;
+    naturalWidth: number;
+    naturalHeight: number;
     src: string;
     response: ImageResponse | null;
   } {
     const chooses = choosesSource(el);
     const chosen = chooses ? this._images.chosen(el) : null;
-    const url = chooses ? chosen?.url : imageUrlOf(el);
+    const named = chooses ? chosen?.url : imageUrlOf(el);
+    const url = this._requestOf(el);
     const state = url ? this._resources.state(url) : null;
     const available =
       !!url && state === 'ready' && !!this._resources.image(url);
     const size = available
       ? defaultSized(this._imageSize(el))
       : this._imageSize(el);
+    const turned = this._imageSize(el, null);
+    const natural = available ? defaultSized(turned) : turned;
     return {
       complete:
         !this._imagesOwed.has(el) &&
         chosen !== undefined &&
-        (!url || state === 'ready' || state === 'failed'),
+        (!named || state === 'ready' || state === 'failed'),
       available,
       width: Math.floor(size?.width ?? 0),
       height: Math.floor(size?.height ?? 0),
+      naturalWidth: Math.floor(natural?.width ?? 0),
+      naturalHeight: Math.floor(natural?.height ?? 0),
       // where it is kept, less the CORS mode it was asked in (`corsKeyed`)
       src: corsOfKey(this._imageShown.get(el) ?? '').url,
       response: url ? this._resources.response(url) : null,
@@ -5339,13 +5620,18 @@ export class HtmlViewNode extends Node {
    * made, as Chrome has it: HTML sets its URL all the same.
    */
   imageSelected(el: Element): string {
-    const keyed = (url: string | null | undefined): string =>
-      !url ||
-      ((this._props().scripting ?? false) &&
-        loadsLazily(el) &&
-        this._resources.state(url) === null)
+    const keyed = (url: string | null | undefined): string => {
+      if (!url) return '';
+      const waits =
+        this._asked.get(el)?.url === url
+          ? this._waits(el, url)
+          : (this._props().scripting ?? false) &&
+            loadsLazily(el) &&
+            this._resources.state(url) !== 'ready';
+      return waits
         ? ''
-        : corsOfKey(this._resources.keyOf(url)).url;
+        : corsOfKey(this._resources.keyOf(this._keptAt(el, url))).url;
+    };
     if (!choosesSource(el)) return keyed(imageUrlOf(el));
     const owed = this._imagesOwed.has(el) || this._imagesDue.has(el);
     const chosen = owed ? undefined : this._images.chosen(el);
@@ -5371,9 +5657,7 @@ export class HtmlViewNode extends Node {
     data: Uint8Array | Uint8ClampedArray;
     space?: 'display-p3';
   } | null {
-    const url = choosesSource(el)
-      ? this._images.chosen(el)?.url
-      : imageUrlOf(el);
+    const url = this._requestOf(el);
     // as its file stores it where the element says `image-orientation:
     // none`, which a canvas draws it by as Blink does (csswg-drafts#4666;
     // WPT's image-orientation-none-cross-origin-canvas)
@@ -5439,9 +5723,7 @@ export class HtmlViewNode extends Node {
     if (!this._canvasSeen && !this._holdsCanvas() && this._drawnHere(el)) {
       return null;
     }
-    const url = choosesSource(el)
-      ? this._images.chosen(el)?.url
-      : imageUrlOf(el);
+    const url = this._requestOf(el);
     if (!url) return null;
     const have = this._svgRasters.get(url);
     if (have !== undefined) return have instanceof Promise ? have : null;
@@ -5991,7 +6273,7 @@ export class HtmlViewNode extends Node {
    */
   private _sizePending(el: Element): boolean {
     if (choosesSource(el)) return this._images.sizePending(el);
-    const url = imageUrlOf(el) ?? '';
+    const url = this._requestOf(el) ?? '';
     return (
       this._resources.state(url) === 'pending' &&
       !this._resources.imageSize(url)
@@ -8210,6 +8492,11 @@ export class HtmlViewNode extends Node {
     /** The elements the last pass's container queries answered otherwise
      *  for (`DESCENDING_PASSES`). */
     let lastQueried: Set<Element> | null = null;
+    /** How many times they have, and what the document was styled as before
+     *  the first of the builds (`_previousStyle`). */
+    let requeried = 0;
+    this._beganWith = null;
+    let began: BoxTree['styles'] | 'nothing' | null = null;
     for (let pass = 0; ; pass += 1) {
       builtApart = pass === 0 && !!carried?.builtApart;
       if (pass === 0 && carried) wasLaidAt = carried.wasLaidAt;
@@ -8336,8 +8623,14 @@ export class HtmlViewNode extends Node {
           // and one that keeps styles ends the transitions of the elements
           // it left out, taken out of the document
           if (kept) timeline?.endOutside(tree.styles, skipped);
+          tree.inClip = this._inClip;
           return tree;
         };
+        // a build of subtrees changes the styles it is handed where they are
+        if (!this._tree) began ??= 'nothing';
+        else if (cascade.queriesContainers || cascade.readsContainers) {
+          began ??= new Map(this._tree.styles);
+        }
         this._lastMade = null;
         this._stylesMoved();
         this._tree = build(true);
@@ -8473,7 +8766,10 @@ export class HtmlViewNode extends Node {
         // and its scrollbars, where they take room: what the viewport's
         // always take is out of its units, so a document that uses one is
         // styled again where that moves, which its own styles decide
-        this._tree.classicBars = this._classicBars(lastQueried !== null);
+        // (a bar the first layout showed may have come of a container that
+        // had no size yet, and is not one to keep: what is sized by it was
+        // the viewport's size)
+        this._tree.classicBars = this._classicBars(requeried > 1);
         const room = viewportReserve(this._tree);
         if (
           room.width !== this._reserved.width ||
@@ -8638,6 +8934,10 @@ export class HtmlViewNode extends Node {
         queried = null;
       }
       lastQueried = queried && new Set(queried);
+      if (queried) {
+        requeried += 1;
+        this._beganWith = began;
+      }
       // and the `content-visibility: auto` elements laid out for the first
       // time, whose relevance to the user is decided from where they came
       // to and laid out again: in the same layout, before anything reads it
@@ -8673,6 +8973,7 @@ export class HtmlViewNode extends Node {
       tails = null;
       parsed = false;
     }
+    this._beganWith = null;
     this._stale = Stale.Nothing;
     this._keepAnchors();
     if (!this._partial && !this._questioned) this._settleClamped();
@@ -9811,6 +10112,7 @@ export class HtmlViewNode extends Node {
    * or null where nothing was chosen again.
    */
   private _choose(target: number, viewport: number): SourceChanges | null {
+    this._chooseApart(target, viewport);
     const facts = this._source.facts();
     if (!facts.pictures.length) return null;
     const s = this._scale;
@@ -9825,6 +10127,30 @@ export class HtmlViewNode extends Node {
       facts.pictures,
       this._sourceEnv(target, viewport),
     );
+  }
+
+  /** The images in no document that chose their source (`_askDue`), each
+   *  held for no longer than the page holds it. */
+  private _apart = new Set<WeakRef<Element>>();
+  private _apartNoted = new WeakSet<Element>();
+
+  /** Choose again for the images in no document, which react to a change of
+   *  the viewport or the scheme as every `<img>` does (HTML 4.8.4.3.13,
+   *  "reacting to environment changes"). One that is in a document since is
+   *  the document's to choose for. */
+  private _chooseApart(target: number, viewport: number): void {
+    if (!this._apart.size) return;
+    const env = this._sourceEnv(target, viewport);
+    for (const ref of this._apart) {
+      const el = ref.deref();
+      if (!el || elementConnected(el) || !choosesSource(el)) {
+        this._apart.delete(ref);
+        if (el) this._apartNoted.delete(el);
+        continue;
+      }
+      const { shown } = this._images.choose([el], env, true);
+      if (shown.length && this._props().onImage) this._watchImage(el);
+    }
   }
 
   /** What a source is chosen in, at `target` and `viewport`, in device
@@ -10006,7 +10332,10 @@ export class HtmlViewNode extends Node {
   /** Where an image element's image is: what an `<img>` that chooses its
    *  source shows of it (`_choose`), or what the element names. */
   private _imageUrl(el: Element): string | undefined {
-    return choosesSource(el) ? this._images.shown(el)?.url : imageUrlOf(el);
+    const url = choosesSource(el)
+      ? this._images.shown(el)?.url
+      : imageUrlOf(el);
+    return url && !this._waits(el, url) ? this._keptAt(el, url) : undefined;
   }
 
   /** Whether an `<img>`'s image could not be had: what it shows was asked
@@ -10027,11 +10356,12 @@ export class HtmlViewNode extends Node {
   private _imageSize(
     el: Element,
     /** The element's style, where it is being built and the tree has none
-     *  for it yet. */
-    style?: ComputedStyle,
+     *  for it yet; null for the size whatever its style says. */
+    style?: ComputedStyle | null,
   ): IntrinsicSize | null {
     // as its file stores it, under `image-orientation: none`
-    const own = style ?? this._tree?.styles.get(el)?.style;
+    const own =
+      style === null ? null : (style ?? this._tree?.styles.get(el)?.style);
     const stored = !!own && storedAsWritten(own);
     if (!choosesSource(el)) {
       // the drawing a script may have changed since its image was read
@@ -10040,11 +10370,12 @@ export class HtmlViewNode extends Node {
           ? this._props().framed?.(el)?.root
           : null;
       if (root) return svgIntrinsics(root);
-      return this._resources.imageSize(imageUrlOf(el) ?? '', stored);
     }
+    const url = this._imageUrl(el) ?? '';
+    const size = this._resources.imageSize(url, stored);
+    if (!size || !choosesSource(el)) return size;
     const shown = this._images.shown(el);
-    const size = shown && this._resources.imageSize(shown.url, stored);
-    return shown && size ? atDensity(size, shown.density) : null;
+    return shown && atDensity(size, shown.density);
   }
 
   /** What a range's thumb and track and a file input's button are styled as
@@ -12074,6 +12405,12 @@ export class HtmlViewNode extends Node {
     ) {
       this._caretMoved();
     }
+    if (
+      next.scrollbars !== prev.scrollbars ||
+      (next.viewportBars ?? true) !== (prev.viewportBars ?? true)
+    ) {
+      this._invalidate(Stale.Layout);
+    }
     if (next.watchStops !== prev.watchStops) {
       // the rectangles watched from now on are the ones as they stand
       this._watchedRects = new Map(
@@ -12240,18 +12577,18 @@ export class HtmlViewNode extends Node {
     this._followLifted();
     // Core's contract: a device-pixel point, the same space the two rect
     // accessors below answer in.
-    const at = this._unitsAt(x - this.abs.x, y - this.abs.y);
+    const at = this._placeAt(x - this.abs.x, y - this.abs.y);
     if (at === null) return 0;
-    return this._toPoints(this._selectable(at));
+    return this._toPoints(this._selectable(at.units));
   }
 
-  /** The place in the text, in code units, a point of the document's
-   *  device pixels is nearest — `textIndexAt`'s. */
-  private _unitsAt(
+  /** The place in the text a point of the document's device pixels is
+   *  nearest — `textIndexAt`'s. */
+  private _placeAt(
     x: number,
     y: number,
     origin: { x: number; y: number } = this.abs,
-  ): number | null {
+  ): TextPlace | null {
     const tree = this._tree;
     if (!tree) return null;
     const local = { x, y };
@@ -12278,9 +12615,9 @@ export class HtmlViewNode extends Node {
       undefined,
       this._fonts(),
     );
-    let at: number | null;
+    let at: TextPlace | null;
     if (hit.text) {
-      at = textOffsetAt(hit.text, hit.x, hit.y);
+      at = textPlaceAt(hit.text, hit.x, hit.y);
     } else {
       const box = hit.box ?? tree.root;
       const frame = { box, x: hit.x, y: hit.y, atViewport: hit.atViewport };
@@ -12288,7 +12625,10 @@ export class HtmlViewNode extends Node {
       at =
         nearestText(frame, shift, boxes, true) ??
         nearestText(frame, shift, boxes);
-      if (at === null && box !== tree.root) at = textBefore(box);
+      if (at === null && box !== tree.root) {
+        const units = textBefore(box);
+        at = units === null ? null : { units, end: false, on: units };
+      }
     }
     return at;
   }
@@ -12306,34 +12646,21 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     const origin = this._scrolledOrigin();
     const local = this._toDocument(x, y, origin);
-    const at = tree && this._unitsAt(local.x, local.y, origin);
-    return tree && at !== null ? this._pointAtUnit(tree, at, local.y) : null;
+    const at = tree && this._placeAt(local.x, local.y, origin);
+    return tree && at ? this._pointAtPlace(tree, at) : null;
   }
 
-  /** The boundary point of the place in the text a point at `y` is nearest:
-   *  where one line ends and the next starts there, a wrapped line's or two
-   *  blocks', the end of the first where the point is on that one, and on an
-   *  empty line before the `<br>` that holds it. */
-  private _pointAtUnit(
+  /** The boundary point of a place in the text: where one line ends and the
+   *  next starts there, a wrapped line's or two blocks', on the one the
+   *  place is on, and on an empty line before the `<br>` that holds it. */
+  private _pointAtPlace(
     tree: BoxTree,
-    unit: number,
-    y: number,
+    { units, end }: TextPlace,
   ): { node: AnyNode; offset: number } | null {
-    const before = lineAt(tree.root, unit, true);
-    const after = lineAt(tree.root, unit, false);
-    if (!before || before.frame || after?.frame) {
-      return pointOfUnit(tree, unit);
-    }
-    const away = (line: LineBox): number =>
-      axisDistance(y, line.y, line.height);
-    const end =
-      unit > before.line.textStart &&
-      before.line !== after?.line &&
-      (!after || away(before.line) < away(after.line));
     // before the line break that ends the line, not after it
-    return end && tree.text[unit - 1] === '\n'
-      ? pointInText(tree, unit - 1, false)
-      : pointInText(tree, unit, end);
+    return end && tree.text[units - 1] === '\n'
+      ? pointInText(tree, units - 1, false)
+      : pointInText(tree, units, end);
   }
 
   /**
@@ -12395,10 +12722,27 @@ export class HtmlViewNode extends Node {
     /** Core's range, which says whether it moved where the points, a
      *  tree's nodes, cannot. */
     key: string;
+    /** Which way it was made: from its start, from its end, or neither way,
+     *  as a double click makes one. */
+    direction: 'forward' | 'backward' | 'none';
   } | null {
     const range = this.selectionRange;
     const tree = this._tree;
-    if (!range || !tree || range.end <= range.start) return null;
+    if (!range || !tree || range.end <= range.start) {
+      // a press that selected nothing left a caret, as every engine
+      // collapses the page's selection there
+      const at = this._pressCaret;
+      return (
+        at && {
+          sc: at.node,
+          so: at.offset,
+          ec: at.node,
+          eo: at.offset,
+          key: this.selectionKey(),
+          direction: 'none',
+        }
+      );
+    }
     // core's indices are code points of the text a selection can take
     const start = pointOfUnit(
       tree,
@@ -12415,8 +12759,181 @@ export class HtmlViewNode extends Node {
       so: start.offset,
       ec: end.node,
       eo: end.offset,
-      key: `${range.start}:${range.end}`,
+      key: `${this._presses} ${range.start}:${range.end}`,
+      direction:
+        this._selectingFrom === null || range.start === this._selectingFrom
+          ? 'forward'
+          : range.end === this._selectingFrom
+            ? 'backward'
+            : 'none',
     };
+  }
+
+  /** Where the last press put the reader's caret, until a selection is
+   *  made or a page sets one, and how many presses did. */
+  private _pressCaret: { node: AnyNode; offset: number } | null = null;
+  private _pressCarets = 0;
+  /** How many presses began a selection: one that comes to the units the last
+   *  one did is another, the text there having changed since. */
+  private _presses = 0;
+  /** The end of the reader's selection that stays as it is dragged, as
+   *  core's index: null where nothing says, and -1 for a word or a block a
+   *  click took whole. */
+  private _selectingFrom: number | null = null;
+  /** The editing host the last press was in, which a drag from it stays in
+   *  (`_dragSelects`), as every engine keeps a selection in one. */
+  private _selectingIn: Element | null = null;
+  /** Where that press was, for a drag that comes back to it. */
+  private _hostCaret: { node: AnyNode; offset: number } | null = null;
+  /** The word or the block a double or a triple click took, which a drag
+   *  from it goes on by, whole words and blocks at a time. */
+  private _clickedUnit: (TextUnit & { block: boolean }) | null = null;
+
+  /** The surface core's selection of this document is on: `<Html>`'s
+   *  selectable box, or one around it. */
+  private _selectionSurface(): DrawnNode | null {
+    let surface: DrawnNode | null = this.parent as DrawnNode | null;
+    while (surface && surface.textSelection === null) {
+      surface = surface.parent as DrawnNode | null;
+    }
+    return surface;
+  }
+
+  /** The place in the text an event is at, in the device pixels core reads
+   *  a press in. */
+  private _placeOf(ev: X11MouseEvent): TextPlace | null {
+    const s = this._scale;
+    return this._placeAt(
+      (ev.nativeEvent?.x ?? ev.x * s) - this.abs.x,
+      (ev.nativeEvent?.y ?? ev.y * s) - this.abs.y,
+    );
+  }
+
+  /** The word or the paragraph an event is on. */
+  private _unitOf(ev: X11MouseEvent, block: boolean): TextUnit | null {
+    const at = this._placeOf(ev);
+    const tree = this._tree;
+    if (!at || !tree) return null;
+    const within = paragraphAt(tree, at.units, at.end);
+    return block ? within : wordAt(tree.text, at.on, within);
+  }
+
+  /** Select in core's surface from one place in the text to another, the
+   *  first the end that stays. */
+  private _selectUnits(from: number, to: number): void {
+    const self = this as unknown as DrawnNode;
+    const index = (at: number): number => this._toPoints(this._selectable(at));
+    this._selectionSurface()?.setSelection(
+      { node: self, index: index(from) },
+      { node: self, index: index(to) },
+    );
+  }
+
+  /** The editing host a logical window point is in what is editable of. */
+  private _hostAt(x: number, y: number): Element | null {
+    let el = this._drawnAt(x, y);
+    if (!el || !isEditable(el)) return null;
+    while (!isEditingHost(el) && isElement(el.parent)) el = el.parent;
+    return isEditingHost(el) ? el : null;
+  }
+
+  /** The text of the editing host a drag began in. */
+  private _hostUnits(): TextUnit | null {
+    const host = this._selectingIn;
+    const tree = this._tree;
+    if (!host || !tree) return null;
+    const start = unitOfPoint(tree, host, 0);
+    const end = unitOfPoint(tree, host, host.children.length);
+    return { start, end: Math.max(start, end) };
+  }
+
+  /** Which press of a double or a triple click one is. */
+  private _countOf(ev: X11MouseEvent): number {
+    return Math.max(1, (ev.detail || 1) - this.pressesBefore);
+  }
+
+  /** What a press on the document selects: core's caret, or the word or the
+   *  paragraph a double or a triple click is on, where core would take the
+   *  letters up to white space, across blocks, and the whole document. */
+  private _pressSelects(ev: X11MouseEvent): void {
+    this._clickedUnit = null;
+    this._hostCaret = null;
+    this._selectingIn = this._hostAt(ev.x, ev.y);
+    const caret = this._pressCaret;
+    this._pressCaret = null;
+    const count = this._countOf(ev);
+    const counted = (detail: number): X11MouseEvent =>
+      Object.create(ev, { detail: { value: detail } }) as typeof ev;
+    if (ev.shiftKey && this._selectionSurface()) {
+      super.defaultMouseDown?.(counted(count));
+      this._selectingFrom = this.selectionRange ? this._selectingFrom : null;
+      this._pressCaret = this.selectionRange ? null : caret;
+      return;
+    }
+    this._presses += 1;
+    const unit = count > 1 ? this._unitOf(ev, count > 2) : null;
+    // told as one press, core's begins the drag, and the unit is set over it
+    super.defaultMouseDown?.(counted(1));
+    if (unit && unit.end > unit.start) {
+      this._clickedUnit = { ...unit, block: count > 2 };
+      this._selectUnits(unit.start, unit.end);
+      this._selectingFrom = -1;
+      return;
+    }
+    const at = this._placeOf(ev);
+    const tree = this._tree;
+    if (!at || !tree || !this._selectionSurface()) return;
+    this._selectingFrom = this._toPoints(this._selectable(at.units));
+    const point = this._pointAtPlace(tree, at);
+    // in an editing host the page has put its caret there itself, on a line
+    // with no text among them (`editForPress`)
+    if (this._selectingIn) {
+      this._hostCaret = point;
+      return;
+    }
+    this._pressCaret = point;
+    this._pressCarets += 1;
+    // a caret draws nothing, so no paint is coming that would have the page
+    // told of it
+    this._props().onPaint?.();
+  }
+
+  /** A drag of the selection: by whole words or paragraphs from the one a
+   *  click took, and none over what no selection takes, where it stays as it
+   *  was, as every engine leaves it. */
+  private _dragSelects(ev: X11MouseEvent): void {
+    if (this._unselectableAt(ev.x, ev.y)) return;
+    const from = this._clickedUnit;
+    const within = this._hostUnits();
+    if (!from) {
+      if (within) {
+        const at = this._placeOf(ev);
+        const anchor = this._selectingFrom;
+        if (!at || anchor === null) return;
+        const to = Math.max(within.start, Math.min(at.units, within.end));
+        const self = this as unknown as DrawnNode;
+        this._selectionSurface()?.setSelection(
+          { node: self, index: anchor },
+          { node: self, index: this._toPoints(this._selectable(to)) },
+        );
+        if (this.selectionRange) {
+          this._pressCaret = this._hostCaret;
+          this._pressCarets += 1;
+        }
+      } else super.defaultMouseDrag?.(ev);
+      return;
+    }
+    const to = this._unitOf(ev, from.block);
+    if (!to) return;
+    if (within) {
+      to.start = Math.max(within.start, Math.min(to.start, within.end));
+      to.end = Math.max(within.start, Math.min(to.end, within.end));
+    }
+    const back = to.start < from.start;
+    const anchor = back ? from.end : from.start;
+    this._selectUnits(anchor, back ? to.start : Math.max(from.end, to.end));
+    this._selectingFrom =
+      back || to.end > from.end ? this._toPoints(this._selectable(anchor)) : -1;
   }
 
   /** Select what a page selected, between two DOM boundary points, as the
@@ -12430,10 +12947,10 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     // the selection is the surface's around the document, `<Html>`'s
     // selectable box, which this is a part of
-    let surface: DrawnNode | null = this.parent as DrawnNode | null;
-    while (surface && surface.textSelection === null) {
-      surface = surface.parent as DrawnNode | null;
-    }
+    const surface = this._selectionSurface();
+    this._pressCaret = null;
+    this._selectingFrom = null;
+    this._clickedUnit = null;
     if (!surface) return;
     // its ends make what they are in relevant to the user, skipped or not
     // (`_relevantToUser`)
@@ -12442,6 +12959,7 @@ export class HtmlViewNode extends Node {
     if (!points || !tree) {
       if (this.selectionRange) surface.clearSelection();
       this._pageRangeKey = '';
+      this._svgSelectionMoved();
       return;
     }
     const index = (node: AnyNode, offset: number): number =>
@@ -12453,6 +12971,40 @@ export class HtmlViewNode extends Node {
     );
     const range = this.selectionRange;
     this._pageRangeKey = range ? `${range.start}:${range.end}` : '';
+    this._svgSelectionMoved();
+  }
+
+  /** The drawings with text the page's selection paints. */
+  private _svgLit: ReadonlySet<Element> = new Set();
+
+  /**
+   * Repaint the drawings whose text the page's selection paints now or
+   * painted before: core claims what the selection covers of the document's
+   * text, which a drawing's is no part of, so one drawn before the page
+   * selected in it kept its colours until something else repainted it.
+   */
+  private _svgSelectionMoved(): void {
+    const range = this._pageRange;
+    const lit = new Set<Element>();
+    if (range && (range.sc !== range.ec || range.so !== range.eo)) {
+      for (const el of this._source.facts().drawings) {
+        if (this._svgSelected(el)) lit.add(el);
+      }
+    }
+    const before = this._svgLit;
+    this._svgLit = lit;
+    if (!lit.size && !before.size) return;
+    // where they are is the layout's, which a selection leaves owed
+    this._prepare(this._width);
+    const tree = this._tree;
+    if (!tree) return;
+    const boxes = this._firstBoxesOf(tree);
+    const inks: Rect[] = [];
+    for (const el of new Set([...before, ...lit])) {
+      const box = boxes.get(el);
+      if (box) this._drawnOtherwise(box, inks);
+    }
+    this._repaintInk(inks);
   }
 
   /** The page's selection as the DOM points it set (`selectPoints`), and
@@ -12566,7 +13118,7 @@ export class HtmlViewNode extends Node {
     const rtl =
       (direction === 'left' || direction === 'right') &&
       lineAt(tree.root, at, atEnd)?.box.style.direction === 'rtl';
-    const back =
+    let back =
       direction === 'backward' || direction === (rtl ? 'right' : 'left');
     const lowest = within ? unitOf(within, 0) : 0;
     const highest = within ? unitOf(within, sizeOf(within)) : text.length;
@@ -12625,6 +13177,39 @@ export class HtmlViewNode extends Node {
       else at += high(at) && low(at + 1) ? 2 : 1;
       return true;
     };
+    // to the left or the right on a line some of which reads right to left:
+    // by the line as it is drawn, and past its end on through the text
+    const turned =
+      direction === 'left' || direction === 'right'
+        ? this._turnedLineAt(tree, at, atEnd)
+        : null;
+    if (turned) {
+      const left = direction === 'left';
+      const was = this._edgeGoal;
+      const edge =
+        was?.node === node && was.offset === offset
+          ? was.edge
+          : edgeAt(turned, at);
+      back = goesBack(turned, edge, left);
+      end = !back;
+      if (granularity === 'character') {
+        // over both halves of a surrogate pair
+        let to = besideAt(turned, edge, left);
+        while (to && low(to.units) && high(to.units - 1)) {
+          to = besideAt(turned, to.edge, left);
+        }
+        if (to) {
+          at = to.units;
+          end = at >= turned.end;
+          keepIn();
+          const point = whole(pointInText(tree, at, end));
+          this._edgeGoal = point && { ...point, edge: to.edge };
+          return point;
+        }
+        at = back ? turned.start : turned.end;
+        atEnd = !back;
+      }
+    }
     if (granularity === 'character') {
       // from a block's last place to the next block's first, and back: the
       // two are one unit of the text, or a line break apart
@@ -12651,18 +13236,12 @@ export class HtmlViewNode extends Node {
         if (to?.node !== from?.node || to?.offset !== from?.offset) break;
       }
     } else {
-      const word = (i: number) => /[\p{L}\p{N}_]/u.test(text[i] ?? '');
-      const next = () => (back ? at - 1 : at);
-      while (!word(next()) && step());
-      // the word is its block's: the text of the next block follows on with
-      // nothing between them, and is no part of it
-      const [lo, hi] = blockSpan(tree, at, back);
-      while (word(next()) && (back ? at > lo : at < hi) && step());
+      at = wordStep(tree, at, back);
       atEnd = !back;
       end = atEnd;
     }
     keepIn();
-    return whole(pointInText(tree, at, end));
+    return whole(pointInText(tree, at, end, back));
   }
 
   /** Where a caret moved line by line set out from across the page, which
@@ -12670,6 +13249,37 @@ export class HtmlViewNode extends Node {
    *  as an arrow key held down keeps its column: good while the caret is
    *  where that move left it. */
   private _lineGoal: { node: AnyNode; offset: number; x: number } | null = null;
+
+  /** The side of a line's letters the last move to the left or the right put
+   *  a caret at, which its place in the text does not say between letters
+   *  that read in different directions. */
+  private _edgeGoal: { node: AnyNode; offset: number; edge: number } | null =
+    null;
+
+  /** The line a place is on as it is drawn, or null where all of it reads
+   *  left to right. */
+  private _turnedLineAt(
+    tree: BoxTree,
+    at: number,
+    atEnd: boolean,
+  ): TurnedLine | null {
+    const on = lineAt(tree.root, at, atEnd);
+    if (!on) return null;
+    const paragraph = paragraphAt(tree, at, atEnd);
+    const { direction, unicodeBidi } = on.box.style;
+    if (
+      direction !== 'rtl' &&
+      !TURNS_RTL.test(tree.text.slice(paragraph.start, paragraph.end))
+    ) {
+      return null;
+    }
+    return turnedLine(
+      tree.text,
+      paragraph,
+      { start: on.line.textStart, end: on.line.textEnd },
+      unicodeBidi === 'plaintext' ? 'auto' : direction,
+    );
+  }
 
   // --- the caret ------------------------------------------------------------
   //
@@ -13831,6 +14441,15 @@ export class HtmlViewNode extends Node {
       holds: (node) =>
         comparePoints(sc, so, node, 0) <= 0 &&
         comparePoints(ec, eo, node, 0) > 0,
+      // nor is what comes after a table's cell or its row, where the range
+      // goes on to no other or starts past it
+      ends: (node) => {
+        const at = node.children.length;
+        return (
+          comparePoints(sc, so, node, at) <= 0 &&
+          comparePoints(ec, eo, node, at) > 0
+        );
+      },
       skip: (node) => {
         const parent = node.parent;
         if (!parent || !isElement(parent)) return false;
@@ -13916,6 +14535,29 @@ export class HtmlViewNode extends Node {
     this._prepare(this._width);
     return this._svgMeasureNow();
   }
+
+  /** `BoxTree.inClip`: the point in the box's user space, which its border
+   *  box's corner is the origin of. */
+  private _inClip = (
+    clip: Element,
+    box: Box,
+    x: number,
+    y: number,
+  ): boolean => {
+    const unit = this._scale * box.style.effectiveZoom;
+    return inClipElement(
+      clip,
+      this._svgMeasureNow(),
+      (x - box.x) / unit,
+      (y - box.y) / unit,
+      () => ({
+        x: 0,
+        y: 0,
+        width: box.width / unit,
+        height: box.height / unit,
+      }),
+    );
+  };
 
   /** `svgMeasure` of the document as it stands, which a paint asks. */
   private _svgMeasureNow(): SvgMeasure {
@@ -14413,8 +15055,13 @@ export class HtmlViewNode extends Node {
         const property = SVG_PROPERTIES[name];
         if (!property) return undefined;
         let v = value.trim();
-        if (/\bvar\(/i.test(v)) {
-          const done = substitute(v, style?.custom ?? null);
+        if (hasVar(v)) {
+          const done = cascade.substitutedFor(
+            el,
+            name,
+            v,
+            style?.custom ?? null,
+          );
           if (done === null) return undefined;
           v = done.trim();
         }
@@ -14666,16 +15313,22 @@ export class HtmlViewNode extends Node {
   ): [number, number] | null {
     if (!SIZED_SHAPES.has(tagOf(element).toLowerCase())) return null;
     if (!outermostSvg(element) || this._unrendered(element, style)) return null;
+    // nor what a drawing holds and never draws itself, as in a `<pattern>`
+    if (unrendered(element, this._svgMeasureNow())) return null;
     const size = shapeSize(element, this._svgMeasureNow());
-    // an object is laid out by its attributes, and reads as its style says
-    if (tagOf(element).toLowerCase() !== 'foreignobject') return size;
+    // an object is laid out by its attributes, and reads as its style says,
+    // and so does a side that inherits, whose value is no shape's to know
+    const object = tagOf(element).toLowerCase() === 'foreignobject';
+    if (!object && !INHERITS_SIZE.test(element.attribs.style ?? '')) {
+      return size;
+    }
     const of = this._drawingReference(element, style);
     const k = this._scale * style.effectiveZoom;
     const side = (len: Len, drawn: number, whole: number): number =>
       len === AUTO ? drawn : Math.max(0, resolveLen(len, whole * k) / k);
     return [
-      side(style.width, 0, of?.width ?? 0),
-      side(style.height, 0, of?.height ?? 0),
+      side(style.width, object ? 0 : size[0], of?.width ?? 0),
+      side(style.height, object ? 0 : size[1], of?.height ?? 0),
     ];
   }
 
@@ -14766,6 +15419,9 @@ export class HtmlViewNode extends Node {
   }
 
   private _usedBox(box: Box, style: ComputedStyle): UsedBox {
+    // a fixed box is placed in what the viewport's classic bars leave of it
+    // (WPT's position-fixed-at-bottom-right-on-viewport)
+    const bars = this._viewportGutter();
     // a box the columns cut is its size in the strip, not the union of its
     // pieces across them (WPT's column-spanner-in-container)
     const strip = columned.any ? stripSize(box) : undefined;
@@ -14785,7 +15441,11 @@ export class HtmlViewNode extends Node {
         box.borderLeft - gutter.left,
       ],
       padding: [box.padTop, box.padRight, box.padBottom, box.padLeft],
-      insets: resolvedInsets(box, this._laidOutWidth, this._viewportHeight()),
+      insets: resolvedInsets(
+        box,
+        this._laidOutWidth - bars.right,
+        this._viewportHeight() - bars.bottom,
+      ),
       inline: box.kind === 'inline',
       replaced: box.replaced !== 'none',
       // a grid's tracks as its layout left them, which its templates read
@@ -15736,8 +16396,13 @@ export class HtmlViewNode extends Node {
    * Blink keeps it (`CanStartSelection`): a toolbar's button pressed with a
    * paragraph selected does not take the selection away. It is no cancelled
    * press: it moves the focus as any press does, in all three engines.
+   *
+   * Nor may the second press of a double click (`again`) on a box that
+   * holds no text, an overlay or a picture: the first put the selection
+   * there, and there is no word of its own to select, where the nearest in
+   * the document is another box's.
    */
-  startsSelectionAt(x: number, y: number): boolean {
+  startsSelectionAt(x: number, y: number, again = false): boolean {
     this._followViewport();
     this._followLifted();
     const tree = this._tree;
@@ -15768,8 +16433,25 @@ export class HtmlViewNode extends Node {
         return false;
       }
     }
-    if (hit.text) return !withinRuns(tree.unselectable, hit.run);
-    return hit.box?.style.userSelect !== 'none';
+    if (again && !hit.text && hit.box && !holdsText(hit.box)) return false;
+    return !this._keptOut(hit);
+  }
+
+  /** Whether a hit is on what `user-select: none` keeps out of a
+   *  selection. */
+  private _keptOut(hit: SelectionHit): boolean {
+    if (hit.text) return withinRuns(this._tree!.unselectable, hit.run);
+    return hit.box?.style.userSelect === 'none';
+  }
+
+  /** Whether a logical window point is over such content. */
+  private _unselectableAt(x: number, y: number): boolean {
+    const tree = this._tree;
+    if (!tree) return false;
+    const local = this._toDocument(x, y);
+    const hit = selectionHit(local);
+    deepestAt(tree, local.x, local.y, undefined, this._fixedShift(), hit);
+    return this._keptOut(hit);
   }
 
   /**
@@ -18281,7 +18963,13 @@ export class HtmlViewNode extends Node {
     const size = this._laidOutSize(element);
     if (!size) return size;
     const s = this._scale;
-    return { ...size, width: size.width / s, height: size.height / s };
+    return {
+      ...size,
+      width: size.width / s,
+      height: size.height / s,
+      barsWidth: (size.barsWidth ?? 0) / s,
+      barsHeight: (size.barsHeight ?? 0) / s,
+    };
   }
 
   /** …and a scroll-state container's scroll states, for the same reason
@@ -18572,6 +19260,37 @@ export class HtmlViewNode extends Node {
       }
     }
     this._invalidate(Stale.Boxes, moved, true);
+  }
+
+  /** Whether the scroll under way is to a place (`_toPlace`). */
+  private _placing = false;
+
+  /**
+   * A scroll to a place, and not a way: `scrollTo()` and `scrollTop`, an
+   * element brought into view, the Home and End keys and a dragged thumb.
+   * `scroll-state(scrolled)` answers for the last scroll that went a way
+   * alone (CSS Conditional 5, 3.2.6; WPT's scroll-state-scrolled-
+   * programmatic-absolute-scrolls), so one of these leaves it as it was.
+   */
+  private _toPlace<T>(placed: boolean, scroll: () => T): T {
+    if (!placed) return scroll();
+    const was = this._placing;
+    this._placing = true;
+    try {
+      return scroll();
+    } finally {
+      this._placing = was;
+    }
+  }
+
+  /** The viewport is about to be scrolled to a place: the way it went
+   *  before is noted, and where it is next is where it is noted from. */
+  private _viewportToPlace(): void {
+    if (!this._cascade?.readsScrollState) return;
+    if (this._noteRootScroll()) {
+      void Promise.resolve().then(() => this._askScrollStates());
+    }
+    this._viewportWas = null;
   }
 
   /** The way the pane scrolled the root since it was last asked, noted as
@@ -22277,6 +22996,20 @@ export class HtmlViewNode extends Node {
    * DOM 4.2.3, `isMove`) is no such element: it keeps what it was running.
    */
   private _takenOut(changes: readonly HtmlChange[]): void {
+    // and an image what it was last laid out at, for an `auto` in its
+    // `sizes` (HTML 4.8.3)
+    if (this._images.measured) {
+      for (const change of changes) {
+        if (change.type !== 'childList' || isMove(change)) continue;
+        const gone: AnyNode[] = [...change.removedNodes];
+        while (gone.length) {
+          const el = gone.pop()!;
+          if (!isElement(el)) continue;
+          if (tagOf(el) === 'img') this._images.removed(el);
+          else gone.push(...el.children);
+        }
+      }
+    }
     const tree = this._tree;
     if (!tree) return;
     const timeline = this._timeline;
@@ -24202,6 +24935,25 @@ export class HtmlViewNode extends Node {
     return this._styleOf(element)?.effectiveZoom ?? 1;
   }
 
+  /** The room an element's classic scrollbars take inside its border, top
+   *  first, in CSS pixels, which its content box is without (Resize
+   *  Observer 1, 3.1), or null where they take none. */
+  barRoomOf(element: Element): [number, number, number, number] | null {
+    if (!gutters.any || !this._tree) return null;
+    const box = this._boxOf(this._tree, element);
+    const gutter = box && GUTTERS.get(box);
+    if (!gutter) return null;
+    const s = this._scale * box.style.effectiveZoom;
+    const room: [number, number, number, number] = [
+      gutter.top / s,
+      gutter.right / s,
+      gutter.bottom / s,
+      gutter.left / s,
+    ];
+    const mode = this._tree.vertical ? frameModeOf(box) : null;
+    return mode ? pageSides(room, mode) : room;
+  }
+
   /** Whether a change waits to be laid out, which `geometryKey` answers
    *  with a new key each time it is asked. */
   geometryOwed(): boolean {
@@ -24355,8 +25107,10 @@ export class HtmlViewNode extends Node {
     // area, which an `overflow: visible` box has too): a box of no height
     // around a box that is 32px tall is 32px of scrollable overflow
     const reach = scrollStateOf(box);
-    let reachWidth = reach.width;
-    let reachHeight = reach.height;
+    // in a multicol container's columns, as if they broke nothing
+    const area = columned.any && box.kind !== 'table' ? stripArea(box) : null;
+    let reachWidth = area?.reachX ?? reach.width;
+    let reachHeight = area?.reachY ?? reach.height;
     // a text area's is what it holds, which its box holds none of: its
     // lines, or its placeholder's, wrapped at its width, and a line where
     // it holds nothing. One a vertical writing mode turns is measured as it
@@ -24456,8 +25210,10 @@ export class HtmlViewNode extends Node {
     return {
       scrollWidth: (turned ? reachHeight : reachWidth) / s,
       scrollHeight: (turned ? reachWidth : reachHeight) / s,
-      width: pagePadding.width / s,
-      height: pagePadding.height / s,
+      width:
+        (area ? (turned ? area.height : area.width) : pagePadding.width) / s,
+      height:
+        (area ? (turned ? area.width : area.height) : pagePadding.height) / s,
       top: (pagePadding.y - pageBorder.y) / s,
       left: (pagePadding.x - pageBorder.x) / s,
     };
@@ -24764,7 +25520,9 @@ export class HtmlViewNode extends Node {
       };
       return vertical ? scrollOnPage(box, kept) : kept;
     }
-    const moved = this._scrollBox(box, at.x / s, at.y / s);
+    const moved = this._toPlace(!relative, () =>
+      this._scrollBox(box, at.x / s, at.y / s),
+    );
     return vertical ? scrollOnPage(box, moved) : moved;
   }
 
@@ -25743,6 +26501,7 @@ export class HtmlViewNode extends Node {
   ): { x: number; y: number } {
     this._prepare(this._width);
     this._scrolledBy.add(this._source.document);
+    if (!relative) this._viewportToPlace();
     const s = this._scale;
     const pane = relative && !from ? this._pane() : null;
     const began = from
@@ -26366,17 +27125,21 @@ export class HtmlViewNode extends Node {
   private _holdGesture(
     key: Element | Document,
     from: { x: number; y: number },
+    /** Whether what has hold of it is a bar's thumb (`UserScroll.placed`). */
+    placed = false,
   ): void {
     const gesture = this._userScrolls.get(key);
     if (gesture) {
       this._stopGesture(gesture);
       gesture.flinging = false;
       gesture.held = true;
+      gesture.placed = placed;
     } else {
       this._userScrolls.set(key, {
         from: { x: from.x, y: from.y },
         timer: null,
         held: true,
+        placed,
       });
     }
   }
@@ -26532,19 +27295,19 @@ export class HtmlViewNode extends Node {
    */
   private _touchAction(x: number, y: number): string {
     const tree = this._tree;
-    if (!tree) return 'xy';
+    if (!tree) return 'lrud';
     const boxes = this._firstBoxesOf(tree);
-    let allowed = 'xy';
+    let allowed = 'lrud';
     for (let el = this._drawnAt(x, y); el; el = flatParentOf(el)) {
       const box = boxes.get(el);
       if (!box) continue;
       const own = box.style.touchAction;
-      allowed = [...allowed].filter((axis) => own.includes(axis)).join('');
+      allowed = [...allowed].filter((way) => own.includes(way)).join('');
       // a range's thumb goes along its own axis with the finger, so only
       // the other pans, whatever its `touch-action` says
       if (tagOf(el) === 'input' && inputType(el) === 'range') {
-        const along = box.style.writingMode === 'horizontal-tb' ? 'x' : 'y';
-        allowed = allowed.replace(along, '');
+        const across = box.style.writingMode === 'horizontal-tb';
+        allowed = allowed.replace(across ? /[lr]/g : /[ud]/g, '');
       }
       if (isScroller(box)) break;
     }
@@ -26555,28 +27318,28 @@ export class HtmlViewNode extends Node {
    * The finger down moved by logical pixels: what it pans scrolls the other
    * way, as the content follows the finger. Answers whether the finger is
    * panning: false where `touch-action` keeps its press a press, which a
-   * page then goes on hearing. What it pans is chosen at its first move
-   * that has an axis to go on.
+   * page then goes on hearing, and `'still'` where nothing can move the way
+   * it went, which every engine cancels the pointer for all the same. What
+   * it pans is chosen at its first move that has an axis to go on.
    */
-  touchPan(dx: number, dy: number): boolean {
+  touchPan(dx: number, dy: number): boolean | 'still' {
     const pan = this._pan;
     if (!pan) return false;
-    const mx = pan.allowed.includes('x') ? dx : 0;
-    const my = pan.allowed.includes('y') ? dy : 0;
+    const mx = /[lr]/.test(pan.allowed) ? dx : 0;
+    const my = /[ud]/.test(pan.allowed) ? dy : 0;
     if (pan.key === undefined) {
       // the way the finger set off says whether it pans at all: one across
       // what pans down alone is the page's for as long as it is down, and
       // drifts into no pan, as Chromium filters a touch (Pointer Events 3,
-      // 11.1)
+      // 11.1). One that sets off the one way it may goes on either way
       const off = Math.abs(dx) - Math.abs(dy);
-      if (off && !pan.allowed.includes(off > 0 ? 'x' : 'y')) return false;
+      const way = off > 0 ? (dx < 0 ? 'r' : 'l') : dy < 0 ? 'd' : 'u';
+      if (off && !pan.allowed.includes(way)) return false;
       if (!mx && !my) return false;
       pan.key = this._latch(pan.at, -mx, -my);
     }
     const key = pan.key;
-    // where nothing can move the way it went, it pans nothing, and is the
-    // page's to go on hearing
-    if (!key) return false;
+    if (!key) return 'still';
     const box = this._gestureBox(key);
     if (box === undefined) return true;
     if (!box) {
@@ -26640,8 +27403,8 @@ export class HtmlViewNode extends Node {
     }
     if (!pan?.key) return;
     const fast = Math.hypot(vx, vy) >= FLING_MIN_SPEED;
-    const mx = fast && pan.allowed.includes('x') ? vx : 0;
-    const my = fast && pan.allowed.includes('y') ? vy : 0;
+    const mx = fast && /[lr]/.test(pan.allowed) ? vx : 0;
+    const my = fast && /[ud]/.test(pan.allowed) ? vy : 0;
     this._comeToRest(pan.key, -mx * FLING_TAU_MS, -my * FLING_TAU_MS);
   }
 
@@ -26740,8 +27503,14 @@ export class HtmlViewNode extends Node {
       const at = done
         ? to
         : { x: to.x + (x - to.x) * l, y: to.y + (y - to.y) * l };
-      if (now) this._scrollBox(now, at.x / s, at.y / s);
-      else this._pane()?.scrollTo({ x: at.x / s, y: at.y / s });
+      if (now) {
+        this._toPlace(!!gesture.placed, () =>
+          this._scrollBox(now, at.x / s, at.y / s),
+        );
+      } else {
+        if (gesture.placed) this._viewportToPlace();
+        this._pane()?.scrollTo({ x: at.x / s, y: at.y / s });
+      }
       if (done) {
         this._userScrolls.delete(key);
         return;
@@ -26773,6 +27542,8 @@ export class HtmlViewNode extends Node {
     key: Element | Document,
     box: Box | null,
     to: { x: number; y: number },
+    /** Whether the key goes to an end, and not a way (`UserScroll.placed`). */
+    placed: boolean,
   ): void {
     const s = this._scale;
     const pane = box ? null : this._pane();
@@ -26780,8 +27551,12 @@ export class HtmlViewNode extends Node {
     if (was) this._stopGesture(was);
     if (!this._animating() || (!box && !pane)) {
       this._userScrolls.delete(key);
-      if (box) this._scrollBox(box, to.x / s, to.y / s);
-      else pane?.scrollTo({ x: to.x / s, y: to.y / s });
+      if (box) {
+        this._toPlace(placed, () => this._scrollBox(box, to.x / s, to.y / s));
+      } else {
+        if (placed) this._viewportToPlace();
+        pane?.scrollTo({ x: to.x / s, y: to.y / s });
+      }
       return;
     }
     const at = box
@@ -26792,6 +27567,7 @@ export class HtmlViewNode extends Node {
       timer: null,
       held: false,
       keyTo: { x: to.x, y: to.y },
+      placed,
     };
     this._userScrolls.set(key, gesture);
     // a cubic ease out, over a fixed time
@@ -26863,13 +27639,15 @@ export class HtmlViewNode extends Node {
           (axis === 'y' ? to : y) * s,
           scroll(state.x, state.y),
         );
-        this._keyScrollTo(el, box, snapped);
+        this._keyScrollTo(el, box, snapped, how === 'end');
         return true;
       }
-      this._keyScrollTo(el, box, {
-        x: (axis === 'x' ? to : x) * s,
-        y: (axis === 'y' ? to : y) * s,
-      });
+      this._keyScrollTo(
+        el,
+        box,
+        { x: (axis === 'x' ? to : x) * s, y: (axis === 'y' ? to : y) * s },
+        how === 'end',
+      );
       return true;
     }
     // the pane around the document, where the document lets it scroll
@@ -26909,16 +27687,26 @@ export class HtmlViewNode extends Node {
           y * ps,
           scroll(paneX, paneY),
         );
-        this._keyScrollTo(this._source.document, null, {
-          x: (snapped.x / ps) * this._scale,
-          y: (snapped.y / ps) * this._scale,
-        });
+        this._keyScrollTo(
+          this._source.document,
+          null,
+          {
+            x: (snapped.x / ps) * this._scale,
+            y: (snapped.y / ps) * this._scale,
+          },
+          how === 'end',
+        );
         return true;
       }
-      this._keyScrollTo(this._source.document, null, {
-        x: (axis === 'x' ? to : paneX / ps) * this._scale,
-        y: (axis === 'y' ? to : paneY / ps) * this._scale,
-      });
+      this._keyScrollTo(
+        this._source.document,
+        null,
+        {
+          x: (axis === 'x' ? to : paneX / ps) * this._scale,
+          y: (axis === 'y' ? to : paneY / ps) * this._scale,
+        },
+        how === 'end',
+      );
       return true;
     }
     return false;
@@ -27026,7 +27814,9 @@ export class HtmlViewNode extends Node {
     const s = this._scale;
     for (const [el, want] of [...this._scrollOffsets]) {
       const box = this._scrollerOf(el);
-      if (!box) continue;
+      // one whose contents are skipped has nothing in it to scroll and keeps
+      // its place for when they are back (WPT's content-visibility-081)
+      if (!box || skipsItsContents(box)) continue;
       const state = scrollStateOf(box);
       const is = {
         x: (state.x - state.originX) / s,
@@ -27116,10 +27906,12 @@ export class HtmlViewNode extends Node {
       this._inputAt = owedClock.now();
       this._runNear(0);
     }
-    this._scrolledLast.set(
-      el,
-      scrolledTowards(to.x - was.x, to.y - was.y, this._scrolledLast.get(el)),
-    );
+    if (!this._placing) {
+      this._scrolledLast.set(
+        el,
+        scrolledTowards(to.x - was.x, to.y - was.y, this._scrolledLast.get(el)),
+      );
+    }
     const tree = this._tree!;
     computePaintBounds(tree.root, tree.movedInline);
     // what a read of the pixels or a layer holds of what moved
@@ -27285,10 +28077,17 @@ export class HtmlViewNode extends Node {
   } | null = null;
 
   /** Whether a logical window point is on a bar of a scroll container in
-   *  the document: a press there is the bar's, and no link's, no
-   *  selection's and not the page's (`<Html>`'s `onMouseDownCapture`). */
+   *  the document: a press there is the bar's, and no link's and no
+   *  selection's (`<Html>`'s `onMouseDownCapture`). */
   scrollBarAt(x: number, y: number): boolean {
     return this._barAt(x, y) !== null;
+  }
+
+  /** The scroll container whose bar is under a logical window point, which
+   *  is what a page hears pressed there and `elementFromPoint` answers, as
+   *  in every engine; null on one of the viewport's. */
+  scrollBarOwnerAt(x: number, y: number): Element | null {
+    return this._barAt(x, y)?.box?.el ?? null;
   }
 
   /** Whether a bar's thumb is being dragged: the release that ends it is
@@ -27407,8 +28206,14 @@ export class HtmlViewNode extends Node {
   /** What core's selection is, as cheaply as it can be said. */
   selectionKey(): string {
     const range = this.selectionRange;
-    return range ? `${range.start},${range.end}` : '';
+    if (range) return `${this._presses} ${range.start},${range.end}`;
+    return this._pressCaret ? `press ${this._pressCarets}` : '';
   }
+
+  /** How many presses at one place core had counted before the first of
+   *  them this document heard: of a page before it in the same window, or of
+   *  another button (`<Html>`'s `countFrom`). */
+  pressesBefore = 0;
 
   override defaultMouseDown(ev: X11MouseEvent): void {
     // a bar is drawn over the content and is a mouse's: a finger presses
@@ -27419,8 +28224,20 @@ export class HtmlViewNode extends Node {
       this.interactive?.pressLanded(this.elementAtPoint(ev.x, ev.y));
       const refused = this._noSelection || this._pan !== null;
       this._noSelection = false;
-      if (ev.button !== 1 || (!refused && this.startsSelectionAt(ev.x, ev.y))) {
-        super.defaultMouseDown?.(ev);
+      if (
+        ev.button === 1 &&
+        this.pseudoAtPoint(ev.x, ev.y)?.which === 'scroll-marker'
+      ) {
+        // a scroll marker's press takes the selection away and leaves no
+        // caret: it is on none of the text, and scrolls to what it marks
+        this.clearSelection();
+        this._pressCaret = null;
+      } else if (ev.button !== 1) super.defaultMouseDown?.(ev);
+      else if (
+        !refused &&
+        this.startsSelectionAt(ev.x, ev.y, this._countOf(ev) > 1)
+      ) {
+        this._pressSelects(ev);
       }
       return;
     }
@@ -27437,7 +28254,16 @@ export class HtmlViewNode extends Node {
         grab: along - hit.bar.thumbStart,
       };
       // the user's scroll of it, which comes to rest at its release
-      if (hit.box?.el) this._holdGesture(hit.box.el, scrollStateOf(hit.box));
+      const pane = hit.box ? null : this._pane();
+      if (hit.box?.el) {
+        this._holdGesture(hit.box.el, scrollStateOf(hit.box), true);
+      } else if (pane) {
+        this._holdGesture(
+          this._source.document,
+          { x: pane.scrollX, y: pane.scrollY },
+          true,
+        );
+      }
       ev.capturePointer();
       return;
     }
@@ -27484,7 +28310,7 @@ export class HtmlViewNode extends Node {
     // a finger's drag pans, and selects nothing (`touchPan`)
     if (!drag && this._pan) return;
     if (!drag) {
-      super.defaultMouseDrag?.(ev);
+      this._dragSelects(ev);
       // a press on the document holds the pointer, and core leaves the
       // hover to the holder
       this._pointerAt = { x: ev.x, y: ev.y };
@@ -27505,16 +28331,21 @@ export class HtmlViewNode extends Node {
     const whole = Math.round(
       (Math.min(bar.travel, Math.max(0, at)) / bar.travel) * bar.range,
     );
-    if (!drag.box) {
+    const box = drag.box;
+    if (!box) {
+      this._scrolledBy.add(this._source.document);
+      this._viewportToPlace();
       this._scrollBarTo(bar, whole);
       return;
     }
     const to = whole / s;
-    const state = scrollStateOf(drag.box);
-    this._scrollBox(
-      drag.box,
-      drag.axis === 'x' ? to : state.x / s,
-      drag.axis === 'y' ? to : state.y / s,
+    const state = scrollStateOf(box);
+    this._toPlace(true, () =>
+      this._scrollBox(
+        box,
+        drag.axis === 'x' ? to : state.x / s,
+        drag.axis === 'y' ? to : state.y / s,
+      ),
     );
   }
 
@@ -27523,7 +28354,8 @@ export class HtmlViewNode extends Node {
     if (drag) {
       this._barDrag = null;
       // a thumb let go of snaps, as a finger that stopped does
-      if (drag.box?.el) this._comeToRest(drag.box.el, 0, 0);
+      const key = drag.box ? drag.box.el : this._source.document;
+      if (key) this._comeToRest(key, 0, 0);
       return;
     }
     super.defaultMouseUp?.(ev);
@@ -29434,6 +30266,13 @@ export class HtmlViewNode extends Node {
               box,
             );
       },
+      imagePending: (box) => {
+        const url =
+          CONTENT_IMAGES.get(box) ?? (box.el ? this._imageUrl(box.el) : null);
+        return url
+          ? this._resources.state(url) === 'pending'
+          : !!box.el && this._asked.get(box.el)?.waits === true;
+      },
       mounted: this._mounted,
       backgroundImageFor: (url, box) => {
         const animation = this._resources.animation(url);
@@ -29494,7 +30333,7 @@ export class HtmlViewNode extends Node {
         undefined,
         undefined,
         animationClock,
-      )),
+      )).painting(),
     };
   }
 }
@@ -30564,6 +31403,8 @@ function rootPaint(style: ComputedStyle): Record<string, string> {
 
 /** The elements of a drawing whose `width` and `height` size them. */
 const SIZED_SHAPES = new Set(['rect', 'image', 'foreignobject']);
+/** A `style` that has a side inherit. */
+const INHERITS_SIZE = /(?:^|[;\s])(?:width|height)\s*:\s*inherit\b/i;
 
 function sameChain(a: Element[], b: Element[]): boolean {
   if (a.length !== b.length) return false;
@@ -31620,6 +32461,38 @@ function textOffsetAt(text: LineText, x: number, y: number): number {
   return Math.max(text.textStart, documentOffsetOf(text, units));
 }
 
+/** Where a point is in the document's text. */
+interface TextPlace {
+  /** The boundary between two characters it is nearest, in code units. */
+  units: number;
+  /** Whether that is the end of the text it is on, where the next one, of
+   *  another block, starts at the same unit. */
+  end: boolean;
+  /** The character it is on, or the one beside it past a line's end. */
+  on: number;
+}
+
+/** The place in a text's line a point in its coordinates is at. */
+function textPlaceAt(text: LineText, x: number, y: number): TextPlace {
+  const units = textOffsetAt(text, x, y);
+  const end = units >= text.textEnd && units > text.textStart;
+  if (end) return { units, end, on: units - 1 };
+  if (units <= text.textStart) return { units, end, on: units };
+  // between the boundary and the next one along, or the one before
+  const caret = (at: number): number =>
+    text.drawX +
+    text.layout.caretPosition(
+      codePointAtOffset(layoutOffsetsOf(text.layout), layoutOffsetOf(text, at)),
+    ).x;
+  const here = caret(units);
+  const past = caret(units + 1) - here;
+  return {
+    units,
+    end,
+    on: past !== 0 && (x - here) * past >= 0 ? units : units - 1,
+  };
+}
+
 /** A box, and a point in the coordinates what it holds was laid out in:
  *  inside its own matrix, and taken back by the viewport's scroll where it
  *  is fixed to it, as the hit test that reached it took it (`deepestAt`). */
@@ -31648,6 +32521,12 @@ interface SelectionHit {
 /** A hit for the selection to be told of, at a document point. */
 function selectionHit(at: { x: number; y: number }): SelectionHit {
   return { text: null, run: -1, box: null, ...at, atViewport: false };
+}
+
+/** Whether a box holds any text, its own or in a box in it. */
+function holdsText(box: Box): boolean {
+  if (box.textEnd > box.textStart) return true;
+  return box.children.some(holdsText);
 }
 
 /** Whether any of a line text's runs is seen: a run's text is all of one
@@ -31690,9 +32569,9 @@ function nearestText(
   /** Only the text in the box's flow: not what its absolute and fixed
    *  boxes hold, however deep (`HtmlViewNode.textIndexAt`). */
   inFlow = false,
-): number | null {
+): TextPlace | null {
   let { x, y, atViewport } = from;
-  let best: number | null = null;
+  let best: TextPlace | null = null;
   let bestDistance = Infinity;
 
   const tryLine = (line: NonNullable<Box['lines']>[number]): void => {
@@ -31706,7 +32585,7 @@ function nearestText(
       if (distance >= bestDistance) continue;
       if (!seenText(text, boxes)) continue;
       bestDistance = distance;
-      best = textOffsetAt(text, x, y);
+      best = textPlaceAt(text, x, y);
     }
   };
 
@@ -32685,6 +33564,17 @@ const TABLE_PARTS_UNHIT = new Set([
   'table-column-group',
 ]);
 
+/** The element a point in an anonymous table cell is on: the nearest around
+ *  it, the row's or the row group's it is made in, which are no target of
+ *  their own (`TABLE_PARTS_UNHIT`), as every engine has it. Undefined for any
+ *  other box. */
+function cellHolder(box: Box): Element | undefined {
+  if (box.kind !== 'table-cell' || box.el) return undefined;
+  let at = box.parent;
+  while (at && !at.el) at = at.parent;
+  return at?.el ?? undefined;
+}
+
 /** Whether a point is on an outside marker: its image, or its text's
  *  layout, where it was set. */
 function onMarker(marker: Marker, x: number, y: number): boolean {
@@ -33024,7 +33914,16 @@ function deepestAt(
     // nothing not drawn is under a pointer: a label a page hides for a
     // screen reader alone under `clip-path: inset(50%)` took the hover and
     // the press of what was drawn where it lay.
-    if (pathClips(child) && !inClipPath(child, x, y)) return;
+    if (pathClips(child)) {
+      const drawn = tree.inClip && drawnClipOf(child);
+      if (
+        drawn
+          ? !tree.inClip!(drawn.clip, child, x, y)
+          : !inClipPath(child, x, y)
+      ) {
+        return;
+      }
+    }
     // `clip` is that rule for the part of an absolute box it names (CSS 2.1
     // 11.1.2): past it nothing is drawn of the box, nor of what it holds, a
     // fixed box as much as one positioned against something outside it
@@ -33094,8 +33993,15 @@ function deepestAt(
         y >= child.y &&
         y < child.y + child.height;
     // and not in a corner its `border-radius` rounds off, which neither
-    // its background nor its border is drawn in (CSS Backgrounds 3, 5.3)
-    const own = inside && hasRect(child) && !outsideCorners(style, child, x, y);
+    // its background nor its border is drawn in (CSS Backgrounds 3, 5.3).
+    // The corners of a button the page left alone are the palette's, where a
+    // browser's native one is a rectangle to the pointer (WPT's
+    // video-stacking-hit-test)
+    const own =
+      inside &&
+      hasRect(child) &&
+      ((isButton(child) && !style.styledControl) ||
+        !outsideCorners(style, child, x, y));
     // a block an inline box broke around is in that box, which has a
     // fragment around it across the box it is in and as tall as its border
     // box (`elementRect`, CSS 2.1 9.2.1.1): its margins there are the inline
@@ -33163,7 +34069,8 @@ function deepestAt(
     // panel, as it does in a browser. Named by nothing, it kept nothing
     // under the pointer, and a panel that slid down its cable on `:hover`
     // lost the hover in the frame it left the pointer and slid back.
-    const named = child.el ?? GENERATED_FROM.get(child) ?? null;
+    const named =
+      child.el ?? GENERATED_FROM.get(child) ?? cellHolder(child) ?? null;
     if (own && named && clipped.length === 0) {
       const key = [...context, ground ? HIT_CONTEXT : HIT_BLOCK];
       take(named, style, key, false, null, child);
@@ -33242,6 +34149,18 @@ function deepestAt(
     } else if (node.kind === 'inline') {
       const own = apartOf(node);
       if (own) walkLines(own.lines, own.skip, context, stack, clipped, node);
+    }
+    // and a table's header and footer in the columns it repeats them in,
+    // where they are drawn again (`REPEATED`; WPT's css-break/table/
+    // repeated-section/hit-test.tentative)
+    if (columned.any && node.kind === 'table') {
+      for (const { group, dx, dy } of REPEATED.get(node) ?? []) {
+        x -= dx;
+        y -= dy;
+        enter(group, context, stack, clipped);
+        x += dx;
+        y += dy;
+      }
     }
   };
   const walkLines = (

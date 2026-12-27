@@ -70,7 +70,7 @@ function argsOf(word: string, name: string): string[] | null {
 /** `symbols()` (CSS Counter Styles 3, 6.1): a type and symbols, strings
  *  or images, two at least for `numeric` and `alphabetic`; `symbolic`,
  *  the default, is left out. */
-function symbolsText(word: string, takes: Takes): string | null {
+export function symbolsText(word: string, takes: Takes): string | null {
   const m = /^symbols\(([\s\S]*)\)$/i.exec(word);
   if (!m) return null;
   const words = splitValue(m[1].trim());
