@@ -2896,6 +2896,9 @@ function closeShown(shown: HtmlShownNotification | null | undefined): void {
   }
 }
 
+/** `rgb()` and `hsl()` of channels, and not of another colour. */
+const LEGACY_CHANNELS = /^\s*(?:rgb|hsl)a?\(\s*(?!from\s)/i;
+
 /** A colour a canvas is handed, its system colours and `light-dark()`s
  *  made the light scheme's, as a canvas, which is no element, has them. The
  *  system colours are the document's (`HtmlViewNode.systemColors`), so that
@@ -13678,9 +13681,13 @@ export class DomHost {
         const value = canvasColorValue(text(a), this._seams.handle);
         const rgba = rgbaOf(value);
         if (!rgba) return '';
-        const form = colorFormText(value);
+        // a legacy colour is one with a `none` in it too, which a canvas
+        // writes as the hex it draws (WPT's canvas/color.window)
+        const form = LEGACY_CHANNELS.test(value) ? null : colorFormText(value);
         if (form) return form;
-        const [r, g, blue] = rgba.slice(0, 3).map((v) => Math.round(v * 255));
+        const [r, g, blue] = rgba
+          .slice(0, 3)
+          .map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255));
         const alpha = Math.round(rgba[3] * 255);
         if (alpha >= 255) {
           return `#${[r, g, blue].map((n) => n.toString(16).padStart(2, '0')).join('')}`;
