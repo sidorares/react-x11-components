@@ -10889,9 +10889,10 @@ fontkit's (windowkit/fontkit#1), and the check asks rather than knows, so
 it passes the day the engine can. **A face of CFF outlines is asked for one
 glyph's as well** (`outlinesUnread`): they are all in one table, and where
 fontkit cannot decode it every glyph throws as it is drawn, out of the paint,
-so one letter left the document blank. fontkit's fault there is its reading
+so one letter left the document blank. fontkit's fault there was its reading
 an `FDSelect` that comes before `CharStrings` in the top DICT, as fontTools
-writes a small CJK subset's, by a glyph count it does not have yet.
+writes a small CJK subset's, by a glyph count it did not have yet. ntk 8.32.1
+has the fix, and the check stays for any other table it cannot decode.
 
 **A WOFF2 is offered as the font inside it, and refused where it breaks
 the format's rules.** The web serves a font as WOFF2 and as little else,
@@ -11087,19 +11088,10 @@ end the application. The copy cuts every path's `d` (`copyTree`), a drawing
 with such a path is always copied (`pathsToCut`), and the facade's own
 readers stop there too — `pathLines` for a box, keeping the command under
 way, and the page's `Path2D` at a number after a close. **Anything new that
-hands ntk a path's data goes through `pathDataPrefix`.** When an ntk release
-fixes #591, the copy no longer needs to be forced for it: drop `pathsToCut`
-and keep the cut, which is what a browser draws anyway.
-
-**A mark in a luminance mask cut by a clip path of more than one part
-draws nothing, and that is ntk's to fix** (sidorares/ntk#596). `SvgView`
-draws a mark onto a luminance mask by erasing at its coverage and adding at
-its luminance, and a clip path that is no one clip sends the mark through
-`_drawThrough`, a fresh transparent surface composited over: there a black
-mark erases nothing and adds nothing. All eight of WPT's
-`clip-path-svg-content/mask-nested-clip-path-*` are it. Nothing here works
-around it: when an ntk release fixes #596, move the lockfile to it and they
-pass with no change of ours.
+hands ntk a path's data goes through `pathDataPrefix`.** ntk 8.32.0 fixes
+#591, but react-x11's range still takes an ntk without it: once the range
+starts at 8.32, drop `pathsToCut` and keep the cut, which is what a browser
+draws anyway.
 
 **`:active` is the pointer's state as `:hover` is** (`setActive`,
 `HOVER_STATE`): what a press of any button, or Space held on a button or a

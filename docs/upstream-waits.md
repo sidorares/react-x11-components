@@ -3,7 +3,9 @@
 Workarounds and known limitations here that wait for a release of an
 external runtime or library. Our own stack — react-x11, ntk, node-x11,
 x11-dri, @windowkit — is not listed: what waits on it is fixed there and
-recorded with the floor that brings it (AGENTS.md). Each entry
+recorded with the floor that brings it (AGENTS.md). Only what is left of a
+workaround after such a fix has shipped is, under "Shipped, and still worked
+around". Each entry
 says what we see, what was filed, what we do in the meantime, and what to
 check, and what to change, once the fix ships.
 
@@ -78,6 +80,17 @@ fingerprint needs both.
 channel should reach the offerer and carry a message. Take the row for it
 out of the werift table in `docs/prd-webrtc.md`.
 
+## Shipped, and still worked around
+
+A fix in our own stack that is out, where the code around it stays until an
+older release can no longer be installed.
+
+- **ntk 8.32.0** ends a path's data at what follows a close and is no command
+  (sidorares/ntk#591), where it ran out of heap. react-x11's range starts at
+  an older ntk, so `<Html>` still copies a drawing with such a path to cut
+  it. Once the range starts at 8.32, drop `pathsToCut` (`svg.ts`) and keep
+  the cut. See "A path's data reaches ntk cut at its first error".
+
 ## Recorded in AGENTS.md
 
 These waits are described where the code they shape is described. They're
@@ -97,9 +110,16 @@ listed here so this page is the one index.
   the cache is not narrowed away. When the release ships, move the
   `css-select` range to it and keep the option. See "A matcher that
   outlives a change is told to keep no answers".
+- **fontkit** windowkit/fontkit#9: a CFF font whose `FDSelect` comes before
+  its `CharStrings`, as in a small CJK subset fontTools writes, threw at the
+  first letter drawn. Released in v2.0.4-windowkit.6, which ntk vendors from
+  8.32.1, so such a font is used where it was passed over. The check that
+  passed it over (`outlinesUnread`) stays: a font with any other outlines
+  fontkit cannot read still has to be. See "A face is asked for an instance
+  before it is registered".
 - **fontkit** foliojs/fontkit#419: fontkit reads `vhea`'s version as 16
   bits where it is a Fixed, so every vertical advance it answers is 0.
-  windowkit/fontkit's master has the fix, and its v2.0.4-windowkit.5, the
+  windowkit/fontkit's master has the fix, and its v2.0.4-windowkit.6, the
   release ntk vendors, does not, so `verticalAdvanceOf` (`font-tables.ts`)
   reads `vhea` and `vmtx` from their bytes. Once ntk vendors a fontkit
   release with it, read `advanceHeight` and drop the reach. See "What a
