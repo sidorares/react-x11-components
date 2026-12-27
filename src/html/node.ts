@@ -2023,6 +2023,7 @@ export class HtmlViewNode extends Node {
     animates: (box) => !!box.el && !box.pseudo && this._timeline.isLive(box.el),
     animatesWithin: (box) => this._animatesWithin(box),
     stale: (box) => this._sprites?.takeStale(box) ?? null,
+    unfinished: (box) => this._sprites?.unfinished(box),
     context: (surface) =>
       this._sprites?.context(surface as SurfaceLike) ?? undefined,
     keep: (box, width, height, key, animated) =>
@@ -30138,7 +30139,7 @@ export class HtmlViewNode extends Node {
         undefined,
         undefined,
         animationClock,
-      )),
+      )).painting(),
     };
   }
 }
