@@ -1137,6 +1137,9 @@ const MIXED_AT_ENDS: ReadonlySet<string> = new Set([
   // `10px` run to `20px, 30px` is `10px, 10px` at its start
   'columnRule',
   'rowRule',
+  // the shorter of two lists of shadows is as long as the other from its
+  // start, by shadows of nothing (WPT's text-shadow-composition)
+  'textShadow',
 ]);
 
 /** The fields that hold numbers and still do not interpolate: a grid line,

@@ -32728,7 +32728,8 @@ test("a text's shadows run and add up as a box's do: from none, in currentColor,
       '  at("none", "rgb(0, 128, 0) 20px 20px 20px", 30),' +
       '  at("black 10px 10px 10px", "currentColor 10px 10px 10px", 50),' +
       '  at("black 15px 10px 0px", "rgb(0, 0, 0) 5px 0px 30px, rgb(9, 9, 9) 2px 4px 6px", 50),' +
-      '  at("rgb(100, 100, 100) 10px 20px 30px", "rgb(200, 200, 200) 20px 40px 60px", 50, { composite: "add", under: "rgb(10, 20, 30) 1px 2px 3px" })' +
+      '  at("rgb(100, 100, 100) 10px 20px 30px", "rgb(200, 200, 200) 20px 40px 60px", 50, { composite: "add", under: "rgb(10, 20, 30) 1px 2px 3px" }),' +
+      '  at("rgb(9, 9, 9) 1px 2px 3px", "rgb(9, 9, 9) 1px 2px 3px, rgb(9, 9, 9) 1px 2px 3px", 0)' +
       '].join("|");</script>',
   );
   assert.equal(
@@ -32738,6 +32739,8 @@ test("a text's shadows run and add up as a box's do: from none, in currentColor,
       'rgb(0, 64, 0) 10px 10px 10px',
       'rgb(0, 0, 0) 10px 5px 15px, rgba(9, 9, 9, 0.5) 1px 2px 3px',
       'rgb(10, 20, 30) 1px 2px 3px, rgb(150, 150, 150) 15px 30px 45px',
+      // as long at its start as the list it runs to
+      'rgb(9, 9, 9) 1px 2px 3px, rgba(0, 0, 0, 0) 0px 0px 0px',
     ].join('|'),
     doc.logs.join('\n'),
   );
