@@ -130,6 +130,7 @@ import {
   videoSource,
   gpuWebGL,
   dawnWebGPU,
+  onnxWebNN,
 } from '../../src/html/index.js';
 import type {
   HtmlDocumentHop,
@@ -206,6 +207,14 @@ const GPU_WEBGPU =
   process.env.BROWSER_WEBGPU === '0'
     ? undefined
     : ((await dawnWebGPU()) ?? undefined);
+/** What a page's `navigator.ml` runs on: ONNX Runtime, where the
+ *  `onnxruntime-node` package is installed and `BROWSER_WEBNN` is not `0`;
+ *  none, and a page has no `navigator.ml`. Nothing of it is loaded until a
+ *  page makes a context. */
+const CPU_WEBNN =
+  process.env.BROWSER_WEBNN === '0'
+    ? undefined
+    : ((await onnxWebNN()) ?? undefined);
 
 const VERTICAL_SCROLL_KEYS = new Set<number>([
   XK_UP,
@@ -1903,6 +1912,8 @@ export default function Page(props: PageProps): ReactElement {
       // and its WebGL, on the GPU where x11-dri can reach one
       webgl: GPU_WEBGL,
       webgpu: GPU_WEBGPU,
+      // and its neural networks, on the processor
+      webnn: CPU_WEBNN,
       onTimeout: () =>
         setNotice('A script on this page ran too long, and was stopped.'),
       // the browser's own chords stay the browser's, whatever a page's

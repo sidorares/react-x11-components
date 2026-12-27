@@ -60,15 +60,14 @@ a document's scripts do; without it none run.
 ## Trying one in the example browser
 
 The quickest look at most of them is the example browser, which hands a page
-whatever is installed: WebGPU, WebGL, WebRTC, WebTransport, HTTP/2, the Public
-Suffix List, JPEG XL and hyphenation.
+whatever is installed: WebGPU, WebNN, WebGL, WebRTC, WebTransport, HTTP/2, the
+Public Suffix List, JPEG XL and hyphenation.
 
 ```bash
 npm run examples:browser -- https://example.com
 ```
 
-`BROWSER_WEBGPU=0` keeps WebGPU from its pages. It does not hand a page WebNN:
-use the program [below](#webnn).
+`BROWSER_WEBGPU=0` keeps WebGPU from its pages, and `BROWSER_WEBNN=0` WebNN.
 
 What a page finds says whether it worked: `'gpu' in navigator`, or
 `'ml' in navigator`, in the page's own script.
