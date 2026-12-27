@@ -593,6 +593,26 @@ scripted(
 );
 
 scripted(
+  'an attribute in a namespace is set though the default policy takes it away first',
+  async () => {
+    // WPT's set-attributes-mutations-in-callback
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">`,
+      `<script nonce="n">
+      var X = 'http://www.w3.org/1999/xlink', el, on = false;
+      trustedTypes.createPolicy('default', { createScriptURL: function (s) {
+        if (on) el.removeAttributeNS(X, 'href'); return s + '!'; } });
+      el = document.createElementNS('http://www.w3.org/2000/svg', 'script');
+      el.setAttributeNS(X, 'href', 'a'); on = true; el.setAttributeNS(X, 'href', 'b');
+      console.log('out ' + el.getAttributeNS(X, 'href') + ' ' + el.attributes.length);
+    </script>`,
+    );
+    assert.equal(await page.until('out'), 'b! 1');
+    page.unmount();
+  },
+);
+
+scripted(
   "createParserOptions: an …HTMLUnsafe insertion's options are vetted, by a TrustedHTMLParserOptions or the default policy, and its markup with them",
   async () => {
     const page = await policed(
@@ -606,6 +626,10 @@ scripted(
       r.afterHTMLUnsafe('<i>a</i>');
       out.push(html);
       try { r.afterHTMLUnsafe('<i>b</i>', { runScripts: true }); } catch (e) { out.push(e.name); }
+      var told = []; document.addEventListener('securitypolicyviolation', function (e) { told.push(e.sample); });
+      try { d.lastChild.parentNode.setHTMLUnsafe('x', { sanitizer: { removeElements: [] } }); } catch (e) { out.push('set ' + e.name); }
+      try { Document.parseHTMLUnsafe('x', { sanitizer: 'default' }); } catch (e) { out.push('parse ' + e.name); }
+      Document.parseHTMLUnsafe('x', { runScripts: true, sanitizer: {} }); html--;
       var p = trustedTypes.createPolicy('p', { createParserOptions: function (o) {
         return { sanitizer: { removeElements: ['p'] }, runScripts: !!o.runScripts }; } });
       var vetted = p.createParserOptions({});
@@ -614,7 +638,7 @@ scripted(
       out.push(html, !!d.querySelector('p'), !!d.querySelector('b'));
       try { trustedTypes.createPolicy('q', { createParserOptions: function () { return 5; } }).createParserOptions({}); }
       catch (e) { out.push('q ' + e.name); }
-      setTimeout(function () { console.log('out ' + out.join('|')); }, 50);
+      setTimeout(function () { console.log('out ' + out.concat(told).join('|')); }, 50);
     </script>`,
     );
     assert.equal(
@@ -622,12 +646,17 @@ scripted(
       [
         '1',
         'TypeError',
+        'set TypeError',
+        'parse TypeError',
         'true',
         '[object TrustedHTMLParserOptions]',
         '1',
         'false',
         'true',
         'q TypeError',
+        'Node afterHTMLUnsafe|',
+        'Element setHTMLUnsafe|',
+        'Document parseHTMLUnsafe|',
       ].join('|'),
     );
     page.unmount();

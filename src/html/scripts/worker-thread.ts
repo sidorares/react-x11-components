@@ -367,6 +367,12 @@ const seams: HostSeams = {
   language,
   globalPrivacyControl,
   secureContext: init.secure,
+  // what its page's player plays of what a `MediaSource` here is appended
+  canPlayType: (type) =>
+    init.streams &&
+    (type === 'application/vnd.apple.mpegurl' || type === 'video/mp4')
+      ? 'maybe'
+      : '',
   // a dedicated worker's agent cluster is its owner's, and a shared or a
   // service worker's its own, whose mode its embedder policy says (HTML
   // 10.2.4, "run a worker"), once its script's response has said it
@@ -447,6 +453,10 @@ seams.broadcast = (op, id, origin, name, message) => {
     memory: besideText(message),
   });
 };
+
+/** The platform's video codecs, which are the app's: a worker's `VideoDecoder`
+ *  of H.264 is its page process's (`codecs.ts`). */
+seams.codec = (op) => tell({ kind: 'codec', op });
 
 /** A service worker's `cookieStore`, through the jar the page process holds
  *  (`PageWorkersSeams.cookie`): each op is asked there and slept on, since a
@@ -1103,6 +1113,8 @@ port.on('message', (m: ToWorker) => {
     followPage();
   } else if (m.kind === 'lock') {
     engine.call(m.stolen ? '__lockStolen' : '__lockGranted', [m.id]);
+  } else if (m.kind === 'codec') {
+    host.codecSaid(m.id, m.said, m.what);
   } else if (m.kind === 'bc') {
     // a worker whose closing flag is set hears nothing (HTML 9.5.1)
     if (closing) return;
