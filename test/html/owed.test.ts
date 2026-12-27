@@ -1176,6 +1176,15 @@ metric(
         if (faces.held.length && roll < 0.4) {
           await faces.arrive(faces.held[0]);
           if (inner._owed.size) waited += 1;
+          // a read by a roll alone finds something waiting in some three
+          // documents of thirty, and which turns on a pixel of where an
+          // image stands
+          if (inner._owed.size && !inner._partial && waited % 5 === 0) {
+            el.elementRect(bodyEl);
+            assert.strictEqual(inner._owed.size, 0, 'a read settles it');
+            readsSettled += 1;
+            await act();
+          }
         } else if (roll < 0.55) {
           pane.scrollTo({ y: Math.floor(next() * 600) });
           await act();
