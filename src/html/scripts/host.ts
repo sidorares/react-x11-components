@@ -557,9 +557,9 @@ import {
 } from './media.js';
 import type { Playlist } from './media.js';
 import { removeClip, VideoClips, writeClip } from './clips.js';
-import { Feeds, feedTakes } from './feeds.js';
+import { Feeds, feedTakes, generatesTimes } from './feeds.js';
 import type { AppendParams } from './feeds.js';
-import { serve, unserve } from './loopback.js';
+import { STREAM_URL, serve, unserve } from './loopback.js';
 import { PageContexts } from './gl.js';
 import { PageGPU } from './gpu.js';
 import { PageSources } from './media-sources.js';
@@ -876,6 +876,9 @@ export interface WorkerInit {
   secure: boolean;
   /** What opens the keys its owner makes (`subtle.ts`). */
   keySecrets: Uint8Array[];
+  /** Whether its owner's player plays a stream as it is appended, HLS of
+   *  fragmented MP4: what its `MediaSource` takes (`feeds.ts`). */
+  streams?: boolean;
   /** Its owner's referrer policy, which a worker whose script is a blob
    *  URL's has, as it has no response to say one (HTML 10.2.5.1), and
    *  which its own script is asked for under. */
@@ -1639,6 +1642,9 @@ export interface HandleInternals {
    *  before a page's animation frame callbacks
    *  (`HtmlViewNode.updateScrollAnimations`). */
   updateScrollAnimations?(): void;
+  /** Whether the app has a player that plays anything at all, which a
+   *  stream with none plays without (`DomHost._hasPlayer`). */
+  playsMedia?(): boolean;
   /** An element's `scroll-margin` and a scroll container's
    *  `scroll-padding`, the viewport's for null, top first, in CSS pixels
    *  (`HtmlViewNode.scrollInsets`). */
@@ -5036,11 +5042,12 @@ export class DomHost {
   /** What a page's `MediaSource`s of fragmented MP4 were appended, handed
    *  to the player as HLS over loopback (`feeds.ts`). */
   private readonly _feeds = new Feeds({
+    plays: () => this._hasPlayer(),
     show: (element, url, at) => {
-      this._seams.handle.showClip?.(element, url, url !== null);
-      // past the key frame the stream starts at, where the page is
-      if (url && at)
-        this._seams.handle.setMediaState(element, { currentTime: at });
+      // a worker's, whose element is a page's (`mseStand`)
+      if (this._stands.has(element)) {
+        this.entries?.call('__mseShow', [this.idOf(element), url, at ?? 0]);
+      } else this._showStream(element, url, at ?? 0);
     },
     serve,
     unserve,
@@ -5048,6 +5055,12 @@ export class DomHost {
   /** A `SourceBuffer`'s id, as the page's realm knows it, to the clip or
    *  the feed that holds it. */
   private readonly _mse = new Map<number, { feed: boolean; id: number }>();
+  /** What stands in a worker's realm for the element of a page's its
+   *  `MediaSource`s are attached to (`serve` in `mse.ts`). */
+  private readonly _stands = new Set<Element>();
+  /** The media elements here whose stream is a worker's, which their players
+   *  are sought in by its host. */
+  private readonly _streamsAcross = new Set<Element>();
   private _mseNext = 1;
   /** A page's WebGL contexts, where the host has a GL (`gl.ts`). */
   private readonly _contexts = new PageContexts({
@@ -8632,6 +8645,11 @@ export class DomHost {
     value: string,
   ): void {
     if (this._disposed || !this.entries) return;
+    if (this._streamsAcross.has(el)) {
+      // in its session's seconds, which its worker's host reads
+      this.entries.call('__mseSaid', [this.idOf(el), src, kind, value]);
+      return;
+    }
     const feed = this._feeds.of(el);
     if (feed) {
       // a feed's player, in its session's seconds, as the page hears it
@@ -8648,11 +8666,30 @@ export class DomHost {
     this.entries.call('__player', [this.idOf(el), src, kind, value]);
   }
 
+  /** The player of `element` handed a feed's stream, or null for nothing,
+   *  and sought to `at`, past the key frame the stream starts at. */
+  private _showStream(element: Element, url: string | null, at: number): void {
+    this._seams.handle.showClip?.(element, url, url !== null);
+    if (url && at) {
+      this._seams.handle.setMediaState(element, { currentTime: at });
+    }
+  }
+
   /** Whether what plays the page's media plays a feed: HLS of fragmented
    *  MP4. */
   private _feedsPlay(): boolean {
     const plays = this._seams.canPlayType;
     return !!plays?.('application/vnd.apple.mpegurl') && !!plays('video/mp4');
+  }
+
+  /** Whether the app has a player at all, which a host that takes a type
+   *  may not (X11's and Wayland's have none): a stream there plays by the
+   *  page's clock, as a file no player is mounted for does. Where no view
+   *  can say, it has. */
+  private _hasPlayer(): boolean {
+    const view = this._seams.handle as
+      (HtmlHandle & Partial<HandleInternals>) | null;
+    return view?.playsMedia?.() !== false;
   }
 
   /** Whether a scroll's `scrollend` waits for the user's gesture still
@@ -9030,6 +9067,8 @@ export class DomHost {
     this._clips.dispose();
     this._feeds.dispose();
     this._mse.clear();
+    this._stands.clear();
+    this._streamsAcross.clear();
     this._contexts.dispose();
     this._gpu.dispose();
     this._ml.dispose();
@@ -12985,6 +13024,7 @@ export class DomHost {
           secure: this._secureContext(),
           ...(init.shared ? this._mayIsolate() : this._isolationHanded()),
           keySecrets: keySecrets(this._keySecret()),
+          ...(this._feedsPlay() && { streams: true }),
           // its script is asked for with this document for its client, as it
           // is now: a shared worker's by the document that made it, whatever
           // connects to it later
@@ -16366,6 +16406,8 @@ export class DomHost {
               attributeName: `-rx-${name}`,
             });
           }
+        } else if (name === 'currentTime' && this._streamsAcross.has(el)) {
+          // its worker's host says where in the stream that is (`mseSought`)
         } else if (
           name === 'currentTime' &&
           typeof c === 'number' &&
@@ -19095,6 +19137,81 @@ export class DomHost {
         return this._feedsPlay() && feedTakes(text(a));
       },
     ],
+    // a worker's `MediaSource`, whose element is a page's: what stands for
+    // it here, what its player said and where the page sought it, in the
+    // stream's seconds and back
+    [
+      'mseStand',
+      function (op, a, b, c, d) {
+        const stand = new Element('video', {});
+        this._stands.add(stand);
+        return this.idOf(stand);
+      },
+    ],
+    [
+      'mseUnstand',
+      function (op, a, b, c, d) {
+        this._stands.delete(this._element(a));
+        return null;
+      },
+    ],
+    [
+      'mseSaid',
+      function (op, a, b, c, d) {
+        const [kind, value] = JSON.parse(text(c)) as [MediaEventKind, string];
+        const said = this._feeds
+          .of(this._element(a))
+          ?.playerSaid(text(b), kind, value);
+        return said ? JSON.stringify(said) : null;
+      },
+    ],
+    [
+      'mseSeek',
+      function (op, a, b, c, d) {
+        return this._feeds.of(this._element(a))?.seek(Number(b)) ?? null;
+      },
+    ],
+    // and the page's side of it: an element whose stream is a worker's, what
+    // that worker has its player play, and where in it
+    [
+      'mseRemote',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        if (b === true) this._streamsAcross.add(el);
+        else if (this._streamsAcross.delete(el)) this._showStream(el, null, 0);
+        return null;
+      },
+    ],
+    [
+      'mseShow',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        // what the loopback of this machine serves, and nothing a page's
+        // script could name (`loopback.ts`)
+        const url = typeof b === 'string' && STREAM_URL.test(b) ? b : null;
+        if (this._streamsAcross.has(el)) {
+          this._showStream(el, url, Number(c) || 0);
+        }
+        return null;
+      },
+    ],
+    [
+      'mseSought',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        const at = Number(b);
+        if (this._streamsAcross.has(el) && Number.isFinite(at)) {
+          this._seams.handle.setMediaState(el, { currentTime: at });
+        }
+        return null;
+      },
+    ],
+    [
+      'msePlays',
+      function (op, a, b, c, d) {
+        return this._hasPlayer();
+      },
+    ],
     [
       'mseOpen',
       function (op, a, b, c, d) {
@@ -19103,9 +19220,13 @@ export class DomHost {
         const id = this._mseNext;
         if (this._feedsPlay() && feedTakes(type)) {
           this._mseNext += 1;
-          this._feeds.open(id, el, text(c), Number(d) || 0);
+          this._feeds.open(id, el, text(c), Number(d) || 0, type);
           this._mse.set(id, { feed: true, id });
-          return JSON.stringify({ id, stream: true });
+          return JSON.stringify({
+            id,
+            stream: true,
+            generates: generatesTimes(type),
+          });
         }
         const clip = this._clips.open(type, el);
         if (!clip) return JSON.stringify({ id: 0 });
@@ -19134,6 +19255,9 @@ export class DomHost {
                 ? Infinity
                 : Number(asked.windowEnd),
             time: Number(asked.time) || 0,
+            ...(asked.group !== undefined && {
+              group: asked.group === 'end' ? 'end' : Number(asked.group) || 0,
+            }),
           }),
         );
       },
@@ -19161,13 +19285,26 @@ export class DomHost {
     [
       'mseChangeType',
       function (op, a, b, c, d) {
-        // a feed takes another type it takes, as a reset of its parser
+        // a feed takes another type it takes, and says whether that one's
+        // frames have times of their own
         const held = this._mse.get(Number(a));
-        if (!held?.feed || !this._feedsPlay() || !feedTakes(text(b))) {
-          return false;
+        const type = text(b);
+        if (!held?.feed || !this._feedsPlay() || !feedTakes(type)) {
+          return '';
         }
-        this._feeds.reset(held.id);
-        return true;
+        this._feeds.changeType(held.id, type);
+        return generatesTimes(type) ? 'generates' : 'says';
+      },
+    ],
+    // what a feed's buffer holds with its stream ended or not, and how far
+    // its frames go; a clip's says nothing more than its ranges
+    [
+      'mseMeasure',
+      function (op, a, b, c, d) {
+        const held = this._mse.get(Number(a));
+        return held?.feed
+          ? JSON.stringify(this._feeds.measure(held.id, b === true))
+          : null;
       },
     ],
     [

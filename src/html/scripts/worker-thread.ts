@@ -367,6 +367,12 @@ const seams: HostSeams = {
   language,
   globalPrivacyControl,
   secureContext: init.secure,
+  // what its page's player plays of what a `MediaSource` here is appended
+  canPlayType: (type) =>
+    init.streams &&
+    (type === 'application/vnd.apple.mpegurl' || type === 'video/mp4')
+      ? 'maybe'
+      : '',
   // a dedicated worker's agent cluster is its owner's, and a shared or a
   // service worker's its own, whose mode its embedder policy says (HTML
   // 10.2.4, "run a worker"), once its script's response has said it

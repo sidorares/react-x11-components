@@ -29177,8 +29177,10 @@ export function installDom(
     progressed: number;
     /** What `:seeking`, `:buffering` and `:stalled` were last told. */
     flags: string;
-    /** Its `srcObject`: a `MediaStream`, or null (HTML 4.8.11.2). */
+    /** Its `srcObject` (HTML 4.8.11.2): a `MediaStream`, or a worker's
+     *  `MediaSource`'s handle, or neither. */
     stream: Any;
+    handle: Any;
     /** What watches the stream it plays (`mediaStreamPlay`), and its video
      *  source's size, until the next load. */
     unstream: (() => void) | null;
@@ -29233,32 +29235,52 @@ export function installDom(
   const mediaAsks = new WeakMap<Any, MediaAsk>();
   /** What a page set `preservesPitch` to, by element. */
   const mediaPitch = new WeakMap<Any, boolean>();
-  /** A `TimeRanges` of the ranges given. */
-  const timeRanges = (ranges: [number, number][]): Any => {
-    if (!ranges.length) return noTimeRanges;
-    const at = (i: number): [number, number] => {
-      const r = ranges[Number(i)];
-      if (!r) throw noTimeRanges.start();
-      return r;
-    };
-    return {
-      length: ranges.length,
-      start: (i: number) => at(i)[0],
-      end: (i: number) => at(i)[1],
-    };
+  /** What each `TimeRanges` holds, `[start, end]` in order. */
+  const spansHeld = new WeakMap<Any, readonly [number, number][]>();
+  /** HTML 4.8.11.14: ranges of time that do not move once handed out. */
+  class TimeRanges {
+    constructor(...args: Any[]) {
+      if (args[0] !== MADE) throw new TypeError('Illegal constructor');
+      spansHeld.set(this, args[1]);
+    }
+    get length(): number {
+      return heldOf(this).length;
+    }
+    start(index: Any): number {
+      return rangeAt(this, 'start', arguments.length, index)[0];
+    }
+    end(index: Any): number {
+      return rangeAt(this, 'end', arguments.length, index)[1];
+    }
+  }
+  const heldOf = (ranges: Any): readonly [number, number][] => {
+    const held = spansHeld.get(ranges);
+    if (!held) throw new TypeError('Illegal invocation');
+    return held;
   };
-  /** A `TimeRanges` of one range, from `start` to `end`. */
-  const oneTimeRange = (start: number, end: number): Any => ({
-    length: 1,
-    start: (i: number) => {
-      if (Number(i) !== 0) throw noTimeRanges.start();
-      return start;
-    },
-    end: (i: number) => {
-      if (Number(i) !== 0) throw noTimeRanges.end();
-      return end;
-    },
-  });
+  const rangeAt = (
+    ranges: Any,
+    method: string,
+    given: number,
+    index: Any,
+  ): [number, number] => {
+    const held = heldOf(ranges);
+    const where = `Failed to execute '${method}' on 'TimeRanges'`;
+    if (!given) {
+      throw new TypeError(`${where}: 1 argument required, but only 0 present.`);
+    }
+    const i = +index >>> 0;
+    if (i >= held.length) {
+      throw new DOMException(
+        `${where}: The index provided (${i}) is greater than or equal to the maximum bound (${held.length}).`,
+        'IndexSizeError',
+      );
+    }
+    return held[i];
+  };
+  /** A `TimeRanges` of the ranges given, `[start, end]` in order. */
+  const timeRanges = (ranges: readonly [number, number][]): Any =>
+    new (TimeRanges as Any)(MADE, ranges);
   /** The `sinkId` each element was given (`setSinkId`). */
   const mediaSinks = new WeakMap<Any, string>();
   const askOf = (el: Any): MediaAsk => {
@@ -29296,6 +29318,7 @@ export function installDom(
         progressed: 0,
         flags: '',
         stream: null,
+        handle: null,
         unstream: null,
         unsize: null,
         shown: '',
@@ -29824,7 +29847,14 @@ export function installDom(
       src: ask.src,
       time: () => mediaTime(ask),
       durationChanged(duration: number): void {
+        const past = mediaTime(ask) > duration;
         ask.duration = duration;
+        // HTML 4.8.11.6: a clock past the new end is sought there
+        if (past) {
+          call('mediaState', el._id, 'currentTime', duration);
+          MSE.sought(source, duration);
+          mediaSeek(el, duration);
+        }
         mediaTask(() => {
           if (ask.load === load) fireMedia(el, 'durationchange');
         });
@@ -29854,6 +29884,9 @@ export function installDom(
       // does, since a page may append again
       ended(): void {
         if (ask.load === load) mediaReady(el, 4);
+      },
+      played(kind: string, value: string): void {
+        if (ask.load === load) mediaPlayed(el, ask.src, kind, value);
       },
     });
     if (attached) ask.source = source;
@@ -30074,6 +30107,7 @@ export function installDom(
       // (`mediaLazyResume`), and holds no `load` meanwhile
       if (
         !ask.stream &&
+        !ask.handle &&
         ask.lazy === null &&
         !ask.lazyResumed &&
         mediaIsLazy(el)
@@ -30095,6 +30129,17 @@ export function installDom(
         mediaDelay(el, false);
         mediaTask(() => fireMedia(el, 'loadstart'), el);
         mediaStreamPlay(el);
+        return;
+      }
+      // and a worker's `MediaSource`, attached by its handle, or a failure
+      // where that is no longer this realm's (MSE 3.15.1)
+      if (ask.handle) {
+        ask.src = '';
+        ask.network = 2;
+        mediaSync(el);
+        mediaDelay(el, false);
+        mediaTask(() => fireMedia(el, 'loadstart'), el);
+        mediaAttach(el, ask.handle);
         return;
       }
       let first: Any = null;
@@ -30314,7 +30359,9 @@ export function installDom(
     if (
       el.getAttribute('preload')?.toLowerCase() === 'none' &&
       !el.hasAttribute('autoplay') &&
-      ask.paused !== false
+      ask.paused !== false &&
+      // which no fetch is saved by, and one that names nothing fails at once
+      !/^blob:/i.test(url)
     ) {
       ask.suspended = url;
       ask.network = 1;
@@ -30936,7 +30983,8 @@ export function installDom(
       // a stream is never sought (Media Capture 6.2)
       if (ask.stream) return;
       call('mediaState', this._id, 'currentTime', time);
-      if (mediaLoads()) {
+      if (ask.source) MSE.sought(ask.source, time);
+      if (mediaLoads() || ask.handle) {
         if (ask.ready === 0) {
           ask.time = time;
           ask.startAt = time;
@@ -31020,14 +31068,14 @@ export function installDom(
     }
     get buffered(): Any {
       const { source } = askOf(this);
-      return source ? MSE.buffered(source) : noTimeRanges;
+      return source ? MSE.buffered(source) : timeRanges([]);
     }
     /** A stream's timeline is one range, from 0 to where its clock is
      *  (Media Capture 6.2), once it has run. */
     get played(): Any {
       const ask = askOf(this);
       if (ask.stream) {
-        return ask.played ? oneTimeRange(0, mediaTime(ask)) : noTimeRanges;
+        return timeRanges(ask.played ? [[0, mediaTime(ask)]] : []);
       }
       const ranges =
         ask.runFrom !== null && mediaTime(ask) > ask.runFrom
@@ -31035,22 +31083,29 @@ export function installDom(
           : ask.ranges;
       return timeRanges(ranges);
     }
-    /** HTML 4.8.11.2: a media provider object — a `MediaStream` here — set,
-     *  and the element loads it. */
+    /** HTML 4.8.11.2: a media provider object — a `MediaStream`, or the
+     *  handle of a worker's `MediaSource` — set, and the element loads it. */
     get srcObject(): Any {
-      return askOf(this).stream;
+      const ask = askOf(this);
+      return ask.stream ?? ask.handle;
     }
     set srcObject(value: Any) {
       if (
         value !== null &&
         value !== undefined &&
+        !MSE.isHandle(value) &&
         !streamsOf?.isStream(value)
       ) {
         throw new TypeError(
           "Failed to set the 'srcObject' property on 'HTMLMediaElement': The provided value is not of type '(MediaSourceHandle or MediaStream)'.",
         );
       }
-      askOf(this).stream = value ?? null;
+      const ask = askOf(this);
+      const handle = MSE.isHandle(value) ? value : null;
+      // no transfer takes it from here on (MSE 4.1)
+      if (handle) MSE.use(handle);
+      ask.handle = handle;
+      ask.stream = handle ? null : (value ?? null);
       mediaLoad(this);
     }
     /** The `audiooutput` device it plays on (Audio Output Devices API 2):
@@ -31095,9 +31150,9 @@ export function installDom(
       // a `MediaSource`'s is its own (MSE's extension of `seekable`)
       if (ask.source) return MSE.seekable(ask.source);
       if (ask.stream || ask.ready < 1 || !Number.isFinite(ask.duration)) {
-        return noTimeRanges;
+        return timeRanges([]);
       }
-      return oneTimeRange(0, ask.duration);
+      return timeRanges([[0, ask.duration]]);
     }
     /** Whether a rate other than 1 keeps the pitch (HTML 4.8.11.8): kept
      *  for the page, since nothing here plays a sound at another rate. */
@@ -31169,7 +31224,7 @@ export function installDom(
       }
       // a stream loads as a fetched source does, whether there is a network
       // or not
-      const loads = mediaLoads() || !!ask.stream;
+      const loads = mediaLoads() || !!ask.stream || !!ask.handle;
       if (loads && ask.error?.code === 4) {
         return Promise.reject(
           new DOMException(
@@ -31227,7 +31282,16 @@ export function installDom(
     /** HTML 4.8.11.5, the media element load algorithm: whatever it was
      *  doing ends, it is paused, and it loads its source again. */
     load(): void {
-      if (mediaLoads() || askOf(this).source || askOf(this).stream) {
+      if (
+        mediaLoads() ||
+        askOf(this).source ||
+        askOf(this).stream ||
+        // a stream named by a `<source>` needs no network either
+        (!this.hasAttribute('src') &&
+          Array.from(this.children).some(
+            (c: Any) => c.localName === 'source' && mediaSourceUrls.has(c.src),
+          ))
+      ) {
         mediaLoad(this);
         return;
       }
@@ -31503,16 +31567,6 @@ export function installDom(
     let list = lists.get(Kind);
     if (!list) lists.set(Kind, (list = new Kind()));
     return list;
-  };
-  /** A `TimeRanges` with no range in it. */
-  const noTimeRanges: Any = {
-    length: 0,
-    start: () => {
-      throw new DOMException('There is no range.', 'IndexSizeError');
-    },
-    end: () => {
-      throw new DOMException('There is no range.', 'IndexSizeError');
-    },
   };
   class HTMLSourceElement extends HTMLElement {}
   class HTMLTrackElement extends HTMLElement {
@@ -51547,14 +51601,17 @@ export function installDom(
       ),
   });
   /** Whether a value is one of this realm's streams, which a message may
-   *  transfer (Streams 6.2.9, 6.3.11, 6.4.6). */
+   *  transfer (Streams 6.2.9, 6.3.11, 6.4.6), or a `MediaSource`'s handle,
+   *  which goes as a stream does: a port to what stays behind (MSE 4.1). */
   const isStream = (item: Any): boolean =>
+    MSE.isHandle(item) ||
     streamInternals.isReadableStream(item) ||
     streamInternals.isWritableStream(item) ||
     streamInternals.isTransformStream(item);
   /** Whether a stream is locked, which none that a message transfers may
    *  be: a transform stream's either side. */
   const transferLocked = (item: Any): boolean => {
+    if (MSE.isHandle(item)) return !MSE.movable(item);
     const SI = streamInternals;
     if (SI.isReadableStream(item)) return SI.locked(item);
     if (SI.isWritableStream(item)) return SI.writableLocked(item);
@@ -51563,19 +51620,21 @@ export function installDom(
   };
   /**
    * A stream a message transfers, as it goes (Streams 6.2.9, 6.3.11,
-   * 6.4.6, "transfer steps"): `kind` R, W or T, and the ports it goes as,
+   * 6.4.6, "transfer steps"): `kind` R, W or T — or H, a `MediaSource`'s
+   * handle, whose port is to its source — and the ports it goes as,
    * each the far end of a new channel — one, or a transform stream's
    * readable's and writable's. Its near end takes the stream's chunks once
    * the message is serialized (`commit`), or both are closed where it was
    * not (`abort`).
    */
   interface StreamOut {
-    kind: 'R' | 'W' | 'T';
+    kind: 'R' | 'W' | 'T' | 'H';
     ports: Any[];
     commit(): void;
     abort(): void;
   }
   const streamOut = (stream: Any): StreamOut => {
+    if (MSE.isHandle(stream)) return { kind: 'H', ...MSE.handleOut(stream) };
     const SI = streamInternals;
     const kind = SI.isReadableStream(stream)
       ? 'R'
@@ -51613,6 +51672,7 @@ export function installDom(
   /** A stream made here of the ports another went as (Streams 6.2.9,
    *  6.3.11, 6.4.6, "transfer-receiving steps"). */
   const streamIn = (kind: Any, ports: Any[]): Any => {
+    if (kind === 'H') return MSE.handleIn(ports[0]);
     const SI = streamInternals;
     if (kind === 'R') return SI.crossRealmReadable(crossPort(ports[0]));
     if (kind === 'W') return SI.crossRealmWritable(crossPort(ports[0]));
@@ -52064,6 +52124,11 @@ export function installDom(
   const WINDOW_ONLY = new Set([
     // HTML's legacy `find()`, a window's alone
     'find',
+    // a dedicated worker has these again (`MSE.worker`), and no other
+    'TimeRanges',
+    'ManagedMediaSource',
+    'ManagedSourceBuffer',
+    'BufferedChangeEvent',
     // a video's window of its own (Picture-in-Picture, `[Exposed=Window]`)
     'PictureInPictureWindow',
     'PictureInPictureEvent',
@@ -52162,8 +52227,10 @@ export function installDom(
     'InputDeviceInfo',
     'OverconstrainedError',
     'CanvasCaptureMediaStreamTrack',
-    // Media Source Extensions' (`mse.ts`), a window's alone
+    // Media Source Extensions' (`mse.ts`), which a dedicated worker has as
+    // well (`MSE.worker`)
     'MediaSource',
+    'MediaSourceHandle',
     'SourceBuffer',
     'SourceBufferList',
     // Web Audio's (`webaudio.ts`), a window's alone
@@ -70743,6 +70810,7 @@ export function installDom(
     HTMLCanvasElement,
     HTMLMediaElement,
     MediaError,
+    TimeRanges,
     HTMLVideoElement,
     VideoPlaybackQuality,
     HTMLAudioElement,
@@ -73179,9 +73247,9 @@ export function installDom(
 
   // --- Media Source Extensions ---------------------------------------------------
   //
-  // `mse.ts`: a `MediaSource` a media element opens, which holds a clip of
-  // VP9 for the host's player (`clips.ts`) and refuses every other type.
-  // A window's: a worker's global loses them (`WINDOW_ONLY`).
+  // `mse.ts`: a `MediaSource` a media element opens, or a dedicated worker's
+  // whose handle a page's element takes. A shared worker's global and a
+  // service worker's lose them (`WINDOW_ONLY`).
   const MSE = mse({
     DOMException,
     EventTarget,
@@ -73194,6 +73262,11 @@ export function installDom(
     task: mediaTask,
     host: call,
     base64: base64OfBytes,
+    pair: portPair,
+    cross: crossPort,
+    Table: Map,
+    timeRanges,
+    isTimeRanges: (value: Any) => spansHeld.has(value),
   });
   for (const name of Object.getOwnPropertyNames(MSE.interfaces)) {
     define(name, MSE.interfaces[name]);
@@ -76823,6 +76896,9 @@ export function installDom(
         define(n, value);
       }
     }
+    const sources = MSE.worker(!shared && !service);
+    for (const n of Object.getOwnPropertyNames(sources)) define(n, sources[n]);
+    if (!shared && !service) define('TimeRanges', TimeRanges);
     define('WorkerGlobalScope', WorkerGlobalScope);
     define(GlobalScope.name, GlobalScope);
     // and its class string is its own, where the window's was left: a
@@ -77382,6 +77458,19 @@ export function installDom(
     const [id, src, kind, value] = input();
     const el = wrap(id);
     if (el) mediaPlayed(el, String(src), String(kind), String(value));
+    return true;
+  });
+
+  // the same of an element whose stream is a worker's, which its worker's
+  // host reads; and in that worker, what the element's player is to play
+  entry('__mseSaid', () => {
+    const [id, src, kind, value] = input();
+    MSE.said(Number(id), String(src), String(kind), String(value));
+    return true;
+  });
+  entry('__mseShow', () => {
+    const [id, url, at] = input();
+    MSE.show(Number(id), typeof url === 'string' ? url : null, Number(at));
     return true;
   });
 
