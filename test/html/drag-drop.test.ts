@@ -520,3 +520,18 @@ test('a drag goes on once its source is taken out, and goes from one frame into 
   await frames.drag('a', 'b');
   assert.equal(await frames.until('got'), 'drop carried');
 });
+
+test('an <object> a page marks draggable is dragged', async () => {
+  const shown = await page(
+    `<object id=a draggable=true type="image/png" data="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==">x</object><div id=b>drop</div><script>
+      a.addEventListener('dragstart', (e) => e.dataTransfer.setData('text/plain', 'carried'));
+      b.addEventListener('dragover', (e) => e.preventDefault());
+      b.addEventListener('drop', (e) => console.log('got', e.dataTransfer.getData('text/plain')));
+      onload = () => console.log('loaded');
+    </script>`,
+  );
+  await shown.until('loaded');
+  await shown.settle();
+  await shown.drag('a', 'b');
+  assert.equal(await shown.until('got'), 'carried');
+});
