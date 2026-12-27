@@ -2196,7 +2196,8 @@ test('outline and its longhands are read', async () => {
       '<div id="b" style="outline:1px solid;outline:none"></div>' +
       '<div id="c" style="outline:auto;outline-color:invert"></div>' +
       '<div id="d" style="outline-style:dotted;outline-style:hidden"></div>' +
-      '<div id="e" style="outline:thick groove #00ff00 bogus"></div>',
+      '<div id="e" style="outline:thick groove #00ff00 bogus"></div>' +
+      '<div id="f" style="outline:auto invert"></div>',
   );
   const el = view(node);
   type Outlined = {
@@ -2220,6 +2221,7 @@ test('outline and its longhands are read', async () => {
     [c.outlineStyle, c.outlineColor, c.outlineWidth],
     ['auto', '#2980b9', 2],
   );
+  assert.strictEqual(style('f').outlineColor, '#2980b9', 'in `outline` too');
   assert.strictEqual(
     style('d').outlineStyle,
     'dotted',

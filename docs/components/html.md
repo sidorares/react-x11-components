@@ -5703,6 +5703,7 @@ for `appearance: auto`, with what Chromium adds:
 | An enabled image button, and an `<area>` with an `href`                                                                    | `pointer` |
 
 `cursor` inherits, so these keep a control from taking the page's.
+A `cursor` takes a `url()`, an `image-set()` and a `light-dark()` of them, and no gradient, each with a hot spot whose numbers may be calculations, which it computes; none of the images is loaded, so the keyword at its end is what shows.
 `<button>` and `<label>` had `pointer` here, as `<summary>` did, which no
 engine gives a cursor. A summary's text shows the I-beam. The resolution's
 rules for `appearance: base` wait for it: `pointer` over a control clicked
@@ -10947,11 +10948,13 @@ that wide, centred on the box (CSS UI 4, 5.4), so an outline with any offset
 is drawn.
 `outline-offset` computes as a line width does, its sign kept
 (csswg-drafts#12906): under a device pixel is one, and anything more is the
-whole device pixels in it, as `outline-width` is.
+whole device pixels in it, as `outline-width` is, in an animation too.
+`inset` brings the outline's outer edge to the border box's, whatever its width.
 `auto` is the platform's own ring (CSS UI 4, 5.3), which is the palette's
-here: its `focusRing` colour where the outline's is the text's, its
+here: its `focusRing` colour where the outline's is `auto`, its
 `focusRingWidth` whatever width was given, and its `focusRingOffset` outside
 the `outline-offset` — drawn solid, as the window's own widgets draw theirs.
+A page reads the width, the offset and the colour that were written.
 `-webkit-focus-ring-color` is the palette's ring colour, so normalize.css's
 `outline: 5px auto -webkit-focus-ring-color` is read rather than dropped.
 
@@ -12423,9 +12426,8 @@ style holds no more of than layout needs, such as `overflow-wrap: anywhere`,
 `break-inside: avoid-column` and `aspect-ratio: 16 / 9`, and what takes a list
 or a function to write out, such as the background's layers, `box-shadow`,
 `filter` and the grid's templates.
-`outline-offset` reads with the focus ring's gap added where `outline-style`
-is `auto`, `object-position: left top` as `0px 0px`, and `unicode-bidi` on a
-block as `normal`.
+`object-position: left top` reads as `0px 0px`, and `unicode-bidi` on a block
+as `normal`.
 
 A system colour (CSS Color 4) is the palette's where the element's colour
 scheme is the palette's — `Canvas` its ground, `CanvasText` its text,
