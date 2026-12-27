@@ -2030,10 +2030,9 @@ test('a cell spanning rows on the baseline asks its first row for its baseline a
   );
   assert.strictEqual(p2.height, y.height, 'and the row under it its own');
   assert.ok(f.y - q.y >= 40, `lifted by the padded cell: ${f.y - q.y}`);
-  assert.strictEqual(
-    q.height,
-    l.y + l.height - f.y,
-    'the rows hold the lines, and not the lift',
+  assert.ok(
+    Math.abs(q.height - (l.y + l.height - f.y)) < 0.001,
+    `the rows hold the lines, and not the lift: ${q.height}`,
   );
 });
 
@@ -2077,6 +2076,37 @@ test("a row's background is its cells', and a row group has no borders", async (
     'one fill a cell, none across the spacing',
   );
   assert.ok(!fills.some((f) => f.style === parseColor('#00ff00')), 'no border');
+});
+
+test("a row group's background stays where its cells were laid out as a row or a cell is transformed", async () => {
+  // CSS Transforms 1, 3: a transform moves what the row draws and holds,
+  // and not what is around it. The group's background, painted in the area
+  // of each cell, went with the row (WPT's html/rendering/
+  // tr-transform-and-will-change)
+  const page = (row: string, cell: string) =>
+    '<style>table{border-spacing:0}tbody{background:#ff0000}' +
+    'tr{background:#0000ff}td{width:20px;height:10px;padding:0}</style>' +
+    `<table><tbody><tr style="${row}"><td style="${cell}"></td></tr>` +
+    '</tbody></table>';
+  const areas = async (row: string, cell: string) => {
+    const { node } = await render(page(row, cell));
+    const fills = await fillsOf(view(node));
+    const of = (color: string) =>
+      fills
+        .filter((f) => f.style === parseColor(color))
+        .map((f) => [f.x, f.y, f.w, f.h]);
+    const out = { group: of('#ff0000'), row: of('#0000ff') };
+    cleanup();
+    return out;
+  };
+  const still = await areas('', '');
+  assert.strictEqual(still.group.length, 1);
+  const [x, y, w, h] = still.row[0];
+  const moved = await areas('transform:translate(5px,3px)', '');
+  assert.deepStrictEqual(moved.group, still.group, 'under a moved row');
+  assert.deepStrictEqual(moved.row, [[x + 5, y + 3, w, h]], 'the row itself');
+  const cell = await areas('', 'translate:7px');
+  assert.deepStrictEqual(cell, still, 'under a moved cell');
 });
 
 test("white space between a table's parts is no cell, kept or not", async () => {

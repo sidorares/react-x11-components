@@ -208,7 +208,7 @@ import type {
   MarkerGeometry,
   ScrollMarkerState,
 } from './scroll-target-group.js';
-import { directionHolder } from './direction.js';
+import { directionHolder, visualOrder } from './direction.js';
 import {
   controlValue as fieldValue,
   controlsReached,
@@ -221,6 +221,7 @@ import type { FieldSelection, SubmittedEntry } from './form.js';
 import type { HtmlDownloadRequest } from './download.js';
 import type { HtmlDrop } from './drag.js';
 import type { HtmlFile } from './files.js';
+import { fadeColor, rgbaOf } from './css/color.js';
 import {
   alphaOf,
   colorFieldsOf,
@@ -340,6 +341,7 @@ import type {
 } from './css/triggers.js';
 import { AUTO, resolve as resolveLen } from './css/values.js';
 import { ScriptAnimations } from './css/scripted.js';
+import { usedColorScheme } from './css/color.js';
 import type {
   ComputedStyle,
   ContentSize,
@@ -528,6 +530,7 @@ import {
   quarterTurnsOf,
   reflects,
   turnsUp,
+  uprightInMixed,
 } from './layout/writing.js';
 import {
   endOrigins,
@@ -655,6 +658,7 @@ import { SpriteStore, SurfaceCache, newSurface } from './surfaces.js';
 import { FilterStore } from './filters.js';
 import type { SurfaceLike } from './surfaces.js';
 import {
+  bidiControls,
   contentAreaOf,
   faceExtentOf,
   faceLineHeight,
@@ -664,6 +668,7 @@ import {
   lineHeightOf,
   runFor,
   fontOf,
+  strutOf,
   TURNS_RTL,
   uncutLine,
   caretBlocks,
@@ -674,6 +679,7 @@ import {
   bboxOf,
   drawnBox,
   shapeSize,
+  placedText,
   strokeBoxOf,
   inClipElement,
   svgAnswer,
@@ -734,6 +740,7 @@ import {
   onLine,
   opaqueCanvas,
   opaqueWithin,
+  drawingClipRect,
   overflowClipRect,
   ownBounds,
   paintCapture,
@@ -757,11 +764,13 @@ import {
   brokenZIndex,
   svgDraws,
   topLayerBoxes,
+  glyphRunOf,
 } from './paint.js';
 import { cornersOf as boxCorners } from './paint.js';
 import type {
   MarginLength,
   PaintContext,
+  EmbedderScheme,
   PaintOptions,
   SpriteSource,
   TransitionDraw,
@@ -880,7 +889,12 @@ import type {
   ShownSource,
   StreamShown,
 } from './media-devices.js';
-import type { ClipContext, ForeignPainter, IntrinsicSize } from './svg.js';
+import type {
+  ClipContext,
+  ForeignPainter,
+  IntrinsicSize,
+  TextPlacer,
+} from './svg.js';
 import { CanvasText } from './canvas-text.js';
 import { WebFonts } from './fonts.js';
 import type { DeclaredFace, DocumentFontFace, FontMatch } from './fonts.js';
@@ -1063,7 +1077,7 @@ export interface HtmlViewProps {
   onPaint?: () => void;
   /** The colour scheme of what it is embedded in, for a frame's document,
    *  which a root in another is drawn on an opaque canvas against. */
-  embedderScheme?: 'light' | 'dark';
+  embedderScheme?: EmbedderScheme;
   /** The frame this document is shown in (`Cascade.frameElement`). */
   frameElement?: Element;
   /** The origin of the document that frame is in, which the document's
@@ -1199,12 +1213,16 @@ export interface ElementIntersections {
    *  where a box drawn through a matrix of its own was laid out, through
    *  the matrices around it alone: where a frame's content is placed from,
    *  since a projection's bounds can reach far past the viewer; `flat`
-   *  where that matrix cannot be undone, which shows nothing it holds. */
+   *  where that matrix cannot be undone, which shows nothing it holds;
+   *  `inside`, for an inline drawing or a frame, what of the document
+   *  shows through it, a frame's grown by the scroll margin, null for
+   *  none: what cuts a target it holds. */
   targets: ({
     rect: Rect;
     shown: Rect | null;
     laid?: Rect;
     flat?: boolean;
+    inside?: Rect | null;
   } | null)[];
 }
 
@@ -2801,6 +2819,9 @@ export class HtmlViewNode extends Node {
   /** How many views no window draws were made (`viewlessOf`): a test holds
    *  a page of frames nothing reads to none. */
   static viewlessMade = 0;
+  /** Whether this is one of those: it is in no window, and its viewport is
+   *  the box it was made at (`_viewportHeight`). */
+  private _isViewless = false;
 
   /** The views no window draws that a page's script read the document in
    *  before this one was mounted, the first and the last (`startsFrom`). */
@@ -2978,6 +2999,7 @@ export class HtmlViewNode extends Node {
     // where core's layout would put it, which no window lays out here:
     // `abs` is readonly to an element and a plain field core writes
     const s = node.scale;
+    node._isViewless = true;
     (node as unknown as { abs: unknown }).abs = {
       x: 0,
       y: 0,
@@ -3042,8 +3064,26 @@ export class HtmlViewNode extends Node {
     if (this._stale < Stale.Style) this._stale = Stale.Style;
   }
 
+  /**
+   * The scheme the reader prefers as this document is told it: where the page
+   * says which it supports in a `<meta name="color-scheme">`, the one of
+   * those it is shown in (CSS Color Adjust 1, 2.2, w3c/csswg-drafts#13377),
+   * so a page that is dark alone has its `prefers-color-scheme: dark` rules
+   * and its dark images whatever the reader prefers. Firefox answers so.
+   */
+  private _preferredScheme(): 'light' | 'dark' {
+    const preferred = preferredSchemeOf(this._props().look);
+    for (const content of this._source.facts().schemes) {
+      if (usedColorScheme(content)) {
+        return usedColorScheme(content, preferred) ?? preferred;
+      }
+    }
+    return preferred;
+  }
+
   private _deviceLookFor: RootLook | null = null;
   private _deviceLookAt = 0;
+  private _deviceLookScheme: 'light' | 'dark' | null = null;
   private _deviceLookValue: RootLook | null = null;
 
   /** The look with its lengths on the device grid: the theme's font size and
@@ -3053,18 +3093,24 @@ export class HtmlViewNode extends Node {
   private _deviceLook(): RootLook {
     const look = this._props().look;
     const s = this._scale;
+    const scheme = this._preferredScheme();
     if (
       this._deviceLookValue &&
       this._deviceLookFor === look &&
-      this._deviceLookAt === s
+      this._deviceLookAt === s &&
+      this._deviceLookScheme === scheme
     ) {
       return this._deviceLookValue;
     }
+    const told =
+      scheme === preferredSchemeOf(look)
+        ? look
+        : { ...look, preferredScheme: scheme };
     const scaled =
       s === 1
-        ? look
+        ? told
         : {
-            ...look,
+            ...told,
             fontSize: look.fontSize * s,
             controlPadY: look.controlPadY * s,
             controlBorder: look.controlBorder * s,
@@ -3079,6 +3125,7 @@ export class HtmlViewNode extends Node {
           };
     this._deviceLookFor = look;
     this._deviceLookAt = s;
+    this._deviceLookScheme = scheme;
     this._deviceLookValue = scaled;
     return scaled;
   }
@@ -6521,7 +6568,9 @@ export class HtmlViewNode extends Node {
       // an element put in for one that read the same is the sheet now
       for (let i = 0; i < read.length; i += 1) {
         const source = kept.sheets[i].source;
-        if (source) source.element = read[i].element;
+        if (source) {
+          source.element = read[i].constructed ? null : read[i].element;
+        }
       }
       this._cascade.previous = this._previousStyle;
       this._cascade.scripts = this._scripts;
@@ -7492,6 +7541,7 @@ export class HtmlViewNode extends Node {
   }
 
   private _viewportHeight(): number {
+    if (this._isViewless) return this.abs.height;
     // The viewport a `vh` resolves against is the one the document is seen
     // through, not the document — a document taller than it does not make
     // `100vh` taller with it. That is the box that scrolls the element,
@@ -9346,12 +9396,9 @@ export class HtmlViewNode extends Node {
   /** Where the viewport and each scroll container are scrolled to, as one
    *  string. */
   private _scrolledTo(): string {
-    const pane = this._pane();
     // across as well as down: a page of a vertical writing mode scrolls
     // its blocks across
-    let at = pane
-      ? `${this.heldScrollX() ?? pane.scrollX},${this._heldDown() ?? pane.scrollY}`
-      : '';
+    let at = this._paneOffset();
     for (const offset of this._scrollOffsets.values()) {
       at += `|${offset.x},${offset.y}`;
     }
@@ -10161,7 +10208,7 @@ export class HtmlViewNode extends Node {
     if (!facts.pictures.length) return null;
     const s = this._scale;
     const props = this._props();
-    const scheme = preferredSchemeOf(props.look);
+    const scheme = this._preferredScheme();
     const reducedMotion = props.reducedMotion ?? false;
     const scripting = props.scripting ?? false;
     const key = `${target}|${viewport}|${s}|${scheme}|${reducedMotion}|${scripting}|${this._source.revision}`;
@@ -10206,7 +10253,7 @@ export class HtmlViewNode extends Node {
       width: target / s,
       height: viewport / s,
       scale: s,
-      scheme: preferredSchemeOf(props.look),
+      scheme: this._preferredScheme(),
       reducedMotion: props.reducedMotion ?? false,
       scripting: props.scripting ?? false,
       decodes: decodesImageType,
@@ -13000,9 +13047,15 @@ export class HtmlViewNode extends Node {
     // (`_relevantToUser`)
     this._pageSelection = points && { sc: points.sc, ec: points.ec };
     this._pageRange = points;
+    const { props, theme } = surface as unknown as {
+      props: { selectionColor?: string };
+      theme: { selection: string };
+    };
+    this._surfaceColor = props.selectionColor ?? theme.selection;
     if (!points || !tree) {
       if (this.selectionRange) surface.clearSelection();
       this._pageRangeKey = '';
+      this._relit();
       this._svgSelectionMoved();
       return;
     }
@@ -13013,9 +13066,58 @@ export class HtmlViewNode extends Node {
       { node: self, index: index(points.sc, points.so) },
       { node: self, index: index(points.ec, points.eo) },
     );
-    const range = this.selectionRange;
-    this._pageRangeKey = range ? `${range.start}:${range.end}` : '';
+    this._pageRangeKey = this._rangeKey();
+    this._relit();
     this._svgSelectionMoved();
+  }
+
+  /** Core's range, as a key: whether the reader has selected since. */
+  private _rangeKey(): string {
+    const range = this.selectionRange;
+    return range ? `${range.start}:${range.end}` : '';
+  }
+
+  /** The surface's colour for what is selected, as core paints text in it. */
+  private _surfaceColor: string | null = null;
+
+  /** The selection as DOM points: the page's where it set the one there is,
+   *  else what the reader selected of the text; null where nothing is. */
+  private _selectedPoints(): NonNullable<typeof this._pageRange> | null {
+    const page = this._pageRange;
+    if (page && this._rangeKey() === this._pageRangeKey) {
+      return page.sc === page.ec && page.so === page.eo ? null : page;
+    }
+    return this.selectionPoints();
+  }
+
+  /** The selection changed: where it lights other replaced elements than it
+   *  did, or in another colour, what is kept around them is let go, and the
+   *  document drawn again, which a change of the text selected alone asks
+   *  for and an image alone selected does not. */
+  private _relit(): void {
+    const was = this._replacedLit?.lit;
+    if (this._relitFrom(was)) this.invalidate();
+  }
+
+  /** Lets go of the surfaces kept around each replaced element lit otherwise
+   *  than it was (`_dropSprites`); whether there was one. */
+  private _relitFrom(
+    was: ReadonlyMap<Box, readonly string[]> | undefined,
+  ): boolean {
+    const now = this._litReplaced();
+    let moved = false;
+    for (const [these, those] of [
+      [was, now],
+      [now, was],
+    ]) {
+      for (const [box, colours] of these ?? []) {
+        if (those?.get(box)?.join() !== colours.join()) {
+          moved = true;
+          this._dropSprites(box, true);
+        }
+      }
+    }
+    return moved;
   }
 
   /** The drawings with text the page's selection paints. */
@@ -13076,10 +13178,7 @@ export class HtmlViewNode extends Node {
     const range = this._pageRange;
     const cascade = this._cascade;
     if (!range || !cascade) return null;
-    const now = this.selectionRange;
-    if ((now ? `${now.start}:${now.end}` : '') !== this._pageRangeKey) {
-      return null;
-    }
+    if (this._rangeKey() !== this._pageRangeKey) return null;
     let out: Map<Element, Record<string, string>> | null = null;
     // whether an element has text, and all of its text is selected
     const walk = (el: Element): { some: boolean; all: boolean } => {
@@ -13627,17 +13726,7 @@ export class HtmlViewNode extends Node {
     if (fieldsWere || highlights.some((h) => h.fields)) this._reportControls();
     // a surface kept around a replaced element is of the colours it was lit
     // in (`_dropSprites`)
-    const now = this._litReplaced();
-    for (const [these, those] of [
-      [was, now],
-      [now, was],
-    ]) {
-      for (const [box, colours] of these ?? []) {
-        if (those?.get(box)?.join() !== colours.join()) {
-          this._dropSprites(box, true);
-        }
-      }
-    }
+    this._relitFrom(was);
     this.invalidate();
   }
 
@@ -13707,39 +13796,63 @@ export class HtmlViewNode extends Node {
     highlights: readonly HighlightRanges[];
     tree: BoxTree;
     generation: number;
+    /** The selection's points and colour (`_selectedPoints`), as a key. */
+    selected: string;
+    points: ReturnType<HtmlViewNode['_selectedPoints']>;
     lit: ReadonlyMap<Box, readonly string[]> | undefined;
   } | null = null;
 
   /**
-   * The colours the custom highlights lay over the replaced elements their
-   * ranges hold whole — an image, an `<svg>`, a canvas or a frame — by
+   * The colours the custom highlights and the selection lay over the
+   * replaced elements their ranges hold whole — an image, an `<svg>`, a canvas or a frame — by
    * the element's box, the lowest priority first (CSS Pseudo 4, 3.4: a
    * replaced element's piece of the overlay is the replaced object). Each
    * is the highlight's background, its `currentColor` the colour of the
    * layer under it and then the element's (3.6.3), and as the author
-   * wrote it (3.2): an opaque one hides the image. Undefined where none
-   * does, which is every document with no highlight or no replaced
-   * element, and kept until the highlights or the boxes change.
+   * wrote it (3.2): an opaque one hides the image. The selection's is over
+   * them all, `::selection`'s where a rule styles it and the palette's
+   * where none does, and an opaque one is laid at half its strength, so the
+   * image shows through, as browsers have it (WPT's selection-paint-image).
+   * Undefined where none does, which is every document with no highlight
+   * and nothing selected or no replaced element, and kept until any of them
+   * change.
    */
   private _litReplaced(): ReadonlyMap<Box, readonly string[]> | undefined {
     const tree = this._tree;
     const styler = tree?.highlightStyler;
-    if (!this._highlights.length || !tree || !styler || !this._cascade) {
+    if (!tree || !this._cascade) return undefined;
+    const points = this._selectedPoints();
+    const marked = styler && this._highlights.length > 0;
+    if (!marked && !points) {
+      this._replacedLit = null;
       return undefined;
     }
     const generation = this._cascade.highlightGeneration;
+    const colour = this.selectionColor ?? this._surfaceColor;
+    const selected = points ? `${this._rangeKey()}/${colour ?? ''}` : '';
     const kept = this._replacedLit;
     if (
       kept?.tree === tree &&
       kept.highlights === this._highlights &&
-      kept.generation === generation
+      kept.generation === generation &&
+      kept.selected === selected &&
+      kept.points?.sc === points?.sc &&
+      kept.points?.so === points?.so &&
+      kept.points?.ec === points?.ec &&
+      kept.points?.eo === points?.eo
     ) {
       return kept.lit;
     }
     const boxes = replacedBoxesOf(tree);
     let lit: Map<Box, string[]> | undefined;
     const under = new Map<Box, string>();
-    if (boxes.length) {
+    const light = (box: Box, colour: string): void => {
+      lit ??= new Map();
+      const list = lit.get(box);
+      if (list) list.push(colour);
+      else lit.set(box, [colour]);
+    };
+    if (marked && boxes.length) {
       const ordered = this._highlights
         .map((h, i) => ({ h, i }))
         .sort((a, b) => a.h.priority - b.h.priority || a.i - b.i);
@@ -13766,14 +13879,40 @@ export class HtmlViewNode extends Node {
           const colour = look.color ?? under.get(box) ?? box.style.color;
           if (look.color) under.set(box, look.color);
           if (!look.background || isTransparent(look.background)) continue;
-          lit ??= new Map();
-          let list = lit.get(box);
-          if (!list) lit.set(box, (list = []));
-          list.push(inkColor(look.background, colour));
+          light(box, inkColor(look.background, colour));
         }
       }
     }
-    this._replacedLit = { highlights: this._highlights, tree, generation, lit };
+    if (points && boxes.length) {
+      const start = composedPath(points.sc, points.so);
+      const end = composedPath(points.ec, points.eo);
+      const style = tree.selectionStyler;
+      for (const { box, composed } of boxes) {
+        if (
+          comparePaths(start, composed[0]) > 0 ||
+          comparePaths(composed[1], end) > 0 ||
+          // an inline drawing's text is what is selected of it, and is drawn
+          // so (`_svgSelected`)
+          box.replaced === 'svg' ||
+          box.style.userSelect === 'none'
+        ) {
+          continue;
+        }
+        const look = style?.(box) ?? null;
+        const over = look && !look.palette ? look.background : colour;
+        if (!over || isTransparent(over)) continue;
+        const ink = inkColor(over, look?.color ?? box.style.color);
+        light(box, (rgbaOf(ink)?.[3] ?? 0) < 1 ? ink : fadeColor(ink, 0.5));
+      }
+    }
+    this._replacedLit = {
+      highlights: this._highlights,
+      tree,
+      generation,
+      selected,
+      points,
+      lit,
+    };
     return lit;
   }
 
@@ -14205,8 +14344,38 @@ export class HtmlViewNode extends Node {
       if (!box || !drawn || !clips) return null;
       const rect = this._moveToViewport(box, drawn, shift);
       const shown = this._cutBy(rect, clips, shift);
+      if (box.replaced === 'svg') {
+        const cut = throughTransforms(drawingClipRect(box), box, true);
+        const inside = this._cutBy(
+          this._moveToViewport(box, cut, shift),
+          clips,
+          shift,
+        );
+        return { rect, shown, inside };
+      }
       const placed = placedMatrix(box);
       const fragments = placed && this._fragmentsOf(tree, box);
+      // a frame's viewport is its content box, a scrollport the scroll
+      // margin grows as any other's
+      if (!placed && box.replaced === 'frame') {
+        const port = grownBy(
+          {
+            x: box.contentX,
+            y: box.contentY,
+            width: box.contentWidth,
+            height: box.contentHeight,
+          },
+          margin,
+          this._scale,
+        );
+        const at = throughTransforms(port, box);
+        const inside = this._cutBy(
+          this._moveToViewport(box, at, shift),
+          clips,
+          shift,
+        );
+        return { rect, shown, inside };
+      }
       if (!fragments) return { rect, shown };
       // a matrix that cannot be undone flattens it, which shows nothing it
       // holds: a frame turned edge-on (WPT's transformed-iframe-003)
@@ -14722,10 +14891,38 @@ export class HtmlViewNode extends Node {
           ? px / (this._scale * style.effectiveZoom)
           : null;
       },
-      vertical: (el) => {
-        const mode = this._styleOf(el)?.writingMode;
-        return !!mode && mode !== 'horizontal-tb';
+      flow: (el) => {
+        const style = this._styleOf(el);
+        const mode = style?.writingMode;
+        if (!mode || mode === 'horizontal-tb') return null;
+        const central = mode === 'vertical-rl' || mode === 'vertical-lr';
+        const orientation = style.textOrientation;
+        return {
+          turn: mode === 'sideways-lr' ? -90 : 90,
+          central,
+          upright: (ch) =>
+            central &&
+            orientation !== 'sideways' &&
+            !/\s/.test(ch) &&
+            (orientation === 'upright' || uprightInMixed(ch.codePointAt(0)!)),
+        };
       },
+      spacing: (el, ch) => {
+        const style = this._styleOf(el);
+        if (!style) return 0;
+        const { letterSpacing, wordSpacing } = style;
+        const by = letterSpacing + (/[ \u00a0]/.test(ch) ? wordSpacing : 0);
+        return by ? by / (this._scale * style.effectiveZoom) : 0;
+      },
+      controls: (el) => {
+        const style = this._styleOf(el);
+        return style && bidiControls(style, tagOf(el) === 'text');
+      },
+      order: (el, text) =>
+        visualOrder(
+          text,
+          this._styleOf(el)?.direction === 'rtl' ? 'rtl' : 'ltr',
+        ),
       imageSize: (el) => {
         const url = imageUrlOf(el);
         if (!url || this._resources.state(url) !== 'ready') return null;
@@ -14740,10 +14937,18 @@ export class HtmlViewNode extends Node {
         }
         return false;
       },
+      adjust: (el) => {
+        const style = this._styleOf(el);
+        return style && style.fontSize > 0
+          ? style.textSize / style.fontSize
+          : 1;
+      },
       text: (el, text) => {
-        const em = size(el);
         const fonts = this._fonts();
         const style = this._styleOf(el);
+        const em =
+          size(el) *
+          (style && style.fontSize > 0 ? style.textSize / style.fontSize : 1);
         if (!fonts || !style) {
           // an em's proportions, as a drawing's text has on no engine
           return {
@@ -14753,15 +14958,97 @@ export class HtmlViewNode extends Node {
           };
         }
         const face = { ...fontOf(style), size: em * this._scale };
-        const layout = fonts.layout([{ text, ...face }], face, {});
+        const across = (of: string): number =>
+          fonts.layout([{ text: of, ...face }], face, {}).width;
+        // the white space a line ends on is in no engine's width of it, so
+        // a space alone is as wide as it parts two letters
+        const width =
+          text && !text.trim()
+            ? across(`x${text}x`) - across('xx')
+            : across(text);
         const metrics = fonts.match(face.family ?? '', face).metrics(face.size);
         return {
-          width: layout.width / this._scale,
+          width: width / this._scale,
           ascent: metrics.ascent / this._scale,
           descent: metrics.descent / this._scale,
         };
       },
     };
+  }
+
+  /** `TextPlacer`: a drawing's text where ntk's `SvgView` would set it
+   *  otherwise, measured in the document's faces. */
+  private _drawingText: TextPlacer = ((node: HtmlViewNode): TextPlacer => ({
+    get key() {
+      return `${node._webFonts.generation} ${node._scale}`;
+    },
+    place(text, outlines) {
+      const placed = placedText(text, node._svgMeasureNow(), outlines);
+      return (
+        placed && {
+          ...placed,
+          chars: placed.chars.map((c) =>
+            c.text.length > 1
+              ? { ...c, text: node._oneGlyph(c.owner, c.text) }
+              : c,
+          ),
+        }
+      );
+    },
+    outline: (owner, text) => node._textOutline(owner, text),
+  }))(this);
+
+  /** A letter and its marks as the one character the face of its element
+   *  has of them, which every engine draws where there is one: the mark's
+   *  own glyph stands otherwise over it. */
+  private _oneGlyph(owner: Element, text: string): string {
+    const one = text.normalize('NFC');
+    const style = one === text ? null : this._styleOf(owner);
+    const face = style && fontOf(style);
+    const has = (face && this._fonts()?.match(face.family ?? '', face)) as {
+      hasGlyph?(point: number): boolean;
+    } | null;
+    return has && [...one].every((c) => has.hasGlyph?.(c.codePointAt(0)!))
+      ? one
+      : text;
+  }
+
+  /** `TextPlacer.outline`, of glyphs set large, so that their curves are
+   *  cut fine enough for whatever they are drawn through. */
+  private _textOutline(
+    owner: Element,
+    text: string,
+  ): readonly ArrayLike<number>[] | null {
+    const fonts = this._fonts();
+    const style = this._styleOf(owner);
+    if (!fonts || !style) return null;
+    const measure = this._svgMeasureNow();
+    const em = measure.fontSize(owner) * (measure.adjust?.(owner) ?? 1);
+    if (!(em > 0)) return [];
+    const by = Math.max(1, 200 / em, 2 * this._scale);
+    const face = { ...fontOf(style), size: em * by };
+    const out: ArrayLike<number>[] = [];
+    for (const line of fonts.layout([{ text, ...face }], face, {}).lines) {
+      for (const placed of line.runs) {
+        const run = glyphRunOf(placed.run);
+        if (!run) return null;
+        let pen = placed.x;
+        for (const g of run.glyphs) {
+          for (const points of run.font.outline(g.id, run.size)) {
+            const moved: number[] = [];
+            for (let i = 0; i + 1 < points.length; i += 2) {
+              moved.push(
+                (pen + g.dx + points[i]) / by,
+                (points[i + 1] - g.dy) / by,
+              );
+            }
+            out.push(moved);
+          }
+          pen += g.ax;
+        }
+      }
+    }
+    return out;
   }
 
   /** Settles once no face of the document's is on its way
@@ -14787,7 +15074,7 @@ export class HtmlViewNode extends Node {
       Math.max(1, Math.floor(width)),
       this._viewportHeight(),
       this._scale,
-      preferredSchemeOf(props.look),
+      this._preferredScheme(),
       props.reducedMotion ?? false,
       props.scripting ?? false,
       displayKey(this.displayShape()),
@@ -14824,7 +15111,7 @@ export class HtmlViewNode extends Node {
     return mediaMatches(
       conditions,
       Math.max(1, Math.floor(width)) / s,
-      preferredSchemeOf(props.look),
+      this._preferredScheme(),
       this._viewportHeight() / s,
       s,
       props.reducedMotion ?? false,
@@ -15134,6 +15421,7 @@ export class HtmlViewNode extends Node {
           ((style ? cascade.unitLength(style, 'ch') : null) ?? 8) / scale,
         color,
         colorText: (c) => cssomColor(c, null, color, null),
+        inScheme: (c) => cascade.inScheme(c, style?.colorScheme ?? null),
       };
       // a declaration's value as it is kept, a CSS-wide keyword marked
       const parse = (
@@ -18124,6 +18412,18 @@ export class HtmlViewNode extends Node {
         // any.
         if (box.style !== kept) return false;
         if (box.marker) return false;
+        // nor is one the item does not have yet, which a custom property
+        // its `::marker`'s `content` reads gives it
+        if (
+          isItemStyle(style) &&
+          kept.custom !== style.custom &&
+          !sameValue(
+            cascade.markerStyle(el, kept)?.content,
+            cascade.markerStyle(el, style)?.content,
+          )
+        ) {
+          return false;
+        }
         // a border of a table whose borders collapse is the grid's, chosen
         // once for the table from all that meets there (`collapseTable`):
         // another colour or style is another choice, which a build makes
@@ -19040,7 +19340,7 @@ export class HtmlViewNode extends Node {
     return NAMES_SCHEME.test(style.colorSchemeKeywords) ||
       this._cascade?.pageScheme() !== undefined
       ? style.colorScheme
-      : preferredSchemeOf(this._props().look);
+      : this._preferredScheme();
   }
 
   /** A size container's content box as the last layout left it, in CSS
@@ -19159,6 +19459,9 @@ export class HtmlViewNode extends Node {
   /** Where the pane had the viewport the last time the root's scroll
    *  states were asked. */
   private _viewportWas: { x: number; y: number } | null = null;
+  /** Where the pane was as a scroll of it to a place began
+   *  (`_viewportToPlace`), until the scroll is noted; null for none. */
+  private _placedFrom: string | null = null;
 
   /** Whether each element's timeline triggers were active when last
    *  asked, by name. */
@@ -19372,26 +19675,49 @@ export class HtmlViewNode extends Node {
     }
   }
 
-  /** The viewport is about to be scrolled to a place: the way it went
-   *  before is noted, and where it is next is where it is noted from. */
+  /**
+   * The viewport is about to be scrolled to a place: the way it went before
+   * is noted, and the pane's next pass finds it moved and not a way it went
+   * (`_noteRootScroll`). It has to find it moved: what is snapped and stuck
+   * is asked again by that, and a page whose root snaps read its first
+   * target as snapped after a `scrollTop` that left it.
+   */
   private _viewportToPlace(): void {
     if (!this._cascade?.readsScrollState) return;
     if (this._noteRootScroll()) {
       void Promise.resolve().then(() => this._askScrollStates());
     }
-    this._viewportWas = null;
+    if (this._placedFrom !== null) return;
+    this._placedFrom = this._paneOffset();
+    // one that was there already moves nothing, and the next scroll is not
+    // its
+    void Promise.resolve().then(() => {
+      if (this._placedFrom === this._paneOffset()) this._placedFrom = null;
+    });
   }
 
-  /** The way the pane scrolled the root since it was last asked, noted as
-   *  the root's last scroll; true where it moved. */
-  private _noteRootScroll(): boolean {
-    const viewport = this._viewportInDocument();
-    // the root element, which the pane scrolls for: a fragment has none
-    const root = this._tree
+  /** Where the pane is scrolled to now, or will be at its next pass. */
+  private _paneOffset(): string {
+    const pane = this._pane();
+    return pane
+      ? `${this.heldScrollX() ?? pane.scrollX},${this._heldDown() ?? pane.scrollY}`
+      : '';
+  }
+
+  /** The root element, which the pane scrolls for: a fragment has none. */
+  private _scrolledRoot(): Element | undefined {
+    return this._tree
       ? this.document.children.find(
           (c): c is Element => isElement(c) && isRootElement(c),
         )
       : undefined;
+  }
+
+  /** The way the pane scrolled the root since it was last asked, noted as
+   *  the root's last scroll, but for one to a place; true where it moved. */
+  private _noteRootScroll(): boolean {
+    const viewport = this._viewportInDocument();
+    const root = this._scrolledRoot();
     if (!viewport || !root) return false;
     const was = this._viewportWas;
     this._viewportWas = { x: viewport.x, y: viewport.y };
@@ -19399,10 +19725,13 @@ export class HtmlViewNode extends Node {
     const dx = viewport.x - was.x;
     const dy = viewport.y - was.y;
     if (!dx && !dy) return false;
-    this._scrolledLast.set(
-      root,
-      scrolledTowards(dx, dy, this._scrolledLast.get(root)),
-    );
+    if (this._placedFrom === null) {
+      this._scrolledLast.set(
+        root,
+        scrolledTowards(dx, dy, this._scrolledLast.get(root)),
+      );
+    }
+    this._placedFrom = null;
     return true;
   }
 
@@ -19602,8 +19931,17 @@ export class HtmlViewNode extends Node {
     read.display = inside ? 'inline' : 'block';
     const marker = inside ? null : this._boxOf(tree, element)?.marker;
     let size: [number, number] | null = null;
-    if (marker?.image) size = [marker.image.width, marker.image.height];
-    else if (marker?.layout && marker.text) {
+    if (marker?.image) {
+      const { width, height } = marker.image;
+      size = [width, height];
+      // one that is its `content` stands on a line's baseline, whose
+      // descent is under it
+      const fonts = Array.isArray(marker.style?.content) ? this._fonts() : null;
+      if (fonts) {
+        const strut = strutOf(fonts, marker.style!);
+        size[1] = Math.max(height, strut.ascent) + strut.descent;
+      }
+    } else if (marker?.layout && marker.text) {
       // its x is off the item's edge by the gap after it, which is its box's
       const box = this._boxOf(tree, element)!;
       const width =
@@ -22686,6 +23024,8 @@ export class HtmlViewNode extends Node {
       } else this._retainGeneration += 1;
     }
     super.invalidate(layout, damage, reason);
+    // core moved the selection, which this repaints all of the element for
+    if (reason === 'selection') this._relitFrom(this._replacedLit?.lit);
   }
 
   /**
@@ -23102,6 +23442,9 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     if (!tree) return;
     const timeline = this._timeline;
+    // what is cancelled had come to now, and not to where the last frame of
+    // the document's was, which may be some way back
+    timeline.now = animationClock.now();
     for (const change of changes) {
       // a move (`moveBefore`) keeps them, where it puts the node
       if (change.type !== 'childList' || isMove(change)) continue;
@@ -23353,6 +23696,12 @@ export class HtmlViewNode extends Node {
     if (change.type === 'attributes') {
       const el = change.target;
       const name = change.attributeName.toLowerCase();
+      // the sheets a frame's document adopted, told at its root
+      // (`setAdoptedBy`)
+      if (name === '-rx-adopted') {
+        if (!this._sheetsKept(el, scope)) scope.sheets = true;
+        return true;
+      }
       if (!changesCascade(el, name, change.oldValue ?? null)) return true;
       if (!SHEET_TAGS.has(tagOf(el))) return false;
       if (!this._sheetsKept(el, scope)) scope.sheets = true;
@@ -25566,8 +25915,9 @@ export class HtmlViewNode extends Node {
     element: Element,
     to: { x?: number; y?: number },
     /** A relative scroll — `scrollBy()` — which snaps in the direction it
-     *  moved (`snapTo`'s `from`). */
-    relative = false,
+     *  moved (`snapTo`'s `from`); `step` for a step of a smooth one before
+     *  its last, which goes the way it does and snaps nowhere of its own. */
+    relative: boolean | 'step' = false,
     /** The element a scroll brings into view — `scrollIntoView()`'s, a
      *  fragment's, the focus's — which a snap container lines up as its
      *  `scroll-snap-align` says where it is one of its areas, and a
@@ -25597,7 +25947,9 @@ export class HtmlViewNode extends Node {
       box,
       to.x === undefined ? state.x : to.x * s + state.originX,
       to.y === undefined ? state.y : to.y * s + state.originY,
-      relative ? { from: { x: state.x, y: state.y }, named } : { named },
+      relative === true
+        ? { from: { x: state.x, y: state.y }, named }
+        : { named },
       target,
     );
     // a scroll into view of what the container shows as it is moves
@@ -26542,7 +26894,7 @@ export class HtmlViewNode extends Node {
     x: number,
     y: number,
     target: Element | null = null,
-    relative = false,
+    relative: boolean | 'step' = false,
     /** Whether the page named the alignment `target` comes in with. */
     named = false,
   ): void {
@@ -26579,8 +26931,8 @@ export class HtmlViewNode extends Node {
     y: number,
     target: Element | null = null,
     /** A relative scroll — `scrollBy()` — which snaps the way it went
-     *  from where the pane is. */
-    relative = false,
+     *  from where the pane is; `step` as `scrollElementTo` has it. */
+    relative: boolean | 'step' = false,
     /** Where it began, in CSS pixels, as the page has it: the pane's
      *  where it says nothing, which a scroll the same task made earlier
      *  may not have moved yet. */
@@ -26601,9 +26953,24 @@ export class HtmlViewNode extends Node {
     const at = this._snapViewportAt(
       x * s,
       y * s,
-      relative && began ? { from: began, named } : { named },
+      relative === true && began ? { from: began, named } : { named },
       target,
     );
+    // one that follows a scroll to a place in one pass of the pane is
+    // moved with it there, so the way it goes is noted here
+    if (relative && began && this._placedFrom !== null) {
+      const root = this._scrolledRoot();
+      if (root) {
+        this._scrolledLast.set(
+          root,
+          scrolledTowards(
+            at.x - began.x,
+            at.y - began.y,
+            this._scrolledLast.get(root),
+          ),
+        );
+      }
+    }
     return { x: at.x / s, y: at.y / s };
   }
 
@@ -30315,6 +30682,7 @@ export class HtmlViewNode extends Node {
         : null,
       selectionColor: this.selectionColor,
       svgSelection: this._pageRange ? this._svgSelected : null,
+      drawingText: this._drawingText,
       recolour: this._recolour,
       highlights: this._litRanges(),
       litReplaced: this._litReplaced(),
@@ -33680,7 +34048,10 @@ function onMarker(marker: Marker, x: number, y: number): boolean {
   );
 }
 
-/** The deepest element box containing a document-space point. */
+/** How far off a whole pixel a point taken back through a matrix may come
+ *  and still be on it: the matrix's last digits. */
+const HAIR = 1e-6;
+
 /** Whether a point in a box's border box is in a corner its radii round
  *  off (CSS Backgrounds 3, 5.3): no point of the box's own, which is what
  *  hit testing asks. A corner of another shape is taken as round. */
@@ -33965,10 +34336,10 @@ function deepestAt(
       return;
     }
     if (
-      x < child.boundsX ||
-      x >= child.boundsX + child.boundsWidth ||
-      y < child.boundsY ||
-      y >= child.boundsY + child.boundsHeight
+      x < child.boundsX - HAIR ||
+      x >= child.boundsX + child.boundsWidth + HAIR ||
+      y < child.boundsY - HAIR ||
+      y >= child.boundsY + child.boundsHeight + HAIR
     ) {
       return;
     }
@@ -33976,7 +34347,14 @@ function deepestAt(
     if (!back) return;
     const px = x;
     const py = y;
-    [x, y] = mapPoint(back, px, py);
+    // to the pixel where it comes to one but for its last digits: `scale:
+    // 0.2` took a point on a box's left edge back to a hair left of it, and
+    // one just past its right edge to a hair inside (WPT's
+    // css-transforms/transform-hit-testing)
+    [x, y] = mapPoint(back, px, py).map((v) => {
+      const whole = Math.round(v);
+      return Math.abs(v - whole) < HAIR ? whole : v;
+    });
     try {
       enterIn(child, context, stack, clipped, ownBounds(child));
     } finally {
@@ -34521,6 +34899,27 @@ const PAST_LINES = new WeakMap<
 const NO_TEXTS: LineText[] = [];
 const NO_BOXES: readonly Box[] = [];
 const NO_RECTS: Rect[] = [];
+
+/** A scrollport grown by an `IntersectionObserver`'s `scrollMargin`, a
+ *  percentage of its own side. */
+function grownBy(
+  r: Rect,
+  margin: readonly MarginLength[] | null,
+  scale: number,
+): Rect {
+  if (!margin) return r;
+  const [t, right, b, l] = margin.map((m, i) =>
+    m.percent
+      ? (m.value / 100) * (i % 2 ? r.width : r.height)
+      : m.value * scale,
+  );
+  return {
+    x: r.x - l,
+    y: r.y - t,
+    width: r.width + l + right,
+    height: r.height + t + b,
+  };
+}
 
 /** The boxes a tree's boxes fixed to the viewport are in, from their
  *  parents up: what a hit test walks into past their reach once the
@@ -37828,7 +38227,7 @@ function normalLineOf(fonts: FontsLike, face: MetricFace): number | null {
   const { family, size, weight, style } = face;
   try {
     const line = faceLineHeight(
-      fonts.match(family, { size, weight, style }).metrics(size),
+      fonts.match(family, { size, weight, style }).metrics(size, true),
     );
     return line > 0 ? line : null;
   } catch {
@@ -37874,7 +38273,7 @@ function xHeightOf(
   try {
     const metrics = fonts
       .match(family, { size, weight, style })
-      .metrics(size) as {
+      .metrics(size, true) as {
       xHeight?: number | null;
       capHeight?: number | null;
       ascent?: number;
@@ -38120,6 +38519,9 @@ interface ReplacedBox {
   root: AnyNode;
   before: number[];
   after: number[];
+  /** The same two through every shadow root around it (`composedPath`),
+   *  which a selection goes by: it runs from one tree into another. */
+  composed: readonly [number[], number[]];
 }
 
 /** The boxes of a tree's replaced elements a highlight may cover, in the
@@ -38137,7 +38539,16 @@ function replacedBoxesOf(tree: BoxTree): ReplacedBox[] {
       const before = pointPath(el.parent, el.parent.children.indexOf(el));
       const after = before.slice();
       after[after.length - 1] += 1;
-      found.push({ box, root: rootOf(el), before, after });
+      const inTree = rootOf(el) instanceof ShadowRoot;
+      const from = inTree ? composedPath(el.parent, before.at(-1)!) : before;
+      const to = inTree ? composedPath(el.parent, after.at(-1)!) : after;
+      found.push({
+        box,
+        root: rootOf(el),
+        before,
+        after,
+        composed: [from, to],
+      });
     }
     for (let i = box.children.length - 1; i >= 0; i -= 1) {
       stack.push(box.children[i]);
@@ -38169,6 +38580,19 @@ function pointPath(node: AnyNode, offset: number): number[] {
     path.push(at.parent.children.indexOf(at as ChildNode));
   }
   return path.reverse();
+}
+/** A boundary point's path (`pointPath`) through each shadow root around it
+ *  to the document, a host's shadow tree before its children. */
+function composedPath(node: AnyNode, offset: number): number[] {
+  let path = pointPath(node, offset);
+  for (
+    let root = rootOf(node);
+    root instanceof ShadowRoot;
+    root = rootOf(root.host)
+  ) {
+    path = [...pointPath(root.host, -1), ...path];
+  }
+  return path;
 }
 function comparePaths(a: readonly number[], b: readonly number[]): number {
   const n = Math.min(a.length, b.length);

@@ -65,7 +65,11 @@ import {
   parseMathChannel,
   parseMathNumberWith,
 } from './calc.js';
-import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
+import {
+  crossFadeSyntax,
+  gradientSyntax,
+  lightDarkImage,
+} from './gradient-syntax.js';
 import { unprefixedGradient } from './webkit-gradient.js';
 import {
   joinFamilies,
@@ -3948,7 +3952,16 @@ export function applyDeclaration(
   if (LIGHT_DARK.test(value)) {
     // where an image goes, a branch of `none` is an image of transparency,
     // `image(transparent)` (CSS Color 5, 6.1): no marker, no background
-    if (TAKES_IMAGE.test(name)) value = noneAsTransparent(value);
+    if (TAKES_IMAGE.test(name)) {
+      // and two images are what one is of, where nothing but images goes
+      if (
+        /-(?:image|source)$/.test(name) &&
+        splitCommas(value).some((layer) => lightDarkImage(layer) === false)
+      ) {
+        return;
+      }
+      value = noneAsTransparent(value);
+    }
     const picked = lightDark(value, style.colorScheme);
     if (picked === null) return;
     value = picked;
@@ -9090,11 +9103,9 @@ const TAKES_IMAGE =
  *  transparency. */
 function noneAsTransparent(value: string): string {
   return value.replace(
-    /(light-dark\(\s*)none(\s*,)|(,\s*)none(\s*\))/gi,
-    (_, a, b, c, d) =>
-      a !== undefined
-        ? `${a}image(transparent)${b}`
-        : `${c}image(transparent)${d}`,
+    // looked ahead for, so the comma after one is there for the next
+    /(light-dark\(\s*)none(?=\s*,)|(,\s*)none(?=\s*\))/gi,
+    (_, first, second) => `${first ?? second}image(transparent)`,
   );
 }
 
@@ -13200,6 +13211,18 @@ export function animatedFields(
   return INHERIT_TARGETS[prop] ?? null;
 }
 
+/** The longhands of `font` whose computed text no field of theirs says
+ *  (`fontUnsaidText`), and that go over whole: an animation of one goes
+ *  over as its declaration, which sets the text as well, and a transition
+ *  named for one runs on that text (`transitionFields`). */
+export const READ_ALONE: ReadonlySet<string> = new Set([
+  'font-variant-east-asian',
+  'font-variant-alternates',
+  'font-variant-emoji',
+  'font-optical-sizing',
+  'font-language-override',
+]);
+
 /** The fields a transition of `name` runs on: `animatedFields`, and for a
  *  list of the mask's layers the one field they all are in, which only
  *  `mask-position` interpolates and any other goes over in under
@@ -13252,6 +13275,7 @@ export function maskFrom(
 export function propertyOfField(field: string, named: string): string {
   const own = transitionedFields(named);
   if (own?.length === 1 && own[0] === field) return named;
+  if (field === 'fontUnsaidText' && READ_ALONE.has(named)) return named;
   if (!FIELD_PROPERTIES) {
     FIELD_PROPERTIES = new Map();
     for (const name of [
