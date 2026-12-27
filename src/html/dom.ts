@@ -897,11 +897,14 @@ export function attributeNamespaceOf(el: Element, key: string): string | null {
   const colon = key.indexOf(':');
   if (colon < 0) return key === 'xmlns' ? XMLNS_NS : null;
   const prefix = key.slice(0, colon);
+  // a prefix bound to nothing, as an element's own in no namespace is, puts
+  // it in none
   return (
-    namespaceFor(el, prefix) ??
-    (prefix === 'xml' || prefix === 'xmlns'
-      ? ADJUSTED_PREFIXES.get(prefix)!
-      : null)
+    (namespaceFor(el, prefix) ??
+      (prefix === 'xml' || prefix === 'xmlns'
+        ? ADJUSTED_PREFIXES.get(prefix)!
+        : null)) ||
+    null
   );
 }
 

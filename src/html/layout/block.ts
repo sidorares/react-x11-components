@@ -12,6 +12,7 @@
 // formatting context it is inside.
 import type { AnyNode, Document, Element } from 'domhandler';
 import {
+  BASE_SELECTS,
   implicitAnchorOf,
   isInputButton,
   isRootElement,
@@ -2064,6 +2065,12 @@ export function layoutDocument(
   stripReach.decided = [];
   stripReach.reached = new Map();
   try {
+    // Where the pane shows the document is where the last layout drew it, for
+    // each pass of this one: the shift a pass leaves is of nothing the pane
+    // has yet. Taken from the pass before, the second pass a classic
+    // scrollbar asks for had an `rtl` page's viewport the page's width away
+    // (WPT's anchor-scroll-position-try-002).
+    const drawn = { x: viewportShiftOf(tree), y: viewportShiftYOf(tree) };
     const args = [
       tree,
       fonts,
@@ -2073,6 +2080,7 @@ export function layoutDocument(
       until,
       above,
       seenAt,
+      drawn,
     ] as const;
     let result = layoutDocumentPass(...args);
     const moved = stripReach.settle();
@@ -2117,6 +2125,9 @@ function layoutDocumentPass(
   until?: number,
   above?: number,
   seenAt?: { box: Box; below: number },
+  /** How far the last layout the pane has shown moved the document
+   *  (`VIEWPORT_SHIFT`). */
+  drawn = { x: 0, y: 0 },
 ): LayoutResult {
   // what the last layout set aside is laid out, or set aside again
   putBack(tree);
@@ -2184,7 +2195,7 @@ function layoutDocumentPass(
     placedTransition: PLACED_TRANSITIONS.get(tree),
     ...(tree.anchors
       ? {
-          viewport: unshifted(viewportOf(tree), shifted, shiftedDown),
+          viewport: unshifted(viewportOf(tree), drawn.x, drawn.y),
           scrollOf: (box: Box) => wantedScroll(tree, box),
           question: QUESTIONS.has(tree),
         }
@@ -2518,7 +2529,10 @@ function layoutDocumentPass(
     if ((foot > bottom || right > viewportWidth + 0.5) && inMatrix(box)) {
       continue;
     }
-    positionedRight = Math.max(positionedRight, right);
+    // but one with no area, which scrolls nothing (`viewportReach`)
+    if (box.width > 0 && box.height > 0) {
+      positionedRight = Math.max(positionedRight, right);
+    }
     // and what it holds, where it does not clip it: a page set in an
     // absolute wrapper 497px tall runs on below it, and the document with
     // it — design 094 was a window tall and no taller, its text past the
@@ -9153,8 +9167,11 @@ function fitsContent(box: Box): boolean {
   const n = box.el.name.length;
   // and a list box, a `<select>` that shows rows, which is as wide as its
   // options at any display, as a drop-down, a replaced box, is (WPT's
-  // grid-lanes-contain-intrinsic-size-009)
-  if (n === 6 && box.el.name === 'select' && !box.pseudo) return true;
+  // grid-lanes-contain-intrinsic-size-009). A customizable one is a box
+  // like any, and fills its line (customizable-select-listbox-appearance-grid)
+  if (n === 6 && box.el.name === 'select' && !box.pseudo) {
+    return !BASE_SELECTS.has(box.el);
+  }
   return (n === 6 || n === 5) && isButton(box);
 }
 
@@ -16252,7 +16269,7 @@ export function intrinsicContained(
 
 /** Whether `content-visibility` skips what a box holds, which is when its
  *  last remembered size stands for its `contain-intrinsic-size`. */
-function skipsItsContents(box: Box): boolean {
+export function skipsItsContents(box: Box): boolean {
   return box.style.skipsContents && containmentApplies(box, CONTAIN_SIZE);
 }
 
