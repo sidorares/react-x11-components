@@ -167,6 +167,57 @@ scripted(
 );
 
 scripted(
+  'a module script a policy refuses runs nothing where its URL was preloaded, and one let through by its integrity is held to it',
+  async () => {
+    // WPT's script-src-strict_dynamic_modulepreload_* tests: the module map
+    // had the module, and was taken for leave to run it
+    const at = (name: string): string => `https://example.test/${name}.js`;
+    const matched = "console.log('matched ran');";
+    const held = 'sha256-ckFfL3B7VqUMlNyccNxFdr4811Gd1DBRyZnWQecEGoU=';
+    const preload = (name: string): string =>
+      `<link nonce="n" rel="modulepreload" href="${at(name)}">`;
+    const told = (name: string): string =>
+      `<script nonce="n">
+        var s = document.getElementById('${name}');
+        s.onload = function () { tell('${name} load'); };
+        s.onerror = function () { tell('${name} error'); };
+      </script>`;
+    const page = await policed(
+      preload('plain') + preload('other') + preload('matched'),
+      `<script nonce="n">
+        var said = [];
+        function tell(what) {
+          if (said.push(what) === 3) console.log('told ' + said.sort().join('|'));
+        }
+      </script>
+      <script id="plain" type="module" src="${at('plain')}"></script>${told('plain')}
+      <script id="other" type="module" src="${at('other')}" integrity="${held}"></script>${told('other')}
+      <script id="matched" type="module" src="${at('matched')}" integrity="${held}"></script>${told('matched')}`,
+      [
+        [
+          'content-security-policy',
+          `script-src 'strict-dynamic' 'nonce-n' '${held}'`,
+        ],
+      ],
+      {
+        [at('plain')]: "console.log('plain ran');",
+        [at('other')]: "console.log('other ran');",
+        [at('matched')]: matched,
+      },
+    );
+    assert.equal(
+      await page.until('told'),
+      'matched load|other error|plain error',
+    );
+    assert.deepEqual(
+      page.logs.filter((line) => line.endsWith(' ran')),
+      ['log: matched ran'],
+    );
+    page.unmount();
+  },
+);
+
+scripted(
   "a preload's outcome is told after the inline script that follows it, which may be there to hear it",
   async () => {
     // the host declines each at once, so each has come to something before

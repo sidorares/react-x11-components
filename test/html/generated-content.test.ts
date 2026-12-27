@@ -19,6 +19,7 @@ import {
   counterStyleRule,
 } from '../../src/html/css/counter-styles.js';
 import type { CounterStyleRule } from '../../src/html/css/counter-styles.js';
+import { shadowRootOf } from '../../src/html/dom.js';
 import {
   appendChild,
   createHtmlElement as createElement,
@@ -63,7 +64,7 @@ import {
 } from './harness.js';
 import type { LaidBox } from './harness.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
-import { Html } from '../../src/index.js';
+import { Html, useHtmlHandle } from '../../src/index.js';
 
 afterEach(cleanup);
 
@@ -234,6 +235,161 @@ test('@counter-style defines a style, extends one, and falls back', () => {
   assert.strictEqual(s.text(2, 'decimal'), '2', 'decimal is not redefined');
 });
 
+test("a @counter-style's integers are calculations too, and it keeps what a style between it and its base sets", () => {
+  // WPT's descriptor-calc: a relative length is of the initial font
+  const s = new CounterStyles(
+    new Map(
+      (
+        parseStylesheet(
+          '@counter-style a { system: extends upper-roman; ' +
+            'range: calc(2 - sign(100em - 1px)) calc(5 + sign(100em - 1px)); ' +
+            "pad: max(3, 4) '*'; prefix: '<' }" +
+            '@counter-style b { system: fixed calc(1 + sign(100em - 1px)); symbols: g h }' +
+            '@counter-style c { system: additive; ' +
+            "additive-symbols: calc(2 + sign(100em - 1px)) 'calc(1)', 2 b, 1 a }" +
+            "@counter-style d { system: extends a; suffix: '>' }",
+        ).counterStyles ?? []
+      ).map(({ prelude, declarations }) => {
+        const { name, rule } = counterStyleRule(prelude, declarations)!;
+        return [name, rule] as [string, CounterStyleRule];
+      }),
+    ),
+  );
+  assert.deepStrictEqual(
+    [1, 6, 7].map((n) => s.text(n, 'a')),
+    ['***I', '**VI', '7'],
+  );
+  assert.deepStrictEqual(
+    [1, 2, 3, 4].map((n) => s.text(n, 'b')),
+    ['1', 'g', 'h', '4'],
+  );
+  assert.deepStrictEqual(
+    [1, 2, 3].map((n) => s.text(n, 'c')),
+    ['a', 'b', 'calc(1)'],
+  );
+  assert.deepStrictEqual(s.marker(2, 'd'), {
+    prefix: '<',
+    text: '**II',
+    suffix: '>',
+  });
+});
+
+test('a disclosure triangle points along the lines closed and across them open', () => {
+  // CSS Counter Styles 3, 6.3, and WPT's disclosure-styles: a style that
+  // extends one is one, and a page's own triangle is not turned
+  const s = new CounterStyles(
+    new Map<string, CounterStyleRule>([
+      ['mine', { extends: 'disclosure-closed' }],
+      ['drawn', { system: 'cyclic', symbols: ['▸'] }],
+    ]),
+  );
+  const at = (writingMode: string) =>
+    ['ltr', 'rtl']
+      .map(
+        (direction) =>
+          s.text(1, 'mine', { writingMode, direction }) +
+          s.text(1, 'disclosure-open', { writingMode, direction }),
+      )
+      .join(' ');
+  assert.strictEqual(at('horizontal-tb'), '▸▾ ◂▾');
+  assert.strictEqual(at('vertical-rl'), '▾◂ ▴◂');
+  assert.strictEqual(at('vertical-lr'), '▾▸ ▴▸');
+  assert.strictEqual(at('sideways-rl'), '▾◂ ▴◂');
+  assert.strictEqual(at('sideways-lr'), '▴▸ ▾▸');
+  assert.strictEqual(s.text(1, 'drawn', { direction: 'rtl' }), '▸');
+});
+
+test('a counter style is looked for from the shadow tree whose rule named it, outward', async () => {
+  // CSS Scoping 1, 3.5, WPT's override-in-shadow-dom, fallbacks-in-shadow-dom
+  // and shadow-dom-part: a tree's `@counter-style` rules were not read
+  const html = (inner: string) =>
+    '<style>ol{list-style-position:inside;margin:0;padding:0}' +
+    "@counter-style foo{system:cyclic;symbols:A B;suffix:' '}" +
+    "@counter-style bar{system:fixed 9;symbols:Q;fallback:foo;suffix:' '}" +
+    '#p::part(l){list-style-type:foo}</style>' +
+    '<ol style="list-style-type:foo"><li>doc</li></ol>' +
+    '<div id="p"><template shadowrootmode="open"><style id="own">' +
+    inner +
+    '</style><style>ol{list-style:inside}.f{list-style-type:foo}' +
+    '.b{list-style-type:bar}.z{list-style-type:baz}.k{list-style-type:circle}' +
+    'p::before{counter-increment:c;content:counter(c,foo) " "}' +
+    '::slotted(i){display:list-item;list-style:inside foo}</style>' +
+    '<ol class="f"><li>own</li></ol><ol class="b"><li>outer</li></ol>' +
+    '<ol class="z"><li>fallen</li></ol><ol part="l"><li>part</li></ol>' +
+    '<p>text</p><b class="k"></b><slot></slot></template><i>slotted</i></div>';
+  const rules =
+    "@counter-style foo{system:cyclic;symbols:X Y;suffix:' '}" +
+    "@counter-style baz{system:fixed 9;symbols:R;fallback:foo;suffix:' '}";
+  let handle: ReturnType<typeof useHtmlHandle> | null = null;
+  function Doc() {
+    handle = useHtmlHandle();
+    return h(Html, {
+      source: html(rules),
+      partial: false,
+      ref: handle.ref,
+      'data-testname': 'doc',
+    });
+  }
+  await renderX11(h(Doc), { backend: 'mock' });
+  const el = view(screen.getByTestName('doc') as DrawnNode);
+  assert.strictEqual(
+    drawnText(el),
+    'A docX ownA outerX fallenA partX textY slotted',
+  );
+  // a name no rule may define is the same from every tree: what names it
+  // moving to another is no change (WPT's
+  // list-style-type-transition-tree-scope-keyword)
+  const root = shadowRootOf(findById(el.document, 'p')!)!;
+  const treeOf = (cls: string) => {
+    const found = root.children.find(
+      (n) => (n as DomElement).attribs?.class === cls,
+    ) as DomElement;
+    const { styles } = (
+      el as unknown as {
+        _tree: { styles: Map<DomElement, { style: ComputedStyle }> };
+      }
+    )._tree;
+    return styles.get(found)!.style.listStyleTypeTree;
+  };
+  assert.ok(treeOf('f') === root, 'foo is of the tree');
+  assert.ok(treeOf('k') === null, 'circle is of none');
+  // a page's script writes the tree's sheet again
+  const own = root.children[0] as DomElement;
+  const text = own.children[0] as unknown as { data: string };
+  text.data = "@counter-style foo{system:cyclic;symbols:M N;suffix:' '}";
+  await act(() =>
+    handle!.refresh([{ type: 'characterData', target: text as never }]),
+  );
+  assert.strictEqual(
+    drawnText(el),
+    'A docM ownA outer1. fallenA partM textN slotted',
+  );
+});
+
+test('a ::marker counts, the first thing its item holds, and what it resets is within its item', async () => {
+  // WPT's css-lists/marker-counter, which Firefox passes
+  assert.strictEqual(
+    await documentText(
+      '<style>ol{counter-reset:n;list-style-position:inside}' +
+        'li::marker{counter-increment:n;content:"[" counters(n,":") "] "}' +
+        '.set::marker{counter-set:n 10}.reset::marker{counter-reset:n}' +
+        '.reset::after{counter-increment:n;content:" (" counters(n,":") ")"}' +
+        '</style><ol><li>a</li><li class="set">b</li><li>c</li>' +
+        '<li class="reset">d</li><li>e</li></ol>',
+    ),
+    '[1] a[10] b[11] c[11:1] d (11:2)[12] e',
+  );
+  // and its own list-item is the number it shows
+  assert.strictEqual(
+    await documentText(
+      '<style>ol{list-style-position:inside}' +
+        '.two::marker{counter-increment:list-item 2}</style>' +
+        '<ol><li>a</li><li class="two">b</li><li>c</li></ol>',
+    ),
+    '1. a4. b5. c',
+  );
+});
+
 metric("a list's marker is written in its counter style", async () => {
   // A `@counter-style` was skipped whole and every style past a dozen was
   // decimal. A marker is its style's prefix, its number and its suffix:
@@ -283,6 +439,54 @@ test("a <q>'s marks are its language's", async () => {
     await marks(`<style>p{quotes:"<" ">"}</style><p lang="fr">${nested}</p>`),
     '<a <b>>',
   );
+});
+
+test('quotes: auto is for the language around the element, and match-parent keeps the marks of what it is in', async () => {
+  // CSS Content 3, 2.4.1, WPT's quotes-030, quotes-match-parent-001 and
+  // quotes-computed
+  const marks = async (markup: string) => (await documentText(markup)).trim();
+  const nested =
+    '<p lang="en"><q>two <q lang="ja">three <q lang="fr">four</q></q></q></p>';
+  assert.strictEqual(await marks(nested), '“two ‘three 『four』’”');
+  const french =
+    '<div lang="fr"><q lang="de">a <q lang="sv">b <q lang="en">c</q></q></q></div>';
+  assert.strictEqual(
+    await marks(`<style>q q{quotes:match-parent}</style>${french}`),
+    '«a «b «c»»»',
+  );
+  // on a pseudo-element, down through what only inherits it, and over a
+  // pair of strings
+  assert.strictEqual(
+    await marks(
+      `<style>q q::before,q q::after{quotes:match-parent}</style>` + nested,
+    ),
+    '“two ‘three 『four』’”',
+  );
+  assert.strictEqual(
+    await marks(
+      '<style>.m{quotes:match-parent}.m q{quotes:inherit}</style>' +
+        '<div lang="fr"><div lang="de"><div class="m" lang="sv"><i><q>a</q></i></div></div></div>',
+    ),
+    '«a»',
+  );
+  assert.strictEqual(
+    await marks(
+      '<style>div{quotes:"<" ">" "[" "]"}q{quotes:match-parent}</style>' +
+        '<div><q>a <q>b</q></q></div>',
+    ),
+    '<a [b]>',
+  );
+  const { node } = await render(
+    '<div id="p" style="quotes:Match-Parent"><p id="c">x</p></div>',
+  );
+  const el = view(node);
+  for (const id of ['p', 'c']) {
+    assert.strictEqual(
+      el.computedStyle(findById(el.document, id)!)!.quotes,
+      'match-parent',
+      id,
+    );
+  }
 });
 
 test('::before and ::after hold their content, around the element', async () => {
@@ -492,6 +696,17 @@ test('a list counts with the list-item counter, down where it is reversed', asyn
     ),
     ['3.', '2.', '1.', '•'],
   );
+  // but where it holds none, from what counts on it (CSS Lists 3, 4.4.2;
+  // WPT's css-lists/li-value-reversed-006e): it started at 0
+  assert.deepStrictEqual(
+    await markersOf(
+      '<ol reversed></ol><ol style="counter-reset:none">' +
+        '<li style="counter-increment:list-item -2">a' +
+        '<li style="counter-increment:list-item -2">b' +
+        '<li style="counter-increment:list-item -2">c</ol>',
+    ),
+    ['6.', '4.', '2.'],
+  );
   // `start`, `value` and `type`, and an item that counts by what it says
   assert.deepStrictEqual(
     await markersOf(
@@ -500,6 +715,20 @@ test('a list counts with the list-item counter, down where it is reversed', asyn
         '<ol type=a><li>a<li type=I>b</ol><ul type=square><li>x</ul>',
     ),
     ['5.', '10.', '11.', '16.', 'a.', 'II.', '▪'],
+  );
+});
+
+test('a counter is given no value a double cannot count from by one', () => {
+  // WPT's css-counter-styles/simp-chinese-formal: 10^16 - 1 is no double,
+  // and read as 10^16 it was past the last number a Chinese style writes
+  const limit = Number.MAX_SAFE_INTEGER;
+  assert.deepStrictEqual(
+    parseCounterList('a 9999999999999999 b -9999999999999999 c 5000000000', 0),
+    [
+      { name: 'a', value: limit },
+      { name: 'b', value: -limit },
+      { name: 'c', value: 5000000000 },
+    ],
   );
 });
 
@@ -2757,6 +2986,53 @@ test("a ::marker reads as its own style, and its box's size, not as its item", a
   assert.strictEqual(read('n').height, 'auto');
 });
 
+metric(
+  'a ::marker’s content that a custom property comes to give it is its marker, and an image stands on a line',
+  async () => {
+    // WPT's css-pseudo/marker-computed-size: the item was restyled in place,
+    // and its marker was the one it had, or none
+    const { node } = await render(
+      '<style>li { list-style-type: none; font: 20px/1 sans-serif; --c: normal }' +
+        ' li::marker { content: var(--c) }</style><ul><li id="a">a</li></ul>' +
+        '<style>p::after { content: url(small.png) }</style><p>loads it</p>',
+      400,
+      { onResource: () => ({ kind: 'image', bytes: SMALL }) },
+    );
+    await act();
+    const el = view(node);
+    const item = findById(el.document, 'a')!;
+    const read = () => {
+      const style = el.computedStyle(item, 'marker')!;
+      return [style.width, style.height];
+    };
+    const set = (value: string) => {
+      const before = item.attribs.style ?? null;
+      item.attribs.style = `--c: ${value}`;
+      el.touchDocument([
+        {
+          type: 'attributes',
+          target: item,
+          attributeName: 'style',
+          oldValue: before,
+        },
+      ] as never);
+    };
+    assert.deepStrictEqual(read(), ['auto', 'auto']);
+    set("'foo' 'bar'");
+    const [width, height] = read();
+    assert.match(width, /^[1-9]/);
+    assert.strictEqual(height, '20px');
+    set('url(small.png)');
+    assert.strictEqual(read()[0], '20px');
+    assert.ok(
+      parseFloat(read()[1]) > 10,
+      `${read()[1]}, past the image's 10px`,
+    );
+    set('none');
+    assert.deepStrictEqual(read(), ['auto', 'auto']);
+  },
+);
+
 test("a ::marker's rule that reverts goes back to the HTML sheet's ::marker rule", async () => {
   // CSS Cascade 4, 7.3.3 (WPT marker-reverted-styles): `revert` rolls back
   // to the user agent's origin, whose `::marker` rule sets the digits
@@ -2953,6 +3229,38 @@ test("a scroll container's ::scroll-marker-group is a box beside it, holding the
     'a marker each for a and b, blockified as flex items',
   );
   assert.strictEqual(scroller.y, group.y + group.height, 'the group above');
+});
+
+test("a scroll container's ::scroll-marker-group leaves out what is in one inside it with a group of its own", async () => {
+  // a marker is in the group of the nearest scroll container around its
+  // element that has one (CSS Overflow 5, 3.2), and was in each group around
+  // it: a carousel in a carousel had its slides' dots in both. A scroll
+  // container with no group leaves what it holds to the one around it (WPT's
+  // scroll-markers/nested-scroll-markers-under-content-visibility-auto)
+  const { node } = await render(
+    '<style>body{margin:0}.s{width:200px;height:50px;overflow:scroll}' +
+      '.g{scroll-marker-group:after}.i{height:50px}' +
+      '.i::scroll-marker,#in::scroll-marker{content:"";width:10px;' +
+      'height:10px}</style><div id="out" class="s g">' +
+      '<div class="i"></div><div id="in" class="s g"><div class="i"></div>' +
+      '<div class="i"></div></div><div class="s"><div class="i"></div>' +
+      '</div></div>',
+  );
+  const markers = (id: string) => {
+    const scroller = boxOf(view(node), id) as LaidBox & {
+      parent: LaidBox | null;
+    };
+    const siblings = scroller.parent!.children;
+    const group = siblings[siblings.indexOf(scroller) + 1];
+    assert.strictEqual(group?.pseudo, 'scroll-marker-group', id);
+    return group.children.length;
+  };
+  assert.strictEqual(markers('in'), 2, 'its own two');
+  assert.strictEqual(
+    markers('out'),
+    3,
+    'its item, the scroller in it, and the item of the one with no group',
+  );
 });
 
 test('a ::scroll-marker-group no rule styles is made, a block, and holds its positioned markers', async () => {
@@ -3525,6 +3833,58 @@ test('a light-dark() branch of none is an image of transparency where an image g
     ).style.listStyleImage;
   assert.strictEqual(image('a')?.text, 'image(transparent)');
   assert.strictEqual(image('b'), null);
+});
+
+test('a light-dark() is of two images or of two colours, and none in either branch is an image', async () => {
+  // CSS Color 5, 6.1 and 7 (WPT's css-color/light-dark-image), and Chrome's
+  // answers. `background` took no `light-dark()` of colours at all
+  const taken: [string, string, string][] = [
+    ['light-dark(url(a.png), red)', '', ''],
+    ['light-dark(red, blue)', '', 'light-dark(red, blue)'],
+    ['light-dark(none, red)', '', ''],
+    ['light-dark(url(a.png))', '', ''],
+    ['light-dark(url(a.png), foo(1))', '', ''],
+    ['light-dark(light-dark(none, url(b.png)), none)', 'image', 'image'],
+  ];
+  const page = await scriptedPage(
+    `<div id="t"></div><script>
+      var t = document.getElementById('t');
+      var set = function (name, value) {
+        t.style.cssText = '';
+        t.style.setProperty(name, value);
+        return t.style.getPropertyValue(name);
+      };
+      var out = ${JSON.stringify(taken.map(([v]) => v))}.map(function (v) {
+        return [set('background-image', v) && 'image',
+          set('mask-image', v) && 'image',
+          set('background', v)];
+      });
+      set('background-image', 'light-dark(none, none)');
+      out.push(getComputedStyle(t).backgroundImage);
+      t.style.colorScheme = 'dark';
+      out.push(getComputedStyle(t).backgroundImage);
+      set('background', 'light-dark(#010203, blue)');
+      out.push(getComputedStyle(t).backgroundColor);
+      console.log('out ' + JSON.stringify(out));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(
+    out
+      .slice(0, taken.length)
+      .map((o: string[]) => [
+        o[0],
+        o[1],
+        o[2] && !/^light-dark\(red/.test(o[2]) ? 'image' : o[2],
+      ]),
+    taken.map(([, image, background]) => [image, image, background]),
+  );
+  assert.deepEqual(out.slice(taken.length), [
+    'image(rgba(0, 0, 0, 0))',
+    'image(rgba(0, 0, 0, 0))',
+    'rgb(1, 2, 3)',
+  ]);
 });
 
 test('a counter-reset in a slot reaches what follows the slot', async () => {

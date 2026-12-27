@@ -15,6 +15,7 @@ import {
   screen,
   userEvent,
   waitFor,
+  waitForPixel,
 } from 'react-x11/test';
 import type { DrawnNode, KeyboardEvent } from 'react-x11';
 import { XK_BACKSPACE, XK_LEFT } from 'react-x11/keysyms';
@@ -985,6 +986,34 @@ test('a frame says the colour scheme of its element, and a document in another i
     message: 'and one of its scheme shows what is under it',
   });
 });
+
+metric(
+  "a frame's first about:blank shows what is behind it, whatever scheme the page is in, and one a script writes into does not",
+  async () => {
+    // csswg-drafts#9624, WPT's color-scheme-iframe-background-about-blank:
+    // an empty frame in a dark page was a white box
+    const page = await scriptedPage(
+      `<style>:root{color-scheme:dark;background:#336699}
+        iframe{border:0;display:block;width:60px;height:30px}</style>
+      <iframe id="blank"></iframe><iframe srcdoc="<p>"></iframe>
+      <iframe id="written"></iframe><script>
+      var doc = document.getElementById('written').contentDocument;
+      doc.open();
+      doc.write('<title>w</title>');
+      doc.close();</script>`,
+    );
+    await waitForPixel(page.result.ctx, 30, 45, '#ffffff', {
+      message: 'a light document of its own is on white',
+    });
+    await waitForPixel(page.result.ctx, 30, 75, '#ffffff', {
+      message: 'and so is one a script wrote',
+    });
+    await waitForPixel(page.result.ctx, 30, 15, '#336699', {
+      message: 'the empty one shows the page',
+    });
+    page.result.unmount();
+  },
+);
 
 test("a frame's document prefers its element's colour scheme, and the page's where the element names none", async () => {
   // CSS Color Adjust 1, 2.3: an iframe's `color-scheme` is what its
@@ -2475,6 +2504,63 @@ scripted(
       ['skipped.svg'],
       'what content-visibility skips is rendered, and none of the rest is',
     );
+  },
+);
+
+scripted(
+  "an object and an embed in a frame's document with no script of its own load as the frame's view renders them",
+  async () => {
+    // the page's own view was asked, which draws neither, so neither loaded
+    const { fetched, logs, until } = await framing(
+      `<iframe id="f" src="frame.html"></iframe>
+       <script>
+         const f = document.getElementById('f');
+         const held = (id) =>
+           f.contentDocument.getElementById(id).contentDocument;
+         f.onload = () =>
+           setTimeout(() => {
+             console.log('shown', held('shown')?.body?.textContent.trim());
+             console.log('hidden', held('hidden'));
+             f.contentDocument.getElementById('hidden').style.display = '';
+             setTimeout(() => {
+               console.log('later', held('hidden')?.body?.textContent.trim());
+             }, 200);
+           }, 200);
+       </script>`,
+      {
+        'frame.html': {
+          type: 'text/html',
+          body: `<object id="shown" data="held.html"></object>
+            <embed src="pic.svg">
+            <object id="hidden" data="hidden.html" style="display: none"></object>`,
+        },
+        'held.html': { type: 'text/html', body: '<p>a page</p>' },
+        'hidden.html': { type: 'text/html', body: '<p>a hidden one</p>' },
+        'pic.svg': { type: SVG_TYPE, body: `<svg ${SVG}/>` },
+      },
+    );
+    await until('later a hidden one');
+    assert.ok(logs.includes('shown a page'), logs.join(' | '));
+    assert.ok(logs.includes('hidden null'), logs.join(' | '));
+    assert.ok(fetched.includes('pic.svg'), fetched.join(' '));
+  },
+);
+
+scripted(
+  'an object in a sandboxed srcdoc frame runs the document its data: URL holds',
+  async () => {
+    // as WPT's iframe_sandbox_navigation_download_allow_downloads has it
+    const { until } = await framing(
+      `<script>
+         onmessage = (e) => console.log('heard ' + e.data);
+         const f = document.createElement('iframe');
+         f.srcdoc = "<object data='data:text/html,<script>top.postMessage(1, \\"*\\")<\\/script>'></object>";
+         f.sandbox = 'allow-same-origin allow-scripts';
+         document.documentElement.append(f);
+       </script>`,
+      {},
+    );
+    await until('heard 1');
   },
 );
 

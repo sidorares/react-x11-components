@@ -49,7 +49,8 @@ import {
   selectedOptions,
 } from '../../src/html/form.js';
 import { isTransparent, parseColor } from '../../src/html/css/values.js';
-import { lineHeightMultiplier } from '../../src/html/layout/inline.js';
+import type { ComputedStyle } from '../../src/html/css/style.js';
+import { widgetLineHeight } from '../../src/html/layout/inline.js';
 import type { FontsLike } from '../../src/html/layout/inline.js';
 import {
   FONTS,
@@ -341,6 +342,32 @@ test('a block-level list box is as wide as its own size, at any display', async 
   }
   assert.strictEqual(widths[0], 57);
   assert.deepStrictEqual(widths, [57, 57, 57]);
+  // and a customizable one fills its line, as a box of its display does
+  // (WPT's customizable-select-listbox-appearance-grid)
+  const { node } = await render(
+    '<style>body{margin:0}</style><select id="s" size="4" style="' +
+      'appearance:base-select;display:grid;margin:0">' +
+      '<option>a</option></select>',
+    400,
+  );
+  assert.strictEqual(boxOf(view(node), 's').width, 400);
+});
+
+test("a list box's checked option takes the page's own colour while the list box has no focus", async () => {
+  // WPT's option-checked-styling: the user agent's grey won over it, which
+  // it does with its focused colours alone
+  const { node } = await render(
+    '<style>option{background-color:red}option:checked{background:lime}</style>' +
+      '<select size="3" multiple><option id="a" selected>a</option>' +
+      '<option id="b">b</option></select>',
+  );
+  const colour = (id: string) =>
+    rgbaOf(
+      (boxOf(view(node), id) as unknown as { style: ComputedStyle }).style
+        .backgroundColor!,
+    );
+  assert.deepStrictEqual(colour('a'), rgbaOf('lime'));
+  assert.deepStrictEqual(colour('b'), rgbaOf('red'));
 });
 
 test('an empty editing host is a line tall', async () => {
@@ -1117,6 +1144,47 @@ metric(
   },
 );
 
+metric("a text field's caret is the colour its caret-color names", async () => {
+  // it was the text's whatever the page said, so one a page made transparent
+  // was drawn (CSS UI 4, 3.2; WPT's css-overflow/text-overflow-ellipsis-
+  // editing-input)
+  const { result, node } = await render(
+    '<style>input,textarea{color:#ff0000}.bare{border:0;background:none}' +
+      '.none{caret-color:transparent}.blue{caret-color:#0000ff}' +
+      '.own{caret-color:currentColor}</style>' +
+      '<input class="none"><input class="bare none">' +
+      '<input id="blue" class="bare blue">' +
+      '<input class="bare own"><input class="bare">' +
+      '<textarea class="bare blue"></textarea><textarea class="none"></textarea>',
+  );
+  const carets = () =>
+    ['textinput', 'textarea'].flatMap((kind) =>
+      screen
+        .all((n) => n.kind === kind)
+        .map(
+          (n) =>
+            (n as unknown as { props: { caretColor?: string } }).props
+              .caretColor,
+        ),
+    );
+  const seen = carets();
+  assert.strictEqual(seen.length, 7);
+  for (const none of [seen[0], seen[1], seen[6]]) {
+    assert.ok(none && isTransparent(none), `transparent: ${none}`);
+  }
+  assert.deepStrictEqual(
+    [seen[2], seen[3], seen[4], seen[5]],
+    ['#0000ff', '#ff0000', '#ff0000', '#0000ff'],
+  );
+  // and a change of it alone reaches the widget
+  const el = view(node);
+  findById(el.document, 'blue')!.attribs.class = 'bare none';
+  await act(() => el.touchDocument());
+  await act();
+  assert.ok(isTransparent(carets()[2]!));
+  result.unmount();
+});
+
 metric(
   "a styled field's text is filled with its -webkit-text-fill-color, and its caret keeps its color",
   async () => {
@@ -1217,13 +1285,20 @@ metric(
     const rectOf = (id: string) =>
       rects.find((r) => r.element.attribs.id === id)!;
     const box = boxOf(el, 'lined') as unknown as {
-      style: Parameters<typeof lineHeightMultiplier>[1];
+      style: Parameters<typeof widgetLineHeight>[1];
     };
     const fonts = (node as unknown as { app: { fonts: FontsLike } }).app.fonts;
-    const multiple = lineHeightMultiplier(fonts, box.style);
+    const multiple = widgetLineHeight(fonts, box.style)!;
+    // its own lines are a whole number of pixels in the document, which the
+    // widget's own are not
+    const normal = widgetLineHeight(fonts, {
+      ...box.style,
+      lineHeight: 'normal',
+      lineHeightIsLength: false,
+    });
     assert.ok(multiple > 1, `23px is more than 16px monospace's own line`);
     assert.strictEqual(rectOf('lined').bare?.lineHeight, multiple);
-    assert.strictEqual(rectOf('plain').bare?.lineHeight, undefined, 'normal');
+    assert.strictEqual(rectOf('plain').bare?.lineHeight, normal, 'normal');
     assert.strictEqual(
       rectOf('field').bare?.lineHeight,
       undefined,
@@ -1236,7 +1311,7 @@ metric(
     );
     assert.strictEqual(
       (plain as unknown as { style: { lineHeight?: number } }).style.lineHeight,
-      undefined,
+      normal,
     );
     // and the widget's lines are the page's 23px apart (react-x11 2.56.1)
     const lines = (

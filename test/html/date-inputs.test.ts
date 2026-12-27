@@ -531,6 +531,31 @@ scriptTest(
   },
 );
 
+scriptTest(
+  "a popover shown from inside a customizable drop-down's picker leaves the picker down, and one outside shuts it",
+  async () => {
+    // HTML 6.12, "hide all popovers until": the picker it is in is an
+    // ancestor of it (WPT's select-inside-top-layer)
+    const page = await scriptedPage(
+      '<style>select, ::picker(select) { appearance: base-select }</style>' +
+        '<select id="s"><option>one</option><option>two' +
+        '<div popover id="in">in</div></option></select>' +
+        '<div popover id="out">out</div>' +
+        '<input id="b" type="button" value="open">' +
+        '<script>var by = (id) => document.getElementById(id), s = by("s");' +
+        'by("b").onclick = function () {' +
+        '  s.showPicker(); by("in").showPopover();' +
+        '  var r = [s.matches(":open"), by("in").matches(":popover-open")];' +
+        '  by("in").hidePopover(); by("out").showPopover();' +
+        '  r.push(s.matches(":open")); console.log("seen " + r.join(" ")); };' +
+        'console.log("ready");</script>',
+    );
+    await page.until('ready');
+    await userEvent.click(screen.getByText('open', { exact: true }));
+    assert.strictEqual(await page.until('seen'), 'true true false');
+  },
+);
+
 test('a picker dropped before its field is mounted drops as the field comes', async () => {
   const { node } = await render(
     '<input id="d" type="date" value="2026-11-18" style="display:none">',
@@ -640,6 +665,30 @@ test("a time input's columns set its segments, and the keys go on editing them",
     'Enter takes them up',
   );
 });
+
+scriptTest(
+  "a customizable drop-down's picker shuts once its ::picker(select) alone has another appearance, and not as a style is read",
+  async () => {
+    // WPT's switch-picker-appearance-timing: nothing told the control
+    const page = await scriptedPage(
+      '<style>select, ::picker(select) { appearance: base-select }' +
+        '.own::picker(select) { appearance: auto }</style>' +
+        '<select id="s"><option>one</option><option>two</option></select>' +
+        '<input id="b" type="button" value="open">' +
+        '<script>var s = document.getElementById("s");' +
+        'document.getElementById("b").onclick = function () {' +
+        '  s.showPicker(); s.className = "own";' +
+        '  var r = [getComputedStyle(s, "::picker(select)").appearance, s.matches(":open")];' +
+        '  requestAnimationFrame(function look() {' +
+        '    if (s.matches(":open")) return requestAnimationFrame(look);' +
+        '    console.log("seen " + r.join(" ")); }); };' +
+        'console.log("ready");</script>',
+    );
+    await page.until('ready');
+    await userEvent.click(screen.getByText('open', { exact: true }));
+    assert.strictEqual(await page.until('seen'), 'auto true');
+  },
+);
 
 test('Tab goes through the segments before it leaves the field', async () => {
   const { node } = await render(

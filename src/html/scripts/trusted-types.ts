@@ -331,12 +331,15 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
       return policy;
     }
     isHTML(value: Any): boolean {
+      stateOf(this);
       return DATA.get(value)?.kind === 'html';
     }
     isScript(value: Any): boolean {
+      stateOf(this);
       return DATA.get(value)?.kind === 'script';
     }
     isScriptURL(value: Any): boolean {
+      stateOf(this);
       return DATA.get(value)?.kind === 'url';
     }
     get emptyHTML(): Any {
@@ -470,13 +473,16 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
    * own; where nothing requires Trusted Types, the options as they are;
    * else what the default policy's `createParserOptions` makes of them,
    * handed the type and the sink's name, and with none, the options as
-   * they are where they ask for nothing a policy vets — no sanitizer, no
-   * scripts run — and a `TypeError` where they do. Vetted options vet the
+   * they are where they ask for nothing a policy vets — no sanitizer but an
+   * empty configuration, no scripts run — and where they do the host is told,
+   * and an enforced policy makes it a `TypeError`. Vetted options vet the
    * markup with them: no `createHTML` is asked of it.
    */
   const parserOptions = (
     options: Any,
     sink: string,
+    /** Whether the insertion runs scripts where its options say so. */
+    runs = true,
   ): { options: Any; vetted: boolean } => {
     if (options !== null && typeof options === 'object') {
       const held = PARSER_OPTIONS.get(options);
@@ -495,12 +501,21 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
       );
       return { options: parserOptionsFrom(answer, p.name), vetted: true };
     }
+    const asksToSanitize = (sanitizer: Any): boolean => {
+      if (sanitizer === null || typeof sanitizer !== 'object') {
+        return sanitizer !== undefined;
+      }
+      for (const member in sanitizer) {
+        if (sanitizer[member] !== undefined) return true;
+      }
+      return false;
+    };
     const asks =
       options !== undefined &&
       options !== null &&
       typeof options === 'object' &&
-      (options.sanitizer !== undefined || !!options.runScripts);
-    if (asks) {
+      (asksToSanitize(options.sanitizer) || (runs && !!options.runScripts));
+    if (asks && deps.host('csp', 'ttSink', sink, '') !== true) {
       throw new TypeError(
         `${sink}: This document requires 'TrustedHTMLParserOptions' for options that sanitize or run scripts.`,
       );
@@ -551,19 +566,21 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
     namespace: string,
     attribute: string,
     attributeNs: string | null,
-    iface: string,
   ): [string, string] | null => {
     // the local name as it is kept, compared as written (Trusted Types,
     // "get Trusted Type data for attribute"): `setAttribute` lowercased an
     // HTML element's already, and `setAttributeNS` writes it as it is
     const type = attributeType(local, namespace, attribute, attributeNs);
     if (!type) return null;
-    const name = attribute;
+    // named by the interface the attribute is a sink of, whatever class of
+    // a page's the element is
     return [
       type,
-      type === 'TrustedScript' && name.startsWith('on')
-        ? `Element ${name}`
-        : `${iface} ${name}`,
+      type === 'TrustedScript'
+        ? `Element ${attribute}`
+        : type === 'TrustedHTML'
+          ? `HTMLIFrameElement ${attribute}`
+          : `${namespace === SVG_NS ? 'SVG' : 'HTML'}ScriptElement ${attribute}`,
     ];
   };
 
@@ -583,6 +600,11 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
     javascriptUrl,
     sinkOfAttribute,
     isHTML: (value: Any): boolean => DATA.get(value)?.kind === 'html',
+    /** The string of a value of a type, or undefined for any other. */
+    dataOfType: (value: Any, type: string): string | undefined => {
+      const held = DATA.get(value);
+      return held && held.kind === KINDS[type][0] ? held.data : undefined;
+    },
     /** Whether a value is one a policy made, of any of the three types. */
     isTrusted: (value: Any): boolean => DATA.has(value),
     /** A TrustedScript's string, or undefined for anything else. */

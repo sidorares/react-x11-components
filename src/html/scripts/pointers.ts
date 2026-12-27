@@ -49,7 +49,9 @@ export interface PointerDeps {
   dispatch(target: unknown, event: unknown): boolean;
   call(op: string, ...args: unknown[]): unknown;
   wrap(id: number): unknown;
-  view: unknown;
+  /** The window of the document an event's target is in, which is its
+   *  `view`: a frame's where the target is a frame's. */
+  viewOf(target: unknown): unknown;
   document(): unknown;
   /** How far the document an event's target is in is scrolled now, by the
    *  target's id: the page's own where there is none. */
@@ -64,7 +66,15 @@ export interface PointerDeps {
   disabled(el: unknown): boolean;
   /** A press and its release dismiss the popovers they are outside. */
   lightDismiss(type: string, to: unknown, x: number, y: number): void;
-  editForPress(to: unknown, x: number, y: number): boolean;
+  /** A press in an editing host focuses it and moves its caret there, or its
+   *  selection's end. */
+  editForPress(
+    to: unknown,
+    x: number,
+    y: number,
+    button: number,
+    extend: boolean,
+  ): void;
   /** What a point of a document's viewport is on now, or null. */
   hit(doc: unknown, x: number, y: number): unknown;
 }
@@ -94,8 +104,12 @@ export interface PointerInternals {
   fields(buttons: number): Record<string, unknown>;
   /** The buttons held now. */
   held(): number;
+  /** A press is about to be a drag: the move that made it one is told
+   *  first, and not again where the page turns the drag down and it goes on
+   *  as the pointer's. */
+  dragStarts(e: unknown, target: unknown, mods: unknown): void;
   /** The drag has the pointer from here (Pointer Events 3, 5.1.2). */
-  dragged(target: unknown): void;
+  dragged(e: unknown, target: unknown, mods: unknown): void;
   /** A finger's move that would make it a pan, told as its `touchmove`
    *  alone before the host pans; whether its default goes on. The
    *  `pointermove` of the same move, where the host does not pan, tells no
@@ -124,7 +138,12 @@ export function installPointers(deps: PointerDeps): PointerInternals {
   const PointerEvent = deps.PointerEvent as Any;
   const MouseEvent = deps.MouseEvent as Any;
   const TouchEvent = deps.TouchEvent as Any;
-  const { dispatch, call, scrolled, view, lightDismiss } = deps;
+  const { call, scrolled, lightDismiss } = deps;
+  /** Tells an event, its view the window of what it is told at. */
+  const dispatch = (target: Any, event: Any): boolean => {
+    event._view = deps.viewOf(target);
+    return deps.dispatch(target, event);
+  };
   const wrap = deps.wrap as (id: number) => Any;
   const MOUSE_ID = 1;
   /** A finger's, as Chromium numbers its first touch pointer. */
@@ -167,6 +186,8 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     /** Whether the finger's move now under way was told as a `touchmove`
      *  already (`touchMoved`). */
     touchMoveTold: boolean;
+    /** Where the move a drag set out with was told (`dragStarts`). */
+    moveTold: [number, number] | null;
     /** The element the mouse is locked to (Pointer Lock 2), or null. */
     lock: Any;
     /** Where the mouse was last told to be, before any lock. */
@@ -189,6 +210,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     touchTarget: null,
     tapCancelled: false,
     touchMoveTold: false,
+    moveTold: null,
     lock: null,
     lastAt: null,
     lockAt: null,
@@ -328,7 +350,6 @@ export function installPointers(deps: PointerDeps): PointerInternals {
         bubbles: true,
         cancelable: true,
         composed: true,
-        view,
         detail,
         clientX,
         clientY,
@@ -399,7 +420,6 @@ export function installPointers(deps: PointerDeps): PointerInternals {
         bubbles: true,
         cancelable,
         composed: true,
-        view,
         detail: 0,
         touches: deps.touchList(on),
         targetTouches: deps.touchList(on),
@@ -616,16 +636,17 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     if (type === 'pointerdown' || type === 'pointerup') {
       lightDismiss(type, to, at.init.clientX, at.init.clientY);
     }
-    // a press in an editing host focuses it and puts the caret there,
-    // which leaves nothing for the document's own selection to do
-    if (
-      type === 'pointerdown' &&
-      (e.button ?? 0) === 0 &&
-      pointerGo &&
-      mouseGo &&
-      deps.editForPress(to, at.init.clientX, at.init.clientY)
-    ) {
-      return false;
+    // a press in an editing host focuses it and puts the caret there, and
+    // the document's own press goes on from it: a drag selects, as a double
+    // click does
+    if (down && pointerGo && mouseGo) {
+      deps.editForPress(
+        to,
+        at.init.clientX,
+        at.init.clientY,
+        button,
+        !!at.init.shiftKey,
+      );
     }
     return pointerGo && mouseGo;
   };
@@ -663,7 +684,13 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       lightDismiss('pointerdown', to, at.init.clientX, at.init.clientY);
       return go && touchGo;
     }
-    if (!state.held) return true;
+    if (!state.held) {
+      // the touch of a pointer that was cancelled ends as the finger lifts
+      const at = pointAt({ ...e, buttons: 0 }, mods);
+      touchEvent('touchend', at, false);
+      state.quiet = state.tapCancelled = false;
+      return true;
+    }
     state.held = 0;
     const at = pointAt({ ...e, buttons: 0 }, mods, e.detail ?? 1);
     at.finger = true;
@@ -783,6 +810,12 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     state.touch = touch;
     state.contact = touch ? contactOf(e) : null;
     const real = pointAt({ ...e, button: 0 }, mods);
+    // the move a drag that was turned down set out with has been told
+    const was = state.moveTold;
+    state.moveTold = null;
+    if (was && was[0] === real.init.clientX && was[1] === real.init.clientY) {
+      return true;
+    }
     const by = movement(real.init.screenX, real.init.screenY);
     const at = locate(real);
     target = lockedOr(target);
@@ -851,7 +884,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       state.held &= ~bitOf(2);
     },
     touchMoved: (e, target, mods) => {
-      if (!state.held || !state.touchTarget) return true;
+      if (!state.touchTarget) return true;
       inDocumentOf(target);
       const at = pointAt({ ...(e as Any), button: 0 }, mods);
       state.touchMoveTold = true;
@@ -870,8 +903,15 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     },
     fields,
     held: () => state.held,
-    dragged: (target) => {
-      const at = pointAt({ button: 0 }, {});
+    dragStarts: (e, target: Any, mods) => {
+      const { clientX, clientY } = pointAt(e, mods).init;
+      const on = deps.hit(target.ownerDocument, clientX, clientY) ?? target;
+      move(e, on, mods);
+      state.moveTold = [clientX, clientY];
+    },
+    dragged: (e, target, mods) => {
+      state.moveTold = null;
+      const at = pointAt({ ...(e as Any), button: 0 }, mods);
       const to = state.target ?? target;
       dispatch(
         to,
@@ -894,8 +934,9 @@ export function installPointers(deps: PointerDeps): PointerInternals {
         to,
         atPointer('pointercancel', at, { button: -1, cancelable: false }),
       );
-      // the finger is the page's no more: its touch ends here
-      touchEvent('touchcancel', at, false);
+      // the finger is the page's no more: its touch ends here, but where it
+      // pans nothing
+      if (!(e as Any).touchGoesOn) touchEvent('touchcancel', at, false);
       state.touchMoveTold = false;
       state.held = 0;
       state.pending = null;
