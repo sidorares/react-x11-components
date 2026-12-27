@@ -503,6 +503,20 @@ test('a list counts with the list-item counter, down where it is reversed', asyn
   );
 });
 
+test('a counter is given no value a double cannot count from by one', () => {
+  // WPT's css-counter-styles/simp-chinese-formal: 10^16 - 1 is no double,
+  // and read as 10^16 it was past the last number a Chinese style writes
+  const limit = Number.MAX_SAFE_INTEGER;
+  assert.deepStrictEqual(
+    parseCounterList('a 9999999999999999 b -9999999999999999 c 5000000000', 0),
+    [
+      { name: 'a', value: limit },
+      { name: 'b', value: -limit },
+      { name: 'c', value: 5000000000 },
+    ],
+  );
+});
+
 test('a dir counts nothing of its own, so its items go on with the list around it', async () => {
   // HTML 15.3.7's sheet resets `list-item` on an `ol`, a `ul` and a `menu`,
   // and not on a `dir` (WPT's grouping-li-reftest-list-owner-not-dir)
@@ -1699,6 +1713,44 @@ metric(
     const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
     const ratio = rect('a').width / rect('c').width;
     assert.ok(Math.abs(ratio - 2) < 0.1, `aaaa is ${ratio} times cccc`);
+  },
+);
+
+metric(
+  "::first-line word spacing is the first line's alone, moves where it breaks, and is balanced with",
+  async () => {
+    // It was no property that sets the line's fonts, so the line was set and
+    // broken at the block's (WPT's text-wrap-balance-word-spacing-001)
+    const { el } = await renderWithBytes(
+      '<style>body{margin:0}p{margin:0;width:200px;font:20px/20px monospace}' +
+        '.w::first-line{word-spacing:30px}#u{word-spacing:30px}' +
+        '#n::first-line{word-spacing:0}#b{width:240px;text-wrap:balance}' +
+        '</style>' +
+        '<p id="p" class="w">aa bb cc dd ee ff gg</p>' +
+        '<p id="i" class="w">aa <b style="font-weight:400">bb cc</b> dd ee</p>' +
+        '<p id="u">aa bb cc dd</p><p id="n" style="word-spacing:30px">' +
+        'aa bb cc dd ee ff gg hh</p>' +
+        '<p id="b" class="w">aa bb cc dd eeee</p>',
+      {},
+    );
+    const text = drawnText(el);
+    const linesIn = (id: string) =>
+      linesOf(el, id).map((line) =>
+        line.texts.map((t) => text.slice(t.textStart, t.textEnd)).join(''),
+      );
+    // a letter is 12px: three words are 156px spaced so, and four 222
+    assert.deepStrictEqual(linesIn('p'), ['aa bb cc ', 'dd ee ff gg']);
+    assert.deepStrictEqual(linesIn('i'), ['aa bb cc ', 'dd ee']);
+    assert.deepStrictEqual(linesIn('u'), ['aa bb cc ', 'dd']);
+    // and as wide as the block's own spacing sets them
+    const width = (id: string) => linesOf(el, id)[0].width;
+    assert.ok(Math.abs(width('p') - width('u')) < 0.1, `${width('p')}`);
+    assert.ok(Math.abs(width('i') - width('u')) < 0.1, `${width('i')}`);
+    // none on the line, where the block has some
+    assert.deepStrictEqual(linesIn('n'), ['aa bb cc dd ee ', 'ff gg hh']);
+    // `aa bb cc dd` fits the 240px, and `aa bb`, 90px, over the 120px of the
+    // rest is evener
+    assert.deepStrictEqual(linesIn('b'), ['aa bb ', 'cc dd eeee']);
   },
 );
 
