@@ -17,7 +17,8 @@ import {
 } from './parse.js';
 import { serializeIdent } from './specified.js';
 import type { FontPalette } from './style.js';
-import { lengthIn, parseColor, splitCommas, splitValue } from './values.js';
+import { lengthIn } from './transform.js';
+import { parseColor, splitCommas, splitValue } from './values.js';
 import type { UnitContext } from './values.js';
 
 /** What a rule says: each descriptor as it serializes, `''` where none of
