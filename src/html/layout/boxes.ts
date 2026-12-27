@@ -965,9 +965,9 @@ export interface GridTracks {
   /** For grid lanes, the first item placed in each lane: the container's
    *  baseline is the highest of theirs (CSS Grid 3, 6.5). */
   firsts?: Box[];
-  /** And the items of its last lane that holds any, from its end back:
-   *  its last baseline is the first of theirs with a line. */
-  lasts?: Box[];
+  /** And the items of each lane that holds any, from its end back: its last
+   *  baseline is the lowest of the lanes', each the first's with a line. */
+  lasts?: Box[][];
   /** How wide a grid with no limit on its width is at its narrowest, where
    *  that may be wider than these tracks (`layoutGrid`); else none. */
   atNarrowest: number;
@@ -1155,6 +1155,11 @@ export const COLUMN_PIECES = new WeakMap<Box, ColumnPiece[]>();
  *  box it trims (`trimTextBox`): room past the box the line still reaches
  *  into, and no overflow of a scroll container's. */
 export const END_TRIMMED = new WeakMap<LineBox, number>();
+
+/** And what it took off a line's start where it is the first of the box it
+ *  trims: a box trims a line no box in it trimmed already, on either side,
+ *  since the innermost trim wins (CSS Inline 3, 5.1). */
+export const START_TRIMMED = new WeakMap<LineBox, number>();
 
 /** The lines of a box that columns took apart: they are not one under
  *  another, and a search that counts on their tops rising reads them all

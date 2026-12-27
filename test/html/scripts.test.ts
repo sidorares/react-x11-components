@@ -14955,6 +14955,27 @@ test("the corner a page reads of a box's rect is in the box, its right and botto
   );
 });
 
+test('two boxes that end in one place read the same right and bottom', async () => {
+  // WPT's css-flexbox/align-content-stretch-rounding: 8.1 and 20.2 come to
+  // a last bit under 28.3
+  const doc = await hosted(
+    '<style>body{margin:8px} #f{height:20.3px;width:20.3px;position:relative}' +
+      ' #f div{position:absolute;left:0.1px;top:0.1px;width:20.2px;height:20.2px}</style>' +
+      '<div id="f"><div id="l"></div></div><p id="out"></p><script>' +
+      'var f = document.getElementById("f").getBoundingClientRect(),' +
+      '  l = document.getElementById("l").getBoundingClientRect(),' +
+      '  c = document.getElementById("l").getClientRects()[0], made = new DOMRect(0.1, 0, 0.2, 0);' +
+      'document.getElementById("out").textContent = [f.bottom, l.bottom, l.right, c.right, l.toJSON().bottom,' +
+      // and one a page made is added up as it is
+      '  made.right === 0.1 + 0.2].join();</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '28.3,28.3,28.3,28.3,28.3,true',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a point of elementFromPoint is of the asked document's viewport: a frame's in the frame, and none of a document no frame shows or one with no root", async () => {
   const { text, logs } = await hostedFrames(
     '<style>body{margin:0} #page{position:absolute;left:0;top:0;width:40px;height:40px}</style>' +
@@ -17445,10 +17466,16 @@ test("a click on interactive content in a label is that content's, and one besid
          '<img usemap="">', '<iframe></iframe>', '<video controls></video>',
          '<img>', '<b>x</b>',
        ].map(on).join(' ');
+       // SVG has no <details>: one in its namespace is only a name
+       // (clicking-noninteractive-unlabelable-content, down since #4595)
+       clicked = 0;
+       const drawn = label.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'details'));
+       drawn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+       document.getElementById('out').textContent += ' ' + clicked;
      </script>`,
   );
   await settle();
-  assert.equal(doc.text('out'), '0 0 0 0 0 0 0 2 2', doc.logs.join('\n'));
+  assert.equal(doc.text('out'), '0 0 0 0 0 0 0 2 2 1', doc.logs.join('\n'));
 });
 
 test("the custom elements a selectedcontent's copies hold run their reactions before what selected the option returns", async () => {

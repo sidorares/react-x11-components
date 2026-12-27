@@ -191,6 +191,7 @@ import {
 import type { ColumnGeometry, Columns, SpannedRows } from './multicol.js';
 import {
   END_TRIMMED,
+  START_TRIMMED,
   BOX_RAISES,
   Box,
   CUE_BOXES,
@@ -7282,11 +7283,6 @@ function trimmedMarkerAscent(
 }
 
 /** The first line box anywhere under a box, in layout order. */
-/** The lines a box trimmed at their start (`trimTextBox`), as `END_TRIMMED`
- *  has the ones trimmed at their end: a box trims a line no box in it
- *  trimmed already, since the innermost trim wins (CSS Inline 3, 5.1). */
-const START_TRIMMED = new WeakSet<LineBox>();
-
 /**
  * `text-box-trim` (CSS Inline 3, 5.1): a block container's first formatted
  * line trimmed at its top to its root inline box's over edge, and its last
@@ -7303,11 +7299,11 @@ function trimTextBox(box: Box, height: number, fonts: FontsLike): number {
   if (trim !== 'trim-end') {
     const found = edgeLine(box, false);
     if (found && !START_TRIMMED.has(found.line)) {
-      START_TRIMMED.add(found.line);
       const { line, holder, path } = found;
       // in the font `::first-line` gives the line, where it gives one
       const style = firstLineOf(holder) ?? holder.style;
       const by = roomPast(fonts, line, style, !startsUnder(holder));
+      START_TRIMMED.set(line, by);
       if (by) {
         moveContent(box, -by);
         for (const between of path) {
@@ -11530,7 +11526,14 @@ function columnsWide(box: Box, widest: number, least = false): number {
   if (least && style.columnWidth !== null) {
     return Math.min(widest, style.columnWidth);
   }
-  return (style.columnWidth ?? widest) * count + gap * (count - 1);
+  // — but one that says how many there are as well has each as wide as what
+  // it holds where that is wider, as Chromium and WebKit have it (WPT's
+  // css-grid/grid-lanes/baseline/column-grid-lanes-container-baseline-003b)
+  const column =
+    style.columnCount === null
+      ? (style.columnWidth ?? widest)
+      : Math.max(widest, style.columnWidth ?? 0);
+  return column * count + gap * (count - 1);
 }
 
 /** What a multicol container's width is measured from: its children, and the

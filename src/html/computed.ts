@@ -746,9 +746,14 @@ export function cssomColor(
   if (!read) return value;
   const [r, g, b] = read.slice(0, 3).map((c) => Math.round(c * 255));
   const a = read[3];
-  return a >= 1
-    ? `rgb(${r}, ${g}, ${b})`
-    : `rgba(${r}, ${g}, ${b}, ${legacyAlpha(a)})`;
+  if (a >= 1) return `rgb(${r}, ${g}, ${b})`;
+  // a byte's alpha is the hundredth that names it, `#00800080` at `0.5`, and
+  // any other is what it is: half way from 0.5 to 0.75 is 0.625, which is
+  // between two bytes
+  const byte = a * 255;
+  const alpha =
+    Math.abs(byte - Math.round(byte)) < 1e-6 ? legacyAlpha(a) : num(a);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 /**

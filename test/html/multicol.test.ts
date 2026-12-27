@@ -270,6 +270,31 @@ test('what is positioned in the columns is clipped in each by the box around it 
   }
 });
 
+test('a positioned box that hangs out of its column holds none after it, and a cut container reaches no further than its pieces', async () => {
+  // WPT's css-break/out-of-flow-in-multicolumn-105 and css-multicol/
+  // multicol-fill-balance-020: a scroller of either scrolled past what was
+  // in it, by columns with nothing in them and by rows down the strip
+  const { node } = await render(
+    '<!DOCTYPE html><style>body{margin:0}</style>' +
+      '<div id="a" style="overflow:auto;width:200px;height:200px">' +
+      '<div style="columns:2;column-fill:auto;gap:0;height:100px">' +
+      '<div style="overflow-x:clip;position:relative;height:100px">' +
+      '<div style="position:absolute;width:500px">' +
+      '<div style="contain:size;height:1000px"></div></div></div></div></div>' +
+      '<div id="b" style="overflow:auto;columns:2;gap:0;width:100px;' +
+      'column-fill:auto;height:200px"><div style="columns:1">' +
+      '<div style="height:10px"></div><div style="height:350px"></div>' +
+      '</div></div>',
+  );
+  const n = view(node);
+  const reach = (id: string) => {
+    const s = n.scrollStateOf(findById(n.document, id) as never)!;
+    return [s.width, s.height];
+  };
+  assert.deepStrictEqual(reach('a'), [200, 1000]);
+  assert.deepStrictEqual(reach('b'), [100, 200]);
+});
+
 test('the columns only a positioned box fills are ruled in the row they are in, under a spanner and in a nested container', async () => {
   // WPT's css-break/out-of-flow-in-multicolumn-097: the second column under
   // the spanner holds a positioned box alone. And css-multicol/
@@ -705,7 +730,9 @@ test('a multicol container with a column-width is as wide as its columns, and on
   // WPT's css-multicol/multicol-width-004 and -005, as Firefox and Chromium
   // have them: a column is as wide as `column-width` says, whatever its
   // content, and at its narrowest the container is one column, no wider
-  // than its content, however many `column-count` allows
+  // than its content, however many `column-count` allows. But with a
+  // `column-count` as well, each is as wide as its content at least, as in
+  // Chromium and WebKit
   const { node } = await render(
     '<style>body{margin:0}article{column-gap:10px}' +
       '.n{width:min-content}.x{width:max-content}</style>' +
@@ -722,7 +749,7 @@ test('a multicol container with a column-width is as wide as its columns, and on
   const widths = (which: string) =>
     [0, 1, 2, 3].map((i) => boxOf(el, `${which}${i}`).width);
   assert.deepStrictEqual(widths('n'), [80, 100, 80, 100], 'at its narrowest');
-  assert.deepStrictEqual(widths('x'), [80, 120, 170, 230], 'at its widest');
+  assert.deepStrictEqual(widths('x'), [80, 120, 210, 230], 'at its widest');
 });
 
 test('a box that spans the columns from inside blocks makes the container as wide as it, and no column wider', async () => {
@@ -2278,6 +2305,62 @@ test('a formatting context set down under a float goes on to the next column wit
   }
 });
 
+test('a break drops the margin of a block that breaks an inline box after another block', async () => {
+  // WPT's css-break/margin-at-break-003 and -004, and the three engines'
+  // rectangles: the empty start of the inline box has no border above it to
+  // leave behind, so the break falls after it and the margin with it
+  for (const [before, margin] of [
+    ['<div style="height:70px"><div style="height:150px"></div></div>', 60],
+    ['<div style="height:70px"></div>', 20],
+  ] as const) {
+    for (const wrap of ['', '<b>']) {
+      const { node } = await render(
+        '<!DOCTYPE html><style>body{margin:0}</style>' +
+          '<div style="columns:2;gap:0;column-fill:auto;width:100px;' +
+          `height:100px">${before}<span>${wrap}<div id="t" ` +
+          `style="margin-top:${margin}px"><div style="contain:size;` +
+          'height:50px"></div></div></span></div>',
+      );
+      const { x, y, width, height } = boxOf(view(node), 't');
+      assert.deepStrictEqual([x, y, width, height], [50, 0, 50, 50], before);
+    }
+  }
+});
+
+test('an item a break pushes on in a flex box of a height of its own moves nothing after the box', async () => {
+  // WPT's css-break/flexbox/single-line-row-flex-fragmentation-043, and the
+  // three engines' rectangles: what the break left at the column's foot is
+  // of the box's height, and the item runs past its content's end
+  const s =
+    '<div id="s" style="contain:size;width:50%;height:40px;' +
+    'align-self:end"></div>';
+  const t = '<div style="width:50%;height:9px"></div>';
+  for (const [items, x] of [
+    [s + t, 75],
+    [t + s, 87.5],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style>' +
+        '<div style="columns:4;gap:0;column-fill:auto;width:100px;' +
+        'height:100px"><div style="height:50px"></div>' +
+        `<div id="f" style="display:flex;height:290px">${items}</div>` +
+        '<div id="n" style="height:60px"></div></div>',
+    );
+    const n = view(node);
+    const rects = (id: string) =>
+      n
+        .elementRects(findById(n.document, id) as never)!
+        .map((r) => [r.x, r.y, r.width, r.height].join())
+        .join(' ');
+    assert.strictEqual(
+      rects('f'),
+      '0,50,25,50 25,0,25,100 50,0,25,100 75,0,25,40',
+    );
+    assert.strictEqual(rects('s'), `${x},0,12.5,40`);
+    assert.strictEqual(rects('n'), '75,40,25,60');
+  }
+});
+
 test('a border goes on to the next column with the first block in it, in an inline box as straight in it', async () => {
   // WPT's css-break/block-in-inline-009, and Chrome's rectangles: the empty
   // start of the inline box is nothing a break falls after while a column
@@ -2389,6 +2472,22 @@ test("a multicol container's first baseline is its columns' topmost, and its las
       last,
     );
   }
+});
+
+test("a column's own last baseline is its last line's, though one before it reaches lower", async () => {
+  // WPT's css-grid/grid-lanes/baseline/column-grid-lanes-container-
+  // baseline-003c, and the three engines' place for a box beside it
+  const { node } = await render(
+    '<!DOCTYPE html><style>body{margin:0}.l{line-height:0}' +
+      '.l::before{content:"";display:inline-block;height:16px}</style>' +
+      '<div style="display:flex;align-items:last baseline">' +
+      '<div id="r" class="l" style="width:50px"></div>' +
+      '<div style="columns:2;gap:0;column-fill:auto;width:100px;height:60px">' +
+      '<div class="l" style="height:5px"><i style="display:inline-block;' +
+      'height:30px"></i></div><div class="l" style="margin-top:3px"></div>' +
+      '</div></div>',
+  );
+  assert.strictEqual(boxOf(view(node), 'r').y, 8);
 });
 
 test('the margins of two spanners with nothing between them in the block they are in adjoin', async () => {
@@ -3311,6 +3410,39 @@ test('a positioned box no break may fall inside of stays in its column whole', a
       style,
     );
   }
+});
+
+test('what is positioned past a spanner in a vertical flow makes the row before it no taller', async () => {
+  // WPT's css-anchor-position/anchor-position-multicol-017: the frame is put
+  // in its place after its columns are laid out, and the rows the spanner
+  // parts stayed where they were, so the box was taken for the first row's
+  const boxes = async (mode: string, from: number) => {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style>' +
+        // away from the corner, where nothing would be moved
+        `<div style="height:${from}px"></div><div style="writing-mode:` +
+        `${mode};columns:5;gap:0;width:100px;height:100px">` +
+        '<div style="position:relative"><div style="block-size:50px"></div>' +
+        '<div style="column-span:all;block-size:10px"></div>' +
+        '<div id="d" style="block-size:400px"></div><div id="p" style="' +
+        'position:absolute;inline-size:10px;block-size:90px;' +
+        'inset-block-start:150px"></div></div></div>',
+    );
+    const n = view(node);
+    return ['d', 'p'].map((id) =>
+      n
+        .elementRects(findById(n.document, id) as never)!
+        .map((r) =>
+          mode === 'horizontal-tb'
+            ? [r.x, r.y - from, r.width, r.height].join()
+            : [r.y - from, 100 - r.x - r.width, r.height, r.width].join(),
+        )
+        .join(' '),
+    );
+  };
+  const want = await boxes('horizontal-tb', 30);
+  assert.strictEqual(want[1], '20,40,10,60 40,20,10,30');
+  assert.deepStrictEqual(await boxes('vertical-rl', 30), want);
 });
 
 test('what is positioned in a block that ends before a spanner goes on in columns beside the last of its row, and is not taken for the row after', async () => {

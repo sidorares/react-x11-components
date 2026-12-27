@@ -16957,11 +16957,12 @@ export class HtmlViewNode extends Node {
    * not with an element the change took out. And where the pane's offsets
    * have the document now, as `elementRect` measures it
    * (`_scrolledOrigin`): a page asks what is under a point straight after
-   * its `scrollTo`.
+   * its `scrollTo`. A page's point is in a box `on` further across and down
+   * than it says, and in a shape where it says (the host's `pointOf`).
    */
-  elementAtPoint(x: number, y: number): Element | null {
+  elementAtPoint(x: number, y: number, on = 0): Element | null {
     this._prepare(this._width);
-    return this._drawnAt(x, y, this._scrolledOrigin());
+    return this._drawnAt(x, y, this._scrolledOrigin(), on);
   }
 
   /**
@@ -16969,21 +16970,22 @@ export class HtmlViewNode extends Node {
    * first, as `elementsFromPoint` answers (CSSOM View 6): what is painted
    * there in the reverse of the order it is painted in, and the inline
    * boxes around what is topmost, which hold no rectangle of their own.
-   * Empty where the point hits nothing.
+   * Empty where the point hits nothing. `on` is `elementAtPoint`'s.
    */
-  elementsAtPoint(x: number, y: number): Element[] {
+  elementsAtPoint(x: number, y: number, on = 0): Element[] {
     this._prepare(this._width);
     const origin = this._scrolledOrigin();
-    const top = this._drawnAt(x, y, origin);
+    const top = this._drawnAt(x, y, origin, on);
     const tree = this._tree;
     if (!top || !tree || this._suppressed()) return top ? [top] : [];
     const local = this._toDocument(x, y, origin);
+    const past = on * this._scale;
     const every: { el: Element; key: readonly number[]; pseudo: boolean }[] =
       [];
     deepestAt(
       tree,
-      local.x,
-      local.y,
+      local.x + past,
+      local.y + past,
       undefined,
       this._fixedShift(origin),
       undefined,
@@ -17174,26 +17176,29 @@ export class HtmlViewNode extends Node {
    * would build them, where the restyles of all of them are one build at
    * the frame; and core asks the hover again after a frame that laid out
    * (react-x11#793), which brings it up to the tree that frame drew. With
-   * the element's corner at `origin` (`_fixedShift`'s).
+   * the element's corner at `origin` (`_fixedShift`'s), and `on`
+   * `elementAtPoint`'s.
    */
   private _drawnAt(
     x: number,
     y: number,
     origin: { x: number; y: number } = this.abs,
+    on = 0,
   ): Element | null {
     this._followViewport();
     const local = this._toDocument(x, y, origin);
     this._followLifted(local);
     const tree = this._tree;
     if (!tree) return null;
+    const past = on * this._scale;
     // with its rendering suppressed for a view transition, every point is
     // the root element's (CSS View Transitions 1, 7.4)
     const hit = this._suppressed()
       ? null
       : deepestAt(
           tree,
-          local.x,
-          local.y,
+          local.x + past,
+          local.y + past,
           undefined,
           this._fixedShift(origin),
           undefined,

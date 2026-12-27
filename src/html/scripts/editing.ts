@@ -5975,8 +5975,9 @@ export function installEditing(deps: EditingDeps): EditingInternals {
    *  its white space keeps feeds and nothing follows it in its block: a
    *  feed there lays out no line after it (CSS Text 3, 4.1.2), and the
    *  caret's would be lost (WPT's backspace-end-of-plaintext-only-pre). And
-   *  one that held such a line taken out, once the feed before it is. */
-  function holdLineAfterFeed(text: Any): void {
+   *  one that held such a line taken out, once the feed before it is. A
+   *  `caret` before the feed is on a line that has one, and needs none. */
+  function holdLineAfterFeed(text: Any, caret: number): void {
     if (
       text.nodeType != 3 ||
       !keepsFeeds(computedStyle(text.parentNode, 'whiteSpace'))
@@ -5984,7 +5985,10 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       return;
     }
     if (/\n$/.test(text.data)) {
-      if (besidePoint(text, text.length, false).kind == 'end') {
+      if (
+        caret == text.length &&
+        besidePoint(text, text.length, false).kind == 'end'
+      ) {
         text.parentNode.insertBefore(
           document.createElement('br'),
           text.nextSibling,
@@ -6320,7 +6324,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       // collapsed space false."
       canonicalizeWhitespace(startNode, startOffset, false);
       dropPaddingAfterSpace(startNode);
-      if (!flags.inserting) holdLineAfterFeed(startNode);
+      if (!flags.inserting) holdLineAfterFeed(startNode, startOffset);
 
       // "If direction is "forward", call collapseToStart() on the context
       // object's Selection."
@@ -6489,7 +6493,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     ) {
       if (startBlock == endBlock) {
         dropPaddingAfterSpace(startNode);
-        if (!flags.inserting) holdLineAfterFeed(startNode);
+        if (!flags.inserting) holdLineAfterFeed(startNode, startOffset);
       }
       // the caret at the start of what is left of the block kept whole
       if (keepEndBlock && endBlock.parentNode) {

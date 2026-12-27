@@ -6086,6 +6086,29 @@ metric(
 );
 
 metric(
+  "a percentage in a pattern's tile is of the viewport, with no other length in the drawing to work out",
+  async () => {
+    // SVG 2, 7.10 (WPT's svg/pservers/reftests/pattern-text-01, down since
+    // #4636 draws a stretched drawing's text with its fill): `width="8%"` in
+    // a tile was 8 user units, a sliver of it
+    const { result } = await render(
+      ALONE +
+        '<svg width="100" height="100" viewBox="0 0 1000 300" preserveAspectRatio="none"><defs>' +
+        '<pattern id="p" width="20%" height="20%" patternUnits="userSpaceOnUse">' +
+        '<rect width="15%" height="15%" fill="#ff0000"/></pattern></defs>' +
+        '<rect width="1000" height="300" fill="url(#p)"/></svg>',
+      100,
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 2, 2, '#ff0000');
+    await expectPixel(ctx, 13, 13, '#ff0000', { message: 'all of the tile' });
+    await expectPixel(ctx, 53, 33, '#ff0000', { message: 'and of the next' });
+    await expectPixel(ctx, 17, 5, '#ffffff', { message: 'between two' });
+    await expectPixel(ctx, 5, 17, '#ffffff', { message: 'and down' });
+  },
+);
+
+metric(
   'a hidden foreignObject draws what in it is visible, and nothing that inherits it hidden',
   async (t) => {
     withForeignObjects(t);

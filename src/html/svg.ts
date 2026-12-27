@@ -4166,8 +4166,9 @@ function fontSizeOf(
   return size;
 }
 
-/** What a percentage in it means is not the viewport's: a gradient's are
- *  of the box it paints, and `SvgView` reads those itself. */
+/** What a percentage on it means is not the viewport's: a gradient's are
+ *  of the box it paints, and `SvgView` reads those itself. One in a
+ *  pattern's tile is the viewport's. */
 const OWN_UNITS = new Set(['lineargradient', 'radialgradient', 'pattern']);
 
 function localName(name: string): string {
@@ -4392,7 +4393,11 @@ function lengthsToWorkOut(root: Element): boolean {
       if (child.type !== 'tag') continue;
       const tag = child as Element;
       const local = localName(tag.name);
-      if (OWN_UNITS.has(local)) continue;
+      if (OWN_UNITS.has(local)) {
+        // its own are its units', and what a pattern's tile holds is not
+        if (local === 'pattern' && walk(tag)) return true;
+        continue;
+      }
       // a dash pattern a `pathLength` scales (`scaleDashes`)
       if (
         tag.attribs.pathLength !== undefined ||
@@ -5554,7 +5559,12 @@ function copyTree(
       for (const child of el.children) {
         if (child.type !== 'tag') continue;
         const tag = child as Element;
-        if (OWN_UNITS.has(localName(tag.name))) continue;
+        const local = localName(tag.name);
+        if (OWN_UNITS.has(local)) {
+          if (local !== 'pattern' || !holdsPercent(tag)) continue;
+          found = true;
+          break;
+        }
         for (const name in tag.attribs) {
           if (PERCENT_OF[name] && tag.attribs[name].includes('%')) {
             found = true;
@@ -6417,7 +6427,12 @@ function copyTree(
     const gradient = SERVER_TRANSFORM[local] && local !== 'pattern';
     const stops = gradient ? settleGradient(el, attribs, size, styles) : null;
     if (stops) children.push(...stops);
-    else if (!object) copyInto(children, el, here, depth, hidden, styles, size);
+    else if (!object) {
+      // a pattern's own lengths are in its units, and a percentage in its
+      // tile is of the viewport, as any is
+      const inner = local === 'pattern' ? resolve : here;
+      copyInto(children, el, inner, depth, hidden, styles, size);
+    }
     viewport = outer;
     matrix = outerMatrix;
     inSymbol = wasInSymbol;

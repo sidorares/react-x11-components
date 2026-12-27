@@ -40,6 +40,11 @@ export interface GeometryInstall {
   classes: Record<string, unknown>;
   /** A `DOMMatrix` of the six numbers of a 2D matrix, `a` to `f`. */
   matrix2D(values: ArrayLike<number>): unknown;
+  /** A `DOMRect` of where layout has something, whose right and bottom are
+   *  the numbers those edges read as, to the billionth of a pixel its own
+   *  numbers are (the host's `rectText`): added up, two boxes that end in
+   *  one place ended a last bit apart. */
+  laid(x: number, y: number, width: number, height: number): unknown;
   /** The six numbers a `DOMMatrix2DInit` comes to, validated and fixed up
    *  (Geometry 1, 6.2); a `TypeError` that starts `fail` where it
    *  contradicts itself. */
@@ -104,6 +109,17 @@ export function installGeometry(deps: GeometryDeps): GeometryInstall {
   /** The objects of the mutable interfaces: `DOMPoint`, `DOMRect` and
    *  `DOMMatrix`, and what a page derives from them. */
   const MUTABLE = new WS();
+
+  /** The rectangles that are where layout has something (`laid`). */
+  const LAID = new WS();
+  const round = Math.round;
+  /** Where a rectangle ends that starts at `at`, `size` long. */
+  const endOf = (rect: Any, at: number, size: number): number => {
+    const end = at + size;
+    return end < 4e6 && end > -4e6 && apply(wsHas, LAID, [rect])
+      ? round(end * 1e9) / 1e9
+      : end;
+  };
 
   /** A matrix's slots: its sixteen numbers, column-major, and whether it
    *  is 2D. */
@@ -951,19 +967,19 @@ export function installGeometry(deps: GeometryDeps): GeometryInstall {
     }
     get top(): number {
       const r = slotsIn(RECTS, this);
-      return min(r[1], r[1] + r[3]);
+      return min(r[1], endOf(this, r[1], r[3]));
     }
     get right(): number {
       const r = slotsIn(RECTS, this);
-      return max(r[0], r[0] + r[2]);
+      return max(r[0], endOf(this, r[0], r[2]));
     }
     get bottom(): number {
       const r = slotsIn(RECTS, this);
-      return max(r[1], r[1] + r[3]);
+      return max(r[1], endOf(this, r[1], r[3]));
     }
     get left(): number {
       const r = slotsIn(RECTS, this);
-      return min(r[0], r[0] + r[2]);
+      return min(r[0], endOf(this, r[0], r[2]));
     }
     toJSON(): Any {
       const r = slotsIn(RECTS, this);
@@ -972,10 +988,10 @@ export function installGeometry(deps: GeometryDeps): GeometryInstall {
         y: r[1],
         width: r[2],
         height: r[3],
-        top: min(r[1], r[1] + r[3]),
-        right: max(r[0], r[0] + r[2]),
-        bottom: max(r[1], r[1] + r[3]),
-        left: min(r[0], r[0] + r[2]),
+        top: min(r[1], endOf(this, r[1], r[3])),
+        right: max(r[0], endOf(this, r[0], r[2])),
+        bottom: max(r[1], endOf(this, r[1], r[3])),
+        left: min(r[0], endOf(this, r[0], r[2])),
       };
     }
   }
@@ -1511,6 +1527,11 @@ export function installGeometry(deps: GeometryDeps): GeometryInstall {
       // a window's other names for them (`[LegacyWindowAlias]`), which a
       // worker's global drops (`dom.ts`, `WINDOW_ONLY`)
       WebKitCSSMatrix: DOMMatrix,
+    },
+    laid(x, y, width, height) {
+      const rect = made(DOMRect, RECTS, new F64([x, y, width, height]), true);
+      apply(wsAdd, LAID, [rect]);
+      return rect;
     },
     matrix2D: (v) =>
       matrixOf({ m: of2D(v[0], v[1], v[2], v[3], v[4], v[5]), is2D: true }),

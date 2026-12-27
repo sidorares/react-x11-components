@@ -2,6 +2,7 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
 import { act, cleanup, pixelAt } from 'react-x11/test';
+import * as DomUtils from 'domutils';
 import type { DrawnNode } from 'react-x11';
 import { HtmlViewNode } from '../../src/html/index.js';
 import { faceLineHeight, hungSpaces } from '../../src/html/layout/inline.js';
@@ -1581,6 +1582,70 @@ metric(
       }
     }
     assert.deepStrictEqual(apart, ['ve', 've']);
+  },
+);
+
+metric(
+  "an lh in a zoomed element's line height is its parent's line, zoomed",
+  async () => {
+    // WPT's css-viewport/zoom/relative-units-from-parent: a `normal` line is
+    // whole pixels, and the parent's worked out at the child's zoom was not
+    // twice its own
+    for (const size of [15, 16, 17, 18, 19]) {
+      const { node } = await render(
+        `<style>body{margin:0;font:${size}px serif}</style>` +
+          '<div id="z" style="zoom:2;font-size:2em;line-height:2lh">A</div>' +
+          '<div id="r" style="font-size:4em;line-height:4lh">A</div>',
+      );
+      const el = view(node);
+      const height = (id: string) =>
+        el.elementRect(findById(el.document, id)!)!.height;
+      assert.ok(
+        Math.abs(height('z') - height('r')) < 0.01,
+        `${size}px: ${height('z')} for ${height('r')}`,
+      );
+      cleanup();
+    }
+  },
+);
+
+metric(
+  'two texts of an inline box with a border are shaped as one text is',
+  async () => {
+    // WPT's CSS2 block-in-inline-remove and remove-from-split-inline, where
+    // a script leaves two text nodes in a bordered span: each was shaped
+    // apart from the other as from what is outside the box
+    const { node } = await render(
+      '<style>span{border:3px solid}</style>' +
+        '<p>x<span id="one">One Two AVAV</span>x</p>' +
+        '<p>x<span id="two">One Two AVAV</span>x</p>' +
+        '<p>x<span id="in">One <b style="font-weight:400">Two AV</b>AV</span>x</p>',
+    );
+    const el = view(node);
+    const two = findById(el.document, 'two')!;
+    const [text] = two.children as unknown as {
+      data: string;
+      cloneNode(): { data: string };
+    }[];
+    const rest = text.cloneNode();
+    const last = text.cloneNode();
+    text.data = 'One ';
+    rest.data = 'Two A';
+    last.data = 'VAV';
+    DomUtils.appendChild(two, rest as never);
+    DomUtils.appendChild(two, last as never);
+    el.touchDocument();
+    await act();
+    const width = (id: string) =>
+      el.elementRect(findById(el.document, id)!)!.width;
+    assert.ok(
+      Math.abs(width('two') - width('one')) < 0.1,
+      `${width('two')} for ${width('one')}`,
+    );
+    assert.ok(
+      Math.abs(width('in') - width('one')) < 0.1,
+      `${width('in')} for ${width('one')}`,
+    );
   },
 );
 

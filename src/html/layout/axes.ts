@@ -73,6 +73,9 @@ export interface FaceSettings {
    *  marks the one before it left out (`WebFonts.fallbacks`). Where a
    *  settings object has none, each name of the list. */
   fallbacks?(list: string): readonly string[];
+  /** The document's name for the family a name of a list is a face of, in
+   *  lower case (`WebFonts.familyOf`). */
+  familyOf?(name: string): string;
 }
 
 const NUMERIC: Record<string, number> = { normal: 400, bold: 700 };
@@ -278,6 +281,7 @@ function adjustedByFace(
     const text = run.text;
     if (
       (metric === undefined &&
+        !run.palette?.faces &&
         !(typeof asked === 'string' && faces.unscaled?.(asked))) ||
       typeof asked !== 'string' ||
       typeof size !== 'number' ||
@@ -356,7 +360,20 @@ function adjustedByFace(
           metric === undefined || k < 0 || family === primary
             ? size
             : target / aspect(family);
-        parts.push({ ...run, text: text.slice(start, end), family, size: set });
+        const part = {
+          ...run,
+          text: text.slice(start, end),
+          family,
+          size: set,
+        };
+        // the palette of the face it is drawn in (CSS Fonts 4, 9.2)
+        if (run.palette?.faces) {
+          const first = family.split(',', 1)[0].trim();
+          part.palette = run.palette.faces.get(
+            k < 0 ? '' : (faces.familyOf?.(first) ?? first.toLowerCase()),
+          );
+        }
+        parts.push(part);
         start = end;
       };
       let i = from;
@@ -375,8 +392,14 @@ function adjustedByFace(
       from = piece.end;
     }
     const only = parts.length === 1 ? parts[0] : null;
-    if (only && only.family === asked && only.size === size) out.push(run);
-    else out.push(...parts);
+    if (
+      only &&
+      only.family === asked &&
+      only.size === size &&
+      only.palette === run.palette
+    ) {
+      out.push(run);
+    } else out.push(...parts);
   }
   return out;
 }
@@ -407,6 +430,7 @@ export function fontAxes(engine: FontsLike, faces: FaceSettings): FontsLike {
       const list = run.family ?? style.family;
       if (
         run.adjustBy !== undefined ||
+        run.palette?.faces ||
         (typeof list === 'string' && faces.unscaled?.(list))
       ) {
         content = adjustedByFace(engine, faces, given, style);

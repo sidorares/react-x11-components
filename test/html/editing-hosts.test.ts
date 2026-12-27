@@ -76,6 +76,23 @@ test('a line a deletion empties after a kept line feed is held by a <br>, which 
   assert.deepEqual(said, ['a\nb\n<br>', 'a\nb', 'a\n<br>']);
 });
 
+test('what a deletion empties before a last line feed is held by the feed, with no <br> after it', async () => {
+  // WPT's trailing-linebreak-of-inline-editing-host, 16 of whose subtests
+  // were down since #4672: the <br> is for a caret after the feed
+  const said = await inPage(
+    `host.textContent = 'ab\\n';
+     caret(host.firstChild, 2);
+     var back = [run('delete'), run('delete'), run('delete')];
+     host.textContent = 'ab\\n';
+     var r = document.createRange();
+     r.setStart(host.firstChild, 0); r.setEnd(host.firstChild, 2);
+     getSelection().removeAllRanges(); getSelection().addRange(r);
+     return back.concat(run('delete'));`,
+    '<span id="host" contenteditable style="white-space: pre"></span>',
+  );
+  assert.deepEqual(said, ['a\n', '\n', '\n', '\n']);
+});
+
 test('an image deleted from among no-break spaces rebalances the text after it alone, and both where a space is among them', async () => {
   const said = await inPage(
     `return ['a&nbsp;&nbsp;&nbsp;<img>&nbsp;&nbsp;&nbsp;b',

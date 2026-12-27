@@ -409,6 +409,29 @@ metric(
 );
 
 metric(
+  'a block trimmed at its start overlaps nothing above it in the columns, which trim the line they end with',
+  async () => {
+    // WPT's text-box-trim-multicol-006: its first line reaches above it by
+    // the half leading taken off it, over the block before, which had the
+    // two broken as blocks that overlap are, with nothing trimmed at the
+    // foot. Four 40px lines under 5px fit 155px once both ends are
+    const { node } = await render(
+      '<style>body{margin:0} div{font:20px/2 monospace}</style>' +
+        '<div style="columns:3;column-fill:auto;gap:0;width:300px;' +
+        'height:155px;text-box-trim:trim-both;orphans:1;widows:1">' +
+        '<div style="height:5px"></div><div style="text-box-trim:trim-start">' +
+        ['a', 'b', 'c', 'd', 'e']
+          .map((id) => `<span id="${id}">x</span>`)
+          .join('<br>') +
+        '</div></div>',
+    );
+    const el = view(node);
+    const x = (id: string) => el.elementRect(findById(el.document, id)!)!.x;
+    assert.deepStrictEqual(['a', 'b', 'c', 'd', 'e'].map(x), [0, 0, 0, 0, 100]);
+  },
+);
+
+metric(
   'an inline box measures as its trimmed content area, and a scroller reaches no further than its trimmed last line',
   async () => {
     // the background was drawn trimmed and `getBoundingClientRect` answered

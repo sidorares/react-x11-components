@@ -2382,8 +2382,13 @@ export function makeHtmlHandle(
         y,
       },
     layoutNow: () => nodeRef.current?.layoutNow(),
-    elementsAt: (x: number, y: number) =>
-      (nodeRef.current?.settle(), nodeRef.current?.elementsAtPoint(x, y)) ?? [],
+    elementsAt: (x: number, y: number, on?: number) =>
+      (nodeRef.current?.settle(), nodeRef.current?.elementsAtPoint(x, y, on)) ??
+      [],
+    pageElementAt: (x: number, y: number, on: number) =>
+      (nodeRef.current?.settle(),
+      nodeRef.current?.scrollBarOwnerAt(x, y) ??
+        nodeRef.current?.elementAtPoint(x, y, on)) ?? null,
     documentSize: () =>
       nodeRef.current?.documentSize() ?? { width: 0, height: 0 },
     viewportBarRoom: () =>

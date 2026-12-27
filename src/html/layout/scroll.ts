@@ -38,6 +38,7 @@ import {
   CLAMPED,
   COLLAPSED_CELLS,
   COLUMN_BOXES,
+  COLUMN_PIECES,
   END_TRIMMED,
   GRID_TRACKS,
   SCOPE_TREES,
@@ -1413,12 +1414,18 @@ function reachOf(
     // each column of a multicol container is a box that overflows it, as wide
     // as a column whatever margins what is in it has (as Blink's fragments
     // are; WPT's css-multicol/multicol-overflowing-001)
+    // — and one the columns about it cut has its rows down the strip, which
+    // reach no further than its pieces do (multicol-fill-balance-020)
     if (child.style.columns) {
+      const foot = COLUMN_PIECES.has(child)
+        ? child.y + child.height + dy
+        : Infinity;
       for (const row of COLUMN_BOXES.get(child) ?? []) {
         for (const x of row.lefts) {
           const x1 = child.contentX + x + dx;
           const y1 = child.contentY + row.top + dy;
-          take(x1, y1, x1 + row.width, y1 + row.height, outOfFlow, true);
+          const y2 = Math.max(y1, Math.min(foot, y1 + row.height));
+          take(x1, y1, x1 + row.width, y2, outOfFlow, true);
         }
       }
     }

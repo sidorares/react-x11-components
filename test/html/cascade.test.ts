@@ -700,6 +700,19 @@ test('scroll-margin and scroll-padding have logical names, which follow the flow
       'scroll-padding',
       (side) => (side === 'left' ? '10%' : 'auto'),
     ],
+    // a calculation below nought is nought in a pair as it is in a side:
+    // two sides of an axis are kept as the pair since #4596 (WPT's
+    // scroll-padding-block-inline-computed)
+    [
+      'scroll-padding-block:calc(10px - 5em)',
+      'scroll-padding',
+      (side) => (side === 'top' || side === 'bottom' ? '0px' : 'auto'),
+    ],
+    [
+      'scroll-padding-inline:calc(10px - 5em) 3px',
+      'scroll-padding',
+      (side) => (side === 'left' ? '0px' : side === 'right' ? '3px' : 'auto'),
+    ],
   ];
   for (const [style, family, at] of asDeclared) row(style, family, at);
   // what is no value leaves what the cascade reached, all of it
