@@ -7266,8 +7266,10 @@ export class HtmlViewNode extends Node {
   }
 
   /** Where the pane had the viewport for the last layout handed one
-   *  (`setViewport`), or where a scroll since was last found. */
+   *  (`setViewport`). */
   private _laidAtScroll: Viewport | null = null;
+  /** Whether a layout for a scroll since is asked for (`_placeAgainstPane`). */
+  private _scrollLayoutAsked = false;
 
   /** The boxes `_followViewport` places, without what it tells of the
    *  scroll: all core's pass over what is mounted beside the document needs
@@ -7277,9 +7279,15 @@ export class HtmlViewNode extends Node {
     // a fixed box in the frame a vertical root element turns was placed
     // against the viewport as its layout had it (`placedAtScroll`), and a
     // scroll since is a layout owed
-    if (this._scrolledSinceLaidOut()) {
-      this._laidAtScroll = this._viewportAt();
-      void Promise.resolve().then(() => this._invalidate(Stale.Layout));
+    if (!this._scrollLayoutAsked && this._scrolledSinceLaidOut()) {
+      // asked for once, and no more than asked for: a frame that finds the
+      // scroll runs the page's callbacks in the same turn, ahead of this,
+      // and what they read is laid out for them (`_settle`)
+      this._scrollLayoutAsked = true;
+      void Promise.resolve().then(() => {
+        this._scrollLayoutAsked = false;
+        if (this._scrolledSinceLaidOut()) this._invalidate(Stale.Layout);
+      });
     }
     const boxes = tree && VIEWPORT_STICKY.get(tree);
     // and what is anchored across the pane's scroll: fixed to the viewport
@@ -7393,8 +7401,15 @@ export class HtmlViewNode extends Node {
     if (refitAnchored(root, this._fromOrigin(viewport))) {
       // asked as a paint reads where the boxes are: the layout is the
       // next frame's — or the read's that asked, now (`_settleRead`)
-      if (this._reading) this._refitOwed = true;
-      else void Promise.resolve().then(() => this._invalidate(Stale.Layout));
+      this._refitOwed = true;
+      if (!this._reading) {
+        void Promise.resolve().then(() => {
+          // but where a read in the same turn had it first
+          if (!this._refitOwed) return;
+          this._refitOwed = false;
+          this._invalidate(Stale.Layout);
+        });
+      }
     }
     if (!updatePositionVisibility(root, viewport).length) return false;
     stackLayers(root);

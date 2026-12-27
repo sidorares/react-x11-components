@@ -2835,7 +2835,7 @@ metric(
     const { el } = await renderScrolled(
       '<html style="writing-mode: vertical-rl"><style>body{margin:0;' +
         'width:800px;height:600px}#a{anchor-name:--a;width:100px;' +
-        'height:100px;margin-block-start:400px;margin-inline-start:300px}' +
+        'height:100px;margin-block-start:400px;margin-inline-start:150px}' +
         '#f{position:fixed;width:100px;height:100px;position-anchor:--a;' +
         'position-try-fallbacks:--p1,--p2,--p3;' +
         'inset-block-start:anchor(end);inset-inline-start:anchor(end)}' +
@@ -2863,6 +2863,7 @@ metric(
         f.x === a.x + a.width ? 'right' : f.x + f.width === a.x ? 'left' : '?',
       ].join(' ');
     };
+    // no room to its left, nor below it, as Chrome has it
     assert.strictEqual(where(), 'top right', 'the last option, at first');
     type Pane = { scrollTo(to: { x?: number; y?: number }): void };
     const pane = paneOf(el) as unknown as Pane;
@@ -5205,6 +5206,37 @@ test('an absolute box its insets stretch is held by a least or a greatest height
   assert.strictEqual(boxOf(el, 'most').height, 100);
   assert.strictEqual(boxOf(el, 'least').height, 100);
   assert.strictEqual(boxOf(el, 'free').height, 200, 'stretched');
+});
+
+test('a page reads a fixed box where the window is scrolled to, in the turn the scroll was noticed in', async () => {
+  // WPT's css-anchor-position/anchor-scroll-position-try-009: a frame finds
+  // the scroll and runs the page's callback before the layout it asked for
+  const { el } = await renderScrolled(
+    '<!DOCTYPE html><style>html{writing-mode:vertical-lr}body{margin:0;' +
+      'width:800px;height:600px}#anchor{anchor-name:--a;width:50px;' +
+      'height:50px;margin-block-start:400px;margin-inline-start:100px}' +
+      '#box{position:fixed;width:50px;height:50px;position-anchor:--a;' +
+      'position-try-fallbacks:--before;inset-block-start:anchor(end);' +
+      'inset-inline-start:anchor(start)}@position-try --before{' +
+      'inset-block-start:auto;inset-block-end:anchor(start)}</style>' +
+      '<div id="anchor"></div><div id="box"></div>',
+    300,
+    400,
+  );
+  const across = () => {
+    const x = (id: string) =>
+      el.elementRect(findById(el.document, id) as never)!.x;
+    return x('box') - x('anchor');
+  };
+  assert.equal(across(), -50, 'before it, where there is no room after it');
+  await act();
+  const pane = paneOf(el) as unknown as {
+    scrollTo(to: { x: number; y: number }): void;
+  };
+  pane.scrollTo({ x: 400, y: 0 });
+  // what aims a press follows the scroll and lays nothing out
+  el.elementAtPoint(10, 10);
+  assert.equal(across(), 50, 'after it, where there is now');
 });
 
 test('a sticky box in an absolute box that escapes a scroll container keeps to the viewport', async () => {

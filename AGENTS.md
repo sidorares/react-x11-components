@@ -16073,6 +16073,9 @@ block is the viewport as the pane has it, turned, and a scroll of the pane
 owes a layout (`_scrolledSinceLaidOut`), which a page's read settles as
 well as a paint. Painting it at the viewport through the frame's turn is
 what would lift the layout a scroll costs.
+**A layout asked for is not one made**: `_laidAtScroll` is a layout's to set,
+and what notices a scroll only asks (`_scrollLayoutAsked`, `_refitOwed`),
+since a frame notices it and runs the page's callbacks in one turn.
 
 **A vertical page whose lines run upwards starts at its bottom**
 (`viewportStartsBottom`, `VIEWPORT_SHIFT_Y`, `scrollOriginY`): the right
