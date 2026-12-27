@@ -14750,6 +14750,58 @@ test('elementsFromPoint lists every box under the point, the topmost first, and 
   );
 });
 
+test("the corner a page reads of a box's rect is in the box, its right and bottom are not, and an edge two boxes share is the second's", async () => {
+  // 400px, or 200px, less each of these ends a hair past the number a page is told
+  // (WPT's elementFromPoint-subpixel)
+  const doc = await hosted(
+    '<style>body{margin:0} #c{display:flex;width:400px;height:200px;align-items:flex-end}' +
+      ' #m{flex:1 1 auto} #b{flex:0 0 auto}</style>' +
+      '<div id="c"><div id="m"></div><div id="b"></div></div><p id="out"></p><script>' +
+      'var b = document.getElementById("b"), r = [];' +
+      '[33.16, 34.91, 36.66, 23.08].forEach(function (size) {' +
+      '  b.style.width = b.style.height = size + "px";' +
+      '  var q = b.getBoundingClientRect();' +
+      '  r.push(document.elementFromPoint(q.x, q.y).id, document.elementsFromPoint(q.x, q.y)[0].id,' +
+      '    document.elementFromPoint(q.x - 0.01, q.y).id);' +
+      '});' +
+      'document.getElementById("out").textContent = r.join();</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    Array(4).fill('b,b,c').join(),
+    doc.logs.join('\n'),
+  );
+  // rows and columns of touching boxes whose edges are sums no page is told
+  // to the last bit: floats, since a flex box places its items in 32 bits
+  const grid = await hosted(
+    '<style>body{margin:0} .r{display:flow-root} .r div{float:left}</style>' +
+      '<div id="g"></div><p id="out"></p><script>' +
+      'var sizes = [20.1, 7 + 1 / 3, 33.7, 10 + 2 / 3, 18.41, 5.0000000004, 26.77], n = sizes.length;' +
+      'document.getElementById("g").innerHTML = sizes.map(function (h, j) {' +
+      '  return "<div class=r>" + sizes.map(function (w, i) {' +
+      '    return "<div id=b" + j + "_" + i + " style=\\"width:" + w + "px;height:" + h + "px\\"></div>"; }).join("") + "</div>";' +
+      '}).join("");' +
+      'var bad = [], asked = 0, at = function (x, y, want) { asked++;' +
+      '  var one = document.elementFromPoint(x, y).id;' +
+      '  var all = document.elementsFromPoint(x, y).filter(function (e) { return /^b/.test(e.id); });' +
+      '  if (one !== want || all.length !== 1 || all[0].id !== want) bad.push(want + ":" + one + ":" + all.length); };' +
+      'for (var j = 0; j < n - 1; j++) for (var i = 0; i < n - 1; i++) {' +
+      '  var q = document.getElementById("b" + j + "_" + i).getBoundingClientRect();' +
+      '  at(q.left, q.top, "b" + j + "_" + i);' +
+      '  at(q.right, q.top, "b" + j + "_" + (i + 1));' +
+      '  at(q.x + q.width, q.top, "b" + j + "_" + (i + 1));' +
+      '  at(q.left, q.bottom, "b" + (j + 1) + "_" + i);' +
+      '  at(q.right, q.bottom, "b" + (j + 1) + "_" + (i + 1));' +
+      '}' +
+      'document.getElementById("out").textContent = asked + " " + bad.join();</script>',
+  );
+  assert.equal(
+    await settled(grid, 'out', (t) => t !== ''),
+    '180 ',
+    grid.logs.join('\n'),
+  );
+});
+
 test("a point of elementFromPoint is of the asked document's viewport: a frame's in the frame, and none of a document no frame shows or one with no root", async () => {
   const { text, logs } = await hostedFrames(
     '<style>body{margin:0} #page{position:absolute;left:0;top:0;width:40px;height:40px}</style>' +
@@ -28046,16 +28098,20 @@ test('a CSS animation a page reads after its end, before its end timer fires, fi
   // and the timer it cleared was the one that would have finished it, so
   // its finished promise never settled. A page timer due just before the
   // end, behind a long task, reads it in the task between, as a slow
-  // runner did once a content-visibility test hid and showed the element
+  // runner did once a content-visibility test hid and showed the element.
+  // The script starts them, or on such a runner they are over, and listed
+  // nowhere, before it runs
   const doc = await hosted(
     '<style>@keyframes f { from { opacity: 1 } to { opacity: 0 } }' +
-      '#a, #b, #c { animation: f 30ms linear }</style>' +
+      '.on { animation: f 30ms linear }</style>' +
       '<div id="a">a</div><div id="b">b</div><div id="c">c</div>' +
       '<p id="out"></p><script>' +
       'var reads = { a: function (x) { return x.playState }, b: function (x) { return x.effect.target.getAnimations() },' +
       '  c: function () { return document.getAnimations() } }, done = [];' +
-      'Object.keys(reads).forEach(function (id) {' +
-      '  var x = document.getElementById(id).getAnimations()[0];' +
+      'Object.keys(reads).forEach(function (id) { document.getElementById(id).className = "on" });' +
+      'Object.keys(reads).map(function (id) { return document.getElementById(id).getAnimations()[0] })' +
+      '.forEach(function (x) {' +
+      '  var id = x.effect.target.id;' +
       '  x.finished.then(function () { done.push(id); done.sort();' +
       '    document.getElementById("out").textContent = done.join(" ") });' +
       '  x.ready.then(function () {' +
@@ -28065,7 +28121,11 @@ test('a CSS animation a page reads after its end, before its end timer fires, fi
       '});' +
       '</script>',
   );
-  assert.equal(await settled(doc, 'out', (t) => t === 'a b c'), 'a b c');
+  assert.equal(
+    await settled(doc, 'out', (t) => t === 'a b c'),
+    'a b c',
+    doc.logs.join('\n'),
+  );
 });
 
 test('a menu that hides the panel it leaves once its fade ends shows one panel', async () => {

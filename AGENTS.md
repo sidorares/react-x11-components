@@ -8045,6 +8045,9 @@ closes a way out a DOM binding opens by accident:
   **Anything new that answers a page in `elementRect`'s coordinates
   measures from it, through `_pageShift`**, and what core asks — paint, damage, the cursor, the
   text accessors — keeps `abs`, as core's own nodes do until the pass.
+  A rect crosses to a page rounded to a billionth (`rectText`), which may
+  be short of the edge it is of, so **anything new that hit-tests a point a
+  page names takes it through `pointOf`**, or a box's own corner misses it.
   So a rect cannot say whether a scroll moves its box, and what scrolls
   for an element asks, through `HandleInternals` (which
   `useHtmlHandle`'s handle has and `HtmlHandle` does not declare):
