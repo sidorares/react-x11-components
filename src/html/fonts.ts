@@ -344,6 +344,8 @@ export class WebFonts implements FontFamilies {
   private _primaries = new Map<string, string>();
   /** A list's families, each as the list from it on (`fallbacks`). */
   private _fallbacks = new Map<string, readonly string[]>();
+  /** What `familyOf` came to, by name. */
+  private _familyOf = new Map<string, string>();
   /** What `unscaled` came to, by list. */
   private _unscaled = new Map<string, string | null>();
   /** Whether any loaded group has a `unicode-range` (`forText`); null for
@@ -818,6 +820,26 @@ export class WebFonts implements FontFamilies {
         lists.push(names.slice(i).join(', '));
       }
       this._fallbacks.set(list, (known = lists));
+    }
+    return known;
+  }
+
+  /** The family a name of a list — one `map` made — is a face of, as the
+   *  document names it, in lower case: the name itself where it is none of
+   *  the document's. */
+  familyOf(name: string): string {
+    let known = this._familyOf.get(name);
+    if (known === undefined) {
+      known = name.toLowerCase();
+      for (const [key, family] of this._families) {
+        const here = family.groups.some((group) =>
+          group.faces.some(
+            (f) => isReady(f) && (f.name === name || f.local === name),
+          ),
+        );
+        if (here) known = key;
+      }
+      this._familyOf.set(name, known);
     }
     return known;
   }
@@ -1457,6 +1479,7 @@ export class WebFonts implements FontFamilies {
     this._spaceless = null;
     this._primaries.clear();
     this._fallbacks.clear();
+    this._familyOf.clear();
     this._unscaled.clear();
     this._ranged = null;
     this._rangedIn.clear();

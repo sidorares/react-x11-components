@@ -338,8 +338,14 @@ test("font-palette is the font's light or dark palette, or what @font-palette-va
   assert.deepStrictEqual(of('ab'), second);
   assert.deepStrictEqual(
     of('c'),
-    { base: 'dark' },
-    'its media and layer asked',
+    {
+      base: 'dark',
+      faces: new Map<string, object>([
+        ['c', { base: 'dark' }],
+        ['b', second],
+      ]),
+    },
+    "each family's own, its media and layer asked",
   );
   assert.deepStrictEqual(of('ci'), second, "by the element's own families");
   assert.strictEqual(of('d'), undefined, 'a name no rule gives this family');
@@ -350,6 +356,48 @@ test("font-palette is the font's light or dark palette, or what @font-palette-va
     'an index may be a calculation (font-palette-23b)',
   );
   assert.deepStrictEqual(of('s'), {}, 'of a number');
+});
+
+test("a character is drawn in the palette of its own face's family", () => {
+  // CSS Fonts 4, 9.2 (WPT's font-palette-31): the first family's was every
+  // character's
+  const seen: unknown[] = [];
+  const engine = {
+    layout(content: { text: string; family?: unknown; palette?: unknown }[]) {
+      seen.push(...content.map((r) => [r.text, r.family, r.palette]));
+      return { lines: [], width: 0, height: 0 };
+    },
+    match: (family: string) => ({
+      hasGlyph: (point: number) =>
+        (family.startsWith('f1') ? 'A' : 'ABC').includes(
+          String.fromCodePoint(point),
+        ),
+      metrics: (size: number) => ({ ascent: size, descent: 0 }),
+    }),
+  } as unknown as FontsLike;
+  const five = { base: 5 };
+  const two = { base: 2 };
+  const palette = {
+    ...five,
+    faces: new Map([
+      ['one', five],
+      ['two', two],
+    ]),
+  };
+  fontAxes(engine, {
+    active: false,
+    ranged: false,
+    setting: () => null,
+    primary: (list: string) => list,
+    forText: (list: string) => list,
+    familyOf: (name: string) => (name === 'f1' ? 'one' : 'two'),
+  }).layout([{ text: 'ABA?', family: 'f1, f2', size: 10, palette }], {}, {});
+  assert.deepStrictEqual(seen, [
+    ['A', 'f1, f2', five],
+    ['B', 'f2', two],
+    ['A', 'f1, f2', five],
+    ['?', 'f1, f2', undefined],
+  ]);
 });
 
 test('font-size-adjust holds each face a list sets text in to its own metric', () => {
@@ -743,7 +791,8 @@ metric(
           '</style><div>' +
           '<p id="menu" style="font: menu">x</p><p id="caption" style="font: CAPTION">x</p>' +
           '<p id="small" style="font: small-caption">x</p>' +
-          '<button id="control">x</button><p id="none" style="font: caption serif">x</p></div>',
+          '<button id="control">x</button><p id="none" style="font: caption serif">x</p>' +
+          '<p id="zoomed" style="font: menu; zoom: 2">x</p></div>',
       );
       const el = view(node);
       const read = (id: string) => {
@@ -763,6 +812,9 @@ metric(
         `${scale}x`,
       );
       assert.deepStrictEqual(read('caption'), read('menu'));
+      // at any zoom, which a page reads its size without (WPT's
+      // font-size-keyword-system-font)
+      assert.deepStrictEqual(read('zoomed'), read('menu'));
       assert.ok(parseFloat(read('small')[1]) < parseFloat(size));
       // a keyword beside anything else is no system font
       assert.strictEqual(read('none')[1], '40px');

@@ -8048,6 +8048,11 @@ closes a way out a DOM binding opens by accident:
   A rect crosses to a page rounded to a billionth (`rectText`), which may
   be short of the edge it is of, so **anything new that hit-tests a point a
   page names takes it through `pointOf`**, or a box's own corner misses it.
+  Its allowance is a box's alone (`elementAtPoint`'s `on`): a drawing's shape
+  and an image map's area hold their far edges, so **what hit-tests one is
+  handed the point as the page named it**. And a rect made of where layout
+  has something is `GEOMETRY.laid`'s, whose right and bottom are rounded as
+  its own numbers are.
   So a rect cannot say whether a scroll moves its box, and what scrolls
   for an element asks, through `HandleInternals` (which
   `useHtmlHandle`'s handle has and `HtmlHandle` does not declare):
@@ -11119,6 +11124,8 @@ So **anything new a face is matched or loaded by is read in `parseFontFace`, and
 `@font-palette-values` is one reader for both: `paletteValuesParts` is what `CSSFontPaletteValuesRule` says of a rule, and `paletteOfRule` makes the palette `Cascade.fontPaletteOf` finds for a style by its families, kept by the parsed rule, so that a cascade made again hands the same object on.
 A run is told from another by that object (`DocumentRun.palette`), and ntk keeps what it works out by it: **anything new that makes a palette makes one object a palette**, or every repaint resolves its colours again.
 ntk paints a run's `palette` from 8.32 (sidorares/ntk#605), and an older one passes it over.
+Where two families of a list each have one, the palette holds them by family (`FontPalette.faces`), and `adjustedByFace` cuts the run and gives each piece its own face's.
+An inline box's edges part its text from what is outside it and never from itself (`shapeBoxApart`): **anything new that makes a run of an inline box's text marks no run in its middle `shapeApart`**, or two text nodes a script left side by side do not kern.
 `@font-feature-values` is the same pair: the cascade sets text by `parseFeatureValues`, and `CSSFontFeatureValuesRule` reads, serializes and writes the rule by `css/feature-values-rule.ts`, which merges a type's blocks, a name keeping its first place and its last value, and writes the types in the CSSOM's order after `font-display`.
 A map's `set`, `delete` and `clear` write the rule again in its sheet (`replaceRule`), so the cascade reads what a page set.
 

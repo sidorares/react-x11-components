@@ -3333,6 +3333,9 @@ export function initialAtZoom(
       width: initial.columnRule.width * zoom,
     };
     out.rowRule = { ...initial.rowRule, width: initial.rowRule.width * zoom };
+    // a system font's size is in CSS pixels, at any zoom
+    const palette = PALETTE_FONT.get(initial);
+    if (palette) PALETTE_FONT.set(out, palette);
     if (byZoom.size >= 64) byZoom.clear();
     byZoom.set(zoom, out);
   }
@@ -11038,6 +11041,10 @@ function alternatesText(value: string): string {
 export interface FontPalette {
   base?: number | 'light' | 'dark';
   colors?: Record<number, string>;
+  /** The palette of each family of the style's list that has one, by its
+   *  name in lower case, where more than one has: text is drawn in the
+   *  palette of the face each character is set in. */
+  faces?: ReadonlyMap<string, FontPalette>;
 }
 
 /** The values a `@font-feature-values` rule gives a family's names, by the

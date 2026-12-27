@@ -6984,6 +6984,7 @@ export class Cascade {
       ({ name, media }) => name === named && (!media || this._mediaHold(media)),
     );
     if (!rules.length) return null;
+    const found = new Map<string, FontPalette>();
     for (const family of style.familyWritten.split(',')) {
       const key = family.trim().toLowerCase();
       let best: (typeof rules)[number] | null = null;
@@ -6992,10 +6993,23 @@ export class Cascade {
         if (best && compareLayers(rule.layer, best.layer) < 0) continue;
         best = rule;
       }
-      if (best) return best.palette;
+      if (best && !found.has(key)) found.set(key, best.palette);
     }
-    return null;
+    if (found.size < 2) return found.values().next().value ?? null;
+    // each family's own, one object for the same ones: two styles' texts
+    // are told apart by it
+    const known = this._facePalettes.find(
+      ({ faces }) =>
+        faces!.size === found.size &&
+        [...found].every(([key, palette]) => faces!.get(key) === palette),
+    );
+    if (known) return known;
+    const made = { ...found.values().next().value, faces: found };
+    this._facePalettes.push(made);
+    return made;
   }
+  /** The palettes made of more than one family's (`fontPaletteOf`). */
+  private _facePalettes: FontPalette[] = [];
 
   /**
    * The custom properties the `@property` rules register: the last valid
@@ -13563,7 +13577,10 @@ export class Cascade {
       ch: () => this._chIn(parentStyle, parentStyle),
       ic: () => this._icIn(parentStyle, parentStyle),
       families: this._mapFamilies,
-      lh: () => this._lineHeightOf(parentStyle),
+      // the parent's line at its own zoom, and that at the element's: a
+      // `normal` line is whole pixels, 18 at 16px and 37 at 32, where
+      // `2lh` of the first at `zoom: 2` is 72 and not 74
+      lh: () => (this._lineHeightOf(unzoomed) * zoom) / unzoomed.effectiveZoom,
       rlh: () => {
         this._rlhRead();
         this._rootRead |= ROOT_FACE;

@@ -152,8 +152,9 @@ export interface TextRun {
    *  alike as one, kerned and joined across them, and a run marked so is
    *  kept apart from the ones either side of it — as CSS keeps the text
    *  either side of an inline box's margin, border or padding. ntk's, from
-   *  8.14.2. */
-  shapeApart?: boolean;
+   *  8.14.2. `'before'` and `'after'` are apart from what is on that side
+   *  alone, and the whole of it to an engine that knows only of both. */
+  shapeApart?: boolean | 'before' | 'after';
   /** Kerned with the runs either side of it though its letter spacing is
    *  not theirs: the spacing a justified line or `word-spacing` gives a
    *  space is in addition to kerning and no element's (CSS Text 3, 7.2,

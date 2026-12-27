@@ -291,6 +291,21 @@ async function readBack(cases: [string, string][]): Promise<string[]> {
   return out;
 }
 
+test('a colour half way between two reads at its own alpha, not at the nearest byte', async () => {
+  // WPT's background-color-interpolation: 0.625 read as 0.624
+  const page = await scriptedPage(
+    `<div id="e"></div><script>
+    var a = document.getElementById('e').animate(
+      { backgroundColor: ['rgba(0, 0, 255, 0.5)', 'rgba(0, 255, 0, 0.75)'] }, 1000);
+    a.pause();
+    a.currentTime = 500;
+    console.log('out ' + getComputedStyle(document.getElementById('e')).backgroundColor);</script>`,
+  );
+  const out = await page.until('out');
+  page.result.unmount();
+  assert.equal(out, 'rgba(0, 153, 102, 0.625)');
+});
+
 test('a colour computes to the alpha a browser writes, one mixed by two weights of nothing is seen through, and a hue is no percentage', async () => {
   // WPT's computed-color, color-computed-color-mix-function,
   // color-computed-relative-color and color-invalid-relative-color
