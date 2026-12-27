@@ -897,11 +897,14 @@ export function attributeNamespaceOf(el: Element, key: string): string | null {
   const colon = key.indexOf(':');
   if (colon < 0) return key === 'xmlns' ? XMLNS_NS : null;
   const prefix = key.slice(0, colon);
+  // a prefix bound to nothing, as an element's own in no namespace is, puts
+  // it in none
   return (
-    namespaceFor(el, prefix) ??
-    (prefix === 'xml' || prefix === 'xmlns'
-      ? ADJUSTED_PREFIXES.get(prefix)!
-      : null)
+    (namespaceFor(el, prefix) ??
+      (prefix === 'xml' || prefix === 'xmlns'
+        ? ADJUSTED_PREFIXES.get(prefix)!
+        : null)) ||
+    null
   );
 }
 
@@ -1590,8 +1593,32 @@ export function isMove(change: HtmlChange): boolean {
  */
 export interface AdoptedSheet {
   text: string;
-  /** The trees that hold it, which an edit is told of. */
-  roots: Set<ShadowRoot>;
+  /** The trees that hold it, which an edit is told of: shadow trees, and
+   *  frames' documents of the realm's. */
+  roots: Set<ShadowRoot | Document>;
+}
+
+/** What each frame's document of a page's realm adopted: the page's own
+ *  document's sheets are the host's `stylesheet` instead. */
+const DOCUMENT_ADOPTED = new WeakMap<Document, readonly AdoptedSheet[]>();
+
+/** The sheets a page's script had a tree adopt (`adoptedStyleSheets`): its
+ *  last ones, after its own. */
+export function adoptedBy(
+  root: ShadowRoot | Document,
+): readonly AdoptedSheet[] {
+  return root instanceof ShadowRoot
+    ? root.adopted
+    : (DOCUMENT_ADOPTED.get(root) ?? []);
+}
+
+/** Set them (`adoptedBy`). */
+export function setAdoptedBy(
+  root: ShadowRoot | Document,
+  sheets: readonly AdoptedSheet[],
+): void {
+  if (root instanceof ShadowRoot) root.adopted = sheets;
+  else DOCUMENT_ADOPTED.set(root, sheets);
 }
 
 /** `shadowrootmode`'s states (HTML 4.12.3), `open` and `closed` — any other
@@ -1799,6 +1826,11 @@ let nullRegistriesParsed = false;
 export function parsedNullRegistries(): boolean {
   return nullRegistriesParsed;
 }
+
+/** Each content fragment's template, its host (DOM's "host-including
+ *  inclusive ancestor" goes on through it, so nothing holding a template is
+ *  put in its content, however many boundaries apart). */
+export const CONTENT_HOSTS = new WeakMap<AnyNode, Element>();
 
 /** The shadow root an element hosts, or null — open or closed. */
 export function shadowRootOf(el: Element): ShadowRoot | null {
@@ -2610,7 +2642,7 @@ export type SheetRef = (
    *  always holds. */
   media: MediaCondition[] | null;
   /** A sheet its tree adopted, which no element is: `element` is the
-   *  tree's host. */
+   *  tree's host, or the document's root. */
   constructed?: boolean;
 };
 
@@ -3506,16 +3538,19 @@ export class HtmlSource {
         shadow,
         trees,
       );
-      if (root instanceof ShadowRoot) {
-        for (const { text } of root.adopted) {
-          sheets.push({
-            kind: 'inline',
-            text,
-            element: root.host,
-            media: null,
-            constructed: true,
-          });
-        }
+      const element =
+        root instanceof ShadowRoot
+          ? root.host
+          : root.children.find((n): n is Element => isElement(n));
+      const adopted = element && adoptedBy(root as ShadowRoot | Document);
+      for (const { text } of adopted || []) {
+        sheets.push({
+          kind: 'inline',
+          text,
+          element: element!,
+          media: null,
+          constructed: true,
+        });
       }
     }
     this._facts = facts;
@@ -3945,6 +3980,8 @@ const FACT_TAGS = new Set([
 function changesFacts(changes: readonly HtmlChange[]): boolean {
   for (const change of changes) {
     if (change.type === 'attributes') {
+      // what a frame's document adopted (`setAdoptedBy`)
+      if (change.attributeName === '-rx-adopted') return true;
       const tag = tagOf(change.target);
       // of an `<input>`, what makes it an image button: a checkbox ticked,
       // told as its `checked`, scanned the whole document at each tick
@@ -5787,6 +5824,32 @@ function putNode(
   node.next = at >= 0 ? before : null;
   if (prev) prev.next = node;
   if (at >= 0 && before) before.prev = node;
+}
+
+/**
+ * What the adoption agency moves, put where it goes, or dropped where it
+ * cannot go there: a script the parser ran may have put the place inside the
+ * node, across a shadow root or a template's contents too, or made it a
+ * document with an element already. HTML's prose has no guard; WebKit skips
+ * the move, and WPT's adoption-agency-reparenting tests with it. Moved all the
+ * same, a tree held itself, and every walk of it ran out of stack.
+ */
+function moveNode(
+  parent: ParentNode,
+  node: ChildNode,
+  before: ChildNode | null,
+  /** Whether a document is one, and no fragment's root. */
+  inDocument: boolean,
+): void {
+  let fits = !inDocument || fitsIn(parent, node);
+  for (let at: AnyNode | null = parent; at && fits;) {
+    if (at === node) fits = false;
+    at =
+      at.parent ??
+      (at instanceof ShadowRoot ? at.host : (CONTENT_HOSTS.get(at) ?? null));
+  }
+  if (fits) putNode(parent, node, before);
+  else takeNode(node);
 }
 
 /** A node taken out of its parent, if it has one. */
@@ -7874,8 +7937,8 @@ class DocumentParser extends Parser {
       // what is left goes where the common ancestor would take it
       if (this._foster && FOSTERING.has(isElement(common) ? common.name : '')) {
         const place = this._fosterPlace();
-        putNode(place.parent, lastNode, place.before);
-      } else putNode(common, lastNode);
+        moveNode(place.parent, lastNode, place.before, cbs.inDocument());
+      } else moveNode(common, lastNode, null, cbs.inDocument());
       cbs.moved();
       // and the formatting element is made again in the furthest block
       const made = cbs.made(feEntry.name, { ...feEntry.attribs });

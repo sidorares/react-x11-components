@@ -3,7 +3,9 @@
 Workarounds and known limitations here that wait for a release of an
 external runtime or library. Our own stack — react-x11, ntk, node-x11,
 x11-dri, @windowkit — is not listed: what waits on it is fixed there and
-recorded with the floor that brings it (AGENTS.md). Each entry
+recorded with the floor that brings it (AGENTS.md). Only what is left of a
+workaround after such a fix has shipped is, under "Shipped, and still worked
+around". Each entry
 says what we see, what was filed, what we do in the meantime, and what to
 check, and what to change, once the fix ships.
 
@@ -11,6 +13,52 @@ Go through this list when you bump a dependency or a runtime, and take an
 entry out in the PR that acts on its release.
 
 ## Open
+
+### fontkit: the windowkit fork, until upstream has what ntk needs
+
+ntk carries a build of [windowkit/fontkit](https://github.com/windowkit/fontkit),
+our fork of [foliojs/fontkit](https://github.com/foliojs/fontkit) (December
+2026). The fork was made for a fix upstream has since taken. The goal is to
+drop it and depend on `fontkit` from npm once upstream releases what is left.
+
+**Submitted, waiting for a merge and a release.** Tick each as it ships.
+
+- [ ] [foliojs/fontkit#486](https://github.com/foliojs/fontkit/pull/486): a
+      contextual rule's record for a glyph a nested lookup removed throws.
+- [ ] [foliojs/fontkit#487](https://github.com/foliojs/fontkit/pull/487):
+      reverse chaining behind an extension lookup runs forwards.
+- [ ] [foliojs/fontkit#488](https://github.com/foliojs/fontkit/pull/488): a
+      cursive join without the right-to-left flag moves the wrong glyph.
+- [ ] [foliojs/fontkit#489](https://github.com/foliojs/fontkit/pull/489):
+      decoding structs without `Object.defineProperties`, the fork's speed
+      patch. Not needed for correctness: if it is turned down, decide whether
+      the speed is worth the fork (or send it to foliojs/restructure).
+
+The first three are what moonotype.jross.dev, a font that runs programs,
+needs from upstream. The fork has them in windowkit/fontkit#10.
+
+**Already upstream** (3.1.1 or before): variations of WOFF and WOFF2 fonts,
+features a caller asks for applying to every glyph, a CFF font with
+`FDSelect` before `CharStrings`, and native Brotli in the Node build.
+
+**Not needed once the fork goes:** `setBrotliDecompressor` (Node resolves the
+build that uses zlib), the single-file browser build (it exists for ntk to
+carry), and the release tarball workflow.
+
+**Once released.** In ntk:
+
+1. Depend on `fontkit` from npm, and delete `lib/vendor/fontkit.js` and
+   `scripts/vendor-fontkit.mjs`.
+2. Remove the `setBrotliDecompressor` call (`lib/text/woff2.js`), keeping
+   the check that reports a damaged file.
+3. Give the stand-in lookup in `lib/text/marks.js` a `flags: { flags: {} }`:
+   upstream reads `lookup.flags.flags.useMarkFilteringSet`, and `flags: {}`
+   throws.
+4. Settle the Node floor. Upstream builds for Node 22 and later, ntk says
+   18.19. A simple layout ran on 18.12 and 20.20, which is no support.
+5. Run ntk's suite. None of this has been tried yet.
+
+Then here: the floor that brings that ntk, and the `vhea` entry below.
 
 ### Bun: a vm context's global properties are slow to read by name
 
@@ -78,6 +126,27 @@ fingerprint needs both.
 channel should reach the offerer and carry a message. Take the row for it
 out of the werift table in `docs/prd-webrtc.md`.
 
+## Shipped, and still worked around
+
+A fix in our own stack that is out, where the code around it stays until an
+older release can no longer be installed.
+
+- **ntk 8.32.0** ends a path's data at what follows a close and is no command
+  (sidorares/ntk#591), where it ran out of heap. react-x11's range starts at
+  an older ntk, so `<Html>` still copies a drawing with such a path to cut
+  it. Once the range starts at 8.32, drop `pathsToCut` (`svg.ts`) and keep
+  the cut. See "A path's data reaches ntk cut at its first error".
+- **ntk 8.32.1** draws `vector-effect: non-scaling-stroke` itself
+  (sidorares/ntk#608). `<Html>` works such a stroke out in the drawing's copy
+  and takes the property off it, so ntk never does it a second time. Once the
+  range starts at 8.32.1, see whether ntk's comes to the same as
+  `nonScalingStroke` (`svg-strokes.ts`): the stroke tests in
+  `test/html/replaced.test.ts`, and WPT's `svg/painting/reftests` files named
+  `non-scaling-stroke`. If it does, drop that function, `workedOut` and
+  `strokesUnscaled`, and a drawing's copy is no longer kept
+  by the size it is drawn at for its strokes. See "A stroke that does not
+  scale is worked out by the matrix the copy is in".
+
 ## Recorded in AGENTS.md
 
 These waits are described where the code they shape is described. They're
@@ -97,9 +166,16 @@ listed here so this page is the one index.
   the cache is not narrowed away. When the release ships, move the
   `css-select` range to it and keep the option. See "A matcher that
   outlives a change is told to keep no answers".
+- **fontkit** windowkit/fontkit#9: a CFF font whose `FDSelect` comes before
+  its `CharStrings`, as in a small CJK subset fontTools writes, threw at the
+  first letter drawn. Released in v2.0.4-windowkit.6, which ntk vendors from
+  8.32.1, so such a font is used where it was passed over. The check that
+  passed it over (`outlinesUnread`) stays: a font with any other outlines
+  fontkit cannot read still has to be. See "A face is asked for an instance
+  before it is registered".
 - **fontkit** foliojs/fontkit#419: fontkit reads `vhea`'s version as 16
   bits where it is a Fixed, so every vertical advance it answers is 0.
-  windowkit/fontkit's master has the fix, and its v2.0.4-windowkit.5, the
+  windowkit/fontkit's master has the fix, and its v2.0.4-windowkit.6, the
   release ntk vendors, does not, so `verticalAdvanceOf` (`font-tables.ts`)
   reads `vhea` and `vmtx` from their bytes. Once ntk vendors a fontkit
   release with it, read `advanceHeight` and drop the reach. See "What a

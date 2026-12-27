@@ -1492,6 +1492,89 @@ test('the box a focus told to a page waits in draws nothing to the layers a wind
   },
 );
 
+test(
+  'what takes the focus with no stop mounted yet is the activeElement its focus listener finds, and may let it go there',
+  { skip: !SCRIPTS_CONTAINED },
+  async () => {
+    // WPT's svg/interact/scripted focus-events and composed.window: a link of
+    // an SVG document found the root focused, and its blur() did nothing
+    const page = await scriptedPage(
+      '',
+      5000,
+      {},
+      1,
+      '',
+      {},
+      {
+        contentType: 'image/svg+xml',
+        source:
+          '<svg xmlns="http://www.w3.org/2000/svg" xmlns:h="http://www.w3.org/1999/xhtml">' +
+          '<a id="a" href="#"></a><a id="b" href="#"></a><h:script><![CDATA[' +
+          'var a = document.getElementById("a"), b = document.getElementById("b");' +
+          'var seen = [document.activeElement === document.documentElement];' +
+          'a.onblur = function () { seen.push("a blurred"); };' +
+          'b.onfocus = function () { seen.push(document.activeElement === b); b.blur(); };' +
+          'b.onblur = function () { seen.push("b blurred"); };' +
+          'a.focus(); b.focus();' +
+          'seen.push(document.activeElement === document.documentElement);' +
+          'setTimeout(function () {' +
+          '  seen.push(document.activeElement === document.documentElement);' +
+          '  console.log("seen " + seen.join()); }, 60);' +
+          ']]></h:script></svg>',
+      },
+    );
+    assert.strictEqual(
+      await page.until('seen'),
+      'true,a blurred,true,b blurred,true,true',
+    );
+    page.result.unmount();
+  },
+);
+
+test(
+  'a focus in a frame just made is told at once, before a view draws the frame',
+  { skip: !SCRIPTS_CONTAINED },
+  async () => {
+    // WPT's shadow-dom/untriaged/events: no event came, since the view a
+    // read of such a frame is answered by tells no one
+    const page = await scriptedPage(
+      '<script>var seen = [document.head && document.activeElement === document.body];' +
+        'var f = document.body.appendChild(document.createElement("iframe"));' +
+        'var d = f.contentDocument;' +
+        'd.body.innerHTML = "<input id=i><div id=t tabindex=0>t</div>";' +
+        'var i = d.getElementById("i"), t = d.getElementById("t");' +
+        'i.onfocus = function () { seen.push("i"); };' +
+        'i.onblur = function () { seen.push("i blurred"); };' +
+        't.onfocus = function () { seen.push(d.activeElement === t); };' +
+        'i.getBoundingClientRect(); i.focus(); t.focus();' +
+        'console.log("seen " + seen.join());</script>',
+    );
+    assert.strictEqual(await page.until('seen'), 'true,i,i blurred,true');
+    page.result.unmount();
+  },
+);
+
+test(
+  'a script in the head finds no activeElement, as there is no body yet',
+  { skip: !SCRIPTS_CONTAINED },
+  async () => {
+    const page = await scriptedPage(
+      '',
+      5000,
+      {},
+      1,
+      '',
+      {},
+      {
+        source:
+          '<!doctype html><html><head><script>console.log("seen " + document.activeElement)</script></head><body></body></html>',
+      },
+    );
+    assert.strictEqual(await page.until('seen'), 'null');
+    page.result.unmount();
+  },
+);
+
 metric(
   'a customizable drop-down takes the focus, and its keys open and shut its picker',
   async () => {

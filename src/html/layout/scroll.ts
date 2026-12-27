@@ -37,6 +37,7 @@ import {
 import {
   CLAMPED,
   COLLAPSED_CELLS,
+  END_TRIMMED,
   GRID_TRACKS,
   clampBox,
   unclampBox,
@@ -46,6 +47,7 @@ import {
   FRAMES,
   FRAME_ROOTS,
   ROWS_MIRRORED,
+  frameModeOf,
   frameTurn,
   frameOf,
   framed,
@@ -714,6 +716,30 @@ function frameBounds(
   return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
 }
 
+/**
+ * A root element of an `auto` width whose lines run down the page is as wide
+ * as what it holds, end margins and all, where that is wider than the
+ * viewport: its frame is that tall (`layoutFramed`), the root itself no wider
+ * than the viewport. In a `vertical-lr` one what the frame holds is put back
+ * across the root (`reflectFrame`) and the frame's own box is not, so it is
+ * taken as put back here: a body's right margin was no part of what the page
+ * scrolls, which a `vertical-rl` page's left one was (WPT's
+ * css-writing-modes/sizing-orthog-htb-in-vlr-001 and -013).
+ */
+function rootFrameExtent(
+  frame: Box,
+  bounds: { x: number; y: number; width: number; height: number },
+): void {
+  const root = FRAME_ROOTS.get(frame)!;
+  if (root.parent?.parent) return;
+  if (root.style.writingMode !== 'vertical-lr' || root.style.width !== 'auto') {
+    return;
+  }
+  const y1 = Math.min(bounds.y, frame.y + root.contentWidth - frame.height);
+  bounds.height += bounds.y - y1;
+  bounds.y = y1;
+}
+
 /** The rectangle around `boxes` and all they hold, in the axes they are
  *  laid out in, but for what a box among them clips; null for nothing. */
 function subtreeBounds(
@@ -742,6 +768,12 @@ function subtreeBounds(
   while (stack.length) {
     const box = stack.pop()!;
     if (box.kind === 'text' || box.kind === 'break') continue;
+    // one in the top layer is laid out against the viewport, in the page's
+    // axes, wherever in the frame its element is (`makeFrame`), and scrolls
+    // with nothing the frame is in: read in the frame's, a popover opened
+    // at the start of a `sideways-lr` page was past the page's top, and
+    // the page scrolled as far as that
+    if (box.topLayer) continue;
     // a frame in the frame, which what it holds is turned back in: in this
     // frame's axes as its turn draws it
     if (FRAME_ROOTS.has(box)) {
@@ -980,6 +1012,8 @@ function reachOf(
    *  child's overflow reaches only where it reaches past the origin's
    *  side (`reachable`). */
   origin: Reachable | null = null,
+  /** Whether it is the viewport's that is measured (`viewportReach`). */
+  viewport = false,
 ): Reach {
   let right = -Infinity;
   let bottom = -Infinity;
@@ -999,6 +1033,9 @@ function reachOf(
   // its border box and all it holds, but for its margin box, which is the
   // container's in-flow bounds (`reachable`)
   let group: Took[] | null = null;
+  // the frame a scroll container is laid out in, which may have put its
+  // blocks back across, their margins with them (`marginsPutBack`)
+  const mode = framed.any && holder ? frameModeOf(holder) : null;
   const take = (
     x1: number,
     y1: number,
@@ -1064,7 +1101,7 @@ function reachOf(
         x1 + dx,
         line.y + dy,
         x2 + dx,
-        line.y + line.height + dy,
+        line.y + line.height - (END_TRIMMED.get(line) ?? 0) + dy,
         outOfFlow,
         plain,
       );
@@ -1130,17 +1167,15 @@ function reachOf(
     // a vertical writing mode's frame is laid out turned, and drawn where
     // its turn has it, with all it holds
     if (FRAME_ROOTS.has(child)) {
-      const at = pageRectOf(
+      const bounds = frameBounds(
         child,
-        frameBounds(
-          child,
-          margins && holder !== null && child.parent === holder,
-          margins && holder !== null && child.parent === holder ? origin : null,
-          dx,
-          dy,
-        ),
-        frameTurn(child),
+        margins && holder !== null && child.parent === holder,
+        margins && holder !== null && child.parent === holder ? origin : null,
+        dx,
+        dy,
       );
+      if (viewport) rootFrameExtent(child, bounds);
+      const at = pageRectOf(child, bounds, frameTurn(child));
       take(
         at.x + dx,
         at.y + dy,
@@ -1248,31 +1283,55 @@ function reachOf(
         // own, end (`COLLAPSED_END`)
         const end = COLLAPSED_END.get(child);
         const through = end !== undefined && collapsesThrough(child);
-        const marginTop = through ? 0 : child.marginTop;
-        const marginBottom = through ? Math.max(0, end) : child.marginBottom;
+        let { marginTop, marginRight, marginBottom, marginLeft } = child;
+        if (through) {
+          marginTop = 0;
+          marginBottom = Math.max(0, end);
+        }
+        if (mode) {
+          const put = marginsPutBack(
+            {
+              style: child.style,
+              marginTop,
+              marginRight,
+              marginBottom,
+              marginLeft,
+            },
+            mode,
+          );
+          [marginTop, marginRight, marginBottom, marginLeft] = put;
+        }
+        // the end margin is the one away from the scroll origin, and as it
+        // is: at the left of a right-to-left scroller
+        const endLeft = origin?.endX === true;
+        const endTop = origin?.endY === true;
+        const x1 =
+          child.x + dx - (endLeft ? marginLeft : Math.max(0, marginLeft));
+        const y1 = child.y + dy - (endTop ? marginTop : Math.max(0, marginTop));
+        const right = x2 + (endLeft ? Math.max(0, marginRight) : marginRight);
+        const under = y2 + (endTop ? Math.max(0, marginBottom) : marginBottom);
         if (ox || oy) {
           take(child.x + dx, child.y + dy, x2, y2, false, true);
-          take(
-            child.x + dx - ox - Math.max(0, child.marginLeft),
-            child.y + dy - oy - Math.max(0, marginTop),
-            x2 - ox + child.marginRight,
-            y2 - oy + marginBottom,
-            false,
-          );
-        } else {
-          take(
-            child.x + dx - Math.max(0, child.marginLeft),
-            child.y + dy - Math.max(0, marginTop),
-            x2 + child.marginRight,
-            y2 + marginBottom,
-            false,
-          );
-        }
+          take(x1 - ox, y1 - oy, right - ox, under - oy, false);
+        } else take(x1, y1, right, under, false);
         // and its border box, where a negative one ends that inside it
-        if (child.marginRight < 0 || marginBottom < 0) {
+        if (
+          (endLeft ? marginLeft : marginRight) < 0 ||
+          (endTop ? marginTop : marginBottom) < 0
+        ) {
           take(child.x + dx, child.y + dy, x2, y2, false, true);
         }
-      } else take(child.x + dx, child.y + dy, x2, y2, outOfFlow, true);
+      } else if (
+        // of what the viewport scrolls (`viewportReach`), a box with no area
+        // is none, as all three engines have it: an empty block moved 3em
+        // over by its offset, and an empty absolute one off the screen,
+        // brought a scrollbar up (WPT's css-display/run-in/run-in-contains-
+        // relpos-block-001, the-dialog-element/top-layer-containing-block)
+        !viewport ||
+        (child.width > 0 && child.height > 0)
+      ) {
+        take(child.x + dx, child.y + dy, x2, y2, outOfFlow, true);
+      }
     }
     // an outside marker hangs off its item's border box, at its start, and
     // is scrollable overflow where it reaches past the container's end: a
@@ -1449,6 +1508,10 @@ export function viewportReach(root: Box): {
     (child) => child.style.position === 'fixed' && !containingBlockOf(child),
     null,
     0,
+    null,
+    true,
+    null,
+    true,
   );
   return {
     right: Math.max(
@@ -1661,7 +1724,13 @@ export function takeGutter(box: Box): void {
       const takesX = x || (stable === 'x' && !hidden.x);
       const takesY = y || (stable === 'y' && !hidden.y);
       if (takesX || takesY) {
-        gutter = { ...NO_GUTTER, x, y };
+        gutter = {
+          ...NO_GUTTER,
+          x,
+          y,
+          comesX: x && style.overflowX !== 'scroll' && stable !== 'x',
+          comesY: y && style.overflowY !== 'scroll' && stable !== 'y',
+        };
         const both = keeps === 'stable both-edges';
         // the page's right for the bar that runs down the page and its
         // bottom for the other, on whichever side of the box a frame of a

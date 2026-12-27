@@ -23,7 +23,7 @@ import {
 import { parseColor } from '../../src/html/css/values.js';
 import { specifiedValue } from '../../src/html/css/specified.js';
 import { absoluteImageText } from '../../src/html/css/image-text.js';
-import { backgroundImageText } from '../../src/html/computed.js';
+import { backgroundImageText, cssomStyle } from '../../src/html/computed.js';
 import { blend, mixIn } from '../../src/html/css/color.js';
 import type { ComputedStyle } from '../../src/html/css/style.js';
 import { SvgDrawing } from '../../src/html/svg.js';
@@ -3418,6 +3418,38 @@ test("background-repeat's space and round fit whole tiles", async () => {
   );
 });
 
+test('a rounded background stops a pixel under an opaque border, which hides its edge, and goes out to it under any other', async () => {
+  // Out to the border's own edge, both were smoothed over the same pixels at
+  // each corner, and the background showed as a fringe round the border
+  // (WPT's css-backgrounds/background-image-centered-with-border-radius)
+  const box = (style: string) =>
+    '<div style="width:40px;height:20px;border-radius:8px;' +
+    `background:#ff0000;${style}"></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      box('border:4px solid #00ff00') +
+      // a hair of a border, one that lets it through, one with gaps and one
+      // with a side missing
+      box('border:1px solid #00ff00') +
+      box('border:4px solid rgba(0,255,0,0.5)') +
+      box('border:4px dashed #00ff00') +
+      box('border:4px solid #00ff00;border-top:none') +
+      // and square, whose edges fall on whole pixels
+      box('border:4px solid #00ff00;border-radius:0'),
+  );
+  const red = (await fillsOf(view(node)))
+    .filter((f) => f.style === parseColor('#ff0000'))
+    .map((f) => [f.x, f.y, f.w, f.h, f.radii?.[0] ?? 0]);
+  assert.deepStrictEqual(red, [
+    [1, 1, 46, 26, 7],
+    [0, 28, 42, 22, 8],
+    [0, 50, 48, 28, 8],
+    [0, 78, 48, 28, 8],
+    [0, 106, 48, 24, 8],
+    [0, 130, 48, 28, 0],
+  ]);
+});
+
 test("background-repeat: space sets an image's tiles from the box's own edge, on the pixels each falls nearest", async () => {
   // A box a fraction of a pixel down the page had that counted twice, so
   // its tiles were a pixel off the colour under them (WPT's
@@ -4345,6 +4377,62 @@ test('two background position lists run repeated to the length both divide, at t
   );
 });
 
+test('a length that takes nothing below zero runs to no less than nothing, and a zoom of nothing is normal', async () => {
+  // an easing that overshoots, at -0.5 (WPT's border-spacing-, font-size-
+  // adjust- and zoom-interpolation)
+  const { interpolateField } =
+    await import('../../src/html/css/interpolate.js');
+  for (const field of [
+    'borderSpacing',
+    'borderSpacingY',
+    'tabSize',
+    'scrollPaddingTop',
+    'scrollPaddingLeft',
+    'shapeMargin',
+  ]) {
+    assert.strictEqual(interpolateField(field, 0, 20, -0.5), 0, field);
+    assert.strictEqual(interpolateField(field, 0, 20, 1.5), 30, field);
+  }
+  assert.deepStrictEqual(
+    interpolateField('scrollPaddingTop', { pct: 0 }, { pct: 20 }, -0.5),
+    { pct: 0 },
+  );
+  const adjust = (value: number) => ({ metric: 'ex-height', value });
+  assert.deepStrictEqual(
+    interpolateField('fontSizeAdjust', adjust(0.2), adjust(1.2), -0.5),
+    adjust(0),
+  );
+  assert.strictEqual(interpolateField('zoom', 1, 2, -0.3), 0.7);
+  assert.strictEqual(interpolateField('zoom', 1, 2, -5), 1);
+  assert.strictEqual(interpolateField('zoom', 1, 3, -0.5), 1);
+});
+
+test('a background size runs to no less than nothing', async () => {
+  // an easing that overshoots, at 1.25 (WPT's background-size-interpolation)
+  const { interpolateField } =
+    await import('../../src/html/css/interpolate.js');
+  assert.deepStrictEqual(
+    interpolateField(
+      'backgroundSizes',
+      [[10, 10]],
+      [
+        [20, { pct: 0 }],
+        [0, 0],
+      ],
+      1.25,
+    ),
+    // a percentage beside a length is a calc(), held where it is used
+    [
+      [22.5, { pct: 0, px: -2.5 }],
+      [0, 0],
+    ],
+  );
+  assert.deepStrictEqual(
+    interpolateField('backgroundSize', [{ pct: 50 }, 10], [{ pct: 0 }, 0], 1.5),
+    [{ pct: 0 }, 0],
+  );
+});
+
 test("a gradient computes with a conic's angle in degrees, a currentcolor its border image's colour, and shape-outside's image as background-image's", async () => {
   // CSS Values 4, 7.1 and CSS Images 4, 3 (WPT's border-image-source-
   // computed, shape-outside-gradient-computed, content-computed)
@@ -4374,6 +4462,24 @@ test("a gradient computes with a conic's angle in degrees, a currentcolor its bo
   );
 });
 
+test("a mask image's lengths compute in the element's own font size, as a background's do", async () => {
+  // WPT's mask-image-computed: read back, an `em` was of 16px
+  const gradient =
+    'radial-gradient(circle 1em at calc(-1em + 10px) 1lh, red, blue)';
+  const { node } = await render(
+    `<style>div { font-size: 40px; line-height: 2 } #a { mask-image: ${gradient} }` +
+      ` #b { mask: ${gradient} }</style><div id="a"></div><div id="b"></div>`,
+  );
+  for (const id of ['a', 'b']) {
+    const style = (boxOf(view(node), id) as unknown as { style: ComputedStyle })
+      .style;
+    assert.equal(
+      cssomStyle(style, 1, null)['mask-image'],
+      'radial-gradient(40px at -30px 80px, rgb(255, 0, 0), rgb(0, 0, 255))',
+    );
+  }
+});
+
 test('a mask on an inline box masks a block that breaks it', async () => {
   // a mask applies to all an element draws (CSS Masking 1, 7), and the
   // block is drawn by its own box (WPT's mask-image-ib-split)
@@ -4389,4 +4495,39 @@ test('a mask on an inline box masks a block that breaks it', async () => {
   ).style;
   // no mask is one layer of no image
   assert.ok(style.mask.images[0], 'the block has the mask');
+});
+
+test('a rounded box draws no colour under an opaque image that hides it, whose edge it would show through', async () => {
+  // WPT's css-borders/border-radius-clip-002: the colour covered each of the
+  // edge's pixels in part, and the image the same part of what was left, so
+  // the corners had a rim twice as strong as one edge has
+  const drawn = async (background: string, png: Uint8Array) => {
+    const { result, el } = await renderWithBytes(
+      '<style>body{margin:0}div{width:40px;height:40px;border-radius:20px}</style>' +
+        `<div style="background:${background}"></div>`,
+      { 'i.png': png },
+      40,
+    );
+    const data = await snapshot(result, el);
+    await cleanup();
+    return data;
+  };
+  const green = solidPng(8, 8, [0, 128, 0]);
+  const bare = await drawn('url(i.png)', green);
+  assert.strictEqual(bytesApart(await drawn('red url(i.png)', green), bare), 0);
+  assert.strictEqual(
+    bytesApart(await drawn('red url(i.png) 0 0 / cover', green), bare),
+    0,
+    'and one that covers it',
+  );
+  // one that leaves some of the box bare leaves its colour there
+  const some = await drawn('red url(i.png) no-repeat 16px 16px', green);
+  assert.deepStrictEqual(
+    [...some.slice((20 * 40 + 4) * 4).slice(0, 3)],
+    [255, 0, 0],
+  );
+  assert.deepStrictEqual(
+    [...some.slice((20 * 40 + 20) * 4).slice(0, 3)],
+    [0, 128, 0],
+  );
 });

@@ -44,6 +44,9 @@ export interface HtmlServiceWorkerVersion {
    *  started to hear a request it would not answer. */
   handlesFetch: boolean;
   scripts: HtmlServiceWorkerScript[];
+  /** Where each script a redirect took elsewhere landed, by its URL: one of
+   *  another origin's throws nothing the worker may read. Absent, none. */
+  landed?: [string, string][];
   /** The policy its requests' referrers are made under, as its main
    *  script's response said it (`Referrer-Policy`). Absent, none. */
   referrerPolicy?: string;
@@ -246,6 +249,19 @@ export class HtmlServiceWorkers {
       if (inScope(url, scope)) return true;
     }
     return false;
+  }
+
+  /** An origin's registrations gone at once, and what its workers' `caches`
+   *  keep with them: a response of its own said `Clear-Site-Data:
+   *  "storage"` (Clear Site Data 4.2.3). */
+  clear(origin: string): void {
+    const registry = registryKept(this) as
+      { clear(origin: string): void } | undefined;
+    registry?.clear(origin);
+    for (const { scope } of this.store.scopes(origin)) this.store.delete(scope);
+    const { caches } = this.store;
+    for (const name of caches?.names(origin) ?? [])
+      caches!.remove(origin, name);
   }
 
   /** Every worker's thread let go, as what shows the documents goes. What

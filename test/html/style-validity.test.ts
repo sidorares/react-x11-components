@@ -291,6 +291,11 @@ test('a value Chromium, Firefox and WebKit all take is kept in the form all thre
     ['list-style', 'none url("a.png")', 'url("a.png") none'],
     ['list-style', 'square url("a.png") inside', 'inside url("a.png") square'],
     ['list-style', 'outside outside', 'outside outside'],
+    ['list-style', 'symbols(symbolic "a") inside', 'inside symbols("a")'],
+    ['list-style-type', 'symbols(symbolic "a" "b")', 'symbols("a" "b")'],
+    ['list-style-type', 'symbols(cyclic "a")', 'symbols(cyclic "a")'],
+    ['list-style-type', 'symbols(numeric "a")', ''],
+    ['list-style-type', 'symbols(fixed url("a.png"))', ''],
     ['list-style', 'inside disc outside', ''],
     ['list-style', 'square circle', ''],
     ['list-style-image', 'auto', ''],
@@ -509,6 +514,13 @@ test("a @font-face's descriptors read back by their own grammar, as all three br
     ['src', 'url("foo.ttf") format(xyzzy)', ''],
     // an entry that is none is dropped, and the rest stand
     ['src', 'url(foo.ttf) format(bad), url(bar.ttf)', 'url("bar.ttf")'],
+    // a string that names no format is of none that is supported
+    ['src', 'url(foo.ttf) format("xyzwoff")', ''],
+    [
+      'src',
+      'url(foo.ttf) format("wof"), url(bar.ttf) format("woff2-variations")',
+      'url("bar.ttf") format("woff2-variations")',
+    ],
     ['src', 'local(), local(initial)', ''],
     ['size-adjust', '110%', '110%'],
     ['size-adjust', '-1%', ''],

@@ -14,6 +14,8 @@
 // percentage as it is, and its colours as `rgb()`. Every answer is
 // Chromium's, which WPT's `svg/*/parsing` tests hold it to.
 import { serializeMath } from './calc-tree.js';
+import { mathNumber } from './math.js';
+import { pathSegments, pathText } from './shape-outside.js';
 import { parseColor, parseLength } from './values.js';
 import type { UnitContext } from './values.js';
 import {
@@ -314,13 +316,24 @@ function alpha(value: string): string | null {
   if (MATH.test(v)) return serializeMath(v);
   return null;
 }
-const alphaComputed = (specified: string): string => {
-  const plain = /^calc\((.*)\)$/i.exec(specified)?.[1] ?? specified;
-  const n = Number(plain);
-  return Number.isFinite(n)
-    ? numberText(Math.min(1, Math.max(0, n)))
-    : specified;
+const alphaComputed = (specified: string, units: SvgUnits): string => {
+  const n = numberIn(specified, units);
+  return n === null ? specified : numberText(Math.min(1, Math.max(0, n)));
 };
+
+/** What a specified `<number>` comes to: a calculation's own, or one a
+ *  length of the element's decides (`sign(1em - 1px)`), read as so many
+ *  pixels. Null where nothing here says. */
+function numberIn(specified: string, units: SvgUnits): number | null {
+  const plain = /^calc\((.*)\)$/i.exec(specified)?.[1] ?? specified;
+  const pct = plain.endsWith('%');
+  const n = Number(pct ? plain.slice(0, -1) : plain);
+  if (Number.isFinite(n)) return pct ? n / 100 : n;
+  const px = /^(-?[\d.]+)px$/.exec(
+    lengthComputed(`calc(${specified} * 1px)`, units),
+  );
+  return px && Number(px[1]);
+}
 
 /** `paint-order` (SVG 2, 13.6), in its shortest form: what is left of the
  *  three after those written is in their usual order, so a word is left
@@ -451,9 +464,14 @@ export const SVG_PROPERTIES: Readonly<Record<string, SvgProperty>> = {
     specified: (value) => {
       const v = value.trim();
       if (NUMBER.test(v)) return Number(v) < 0 ? null : numberText(Number(v));
-      return MATH.test(v) ? serializeMath(v) : null;
+      return MATH.test(v) ? (mathNumber(v) ?? null) : null;
     },
-    computed: asIs,
+    // a calculation below nought comes to nought, as any does that its
+    // property's range leaves out (CSS Values 4, 10.12)
+    computed: (specified, units) => {
+      const n = numberIn(specified, units);
+      return n === null ? specified : numberText(Math.max(0, n));
+    },
     kind: 'number',
   },
   'stroke-dasharray': {
@@ -578,7 +596,13 @@ export const SVG_PROPERTIES: Readonly<Record<string, SvgProperty>> = {
       const text = pathDataText(m[2], false);
       return text === null ? null : text ? `path("${text}")` : 'none';
     },
-    computed: (specified) => specified,
+    // every command absolute, which is what an animation runs between too
+    // (CSS Shapes 1, 4.1; WPT's svg/path/property/serialization.svg)
+    computed(specified) {
+      const m = /^path\("([^"]*)"\)$/.exec(specified);
+      const segs = m && pathSegments(m[1]);
+      return segs ? `path("${pathText(segs, true)}")` : specified;
+    },
     kind: 'path',
     attribute(value) {
       // what is path data up to its first error is drawn (SVG 2, 9.5.4)
@@ -601,8 +625,9 @@ const PATH_ARGS: Record<string, number> = {
   A: 7,
   Z: 0,
 };
-const PATH_NUMBER = /[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/y;
-/** Path data written as Chromium writes a computed `d`: every command
+/** A number of path data's, which `23.` is not (`path-data.ts`). */
+const PATH_NUMBER = /[-+]?(?:\d*\.\d+|\d+(?![\d.]))(?:[eE][-+]?\d+)?/y;
+/** Path data written as Chromium writes a specified `d`: every command
  *  spelled out, a repeated one too, `Z` for either close, and numbers to six
  *  figures. Null where it is not path data, or, with `prefix`, the data up
  *  to the first error. */
@@ -862,8 +887,8 @@ export function animateSvgValue(
       return out.join(', ');
     }
     case 'path': {
-      // the same commands, each number run and each arc's flags going
-      // over at the half-way point (SVG 2, 9.3.2)
+      // the same commands, each number run and an arc's flags as numbers,
+      // any but 0 being set (SVG 2, 9.3.2)
       const xs = pathTokens(a);
       const ys = pathTokens(b);
       if (!xs || !ys || xs.length !== ys.length) return over();
@@ -882,7 +907,8 @@ export function animateSvgValue(
         }
         const flag = cmd === 'A' && (arg % 7 === 3 || arg % 7 === 4);
         arg += 1;
-        out.push(numberText(flag ? (q < 0.5 ? x : y) : x + (y - x) * q));
+        const at = x + (y - x) * q;
+        out.push(numberText(flag ? (at === 0 ? 0 : 1) : at));
       }
       return `path("${out.join(' ')}")`;
     }

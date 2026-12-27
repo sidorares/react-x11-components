@@ -547,8 +547,8 @@ export function useFocusStops(options: StopsOptions): Stops {
         // the focus is owed until the box takes it; core's focus follows
         // the box, and tells it nothing new
         if (!stop.widget && !boxes.node(stop.element)) {
-          forms.focused(el, true);
-          forms.owe(el);
+          // moved on, or let go of, by a listener that heard of it
+          if (!forms.focusedOwed(el)) return true;
           standIn.current?.focus();
         }
         return go(stop);
