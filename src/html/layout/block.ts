@@ -12,6 +12,7 @@
 // formatting context it is inside.
 import type { AnyNode, Document, Element } from 'domhandler';
 import {
+  BASE_SELECTS,
   implicitAnchorOf,
   isInputButton,
   isRootElement,
@@ -2496,21 +2497,34 @@ function layoutDocumentPass(
   let turned = tree.vertical && !root.el;
   const inTurn = (box: Box): boolean =>
     framed.any && inFrame(box) && (turned = true);
+  // And one drawn through a matrix, its own or that of a box around it, is
+  // where that puts it and as large, which its place in the layout is not:
+  // a drawing 2,384px wide in a box scaled to a third made the page scroll
+  // across all of it (WPT's svg/text/reftests/transform-dynamic-change).
+  // Asked only where it would reach past the rest as it was laid out
+  const inMatrix = (box: Box): boolean => underMatrix(box) && (turned = true);
   for (const box of ctx.keptPositioned ?? []) {
     if (box.style.position === 'fixed' || clipsFor(box, root).length) continue;
     if (inkOnly(box) || atViewport(box) || inTurn(box)) continue;
-    bottom = Math.max(bottom, OUT_OF_FLOW_REACH.get(box) ?? box.y + box.height);
+    const foot = OUT_OF_FLOW_REACH.get(box) ?? box.y + box.height;
+    if (foot > bottom && inMatrix(box)) continue;
+    bottom = Math.max(bottom, foot);
   }
   for (const { box } of ctx.positioned) {
     if (box.style.position === 'fixed') continue;
     if (clipsFor(box, root).length || inkOnly(box) || atViewport(box)) continue;
     if (inTurn(box)) continue;
-    positionedRight = Math.max(positionedRight, box.x + box.width);
+    const foot = OUT_OF_FLOW_REACH.get(box) ?? box.y + box.height;
+    const right = box.x + box.width;
+    if ((foot > bottom || right > viewportWidth + 0.5) && inMatrix(box)) {
+      continue;
+    }
+    positionedRight = Math.max(positionedRight, right);
     // and what it holds, where it does not clip it: a page set in an
     // absolute wrapper 497px tall runs on below it, and the document with
     // it — design 094 was a window tall and no taller, its text past the
     // end of the scroll
-    bottom = Math.max(bottom, OUT_OF_FLOW_REACH.get(box) ?? box.y + box.height);
+    bottom = Math.max(bottom, foot);
   }
   // and what a frame holds past its foot: what the frame a vertical root
   // element turns holds, which the root, filling the viewport's height,
@@ -2550,6 +2564,15 @@ function layoutDocumentPass(
     readsViewportHeight: ctx.under.read || !!tree.classicBars?.viewport,
     partial: (aside?.size ?? 0) > 0,
   };
+}
+
+/** Whether a box is drawn through a matrix, its own or that of a box around
+ *  it, which holds all that is positioned in it. */
+function underMatrix(box: Box): boolean {
+  for (let at: Box | null = box; at; at = at.parent) {
+    if (drawnThrough(at.style)) return true;
+  }
+  return false;
 }
 
 /** How far across a box reaches, its border box or what it inks. */
@@ -2724,6 +2747,8 @@ export function layoutApart(
     const now = OUT_OF_FLOW_REACH.get(box) ?? box.y + box.height;
     if (old === now) continue;
     if (!(old < was.height)) return null;
+    // where a matrix draws it is measured with the document (`inMatrix`)
+    if (now > height && underMatrix(box)) return null;
     height = Math.max(height, now);
   }
   // and its width, which a box laid out alone moves only where it reached
@@ -9129,8 +9154,11 @@ function fitsContent(box: Box): boolean {
   const n = box.el.name.length;
   // and a list box, a `<select>` that shows rows, which is as wide as its
   // options at any display, as a drop-down, a replaced box, is (WPT's
-  // grid-lanes-contain-intrinsic-size-009)
-  if (n === 6 && box.el.name === 'select' && !box.pseudo) return true;
+  // grid-lanes-contain-intrinsic-size-009). A customizable one is a box
+  // like any, and fills its line (customizable-select-listbox-appearance-grid)
+  if (n === 6 && box.el.name === 'select' && !box.pseudo) {
+    return !BASE_SELECTS.has(box.el);
+  }
   return (n === 6 || n === 5) && isButton(box);
 }
 
@@ -10976,7 +11004,7 @@ export function intrinsicWidth(
     return (
       intrinsicContained(box, 'width') ??
       (box.style.grid ? GRID_TRACKS.get(box)?.empty?.width : undefined) ??
-      columnsWide(box, 0)
+      columnsWide(box, 0, Number.isFinite(box.width))
     );
   }
   // a formula wraps nowhere, so it is as wide at its narrowest as at its
@@ -15517,6 +15545,10 @@ function brokenContainingBlock(
     while (block && block.kind === 'inline') block = block.parent;
     const out: CbRect[] = [];
     for (const line of block?.lines ?? []) {
+      // nor is one on a phantom line, which an empty piece has where its box
+      // is laid out apart (`laidApart`): measured by its font, it started an
+      // ascent above the line (WPT's out-of-flow-in-multicolumn-089)
+      if (!line.height && phantom(piece)) continue;
       const span = spanOn(line, piece);
       if (!span) continue;
       const [top, bottom] = fragmentRow(line, piece, face, false);

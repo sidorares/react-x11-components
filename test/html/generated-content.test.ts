@@ -492,6 +492,17 @@ test('a list counts with the list-item counter, down where it is reversed', asyn
     ),
     ['3.', '2.', '1.', '•'],
   );
+  // but where it holds none, from what counts on it (CSS Lists 3, 4.4.2;
+  // WPT's css-lists/li-value-reversed-006e): it started at 0
+  assert.deepStrictEqual(
+    await markersOf(
+      '<ol reversed></ol><ol style="counter-reset:none">' +
+        '<li style="counter-increment:list-item -2">a' +
+        '<li style="counter-increment:list-item -2">b' +
+        '<li style="counter-increment:list-item -2">c</ol>',
+    ),
+    ['6.', '4.', '2.'],
+  );
   // `start`, `value` and `type`, and an item that counts by what it says
   assert.deepStrictEqual(
     await markersOf(
@@ -500,6 +511,20 @@ test('a list counts with the list-item counter, down where it is reversed', asyn
         '<ol type=a><li>a<li type=I>b</ol><ul type=square><li>x</ul>',
     ),
     ['5.', '10.', '11.', '16.', 'a.', 'II.', '▪'],
+  );
+});
+
+test('a counter is given no value a double cannot count from by one', () => {
+  // WPT's css-counter-styles/simp-chinese-formal: 10^16 - 1 is no double,
+  // and read as 10^16 it was past the last number a Chinese style writes
+  const limit = Number.MAX_SAFE_INTEGER;
+  assert.deepStrictEqual(
+    parseCounterList('a 9999999999999999 b -9999999999999999 c 5000000000', 0),
+    [
+      { name: 'a', value: limit },
+      { name: 'b', value: -limit },
+      { name: 'c', value: 5000000000 },
+    ],
   );
 });
 

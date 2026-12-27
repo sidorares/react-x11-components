@@ -941,7 +941,9 @@ function Tab(props: {
   useEffect(() => {
     // what a window opened by a page is on its way to may have moved since
     const to = popup ? popup.url : opening.current;
-    if (to && to !== 'about:blank') {
+    // `about:blank` with a query or a fragment is the document it opened with
+    // as much: nothing loads it, and an error page took its place
+    if (to && !/^about:blank(?:[?#]|$)/i.test(to)) {
       load(to, undefined, popup?.post, popup?.source ?? props.source);
     }
     opening.current = null;
@@ -1958,31 +1960,17 @@ async function driver(
   // its `keydown` is heard asks for the next while the last has a `keyUp`
   // to go, and interleaved they hold each other's modifiers
   const turn = sequences.then(() => {
-    const corner =
-      fronting?.(at ?? null, asking) === false && asking
-        ? frameCorner(asking)
-        : null;
-    return perform(server, corner ? movedBy(actions, corner) : actions);
+    // where the frame is as each move is made, and not as the command came:
+    // what the command before it told a page may have moved it since
+    const inFrame = fronting?.(at ?? null, asking) === false && asking;
+    return perform(
+      server,
+      actions,
+      inFrame ? () => frameCorner(inFrame) : undefined,
+    );
   });
   sequences = turn.catch(() => {});
   return turn;
-}
-
-/** Actions whose places are in a frame's viewport, in its window's. */
-function movedBy(
-  actions: Array<{ type: string; actions: Array<Record<string, unknown>> }>,
-  corner: { x: number; y: number },
-): typeof actions {
-  return actions.map((source) => ({
-    ...source,
-    actions: source.actions.map((a) =>
-      typeof a.x === 'number' &&
-      typeof a.y === 'number' &&
-      (a.origin === undefined || a.origin === 'viewport')
-        ? { ...a, x: a.x + corner.x, y: a.y + corner.y }
-        : a,
-    ),
-  }));
 }
 
 /** A cookie as WebDriver serializes one. */
@@ -2151,6 +2139,8 @@ const isFinger = (source: Record<string, unknown>): boolean =>
 async function perform(
   server: Server,
   actions: Array<{ type: string; actions: Array<Record<string, unknown>> }>,
+  /** Where the frame whose viewport the places are in is in its window. */
+  corner?: () => { x: number; y: number } | null,
 ): Promise<string> {
   // a driver is a round trip away: what a page asked for just now, a frame's
   // worth of focus among it, has been done by the time it arrives
@@ -2210,8 +2200,10 @@ async function perform(
           place.x += x;
           place.y += y;
         } else {
-          place.x = x;
-          place.y = y;
+          const viewport = a.origin === undefined || a.origin === 'viewport';
+          const from = viewport ? corner?.() : null;
+          place.x = x + (from?.x ?? 0);
+          place.y = y + (from?.y ?? 0);
         }
         if (fromX !== px || fromY !== py) goTo({ x: fromX, y: fromY });
         px = place.x;

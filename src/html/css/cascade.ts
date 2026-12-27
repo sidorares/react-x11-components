@@ -106,6 +106,7 @@ import {
   WIDTH_AXIS,
   containerAxes,
   containerHolds,
+  unitSide,
 } from './containers.js';
 import type {
   ContainerQuery,
@@ -2950,8 +2951,11 @@ function namespacedAttribute(inside: string): (el: Element) => boolean {
     }
     // and those `attribs` cannot hold, which only a selector in a namespace,
     // or of any, can reach (`EXTRA_ATTRIBUTES`)
+    // under its name as it was set, which on an HTML element the selector's
+    // in lower case has to be
     for (const x of EXTRA_ATTRIBUTES.get(el) ?? []) {
-      if (x.name.slice(x.name.indexOf(':') + 1) !== name) continue;
+      const local = x.name.slice(x.name.indexOf(':') + 1);
+      if (local !== (folded ? lower : name)) continue;
       if (namespace !== null && x.ns !== namespace) continue;
       held = x.value;
       if (test(el)) return true;
@@ -4664,10 +4668,10 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   'read-only': ['a:readonly', 'a:disabled', 'a:contenteditable', 'a:type'],
   'read-write': ['a:readonly', 'a:disabled', 'a:contenteditable', 'a:type'],
   'placeholder-shown': ['a:placeholder', 'a:value', 'a:type', 'a:-rx-form'],
-  link: ['a:href'],
-  'any-link': ['a:href'],
-  'local-link': ['a:href'],
-  visited: ['a:href'],
+  link: ['a:href', 'a:xlink:href'],
+  'any-link': ['a:href', 'a:xlink:href'],
+  'local-link': ['a:href', 'a:xlink:href'],
+  visited: ['a:href', 'a:xlink:href'],
   // a `<select>`'s picker open or shut is told as a change of this
   // attribute nothing has (`useForms`'s `pickerChanged`), and whether it is
   // a drop-down box at all by the two it is read from
@@ -7413,6 +7417,12 @@ export class Cascade {
     return this._pseudoRules('focusSensitive');
   }
 
+  /** Whether a rule for an element is under `@container`: a layout may
+   *  have one styled again in the update it is in. */
+  get queriesContainers(): boolean {
+    return this._index.containerSensitive;
+  }
+
   /** …and which are under `@container`, for a scroll that turns a
    *  scroll-state query's answer (`HtmlViewNode._askScrollStates`). */
   get containerPseudo(): 0 | 1 | 2 {
@@ -9560,7 +9570,7 @@ export class Cascade {
     size: ContainerSize | null,
   ): number {
     const inline = UNIT_AXIS.get(query) === 'inline';
-    if (size) return inline ? size.width : size.height;
+    if (size) return unitSide(size, inline);
     this._viewportRead(inline ? 'vw' : 'vh');
     return inline ? this.unitWidth : this.unitHeight;
   }
@@ -9596,10 +9606,10 @@ export class Cascade {
       if (!reads) this._containerReads.set(reader, (reads = new Map()));
       reads.set(this._queryUnitKey(found[0], axis), {
         container: found[0],
-        answer: size ? (inline ? size.width : size.height) : viewport,
+        answer: size ? unitSide(size, inline) : viewport,
       });
     }
-    if (size) return inline ? size.width : size.height;
+    if (size) return unitSide(size, inline);
     this._queryViewportRead(inline ? 'vw' : 'vh');
     return viewport * zoom;
   }
@@ -14042,6 +14052,23 @@ export class Cascade {
     if (OFFSET_PATH_SET.has(d.prop)) computeOffsetShape(style, ctx);
   }
 
+  /** A value of a property that is in no computed style, one of SVG's
+   *  (`HtmlViewNode.svgComputed`), with what is to be substituted in it: an
+   *  `attr()` is the element's attribute, by its name as written. Null for no
+   *  value. */
+  substitutedFor(
+    el: Element,
+    prop: string,
+    value: string,
+    custom: CustomProps | null,
+  ): string | null {
+    return substituteIn(value, custom, {
+      ...this._ifEnv,
+      attribute: (name, namespace) => attributeIn(el, name, namespace),
+      property: prop,
+    });
+  }
+
   /** What a declaration's `var()`s, `attr()`s and the rest are
    *  substituted in: the parent's for an `inherit()`, the element's
    *  attributes for an `attr()`, and a count of its randoms. */
@@ -14574,7 +14601,9 @@ export class Cascade {
           el !== root &&
           (presentedMotion(el) !== null ||
             (!!inline &&
-              (INLINE_MOTION.test(inline) || INLINE_MASK.test(inline))) ||
+              (INLINE_MOTION.test(inline) ||
+                INLINE_MASK.test(inline) ||
+                INLINE_FONT.test(inline))) ||
             clipsToShape(el) ||
             !!scripts?.has(el));
         // a family of the document's, which `SvgView` would hand the text
@@ -16886,7 +16915,9 @@ export function drawingVars(
     if (
       el !== root &&
       style &&
-      (INLINE_MOTION.test(style) || INLINE_MASK.test(style))
+      (INLINE_MOTION.test(style) ||
+        INLINE_MASK.test(style) ||
+        INLINE_FONT.test(style))
     ) {
       return true;
     }
@@ -16937,6 +16968,10 @@ function shapeClipAttribute(el: Element): string | undefined {
     ? svgAttributeLengths(attr)
     : undefined;
 }
+
+/** A `font` in a `style` attribute, a shorthand `SvgView` reads no part of:
+ *  a chart's `<g style="font: 10px sans-serif">` was set at 16px. */
+const INLINE_FONT = /(?:^|[;\s])font\s*:/i;
 
 /** What a drawing's element, or one in the copy a `<use>` makes, would
  *  inherit of a property: the nearest value around it, as the rules (`of`,

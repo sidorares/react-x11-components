@@ -26,7 +26,6 @@ export interface CachesDeps {
   input(): unknown;
   DOMException: unknown;
   Request: unknown;
-  Response: unknown;
   fetch: unknown;
   bytesOfBase64(text: string): Uint8Array;
   base64OfBytes(bytes: Uint8Array): string;
@@ -36,6 +35,10 @@ export interface CachesDeps {
   drain(response: unknown): Promise<Uint8Array>;
   /** Whether a body has been read, or is being. */
   disturbed(response: unknown): boolean;
+  /** Whether a value is a `Response`, this realm's or another's of the
+   *  page's, and one of another's as this realm's own. */
+  isResponse(value: unknown): boolean;
+  responseHere(response: unknown): unknown;
   /** A response made of what a cache holds, whose headers nothing changes. */
   responseFrom(head: unknown, bytes: Uint8Array | null): unknown;
 }
@@ -56,7 +59,6 @@ export function installCaches(deps: CachesDeps): CachesInternals {
   const input: Any = D.input;
   const DOMException: Any = D.DOMException;
   const Request: Any = D.Request;
-  const Response: Any = D.Response;
   const fetch: Any = D.fetch;
   const bytesOfBase64: Any = D.bytesOfBase64;
   const base64OfBytes: Any = D.base64OfBytes;
@@ -306,7 +308,7 @@ export function installCaches(deps: CachesDeps): CachesInternals {
           ),
         );
       }
-      if (!(response instanceof Response)) {
+      if (!D.isResponse(response)) {
         return rejected(
           new TypeError(
             "Failed to execute 'put' on 'Cache': parameter 2 is not of type 'Response'.",
@@ -324,7 +326,7 @@ export function installCaches(deps: CachesDeps): CachesInternals {
       }
       const name = this._name;
       const bodies = handing();
-      return puttable(made, response, bodies)
+      return puttable(made, D.responseHere(response), bodies)
         .then((operation: Any) =>
           ask({ op: 'batch', name, operations: [operation] }),
         )
