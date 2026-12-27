@@ -6152,6 +6152,13 @@ could be selected with the pointer. So the press leaves no `_pressCaret` of
 its own there, or the page reads a second caret, on a line with no text among
 them the wrong one.
 
+**`Selection.modify` to the left or the right goes by the line as it is
+drawn** (`turnedLine`, `besideAt` in `text-units.ts`), wherever some of it
+reads right to left. Between two letters that read in different directions one
+place in the text is two on the line, so `movedPoint` keeps the edge it came
+to (`_edgeGoal`), as a move by a line keeps how far across it set out from
+(`_lineGoal`).
+
 **`Selection.modify` by a line walks the lines the boxes hold, and a point is
 told which line it is on** (`lineAt`, `lineStep`, in `node.ts`). Two blocks'
 texts meet at one unit of the document's text, with nothing between them,
@@ -13641,6 +13648,11 @@ border box's outline. A turned box is painted from `paintTurned` and never
 reaches `paintOwnBox`, so **anything that paints a box by another door
 stops at `BackdropPaint.until` there too**, or the paint of its own
 backdrop paints the box again and makes it again without end.
+One painted on a surface of its own and drawn from there, in perspective or
+turned with text in it, has its backdrop drawn first, in the window's pixels
+and cut to its projected outline (`paintBackdropThrough`), and its surface
+leaves it out (`backdropPainted`): on the surface, it was what is behind the
+box as laid out, and a surface kept while that was being read never had it.
 
 **A backdrop is painted again, not read** (`paintBackdrop`,
 `makeBackdrop`): `backdrop-filter` draws the document behind a box — from
@@ -13692,6 +13704,12 @@ or a hover moves nothing of that. Only what the change is behind, and not what
 it holds, or every frame of a hover inside a card would read the page under it
 again; and never as a read lands, or two that meet would ask for each other's
 without end.
+
+**The filter store gives up nothing the last paint drew** (`FilterStore.paint`,
+bumped by `painting()` as a paint's options are made): given up for its budget,
+a read was asked for again by the next paint, which gave up another, and a page
+of nested blurs painted for good. **Anything new that makes a paint's options
+goes through `painting()`**.
 
 **Where backdrops are read back, one waits for the earlier ones it meets**
 (`BackdropPaint.waiting`, the `ready` in `makeBackdrop`'s key): each read

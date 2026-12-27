@@ -3768,6 +3768,7 @@ A position in a shadow tree is its host's place in the host's parent, but where 
 character or a word through the text the document draws, past white space
 it collapses and on from one element's text into the next's, as an arrow
 key moves a caret.
+To the left or the right it goes by the letters as they are drawn: back over English in a block that runs right to left, and on over Hebrew in one that runs left to right.
 A word is the double click's: it ends with its block and before generated
 content, and where Hangul meets Latin letters.
 By a line it goes to the nearest line below or above, wherever its box is, into a table's caption or cell and out again, and onto a flex or grid item's, at the same place across.
@@ -8949,8 +8950,9 @@ and the colour functions and the blur are run over its pixels here, a round
 trip late: it shows from the paint after the read lands.
 So is one with a `drop-shadow()` in its list on every backend, a shadow cast by
 what is behind the box and cut to the box.
-It is not drawn where the box's own background is opaque, which hides it, or
-the box is drawn through a transform.
+It is not drawn where the box's own background is opaque, which hides it.
+One a transform turns, scales or shows in perspective has what is behind it
+where it is drawn, cut to it as it is drawn.
 A box with a backdrop filter is never lifted onto a layer of its own —
 `isolation` — `isolate` makes a box a stacking context, positioned or not,
 painted whole among the positioned boxes as one under full opacity is, so a
