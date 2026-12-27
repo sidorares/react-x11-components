@@ -172,7 +172,10 @@ async function show(
     },
     logs,
     async text(id, ready = (text) => text !== '') {
-      const until = Date.now() + 15000;
+      // from the last it was seen to change: a page that writes as it goes is
+      // given up on once it stops
+      let until = Date.now() + 15000;
+      let last = '';
       for (;;) {
         await act(async () => {
           await new Promise((go) => setTimeout(go, 10));
@@ -180,6 +183,10 @@ async function show(
         const el = byId(shownHandle.document, id);
         const text = el ? textOf(el) : '';
         if (ready(text)) return text;
+        if (text !== last) {
+          last = text;
+          until = Date.now() + 15000;
+        }
         assert.ok(
           Date.now() < until,
           `#${id} read '${text}'\n${logs.join('\n')}`,
@@ -733,7 +740,12 @@ test("a worker's own script is its page's request and the worker's to be, runs f
       '/in/said': ['text/plain', 'network'],
       '/in/page': `<!doctype html><p id="out"></p><script>
         var sw = navigator.serviceWorker;
-        var told = [];
+        // written as it goes, so the test's wait is for the next worker and
+        // not for all six, each a thread to start on a busy machine
+        var told = { said: [], push: function () {
+          this.said.push.apply(this.said, arguments);
+          document.getElementById('out').textContent = this.said.join(' ');
+        } };
         var heard = function (post) {
           return new Promise(function (go) {
             sw.addEventListener('message', function (e) { go(e.data); }, { once: true });
@@ -782,8 +794,7 @@ test("a worker's own script is its page's request and the worker's to be, runs f
           told.push(said);
           return first(new Worker('/in/opaque.js'));
         }).then(function (said) {
-          told.push(said);
-          document.getElementById('out').textContent = told.join(' ');
+          told.push(said, 'done');
         });
       </script>`,
     },
@@ -794,8 +805,8 @@ test("a worker's own script is its page's request and the worker's to be, runs f
   const network = new HtmlNetwork({ serviceWorkers: keeper });
   const page = await show(site.url('/in/page'), network, keeper);
   assert.equal(
-    await page.text('out'),
-    'network intercepted made true true error error error',
+    await page.text('out', (text) => text.endsWith('done')),
+    'network intercepted made true true error error error done',
     page.logs.join('\n'),
   );
 });
