@@ -18,6 +18,7 @@
 // `storage` keeps it — memory, gone with the process, unless the host keeps
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
+import { clampLonghands, collapseClamps } from '../css/line-clamp.js';
 import { collapseMasks, maskLonghands } from '../css/mask-shorthand.js';
 import { orientationAngle } from '../display.js';
 import { quirkyLength } from '../css/quirks.js';
@@ -3215,9 +3216,11 @@ function serializeDeclarations(
             d.value !== declarations[all].value ||
             d.important !== declarations[all].important,
         );
-  return collapseMasks(
-    collapseBackgrounds(
-      collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+  return collapseClamps(
+    collapseMasks(
+      collapseBackgrounds(
+        collapseFonts(collapseBorders(withAlignShorthands([...said], true))),
+      ),
     ),
   )
     .map(
@@ -3316,6 +3319,14 @@ function declarationsIn(
           ? null
           : maskLonghands(specified ?? value);
       if (mask) return mask.map(([prop, v]) => ({ ...d, prop, value: v }));
+    }
+    // and a line clamp's (`collapseClamps`)
+    if (d.prop === 'line-clamp' || d.prop === '-webkit-line-clamp') {
+      const specified = specifiedValue(d.prop, value);
+      if (specified === null) return [];
+      if (specified === undefined && !CSS_WIDE_VALUE.test(value)) return [d];
+      const clamp = clampLonghands(d.prop, specified ?? value);
+      if (clamp) return clamp.map(([prop, v]) => ({ ...d, prop, value: v }));
     }
     // and each shorthand of `LISTED_SHORTHANDS`, read the same way
     if (LISTED_SHORTHANDS[d.prop] !== undefined) {
