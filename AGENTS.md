@@ -1313,7 +1313,9 @@ language added there has its file's header read first**
 package holds every platform's build, 307 MB of each CI job. So
 `test/html/onnx.test.ts` runs its second half only where it is installed, and
 CI holds the model `onnx-model.ts` writes and not what comes of it: **a change
-to either is run with it, `npm install --no-save onnxruntime-node`**, those
+to either is run with it, `npm install --no-save -D onnxruntime-node`** (without
+the `-D` npm installs nothing of a peer this package calls optional, and says
+nothing, and each `--no-save` takes out what the last put in), those
 tests and WPT's `webnn/`. The library's `run()` answers a promise and works on
 the thread that called it, so every session of the process is on one worker
 (`onnx-thread.ts`), which ends itself when told to: terminated from outside in
@@ -15304,7 +15306,7 @@ items are in its parent's rows, so a laned grid's subgrid lanes its own
 rows (`Gathered.subgrid`) and they become lanes of the row it is in.
 Set one after another, the second item of a subgrid's row went on in the
 column the first ended in.
-**A grid's row is its tracks, not its items' boxes** (`gridAreaBottoms`):
+**A grid's row is its tracks, not its items' boxes** (`gridAreaSpans`):
 an item is cut where its area ends, so what it reaches past its row is
 overflow, cut into the columns its own height reaches, and neither makes
 the row below one with it nor follows that row to a later column.
@@ -16146,6 +16148,9 @@ block is the viewport as the pane has it, turned, and a scroll of the pane
 owes a layout (`_scrolledSinceLaidOut`), which a page's read settles as
 well as a paint. Painting it at the viewport through the frame's turn is
 what would lift the layout a scroll costs.
+**A layout asked for is not one made**: `_laidAtScroll` is a layout's to set,
+and what notices a scroll only asks (`_scrollLayoutAsked`, `_refitOwed`),
+since a frame notices it and runs the page's callbacks in one turn.
 
 **A vertical page whose lines run upwards starts at its bottom**
 (`viewportStartsBottom`, `VIEWPORT_SHIFT_Y`, `scrollOriginY`): the right
@@ -16305,7 +16310,11 @@ compares them on the page**, as `clippedAway` does: an anchor in the
 turn-back frame and the scroller around it are in two. And **a scroll
 container's bars are drawn through its frames' turn** (`frameMatrixOf`),
 on the sides the page has at its right and bottom (`scrollBarsOf`): until
-this, a scroller in any vertical flow drew none. A `vertical-lr` flow's
+this, a scroller in any vertical flow drew none. A bar's thumb is never put
+at the other end for it: how far a box is scrolled is in its frames' axes,
+as its content is, and a press on a bar is taken into them (`_intoBox`). And
+where a scroller starts is its own writing mode's to say, read on the page
+and turned into its frames (`endOrigins`). A `vertical-lr` flow's
 frame, which `reflectFrame` puts back across after its layout, holds them
 too: **`reflectFrame` moves a turn-back root with the rest and goes no
 further into it**, since what is in it is laid out across the page and is
