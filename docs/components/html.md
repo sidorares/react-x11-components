@@ -10600,6 +10600,9 @@ that element and nothing beside it, so for an icon from a sprite
 What the copy inherits is the `<use>`'s: its `fill` and `stroke`, the `color`
 a `currentColor` is, its custom properties — and so what a hover changes of
 it, `a:hover use { fill: red }` or a link's `color`.
+The element a `<use>` names is hovered, and active, in its copy while the
+`<use>` is: `rect:hover` reaches the copy under the pointer and no other.
+What is deeper in the copy is not, so `symbol path:hover` reaches nothing.
 A copy of one of the drawing's own elements is styled the same way, and so may
 be drawn otherwise than the element where it stands.
 A symbol a rule gives `display: none` is still found by a `<use>`, which draws

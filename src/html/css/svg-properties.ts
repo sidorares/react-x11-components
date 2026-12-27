@@ -17,7 +17,7 @@ import { serializeMath } from './calc-tree.js';
 import { colorValid } from './color-syntax.js';
 import { mathNumber } from './math.js';
 import { pathSegments, pathText } from './shape-outside.js';
-import { parseColor, parseLength } from './values.js';
+import { parseAlpha, parseColor, parseLength } from './values.js';
 import type { UnitContext } from './values.js';
 import {
   colorFormText,
@@ -86,10 +86,12 @@ const numberText = (n: number): string => {
   const r = Number(n.toPrecision(6));
   return Object.is(r, -0) ? '0' : String(r);
 };
-/** Computed pixels as `getComputedStyle` writes them, to three places. */
+/** Computed pixels as `getComputedStyle` writes them: six significant
+ *  digits, and past a million, where those would drop whole pixels, to
+ *  three places. */
 const pxText = (n: number): string => {
-  const r = Math.round(n * 1000) / 1000;
-  return `${Object.is(r, -0) ? 0 : r}px`;
+  if (Math.abs(n) < 1e6) return `${Math.abs(n) < 1e-6 ? 0 : numberText(n)}px`;
+  return `${Math.round(n * 1000) / 1000}px`;
 };
 const NUMBER = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i;
 const DIMENSION = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)(%|[a-z]+)$/i;
@@ -169,20 +171,23 @@ function lengthPercentage(
   return null;
 }
 
+/** What a length is read against, in CSS pixels. */
+const unitsContext = (units: SvgUnits): UnitContext => ({
+  em: units.em,
+  rem: units.rem,
+  vw: units.vw,
+  vh: units.vh,
+  scale: 1,
+  ex: units.ex,
+  ch: units.ch,
+});
+
 /** A length's computed text: pixels where it is absolute or relative to
  *  the font, a percentage, and `calc()` of the two, as Chromium reads it. */
 function lengthComputed(text: string, units: SvgUnits): string {
   if (text === 'auto' || text === 'none') return text;
   if (NUMBER.test(text)) return pxText(Number(text));
-  const ctx: UnitContext = {
-    em: units.em,
-    rem: units.rem,
-    vw: units.vw,
-    vh: units.vh,
-    scale: 1,
-    ex: units.ex,
-    ch: units.ch,
-  };
+  const ctx = unitsContext(units);
   // a calculation with no unit in it is a number of pixels
   const plain = /^calc\(\s*([^a-z%()]*)\)$/i.exec(text);
   if (plain && NUMBER.test(plain[1].trim())) {
@@ -329,7 +334,14 @@ function alpha(value: string): string | null {
   return null;
 }
 const alphaComputed = (specified: string, units: SvgUnits): string => {
-  const n = numberIn(specified, units);
+  // a calculation may hold a percentage and a length of the element's
+  // both, `calc(50% * sign(10em - 1px))`
+  const n =
+    numberIn(specified, units) ??
+    parseAlpha(specified, (token) => {
+      const px = parseLength(token, unitsContext(units), true);
+      return typeof px === 'number' ? px : null;
+    });
   return n === null ? specified : numberText(Math.min(1, Math.max(0, n)));
 };
 

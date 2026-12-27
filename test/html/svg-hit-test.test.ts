@@ -41,6 +41,23 @@ test('elementFromPoint finds the shape drawn topmost, by fill, stroke and pointe
   assert.deepEqual(out, ['over', 'under', 'svg', 'hollow', 'under', 'svg']);
 });
 
+test('an ellipse’s stroke is hit where its outline closes, and an empty foreignObject is no part of its group’s box', async () => {
+  // WPT's svg/interact/scripted/ellipse-hittest and
+  // SVGGraphicsElement.getBBox-01
+  const page = await scriptedPage(
+    `<body style="margin:0"><svg width="200" height="100" style="display:block">
+       <ellipse id="e" cx="50" cy="50" rx="30" ry="30" fill="none" stroke="red" stroke-width="20"/>
+       <g id="g"><foreignObject/><rect x="100" y="5" width="10" height="20"/></g></svg>
+     <script>addEventListener('load', function () {
+       var b = document.getElementById('g').getBBox();
+       console.log('out ' + JSON.stringify([document.elementFromPoint(90, 50).id, b.x, b.y, b.width, b.height]));
+     });</script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, ['e', 100, 5, 10, 20]);
+});
+
 test("a drawing's rounded corners are none of it", async () => {
   // WPT's svg/interact/scripted/svg-root-border-radius
   const page = await scriptedPage(

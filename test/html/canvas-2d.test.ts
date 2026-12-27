@@ -399,6 +399,30 @@ test('a context is made with its settings, read in their order, and one made wit
   ]);
 });
 
+test('a legacy colour with a channel of none reads back from a canvas as the hex it draws', async () => {
+  // WPT's canvas/color.window: it read as the `color(srgb …)` a computed
+  // style keeps
+  const out = await inPage(
+    `return ['rgb(none none none)', 'rgb(300 none 400)', 'color(srgb 1 none 1)']
+       .map(function (v) { x.fillStyle = v; return x.fillStyle; });`,
+  );
+  assert.deepEqual(out, ['#000000', '#ff00ff', 'color(srgb 1 none 1)']);
+});
+
+test('createImageBitmap rejects an empty blob in a task, after the microtasks queued since', async () => {
+  // HTML 8.11.3 (WPT's createImageBitmap-resolves-in-task)
+  const page = await scriptedPage(
+    `<script>var order = [];
+     createImageBitmap(new Blob([])).catch(function (e) {
+       order.push(e.name); console.log('out ' + order.join());
+     });
+     Promise.resolve().then(function () { order.push('microtask'); });</script>`,
+  );
+  const out = await page.until('out');
+  page.result.unmount();
+  assert.equal(out, 'microtask,InvalidStateError');
+});
+
 test('a colour is read as CSS reads one, and read back as the canvas serializes it', async () => {
   const out = await inPage(
     `var out = [];

@@ -28947,7 +28947,16 @@ export function installDom(
       };
       if (image instanceof Blob) {
         if (!image._bytes.length) {
-          throw unusable('The source image could not be decoded.');
+          // found as it is decoded, in parallel, and told in a task (HTML
+          // 8.11.3)
+          return new Promise((_resolve, reject) => {
+            setTimer(
+              () => reject(unusable('The source image could not be decoded.')),
+              0,
+              [],
+              false,
+            );
+          });
         }
         return new Promise((resolve, reject) => {
           const id = ++imageDecodeSeq;

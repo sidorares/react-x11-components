@@ -237,6 +237,14 @@ test('a filter list and a corner shape that the cascade would refuse are refused
   );
 });
 
+test('a superellipse() of a calculation keeps it, simplified', () => {
+  // CSS Values 4, 10.13 (WPT's corner-shape-valid): it was the number
+  assert.strictEqual(
+    specifiedValue('corner-top-left-shape', 'superellipse(calc(0.5 * 4))'),
+    'superellipse(calc(2))',
+  );
+});
+
 test('a corner shape is written at its shortest, and its shorthands set and compose their corners', () => {
   // CSS Borders 4, 3.9.1, as Chrome serializes them
   assert.strictEqual(

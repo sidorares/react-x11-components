@@ -10,7 +10,8 @@
 // |u|ⁿ + |v|ⁿ = 1 for K < 0, with n = 2^|K|. Where it crosses the diagonal
 // is the one number everything else here is read from.
 
-import { parseNumber, splitValue } from './values.js';
+import { serializeMath } from './calc-tree.js';
+import { isMathFunction, parseNumber, splitValue } from './values.js';
 
 /** The spec's normalized half corner of a superellipse (3.9.6): where the
  *  curve crosses the corner's diagonal, from its outer corner, 0, to its
@@ -91,8 +92,9 @@ export function cornerShapeText(value: string): string | null {
   if (m[1] === 'infinity' || m[1] === '-infinity')
     return `superellipse(${m[1]})`;
   const n = parseNumber(m[1]);
-  // a math function is kept as written, the cascade's to simplify
-  return n === null ? `superellipse(${m[1]})` : `superellipse(${n})`;
+  // a math function stays one, simplified (CSS Values 4, 10.13)
+  const math = isMathFunction(m[1]) ? serializeMath(m[1]) : null;
+  return `superellipse(${math ?? n ?? m[1]})`;
 }
 
 /** The longhands each corner-shape shorthand sets, in the order its values

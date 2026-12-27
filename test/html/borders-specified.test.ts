@@ -444,3 +444,12 @@ test('a mix, a relative colour and a colour with a calculation only the cascade 
     assert.equal(specifiedValue('color', value) ?? value, want, value);
   }
 });
+
+test('a border whose colour function is no colour is no border', () => {
+  // WPT's css-borders/parsing/border-shorthand
+  assert.equal(specifiedValue('border', '2px solid color-mix(42deg)'), null);
+  assert.equal(
+    specifiedValue('border', '2px solid color-mix(in srgb, red, blue)'),
+    '2px solid color-mix(in srgb, red, blue)',
+  );
+});

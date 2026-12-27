@@ -17440,6 +17440,7 @@ export class HtmlViewNode extends Node {
     this._hovered = chain;
     cascade.setPointer(this._pointerState(chain));
     this._restyleHover(was, chain);
+    this._askUses(was, chain);
     return true;
   }
 
@@ -17470,7 +17471,27 @@ export class HtmlViewNode extends Node {
     if (!cascade || !cascade.hoverSensitive) return true;
     cascade.setPointer(this._pointerState());
     this._restyleHover(was, chain, before);
+    this._askUses(was, chain);
     return true;
+  }
+
+  /** A `<use>` came under the pointer or left it, and what it copies is
+   *  hovered with it, which no selector reaches from the `<use>`
+   *  (`rect:hover` of a `<use>` of a `<rect>`): its drawing's shapes are
+   *  asked for again. */
+  private _askUses(was: readonly Element[], now: readonly Element[]): void {
+    if (!this._cascade?.shapesFollowPointer) return;
+    const drawings = new Set<Element>();
+    const moved = (chain: readonly Element[], other: readonly Element[]) => {
+      const at = chain.findIndex((el) => tagOf(el) === 'use');
+      if (at < 0 || other.includes(chain[at])) return;
+      const boxes = this._tree && this._firstBoxesOf(this._tree);
+      const svg = chain.find((el, i) => i > at && boxes?.has(el));
+      if (svg) drawings.add(svg);
+    };
+    moved(was, now);
+    moved(now, was);
+    if (drawings.size) this._askShapes(drawings);
   }
 
   /**
@@ -17538,6 +17559,7 @@ export class HtmlViewNode extends Node {
     this._hovered = [];
     this._cascade?.setPointer(this._pointerState([]));
     this._restyleHover(was, []);
+    this._askUses(was, []);
     return true;
   }
 
