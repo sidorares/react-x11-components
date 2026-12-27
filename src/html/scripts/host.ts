@@ -5165,6 +5165,9 @@ export class DomHost {
   /** What stands in a worker's realm for the element of a page's its
    *  `MediaSource`s are attached to (`serve` in `mse.ts`). */
   private readonly _stands = new Set<Element>();
+  /** Whether the page an element stood for here is in has a player, which a
+   *  worker has no view of its own to ask. */
+  private _pagePlays = true;
   /** The media elements here whose stream is a worker's, which their players
    *  are sought in by its host. */
   private readonly _streamsAcross = new Set<Element>();
@@ -8794,6 +8797,7 @@ export class DomHost {
    *  page's clock, as a file no player is mounted for does. Where no view
    *  can say, it has. */
   private _hasPlayer(): boolean {
+    if (!this._pagePlays) return false;
     const view = this._seams.handle as
       (HtmlHandle & Partial<HandleInternals>) | null;
     return view?.playsMedia?.() !== false;
@@ -19253,6 +19257,7 @@ export class DomHost {
       function (op, a, b, c, d) {
         const stand = new Element('video', {});
         this._stands.add(stand);
+        this._pagePlays = a !== false;
         return this.idOf(stand);
       },
     ],
