@@ -12033,7 +12033,11 @@ kept between calls: css-select remembers what it found above an element
 for as long as the matcher lives, and above an element is not the same in
 a copy. What a copy matched is the same whichever `<use>` makes it, so it
 is kept for the build with the document's id index (`ShapeCopies`), and a
-page of hundreds of sprite icons matches each symbol once. Blink used to
+page of hundreds of sprite icons matches each symbol once. **But for the copy
+of a `<use>` the pointer is over**, whose top is hovered with it (`pointed`):
+that one is matched on its own and keyed on its own, or every copy of the
+shape is drawn hovered. No selector reaches a copy from its `<use>`, so a move
+onto or off one asks its drawing for its shapes again (`_askUses`). Blink used to
 style a copy as its original where the original stands
 (`CorrespondingElement()`), and that is still how it is remembered. Chrome
 154 does not: `.sprite .line` misses a sprite's line. Settle a claim like

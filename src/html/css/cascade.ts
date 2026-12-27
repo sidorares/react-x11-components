@@ -6054,10 +6054,13 @@ export class Cascade {
    * tree, a shadow tree of the `<use>`'s (SVG 2, 5.5.1), so a selector is
    * matched against its original with nothing above that element and
    * nothing beside it — the top of a copy is its tree's first child and
-   * its last, whichever of its parent's it is. And nothing in it is under
-   * the pointer, as nothing in a drawing is: it has no box to be.
+   * its last, whichever of its parent's it is. Its top is hovered and
+   * active as its `<use>` is (`_copyHovered`), and nothing deeper in it is
+   * said to be: a hit test finds the `<use>` and not what of it.
    */
   private _copyTop: Element | null = null;
+  private _copyHovered = false;
+  private _copyActive = false;
   private _copyAdapter!: CssSelectAdapter;
   /** What the selectors that test the pointer, and the ones that test the
    *  focus, say of the elements a change of it reaches. */
@@ -7085,8 +7088,9 @@ export class Cascade {
         el === now.cascade._copyTop ? [el] : DomUtils.getSiblings(el),
       prevElementSibling: (el) =>
         el === now.cascade._copyTop ? null : DomUtils.prevElementSibling(el),
-      isHovered: () => false,
-      isActive: () => false,
+      isHovered: (el) =>
+        el === now.cascade._copyTop && now.cascade._copyHovered,
+      isActive: (el) => el === now.cascade._copyTop && now.cascade._copyActive,
     };
   }
 
@@ -15172,10 +15176,17 @@ export class Cascade {
       styled = new Map();
       copies?.resolved.set(style, styled);
     }
-    const match = (target: Element): CopyMatch => {
+    const follows = this.shapesFollowPointer;
+    const { hovered, active } = this._pointer;
+    /** Whether the pointer's state reaches a `<use>`'s copy, which is then
+     *  matched for that copy alone. */
+    const pointed = (use: Element): boolean =>
+      follows && (hovered.has(use) || active.has(use));
+    const match = (target: Element, by: Element): CopyMatch => {
       // what a page's script animates now is not what it did at the build
       const scripted =
-        !!scripts && (scripts.has(target) || scripts.within(target));
+        pointed(by) ||
+        (!!scripts && (scripts.has(target) || scripts.within(target)));
       let copy = scripted ? undefined : matched.get(target);
       if (copy) return copy;
       const rules: CopyMatch['rules'] = [];
@@ -15183,6 +15194,8 @@ export class Cascade {
       let size = 0;
       found = new Set();
       this._copyTop = target;
+      this._copyHovered = hovered.has(by);
+      this._copyActive = active.has(by);
       try {
         walk(target, true, (el, candidates) => {
           if (isUse(el)) inner.push(el);
@@ -15202,6 +15215,7 @@ export class Cascade {
         });
       } finally {
         this._copyTop = null;
+        this._copyHovered = this._copyActive = false;
       }
       copy = { rules, size, uses: inner };
       if (!scripted) matched.set(target, copy);
@@ -15215,9 +15229,9 @@ export class Cascade {
       if (id === null) continue;
       const target = ids?.get(id) ?? byId(id);
       if (!target) continue;
-      const copy = match(target);
+      const copy = match(target, use);
       // what moves in it does in each copy on its own, and at each asking
-      const moves = copy.rules.some((rule) => rule.moves);
+      const moves = pointed(use) || copy.rules.some((rule) => rule.moves);
       let done = moves ? undefined : styled.get(target);
       if (!done) {
         let into: Map<Element, ShapeStyle> | null = null;
