@@ -922,6 +922,9 @@ export class ScriptRunner {
             get webgl() {
               return _options.webgl;
             },
+            get webnn() {
+              return _options.webnn;
+            },
             canvasText: () => _options.handle.canvasText?.() ?? null,
             // a blob URL this document made, which its workers read as their
             // own (`blobAt`); asked for their own origin alone
@@ -1181,6 +1184,7 @@ export class ScriptRunner {
           webTransport: options.webTransport,
           webSocket: options.webSocket,
           webgl: options.webgl,
+          webnn: options.webnn,
           canvasText: () => options.handle.canvasText?.() ?? null,
           notifications: options.notifications,
           permissions: () => this.host.permissionStates(),
@@ -1517,9 +1521,10 @@ export class ScriptRunner {
         if (typeof kept === 'string' && kept) {
           const given = JSON.parse(kept) as {
             entries: Omit<SessionRecord, 'scroll'>[];
+            index: number;
             replace: boolean;
           };
-          seedSession(session, given.entries, given.replace);
+          seedSession(session, given.entries, given.index, given.replace);
         }
       }
       // where a `location.replace()` sent the frame here, this document
@@ -1635,6 +1640,35 @@ export class ScriptRunner {
    *  (`DomHost.scriptConnected`). Queued, never run here: this is called
    *  while the element reads its props, and from inside an op. */
   add(request: ScriptRequest): void {
+    // one met while the page hears of what the parser made waits until its
+    // observers have heard of all of it, this one among it: their first
+    // change has `<Html>` look for scripts again
+    if (this._telling && parserDocumentOf(request.element)) {
+      this._metMeanwhile.push(request);
+      return;
+    }
+    const outer = this._adding;
+    this._adding = true;
+    try {
+      this._add(request);
+    } finally {
+      this._adding = outer;
+    }
+    this._addMet();
+  }
+  /** Whether the page is hearing of what the parser made
+   *  (`_parserInserted`), and whether a script is being queued (`add`). */
+  private _telling = false;
+  private _adding = false;
+  /** The parser's scripts met while it was. */
+  private _metMeanwhile: ScriptRequest[] = [];
+  private _addMet(): void {
+    while (this._metMeanwhile.length && !this._telling && !this._adding) {
+      this.add(this._metMeanwhile.shift()!);
+    }
+  }
+
+  private _add(request: ScriptRequest): void {
     if (this._disposed || this.host.inert.has(request.element)) return;
     // a classic one the parser of a written document made is that
     // parser's to run, in its order (`_frameDrive`): a view of the document
@@ -2034,14 +2068,21 @@ export class ScriptRunner {
   /** What the parser put in the document since it was last asked, told to
    *  the page: its mutation observers and its custom elements. */
   private _parserInserted(now = false): void {
-    const made = this.host.parserInserted();
-    if (made) {
-      this.engine.call(now ? '__parserInserted' : '__mutated', [
-        made.body,
-        made.media,
-        made.observed,
-      ]);
+    const outer = this._telling;
+    this._telling = true;
+    try {
+      const made = this.host.parserInserted();
+      if (made) {
+        this.engine.call(now ? '__parserInserted' : '__mutated', [
+          made.body,
+          made.media,
+          made.observed,
+        ]);
+      }
+    } finally {
+      this._telling = outer;
     }
+    this._addMet();
   }
 
   /** The parse ended: the scripts it met, in order, each once the sheets

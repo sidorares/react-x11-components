@@ -47,6 +47,8 @@ import type { installPressure } from './pressure.js';
 import type { installCredentials } from './credentials.js';
 import type { installPayment } from './payment.js';
 import type { installSpeech } from './speech.js';
+import type { installWebNN } from './webnn.js';
+import type { webnnOperations } from './webnn-ops.js';
 import type { installMediaRecorder } from './mediarecorder.js';
 import type { installWebRTC } from './webrtc.js';
 import type { installRtcTransports } from './rtc-transports.js';
@@ -147,6 +149,8 @@ export function installDom(
   credentialsApi: typeof installCredentials,
   paymentApi: typeof installPayment,
   speechApi: typeof installSpeech,
+  webnnApi: typeof installWebNN,
+  webnnOps: typeof webnnOperations,
   namedAccess: boolean,
   inWorker: boolean,
   /** Marks what `lockStacks` made that a page can reach as a built-in's,
@@ -434,7 +438,10 @@ export function installDom(
     // 4.13.6), so a script put in with a custom element runs before the
     // element hears it was connected
     const opQueue: Any[] | null =
-      takesNotes && mutatesHas.call(MUTATES, op) ? [] : null;
+      takesNotes &&
+      (mutatesHas.call(MUTATES, op) || mutatesHas.call(SELECTS, op))
+        ? []
+        : null;
     let r: Any;
     if (opQueue) {
       reactionStack.push(opQueue);
@@ -486,6 +493,15 @@ export function installDom(
         op !== 'setStyle'
       ) {
         afterFullscreenOp();
+      }
+    } else if (opQueue) {
+      reactionStack.push(opQueue);
+      opReactions += 1;
+      try {
+        takeReactions(false);
+      } finally {
+        opReactions -= 1;
+        invokeReactions(reactionStack.pop()!);
       }
     } else if (
       customElementsDefined &&
@@ -785,6 +801,10 @@ export function installDom(
     'fillOwn',
     'fillDocument',
   ]);
+  /** The ops that may change what a select has selected, and so copy the
+   *  option into its `<selectedcontent>`: the custom elements copied and
+   *  let go are told as each returns, as after an op of `MUTATES`. */
+  const SELECTS = new Set(['optionSelect', 'selectIndex', 'setValue', 'reset']);
   /** The ids of a list answer, whose nodes the host numbered for the first
    *  time come with what each is (`_handOut`): their wrappers are made from
    *  that, with no `info` asked. */
@@ -1039,9 +1059,10 @@ export function installDom(
     const own = frameOf(stack);
     // no frame of its own: the script running now, `reportError(1)`'s; but
     // for an exception a script left uncaught, which was thrown where no
-    // stack now says, the document's address (`whereNow`), never a frame of
-    // the host's entry
-    const at = own ?? (uncaught ? null : frameNow());
+    // stack now says, the start of that script (`runningFrom`), and the
+    // document's address where none is running, never a frame of the host's
+    // entry
+    const at = own ?? (uncaught ? runningFrom : frameNow());
     // a script made of a string, whose frames are `<anonymous>`, is at the
     // document's address, and so is one that did not parse (`made`)
     const madeOfString = made || at?.[1] === '<anonymous>';
@@ -1086,6 +1107,10 @@ export function installDom(
       return '';
     }
   };
+  /** Where the script the engine is running starts, as a frame is read
+   *  (`frameOf`), null while it runs none (`__exec`). */
+  let runningFrom: string[] | null = null;
+  const outerFrom: (string[] | null)[] = [];
   /** The frame of the script running now, where one is: the facade's
    *  frames are no page's (`stacks.ts`). */
   const frameNow = (): string[] | null => {
@@ -11163,7 +11188,7 @@ export function installDom(
     dispatch: dispatchTask,
     call,
     wrap: (id) => wrap(id),
-    view: G,
+    viewOf: (target) => viewOf(target),
     document: () => document,
     scrolled: () => viewport(),
     treeEpoch: () => treeEpoch,
@@ -13053,11 +13078,12 @@ export function installDom(
       return getHTML(this, options);
     }
     setHTMLUnsafe(html: Any, options: Any = undefined): void {
-      const text = trustedString(
+      const [text, vetted] = vettedHtml(
         html,
-        'TrustedHTML',
+        options,
         'ShadowRoot setHTMLUnsafe',
       );
+      options = vetted;
       // its scripts run where `runScripts` says (HTML 8.5.1)
       const run = runScriptsOf(options);
       call(
@@ -14601,6 +14627,11 @@ export function installDom(
       // set; a name without a namespace has no use for one
       const local = qualified.slice(colon + 1);
       const uri = ns === null || ns === undefined || ns === '' ? null : str(ns);
+      // asked before anything is read of the element, since the default
+      // policy may take the attribute away or put it on another (Trusted
+      // Types' "set an attribute value")
+      const asks = !attrChecked;
+      if (asks) value = this._trustedAttrValue(local, uri, value);
       // one `attribs` cannot hold beside the others (`EXTRA_ATTRIBUTES`):
       // one there already of the namespace and local name, or a new one of
       // a namespace with no prefix, or of a name `attribs` has in another
@@ -14637,9 +14668,11 @@ export function installDom(
       const wasNamespace = settingNamespace;
       settingInNamespace = !!ns;
       settingNamespace = ns ? str(ns) : null;
+      if (asks) attrChecked = true;
       try {
         this._setAttr(key, value);
       } finally {
+        if (asks) attrChecked = false;
         settingInNamespace = was;
         settingNamespace = wasNamespace;
       }
@@ -14734,7 +14767,8 @@ export function installDom(
       return getHTML(this, options);
     }
     setHTMLUnsafe(html: Any, options: Any = undefined): void {
-      const text = trustedString(html, 'TrustedHTML', 'Element setHTMLUnsafe');
+      const [text, vetted] = vettedHtml(html, options, 'Element setHTMLUnsafe');
+      options = vetted;
       // its scripts run where `runScripts` says (HTML 8.5.1)
       const run = runScriptsOf(options);
       call(
@@ -16254,7 +16288,7 @@ export function installDom(
             bubbles: true,
             cancelable: true,
             composed: true,
-            view: G,
+            view: viewOf(this),
             pointerId: -1,
           }),
         );
@@ -17952,7 +17986,7 @@ export function installDom(
                   bubbles: true,
                   cancelable: true,
                   composed: true,
-                  view: G,
+                  view: viewOf(el),
                   pointerId: -1,
                 }),
               ),
@@ -18194,9 +18228,12 @@ export function installDom(
     // an inert dialog takes no focus (step 1), and where it is modal, what
     // has the focus is blocked by it now, so the focus fixup takes the
     // focus from it, at once, as Chromium has it (WPT's
-    // dialog-focusing-steps-inert)
-    if (el.closest('[inert]')) {
-      if (isModalDialog(el)) {
+    // dialog-focusing-steps-inert). A modal one escapes the `inert` of what
+    // is around it, and only its own makes it inert (HTML 6.3.2, WPT's
+    // inert-with-modal-dialog-003)
+    const modal = isModalDialog(el);
+    if (modal ? el.hasAttribute('inert') : el.closest('[inert]')) {
+      if (modal) {
         const active = focusedIn(document);
         if (active && !el.contains(active)) active.blur();
       }
@@ -21539,6 +21576,44 @@ export function installDom(
     'removeEventListener',
     'dispatchEvent',
   ];
+  /** Whether code starts with a `"use strict"` of its own, which a `with`
+   *  around it would be an error to. */
+  const STRICT_CODE = /^(?:\s|\/\/[^\n]*\n|\/\*[^]*?\*\/)*(["'])use strict\1/;
+  /**
+   * Code run at the top of a frame's window this realm makes, as a script or
+   * an indirect `eval` of a realm of its own would be: its names are the
+   * window's before the page's, and what it declares — a `var`, a function,
+   * a name it only assigns — is the window's, where run in a function it was
+   * that function's and gone. It runs at this realm's global scope, inside a
+   * `with` over the window, and what it left on this global is moved to the
+   * window. Hands back its completion value. Strict code takes no `with`,
+   * and is run by its callers as it was.
+   */
+  const runAtWindow = (win: Any, code: string): Any => {
+    const before = new Set(Object.getOwnPropertyNames(G));
+    const held = '\u0275window';
+    const outer = Object.getOwnPropertyDescriptor(G, held);
+    Object.defineProperty(G, held, {
+      value: win,
+      configurable: true,
+      enumerable: false,
+    });
+    try {
+      // on the line the code starts at, whose errors name its lines
+      return NativeEval(`with (${held}) {${code}\n}`);
+    } finally {
+      if (outer) Object.defineProperty(G, held, outer);
+      else delete G[held];
+      for (const name of Object.getOwnPropertyNames(G)) {
+        if (before.has(name) || name === held) continue;
+        const { value } = Object.getOwnPropertyDescriptor(G, name)!;
+        if (!Reflect.deleteProperty(G, name)) continue;
+        // a `var` whose name the window had was set there, through the
+        // `with`, and left nothing here
+        if (value !== undefined || !(name in win)) win[name] = value;
+      }
+    }
+  };
   /** A script run here with a frame's window and document for the names it
    *  reaches them by, as `__frameScript` runs one, and its completion value
    *  handed back: what a `javascript:` URL in the frame comes to. Undefined
@@ -21931,6 +22006,7 @@ export function installDom(
       value: {
         eval(code: Any): Any {
           if (typeof code !== 'string') return code;
+          if (!STRICT_CODE.test(code)) return runAtWindow(proxy, code);
           // the window's own `eval` under `with` would be this one again:
           // the realm's is bound inside it, which keeps the call direct
           return new NativeFunction(
@@ -22255,6 +22331,10 @@ export function installDom(
         if (!registry) {
           registry = globalRegistry(() => doc);
           registries.set(doc, registry);
+          // and the document's, once its frame is gone and it has no window
+          if (!documentRegistries.has(doc)) {
+            documentRegistries.set(doc, registry);
+          }
         }
         return registry;
       },
@@ -22551,7 +22631,9 @@ export function installDom(
       try {
         global.__message(
           message,
-          location.origin,
+          // the document's, which an `about:blank` window's address and a
+          // sandbox's do not say
+          documentOrigin(),
           from,
           moving,
           named,
@@ -36185,6 +36267,9 @@ export function installDom(
    *  on a form's control holds what the form submits until it is over
    *  (`holdSubmissions`), so its own submission takes the place of one
    *  its listeners made. */
+  const INTERACTIVE_CONTENT =
+    'a[href], audio[controls], button, details, embed, iframe, img[usemap], ' +
+    'input:not([type=hidden i]), label, select, textarea, video[controls]';
   const activated = (target: Any, event: Any): boolean => {
     // inline, with no frame of its own, which would stand between a page's
     // listener and the page's `click()` in an error's stack
@@ -36327,6 +36412,16 @@ export function installDom(
         if (at instanceof HTMLLabelElement) {
           const control = at.control;
           if (!control) continue;
+          // a click on interactive content in the label is that content's,
+          // and the label does nothing (HTML 4.10.4)
+          if (
+            control !== target &&
+            path
+              .slice(0, path.indexOf(at))
+              .some((inner) => inner.matches(INTERACTIVE_CONTENT))
+          ) {
+            continue;
+          }
           if (control !== target && !control.contains(target)) {
             control.click();
             control.focus?.();
@@ -37435,12 +37530,13 @@ export function installDom(
     static parseHTMLUnsafe(html: Any, options: Any = undefined): Any {
       // held to the Trusted Types of the global this function is of, the
       // current global, whoever calls it (whatwg/html#11778)
-      const text = trustedString(
+      const [text, vetted] = vettedHtml(
         html,
-        'TrustedHTML',
+        options,
         'Document parseHTMLUnsafe',
+        false,
       );
-      const json = sanitizerJson(options, false, 'parseHTMLUnsafe');
+      const json = sanitizerJson(vetted, false, 'parseHTMLUnsafe');
       const doc = wrap(
         Number(call('parseDocument', text, json, undefined, true)),
       );
@@ -37585,9 +37681,14 @@ export function installDom(
       const focused = focusedIn(this);
       const seen = focused && retargetTo(focused, this);
       if (seen && seen.getRootNode() === this) return seen;
-      // the body, or the root of a document with none: an SVG document's
-      // `<svg>` (HTML 6.6.6)
-      return this.body ?? this.documentElement;
+      // the body, or the root of an XML document with none: an SVG one's
+      // `<svg>` (HTML 6.6.6). An HTML document with no body yet has null, as
+      // in every engine: a script in its head finds `activeElement` is
+      // `document.body` (WPT's focusing-disconnected-noop)
+      return (
+        this.body ??
+        (this.contentType === 'text/html' ? null : this.documentElement)
+      );
     }
     // the root, or in quirks mode the body where it scrolls nothing of
     // its own, and else nothing (CSSOM View 7)
@@ -43014,6 +43115,12 @@ export function installDom(
     return v.visual;
   };
   const ownViewport = viewportFor(null, () => document, windowTarget);
+  /** The size of a window a page opened until its first rendering update,
+   *  which is none a window has: at 0 by 0, one whose view was yet to be
+   *  laid out had not changed (`openedBlank`). */
+  const NOT_SHOWN: [number, number] = [-1, -1];
+  /** How many frames it has been looked at with no size. */
+  let showingFrames = 0;
   /** The frames' viewports something here watches: a `resize` listener on
    *  its window or its `visualViewport`, a media query list's listener, an
    *  animation frame callback. One nothing watches any more is let go at
@@ -43162,6 +43269,14 @@ export function installDom(
       // at (`resizeWindow`)
       if (v === ownViewport && windowSize) [width, height] = windowSize;
       const was = v.size;
+      // a window just opened, whose view is in and not laid out yet: looked
+      // at again at the next frame, as nothing says when it is, but for one
+      // that stays of no size
+      if (was === NOT_SHOWN && !(width && height) && showingFrames < 60) {
+        showingFrames += 1;
+        renderingOwed = true;
+        return;
+      }
       v.size = [width, height];
       // a frame zoomed is as many CSS pixels as it was, each of more of the
       // display's, and every browser tells a `resize` for it
@@ -43429,8 +43544,10 @@ export function installDom(
     for (const timer of timers.values()) {
       if (timer.page && timer.due < deadline) deadline = timer.due;
     }
-    if (frameCallbacks.size)
+    // the callbacks a frame under way has taken and is still to run too
+    if (frameCallbacks.size || takenFrameCallbacks.get(frameCallbacks)?.size) {
       deadline = Math.min(deadline, now() + IDLE_FRAME_MS);
+    }
     return deadline;
   };
   /** `IdleDeadline` (requestidlecallback, 4): a callback's argument. */
@@ -52052,6 +52169,8 @@ export function installDom(
     'crypto',
     'trustedTypes',
   ];
+  /** Those a page may put its own in place of (`[Replaceable]`). */
+  const WORKER_REPLACEABLE = new Set(['origin', 'performance', 'scheduler']);
   /** What a page's window has that a worker's global does not
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
@@ -58501,10 +58620,16 @@ export function installDom(
       return [0, 0, 0, 0, 0, 0, 0, 1];
     }
     const e = batched ? read![3] : call('edges', el._id);
-    const [pt, pr, pb, pl, bt, br, bb, bl, edgeZoom] =
+    const [pt, pr, pb, pl, ...rest] =
       typeof e === 'string' && e
         ? e.split(',').map(Number)
         : [0, 0, 0, 0, 0, 0, 0, 0, 1];
+    const edgeZoom = rest[4];
+    // the content box is what its classic scrollbars leave (WPT's
+    // resize-observer/scrollbars-2)
+    const [bt, br, bb, bl] = rest
+      .slice(0, 4)
+      .map((width, i) => width + (rest[5 + i] || 0));
     // layout's box is zoomed and the edges a style reads are not: the
     // sizes are the element's own CSS pixels, its zoom taken off
     // (Resize Observer 1, 3.4.1), and the device pixels its zoom's
@@ -62364,11 +62489,13 @@ export function installDom(
     // what hides it until it is found is revealed first (7.4.6.4, step 3)
     if (el) revealAncestors(el);
     if (el?.isConnected) {
-      // an SVG document's scrolls none of those around it, as browsers have
-      // it (svgwg#1219; WPT's embedded-svg-document-fragment)
+      // an SVG document's scrolls none of those around it, nor, in a frame,
+      // the document itself (svgwg#1219; WPT's
+      // embedded-svg-document-fragment-*)
       fragmentKeepsIn = doc.documentElement?.localName === 'svg';
+      const framed = doc !== document || G.parent !== G;
       try {
-        el.scrollIntoView?.();
+        if (!fragmentKeepsIn || !framed) el.scrollIntoView?.();
       } finally {
         fragmentKeepsIn = false;
       }
@@ -62913,6 +63040,25 @@ export function installDom(
     return !!win && str(win.name) === target;
   };
 
+  /** Whether a link's address has a scheme and is no URL, which sends no
+   *  window anywhere (HTML 4.6.4, "follow the hyperlink", "if urlString is
+   *  failure, then return"). A relative one with nothing to resolve it
+   *  against is the host's to read, as it is written. */
+  const goesNowhere = (anchor: Any): boolean => {
+    const written =
+      anchor instanceof SVGAElement
+        ? str((anchor as Any).href.baseVal)
+        : str(anchor.getAttribute('href') ?? '');
+    if (!/^[\0- ]*[a-z][a-z0-9+.-]*:/i.test(written)) return false;
+    const doc = anchor.ownerDocument ?? document;
+    try {
+      encodingParse(written, str(doc.baseURI), doc);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+
   const followLink = (anchor: Any, userInitiated: boolean): boolean => {
     if (!linkHasHref(anchor)) return true;
     // a link in a document no longer fully active, one its frame has
@@ -63007,8 +63153,10 @@ export function installDom(
           target,
           anchor.getAttribute('rel') ?? '',
           userInitiated,
+          linkReferrerPolicy({ sourceElement: anchor }),
         );
       }
+      if (goesNowhere(anchor)) return false;
       const href = address();
       if (keepsPlannedSubmission(anchor, framed.session, href)) return false;
       navigateTo(
@@ -63024,6 +63172,7 @@ export function installDom(
       );
       return false;
     }
+    if (goesNowhere(anchor)) return false;
     const s = sessionOfElement(anchor);
     const href = address();
     const went = navigateTo(s, href, pushOrReplace(s, href, false), {
@@ -65516,12 +65665,14 @@ export function installDom(
     return isGlobalRegistry(now) ? now : null;
   };
   /** An element's registry as adoption leaves it (DOM 4.5, "adopt"): a
-   *  global one made in another document is the effective global one around the
-   *  element now (`effectiveGlobalAround`); a scoped one stays. */
+   *  global one made in another document is the global one of the document it
+   *  is in now, whatever root it is in, or none where that document's is
+   *  none or scoped, which it keeps wherever it goes next (WPT's
+   *  adoption-global-registry); a scoped one stays. */
   const adoptedRegistry = (registry: Any, el: Any): Any => {
-    if (!registry || registryStates.get(registry)?.scoped) return registry;
-    if (documentRegistryOf(el.ownerDocument) === registry) return registry;
-    return effectiveGlobalAround(el);
+    const now = adoptedRootRegistry(registry, el.ownerDocument);
+    if (now !== registry) pinRegistry(el, now);
+    return now;
   };
   const registryOf = (el: Any): Any => {
     const pinned = pinnedRegistryOf(el);
@@ -67869,7 +68020,7 @@ export function installDom(
       bubbles: true,
       cancelable: true,
       composed: true,
-      view: G,
+      view: viewOf(host),
       inputType,
       data,
       dataTransfer: pasted?.transfer ?? null,
@@ -68000,7 +68151,7 @@ export function installDom(
       bubbles: true,
       cancelable: true,
       composed: true,
-      view: G,
+      view: viewOf(field),
       inputType,
       data,
     };
@@ -68090,7 +68241,7 @@ export function installDom(
       bubbles: true,
       cancelable: true,
       composed: true,
-      view: G,
+      view: viewOf(field),
       inputType,
       data: null,
     };
@@ -68758,7 +68909,7 @@ export function installDom(
       bubbles: true,
       cancelable: true,
       composed: true,
-      view: G,
+      view: viewOf(step.host),
       inputType,
       data: null,
     };
@@ -68825,7 +68976,7 @@ export function installDom(
             bubbles: true,
             cancelable: false,
             composed: true,
-            view: G,
+            view: viewOf(host),
             inputType: COMMAND_INPUT_TYPES[name] ?? '',
             data: inputData(name, value),
           }),
@@ -69105,7 +69256,7 @@ export function installDom(
           bubbles: true,
           cancelable: type !== 'dragleave' && type !== 'dragend',
           composed: true,
-          view: G,
+          view: viewOf(target),
           clientX,
           clientY,
           button: 0,
@@ -69228,7 +69379,7 @@ export function installDom(
           bubbles: true,
           cancelable: true,
           composed: true,
-          view: G,
+          view: viewOf(target),
           data: text,
         }),
       ),
@@ -69332,7 +69483,7 @@ export function installDom(
       bubbles: true,
       cancelable: true,
       composed: true,
-      view: G,
+      view: viewOf(field),
       ...typed,
     };
     const told = opEpoch;
@@ -69378,7 +69529,7 @@ export function installDom(
       bubbles: true,
       cancelable: true,
       composed: true,
-      view: G,
+      view: viewOf(field),
       inputType: 'insertReplacementText',
       data: next,
     };
@@ -69537,6 +69688,14 @@ export function installDom(
       view: at?.ownerDocument ? windowOfDocument(at.ownerDocument) : null,
       ...init,
     });
+
+  /** The `view` of an event the user agent tells at a node (UI Events 3.1):
+   *  the window of the document it is in, a frame's where that is a frame's
+   *  document this realm runs. */
+  const viewOf = (at: Any): Any =>
+    at === G || at === document || !(at instanceof Node)
+      ? G
+      : windowOfDocument(at.ownerDocument ?? at);
 
   /** What `screen.orientation.lock()` takes (Screen Orientation, 6). */
   const ORIENTATION_LOCKS = [
@@ -70254,6 +70413,25 @@ export function installDom(
   // the host's too, and what it settles goes in as each chunk is written.
   /** `runScripts` of an `Unsafe` form's options, read first, as Web IDL
    *  reads a dictionary's members in their order. */
+  /** The markup and the options an `…HTMLUnsafe` insertion takes, the
+   *  options vetted first, before the markup or the place (the parser
+   *  options of Trusted Types), and the markup vetted with them. */
+  const vettedHtml = (
+    html: Any,
+    options: Any,
+    sink: string,
+    runs = true,
+  ): [string, Any] => {
+    const vetting = ttOf
+      ? ttOf.parserOptions(options, sink, runs)
+      : { options, vetted: false };
+    return [
+      vetting.vetted
+        ? ttOf.htmlString(html)
+        : trustedString(html, 'TrustedHTML', sink),
+      vetting.options,
+    ];
+  };
   const runScriptsOf = (options: Any): boolean =>
     options !== undefined &&
     options !== null &&
@@ -70376,16 +70554,13 @@ export function installDom(
         {
           [unsafe](this: Any, html: Any, options: Any = undefined): void {
             needs(this, unsafe, arguments.length);
-            // options vetted first, before the markup or the place (the
-            // parser options of Trusted Types), and markup vetted with them
-            const vetting = ttOf
-              ? ttOf.parserOptions(options, `${owner} ${unsafe}`)
-              : { options, vetted: false };
-            const text = vetting.vetted
-              ? ttOf.htmlString(html)
-              : trustedString(html, 'TrustedHTML', `${owner} ${unsafe}`);
-            const run = runScriptsOf(vetting.options);
-            const json = sanitizerJson(vetting.options, false, unsafe);
+            const [text, vetted] = vettedHtml(
+              html,
+              options,
+              `${owner} ${unsafe}`,
+            );
+            const run = runScriptsOf(vetted);
+            const json = sanitizerJson(vetted, false, unsafe);
             const around = this.parentNode ?? this;
             call(
               'insertHtml',
@@ -72683,7 +72858,7 @@ export function installDom(
   /** Whether a message may go where `options` says it is meant for: any
    *  origin, this one, or one written as this one is (HTML 9.4.3). Every
    *  realm a message goes to here is this page's origin's. */
-  function originAllowed(options?: Any, to: string = location.origin): boolean {
+  function originAllowed(options?: Any, to = documentOrigin()): boolean {
     const target =
       options && typeof options === 'object'
         ? (options.targetOrigin ?? '/')
@@ -72720,11 +72895,13 @@ export function installDom(
     giveUp(list);
     if (!allowed) return;
     const source = incumbentWindow ?? G;
+    // the document's own (`deliverInto`)
+    const origin = documentOrigin();
     setTimer(
       () => {
         const ev = deliveredMessage('message', {
           data,
-          origin: location.origin,
+          origin,
           source,
           ports,
         });
@@ -73612,6 +73789,65 @@ export function installDom(
     for (const name of Object.keys(made)) define(name, made[name]);
   };
   placePressure();
+
+  // --- neural networks ------------------------------------------------------------
+  //
+  // `webnn.ts`: `navigator.ml`, over the host's engine (the `ml` op and `__ml`
+  // entry). A secure context's alone, in a window and a worker, and only where
+  // the host has an engine.
+  const WEBNN =
+    call('secureContext') === true
+      ? webnnApi({
+          call: call as Any,
+          entry: (name: string, fn: () => Any) => {
+            navigatorEntries.push([name, fn]);
+          },
+          input: () => input(),
+          DOMException,
+          idlAttributes,
+          idlOperations,
+          allowed: () => call('featureAllowed', 'webnn') === true,
+          isGPUDevice: (value: Any) =>
+            WEBGPU.available &&
+            value instanceof (WEBGPU.classes.GPUDevice as Any),
+          bytesOfBase64,
+          base64OfBytes,
+          collected: (() => {
+            const held = RealFinalizationRegistry
+              ? new RealFinalizationRegistry((fn: () => void) => fn())
+              : null;
+            return (object: object, fn: () => void) =>
+              held?.register(object, fn);
+          })(),
+          operations: webnnOps,
+        })
+      : null;
+  /** `navigator.ml`, on the prototype the navigator has now, and WebNN's
+   *  interfaces (`[SecureContext, Exposed=(Window, Worker)]`). */
+  const placeWebNN = (): void => {
+    if (!WEBNN?.available) return;
+    const proto = Object.getPrototypeOf(navigator);
+    Object.defineProperty(proto, 'ml', {
+      get: Object.getOwnPropertyDescriptor(
+        {
+          get ml(): Any {
+            if (this !== (navigator as Any) && !NAVIGATOR_DOCS.has(this)) {
+              throw new TypeError('Illegal invocation');
+            }
+            return WEBNN.ml;
+          },
+        },
+        'ml',
+      )!.get,
+      set: undefined,
+      enumerable: true,
+      configurable: true,
+    });
+    for (const [name, value] of Object.entries(WEBNN.interfaces)) {
+      define(name, value);
+    }
+  };
+  placeWebNN();
 
   // --- credentials ----------------------------------------------------------------
   //
@@ -75154,14 +75390,17 @@ export function installDom(
   /** Whether each script running under this one muted (`namesUnheard`). */
   const outerMuted: boolean[] = [];
   entry('__exec', () => {
-    const [script, nested, muted] = input();
+    const [script, nested, muted, url, line, column] = input();
     if (nested) {
+      outerFrom.push(runningFrom);
       outerScripts.push(document._current);
       outerMuted.push(namesUnheard);
     } else {
+      outerFrom.length = 0;
       outerScripts.length = 0;
       outerMuted.length = 0;
     }
+    runningFrom = muted ? null : ['', str(url), String(line), String(column)];
     // a script whose root is a shadow root, as it runs, is no document's
     // `currentScript` (HTML 4.12.1.1, "execute the script element"), and one
     // taken out of its shadow tree before it ran is
@@ -75173,6 +75412,7 @@ export function installDom(
   });
   entry('__ran', () => {
     document._current = outerScripts.length ? outerScripts.pop() : null;
+    runningFrom = outerFrom.pop() ?? null;
     namesUnheard = outerMuted.pop() ?? false;
     if (!outerScripts.length && notifyAfterScript) {
       notifyAfterScript = false;
@@ -75779,7 +76019,7 @@ export function installDom(
               bubbles: true,
               cancelable: true,
               composed: true,
-              view: G,
+              view: viewOf(target),
               detail: e.detail ?? 1,
               clientX,
               clientY,
@@ -75843,7 +76083,7 @@ export function installDom(
               bubbles: true,
               cancelable: cancelableOnWay(target, 'wheel'),
               composed: true,
-              view: G,
+              view: viewOf(target),
               clientX: (e.x ?? 0) - v.scrollX,
               clientY: (e.y ?? 0) - v.scrollY,
               deltaX: e.deltaX ?? 0,
@@ -75865,7 +76105,7 @@ export function installDom(
               bubbles: true,
               cancelable: true,
               composed: true,
-              view: G,
+              view: viewOf(target),
               clientX: Math.floor((e.x ?? 0) - v.scrollX),
               clientY: Math.floor((e.y ?? 0) - v.scrollY),
               screenX: e.screenX,
@@ -75891,7 +76131,7 @@ export function installDom(
           bubbles: true,
           cancelable: true,
           composed: true,
-          view: G,
+          view: viewOf(target),
           key,
           code,
           location: keyLocationOf(code),
@@ -75964,10 +76204,13 @@ export function installDom(
       case 'dragleave':
       case 'drop':
       case 'dragend': {
+        // the move that made the press a drag comes before it, as in every
+        // engine, and with it a capture the press asked for
+        if (e.type === 'dragstart') POINTERS.dragStarts(e, target, mods);
         const go = dragEvent(e.type, target, e, mods);
         // the pointer is the drag's from here, and no release of it will be
         // told (Pointer Events 3, 5.1.2)
-        if (e.type === 'dragstart' && go) POINTERS.dragged(target);
+        if (e.type === 'dragstart' && go) POINTERS.dragged(e, target, mods);
         return go;
       }
       case 'input': {
@@ -75979,7 +76222,7 @@ export function installDom(
             new InputEvent('input', {
               bubbles: true,
               composed: true,
-              view: G,
+              view: viewOf(target),
               inputType: typed?.inputType ?? '',
               data: typed?.data ?? null,
             }),
@@ -76000,7 +76243,7 @@ export function installDom(
                 bubbles: true,
                 cancelable: false,
                 composed: true,
-                view: G,
+                view: viewOf(target),
                 inputType: 'insertCompositionText',
                 data,
                 isComposing: true,
@@ -76018,7 +76261,7 @@ export function installDom(
               bubbles: true,
               cancelable: e.type === 'compositionstart',
               composed: true,
-              view: G,
+              view: viewOf(target),
               data,
             }),
           ),
@@ -76687,6 +76930,7 @@ export function installDom(
         for (const name of SENSORS.names) delete G[name];
       } else placeSensors();
       placePressure(service);
+      placeWebNN();
       placeCredentials();
       placePayment();
       placeSpeech();
@@ -76960,10 +77204,40 @@ export function installDom(
     // is its prototype's: only the members of an interface that is `[Global]`,
     // as a worker's own is and this one is not, are the global object's own
     // (Web IDL 3.7.6 and 3.7.7; WPT's fetch-on-the-right-interface)
+    // a `[Replaceable]` one with a setter that puts what it is set to on the
+    // global (Web IDL 3.7.6): V8 takes a strict script's write to a value
+    // the global only inherits for one to a name that is not defined
+    const replaceableOf = (key: string, value: Any): PropertyDescriptor => {
+      const made = Object.getOwnPropertyDescriptor(
+        {
+          get [key]() {
+            return value;
+          },
+          set [key](to: Any) {
+            Object.defineProperty(G, key, {
+              value: to,
+              writable: true,
+              enumerable: true,
+              configurable: true,
+            });
+          },
+        },
+        key,
+      )!;
+      markNative(made.get);
+      markNative(made.set);
+      return made;
+    };
     for (const key of WORKER_SCOPE_MEMBERS) {
       const d = Object.getOwnPropertyDescriptor(G, key);
       if (!d || !d.configurable) continue;
-      Object.defineProperty(WorkerGlobalScope.prototype, key, d);
+      Object.defineProperty(
+        WorkerGlobalScope.prototype,
+        key,
+        'value' in d && WORKER_REPLACEABLE.has(key)
+          ? replaceableOf(key, d.value)
+          : d,
+      );
       delete (G as Any)[key];
     }
     // which the host's entries are told by (`DomHost.clockFrom`)
@@ -77631,6 +77905,12 @@ export function installDom(
     const target = frame && keptFromLast(frame, Number(far));
     if (!jointOn || !target) return false;
     jointStep = stepIn(forgottenEntries.get(frame)!, target);
+    // another document's stands for the entry where this realm runs it, as
+    // one this realm takes the frame to does (`applyStep`): told nothing, it
+    // was a push after them all
+    if (call('frameStepsAway', frame._id, Number(far))) {
+      apartTraversals.set(frame, target);
+    }
     return true;
   });
   // the focus came to a document's frame or left it (`DomHost.focusCameTo`):
@@ -77863,6 +78143,14 @@ export function installDom(
           ...(foreign && { origin: 'null' }),
           step: jointStep,
         });
+      } else if (how === 'replace' && left[s.index]) {
+        // under its key and its step, at the address that took its place
+        left[s.index] = {
+          ...sessionEntry(went, left[s.index].key, -1),
+          other: true,
+          ...(foreign && { origin: 'null' }),
+          step: left[s.index].step,
+        };
       }
       forgottenEntries.set(frame, left);
     }
@@ -77881,21 +78169,62 @@ export function installDom(
   entry('__forgetFrameWindow', () => {
     // and the address it went to, which only a step back to that document's
     // entry reads, to load it again: no API shows another origin's entry
-    const [id, went] = input();
+    const [id, went, from] = input();
     const frame = wrap(id);
     if (!frame) return false;
     const last = frameApart(frame, str(went ?? ''), true);
     frameLocations.delete(frame);
     // gone on to another origin since what this realm asked: where that was
     // a push, its step is one the tree has and no session here does
+    // — with the entry it is of, or a step back from there found the frame
+    // where it was already and moved nothing
     if (jointOn && !last && frameArrivals.get(frame) === 'push') {
-      jointPush(null, null, true);
-      jointFrames = true;
-      unseenSteps.set(frame, [...(unseenSteps.get(frame) ?? []), jointStep]);
+      frameGone(frame, str(went ?? ''), str(from ?? ''), false);
     }
     frameArrivals.delete(frame);
     return true;
   });
+  /** A frame this realm keeps no session of went on to `url` by a push, from
+   *  `from`: a step of the joint history, and the entry of it kept apart,
+   *  after the one the frame showed where this realm has none of its yet,
+   *  which is what a step back to before the push finds to load
+   *  (`applyStep`). */
+  const frameGone = (
+    frame: Any,
+    url: string,
+    from: string,
+    nested: boolean,
+  ): void => {
+    const left = forgottenEntries.get(frame) ?? [];
+    const leftStep = unseenSteps.get(frame)?.at(-1) ?? childStartStep(frame);
+    const shown =
+      !left.length && from
+        ? [
+            {
+              ...sessionEntry(from, undefined, -1),
+              other: true,
+              api: null,
+              step: leftStep,
+            },
+          ]
+        : left;
+    jointPush(null, null, true);
+    jointFrames = true;
+    unseenSteps.set(frame, [...(unseenSteps.get(frame) ?? []), jointStep]);
+    // and an entry of another document's, as one the frame left for another
+    // origin's is (`forgottenEntries`): what a session this realm keeps for
+    // the frame later starts with, the step and the address with it
+    forgottenEntries.set(frame, [
+      ...shown,
+      {
+        ...sessionEntry(url, undefined, -1),
+        other: true,
+        api: null,
+        step: jointStep,
+        ...(nested && { nested: true }),
+      },
+    ]);
+  };
   // A frame whose document runs in a realm of its own pushed an entry
   // (`DomHost.frameStepped`): a step of the joint history that no session
   // here keeps, the frame's, which `history.length` counts and a later push
@@ -77925,43 +78254,15 @@ export function installDom(
       call('frameStepped', str(kind), str(url), true);
       return true;
     }
+    // it goes on from wherever a step was taking it
+    apartTraversals.delete(frame);
     // a replace takes the place of the frame's last entry here, and is no
     // step; the next document this realm keeps a session for takes it
     if (kind === 'replace') {
       selfArrivals.set(frame, 'replace');
       return true;
     }
-    // the entry the frame shows now, where this realm has none of its yet:
-    // what a step back to before this push finds to load (`applyStep`)
-    const left = forgottenEntries.get(frame) ?? [];
-    const leftStep = unseenSteps.get(frame)?.at(-1) ?? childStartStep(frame);
-    const shown =
-      !left.length && str(from)
-        ? [
-            {
-              ...sessionEntry(str(from), undefined, -1),
-              other: true,
-              api: null,
-              step: leftStep,
-            },
-          ]
-        : left;
-    jointPush(null, null, true);
-    jointFrames = true;
-    unseenSteps.set(frame, [...(unseenSteps.get(frame) ?? []), jointStep]);
-    // and an entry of another document's, as one the frame left for another
-    // origin's is (`forgottenEntries`): what a session this realm keeps for
-    // the frame later starts with, the step and the address with it
-    forgottenEntries.set(frame, [
-      ...shown,
-      {
-        ...sessionEntry(str(url), undefined, -1),
-        other: true,
-        api: null,
-        step: jointStep,
-        ...(nested && { nested: true }),
-      },
-    ]);
+    frameGone(frame, str(url), str(from), !!nested);
     if (kind === 'away') selfArrivals.set(frame, 'push');
     return true;
   });
@@ -77984,8 +78285,11 @@ export function installDom(
     if (s.ctx.disabled?.() || entryOrigin(currentOf(s)) === 'null') return '';
     const how = made.slot?.pending ?? 'push';
     if (how !== 'push' && how !== 'replace') return '';
+    // a push drops the entries ahead, and a replace leaves them
+    const kept = how === 'push' ? s.entries.slice(0, s.index + 1) : s.entries;
     return JSON.stringify({
-      entries: s.entries.slice(0, s.index + 1).map((e) => ({
+      index: s.index,
+      entries: kept.map((e) => ({
         url: e.url,
         key: e.key,
         id: e.id,
@@ -78027,16 +78331,17 @@ export function installDom(
 
   // a script of a frame's document, the page's own origin's: run here, in
   // the page's realm, with the frame's window and document for the names a
-  // script reaches them by — a frame has no realm of its own here, so what
-  // it declares is its function's and not a window's (`_frameScripts`) —
-  // and the window's own methods a script calls by name, which answer for
-  // the frame's viewport and not the page's
+  // script reaches them by (`_frameScripts`), and what it declares the
+  // window's (`runAtWindow`). A strict one is a function's, with the window's
+  // own methods a script calls by name, which answer for the frame's
+  // viewport and not the page's, and what it declares is that function's
   entry('__frameScript', () => {
     const [id, given, url, scoped] = input();
     // a script of a document a script opened and wrote, whose names reach
     // what that document's own scripts set on its window first
     // (`DomHost._frameRun`): a testlib loaded in the frame defines `log`
     // there, which the frame's next script calls by name
+    const strict = STRICT_CODE.test(given);
     const code = scoped ? `with (window) {\n${given}\n}` : given;
     const doc = wrap(id);
     if (!doc) return false;
@@ -78047,6 +78352,13 @@ export function installDom(
     entryFrameDocument = doc;
     FRAME_SCRIPTED.add(doc);
     try {
+      if (!strict) {
+        runAtWindow(
+          win,
+          `${given}\n//# sourceURL=${String(url).replace(/\s/g, '%20')}`,
+        );
+        return true;
+      }
       new NativeFunction(
         'window',
         'self',
@@ -78193,6 +78505,14 @@ export function installDom(
       cspOf?.queueReport(type, url, body),
     openInFrame,
     openHere,
+    // a window has no size until it is shown, so its first rendering update
+    // finds a viewport of another and tells its `resize` (CSSOM View 13.1),
+    // as every engine tells a window a page opens
+    openedBlank: () => {
+      ownViewport.size = NOT_SHOWN;
+      renderingOwed = true;
+      wantFrame();
+    },
     unloading: () => !!document._unloaded || document._unloadCounter > 0,
     windowTarget,
     windowName: () => windowName,
@@ -78201,6 +78521,8 @@ export function installDom(
     },
     encodingParse,
   });
+  // made by the windows, after what a frame's window shares was taken
+  realmGlobals.push(['BarProp', G.BarProp]);
   // a frame of this page's runs in its own realm: its window here is that
   // realm's global from now on
   entry('__linkFrame', () => {

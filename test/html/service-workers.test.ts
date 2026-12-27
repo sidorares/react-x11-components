@@ -172,7 +172,10 @@ async function show(
     },
     logs,
     async text(id, ready = (text) => text !== '') {
-      const until = Date.now() + 15000;
+      // from the last it was seen to change: a page that writes as it goes is
+      // given up on once it stops
+      let until = Date.now() + 15000;
+      let last = '';
       for (;;) {
         await act(async () => {
           await new Promise((go) => setTimeout(go, 10));
@@ -180,6 +183,10 @@ async function show(
         const el = byId(shownHandle.document, id);
         const text = el ? textOf(el) : '';
         if (ready(text)) return text;
+        if (text !== last) {
+          last = text;
+          until = Date.now() + 15000;
+        }
         assert.ok(
           Date.now() < until,
           `#${id} read '${text}'\n${logs.join('\n')}`,
@@ -733,7 +740,12 @@ test("a worker's own script is its page's request and the worker's to be, runs f
       '/in/said': ['text/plain', 'network'],
       '/in/page': `<!doctype html><p id="out"></p><script>
         var sw = navigator.serviceWorker;
-        var told = [];
+        // written as it goes, so the test's wait is for the next worker and
+        // not for all six, each a thread to start on a busy machine
+        var told = { said: [], push: function () {
+          this.said.push.apply(this.said, arguments);
+          document.getElementById('out').textContent = this.said.join(' ');
+        } };
         var heard = function (post) {
           return new Promise(function (go) {
             sw.addEventListener('message', function (e) { go(e.data); }, { once: true });
@@ -782,8 +794,7 @@ test("a worker's own script is its page's request and the worker's to be, runs f
           told.push(said);
           return first(new Worker('/in/opaque.js'));
         }).then(function (said) {
-          told.push(said);
-          document.getElementById('out').textContent = told.join(' ');
+          told.push(said, 'done');
         });
       </script>`,
     },
@@ -794,8 +805,8 @@ test("a worker's own script is its page's request and the worker's to be, runs f
   const network = new HtmlNetwork({ serviceWorkers: keeper });
   const page = await show(site.url('/in/page'), network, keeper);
   assert.equal(
-    await page.text('out'),
-    'network intercepted made true true error error error',
+    await page.text('out', (text) => text.endsWith('done')),
+    'network intercepted made true true error error error done',
     page.logs.join('\n'),
   );
 });
@@ -1747,6 +1758,43 @@ test("a worker's scripts are fetched as Service Workers 1 has them: past the HTT
     await after.text('out'),
     'two data moved first InvalidStateError',
     after.logs.join('\n'),
+  );
+});
+
+test("what a service worker imports through a redirect to another origin throws it a NetworkError, and nothing of the script's", async (t) => {
+  // HTML 8.1.4.6, a script's muted errors (WPT's importScripts/catch.sub.any
+  // in a service worker): whose it is, is where it landed
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': ANSWERED,
+      '/sw.js': [
+        'text/javascript',
+        `var said = [];
+         ['/moved.js', '/own.js'].forEach(function (url) {
+           try { importScripts(url); } catch (e) { said.push(e.name + ' ' + /secret/.test(e.message)); }
+         });
+         self.onfetch = function (e) {
+           if (new URL(e.request.url).pathname === '/made') e.respondWith(new Response(said.join(', ')));
+         };`,
+      ],
+      '/far.js': 'secret.of.another.origin;',
+      '/own.js': ['redirect', '/far.js'],
+    },
+    t,
+  );
+  site.pages.set('/moved.js', [
+    'redirect',
+    site.url('/far.js').replace('localhost', '127.0.0.1'),
+  ]);
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'NetworkError false, ReferenceError true',
+    page.logs.join('\n'),
   );
 });
 

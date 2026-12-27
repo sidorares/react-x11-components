@@ -7417,6 +7417,12 @@ export class Cascade {
     return this._pseudoRules('focusSensitive');
   }
 
+  /** Whether a rule for an element is under `@container`: a layout may
+   *  have one styled again in the update it is in. */
+  get queriesContainers(): boolean {
+    return this._index.containerSensitive;
+  }
+
   /** …and which are under `@container`, for a scroll that turns a
    *  scroll-state query's answer (`HtmlViewNode._askScrollStates`). */
   get containerPseudo(): 0 | 1 | 2 {
