@@ -6845,7 +6845,13 @@ the styles and for this walk alike.
 **An underline leaves out the glyphs it crosses, glyph by glyph**
 (`text-decoration-skip-ink`, `inkGapsOf` in `paint.ts`, the `InkGaps`
 `paintRunRules` takes). `auto` is the initial value, so every underlined
-link on a page goes this way. Four things are load-bearing. **A glyph's ink
+link on a page goes this way. Five things are load-bearing. **Ink that
+reaches less than half a pixel into the rule is drawn through**
+(`INK_INTO`), as Blink draws it: a round letter dips a little under the
+baseline, and once a baseline is a whole pixel a dotted rule on it was
+broken under every C and S. A dotted or dashed stroke an odd number of
+pixels wide starts half a pixel higher, and is looked at from its top row.
+**A glyph's ink
 across the rule's band is worked out once** (`glyphInk`): from its outline,
 for each contour the extent across of its edges inside the band, kept by
 face, size, glyph and the band's place on the glyph to a quarter of a

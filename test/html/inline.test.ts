@@ -1750,7 +1750,7 @@ metric(
     const fonts = (result.app as unknown as { fonts: FontsLike }).fonts;
     const face = fonts
       .match('sans-serif', { size: 13, weight: 400, style: 'normal' })
-      .metrics(13);
+      .metrics(13, true);
     const [plain] = linesOf(el, 'plain');
     const want =
       face.ascent + Math.floor((18 - face.ascent - face.descent) / 2 + 1e-6);
@@ -2127,8 +2127,8 @@ metric(
       match: (family, style) => {
         const face = engine.match(family, style);
         const bare = Object.create(face) as typeof face;
-        bare.metrics = (size: number) => {
-          const { lineHeight, lineGap, ...rest } = face.metrics(size);
+        bare.metrics = (size: number, whole?: boolean) => {
+          const { lineHeight, lineGap, ...rest } = face.metrics(size, whole);
           void lineHeight;
           return gap ? { ...rest, [gap]: lineGap } : rest;
         };

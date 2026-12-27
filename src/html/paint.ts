@@ -26016,9 +26016,9 @@ function paintTextRules(
   // moved is that much further down the glyphs than its line says
   const gapsAt = (drop: number): InkGaps | undefined =>
     rules === 'under'
-      ? (top, thickness, first, last) =>
+      ? (top, thickness, first, last, style) =>
           skipsInk(textBoxIn(text, first.start, last.end) ?? paragraph)
-            ? inkGapsOf(natural, top + drop, thickness)
+            ? inkGapsOf(natural, top + drop, thickness, style)
             : null
       : undefined;
   for (const whole of [natural, trailOf(text, natural)]) {
@@ -26109,6 +26109,9 @@ function textBoxIn(text: LineText, from: number, to: number): Box | null {
 const INK_CLEARANCE = 1;
 const INK_CLEARANCE_MAX = 13;
 
+/** How far into a rule ink reaches before it is left out, in pixels. */
+const INK_INTO = 0.5;
+
 /** What each line's underline leaves out, by the band it crosses: kept
  *  for the line's life, so a repaint asks the engine nothing again. */
 const INK_GAPS = new WeakMap<object, Map<string, readonly number[] | null>>();
@@ -26129,13 +26132,21 @@ function inkGapsOf(
   line: InkLine,
   top: number,
   thickness: number,
+  style?: TextRun['underlineStyle'],
 ): readonly number[] | null {
   let kept = INK_GAPS.get(line);
-  const key = `${top} ${thickness}`;
+  // ink that reaches less than half a pixel into a rule is drawn through, as
+  // Blink draws it: a round letter dips a little under the baseline, and a
+  // dotted rule on it would be broken at each. A stroke an odd number of
+  // pixels wide starts half a pixel above the rows it fills, and so is
+  // looked at from their top
+  const stroked = style === 'dotted' || style === 'dashed';
+  const into = stroked && thickness % 2 === 1 ? 0 : INK_INTO;
+  const key = `${top} ${thickness} ${into}`;
   const known = kept?.get(key);
   if (known !== undefined) return known;
   if (!kept) INK_GAPS.set(line, (kept = new Map()));
-  const gaps = lineGaps(line, top, thickness) ?? null;
+  const gaps = lineGaps(line, top, thickness, into) ?? null;
   kept.set(key, gaps);
   return gaps;
 }
@@ -26183,6 +26194,7 @@ function lineGaps(
   line: InkLine,
   top: number,
   thickness: number,
+  into: number,
 ): readonly number[] | null | undefined {
   const runs: GlyphRun[] = [];
   for (const r of line.runs) {
@@ -26201,7 +26213,13 @@ function lineGaps(
       const gx = pen + g.dx;
       const gy = line.baseline - g.dy;
       pen += g.ax;
-      const ink = glyphInk(run.font, run.size, g.id, y0 - gy, thickness);
+      const ink = glyphInk(
+        run.font,
+        run.size,
+        g.id,
+        y0 + into - gy,
+        thickness - into,
+      );
       for (let i = 0; i < ink.length; i += 2) {
         spans.push(gx + ink[i] - clear, gx + ink[i + 1] + clear);
       }
@@ -26632,10 +26650,10 @@ function paintHighlightRules(
         const natural = text.layout.lines[text.layoutLine];
         const gaps: InkGaps | undefined =
           rules === 'under' && natural
-            ? (top, thickness, first, last) => {
+            ? (top, thickness, first, last, style) => {
                 const box = textBoxIn(text, first.start, last.end);
                 return !box || skipsInk(box)
-                  ? inkGapsOf(natural, top, thickness)
+                  ? inkGapsOf(natural, top, thickness, style)
                   : null;
               }
             : undefined;
