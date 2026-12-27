@@ -571,7 +571,7 @@ test('a frame sent to what is saved and not shown, an attachment or a type of no
       "  var f = document.createElement('iframe'); f.src = name;" +
       "  f.onload = function () { console.log('loaded:' + name) };" +
       '  document.body.appendChild(f); });' +
-      "setTimeout(function () { console.log('entries:' + performance.getEntriesByType('resource').map(function (e) { return e.name.split('/').pop() }).join()) }, 300);" +
+      "setInterval(function () { console.log('entries:' + performance.getEntriesByType('resource').map(function (e) { return e.name.split('/').pop() }).join()) }, 20);" +
       '</script>',
     (url) => ({
       ...ok(
@@ -593,11 +593,17 @@ test('a frame sent to what is saved and not shown, an attachment or a type of no
         void saved.push(request.url.split('/').pop()!),
     },
   );
-  assert.equal(
-    await doc.until((l) => l.includes('entries:')),
-    'loaded:page.html entries:page.html',
-  );
+  // both saved and the page's own in, and the page has looked a few times more
+  const looks = (l: string) => l.split('entries:').length;
+  let from = 0;
+  const said = await doc.until((l) => {
+    if (!l.includes('loaded:') || saved.length < 2) return false;
+    from ||= looks(l);
+    return looks(l) > from + 3;
+  });
   assert.deepEqual(saved.sort(), ['file.bin', 'notes.txt']);
+  assert.deepEqual(said.match(/loaded:\S+/g), ['loaded:page.html']);
+  assert.equal(said.split(' ').pop(), 'entries:page.html');
 });
 
 test('a frame taken out while its document is on its way holds its container’s load no more', async () => {
