@@ -1058,6 +1058,65 @@ Promise.all([register('/reports.js', '/a/'), register('/throws.js', '/b/')])
   assert.equal(await page.text('out'), '/a/ TypeError');
 });
 
+test('a module worker whose script throws is not registered, nor one that waits at a top-level await', async (t) => {
+  // WPT's registration-script-module and update-registration-with-type
+  const module = (code: string): [string, string] => ['text/javascript', code];
+  const site = await serve(
+    {
+      '/page': `<!doctype html><p id="out"></p><script>
+Promise.all(['fine', 'throws', 'undefined', 'waits'].map(function (name) {
+  return navigator.serviceWorker
+    .register('/' + name + '.js', { scope: '/' + name + '/', type: 'module' })
+    .then(function () { return name; }, function (e) { return e.name; });
+})).then(function (said) {
+  document.getElementById('out').textContent = said.join(' ');
+});
+</script>`,
+      '/fine.js': module('self.x = 1;'),
+      '/throws.js': module(`throw new Error('the script');`),
+      '/undefined.js': module('foo.bar;'),
+      '/waits.js': module('await Promise.resolve(1);'),
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/page'), network, keeper);
+  // only a runtime that tells a module's top-level await is held to it
+  const { SourceTextModule } = (await import('node:vm')) as unknown as {
+    SourceTextModule: { prototype: object };
+  };
+  const tells = 'hasAsyncGraph' in SourceTextModule.prototype;
+  assert.equal(
+    await page.text('out'),
+    `fine TypeError TypeError ${tells ? 'TypeError' : 'waits'}`,
+  );
+});
+
+test('a sandboxed srcdoc frame of no origin has navigator.serviceWorker, and no controller', async (t) => {
+  // WPT's srcdoc-iframe: its address read about:srcdoc, and it had none
+  const site = await serve(
+    {
+      '/page': `<!doctype html><p id="out"></p><script>
+onmessage = function (e) { document.getElementById('out').textContent = e.data; };
+var frame = document.createElement('iframe');
+frame.sandbox = 'allow-scripts';
+frame.srcdoc = "<script>var said;" +
+  "try { said = navigator.serviceWorker.controller ? 'one' : 'none'; }" +
+  "catch (e) { said = e.name; } parent.postMessage(said, '*');<" + "/script>";
+document.body.append(frame);
+</script>`,
+    },
+    t,
+  );
+  const page = await show(
+    site.url('/page'),
+    new HtmlNetwork({}),
+    new HtmlServiceWorkers(),
+  );
+  assert.equal(await page.text('out'), 'none');
+});
+
 test("a worker is held to the Content Security Policy its script's response said, which its registry keeps and starts it with", async (t) => {
   const site = await serve(
     {

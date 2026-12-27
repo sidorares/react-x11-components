@@ -113,7 +113,7 @@ import type { ControlRect } from './controls.js';
 import type { ElementScroll } from './layout/scroll.js';
 import type { FieldSelection, FormSubmission, SubmittedEntry } from './form.js';
 import type { HtmlFile, HtmlPickFiles } from './files.js';
-import { madeUpByCore, useForms } from './widgets.js';
+import { CLICK_SLOP, madeUpByCore, useForms } from './widgets.js';
 import { useVideos } from './videos.js';
 import { useSounds } from './sounds.js';
 import type { MediaState } from './media.js';
@@ -2792,7 +2792,13 @@ function documentInteraction(
       // and core's, where a widget or a stop of it still has it: its blur
       // finds nothing holding the element, and tells nothing
       const node = focusedNode(view.current);
-      if (node && owner(node) === el) node.blur();
+      if (node && owner(node) === el) {
+        node.blur();
+        // and the document keeps the keys, as after a `blur()`: Tab goes on
+        // from where the element stood, where core's own started again at
+        // the window's first stop
+        now?.stops.hold();
+      }
     },
     blur: () => {
       const now = live.current;
@@ -2933,6 +2939,9 @@ function useDocumentEvents(
    *  starts again with a button (UI Events 3.5). */
   const countFrom = React.useRef(0);
   const lastButton = React.useRef(0);
+  /** Where the last press was, while the pointer has stayed there: a press
+   *  dragged away was no click, and the next is a first one. */
+  const stayedAt = React.useRef<{ x: number; y: number } | null>(null);
   /** The keys down, which a press of one again is the repeat of. */
   const keysDown = React.useRef(new Set<number>());
   /** Whether the press was on a scroll container's bar: no click, no
@@ -3266,15 +3275,18 @@ function useDocumentEvents(
       // of a held Space as it activates the control (its
       // `synthesizeClick`), which leaves the key's `:active` as it is
       if (!keyActive.current) node?.setActive(target);
+      if (ev.button !== lastButton.current || !stayedAt.current) {
+        countFrom.current = ev.detail - 1;
+      } else if (ev.detail === 1) countFrom.current = 0;
+      lastButton.current = ev.button;
+      stayedAt.current = { x: ev.x, y: ev.y };
+      if (node) node.pressesBefore = countFrom.current;
       if (!onDomEvent) return;
       if (!target) return;
       pressed.current = target;
       pressPoint.current =
         ev.target === (node as unknown) ? { x: ev.x, y: ev.y } : null;
       pressedBy.current.set(ev.button, target);
-      if (ev.button !== lastButton.current) countFrom.current = ev.detail - 1;
-      else if (ev.detail === 1) countFrom.current = 0;
-      lastButton.current = ev.button;
       // a press on what the document draws holds the pointer until its
       // release, wherever that is: a stroke dragged off the window ends
       if (ev.target === (node as unknown)) ev.capturePointer?.();
@@ -3291,7 +3303,11 @@ function useDocumentEvents(
         ev.button === 1 &&
         !finger.current &&
         ev.target === (node as unknown) &&
-        node?.startsSelectionAt(ev.x, ev.y) &&
+        node?.startsSelectionAt(
+          ev.x,
+          ev.y,
+          ev.detail - countFrom.current > 1,
+        ) &&
         !fire('selectstart', target, modifiersOf(ev))
       ) {
         node.selectsNothing();
@@ -3370,6 +3386,10 @@ function useDocumentEvents(
     onCompositionEndCapture: composition('compositionend'),
     onMouseMoveCapture: (ev: X11MouseEvent<DrawnNode>) => {
       const node = view.current;
+      const stayed = stayedAt.current;
+      if (stayed && Math.hypot(ev.x - stayed.x, ev.y - stayed.y) > CLICK_SLOP) {
+        stayedAt.current = null;
+      }
       if (finger.current && fingerMoved(ev)) return;
       node?.notePointer(ev.x, ev.y);
       // over what the document draws, `:hover` moves before the page hears

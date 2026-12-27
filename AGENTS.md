@@ -6097,6 +6097,25 @@ copied from another realm is not the object handed in**, so `getRangeAt(0)`
 answers this realm's copy, where a browser, whose nodes are one object
 whatever realm reads them, answers the same range.
 
+**A double click's word and a triple click's paragraph are `<Html>`'s, not
+core's** (`_pressSelects`, `_dragSelects`, `src/html/text-units.ts`). Core
+takes letters up to white space, and a whole element for a paragraph, and a
+document's text runs one block's straight on into the next one's: its double
+click on a paragraph's last word took the next one's first as well, and its
+triple click the whole document. So core is told of one press, which begins
+its drag, and the unit is set over it, and a drag from it is `<Html>`'s own.
+Four things are load-bearing. **A place in the text says whether it is a
+block's end** (`TextPlace.end`), since the next block's start is the same
+unit, **and which character the point is on** (`on`), which the nearest
+boundary does not: on the right half of a word's last letter that is the mark
+after it. **A press leaves the page a caret** (`_pressCaret`, a DOM point,
+since the text may change before the page reads it), which `selectionKey`
+says and no paint does, so the press asks the page itself (`onPaint`). **A
+word a caret moves by is the same word** (`wordStep`): anything new that finds
+a word asks `text-units.ts`. And **a press counts from the first at its place
+this document heard, that was not dragged away** (`pressesBefore`), as the
+page's `detail` does.
+
 **`Selection.modify` by a line walks the lines the boxes hold, and a point is
 told which line it is on** (`lineAt`, `lineStep`, in `node.ts`). Two blocks'
 texts meet at one unit of the document's text, with nothing between them,
@@ -9483,6 +9502,10 @@ scroll at a document's load does not yet.
 - **What a thread is told it hears as a task, and a thread keeps no process
   alive.** `PageWorkers`' `background` unrefs a service worker's thread: it has no
   page to answer for it, and held the process 30 seconds past its last client.
+- **A module the map has still runs only where its script may** (`_scriptFrom`'s
+  `mapped`): the policies are asked of the script that names it, a preload's
+  being another request, and one that names an `integrity` the body was not
+  held to has its own fetch, since a policy may have let it through by it.
 - **Whether a worker started is its script's end to say, and its thread's**
   (`started`, `_threadGone`), never an error it reported: one whose queued
   microtask threw as its script ran is registered in every engine, where any
@@ -10775,6 +10798,12 @@ UA sheet names it for. And one is not Chrome's: on a Mac Chrome answers
 WebKit. **Anything new that sets `fontFamily` sets `fontFamilyText` too**, or
 a page reads the list before it.
 
+**The registered faces are the app's, and each document's policies are its
+own** (`WebFonts.refuses`): a face another document loaded is ready at once
+only where this one's `font-src` lets its files through, and is else asked for
+again, to be refused and told of. **Anything new that takes a face from the
+registry asks `_refused` first**, in `setFaces` as in `_load`.
+
 **A family's name is read in one place** (`readFamilyName`, `css/parse.ts`),
 whoever asks: a `font-family`, a `font`, a drawing's, a `@font-face`'s and
 `getComputedStyle`. What it takes and refuses is Chrome's, read back from that
@@ -11662,6 +11691,15 @@ tells it the image's `<svg>` is `:root` (the cascade's own `:root` is
 `styleFor`, as an inline root has them from its box. So `svg.ts` imports
 the cascade, and the cascade must not import `svg.ts` back — which is why
 `svgSizeHint` lives in `cascade.ts`.
+
+**A property of a drawing's text is one `SvgView` reads, and reaches it by
+three ways** (`text-anchor`, `dominant-baseline`, `letter-spacing` and their
+kin in `shapes.ts`): a rule, which only a property in `PROPS` gives; the page
+around the drawing, for those its box inherits (`textInherited`, and
+`ROOT_BOX_PROPS` so the root takes no rule of them twice); and a `style`,
+which `SvgView` reads itself but for a `font`, whose shorthand has the element
+resolved (`INLINE_FONT`). What measures text reads each through
+`styledProperty`, or a label is measured where it is not drawn.
 
 **A rule by type alone reaches a drawing's element only where its type is in
 `SHAPE_TAGS`** (`css/shapes.ts`), which files a bare `feFlood { … }` or
