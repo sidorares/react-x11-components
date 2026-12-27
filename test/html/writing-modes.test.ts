@@ -33,6 +33,7 @@ import {
   treeOf,
   view,
 } from './harness.js';
+import { setModal } from '../../src/html/dom.js';
 import type { PaintOp, Region } from './harness.js';
 import type { DocumentRun, FontsLike } from '../../src/html/layout/inline.js';
 import {
@@ -3976,6 +3977,49 @@ test("a modal dialog in a vertical root element's frame keeps the page's axes, c
     );
     assert.strictEqual(await p.until('R'), '0 20 10', mode);
   }
+});
+
+test('a vertical modal dialog in a vertical page is drawn, with its lines down it, as one in a horizontal page is', async () => {
+  // WPT's select-appearance-writing-mode-vertical-rl: a box in the top layer
+  // had no frame of its own in a vertical page, or counted the page's turn
+  // with its own, and nothing of it but its upright characters was drawn
+  const shots: string[] = [];
+  for (const page of ['vertical-rl', 'horizontal-tb']) {
+    const { node, result } = await render(
+      `<html style="writing-mode:${page}"><body style="margin:0">` +
+        '<dialog id="d" style="writing-mode:vertical-rl;outline:none;' +
+        'margin:0;inset:10px auto auto 20px;border:2px solid #00f;' +
+        'padding:0;color:#f00">' +
+        '<p id="p" style="margin:0">a line of the dialog</p></dialog></body>' +
+        '</html>',
+    );
+    const el = view(node) as unknown as HtmlViewNode;
+    const dialog = findById(el.document, 'd')! as never as Parameters<
+      typeof setModal
+    >[0];
+    setModal(dialog, true);
+    dialog.attribs.open = '';
+    await act(async () => el.touchDocument());
+    await act();
+    const rect = el.elementRect(dialog)!;
+    assert.ok(rect.height > 2 * rect.width, JSON.stringify(rect));
+    const px = await pixelsIn(result.ctx, {
+      x: Math.round(rect.x),
+      y: Math.round(rect.y),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+    });
+    let blue = 0;
+    let red = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      if (px[i + 2] > 200 && px[i] < 60) blue += 1;
+      if (px[i] > 200 && px[i + 2] < 60) red += 1;
+    }
+    assert.ok(blue > 100 && red > 10, `${page}: ${blue} blue, ${red} red`);
+    shots.push(Buffer.from(px).toString('base64'));
+    result.unmount();
+  }
+  assert.ok(shots[0] === shots[1], 'whichever way the page runs');
 });
 
 test('a modal dialog and its backdrop make a vertical page no wider than its viewport, in a tall one', async () => {

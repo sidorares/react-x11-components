@@ -1288,10 +1288,13 @@ export function frameModeOf(box: Box): WritingMode | null {
 }
 
 /** The frame a box is laid out in, the nearest, or null for a box in
- *  none. */
+ *  none. A box in the top layer is in none of those around its element: it
+ *  is laid out and drawn in the page's axes (`makeFrame`). */
 export function frameOf(box: Box): Box | null {
+  if (box.topLayer) return null;
   for (let at = box.parent; at; at = at.parent) {
     if (FRAME_ROOTS.has(at)) return at;
+    if (at.topLayer) return null;
   }
   return null;
 }

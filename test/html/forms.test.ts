@@ -633,8 +633,8 @@ test('an image button with no image is its alt text, in its line where its displ
   assert.match(el.textContent(), /what it is for and more\s*Submit/);
   // nor has it a field's rounded corners to cut its picture by
   assert.strictEqual(
-    (boxOf(el, 'n') as unknown as { style: { borderTopLeftRadius: unknown } })
-      .style.borderTopLeftRadius,
+    (boxOf(el, 'n') as unknown as { style: { borderRadius: number[] } }).style
+      .borderRadius[0],
     0,
   );
 });
