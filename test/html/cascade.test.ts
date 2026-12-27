@@ -26,10 +26,13 @@ import {
 import {
   INHERITED,
   ROUND_CORNERS,
+  animatedFields,
   applyDeclaration,
   inherit,
   initialStyle,
+  isInherited,
 } from '../../src/html/css/style.js';
+import { BROWSER_PROPERTIES } from '../../src/html/css/property-names.js';
 import type { ComputedStyle } from '../../src/html/css/style.js';
 import { isTransparent, parseColor } from '../../src/html/css/values.js';
 import type { Len } from '../../src/html/css/values.js';
@@ -1839,6 +1842,26 @@ test('all sets every field a property does, and not direction, unicode-bidi or a
   assert.strictEqual(from('revert').own.length, Object.keys(initial).length);
 });
 
+test('unset is inherit for every property whose fields a child inherits, and for no other', () => {
+  // `tab-size`, `caption-side`, `text-shadow` and `text-underline-offset`
+  // were on the list of what a child starts from and not on the list
+  // `unset` reads, so it was `initial` for them (WPT's css-text
+  // tab-size-interpolation, css-text-decor inheritance)
+  const inherits = new Set<string>(INHERITED);
+  const wrong: string[] = [];
+  for (const name of BROWSER_PROPERTIES) {
+    const fields = animatedFields(name);
+    if (!fields?.length) continue;
+    if (fields.every((f) => inherits.has(f)) && !isInherited(name)) {
+      wrong.push(name);
+    }
+    if (!fields.some((f) => inherits.has(f)) && isInherited(name)) {
+      if (!fields.includes('passiveInherited')) wrong.push(name);
+    }
+  }
+  assert.deepStrictEqual(wrong, []);
+});
+
 metric('a button reset with all: unset draws none of its control', async () => {
   // `button { all: unset }` is the first line of many a reset, and it was
   // no declaration at all: the UA sheet's background stayed on the button,
@@ -2584,6 +2607,22 @@ test('`:focus` matches no element, and a rule that names it stays in the cascade
   assert.deepStrictEqual([skip.width, skip.height], [1, 1]);
   assert.strictEqual(boxOf(el, 'p').y, 0, 'and takes no room in the flow');
   assert.strictEqual(boxOf(el, 'p').x, 0, 'nothing is focused');
+});
+
+test('no pseudo-class follows a highlight pseudo-element, where a user action’s follows a ::before', () => {
+  // WPT's css-pseudo/parsing/highlight-pseudos, for `::selection` and its kin
+  const rules = (selector: string) =>
+    parseStylesheet(`${selector} { color: red }`).rules.length;
+  for (const name of [
+    'selection',
+    'target-text',
+    'spelling-error',
+    'grammar-error',
+  ]) {
+    assert.strictEqual(rules(`p::${name}`), 1, name);
+    assert.strictEqual(rules(`p::${name}:hover`), 0, `${name}:hover`);
+  }
+  assert.strictEqual(rules('p::before:hover'), 1);
 });
 
 test('a @supports test is answered by what is drawn, and what only a browser draws is left open', () => {

@@ -35,11 +35,11 @@
 // answered with no display. The places themselves are UAX #14's, from the
 // `linebreak` package — the breaker ntk breaks every line with, and the
 // one react-x11's CoreText engine measures a paragraph's least width with
-// — so this breaks where the engines would, and is no third opinion.
-
-import LineBreaker from 'linebreak';
+// — and after any space, as the engines break there (`engineBreaks`), so this
+// breaks where they would, and is no third opinion.
 
 import type { TextRun } from '../../richtext/index.js';
+import { engineBreaks } from './word-break.js';
 
 /** Blink's `kMaxLinesForOptimal`: the most lines at a paragraph's end it
  *  reconsiders. */
@@ -385,7 +385,7 @@ function contentEnd(text: string, from: number, to: number): number {
 
 /**
  * The places a line may break inside `(from, to)` of the text, in order:
- * UAX #14's, and none between two characters of one `nowrap` element's
+ * the engine's (`engineBreaks`), and none between two characters of one `nowrap` element's
  * text, which ntk keeps together. Null where a break is forced in there —
  * a line separator the text spells out — which no paragraph scored here
  * has inside it.
@@ -398,9 +398,8 @@ function breaksIn(
 ): number[] | null {
   const out: number[] = [];
   if (to - from < 2) return out;
-  const breaker = new LineBreaker(text.slice(from, to));
-  for (let bk = breaker.nextBreak(); bk; bk = breaker.nextBreak()) {
-    const at = from + bk.position;
+  for (const bk of engineBreaks(text.slice(from, to))) {
+    const at = from + bk.at;
     if (at >= to) break;
     if (bk.required) return null;
     if (held?.holds(at)) continue;

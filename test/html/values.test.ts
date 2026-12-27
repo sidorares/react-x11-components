@@ -32,7 +32,11 @@ import {
   supportsCondition,
 } from '../../src/html/css/parse.js';
 import { shapeFont, shapeValue } from '../../src/html/css/shapes.js';
-import { fontQuery, sameValue } from '../../src/html/css/style.js';
+import {
+  OUTLINE_INSET,
+  fontQuery,
+  sameValue,
+} from '../../src/html/css/style.js';
 import { parseContent } from '../../src/html/css/content.js';
 import { Cascade } from '../../src/html/css/cascade.js';
 import { parseShapeFunction } from '../../src/html/css/shape-function.js';
@@ -1136,7 +1140,8 @@ test('color-mix() mixes in the space it names, premultiplied and weighted', () =
     ['color-mix(in hsl longer hue, red, blue)', '#00ff00'],
     ['color-mix(in srgb-linear, red, blue)', '#bc00bc'],
     ['color-mix(in nope, red, blue)', null],
-    ['color-mix(in srgb, red 0%, blue 0%)', null],
+    // two weights of nothing mix evenly, and are seen through (CSS Color 5, 3.2)
+    ['color-mix(in srgb, red 0%, blue 0%)', 'rgba(128, 0, 128, 0)'],
     ['color-mix(in srgb, red 150%, blue)', null],
     ['color-mix(in srgb, red, nope)', null],
     // a percentage a math function comes to, clamped as it is computed: a
@@ -1219,6 +1224,19 @@ test("getComputedStyle reads a mix or a contrast of currentColor with the elemen
   assert.strictEqual(bg('mix'), 'color(srgb 0.5 0 0.5)');
 });
 
+test('a hue a rounding error under a whole turn is 0', () => {
+  // WPT's color-computed-none: a `b` of `none` came back from sRGB a hair
+  // under 0, and its hue read as 360
+  assert.equal(
+    colorFormText('oklch(from oklab(none 0.1 none) l c h)'),
+    'oklch(none 0.1 0)',
+  );
+  assert.equal(
+    colorFormText('color-mix(in oklch, oklab(none 0.1 none))'),
+    'oklch(none 0.1 0)',
+  );
+});
+
 test('alpha() is its colour with another alpha, in the space the colour keeps, as Chrome reads it', async () => {
   // CSS Color 5, 4.1; each answer is Chrome 158's `getComputedStyle`, and
   // '' a value it refuses, which leaves the background transparent
@@ -1228,6 +1246,9 @@ test('alpha() is its colour with another alpha, in the space the colour keeps, a
     ['alpha(from red / 50%)', 'color(srgb 1 0 0 / 0.5)'],
     ['alpha(from red / 0.5)', 'color(srgb 1 0 0 / 0.5)'],
     ['alpha(from red / none)', 'color(srgb 1 0 0 / none)'],
+    // an origin's own `none`, by its keyword (WPT's alpha-color-computed)
+    ['alpha(from rgb(0 255 0 / none) / alpha)', 'color(srgb 0 1 0 / none)'],
+    ['alpha(from rgb(0 255 0 / none) / calc(alpha))', 'color(srgb 0 1 0 / 0)'],
     ['alpha(from red / 2)', 'color(srgb 1 0 0)'],
     ['alpha(from red / -1)', 'color(srgb 1 0 0 / 0)'],
     [
@@ -2721,7 +2742,8 @@ test('every reader of a family reads it the one way', () => {
   assert.strictEqual(fontQuery(`12px 'Foo' Bar`), null);
   assert.deepStrictEqual(
     fontQuery(`12px Foo\\ Bar, 'a\\'b', 'c, d', 'serif', SERIF`)?.families,
-    ['Foo Bar', `a'b`, 'c, d', 'serif'],
+    // a string's generic name is a family of its own, keyed as a face's is
+    ['Foo Bar', `a'b`, 'c, d', '\u0002serif'],
   );
   // and a `@font-face`, whose name the list it is matched with has to read
   // the same
@@ -4983,16 +5005,33 @@ const SHORTHAND_ROWS: readonly (readonly [string, string, string])[] = [
   ],
   ['grid-area', 'grid-area: span 2', 'span 2'],
   ['grid-area', 'display: none', 'auto'],
-  ['list-style', 'list-style: square inside', 'inside none square'],
-  ['list-style', 'list-style: none', 'outside none none'],
+  // what is not initial, as CSSOM has a shorthand and WPT's
+  // list-style-computed, where Chrome writes all three
+  ['list-style', 'list-style: square inside', 'inside square'],
+  ['list-style', 'list-style: none', 'none'],
   [
     'list-style',
     'list-style: lower-roman url(https://example.test/a.png)',
-    'outside url("https://example.test/a.png") lower-roman',
+    'url("https://example.test/a.png") lower-roman',
   ],
-  ['list-style', 'list-style-type: "x"', 'outside none "x"'],
-  ['list-style', 'list-style-position: inside', 'inside none disc'],
-  ['list-style', 'display: none', 'outside none disc'],
+  ['list-style', 'list-style-type: "x"', '"x"'],
+  ['list-style', 'list-style-position: inside', 'inside'],
+  ['list-style', 'display: none', 'outside'],
+  [
+    'list-style-image',
+    'font-size: 40px; list-style-image: radial-gradient(circle calc(-0.5em + 10px) at 1px 2px, red, blue)',
+    'radial-gradient(0px at 1px 2px, rgb(255, 0, 0), rgb(0, 0, 255))',
+  ],
+  [
+    'background-image',
+    'background-image: linear-gradient(black 0% 20px, 25%, green 30% 60%)',
+    'linear-gradient(rgb(0, 0, 0) 0%, rgb(0, 0, 0) 20px, 25%, rgb(0, 128, 0) 30%, rgb(0, 128, 0) 60%)',
+  ],
+  [
+    'content',
+    'content: conic-gradient(from 0.25turn, red 0deg, blue calc(180deg - 10deg))',
+    'conic-gradient(from 90deg, rgb(255, 0, 0) 0deg, rgb(0, 0, 255) 170deg)',
+  ],
   ['list-style-type', 'list-style-type: "x"', '"x"'],
   [
     'background',
@@ -6213,6 +6252,50 @@ test('zoom scales every length under it, rescales what is inherited from the par
   assert.strictEqual(supportsCondition('(zoom: -2)'), false);
 });
 
+test('a cursor takes a url(), an image-set() and a light-dark() of images and no gradient, and its hot spots may be calculations', async () => {
+  // WPT's css-ui/cursor-calc-hotspot and parsing/cursor-valid and -invalid:
+  // a calculation dropped the declaration, and a gradient inside another
+  // image was kept
+  const kept = (value: string) => specifiedValue('cursor', value);
+  const url = 'url("https://e.test/a.png")';
+  assert.strictEqual(kept('POINTER'), 'pointer');
+  assert.strictEqual(
+    kept(`${url} 1 calc(2 + 0), copy`),
+    `${url} 1 calc(2), copy`,
+  );
+  assert.strictEqual(
+    kept('image-set("https://e.test/a.png" 1x) 5 6, grab'),
+    `image-set(${url} 1x) 5 6, grab`,
+  );
+  assert.strictEqual(
+    kept(`light-dark(image-set("https://e.test/a.png" 1x), ${url}) 5 6, grab`),
+    `light-dark(image-set(${url} 1x), ${url}) 5 6, grab`,
+  );
+  for (const bad of [
+    'bogus',
+    url,
+    `${url} 1, copy`,
+    `${url} 1 2 3, copy`,
+    `${url} 1px 2px, copy`,
+    'linear-gradient(red), copy',
+    'image-set(linear-gradient(red) 1x), copy',
+    `light-dark(${url}, linear-gradient(red)), copy`,
+    'light-dark(linear-gradient(red), none), copy',
+  ]) {
+    assert.strictEqual(kept(bad), null, bad);
+  }
+  const { node } = await render(
+    '<style>#a{font-size:20px;cursor:url(data:image/x-icon,) calc(7 * sign(1em - 18px)) 0,auto}' +
+      '#b{cursor:url(data:image/x-icon,) calc(4 * sibling-index()) 0,auto}</style>' +
+      '<section><div id="a"></div><div id="b"></div></section>',
+  );
+  const el = view(node);
+  const css = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)!['cursor'];
+  assert.strictEqual(css('a'), 'url("data:image/x-icon,") 7 0, auto');
+  assert.strictEqual(css('b'), 'url("data:image/x-icon,") 8 0, auto');
+});
+
 test('a length left at its initial value is at the element’s zoom, as one an initial or a keyword names: a medium border is 3px zoomed', async () => {
   // CSS Viewport 1, 5: the initial `medium` is a length like any, and
   // getComputedStyle answers it unzoomed
@@ -6239,6 +6322,53 @@ test('a length left at its initial value is at the element’s zoom, as one an i
   assert.strictEqual(css('a')['border-left-width'], '3px');
   assert.strictEqual(css('a')['outline-width'], '3px');
   assert.strictEqual(css('b')['border-top-width'], '3px');
+});
+
+test('an outline reads as it was written whatever the ring it is drawn as: its auto colour, its own width and offset, and inset', async () => {
+  // WPT's css-ui/parsing/outline-color-computed and outline-offset-computed:
+  // the palette's ring took the place of all three, so a page read the
+  // ring's colour and an offset a pixel out
+  const { node } = await render(
+    '<body style="margin:0;color:rgb(0,0,255)">' +
+      '<div id="ring" style="outline-style:auto;outline-offset:10px"></div>' +
+      '<div id="own" style="outline:1px auto currentColor"></div>' +
+      '<div id="solid" style="outline:4px solid;outline-color:auto"></div>' +
+      '<div id="inset" style="outline:4px solid red;outline-offset:inset"></div>' +
+      '</body>',
+  );
+  const el = view(node);
+  const read = (id: string) => {
+    const css = el.computedStyle(findById(el.document, id)!)!;
+    return ['width', 'offset', 'color'].map((k) => css[`outline-${k}`]);
+  };
+  const blue = 'rgb(0, 0, 255)';
+  assert.deepStrictEqual(read('ring'), ['3px', '10px', 'auto']);
+  assert.deepStrictEqual(read('own'), ['1px', '0px', blue]);
+  assert.deepStrictEqual(read('solid'), ['4px', '0px', blue]);
+  assert.deepStrictEqual(read('inset'), ['4px', 'inset', 'rgb(255, 0, 0)']);
+  // and drawn as before: the palette's ring, but in the text's colour where
+  // that was named, and an inset one with its outer edge the border box's
+  type Drawn = Record<'outlineWidth' | 'outlineOffset', number> & {
+    outlineColor: string;
+  };
+  const style = (id: string) =>
+    (boxOf(el, id) as unknown as { style: Drawn }).style;
+  assert.notStrictEqual(style('ring').outlineColor, 'currentColor');
+  assert.strictEqual(style('own').outlineColor, 'currentColor');
+  assert.strictEqual(style('own').outlineWidth, style('ring').outlineWidth);
+  assert.ok(style('ring').outlineOffset > 10, "past the ring's gap");
+  assert.strictEqual(style('inset').outlineOffset, -4);
+});
+
+test('an outline-offset between two lengths is snapped as one declared is, and inset is no length', () => {
+  // WPT's css-ui/animation/outline-offset-interpolation-rounding
+  const at = (a: number, b: number, q: number) =>
+    interpolateField('outlineOffset', a, b, q);
+  assert.strictEqual(at(0, 10, 0.25), 2);
+  assert.strictEqual(at(0, -10, 0.25), -2);
+  assert.strictEqual(at(0, 1, 0.5), 1, 'never to nothing');
+  assert.strictEqual(at(0, -1, 0.5), -1);
+  assert.strictEqual(at(OUTLINE_INSET, 10, 0.25), undefined);
 });
 
 test('what only an inherit takes from a parent is zoomed as an inherited length is: corners, scroll margins, a shape, a column rule, a border image’s outset', async () => {
@@ -6404,6 +6534,110 @@ test("clip-path's computed value is its shape's lengths and percentages, and a p
   );
 });
 
+test('a clip-path runs between two shapes that are one kind once computed', async () => {
+  // WPT's clip-path-interpolation-xywh-rect, -002 and -shape, and
+  // shape-outside-path-interpolation
+  const between = async (
+    from: string,
+    to: string,
+    at: number,
+    property: 'clipPath' | 'shapeOutside' = 'clipPath',
+  ): Promise<string | undefined> => {
+    const name = property === 'clipPath' ? 'clip-path' : 'shape-outside';
+    const { node } = await render(
+      `<style>#a{${name}:${from}}#b{${name}:${to}}</style>` +
+        '<div id="a"></div><div id="b"></div>',
+    );
+    const el = view(node);
+    const style = (id: string) =>
+      (boxOf(el, id) as unknown as { style: ComputedStyle }).style;
+    const a = style('a');
+    const value = interpolateField(
+      property,
+      a[property],
+      style('b')[property],
+      at,
+    );
+    if (value === undefined) return undefined;
+    return cssomStyle({ ...a, [property]: value }, 1, null)[name];
+  };
+  // a rect() and an xywh() are the inset() they are, with one another
+  assert.equal(
+    await between('rect(auto auto auto auto)', 'rect(80% 20% 20% 80%)', 0.125),
+    'inset(10%)',
+  );
+  // 10px each way, and 50px, 80% - 70px, -50px and 20%
+  assert.equal(
+    await between('inset(10px)', 'xywh(20% 50px 70px 100%)', 0.5),
+    'inset(30px calc(40% - 30px) calc(0% - 20px) calc(10% + 5px))',
+  );
+  // square corners are corners of nothing, and no radius is less than it
+  assert.equal(
+    await between('inset(1px round 100px)', 'inset(101px)', 0.5),
+    'inset(51px round 50px)',
+  );
+  assert.equal(
+    await between('inset(1px round 100px)', 'inset(101px)', 1.5),
+    'inset(151px)',
+  );
+  // a length run to a percentage is a sum of both at either end
+  assert.equal(
+    await between('inset(20px)', 'inset(40%)', 0),
+    'inset(calc(0% + 20px))',
+  );
+  // a radius that is a side runs with nothing but itself
+  assert.equal(
+    await between(
+      'circle(farthest-side at 25px 75%)',
+      'circle(farthest-side at 50px center)',
+      0.3,
+    ),
+    undefined,
+  );
+  assert.equal(
+    await between('circle(10px at 0 0)', 'circle(20px at 10px 0)', 0.5),
+    'circle(15px at 5px 0px)',
+  );
+  // an arc's size and sweep are all of it for anything past nothing, and
+  // one radius beside two is both
+  const small = 'shape(from 0 0, arc to 10px 0 of 10px small ccw)';
+  const large = 'shape(from 0 0, arc to 10px 0 of 20px 30px large cw)';
+  assert.equal(
+    await between(small, large, 0.5),
+    'shape(from 0px 0px, arc to 10px 0px of 15px 20px cw large)',
+  );
+  assert.equal(
+    await between(small, large, -0.5),
+    'shape(from 0px 0px, arc to 10px 0px of 5px 0px)',
+  );
+  // a path() between two is a path(), and one run with a shape() a shape()
+  assert.equal(
+    await between(
+      'path("M 0 0 h 10 v 10 Z")',
+      'path("M 10 0 h 30 v 20 Z")',
+      0.5,
+    ),
+    'path("M 5 0 h 20 v 15 Z")',
+  );
+  assert.equal(
+    await between(
+      'path("M 12 34 C 5 5 45 67 89 123")',
+      'path("M 20 26 C 13 13 61 51 113 99")',
+      0.5,
+      'shapeOutside',
+    ),
+    'path("M 16 30 C 9 9 53 59 101 111")',
+  );
+  assert.equal(
+    await between(
+      'shape(from 5px 5px, hline to 5px, vline to -5px, close)',
+      'path("M 15 15 H 25 V -15 Z")',
+      1,
+    ),
+    'shape(from 15px 15px, hline to 25px, vline to -15px, close)',
+  );
+});
+
 test('two custom property sets are the same where every link of them is, however often asked', async () => {
   const { sameValue } = await import('../../src/html/css/style.js');
   const { CustomProps } = await import('../../src/html/css/vars.js');
@@ -6522,6 +6756,39 @@ function readsApart(
     )
     .map(([name, value]) => `${label}: ${name} ${got(name)}, not ${value}`);
 }
+
+test("an auto margin beside a float comes to all there is to its containing block's edge, the float and all", async () => {
+  // csswg-drafts#9174, WPT's auto-margins-used-values-with-floats
+  const boxes = ['margin:auto', 'margin-left:auto', 'margin-right:auto'];
+  const held = (id: string, style: string, side: string) =>
+    `<div style="display:flow-root;width:90px;${style}">` +
+    `<div style="float:${side};width:20px;height:40px"></div>` +
+    boxes
+      .map(
+        (margin, i) =>
+          `<div id="${id}${i}" style="display:flow-root;width:40px;height:10px;${margin}"></div>`,
+      )
+      .join('') +
+    '</div>';
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      held('r', '', 'right') +
+      held('t', 'direction:rtl', 'right') +
+      held('l', '', 'left') +
+      '<div id="n" style="width:40px;height:10px;margin:auto"></div>',
+  );
+  const el = view(node);
+  const sides = (id: string) => {
+    const style = el.computedStyle(findById(el.document, id)!)!;
+    return `${style['margin-left']} ${style['margin-right']}`;
+  };
+  const read = (id: string) => boxes.map((_, i) => sides(id + i));
+  assert.deepEqual(read('r'), ['15px 35px', '30px 0px', '0px 50px']);
+  assert.deepEqual(read('t'), ['15px 35px', '30px 0px', '0px 50px']);
+  assert.deepEqual(read('l'), ['35px 15px', '50px 0px', '0px 30px']);
+  const [left, right] = sides('n').split(' ');
+  assert.equal(left, right, 'and no float, no more');
+});
 
 test('the flex, alignment and other longhands read as Chromium reads them, a value a shorthand cannot read being refused whole', async () => {
   const { node } = await render(COMPUTED_READS_DOCUMENT, 800);

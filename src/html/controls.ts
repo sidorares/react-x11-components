@@ -49,10 +49,10 @@ import type {
 } from './date-fields.js';
 import { browserSystemColor, fadeColor, rgbaOf } from './css/color.js';
 import { cursorKeyword, inkColor, parseColor, resolve } from './css/values.js';
-import { CONTAIN_SIZE, verticalMode } from './css/style.js';
+import { drawnShadows, CONTAIN_SIZE, verticalMode } from './css/style.js';
 import type { ComputedStyle } from './css/style.js';
 import type { WidgetPart } from './css/cascade.js';
-import { invert, mapRect, matrixOf } from './css/transform.js';
+import { invert, matrixOf } from './css/transform.js';
 import { heldBack, heldShift, placedMatrix } from './layout/block.js';
 import type { Box, BoxTree, ReplacedKind } from './layout/boxes.js';
 import { transformText } from './layout/boxes.js';
@@ -61,13 +61,20 @@ import {
   lineHeightOf,
   naturalLineHeight,
 } from './layout/inline.js';
-import { frameOf } from './layout/writing.js';
+import {
+  FRAME_ROOTS,
+  framed,
+  frameOf,
+  offPage,
+  onPage,
+} from './layout/writing.js';
 import type { FontsLike } from './layout/inline.js';
 import {
   clipAround,
   clipperOf,
   drawnAtViewport,
   fixedToViewport,
+  inlineFillsAfter,
   layersOver,
   opaqueWithin,
 } from './paint.js';
@@ -170,6 +177,9 @@ export interface ControlRect {
    * palette's accent.
    */
   accent?: string;
+  /** A text field's caret, where its element's `caret-color` names a colour.
+   *  Missing for `auto`. */
+  caret?: string;
   /**
    * What the pointer shows over it: the element's computed `cursor`, as a
    * keyword (`shownCursor`). A widget is a node of core's that names its
@@ -426,6 +436,7 @@ export function controlRectsOf(
   partOf?: PartStyles,
 ): ControlRect[] {
   const out: ControlRect[] = [];
+  framed.any = tree.vertical;
   const inert = inertTest();
   for (const box of tree.controls) {
     if (!box.el) continue;
@@ -453,6 +464,9 @@ export function controlRectsOf(
       fontSize: box.style.fontSize,
       colorScheme: box.style.colorScheme,
       ...(accentOf(box.style) && { accent: accentOf(box.style)! }),
+      ...(box.style.caretColor !== null && {
+        caret: inkColor(box.style.caretColor, box.style.color),
+      }),
       cursor: shownCursor(box.style.cursor, box.replaced),
       ...(passedOver(box, inert) && { passedOver: true as const }),
       ...((box.replaced === 'input' || box.replaced === 'textarea') &&
@@ -499,14 +513,10 @@ export function controlRectsOf(
     };
     // one in a vertical flow is mounted where the flow's turn draws its box,
     // across what it is down the frame (`layout/writing.ts`)
-    const frame = tree.vertical ? frameOf(box) : null;
-    const turn = frame && placedMatrix(frame);
-    if (turn && turn.length === 6) {
-      const at = mapRect(turn, box.x, box.y, box.width, box.height);
-      rect.x = at.x;
-      rect.y = at.y;
-      rect.width = at.width;
-      rect.height = at.height;
+    const turn = tree.vertical ? frameOf(box) : null;
+    if (turn) {
+      const { x, y, width, height } = box;
+      Object.assign(rect, onPage(box, { x, y, width, height }));
     }
     let opacity = 1;
     // A box scaled to nothing draws nothing of what it holds (CSS
@@ -525,7 +535,7 @@ export function controlRectsOf(
     if (opacity < 1) rect.opacity = Math.max(0, opacity);
     // cut by the clips around it where they do not leave it whole, and by
     // its own box where it clips itself
-    const shown = pixelsOf(box);
+    const shown = pixelsOf(turn ? rect : box);
     const around = clipAround(box, scale);
     if (clipsItself(box)) {
       rect.clip = around ? between(around, shown) : shown;
@@ -560,20 +570,12 @@ export function controlRectsOf(
       box.replaced === 'file' ||
       styledField(box.replaced, box.style)
     ) {
-      const content = turn
-        ? mapRect(
-            turn,
-            box.contentX,
-            box.contentY,
-            box.contentWidth,
-            box.contentHeight,
-          )
-        : {
-            x: box.contentX,
-            y: box.contentY,
-            width: box.contentWidth,
-            height: box.contentHeight,
-          };
+      const content = onPage(box, {
+        x: box.contentX,
+        y: box.contentY,
+        width: box.contentWidth,
+        height: box.contentHeight,
+      });
       // a text field's `text-indent` starts its one line that far in, which
       // its widget, setting the line where it is mounted, has from a box
       // that starts there: what a field's padding at its start does, as the
@@ -621,7 +623,7 @@ export function controlRectsOf(
     }
     // a sticky box's offset is across and down the page, which a flow's
     // turn is not: one in a vertical flow is told again as it is painted
-    const held = frame ? null : heldShift(tree, box);
+    const held = turn ? null : heldShift(tree, box);
     if (!turn && !held) {
       const anchor = (rect.clip && !clipsItself(box) && clipperOf(box)) || box;
       const at = anchor.el && !anchor.pseudo ? anchor : box;
@@ -743,7 +745,7 @@ function rangePart(style: ComputedStyle, scale: number): RangePart {
   const height = px(style.height);
   // a share of the box, the round thumb's `50%`, which a slot has no word for
   const round = typeof radius === 'object' && radius.pct >= 50;
-  const shadow = style.boxShadow?.find((s) => !s.inset);
+  const shadow = drawnShadows(style.boxShadow)?.find((s) => !s.inset);
   // a `transform: translateY()` moves a thumb after Blink has put it at the
   // track's top, as its `margin-top` does, which is how a page centres one
   // (`translateY(calc(-50% + track / 2))`): percentages are of its own box
@@ -833,14 +835,21 @@ function uncovered(
     x: reach.x - shift.x,
     y: reach.y - shift.y,
   };
-  const layers = layersOver(box, reach, fixedReach);
-  if (!layers?.length) return null;
   const filled: Rect[] = [];
-  for (const layer of layers) {
+  for (const fill of inlineFillsAfter(box)) {
+    const r = between(reach, framed.any ? onPage(box, fill) : fill);
+    if (r.width > 0 && r.height > 0) filled.push(r);
+  }
+  for (const layer of layersOver(box, reach, fixedReach) ?? []) {
     if (seenThrough(layer)) continue;
     const fixed = !!fixedReach && fixedToViewport(layer);
     const around = clipAround(layer, scale);
-    for (let r of opaqueWithin(layer, fixed ? fixedReach : reach)) {
+    const within = fixed ? fixedReach : reach;
+    for (let r of opaqueWithin(
+      layer,
+      framed.any ? offPage(layer, within) : within,
+    )) {
+      if (framed.any) r = onPage(layer, r);
       if (around) r = between(around, r);
       if (fixed) r = { ...r, x: r.x + shift!.x, y: r.y + shift!.y };
       if (r.width > 0 && r.height > 0) filled.push(r);
@@ -914,7 +923,8 @@ function seenThrough(layer: Box): boolean {
   if (layer.topLayer) return false;
   for (let at = layer.parent; at; at = at.topLayer ? null : at.parent) {
     if (at.style.opacity < 1 || at.style.filter !== null) return true;
-    if (placedMatrix(at)) return true;
+    // but a vertical flow's turn, which its rects are taken through
+    if (placedMatrix(at) && !FRAME_ROOTS.has(at)) return true;
   }
   return false;
 }
@@ -950,7 +960,7 @@ function clipsItself(box: Box): boolean {
 }
 
 /** A box's border box on the pixels it is drawn on. */
-function pixelsOf(box: Box): Rect {
+function pixelsOf(box: Rect): Rect {
   const x = Math.round(box.x);
   const y = Math.round(box.y);
   return {

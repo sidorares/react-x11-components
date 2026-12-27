@@ -22,6 +22,7 @@ import {
   pathLines,
   totalLength,
 } from './scripts/svg-geometry.js';
+import type { PlacedChar } from './scripts/svg-geometry.js';
 import { SmilImage, holdsAnimations } from './svg-smil.js';
 import { resolveUrl } from './url.js';
 import type { AnyNode, ChildNode, ParentNode } from 'domhandler';
@@ -48,12 +49,17 @@ import {
   quotedFamilies,
   urlDocuments,
   urlIds,
+  decodedId,
   useHref,
 } from './css/shapes.js';
 import type { DrawingUnits, ShapeStyle, ShapeStyles } from './css/shapes.js';
 import { MASK_LAYERS } from './css/shape-masks.js';
-import type { ShapeMaskImage } from './css/shape-masks.js';
-import type { ShapeMask } from './css/shape-masks.js';
+import type {
+  Rect4,
+  ShapeMask,
+  ShapeMaskImage,
+  ShapeMaskStack,
+} from './css/shape-masks.js';
 import { SVG_INHERITED } from './css/style.js';
 import type { ComputedStyle, RootLook } from './css/style.js';
 import type { FontFamilies } from './fonts.js';
@@ -604,20 +610,25 @@ const EXTERNAL = new WeakMap<
  *  each drawing is read again, as one that `<use>`s it may draw it now. */
 let externalGeneration = 0;
 
+/** Whether a `<use>` names an element by a percent-encoded id. */
+const encodedHref = (use: Element): boolean =>
+  (use.attribs.href ?? use.attribs['xlink:href'] ?? '').includes('%');
+
 /**
  * Where a `<use>` names an element of another document: its `href` as the
- * URL of the document and the id its fragment names. Null for one into its
- * own document, `#id`, or with no fragment, which names no element.
+ * URL of the document and the id its fragment names, empty where it has no
+ * fragment and names the document's root (SVG 2, 5.6; `SvgDrawing.ids`).
+ * Null for one into its own document, `#id`, or with an empty fragment.
  */
 export function externalHref(use: Element): { url: string; id: string } | null {
   const href = (use.attribs.href ?? use.attribs['xlink:href'] ?? '').trim();
   if (!href || href.startsWith('#')) return null;
-  const hash = href.indexOf('#');
-  if (hash <= 0 || hash === href.length - 1) return null;
-  const url = href.slice(0, hash);
   // what a `data:` URL holds is read where it stands (`dataElement`)
-  if (/^data:/i.test(url)) return null;
-  return { url, id: decodedId(href.slice(hash + 1)) };
+  if (/^data:/i.test(href)) return null;
+  const hash = href.indexOf('#');
+  if (hash < 0) return { url: href, id: '' };
+  if (hash <= 0 || hash === href.length - 1) return null;
+  return { url: href.slice(0, hash), id: decodedId(href.slice(hash + 1)) };
 }
 
 /** A URL written in another document, as the document that has that one at
@@ -733,14 +744,192 @@ export type FilterPainter = (
 ) => void;
 
 /**
+ * What sets a drawing's text where `SvgView` would set it otherwise: on a
+ * path, to a `textLength`, turned a character at a time, down a line, or in
+ * the order the bidi algorithm has it (`placedChars`). The copy draws such a
+ * `<text>` as a group of its characters (`lettered`).
+ */
+export interface TextPlacer {
+  /** What its answers go by besides the drawing: the faces that are in. */
+  readonly key: string;
+  /** A `<text>`'s characters, and whether all of it is drawn turned; null
+   *  for one `SvgView` sets as they would be. `outlines` is whether the
+   *  context sets glyphs level whatever its matrix, as ntk's does. */
+  place(
+    text: Element,
+    outlines: boolean,
+  ): { chars: readonly PlacedChar[]; turned: boolean } | null;
+  /** A character of an element's text as the outlines of its glyphs, each a
+   *  flat list of points in user units from its origin, down positive; null
+   *  where its face hands none over. */
+  outline(owner: Element, text: string): readonly ArrayLike<number>[] | null;
+}
+
+/** A `writing-mode` whose lines run down, as an element says it. */
+const DOWN = /\b(?:vertical|sideways|tb)/;
+
+/** What places an element's text and is none of a group's. */
+const PLACING = [
+  'x',
+  'y',
+  'dx',
+  'dy',
+  'rotate',
+  'textLength',
+  'textlength',
+  'lengthAdjust',
+  'lengthadjust',
+  'path',
+  'href',
+  'xlink:href',
+];
+
+/**
+ * A `<text>` as its characters were placed (`TextPlacer`), a group of runs:
+ * each run of them that nothing parts a `<text>` of its own, and one that is
+ * turned or stretched under its own matrix, or as its glyphs' outlines on a
+ * context that would set them level. Each is in groups that stand for the
+ * elements around it, so that it is painted as they say.
+ */
+function lettered(
+  own: Record<string, string>,
+  root: Element,
+  chars: readonly PlacedChar[],
+  /** The copy of each element in it, whose attributes the rules are in. */
+  copies: ReadonlyMap<Element, Element>,
+  outline: TextPlacer['outline'] | null,
+  turned: boolean,
+): Element {
+  const n = (v: number): string => String(+v.toFixed(4));
+  const group = (attribs: Record<string, string>, held: boolean): Element => {
+    const kept = { ...attribs };
+    for (const name of PLACING) delete kept[name];
+    // no element in a `<text>` is transformed (SVG 2, 11.2)
+    if (held) delete kept.transform;
+    return new Element('g', kept, []);
+  };
+  const all = group(own, false);
+  let owner: Element | null = null;
+  let into = all.children;
+  let baseline: string | undefined;
+  /** The outlines being gathered, as path data. */
+  let data = '';
+  const flush = (): void => {
+    if (!data) return;
+    into.push(
+      new Element(
+        'path',
+        { d: data, style: 'fill-rule:nonzero;marker:none' },
+        [],
+      ),
+    );
+    data = '';
+  };
+  /** The run being gathered, and its last character. */
+  let run: Element | null = null;
+  let last: PlacedChar | null = null;
+  for (const c of chars) {
+    if (c.hidden || !c.text) continue;
+    if (c.owner !== owner) {
+      flush();
+      run = null;
+      owner = c.owner;
+      into = all.children;
+      baseline = undefined;
+      const chain: Element[] = [];
+      for (let at = owner; at !== root; at = at.parent as Element) {
+        chain.push(at);
+      }
+      for (const el of chain.reverse()) {
+        const attribs = copies.get(el)?.attribs ?? el.attribs;
+        const inner = group(attribs, true);
+        baseline = attribs['alignment-baseline'];
+        into.push(inner);
+        into = inner.children;
+      }
+    }
+    const plain = c.rotate === 0 && c.stretch[0] === 1 && c.stretch[1] === 1;
+    const [ox, oy] = c.origin;
+    const rad = (c.rotate * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    // the matrix its glyph is drawn through
+    const a = cos * c.stretch[0];
+    const b = sin * c.stretch[0];
+    const cc = -sin * c.stretch[1];
+    const d = cos * c.stretch[1];
+    if (outline && (turned || !plain)) {
+      const glyphs = outline(c.owner, c.text);
+      if (glyphs) {
+        run = null;
+        for (const points of glyphs) {
+          for (let i = 0; i + 1 < points.length; i += 2) {
+            const x = ox + points[i];
+            const y = oy + c.shift + points[i + 1];
+            data += `${i ? 'L' : 'M'}${n(c.x + a * x + cc * y)} ${n(c.y + b * x + d * y)}`;
+          }
+          if (points.length) data += 'Z';
+        }
+        continue;
+      }
+    }
+    flush();
+    if (run && last && plain && c.y === last.y && c.heading === 0) {
+      const text = run.children[0] as Text;
+      if (Math.abs(last.x + last.advance - c.x) < 1e-3) {
+        text.data += c.text;
+        last = c;
+        continue;
+      }
+      // letters of a script that reads from right to left are shaped, and
+      // ordered, as one run
+      if (
+        Math.abs(c.x + c.advance - last.x) < 1e-3 &&
+        RIGHT_TO_LEFT.test(c.text) &&
+        RIGHT_TO_LEFT.test(last.text)
+      ) {
+        text.data += c.text;
+        run.attribs.x = n(c.x + ox);
+        last = c;
+        continue;
+      }
+    }
+    const attribs: Record<string, string> = {
+      x: n(plain ? c.x + ox : ox),
+      y: n(plain ? c.y + oy : oy),
+      // placed already, and written as it is to be read
+      style:
+        'text-anchor:start;letter-spacing:0;word-spacing:0;white-space:pre;text-transform:none' +
+        (c.size === undefined ? '' : `;font-size:${n(c.size)}px`) +
+        (c.central ? ';dominant-baseline:auto' : ''),
+    };
+    if (!plain) {
+      attribs.transform = `matrix(${[a, b, cc, d].map((v) => +v.toFixed(8)).join(' ')} ${n(c.x)} ${n(c.y)})`;
+    }
+    if (baseline && !c.central) attribs['alignment-baseline'] = baseline;
+    const text = new Text(c.text);
+    const made = new Element('text', attribs, [text]);
+    into.push(made);
+    run = plain && c.heading === 0 ? made : null;
+    last = c;
+  }
+  flush();
+  return all;
+}
+
+/** A letter of a script that reads from right to left. */
+const RIGHT_TO_LEFT = /^[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
+
+/**
  * What draws an image layer of a drawing's element's CSS mask
  * (`ShapeMaskImage`), on the context the copy's `<mask>` is drawn on, its
  * matrix the element's user space: the image's tiles, cut to where the
- * layer may paint. The copy stands a `<foreignObject>` for the layer in the
+ * layer may paint. Or all of its layers, where they are combined otherwise
+ * than by adding them together (`ShapeMaskStack`). The copy stands a `<foreignObject>` for the layer in the
  * `<mask>`, which `SvgView` hands over as it reaches it (`MASK_IMAGES`).
  */
 export interface MaskImagePainter {
-  (layer: ShapeMaskImage, ctx: ClipContext): void;
+  (layer: ShapeMaskImage | ShapeMaskStack, ctx: ClipContext): void;
   /** Whether an image came to nothing, where it is known: such a layer is
    *  left out of the copy's `<mask>`, and a mask of such a layer alone is
    *  none (CSS Masking 1, 7.1, as every engine has it). */
@@ -749,27 +938,35 @@ export interface MaskImagePainter {
 
 /** The objects `copyTree` stood in for a mask's image layers, by the
  *  object. */
-const MASK_IMAGES = new WeakMap<Element, ShapeMaskImage>();
+const MASK_IMAGES = new WeakMap<Element, ShapeMaskImage | ShapeMaskStack>();
 
 /** Whether the rules give an element of a drawing a CSS mask with an image
  *  layer in it, which only the document can draw (`MaskImagePainter`). */
 const SHAPES_MASK_IMAGE = new WeakMap<ShapeStyles, readonly string[]>();
 
 export function shapesMaskImage(shapes: ShapeStyles | null): boolean {
-  return maskImageUrls(shapes).length > 0;
+  return maskImageUrls(shapes) !== NO_URLS;
 }
 
+/** The images of a drawing with no mask the document draws. */
+const NO_URLS: readonly string[] = [];
+
 /** The images the image layers of a drawing's elements' CSS masks are of
- *  (`shapesMaskImage`), none where nothing can draw them. */
+ *  (`shapesMaskImage`), `NO_URLS` where nothing can draw them, or where no
+ *  mask has a layer the document draws: one of an image, or combined
+ *  otherwise than by being added (`ShapeMaskStack`). */
 function maskImageUrls(shapes: ShapeStyles | null): readonly string[] {
-  if (!shapes) return [];
+  if (!shapes) return NO_URLS;
   let known = SHAPES_MASK_IMAGE.get(shapes);
   if (known === undefined) {
     const urls = new Set<string>();
+    let drawn = false;
     const images = (of: ReadonlyMap<Element, ShapeStyle>) => {
       for (const style of of.values()) {
         const m = style.mask;
-        if (!m?.startsWith(MASK_LAYERS) || !m.includes('"image":')) continue;
+        if (!m?.startsWith(MASK_LAYERS)) continue;
+        if (!m.includes('"image":') && !m.includes('"composite":')) continue;
+        drawn = true;
         try {
           const spec = JSON.parse(m.slice(MASK_LAYERS.length)) as ShapeMask;
           for (const layer of spec.layers) {
@@ -782,7 +979,7 @@ function maskImageUrls(shapes: ShapeStyles | null): readonly string[] {
     };
     images(shapes.of);
     for (const of of shapes.used?.values() ?? []) images(of);
-    known = urls.size && drawsForeignObjects() ? [...urls] : [];
+    known = drawn && drawsForeignObjects() ? [...urls] : NO_URLS;
     SHAPES_MASK_IMAGE.set(shapes, known);
   }
   return known;
@@ -1134,8 +1331,17 @@ const SERVER_TRANSFORM: Record<string, string> = {
  * reads the attribute alone, and takes any value of it, an empty one
  * among them, for the server's own.
  */
-function serverTransform(el: Element, attribs: Record<string, string>): void {
+function serverTransform(
+  el: Element,
+  attribs: Record<string, string>,
+  /** What the rules and its `style` come to (`ShapeStyles`), a matrix. */
+  ruled: string | undefined,
+): void {
   const name = SERVER_TRANSFORM[localName(el.name)];
+  if (ruled) {
+    attribs[name] = ruled;
+    return;
+  }
   const css = declared(attribs, 'transform');
   const fromCss = css === undefined ? null : cssToSvgTransform(css);
   if (fromCss !== null) {
@@ -1362,6 +1568,17 @@ function gradientToSettle(el: Element): boolean {
     const v = el.attribs[name];
     if (v !== undefined && !/^\s*[-+.\deE]+\s*$/.test(v)) return true;
   }
+  // an end it leaves out is a percentage, of the viewport in user space, which
+  // a template may say it is in
+  const units = el.attribs.gradientUnits ?? el.attribs.gradientunits;
+  if (
+    units?.trim() === 'userSpaceOnUse' ||
+    (units === undefined && (el.attribs.href ?? el.attribs['xlink:href']))
+  ) {
+    for (const [name] of GRADIENT_DEFAULTS[localName(el.name)] ?? []) {
+      if (el.attribs[name] === undefined) return true;
+    }
+  }
   return el.children.some(
     (c) =>
       c.type === 'tag' &&
@@ -1370,6 +1587,17 @@ function gradientToSettle(el: Element): boolean {
       ),
   );
 }
+
+/** What a gradient's ends are where nothing says, but for those that are 0
+ *  (SVG 2, 14.2.2 and 14.2.3). */
+const GRADIENT_DEFAULTS: Record<string, readonly [string, string][]> = {
+  lineargradient: [['x2', '100%']],
+  radialgradient: [
+    ['cx', '50%'],
+    ['cy', '50%'],
+    ['r', '50%'],
+  ],
+};
 
 /** A gradient's lengths, and what a percentage of each is of. */
 const GRADIENT_LENGTHS = [
@@ -1603,6 +1831,8 @@ export interface ClipContext {
   fill?: unknown;
   fillStyle?: unknown;
   fillRect?(x: number, y: number, w: number, h: number): void;
+  /** Whether glyphs are drawn through its matrix, as a native one's are. */
+  scalesText?: boolean;
 }
 
 /** A context as a drawing it is lent to sees it (`lend`). */
@@ -1768,6 +1998,8 @@ export class SvgDrawing {
   /** Whether a stroke in it does not scale (`nonScalingStroke`), which the
    *  copy works out for the size it is drawn at; null until asked. */
   private _nonScaling: boolean | null = null;
+  /** Whether it holds a `<text>`. */
+  private _texts = false;
   /** Whether it holds an `<image>` (`holdsImages`), which the copy stands an
    *  object for that the document draws the image into (`DrawingImage`). */
   private _images = false;
@@ -1787,6 +2019,10 @@ export class SvgDrawing {
   /** The background an image's root gives its canvas; undefined until it
    *  is first read. */
   private _canvas: string | null | undefined = undefined;
+  /** The background its own sheets give its root while it is drawn as an
+   *  image that has any (`_drawOwn`), undefined where it has none and its
+   *  root's `style` says (`_canvas`). */
+  private _ground: string | null | undefined = undefined;
   /** An SVG image's own style sheets, its `<style>` elements': read at its
    *  first draw, and none for most images. */
   private _sheets: Stylesheet[] | null = null;
@@ -1863,7 +2099,12 @@ export class SvgDrawing {
    *  what a `<use>` in another document finds by a fragment of this one's
    *  URL. An image is never changed once it is read, so this is read once. */
   ids(): Map<string, Element> {
-    return (this._ids ??= idsUnder(this._root));
+    if (!this._ids) {
+      this._ids = idsUnder(this._root);
+      // and the root, which a `<use>` with no fragment names
+      this._ids.set('', this._root);
+    }
+    return this._ids;
   }
 
   private _external: string[] | null = null;
@@ -2066,6 +2307,9 @@ export class SvgDrawing {
     /** What draws its `<image>`s (`PicturePainter`); none draws nothing of
      *  them, as `SvgView` draws none. */
     pictures: PicturePainter | null = null,
+    /** What sets its text where `SvgView` would set it otherwise
+     *  (`TextPlacer`); none leaves it to that. */
+    texts: TextPlacer | null = null,
   ): void {
     if (this._failed || !(w > 0 && h > 0)) return;
     // the mock backend has no path API, and SvgView draws paths
@@ -2077,10 +2321,13 @@ export class SvgDrawing {
       // all of the rectangle, wherever its viewport and `viewBox` put the
       // drawing (CSS 2.1 14.2): an inline one's is its box's, painted by
       // the document
-      this._canvas ??= canvasBackground(root);
-      if (this._canvas && ctx.fillRect) {
+      const ground =
+        this._ground !== undefined
+          ? this._ground
+          : (this._canvas ??= canvasBackground(root));
+      if (ground && ctx.fillRect) {
         ctx.save();
-        ctx.fillStyle = inkColor(this._canvas, color ?? '#000000');
+        ctx.fillStyle = inkColor(ground, color ?? '#000000');
         ctx.fillRect(x, y, w, h);
         ctx.restore();
       }
@@ -2140,6 +2387,9 @@ export class SvgDrawing {
       lengths,
       images,
       box ? this._hostScale(box, w / scale, h / scale) : [kx, 0, 0, ky, 0, 0],
+      texts,
+      font ? `${font.family}|${font.size}|${font.weight}|${font.style}` : '',
+      ctx.scalesText !== true,
       color ?? '#000000',
     );
     if (!view) return;
@@ -2591,11 +2841,13 @@ export class SvgDrawing {
     if (this._failed || !(w > 0 && h > 0)) return;
     const own = this._ownPaint(w, h, scale, scheme);
     this._fit = fit;
+    this._ground = own ? own.background : undefined;
     this._laid = laid && laid[0] > 0 && laid[1] > 0 ? laid : null;
     try {
       this._drawOwn(ctx, x, y, w, h, scale, scheme, surface, own, filtered);
     } finally {
       this._fit = null;
+      this._ground = undefined;
       this._laid = null;
     }
   }
@@ -2824,6 +3076,10 @@ export class SvgDrawing {
           : inkColor(value, style.color);
       paint = {
         color: style.color,
+        background:
+          style.backgroundColor && !isTransparent(style.backgroundColor)
+            ? style.backgroundColor
+            : null,
         fill: ink(style.fill),
         stroke: ink(style.stroke),
         shapes: cascade.shapeStyles(root, style),
@@ -2853,6 +3109,11 @@ export class SvgDrawing {
     images: MaskImagePainter | null = null,
     /** The matrix from the root's user space to the host's (`copyTree`). */
     host: Matrix | null = null,
+    /** What sets its text (`draw`), the font it inherits, and whether the
+     *  context sets glyphs level whatever its matrix. */
+    texts: TextPlacer | null = null,
+    font = '',
+    outlines = false,
     /** What `currentcolor` is at the root. */
     ink = '#000000',
   ): SvgViewLike | null {
@@ -2886,9 +3147,11 @@ export class SvgDrawing {
       this._filters = holdsFilters(root) && drawsForeignObjects();
       this._images = holdsImages(root) && drawsForeignObjects();
       this._nonScaling = strokesUnscaled(root);
+      this._texts = holdsText(root);
       this._orders = ordersPaint(root);
       this._inks = readsInk(root);
     }
+    const setter = this._texts ? texts : null;
     const unscaled = this._unscaled(shapes) ? host : null;
     // a filter's percentages in user space are of the viewport too
     const sized =
@@ -2912,7 +3175,7 @@ export class SvgDrawing {
     const smil = this._smil ?? null;
     // or, in the document, what the page's SMIL set (`ANIMATED`)
     const pageSmil = this._pageSmil ? animatedGeneration : null;
-    const painted = `${paint}|${inherited}|${scheme}|${shapes?.key ?? ''}|${failed.join(' ')}|${smil?.version ?? ''}|${pageSmil ?? ''}|${inked ? ink : ''}`;
+    const painted = `${paint}|${inherited}|${scheme}|${shapes?.key ?? ''}|${failed.join(' ')}|${smil?.version ?? ''}|${pageSmil ?? ''}|${inked ? ink : ''}${setter ? `|${setter.key}|${font}|${outlines}` : ''}`;
     if (
       this._view &&
       !grown &&
@@ -2929,6 +3192,7 @@ export class SvgDrawing {
     try {
       const view = this._view ?? new View(null);
       const named: Named = new Map();
+      const placed = setter && placedTexts(root, setter, outlines);
       const tree =
         sized ||
         shapes ||
@@ -2943,6 +3207,7 @@ export class SvgDrawing {
         this.filteredWith(shapes) ||
         smil ||
         pageSmil !== null ||
+        placed ||
         inked ||
         orders ||
         root.name.includes(':')
@@ -2956,6 +3221,7 @@ export class SvgDrawing {
               failed.length ? new Set(failed) : null,
               !!smil || pageSmil !== null,
               unscaled,
+              placed,
               ink,
               orders,
             )
@@ -2996,6 +3262,48 @@ export class SvgDrawing {
       return null;
     }
   }
+}
+
+/** How a drawing's texts are set, each asked of once a copy, and what it is
+ *  asked of (`TextPlacer`). */
+interface PlacedTexts {
+  of(text: Element): ReturnType<TextPlacer['place']>;
+  /** Null for a context that turns glyphs with its matrix. */
+  outline: TextPlacer['outline'] | null;
+}
+
+/** A drawing's texts as they are placed, or null where it holds none that
+ *  `SvgView` would set otherwise. */
+function placedTexts(
+  root: Element,
+  texts: TextPlacer,
+  outlines: boolean,
+): PlacedTexts | null {
+  const kept = new Map<Element, ReturnType<TextPlacer['place']>>();
+  const of = (text: Element): ReturnType<TextPlacer['place']> => {
+    let found = kept.get(text);
+    if (found === undefined)
+      kept.set(text, (found = texts.place(text, outlines)));
+    return found;
+  };
+  let any = false;
+  const walk = (el: Element): void => {
+    for (const child of el.children) {
+      if (child.type !== 'tag') continue;
+      const c = child as Element;
+      if (localName(c.name) === 'text') any = !!of(c) || any;
+      // and what a `<use>` names, wherever that is
+      else if (localName(c.name) === 'use') any = true;
+      else walk(c);
+    }
+  };
+  walk(root);
+  return any
+    ? {
+        of,
+        outline: outlines ? (el, text) => texts.outline(el, text) : null,
+      }
+    : null;
 }
 
 /** What `keptAs` keeps a drawing's raster by, of what it says itself. */
@@ -3177,12 +3485,22 @@ function withoutTransform(root: Element): Element {
   return new Element(root.name, attribs, root.children);
 }
 
-/**
- * A drawing's root with its `fill` and `stroke` the document's: a copy of
- * the root, its children the same ones, with the declarations at the end of
- * its `style` — where `SvgView` reads a root's paint, over its presentation
- * attributes, for what is under it to inherit.
- */
+/** How an inline `<svg>`'s text is spaced and written where nothing in it
+ *  says: as its box's is, which inherits it from the page. In the
+ *  declarations its root starts from, a length in user units. */
+export function textInherited(style: ComputedStyle, scale: number): string {
+  let out = '';
+  if (style.letterSpacing) {
+    out += `letter-spacing:${style.letterSpacing / scale};`;
+  }
+  if (style.wordSpacing) out += `word-spacing:${style.wordSpacing / scale};`;
+  if (style.textTransform !== 'none') {
+    out += `text-transform:${style.textTransform};`;
+  }
+  if (style.whiteSpace !== 'normal') out += `white-space:${style.whiteSpace};`;
+  return out;
+}
+
 /** The font an image's rules give its root, where it is not the initial
  *  one: what its text is set in where nothing in it says. */
 function fontOfRoot(
@@ -3206,6 +3524,12 @@ function fontOfRoot(
   };
 }
 
+/**
+ * A drawing's root with its `fill` and `stroke` the document's: a copy of
+ * the root, its children the same ones, with the declarations at the end of
+ * its `style` — where `SvgView` reads a root's paint, over its presentation
+ * attributes, for what is under it to inherit.
+ */
 function withPaint(root: Element, paint: string, inherited = ''): Element {
   const style = root.attribs.style;
   const attribs: Record<string, string> = { ...root.attribs };
@@ -3228,9 +3552,10 @@ function withPaint(root: Element, paint: string, inherited = ''): Element {
 }
 
 /**
- * The colour an SVG image's root element sets as its background, in its
- * `style` attribute — the one place an image can say it, since
- * `background-color` is no presentation attribute — or null for none.
+ * The colour the root of an SVG image with no style sheet of its own sets as
+ * its background, in its `style` attribute, since `background-color` is no
+ * presentation attribute, or null for none. One with a sheet has it from its
+ * cascade (`ImagePaint.background`).
  */
 function canvasBackground(root: Element): string | null {
   const style = root.attribs.style;
@@ -3248,9 +3573,6 @@ function canvasBackground(root: Element): string | null {
   return found;
 }
 
-/** What an SVG image's own style sheets give it (`SvgDrawing.drawImage`):
- *  its root's `color`, `fill` and `stroke`, and what they give the
- *  elements in it. */
 /** What an inline `<svg>`'s drawing inherits from its box besides its
  *  paint — `stroke-width` set on a `<div>` around it, say — as the
  *  declarations its root starts from (SVG 2, 13.5). */
@@ -3263,8 +3585,14 @@ export function svgInherited(style: ComputedStyle): string {
   return out;
 }
 
+/** What an SVG image's own style sheets give it (`SvgDrawing.drawImage`):
+ *  its root's `color`, background, `fill` and `stroke`, and what they give
+ *  the elements in it. */
 interface ImagePaint {
   color: string;
+  /** The root's background, which covers the image's canvas: null for
+   *  none. */
+  background: string | null;
   fill: string | null;
   stroke: string | null;
   shapes: ShapeStyles | null;
@@ -4537,6 +4865,8 @@ function needsExpanding(root: Element): boolean {
         if (externalHref(tag)) return true;
         const id = useHref(tag);
         if (id !== null) {
+          // an encoded id is no id `SvgView` finds
+          if (encodedHref(tag)) return true;
           ids ??= idsUnder(root);
           const target = ids.get(id);
           if (!target) return true;
@@ -4590,17 +4920,6 @@ const URL_REF = /^\s*url\(\s*(['"]?)#([^'")]*)\1\s*\)\s*(.*)$/is;
 
 /** Any other `url()`, and what follows it. */
 const FAR_URL_REF = /^\s*url\(\s*(?:"[^"]*"|'[^']*'|[^'")]*)\s*\)\s*(.*)$/is;
-
-/** A fragment's id as an element has it: percent-decoded (URL's
- *  "percent-decode"), as a browser looks one up. */
-function decodedId(id: string): string {
-  if (!id.includes('%')) return id;
-  try {
-    return decodeURIComponent(id);
-  } catch {
-    return id;
-  }
-}
 
 /**
  * A paint `SvgView` draws (SVG 2, 13.2): a `url()` to a paint server stays,
@@ -4991,6 +5310,8 @@ function copyTree(
    *  CSS pixel a unit, where a stroke in it does not scale
    *  (`nonScalingStroke`); null where none is asked for. */
   host: Matrix | null = null,
+  /** How its texts are set, where `SvgView` would set one otherwise. */
+  texts: PlacedTexts | null = null,
   /** What `currentcolor` is at the root. */
   rootInk = '#000000',
   /** Whether something in it says what it paints first (`paint-order`). */
@@ -5023,6 +5344,9 @@ function copyTree(
   /** The matrix from the user space of what is being copied to the host's,
    *  or null in what is drawn in a space of its own: a marker, a pattern. */
   let matrix = host;
+  /** The copy of each element in a `<text>` whose characters are placed one
+   *  by one, while it is copied (`lettered`). */
+  let inText: Map<Element, Element> | null = null;
   /** What `currentcolor` is where the copy has come to, and the order a
    *  shape is painted in there, both inherited. */
   let ink = rootInk;
@@ -5074,6 +5398,20 @@ function copyTree(
     for (const name of GRADIENT_LENGTHS) {
       if (attribs[name] !== undefined) {
         attribs[name] = settled(name, attribs[name]);
+      }
+    }
+    // and those it does not say itself: a template's, which may be written for
+    // its shape's box, or the default, which `SvgView` takes for a fraction of
+    // a user unit — `x2`, 100%, was one, and all of the shape past it the last
+    // stop's colour (WPT's svg-gradientTransform-combination-001)
+    if (inUser) {
+      const ends = new Map(GRADIENT_DEFAULTS[localName(el.name)]);
+      for (const name of GRADIENT_LENGTHS) {
+        if (attribs[name] !== undefined) continue;
+        const value = own(name) ?? ends.get(name);
+        if (value !== undefined && !Number.isFinite(Number(value))) {
+          attribs[name] = settled(name, value);
+        }
       }
     }
     const holder = chain.find((from) =>
@@ -5336,6 +5674,7 @@ function copyTree(
       !kept &&
       !shapes &&
       !placesHere &&
+      !encodedHref(use) &&
       !blendDeclared(target.attribs) &&
       !blendsUnder(target, null) &&
       // nor a stroke that is worked out where the copy is
@@ -5485,7 +5824,11 @@ function copyTree(
     // of that one layer alone is none: every engine draws the element
     // whole, and an element of two such layers not at all (WPT
     // bad-mask-image-svg, bad-mask-image-svg-2)
-    if (failedImages) {
+    const stacked =
+      spec.layers.some((layer) => layer.composite) &&
+      !spec.layers.some((layer) => layer.mask) &&
+      drawsForeignObjects();
+    if (failedImages && !stacked) {
       const layers = spec.layers.filter(
         (layer) => !layer.image || !failedImages.has(layer.image),
       );
@@ -5507,7 +5850,28 @@ function copyTree(
       x1 = Math.max(x1, x + w);
       y1 = Math.max(y1, y + h);
     };
-    for (const layer of spec.layers) {
+    if (stacked) {
+      // every layer on one object, which the document composites
+      // (`MaskImagePainter`): what a `<mask>` holds is only ever added
+      for (const layer of spec.layers) {
+        const at = layer.clip ?? layer.area;
+        if (at && at[2] > 0 && at[3] > 0) reach(...at);
+        for (const tile of layer.clip ? [] : (layer.tiles ?? [])) {
+          reach(...tile);
+        }
+      }
+      if (x1 > x0 && y1 > y0) {
+        const bounds: Rect4 = [x0, y0, x1 - x0, y1 - y0];
+        const object = new Element(
+          'foreignObject',
+          { x: n(x0), y: n(y0), width: n(x1 - x0), height: n(y1 - y0) },
+          [],
+        );
+        MASK_IMAGES.set(object, { stack: spec.layers, bounds });
+        content.push(object);
+      }
+    }
+    for (const layer of stacked ? [] : spec.layers) {
       if (layer.mask && layer.fill) {
         // the `<mask>` over the element's fill box, as the `mask` property
         // would draw it; a copy of it where the layer says its type
@@ -5854,7 +6218,9 @@ function copyTree(
     // where `SvgView` would read it otherwise
     // a paint server's transform as `SvgView` is to read it, and a paint
     // through one that is none as its fallback (`serverTransform`)
-    if (SERVER_TRANSFORM[localName(el.name)]) serverTransform(el, attribs);
+    if (SERVER_TRANSFORM[localName(el.name)]) {
+      serverTransform(el, attribs, own?.transform);
+    }
     if (
       attribs.fill !== undefined ||
       attribs.stroke !== undefined ||
@@ -6034,6 +6400,19 @@ function copyTree(
       viewport = nestedViewport(el, attribs, viewport);
     }
     if (el !== root && localName(el.name) === 'symbol') inSymbol = true;
+    // a `<clipPath>`'s text clips as a text and no group (CSS Masking 1,
+    // 6.3)
+    const placed =
+      texts &&
+      local === 'text' &&
+      !(
+        el.parent?.type === 'tag' &&
+        localName((el.parent as Element).name) === 'clippath'
+      )
+        ? texts.of(el)
+        : null;
+    const outerText = inText;
+    if (placed) inText = new Map();
     if (localName(el.name) === 'mask') inLuminance = !masksByAlpha(attribs);
     const gradient = SERVER_TRANSFORM[local] && local !== 'pattern';
     const stops = gradient ? settleGradient(el, attribs, size, styles) : null;
@@ -6044,9 +6423,29 @@ function copyTree(
     inSymbol = wasInSymbol;
     inLuminance = wasInLuminance;
     ancestry.pop();
+    const letters = inText;
+    inText = outerText;
+    if (
+      local === 'textpath' &&
+      !(ids ??= idsUnder(root)).has(useHref(el) ?? '')
+    ) {
+      // the path it is on, where that is outside the root
+      const id = useHref(el);
+      if (id) named.set(id, elementById(documentOf(root), id));
+    }
     ink = outerInk;
     order = outerOrder;
     const shape = (own: Record<string, string>): Element =>
+      (placed &&
+        letters &&
+        lettered(
+          own,
+          el,
+          placed.chars,
+          letters,
+          texts!.outline,
+          placed.turned,
+        )) ??
       (drawnBy &&
         nonScalingStroke(
           strip(el.name),
@@ -6125,6 +6524,7 @@ function copyTree(
     if (picture) return picture;
     const made = shape(attribs);
     if (object) FOREIGN_COPIES.set(made, el);
+    inText?.set(el, made);
     return made;
   };
   const tree = copy(root, true);
@@ -6328,33 +6728,6 @@ function placeBy(
   }
 }
 
-/** What an element and what it holds name outside it by an id — a gradient,
- *  a `<clipPath>`, a `<use>`'s element — and what that names in turn. */
-function namedOutside(
-  root: Element,
-  ids: ReadonlyMap<string, Element>,
-): Element[] {
-  const brought: Element[] = [];
-  const seen = new Set<Element>([root]);
-  const named = (el: Element): void => {
-    const each = (id: string): void => {
-      const to = ids.get(id);
-      if (!to || seen.has(to)) return;
-      seen.add(to);
-      brought.push(to);
-      named(to);
-    };
-    urlIds(el.name, el.attribs, each);
-    const href = el.attribs.href ?? el.attribs['xlink:href'];
-    if (href && href[0] === '#') each(href.slice(1));
-    for (const child of el.children) {
-      if ((child as Element).attribs) named(child as Element);
-    }
-  };
-  named(root);
-  return brought;
-}
-
 /** What the document's rules give an element and what it holds, given to a
  *  copy of it (`SvgDrawing.given`). */
 function styleCopy(
@@ -6509,6 +6882,94 @@ export function maskDrawing(
           : own,
       );
     }
+    if (of.size) drawing.given = { of, used: null, key: shapes.key };
+  }
+  return drawing;
+}
+
+/** What an element, and what it holds, names by an id outside it — a
+ *  gradient, a `<clipPath>`, a `<use>`'s element — and what that names in
+ *  turn. */
+function namedOutside(
+  el: Element,
+  ids: ReadonlyMap<string, Element>,
+  /** What the rules give them, which may name more than they do. */
+  shapes: ShapeStyles | null = null,
+): Element[] {
+  const brought: Element[] = [];
+  const seen = new Set<Element>([el]);
+  const named = (at: Element): void => {
+    const each = (id: string): void => {
+      const to = ids.get(id);
+      if (!to || seen.has(to)) return;
+      seen.add(to);
+      brought.push(to);
+      named(to);
+    };
+    urlIds(at.name, at.attribs, each);
+    const own = shapes?.of.get(at);
+    if (own) urlIds('', own, each);
+    const href = at.attribs.href ?? at.attribs['xlink:href'];
+    if (href && href[0] === '#') each(href.slice(1));
+    for (const child of at.children) {
+      if ((child as Element).attribs) named(child as Element);
+    }
+  };
+  named(el);
+  return brought;
+}
+
+/** The id a `<clipPath>`'s copy goes by in `clipDrawing`'s drawing. */
+const CLIP_DRAWN = '-rx-clip-path';
+
+/**
+ * A `<clipPath>` in a document as the mask it is of a box (CSS Masking 1,
+ * 6): a drawing `width` by `height` CSS pixels of a black rectangle over it
+ * cut by a copy of the clip path, which `SvgView` cuts by as it does any —
+ * text in it, a `<use>`, a clip path of its own and of what it holds — so
+ * the drawing's alpha is what shows of the box. The rectangle is what
+ * `objectBoundingBox` units are of, and its user space starts `x` and `y`
+ * in from the drawing's corner, as `maskDrawing`'s does.
+ */
+export function clipDrawing(
+  clip: Element,
+  ids: ReadonlyMap<string, Element>,
+  width: number,
+  height: number,
+  shapes: ShapeStyles | null = null,
+  x = 0,
+  y = 0,
+): SvgDrawing {
+  const copy = new Element('clipPath', { ...clip.attribs, id: CLIP_DRAWN });
+  adopt(
+    copy,
+    clip.children.map((child) => cloneNode(child, true)),
+  );
+  const brought = namedOutside(clip, ids, shapes);
+  const defs = new Element('defs', {});
+  adopt(
+    defs,
+    brought.map((el) => cloneNode(el, true)),
+  );
+  const ground = new Element('rect', {
+    ...(x || y ? { x: String(x), y: String(y) } : {}),
+    width: String(width),
+    height: String(height),
+    fill: 'black',
+    'clip-path': `url(#${CLIP_DRAWN})`,
+  });
+  const root = new Element('svg', {
+    xmlns: 'http://www.w3.org/2000/svg',
+    width: String(width),
+    height: String(height),
+    ...(x || y ? { viewBox: `${x} ${y} ${width} ${height}` } : {}),
+  });
+  adopt(root, [defs, copy, ground]);
+  const drawing = new SvgDrawing(root, svgIntrinsics(root), true, null);
+  if (shapes) {
+    const of = new Map<Element, ShapeStyle>();
+    styleCopy(clip, copy, shapes, of);
+    brought.forEach((el, i) => styleCopy(el, defs.children[i], shapes, of));
     if (of.size) drawing.given = { of, used: null, key: shapes.key };
   }
   return drawing;
@@ -7174,7 +7635,9 @@ function reachOf(
       // as its letters could reach, at an em each
       const points: number[] = [];
       let letters = 0;
+      let longest: string | undefined;
       const read = (at: Element): void => {
+        longest = svgAttr(at, 'textLength') ?? longest;
         const xs = (svgAttr(at, 'x') ?? '').split(/[\s,]+/).filter(Boolean);
         const ys = (svgAttr(at, 'y') ?? '').split(/[\s,]+/).filter(Boolean);
         for (let i = 0; i < Math.max(xs.length, ys.length, 1); i += 1) {
@@ -7190,7 +7653,11 @@ function reachOf(
             if (localName(inner.name) === 'textpath') {
               const id = useHref(inner);
               const path = id === null ? null : ctx.find(id);
-              if (path) {
+              const own = svgAttr(inner, 'path');
+              if (own) {
+                const line = pathLines(own).flat();
+                for (const v of line) points.push(v);
+              } else if (path) {
                 edges = grow(edges, reachOf(path, ctx, inherited, depth + 1));
               }
             }
@@ -7199,14 +7666,23 @@ function reachOf(
         }
       };
       read(el);
-      const reach = Math.max(1, letters) * size + 2 * stroke;
+      // or as far as it is told to go, whichever way its lines run
+      const reach =
+        Math.max(1, letters) * size +
+        reachLength(longest, vw, size, ctx) +
+        2 * stroke;
+      const down = DOWN.test(
+        `${svgAttr(el, 'writing-mode') ?? ''} ${el.attribs.style ?? ''}`,
+      )
+        ? reach
+        : 2 * size + 2 * stroke;
       const at = around(points);
       if (at) {
         edges = grow(edges, {
           x1: at.x1 - reach,
-          y1: at.y1 - 2 * size - 2 * stroke,
+          y1: at.y1 - down,
           x2: at.x2 + reach,
-          y2: at.y2 + 2 * size + 2 * stroke,
+          y2: at.y2 + down,
         });
       }
       edges = padded(edges, 2 * size);
