@@ -596,6 +596,32 @@ test('an animation of 0s keeps its duration as the shorthand is read back, which
   ]);
 });
 
+test('a shorthand set to a keyword every property takes reads back as it, whichever it is', async () => {
+  // CSSOM 6.7.2 (WPT's css/cssom/cssom-setProperty-shorthand): list-style
+  // read an empty string
+  const out = await inPage(
+    '<p id="a"></p>',
+    `var a = document.getElementById('a');
+     return ['list-style', 'animation', 'transition', 'overflow', 'text-decoration', 'offset', 'column-rule', 'margin', 'flex'].filter(function (p) {
+       return ['initial', 'inherit'].some(function (v) {
+         a.style.setProperty(p, v, 'important');
+         var read = a.style.getPropertyValue(p) === v && a.style.getPropertyPriority(p) === 'important';
+         a.style.removeProperty(p);
+         return !read || a.style.length;
+       });
+     });`,
+  );
+  assert.deepEqual(out, []);
+  // and where a longhand is missing, or says something else, it says nothing
+  const part = await inPage(
+    '<p id="a"></p>',
+    `var a = document.getElementById('a');
+     return ['overflow-x: initial', 'list-style: initial; list-style-type: disc', 'list-style-type: inherit'].map(function (t) {
+       a.style.cssText = t; return a.style.overflow + '|' + a.style.listStyle; });`,
+  );
+  assert.deepEqual(part, ['|', '|', '|']);
+});
+
 test('a grid shorthand in cssText is its longhands, read back as the longest shorthand they make', async () => {
   // WPT's css/css-grid/parsing/grid-shorthand-serialization: `cssText`
   // keeps `grid` as its six longhands, as `el.style.grid` does, and writes
