@@ -3,6 +3,7 @@ import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
 import { cleanup, pixelAt, waitFor } from 'react-x11/test';
 import { HtmlViewNode } from '../../src/html/index.js';
+import { mulberry32 } from '../mulberry32.js';
 import {
   boxOf,
   extentOf,
@@ -586,3 +587,127 @@ metric('text-overflow cuts a line that turns where it is drawn', async () => {
     `two digits: ${(shown[1] - shown[0]) / ch}ch`,
   );
 });
+
+metric(
+  'an isolate stands among words of another direction where an inline-block would',
+  async () => {
+    // an isolate's marks are at the level of what is around it (UAX #9 X9,
+    // L2), and were dropped with the rest of the controls as a line's pieces
+    // were ordered: a word in a larger font and the `<bdi>` after it were one
+    // run to reverse, and changed places. An inline-block is a neutral in the
+    // line as an isolate is, and shares none of that (WPT's css-overflow/
+    // line-clamp/line-clamp-with-text-overflow-string-005)
+    const lines: [string, string][] = [
+      ['rtl', '<b id="a">XXX</b><q id="i" dir="rtl">A ום</q>'],
+      ['rtl', '<b id="a">XXX</b><q id="i" dir="ltr">abc</q>'],
+      ['rtl', '<q id="i" dir="rtl">A ום</q><b id="a">XXX</b>'],
+      ['rtl', '<b id="a">XXX</b><q id="i" dir="ltr">abc</q><b id="z">YY</b>'],
+      ['rtl', '<b id="a">XXX</b><q id="i" dir="ltr">abc</q><b id="z">אב</b>'],
+      ['ltr', '<b id="a">אב</b><q id="i" dir="ltr">abc</q>'],
+      ['ltr', '<b id="a">אב</b><q id="i" dir="rtl">גד</q><b id="z">הו</b>'],
+      ['ltr', '<b id="a">XXX</b><q id="i" dir="rtl">גד</q><b id="z">הו</b>'],
+      // in the font of the words beside it, after a piece in another
+      [
+        'rtl',
+        '<b id="a">XXX</b><u id="y">YY</u><q id="i" dir="ltr">ab</q>' +
+          '<u id="z">VV</u>',
+      ],
+    ];
+    const page = (isolate: string) =>
+      '<style>body{margin:0}p{margin:0;width:300px;font:10px/40px sans-serif}' +
+      `b{font:30px/40px sans-serif}u{text-decoration:none}</style>` +
+      lines
+        .map(([dir, html], n) => {
+          const inside = html
+            .replace(/id="/g, `id="${n}`)
+            .replace(/<q/g, isolate)
+            .replace(/<\/q/g, `</${/\w+/.exec(isolate)![0]}`);
+          return `<p dir="${dir}">${inside}</p>`;
+        })
+        .join('');
+    const places = async (isolate: string) => {
+      const { node, result } = await render(page(isolate));
+      const el = view(node);
+      const at = lines.map(([, html], n) =>
+        [...html.matchAll(/id="(\w)"/g)].map(([, id]) => {
+          const rect = el.elementRect(findById(el.document, `${n}${id}`)!)!;
+          return [id, rect.x, rect.x + rect.width] as const;
+        }),
+      );
+      result.unmount();
+      return at;
+    };
+    const isolates = await places('<bdi');
+    const blocks = await places('<span style="display:inline-block"');
+    isolates.forEach((line, n) => {
+      line.forEach(([id, left, right], k) => {
+        const [, from, to] = blocks[n][k];
+        assert.ok(
+          Math.abs(left - from) < 1.5 && Math.abs(right - to) < 1.5,
+          `line ${n}, ${id}: ${left}..${right}, not ${from}..${to}`,
+        );
+      });
+    });
+  },
+);
+
+metric(
+  'words and isolates of any direction stand in a line where inline-blocks would',
+  async () => {
+    // the case above over lines made up: a third of them were wrong while an
+    // isolate's marks were dropped. `BIDI_SEEDS` sweeps more, and `BIDI_FROM`
+    // starts at one
+    const from = Number(process.env.BIDI_FROM ?? 1);
+    const seeds = Number(process.env.BIDI_SEEDS ?? 3);
+    for (let seed = from; seed < from + seeds; seed += 1) {
+      const random = mulberry32(seed);
+      const pick = <T>(of: T[]): T => of[Math.floor(random() * of.length)];
+      const word = () => pick(['abc', 'XY', 'אבג', 'דה', '12', 'a1', 'ו7']);
+      const lines = Array.from({ length: 25 }, (_, n) => {
+        const count = 2 + Math.floor(random() * 4);
+        const words = Array.from({ length: count }, (_, k) => {
+          const kind = random();
+          const id = `id="w${n}-${k}"`;
+          const space = random() < 0.3 ? ' ' : '';
+          if (kind < 0.35) return `<b ${id}>${word()}</b>${space}`;
+          if (kind < 0.55) return `<u ${id}>${word()}</u>${space}`;
+          const more = random() < 0.4 ? ` ${word()}` : '';
+          const dir = pick(['ltr', 'rtl']);
+          return `<q ${id} dir="${dir}">${word()}${more}</q>${space}`;
+        });
+        const dir = pick(['ltr', 'rtl']);
+        return { count, html: `<p dir="${dir}">${words.join('').trim()}</p>` };
+      });
+      const places = async (tag: string) => {
+        const { node, result } = await render(
+          '<style>body{margin:0}p{margin:0;width:600px;font:10px/30px ' +
+            'sans-serif}b{font:20px/30px sans-serif}u{text-decoration:none}' +
+            'span{display:inline-block}</style>' +
+            lines
+              .map(({ html }) => html.replace(/(<\/?)q/g, `$1${tag}`))
+              .join(''),
+        );
+        const el = view(node);
+        const at = lines.map(({ count }, n) =>
+          Array.from({ length: count }, (_, k) => {
+            const rect = el.elementRect(findById(el.document, `w${n}-${k}`)!)!;
+            return [rect.x, rect.x + rect.width];
+          }),
+        );
+        result.unmount();
+        return at;
+      };
+      const isolates = await places('bdi');
+      const blocks = await places('span');
+      lines.forEach(({ html }, n) => {
+        isolates[n].forEach(([left, right], k) => {
+          const [a, b] = blocks[n][k];
+          assert.ok(
+            Math.abs(left - a) < 2 && Math.abs(right - b) < 2,
+            `seed ${seed}, word ${k} of ${html}: ${left}..${right}, not ${a}..${b}`,
+          );
+        });
+      });
+    }
+  },
+);

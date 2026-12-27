@@ -490,24 +490,35 @@ test('an analyser hears a microphone a stream source brings it: the tone’s wav
     gain.connect(analyser);
     var wave = new Float32Array(2048);
     var peak = 0;
-    for (var i = 0; i < 100 && peak === 0; i++) {
+    for (var i = 0; i < 250 && peak === 0; i++) {
       await wait(20);
       analyser.getFloatTimeDomainData(wave);
       peak = Math.max.apply(null, Array.from(wave, Math.abs));
     }
-    await wait(100);
-    analyser.getFloatTimeDomainData(wave);
-    peak = Math.max.apply(null, Array.from(wave, Math.abs));
+    // a thread held up past what the source holds back runs it dry, which is
+    // silence until it has caught up: held up here, and read until it has
+    for (var until = performance.now() + 200; performance.now() < until;);
     var bins = new Uint8Array(analyser.frequencyBinCount);
-    analyser.getByteFrequencyData(bins);
-    var loudest = 0;
-    for (var k = 1; k < bins.length; k++) if (bins[k] > bins[loudest]) loudest = k;
-    var hz = loudest * ctx.sampleRate / analyser.fftSize;
-    log('heard', peak > 0.15 && peak < 0.25, Math.abs(hz - 440) < 50, bins[loudest] > 100);
+    var loudest, hz, ok = [];
+    for (var n = 0; n < 200 && ok.join() !== 'true,true,true'; n++) {
+      await wait(20);
+      analyser.getFloatTimeDomainData(wave);
+      peak = Math.max.apply(null, Array.from(wave, Math.abs));
+      analyser.getByteFrequencyData(bins);
+      loudest = 0;
+      for (var k = 1; k < bins.length; k++) if (bins[k] > bins[loudest]) loudest = k;
+      hz = loudest * ctx.sampleRate / analyser.fftSize;
+      ok = [peak > 0.15 && peak < 0.25, Math.abs(hz - 440) < 50, bins[loudest] > 100];
+    }
+    log('heard', ok[0], ok[1], ok[2]);
+    // the disabled track's silence fills what the analyser reads in 43 ms
     stream.getAudioTracks()[0].enabled = false;
-    await wait(50);
-    analyser.getFloatTimeDomainData(wave);
-    log('disabled', Math.max.apply(null, Array.from(wave, Math.abs)));
+    for (var m = 0; m < 200 && peak > 0; m++) {
+      await wait(20);
+      analyser.getFloatTimeDomainData(wave);
+      peak = Math.max.apply(null, Array.from(wave, Math.abs));
+    }
+    log('disabled', peak);
     stream.getTracks().forEach(function (t) { t.stop(); });
     ctx.close();
   `);

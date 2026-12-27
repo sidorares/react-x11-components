@@ -1330,8 +1330,8 @@ export interface ComputedStyle {
   mathLengths: Readonly<Record<string, Len>> | null;
   /** `display: flow-root`: a block that makes a formatting context of its
    *  own, which is what `display` is then (CSS Display 3, 2.3); and beside
-   *  `list-item` or `inline-block`, a `flow-root list-item`, block or inline
-   *  (`isItemStyle`). */
+   *  `list-item` or `inline-block`, a `flow-root list-item`, block or inline,
+   *  and beside `inline`, an `inline list-item` (`isItemStyle`). */
   flowRoot: boolean;
   /** The `display` a `<fieldset>` was given where it is laid out as
    *  another (`settleFieldset`), which `getComputedStyle` reads: the used
@@ -1925,12 +1925,12 @@ export interface ComputedStyle {
   scrollSnapAlign: readonly [SnapAlign, SnapAlign];
   /** `scroll-snap-stop`. */
   scrollSnapStop: 'normal' | 'always';
-  /** `touch-action` (Pointer Events 3, 11), as the axes it lets a finger
-   *  pan: `'xy'` for `auto`, `''` for `none`. Its zooms are nothing here,
-   *  so `manipulation` is `'xy'` and `pinch-zoom` alone is `''`. */
-  touchAction: '' | 'x' | 'y' | 'xy';
-  /** `touch-action` as a page reads it: which way is which is all
-   *  `touchAction` keeps. */
+  /** `touch-action` (Pointer Events 3, 11), as the ways it lets a finger
+   *  set off to scroll: `'lrud'` for `auto`, `''` for `none`. Its zooms are
+   *  nothing here, so `manipulation` is `'lrud'` and `pinch-zoom` alone is
+   *  `''`. */
+  touchAction: string;
+  /** `touch-action` as a page reads it. */
   touchActionText: string;
   /** `scroll-initial-target` (CSS Scroll Snap 2, 3.1): whether the box is
    *  what its nearest scroll container is first scrolled to. */
@@ -2759,7 +2759,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     scrollSnapType: null,
     scrollSnapAlign: NO_SNAP_ALIGN,
     scrollSnapStop: 'normal',
-    touchAction: 'xy',
+    touchAction: 'lrud',
     touchActionText: 'auto',
     scrollInitialTarget: 'none',
     scrollPaddingTop: AUTO,
@@ -4007,6 +4007,7 @@ export function applyDeclaration(
       } else if (v === 'flow-root') style.display = 'block';
       else if (v === FLOW_ROOT_ITEM) style.display = 'list-item';
       else if (v === INLINE_FLOW_ROOT_ITEM) style.display = 'inline-block';
+      else if (v === INLINE_ITEM) style.display = 'inline';
       // the legacy flexible box, a flex box until `settleClamp` has read
       // its orient, and the prefixed spelling of the modern one
       else if (v === '-webkit-box' || v === '-webkit-flex') {
@@ -4020,7 +4021,8 @@ export function applyDeclaration(
       style.flowRoot =
         v === 'flow-root' ||
         v === FLOW_ROOT_ITEM ||
-        v === INLINE_FLOW_ROOT_ITEM;
+        v === INLINE_FLOW_ROOT_ITEM ||
+        v === INLINE_ITEM;
       style.gridLanes = v === 'grid-lanes' || v === 'inline-grid-lanes';
       style.grid = style.gridLanes || v === 'grid' || v === 'inline-grid';
       style.webkitBox =
@@ -4362,7 +4364,7 @@ export function applyDeclaration(
         style.shapeImage = null;
       } else if (isShapeImage(v)) {
         style.shapeOutside = absoluteImageText(v, ctx);
-        style.shapeImage = backgroundImageOf(v, ctx) ?? null;
+        style.shapeImage = imageByCors(backgroundImageOf(v, ctx) ?? null);
       } else if (shapeOutsideSpecified(v)) {
         style.shapeImage = null;
         const shape = parseClipPath(v, ctx);
@@ -6306,9 +6308,11 @@ export function applyDeclaration(
           lines.push(v);
           continue;
         }
-        if (v === 'none') {
+        if (v === 'none' || ERROR_LINES.has(v)) {
+          // each the whole of the value
           if (none || lines.length) return;
           none = true;
+          if (v !== 'none') lines.push(v);
           continue;
         }
         if (name !== 'text-decoration') return;
@@ -7094,14 +7098,27 @@ const FLOW_ROOT_ITEM = 'flow-root list-item';
  *  marker). */
 const INLINE_FLOW_ROOT_ITEM = 'inline flow-root list-item';
 
+/** An inline list item in the flow it is in: an inline box to the box tree
+ *  whose style says `flowRoot`, as no other inline box's does. */
+const INLINE_ITEM = 'inline list-item';
+
 /** Whether a style's `display` is a list item's, which counts and has a
- *  marker: `list-item`, a formatting context of its own or none, or the
- *  inline block an `inline flow-root list-item` is laid out as. */
+ *  marker: `list-item`, a formatting context of its own or none, the inline
+ *  block an `inline flow-root list-item` is laid out as, or the inline box
+ *  an `inline list-item` is. */
 export function isItemStyle(style: ComputedStyle): boolean {
   return (
     style.display === 'list-item' ||
-    (style.flowRoot && style.display === 'inline-block')
+    (style.flowRoot &&
+      (style.display === 'inline-block' || style.display === 'inline'))
   );
+}
+
+/** Whether a list item's marker is inside it, at the start of its content:
+ *  where `list-style-position` says so, and in an inline box whatever it
+ *  says, which has no outside for one (CSS Lists 3, 3.4). */
+export function marksInside(style: ComputedStyle): boolean {
+  return style.listStylePosition === 'inside' || style.display === 'inline';
 }
 
 /** A `math-depth` in the range Blink keeps it in, past which no script
@@ -7145,10 +7162,10 @@ function oneDisplay(value: string): string {
       inner = word;
     } else return value;
   }
-  // the marker's box is a block's, and an inline one is not drawn yet; a
-  // list item may be the root of a flow of its own (2.3)
+  // a list item may be the root of a flow of its own (2.3)
   if (item) {
     if (outer === 'inline') {
+      if (inner === '' || inner === 'flow') return INLINE_ITEM;
       return inner === 'flow-root' ? INLINE_FLOW_ROOT_ITEM : value;
     }
     if (inner === '' || inner === 'flow') return 'list-item';
@@ -7166,6 +7183,14 @@ const LINE_KEYWORDS = new Set([
   'overline',
   'line-through',
   'blink',
+]);
+
+/** The lines a user agent marks an error with (CSS Text Decoration 4, 2.1),
+ *  each in a colour of its own, which `text-decoration-color` does not
+ *  change: a wavy underline, as Chromium draws them. */
+const ERROR_LINES: ReadonlyMap<string, string> = new Map([
+  ['spelling-error', '#ff0000'],
+  ['grammar-error', '#008000'],
 ]);
 
 const DECORATION_STYLES = new Set([
@@ -8204,6 +8229,12 @@ function maskImageOf(
   ctx: UnitContext,
 ): BackgroundImage | undefined {
   const image = backgroundImageOf(text, ctx);
+  return image && imageByCors(image);
+}
+
+/** An image asked for by CORS: a mask layer's, and a `shape-outside`'s, which
+ *  a page reads by where the lines beside its float go (CSS Shapes 1, 3.2). */
+function imageByCors(image: BackgroundImage): BackgroundImage {
   if (typeof image === 'string') return byCors(image);
   return image && 'url' in image ? { ...image, url: byCors(image.url) } : image;
 }
@@ -8244,7 +8275,9 @@ export function maskPropertyOf(
       }
       if (images.length) {
         const imageTexts = splitCommas(value).map((part) =>
-          /^\s*none\s*$/i.test(part) ? null : part.trim(),
+          /^\s*none\s*$/i.test(part)
+            ? null
+            : absoluteImageText(part.trim(), ctx),
         );
         return { ...mask, images, imageTexts };
       }
@@ -8368,7 +8401,7 @@ function readMask(value: string, ctx: UnitContext): MaskLayers | null {
         const read = maskImageOf(part, ctx);
         if (read === undefined) return null;
         image = read;
-        imageText = v === 'none' ? null : part;
+        imageText = v === 'none' ? null : absoluteImageText(part, ctx);
         i += 1;
       } else if (v === 'repeat-x' || v === 'repeat-y' || REPEATS.has(v)) {
         if (!once(2)) return null;
@@ -12159,6 +12192,7 @@ function parseBoxShadow(
     let color: string | null = null;
     let source: string | null = null;
     const lengths: number[] = [];
+    let blurIsMath = false;
     // the lengths are written together, with nothing between them
     let closed = false;
     for (const token of splitValue(part.trim())) {
@@ -12172,6 +12206,7 @@ function parseBoxShadow(
       if (typeof len === 'number') {
         if (closed || lengths.length === (text ? 3 : 4)) return undefined;
         lengths.push(len);
+        if (lengths.length === 3) blurIsMath = isMathFunction(token);
         continue;
       }
       const c = parseColor(token);
@@ -12181,8 +12216,14 @@ function parseBoxShadow(
       closed = lengths.length > 0;
     }
     if (lengths.length < 2) return undefined;
-    const [x, y, blur = 0, spread = 0] = lengths;
-    if (blur < 0) return undefined;
+    const [x, y, , spread = 0] = lengths;
+    let blur = lengths[2] ?? 0;
+    // no blur is negative, and a calculation that comes to one is held to
+    // none (CSS Values 4, 10.12)
+    if (blur < 0) {
+      if (!blurIsMath) return undefined;
+      blur = 0;
+    }
     const ink = color ?? 'currentColor';
     if (alphaOf(ink) === 0 || isTransparent(ink)) continue;
     out.push(
@@ -13074,6 +13115,14 @@ const INHERITED_NAMES = new Set<string>([
   'math-depth',
   'orphans',
   'widows',
+  'tab-size',
+  '-moz-tab-size',
+  'caption-side',
+  'text-shadow',
+  'text-underline-offset',
+  'font-width',
+  '-webkit-writing-mode',
+  '-webkit-text-orientation',
 ]);
 
 /**
@@ -13096,30 +13145,15 @@ export function animatedFields(
   if (color) return [color];
   // an offset property that runs runs in the passive record, an entry at a
   // time (`passive-mix.ts`)
-  if (MIXED_PASSIVE.has(prop)) return ['passive'];
+  if (MIXED_PASSIVE.has(prop) || prop === 'interest-delay') return ['passive'];
   if (MIXED_PASSIVE_INHERITED.has(prop)) return ['passiveInherited'];
   return INHERIT_TARGETS[prop] ?? null;
 }
 
-/**
- * The field a transition named for a property that only goes over whole
- * holds, which `allow-discrete` has one do (CSS Transitions 2, 3.1), and
- * null for a property of a field of its own (`animatedFields`): the passive
- * record its entry is in, or the text a longhand of `font` that no field
- * says reads as. One field, so that it is one transition to a page.
- */
-export function heldFields(
-  name: string,
-): readonly (keyof ComputedStyle)[] | null {
-  const prop = PREFIXED_ALIASES[name] ?? name;
-  if (READ_ALONE.has(prop)) return ['fontUnsaidText'];
-  if (animatedFields(prop) || !Object.hasOwn(PASSIVE, prop)) return null;
-  return [PASSIVE[prop].inherited ? 'passiveInherited' : 'passive'];
-}
-
 /** The longhands of `font` whose computed text no field of theirs says
  *  (`fontUnsaidText`), and that go over whole: an animation of one goes
- *  over as its declaration, which sets the text as well. */
+ *  over as its declaration, which sets the text as well, and a transition
+ *  named for one runs on that text (`transitionFields`). */
 export const READ_ALONE: ReadonlySet<string> = new Set([
   'font-variant-east-asian',
   'font-variant-alternates',
@@ -13128,14 +13162,59 @@ export const READ_ALONE: ReadonlySet<string> = new Set([
   'font-language-override',
 ]);
 
+/** The fields a transition of `name` runs on: `animatedFields`, and for a
+ *  list of the mask's layers the one field they all are in, which only
+ *  `mask-position` interpolates and any other goes over in under
+ *  `allow-discrete`. */
+export function transitionedFields(
+  name: string,
+): readonly (keyof ComputedStyle)[] | null {
+  return maskListOf(name) ? ['mask'] : animatedFields(name);
+}
+
+/** The list of a mask's layers a longhand is, or undefined. */
+export function maskListOf(name: string): keyof MaskLayers | undefined {
+  return MASK_LISTS[name];
+}
+
+/**
+ * What a transition of a mask starts from, from `was` to `to`: the lists
+ * its `transition-property` names as they were, and the rest as they are
+ * now, since one field holds them all — run whole, a `mask-size` changed
+ * beside it went with the `mask-position` a page put in transition.
+ */
+export function maskFrom(
+  properties: readonly string[],
+  was: unknown,
+  to: unknown,
+): unknown {
+  if (!was || !to || typeof was !== 'object' || typeof to !== 'object') {
+    return was;
+  }
+  const from: Record<string, unknown> = { ...to };
+  for (const name of properties) {
+    const list = maskListOf(name);
+    if (!list) {
+      if (name === 'all' || transitionedFields(name)?.includes('mask')) {
+        return was;
+      }
+      continue;
+    }
+    from[list] = (was as MaskLayers)[list];
+    const beside = MASK_COMPANIONS[list];
+    if (beside) from[beside] = (was as MaskLayers)[beside];
+  }
+  return from;
+}
+
 /** The longhand a transition on `field` is of, as `transitionProperty`
  *  names it (CSS Transitions 2, 6.1): `named` where that sets the field
  *  alone, and otherwise the first longhand that does — the one a shorthand
  *  or `all` stands for. */
 export function propertyOfField(field: string, named: string): string {
-  const own = animatedFields(named);
+  const own = transitionedFields(named);
   if (own?.length === 1 && own[0] === field) return named;
-  if (heldFields(named)?.[0] === field) return named;
+  if (field === 'fontUnsaidText' && READ_ALONE.has(named)) return named;
   if (!FIELD_PROPERTIES) {
     FIELD_PROPERTIES = new Map();
     for (const name of [
@@ -14531,6 +14610,7 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
     'textDecorationStyle',
   ],
   'text-decoration-line': ['textDecorationLine'],
+  'text-decoration-color': ['textDecorationColor'],
   'text-decoration-style': ['textDecorationStyle'],
   'text-decoration-thickness': [
     'textDecorationThickness',
@@ -14877,13 +14957,31 @@ function decorationLength(
   return { px: len.px ?? 0, pct: len.pct };
 }
 
+/** Whether a box takes no decoration from the elements around it: a float,
+ *  one out of the flow, an atomic inline and a ruby's annotation
+ *  (`decorate`). */
+export function undecorated(style: ComputedStyle): boolean {
+  return (
+    style.float !== 'none' ||
+    style.position === 'absolute' ||
+    style.position === 'fixed' ||
+    style.display === 'inline-block' ||
+    style.display === 'inline-table' ||
+    style.display === 'inline-flex' ||
+    style.rubyKind === 'ruby-text' ||
+    style.rubyKind === 'ruby-text-container'
+  );
+}
+
 /**
  * The decorations a box's text is drawn with (CSS 2.1 16.3.1): those its
  * ancestors propagate to it, and its own, each in the colour of the box that
  * set it, so an underlined link's `<strong>` is underlined in the link's
  * colour. A float, an absolutely positioned box and an atomic inline box —
- * an inline block, table or flex box — take none from above, and `none`
- * takes none away. After `blockify`, whose `float` and `position` it reads.
+ * an inline block, table or flex box — take none from above, nor does a
+ * ruby's annotation, whose base has the line (WPT's
+ * ruby-text-decoration-01), and `none` takes none away. After `blockify`,
+ * whose `float` and `position` it reads.
  * `display: contents` has no box to decorate, nor to stop what comes from
  * above: what it holds takes that as it comes, and none of its own.
  */
@@ -14907,14 +15005,7 @@ export function decorate(style: ComputedStyle, parent?: ComputedStyle): void {
       style.overlineThickness = auto;
     }
   }
-  if (
-    style.float !== 'none' ||
-    style.position === 'absolute' ||
-    style.position === 'fixed' ||
-    display === 'inline-block' ||
-    display === 'inline-table' ||
-    display === 'inline-flex'
-  ) {
+  if (undecorated(style)) {
     style.underline = null;
     style.lineThrough = null;
     style.overline = null;
@@ -14933,6 +15024,13 @@ export function decorate(style: ComputedStyle, parent?: ComputedStyle): void {
     style.textDecorationThicknessPct !== THICKNESS_FROM_FONT
       ? null
       : usedThickness(style);
+  const error = ERROR_LINES.get(own);
+  if (error) {
+    style.underline = error;
+    style.underlineStyle = 'wavy';
+    style.underlineThickness = null;
+    style.underlineOffset = null;
+  }
   if (lines.includes('underline')) {
     style.underline = inkColor(
       style.textDecorationColor ?? 'currentColor',
@@ -15114,9 +15212,11 @@ export function blockify(style: ComputedStyle, inFlexContainer: boolean): void {
   ) {
     INLINE_BEFORE_ABSOLUTE.add(style);
   }
-  // a list item stays one: an `inline flow-root list-item` is the block one
-  if (out === 'inline-block' && style.flowRoot) {
+  // a list item stays one: an `inline flow-root list-item` is the block one,
+  // and an `inline list-item` a `list-item`
+  if (style.flowRoot && (out === 'inline-block' || out === 'inline')) {
     style.display = 'list-item';
+    style.flowRoot = out === 'inline-block';
     return;
   }
   switch (out) {
@@ -15164,8 +15264,8 @@ export function inlinifiesChildren(parent: ComputedStyle): boolean {
 /**
  * Make an in-flow box inline-level, as what a ruby holds is (CSS Display 3,
  * 2.7, "inlinify"): its outer display inline, and a flow inner display
- * `flow-root`, so a block is an inline-block, and a table and a flex box
- * their inline kinds. An inline box goes on inlinifying what it holds. An
+ * `flow-root`, so a block is an inline-block, and a `block ruby`, a table
+ * and a flex box their inline kinds. An inline box goes on inlinifying what it holds. An
  * out-of-flow box is left as `blockify` made it.
  */
 export function inlinify(style: ComputedStyle): void {
@@ -15178,12 +15278,13 @@ export function inlinify(style: ComputedStyle): void {
   }
   switch (style.display) {
     case 'block':
-      if (style.rubyKind === null) {
-        // which is a formatting context whatever the block was, and no list
-        // item for having been a `flow-root` one (`isItemStyle`)
-        style.display = 'inline-block';
-        style.flowRoot = false;
-      }
+      // a `block ruby` in a ruby is a `ruby`, whose inner display is no flow
+      // for it to be an inline-block of (WPT's block-ruby-002, -003). An
+      // inline-block is a formatting context whatever the block was, and
+      // neither is a list item for having been a `flow-root` one
+      // (`isItemStyle`)
+      style.display = style.rubyKind === null ? 'inline-block' : 'inline';
+      style.flowRoot = false;
       return;
     case 'inline':
       INLINIFYING.add(style);
@@ -15630,10 +15731,6 @@ function axisList(value: string): string | null {
   return out.length ? out.join(', ') : null;
 }
 
-/** `touch-action`'s value as the axes a finger may pan, or null where it is
- *  none of the property's: `auto | none | [pan-x | pan-left | pan-right] ||
- *  [pan-y | pan-up | pan-down] || pinch-zoom | manipulation`. A direction is
- *  its axis here, since nothing pans one way only. */
 /** A `touch-action` that parsed, its words in the order Chrome writes them:
  *  across, then down, then `pinch-zoom`. */
 function touchActionText(value: string): string {
@@ -15651,22 +15748,28 @@ function touchActionText(value: string): string {
     .join(' ');
 }
 
-function parseTouchAction(value: string): '' | 'x' | 'y' | 'xy' | null {
+/** `touch-action`'s value as the ways a finger may set off to scroll, `l`,
+ *  `r`, `u` and `d`, or null where it is none of the property's: `auto |
+ *  none | [pan-x | pan-left | pan-right] || [pan-y | pan-up | pan-down] ||
+ *  pinch-zoom | manipulation`. */
+function parseTouchAction(value: string): string | null {
   const words = value.trim().toLowerCase().split(/\s+/);
   if (words.length === 1) {
-    if (words[0] === 'auto' || words[0] === 'manipulation') return 'xy';
+    if (words[0] === 'auto' || words[0] === 'manipulation') return 'lrud';
     if (words[0] === 'none' || words[0] === 'pinch-zoom') return '';
   }
-  let x = false;
-  let y = false;
+  let x = '';
+  let y = '';
   let zoom = false;
   for (const w of words) {
-    if (/^pan-(?:x|left|right)$/.test(w) && !x) x = true;
-    else if (/^pan-(?:y|up|down)$/.test(w) && !y) y = true;
-    else if (w === 'pinch-zoom' && !zoom) zoom = true;
+    if (/^pan-(?:x|left|right)$/.test(w) && !x) {
+      x = w === 'pan-x' ? 'lr' : w[4];
+    } else if (/^pan-(?:y|up|down)$/.test(w) && !y) {
+      y = w === 'pan-y' ? 'ud' : w[4];
+    } else if (w === 'pinch-zoom' && !zoom) zoom = true;
     else return null;
   }
-  return x && y ? 'xy' : x ? 'x' : y ? 'y' : null;
+  return x + y || null;
 }
 
 /** An alignment as `match-parent` takes it from a parent (CSS Text 3, 7.1):
