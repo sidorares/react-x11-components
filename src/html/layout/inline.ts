@@ -8327,7 +8327,10 @@ function rubyOverhang(items: readonly Item[], fonts: FontsLike): void {
       'ruby-overhang',
     );
     // nor where the base holds nothing on a line, as Blink has it
-    if (overhang === 'none' || !ruby.base.lines?.length) continue;
+    const holds = ruby.base.lines?.some(
+      (line) => line.texts.length > 0 || line.atomics.length > 0,
+    );
+    if (overhang === 'none' || !holds) continue;
     const excess = column.contentWidth - baseWidth(ruby.base);
     if (!(excess > 0)) continue;
     const align = passiveValue(column.style.passiveInherited, 'ruby-align');
