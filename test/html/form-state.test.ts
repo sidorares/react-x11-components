@@ -651,3 +651,26 @@ test("a summary that is not its details' own, a form taken out as it is sent, a 
     ],
   );
 });
+
+test('an email address has its domain in ASCII, and a button is a ruby where it says so', async () => {
+  // WPT's email-value-idn and button-layout/computed-style
+  assert.deepStrictEqual(
+    await inPage(
+      '<input id="e" type="email" value="a@ex\u00e4mle.com">' +
+        '<button id="b" style="display: ruby-text">x</button>',
+      `var e = document.getElementById('e');
+       var out = [e.value, e.validity.valid];
+       e.multiple = true;
+       e.setAttribute('value', 'a@ex\u00e4mle.com, b@c.d,\u00e4');
+       out.push(e.value);
+       out.push(getComputedStyle(document.getElementById('b')).display);
+       return out;`,
+    ),
+    [
+      'a@xn--exmle-hra.com',
+      true,
+      'a@xn--exmle-hra.com,b@c.d,\u00e4',
+      'ruby-text',
+    ],
+  );
+});

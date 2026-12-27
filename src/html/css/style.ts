@@ -15610,6 +15610,16 @@ export function holdsItems(style: ComputedStyle): boolean {
 export function settleButton(style: ComputedStyle): void {
   const written = style.display;
   style.displayAsWritten = null;
+  // a ruby, or a part of one, is a box of its own as any other is
+  if (style.rubyKind) {
+    style.displayAsWritten =
+      style.rubyKind === 'ruby' && written === 'block'
+        ? 'block ruby'
+        : style.rubyKind;
+    style.rubyKind = null;
+    if (written === 'inline') style.display = 'inline-block';
+    return;
+  }
   switch (style.display) {
     case 'inline':
     case 'inline-table':

@@ -903,8 +903,11 @@ export function controlValue(
       // one with `multiple` is a list, each address stripped of white
       // space (HTML 4.10.5.1.5)
       return 'multiple' in el.attribs
-        ? line.split(',').map(stripped).join(',')
-        : stripped(line);
+        ? line
+            .split(',')
+            .map((address) => asciiDomain(stripped(address)))
+            .join(',')
+        : asciiDomain(stripped(line));
     }
     case 'url':
       return stripped(raw.replace(/[\r\n]/g, ''));
@@ -2119,6 +2122,25 @@ export function shownText(el: Element): string {
     return typed.replace(/[\r\n]/g, '');
   }
   return controlValue(el, typedText);
+}
+
+/** An email address with its domain in ASCII, as the value of a field is:
+ *  shown with the letters it was typed with, `ä` is `xn--…` to a server
+ *  (HTML 4.10.5.1.5). One that is no domain is as it was. */
+function asciiDomain(address: string): string {
+  const at = address.lastIndexOf('@');
+  const domain = address.slice(at + 1);
+  if (
+    at < 0 ||
+    !/^[^\s/?#:@\\[\]%]*[^\0-\x7f][^\s/?#:@\\[\]%]*$/.test(domain)
+  ) {
+    return address;
+  }
+  try {
+    return address.slice(0, at + 1) + new URL(`http://${domain}`).hostname;
+  } catch {
+    return address;
+  }
 }
 const SHOWN_AS_TYPED = new Set(['email', 'url', 'number']);
 
