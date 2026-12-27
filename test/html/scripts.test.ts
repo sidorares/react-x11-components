@@ -34163,6 +34163,35 @@ test("a frame's document its onload writes is told no load of its own, so the ha
   );
 });
 
+test("a frame's document written as its frame hears its load is told no second, and one written past it is, as Chrome tells them", async () => {
+  // read off Chrome: a frame a script puts in hears its `about:blank`'s load
+  // inside that call, so what a promise writes comes after it, where one that
+  // loaded a page hears it from a task, whose promises run inside the event
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'function run(src, how) { return new Promise(function (done) {' +
+      '  var f = document.createElement("iframe"), n = 0; if (src) f.src = src;' +
+      '  function write() { var d = f.contentDocument; d.open(); d.write("<p>w</p><script>var x;<\\/script>"); d.close(); }' +
+      '  f.onload = function () { if (++n > 1) return;' +
+      '    if (how === "sync") write(); else if (how === "promise") Promise.resolve().then(write); else setTimeout(write, 0);' +
+      '    setTimeout(function () { done(n); }, 900); };' +
+      '  document.body.appendChild(f); }); }' +
+      'var all = []; ["", "p.html"].forEach(function (src) { ["sync", "promise", "timer"].forEach(function (how) { all.push(run(src, how)); }); });' +
+      'Promise.all(all).then(function (r) { document.getElementById("out").textContent = r.join(); });' +
+      '</script>',
+    { 'p.html': '<!doctype html><p>p</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      9000,
+    ),
+    '1,2,2,1,1,2',
+    logs.join('\n'),
+  );
+});
+
 test("a frame's document its onload writes, written again before that load is due, tells the second", async () => {
   const { text, logs } = await hostedFrames(
     '<iframe id="f" src="p.html"></iframe><p id="out"></p><script>' +
@@ -35487,12 +35516,14 @@ test("a frame's about:blank a script wrote a script into runs it in a realm of i
       'var f = document.createElement("iframe");' +
       'var r = [];' +
       'addEventListener("message", function (e) { r.push(e.data); document.getElementById("out").textContent = r.join("|"); });' +
-      'f.onload = function () {' +
+      // from a promise, as the harness awaits the load: written in the
+      // listener itself, HTML mutes the load that follows
+      'new Promise(function (go) { f.onload = go; }).then(function () {' +
       '  f.onload = function () { r.push("written"); f.contentWindow.postMessage("ping", "*"); };' +
       '  f.contentDocument.open(); f.contentDocument.write(' +
       JSON.stringify(written).replace(/<\//g, '<\\/') +
       '); f.contentDocument.close();' +
-      '};' +
+      '});' +
       'document.body.appendChild(f);' +
       '</script>',
     {},
