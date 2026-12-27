@@ -4,7 +4,9 @@
 // text, and a style whose `font-palette` names it as the palette its text is
 // drawn in (`paletteOfRule`), by an engine that draws a colour font.
 import { colorPropertySpecified } from './borders-specified.js';
+import { parseMathFactor } from './calc.js';
 import { SYSTEM_COLOR } from './color.js';
+import { mathNumber } from './math.js';
 import type { Declaration } from './parse.js';
 import {
   GENERIC_KEYWORDS,
@@ -15,7 +17,8 @@ import {
 } from './parse.js';
 import { serializeIdent } from './specified.js';
 import type { FontPalette } from './style.js';
-import { parseColor, splitCommas } from './values.js';
+import { lengthIn, parseColor, splitCommas, splitValue } from './values.js';
+import type { UnitContext } from './values.js';
 
 /** What a rule says: each descriptor as it serializes, `''` where none of
  *  its declarations was taken. */
@@ -53,12 +56,26 @@ function familyText(value: string): string | null {
   return names.length ? names.join(', ') : null;
 }
 
+/** What a length in a rule's math function is measured in: no element's, so
+ *  the initial font's. */
+const CHECK: UnitContext = { em: 16, rem: 16, vw: 1, vh: 1, scale: 1 };
+
+/** A palette's or a colour's index, an integer not below 0: written so, or
+ *  a math function of a number, rounded to one and held at 0 (CSS Values 4,
+ *  10.12); null where it is none. */
+function indexOf(word: string): number | null {
+  if (/^\+?\d+$/.test(word)) return Number(word);
+  if (!/^[a-z-]+\(/i.test(word) || !mathNumber(word)) return null;
+  const n = parseMathFactor(word.toLowerCase(), lengthIn(CHECK));
+  return n === null ? null : Math.max(0, Math.floor(n + 0.5));
+}
+
 /** `base-palette`: `light`, `dark` or an integer not below 0. */
 function basePaletteText(value: string): string | null {
   const v = value.trim();
   if (/^(?:light|dark)$/i.test(v)) return v.toLowerCase();
-  if (/^\+?\d+$/.test(v)) return String(Number(v));
-  return null;
+  const index = indexOf(v);
+  return index === null ? null : String(index);
 }
 
 /** A colour of `override-colors`: an absolute colour, which no
@@ -76,11 +93,12 @@ function absoluteColorText(value: string): string | null {
 function overrideColorsText(value: string): string | null {
   const out: string[] = [];
   for (const entry of splitCommas(value)) {
-    const m = /^\s*(\+?\d+)\s+([\s\S]+)$/.exec(entry);
-    if (!m) return null;
-    const colour = absoluteColorText(m[2]);
+    const [at, colourText, ...more] = splitValue(entry.trim());
+    const index = at === undefined ? null : indexOf(at);
+    if (index === null || colourText === undefined || more.length) return null;
+    const colour = absoluteColorText(colourText);
     if (colour === null) return null;
-    out.push(`${Number(m[1])} ${colour}`);
+    out.push(`${index} ${colour}`);
   }
   return out.length ? out.join(', ') : null;
 }

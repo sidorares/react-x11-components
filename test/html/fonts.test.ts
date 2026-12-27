@@ -309,6 +309,9 @@ test("font-palette is the font's light or dark palette, or what @font-palette-va
       '@media (width < 1px) { @font-palette-values --p { font-family: C; base-palette: 9 } }' +
       '@layer x { @font-palette-values --p { font-family: C; base-palette: 8 } }' +
       '@font-palette-values --q { font-family: C; base-palette: 5 }' +
+      '@font-palette-values --r { font-family: C; base-palette: calc(1 + 1);' +
+      ' override-colors: calc(2 + sign(100em - 1px)) red, calc(-4) blue }' +
+      '@font-palette-values --s { font-family: C; base-palette: calc(1px); override-colors: calc(2%) red }' +
       'div { font-palette: --p }</style>' +
       '<p id="none" style="font-family: B">x</p>' +
       '<p id="light" style="font-family: B; font-palette: light">x</p>' +
@@ -316,7 +319,9 @@ test("font-palette is the font's light or dark palette, or what @font-palette-va
       '<div id="ab" style="font-family: \'A B\'">x</div>' +
       '<div id="c" style="font-family: C, B">x<i id="ci" style="font-family: B">y</i></div>' +
       '<div id="d" style="font-family: D">x</div>' +
-      '<div id="q" style="font-family: C; font-palette: --q">x</div>',
+      '<div id="q" style="font-family: C; font-palette: --q">x</div>' +
+      '<div id="r" style="font-family: C; font-palette: --r">x</div>' +
+      '<div id="s" style="font-family: C; font-palette: --s">x</div>',
   );
   const el = view(node);
   const of = (id: string) =>
@@ -339,6 +344,12 @@ test("font-palette is the font's light or dark palette, or what @font-palette-va
   assert.deepStrictEqual(of('ci'), second, "by the element's own families");
   assert.strictEqual(of('d'), undefined, 'a name no rule gives this family');
   assert.deepStrictEqual(of('q'), { base: 5 });
+  assert.deepStrictEqual(
+    of('r'),
+    { base: 2, colors: { 3: '#ff0000', 0: '#0000ff' } },
+    'an index may be a calculation (font-palette-23b)',
+  );
+  assert.deepStrictEqual(of('s'), {}, 'of a number');
 });
 
 test('font-size-adjust holds each face a list sets text in to its own metric', () => {
