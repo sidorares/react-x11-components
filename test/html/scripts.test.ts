@@ -11255,7 +11255,8 @@ test("a MediaSource's members answer as Chrome's do, and SourceBuffer takes only
     0,
     false,
     false,
-    false,
+    // a dedicated worker has one
+    true,
     "TypeError: Failed to execute 'isTypeSupported' on 'MediaSource': 1 argument required, but only 0 present.",
     "TypeError: Failed to execute 'addSourceBuffer' on 'MediaSource': The type provided is empty",
     "TypeError: Failed to execute 'addSourceBuffer' on 'MediaSource': 1 argument required, but only 0 present.",
@@ -11387,19 +11388,22 @@ test('a MediaSource opens on one element at a time, again once it is closed, and
   ]);
 });
 
-test("a worker's global has no MediaSource, as canConstructInDedicatedWorker says", async () => {
+test("a dedicated worker's global has MediaSource, as canConstructInDedicatedWorker says, and a shared one's has none", async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
-      'var src = "postMessage([typeof MediaSource, typeof SourceBuffer, typeof SourceBufferList].join())";' +
-      'var w = new Worker(URL.createObjectURL(new Blob([src], { type: "application/javascript" })));' +
-      'w.onmessage = function (e) {' +
-      '  document.getElementById("out").textContent =' +
-      '    MediaSource.canConstructInDedicatedWorker + "|" + e.data; };' +
+      'var said = "[typeof MediaSource, typeof SourceBuffer, typeof SourceBufferList].join()", r = [];' +
+      'function url(src) { return URL.createObjectURL(new Blob([src], { type: "application/javascript" })); }' +
+      'function heard(at) { return function (e) { r[at] = e.data; if (r[0] && r[1])' +
+      '  document.getElementById("out").textContent = [MediaSource.canConstructInDedicatedWorker].concat(r).join("|"); }; }' +
+      'var w = new Worker(url("postMessage(" + said + ")"));' +
+      'w.onmessage = heard(0);' +
+      'var s = new SharedWorker(url("onconnect = function (e) { e.ports[0].postMessage(" + said + ") }"));' +
+      's.port.onmessage = heard(1);' +
       '</script>',
   );
   assert.equal(
     await settled(doc, 'out', (t) => t !== '', 15000),
-    'false|undefined,undefined,undefined',
+    'true|function,function,function|undefined,undefined,undefined',
     doc.logs.join('\n'),
   );
 });
