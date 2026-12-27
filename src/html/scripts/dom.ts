@@ -15273,9 +15273,7 @@ export function installDom(
           undefined,
           // relative, from where it began as the page reads it, which the
           // pane a scroll earlier in the task asked to move may not be at
-          relative === true
-            ? `${pageScrollX(v)},${pageScrollY(v)}`
-            : relative,
+          relative === true ? `${pageScrollX(v)},${pageScrollY(v)}` : relative,
         );
         return;
       }
