@@ -289,7 +289,7 @@ test('a positioned box that hangs out of its column holds none after it, and a c
   const n = view(node);
   const reach = (id: string) => {
     const s = n.scrollStateOf(findById(n.document, id) as never)!;
-    return [s.scrollWidth, s.scrollHeight];
+    return [s.width, s.height];
   };
   assert.deepStrictEqual(reach('a'), [200, 1000]);
   assert.deepStrictEqual(reach('b'), [100, 200]);
@@ -2331,27 +2331,34 @@ test('an item a break pushes on in a flex box of a height of its own moves nothi
   // WPT's css-break/flexbox/single-line-row-flex-fragmentation-043, and the
   // three engines' rectangles: what the break left at the column's foot is
   // of the box's height, and the item runs past its content's end
-  const { node } = await render(
-    '<!DOCTYPE html><style>body{margin:0}</style>' +
-      '<div style="columns:4;gap:0;column-fill:auto;width:100px;' +
-      'height:100px"><div style="height:50px"></div>' +
-      '<div id="f" style="display:flex;height:290px">' +
-      '<div id="s" style="contain:size;width:50%;height:40px;' +
-      'align-self:end"></div><div style="width:50%;height:9px"></div></div>' +
-      '<div id="n" style="height:60px"></div></div>',
-  );
-  const n = view(node);
-  const rects = (id: string) =>
-    n
-      .elementRects(findById(n.document, id) as never)!
-      .map((r) => [r.x, r.y, r.width, r.height].join())
-      .join(' ');
-  assert.strictEqual(
-    rects('f'),
-    '0,50,25,50 25,0,25,100 50,0,25,100 75,0,25,40',
-  );
-  assert.strictEqual(rects('s'), '75,0,12.5,40');
-  assert.strictEqual(rects('n'), '75,40,25,60');
+  const s =
+    '<div id="s" style="contain:size;width:50%;height:40px;' +
+    'align-self:end"></div>';
+  const t = '<div style="width:50%;height:9px"></div>';
+  for (const [items, x] of [
+    [s + t, 75],
+    [t + s, 87.5],
+  ] as const) {
+    const { node } = await render(
+      '<!DOCTYPE html><style>body{margin:0}</style>' +
+        '<div style="columns:4;gap:0;column-fill:auto;width:100px;' +
+        'height:100px"><div style="height:50px"></div>' +
+        `<div id="f" style="display:flex;height:290px">${items}</div>` +
+        '<div id="n" style="height:60px"></div></div>',
+    );
+    const n = view(node);
+    const rects = (id: string) =>
+      n
+        .elementRects(findById(n.document, id) as never)!
+        .map((r) => [r.x, r.y, r.width, r.height].join())
+        .join(' ');
+    assert.strictEqual(
+      rects('f'),
+      '0,50,25,50 25,0,25,100 50,0,25,100 75,0,25,40',
+    );
+    assert.strictEqual(rects('s'), `${x},0,12.5,40`);
+    assert.strictEqual(rects('n'), '75,40,25,60');
+  }
 });
 
 test('a border goes on to the next column with the first block in it, in an inline box as straight in it', async () => {

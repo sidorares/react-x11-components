@@ -2375,6 +2375,18 @@ function fill(
           put(unit, first);
           continue;
         }
+        // the first of its lane, set past the foot of the row's column by
+        // its alignment: what is over it there is the row's own, which goes
+        // on down the columns to it
+        if (n === 0 && column === k && unit.top > set.top + EPS) {
+          while (unit.top >= top + tall(column) - EPS) on(top + tall(column));
+          if (column > k && unit.bottom - top <= tall(column) + EPS) {
+            put(unit, column);
+            continue;
+          }
+          // nothing is before it in its lane, but the room it hangs under
+          if (column > k) has = true;
+        }
         const by = unit.bottom - top - tall(column);
         if (by > EPS && by < short) short = by;
         const pin = set.flow !== undefined ? unit.pinned : undefined;

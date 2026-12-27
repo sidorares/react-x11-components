@@ -794,7 +794,7 @@ test("a grid lanes container's last baseline is the lowest of its lanes', each i
     const { node } = await render(
       '<style>body{margin:0}.l{line-height:0}.l::before{content:"";' +
         'display:inline-block;height:16px}</style>' +
-        '<div style="display:flex;align-items:last baseline;height:200px">' +
+        '<div style="display:flex;align-items:last baseline">' +
         '<div id="r" class="l" style="width:50px"></div><div style="display:' +
         'grid-lanes;grid-template-columns:50px 50px;align-self:last baseline">' +
         `${items}</div></div>`,
