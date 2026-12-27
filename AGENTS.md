@@ -5515,6 +5515,16 @@ it is its shorthand.
 A `<textarea>` holds no line here, its text being its widget's, so where its
 first line stands is noted as it is built (`CONTROL_BASELINES`' `line`).
 
+**`vertical-align` is a shorthand, and no style has a field of it** (CSS
+Inline 3, 4.2): `alignmentBaseline` and `baselineShift` are, beside the passive
+`baseline-source`. A box is raised by the sum of the two (`atomicRaise` for an
+atomic, `Lifts` for an inline box), and one whose shift is `top`, `center` or
+`bottom` is raised by neither, but set against its line (`lineEdgeOf`). So
+**anything new that asks whether a box is on its parent's baseline asks
+`onBaseline`**, and a paragraph's one layout asks `offDominant` too: a font
+whose BASE table puts its alphabetic baseline off its glyphs' origin raises a
+box of another size that says nothing (`baselinesOf`).
+
 **An inline box's `text-box-trim` trims its content area and nothing else**
 (`trimmedExtent`, CSS Inline 3, 5.1): the ascent and descent its fragments'
 backgrounds and borders are drawn over (`InlineDecoration`), each side to the
