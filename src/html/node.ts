@@ -5653,6 +5653,7 @@ export class HtmlViewNode extends Node {
       }
     }
     this._imageTells.delete(el);
+    this._imagesMoved.delete(el);
     this._imageKeys.set(el, key);
     this._imageShown.delete(el);
     if (!url) {
@@ -5696,12 +5697,22 @@ export class HtmlViewNode extends Node {
     }
   }
 
+  /** The images that show another source because the environment changed and
+   *  not their attributes: one that fails is told nothing, since the update
+   *  is given up there (HTML 4.8.4.3.12, "reacting to environment
+   *  changes"; WPT's environment-changes/viewport-change). */
+  private _imagesMoved = new WeakSet<Element>();
+
   /** The images `_choose` chose for: each watched for what it chose, as
    *  `_sweep` watches the rest, and those a page's script changed told
    *  again. */
   private _imagesChosen(): void {
     if (!this._props().onImage) return;
-    for (const el of this._source.facts().pictures) this._watchImage(el);
+    for (const el of this._source.facts().pictures) {
+      const was = this._imageKeys.get(el);
+      this._watchImage(el);
+      if (was && was !== this._imageKeys.get(el)) this._imagesMoved.add(el);
+    }
     if (!this._imagesOwed.size) return;
     const owed = this._imagesOwed;
     this._imagesOwed = new Set();
@@ -5755,6 +5766,7 @@ export class HtmlViewNode extends Node {
     this._imageTells.clear();
     if (this._source.document !== doc || this.destroyed) return;
     for (const [element, told] of tells) {
+      if (told === 'error' && this._imagesMoved.has(element)) continue;
       this._props().onImage?.(element, told);
     }
   }
@@ -11968,6 +11980,33 @@ export class HtmlViewNode extends Node {
    */
   mediaLoaded(element: Element, width: number, height: number): void {
     if (!(width > 0 && height > 0)) return;
+    this._playerSized.add(element);
+    this._sizeVideo(element, width, height);
+  }
+
+  /** The videos whose player said their size, which turns a picture its
+   *  container says is turned: over what the page's realm read there. */
+  private _playerSized = new WeakSet<Element>();
+
+  /**
+   * The size a video's metadata says, as the page's realm read it from the
+   * container: its box's natural size where no player is there to say it,
+   * or has not yet. 0 by 0 as it loads something else, which has none.
+   */
+  videoSized(element: Element, width: number, height: number): void {
+    if (width > 0 && height > 0) {
+      if (!this._playerSized.has(element)) {
+        this._sizeVideo(element, width, height);
+      }
+      return;
+    }
+    this._playerSized.delete(element);
+    if (this._videoSizes.delete(element)) {
+      this._invalidate(Stale.Boxes, EMPTY_SET);
+    }
+  }
+
+  private _sizeVideo(element: Element, width: number, height: number): void {
     const was = this._videoSizes.get(element);
     if (was?.width === width && was.height === height) return;
     this._videoSizes.set(element, { width, height, ratio: width / height });

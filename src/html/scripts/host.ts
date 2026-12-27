@@ -1711,6 +1711,9 @@ export interface HandleInternals {
   /** What a media element whose `srcObject` is a `MediaStream` shows and
    *  plays, or null for none any more (`HtmlViewNode.showStream`). */
   showStream?(element: Element, shown: StreamShown | null): void;
+  /** The size a `<video>`'s metadata says, or 0 by 0 for none any more
+   *  (`HtmlViewNode.videoSized`). */
+  videoSized?(element: Element, width: number, height: number): void;
   /** What the boxes were laid out and scrolled as, as a key that moves
    *  wherever a measurement of them may (`HtmlViewNode.geometryKey`). */
   geometryKey(): string;
@@ -15541,6 +15544,24 @@ export class DomHost {
         return this._handle.hiddenFromUser?.(el) ?? false;
       },
     ],
+    // an element scrolled into view in the realm that runs its document,
+    // where that is another one of this origin-domain: whether it was
+    [
+      'intoViewThere',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        const there = this._s.runs.get(this._ownerOf(el));
+        if (
+          !there?.entries ||
+          there === this ||
+          !this.sameOriginDomainWith(there)
+        ) {
+          return false;
+        }
+        there.entries.call('__intoView', [there.idOf(el), text(b)]);
+        return true;
+      },
+    ],
     // which `content-visibility: auto` elements are relevant to the user,
     // at the rendering update's intersection steps
     [
@@ -16841,6 +16862,16 @@ export class DomHost {
     // its first live video track's source and its first live audio
     // track's, each a number, negative where the page disabled the track
     // and 0 for none (`mediaStreamPlay`)
+    // the size of what a `<video>` plays, 0 for none any more
+    [
+      'videoSize',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        const view = this._drawing(el) as Partial<HandleInternals> | null;
+        view?.videoSized?.(el, Number(b) || 0, Number(c) || 0);
+        return null;
+      },
+    ],
     [
       'mediaStream',
       function (op, a, b, c, d) {
@@ -18196,6 +18227,35 @@ export class DomHost {
       'coopAccess',
       function (op, a, b, c, d) {
         return this.windows?.access(Number(a), text(b), !!c) ?? '';
+      },
+    ],
+    // a link a script clicked in a sandboxed document this realm runs, to a
+    // window of its own: with the document's flags, as its view opens one a
+    // user clicked (`send` in `frames.ts`), where this document's own were
+    // all a window went with (WPT's
+    // iframe_sandbox_anchor_download_block_downloads). Whether it is seen to
+    [
+      'followSandboxed',
+      function (op, a, b, c, d) {
+        const doc = this._node(a) as Document;
+        const flags = this._s.sandboxes.get(doc) ?? 0;
+        if (flags & SB_POPUPS) return true;
+        if (!(flags & SB_PROPAGATES) || !this.windows) return false;
+        const [to, target, rel, policy] = JSON.parse(text(b)) as string[];
+        const { noreferrer } = linkOpener(target!, rel!);
+        const frame = this._frameOf.get(doc);
+        this.windows.apartFor(
+          (frame && this._frameAt.get(frame)) || this.url,
+          flags,
+          {
+            url: to!,
+            name: /^_blank$/i.test(target!) ? '' : target!,
+            features: { popup: false, noreferrer },
+            post: null,
+            policy: referrerPolicyOf(policy),
+          },
+        );
+        return true;
       },
     ],
     [
@@ -24565,6 +24625,15 @@ export class DomHost {
     }
     if (owed) this._loadsOwed.set(doc, loaded);
     this._keepFocusIn(frame, doc);
+    const was = this._frames.get(frame);
+    if (
+      was &&
+      this._initialBlank.has(was) &&
+      !(sandbox & SB_ORIGIN) &&
+      (address === 'about:srcdoc' || this._sameOrigin(address))
+    ) {
+      this._windowNext.set(was, doc);
+    }
     this._showDocument(frame, doc);
     this._frameOf.set(doc, frame);
     this._takeContainer(frame, doc);
@@ -29773,11 +29842,16 @@ export class DomHost {
     return true;
   }
 
+  /** The document whose window an initial `about:blank`'s went on to be, of
+   *  its origin (HTML 7.4.6.2): what a page made in the first goes by
+   *  whether the second is active, its listeners' global being that window. */
+  private _windowNext = new WeakMap<Document, Document>();
+
   /** Whether a document of a browsing context is fully active (HTML 7.3.3),
    *  whichever realm runs it: the one its frame shows, that frame in a
    *  document that is, up to a window's own. Null for one that has none. */
   private _documentActive(doc: Document): boolean | null {
-    let at = doc;
+    let at = this._windowNext.get(doc) ?? doc;
     for (let depth = 0; depth < MAX_FRAME_DEPTH; depth += 1) {
       const frame = this._frameOf.get(at);
       if (!frame) return this._realmOf(at)?.document === at ? true : null;

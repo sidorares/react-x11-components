@@ -821,6 +821,25 @@ test("an image in no document chooses again as its document's viewport changes",
   assert.deepEqual(await logged(page, 3), ['data:,a', 'data:,b', 'data:,c']);
 });
 
+test('an image that goes on to another source as the viewport changes hears no error where that one fails', async () => {
+  // HTML 4.8.4.3.12, "reacting to environment changes"; WPT's
+  // environment-changes/viewport-change
+  const inner =
+    '<picture><source media="(max-width: 300px)" srcset="broken.png"><img src="ok.png"></picture>' +
+    '<img id="last" srcset="ok.png 1x"><script>var i = document.images[0];' +
+    'i.onload = function () { parent.log("load"); i.onload = null; parent.go(); };' +
+    'i.onerror = function () { parent.log("error"); };' +
+    'matchMedia("(max-width: 300px)").onchange = function () { setTimeout(function () {' +
+    '  parent.log("narrow"); i.srcset = "gone.png"; i.parentNode.firstChild.remove(); }, 100); };</script>';
+  const page = await show(
+    '<script>function go() { setTimeout(function () { f.width = 250; }, 30); }</script>' +
+      `<iframe id="f" width="350" height="100" srcdoc="${inner.replace(/"/g, '&quot;')}"></iframe>`,
+    { 'ok.png': RED_PNG },
+  );
+  assert.deepEqual(await logged(page, 3), ['load', 'narrow', 'error']);
+  assert.ok(page.asked.includes('broken.png'));
+});
+
 test('decode() rejects where a <picture> takes the image over, and where there is no image to choose', async () => {
   // WPT's decode/image-decode-with-quick-attach and image-decode-picture
   const page = await show(

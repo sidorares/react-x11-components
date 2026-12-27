@@ -5,7 +5,6 @@
 // document, which goes before any view may have drawn it.
 import { afterEach, test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
-import React from 'react';
 import { act, cleanup, renderX11 } from 'react-x11/test';
 
 import { Html } from '../../src/html/index.js';
@@ -13,7 +12,7 @@ import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import type { FetchRequest } from '../../src/html/scripts/host.js';
 import type { ResourceRequest } from '../../src/html/index.js';
-import { FONTS, RED_PNG } from './harness.js';
+import { FONTS, RED_PNG, h } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -29,12 +28,16 @@ async function logged(
 ): Promise<string[]> {
   const logs: string[] = [];
   await renderX11(
-    React.createElement(Html, {
+    h(Html, {
       source: `<!doctype html><body>${body}`,
       partial: false,
       baseUrl: 'https://example.test/page.html',
-      onResource: async ({ kind }: ResourceRequest) =>
-        kind === 'image' ? { kind: 'image', bytes: RED_PNG } : null,
+      onResource: async ({ kind, url }: ResourceRequest) => {
+        if (kind !== 'image') return null;
+        // one that comes once the frame's own document has
+        if (url.includes('slow')) await new Promise((r) => setTimeout(r, 80));
+        return { kind: 'image' as const, bytes: RED_PNG };
+      },
       scripts: {
         log: (_level: string, text: string) => void logs.push(text),
         fetch: async ({ url }: FetchRequest) => ({
@@ -42,7 +45,7 @@ async function logged(
           status: 200,
           statusText: 'OK',
           redirected: false,
-          headers: [['content-type', 'text/html']],
+          headers: [['content-type', 'text/html']] as [string, string][],
           body: files[new URL(url).pathname] ?? '',
         }),
       },
@@ -99,7 +102,7 @@ test('an image a page makes in a frame’s first document loads, though the fram
   assert.deepEqual(
     await logged(
       '<iframe id="f" srcdoc="x"></iframe><script>' +
-        'var img = f.contentDocument.createElement("img"); img.src = "/a.png";' +
+        'var img = f.contentDocument.createElement("img"); img.src = "/slow.png";' +
         'img.onload = function () { console.log("load"); f.remove();' +
         '  img.decode().then(null, function (e) { console.log(e.name); }); };' +
         '</script>',
@@ -139,5 +142,43 @@ test('an option of a drop-down in a frame no view has drawn takes no focus', asy
       2,
     ),
     ['x false', 'y true'],
+  );
+});
+
+test('an image another frame’s realm made tells it load where it is moved to a document with no realm of its own', async () => {
+  // WPT's image-loading-lazy-move-into-script-disabled-iframe
+  assert.deepEqual(
+    await logged(
+      '<iframe id="a" src="/a.html"></iframe><iframe id="b" sandbox="allow-same-origin"></iframe><script>' +
+        'onload = function () { var img = a.contentDocument.querySelector("img");' +
+        '  b.contentDocument.body.append(img);' +
+        '  img.addEventListener("load", function () { console.log("load", img.complete); }); };' +
+        '</script>',
+      1,
+      {
+        '/a.html':
+          '<div style="height:9000px"></div><img loading="lazy" src="/slow.png"><script>1</script>',
+      },
+    ),
+    ['load true'],
+  );
+});
+
+test('an element a page puts in a document another realm runs is scrolled into view there', async () => {
+  // WPT's image-loading-lazy-move-document
+  assert.deepEqual(
+    await logged(
+      '<iframe id="a" src="/a.html"></iframe><script>onload = function () {' +
+        '  var s = a.contentDocument.getElementById("s");' +
+        '  var end = document.createElement("p"); s.append(end); end.scrollIntoView();' +
+        '  a.contentWindow.said(); };</script>',
+      1,
+      {
+        '/a.html':
+          '<div id="s" style="height:50px;overflow:auto"><div style="height:900px"></div></div>' +
+          '<script>function said() { console.log(s.scrollTop > 800); }</script>',
+      },
+    ),
+    ['true'],
   );
 });

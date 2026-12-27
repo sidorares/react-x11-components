@@ -15591,6 +15591,18 @@ export function installDom(
       // 2, 4.1.1); what `hidden` skips is not available to the user
       // agent's features, and nothing scrolls (CSSOM View 7.1, step 2)
       if (call('revealSkipped', this._id) === true) return;
+      // one a page put in a document another realm runs, a window's it
+      // opened, is scrolled there: its viewport is that realm's
+      if (
+        this.ownerDocument !== document &&
+        call(
+          'intoViewThere',
+          this._id,
+          JSON.stringify([block, inline, quiet, behavior, named, nearest]),
+        ) === true
+      ) {
+        return;
+      }
       const place = (
         how: string,
         top: number,
@@ -30075,6 +30087,16 @@ export function installDom(
     fireMedia(el, 'playing');
     for (const p of pending) p.resolve();
   };
+  /** The size of what a video plays, told as its metadata says it: its box's
+   *  natural size from then on, whether or not a player is there to play it,
+   *  and none once it loads something else (HTML 4.8.8). A stream's is its
+   *  view's to know. */
+  const sizeVideo = (el: Any, ask: Any): void => {
+    if (!(el instanceof HTMLVideoElement) || ask.stream) return;
+    const known = ask.ready >= 1;
+    call('videoSize', el._id, known ? ask.width : 0, known ? ask.height : 0);
+  };
+
   /** The ready state moved on to `ready`, and the events HTML has for each
    *  step up it (4.8.11.7), with autoplay where it is eligible. */
   const mediaReady = (el: Any, ready: number): void => {
@@ -30134,6 +30156,7 @@ export function installDom(
       }, el);
     }
     if (was < 1) {
+      sizeVideo(el, ask);
       step(() => fireMedia(el, 'durationchange'));
       step(() => {
         if (ask.width && el instanceof HTMLVideoElement)
@@ -30294,6 +30317,7 @@ export function installDom(
     if (size.width !== ask.width || size.height !== ask.height) {
       ask.width = size.width;
       ask.height = size.height;
+      sizeVideo(el, ask);
       mediaTask(() => {
         if (ask.load === load) fireMedia(el, 'resize');
       }, el);
@@ -31198,6 +31222,7 @@ export function installDom(
       });
       ask.network = 0;
       ask.ready = 0;
+      sizeVideo(el, ask);
       if (ask.paused === false) {
         ask.paused = true;
         call('mediaState', el._id, 'paused', true);
@@ -64001,6 +64026,22 @@ export function installDom(
         ) {
           to = 'about:blank';
         }
+        // and a sandboxed document this realm runs opens it with its flags
+        if (
+          anchor.ownerDocument !== document &&
+          call(
+            'followSandboxed',
+            anchor.ownerDocument._id,
+            JSON.stringify([
+              to,
+              target,
+              anchor.getAttribute('rel') ?? '',
+              linkReferrerPolicy({ sourceElement: anchor }),
+            ]),
+          ) === true
+        ) {
+          return false;
+        }
         return !WINDOWS!.follow(
           to,
           target,
@@ -80444,6 +80485,23 @@ export function installDom(
     const [said] = input();
     cspOf?.policyChanged(str(said));
     ttOf?.policyChanged(str(said));
+    return true;
+  });
+
+  // an element of this realm's document another realm of the page scrolls
+  // into view (`_intoView`)
+  entry('__intoView', () => {
+    const [id, how] = input();
+    const [block, inline, quiet, behavior, named, nearest] = JSON.parse(how);
+    wrap(id)?._intoView(
+      block,
+      inline,
+      quiet,
+      behavior ?? undefined,
+      named,
+      undefined,
+      nearest,
+    );
     return true;
   });
 
