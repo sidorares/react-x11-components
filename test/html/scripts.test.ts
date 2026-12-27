@@ -33590,12 +33590,12 @@ test("a ResizeObserver of the page's measures what a frame's document holds, one
       '<iframe id="f" srcdoc="<p id=a style=\'width: 50px; height: 30px\'>a</p><p id=b style=\'width: 60px; height: 40px\'>b</p>"></iframe>' +
       '<p id="out"></p><script>' +
       'var alone = [], together = [];' +
-      'function note(into) { return function (es) { es.forEach(function (e) { into.push(e.contentRect.width + "x" + e.contentRect.height); }); }; }' +
+      'function note(into) { return function (es) { es.forEach(function (e) { into.push(e.contentRect.width + "x" + e.contentRect.height); });' +
+      '  if (alone.length && together.length) document.getElementById("out").textContent = alone.join(" ") + "|" + together.join(" "); }; }' +
       'document.getElementById("f").onload = function () {' +
       '  var d = this.contentDocument, a = d.getElementById("a"), all = new ResizeObserver(note(together));' +
       '  new ResizeObserver(note(alone)).observe(a);' +
       '  [document.getElementById("own"), a, d.getElementById("b")].forEach(function (el) { all.observe(el); });' +
-      '  setTimeout(function () { document.getElementById("out").textContent = alone.join(" ") + "|" + together.join(" "); }, 300);' +
       '};</script>',
     {},
     true,
