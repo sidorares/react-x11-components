@@ -470,6 +470,38 @@ test('border-spacing clamps a calculation that comes to less than nothing, and r
   assert.strictEqual(boxOf(el, 'b2').x - boxOf(el, 'b1').x, 14);
 });
 
+test("a child of more than a cell's height overflows the cell, which is as tall as its rows", async () => {
+  // Chrome's heights, of the cell and of what is in it; WPT's css-break/
+  // table/table-cell-expansion-002 has the first in columns
+  const cell = (style: string, kid: string, more = '', after = '') =>
+    `<table cellspacing="0"><tr><td id="c" style="padding:0;${style}">` +
+    `<div id="k" style="width:50px;height:${kid}"></div>${more}</td>` +
+    `${after}</tr></table>`;
+  const tall = (height: number) => `<div style="height:${height}px"></div>`;
+  for (const [html, c, k] of [
+    [cell('height:200px', '200%'), 200, 400],
+    [cell('height:200px', '50%'), 200, 100],
+    // with something taller in the cell, or beside it, it is of the row
+    [cell('height:100px', '200%', tall(150)), 150, 300],
+    [
+      cell('height:100px', '200%', '', `<td style="padding:0">${tall(180)}`),
+      180,
+      360,
+    ],
+    [cell('height:100px;padding:10px;box-sizing:border-box', '150%'), 100, 120],
+  ] as const) {
+    const { node } = await render(html);
+    const n = view(node);
+    assert.deepStrictEqual(
+      ['c', 'k'].map(
+        (id) => n.elementRects(findById(n.document, id) as never)![0].height,
+      ),
+      [c, k],
+      html,
+    );
+  }
+});
+
 test('a cell of a table with a height of its own sizes a scroll container that takes a percentage of its height to its least height, while that height is not known', async () => {
   // Blink's `IsRestrictedBlockSizeTableCellChild` (WPT's
   // percentage-sizing-of-table-cell-007 and the last case of

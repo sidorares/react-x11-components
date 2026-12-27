@@ -1766,7 +1766,8 @@ test('a broken image that renders its alt text takes no ratio from its width and
   // where the attributes' ratio made one 420 wide 236 tall
   const { node } = await render(
     '<div style="width:420px"><img id="s" src="a.png" width="1600" height="900" alt="alt text" style="width:100%;height:auto"></div>' +
-      '<img id="n" src="a.png" width="1600" height="900" alt="alt text" style="width:auto;height:auto">',
+      '<img id="n" src="a.png" width="1600" height="900" alt="alt text" style="width:auto;height:auto">' +
+      '<img id="r" src="a.png" alt="alt" style="display:block;width:100px;aspect-ratio:1/2">',
     500,
     { onResource: () => null },
   );
@@ -1783,6 +1784,9 @@ test('a broken image that renders its alt text takes no ratio from its width and
   assert.equal(s.kind, 'block', 'its alt text');
   assert.equal(s.width, 420);
   assert.equal(s.height, n.height, "its text's height, not the ratio's");
+  // but one its page's rules give it is its box's (WPT's css-sizing
+  // replaced-element-036)
+  assert.equal((boxOf(doc, 'r') as unknown as { height: number }).height, 200);
 });
 
 test('a broken image is an icon’s box with no alt, its alt text where it has one, and nothing where its alt is empty', async () => {
@@ -8630,6 +8634,74 @@ metric(
     }
   },
 );
+
+metric(
+  "a gradient in a pseudo-element's content is as large as its box, and of no height where that has none",
+  async () => {
+    // WPT's css-content/pseudo-element-gradient, and the rest as Chrome has
+    // it: an image across the box's width, which the text after it wraps past
+    const gradient = 'content:linear-gradient(#00ff00,#00ff00)';
+    const { result, node } = await render(
+      '<style>body{margin:0;font:16px/20px sans-serif}' +
+        `#a::before{${gradient};display:block;width:60px;height:30px}` +
+        '#b::before{content:"x" linear-gradient(#00ff00,#00ff00);' +
+        'display:block;width:40px;height:20px}' +
+        `#c::before,#d::before{${gradient}}` +
+        '#b{margin-bottom:20px}#d{display:flex}</style>' +
+        '<div id="a"></div><div id="b"></div><div id="c">t</div><div id="d">t</div>',
+    );
+    const el = view(node);
+    const { abs } = node as unknown as DrawnNode;
+    await act();
+    const green = async (x: number, y: number, is: boolean) =>
+      expectPixel(
+        result.ctx,
+        abs.x + x,
+        abs.y + y,
+        is ? '#00ff00' : '#ffffff',
+        {
+          message: `${x}, ${y}`,
+        },
+      );
+    await green(1, 1, true);
+    await green(58, 28, true);
+    await green(62, 15, false);
+    // after a line of its box's text
+    await green(38, 35, false);
+    await green(2, 52, true);
+    await green(38, 68, true);
+    await green(42, 60, false);
+    assert.strictEqual(
+      el.elementRect(findById(el.document, 'c')!)!.height,
+      40,
+      'a line for it, and one after',
+    );
+    assert.strictEqual(
+      el.elementRect(findById(el.document, 'd')!)!.height,
+      20,
+      'no width in a flex item',
+    );
+  },
+);
+
+metric("a video shows its content's image in its poster's place", async () => {
+  // as Chrome does (WPT's css-content/element-replacement-on-replaced-element)
+  const images: Record<string, Uint8Array> = {
+    'red.png': RED_PNG,
+    'green.png': solidPng(8, 8, [0, 255, 0]),
+  };
+  const { result, node } = await render(
+    '<style>body{margin:0}</style><video poster="red.png" width="40" height="40"' +
+      ' style="display:block;object-fit:cover;content:url(green.png)"></video>',
+    400,
+    {
+      onResource: (r: { url: string; kind: string }) =>
+        r.kind === 'image' ? { kind: 'image', bytes: images[r.url] } : null,
+    },
+  );
+  const { abs } = node as unknown as DrawnNode;
+  await waitForPixel(result.ctx, abs.x + 20, abs.y + 20, '#00ff00');
+});
 
 metric(
   'an element whose content is one gradient is replaced by it, and what it holds makes no boxes',

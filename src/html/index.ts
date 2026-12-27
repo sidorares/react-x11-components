@@ -18,6 +18,7 @@
 import React from 'react';
 import type { ReactElement, ReactNode } from 'react';
 import {
+  canPlayMediaType,
   useDesktopSettings,
   useSystemAppearance,
   useTheme,
@@ -387,6 +388,8 @@ export type { CoreMediaOptions } from './core-media.js';
 export { gpuWebGL } from './webgl.js';
 export { dawnWebGPU } from './webgpu.js';
 export type { HtmlWebGPU } from './webgpu.js';
+export { onnxWebNN } from './onnx.js';
+export type { OnnxWebNNOptions } from './onnx.js';
 export type {
   HtmlWebNN,
   HtmlWebNNContext,
@@ -1338,7 +1341,7 @@ export interface HtmlHandle {
   showPicker(element: Element): boolean;
   /** Shut whatever control's picker is down: an auto popover or a dialog a
    *  page shows hides it. */
-  hidePickers?(): void;
+  hidePickers?(but?: Element): void;
   /** Give an element the focus, as Tab gives it: a control's widget, a
    *  link, a button, an element with a `tabindex`. False where it takes
    *  none. `visible`, where given, is whether its focus shows,
@@ -2182,8 +2185,9 @@ export function makeHtmlHandle(
       force();
     },
     elementAt: (x: number, y: number) =>
-      (nodeRef.current?.settle(), nodeRef.current?.elementAtPoint(x, y)) ??
-      null,
+      (nodeRef.current?.settle(),
+      nodeRef.current?.scrollBarOwnerAt(x, y) ??
+        nodeRef.current?.elementAtPoint(x, y)) ?? null,
     hrefAt: (x: number, y: number) =>
       nodeRef.current?.hrefAtPoint(x, y) ?? null,
     elementRect: (element: Element) =>
@@ -2239,6 +2243,10 @@ export function makeHtmlHandle(
     snapChanged: (element: Element | null, kind: 'change' | 'changing') =>
       nodeRef.current?.snapChanged(element, kind) ?? null,
     takeSnapsLaidOut: () => nodeRef.current?.takeSnapsLaidOut() ?? [],
+    playsMedia: () => {
+      const app = nodeRef.current?.app;
+      return !app || canPlayMediaType(app, 'video/mp4') !== false;
+    },
     textFragmentElement: () => nodeRef.current?.textFragmentElement() ?? null,
     textFragmentHidden: () => nodeRef.current?.textFragmentHidden() ?? null,
     textTarget: () => nodeRef.current?.textTarget() ?? null,
@@ -2270,6 +2278,7 @@ export function makeHtmlHandle(
     contentCandidates: () => nodeRef.current?.contentCandidates() ?? [],
     contentKey: () => nodeRef.current?.contentKey() ?? '',
     layoutPending: () => nodeRef.current?.layoutPending() ?? false,
+    barRoom: (element: Element) => nodeRef.current?.barRoomOf(element) ?? null,
     effectiveZoom: (element: Element) =>
       nodeRef.current?.effectiveZoomOf(element) ?? 1,
     pointerElement: () => nodeRef.current?.pointerElement() ?? null,
@@ -2312,6 +2321,13 @@ export function makeHtmlHandle(
     },
     textPointAt: (x: number, y: number) =>
       nodeRef.current?.textPointAt(x, y) ?? null,
+    viewNode: () => nodeRef.current,
+    startsFrom: (views) =>
+      nodeRef.current?.startsFrom(
+        views.flatMap(
+          (view) => (view as Partial<HandleInternals>).viewNode?.() ?? [],
+        ),
+      ),
     controlIndexAt: (element: Element, x: number, y: number) =>
       nodeRef.current?.interactive?.controlIndexAt(element, x, y) ??
       nodeRef.current?.fieldIndexAt(element, x, y) ??
@@ -2539,7 +2555,7 @@ export function makeHtmlHandle(
       nodeRef.current?.controlScroll(element) ?? null,
     showPicker: (element: Element) =>
       nodeRef.current?.interactive?.showPicker(element) ?? false,
-    hidePickers: () => nodeRef.current?.interactive?.hidePickers?.(),
+    hidePickers: (but) => nodeRef.current?.interactive?.hidePickers?.(but),
     pickFiles: (element: Element) =>
       nodeRef.current?.interactive?.pickFiles(element),
     download: (request: HtmlDownloadRequest) =>
@@ -2736,7 +2752,7 @@ function documentInteraction(
       live.current?.forms.scrollField(el, x, y) ?? false,
     controlScrolled: (el) => live.current?.forms.scrolled(el) ?? null,
     showPicker: (el) => live.current?.forms.showPicker(el) ?? false,
-    hidePickers: () => live.current?.forms.hidePickers(),
+    hidePickers: (but) => live.current?.forms.hidePickers(but),
     download: (request) => {
       const save = live.current?.onDownload;
       save?.(request);
@@ -2955,6 +2971,8 @@ function useDocumentEvents(
   /** Whether the press was on a scroll container's bar: no click, no
    *  link, no event of the page's comes of it. */
   const barPress = React.useRef(false);
+  /** The scroller the bar being pressed is of. */
+  const barOwner = React.useRef<Element | null>(null);
   /** The finger down, where the backend says a press is one: where it
    *  was, the last few points it went through, `[ms, x, y]`, for its speed
    *  as it lets go, whether it has become a pan — which no click, no
@@ -2967,6 +2985,9 @@ function useDocumentEvents(
     samples: [number, number, number][];
     panning: boolean;
     held?: boolean;
+    /** Whether it pans nothing, there being nothing that can go that way:
+     *  its pointer is cancelled, and its touch told to its end. */
+    still?: boolean;
   } | null>(null);
   /** Whether the last press was a finger's that panned, or that went as far
    *  and was the page's: neither is a tap. */
@@ -3155,7 +3176,8 @@ function useDocumentEvents(
       forms.controlOf(reached) ??
       stops.elementOf(reached) ??
       node.focusedElement;
-    if (!target || !activatedBySpace(target)) return;
+    // and one a `keydown` listener disabled is activated no more
+    if (!target || !activatedBySpace(target) || isDisabled(target)) return;
     keyActive.current = true;
     // the element alone, as Chromium and Gecko have a key's activation
     node.setActive(target, true);
@@ -3211,6 +3233,11 @@ function useDocumentEvents(
     const last = f.samples[f.samples.length - 1];
     f.samples.push([nowMs(), ev.x, ev.y]);
     if (f.samples.length > 8) f.samples.shift();
+    if (f.still) {
+      const target = pressed.current;
+      if (onDomEvent && target) fire('touchmove', target, mouse(ev));
+      return true;
+    }
     if (!f.panning) {
       if (f.held) return false;
       if (Math.hypot(ev.x - f.x, ev.y - f.y) < TOUCH_SLOP_PX) return false;
@@ -3223,9 +3250,19 @@ function useDocumentEvents(
         return false;
       }
       // the whole way from the press, as the content follows the finger
-      if (!node.touchPan(ev.x - f.x, ev.y - f.y)) {
+      const pans = node.touchPan(ev.x - f.x, ev.y - f.y);
+      if (!pans) {
         f.held = true;
         return false;
+      }
+      // a pan of nothing, where nothing can scroll that way: the pointer is
+      // the browser's all the same, and the touch goes on being told
+      if (pans === 'still') {
+        f.still = true;
+        if (onDomEvent && target) {
+          fire('pointercancel', target, { ...mouse(ev), touchGoesOn: true });
+        }
+        return true;
       }
       f.panning = true;
       if (onDomEvent && target) fire('pointercancel', target, mouse(ev));
@@ -3270,6 +3307,12 @@ function useDocumentEvents(
         node.scrollBarAt(ev.x, ev.y)
       ) {
         barPress.current = true;
+        // a page hears it pressed at the scroller, which keeps nothing from
+        // scrolling (WPT's pointerevent_mouse-pointer-on-scrollbar)
+        barOwner.current = node.scrollBarOwnerAt(ev.x, ev.y);
+        if (barOwner.current && onDomEvent) {
+          fire('mousedown', barOwner.current, mouse(ev));
+        }
         return;
       }
       barPress.current = false;
@@ -3355,9 +3398,14 @@ function useDocumentEvents(
         }
         // nor is a finger that went past the slop a tap, whoever kept it
         // from panning: its release clicks nothing
-        if (f.held) panned.current = true;
+        if (f.held || f.still) panned.current = true;
       }
-      if (barPress.current) return;
+      if (barPress.current) {
+        const owner = barOwner.current;
+        barOwner.current = null;
+        if (owner && onDomEvent) fire('mouseup', owner, mouse(ev));
+        return;
+      }
       if (!onDomEvent) return;
       const target = pointedAt(ev) ?? (pressed.current && offDocument());
       if (!target) return;
