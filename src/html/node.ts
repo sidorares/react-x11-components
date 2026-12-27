@@ -31141,10 +31141,10 @@ export class HtmlViewNode extends Node {
 
   /** The pictures a script may draw (`snapshotCanvases`), by element, and
    *  those of them its page has yet to be handed. */
-  private _canvasPictures = new Map<Element, CanvasPicture>();
-  private _canvasPicturesNew = new Set<Element>();
+  private _elementPictures = new Map<Element, CanvasPicture>();
+  private _elementPicturesNew = new Set<Element>();
   /** The geometry the last pictures were of, and the reads on their way. */
-  private _canvasPicturesOf = '';
+  private _elementPicturesOf = '';
   private _canvasReads = new Map<Element, number>();
   private _canvasReadSerial = 0;
 
@@ -31162,8 +31162,8 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     if (!tree || !this._cascade?.canvasContent) return;
     const key = this.geometryKey();
-    if (key === this._canvasPicturesOf) return;
-    this._canvasPicturesOf = key;
+    if (key === this._elementPicturesOf) return;
+    this._elementPicturesOf = key;
     const shown = new Set<Element>();
     for (const canvas of tree.embedded) {
       const area = canvas.children.find((b) => CANVAS_AREAS.has(b));
@@ -31189,24 +31189,24 @@ export class HtmlViewNode extends Node {
       };
       walk(area);
     }
-    for (const el of [...this._canvasPictures.keys()]) {
+    for (const el of [...this._elementPictures.keys()]) {
       if (shown.has(el)) continue;
-      this._canvasPictures.delete(el);
+      this._elementPictures.delete(el);
       this._canvasReads.delete(el);
-      this._canvasPicturesNew.add(el);
+      this._elementPicturesNew.add(el);
     }
   }
 
   /** The pictures that came since the page was last handed any, each null
    *  where an element has none any more. */
   takeCanvasPictures(): [Element, CanvasPicture | null][] {
-    const out = [...this._canvasPicturesNew].map(
+    const out = [...this._elementPicturesNew].map(
       (el): [Element, CanvasPicture | null] => [
         el,
-        this._canvasPictures.get(el) ?? null,
+        this._elementPictures.get(el) ?? null,
       ],
     );
-    this._canvasPicturesNew.clear();
+    this._elementPicturesNew.clear();
     return out;
   }
 
@@ -31219,8 +31219,8 @@ export class HtmlViewNode extends Node {
     moved: boolean;
   } | null {
     const some =
-      this._canvasPictures.size > 0 ||
-      this._canvasPicturesNew.size > 0 ||
+      this._elementPictures.size > 0 ||
+      this._elementPicturesNew.size > 0 ||
       (!!this._cascade?.canvasContent &&
         !!this._tree?.embedded.some((canvas) =>
           canvas.children.some((box) => CANVAS_AREAS.has(box)),
@@ -31228,10 +31228,10 @@ export class HtmlViewNode extends Node {
     if (!some) return null;
     return {
       reading: this._canvasReads.size > 0,
-      waiting: this._canvasPicturesNew.size > 0,
+      waiting: this._elementPicturesNew.size > 0,
       moved:
         this._stale !== Stale.Nothing ||
-        this.geometryKey() !== this._canvasPicturesOf,
+        this.geometryKey() !== this._elementPicturesOf,
     };
   }
 
@@ -31273,10 +31273,10 @@ export class HtmlViewNode extends Node {
         pixelHeight: data ? height : 0,
         data: data ?? new Uint8Array(0),
       };
-      const was = this._canvasPictures.get(el);
+      const was = this._elementPictures.get(el);
       if (was && samePicture(was, picture)) return;
-      this._canvasPictures.set(el, picture);
-      this._canvasPicturesNew.add(el);
+      this._elementPictures.set(el, picture);
+      this._elementPicturesNew.add(el);
       if (later) this._props().onPaint?.();
     };
     if (!(w > 0 && height > 0) || w * height > CAPTURE_LIMIT) {

@@ -8,10 +8,7 @@ import { PNG } from 'pngjs';
 import { act, cleanup, renderX11, waitFor } from 'react-x11/test';
 import { Html, useHtmlHandle } from '../../src/index.js';
 import type { HtmlHandle } from '../../src/index.js';
-import type {
-  ResourceRequest,
-  ResourceResult,
-} from '../../src/html/index.js';
+import type { ResourceRequest, ResourceResult } from '../../src/html/index.js';
 import { FONTS, findById } from './harness.js';
 
 const h = React.createElement;
@@ -114,7 +111,7 @@ async function ran(
     () => {
       if (!out().endsWith('end')) throw new Error(`the page said: ${out()}`);
     },
-    { timeout: 15000 },
+    { timeout: 6000 },
   );
   return { out: out().replace(/ ?end$/, ''), doc: handle };
 }

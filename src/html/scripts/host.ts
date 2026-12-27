@@ -15632,8 +15632,8 @@ export class DomHost {
         const out = (view.takeCanvasPictures?.() ?? []).map(([el, picture]) =>
           picture
             ? [
-                this._id(el),
-                this._id(picture.canvas as Element),
+                this.idOf(el),
+                this.idOf(picture.canvas as Element),
                 picture.width,
                 picture.height,
                 picture.left,
@@ -15647,7 +15647,7 @@ export class DomHost {
                   picture.data.length,
                 ).toString('base64'),
               ]
-            : [this._id(el)],
+            : [this.idOf(el)],
         );
         return `${view.canvasPictures?.()?.reading ? '+' : ''}${JSON.stringify(out)}`;
       },
@@ -15670,7 +15670,7 @@ export class DomHost {
         const el = this._element(a);
         const canvas =
           el.attribs.drawable === undefined ? null : drawableCanvasOf(el);
-        return canvas ? this._id(canvas) : 0;
+        return canvas ? this.idOf(canvas) : 0;
       },
     ],
     [
