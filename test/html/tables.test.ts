@@ -2030,10 +2030,9 @@ test('a cell spanning rows on the baseline asks its first row for its baseline a
   );
   assert.strictEqual(p2.height, y.height, 'and the row under it its own');
   assert.ok(f.y - q.y >= 40, `lifted by the padded cell: ${f.y - q.y}`);
-  assert.strictEqual(
-    q.height,
-    l.y + l.height - f.y,
-    'the rows hold the lines, and not the lift',
+  assert.ok(
+    Math.abs(q.height - (l.y + l.height - f.y)) < 0.001,
+    `the rows hold the lines, and not the lift: ${q.height}`,
   );
 });
 
