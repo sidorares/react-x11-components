@@ -12095,7 +12095,7 @@ copies an element with a viewport sets `viewport` for what it holds**, or a
 keeps the matrix from what it copies to the host coordinate space, the root's
 `viewBox` fitted to the size it is drawn at, and divides such a stroke's
 width and dashes by its scale, leaving `vector-effect` off (`workedOut`), which
-an ntk that reads it would divide them for again; under a matrix that scales
+ntk reads from 8.32.1 and would divide them for again; under a matrix that scales
 one way more than
 the other, the outline is laid down in the host's coordinates and drawn back
 through the inverse. So such a drawing's copy is keyed by the size it is

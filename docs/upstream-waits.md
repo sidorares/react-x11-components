@@ -136,6 +136,16 @@ older release can no longer be installed.
   an older ntk, so `<Html>` still copies a drawing with such a path to cut
   it. Once the range starts at 8.32, drop `pathsToCut` (`svg.ts`) and keep
   the cut. See "A path's data reaches ntk cut at its first error".
+- **ntk 8.32.1** draws `vector-effect: non-scaling-stroke` itself
+  (sidorares/ntk#608). `<Html>` works such a stroke out in the drawing's copy
+  and takes the property off it, so ntk never does it a second time. Once the
+  range starts at 8.32.1, see whether ntk's comes to the same as
+  `nonScalingStroke` (`svg-strokes.ts`): the stroke tests in
+  `test/html/replaced.test.ts`, and WPT's `svg/painting/reftests` files named
+  `non-scaling-stroke`. If it does, drop that function, `workedOut` and
+  `strokesUnscaled`, and a drawing's copy is no longer kept
+  by the size it is drawn at for its strokes. See "A stroke that does not
+  scale is worked out by the matrix the copy is in".
 
 ## Recorded in AGENTS.md
 

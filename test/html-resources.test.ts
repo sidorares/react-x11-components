@@ -2971,7 +2971,7 @@ withFonts(
       familyOf(result.app as never, boxOf(node, id).style, 400);
     assert.match(
       boxOf(node, 'second').style.fontFamily,
-      /^monospace, html webfont [a-z]+$/,
+      /^monospace, html webfont [a-z]+, sans-serif$/,
     );
     assert.strictEqual(set('first'), 'KaTeX_Main');
     assert.notStrictEqual(set('second'), 'KaTeX_Main', "the system's is first");
