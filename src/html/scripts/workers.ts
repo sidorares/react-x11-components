@@ -47,6 +47,11 @@ import type { HtmlWebTransport } from '../transport.js';
 import { TransportRelay } from './transport-relay.js';
 import type { TransportAsk, TransportTell } from './transport-relay.js';
 import { SocketRelay } from './socket-relay.js';
+import { PageCodecs } from './codecs.js';
+import type { CodecRelay } from './codecs.js';
+import { MLRelay, mlInit } from './ml-relay.js';
+import type { MLAsk, MLInit, MLTell } from './ml-relay.js';
+import type { HtmlWebNN } from '../webnn.js';
 import type { SocketAsk, SocketTell } from './socket-relay.js';
 import type { HtmlWebSocket } from '../socket.js';
 import type { HtmlGLContext, HtmlGLOptions, HtmlWebGL } from '../webgl.js';
@@ -107,6 +112,9 @@ export interface PageWorkersSeams {
   /** What a worker's WebGL contexts draw through: the page's own seam, read
    *  as each context opens. */
   readonly webgl?: HtmlWebGL;
+  /** What a worker's WebNN runs its graphs on: the page's own engine, read as
+   *  each context is made. */
+  readonly webnn?: HtmlWebNN;
   /** The page's text engine, which a worker's canvases set their text in:
    *  asked as each string is drawn or measured. */
   canvasText?(): CanvasText | null;
@@ -163,7 +171,11 @@ export interface PageWorkersSeams {
   /** A script a worker imports, where it does not come from the network: a
    *  service worker's, from those it was installed with, and `type` where it
    *  imports a JSON or a text module. */
-  script?(id: number, url: string, type?: ValueModule): Promise<string | null>;
+  script?(
+    id: number,
+    url: string,
+    type?: ValueModule,
+  ): Promise<string | null | { source: string; url: string }>;
   /** A worker's thread started, or ended, whoever ended it. */
   started?(id: number, init: WorkerInit): void;
   exited?(id: number): void;
@@ -194,6 +206,8 @@ export interface WorkerThreadData {
    *  on (`gpuWebGL`): its contexts then draw here, where the page's thread
    *  is not held up by a glass panel's frames. */
   gpu: boolean;
+  /** What the page's WebNN engine runs, or null where it has none. */
+  webnn: MLInit | null;
   /** The lock every thread takes its turns at the GPU by (`useGpuLock`). */
   gpuLock: SharedArrayBuffer;
   /** One word: the frames this thread shipped that the page has not taken. */
@@ -271,8 +285,11 @@ export type FromWorker =
       message: string;
       memory?: Beside;
     }
+  /** An op of a codec of the platform's, which is the page process's. */
+  | { kind: 'codec'; op: CodecRelay }
   | TransportAsk
   | SocketAsk
+  | MLAsk
   | ChannelRelay;
 
 /** What this side tells the thread. A message has the shared memory its text
@@ -290,6 +307,8 @@ export type ToWorker =
   | { kind: 'notification'; id: number; told: string }
   /** A pressure source's state, for one of the worker's connections. */
   | { kind: 'pressure'; id: number; state: string; time: number }
+  /** What a codec of the platform's came to (`CodecRelay`). */
+  | { kind: 'codec'; id: number; said: string; what: unknown }
   /** What another channel of the worker's channel's posted. */
   | { kind: 'bc'; id: number; message: string; memory?: Beside }
   | {
@@ -325,6 +344,7 @@ export type ToWorker =
     }
   | TransportTell
   | SocketTell
+  | MLTell
   | ChannelRelay;
 
 const threadSource = threadEntry(
@@ -430,6 +450,7 @@ interface Running {
   transports: TransportRelay | null;
   /** Its WebSockets, made the first time it opens one. */
   sockets: SocketRelay | null;
+  ml: MLRelay | null;
   /** Its notifications that are showing. */
   shown: Map<number, HtmlShownNotification | null>;
   /** Its pressure connections, by its number for each. */
@@ -446,6 +467,8 @@ interface Running {
   lockClients: Map<string, string>;
   /** Its `BroadcastChannel`s, closed as its thread ends. */
   channels: Map<number, { key: string; end: ChannelEnd }>;
+  /** The platform's codecs the worker has open. */
+  codecs: PageCodecs | null;
   nested: {
     workers: PageWorkers;
     ids: Map<number, number>;
@@ -821,6 +844,7 @@ export class PageWorkers implements PageWorkersLike {
       databases: databases && { blobs: !!databases.blobs },
       notifies: !!this._seams.notifications,
       gpu: !!this._seams.webgl,
+      webnn: mlInit(this._seams.webnn),
       gpuLock: gpuLockBuffer(),
       gpuInflight,
       born: performance.timeOrigin + performance.now(),
@@ -844,9 +868,11 @@ export class PageWorkers implements PageWorkersLike {
       text: null,
       transports: null,
       sockets: null,
+      ml: null,
       nested: null,
       lockClients: new Map(),
       channels: new Map(),
+      codecs: null,
     };
     this._running.set(id, running);
     if (index) {
@@ -887,6 +913,7 @@ export class PageWorkers implements PageWorkersLike {
       this._ending.delete(running);
       running.transports?.dispose();
       running.sockets?.dispose();
+      running.ml?.dispose();
       port1.close();
     });
     if (this._background) thread.unref();
@@ -1150,6 +1177,8 @@ export class PageWorkers implements PageWorkersLike {
     running.channels.clear();
     running.transports?.dispose();
     running.sockets?.dispose();
+    running.ml?.dispose();
+    running.codecs?.dispose();
     for (const shown of running.shown.values()) closeNotification(shown);
     for (const stop of running.pressure.values()) stop();
     running.pressure.clear();
@@ -1206,8 +1235,9 @@ export class PageWorkers implements PageWorkersLike {
             memory: besideText(message),
           } satisfies ToWorker);
         },
-        frozen: () => this._kept,
-        evict: () => this._seams.letGo(),
+        // none of `frozen` here: what is posted while its page is kept waits
+        // for the thread to go on, and lets go of no page (Chrome, Firefox
+        // and Safari, WPT's broadcastchannel/dedicatedworker)
       };
       running.channels.set(m.id, { key, end });
       openChannel(key, end);
@@ -1811,6 +1841,19 @@ export class PageWorkers implements PageWorkersLike {
       case 'bc':
         this._broadcast(id, running, m);
         return;
+      case 'codec': {
+        running.codecs ??= new PageCodecs((codec, said, what) => {
+          if (this._running.get(id) !== running) return;
+          running.thread.postMessage({
+            kind: 'codec',
+            id: codec,
+            said,
+            what,
+          } satisfies ToWorker);
+        });
+        running.codecs.op(...m.op);
+        return;
+      }
       case 'abort':
         running.fetches.get(m.id)?.abort();
         running.fetches.delete(m.id);
@@ -1844,6 +1887,18 @@ export class PageWorkers implements PageWorkersLike {
           },
         );
         running.sockets.heard(m);
+        return;
+      case 'ml':
+        // a graph of its WebNN's, on the page's own engine
+        running.ml ??= new MLRelay(
+          () => this._seams.webnn,
+          (tell) => {
+            if (this._running.get(id) === running) {
+              running.thread.postMessage(tell);
+            }
+          },
+        );
+        running.ml.heard(m);
         return;
       case 'fetch': {
         const controller = new AbortController();

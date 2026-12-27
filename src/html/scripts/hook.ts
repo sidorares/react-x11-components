@@ -585,6 +585,9 @@ export function useScripts(
     get webgpu() {
       return latest.current.webgpu;
     },
+    get webnn() {
+      return latest.current.webnn;
+    },
     get preludes() {
       return latest.current.preludes;
     },
