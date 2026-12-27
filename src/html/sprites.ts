@@ -83,6 +83,7 @@ import {
   drawsOwn,
   hasRect,
   holds,
+  holdsUncut,
   inkMeets,
   outlineGrowth,
   ownBounds,
@@ -752,6 +753,9 @@ function liftableBox(
       if (holds(box, fixed) && !aboveInTopLayer(box, fixed)) return false;
     }
   }
+  // nor is one holding a box that a clip around it does not cut, which its
+  // layer, cut to the clip, would cut (`escapedFrom` in `paint.ts`)
+  if (holdsUncut(box, host.tree.root)) return false;
   // up to the box whose layer its own goes in, which carries its fade, its
   // turn and its animation, and was asked about the rest — or to a box in
   // the top layer, which nothing around it fades or turns
