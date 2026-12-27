@@ -7661,7 +7661,8 @@ function columnsBaseline(
         !(mathml.any && MATH_BASELINES.has(child));
       if (plain) walk(child);
       // one a break cut gives a baseline of any of its columns
-      else take(of(child), COLUMN_PIECES.has(child) ? child : columnAt(child.x));
+      else
+        take(of(child), COLUMN_PIECES.has(child) ? child : columnAt(child.x));
     }
   };
   walk(box);

@@ -11526,7 +11526,14 @@ function columnsWide(box: Box, widest: number, least = false): number {
   if (least && style.columnWidth !== null) {
     return Math.min(widest, style.columnWidth);
   }
-  return (style.columnWidth ?? widest) * count + gap * (count - 1);
+  // — but one that says how many there are as well has each as wide as what
+  // it holds where that is wider, as Chromium and WebKit have it (WPT's
+  // css-grid/grid-lanes/baseline/column-grid-lanes-container-baseline-003b)
+  const column =
+    style.columnCount === null
+      ? (style.columnWidth ?? widest)
+      : Math.max(widest, style.columnWidth ?? 0);
+  return column * count + gap * (count - 1);
 }
 
 /** What a multicol container's width is measured from: its children, and the

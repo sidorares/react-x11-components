@@ -3067,6 +3067,30 @@ test("a subgrid's last track starts past half a gap wider than it, as its others
   assert.deepStrictEqual([boxOf(el, 'b').x, boxOf(el, 'c').x], [225, 325]);
 });
 
+test("an area of several of a subgrid's tracks ends where the last of them does, though its gap is wider", async () => {
+  // WPT's subgrid-own-column-gap-does-not-inflate-intrinsic-width, and
+  // Chromium's and WebKit's rectangles: the last track starts past half the
+  // gap, and an item across all of them ran out of the subgrid to there
+  const { node } = await render(
+    '<style>body{margin:0}i{display:block;height:9px}</style>' +
+      '<div style="display:grid;grid-template-columns:repeat(4,100px)">' +
+      '<div style="display:grid;grid:auto/subgrid;grid-column:1/-1;' +
+      'gap:250px"><i id="a" style="grid-column:1/-1"></i>' +
+      '<i id="b" style="grid-column:2/4"></i>' +
+      '<i id="c" style="grid-column:4"></i></div></div>',
+  );
+  const el = view(node);
+  const across = ['a', 'b', 'c'].map((id) => {
+    const { x, width } = boxOf(el, id);
+    return [x, width];
+  });
+  assert.deepStrictEqual(across, [
+    [0, 400],
+    [225, 0],
+    [425, 0],
+  ]);
+});
+
 test("a subgrid's edges are its edge tracks' whatever is in them, and no part of its gap", async () => {
   // CSS Grid 2, 9; every place is Chromium's
   const { node } = await render(
