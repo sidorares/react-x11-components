@@ -153,6 +153,7 @@ import {
   madeByParser,
   heldSheet,
   preloadCors,
+  hostPreload,
   preloadKind,
   preloadsFromSet,
   relTokens,
@@ -928,6 +929,20 @@ import { FRAME_VIEWPORTS } from './frame-viewport.js';
 /** The element name — registration key, `node.kind` and JSX tag alike. */
 export const ELEMENT = 'htmlview';
 
+/** The stand-ins read of the `Link` header of the response a document came
+ *  in (`HtmlViewNode._headerLinks`), by the document: a frame's has a second
+ *  view, which asks for the same preloads and no more. */
+const HEADER_LINKS = new WeakMap<
+  Document,
+  {
+    headers: unknown;
+    earlyHints: unknown;
+    links: Element[];
+    /** Its realm's to fetch (`onHeaderLink`), until the host is told. */
+    theirs: Element[];
+  }
+>();
+
 /** The ntk connection a node is built against, derived from `Node`'s own
  *  constructor rather than named, so it cannot drift from core's. */
 export type NtkApp = ConstructorParameters<typeof Node>[2];
@@ -1073,6 +1088,10 @@ export interface HtmlViewProps {
    *  of is watched, one in no document with the rest, and a host with no
    *  use for it leaves it out and pays for none of that. */
   onImage?: (element: Element, outcome: ImageOutcome) => void;
+  /** A link of the response's `Link` header, or of an Early Hints one's,
+   *  once each, whose preload is the realm's to fetch and to keep: a
+   *  `modulepreload`, and a preload `as=fetch` or `as=track`. */
+  onHeaderLink?: (link: Element, document: Document) => void;
   /** The pane that scrolls the element — the nearest scroll container
    *  around it, the host's — scrolled: noticed as the element paints, which
    *  a scroll that moves the document under the pane's viewport makes it
@@ -1159,6 +1178,9 @@ export interface HtmlViewProps {
   /** Host work that tells the page several things in a row, run under one
    *  watchdog where the page's scripts run (`ScriptRunner.batched`). */
   batched?: (fn: () => void) => void;
+  /** Whether what a preload fetched may answer a request, as the document's
+   *  policies stand (`ResourceStore.takesPreload`). */
+  takesPreload?: (request: ResourceRequest) => boolean;
   /** What constructs the page's custom elements as the parse meets their
    *  start tags past a script it waited at (`HtmlSource.custom`), where the
    *  page's scripts run. */
@@ -2765,6 +2787,9 @@ export class HtmlViewNode extends Node {
       this._lifecycle();
     };
     this._resources.imageDocument = (svg) => this._imageDocument(svg);
+
+    this._resources.takesPreload = (url, request) =>
+      this._props().takesPreload?.({ ...request, url }) ?? true;
     this._images = new ImageSources({
       request: (url, element) => {
         const key = this._toAsk(element, url);
@@ -4154,7 +4179,7 @@ export class HtmlViewNode extends Node {
       // them (WPT's `preloader-link-media`)
       const sheet = !!applies && applies !== 'no' && !heldSheet(el);
       const preload = applies ? null : preloadKind(el);
-      if (!sheet && !preload) return;
+      if (!sheet && !(preload && this._preloadMatches(el))) return;
       if (!href && preload !== 'image') return;
       url = href;
       if (preload === 'image') {
@@ -4249,8 +4274,13 @@ export class HtmlViewNode extends Node {
       return;
     }
     // nothing reads it yet, so its arrival changes nothing, and the element
-    // finds it here as it asks
-    this._resources.request(request, true);
+    // finds it here as it asks; and what only a preload asked for is a
+    // preload's still, held to the policies of when something takes it
+    this._resources.request(
+      request,
+      true,
+      tagOf(el) === 'link' && !!preloadKind(el) && 'preload',
+    );
   }
 
   /** The base a speculated element's URLs are resolved against: the
@@ -4766,6 +4796,7 @@ export class HtmlViewNode extends Node {
     for (const el of [...this._headerLinks(), ...facts.resources]) {
       const tag = tagOf(el);
       const preload = tag === 'link' ? preloadKind(el) : null;
+      if (preload && !this._preloadMatches(el)) continue;
       const url =
         preload === 'image'
           ? this._preloadImageUrl(el)
@@ -4811,15 +4842,13 @@ export class HtmlViewNode extends Node {
         this._watchImage(el);
       }
     }
+    if (props.onHeaderLink) {
+      const theirs = HEADER_LINKS.get(this._source.document)?.theirs;
+      for (const el of theirs?.splice(0) ?? []) {
+        props.onHeaderLink(el, this._source.document);
+      }
+    }
   }
-
-  /** The document the `Link` header's preloads were read for, and them. */
-  private _headerLinksOf: {
-    document: Document;
-    headers: unknown;
-    earlyHints: unknown;
-    links: Element[];
-  } | null = null;
 
   /**
    * A stand-in `<link>` for each `rel=preload` link of the `Link` header of
@@ -4838,15 +4867,16 @@ export class HtmlViewNode extends Node {
   private _headerLinks(): Element[] {
     const props = this._props();
     const document = this._source.document;
-    const kept = this._headerLinksOf;
+    const kept = HEADER_LINKS.get(document);
     if (
-      kept?.document === document &&
+      kept &&
       kept.headers === props.headers &&
       kept.earlyHints === props.earlyHints
     ) {
       return kept.links;
     }
     const links: Element[] = [];
+    const theirs: Element[] = [];
     const base = props.baseUrl;
     const self = base ? originOf(base) : '';
     const hinted = new Set<string>();
@@ -4863,17 +4893,24 @@ export class HtmlViewNode extends Node {
         (p) => p.disposition === 'enforce',
       );
       for (const { href, params } of linksOf(headers)) {
-        if (
-          !/(?:^|[\t\n\f\r ])preload(?:[\t\n\f\r ]|$)/i.test(params.rel ?? '')
-        ) {
-          continue;
-        }
+        const rel = relTokens(params.rel);
+        const module = rel.includes('modulepreload');
+        if (!module && !rel.includes('preload')) continue;
         const attribs: Record<string, string> = {};
         for (const name of LINK_HEADER_ATTRIBUTES) {
           if (Object.hasOwn(params, name)) attribs[name] = params[name];
         }
         attribs.href = base ? resolveUrl(href, base) : href;
         const link = new Element('link', attribs);
+        if (module || hostPreload(link)) {
+          // held to the document's policies as the realm fetches it
+          if (early) {
+            EARLY_HINT_LINKS.add(link);
+            hinted.add(sameAs(link));
+          } else if (hinted.has(sameAs(link))) continue;
+          theirs.push(link);
+          continue;
+        }
         const kind = preloadKind(link);
         // a preload with no `as`, or one no destination is, preloads
         // nothing (HTML 4.6.4, "process a link header"), where it went on
@@ -4916,12 +4953,12 @@ export class HtmlViewNode extends Node {
       read(props.earlyHints, true);
     }
     read(props.headers ?? [], false);
-    this._headerLinksOf = {
-      document,
+    HEADER_LINKS.set(document, {
       headers: props.headers,
       earlyHints: props.earlyHints,
       links,
-    };
+      theirs,
+    });
     return links;
   }
 
@@ -4973,21 +5010,35 @@ export class HtmlViewNode extends Node {
   /**
    * Ask for what each `<link rel=preload as=image imagesrcset>`, of the
    * markup and of the response's `Link` header, chooses for the viewport the
-   * document is about to be laid out in, where it chose nothing before it.
+   * document is about to be laid out in, where it chose nothing before it,
+   * and for each whose `media` that viewport matches.
    */
   private _preloadSets(width: number, height: number): void {
     const facts = this._source.facts();
     for (const el of [...this._headerLinks(), ...facts.resources]) {
-      if (tagOf(el) !== 'link' || preloadKind(el) !== 'image') continue;
-      if (!preloadsFromSet(el) || this._preloadChoices.has(el)) continue;
-      const url = this._preloadImageUrl(el, { width, height });
+      const kind = tagOf(el) === 'link' ? preloadKind(el) : null;
+      if (!kind) continue;
+      const set = kind === 'image' && preloadsFromSet(el);
+      if (set ? this._preloadChoices.has(el) : !attr(el, 'media')) continue;
+      if (!this._preloadMatches(el, width)) continue;
+      const url =
+        kind === 'image'
+          ? this._preloadImageUrl(el, { width, height })
+          : preloadSheetUrl(el);
       if (!url) continue;
-      this._resources.request(
-        { url, kind: 'image', element: el },
-        true,
-        'preload',
-      );
+      if (kind === 'script' || kind === 'font') this._askPreload(el, url, kind);
+      else this._resources.request({ url, kind, element: el }, true, 'preload');
     }
+  }
+
+  /** Whether a preload's `media` matches the document's environment: one
+   *  that does not fetches nothing and is told nothing (HTML 4.6.7.12), and
+   *  before there is a viewport to ask it of it waits for the first layout
+   *  (`_preloadSets`). */
+  private _preloadMatches(el: Element, width = this._laidOutWidth): boolean {
+    const media = attr(el, 'media')?.trim();
+    if (!media) return true;
+    return width > 0 && this.matchMedia(media, width);
   }
 
   /** What each `<link rel=preload>` of a script or a font was last asked
@@ -5119,7 +5170,15 @@ export class HtmlViewNode extends Node {
       const url = imageUrlOf(el);
       const state = url ? this._resources.state(url) : null;
       if (state === 'ready' || (state === 'failed' && !loadsLazily(el))) {
-        this._toAsk(el, url!);
+        const key = this._toAsk(el, url!);
+        // but what a preload brought, which it takes by asking for it
+        if (key !== null && this._resources.preloaded(url!)) {
+          this._resources.request(
+            { url: key, kind: 'image', element: el },
+            false,
+            true,
+          );
+        }
         this._watchImage(el, true);
         return;
       }
@@ -8020,7 +8079,7 @@ export class HtmlViewNode extends Node {
       // is for is told nothing more as it comes to style the document
       const held = heldSheet(el);
       const preload = held ? null : preloadKind(el);
-      if (!held && !preload) continue;
+      if (!held && !(preload && this._preloadMatches(el))) continue;
       const href =
         preload === 'image' ? this._preloadImageUrl(el) : preloadSheetUrl(el);
       if (!href) continue;
@@ -14499,8 +14558,8 @@ export class HtmlViewNode extends Node {
    * preference for motion and whether it is scripted — so a page's script
    * and its sheets never disagree about which side of a query it is on.
    */
-  matchMedia(query: string): boolean {
-    return this._mediaHolds([parseMediaQuery(query)]);
+  matchMedia(query: string, width?: number): boolean {
+    return this._mediaHolds([parseMediaQuery(query)], width);
   }
 
   /**
@@ -15112,10 +15171,13 @@ export class HtmlViewNode extends Node {
 
   /** Whether media conditions hold, as the document's `@media` rules are
    *  matched (`matchMedia`). */
-  private _mediaHolds(conditions: MediaCondition[][]): boolean {
+  private _mediaHolds(
+    conditions: MediaCondition[][],
+    /** The viewport's width, where the element has yet to be given it. */
+    width = this.abs.width || this._cascade?.viewportWidth || 1,
+  ): boolean {
     const props = this._props();
     const s = this._scale;
-    const width = this.abs.width || this._cascade?.viewportWidth || 1;
     return mediaMatches(
       conditions,
       Math.max(1, Math.floor(width)) / s,
