@@ -28098,16 +28098,20 @@ test('a CSS animation a page reads after its end, before its end timer fires, fi
   // and the timer it cleared was the one that would have finished it, so
   // its finished promise never settled. A page timer due just before the
   // end, behind a long task, reads it in the task between, as a slow
-  // runner did once a content-visibility test hid and showed the element
+  // runner did once a content-visibility test hid and showed the element.
+  // The script starts them, or on such a runner they are over, and listed
+  // nowhere, before it runs
   const doc = await hosted(
     '<style>@keyframes f { from { opacity: 1 } to { opacity: 0 } }' +
-      '#a, #b, #c { animation: f 30ms linear }</style>' +
+      '.on { animation: f 30ms linear }</style>' +
       '<div id="a">a</div><div id="b">b</div><div id="c">c</div>' +
       '<p id="out"></p><script>' +
       'var reads = { a: function (x) { return x.playState }, b: function (x) { return x.effect.target.getAnimations() },' +
       '  c: function () { return document.getAnimations() } }, done = [];' +
-      'Object.keys(reads).forEach(function (id) {' +
-      '  var x = document.getElementById(id).getAnimations()[0];' +
+      'Object.keys(reads).forEach(function (id) { document.getElementById(id).className = "on" });' +
+      'Object.keys(reads).map(function (id) { return document.getElementById(id).getAnimations()[0] })' +
+      '.forEach(function (x) {' +
+      '  var id = x.effect.target.id;' +
       '  x.finished.then(function () { done.push(id); done.sort();' +
       '    document.getElementById("out").textContent = done.join(" ") });' +
       '  x.ready.then(function () {' +
@@ -28117,7 +28121,11 @@ test('a CSS animation a page reads after its end, before its end timer fires, fi
       '});' +
       '</script>',
   );
-  assert.equal(await settled(doc, 'out', (t) => t === 'a b c'), 'a b c');
+  assert.equal(
+    await settled(doc, 'out', (t) => t === 'a b c'),
+    'a b c',
+    doc.logs.join('\n'),
+  );
 });
 
 test('a menu that hides the panel it leaves once its fade ends shows one panel', async () => {
