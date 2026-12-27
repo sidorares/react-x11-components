@@ -11015,6 +11015,12 @@ only where this one's `font-src` lets its files through, and is else asked for
 again, to be refused and told of. **Anything new that takes a face from the
 registry asks `_refused` first**, in `setFaces` as in `_load`.
 
+**A private-use character is drawn from its list's families or not at all**
+(CSS Fonts 4, 5.3): `fontAxes` says `privateUseFallback: false` on the style of
+every layout a document asks for, so anything new that lays text out through
+the document's fonts has it. ntk has the option from 8.32 (sidorares/ntk#620),
+and another engine goes on looking.
+
 **A family's name is read in one place** (`readFamilyName`, `css/parse.ts`),
 whoever asks: a `font-family`, a `font`, a drawing's, a `@font-face`'s and
 `getComputedStyle`. What it takes and refuses is Chrome's, read back from that
