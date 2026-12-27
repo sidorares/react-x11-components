@@ -661,6 +661,9 @@ space or after another entry, and `100vw` for the whole list in an image
 that is not lazy. An image that is
 `display: none` is not laid out, so `auto` is the width it last had, or is
 passed over.
+An image taken out of the document has no such width from then on.
+A `loading` set eager after the source was chosen chooses nothing again: it
+asks for what was chosen.
 
 ### Lazy images
 
@@ -694,8 +697,14 @@ WebKit, and `<Html>` does what all three do unless the line says otherwise.
   sight by a box that does not scroll, like `overflow: clip`. `visibility:
 hidden` has a box, and is asked for.
 - **`loading` set to anything but `lazy`** asks at once for what waited.
-- **A URL the document has shows in a lazy image at any distance,** and the
-  image hears its `load`. It is one request.
+- **A URL whose image is in as the lazy image chooses it shows at any
+  distance,** and the image hears its `load`. It is one request.
+- **A lazy image that waits is told nothing of another's request.** An image
+  of the same URL loaded after it began to wait changes neither its
+  `complete` nor its size, and it hears its own `load` once it is near, with
+  no second request, as HTML and Firefox have it.
+- **It is asked for at the URL it had as it began to wait.** A `<base>` or a
+  `pushState` after that moves nothing of it.
 - **`loading` set after `src` in one task counts,** since an image is asked
   for at the end of the task that set its source.
 
@@ -3712,9 +3721,20 @@ reader selects in the document — a press and a drag, a double click, Ctrl+A
 range between the text nodes it covers; and a range the page selects
 (`addRange`, `setBaseAndExtent`, `selectAllChildren`) is drawn and copied
 as the reader's is. A caret the page puts somewhere is no selection of
-the reader's, and leaves theirs none; and the reader's going away — at a
-press, at a key — leaves the page's as it was, so an edit at a caret is
-made where the page has it. In an editing host that has the focus, the
+the reader's, and leaves theirs none; and the reader's going away at a
+key leaves the page's as it was, so an edit at a caret is made where the
+page has it.
+A click collapses the page's selection to a caret where it was, and tells
+`selectionchange`, as in every engine; on a button, or on what
+`user-select: none` keeps out, it leaves the selection alone.
+A double click takes the word it is on, ICU's word, up to a mark and no
+further than its block, and a triple click its paragraph: the block's text,
+or its part between two `<br>`s.
+A drag from either goes on by whole words or paragraphs, and any drag stays
+as it was while it is over what `user-select: none` keeps out.
+A double click on a box that holds no text, an overlay or a picture, takes
+no word.
+In an editing host that has the focus, the
 caret is drawn, as a browser draws it: a line as tall as the line it is
 on, or at the start of the content of a block with no text, in the
 element's `caret-color` (its text's colour for `auto`, nothing for
@@ -3723,8 +3743,9 @@ blinking at the desktop's rate (`useDesktopSettings()`, solid where it
 asks for a still caret), while the window has the keyboard. It is drawn
 over the document after everything else, so a blink repaints its
 rectangle and nothing more, and something the page draws over the host
-does not cover it. A selection's direction is not the reader's to
-tell: one read back is forward.
+does not cover it.
+A selection's `direction` is the way the reader dragged, and `none` for a
+double or a triple click's, as Firefox and Safari have it.
 A selection from one tree into another — a shadow tree and the document, or two shadow trees — keeps its two points: `getComposedRanges()` answers them, each in a shadow tree not handed in taken to its host's tree, and the selection is drawn between them, while `getRangeAt(0)` is collapsed at the later one, as the Selection API has it.
 `caretPositionFromPoint` and `caretRangeFromPoint` answer where a press at the point would put the caret, from what is hit there first (CSSOM View 6): in a text field its own text, an offset into what it shows where its widget is mounted, and 0 for `caretRangeFromPoint`, as Firefox has both; a media element's place in its parent; a canvas, and what an inline drawing draws but its text, at 0; and the text nearest the point otherwise.
 A position in a shadow tree is its host's place in the host's parent, but where the tree holds one of the `shadowRoots` the page names, and a document with no window has no viewport to answer from, and answers null.
@@ -3733,6 +3754,8 @@ A position in a shadow tree is its host's place in the host's parent, but where 
 character or a word through the text the document draws, past white space
 it collapses and on from one element's text into the next's, as an arrow
 key moves a caret.
+A word is the double click's: it ends with its block and before generated
+content, and where Hangul meets Latin letters.
 By a line it goes to the nearest line below or above, wherever its box is, into a table's caption or cell and out again, and onto a flex or grid item's, at the same place across.
 A line in a vertical block is one across the page, the way the block stacks them.
 By a paragraph it goes a line at a time until it is in another paragraph, past a `<br>` or out of its block, and by a line's boundary to where its line begins or ends: to the left is the end in a block that runs right to left.
@@ -5359,7 +5382,10 @@ longer grows with it.
 Transactions in two tabs are not held back for one another, as a browser holds
 them: the later commit wins, record by record, and an upgrade in one tab is seen
 by the next `open` in another.
-A worker's IndexedDB is the worker's alone.
+A worker's databases are its page's: they are kept in the page's process,
+which a worker asks and waits for, so what either writes the other reads. A
+service worker's are in the host's `storage`, and with none are in a memory its
+origin's service workers have to themselves.
 A `Blob` or `File` in a record is kept apart from it, in
 `indexeddb-blobs.sqlite` in a profile, and read back a range at a time as the
 page reads it: a database that holds gigabytes of files opens with none of them
@@ -9224,6 +9250,9 @@ keeps it canonical and does not set one the property does not take, and
 through `getComputedStyle`, its positions percentages — and two of the same
 commands interpolate command by command, a `path()` read as the `shape()` it
 is.
+An `inset()`, a `rect()` and an `xywh()` interpolate with one another, each as
+the `inset()` it computes to, and square corners with rounded ones; no radius
+comes to less than none where an easing overshoots.
 The other basic shapes are kept canonical through `el.style` too
 (`shape-outside.ts`): a `<position>` across first, of two values or four, a
 radius at its default left out, `inset()` as short as it goes, `nonzero`
@@ -9232,6 +9261,9 @@ dropped.
 back and animated, a shape as `clip-path` reads one and computed as Chromium
 writes it, `rect()` and `xywh()` as the `inset()` they are, about the margin
 box where it names none.
+A mask runs its `mask-position` and no other of its lists: a `mask-image` in
+transition goes over half way under `allow-discrete`, and a list no transition
+names is what it is now.
 And a float's lines go around it (CSS Shapes 1, 6–7): its float area is the
 shape — a circle, an ellipse, an `inset()` with its corners, a polygon, a
 `path()`, or a box named alone, rounded by `border-radius` (the margin box's
@@ -10232,6 +10264,12 @@ in turn, eight deep, and the image is in once they are.
 An inline drawing's text is set in its box's font where it names none, as a
 browser sets it, so a family it gives as `var(--font-sans)`, which only the
 page could answer, is the page's.
+So are its `letter-spacing`, `word-spacing`, `text-transform` and
+`white-space`.
+Each of those, `text-anchor`, `dominant-baseline` and `alignment-baseline` is
+read from a rule as well as from an attribute or a `style`, and measured so by
+`getBBox`: a chart's `.label { text-anchor: middle }` centres its labels.
+A `font` in a `style` sets the text it is on, or in, as one in a rule does.
 A mask in a drawing is drawn on the surfaces the document's own masks are,
 which is what lets it mask on macOS, where the context has no surface of ntk's
 to make.
@@ -11073,6 +11111,8 @@ that under the baseline, a pixel each at the least — the font size of the
 element that set it, so one line runs through whatever is inside (CSS Text
 Decoration 4, 2.4 and 2.9; neither text engine reports a face's own underline,
 so `from-font` is `auto`).
+`spelling-error` and `grammar-error` are a wavy underline in red and in green,
+whatever `text-decoration-color` says (CSS Text Decoration 4, 2.1).
 `text-underline-position: under` puts it a pixel under the element's content
 area, or as far under as `text-underline-offset` says, and `auto` does so on a
 vertical line.

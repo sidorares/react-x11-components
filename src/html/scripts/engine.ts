@@ -346,6 +346,9 @@ interface PageModule {
   readonly status: string;
   /** What it failed with, once its `status` is `errored`. */
   readonly error?: unknown;
+  /** Whether it, or a module it imports, has a top-level `await`: Node 24.9
+   *  and later say so. */
+  hasAsyncGraph?(): boolean;
   /** What `import()` hands a page: its exports. */
   readonly namespace: object;
   link(
@@ -1281,7 +1284,14 @@ export class ScriptEngine {
       return done('failed');
     }
     if (this._disposed) return done('failed');
-    return done(this._evaluate(root) ? 'ran' : 'failed');
+    const ran = this._evaluate(root);
+    // a worker's that threw, or that waits at a top-level `await`, where the
+    // runtime can say so: a service worker with either is not started
+    // (Service Workers 1, "Run Service Worker", step 14)
+    if (quiet && (root.status === 'errored' || root.hasAsyncGraph?.())) {
+      return done('failed');
+    }
+    return done(ran ? 'ran' : 'failed');
   }
 
   /** Inline modules compiled as they were prepared (`prepareInline`), by

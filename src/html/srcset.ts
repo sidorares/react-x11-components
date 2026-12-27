@@ -421,6 +421,9 @@ function dimensionsOf(img: Element, source: Element | null): Element {
  *  state stays null (`HtmlViewNode._waitsLazily`). */
 export interface SourceStore {
   request(url: string, element: Element): void;
+  /** Whether an element waits to be near the viewport for this URL of its
+   *  own, whatever the store has of it for another. */
+  waits(element: Element, url: string): boolean;
   state(url: string): 'pending' | 'ready' | 'failed' | null;
   sized(url: string): boolean;
 }
@@ -487,6 +490,13 @@ export class ImageSources {
   /** HTML's "last auto-sizes width": what an image was last laid out at,
    *  which `auto` is while it is not laid out at all. */
   private _widths = new WeakMap<Element, number>();
+  /** Whether any image was measured for an `auto` (`_widths`). */
+  measured = false;
+  /** Whether each image allows `auto` in its `sizes`, as it did at the end
+   *  of the task of its last relevant mutation (HTML 4.8.4.3.8). A `loading`
+   *  set after that is none: an image that chose while it was lazy asks for
+   *  what it chose as it turns eager. */
+  private _allows = new WeakMap<Element, boolean>();
   /** The environment of the last round (`choose`), which the candidates
    *  picked after layout are picked in. */
   private _env: SourceEnv | null = null;
@@ -508,14 +518,29 @@ export class ImageSources {
    * changed: which of them show another source, and which are sized by
    * another element now.
    */
-  choose(elements: readonly Element[], env: SourceEnv): SourceChanges {
+  choose(
+    elements: readonly Element[],
+    env: SourceEnv,
+    /** Whether they are in no document, where an `auto` has no width to
+     *  wait for (HTML's "last auto-sizes width", which leaving one clears):
+     *  the size its `sizes` goes on to, or `100vw`. */
+    apart = false,
+  ): SourceChanges {
     this._env = env;
     const key = envKey(env);
     const changes: SourceChanges = { shown: [], restyle: [] };
     for (const el of elements) {
-      const signature = signatureOf(el);
       const kept = this._choices.get(el);
-      if (kept && kept.signature === signature && kept.env === key) continue;
+      if (kept && kept.env !== key) this._allows.delete(el);
+      this.settle(el);
+      const signature = this._signatureOf(el);
+      if (kept && kept.signature === signature && kept.env === key) {
+        // one that waited and is lazy no more asks for what it chose
+        if (kept.chosen && this._store.waits(el, kept.chosen.url)) {
+          this._store.request(kept.chosen.url, el);
+        }
+        continue;
+      }
       const before = this.shown(el);
       const { source, set, sizes } = this._select(el, env);
       const choice: Choice = {
@@ -524,13 +549,13 @@ export class ImageSources {
         source,
         set,
         sizes,
-        auto: allowsAutoSizes(el) && sizes.some((s) => s.length === 'auto'),
+        auto: this._allowsAuto(el) && sizes.some((s) => s.length === 'auto'),
         width: undefined,
         chosen: kept?.chosen ?? null,
         previous: kept?.previous ?? null,
       };
       this._choices.set(el, choice);
-      if (!choice.auto) this._pick(el, choice, null, env);
+      if (!choice.auto || apart) this._pick(el, choice, null, env);
       if (dimensionsOf(el, source) !== dimensionsOf(el, kept?.source ?? null)) {
         changes.restyle.push(el);
       }
@@ -562,7 +587,10 @@ export class ImageSources {
       if (!choice?.auto) continue;
       let width = widthOf(el);
       if (width === null) width = this._widths.get(el) ?? null;
-      else this._widths.set(el, width);
+      else {
+        this._widths.set(el, width);
+        this.measured = true;
+      }
       if (choice.width === width) continue;
       const before = this._drawn(el);
       this._pick(el, choice, width, env);
@@ -588,7 +616,7 @@ export class ImageSources {
     if (!choice?.chosen) return null;
     if (
       choice.previous &&
-      this._onItsWay(choice.chosen.url) &&
+      this._onItsWay(el, choice.chosen.url) &&
       this._store.state(choice.previous.url) === 'ready'
     ) {
       return choice.previous;
@@ -596,9 +624,46 @@ export class ImageSources {
     return choice.chosen;
   }
 
+  /** An image left the document, and what it was last laid out at goes
+   *  with it (HTML 4.8.3, the removing steps). A move keeps it. */
+  removed(el: Element): void {
+    this._widths.delete(el);
+  }
+
+  /** An image had a relevant mutation: whether it allows `auto` is what it
+   *  says at the end of the task (`settle`). */
+  mutated(el: Element): void {
+    this._allows.delete(el);
+  }
+
+  /** The end of the task that changed an image (`mutated`). */
+  settle(el: Element): void {
+    if (!this._allows.has(el)) this._allows.set(el, allowsAutoSizes(el));
+  }
+
+  private _allowsAuto(el: Element): boolean {
+    return this._allows.get(el) ?? allowsAutoSizes(el);
+  }
+
+  /** What an `<img>`'s choice reads, as one string: a choice is made again
+   *  when it changes. Whether its `sizes` may be `auto` is among it, and its
+   *  `loading` is not. */
+  private _signatureOf(img: Element): string {
+    let out = '';
+    for (const el of sourcesOf(img)) {
+      if (el === img) {
+        return `${out}\u0000${attr(img, 'srcset')}\u0001${attr(img, 'sizes')}\u0001${attr(img, 'src')}\u0001${this._allowsAuto(img)}\u0001${imageCors(img)}`;
+      }
+      if (!isElement(el) || tagOf(el) !== 'source') continue;
+      out += `\u0000${attr(el, 'srcset')}\u0001${attr(el, 'sizes')}\u0001${attr(el, 'media')}\u0001${attr(el, 'type')}`;
+    }
+    return out;
+  }
+
   /** Whether a URL chosen is still to arrive: asked for, or waiting to be
    *  near the viewport to be asked for. */
-  private _onItsWay(url: string): boolean {
+  private _onItsWay(el: Element, url: string): boolean {
+    if (this._store.waits(el, url)) return true;
     const state = this._store.state(url);
     return state === 'pending' || state === null;
   }
@@ -622,7 +687,7 @@ export class ImageSources {
    *  said its size. */
   sizePending(el: Element): boolean {
     const chosen = this._choices.get(el)?.chosen;
-    if (!chosen || !this._onItsWay(chosen.url)) return false;
+    if (!chosen || !this._onItsWay(el, chosen.url)) return false;
     return this.shown(el) !== chosen || !this._store.sized(chosen.url);
   }
 
@@ -690,7 +755,7 @@ export class ImageSources {
     const { set, sizes } = this._select(img, env);
     // nothing is chosen again for a stand-in's sake
     this.readsHeight = read;
-    if (allowsAutoSizes(img) && sizes.some((s) => s.length === 'auto')) {
+    if (this._allowsAuto(img) && sizes.some((s) => s.length === 'auto')) {
       return null;
     }
     const sources = normalize(set, sourceSize(sizes, env, null));
@@ -785,7 +850,7 @@ export class ImageSources {
         source: child,
         set,
         sizes:
-          sizes === undefined && allowsAutoSizes(img)
+          sizes === undefined && this._allowsAuto(img)
             ? AUTO_SIZES
             : this._sizesOf(sizes),
       };
@@ -853,19 +918,4 @@ function readsHeight(media: MediaCondition[]): boolean {
 
 function envKey(env: SourceEnv): string {
   return `${env.width}|${env.height}|${env.scale}|${env.scheme}|${env.reducedMotion}|${env.scripting}`;
-}
-
-/** What an `<img>`'s choice reads, as one string: a choice is made again
- *  when it changes. `loading` among it: whether `sizes` may be `auto` turns
- *  on it, and an image made eager is asked for by the choice made again. */
-function signatureOf(img: Element): string {
-  let out = '';
-  for (const el of sourcesOf(img)) {
-    if (el === img) {
-      return `${out}\u0000${attr(img, 'srcset')}\u0001${attr(img, 'sizes')}\u0001${attr(img, 'src')}\u0001${attr(img, 'loading')}\u0001${imageCors(img)}`;
-    }
-    if (!isElement(el) || tagOf(el) !== 'source') continue;
-    out += `\u0000${attr(el, 'srcset')}\u0001${attr(el, 'sizes')}\u0001${attr(el, 'media')}\u0001${attr(el, 'type')}`;
-  }
-  return out;
 }

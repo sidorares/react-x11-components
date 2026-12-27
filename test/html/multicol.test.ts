@@ -540,6 +540,24 @@ test('a multicol container with a column-width is no wider than that at its narr
   assert.strictEqual(boxOf(el, 'max').width, 100, 'at its widest');
 });
 
+test('a size-contained multicol container is as wide as one with nothing in it, at its narrowest and its widest', async () => {
+  // WPT's css-contain/contain-size-multicol-003, whose reference is the same
+  // boxes with nothing in them
+  const held = '<div style="width:100px;height:100px"></div>';
+  for (const width of ['min-content', 'max-content']) {
+    for (const columns of ['', 'column-width:20px;', 'column-gap:5px;']) {
+      const style = `font-size:10px;width:${width};column-count:3;${columns}`;
+      const { node } = await render(
+        `<!DOCTYPE html><div id="a" style="${style}contain:size">${held}</div>` +
+          `<div id="b" style="${style}"></div>`,
+      );
+      const n = view(node);
+      assert.strictEqual(boxOf(n, 'a').width, boxOf(n, 'b').width, style);
+      await cleanup();
+    }
+  }
+});
+
 test('column-width, the columns shorthand and the gap say how many columns there are and how wide', async () => {
   const columns = async (style: string) => {
     const { node } = await render(
