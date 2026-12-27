@@ -145,14 +145,16 @@ for (const [name, style] of [
   });
 }
 
-test("a frame's load comes after what its script posted as it ran, and before what it posts in a task of its own", async () => {
+test("a frame's load comes before what its script posted as it ran, and before what it posts in a task of its own", async () => {
+  // a browser reads the last of the document and loads it in one task (WPT's
+  // sandbox-empty, which Chrome, Firefox and Safari pass)
   const page = await framed(
     'addEventListener("message", function (e) { log(e.data); }); add();',
     SAYS.replace('<script>', '<script>parent.postMessage("ran", "*");'),
     true,
   );
   await page.answered(1, 100, () => page.logs.length > 2);
-  assert.deepEqual(page.logs, ['ran', 'load', 'said']);
+  assert.deepEqual(page.logs, ['load', 'ran', 'said']);
 });
 
 test('a frame shown as it loads hears one load, and its page what it then posts', async () => {
