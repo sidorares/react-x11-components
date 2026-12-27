@@ -2563,6 +2563,13 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   with no player, every type does. Where a host says the types play and the app
   has no player, a stream plays by the page's own clock, as a file does there,
   and shows nothing.
+- **A stream's picture may change size**: `videoWidth` and `videoHeight` are
+  what is playing where the clock is, and `resize` says as they change.
+- **A seek waits for what is not appended yet**, and goes on once it is, though
+  the first frame there is up to half a second later.
+- **A URL revoked straight after it is set as a `src`** opens its
+  `MediaSource` still, as in Firefox and as WPT has it.
+  Chrome and Safari open nothing.
 - **`ManagedMediaSource`** is a `MediaSource` that says when it wants more:
   `streaming` is true and `startstreaming` is told while less than 10 seconds
   is buffered past the clock, and `endstreaming` once there are 30, or the

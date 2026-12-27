@@ -10285,6 +10285,13 @@ connection meets that first.
   source last said (`across`), and anything new that is the player's crosses
   as `said` or `show`, or a worker's stream plays with a page that knows
   nothing of it.
+- **What a media element tells comes in an order pages read** (`mediaReady`,
+  `mediaSeek`, `mediaBuffered`). A seek tells `seeking` before `waiting`, and
+  `seeked` before `canplay` and `playing`, which wait for it (`ask.landed`).
+  An append is over (`updateend`) after `loadedmetadata` or `loadeddata` and
+  before what says it can play, and `loadeddata` is told once a load. **And
+  anything that goes on after `fireMedia` asks again what the element is
+  doing**: a page that seeks as it hears `timeupdate` was told `ended` first.
 - **What a source holds moves through `setRanges`, and how much is ahead of
   its clock through `monitor`** (`mse.ts`). A `ManagedMediaSource`'s buffers
   tell each change of `buffered`, so a path that sets `ranges` itself tells
