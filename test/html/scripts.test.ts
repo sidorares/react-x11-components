@@ -20763,8 +20763,9 @@ test('Selection.modify moves through the text the document draws, from one node 
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
     // `abc`, `XYZ` and `def` are one word: nothing in the text parts them;
-    // and after the `a` is 4 into `\n  abc`
-    'XYZ:1|XYZ:2|def ghi:3|Zdef|abc:0|abc:4',
+    // and before the `a` is 3 into `\n  abc`, past what collapses, as Chrome
+    // answers it
+    'XYZ:1|XYZ:2|def ghi:3|Zdef|abc:3|abc:4',
     doc.logs.join('\n'),
   );
 });
