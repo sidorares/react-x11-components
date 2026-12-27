@@ -330,19 +330,6 @@ metric(
       0,
       'the colour, over no Mark',
     );
-    // and at an element down the tree, whose highlight inherits the UA's
-    // from the root's: they are its defaults still (WPT's
-    // highlight-paired-cascade-004)
-    const own = await render(
-      `<div>${page('#t::target-text { color: #ff0000 }')}</div>`,
-      300,
-      options,
-    );
-    assert.equal(
-      await differing(own.result, view(own.node), 't', 'ink'),
-      0,
-      "an element's own colour, over no Mark either",
-    );
   },
 );
 

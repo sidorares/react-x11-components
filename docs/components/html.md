@@ -11587,8 +11587,6 @@ in `selectionColor`.
 Selected text keeps its own decorations and shadows.
 A selection over glyphs taller than their line covers them, and one over a
 tall line fills it.
-An image in the selection is lit in the same colour, an opaque one at half its
-strength so that the image shows through; an inline `<svg>` is lit by its text.
 
 **Custom highlights:** with scripts on, a page's `CSS.highlights` (CSS
 Highlight API 1) holds `Highlight`s, sets of `Range`s and `StaticRange`s by

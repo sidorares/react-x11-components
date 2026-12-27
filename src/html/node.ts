@@ -221,7 +221,6 @@ import type { FieldSelection, SubmittedEntry } from './form.js';
 import type { HtmlDownloadRequest } from './download.js';
 import type { HtmlDrop } from './drag.js';
 import type { HtmlFile } from './files.js';
-import { fadeColor, rgbaOf } from './css/color.js';
 import {
   alphaOf,
   colorFieldsOf,
@@ -665,7 +664,6 @@ import {
   lineHeightOf,
   runFor,
   fontOf,
-  strutOf,
   TURNS_RTL,
   uncutLine,
   caretBlocks,
@@ -12994,15 +12992,9 @@ export class HtmlViewNode extends Node {
     // (`_relevantToUser`)
     this._pageSelection = points && { sc: points.sc, ec: points.ec };
     this._pageRange = points;
-    const { props, theme } = surface as unknown as {
-      props: { selectionColor?: string };
-      theme: { selection: string };
-    };
-    this._surfaceColor = props.selectionColor ?? theme.selection;
     if (!points || !tree) {
       if (this.selectionRange) surface.clearSelection();
       this._pageRangeKey = '';
-      this._relit();
       this._svgSelectionMoved();
       return;
     }
@@ -13013,58 +13005,9 @@ export class HtmlViewNode extends Node {
       { node: self, index: index(points.sc, points.so) },
       { node: self, index: index(points.ec, points.eo) },
     );
-    this._pageRangeKey = this._rangeKey();
-    this._relit();
-    this._svgSelectionMoved();
-  }
-
-  /** Core's range, as a key: whether the reader has selected since. */
-  private _rangeKey(): string {
     const range = this.selectionRange;
-    return range ? `${range.start}:${range.end}` : '';
-  }
-
-  /** The surface's colour for what is selected, as core paints text in it. */
-  private _surfaceColor: string | null = null;
-
-  /** The selection as DOM points: the page's where it set the one there is,
-   *  else what the reader selected of the text; null where nothing is. */
-  private _selectedPoints(): NonNullable<typeof this._pageRange> | null {
-    const page = this._pageRange;
-    if (page && this._rangeKey() === this._pageRangeKey) {
-      return page.sc === page.ec && page.so === page.eo ? null : page;
-    }
-    return this.selectionPoints();
-  }
-
-  /** The selection changed: where it lights other replaced elements than it
-   *  did, or in another colour, what is kept around them is let go, and the
-   *  document drawn again, which a change of the text selected alone asks
-   *  for and an image alone selected does not. */
-  private _relit(): void {
-    const was = this._replacedLit?.lit;
-    if (this._relitFrom(was)) this.invalidate();
-  }
-
-  /** Lets go of the surfaces kept around each replaced element lit otherwise
-   *  than it was (`_dropSprites`); whether there was one. */
-  private _relitFrom(
-    was: ReadonlyMap<Box, readonly string[]> | undefined,
-  ): boolean {
-    const now = this._litReplaced();
-    let moved = false;
-    for (const [these, those] of [
-      [was, now],
-      [now, was],
-    ]) {
-      for (const [box, colours] of these ?? []) {
-        if (those?.get(box)?.join() !== colours.join()) {
-          moved = true;
-          this._dropSprites(box, true);
-        }
-      }
-    }
-    return moved;
+    this._pageRangeKey = range ? `${range.start}:${range.end}` : '';
+    this._svgSelectionMoved();
   }
 
   /** The drawings with text the page's selection paints. */
@@ -13125,7 +13068,10 @@ export class HtmlViewNode extends Node {
     const range = this._pageRange;
     const cascade = this._cascade;
     if (!range || !cascade) return null;
-    if (this._rangeKey() !== this._pageRangeKey) return null;
+    const now = this.selectionRange;
+    if ((now ? `${now.start}:${now.end}` : '') !== this._pageRangeKey) {
+      return null;
+    }
     let out: Map<Element, Record<string, string>> | null = null;
     // whether an element has text, and all of its text is selected
     const walk = (el: Element): { some: boolean; all: boolean } => {
@@ -13673,7 +13619,17 @@ export class HtmlViewNode extends Node {
     if (fieldsWere || highlights.some((h) => h.fields)) this._reportControls();
     // a surface kept around a replaced element is of the colours it was lit
     // in (`_dropSprites`)
-    this._relitFrom(was);
+    const now = this._litReplaced();
+    for (const [these, those] of [
+      [was, now],
+      [now, was],
+    ]) {
+      for (const [box, colours] of these ?? []) {
+        if (those?.get(box)?.join() !== colours.join()) {
+          this._dropSprites(box, true);
+        }
+      }
+    }
     this.invalidate();
   }
 
@@ -13743,63 +13699,39 @@ export class HtmlViewNode extends Node {
     highlights: readonly HighlightRanges[];
     tree: BoxTree;
     generation: number;
-    /** The selection's points and colour (`_selectedPoints`), as a key. */
-    selected: string;
-    points: ReturnType<HtmlViewNode['_selectedPoints']>;
     lit: ReadonlyMap<Box, readonly string[]> | undefined;
   } | null = null;
 
   /**
-   * The colours the custom highlights and the selection lay over the
-   * replaced elements their ranges hold whole — an image, an `<svg>`, a canvas or a frame — by
+   * The colours the custom highlights lay over the replaced elements their
+   * ranges hold whole — an image, an `<svg>`, a canvas or a frame — by
    * the element's box, the lowest priority first (CSS Pseudo 4, 3.4: a
    * replaced element's piece of the overlay is the replaced object). Each
    * is the highlight's background, its `currentColor` the colour of the
    * layer under it and then the element's (3.6.3), and as the author
-   * wrote it (3.2): an opaque one hides the image. The selection's is over
-   * them all, `::selection`'s where a rule styles it and the palette's
-   * where none does, and an opaque one is laid at half its strength, so the
-   * image shows through, as browsers have it (WPT's selection-paint-image).
-   * Undefined where none does, which is every document with no highlight
-   * and nothing selected or no replaced element, and kept until any of them
-   * change.
+   * wrote it (3.2): an opaque one hides the image. Undefined where none
+   * does, which is every document with no highlight or no replaced
+   * element, and kept until the highlights or the boxes change.
    */
   private _litReplaced(): ReadonlyMap<Box, readonly string[]> | undefined {
     const tree = this._tree;
     const styler = tree?.highlightStyler;
-    if (!tree || !this._cascade) return undefined;
-    const points = this._selectedPoints();
-    const marked = styler && this._highlights.length > 0;
-    if (!marked && !points) {
-      this._replacedLit = null;
+    if (!this._highlights.length || !tree || !styler || !this._cascade) {
       return undefined;
     }
     const generation = this._cascade.highlightGeneration;
-    const colour = this.selectionColor ?? this._surfaceColor;
-    const selected = points ? `${this._rangeKey()}/${colour ?? ''}` : '';
     const kept = this._replacedLit;
     if (
       kept?.tree === tree &&
       kept.highlights === this._highlights &&
-      kept.generation === generation &&
-      kept.selected === selected &&
-      kept.points?.sc === points?.sc &&
-      kept.points?.so === points?.so &&
-      kept.points?.ec === points?.ec &&
-      kept.points?.eo === points?.eo
+      kept.generation === generation
     ) {
       return kept.lit;
     }
     const boxes = replacedBoxesOf(tree);
     let lit: Map<Box, string[]> | undefined;
     const under = new Map<Box, string>();
-    const light = (box: Box, colour: string): void => {
-      lit ??= new Map();
-      const list = lit.get(box);
-      if (list) list.push(colour);
-      else lit.set(box, [colour]);
-    };
-    if (marked && boxes.length) {
+    if (boxes.length) {
       const ordered = this._highlights
         .map((h, i) => ({ h, i }))
         .sort((a, b) => a.h.priority - b.h.priority || a.i - b.i);
@@ -13826,40 +13758,14 @@ export class HtmlViewNode extends Node {
           const colour = look.color ?? under.get(box) ?? box.style.color;
           if (look.color) under.set(box, look.color);
           if (!look.background || isTransparent(look.background)) continue;
-          light(box, inkColor(look.background, colour));
+          lit ??= new Map();
+          let list = lit.get(box);
+          if (!list) lit.set(box, (list = []));
+          list.push(inkColor(look.background, colour));
         }
       }
     }
-    if (points && boxes.length) {
-      const start = composedPath(points.sc, points.so);
-      const end = composedPath(points.ec, points.eo);
-      const style = tree.selectionStyler;
-      for (const { box, composed } of boxes) {
-        if (
-          comparePaths(start, composed[0]) > 0 ||
-          comparePaths(composed[1], end) > 0 ||
-          // an inline drawing's text is what is selected of it, and is drawn
-          // so (`_svgSelected`)
-          box.replaced === 'svg' ||
-          box.style.userSelect === 'none'
-        ) {
-          continue;
-        }
-        const look = style?.(box) ?? null;
-        const over = look && !look.palette ? look.background : colour;
-        if (!over || isTransparent(over)) continue;
-        const ink = inkColor(over, look?.color ?? box.style.color);
-        light(box, (rgbaOf(ink)?.[3] ?? 0) < 1 ? ink : fadeColor(ink, 0.5));
-      }
-    }
-    this._replacedLit = {
-      highlights: this._highlights,
-      tree,
-      generation,
-      selected,
-      points,
-      lit,
-    };
+    this._replacedLit = { highlights: this._highlights, tree, generation, lit };
     return lit;
   }
 
@@ -18240,18 +18146,6 @@ export class HtmlViewNode extends Node {
         // any.
         if (box.style !== kept) return false;
         if (box.marker) return false;
-        // nor is one the item does not have yet, which a custom property
-        // its `::marker`'s `content` reads gives it
-        if (
-          isItemStyle(style) &&
-          kept.custom !== style.custom &&
-          !sameValue(
-            cascade.markerStyle(el, kept)?.content,
-            cascade.markerStyle(el, style)?.content,
-          )
-        ) {
-          return false;
-        }
         // a border of a table whose borders collapse is the grid's, chosen
         // once for the table from all that meets there (`collapseTable`):
         // another colour or style is another choice, which a build makes
@@ -19730,17 +19624,8 @@ export class HtmlViewNode extends Node {
     read.display = inside ? 'inline' : 'block';
     const marker = inside ? null : this._boxOf(tree, element)?.marker;
     let size: [number, number] | null = null;
-    if (marker?.image) {
-      const { width, height } = marker.image;
-      size = [width, height];
-      // one that is its `content` stands on a line's baseline, whose
-      // descent is under it
-      const fonts = Array.isArray(marker.style?.content) ? this._fonts() : null;
-      if (fonts) {
-        const strut = strutOf(fonts, marker.style!);
-        size[1] = Math.max(height, strut.ascent) + strut.descent;
-      }
-    } else if (marker?.layout && marker.text) {
+    if (marker?.image) size = [marker.image.width, marker.image.height];
+    else if (marker?.layout && marker.text) {
       // its x is off the item's edge by the gap after it, which is its box's
       const box = this._boxOf(tree, element)!;
       const width =
@@ -22823,8 +22708,6 @@ export class HtmlViewNode extends Node {
       } else this._retainGeneration += 1;
     }
     super.invalidate(layout, damage, reason);
-    // core moved the selection, which this repaints all of the element for
-    if (reason === 'selection') this._relitFrom(this._replacedLit?.lit);
   }
 
   /**
@@ -38286,9 +38169,6 @@ interface ReplacedBox {
   root: AnyNode;
   before: number[];
   after: number[];
-  /** The same two through every shadow root around it (`composedPath`),
-   *  which a selection goes by: it runs from one tree into another. */
-  composed: readonly [number[], number[]];
 }
 
 /** The boxes of a tree's replaced elements a highlight may cover, in the
@@ -38306,16 +38186,7 @@ function replacedBoxesOf(tree: BoxTree): ReplacedBox[] {
       const before = pointPath(el.parent, el.parent.children.indexOf(el));
       const after = before.slice();
       after[after.length - 1] += 1;
-      const inTree = rootOf(el) instanceof ShadowRoot;
-      const from = inTree ? composedPath(el.parent, before.at(-1)!) : before;
-      const to = inTree ? composedPath(el.parent, after.at(-1)!) : after;
-      found.push({
-        box,
-        root: rootOf(el),
-        before,
-        after,
-        composed: [from, to],
-      });
+      found.push({ box, root: rootOf(el), before, after });
     }
     for (let i = box.children.length - 1; i >= 0; i -= 1) {
       stack.push(box.children[i]);
@@ -38347,19 +38218,6 @@ function pointPath(node: AnyNode, offset: number): number[] {
     path.push(at.parent.children.indexOf(at as ChildNode));
   }
   return path.reverse();
-}
-/** A boundary point's path (`pointPath`) through each shadow root around it
- *  to the document, a host's shadow tree before its children. */
-function composedPath(node: AnyNode, offset: number): number[] {
-  let path = pointPath(node, offset);
-  for (
-    let root = rootOf(node);
-    root instanceof ShadowRoot;
-    root = rootOf(root.host)
-  ) {
-    path = [...pointPath(root.host, -1), ...path];
-  }
-  return path;
 }
 function comparePaths(a: readonly number[], b: readonly number[]): number {
   const n = Math.min(a.length, b.length);
