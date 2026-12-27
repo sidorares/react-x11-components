@@ -13878,10 +13878,8 @@ out after it: a percentage height in it is of the fieldset's height less the
 legend's room past the border.
 The border is drawn through the middle of a legend taller than it, its
 background from there down, and none of the border behind the legend.
-Not yet: a fieldset that is a flex box or a grid lays its legend out as an
-item, one in a vertical writing mode or in columns lays it out in its flow,
-and inline content before the legend and after it is two anonymous blocks,
-where a browser wraps it as one.
+Inline content either side of the legend is one run, which the legend does not
+break: `X<legend>A</legend>Y` is one line under the legend.
 
 And a button's `width: auto` is
 `fit-content`, as the same layout has it: a button set `display: block`,
