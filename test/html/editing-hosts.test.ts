@@ -80,10 +80,10 @@ test('what a deletion empties before a last line feed is held by the feed, with 
   // WPT's trailing-linebreak-of-inline-editing-host, 16 of whose subtests
   // were down since #4672: the <br> is for a caret after the feed
   const said = await inPage(
-    `host.textContent = 'ab\n';
+    `host.textContent = 'ab\\n';
      caret(host.firstChild, 2);
      var back = [run('delete'), run('delete'), run('delete')];
-     host.textContent = 'ab\n';
+     host.textContent = 'ab\\n';
      var r = document.createRange();
      r.setStart(host.firstChild, 0); r.setEnd(host.firstChild, 2);
      getSelection().removeAllRanges(); getSelection().addRange(r);
