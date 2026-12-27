@@ -56,7 +56,7 @@ import {
   variationSettingsText,
 } from './css/style.js';
 import type { ContentItem, CounterChange } from './css/content.js';
-import { CONTENT_ALT } from './css/content.js';
+import { CONTENT_ALT, matchesParent } from './css/content.js';
 import type { FilterFunction } from './css/filter.js';
 import type {
   BackgroundRepeat,
@@ -102,6 +102,7 @@ import {
 import { closingParen } from './css/vars.js';
 import { listText, mapList } from './css/gap-rule.js';
 import { gradientText } from './css/image-text.js';
+import { listStyleText } from './css/list-specified.js';
 import { legacyAlpha, webkitRadiusText } from './css/borders-specified.js';
 
 /** What a layout made of an element's principal box, in device pixels:
@@ -3219,8 +3220,13 @@ const SHORTHANDS: Record<string, Composer> = {
       (all, style) => all[physicalCorner(style, i)],
     ]),
   ),
+  // what is not initial, as `el.style` writes it
   'list-style': (all, style) =>
-    `${style.listStylePosition} ${listImageText(style)} ${all['list-style-type']}`,
+    listStyleText({
+      position: style.listStylePosition,
+      image: listImageText(style),
+      type: all['list-style-type'],
+    }),
   gap: (all) => pair(all['row-gap'], all['column-gap']),
   'contain-intrinsic-size': (all) =>
     pair(all['contain-intrinsic-width'], all['contain-intrinsic-height']),
@@ -3259,7 +3265,9 @@ const SHORTHANDS: Record<string, Composer> = {
   quotes: (_, style) =>
     typeof style.quotes === 'string'
       ? style.quotes
-      : style.quotes.map(stringText).join(' '),
+      : matchesParent(style.quotes)
+        ? 'match-parent'
+        : style.quotes.map(stringText).join(' '),
   'overflow-wrap': (_, style) => style.overflowWrap,
   'word-wrap': (_, style) => style.overflowWrap,
   'white-space-collapse': (_, style) =>

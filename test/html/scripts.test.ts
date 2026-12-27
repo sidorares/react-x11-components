@@ -1363,9 +1363,10 @@ test("a frame's document written with open, write and close tells the frame load
       'f.onload = function () {' +
       '  loads += 1; r.push(f.contentDocument.body.innerHTML);' +
       '  if (loads === 1) {' +
-      // a second round, on a frame that has loaded, tells it again
-      '    var d = f.contentDocument; d.open(); d.write("<i>second</i>"); d.close();' +
-      '    r.push("wrote");' +
+      // a second round, on a frame that has loaded, tells it again: from
+      // the listener itself it is muted (HTML 8.4.2)
+      '    setTimeout(function () { var d = f.contentDocument; d.open(); d.write("<i>second</i>"); d.close();' +
+      '    r.push("wrote"); }, 0);' +
       '  } else setTimeout(function () {' +
       '    r.push(loads); document.getElementById("out").textContent = r.join("|");' +
       '  }, 20);' +
@@ -5668,6 +5669,28 @@ test('a worker’s global inherits from its own interface and WorkerGlobalScope�
   );
 });
 
+test("a strict script in a worker puts its own scheduler, performance and origin in place of the global's", async () => {
+  // Web IDL's `[Replaceable]` (WPT's scheduler-replaceable in a worker): the
+  // global inherits them, and a strict write to one was a ReferenceError
+  const probe =
+    '"use strict"; var r = [typeof scheduler.postTask, Object.hasOwn(self, "scheduler")];' +
+    'scheduler = "a"; performance = "b"; origin = "c";' +
+    'r.push(scheduler, performance, origin, Object.hasOwn(self, "scheduler"));' +
+    'delete self.scheduler; r.push(typeof scheduler.postTask); postMessage(r.join());';
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      `var w = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(probe)}], { type: "application/javascript" })));` +
+      'w.onmessage = function (e) { document.getElementById("out").textContent = e.data; };' +
+      'w.onerror = function (e) { document.getElementById("out").textContent = e.message; };' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 20000),
+    'function,false,a,b,c,true,function',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a worker reads a blob URL its page made, by fetch, XHR and importScripts, and a data: URL's worker, of no origin, reads none", async () => {
   // WPT's SharedWorker_blobUrl and dedicated-worker-blob-url: the blob URL
   // store is the agent's, and a worker had only its own realm's
@@ -6672,6 +6695,46 @@ test('another origin answers a page where CORS lets it: simple requests, preflig
         "Access to fetch at 'https://api.example.test/closed' from origin 'https://example.test' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header",
       ),
     ),
+    doc.logs.join('\n'),
+  );
+});
+
+test('a script the parser met is prepared once the observers have heard of it, an async one among them', async () => {
+  // HTML 13.2.6.4.8: a microtask checkpoint comes before "prepare the script
+  // element" (WPT's microtask_before_prepare_the_script_element-01)
+  const doc = await hosted(
+    '<!doctype html><body><p id=out></p><script>var ran = [];' +
+      'new MutationObserver(function (list) { list.forEach(function (r) { r.addedNodes.forEach(function (n) {' +
+      '  if (n.tagName === "SCRIPT") n.setAttribute("type", "text/plain"); }); }); })' +
+      '.observe(document.body, { childList: true, subtree: true });' +
+      'onload = function () { setTimeout(function () { document.getElementById("out").textContent = "ran " + ran; }, 50); };</script>' +
+      '<script>ran.push("classic");</script><script type="module">ran.push("module");</script>' +
+      '<script src="a.js" async></script><script src="d.js" defer></script></body>',
+    {
+      scripts: {
+        [new URL('a.js', PAGE).href]: 'ran.push("async");',
+        [new URL('d.js', PAGE).href]: 'ran.push("defer");',
+      },
+    },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'ran ',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a value an external script throws uncaught is reported at that script, at the line it starts', async () => {
+  // WPT's script-element/data-url: no runtime says where a `throw 1` was
+  const doc = await hosted(
+    '<p id=out></p><script>var got = []; onerror = function (m, url, line, col, e) { got.push([m, url.split("/").pop(), line, col, typeof e]);' +
+      ' document.getElementById("out").textContent = got.join("|"); };</script>' +
+      '<script src="t.js"></script>',
+    { scripts: { [new URL('t.js', PAGE).href]: 'throw 1' } },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'Uncaught 1,t.js,1,1,number',
     doc.logs.join('\n'),
   );
 });
@@ -9545,6 +9608,35 @@ test("XMLSerializer declares each namespace once, generates a prefix for an attr
   );
 });
 
+test("an option selected by its select equals one that is not, and keeps its attribute's say", async () => {
+  // DOM 4.4, "equals", is of attributes, not of selectedness (WPT's
+  // sethtml-tree-construction)
+  const doc = await hosted(
+    '<p id=out></p><select id=s><option>a</option><option>b</option></select><script>' +
+      'var s = document.getElementById("s"), o = document.createElement("option"); o.textContent = "b";' +
+      's.selectedIndex = 1; var r = [s.options[1].isEqualNode(o)]; o.setAttribute("selected", ""); r.push(s.options[1].isEqualNode(o));' +
+      'document.getElementById("out").textContent = r.join();' +
+      '</script>',
+  );
+  assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), 'true,false');
+});
+
+test('XMLSerializer writes an attribute whose prefix is bound to no namespace with the name it was set by', async () => {
+  // WPT's send-entity-body-document-bogus: no `ns1` is made up for it
+  const doc = await hosted(
+    '<p id=out></p><script>' +
+      'var d = document.implementation.createDocument(null, null, null);' +
+      'd.appendChild(d.createElement("test:test")); d.documentElement.setAttribute("test:test", "gee");' +
+      'document.getElementById("out").textContent = new XMLSerializer().serializeToString(d);' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '<test:test test:test="gee"/>',
+    doc.logs.join('\n'),
+  );
+});
+
 test('DOMParser reads XML as XML, XMLSerializer writes it back, and what is not well-formed says so', async () => {
   // draw.io holds a diagram as XML whose attributes have case
   const doc = await hosted(
@@ -11255,7 +11347,8 @@ test("a MediaSource's members answer as Chrome's do, and SourceBuffer takes only
     0,
     false,
     false,
-    false,
+    // a dedicated worker has one
+    true,
     "TypeError: Failed to execute 'isTypeSupported' on 'MediaSource': 1 argument required, but only 0 present.",
     "TypeError: Failed to execute 'addSourceBuffer' on 'MediaSource': The type provided is empty",
     "TypeError: Failed to execute 'addSourceBuffer' on 'MediaSource': 1 argument required, but only 0 present.",
@@ -11387,19 +11480,22 @@ test('a MediaSource opens on one element at a time, again once it is closed, and
   ]);
 });
 
-test("a worker's global has no MediaSource, as canConstructInDedicatedWorker says", async () => {
+test("a dedicated worker's global has MediaSource, as canConstructInDedicatedWorker says, and a shared one's has none", async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
-      'var src = "postMessage([typeof MediaSource, typeof SourceBuffer, typeof SourceBufferList].join())";' +
-      'var w = new Worker(URL.createObjectURL(new Blob([src], { type: "application/javascript" })));' +
-      'w.onmessage = function (e) {' +
-      '  document.getElementById("out").textContent =' +
-      '    MediaSource.canConstructInDedicatedWorker + "|" + e.data; };' +
+      'var said = "[typeof MediaSource, typeof SourceBuffer, typeof SourceBufferList].join()", r = [];' +
+      'function url(src) { return URL.createObjectURL(new Blob([src], { type: "application/javascript" })); }' +
+      'function heard(at) { return function (e) { r[at] = e.data; if (r[0] && r[1])' +
+      '  document.getElementById("out").textContent = [MediaSource.canConstructInDedicatedWorker].concat(r).join("|"); }; }' +
+      'var w = new Worker(url("postMessage(" + said + ")"));' +
+      'w.onmessage = heard(0);' +
+      'var s = new SharedWorker(url("onconnect = function (e) { e.ports[0].postMessage(" + said + ") }"));' +
+      's.port.onmessage = heard(1);' +
       '</script>',
   );
   assert.equal(
     await settled(doc, 'out', (t) => t !== '', 15000),
-    'false|undefined,undefined,undefined',
+    'true|function,function,function|undefined,undefined,undefined',
     doc.logs.join('\n'),
   );
 });
@@ -13141,11 +13237,13 @@ test("upgrade() upgrades its own registry's elements, and a copy of no registry 
   assert.strictEqual(doc.text('out'), 'false|true||true', doc.logs.join('\n'));
 });
 
-test("an adopted element takes its parent's effective global registry, none in a root that keeps none or a scoped one", async () => {
-  // DOM 4.5, "adopt": an element of no registry, or of another document's
-  // global one, takes its parent's registry where that is global and none
-  // where it is scoped or null, so what is in a root that keeps none stays
-  // in none (WPT's custom-elements/registries/scoped-registry-append)
+test("an adopted element of no registry takes its parent's effective global one, none in a root that keeps none or a scoped one, and one of a global registry its new document's", async () => {
+  // DOM 4.5, "adopt": an element of no registry takes its parent's where
+  // that is global and none where it is scoped or null, so what is in a root
+  // that keeps none stays in none, and one of another document's global one
+  // takes its new document's whatever root it is in (WPT's
+  // custom-elements/registries/scoped-registry-append and
+  // adoption-global-registry)
   const doc = await hosted(
     '<p id="out"></p>' +
       '<template id="t"><div id="h"><template shadowrootmode="open" shadowrootclonable shadowrootcustomelementregistry><x-a><x-a></x-a></x-a></template></div></template>' +
@@ -13159,14 +13257,15 @@ test("an adopted element takes its parent's effective global registry, none in a
       'new CustomElementRegistry().initialize(root);' +
       'root.append(document.createElement("y-a", { customElementRegistry: null }), document.createElement("y-b"));' +
       'into.append(c);' +
-      'r.push(root.querySelector("y-a").customElementRegistry, root.querySelector("y-b").customElementRegistry);' +
+      'r.push(root.querySelector("y-a").customElementRegistry, root.querySelector("y-b").customElementRegistry === f.contentWindow.customElements);' +
       'c = t.content.cloneNode(true).firstElementChild; c.append(document.createElement("z-a"));' +
       'into.append(c);' +
       'r.push(c.querySelector("z-a").customElementRegistry === f.contentWindow.customElements);' +
+      'var gone = f.contentDocument, had = f.contentWindow.customElements; f.remove(); r.push(gone.customElementRegistry === had);' +
       "document.getElementById('out').textContent = r.join('|');" +
       '</script>',
   );
-  assert.strictEqual(doc.text('out'), '||||true', doc.logs.join('\n'));
+  assert.strictEqual(doc.text('out'), '|||true|true|true', doc.logs.join('\n'));
 });
 
 test('an adopted element keeps the registry it took from its parent as it was adopted, wherever it is moved after', async () => {
@@ -15178,6 +15277,26 @@ test('a page’s selector matches what a :has() holds as the document’s, as it
       'true,true,true,1',
       'false,false,false,0',
     ]).join('|'),
+  );
+});
+
+test(':scope asked of a document is its root element, and an element with no parent is an nth-child(n)', async () => {
+  // WPT's selectors/scope-selector and child-indexed-pseudo-class
+  const doc = await hosted(
+    '<div id="a"><b></b></div><p id="out"></p><script>' +
+      'var said = [], f = document.createDocumentFragment(), d = document.createElement("div");' +
+      'said.push(document.querySelector(":scope") === document.documentElement, document.querySelectorAll(":scope > body, :scope #a").length);' +
+      'f.append(d);' +
+      'said.push(String(f.querySelector(":scope")), f.querySelectorAll(":scope > div").length);' +
+      '[":nth-child(n)", ":nth-last-child( n + 1 )", ":nth-of-type(+n)", ":nth-last-of-type(n-3)", ":nth-child(2n)", ":not(:nth-child(n))"].forEach(function (s) {' +
+      '  said.push([document.documentElement, document.createElement("i"), d].map(function (e) { return e.matches(s) ? 1 : 0; }).join("")); });' +
+      'document.getElementById("out").textContent = said.join(" ");' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true 2 null 0 111 111 111 111 000 000',
+    doc.logs.join('\n'),
   );
 });
 
@@ -34151,6 +34270,90 @@ test("a frame in a realm of its own is one with the page's history too: its push
   );
 });
 
+test("a frame's document its onload writes is told no load of its own, so the handler that wrote it does not run again", async () => {
+  // HTML 8.4.2, "document open steps", and 4.8.5: the mute iframe load flag
+  // (WPT's trusted-types/inheriting-csp-for-local-schemes wrote without end)
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="p.html"></iframe><p id="out"></p><p id="later"></p><script>' +
+      'var f = document.getElementById("f"), n = 0;' +
+      'function write(t) { var d = f.contentDocument; d.open(); d.write("<p id=t>" + t + "</p><script>parent.ran = " + n + ";<\\/script>"); d.close(); }' +
+      'f.onload = function () { n++; if (n < 5) write("w" + n); };' +
+      'onload = function () { setTimeout(function () {' +
+      '  document.getElementById("out").textContent = n + "," + window.ran + "," + f.contentDocument.getElementById("t").textContent;' +
+      '  f.onload = function () { document.getElementById("later").textContent = "heard"; }; write("again");' +
+      '}, 200); };' +
+      '</script>',
+    { 'p.html': '<!doctype html><p>p</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    '1,1,w1',
+    logs.join('\n'),
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'later'),
+      (t) => t !== '',
+      8000,
+    ),
+    'heard',
+  );
+});
+
+test("a frame's document written as its frame hears its load is told no second, and one written past it is, as Chrome tells them", async () => {
+  // read off Chrome: a frame a script puts in hears its `about:blank`'s load
+  // inside that call, so what a promise writes comes after it, where one that
+  // loaded a page hears it from a task, whose promises run inside the event
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'function run(src, how) { return new Promise(function (done) {' +
+      '  var f = document.createElement("iframe"), n = 0; if (src) f.src = src;' +
+      '  function write() { var d = f.contentDocument; d.open(); d.write("<p>w</p><script>var x;<\\/script>"); d.close(); }' +
+      '  f.onload = function () { if (++n > 1) return;' +
+      '    if (how === "sync") write(); else if (how === "promise") Promise.resolve().then(write); else setTimeout(write, 0);' +
+      '    setTimeout(function () { done(n); }, 900); };' +
+      '  document.body.appendChild(f); }); }' +
+      'var all = []; ["", "p.html"].forEach(function (src) { ["sync", "promise", "timer"].forEach(function (how) { all.push(run(src, how)); }); });' +
+      'Promise.all(all).then(function (r) { document.getElementById("out").textContent = r.join(); });' +
+      '</script>',
+    { 'p.html': '<!doctype html><p>p</p>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      9000,
+    ),
+    '1,2,2,1,1,2',
+    logs.join('\n'),
+  );
+});
+
+test("a frame's document its onload writes, written again before that load is due, tells the second", async () => {
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" src="p.html"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f"), n = 0;' +
+      'function write(t) { var d = f.contentDocument; d.open(); d.write("<p id=t>" + t + "</p><script>var x;<\\/script>"); d.close(); }' +
+      'f.onload = function () { n++; if (n === 1) { write("one"); setTimeout(function () { write("two"); }, 0); }' +
+      '  else document.getElementById("out").textContent = n + f.contentDocument.getElementById("t").textContent; };' +
+      '</script>',
+    { 'p.html': '<!doctype html><p>p</p><script>var own;</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      8000,
+    ),
+    '2two',
+    logs.join('\n'),
+  );
+});
+
 test("a link a frame's own realm follows is one step of the page's history, however soon the document it comes to is in", async () => {
   // the frame's step was told to the page a task later, and an answer that
   // came first was taken for a step of its own, where an earlier pushState
@@ -34429,6 +34632,33 @@ test("a frame's location.replace() to a document with a script keeps its forward
     ),
     'a.html,b.html,c.html 1 3|a.html,d.html,c.html 1 3|a.html,d.html,c.html 2 3',
     logs.join('\n'),
+  );
+});
+
+test("what a script run at a frame's window declares is that window's, and not the page's", async () => {
+  // WPT's opening-the-input-stream/tasks and multiple-globals: run in a
+  // function, a `var` and a function were gone, and a name only assigned the
+  // page's
+  const doc = await hosted(
+    '<!doctype html><p id="out"></p><iframe id="f"></iframe><script>' +
+      'var r = [], w = document.getElementById("f").contentWindow;' +
+      'window.shared = "page";' +
+      'r.push(w.eval("var a = 1; function go() { return a + b; } b = 2; ({ c, d } = { c: 3, d: 4 }); window === self && a + b"));' +
+      'r.push([w.a, w.b, w.c, w.d, w.go()].join(","), typeof a, typeof b, typeof go);' +
+      'r.push(w.eval("a = 5; var a; go()"), w.a);' +
+      'r.push(w.eval("\'use strict\'; typeof window.document"));' +
+      'r.push(w.eval("shared"), w.locationbar instanceof w.BarProp);' +
+      'var s = w.document.createElement("script");' +
+      's.text = "function said() { return kept + document.URL; } var kept = 7;";' +
+      'w.document.body.append(s);' +
+      'r.push(w.said(), w.kept, typeof said);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '3|1,2,3,4,3|undefined|undefined|undefined|7|5|object|page|true|7about:blank|7|undefined',
+    doc.logs.join('\n'),
   );
 });
 
@@ -35493,12 +35723,14 @@ test("a frame's about:blank a script wrote a script into runs it in a realm of i
       'var f = document.createElement("iframe");' +
       'var r = [];' +
       'addEventListener("message", function (e) { r.push(e.data); document.getElementById("out").textContent = r.join("|"); });' +
-      'f.onload = function () {' +
+      // from a promise, as the harness awaits the load: written in the
+      // listener itself, HTML mutes the load that follows
+      'new Promise(function (go) { f.onload = go; }).then(function () {' +
       '  f.onload = function () { r.push("written"); f.contentWindow.postMessage("ping", "*"); };' +
       '  f.contentDocument.open(); f.contentDocument.write(' +
       JSON.stringify(written).replace(/<\//g, '<\\/') +
       '); f.contentDocument.close();' +
-      '};' +
+      '});' +
       'document.body.appendChild(f);' +
       '</script>',
     {},
