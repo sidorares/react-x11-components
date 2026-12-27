@@ -164,6 +164,21 @@ test('a manual root assigns what assign() names, in its order', async () => {
   ]);
 });
 
+test('a selection holds nothing no slot takes, and removeRange() of no Range is a TypeError', async () => {
+  // WPT's selection/shadow-dom/selection-at-nodes-not-part-of-flattened-tree
+  const out = await inPage(
+    `var host = document.body.appendChild(document.createElement('div'));
+     host.innerHTML = '<b>out</b><i slot="s">in</i>';
+     host.attachShadow({ mode: 'closed' }).innerHTML = '<slot name="s"></slot>';
+     var s = getSelection(), b = host.firstChild, i = host.lastChild;
+     s.selectAllChildren(host);
+     var said = [s.containsNode(b), s.containsNode(b.firstChild), s.containsNode(b, true), s.containsNode(i)];
+     try { s.removeRange(null); } catch (e) { said.push(e instanceof TypeError); }
+     return said;`,
+  );
+  assert.deepEqual(out, [false, false, false, true, true]);
+});
+
 test('a slot hears slotchange as assign() names it other nodes, though it shows none of them', async () => {
   // WPT's shadow-dom/imperative-slot-api-cross-shadow-root: a node of
   // another host's is its manually assigned node and none it is assigned

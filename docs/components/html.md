@@ -3812,6 +3812,7 @@ Shift extends the selection, but in a link, and a secondary press on what is sel
 A host that takes the focus has its caret before its first letter or `<br>`, however deep, before its `focus` is told.
 A move never leaves the editing host the focus is in.
 What an editing host holds that is not editable is passed over whole.
+Generated content holds no caret: a move by a line goes past it, into the text beside it.
 The arrow keys, Home and End move the caret of a focused editing host so, and with Shift the selection's focus: an arrow by a letter or a line, or with Ctrl (Option on a Mac) by a word, Home and End to the line's ends, or with Ctrl the host's, and Command and an arrow there on a Mac.
 Up and Down keep to the place across the page they set out from, over a shorter line between.
 A selection collapses to the end an arrow points at, and a press past the end of a wrapped line puts the caret at that line's end and not at the start of the next.
