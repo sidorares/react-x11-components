@@ -1276,6 +1276,36 @@ test("a mouse's events at what a disabled control holds stop there, and a pointe
   }
 });
 
+test('a disabled control hears the mouse move over it, and what holds it does too, and no script’s click', async () => {
+  // whatwg/html#5886 (WPT's event-propagate-disabled.tentative)
+  const p = await page(
+    '<style>body{margin:0}button,my-c{display:block;width:200px;height:100px;' +
+      'margin:0;padding:0;border:0}</style>' +
+      '<div id="parent"><button id="b" disabled></button><my-c id="m" disabled></my-c></div>' +
+      `<script>customElements.define('my-c', class extends HTMLElement { static formAssociated = true; });
+       for (const id of ['parent', 'b', 'm'])
+         for (const n of ['pointermove', 'mousemove', 'mousedown', 'click'])
+           document.getElementById(id).addEventListener(n, () => console.log(n + '@' + id));
+       for (const id of ['b', 'm']) document.getElementById(id).click();</script>`,
+  );
+  assert.deepEqual(p.log, []);
+  for (const [y, id] of [
+    [50, 'b'],
+    [150, 'm'],
+  ] as const) {
+    p.log.length = 0;
+    await p.move(150, y);
+    await p.press();
+    await p.release();
+    assert.deepEqual(p.log, [
+      `pointermove@${id}`,
+      'pointermove@parent',
+      `mousemove@${id}`,
+      'mousemove@parent',
+    ]);
+  }
+});
+
 test('a disabled fieldset hears a click, a script’s and a mouse’s, and so does what holds it', async () => {
   // no engine takes a fieldset for the disabled control HTML 4.10.18.5 keeps
   // a click from (WPT's fieldset-event-propagation.tentative)
