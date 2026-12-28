@@ -23206,13 +23206,18 @@ export function installDom(
    *  takes it for its own location, which its members are called on
    *  (`__aliasLocation`). */
   const linkedLocations = new WeakMap<object, Any>();
-  const linkedLocationOf = (frame: Any, win: Any, own: Any): Any => {
+  const linkedLocationOf = (frame: Any, win: Any, own: Any): Any =>
+    locationWhile(
+      win,
+      own,
+      () => !crossLinked.has(frame._id) && linkedFrames.has(frame._id),
+    );
+  /** A window of another realm's location, which that realm takes for its
+   *  own, answering by whether the two are of one origin-domain now. */
+  const locationWhile = (win: Any, own: Any, same: () => boolean): Any => {
     let loc = linkedLocations.get(own);
     if (!loc) {
-      loc = locationAcross(
-        own,
-        () => !crossLinked.has(frame._id) && linkedFrames.has(frame._id),
-      );
+      loc = locationAcross(own, same);
       win.__aliasLocation?.(loc);
       linkedLocations.set(own, loc);
     }
@@ -80210,9 +80215,15 @@ export function installDom(
       across: () => crossing,
       post: () => post,
       closed: () => false,
-      // its window read back is this proxy, which is the window here
+      // its window read back is this proxy, which is the window here, and
+      // its location answers by origin-domain at each reach, as one held
+      // from before either set `document.domain` has to (HTML 7.2.4.4)
       seen: (key, value, win) =>
-        value === win && SELF_REFERENCES.has(key) ? proxy : value,
+        value === win && SELF_REFERENCES.has(key)
+          ? proxy
+          : key === 'location' && value && opts.current
+            ? locationWhile(win, value, () => opts.current!() === win)
+            : value,
       quiet: () => false,
       frames,
     });
