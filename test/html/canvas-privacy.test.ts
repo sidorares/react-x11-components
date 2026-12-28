@@ -15,6 +15,10 @@ import type { HtmlHandle } from '../../src/index.js';
 import type { ResourceRequest, ResourceResult } from '../../src/html/index.js';
 import { TAINTED_CANVAS } from '../../src/html/canvas-content.js';
 import type { CanvasPicture } from '../../src/html/canvas-content.js';
+import { HtmlViewNode } from '../../src/html/index.js';
+import { MEDIA_CUES } from '../../src/html/dom.js';
+import type { ShownCue } from '../../src/html/dom.js';
+import type { StreamShown } from '../../src/html/media-devices.js';
 import { FONTS, findById } from './harness.js';
 
 const h = React.createElement;
@@ -214,6 +218,9 @@ const REST: Record<string, string> = {
   'a frame in the page':
     '<iframe srcdoc="<body style=background:red>" width="12" height="12"></iframe>',
   'a tainted canvas': '<canvas id="nested" width="12" height="12"></canvas>',
+  'a caption': '<video id="told" width="60" height="40"></video>',
+  'a playing video':
+    '<video id="playing" style="filter:sepia(1)" poster="https://page.test/own.png" width="12" height="12"></video>',
   'a field': '<input value="typed">',
   'a video of another origin':
     '<video src="https://other.test/film" controls width="12" height="12"></video>',
@@ -325,6 +332,16 @@ async function pictures(
   const nested = findById(doc.document, 'nested') as Element;
   if (origin !== 'https://page.test')
     Object.assign(nested, { [TAINTED_CANVAS]: true });
+  // a track's text, and a frame of what is playing, neither of which says
+  // whose it is
+  Object.assign(findById(doc.document, 'told') as Element, {
+    [MEDIA_CUES]: [cue(secrets.image === RED ? 'secret' : 'x')],
+  });
+  htmlView(shown).showStream(
+    findById(doc.document, 'playing') as Element,
+    playing(secrets.image === RED ? 200 : 20),
+  );
+  await act(() => (doc as unknown as { refresh(): void }).refresh());
   if (secrets.selected) {
     await act(() =>
       view(
@@ -353,6 +370,56 @@ async function pictures(
   );
   cleanup();
   return out;
+}
+
+const cue = (text: string): ShownCue => ({
+  id: 1,
+  nodes: [{ t: text }],
+  vertical: '',
+  snap: true,
+  line: null,
+  lineAlign: 'start',
+  position: null,
+  positionAlign: 'auto',
+  size: 100,
+  align: 'center',
+  autoLine: 0,
+});
+
+const playing = (grey: number) =>
+  ({
+    audio: null,
+    video: {
+      kind: 'video',
+      id: 1,
+      enabled: true,
+      present: () => null,
+      settings: () => ({}),
+      read(heard: (frame: unknown) => void) {
+        heard({
+          format: 'i420',
+          width: 4,
+          height: 4,
+          planes: [16, 4, 4].map((n, i) =>
+            new Uint8Array(n).fill(i ? 128 : grey),
+          ),
+          strides: [4, 2, 2],
+          colorSpace: 'bt601',
+          timestamp: 0,
+        });
+        return () => {};
+      },
+    },
+  }) as unknown as StreamShown;
+
+/** The document's own node. */
+function htmlView(root: unknown): HtmlViewNode {
+  const stack = [(root as { windowNode: unknown }).windowNode];
+  for (let at = stack.pop(); at; at = stack.pop()) {
+    if (at instanceof HtmlViewNode) return at;
+    stack.push(...((at as { children?: unknown[] }).children ?? []));
+  }
+  throw new Error('no document');
 }
 
 /** The node that holds the document's selection. */

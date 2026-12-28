@@ -54,6 +54,7 @@ import {
   placeholderSize,
   mediaCues,
   isDrawable,
+  drawableCanvasOf,
   isDrawableCanvas,
 } from '../dom.js';
 import { XML_DOCUMENTS } from '../dom.js';
@@ -6308,7 +6309,11 @@ class Builder {
     // against its content box (`layoutCues` in block.ts)
     if (tag === 'video') {
       const cues = mediaCues(el);
-      if (cues) this._cues(el, box, style, cues);
+      // — but in what a script may draw: a track's text may be another
+      // origin's
+      if (cues && !(this._options.canvasContent && drawableCanvasOf(el))) {
+        this._cues(el, box, style, cues);
+      }
     }
 
     if (content && 'gradient' in content) {

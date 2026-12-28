@@ -102,6 +102,9 @@ interface Early {
 /** What `useScripts` hands back: `<Html>`'s props, and a few that are the
  *  page's own and not props. */
 export interface ScriptProps {
+  /** Whether a canvas's content is laid out for a script to draw
+   *  (`HtmlScripts.htmlInCanvas`), in the frames of a page as in it. */
+  canvasContent?: boolean;
   scripting: boolean;
   /** A document with flags to hand on and no runner of its own opens a window
    *  that keeps them, the engine loaded for it where nothing else has. Not a
@@ -449,6 +452,9 @@ export function useScripts(
     },
     get globalPrivacyControl() {
       return latest.current.globalPrivacyControl;
+    },
+    get htmlInCanvas() {
+      return latest.current.htmlInCanvas;
     },
     get crossOriginIsolation() {
       return latest.current.crossOriginIsolation;
@@ -1038,6 +1044,7 @@ export function useScripts(
     imageSettled,
     headerLink,
     mediaEvent,
+    canvasContent: latest.current.htmlInCanvas === true,
     canvasImage,
     canvasOpaque,
     canvasLayer,
