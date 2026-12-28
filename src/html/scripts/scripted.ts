@@ -491,6 +491,7 @@ type OpenedWindow = HtmlPopup &
   ViewLink['parent'] & {
     initialDocument: Document | null;
     creator: string;
+    creatorBase: string | null;
     sandbox: number;
     refuses(
       url: string,
@@ -1383,7 +1384,10 @@ export function useScriptedHtml(
   const popup = config.popup as OpenedWindow | undefined;
   const opening =
     url === 'about:blank' && popup?.initialDocument
-      ? { document: popup.initialDocument, base: popup.creator }
+      ? {
+          document: popup.initialDocument,
+          base: popup.creatorBase ?? popup.creator,
+        }
       : null;
   const headers = config.headers ?? props.headers ?? NO_HEADERS;
   const redirects = config.redirects ?? NO_HOPS;

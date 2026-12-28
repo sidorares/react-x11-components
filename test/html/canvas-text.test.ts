@@ -228,9 +228,10 @@ test('measureText reads the font, and a span in it agrees', async () => {
   );
   const [want, got] = (await p.until('widths|')).split('|').map(Number);
   near(got, want, 0.5, 'as wide as the span');
+  // each attribute is enumerable, as Web IDL has it
   assert.strictEqual(
     await p.until('class|'),
-    'true|[object TextMetrics]|0|TypeError',
+    'true|[object TextMetrics]|12|TypeError',
   );
   const [one, two] = (await p.until('doubles|')).split('|').map(Number);
   near(two, one * 2, 0.5, 'twice the size is twice as wide');

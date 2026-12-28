@@ -657,6 +657,7 @@ export class ScriptRunner {
       this.host.creatorDocument = initiated.creatorDocument as Document | null;
     } else if (popup && slot?.auxiliary && ABOUT_BLANK.test(url)) {
       this.host.creator = popup.creator;
+      this.host.creatorBase = popup.creatorBase;
       this.host.creatorOrigin = popup.creatorOrigin;
       this.host.creatorDocument = popup.creatorDocument;
     } else if (_link?.frame && ABOUT_BLANK.test(url)) {
@@ -1856,7 +1857,14 @@ export class ScriptRunner {
       const element = this.host.idOf(request.element);
       this._delaying += 1;
       setTimeout(() => {
-        if (!this._disposed) this.engine.call('__fire', [element, 'error']);
+        // the parse has gone on past it, so what its handler writes has no
+        // insertion point and opens the document again
+        this.host.parserTelling = true;
+        try {
+          if (!this._disposed) this.engine.call('__fire', [element, 'error']);
+        } finally {
+          this.host.parserTelling = false;
+        }
         this._delayed();
       }, 0);
       return;
@@ -2263,11 +2271,14 @@ export class ScriptRunner {
    * for a document of its origin (7.4.2.3.3, "create and initialize a
    * Document object"), so what the opener set on the window hears its
    * `load`, a task later, unless it is on its way elsewhere by then
-   * (`still`).
+   * (`still`). Its base URL is that of the document that sent it there.
    */
-  blankLoaded(still: () => boolean): void {
+  blankLoaded(still: () => boolean, base: string | null = null): void {
     setTimeout(() => {
-      if (!this._disposed && still()) this.engine.call('__blankLoaded', null);
+      if (this._disposed || !still()) return;
+      this.engine.call('__blankLeft', null);
+      if (base) this.host.creatorBase = base;
+      this.engine.call('__blankLoaded', null);
     }, 0);
   }
 

@@ -6693,6 +6693,19 @@ test("a timer's string is at no file in a stack, and at the page's address to on
   assert.match(nested, /^at (?:\S+ \()?<anonymous>:1:\d+\)?$/);
 });
 
+test("a string handed to a frame's window's timer runs with that window's names", async () => {
+  // WPT's crbug-583445-regression, whose frame opens its parent's document
+  const doc = await hosted(
+    '<p id="out"></p><iframe id="f"></iframe><script>' +
+      'var said = []; function say(a) { said.push(a); if (said.length === 2) document.getElementById("out").textContent = said.sort().join("|"); }' +
+      'var w = document.getElementById("f").contentWindow;' +
+      'w.setTimeout("parent.say([window === parent.w, document === parent.w.document].join())", 0);' +
+      'setTimeout("say(window === w)", 0);</script>',
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), 'false|true,true', doc.logs.join('\n'));
+});
+
 test('a string handed to a timer is run as the script that set it, whose base URL and nonce its import() has', async () => {
   // HTML 8.6, the timer initialization steps, step 9: the initiating
   // script's. WPT's dynamic-import/string-compilation-*
@@ -10782,7 +10795,7 @@ test('blobs, files, form data and the media a page reads at rest', async () => {
       'r.push(v instanceof HTMLVideoElement, v.paused, isNaN(v.duration), v.muted, v.textTracks.length, v.buffered.length);' +
       'v.textTracks.addEventListener("addtrack", function () {});' +
       'r.push(document.createElement("source") instanceof HTMLSourceElement, new Audio() instanceof HTMLAudioElement);' +
-      'var keys = []; for (var k in navigator.plugins) keys.push(k); r.push(keys.length);' +
+      'var keys = []; for (var k in navigator.plugins) keys.push(k); r.push(keys.sort().join());' +
       'b.text().then(function (t) { r.push(t); document.getElementById("out").textContent = r.join("|"); });' +
       '</script>',
   );
@@ -10808,7 +10821,7 @@ test('blobs, files, form data and the media a page reads at rest', async () => {
       '0',
       'true',
       'true',
-      '0',
+      'item,length,namedItem,refresh',
       'aé!',
     ].join('|'),
   );
@@ -22739,6 +22752,86 @@ test('a rejection is told in a task of its own, so one handled in a task queued 
     await settled(doc, 'out', (t) => t !== ''),
     'task,c,handled c',
     doc.logs.join('\n'),
+  );
+});
+
+test("an interface's members are enumerable, and an attribute of an element read on what is none is a TypeError", async () => {
+  // Web IDL 3.7.6 and 3.7.7; WPT's html/dom/idlharness and document.forms
+  const doc = await hosted(
+    '<p id="out"></p><form></form><script>' +
+      'var forms = []; for (var k in document.forms) if (!/^[0-9]/.test(k)) forms.push(k);' +
+      'var hidden = [HTMLElement, HTMLInputElement, HTMLTableElement, Document, Element, Storage, History, DataTransfer]' +
+      '  .map(function (I) { return Object.getOwnPropertyNames(I.prototype).filter(function (n) {' +
+      '    return n !== "constructor" && n[0] !== "_" && !Object.getOwnPropertyDescriptor(I.prototype, n).enumerable; }); }).flat();' +
+      'function kind(f) { try { f(); return "none"; } catch (e) { return e.constructor === TypeError; } }' +
+      'var html = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "title").get;' +
+      'document.getElementById("out").textContent = [forms.sort(), hidden.length + hidden.join(),' +
+      '  kind(function () { HTMLAnchorElement.prototype.href; }), kind(function () { html.call(HTMLElement.prototype); }),' +
+      '  kind(function () { document.body.title; }), kind(function () { html.call({}); }),' +
+      '  kind(function () { HTMLInputElement.prototype.validity; }),' +
+      '  Object.getPrototypeOf(HTMLInputElement) === HTMLElement, "labels" in HTMLFieldSetElement.prototype,' +
+      '  Object.hasOwn(HTMLSelectElement.prototype, "form"), document.createElement("input").form].join("|");</script>',
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(
+    doc.text('out'),
+    'item,length,namedItem|0|true|true|none|true|true|true|false|true|',
+    doc.logs.join('\n'),
+  );
+});
+
+test('what the error handler of a script with an unparseable address writes opens the document again', async () => {
+  // WPT's script-onerror-insertion-point-2
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>function done(t) { document.getElementById("out").textContent = t; }</script>' +
+      '<iframe src="f.html"></iframe>',
+    {
+      'f.html':
+        'Some <script src="http://not parseable:-80/" onerror="document.write(\'text\'); document.close();' +
+        ' parent.done(document.documentElement.textContent)"></script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'text',
+    logs.join('\n'),
+  );
+});
+
+test("a srcdoc document stays one through a javascript: URL's string and a replaceState to its own address", async () => {
+  // WPT's nontraditional-about-srcdoc
+  const made = `<script>location.href = "javascript:'<body onload=parent.say(window)>made</body>'";</script>`;
+  const { text, logs } = await hostedFrames(
+    `<p id="out"></p><script>
+      var said = [];
+      function say(w) {
+        said.push([w.document.URL, w.document.baseURI, w.document.body.textContent].join());
+        if (said.length === 3) document.getElementById("out").textContent = said.sort().join("|");
+      }
+      function add(html, loaded) {
+        var f = document.createElement("iframe");
+        f.onload = loaded; f.srcdoc = html; document.body.append(f);
+      }
+      add(${JSON.stringify(made).replaceAll('</', '<\\/')});
+      function moved() {
+        this.contentWindow.history.replaceState(null, "", "about:srcdoc#foo");
+        say(this.contentWindow);
+      }
+      add("bare", moved); add("run<script>1<\\/script>", moved);
+    </script>`,
+    {},
+  );
+  const base = 'https://example.test/dir/page.html';
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    `about:srcdoc#foo,${base},bare|about:srcdoc#foo,${base},run1|about:srcdoc,${base},made`,
+    logs.join('\n'),
   );
 });
 

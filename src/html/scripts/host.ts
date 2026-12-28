@@ -9814,7 +9814,12 @@ export class DomHost {
 
   private _node(id: Primitive): AnyNode {
     const node = typeof id === 'number' ? this._nodes.get(id) : undefined;
-    if (!node) throw new DomError('NotFoundError', 'No such node.');
+    if (!node) {
+      // what is no node of a page's has no number (Web IDL 3.7.6)
+      throw typeof id === 'number'
+        ? new DomError('NotFoundError', 'No such node.')
+        : new DomError('TypeError', 'Illegal invocation');
+    }
     return node;
   }
   /** Whether a page's `CSS.supports()` takes a declaration: a custom
