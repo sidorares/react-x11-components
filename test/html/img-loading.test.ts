@@ -390,6 +390,17 @@ test('an image button a script makes fetches its src and hears load or error, as
   assert.ok(page.asked.includes('a.png'));
 });
 
+test('an image button the markup made hears what its src came to', async () => {
+  // WPT's jpegxl/html-input-image: one a script made was told, and the
+  // parser's never was
+  const page = await show(
+    '<input type="image" src="a.png" onload="log(\'load\')">' +
+      '<input type="image" src="none.png" onerror="log(\'error\')">',
+    { 'a.png': RED_PNG },
+  );
+  assert.deepEqual((await logged(page, 2)).sort(), ['error', 'load']);
+});
+
 test('an SVG <image> asks for what its href names and hears load or error, in a drawing and out of the document', async () => {
   // SVG 2, 12.3 and 15.9: an <image> fetches its href, or its xlink:href,
   // and fires load or error at itself as an <img> does. None was asked

@@ -24,7 +24,7 @@ import type {
   ResourceResult,
 } from '../../src/html/index.js';
 import { decodesImageType } from '../../src/html/image-types.js';
-import { isJxl, jxlToPng } from '../../src/html/jxl.js';
+import { isJxl, openJxl } from '../../src/html/jxl.js';
 import {
   drawsForeignObjects,
   forgetDrawings,
@@ -731,7 +731,7 @@ test('a JPEG XL is decoded by its optional decoder, and sized by what it holds',
     Buffer.from('/wpHQCQIBAEARABLGIsVgF38/wDOVacAgCSqPw==', 'base64'),
   );
   assert.ok(isJxl(jxl));
-  const png = await jxlToPng(jxl);
+  const png = (await openJxl(jxl)).frame(0).png;
   assert.deepStrictEqual([...png.slice(1, 4)], [0x50, 0x4e, 0x47], 'a PNG');
   const { el } = await renderWithBytes(
     '<style>body{margin:0}img{display:block}</style><img id="g" src="g.jxl">',
