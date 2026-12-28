@@ -2293,6 +2293,9 @@ export class ScriptRunner {
       };
       return;
     }
+    // the task that completes a document is queued as its parse ends, after
+    // those of what its scripts rejected (HTML 13.2.7, "the end")
+    if (this.engine.afterRejections(() => this._complete())) return;
     this.host.completed = true;
     this._advance('complete');
   }

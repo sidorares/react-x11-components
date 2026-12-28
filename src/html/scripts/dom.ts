@@ -76643,6 +76643,10 @@ export function installDom(
                 pending.doc,
               );
         const id = nodeStateOf(el)?.id ?? 0;
+        // where its constructor put it somewhere, the parser's insertion
+        // takes it from there first, as an insert does (DOM 4.2.3). A callback
+        // for its attributes may put it somewhere too, where it stays
+        if (call('parent', id)) call('remove', id);
         for (const [key, value] of pending.attrs) {
           try {
             el._setAttr(key, value);
@@ -76651,9 +76655,6 @@ export function installDom(
             call('setAttr', id, key, value);
           }
         }
-        // where its constructor put it somewhere, the parser's insertion
-        // takes it from there first, as an insert does (DOM 4.2.3)
-        if (call('parent', id)) call('remove', id);
         return id;
       } finally {
         invokeReactions(reactionStack.pop()!);

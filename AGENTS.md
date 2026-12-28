@@ -6754,7 +6754,8 @@ is reading. And **what the constructor put somewhere is taken from there
 before the parser inserts it**, as an insert takes a node (DOM 4.2.3),
 and where it took its intended parent into itself the parser opens it
 and puts it nowhere (`onopentag`): inserted, it would hold a node that
-holds it, and every walk of the tree would go round for good.
+holds it, and every walk of the tree would go round for good. One a callback
+for its attributes put somewhere stays there, and what follows goes in it.
 
 **While the parse waits, what it has yet to read is read ahead of it**
 (`speculate.ts`, `HtmlViewNode._speculate`, HTML 13.2.7): a browser's

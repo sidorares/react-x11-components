@@ -3065,8 +3065,19 @@ export class ScriptEngine {
       for (const [at, why] of this._rejections.splice(0)) {
         this._tellRejected(why, at);
       }
+      for (const then of this._afterRejections.splice(0)) then();
     }, 0);
   }
+
+  /** Whether `then` waits for the rejections already queued to be told: a
+   *  task the user agent queued after theirs. */
+  afterRejections(then: () => void): boolean {
+    if (!this._rejectionsDue) return false;
+    this._afterRejections.push(then);
+    return true;
+  }
+
+  private readonly _afterRejections: (() => void)[] = [];
 
   /** The promises rejected with no handler that the page has yet to hear of,
    *  with their reasons. */

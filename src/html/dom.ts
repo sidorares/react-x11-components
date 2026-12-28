@@ -4394,7 +4394,13 @@ class Handler extends TreeHandler {
       // "insert an element at the adjusted insertion location")
       const stack = this.tagStack;
       const parent = this.place?.parent ?? stack[stack.length - 1];
-      if (!isInside(parent, made)) this.addNode(made);
+      // nor is it inserted where a callback for its attributes gave it a
+      // parent, whose own insertion was the last (WPT's
+      // custom-element-reparenting)
+      if (made.parent) {
+        this.lastNode = null;
+        if (this.recording) this.recording.unknown = true;
+      } else if (!isInside(parent, made)) this.addNode(made);
       stack.push(made);
     } else super.onopentag(name, attribs);
     const opened = this.tagStack[this.tagStack.length - 1] as Element;

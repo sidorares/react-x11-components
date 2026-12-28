@@ -181,7 +181,7 @@ async function hosted(
       string,
       | LoadedScript
       | Promise<string>
-      | ((type?: ValueModule) => LoadedScript | null)
+      | ((type?: ValueModule) => LoadedScript | null | Promise<LoadedScript>)
     >;
     /** What the network answers, and the signal that aborts the request:
      *  at once, or later. */
@@ -22723,17 +22723,61 @@ test('a rejection is told in a task of its own, so one handled in a task queued 
       'var heard = []; function task(f) { var d = document.createElement("details");' +
       '  d.ontoggle = f; d.setAttribute("open", ""); }' +
       'addEventListener("unhandledrejection", function (e) { e.preventDefault(); heard.push(e.reason); });' +
-      'addEventListener("rejectionhandled", function (e) { heard.push("handled " + e.reason); });' +
+      'addEventListener("rejectionhandled", function (e) { heard.push("handled " + e.reason);' +
+      '  document.getElementById("out").textContent = heard.join(); });' +
       'var a, b; task(function () { a.catch(function () {}); heard.push("task"); });' +
       'a = Promise.reject("a"); b = Promise.reject("b");' +
       'task(function () { b.catch(function () {}); });' +
-      'var c = Promise.reject("c"); setTimeout(function () { c.catch(function () {}); }, 20);' +
-      'setTimeout(function () { document.getElementById("out").textContent = heard.join(); }, 60);' +
+      'var c = Promise.reject("c"); addEventListener("unhandledrejection", function () {' +
+      '  setTimeout(function () { c.catch(function () {}); }, 0); });' +
       '</script>',
   );
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
     'task,c,handled c',
+    doc.logs.join('\n'),
+  );
+});
+
+test('what a script rejects as the document is parsed is told before the document is complete', async () => {
+  // WPT's promise-rejection-event-during-parse
+  const doc = await hosted(
+    '<p id="out"></p><script>var heard = [];' +
+      'document.addEventListener("readystatechange", function () { heard.push(document.readyState); });' +
+      'addEventListener("unhandledrejection", function (e) { e.preventDefault(); heard.push("told"); });' +
+      'Promise.reject(1);' +
+      'addEventListener("load", function () { document.getElementById("out").textContent = heard.join(); });' +
+      // which holds the document's end a turn, and no longer
+      'var s = document.createElement("script"); s.src = "a.js"; document.head.append(s);</script>',
+    {
+      scripts: {
+        'https://example.test/dir/a.js': () =>
+          new Promise((go) => setImmediate(() => go(''))),
+      },
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'interactive,told,complete',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a custom element a callback for its attributes put somewhere stays there, and what follows goes in it', async () => {
+  // WPT's custom-element-reparenting
+  const doc = await hosted(
+    '<div id="there"></div><p id="out"></p><script>' +
+      'customElements.define("x-a", class extends HTMLElement {' +
+      '  static get observedAttributes() { return ["x"]; }' +
+      '  attributeChangedCallback() { if (!window.el) { window.el = this;' +
+      '    document.getElementById("there").append(this); } } });</script>' +
+      '<div id="here"><x-a x="1"><i>y</i></x-a></div>' +
+      '<script>document.getElementById("out").textContent =' +
+      '  [el.parentNode.id, document.getElementById("here").childNodes.length, el.innerHTML].join();</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'there,0,<i>y</i>',
     doc.logs.join('\n'),
   );
 });
