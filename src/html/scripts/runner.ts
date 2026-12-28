@@ -401,6 +401,7 @@ export function frameSeams(
         own
           ? {
               url: own.referrerSourceUrl(),
+              origin: own.origin,
               policy: own.documentReferrerPolicy(),
               host: own,
             }

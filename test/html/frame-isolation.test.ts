@@ -3315,3 +3315,19 @@ test("the network sends another site's document in a frame none of the page's Sa
     ],
   );
 });
+
+test("a form in an about:blank frame a script was written into is the page's own to the server", async () => {
+  const page = await scene(
+    `<iframe id="f"></iframe>` +
+      script(`addEventListener('load', () => {
+        const doc = document.getElementById('f').contentDocument;
+        doc.write('<form method="post" action="${APP}written"></form><script>var a; onload = () => document.forms[0].submit();<' + '/script>');
+        doc.close();
+      });`),
+  );
+  const sent = () => page.asked.find((r) => r.url === `${APP}written`);
+  for (let i = 0; !sent() && i < 400; i += 1) await settle(10);
+  assert.equal(sent()?.method, 'POST');
+  assert.equal(!!sent()?.opaqueOrigin, false);
+  assert.equal(new URL(sent()?.client ?? APP).origin, 'https://app.test');
+});
