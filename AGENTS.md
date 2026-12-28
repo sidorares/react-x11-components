@@ -8781,6 +8781,26 @@ closes a way out a DOM binding opens by accident:
   `runInFrame`, a handler of one of its elements): **anything new that runs
   a frame's script here sets `entryFrameDocument` around it**, or a
   `location.href = '#a'` in it goes to the page's address.
+- **A callback another realm made is entered as that realm's** (`enteredBy`,
+  Web IDL 3.11): a listener an opener sets on its popup runs from the popup's
+  dispatch, and a `location` it sets there resolves against the opener
+  (`locationUrl`), where the realm the host entered last is the popup's. So
+  **a realm handed another's global notes it** (`noteForeign`), as a frame, a
+  parent and a window are, or its callbacks are taken for this realm's own.
+- **No window of a group opens another while a document of any of them is
+  being unloaded, or asked** (`terminates`, `DomShared.terminating`, HTML's
+  termination nesting level). It is asked of the group and never of whose
+  code is running, since a page unloads its popup's frame with no entry into
+  the popup's realm; and a timer lets go of one a script was cut in, which
+  says nothing of being done.
+- **A frame of an origin a document further up has takes a realm of its own**
+  (`_originAbove`), script or none, where the document it is in is another
+  origin's: that page reaches it past the one between, and only a realm can be
+  handed to it.
+- **A `Location` a page kept of a frame's document that is gone says nothing**
+  (`leaveLocation`): `about:blank`, no ancestors, and a set that goes nowhere,
+  where the frame went to another origin or to a document with a realm of its
+  own.
 - **What scripts reach of a frame's document goes by origin-domain, and what
   navigates it by origin** (`_scriptable` beside `_reaches`): a page that set
   `document.domain` reaches no frame of its origin that did not, which

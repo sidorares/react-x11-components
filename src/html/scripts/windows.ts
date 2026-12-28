@@ -72,6 +72,9 @@ export interface WindowDeps {
   openHere(href: string, name: string): void;
   /** This realm's document is the `about:blank` a window opened with. */
   openedBlank(): void;
+  /** A window's global this realm was handed, whose callbacks it may come to
+   *  run: a listener the window's script sets here is that window's. */
+  noteForeign(global: unknown): void;
   /** The page's document was asked of what it has left to run: true while
    *  it unloads, when `window.open` answers null (HTML 7.2.2.1). */
   unloading(): boolean;
@@ -575,7 +578,9 @@ export function installWindows(deps: WindowDeps): WindowInternals {
   });
   entry('__linkWindow', () => {
     const [id] = input();
-    links.set(Number(id), handed());
+    const global = handed();
+    links.set(Number(id), global);
+    deps.noteForeign(global);
     touched.delete(Number(id));
     return true;
   });
