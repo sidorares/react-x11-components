@@ -127,6 +127,23 @@ async function hits(
   return out;
 }
 
+test('a dashed circle is hit where its first dash starts, at any scale', async () => {
+  // WPT's stroke-dashes-hit-at-high-scale: the point came out a hair before
+  // the start, in the gap the dashes end in
+  const at = (x: number, y: number) =>
+    [(x * 600) / 36, (y * 600) / 36] as const;
+  assert.deepStrictEqual(
+    await hits(
+      `<style>body { margin: 0 }</style>
+       <svg id="svg" viewBox="0 0 36 36" width="600" height="600" style="display:block">
+         <circle id="circle" cx="6" cy="10" r="5" stroke="blue" fill="none"
+           stroke-dasharray="10 21.4159"/></svg>`,
+      [at(11, 10), at(8.7, 14.21), at(4.1, 14.63), at(3.74, 14.46)],
+    ),
+    ['circle', 'circle', 'circle', 'svg'],
+  );
+});
+
 test("a shape is hit where its rules draw it: their size, their stroke, their pointer-events and a zoom's", async () => {
   const body = `<style>
       #sized { width: 40px; height: 40px; x: 10px; fill: green }
