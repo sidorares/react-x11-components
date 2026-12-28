@@ -13171,6 +13171,7 @@ export class Cascade {
               blockify(to, true);
               if (from.display === to.display) {
                 starting.display = settled.display;
+                starting.displayAsWritten = settled.displayAsWritten;
               }
             }
             return starting;
