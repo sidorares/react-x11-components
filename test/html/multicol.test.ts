@@ -8049,3 +8049,37 @@ test('a multicol container in a positioned box in columns has its rows cut where
     'three containers, one in another',
   );
 });
+
+test('a block taller than its column has its content at its start, whatever its align-content', async () => {
+  // moved down before its columns cut it, its first lines were part way down
+  // the first column or in the second (WPT's css-align/blocks/
+  // align-content-block-break-content-010); one the columns hold is aligned
+  const { node } = await render(
+    '<style>body{margin:0} .m{columns:3;column-gap:0;column-fill:auto;' +
+      'width:300px;height:100px} .i{height:20px}</style>' +
+      ['end', 'center', 'unsafe end']
+        .map(
+          (align, i) =>
+            `<div class="m"><div style="height:250px;align-content:${align}">` +
+            `<div class="i" id="t${i}"></div></div></div>`,
+        )
+        .join('') +
+      '<div class="m"><div style="height:80px;align-content:end">' +
+      '<div class="i" id="s"></div></div></div>',
+    400,
+  );
+  const el = view(node);
+  const at = (id: string, row: number) => {
+    const box = boxOf(el, id);
+    return [box.x, box.y - row * 100];
+  };
+  assert.deepEqual(
+    [at('t0', 0), at('t1', 1), at('t2', 2)],
+    [
+      [0, 0],
+      [0, 0],
+      [0, 0],
+    ],
+  );
+  assert.deepEqual(at('s', 3), [0, 60]);
+});

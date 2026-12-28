@@ -3933,3 +3933,27 @@ metric(
     }
   },
 );
+
+test('a row its content gives a least size takes no part of its greatest for an item as tall as it', async () => {
+  // CSS Grid 1, 11.5: an item's percentage height is `auto` for what it
+  // gives a row its content sizes. It was of the 50px a
+  // `minmax(min-content, 50px)` row may come to, which made it 50px in a
+  // grid 40px tall (WPT's flex-content-resolution-rows-002 and
+  // grid-minmax-spanning-items-rows-001)
+  const grid = (id: string, height: string, rows: string) =>
+    `<div style="display:grid;grid-template-rows:${rows};${height}">` +
+    `<div id="${id}a" style="height:100%"><b></b></div>` +
+    `<div id="${id}b" style="height:100%"><b></b></div></div>`;
+  const { node } = await render(
+    '<style>b{display:block;height:20px}</style>' +
+      grid('f', 'height:40px', 'minmax(10px, 1fr) minmax(min-content, 50px)') +
+      grid('g', 'height:100px', 'minmax(10px, 1fr) minmax(min-content, 50px)') +
+      grid('h', '', 'minmax(10px, 1fr) minmax(min-content, 50px)'),
+    400,
+  );
+  const el = view(node);
+  const tall = (id: string) => boxOf(el, id).height;
+  assert.deepEqual([tall('fa'), tall('fb')], [10, 30], 'as far as there is');
+  assert.deepEqual([tall('ga'), tall('gb')], [50, 50], 'to its greatest');
+  assert.deepEqual([tall('ha'), tall('hb')], [20, 50], 'with no height');
+});
