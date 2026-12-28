@@ -1405,6 +1405,11 @@ test('a select shows its picker as the class that makes it customizable goes on,
       mode !== 'horizontal-tb',
       `${mode} ${rect.width} by ${rect.height}`,
     );
+    // half an em either end of its line, and none across it
+    assert.equal(
+      says('getComputedStyle(o).padding'),
+      mode === 'horizontal-tb' ? '"0px 7px"' : '"7px 0px"',
+    );
     // an animation of a script's on one of its parts is drawn, with nothing
     // else under way
     says(

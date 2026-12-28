@@ -511,7 +511,8 @@ select:not(:-rx-base-select):focus option:checked {
    over it. */
 option:-rx-base-option {
   display: flex; align-items: center; gap: 0.5em;
-  padding: 0 0.5em; min-inline-size: 24px; min-block-size: max(24px, 1lh);
+  padding-block: 0; padding-inline: 0.5em; min-inline-size: 24px;
+  min-block-size: max(24px, 1lh);
   font-weight: inherit;
 }
 optgroup option:-rx-base-option { padding-inline-start: 0.5em; font-weight: normal; }
