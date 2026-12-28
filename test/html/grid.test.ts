@@ -4028,10 +4028,10 @@ test("a grid's rows are aligned in its greatest height where they come to more",
 test('fit-content() rows an item spans grow no further than what they are given', async () => {
   const { node } = await render(
     '<div style="display:grid;grid-template-rows:fit-content(40px) ' +
-      'fit-content(40px)"><div style="grid-row:span 2;min-height:0">' +
+      'fit-content(40px)"><div style="grid-area:1/1/3/2;min-height:0">' +
       '<div style="height:200px"></div></div>' +
-      '<div id="one" style="grid-row:1"></div>' +
-      '<div id="two" style="grid-row:2"></div></div>',
+      '<div id="one" style="grid-area:1/2"></div>' +
+      '<div id="two" style="grid-area:2/2"></div></div>',
     400,
   );
   const el = view(node);
