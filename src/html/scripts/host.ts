@@ -8446,8 +8446,18 @@ export class DomHost {
       }
       this._frameViews.delete(frame);
       // a view goes as React commits, where no page code runs
-      void Promise.resolve().then(() => this._awaitView(frame));
+      void Promise.resolve().then(() => {
+        this._awaitView(frame);
+        // and its document is the holder's to run, where it has a realm
+        if (!this.frameFollowed(frame)) this._s.framesChanged();
+      });
     };
+  }
+
+  /** Whether a view of the page follows a frame, and so draws the next
+   *  document it shows as it comes. */
+  frameFollowed(frame: Element): boolean {
+    return this._frameViews.has(frame);
   }
 
   /** The view of a frame's document of this realm's has it loaded, all it

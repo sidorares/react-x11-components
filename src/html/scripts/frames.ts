@@ -106,7 +106,10 @@ export function embeddedMounts(
 }
 
 /** The frames the page lays out no box for, each run in a view that draws
- *  nothing, so its scripts run and its `load` comes. */
+ *  nothing, so its scripts run and its `load` comes. A frame a view of the
+ *  page follows has none here, though that view has yet to take a document
+ *  that has just come: mounted for the few milliseconds between, one was
+ *  laid out for nothing wherever a frame of the window fell in them. */
 export function FrameHolder({
   context,
 }: {
@@ -116,7 +119,12 @@ export function FrameHolder({
   const undrawn = () =>
     parent.host
       .frames()
-      .filter((f) => f.realm && !parent.frameDrawn(f.document));
+      .filter(
+        (f) =>
+          f.realm &&
+          !parent.frameDrawn(f.document) &&
+          !parent.host.frameFollowed(f.frame),
+      );
   const [frames, setFrames] = useState(undrawn);
   useEffect(() => {
     const update = () => setFrames(undrawn());
