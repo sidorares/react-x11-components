@@ -321,3 +321,40 @@ test('a frame hidden in the task that scrolled it is shown again where that put 
     '60 300 90 300 90 20 60 300 90 300 90 20',
   );
 });
+
+test('a right-to-left document in a frame is scrolled from its right, and stays as far from it as the frame narrows', async () => {
+  // WPT's css-scroll-anchoring/vertical-rl-viewport-size-change-000 and
+  // -001: a frame said nothing of where its scroll is counted from, so
+  // scrollX was from its left, and a scroll to the left went nowhere
+  const doc = (script: string) =>
+    '<!doctype html><html dir=rtl><style>body{margin:0}</style>' +
+    `<div style='width:400px;height:20px'></div>${script}`;
+  const page = await scriptedPage(
+    ['<script>1</script>', '']
+      .map(
+        (script, i) =>
+          `<iframe id="f${i}" style="border:0;width:100px;height:50px"` +
+          ` srcdoc="${doc(script)}"></iframe>`,
+      )
+      .join('') +
+      '<script>onload = async function () {' +
+      '  var frame = function () {' +
+      '    return new Promise(function (r) { requestAnimationFrame(r); }); };' +
+      '  var said = [];' +
+      '  for (var id of ["f0", "f1"]) {' +
+      '    var f = document.getElementById(id), w = f.contentWindow;' +
+      '    for (var i = 0; i < 40 && w.scrollX !== 0; i++) await frame();' +
+      '    said.push(w.scrollX);' +
+      '    w.scrollTo(-60, 0);' +
+      '    for (i = 0; i < 40 && w.scrollX !== -60; i++) await frame();' +
+      '    said.push(w.scrollX);' +
+      '    f.style.width = "40px"; f.offsetTop;' +
+      '    for (i = 0; i < 40 && w.innerWidth !== 40; i++) await frame();' +
+      '    for (i = 0; i < 5; i++) await frame();' +
+      '    said.push(w.scrollX);' +
+      '  }' +
+      '  console.log("at " + said.join(" "));' +
+      '};</script>',
+  );
+  assert.equal(await page.until('at'), '0 -60 -60 0 -60 -60');
+});

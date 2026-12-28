@@ -15471,7 +15471,7 @@ export function installDom(
         call(
           'viewScrollTo',
           this.ownerDocument._id,
-          `${ok(x) ? x : v.scrollX},${ok(y) ? y : v.scrollY},${relative === 'step' ? 2 : relative ? 1 : 0}`,
+          `${ok(x) ? x : pageScrollX(v)},${ok(y) ? y : pageScrollY(v)},${relative === 'step' ? 2 : relative ? 1 : 0}`,
         );
         return;
       }
@@ -15873,8 +15873,8 @@ export function installDom(
       if (!moves.includes('y')) byY = 0;
       if (quiet && !byX && !byY) return onward(v.scrollX, v.scrollY);
       const page = own.documentElement;
-      const pageX = own === document ? pageScrollX(v) : v.scrollX;
-      const pageY = own === document ? pageScrollY(v) : v.scrollY;
+      const pageX = pageScrollX(v);
+      const pageY = pageScrollY(v);
       if (page && scrollsSmoothly(page, behavior) && (byX || byY)) {
         page._scrollTo(pageX + byX, pageY + byY, false, behavior);
         // lined up where the glide is going
@@ -15885,7 +15885,7 @@ export function installDom(
         call(
           'viewScrollTo',
           own._id,
-          `${v.scrollX + byX},${v.scrollY + byY},0`,
+          `${pageX + byX},${pageY + byY},0`,
           undefined,
           lined,
         );
@@ -21804,7 +21804,7 @@ export function installDom(
           const now = frameDocumentOf(frame);
           if (!now) return [0, 0];
           const v = frameViewport(now);
-          return [v.scrollX, v.scrollY];
+          return [pageScrollX(v), pageScrollY(v)];
         },
         scrollTo: (x, y) => {
           const now = frameDocumentOf(frame);
@@ -22521,10 +22521,10 @@ export function installDom(
       innerHeight: () => size()[1],
       outerWidth: () => size()[0],
       outerHeight: () => size()[1],
-      scrollX: () => frameViewport(current).scrollX,
-      scrollY: () => frameViewport(current).scrollY,
-      pageXOffset: () => frameViewport(current).scrollX,
-      pageYOffset: () => frameViewport(current).scrollY,
+      scrollX: () => pageScrollX(frameViewport(current)),
+      scrollY: () => pageScrollY(frameViewport(current)),
+      pageXOffset: () => pageScrollX(frameViewport(current)),
+      pageYOffset: () => pageScrollY(frameViewport(current)),
       devicePixelRatio: () => dprOf(view),
       visualViewport: () => visualOf(view),
       // a frame's document is told nothing of the display's segments
@@ -22563,7 +22563,8 @@ export function installDom(
     // `scrollBy` ask (CSSOM View 4): an axis left out stays where it is
     const scroller = (relative: boolean) =>
       function (a?: Any, b?: Any): void {
-        const at = frameViewport(current);
+        const v = frameViewport(current);
+        const at = { scrollX: pageScrollX(v), scrollY: pageScrollY(v) };
         const given =
           a && typeof a === 'object'
             ? { x: a.left, y: a.top }
@@ -38891,7 +38892,22 @@ export function installDom(
         const n = Math.trunc(Number(v ?? 0));
         return Number.isFinite(n) ? n : 0;
       };
-      const at = caretPointIn(this, long(x), long(y), true);
+      let at = caretPointIn(this, long(x), long(y), true);
+      // in the viewport of a document that draws nothing there, its root's
+      // start (WPT's content-visibility-080, a root whose contents are
+      // hidden)
+      const root = this.documentElement;
+      if (
+        !at &&
+        this === document &&
+        root &&
+        long(x) >= 0 &&
+        long(y) >= 0 &&
+        long(x) < G.innerWidth &&
+        long(y) < G.innerHeight
+      ) {
+        at = [root, 0];
+      }
       if (!at) return null;
       const range = this.createRange();
       range.setStart(at[0], at[1]);
@@ -43760,7 +43776,9 @@ export function installDom(
     const [width, height] = String(call('frameSize', doc._id))
       .split(' ')
       .map(Number);
-    const [scrollX, scrollY] = String(call('viewScroll', doc._id))
+    const [scrollX, scrollY, originX, originY] = String(
+      call('viewScroll', doc._id),
+    )
       .split(',')
       .map(Number);
     return {
@@ -43768,8 +43786,8 @@ export function installDom(
       height: height || 0,
       scrollX: scrollX || 0,
       scrollY: scrollY || 0,
-      originX: 0,
-      originY: 0,
+      originX: originX || 0,
+      originY: originY || 0,
     };
   };
   /** The viewport a mouse's event at `target` is told in: its document's,

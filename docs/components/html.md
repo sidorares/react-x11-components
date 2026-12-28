@@ -11315,7 +11315,10 @@ has its header row at the left with the rows under it.
   paragraph's direction, a run of forced breaks in it made one space, or
   nothing between two wide characters, and a line's first character stays,
   clipped, where the string leaves it no room. It is how the line is drawn,
-  and no part of how wide it is: a table cell or a flex item holding the block
+  and no part of how wide it is: the block's `scrollWidth` is the whole
+  line's, as a page asks whether a text was cut, and a block scrolled along a
+  cut line shows the rest of it, the ellipsis at the end of what shows and
+  gone at the line's end; and a table cell or a flex item holding the block
   is sized by the whole line, so a button whose label is a `truncate` span is
   cut only where something lets it shrink, as `min-w-0` does. A block of an
   editing host is not cut while the caret is in it, so what is typed shows)
