@@ -99,6 +99,7 @@ import type { DrawingUnits, ShapeStyles } from '../css/shapes.js';
 import {
   CONTAIN_INLINE_SIZE,
   CONTAIN_SIZE,
+  CONTAIN_LAYOUT,
   CONTAIN_STYLE,
   FIRST_LINE_INHERITED,
   MARKER_NUMERIC,
