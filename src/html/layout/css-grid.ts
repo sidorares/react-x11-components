@@ -3279,11 +3279,14 @@ export function leastWidth(
   const own = marginsInNoRoom(box) + item.before + item.after;
   const margins = own + shim;
   measure(item);
-  // `fit-content` is a width of no size yet, as `auto` and a percentage are
+  // a keyword is a size of its content, which `fit-content` is at its least,
+  // as Firefox and WebKit take it (WPT's grid-item-min-contribution-
+  // fit-content-001); Chromium takes that one as `auto`
   if (
     (style.width !== AUTO && !isPct(style.width)) ||
     style.widthKeyword === 'min-content' ||
-    style.widthKeyword === 'max-content'
+    style.widthKeyword === 'max-content' ||
+    style.widthKeyword === 'fit-content'
   ) {
     return item.min + shim;
   }
@@ -3547,6 +3550,11 @@ export function mostAlong(box: Box, rows: boolean): number {
 export function greatestHeight(box: Box): number | null {
   const style = box.style;
   if (style.maxHeight === 'none') return null;
+  if (style.aspectRatio !== null && isPct(style.maxHeight)) {
+    // through its ratio it is a width too, which a `repeat()` is counted by
+    // (WPT's grid-auto-repeat-dynamic-003)
+    noteReadsContainingWidth(box);
+  }
   const px = resolveOrNull(style.maxHeight, box.percentHeightBase);
   if (px === null || !Number.isFinite(px)) return null;
   return Math.max(
@@ -3562,6 +3570,11 @@ export function greatestHeight(box: Box): number | null {
 export function leastHeight(box: Box): number {
   const style = box.style;
   if (style.minHeight === AUTO) return 0;
+  if (style.aspectRatio !== null && isPct(style.minHeight)) {
+    // through its ratio it is a width too, which a `repeat()` is counted by
+    // (WPT's grid-auto-repeat-dynamic-003)
+    noteReadsContainingWidth(box);
+  }
   const px = resolveOrNull(style.minHeight, box.percentHeightBase);
   if (px === null || !Number.isFinite(px)) return 0;
   return Math.max(

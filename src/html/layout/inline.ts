@@ -11396,6 +11396,15 @@ function controlsAlone(run: { span?: unknown }): boolean {
   return true;
 }
 
+/** Whether a run is the ellipsis a clamp ends its last line in
+ *  (`ellipsized`). */
+function clampEllipsis(run: { span?: unknown }): boolean {
+  return CLAMP_ELLIPSES.has(run.span as object);
+}
+
+/** The runs `ellipsized` ends a clamp's last line with. */
+const CLAMP_ELLIPSES = new WeakSet<object>();
+
 /** What says how tall a text's boxes are on a line: the fonts, and a box's
  *  style on that line. */
 interface BoxRooms {
@@ -11434,8 +11443,12 @@ function boxRoom(
   let seen: ComputedStyle | null = null;
   for (const run of natural.runs) {
     const at = text.spans.boxAt?.(run.start);
+    // what is no text of the document's says nothing of its boxes: a bidi
+    // control, and the ellipsis a clamp ends its line in, which is in the
+    // block's own style, whose room the strut has (WPT's
+    // `webkit-line-clamp-008`)
     if (!at) {
-      if (controlsAlone(run)) continue;
+      if (controlsAlone(run) || clampEllipsis(run)) continue;
       return null;
     }
     if (breaksOut && at.kind === 'break') continue;
@@ -13383,6 +13396,7 @@ function ellipsized(
   };
   const ending = displaced ? { ...whole, text: '\n' + whole.text } : whole;
   spans.add(at, ending.text.length, null);
+  CLAMP_ELLIPSES.add(ending);
   kept.push(ending);
   // the ellipsis takes the room its advance leaves, which is what the line
   // was cut to: where the line is fitted as a browser fits it, in items
