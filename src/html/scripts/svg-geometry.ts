@@ -983,6 +983,10 @@ function nearSegment(
   return Math.hypot(x - (x0 + dx * k), y - (y0 + dy * k));
 }
 
+/** How far past a step's end is on it still, in user units: a point a page
+ *  names comes back a rounding of the drawing's scale from where it said. */
+const STEP_HAIR = 1e-6;
+
 /** Whether a point in an element's user units is in its stroke (SVG 2,
  *  4.6.4, `isPointInStroke`): within half its width of the outline where a
  *  dash is, its ends capped as `stroke-linecap` says and its joins round. */
@@ -1126,8 +1130,10 @@ export function pointInStroke(
       const along = (x - s.x0) * s.ux + (y - s.y0) * s.uy;
       const across = Math.abs(-(x - s.x0) * s.uy + (y - s.y0) * s.ux);
       if (across > half) continue;
-      if (along >= 0 && along <= s.len) {
-        const at = s.at + along;
+      // a point where two steps meet is on both: a closed line's first starts
+      // a dash where its last, chords short of the curve, may end in a gap
+      if (along >= -STEP_HAIR && along <= s.len + STEP_HAIR) {
+        const at = s.at + Math.min(s.len, Math.max(0, along));
         // what a dash's cap reaches past its end, along the line
         const reach =
           cap === 'square'

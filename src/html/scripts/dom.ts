@@ -29758,7 +29758,18 @@ export function installDom(
       const element = wrap(one[0]);
       if (!element) continue;
       if (one.length === 1) {
+        // one gone from its canvas changes what the canvas draws, and is no
+        // changed element itself
+        const was = elementPictures.get(element)?.canvas;
         elementPictures.delete(element);
+        if (
+          was?.isConnected &&
+          str(call('attr', idOf(was), 'content')).toLowerCase() ===
+            'drawable' &&
+          !changed.has(was)
+        ) {
+          changed.set(was, []);
+        }
         continue;
       }
       const canvas = wrap(one[1]);
@@ -79443,6 +79454,11 @@ export function installDom(
     return true;
   });
 
+  // the pictures a frame drew of canvases' contents are in, and the rest of
+  // it goes on (`DomHost._awaitPictures`)
+  entry('__canvasPaints', () => {
+    paintCanvases();
+  });
   // a viewport this realm watches moved — the pane, a frame's box — or
   // answers a media query from something else (`DomHost.renderingMoved`):
   // a frame, whose steps tell the page

@@ -14595,7 +14595,13 @@ came: an image is told of with whether it is the page's (`_pagesOwn`), so
 **anything new that calls `_picturesMoved` or claims for an image says whose it is**
 (`_claimsNoPicture`). It waits for a
 document that changed twice meanwhile, and no longer, or what moves at every
-frame would never be told. It is
+frame would never be told. Pixels alone hold the page's clock as well
+(`_awaitPictures`), so that `paint` comes before what the page set to run after
+its frame: **anything new that runs a page's timers asks `_pictureTasks`**, and
+an image on its way never holds it, since a service worker may need the clock to
+answer. What a picture's filters were run over is made stale as the document draws
+otherwise (`_picturesFilteredOf`), and not as their own pixels land, which would
+ask for them without end. It is
 on wherever scripts run, `HtmlScripts.htmlInCanvas: false` aside.
 
 **`:visited` is painted, and nothing a page can read knows of it**

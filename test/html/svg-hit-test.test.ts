@@ -270,3 +270,25 @@ test('a shape with no area is under no point, however wide its stroke', async ()
     ['svg', 'e'],
   );
 });
+
+test("a dash's own ends are in the stroke, whatever the drawing is scaled by", async () => {
+  // WPT's svg/shapes/scripted/stroke-dashes-hit-at-high-scale: 11 of 36 user
+  // units across 600 pixels comes back a hair short of 11, and 10 of 10
+  const body = `<svg viewBox="0 0 36 36" width="600" height="600" style="display:block" fill="none" stroke="red">
+      <circle id="a" cx="6" cy="10" r="5" stroke-dasharray="10 21.4159"/>
+    </svg>`;
+  const at = (x: number, y: number): [number, number] => [
+    (x * 600) / 36,
+    (y * 600) / 36,
+  ];
+  assert.deepEqual(
+    await hits(body, [
+      at(11, 10),
+      at(11, 9.9),
+      at(8.7, 14.21),
+      at(4.1, 14.63),
+      at(3.74, 14.46),
+    ]),
+    ['a', 'svg', 'a', 'a', 'svg'],
+  );
+});
