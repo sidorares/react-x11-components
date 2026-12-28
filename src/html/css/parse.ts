@@ -2281,6 +2281,18 @@ function isSelector(s: string, supports = false): boolean {
                 /^:(?:only-child(?![-\w(])|not\(\s*:only-child\s*\))/i.test(
                   s.slice(i),
                 )) ||
+              // whether a find-in-page match is the one it is at (CSS Pseudo
+              // 4, 3.4)
+              (/::search-text$/i.test(s.slice(0, i)) &&
+                /^:(?:current(?![\w-(])|not\(\s*:current\s*\))/i.test(
+                  s.slice(i),
+                )) ||
+              // and a user action's in an `:is()`, a `:where()` or a `:not()`
+              (shadowed === null &&
+                endedBy === 'file-selector-button' &&
+                /^:(?:is|where|not)\(\s*:(?:hover|active|focus|focus-visible|focus-within)\s*\)/i.test(
+                  s.slice(i),
+                )) ||
               // a scroll button's state (CSS Overflow 5, 4.1)
               (endedBy === 'scroll-button' &&
                 /^(?:enabled|disabled)$/i.test(readIdent(s, i + 1).value)) ||
@@ -2559,6 +2571,10 @@ function argumentFits(name: string, argument: string): boolean {
         ? t.length > 1 && stringEnd(t, 0) === t.length && t.endsWith(t[0])
         : startsIdent(t, 0) && identEnd(t, 0) === t.length;
     });
+  }
+  // a place, and nothing after it but `of` (Selectors 4, 14.4)
+  if (name === 'nth-child' || name === 'nth-last-child') {
+    if (/^[+-]?(?:\d+n?|n)\s+\d/i.test(argument.trim())) return false;
   }
   if (NEEDS_ARGUMENT.has(name)) {
     return name === 'is' || name === 'where' || /\S/.test(argument);
@@ -2868,7 +2884,7 @@ const VENDOR_ELEMENTS = new Set([
 
 /** The highlights, which follow `::part()` as its tree-abiding ones do. */
 const HIGHLIGHTS =
-  /^(?:selection|target-text|spelling-error|grammar-error|highlight)$/i;
+  /^(?:selection|target-text|spelling-error|grammar-error|highlight|search-text)$/i;
 
 /** What `selector()` lets follow a pseudo-element: a `::marker` of a
  *  `::before` or an `::after`, and what is in the box of a
@@ -2896,7 +2912,7 @@ const TREE_ABIDING =
 /** The pseudo-elements beside the tree-abiding ones and the highlights
  *  that may follow `::part()` (WPT's pseudo-elements-after-part). */
 const AFTER_PART =
-  /^(?:cue|details-content|search-text|picker|view-transition(?:-group|-image-pair|-old|-new)?)$/i;
+  /^(?:cue|details-content|search-text|picker|picker-icon|checkmark|view-transition(?:-group|-image-pair|-old|-new)?)$/i;
 
 /** The pseudo-elements that may follow `::picker(select)`: those of the
  *  picker's own box, and another picker's (CSS Forms 1). */
@@ -2907,7 +2923,7 @@ const AFTER_PICKER = /^(?:picker|before|after|marker|placeholder)$/i;
  *  text, `::first-line` and `::selection`
  *  (CSS Scoping 1, 3.2.2; WPT's slotted-parsing). */
 const AFTER_SLOTTED =
-  /^(?:before|after|marker|placeholder|file-selector-button|backdrop|details-content|picker|picker-icon|scroll-marker|scroll-marker-group|scroll-button)$/i;
+  /^(?:before|after|marker|placeholder|file-selector-button|backdrop|details-content|picker|picker-icon|checkmark|scroll-marker|scroll-marker-group|scroll-button)$/i;
 
 /** The pseudo-classes no `::part()` may be followed by besides the
  *  structural ones: those of a shadow tree's host, and a page's. */
@@ -5890,12 +5906,15 @@ function supportsFunction(
     }
     // an at-rule this reads (CSS Conditional 5, 2.2)
     case 'at-rule': {
+      inner = inner.trim();
       if (inner[0] !== '@' || !startsIdent(inner, 1)) return false;
       const rule = readIdent(inner, 1);
       const known = asciiLower(rule.value);
       return (
         rule.end === inner.length &&
-        (BLOCK_AT_RULES.has(known) || STATEMENT_AT_RULES.has(known))
+        (BLOCK_AT_RULES.has(known) ||
+          STATEMENT_AT_RULES.has(known) ||
+          FEATURE_TYPES.has(known))
       );
     }
     // a behaviour no syntax tells apart (CSS Conditional 5, 2.2): what this

@@ -3097,6 +3097,45 @@ function namespacedAttribute(inside: string): (el: Element) => boolean {
   };
 }
 
+/** An attribute selector whose value is compared with no regard to case, by
+ *  its `i`, and has a letter past ASCII in it, which that says nothing of. */
+const CASELESS_ATTRIBUTE =
+  /\[[^\]]*[^\x00-\x7f][^\]]*[ \t\n\r\f"'][iI][ \t\n\r\f]*\]/;
+const CASELESS_FLAG = /(?<=[ \t\n\r\f"'])[iI][ \t\n\r\f]*$/;
+
+/**
+ * The test of such a one, as the inside of its brackets: only ASCII's letters
+ * go with no regard to case (Selectors 4, 6.3), where css-select folds them
+ * all, and `[foo="ä" i]` found an `Ä`.
+ */
+function caselessAttribute(
+  inside: string,
+  xml: boolean,
+): (el: Element) => boolean {
+  const start = inside.search(/[^ \t\n\r\f]/);
+  const { value: name } = readIdent(inside, start);
+  const lower = asciiLower(name);
+  let held: string | undefined;
+  const test = compile(`[${asciiLower(inside.replace(CASELESS_FLAG, ''))}]`, {
+    xmlMode: true,
+    adapter: {
+      ...DomUtils,
+      isTag,
+      getAttributeValue: () => held,
+      hasAttrib: () => held !== undefined,
+    },
+  } as unknown as Parameters<typeof compile>[1]) as unknown as (
+    el: Element,
+  ) => boolean;
+  return (el) => {
+    const html = !xml && namespaceOf(el) === HTML_NAMESPACE;
+    const value = el.attribs[html ? lower : name];
+    if (value === undefined) return false;
+    held = asciiLower(value);
+    return test(el);
+  };
+}
+
 /** An attribute selector whose name has a capital in it, up to it. */
 const MIXED_ATTRIBUTE = /\[[ \t\n\r\f]*[^\]=~|^$*"' \t\n\r\f]*[A-Z]/;
 
@@ -3177,6 +3216,7 @@ function hoistAttributes(
   hoisted: Hoisted[],
   mixed: boolean,
   folded: boolean,
+  xml: boolean,
 ): string {
   let out = '';
   let i = 0;
@@ -3196,6 +3236,12 @@ function hoistAttributes(
       const bar = attributeBar(inside);
       if (bar > 0 && startsIdent(inside, bar + 1)) {
         hoisted.push(namespacedAttribute(inside));
+        out += `:-rx-hoisted(${hoisted.length - 1})`;
+        i = end;
+        continue;
+      }
+      if (bar < 0 && CASELESS_ATTRIBUTE.test(text.slice(i, end))) {
+        hoisted.push(caselessAttribute(inside, xml));
         out += `:-rx-hoisted(${hoisted.length - 1})`;
         i = end;
         continue;
@@ -3293,8 +3339,11 @@ export function compileHoisted<Pseudos extends object>(
   const folded =
     !xml && selector.includes('[') && FOLDED_ATTRIBUTE.test(selector);
   let text =
-    mixed || folded || selector.includes('|')
-      ? hoistAttributes(selector, hoisted, mixed, folded)
+    mixed ||
+    folded ||
+    selector.includes('|') ||
+    CASELESS_ATTRIBUTE.test(selector)
+      ? hoistAttributes(selector, hoisted, mixed, folded, xml)
       : selector;
   if (/:has\(/i.test(text)) text = hoistFromHas(text, hoisted, false);
   if (!hoisted.length) return make(text, pseudos);
@@ -10554,7 +10603,13 @@ export class Cascade {
     // what a registered property's value computes to waits for the
     // element's font (`_computedCustom`), which may have read the set
     if (this._registered && this._setsRegistered(own)) {
-      DECLARED.set(made, { own, parent, env: withAttributes, tainted });
+      DECLARED.set(made, {
+        own,
+        parent,
+        env: withAttributes,
+        tainted,
+        reverts,
+      });
     }
     if (!attributes && !items) this._customs.set(key, made);
     return made;
@@ -10650,6 +10705,7 @@ export class Cascade {
         }
         return computeRegistered(v, syntax, units);
       },
+      declared.reverts,
     );
     if (key !== null) {
       if (!kept) COMPUTED_SETS.set(raw, (kept = new Map()));
@@ -17664,6 +17720,7 @@ const DECLARED = new WeakMap<
     parent: CustomProps | null;
     env: IfEnvironment | null;
     tainted: ReadonlySet<string> | null;
+    reverts: ReadonlyMap<string, CustomReverts> | null;
   }
 >();
 

@@ -803,8 +803,11 @@ function tan(rad: number): number {
 /** `round()`, `mod()` and `rem()` of `a` by `b` (CSS Values 4, 10.4). */
 function stepped(fn: string, strategy: string, a: number, b: number): number {
   if (b === 0) return NaN;
-  if (fn === 'mod') return a - b * Math.floor(a / b);
-  if (fn === 'rem') return a - b * Math.trunc(a / b);
+  // a nought of the step's sign, and of the value's (CSS Values 4, 10.3.1)
+  if (fn === 'mod') return a - b * Math.floor(a / b) || (b < 0 ? -0 : 0);
+  if (fn === 'rem') {
+    return a - b * Math.trunc(a / b) || (a < 0 || Object.is(a, -0) ? -0 : 0);
+  }
   // the multiples of `b` and of `-b` are one set
   const step = Math.abs(b);
   if (!Number.isFinite(a)) return a;
@@ -887,11 +890,11 @@ function scale(term: Term, k: number): Term {
       args: term.args.map((arg) => scale(arg, k)),
     };
   }
-  // nought stays nought, so that an infinity scaling a length is not also
-  // a NaN of the percentage it has none of
+  // a part it has none of stays nought, so that an infinity scaling a length
+  // is not also a NaN of the percentage, or of the length beside one
   return linear(
     term.length,
-    term.px === 0 ? 0 : term.px * k,
+    term.px === 0 && term.hasPct ? 0 : term.px * k,
     term.pct === 0 ? 0 : term.pct * k,
     term.hasPct,
     term.angle,

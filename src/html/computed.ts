@@ -447,7 +447,7 @@ function rangeEdgeText(edge: RangeEdge, end: boolean, scale: number): string {
   if (edge === (end ? RANGE_END : RANGE_START)) return 'normal';
   const offset = len(edge.offset, scale);
   if (edge.name === null) return offset;
-  return offset === (end ? '100%' : '0%') || (!end && edge.offset === 0)
+  return offset === (end ? '100%' : '0%')
     ? edge.name
     : `${edge.name} ${offset}`;
 }
