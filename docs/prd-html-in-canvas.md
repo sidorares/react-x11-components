@@ -106,12 +106,15 @@ Four things the proposal does not have, or that are ours:
    `getComputedStyle` answers `Highlight` and `AccentColor` with the palette's.
    Drawing them would therefore reveal little that is new, but the picture is
    the wrong place to widen it. A drawable canvas's content is styled with the
-   fixed colours a page's other-scheme controls have now. `getComputedStyle`
-   is closed as well, in a change of its own.
+   fixed colours a page's other-scheme controls have now. Whether
+   `getComputedStyle` should answer with them too is put off.
 2. **When the `paint` event comes is a leak too.** Told whenever anything in the
    element repaints, it would say when a frame of another origin changed. So
    what is left out may not cause the event: it is decided by comparing
-   pictures already without it.
+   pictures already without it. Nor may it hold the event up: an image at
+   another origin's address is waited for by no picture, and its arrival takes
+   none again. A redirect from the page's own address through another origin is
+   still waited for, since nothing says so until it lands.
 3. **What the host draws over a page** — a developer's highlighted element, a
    lifted layer's hole, a view transition's pictures — is left out.
 4. **Fail closed.** The two tests to build on do not: `_frameForeign`, which
@@ -281,5 +284,5 @@ tests short of the whole, 0.35% of the suite.
 2. **On wherever scripts are**, with a prop that turns it off.
 3. **Stricter than Chrome** in two places: find-in-page marks and the text a link
    named are left out of the picture.
-4. **`getComputedStyle` stops telling a page the desktop's colours**, as a change
-   of its own.
+4. **Put off: whether `getComputedStyle` goes on telling a page the desktop's
+   colours.** It does for now, and the fixed colours are the pictures' alone.

@@ -450,6 +450,7 @@ export class ResourceStore {
     layout: boolean,
     lazily?: string,
     painters?: ReadonlySet<Element> | null,
+    own?: boolean,
   ) => void;
   private _urls: UrlResolver | null;
   private _destroyed = false;
@@ -486,6 +487,8 @@ export class ResourceStore {
       /** For an image only a paint asked for, the elements that asked:
        *  null where that is not known. */
       painters?: ReadonlySet<Element> | null,
+      /** Whether the page may know of it (`_pagesOwn`). */
+      own?: boolean,
     ) => void,
     urls: UrlResolver | null = null,
     /** The document's origin (`HtmlViewProps.documentOrigin`), `null` where
@@ -712,14 +715,14 @@ export class ResourceStore {
       // nothing else was going to ask again. Zen Garden 215 imports two
       // `http:` sheets, which a secure page's host refuses.
       if (!synchronous && asked === 'stylesheet') {
-        this._tell(entry, 'declined', false);
+        this._tell(url, entry, 'declined', false);
       }
       return;
     }
     if (result.kind === 'document') {
       entry.document = true;
       entry.state = 'ready';
-      if (!synchronous) this._tell(entry, 'image', entry.layout !== false);
+      if (!synchronous) this._tell(url, entry, 'image', entry.layout !== false);
       return;
     }
     if (result.kind === 'stylesheet') {
@@ -745,7 +748,7 @@ export class ResourceStore {
       // a sheet nothing reads yet — a `<link rel=preload>`'s — changes no
       // style, until a sheet's link asks for it and finds it here
       if (!synchronous) {
-        this._tell(entry, 'stylesheet', entry.layout !== false);
+        this._tell(url, entry, 'stylesheet', entry.layout !== false);
       }
       return;
     }
@@ -924,10 +927,13 @@ export class ResourceStore {
   /** How many resources have been told of, which what reads the store's
    *  images by a key goes by (`HtmlViewNode.contentKey`). */
   arrivals = 0;
+  /** And how many of them are the page's to know of (`_pagesOwn`). */
+  ownArrivals = 0;
 
   /** An image's pixels are in. */
   private _arrived(url: string, entry: Entry, what: ResourceChange = 'image') {
     this._tell(
+      url,
       entry,
       what,
       entry.layout !== false,
@@ -946,7 +952,7 @@ export class ResourceStore {
     // and where an `<img>` asked for it, its box is another now: a broken
     // image's alt text or icon (`brokenAlt` in the builder)
     const sized = !!entry.layout && entry.asked === 'image';
-    if (told && (entry.paints || sized)) this._tell(entry, 'image', sized);
+    if (told && (entry.paints || sized)) this._tell(url, entry, 'image', sized);
     if (entry.quiet && this._entries.get(url) === entry) {
       this._entries.delete(url);
     }
@@ -955,15 +961,32 @@ export class ResourceStore {
   /** What a resource came to, told where something has asked for it that
    *  reads it: nothing has, of one only a speculative parse asked for. */
   private _tell(
+    url: string,
     entry: Entry,
     what: ResourceChange,
     layout: boolean,
     lazily?: string,
   ): void {
     this.arrivals += 1;
+    const own = this._pagesOwn(url, entry);
+    if (own) this.ownArrivals += 1;
     if (!entry.quiet) {
-      this._changed(what, layout, lazily, layout ? null : entry.painters);
+      this._changed(what, layout, lazily, layout ? null : entry.painters, own);
     }
+  }
+
+  /** Whether a page may know that a resource came and what of it: it is its
+   *  to read, or, of one that never came, is at an address of its origin. */
+  private _pagesOwn(url: string, entry: Entry): boolean {
+    if (entry.response) return !this._opaque(entry);
+    return this.pagesAddress(url);
+  }
+
+  /** Whether an address is of the document's origin, or no origin's at all
+   *  and the page's own, a `data:` and a `blob:`. */
+  pagesAddress(url: string): boolean {
+    const at = corsOfKey(this._key(url)).url;
+    return /^(?:data|blob):/i.test(at) || this._own(at);
   }
 
   /**
@@ -1009,7 +1032,7 @@ export class ResourceStore {
         if (this._destroyed) return;
         this._fail(key, entry, !header);
         entry.size = undefined;
-        if (header) this._tell(entry, 'resized', entry.layout !== false);
+        if (header) this._tell(key, entry, 'resized', entry.layout !== false);
         this._done(key);
       },
     );
@@ -1111,7 +1134,8 @@ export class ResourceStore {
   readable(url: string): boolean {
     if (!url) return false;
     const entry = this._entries.get(this._key(url));
-    return entry?.state === 'ready' && !this._opaque(entry);
+    // one nothing says the origin of is another's
+    return entry?.state === 'ready' && !!entry.response && !this._opaque(entry);
   }
 
   /** Where a loaded image's response came from, and its type where known:

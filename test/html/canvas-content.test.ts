@@ -317,19 +317,26 @@ scripted(
 );
 
 scripted(
-  'a page finds nothing of it while it is off, which it is',
+  'a page finds nothing of it where an application turns it off, and all of it where it says nothing',
   async () => {
-    const { out } = await ran(
-      '<!doctype html><canvas id="c" width="20" height="20" content="drawable"><div id="d" drawable>x</div></canvas>' +
-        `<p id="out"></p><script>${PIXEL}` +
-        'var c = $("c"), g = c.getContext("2d");' +
-        'say(["drawElementImage" in g, "requestPaint" in c, "getElementImageDefaultSize" in c, "onpaint" in c, "content" in c,' +
-        '  "drawable" in $("d"), typeof CanvasPaintEvent, $("d").getBoundingClientRect().width]);' +
-        '</script>',
-      undefined,
-      { scripts: true },
-    );
-    assert.strictEqual(out, 'false false false false false false undefined 0');
+    for (const on of [undefined, false]) {
+      const { out } = await ran(
+        '<!doctype html><canvas id="c" width="20" height="20" content="drawable"><div id="d" drawable>x</div></canvas>' +
+          `<p id="out"></p><script>${PIXEL}` +
+          'var c = $("c"), g = c.getContext("2d");' +
+          'say(["drawElementImage" in g, "requestPaint" in c, "getElementImageDefaultSize" in c, "onpaint" in c, "content" in c,' +
+          '  "drawable" in $("d"), typeof CanvasPaintEvent, $("d").getBoundingClientRect().width]);' +
+          '</script>',
+        undefined,
+        { scripts: { htmlInCanvas: on } },
+      );
+      assert.strictEqual(
+        out,
+        on === false
+          ? 'false false false false false false undefined 0'
+          : 'true true true true true true function 20',
+      );
+    }
   },
 );
 
@@ -583,5 +590,78 @@ scripted(
       },
     );
     assert.strictEqual(out, '0 0 1');
+  },
+);
+
+scripted(
+  'a picture taken while a view transition runs over the page holds none of it, of an element it captured either',
+  async () => {
+    const { out } = await ran(
+      '<!doctype html><style>div{width:20px;height:20px;background:#0f0}#named{view-transition-name:named}' +
+        '::view-transition{background:#f00}::view-transition-group(*){animation-duration:60s}::view-transition-new(*),::view-transition-old(*){background:#f00}</style>' +
+        '<canvas id="c" width="40" height="20" content="drawable"><div id="d" drawable></div><div id="named" drawable></div></canvas>' +
+        `<p id="out"></p><script>${PIXEL}` +
+        'var c = $("c"), g = c.getContext("2d");' +
+        'var told = function () { return new Promise(function (ok) { c.addEventListener("paint", ok, { once: true }); c.requestPaint() }) };' +
+        '(async function () { await told(); var t = document.startViewTransition(function () { $("d").style.background = "#00f" });' +
+        '  await t.ready; await told(); var live = document.getAnimations().length > 0; await told();' +
+        '  g.drawElementImage($("d"), 0, 0); g.drawElementImage($("named"), 20, 0);' +
+        '  say([live, at(g, 5, 5), at(g, 25, 5)]) })();' +
+        '</script>',
+    );
+    assert.strictEqual(out, 'true 0,0,255,255 0,255,0,255');
+  },
+);
+
+scripted(
+  'a canvas that handed its control on is in no picture once what it handed it to drew what the page may not read',
+  async () => {
+    const { out } = await ran(
+      '<!doctype html><style>[drawable]{width:20px;height:20px;background:#0f0}canvas canvas{display:block}</style>' +
+        '<canvas id="c" width="40" height="20" content="drawable"><div id="a" drawable><canvas id="own" width="20" height="20"></canvas></div><div id="b" drawable><canvas id="other" width="20" height="20"></canvas></div></canvas>' +
+        `<p id="out"></p><script>${PIXEL}` +
+        'var c = $("c"), g = c.getContext("2d");' +
+        'var told = function () { return new Promise(function (ok) { c.addEventListener("paint", ok, { once: true }); c.requestPaint() }) };' +
+        'var image = function (url) { return new Promise(function (ok) { var i = new Image(); i.onload = function () { ok(i) }; i.src = url }) };' +
+        '(async function () { for (var id of ["own", "other"]) { var o = $(id).transferControlToOffscreen().getContext("2d");' +
+        '    o.fillStyle = "#00f"; o.fillRect(0, 0, 20, 20); if (id === "other") o.drawImage(await image("https://other.test/i.png"), 0, 0) }' +
+        '  await new Promise(requestAnimationFrame); await told(); await told(); g.drawElementImage($("a"), 0, 0); g.drawElementImage($("b"), 20, 0);' +
+        '  say([at(g, 5, 5), at(g, 25, 5)]) })();' +
+        '</script>',
+      (r) =>
+        r.kind === 'image'
+          ? { kind: 'image', url: r.url, bytes: square([255, 0, 0]) }
+          : null,
+    );
+    assert.strictEqual(out, '0,0,255,255 0,255,0,255');
+  },
+);
+
+scripted(
+  "a frame's realm has it as its page has, and none of it where the application turned it off",
+  async () => {
+    const inside =
+      '<!doctype html><canvas id=c width=20 height=20 content=drawable><div id=d drawable style=width:20px;height:20px;background:#0f0></div></canvas><script>' +
+      PIXEL.replace(/var say = .*?;/, '') +
+      "var c = $('c'), g = c.getContext('2d'), has = ['drawElementImage' in g, 'requestPaint' in c, 'drawable' in $('d'), typeof CanvasPaintEvent];" +
+      "var tell = function (x) { parent.postMessage(has.concat(x).join(' '), '*') };" +
+      "if (!has[1]) tell($('d').getBoundingClientRect().width);" +
+      "else { c.onpaint = function () { c.onpaint = null; g.drawElementImage($('d'), 0, 0); tell(at(g, 5, 5)) }; c.requestPaint() }" +
+      '</script>';
+    for (const on of [undefined, false]) {
+      const { out } = await ran(
+        `<!doctype html><p id="out"></p><script>${PIXEL}` +
+          'addEventListener("message", function (e) { say([e.data]) })</script>' +
+          `<iframe width="100" height="60" srcdoc="${inside.replaceAll('"', '&quot;')}"></iframe>`,
+        undefined,
+        { scripts: { htmlInCanvas: on } },
+      );
+      assert.strictEqual(
+        out,
+        on === false
+          ? 'false false false undefined 0'
+          : 'true true true function 0,255,0,255',
+      );
+    }
   },
 );

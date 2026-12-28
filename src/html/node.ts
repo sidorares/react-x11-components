@@ -1996,6 +1996,14 @@ interface FrameClock {
   nextChange(now: number): number | null;
 }
 
+/** Whether a box is in what a canvas holds for a script to draw. */
+function inCanvasContent(box: Box): boolean {
+  for (let at: Box | null = box; at; at = at.parent) {
+    if (CANVAS_AREAS.has(at)) return true;
+  }
+  return false;
+}
+
 /** A grid's tracks as its layout left them, on its own axes: a subgrid laid
  *  out with them turned has its rows for the layout's columns. */
 function ownTracks(box: Box): ReturnType<typeof GRID_TRACKS.get> {
@@ -2810,7 +2818,7 @@ export class HtmlViewNode extends Node {
     };
     this._resources = new ResourceStore(
       ask,
-      (what, layout, lazily, painters) => {
+      (what, layout, lazily, painters, own) => {
         // A late stylesheet is a new cascade: its rules, what it imports,
         // the faces it declares. A late image changes intrinsic sizes, so
         // the box tree is what has to be rebuilt — not merely repainted —
@@ -2834,7 +2842,7 @@ export class HtmlViewNode extends Node {
           // nothing to restyle, but a first rendering may have waited on it
           if (!this._tree) this._invalidate(Stale.Style);
         } else if ((what === 'image' || what === 'resized') && !layout) {
-          this._imagePainted(what === 'image' ? painters : null);
+          this._imagePainted(what === 'image' ? painters : null, own);
         } else if (what === 'image') this._imageArrived(true, lazily);
         else if (what === 'sized') this._imageArrived(false, lazily);
         else if (what === 'resized') this._invalidate(Stale.Boxes, EMPTY_SET);
@@ -6385,8 +6393,23 @@ export class HtmlViewNode extends Node {
    * layers lifted from them, made again in a frame asked for, since a
    * lifted box's hole claims no damage.
    */
-  private _imagePainted(painters?: ReadonlySet<Element> | null): void {
-    this._picturesMoved();
+  private _imagePainted(
+    painters?: ReadonlySet<Element> | null,
+    /** Whether it is the page's to read: of one that is not, no picture a
+     *  page can read tells anything, when it came included. */
+    own = true,
+  ): void {
+    if (own) this._picturesMoved();
+    const was = this._claimsNoPicture;
+    this._claimsNoPicture = !own;
+    try {
+      this._paintImage(painters);
+    } finally {
+      this._claimsNoPicture = was;
+    }
+  }
+
+  private _paintImage(painters?: ReadonlySet<Element> | null): void {
     if (painters && this._paintedFor(painters)) return;
     this._sprites?.clear();
     this._filtered?.staleAll();
@@ -22322,7 +22345,6 @@ export class HtmlViewNode extends Node {
    * build painted everything, and noted what drew the image then.
    */
   private readonly _gifFrame = (): void => {
-    this._picturesMoved();
     this._gifTimer = null;
     this._gifAt = Infinity;
     if (this.destroyed) return;
@@ -22330,6 +22352,7 @@ export class HtmlViewNode extends Node {
     this._gifLast = now;
     const inks: Rect[] = [];
     let whole = false;
+    let pictured = false;
     let lifted = false;
     for (const [animation, drawn] of this._gifs) {
       if (animation.indexAt(now) === drawn.index) {
@@ -22344,21 +22367,28 @@ export class HtmlViewNode extends Node {
           whole = true;
           continue;
         }
+        pictured ||= inCanvasContent(box);
         this._dropSprites(box, true);
         if (this._lifted.size && this._insideLifted(box)) lifted = true;
         const ink = this._inkOf(box);
         if (ink) inks.push(ink);
       }
     }
+    // only what the page may read is drawn in a canvas's content, so a frame
+    // of anything else is no news of a picture (`_readableFor`)
+    if (pictured) this._picturesMoved();
     if (whole) {
-      this._imagePainted();
+      this._imagePainted(null, pictured);
       return;
     }
     if (lifted) {
       this._spriteGen += 1;
       this.spritesChanged();
     }
+    const was = this._claimsNoPicture;
+    this._claimsNoPicture = !pictured;
     this._repaintInk(inks);
+    this._claimsNoPicture = was;
   };
 
   // --- sprites --------------------------------------------------------------
@@ -23686,7 +23716,7 @@ export class HtmlViewNode extends Node {
     // (`canvasChanged`): a part of the document is made again in it, and
     // anything else is all of it
     if (!this._canvasClaiming) {
-      this._pictureClaims += 1;
+      if (!this._claimsNoPicture) this._pictureClaims += 1;
       const dirty = this._retained.dirty;
       if (
         damage &&
@@ -31513,7 +31543,7 @@ export class HtmlViewNode extends Node {
     if (!tree || !this._cascade?.canvasContent) return;
     const key = this._picturesKey();
     const draws = `${this.geometryKey()} ${this._pictureClaims}`;
-    const came = this._pictureArrivals + this._resources.arrivals;
+    const came = this._pictureArrivals + this._resources.ownArrivals;
     // an image that came changes the document too, and settles
     this._picturesChanged =
       draws !== this._picturesDrawn && came === this._picturesCame;
@@ -31617,6 +31647,8 @@ export class HtmlViewNode extends Node {
   /** Moved by every claim for a repaint but a canvas's own, and by what
    *  changes a picture and claims nothing a window shows. */
   private _pictureClaims = 0;
+  /** Whether what claims a repaint now is in no picture a page can read. */
+  private _claimsNoPicture = false;
   /** Moved by what they are drawn with as it comes (`_picturesMoved`). */
   private _pictureArrivals = 0;
   /** What the document drew at the last look, and whether that look found
@@ -31626,7 +31658,7 @@ export class HtmlViewNode extends Node {
   private _picturesChanged = false;
   private _picturesKey(): string {
     // and what no window's paint has drawn, which its arrival tells nobody of
-    return `${this.geometryKey()} ${this._pictureClaims} ${this._pictureArrivals} ${this._resources.arrivals}`;
+    return `${this.geometryKey()} ${this._pictureClaims} ${this._pictureArrivals} ${this._resources.ownArrivals}`;
   }
   /** What some element a script may draw is drawn with has come, or moved
    *  on: an image, a frame of one, a filter's pixels. No paint of the
@@ -31819,7 +31851,14 @@ export class HtmlViewNode extends Node {
       captured: undefined,
       ...(askImage && {
         askImage: (url: string, box: Box, markup?: boolean) => {
-          if (!this._resources.image(url)) this._pictureImages.add(url);
+          // one at another origin's address is waited for by nobody: how
+          // long it took would say when it came
+          if (
+            !this._resources.image(url) &&
+            this._resources.pagesAddress(url)
+          ) {
+            this._pictureImages.add(url);
+          }
           askImage(url, box, markup);
         },
       }),
@@ -32095,7 +32134,10 @@ export class HtmlViewNode extends Node {
           // and told the boxes it knew of then, not this one: the second
           // icon a sprite draws stayed empty
           if (this._resources.image(url)) {
-            this._imagePainted(new Set([element]));
+            this._imagePainted(
+              new Set([element]),
+              this._resources.readable(url),
+            );
             return;
           }
           this._resources.request(
