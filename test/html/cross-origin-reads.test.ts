@@ -23,6 +23,13 @@ import { Element } from 'domhandler';
 
 import { Html, HtmlNetwork, preloadHtmlScripts } from '../../src/html/index.js';
 import type { HtmlScripts, ResourceRequest } from '../../src/html/index.js';
+import { ResourceStore } from '../../src/html/resources.js';
+import {
+  isOwnAddress,
+  originAt,
+  serializedOrigin,
+  UrlResolver,
+} from '../../src/html/url.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import type {
   FetchRequest,
@@ -2689,5 +2696,249 @@ drawn(
     assert.deepEqual(modes('own.svg'), ['anonymous']);
     assert.deepEqual(modes('let.svg'), ['anonymous'], 'once for the two');
     assert.deepEqual(modes('shut.svg'), ['anonymous', 'none']);
+  },
+);
+
+/** A page of `APP`'s whose `<base>` is another site, which is where its
+ *  relative URLs go and no part of who it is (HTML 7.1.1): what each request
+ *  is asked as, and what the page says. */
+async function basedElsewhere(
+  body: string,
+  options: {
+    headers?: [string, string][];
+    allow?: string;
+    base?: string;
+  } = {},
+): Promise<{ logs: string[]; asked: ResourceRequest[] }> {
+  const logs: string[] = [];
+  const asked: ResourceRequest[] = [];
+  const headers: [string, string][] = options.allow
+    ? [['Access-Control-Allow-Origin', options.allow]]
+    : [];
+  await renderX11(
+    h(Html, {
+      source: `<!doctype html><head><base href="${options.base ?? OTHER}"></head><body>${body}</body>`,
+      partial: false,
+      baseUrl: APP,
+      headers: options.headers,
+      scripts: { log: (level, text) => void logs.push(`${level}: ${text}`) },
+      onResource: async (request) => {
+        asked.push(request);
+        const at = { url: request.url, headers };
+        if (request.kind === 'image') {
+          return {
+            kind: 'image' as const,
+            bytes: Buffer.from(IMAGE, 'base64'),
+            ...at,
+          };
+        }
+        if (request.kind === 'stylesheet') {
+          return {
+            kind: 'stylesheet' as const,
+            text: '.secret { color: red }',
+            ...at,
+          };
+        }
+        return null;
+      },
+      style: { flexGrow: 1 },
+    }),
+    FONTS
+      ? { width: 320, height: 200, fonts: FONTS }
+      : { backend: 'mock' as const },
+  );
+  return { logs, asked };
+}
+
+/** Each of the page's images drawn on a canvas and read back. */
+const READ_IMAGES = `<script>
+  const out = [];
+  const images = [...document.images];
+  const one = (i, how) => {
+    if (how === 'load') {
+      const x = document.createElement('canvas').getContext('2d');
+      x.drawImage(i, 0, 0);
+      try { how = 'read ' + x.getImageData(0, 0, 1, 1).data.length; }
+      catch (e) { how = e.name; }
+    }
+    out[images.indexOf(i)] = how;
+    if (Object.keys(out).length === images.length) console.log('images', out.join());
+  };
+  for (const i of images) {
+    if (i.complete) one(i, i.naturalWidth ? 'load' : 'error');
+    else { i.onload = () => one(i, 'load'); i.onerror = () => one(i, 'error'); }
+  }
+</script>`;
+
+test("a page whose base is another site asks for that site's image as itself, and reads it only by its leave", async () => {
+  const body = `<img crossorigin src="a.png"><img crossorigin="use-credentials" src="b.png"><img src="c.png">${READ_IMAGES}`;
+  const refused = await basedElsewhere(body);
+  assert.equal(await seen(refused.logs, 'images'), 'error,error,SecurityError');
+  assert.deepEqual(
+    refused.asked.map((r) => [r.url, r.cors?.origin]),
+    [
+      [`${OTHER}a.png`, 'https://app.test'],
+      [`${OTHER}b.png`, 'https://app.test'],
+      [`${OTHER}c.png`, undefined],
+    ],
+  );
+  await cleanup();
+  const allowed = await basedElsewhere(body, { allow: 'https://app.test' });
+  // with credentials it takes more than the origin's name
+  assert.equal(
+    await seen(allowed.logs, 'images'),
+    'read 4,error,SecurityError',
+  );
+});
+
+test('a sandboxed document is of no origin to its images, its own address among them', async () => {
+  const { logs, asked } = await basedElsewhere(
+    `<img crossorigin src="a.png"><img src="b.png">${READ_IMAGES}`,
+    {
+      base: APP,
+      headers: [['Content-Security-Policy', 'sandbox allow-scripts']],
+    },
+  );
+  assert.equal(await seen(logs, 'images'), 'error,SecurityError');
+  assert.equal(asked[0].cors?.origin, 'null');
+});
+
+test("a srcdoc frame of a page whose base is another site asks as the page's origin", async () => {
+  const { asked } = await basedElsewhere(
+    `<iframe srcdoc="<base href='${OTHER}'><img crossorigin src='a.png'>"></iframe>`,
+  );
+  await waitFor(() => assert.ok(asked.length, 'asked for nothing'));
+  assert.equal(asked[0].url, `${OTHER}a.png`);
+  assert.equal(asked[0].cors?.origin, 'https://app.test');
+});
+
+test("a sheet, a font and a preload are asked for as the document's, whatever its base, and the sheet read only by its site's leave", async () => {
+  const { logs, asked } = await basedElsewhere(`
+    <link rel=stylesheet crossorigin href="s.css">
+    <link rel=stylesheet href="t.css">
+    <link rel=preload as=font crossorigin href="p.woff2">
+    <link rel=preload as=script crossorigin href="p.js">
+    <style>@font-face { font-family: F; src: url(f.woff2) } p { font-family: F }</style>
+    <p>text</p>
+    <script>
+      onload = () => {
+        const said = [...document.querySelectorAll('link[rel=stylesheet]')].map((l) => {
+          try { return l.sheet ? l.sheet.cssRules.length : 'none'; } catch (e) { return e.name; }
+        });
+        console.log('sheets', said.join());
+      };
+    </script>`);
+  assert.equal(await seen(logs, 'sheets'), 'SecurityError,SecurityError');
+  await waitFor(() =>
+    assert.ok(
+      asked.some((r) => r.url === `${OTHER}f.woff2`),
+      'no face asked for',
+    ),
+  );
+  for (const name of ['s.css', 'p.woff2', 'p.js', 'f.woff2']) {
+    const at = asked.find((r) => r.url === OTHER + name);
+    assert.equal(at?.cors?.origin, 'https://app.test', name);
+  }
+});
+
+nodeTest(
+  "what the store holds is the document's to read by its origin, and never by what its URLs resolve against",
+  () => {
+    const readable = (origin: string | undefined, url: string): boolean => {
+      const urls = new UrlResolver();
+      urls.setBase(OTHER);
+      const store = new ResourceStore(
+        () => ({
+          kind: 'image' as const,
+          bytes: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'),
+        }),
+        () => {},
+        urls,
+        origin === undefined ? undefined : () => origin,
+      );
+      store.request({ url, kind: 'image', element: new Element('use', {}) });
+      return store.readable(url);
+    };
+    assert.equal(readable('https://app.test', `${OTHER}s.svg`), false);
+    assert.equal(readable('https://app.test', `${APP}s.svg`), true);
+    assert.equal(readable('null', `${APP}s.svg`), false);
+    assert.equal(readable(undefined, `${OTHER}s.svg`), false);
+    // an opaque origin is no other's, and a file: page's files are its own
+    assert.equal(isOwnAddress('data:,a', 'null'), false);
+    assert.equal(isOwnAddress('file:///a.png', 'null'), false);
+    assert.equal(isOwnAddress('file:///a.png', originAt('file:///b')), true);
+    assert.equal(serializedOrigin(originAt('file:///b')), 'null');
+  },
+);
+
+test("over a network, a page whose base is another site's sends its own name, and reads neither its image nor one its cookies fetched", async (t) => {
+  const heard: string[] = [];
+  const site = await server((req, res) => {
+    heard.push(`${req.url} ${req.headers.origin}`);
+    res.writeHead(200, { 'content-type': 'image/png' });
+    res.end(Buffer.from(IMAGE, 'base64'));
+  });
+  t.after(() => site.close());
+  const own = await server((_req, res) => res.end());
+  t.after(() => own.close());
+  const logs: string[] = [];
+  await renderX11(
+    h(Html, {
+      source: `<!doctype html><head><base href="${site.url}"></head><body><img crossorigin src="a.png"><img crossorigin="use-credentials" src="b.png">${READ_IMAGES}</body>`,
+      partial: false,
+      baseUrl: own.url,
+      scripts: { log: (level, text) => void logs.push(`${level}: ${text}`) },
+      onResource: new HtmlNetwork().resources(own.url),
+      style: { flexGrow: 1 },
+    }),
+    FONTS
+      ? { width: 320, height: 200, fonts: FONTS }
+      : { backend: 'mock' as const },
+  );
+  assert.equal(await seen(logs, 'images'), 'error,error');
+  const name = own.url.slice(0, -1);
+  assert.deepEqual(heard.sort(), [`/a.png ${name}`, `/b.png ${name}`]);
+});
+
+nodeTest(
+  "the network sends no CORS request in another's name than the document's that asks",
+  async (t) => {
+    const heard: string[] = [];
+    const site = await server((req, res) => {
+      heard.push(`${req.url} ${req.headers.origin}`);
+      res.end('x');
+    });
+    t.after(() => site.close());
+    const network = new HtmlNetwork();
+    const theirs = site.url.slice(0, -1);
+    const load = (path: string, origin: string, asker = {}) =>
+      network.load(
+        site.url + path,
+        'image',
+        APP,
+        undefined,
+        { origin, mode: 'use-credentials' },
+        undefined,
+        asker,
+      );
+    assert.deepEqual(await load('a', theirs), { refused: true });
+    assert.deepEqual(await load('b', 'null'), { refused: true });
+    // a sandbox's is nobody's, whatever its address, and a blank document's
+    // is what made it
+    const sandbox = { opaqueOrigin: true };
+    assert.deepEqual(await load('c', 'https://app.test', sandbox), {
+      refused: true,
+    });
+    await load('d', 'null', sandbox);
+    await load('e', 'https://app.test', {
+      client: 'about:blank',
+      clientOrigin: 'https://app.test',
+    });
+    await load('f', 'https://app.test');
+    assert.deepEqual(heard, [
+      '/d null',
+      '/e https://app.test',
+      '/f https://app.test',
+    ]);
   },
 );

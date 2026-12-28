@@ -138,6 +138,8 @@ import {
 } from './scripts/sandbox.js';
 import { linkTarget, navigableFor } from './scripts/target.js';
 import { corsSetting, fontAllowed } from './scripts/script-origin.js';
+import { isOwnAddress, originAt, serializedOrigin } from './url.js';
+import type { DocumentOrigin } from './url.js';
 import { embedderPolicyOf } from './scripts/coop.js';
 import { trustworthy } from './fetch-metadata.js';
 import type {
@@ -1534,13 +1536,20 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
   // a link that says to save what it names, with no script to read it: the
   // realm answers for one where a document's scripts run (`downloadLink`)
   const onDownload = sandbox & SB_DOWNLOADS ? undefined : props.onDownload;
+  // the document's origin: what runs it says, and where nothing does its
+  // address, but for a sandbox's (`HtmlViewProps.documentOrigin`)
+  const originSaid = props._documentOrigin;
+  const documentOrigin = React.useCallback(
+    (): DocumentOrigin =>
+      sandbox & SB_ORIGIN ? 'null' : (originSaid?.() ?? originAt(baseUrl)),
+    [originSaid, sandbox, baseUrl],
+  );
   // what a sandbox loads is asked for as of no origin, and another origin's
   // font by CORS, which its answer is held to (`fontAllowed`)
   const onResource = React.useMemo(() => {
     const given = props.onResource;
     if (!given) return given;
     const opaque = !!(sandbox & SB_ORIGIN);
-    const origin = opaque ? 'null' : baseUrl ? originOfUrl(baseUrl) : null;
     // what its response's `Cross-Origin-Embedder-Policy` says of its
     // subresources' cookies (HTML 7.1.4), in a secure context alone
     const embedder =
@@ -1549,6 +1558,8 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
         : 'unsafe-none';
     const credentialless = embedder === 'credentialless';
     return (resource: ResourceRequest) => {
+      const origin =
+        opaque || baseUrl || props._documentOrigin ? documentOrigin() : null;
       // under the policy its `url()` said, or the sheet that named it,
       // where one did; else its element's referrer policy, or its
       // document's — which a speculative parse says itself, its element
@@ -1590,11 +1601,15 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       if (
         (request.kind !== 'font' && !sheetMode) ||
         origin === null ||
-        ownFont(request.url, origin, baseUrl)
+        ownFont(request.url, origin)
       ) {
         return given(asked);
       }
-      const cors = { origin, mode: sheetMode ?? ('anonymous' as const) };
+      const named = serializedOrigin(origin);
+      const cors = {
+        origin: named,
+        mode: sheetMode ?? ('anonymous' as const),
+      };
       return Promise.resolve(given({ ...asked, cors })).then((result) => {
         // a service worker's answer says what it is, and is judged there
         const judged =
@@ -1604,7 +1619,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
         const allowed = fontAllowed(
           result,
           request.url,
-          origin,
+          named,
           sheetMode === 'use-credentials' ? 'include' : 'same-origin',
         );
         if (!allowed) return null;
@@ -1614,7 +1629,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
           : result;
       });
     };
-  }, [props.onResource, sandbox, baseUrl, headers]);
+  }, [props.onResource, sandbox, baseUrl, headers, documentOrigin]);
   const followed = React.useMemo(() => {
     const refuses = props._linksAlone
       ? sandbox & (SB_POPUPS | SB_PROPAGATES | SB_DOWNLOADS)
@@ -1939,6 +1954,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     embedderScheme: props._embedderScheme,
     frameElement: props._frameElement,
     embedderOrigin: props._embedderOrigin,
+    documentOrigin,
     onCssEventsOwed: props._onCssEventsOwed,
     cssEventsHeard: props._cssEventsHeard,
     onSnapsOwed: props._onSnapsOwed,
@@ -2352,7 +2368,15 @@ export function makeHtmlHandle(
       root: Element | null,
       margin: readonly MarginLength[] | null,
     ) => nodeRef.current?.intersectionsOf(elements, root, margin) ?? null,
-    viewless: (document, size, baseUrl, charset, frame, canvasFallback) => {
+    viewless: (
+      document,
+      size,
+      baseUrl,
+      charset,
+      frame,
+      canvasFallback,
+      documentOrigin,
+    ) => {
       const page = nodeRef.current;
       if (!page) return null;
       const node = page.viewlessOf(
@@ -2362,6 +2386,7 @@ export function makeHtmlHandle(
         charset,
         frame,
         canvasFallback,
+        documentOrigin,
       );
       return makeHtmlHandle({ current: node }, () => {});
     },
@@ -3749,22 +3774,10 @@ function nowMs(): number {
   return snapClock.now();
 }
 
-/** The link an element is in, or null. */
-/** An address's origin, `null` for one that has none. */
-function originOfUrl(url: string): string {
-  try {
-    return new URL(url).origin;
-  } catch {
-    return 'null';
-  }
-}
-
 /** Whether a font is the document's own to have with no CORS: what no network
  *  answers, one of its own origin, and a `file:` page's own files, as before. */
-function ownFont(url: string, origin: string, base?: string | null): boolean {
-  if (/^(?:data|blob):/i.test(url)) return true;
-  if (origin !== 'null') return originOfUrl(url) === origin;
-  return /^file:/i.test(url) && /^file:/i.test(base ?? '');
+function ownFont(url: string, origin: DocumentOrigin): boolean {
+  return /^(?:data|blob):/i.test(url) || isOwnAddress(url, origin);
 }
 
 function linkAround(el: Element | null | undefined): Element | null {

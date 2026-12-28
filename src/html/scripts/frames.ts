@@ -17,6 +17,8 @@
 //
 // Part of the engine's chunk (`./runtime.ts`): nothing here is reached
 // before a page's scripts run.
+import { serializedOrigin } from '../url.js';
+import type { DocumentOrigin } from '../url.js';
 import { documentReferrerPolicy, linkReferrerPolicy } from '../referrer.js';
 import type { ParserCustom } from '../dom.js';
 import React, {
@@ -344,6 +346,11 @@ function FrameDocument({
       fed: (script) => asked()?.fed(script),
     };
   }, [context.parent, document]);
+  // its origin is its realm's to say, or the page's, which runs it: `base`
+  // is what an `about:blank`'s URLs resolve against, which is its creator's
+  // base and may be any site's
+  const documentOrigin = (): DocumentOrigin =>
+    (own()?.host ?? context.parent.host).viewOriginOf(document);
   const fetchSeams: DocumentFetchSeams = {
     document: () => document,
     host: () => {
@@ -356,7 +363,7 @@ function FrameDocument({
         rendersBlockedBy: () => false,
       };
     },
-    baseUrl: () => base ?? url,
+    origin: documentOrigin,
     blobBytes: (blob) =>
       own()?.blobBytes(blob) ?? context.parent.blobBytes(blob),
   };
@@ -548,6 +555,7 @@ function FrameDocument({
     return {
       ...request,
       client: parent?.url ?? url,
+      ...(local && { clientOrigin: serializedOrigin(documentOrigin()) }),
       ...(policy ? { referrerPolicy: policy } : {}),
     };
   };
@@ -761,6 +769,7 @@ function FrameDocument({
         // what its `<meta name=responsive-embedded-sizing>` has to allow to
         // give the frame its size: the origin of the document around it
         _embedderOrigin: context.parent.host.origin,
+        _documentOrigin: documentOrigin,
         // and what the page's observers measure through the frame may
         // have moved with its paint, which the page's runner is told of
         // too: one with no realm has no runner of its own
