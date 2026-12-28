@@ -489,7 +489,7 @@ export class ResourceStore {
     ) => void,
     urls: UrlResolver | null = null,
     /** The document's origin (`HtmlViewProps.documentOrigin`), `null` where
-     *  it is opaque or not known. Never what its URLs resolve against, which
+     *  it is opaque and `''` where nobody said it. Never what its URLs resolve against, which
      *  a page's own `<base>` sets. */
     origin: () => DocumentOrigin = () => NO_ADDRESS,
   ) {
