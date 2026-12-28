@@ -18,7 +18,7 @@
 // tree.
 import React from 'react';
 import type { ReactElement, ReactNode } from 'react';
-import { CORNER as RESIZER, drawCorner } from './resizer.js';
+import { drawCorner } from './resizer.js';
 import type { MarkContext } from './resizer.js';
 import {
   Button,
@@ -2748,8 +2748,8 @@ function cornerMark(corner: NonNullable<ControlRect['corner']>): ReactNode {
     key: 'corner',
     style: {
       position: 'absolute',
-      width: RESIZER,
-      height: RESIZER,
+      width: corner.width,
+      height: corner.height,
       bottom: corner.bottom,
       ...(corner.left ? { left: corner.side } : { right: corner.side }),
       cursor: corner.cursor as Style['cursor'],
@@ -2759,7 +2759,7 @@ function cornerMark(corner: NonNullable<ControlRect['corner']>): ReactNode {
         ctx as unknown as MarkContext,
         { x: 0, y: 0, width: box.width, height: box.height },
         corner.left,
-        box.width / RESIZER,
+        box.width / corner.width,
         corner.dark,
       ),
   });

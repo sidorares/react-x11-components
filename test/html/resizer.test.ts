@@ -1,11 +1,27 @@
 // <Html> — the corner a box is dragged larger by (`resize`, `resizer.ts`).
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { act, cleanup, fireEvent, pixelAt, screen } from 'react-x11/test';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  pixelAt,
+  renderX11,
+  screen,
+} from 'react-x11/test';
+import { Html } from '../../src/html/index.js';
 import type { DrawnNode } from 'react-x11';
 import type { Element } from '../../src/html/index.js';
 import { withDeclaration } from '../../src/html/resizer.js';
-import { findById, metric, render, scriptedPage, view } from './harness.js';
+import {
+  FONTS,
+  findById,
+  h,
+  metric,
+  render,
+  scriptedPage,
+  view,
+} from './harness.js';
 
 afterEach(cleanup);
 
@@ -147,3 +163,37 @@ test('a declaration set in a style attribute takes the place of the ones it had'
     '--w: "a;width: 2px"; background: url(a;b); max-width: 9px; width: 3px;',
   );
 });
+
+metric(
+  'the mark over a text area is the size and in the place of its corner at 2x, and leaves the middle of a small one to the text',
+  async () => {
+    await renderX11(
+      h(
+        'box',
+        { style: { width: 200, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            '<style>textarea{display:block;margin:0;border:0;padding:0;background:none}</style>' +
+            '<textarea style="width:90px;height:60px"></textarea><textarea style="width:12px;height:21px"></textarea>',
+          partial: false,
+        }),
+      ),
+      { width: 240, height: 200, scale: 2, fonts: FONTS! },
+    );
+    await act();
+    const areas = screen.all((n) => n.kind === 'textarea') as DrawnNode[];
+    const marks = screen.all((n) => n.kind === 'canvas') as DrawnNode[];
+    const from = (i: number) => {
+      const a = areas[i].abs;
+      const m = marks[i].abs;
+      return [
+        a.x + a.width - m.x - m.width,
+        a.y + a.height - m.y - m.height,
+        m.width,
+        m.height,
+      ];
+    };
+    assert.deepEqual(from(0), [0, 0, 30, 30]);
+    assert.deepEqual(from(1), [0, 0, 8, 14]);
+  },
+);

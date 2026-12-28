@@ -191,11 +191,13 @@ export interface ControlRect {
    */
   cursor?: string;
   /** The corner the reader drags a text area larger by (`resize`): how far
-   *  in it is from the widget's edges, in its own pixels, and which one. */
+   *  in it is from the widget's edges, how large, and which one. */
   corner?: {
     left: boolean;
     side: number;
     bottom: number;
+    width: number;
+    height: number;
     cursor: string;
     dark: boolean;
   };
@@ -686,6 +688,8 @@ export function controlRectsOf(
         left: how.left,
         side: how.left ? x - from.x : from.x + from.width - x - width,
         bottom: from.y + from.height - y - height,
+        width,
+        height,
         cursor: cornerCursor(how),
         dark: box.style.colorScheme === 'dark',
       };

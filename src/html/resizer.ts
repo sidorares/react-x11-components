@@ -51,7 +51,8 @@ export function resizesOf(box: Box, style: ComputedStyle): Resizes | null {
 }
 
 /** The corner, in the coordinates the box is laid out in: inside its
- *  borders, and no more of it than there is of the box. */
+ *  borders, and no more than a third of the box each way, or a press in the
+ *  middle of a small text area takes hold of it and puts no caret there. */
 export function cornerOf(
   box: Box,
   left: boolean,
@@ -70,8 +71,8 @@ export function cornerOf(
     y1 = box.y + box.height - box.borderBottom;
   });
   const side = CORNER * scale;
-  const width = Math.max(0, Math.min(side, x1 - x0));
-  const height = Math.max(0, Math.min(side, y1 - y0));
+  const width = Math.max(0, Math.min(side, (x1 - x0) / 3));
+  const height = Math.max(0, Math.min(side, (y1 - y0) / 3));
   return { x: left ? x0 : x1 - width, y: y1 - height, width, height };
 }
 
@@ -102,7 +103,9 @@ export function drawCorner(
   ctx.strokeStyle = dark ? 'rgba(255, 255, 255, 0.6)' : 'rgba(0, 0, 0, 0.5)';
   ctx.lineWidth = scale;
   ctx.beginPath();
-  for (const reach of [8 * scale, 4 * scale]) {
+  // no longer than a small box's corner has room for
+  const most = Math.min(8 * scale, at.width - inset, at.height - inset);
+  for (const reach of [most, most / 2]) {
     ctx.moveTo(outer + way * reach, bottom);
     ctx.lineTo(outer, bottom - reach);
   }

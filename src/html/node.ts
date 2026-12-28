@@ -11012,6 +11012,15 @@ export class HtmlViewNode extends Node {
             width: r.width / s,
             height: r.height / s,
             fontSize: r.fontSize / s,
+            ...(r.corner && {
+              corner: {
+                ...r.corner,
+                side: r.corner.side / s,
+                bottom: r.corner.bottom / s,
+                width: r.corner.width / s,
+                height: r.corner.height / s,
+              },
+            }),
             ...(r.inset && {
               inset: {
                 top: r.inset.top / s,
