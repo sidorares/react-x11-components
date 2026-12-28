@@ -283,6 +283,9 @@ async function scene(
       baseUrl: doc.url,
       onResource: (request) => {
         const answer = pages[request.url];
+        if (request.cors) {
+          logs.push(`log: asked ${request.url} as ${request.cors.origin}`);
+        }
         return request.kind === 'script' && typeof answer === 'string'
           ? { kind: 'script', text: answer }
           : null;
@@ -3073,6 +3076,43 @@ test("a window's about:blank has the base of the document whose code opened it o
   assert.equal(await s.until('opened '), 'https://base.test/');
   assert.equal(await s.until('mine '), 'true');
   assert.equal(await s.until('sent '), 'https://base.test/');
+});
+
+test("a window's about:blank asks as its opener's origin, and a sandbox's as none, whatever site a base in the opener names", async () => {
+  // the view took the document's origin from its base URL, which is the
+  // opener's: a `<base>` made another site's images the window's to read
+  const open = (name: string): string => `
+    const w = window.open();
+    const img = w.document.createElement('img');
+    img.crossOrigin = 'anonymous';
+    img.src = '${name}.png';
+    w.document.body.append(img);
+    log('${name} ' + w.document.baseURI + ' ' + w.origin);`;
+  const s = await scene(
+    '<base href="https://victim.test/">' +
+      pressed(`
+        const log = (what) => console.log(what);
+        ${open('own')}
+        onmessage = (e) => console.log(e.data);
+        const f = document.createElement('iframe');
+        f.sandbox = 'allow-scripts allow-popups allow-popups-to-escape-sandbox';
+        f.srcdoc = ${JSON.stringify(
+          `<base href="https://victim.test/"><script>const log = (what) => parent.postMessage(what, '*');${open('boxed')}</script>`,
+        ).replaceAll('</', '<\\/')};
+        document.body.append(f);
+      `),
+    {},
+    { popups: { unblocked: true }, frames: true },
+  );
+  await s.press();
+  const app = new URL(APP).origin;
+  assert.equal(await s.until('own '), `https://victim.test/ ${app}`);
+  assert.equal(await s.until('asked https://victim.test/own.png as '), app);
+  assert.equal(await s.until('boxed '), 'https://victim.test/ null');
+  assert.equal(
+    await s.until('asked https://victim.test/boxed.png as '),
+    'null',
+  );
 });
 
 test("a popup another window sends to about:blank is that window's origin and base: its opener of another origin gets nothing of it, whatever it replaces, where the window that sent it there scripts it", async () => {
