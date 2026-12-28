@@ -8128,6 +8128,11 @@ closes a way out a DOM binding opens by accident:
   `documentTimeline`, which is the realm's own document's. And anything a frame
   must do before the page's callbacks goes in `runFrame`'s first half, in
   the order HTML's "update the rendering" has it.
+- **A page's scroll of the viewport is told by the page's own op, and its pane
+  says it again** (`ScriptRunner.scrolled`): the pane's report comes at core's
+  next pass, before the page was told or after, so the one that finds the
+  viewport where the page was told it is tells nothing. A host's `scrolled`
+  with no page's scroll before it is always told.
 - **What a frame tells, it takes from the host at that step.** The scroll
   steps take the targets that scrolled — each scroll container in a
   document the realm runs, and a scriptless frame's document whose pane
