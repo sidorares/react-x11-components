@@ -11196,6 +11196,13 @@ not before. Three things are load-bearing:
   styles. **Anything new that works out a style for such a document asks
   `frameStylePolicies`**, and a page the host shows in a frame itself (a
   refused one's) is in `_ownPages`, which no page's policies reach.
+  Its script is held by them too: a `javascript:` URL sent there and a string
+  a page hands its window's timers ask the page's policies first and then its
+  own (`frameNav`, `frameEval`), so **anything new this realm runs as script in
+  such a document asks both**.
+- **A `location` is sent from the document whose code set it** (`navigatedBy`,
+  HTML 7.2.4): a page's that set its frame's is its referrer and its origin,
+  not the frame's. A followed link's is the link's document.
 - **What a same-origin frame's realm made is of no class here**, so
   `instanceof` says no of what a page hands its frame's window: a `Request`
   was read as a URL and lost its method and body (`requestIn`), and a file

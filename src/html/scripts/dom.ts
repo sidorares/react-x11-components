@@ -22449,7 +22449,11 @@ export function installDom(
       name: string,
     ): number => {
       const handler = timerHandler(fn, name);
-      return stringRefused(handler)
+      // held to the policies of the window it is called on, the frame's
+      return stringRefused(handler) ||
+        (typeof handler !== 'function' &&
+          !!cspOf &&
+          call('csp', 'frameEval', str(handler), current._id) !== true)
         ? 0
         : setTimer(handler, timeoutOf(ms), args, repeat, true, owner);
     };
@@ -64238,6 +64242,22 @@ export function installDom(
       s.ctx.ran?.();
       return;
     }
+    // and it runs as a script of the document it is sent to, whose own
+    // policies hold it: a realm's own document's are the ones just asked, and
+    // a frame's document of this realm's has its own
+    if (
+      owner !== document &&
+      cspOf &&
+      call(
+        'csp',
+        'frameNav',
+        `javascript:${javascriptSource(url)}`,
+        owner._id,
+      ) !== true
+    ) {
+      s.ctx.ran?.();
+      return;
+    }
     // it is part of what the document's `load` waits for, as a frame's
     // first navigation to one runs before its parent's `load` in every
     // engine (WPT's `iframe_javascript_url_initial_insertion`)
@@ -66193,7 +66213,7 @@ export function installDom(
       },
       // under the link's own referrer policy, where one is followed
       away: (url, replace, referrerPolicy) =>
-        void call('navigate', url, replace, referrerPolicy ?? ''),
+        void call('navigate', url, replace, referrerPolicy ?? '', byLocation),
       tellsFragments: true,
       // a `javascript:` URL's script, in the global scope as a classic
       // script is
@@ -66281,6 +66301,9 @@ export function installDom(
   }
   const history = pageSession.history;
   const navigation = pageSession.navigation;
+  /** Whether a `location` was set, whoever's code did, rather than a link
+   *  followed: what the host refers the navigation from. */
+  let byLocation = false;
   /** `location`'s navigations: to a URL, or in place of the entry, which
    *  is where one goes while the document still loads (HTML 7.2.4,
    *  "Location-object navigate"; nothing here has transient activation). */
@@ -66297,7 +66320,12 @@ export function installDom(
     // a document not yet completely loaded replaces, but where a user just
     // acted (HTML 7.2.4, "Location-object navigate")
     const loading = !s.ctx.loaded() && !hasTransientActivation();
-    navigateTo(s, url, pushOrReplace(s, url, replace || loading));
+    byLocation = true;
+    try {
+      navigateTo(s, url, pushOrReplace(s, url, replace || loading));
+    } finally {
+      byLocation = false;
+    }
   };
 
   // --- unloading a document (HTML 7.4.2.4) ------------------------------------
