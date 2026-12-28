@@ -151,12 +151,14 @@ Image bytes may be PNG, JPEG, WebP, GIF, BMP or SVG, and under Bun whatever
 else `Bun.Image` reads; nothing names the type, so each is told apart by
 its bytes. A BMP is read here, 1 to 32 bits a pixel with a palette or bit
 fields and its rows either way up, and RLE is none (`src/html/bmp.ts`).
+A Windows icon is read here too, as the largest image it holds
+(`src/html/ico.ts`).
 A JPEG XL is read where `jxl-oxide-wasm`, an optional peer, is installed
 (`src/html/jxl.ts`): its first frame, in sRGB, goes on as a PNG to the same
 decoder, and `image/jxl` is a `<source type>` that decodes only then. Without
 it a JPEG XL is drawn as a declined image, as in a browser with no JPEG XL.
 Progressive decoding and an animated JPEG XL's frames are not there yet.
-Everything but GIF, BMP and SVG is decoded by the
+Everything but GIF, BMP, an icon's bitmaps and SVG is decoded by the
 decoder core's `<image>` uses (react-x11's `decodeImageBytes`), so an
 image shows in a document exactly where it would show in an `<image>`: a
 WebP lands a moment after the first frame under Node, where its decoder is
@@ -603,8 +605,8 @@ for the 640 at 1x and the 1920 at 2x, never its `src`, and a
 `<picture>`'s WebP source is asked for ahead of the PNG in its `<img>`.
 
 A `type` is a source this takes where its bytes decode here: PNG, JPEG,
-WebP, GIF and SVG everywhere, BMP under Bun, and AVIF, HEIC and TIFF under
-Bun on macOS, the parameters and the case of the type aside. A `<picture>`
+WebP, GIF, BMP, Windows icons and SVG everywhere, and AVIF, HEIC and TIFF
+under Bun on macOS, the parameters and the case of the type aside. A `<picture>`
 whose AVIF this cannot decode goes on to its WebP or its JPEG, as a
 browser without AVIF does, where taking it would have left the image
 declined.
@@ -6507,7 +6509,12 @@ things about it are decisions:
   (`NETWORK_IDLE`, `suspend`), until it is played, and `loading="lazy"`
   holds the whole selection, and no `load`, until the element comes within
   1250px of the viewport, is played, or is made eager: one with no box, or
-  in no document, never loads. A seek before the metadata, or a `#t=` in
+  in no document, never loads.
+  A lazy video's poster waits with it.
+  Its `videoTracks` and `audioTracks` list the track of each kind its
+  container holds, once its metadata is in, and turning the audio one's
+  `enabled` off silences it.
+  A seek before the metadata, or a `#t=` in
   the URL (Media Fragments, in Normal Play Time), is where it starts:
   `currentTime` reads it at once, and it seeks there once its metadata is
   in. Taken out of the document, it pauses at the next stable state.
@@ -6692,7 +6699,8 @@ AVFoundation on macOS, and a `<Frame>` pane's host for a pane. One is
 mounted for each audio element a page's script plays, in the document or
 made with `new Audio()` and never put in it, as a child of `<Html>` that
 takes no room. HTML's `<audio>` without `controls` is `display: none`, and
-there is no bar drawn for one with them.
+there is no bar drawn for one with them: it is an empty box of 300 by 54,
+the room Chrome's controls take.
 
 **Nothing is asked for until it is played.** An `<audio>` is asked for as
 `kind: 'audio'` the first time the handle's `setMediaState` is told it plays
@@ -11346,8 +11354,8 @@ has its header row at the left with the rows under it.
   of one level; a `<br>` that clears floats after the last line is passed over
   for it, and the box ends no higher than the floats it cleared; a face that
   says no capital or x height has one of 0.7em or 0.5em; the ideographic edges
-  are an em box centred on the text, as no face here says where its
-  ideographic baselines are; an inline box's trims its content area, which is
+  and the alphabetic one are where the font's BASE table has them, and without
+  one the ideographic edges are an em box centred on the text; an inline box's trims its content area, which is
   what it draws and measures; a multicol container trims the lines each
   column starts and ends with, and one a spanner breaks into rows its first
   line and its last)
@@ -11721,6 +11729,16 @@ letter's style too.
 A list item's marker is no part of it: the letter is the first after the
 marker, an inside marker written as a string included.
 In Dutch, by the language the text is in, `ij` and `IJ` are one letter.
+`initial-letter` makes it as tall as several lines: `initial-letter: 3` is a
+drop cap three lines tall, whose capitals run from the first line's cap height
+down to the third line's baseline.
+`3 raise` stands it on the first line instead, and `3 2` sinks it two lines,
+with the block's lines starting lower by what is over them.
+Its own `font-size` and `line-height` go for nothing, its margins and padding
+add to it, and the lines beside it go around it, those of the next block too
+where its own is shorter.
+Only `::first-letter` takes one, not an inline box at a block's start; Chrome
+is the one browser that lays it out, and is the same there.
 
 **First lines:** `::first-line` (and `:first-line`) gives the first formatted
 line of a block its colour and background.

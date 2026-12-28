@@ -638,6 +638,29 @@ test("a context's url() filter runs the <filter> it names in the canvas's docume
   assert.notDeepEqual(plain, [255, 0, 0, 255]);
 });
 
+test('a float16 canvas keeps the colours past its gamut of a bitmap drawn on it at its own size', async () => {
+  // WPT's 2d.imageData.createImageBitmap.p3.rgba.unorm8: an sRGB canvas of
+  // half floats read a P3 red back as (234, 51, 35)
+  const page = await scriptedPage(
+    `<script>
+     var im = new ImageData(new Uint8ClampedArray([255, 0, 0, 255]), 1, 1, { colorSpace: 'display-p3' });
+     createImageBitmap(im).then(function (b) {
+       var read = function (type, w) {
+         var c = document.createElement('canvas'); c.width = c.height = 4;
+         var y = c.getContext('2d', { colorType: type });
+         if (w) y.drawImage(b, 1, 1, w, w); else y.drawImage(b, 1, 1);
+         return Array.from(y.getImageData(1, 1, 1, 1, { colorSpace: 'display-p3' }).data);
+       };
+       console.log('out ' + JSON.stringify([read('float16'), read('float16', 2)[0] < 255, read('unorm8')[0] < 255]));
+     });</script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    [255, 0, 0, 255],
+    true,
+    true,
+  ]);
+});
+
 test('a float16 canvas keeps what is put in it past its gamut, until something draws', async () => {
   // WPT's color-type/2d.color.type.*.f16*: a float16 canvas was bytes, so
   // Display P3's (5, 250, 128), which is out of sRGB, came back clipped,
