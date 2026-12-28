@@ -18,6 +18,8 @@
 // tree.
 import React from 'react';
 import type { ReactElement, ReactNode } from 'react';
+import { CORNER as RESIZER, drawCorner } from './resizer.js';
+import type { MarkContext } from './resizer.js';
 import {
   Button,
   Checkbox,
@@ -2732,10 +2734,35 @@ function renderControl(
               widget,
             )
           : widget,
+        rect.corner && cornerMark(rect.corner),
       ),
     ),
   );
   return mounted;
+}
+
+/** The corner a text area is resized by, over its widget: the mark, and the
+ *  cursor there. Its press is `<Html>`'s (`HtmlViewNode.resizeAt`). */
+function cornerMark(corner: NonNullable<ControlRect['corner']>): ReactNode {
+  return hx('canvas', {
+    key: 'corner',
+    style: {
+      position: 'absolute',
+      width: RESIZER,
+      height: RESIZER,
+      bottom: corner.bottom,
+      ...(corner.left ? { left: corner.side } : { right: corner.side }),
+      cursor: corner.cursor as Style['cursor'],
+    },
+    onDraw: (ctx, box) =>
+      drawCorner(
+        ctx as unknown as MarkContext,
+        { x: 0, y: 0, width: box.width, height: box.height },
+        corner.left,
+        box.width / RESIZER,
+        corner.dark,
+      ),
+  });
 }
 
 /**

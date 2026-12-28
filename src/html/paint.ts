@@ -19,6 +19,8 @@
 // unchanged: the runs handed to ntk were richtext's `TextRun`s, so what comes
 // back on the laid-out lines is exactly what that module already knows how to
 // draw.
+import { cornerOf, drawCorner, resizesOf } from './resizer.js';
+import type { MarkContext, Resizes } from './resizer.js';
 import { recordFills } from './layout/float-shape.js';
 import * as ntk from 'react-x11/ntk';
 import {
@@ -9036,8 +9038,9 @@ interface BarsOrder {
 let bars: BarsOrder | null = null;
 
 function arrangeBars(tree: BoxTree, options: PaintOptions): BarsOrder | null {
-  // classic ones go with their box's background (`paintClassicBars`)
-  if (options.classicBars) return null;
+  // classic ones go with their box's background (`paintClassicBars`), and
+  // the corner a box is resized by over what it holds as an overlay one does
+  const classic = !!options.classicBars;
   let order: BarsOrder | null = null;
   const damage = options.damage;
   const inDamage = (x: number, y: number, width: number, height: number) =>
@@ -9076,7 +9079,8 @@ function arrangeBars(tree: BoxTree, options: PaintOptions): BarsOrder | null {
     // a container that may show a bar, as `scrollBarsOf` asks first: not
     // an `overflow: hidden` one, of which a page has many
     if (
-      (wheelScrolls(box, 'x') || wheelScrolls(box, 'y')) &&
+      ((!classic && (wheelScrolls(box, 'x') || wheelScrolls(box, 'y'))) ||
+        resizesOf(box, box.style)) &&
       isScroller(box) &&
       box.style.visibility === 'visible' &&
       inDamage(box.x + ox, box.y + oy, box.width, box.height)
@@ -9197,7 +9201,7 @@ function paintScrollBars(
   options: PaintOptions,
   top: Box | null = null,
 ): void {
-  if (options.classicBars) return;
+  const classic = !!options.classicBars;
   if (!ctx.save || !ctx.restore || !ctx.beginPath || !ctx.rect || !ctx.clip) {
     return;
   }
@@ -9254,6 +9258,7 @@ function paintScrollBars(
     // a box's ink is all it holds, clipped or not, and its bars are inside it
     // and one in a group drawn from a surface kept of it has its bars there
     if (
+      (!classic || resizesOf(box, box.style)) &&
       isScroller(box) &&
       box.style.visibility === 'visible' &&
       !bars?.painted.has(box) &&
@@ -9294,6 +9299,9 @@ function frameMatrixOf(box: Box): Matrix | null {
   return m;
 }
 
+/** A classic container's, which are not painted here. */
+const NO_BARS: readonly ScrollBar[] = [];
+
 function paintBarsOf(
   ctx: PaintContext,
   box: Box,
@@ -9304,8 +9312,11 @@ function paintBarsOf(
   /** Whether the context is turned through the frames around it already. */
   turned = false,
 ): void {
-  const bars = scrollBarsOf(box, scale, options.scrollbarHidden);
-  if (!bars.length) return;
+  const bars = options.classicBars
+    ? NO_BARS
+    : scrollBarsOf(box, scale, options.scrollbarHidden);
+  const how = resizesOf(box, box.style);
+  if (!bars.length && !how) return;
   // a frame of a writing mode turns them with what they scroll, and any
   // other transform keeps them off
   for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
@@ -9344,7 +9355,28 @@ function paintBarsOf(
     ctx.clip!();
   }
   drawBars(ctx, bars, box.style, ox, oy);
+  if (how) paintCorner(ctx, box, how, ox, oy, scale);
   ctx.restore!();
+}
+
+/** The mark in the corner a scroll container is resized by (`resizer.ts`). */
+function paintCorner(
+  ctx: PaintContext,
+  box: Box,
+  how: Resizes,
+  ox: number,
+  oy: number,
+  scale: number,
+): void {
+  if ((!how.x && !how.y) || quarterTurnsOf(box)) return;
+  const at = cornerOf(box, how.left, scale);
+  drawCorner(
+    ctx as unknown as MarkContext,
+    { ...at, x: Math.round(at.x + ox), y: Math.round(at.y + oy) },
+    how.left,
+    scale,
+    box.style.colorScheme === 'dark',
+  );
 }
 
 /**
