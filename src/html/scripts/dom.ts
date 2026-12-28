@@ -78353,7 +78353,7 @@ export function installDom(
         // Escape leaves the page's fullscreen, whatever the page did with it,
         // and closes nothing else (HTML 6.10.1, "process close watchers")
         if (key === 'Escape') {
-          const at = performance.now();
+          const at = now();
           if (!e.repeat) escapeDownAt = at;
           const held = !!e.repeat && at - escapeDownAt >= ESCAPE_HOLD_MS;
           if (call('fullscreenEscape', held) === true) return go;
