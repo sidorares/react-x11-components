@@ -3464,6 +3464,11 @@ restyles a paragraph's text reaches the `room` items**, which a test of
 `control` passes over (`scaleForFit`), or the room is of another size than the
 text. A justified block and `break-spaces` take it as letter spacing, as
 their spaces are not left at a line's end.
+So are the joiners at an inline box's edge (`joinedAtEdges`), which keep
+Arabic letters joined where no edge parts them and a line that turns lays each
+side out apart. A right-to-left mark is on the outside of each: a joiner at
+the end of a left-to-right line is at that line's level without one, and joins
+nothing.
 
 **A line made a piece at a time is cut for `text-overflow` after the
 lines are placed** (`ellipsizeLines`, CSS Overflow 3, 5.1). A line with an

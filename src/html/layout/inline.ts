@@ -8602,14 +8602,19 @@ function joinedAtEdges(items: Item[], marks: { index: number }[]): Item[] {
     !items.some((item) => item.kind === 'text' && JOINING.test(item.run.text))
   )
     return items;
+  // with a right-to-left mark on its outside, which keeps it at the level of
+  // the letters: at the end of a line that reads left to right it is at that
+  // line's own, and shaped apart from them (UAX #9, N2)
   const joiner = (
     item: Extract<Item, { kind: 'text' }>,
+    text: string,
     start: number,
   ): Item => ({
     kind: 'text',
-    run: { ...item.run, text: '\u200d', letterSpacing: 0 },
+    // shaped with the text it is of, on whichever side that has an edge
+    run: { ...item.run, text, shapeApart: undefined } as TextRun,
     box: item.box,
-    length: 1,
+    length: text.length,
     start,
     control: true,
     room: true,
@@ -8634,13 +8639,11 @@ function joinedAtEdges(items: Item[], marks: { index: number }[]): Item[] {
         !(b.shapeApart && b.shapeApart !== 'after') &&
         joinsAt(a.text + b.text, a.text.length)
       ) {
-        out.splice(
-          last.at,
-          0,
-          joiner(last.item, last.item.start + last.item.length),
-        );
+        // ending where the text before it does
+        const end = last.item.start + last.item.length;
+        out.splice(last.at, 0, joiner(last.item, '\u200d\u200f', end - 2));
         for (let k = 0; k <= i; k += 1) if (moved[k] >= last.at) moved[k] += 1;
-        out.push(joiner(item, item.start));
+        out.push(joiner(item, '\u200f\u200d', item.start));
       }
       edged = false;
       out.push(item);
@@ -9674,7 +9677,8 @@ function autospaced(
           run: space,
           box: item.box,
           length: 1,
-          start: item.start + last + 1,
+          // ending where the text before it does
+          start: item.start + last,
           control: true,
           room: true,
         });
