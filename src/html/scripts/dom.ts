@@ -69811,7 +69811,7 @@ export function installDom(
     host: Any,
     inputType: string,
     data: string | null,
-    pasted: { text: string; transfer: Any } | null = null,
+    pasted: { text: string; html: string; transfer: Any } | null = null,
     asked = true,
   ): void => {
     const range = editRange(host);
@@ -69852,7 +69852,7 @@ export function installDom(
     host: Any,
     inputType: string,
     data: string | null,
-    pasted: { text: string; transfer: Any } | null,
+    pasted: { text: string; html: string; transfer: Any } | null,
     range: Any,
   ): boolean => {
     // a key's edit is the command's in a rich host, which carries what
@@ -69866,6 +69866,11 @@ export function installDom(
     const back =
       inputType === 'deleteContentBackward' ||
       inputType === 'deleteWordBackward';
+    // markup goes in as the `insertHTML` command puts it in
+    if (pasted?.html) {
+      runEditing('inserthtml', pasted.html);
+      return true;
+    }
     const keeps = keepsLines(host);
     if (inputType.startsWith('delete')) {
       if (range.collapsed) {
@@ -70458,10 +70463,14 @@ export function installDom(
         );
       }
     }
+    runEditing(KEY_COMMANDS[inputType], data ?? '');
+  };
+  /** A command run for the user, inside an edit already told and recorded. */
+  const runEditing = (name: string, value: string): void => {
     editStylesAt = -1;
     commandsRunning += 1;
     try {
-      EDITING().execCommand(KEY_COMMANDS[inputType], data ?? '', true);
+      EDITING().execCommand(name, value, true);
     } finally {
       commandsRunning -= 1;
     }
@@ -70922,19 +70931,73 @@ export function installDom(
     );
   };
 
+  /** The inline elements a selection inside one is copied with, and the
+   *  lists, tables and headings that make what it holds what it is. */
+  const COPIED_AROUND = new Set(
+    'a,abbr,b,bdi,bdo,big,cite,code,del,dfn,em,font,h1,h2,h3,h4,h5,h6,i,ins,kbd,mark,ol,pre,q,s,samp,small,span,strike,strong,sub,sup,table,tbody,td,tfoot,th,thead,tr,tt,u,ul,var'.split(
+      ',',
+    ),
+  );
+  /** What is selected in the document as markup: what the range holds, in
+   *  the elements around it that say what it is, its links and images whole
+   *  URLs, since it may be pasted into another page. '' for a field's. */
+  const selectedHtmlIn = (at: Any): string => {
+    const own = at?.localName === 'textarea' || at?.localName === 'input';
+    const range = editSelection._range;
+    if (own || !range || range.collapsed) return '';
+    let made: Any = range.cloneContents();
+    let around = range.commonAncestorContainer;
+    if (around.nodeType !== 1) around = around.parentNode;
+    // a table's part or a list's item is one only in its table or its list
+    for (; around?.nodeType === 1; around = around.parentNode) {
+      if (!COPIED_AROUND.has(around.localName)) break;
+      const shell = around.cloneNode(false);
+      shell.append(made);
+      made = shell;
+    }
+    const box = editDocument.createElement('div');
+    box.append(made);
+    for (const el of box.querySelectorAll('script')) el.remove();
+    for (const name of ['href', 'src']) {
+      for (const el of box.querySelectorAll(`[${name}]`)) {
+        const value = el.getAttribute(name);
+        // a fragment of this page is one of no other
+        if (value && !value.startsWith('#') && el[name]) {
+          el.setAttribute(name, str(el[name]));
+        }
+      }
+    }
+    return box.innerHTML;
+  };
+  /** The user agent's own copy of what is selected (Clipboard API 5.3.1):
+   *  its text, and its markup beside it: whether it had any. */
+  const writeSelected = (at: Any): boolean => {
+    const text = selectedTextIn(at);
+    const html = selectedHtmlIn(at);
+    if (!text && !html) return false;
+    CLIP.write([
+      { t: 'text/plain', s: text },
+      ...(html ? [{ t: 'text/html', s: html }] : []),
+    ]);
+    return !!html;
+  };
+
   /** A paste no listener cancelled: into the field that has the focus, or
-   *  at the selection of the host it is in. Text alone, and the structure of
-   *  `text/html` is a listener's to use (5.3.1). */
+   *  at the selection of the host it is in, as the markup on the clipboard
+   *  where there is some and the host is a rich one (5.3.1). */
   const pasteInto = (
     at: Any,
     entries: Any[],
     inputType = 'insertFromPaste',
   ): void => {
     let text = '';
+    let html = '';
     for (const held of entries) {
-      if (held.kind === 'text' && held.type === 'text/plain') text = held.data;
+      if (held.kind !== 'text') continue;
+      if (held.type === 'text/plain') text = held.data;
+      else if (held.type === 'text/html') html = held.data;
     }
-    if (!text) return;
+    if (!text && !html) return;
     const field = editableField(at);
     if (field) {
       let value = text;
@@ -70953,8 +71016,11 @@ export function installDom(
     }
     const host = editingHostOf(at);
     if (host) {
+      const rich = html && !plainHost() ? pastedHtml(html) : '';
+      if (!text && !rich) return;
       edit(host, inputType, null, {
         text,
+        html: rich,
         transfer: TRANSFER.made('read-only', entries),
       });
     }
@@ -70971,7 +71037,7 @@ export function installDom(
     if (!field && (!host || (editRange(host)?.collapsed ?? true))) {
       return false;
     }
-    CLIP.write([{ t: 'text/plain', s: selectedTextIn(at) }]);
+    writeSelected(at);
     if (field) editField(field, 'deleteByCut', null);
     else edit(host, 'deleteByCut', null);
     return true;
@@ -71026,17 +71092,18 @@ export function installDom(
       return false;
     }
     if (own) {
-      const text = selectedTextIn(at);
-      if (text) CLIP.write([{ t: 'text/plain', s: text }]);
+      writeSelected(at);
       return false;
     }
     // core's own copy, and its cut from a field, put what is selected on
     // core's clipboard, and a paste reads the host's where it has one
     // (`offered`): what is selected goes there too, or a copy and a paste
     // in the page moved nothing
+    // and with its markup, which core's, of the text alone and on the same
+    // clipboard, would write over
     if (hasClipboard()) {
-      const text = selectedTextIn(at);
-      if (text) CLIP.write([{ t: 'text/plain', s: text }]);
+      const wrote = writeSelected(at);
+      if (type === 'copy' && wrote) return false;
     }
     return true;
   };
@@ -71164,6 +71231,23 @@ export function installDom(
       out = next;
     }
     return out;
+  };
+
+  /** Markup off the clipboard as a paste puts it in: sanitized, without the
+   *  comments an application marks its fragment with. */
+  const pastedHtml = (html: string): string => {
+    const box = new DOMParser().parseFromString(
+      sanitizedHtml(html),
+      'text/html',
+    ).body;
+    const comments = box.ownerDocument.createNodeIterator(box, 128);
+    const found: Any[] = [];
+    for (let at = comments.nextNode(); at; at = comments.nextNode()) {
+      found.push(at);
+    }
+    for (const at of found) at.remove();
+    for (const el of box.querySelectorAll('style,title')) el.remove();
+    return box.innerHTML.trim();
   };
 
   /** What a key not cancelled does in an editing host: the edit it is, if

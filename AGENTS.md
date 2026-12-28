@@ -4127,6 +4127,13 @@ names where they differ. Eight things are load-bearing.
   is owed, as any read does, which is what is left of the cost on the longest
   articles at 4,000 pixels a second.
 
+**A scroll container that contains a scroll is where the walk ends**
+(`_scrollerAt`'s `_contained`, `containsScroll`, CSS Overscroll Behavior 1):
+one with no room and `overscroll-behavior: contain` or `none` keeps the wheel,
+a finger and the scroll keys, whether or not it scrolls at all. **Anything new
+that hands a user's scroll on from a container to what is around it asks
+`_contained`**, or a page scrolls behind a panel at its end.
+
 **A lazy `<iframe>`'s navigation waits in the realm that loads it, and the
 view says when it is near** (`DomHost._waitsLazily`, `lazyFramesPainted`,
 `HtmlViewNode.lazyNear`). One with `loading="lazy"`, in its realm's own
@@ -6035,7 +6042,15 @@ document has one fullscreen element (`collectToUnfullscreen`), and where that
 reaches the top-level document, all of the fullscreen goes, the documents
 below included. **Anything new that makes an element fullscreen goes through
 that chain**, or a frame's fullscreen leaves the page beside it.
-A frame's document in another realm makes nothing fullscreen above it yet.
+A frame's document in another realm goes up through the host
+(`fullscreenAbove`, the `__frameFullscreen` entry), whose realm hears first,
+and a page that leaves all of its fullscreen tells the realms under it
+(`fullscreenBelow`, `__leaveFullscreen`). So **anything new that enters or
+leaves fullscreen goes through `enterFullscreen` or `leaveFullscreen`**. Escape
+leaves the top document's (`fullscreenEscape`) before it is a close request,
+whether or not the page cancelled the key. The document an element went
+fullscreen in is kept (`fullscreenIn`): moved into another, it is connected
+there and has left its own all the same.
 Their members are Web IDL's: an attribute or an operation called on what
 is not a `Document`, a `ShadowRoot` or an `Element` throws, or rejects
 where it returns a promise, and `onfullscreenchange` and
@@ -10718,6 +10733,10 @@ connection meets that first.
   same read, and the page handed `text/plain` alone, so **anything new a
   paste is told with goes through the filter in `clipboardKey`**, or a plain
   paste hands a page the markup it was asked not to.
+  What the user copies of the document goes out with its markup
+  (`writeSelected`), and core's own copy is stopped there, since it writes the
+  text alone on the same clipboard after it. A paste puts markup into a rich
+  host only through `pastedHtml`: any application may have written it.
 - **What a page reads or writes of the clipboard crosses as text**
   (`clipboard.ts`, the `clipboard` op and `__clipboard`): JSON of `{ t, s }`
   and `{ t, b }`, bytes as base64, and `__clipboard` is no `HELD_ONCE`, since it
