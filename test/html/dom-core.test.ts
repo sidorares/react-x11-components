@@ -841,6 +841,8 @@ test('the window’s operations and attributes are as Web IDL has them, and Wind
       threw(() => new Window()), threw(() => Document.parseHTML()),
       threw(() => Document.parseHTMLUnsafe()),
       navigation === window.navigation && customElements instanceof CustomElementRegistry,
+      threw(() => Document.prototype.doctype), document.doctype.name,
+      Object.getOwnPropertyDescriptor(Document.prototype, 'onvisibilitychange').get.name,
     ];
   `);
   assert.deepEqual(out, [
@@ -850,6 +852,9 @@ test('the window’s operations and attributes are as Web IDL has them, and Wind
     'TypeError',
     'TypeError',
     true,
+    'TypeError',
+    'html',
+    'get onvisibilitychange',
   ]);
 });
 

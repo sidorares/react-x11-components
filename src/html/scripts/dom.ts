@@ -39115,6 +39115,10 @@ export function installDom(
       );
     }
     get doctype(): Any {
+      // read off the prototype, which is no document (Web IDL 3.7.6)
+      if (!(this instanceof Document)) {
+        throw new TypeError('Illegal invocation');
+      }
       for (let kid = this.firstChild; kid; kid = kid.nextSibling) {
         if (kid instanceof DocumentType) return kid;
       }
@@ -43475,16 +43479,7 @@ export function installDom(
   }
   handlerProperty(Document.prototype, 'pointerlockchange');
   handlerProperty(Document.prototype, 'pointerlockerror');
-  Object.defineProperty(Document.prototype, 'onvisibilitychange', {
-    get(this: Any): Any {
-      return this._handlers.visibilitychange ?? null;
-    },
-    set(this: Any, fn: Any) {
-      setHandler(this, 'visibilitychange', handlerValue(fn));
-    },
-    configurable: true,
-    enumerable: true,
-  });
+  handlerProperty(Document.prototype, 'visibilitychange');
 
   // --- fullscreen -------------------------------------------------------------------
   //
