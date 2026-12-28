@@ -2570,6 +2570,12 @@ only whether it came to be inert, which leaves its widget or stop mounted:
 **the fixup runs at every frame, so what it asks of an element that took the
 focus lays nothing out.**
 
+**A widget its element has no more use for takes no focus**
+(`WidgetBoxes.focus`): a field whose `type` a script made a button's is mounted
+until the next render, and given the focus it took the key meant for the button.
+The focus is owed to the stop that comes, and the old widget's blur is told to
+nobody while it is.
+
 **The cascade has a focus before the page hears of it** (`Forms.focused`):
 the document's `:focus` and `:focus-visible` are set before `focusin` and
 `focus` are told, so a listener that reads its element's computed style
@@ -3026,6 +3032,9 @@ and then `_pickerOf`**, or a long picker is cut off where it ends.
 Shut, it is `display: none` by a candidate of the user agent's
 (`SHUT_PICKER`), so an author's `display` or a transition of it draws it all
 the same, and only `box.topLayer` says whether it is over the page.
+**The press that drops it chooses the option it is dragged to and released
+on** (`dropped`), and one that never moved leaves it open, whatever option the
+picker put under it.
 **It drops on the press, a microtask after it**: the press's default action
 takes back any focus still owed, and an option of the picker is owed it.
 **What a select looks like at `base-select` is two questions**: the select's
@@ -5400,6 +5409,8 @@ zoomed element leaves as it is, or names with `initial`, is 3px at its zoom
 **Anything new that keeps a length in a field that does not inherit joins
 `zoomedBy`, and one whose initial value is a length joins
 `ZOOMED_INITIALS`**, or `zoom` reaches it only where it is written.
+A length alone in its field joins `INHERIT_LENGTHS`; one in a list or a record,
+a shadow or a track list, is scaled in `zoomInherited`.
 
 **What a `<select>` or a `<details>` holds inherits from the slot of its
 user agent's shadow tree** (`slotStyleAbove`, whatwg/html#3748): a select's
@@ -8120,6 +8131,11 @@ closes a way out a DOM binding opens by accident:
   `documentTimeline`, which is the realm's own document's. And anything a frame
   must do before the page's callbacks goes in `runFrame`'s first half, in
   the order HTML's "update the rendering" has it.
+- **A page's scroll of the viewport is told by the page's own op, and its pane
+  says it again** (`ScriptRunner.scrolled`): the pane's report comes at core's
+  next pass, before the page was told or after, so the one that finds the
+  viewport where the page was told it is tells nothing. A host's `scrolled`
+  with no page's scroll before it is always told.
 - **What a frame tells, it takes from the host at that step.** The scroll
   steps take the targets that scrolled — each scroll container in a
   document the realm runs, and a scriptless frame's document whose pane
@@ -8785,7 +8801,10 @@ closes a way out a DOM binding opens by accident:
   message is from the frame, named back to it as the page names it
   (`farWindowOf`, by `windowHeld`, as it names any frame of a document
   another realm of its origin-domain runs). So **anything new that says who sent
-  something across realms asks `incumbentRunner`**. Three things are
+  something across realms asks `incumbentRunner`**. A listener that is a
+  bound method of the platform's has no script in it, so the incumbent while
+  it runs is the realm that added it (`boundNative`, `incumbentRealm`), which
+  the host takes only of a realm this one is linked to. Three things are
   load-bearing. **Anything that reaches another document is refused on the host
   by origin**: `frameDocument`, `frameLocation`, `setFrameLocation`,
   `frameElement` (`foreignParent`) and `takeNode` (by origin-domain), whatever
@@ -15923,7 +15942,9 @@ reported, never until it is some way in particular** (`_linkPictured`,
 looks again: asked whether the frame is of another origin and not whether that
 moved, a sandboxed frame under a turn or a `blur()` was reported until the stack
 ran out. So anything new a look asks of a frame is compared with what the last
-report was made from.
+report was made from. A frame mounted with its filter left off for its origin is
+looked at as well (`_unfilteredFrames`): on its way to its first page a frame's
+view has, for a moment, a document of no origin.
 
 **A frame no mount can stand for is drawn the same way, its mount hidden**
 (`unmountedOf` in `media.ts`): one drawn through a turn, a skew or a

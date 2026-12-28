@@ -3306,6 +3306,24 @@ const BOX_WIDTHS = [
   'outlineOffset',
 ] as const satisfies readonly (keyof ComputedStyle)[];
 
+/** The lengths of the rest that a style holds one to a field, a keyword or
+ *  a null where it has none (`zoomInherited`). */
+const INHERIT_LENGTHS = [
+  'baselineShift',
+  'columnGap',
+  'rowGap',
+  'columnWidth',
+  'containIntrinsicWidth',
+  'containIntrinsicHeight',
+  'fitTolerance',
+  'flexBasis',
+  'objectPositionX',
+  'objectPositionY',
+  'overflowClipMargin',
+  'backgroundPositionX',
+  'backgroundPositionY',
+] as const satisfies readonly (keyof ComputedStyle)[];
+
 const SCROLL_PADDINGS = [
   'scrollPaddingTop',
   'scrollPaddingRight',
@@ -3563,8 +3581,137 @@ export function zoomedBy(style: ComputedStyle, r: number): ComputedStyle {
     e.offset === 0 ? e : { ...e, offset: zoomLen(e.offset, r) };
   out.animationRangeStart = style.animationRangeStart.map(edge);
   out.animationRangeEnd = style.animationRangeEnd.map(edge);
+  zoomInherited(out, style, r);
   out.effectiveZoom = style.effectiveZoom * r;
   return out;
+}
+
+/** The lengths of `style` that a child takes by an `inherit` alone, and that
+ *  are in no box's edges or size, scaled into `out` (`zoomedBy`; WPT's
+ *  zoom/explicit-inherit). */
+function zoomInherited(
+  out: ComputedStyle,
+  style: ComputedStyle,
+  r: number,
+): void {
+  const fields = out as unknown as Record<string, unknown>;
+  for (const key of INHERIT_LENGTHS) {
+    const v = style[key];
+    if (v !== null) fields[key] = zoomLen(v as Len, r);
+  }
+  if (style.boxShadow) {
+    out.boxShadow = style.boxShadow.map((s) => ({
+      ...s,
+      x: s.x * r,
+      y: s.y * r,
+      blur: s.blur * r,
+      spread: s.spread * r,
+    }));
+  }
+  if (style.clip) {
+    const at = (v: number | null): number | null => (v === null ? v : v * r);
+    const { top, right, bottom, left } = style.clip;
+    out.clip = {
+      top: at(top),
+      right: at(right),
+      bottom: at(bottom),
+      left: at(left),
+    };
+  }
+  if (style.clipPath) out.clipPath = zoomClip(style.clipPath, r);
+  if (style.objectViewBox) {
+    const [a, b, c, d] = style.objectViewBox.lengths;
+    out.objectViewBox = {
+      ...style.objectViewBox,
+      lengths: [zoomLen(a, r), zoomLen(b, r), zoomLen(c, r), zoomLen(d, r)],
+    };
+  }
+  if (style.gridColumns) out.gridColumns = zoomTemplate(style.gridColumns, r);
+  if (style.gridRows) out.gridRows = zoomTemplate(style.gridRows, r);
+  out.gridAutoRows = zoomTrack(style.gridAutoRows, r);
+  out.gridAutoColumns = zoomTrack(style.gridAutoColumns, r);
+  const written = (list: WrittenTrack[] | null): WrittenTrack[] | null =>
+    list && list.map((t) => ({ ...t, track: zoomTrack(t.track, r) }));
+  out.gridAutoRowsWritten = written(style.gridAutoRowsWritten);
+  out.gridAutoColumnsWritten = written(style.gridAutoColumnsWritten);
+  if (style.viewTimelineInset.length) {
+    out.viewTimelineInset = style.viewTimelineInset.map(
+      ([a, b]) => [zoomLen(a, r), zoomLen(b, r)] as const,
+    );
+  }
+  if (style.timelineTriggers !== NO_TIMELINE_TRIGGERS) {
+    const edge = <T extends RangeEdge | null>(e: T): T =>
+      e && e.offset !== 0 ? { ...e, offset: zoomLen(e.offset, r) } : e;
+    const t = style.timelineTriggers;
+    out.timelineTriggers = {
+      ...t,
+      activation: t.activation.map(([a, b]) => [edge(a), edge(b)] as const),
+      active: t.active.map(([a, b]) => [edge(a), edge(b)] as const),
+    };
+  }
+  // the first layer's beside the list of every layer's
+  const at = ([x, y]: [Len, Len]): [Len, Len] => [zoomLen(x, r), zoomLen(y, r)];
+  const size = <T>(v: T): T =>
+    Array.isArray(v) ? (v.map((l) => zoomLen(l as Len, r)) as T) : v;
+  out.backgroundPositions = style.backgroundPositions.map(at);
+  out.backgroundSizes = style.backgroundSizes.map(size);
+  out.backgroundSize = size(style.backgroundSize);
+  if (style.mask !== NO_MASK) {
+    const { positions, sizes } = style.mask;
+    out.mask = {
+      ...style.mask,
+      positions: positions.map(([x, y]) => at([x, y])),
+      sizes: sizes.map(size),
+    };
+  }
+  if (style.filter) out.filter = zoomFilter(style.filter, r);
+  if (style.backdropFilter) {
+    out.backdropFilter = zoomFilter(style.backdropFilter, r);
+  }
+}
+
+/** A track list scaled, its parts as written with it. */
+function zoomTemplate(t: GridTemplate, r: number): GridTemplate {
+  const part = (p: WrittenPart): WrittenPart =>
+    'names' in p
+      ? p
+      : 'track' in p
+        ? { ...p, track: zoomTrack(p.track, r) }
+        : { ...p, parts: p.parts.map(part) };
+  return {
+    ...t,
+    tracks: t.tracks.map((track) => zoomTrack(track, r)),
+    repeat: t.repeat && {
+      ...t.repeat,
+      tracks: t.repeat.tracks.map((track) => zoomTrack(track, r)),
+    },
+    ...(t.written ? { written: t.written.map(part) } : null),
+  };
+}
+
+/** A filter list's blurs and shadows scaled; a `url()`'s `<filter>` is in
+ *  the user units of the zoom it is at. */
+function zoomFilter(list: readonly FilterFunction[], r: number) {
+  return list.map((f): FilterFunction => {
+    if (f.fn === 'blur') return { ...f, radius: f.radius * r };
+    if (f.fn === 'url') return { ...f, scale: f.scale * r };
+    if (f.fn !== 'drop-shadow') return f;
+    return { ...f, x: f.x * r, y: f.y * r, blur: f.blur * r };
+  });
+}
+
+/** A grid track's sizes scaled. */
+function zoomTrack(t: GridTrack, r: number): GridTrack {
+  const { min, max } = t;
+  return {
+    min: zoomLen(min as Len, r) as GridTrack['min'],
+    max:
+      typeof max !== 'object' || !('fit' in max || 'fr' in max)
+        ? (zoomLen(max as Len, r) as GridTrack['max'])
+        : 'fit' in max
+          ? { fit: zoomLen(max.fit, r) }
+          : max,
+  };
 }
 
 /**
