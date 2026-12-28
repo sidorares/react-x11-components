@@ -3948,6 +3948,47 @@ metric(
 );
 
 metric(
+  "a document nobody gave an address owns the relative URLs it wrote, and none its <base> makes another site's",
+  async () => {
+    const other = 'https://other.test/';
+    const drawing = svgBytes(
+      '<svg xmlns="http://www.w3.org/2000/svg"><symbol id="s" viewBox="0 0 2 2">' +
+        '<rect width="2" height="2" fill="#00ff00"/></symbol></svg>',
+    );
+    const page =
+      '<style>body{margin:0}svg{display:block}</style>' +
+      '<svg width="20" height="20"><use href="icons.svg#s"/></svg>';
+    for (const [base, drawn] of [
+      ['', '#00ff00'],
+      [`<base href="${other}">`, '#ffffff'],
+    ]) {
+      const { result } = await renderWithBytes(base + page, {
+        'icons.svg': drawing,
+        [`${other}icons.svg`]: drawing,
+      });
+      await act(() => new Promise((ok) => setTimeout(ok, 20)));
+      await act();
+      await expectPixel(result.ctx, 10, 10, drawn, { message: base });
+      await cleanup();
+    }
+  },
+);
+
+test("an image a <base> makes another site's is turned by its EXIF whatever image-orientation says, in a document with no address", async (t) => {
+  // CSS Images 3, 5.3: `none` would tell a page how the file stores it
+  const other = 'https://other.test/';
+  const turned = pixelsPng(2, 3, () => [1, 2, 3]);
+  t.mock.method(imageDecoder, 'decode', () => ntk.decodeImageBytes(turned));
+  const img = '<img id="i" src="6.jpg" style="image-orientation:none">';
+  const images = { '6.jpg': exifJpeg(6), [`${other}6.jpg`]: exifJpeg(6) };
+  const own = await choosing(img, images);
+  assert.deepStrictEqual(own.size('i'), [3, 2]);
+  await cleanup();
+  const refused = await choosing(`<base href="${other}">${img}`, images);
+  assert.deepStrictEqual(refused.size('i'), [2, 3]);
+});
+
+metric(
   'a <use> finds its element by a percent-encoded id, and with no fragment draws a document whole',
   async () => {
     // WPT's svg/struct/reftests/use-encoding and

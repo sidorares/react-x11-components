@@ -46,6 +46,7 @@
 // read through `node:fs`, reached as `src/embed/host.ts` reaches it.
 // Nothing happens as this module is imported: an application that does not
 // make an `HtmlNetwork` pays for none of it.
+import { originAt, serializedOrigin } from './url.js';
 import { useEffect, useMemo } from 'react';
 import { useSupports } from 'react-x11';
 
@@ -2292,6 +2293,14 @@ export class HtmlNetwork {
     // what a CORS request is answered is its own: another origin's answer to
     // a request with an `Origin` is no answer to one with none
     const opaque = !!asker.opaqueOrigin;
+    // and it is made in the name of the document that asks and no other
+    // (Fetch 3.1, a request's origin): the other site's own name let its
+    // answer be read as its own document's, its cookies sent with it
+    const own = clientOriginOf(asker, page);
+    if (cors && cors.origin !== own) {
+      this._log(kind, `refused: asked as ${cors.origin}, by ${own}`, url);
+      return refused;
+    }
     // nor is a sandbox's the site's: what it was answered with, cookies and
     // all, is kept apart, and what the site's own pages were is none of it
     const key = this._keyOf(url, page, cors, opaque, !!asker.credentialless);
@@ -4923,6 +4932,16 @@ function requestOrigin(
 
 /** A page's origin as an `Origin` header says it: `null` for one that is
  *  not on the web, a `file:` page's among them. */
+/** The origin of the document that asks for a resource: none for a sandbox,
+ *  what it says where its address does not (`clientOrigin`), else its
+ *  address's, a blob's being its maker's. */
+function clientOriginOf(asker: ResourceAsker, page: string): string {
+  if (asker.opaqueOrigin) return 'null';
+  if (asker.clientOrigin !== undefined) return asker.clientOrigin;
+  const client = asker.client ?? page;
+  return serializedOrigin(originAt(client));
+}
+
 function originOf(page: string): string {
   try {
     const { protocol, origin } = new URL(page);

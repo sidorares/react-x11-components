@@ -9107,6 +9107,20 @@ closes a way out a DOM binding opens by accident:
   background of the same URL is another entry. **Anything new CSS fetches by
   CORS keys its URL where it is parsed**, or a paint looks for an answer that
   was asked for under another name.
+- **A document's origin is one answer, and never its base's**
+  (`HtmlViewNode._documentOrigin`, from `HtmlViewProps.documentOrigin`;
+  `DomHost.viewOriginOf`). What a view asks in the name of, holds `'self'` to
+  and lets a page read goes by the origin of the document's address, of what
+  made an `about:blank`, or `null` for a sandbox, and `null` is no other's
+  and no address's (`isOwnAddress`). One nobody said is `''` (`NO_ADDRESS`),
+  whose own is only what stays relative. `_urls.base` is
+  where URLs resolve and is a page's to set to any site: taken for the origin,
+  a page asked for another site's image in that site's name and read it. So
+  **anything new in the view that needs an origin asks `_documentOrigin()`**,
+  a frame's or a window's `baseUrl` being no better, since a blank's is its
+  creator's base. And `HtmlNetwork` refuses a CORS request in another's name
+  than its client's (`clientOriginOf`): a caller whose client's address does
+  not say its origin says it in `clientOrigin`, and never a guess.
 - **An image taints a canvas by the response it came in, never by its
   address** (`responseOf` in `resources.ts`, `_imageClean`). The store keeps
   what each image's response was as it lands: the type a service worker's
