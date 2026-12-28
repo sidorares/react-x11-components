@@ -5679,7 +5679,10 @@ application around it. Where the document's scripts run, a top-level
 document does what HTML 6.6.5 has it do: each element put in with
 `autofocus`, by the parser or a script, is a candidate, and at a rendering
 step the first that can take the focus, a button or a link as much as a
-field, takes it. A disabled one is passed over. After that the document is
+field, takes it. A disabled one is passed over.
+A shadow host that delegates its focus is one by what in its shadow tree
+takes it, and is passed over where nothing does.
+After that the document is
 done with autofocus, and so it is where something had the focus first or
 its address names an element. An intercepted navigation that resets the
 focus gives it to the document's autofocus delegate as it stands then, the
@@ -5742,6 +5745,12 @@ they are light. The UA sheet's own rules for controls use the same system
 colours, so a field or a button the page styles builds on the colours its
 scheme gives. A field's text is `FieldText`, not the page's text colour, unless
 the page sets one, as Blink's sheet has it.
+
+**An attribute's value is folded in a selector only where HTML says so.**
+`[type=checkbox]` matches `type="CheckBox"` on an HTML element of an HTML
+document, as it does for some forty attributes HTML lists.
+A drawing's element, or one a script made in another namespace, matches only
+the value as it is written, in a sheet and in `matches()`.
 
 **A field's hint is drawn as its `::placeholder` says.** The `placeholder`
 of an `<input>` or a `<textarea>` is drawn by the field's widget while the
@@ -12081,6 +12090,9 @@ to is held at nought; an `opacity`'s may be a percentage, `calc(90%)` 0.9.
 A `clamp()`'s bound may be `none` (CSS Values 5): `clamp(none, A, B)` is
 `min(A, B)` and `clamp(A, B, none)` is `max(A, B)`, in a colour's channel as
 much as in a length.
+One with a percentage in it that layout has yet to work out reads back from
+`getComputedStyle` as a `clamp()`, and inside a `calc()` as the `max()` and the
+`min()` it is.
 `progress(A, B, C)` (CSS Values 5, 10.1) is a number, as specified and as
 computed: how far A is from B to C, three values of one type with no more than
 one dimension, held from 0 to 1 but where `no-clamp` before A says, and 0
@@ -13665,6 +13677,7 @@ nothing below it.
 In a vertical writing mode its children's margin boxes are its own block and inline sides', so a block-end or an inline-end margin past its end scrolls.
 An empty child whose margins collapse through it reaches where they, collapsed with those before it, end, as Chromium and Firefox count it: it sits past the margin before it, and its own margin box reached a margin past the end of the content (WebKit ends it where the flow does, so a negative margin after it takes it back).
 A box that does not scroll, `overflow: visible` or `clip`, has no in-flow bounds: its `scrollWidth` and `scrollHeight` are of its children's border boxes and what they hold, with no margin, no end padding and no grid track past them, as Chromium and WebKit have it, where Firefox adds its end padding.
+The end padding is past the in-flow bounds alone, in a vertical writing mode as much as across the page: a child whose negative margin ends inside its border box reaches by that box with no padding past it.
 A child with no area counts by its margin box as one with an area does, as the three engines count it: an empty `overflow: hidden` block with margins scrolls its container as far as they reach.
 What each child overflows with, its border box and all it holds, counts only where it reaches past the side of the scroll origin, on both axes, as Chromium and WebKit have it, where Firefox counts all of it: an absolute box wholly above the top of a container whose origin is at its top widens it no more than it deepens it.
 A child moved by a relative offset or by its `translate` has its margin box where the flow has it, and its border box where it is drawn, cut so.

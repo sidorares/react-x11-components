@@ -412,7 +412,12 @@ import {
   validSyntax,
 } from '../css/syntax.js';
 import { propertyRuleText, readPropertyRule } from '../css/property-rule.js';
-import { focusableElement, isInert, isTabbable } from '../focus.js';
+import {
+  focusableElement,
+  focusDelegateOf,
+  isInert,
+  isTabbable,
+} from '../focus.js';
 import { CONTROL_PSEUDOS, TREE_PSEUDOS } from '../control-state.js';
 import { serializeXml } from './xml.js';
 import { serializeHtml } from './serialize.js';
@@ -16944,7 +16949,10 @@ export class DomHost {
       'documentSize',
       function (op, a, b, c, d) {
         this.flush();
-        const size = this._handle.documentSize?.();
+        // the page's, or that of a frame's document of this realm's
+        const view = (a ? this._drawing(this._node(a)) : this._handle) as
+          { documentSize?(): { width: number; height: number } } | undefined;
+        const size = view?.documentSize?.();
         return size ? `${size.width},${size.height}` : '';
       },
     ],
@@ -27376,7 +27384,16 @@ export class DomHost {
           return 0;
         }
       }
-      if (!focusableElement(el) || isInert(el)) continue;
+      if (isInert(el)) continue;
+      // a host that delegates its focus stands for what in it takes it, and
+      // with nothing there to is passed over (HTML 6.6.5, "get the focusable
+      // area"): the focusing steps find it again from the host
+      if (shadowRootOf(el)?.delegatesFocus) {
+        const shown = (at: Element): boolean =>
+          !isInert(at) &&
+          (holder !== this.document || this._rendered(at) !== false);
+        if (!focusDelegateOf(el, shown)) continue;
+      } else if (!focusableElement(el)) continue;
       // and rendered (HTML 6.6.2, a focusable area): one in a closed dialog,
       // or under `display: none`, has no box, and is passed over for the
       // candidates after it. An `<area>` is drawn as its image is, and has

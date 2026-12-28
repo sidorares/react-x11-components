@@ -251,9 +251,19 @@ function sumText(value: { pct: number; px?: number }, scale: number): string {
  *  as CSS Values 4 serializes a computed one, each argument a sum or a
  *  comparison of its own: `min(20px, 10%)`. */
 function comparedText(
-  of: { max: boolean; args: Len[]; weights?: number[]; text?: string },
+  of: NonNullable<Exclude<Len, number | 'auto'>['of']>,
   scale: number,
 ): string {
+  const inner = of.clamp && of.args[1];
+  if (inner && typeof inner === 'object' && inner.of?.args.length === 2) {
+    const [value, most] = inner.of.args;
+    // its three, each as an argument of any comparison is
+    const three = comparedText(
+      { max: true, args: [of.args[0], value, most] },
+      scale,
+    );
+    return `clamp${three.slice('max'.length)}`;
+  }
   const args = of.args.map((arg) =>
     typeof arg === 'number'
       ? px(arg, scale)

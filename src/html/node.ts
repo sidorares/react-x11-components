@@ -376,6 +376,8 @@ import type {
 } from './css/style.js';
 import { passiveValue, storedAsWritten } from './css/passive-properties.js';
 import {
+  blockify,
+  holdsItems,
   drawnShadows,
   masked,
   INLINE_BEFORE_ABSOLUTE,
@@ -15707,6 +15709,9 @@ export class HtmlViewNode extends Node {
       // and one no rule styles has the style it would be made with all
       // the same, its element's inherited, as a browser answers for it
       const made = own ?? inherit(style, cascade.initial);
+      // an item of a flex or grid box is block-level with no rule to say so
+      // (CSS Display 3, 2.7), which `_computeStyle` makes of one with any
+      if (!own && holdsItems(style)) blockify(made, true);
       // whose `normal` computes to `none` (CSS Generated Content 3, 2)
       const read =
         made.content === 'normal'
@@ -15742,11 +15747,9 @@ export class HtmlViewNode extends Node {
     }
     if (pseudo === 'marker') return this._markerComputed(tree, element, style);
     // a text field's hint, what its rules make of it, a `::part()`'s among
-    // them, inheriting from the field (CSS Pseudo 4, 4.1)
-    if (
-      pseudo === 'placeholder' &&
-      (tagOf(element) === 'input' || tagOf(element) === 'textarea')
-    ) {
+    // them, inheriting from the field (CSS Pseudo 4, 4.1), and what its
+    // rules would make of any other element's, which has none
+    if (pseudo === 'placeholder') {
       const own = cascade.placeholderStyle(element, style);
       return cssomStyle(
         own ?? inherit(style, cascade.initial),
@@ -15754,15 +15757,13 @@ export class HtmlViewNode extends Node {
         null,
       );
     }
-    // a file input's button, which the widget is handed, and of anything
-    // else with none the element's own, as before
-    const button =
-      pseudo === 'file-selector-button' &&
-      tagOf(element) === 'input' &&
-      inputType(element) === 'file';
-    if (button) {
+    // a file input's button, which the widget is handed, or what the rules
+    // would make of any other element's; where there is neither, the
+    // element's own, as before
+    if (pseudo === 'file-selector-button') {
       const own = cascade.partStyle(element, style, pseudo);
-      return cssomStyle(own ?? style, this._scale, null);
+      const file = tagOf(element) === 'input' && inputType(element) === 'file';
+      if (own || file) return cssomStyle(own ?? style, this._scale, null);
     }
     // a customizable select's picker (CSS UI 4), of a select drawn as a
     // drop-down, as Chrome answers it: what its rules make of it,

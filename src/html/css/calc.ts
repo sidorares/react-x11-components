@@ -47,6 +47,9 @@ interface Compare {
   kind: 'compare';
   max: boolean;
   args: Term[];
+  /** Whether it is a `clamp()`, as `max(least, min(value, most))`, which
+   *  serializes as written (CSS Values 4, 10.12). */
+  clamp?: boolean;
 }
 
 type Term = Linear | Compare;
@@ -276,7 +279,12 @@ function toLen(term: Term, largest = LARGEST): Len | null {
       if (len === null) return null;
       args.push(len);
     }
-    return { pct: 0, of: { max: term.max, args } };
+    return {
+      pct: 0,
+      of: term.clamp
+        ? { max: term.max, args, clamp: true }
+        : { max: term.max, args },
+    };
   }
   if (!term.hasPct) return censor(term.px, largest);
   return { pct: censor(term.pct, largest), px: censor(term.px, largest) };
@@ -495,7 +503,12 @@ class Parser {
           ? args[1]
           : compare([args[1], args[2]], false);
         if (!upper || unbounded.has(0)) return upper;
-        return compare([args[0], upper], true);
+        const held = compare([args[0], upper], true);
+        return held?.kind === 'compare' &&
+          upper.kind === 'compare' &&
+          !unbounded.has(2)
+          ? { ...held, clamp: true }
+          : held;
       }
       case 'sin':
       case 'cos':
