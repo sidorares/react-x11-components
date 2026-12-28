@@ -393,8 +393,9 @@ export function breakOpportunities(
       }
     }
   }
-  // beside a quotation mark between East Asian characters: before an
-  // opening one and after a closing one (`QUOTED_EAST_ASIAN`)
+  // the places beside a quotation mark between East Asian characters are the
+  // breaker's (`QUOTED_EAST_ASIAN`), which keeps a stop after a closing one
+  // with it; `keep-all` and `nowrap` take them back
   QUOTED_EAST_ASIAN.lastIndex = 0;
   for (const quoted of text.matchAll(QUOTED_EAST_ASIAN)) {
     const quote = quoted.index + 1;
@@ -409,7 +410,7 @@ export function breakOpportunities(
       b.wordBreak === 'keep-all'
     ) {
       out.delete(at);
-    } else if (!out.has(at)) out.set(at, false);
+    }
   }
   // anywhere: between grapheme clusters
   graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });

@@ -191,12 +191,13 @@ test('a line breaks before an opening quote and after a closing one between East
     assert.deepEqual(places(text, [rule(text)]), [at, 3], text);
   }
   // and nowhere beside one with a letter on either side, before the
-  // punctuation that follows one, nor under keep-all
+  // punctuation that follows one, nor under keep-all or in nowrap text
   assert.deepEqual(places('中”X', [rule('中”X')]), [3]);
   assert.deepEqual(places('X“中', [rule('X“中')]), [3]);
   assert.deepEqual(places('中”、中', [rule('中”、中')]), [3, 4]);
   const kept = '中”中';
   assert.deepEqual(places(kept, [rule(kept, { wordBreak: 'keep-all' })]), [3]);
+  assert.deepEqual(places(kept, [rule(kept, { wraps: false })]), [3]);
 });
 
 test('a class that is moved is moved for every rule that reads it', () => {
