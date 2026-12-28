@@ -254,6 +254,8 @@ interface Shown {
   /** The other origin, named by a `<base>` of the page's. */
   base?: string;
   sandbox?: number;
+  /** Whether the document has no address at all. */
+  nowhere?: boolean;
   /** Whether no image says where its response came from. */
   unsaid?: boolean;
   /** A box the application draws over the page. */
@@ -363,7 +365,9 @@ async function pictures(
         source,
         partial: false,
         scripting: true,
-        baseUrl: `https://page.test/${secrets.text}`,
+        ...(!shownAs.nowhere && {
+          baseUrl: `https://page.test/${secrets.text}`,
+        }),
         onResource,
         visitedLinks: () => secrets.visited,
         canvasImage: (el: Element) =>
@@ -619,6 +623,21 @@ test(
     assert.deepStrictEqual(await leaks({ base: 'https://other.test/' }), []);
     const sandboxed = await leaks({ sandbox: SB_ORIGIN }, 'https://page.test');
     assert.deepStrictEqual(sandboxed, []);
+  },
+);
+
+test(
+  'a document with no address draws the images at relative addresses, its own, and none at an absolute one',
+  { skip: !FONTS },
+  async () => {
+    assert.deepStrictEqual(await leaks({ nowhere: true }), []);
+    const theirs = await pictures(SECRETS, undefined, { nowhere: true });
+    const own = await pictures(SECRETS, '.', { nowhere: true });
+    const blind = [...own]
+      .filter(([name]) => /^(?:image|drawing): /.test(name))
+      .filter(([name, picture]) => !difference(picture, theirs.get(name)!))
+      .map(([name]) => name);
+    assert.deepStrictEqual(blind, []);
   },
 );
 
