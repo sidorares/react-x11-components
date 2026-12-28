@@ -52,6 +52,7 @@ import type { ImageOutcome } from './parsed.js';
 import { connected as elementConnected } from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
 import {
+  PLAYING_AUDIO,
   isInputButton,
   isMathMLElement,
   modalBlockerOf,
@@ -59,6 +60,9 @@ import {
   classOf,
   drawableCanvasOf,
   isDrawable,
+  BASE_SELECTS,
+  isBaseDropDown,
+  isPickerOpen,
 } from './dom.js';
 import {
   readableOptions,
@@ -224,6 +228,7 @@ import {
   inputType,
   labeledControl,
   legendMovedIn,
+  optionElements,
   typedText,
 } from './form.js';
 import type { FieldSelection, SubmittedEntry } from './form.js';
@@ -579,6 +584,7 @@ import {
   scrollMoves,
   scrollInFrame,
   scrollOnPage,
+  scrollElementOf,
   scrollStateOf,
   turnedOnPage,
   setScrollOffsets,
@@ -821,6 +827,7 @@ import {
   fieldTextWidth,
   textAreaContent,
   textAreaIndexAt,
+  usedEntryLine,
 } from './controls.js';
 import {
   drawnFocusables,
@@ -831,6 +838,7 @@ import {
   isEditingHost,
   isInert,
   isPlace,
+  isSummaryOf,
   holds as holdsElement,
   isTabbable,
   precedes,
@@ -2182,6 +2190,10 @@ export class HtmlViewNode extends Node {
     // a `::backdrop`'s, which it has where its element is in the top layer
     if (pseudo === 'backdrop') {
       return this._backdropOf(tree, el)?.style ?? UNRENDERED;
+    }
+    // a customizable select's picker, which has one while it is open
+    if (pseudo === 'picker') {
+      return this._pickerBoxOf(tree, el)?.style ?? UNRENDERED;
     }
     // a `::marker`'s, which its item's box has where a rule gave it one;
     // one drawn in its item's style had no style of its own to start from
@@ -4754,7 +4766,7 @@ export class HtmlViewNode extends Node {
    * reads boxes (URL Fragment Text Directives, 3.5.1, which finds text in
    * content hidden until found). Null where there is none.
    */
-  textFragmentHidden(): Element | null {
+  textFragmentHidden(): AnyNode | null {
     const t = this._targetText;
     if (!t?.directives.length || t.ranges.every(Boolean)) return null;
     const wanted = t.directives
@@ -4762,14 +4774,36 @@ export class HtmlViewNode extends Node {
       .map((d) => foldQuery(d.start).trim())
       .filter(Boolean);
     if (!wanted.length) return null;
+    const holds = (node: AnyNode): boolean => {
+      const text = foldQuery(textContent(node));
+      return wanted.some((w) => text.includes(w));
+    };
     const found = findOne(
       (el) =>
-        (attr(el, 'hidden') ?? '').toLowerCase() === 'until-found' &&
-        wanted.some((w) => foldQuery(textContent(el)).includes(w)),
+        (attr(el, 'hidden') ?? '').toLowerCase() === 'until-found' && holds(el),
       this._source.document.children,
       true,
     );
-    return found ?? null;
+    if (found) return found;
+    // and what a closed `<details>` holds besides its summary, whose
+    // `::details-content` is hidden until found: the innermost one's child
+    // that has the text, which everything around is revealed for
+    let held: AnyNode | null = null;
+    const walk = (nodes: readonly AnyNode[]): void => {
+      for (const node of nodes) {
+        if (!isElement(node) || !holds(node)) continue;
+        if (tagOf(node) === 'details' && attr(node, 'open') === undefined) {
+          held =
+            node.children.find(
+              (child) =>
+                !(isElement(child) && isSummaryOf(child)) && holds(child),
+            ) ?? held;
+        }
+        walk(node.children);
+      }
+    };
+    walk(this._source.document.children);
+    return held;
   }
 
   /**
@@ -10803,7 +10837,14 @@ export class HtmlViewNode extends Node {
           y: rect.bare.y - rect.y,
           height: rect.bare.height,
         }
-      : { x: border + 6, y: border, height: rect.height - 2 * border };
+      : {
+          x: border + 6 + (rect.inset?.left ?? 0),
+          y: border + (rect.inset?.top ?? 0),
+          height:
+            rect.height -
+            2 * border -
+            (rect.inset ? rect.inset.top + rect.inset.bottom : 0),
+        };
     const x0 = inner.x;
     const y0 = inner.y;
     return [
@@ -10858,6 +10899,14 @@ export class HtmlViewNode extends Node {
             width: r.width / s,
             height: r.height / s,
             fontSize: r.fontSize / s,
+            ...(r.inset && {
+              inset: {
+                top: r.inset.top / s,
+                right: r.inset.right / s,
+                bottom: r.inset.bottom / s,
+                left: r.inset.left / s,
+              },
+            }),
             ...(r.clip && {
               clip: {
                 x: r.clip.x / s,
@@ -11682,6 +11731,9 @@ export class HtmlViewNode extends Node {
    * player at once where it has one, and when it is mounted where not.
    */
   setMediaState(element: Element, state: MediaState): void {
+    if (state.paused !== undefined && tagOf(element) === 'audio') {
+      this._audioPlays(element, !state.paused);
+    }
     this._mediaAsked.set(
       element,
       askMedia(this._mediaAsked.get(element), state),
@@ -11696,6 +11748,28 @@ export class HtmlViewNode extends Node {
       if (state.paused === false) this._sounding.add(element);
       if (this._sounding.has(element)) this._publishSounds();
     } else if (this._streams.get(element)?.audio) this._publishSounds();
+  }
+
+  /** An `<audio>`'s controls show whether it plays. */
+  private _audioPlays(element: Element, plays: boolean): void {
+    if (PLAYING_AUDIO.has(element) === plays) return;
+    if (plays) PLAYING_AUDIO.add(element);
+    else PLAYING_AUDIO.delete(element);
+    const box =
+      this._tree && this._firstBoxesOf(this._tree).get(element as Element);
+    if (!box || box.replaced !== 'audio') return;
+    this._dropSprites(box, true);
+    const ink = this._inkOf(box);
+    if (ink) this._repaintInk([ink]);
+  }
+
+  /** A press on the controls of a media element, or Space on them: played
+   *  where it is paused, and paused where it plays. */
+  togglePlayback(element: Element): void {
+    const paused =
+      this._mediaAsked.get(element)?.paused ??
+      attr(element, 'autoplay') === undefined;
+    this.setMediaState(element, { paused: !paused });
   }
 
   /**
@@ -11749,7 +11823,10 @@ export class HtmlViewNode extends Node {
     value = '',
   ): void {
     if (kind === 'error') this._resources.failMedia('audio', url);
-    if (kind === 'ended') this._sounding.delete(element);
+    if (kind === 'ended') {
+      this._sounding.delete(element);
+      this._audioPlays(element, false);
+    }
     this._props().onMediaEvent?.(
       element,
       this._resources.keyOf(url),
@@ -11838,8 +11915,9 @@ export class HtmlViewNode extends Node {
       }
     }
     // a `::marker`'s is drawn in its item's box, which no frame restyles
-    // in place: built again, as a frame of it is (`_animationReach`)
-    if (touched.includes('marker')) {
+    // in place: built again, as a frame of it is (`_animationReach`), and so
+    // is a part of a customizable select
+    if (touched.some(builtWithItsElement)) {
       this._invalidate(
         Stale.Boxes,
         new Set([element]),
@@ -11906,7 +11984,7 @@ export class HtmlViewNode extends Node {
     return this._atNow(element, () =>
       cascade.styleFor(
         element,
-        slotStyleAbove(cascade, element, parentStyle),
+        slotStyleAbove(cascade, element, parentStyle, this._drawnPicker),
         tree.styles.get(element)?.inFlex ?? false,
       ),
     );
@@ -14480,14 +14558,16 @@ export class HtmlViewNode extends Node {
       box;
       box = box.parent
     ) {
-      if (box.el) return null;
+      // a text names the element it is of, and is no box of its own
+      if (box.el && box.kind !== 'text') return null;
       const pseudo = box.pseudo;
       if (
         pseudo !== 'before' &&
         pseudo !== 'after' &&
         pseudo !== 'scroll-marker' &&
         pseudo !== 'scroll-button' &&
-        pseudo !== 'picker'
+        pseudo !== 'picker' &&
+        pseudo !== 'default-summary'
       ) {
         continue;
       }
@@ -15624,11 +15704,21 @@ export class HtmlViewNode extends Node {
     }
     const own = (box && this._placedStyle(box)) ?? style;
     const parent = flatParentOf(element);
-    const read = cascade.styleAsRead(
+    let read = cascade.styleAsRead(
       element,
       own,
       (parent && this._styleOf(parent)) ?? tree.root.style,
     );
+    // a text field's used line height, which a page reads, is no less than
+    // `normal` makes it (HTML 15.5.1)
+    if (!computed && read.lineHeight !== 'normal') {
+      const line = usedEntryLine(element, read, this._layoutFonts());
+      if (line !== null) {
+        read = copyStyle(read);
+        read.lineHeight = line;
+        read.lineHeightIsLength = true;
+      }
+    }
     if (!box) {
       const out = cssomStyle(
         read,
@@ -16458,7 +16548,7 @@ export class HtmlViewNode extends Node {
       for (let i = chain.length - 1; i >= 0; i -= 1) {
         at = cascade.styleFor(
           chain[i],
-          slotStyleAbove(cascade, chain[i], at),
+          slotStyleAbove(cascade, chain[i], at, this._drawnPicker),
           false,
         );
         unboxed.set(chain[i], at);
@@ -16512,7 +16602,7 @@ export class HtmlViewNode extends Node {
       const inFlex = tree.styles.get(chain[i])?.inFlex ?? false;
       style = cascade.styleFor(
         chain[i],
-        slotStyleAbove(cascade, chain[i], style),
+        slotStyleAbove(cascade, chain[i], style, this._drawnPicker),
         inFlex,
       );
     }
@@ -18450,7 +18540,7 @@ export class HtmlViewNode extends Node {
       if (parentMoved || flipped(el)) {
         const made = cascade.styleFor(
           el,
-          slotStyleAbove(cascade, el, parentStyle),
+          slotStyleAbove(cascade, el, parentStyle, this._drawnPicker),
           kept.inFlex,
         );
         const diff = hoverChange(kept.style, made, lengths);
@@ -18744,6 +18834,22 @@ export class HtmlViewNode extends Node {
       } else if (box.pseudo) {
         // a first letter, styled from the box its letter is in
         if (above) return false;
+        // a part of a customizable select, which its own rules and
+        // animations style: another style of it is a build's to draw
+        const part = box.pseudo;
+        const from = GENERATED_FROM.get(box);
+        if (
+          from &&
+          (part === 'checkmark' ||
+            part === 'picker-icon' ||
+            part === 'picker') &&
+          reach.has(from)
+        ) {
+          const inherits = fresh.get(from);
+          if (!inherits) return false;
+          const made = cascade.selectPartStyleFor(from, part, inherits);
+          if (!made || hoverChange(box.style, made) !== null) return false;
+        }
       } else if (box.el) {
         const el = box.el;
         style = changed.get(el);
@@ -21819,7 +21925,7 @@ export class HtmlViewNode extends Node {
         continue;
       }
       if (!notDue && !this._timeline.due(element)) continue;
-      if (targets.includes('marker')) markers.add(element);
+      if (targets.some(builtWithItsElement)) markers.add(element);
       // one whose ink is out of the viewport and that hands nothing on
       // changes nothing anyone sees: a hero scrolled past is restyled
       // again when a scroll brings it back (`restyleScrolled`). Out, and
@@ -24374,6 +24480,22 @@ export class HtmlViewNode extends Node {
           STYLE_ONLY_ATTRIBUTE.test(name) ||
           defaultValueOnly(el, name));
       if (!quiet) scope.always.add(el);
+      // a `<source>`'s size is the image's of its `<picture>`
+      // (`Cascade.dimensionSource`)
+      if (
+        (name === 'width' || name === 'height') &&
+        tagOf(el) === 'source' &&
+        el.parent &&
+        isElement(el.parent) &&
+        tagOf(el.parent) === 'picture'
+      ) {
+        for (const img of (el.parent as Element).children) {
+          if (!isElement(img) || tagOf(img) !== 'img') continue;
+          scope.own.add(img);
+          scope.always.add(img);
+          scope.boxes = true;
+        }
+      }
       if (!quiet) bits |= CHANGES_SELF | CHANGES_BELOW;
       else if (name === 'style') bits |= CHANGES_SELF;
       if (!bits && !anchors) return true;
@@ -24870,7 +24992,7 @@ export class HtmlViewNode extends Node {
       if (!parentStyle) return true;
       const made = cascade.styleFor(
         el,
-        slotStyleAbove(cascade, el, parentStyle),
+        slotStyleAbove(cascade, el, parentStyle, this._drawnPicker),
         had.inFlex,
       );
       if (hoverChange(had.style, made) !== null) return true;
@@ -25926,13 +26048,25 @@ export class HtmlViewNode extends Node {
    */
   scrollableRegion(element: Element): boolean {
     this._prepare(this._width);
+    // and a dialog that shows, open or as a popover, which every engine's
+    // `focus()` takes, `tabindex` or not
+    if (tagOf(element) === 'dialog' && !!this._ownBoxOf(this._tree!, element)) {
+      return true;
+    }
     const box = this._scrollerOf(element);
     if (!box) return false;
     const user = (axis: 'x' | 'y') => {
       const v = axis === 'x' ? box.style.overflowX : box.style.overflowY;
       return (v === 'auto' || v === 'scroll') && scrollsAlong(box.style, axis);
     };
-    return user('x') || user('y');
+    if (!user('x') && !user('y')) return false;
+    // and only one with somewhere to go, as every engine has it: a popover
+    // is `overflow: auto`, and one that holds little takes no focus
+    const st = scrollStateOf(box);
+    return (
+      (user('x') && maxScroll(st, 'x') > 0) ||
+      (user('y') && maxScroll(st, 'y') > 0)
+    );
   }
 
   /**
@@ -26695,6 +26829,9 @@ export class HtmlViewNode extends Node {
     element: Element,
     pseudo: string,
     name: string,
+    /** Its `animation-timing-function` as last read, for one no style of
+     *  the tree's says it of: taken away, or skipped. */
+    lastEasing = 'ease',
   ):
     | {
         offset: number | { rangeName: string; pct: number };
@@ -26721,7 +26858,7 @@ export class HtmlViewNode extends Node {
       place,
       progress,
       easing: animationEasing,
-    } = this._timelineOffsetsOf(element, pseudo, name);
+    } = this._timelineOffsetsOf(element, pseudo, name, lastEasing);
     const frames: Frame[] = [];
     const placed: Frame[] = [];
     // placed in the iteration: not nowhere (null), nor unresolved (NaN)
@@ -26895,13 +27032,14 @@ export class HtmlViewNode extends Node {
     element: Element,
     pseudo: string,
     name: string,
+    lastEasing: string,
   ): {
     place: ((range: { name: string; pct: number }) => number) | null;
     /** Whether its timeline is progress-based, active or not. */
     progress: boolean;
     easing: string;
   } {
-    const none = { place: null, progress: false, easing: 'ease' };
+    const none = { place: null, progress: false, easing: lastEasing };
     const tree = this._tree;
     if (!tree) return none;
     const a = this._timeline
@@ -27350,6 +27488,15 @@ export class HtmlViewNode extends Node {
     if (!tree) return [];
     const order = new Map<object, number>();
     for (const el of tree.styles.keys()) order.set(el, order.size);
+    // what `content-visibility` skips has no style of the tree's, and its
+    // transitions go on (CSS Containment 2, 4.1): after what skips it
+    const placeOf = (el: Element): number | undefined => {
+      const at = order.get(el);
+      if (at !== undefined || !inSkipped(tree, el)) return at;
+      let up = flatParentOf(el);
+      while (up && !order.has(up)) up = flatParentOf(up as Element);
+      return up ? order.get(up)! + 0.5 : undefined;
+    };
     const PSEUDO_ORDER = ['', 'marker', 'before', 'backdrop', 'after'];
     const within = (el: Element): boolean => {
       if (!element || el === element) return true;
@@ -27366,13 +27513,13 @@ export class HtmlViewNode extends Node {
       .cssTransitions()
       .filter(
         (t) =>
-          order.has(t.el) &&
+          placeOf(t.el as Element) !== undefined &&
           PSEUDO_ORDER.includes(t.pseudo) &&
           within(t.el as Element),
       )
       .sort(
         (x, y) =>
-          order.get(x.el)! - order.get(y.el)! ||
+          placeOf(x.el as Element)! - placeOf(y.el as Element)! ||
           PSEUDO_ORDER.indexOf(x.pseudo) - PSEUDO_ORDER.indexOf(y.pseudo) ||
           x.run.generation - y.run.generation ||
           (x.run.property < y.run.property ? -1 : 1),
@@ -28762,7 +28909,7 @@ export class HtmlViewNode extends Node {
     if (!at || !tree || (!dx && !dy)) return null;
     const local = this._toDocument(at.x, at.y);
     for (let el = this._drawnAt(at.x, at.y); el; el = flatParentOf(el)) {
-      const box = this._scrollerOf(el);
+      const box = this._scrollerOf(el) ?? this._pickerOf(el);
       if (!box) continue;
       // the point inside its scrollport: an element positioned out of a
       // scroll container is no part of what it scrolls
@@ -28834,6 +28981,44 @@ export class HtmlViewNode extends Node {
     return offset;
   }
 
+  /** An open customizable drop-down's picker, where it scrolls. */
+  private _pickerOf(select: Element): Box | null {
+    const tree = this._tree;
+    if (!tree || !isPickerOpen(select) || !isBaseDropDown(select)) return null;
+    const box = this._pickerBoxOf(tree, select);
+    return box && isScroller(box) ? box : null;
+  }
+
+  /** The style a customizable select's picker is drawn in. */
+  private _drawnPicker = (select: Element): ComputedStyle | null =>
+    (this._tree && this._pickerBoxOf(this._tree, select)?.style) ?? null;
+
+  /** A customizable select's picker in a tree, scrolling or not. */
+  private _pickerBoxOf(tree: BoxTree, select: Element): Box | null {
+    return (
+      this._firstBoxesOf(tree)
+        .get(select)
+        ?.children.find((child) => child.pseudo === 'picker') ?? null
+    );
+  }
+
+  /** An option of an open picker brought into what the picker shows, as the
+   *  keys walk it there, and the picker's options are its to scroll. */
+  showOption(select: Element, option: Element): void {
+    this._prepare(this._width);
+    const picker = this._pickerOf(select);
+    const box = this._tree && this._firstBoxesOf(this._tree).get(option);
+    if (!picker || !box) return;
+    const state = scrollStateOf(picker);
+    const top = picker.y + picker.borderTop;
+    const over = box.y - top;
+    const under = box.y + box.height - (top + state.clientHeight);
+    const by = over < 0 ? over : under > 0 ? Math.min(under, over) : 0;
+    if (!by) return;
+    const s = this._scale;
+    this._scrollBox(picker, state.x / s, (state.y + by) / s);
+  }
+
   private _scrollerOf(element: Element): Box | null {
     const tree = this._tree;
     if (!tree) return null;
@@ -28870,7 +29055,7 @@ export class HtmlViewNode extends Node {
       }
       if (is.x || is.y) this._scrollOffsets.set(el, is);
       else this._scrollOffsets.delete(el);
-      this._props().onElementScroll?.(el);
+      if (box.el) this._props().onElementScroll?.(el);
     }
   }
 
@@ -28879,7 +29064,6 @@ export class HtmlViewNode extends Node {
   private _clampScrolls(boxes: ReadonlySet<Box>): void {
     const s = this._scale;
     for (const box of boxes) {
-      if (!box.el) continue;
       const state = scrollStateOf(box);
       if (
         state.x <= maxScroll(state, 'x') &&
@@ -28902,7 +29086,8 @@ export class HtmlViewNode extends Node {
     this._scrollBumps += 1;
     // a scroll that is no layout's is the user's or a script's, which a
     // container's initial target no longer moves
-    if (!this._layoutScrolling && box.el) this._scrolledBy.add(box.el);
+    const el = scrollElementOf(box)!;
+    if (!this._layoutScrolling) this._scrolledBy.add(el);
     const s = this._scale;
     const was = scrollStateOf(box);
     // what is anchored to something it scrolls moves with it, and may be
@@ -28933,7 +29118,6 @@ export class HtmlViewNode extends Node {
       x: (to.x - was.originX) / s,
       y: (to.y - was.originY) / s,
     };
-    const el = box.el!;
     if (offset.x || offset.y) this._scrollOffsets.set(el, offset);
     else this._scrollOffsets.delete(el);
     if (to.x === was.x && to.y === was.y) return offset;
@@ -28989,7 +29173,7 @@ export class HtmlViewNode extends Node {
     this._noteScrollMarkers();
     // and where an animation that runs on its scroll is
     this._restyleScrolled();
-    this._props().onElementScroll?.(el);
+    if (box.el) this._props().onElementScroll?.(el);
     return offset;
   }
 
@@ -29135,7 +29319,8 @@ export class HtmlViewNode extends Node {
    *  is what a page hears pressed there and `elementFromPoint` answers, as
    *  in every engine; null on one of the viewport's. */
   scrollBarOwnerAt(x: number, y: number): Element | null {
-    return this._barAt(x, y)?.box?.el ?? null;
+    const box = this._barAt(x, y)?.box;
+    return box ? (box.el ?? GENERATED_FROM.get(box) ?? null) : null;
   }
 
   /** Whether a bar's thumb is being dragged: the release that ends it is
@@ -33769,6 +33954,10 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.follow?.x !== q.follow?.x ||
       p.follow?.y !== q.follow?.y ||
       p.range?.key !== q.range?.key ||
+      p.inset?.top !== q.inset?.top ||
+      p.inset?.right !== q.inset?.right ||
+      p.inset?.bottom !== q.inset?.bottom ||
+      p.inset?.left !== q.inset?.left ||
       p.switchFlow !== q.switchFlow ||
       !sameClip(p.clip, q.clip) ||
       !sameBare(p.bare, q.bare) ||
@@ -36415,6 +36604,25 @@ function bodiesMovedIn(change: HtmlChange): Element[] {
   );
 }
 
+/** The customizable selects whose options' selectedness a change may move
+ *  (`:-rx-option-selected`): one marked, disabled, put in or taken out. */
+function selectsMoved(changes: readonly HtmlChange[]): Set<Element> {
+  const out = new Set<Element>();
+  for (const change of changes) {
+    let at: ParentNode | null = null;
+    if (change.type === 'attributes') {
+      const name = change.attributeName;
+      if (name === 'selected' || name === 'disabled') at = change.target;
+    } else if (change.type === 'childList') at = change.target;
+    for (; at && isElement(at); at = at.parent) {
+      if (at.name !== 'select') continue;
+      if (BASE_SELECTS.has(at)) out.add(at);
+      break;
+    }
+  }
+  return out;
+}
+
 /**
  * What a list of changes changed that no record says, as records of the
  * attributes nothing has that `:valid` and its kin and `:dir()` read: an
@@ -36443,6 +36651,11 @@ function derivedChanges(
     // read of the `style` alone, which restyles the body and no more
     for (const body of bodiesMovedIn(change))
       disabled.push(told(body, 'style'));
+  }
+  for (const select of selectsMoved(changes)) {
+    for (const option of optionElements(select)) {
+      disabled.push(told(option, '-rx-option'));
+    }
   }
   if (!controls && !direction) return disabled;
   const reached = new Set<Element>();
@@ -40002,6 +40215,18 @@ function svgInterpolates(
   return mid !== from && mid !== to;
 }
 
+/** Whether a pseudo-element's animations are drawn by building its element
+ *  again: a `::marker`, which is no box, and a customizable select's parts,
+ *  whose styles no restyle in place works out. */
+function builtWithItsElement(pseudo: string): boolean {
+  return (
+    pseudo === 'marker' ||
+    pseudo === 'checkmark' ||
+    pseudo === 'picker-icon' ||
+    pseudo === 'picker'
+  );
+}
+
 /**
  * The style an element with no box inherits from its parent's: the slot of
  * the user agent's shadow tree it is in, where its parent is an HTML
@@ -40018,11 +40243,30 @@ function slotStyleAbove(
   cascade: Cascade,
   element: Element,
   parentStyle: ComputedStyle,
+  /** The style the select's picker is drawn in, null where it is not. */
+  drawnPicker: (select: Element) => ComputedStyle | null,
 ): ComputedStyle {
   const parent = flatParentOf(element);
   if (!parent || isForeign(parent)) return parentStyle;
   const tag = tagOf(parent);
-  if (tag === 'select') return cascade.selectSlotStyle(parentStyle);
+  if (tag === 'select') {
+    // all a customizable drop-down holds but its button is in its picker
+    if (
+      isBaseDropDown(parent) &&
+      !(
+        tagOf(element) === 'button' &&
+        parent.children.find(isElement) === element
+      )
+    ) {
+      // as it is drawn, where it is: worked out again between two builds,
+      // its transitions would start again from where they are
+      const picker =
+        drawnPicker(parent) ??
+        cascade.selectPartStyleFor(parent, 'picker', parentStyle);
+      if (picker) return picker;
+    }
+    return cascade.selectSlotStyle(parentStyle);
+  }
   if (tag !== 'details') return parentStyle;
   for (const child of parent.children) {
     if (isElement(child) && tagOf(child) === 'summary') {

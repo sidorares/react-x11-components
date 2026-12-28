@@ -13263,6 +13263,12 @@ function anchorAxesOf(box: Box, containing: Box): AnchorAxes {
   // back what the one around it turned does not
   const turns = nearest ? quarterTurnsOf(box) : 0;
   const frame = turns ? nearest : null;
+  // the initial containing block and the viewport are in the principal
+  // writing mode (CSS Writing Modes 4, 8): a picker in a vertical page went
+  // below its button, where its block end is beside it
+  const around = containing.parent
+    ? containing.style
+    : principalStyle(containing);
   return {
     frame,
     mode: !frame
@@ -13273,8 +13279,8 @@ function anchorAxesOf(box: Box, containing: Box): AnchorAxes {
           ? 'vertical-rl'
           : 'sideways-lr',
     cb: {
-      mode: containing.style.writingMode,
-      rtl: containing.style.direction === 'rtl',
+      mode: around.writingMode,
+      rtl: around.direction === 'rtl',
     },
     own: {
       mode: box.style.writingMode,

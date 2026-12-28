@@ -363,14 +363,16 @@ export function useDocumentDrag(options: DocumentDragOptions): {
     onDragStart: (ev: CoreDragEvent) => {
       const { pressed, pressPoint, view, baseUrl, embedded, onDomEvent } =
         latest.current;
+      // one that started in a frame is that document's, whose root said
+      // whether it goes on: the event bubbles to this one, and turned down
+      // here no drag of a frame's ever began
+      if (embedded.contains(ev.target as DrawnNode)) return;
       // what a drag starts from is what is under the press as it starts, as
       // a browser asks again: a page's `mousedown` may have moved what was
       // pressed out of what it was in
       const point = pressPoint();
       const now = point ? view.current?.elementAtPoint(point.x, point.y) : null;
-      const el = embedded.contains(ev.target as DrawnNode)
-        ? null
-        : draggableFrom(now ?? pressed());
+      const el = draggableFrom(now ?? pressed());
       if (!el || !onDomEvent) {
         // the gesture goes on as ordinary mouse events: a selection, a drag
         // of a page's own
@@ -416,9 +418,13 @@ export function useDocumentDrag(options: DocumentDragOptions): {
       if (el) fire('dragend', el, ev, { ...drag, dropEffect }, ev);
     },
     onDragOver: (ev: CoreDragEvent) => {
-      if (latest.current.embedded.contains(ev.target as DrawnNode)) return;
       const drag = ev.source === 'internal' ? active : offered(ev.types);
       if (!drag) return;
+      // over a frame, it is that document's, and has left this one
+      if (latest.current.embedded.contains(ev.target as DrawnNode)) {
+        left(drag);
+        return;
+      }
       const yes = over(ev, ev.target as DrawnNode, drag, ev);
       if (!yes) ev.reject();
       else ev.accept(effect.current);

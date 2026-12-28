@@ -43,6 +43,7 @@ import {
   metric,
   mountBetweenFrames,
   render,
+  pressButton,
   view,
 } from './harness.js';
 import type { LaidBox } from './harness.js';
@@ -431,8 +432,7 @@ metric(
       '<form id="f" action="/s"><input id="t" name="t" type="hidden">' +
         '<input id="r" name="r" required><input id="go" type="submit"></form>',
     );
-    const go = screen.getByRole('button') as DrawnNode;
-    await userEvent.click(go);
+    await pressButton();
     assert.deepStrictEqual(
       doc.told(['submit']),
       [],
@@ -447,7 +447,7 @@ metric(
       }
       return false;
     };
-    await userEvent.click(go);
+    await pressButton();
     assert.deepStrictEqual(doc.told(['click', 'submit']).slice(-2), [
       'click:go',
       'submit:f',
@@ -457,7 +457,7 @@ metric(
       ['https://example.test/s?t=filled&r=x'],
     );
     doc.state.cancel = (e) => e.type === 'submit';
-    await userEvent.click(go);
+    await pressButton();
     assert.strictEqual(
       doc.submitted.length,
       1,

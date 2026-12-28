@@ -33,6 +33,7 @@ import {
   treeOf,
   view,
 } from './harness.js';
+import { setModal } from '../../src/html/dom.js';
 import type { PaintOp, Region } from './harness.js';
 import type { DocumentRun, FontsLike } from '../../src/html/layout/inline.js';
 import {
@@ -3978,6 +3979,49 @@ test("a modal dialog in a vertical root element's frame keeps the page's axes, c
   }
 });
 
+test('a vertical modal dialog in a vertical page is drawn, with its lines down it, as one in a horizontal page is', async () => {
+  // WPT's select-appearance-writing-mode-vertical-rl: a box in the top layer
+  // had no frame of its own in a vertical page, or counted the page's turn
+  // with its own, and nothing of it but its upright characters was drawn
+  const shots: string[] = [];
+  for (const page of ['vertical-rl', 'horizontal-tb']) {
+    const { node, result } = await render(
+      `<html style="writing-mode:${page}"><body style="margin:0;height:200px">` +
+        '<dialog id="d" style="writing-mode:vertical-rl;outline:none;' +
+        'margin:0;inset:10px auto auto 20px;border:2px solid #00f;' +
+        'padding:0;color:#f00">' +
+        '<p id="p" style="margin:0">a line of the dialog</p></dialog></body>' +
+        '</html>',
+    );
+    const el = view(node) as unknown as HtmlViewNode;
+    const dialog = findById(el.document, 'd')! as never as Parameters<
+      typeof setModal
+    >[0];
+    setModal(dialog, true);
+    dialog.attribs.open = '';
+    await act(async () => el.touchDocument());
+    await act();
+    const rect = el.elementRect(dialog)!;
+    assert.ok(rect.height > 2 * rect.width, JSON.stringify(rect));
+    const px = await pixelsIn(result.ctx, {
+      x: Math.round(rect.x),
+      y: Math.round(rect.y),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+    });
+    let blue = 0;
+    let red = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      if (px[i + 2] > 200 && px[i] < 60) blue += 1;
+      if (px[i] > 200 && px[i + 2] < 60) red += 1;
+    }
+    assert.ok(blue > 100 && red > 10, `${page}: ${blue} blue, ${red} red`);
+    shots.push(Buffer.from(px).toString('base64'));
+    result.unmount();
+  }
+  assert.ok(shots[0] === shots[1], 'whichever way the page runs');
+});
+
 test('a modal dialog and its backdrop make a vertical page no wider than its viewport, in a tall one', async () => {
   // WPT's dialog centering: the backdrop, read in the frame's axes, was as
   // wide as the viewport is tall, and a vertical-rl page scrolled by the rest
@@ -4038,4 +4082,47 @@ test("a vertical box's min-height: min-content is what its frame holds at its na
       'console.log("R " + h("f") + " " + h("d"));</script>',
   );
   assert.strictEqual(await p.until('R'), '100px 100px');
+});
+
+test("a popover's position-area in a vertical page is read in the page's writing mode: its block end is beside its button", async () => {
+  // the viewport is in the principal writing mode (CSS Writing Modes 4, 8;
+  // WPT's select-appearance-writing-mode-vertical-rl)
+  for (const [mode, left] of [
+    ['vertical-rl', 130],
+    ['vertical-lr', 30],
+  ] as const) {
+    const p = await scriptedPage(
+      `<style>html{writing-mode:${mode}}#b{width:30px;height:60px;` +
+        'padding:0;border:0}#q{border:0;margin:0;padding:0;width:40px;' +
+        'height:20px;inset:auto;position-area:block-end span-inline-end}' +
+        '</style><button id=b></button><div id=q popover=auto></div><script>' +
+        'q.showPopover({source: b});requestAnimationFrame(() => {' +
+        'const r = q.getBoundingClientRect();' +
+        'console.log("R " + [r.x, r.y].join(" ")); });</script>',
+    );
+    assert.strictEqual(await p.until('R'), `${left} 0`, mode);
+    p.result.unmount();
+  }
+});
+test('a fixed popover in a vertical page in a scroll pane is seen, its anchor being on the page the pane shows', async () => {
+  // `position-visibility: anchors-visible` compared the button, laid out in
+  // the page's frame, with the pane's viewport as though it were on the page
+  // (WPT's select-appearance-writing-mode-vertical-rl)
+  const { el, result } = await renderScrolled(
+    '<!doctype html><html style="writing-mode:vertical-rl">' +
+      '<body style="margin:0"><button style="anchor-name:--b;padding:0;' +
+      'border:0;width:30px;height:60px"></button><div id="q" style="' +
+      'position:fixed;position-anchor:--b;position-area:block-end ' +
+      'span-inline-end;width:40px;height:20px;background:#f00"></div>' +
+      '</body></html>',
+    200,
+    400,
+  );
+  const { x, y } = el.elementRect(
+    findById(el.document, 'q') as never as Parameters<typeof el.elementRect>[0],
+  )!;
+  assert.deepStrictEqual([x, y], [330, 0]);
+  const at = (x: number) =>
+    pixelsIn(result.ctx, { x, y: 10, width: 1, height: 1 });
+  assert.deepStrictEqual([...(await at(350))], [255, 0, 0, 255]);
 });

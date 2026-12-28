@@ -456,20 +456,7 @@ export function scrollLiftOf(
     return null;
   }
   const which = box.pseudo;
-  if (
-    which === 'first-letter' ||
-    which === 'backdrop' ||
-    which === 'scroll-marker' ||
-    which === 'scroll-marker-group' ||
-    which === 'scroll-button' ||
-    which === 'details-content' ||
-    which === 'view-transition' ||
-    which === 'checkmark' ||
-    which === 'picker-icon' ||
-    which === 'picker'
-  ) {
-    return null;
-  }
+  if (which !== null && which !== 'before' && which !== 'after') return null;
   const pseudo: Pseudo = which ?? '';
   const el = pseudo ? GENERATED_FROM.get(box) : box.el;
   if (!el) return null;
@@ -566,20 +553,7 @@ function scrollDraws(
  */
 export function overLiftOf(host: SpriteHost, box: Box): Lift | null {
   const which = box.pseudo;
-  if (
-    which === 'first-letter' ||
-    which === 'backdrop' ||
-    which === 'scroll-marker' ||
-    which === 'scroll-marker-group' ||
-    which === 'scroll-button' ||
-    which === 'details-content' ||
-    which === 'view-transition' ||
-    which === 'checkmark' ||
-    which === 'picker-icon' ||
-    which === 'picker'
-  ) {
-    return null;
-  }
+  if (which !== null && which !== 'before' && which !== 'after') return null;
   const pseudo: Pseudo = which ?? '';
   const el = pseudo ? GENERATED_FROM.get(box) : box.el;
   if (!el) return null;

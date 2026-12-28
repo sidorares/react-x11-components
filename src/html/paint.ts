@@ -273,6 +273,7 @@ import {
   topLayerOrder,
   treeGeneration,
   drawableCanvasOf,
+  PLAYING_AUDIO,
 } from './dom.js';
 import {
   CLIPPED_TEXT,
@@ -8853,6 +8854,7 @@ function paintContent(
     else if (box.replaced === 'gauge' && box.style.styledControl) {
       paintGauge(ctx, box, options);
     } else if (box.replaced === 'color') paintColorWell(ctx, box, options);
+    else if (box.replaced === 'audio') paintAudioBar(ctx, box, options);
     // a canvas the host has a picture of, drawn as an image is
     else if (box.replaced === 'frame' && options.imageFor(box)) {
       paintImage(ctx, box, options);
@@ -22956,6 +22958,51 @@ function paintColorWell(
         .join(', ')}, ${rgba[3]})`
     : value;
   ctx.fillRect(x + edge, y + edge, w - 2 * edge, h - 2 * edge);
+}
+
+/**
+ * An `<audio controls>`: a pill the size of its content box with a button
+ * that says what a press does, and the line its time runs along.
+ */
+function paintAudioBar(
+  ctx: PaintContext,
+  box: Box,
+  options: PaintOptions,
+): void {
+  if (!ctx.beginPath || !ctx.moveTo || !ctx.lineTo || !ctx.fill) return;
+  const unit = box.style.effectiveZoom * (options.scale ?? 1);
+  const x = Math.round(box.contentX + options.originX);
+  const y = Math.round(box.contentY + options.originY);
+  const w = Math.round(box.contentWidth);
+  const h = Math.round(box.contentHeight);
+  if (w <= 0 || h <= 0) return;
+  const dark = box.style.colorScheme === 'dark';
+  ctx.fillStyle = dark ? '#292a2d' : '#f1f3f4';
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x, y, w, h, [Math.min(w, h) / 2]);
+  else ctx.rect!(x, y, w, h);
+  ctx.fill();
+  ctx.fillStyle = dark ? '#e8eaed' : '#202124';
+  const size = Math.round(Math.min(14 * unit, h * 0.6));
+  const left = x + Math.round(Math.min(22 * unit, w * 0.2));
+  const top = y + Math.round((h - size) / 2);
+  if (PLAYING_AUDIO.has(box.el!)) {
+    const bar = Math.max(1, Math.round(size / 3));
+    ctx.fillRect(left, top, bar, size);
+    ctx.fillRect(left + size - bar, top, bar, size);
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(left, top);
+    ctx.lineTo(left + size * 0.85, top + size / 2);
+    ctx.lineTo(left, top + size);
+    ctx.fill();
+  }
+  const from = left + size + Math.round(16 * unit);
+  const to = x + w - Math.round(24 * unit);
+  if (to <= from) return;
+  const line = Math.max(1, Math.round(4 * unit));
+  ctx.fillStyle = dark ? '#5f6368' : '#c4c7c9';
+  ctx.fillRect(from, y + Math.round((h - line) / 2), to - from, line);
 }
 
 /** Where Blink's meter gradients change colour, top to bottom. */

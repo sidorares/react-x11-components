@@ -156,6 +156,11 @@ const COLOURS: Record<string, string> = {
   rule: '<hr>',
   group: '<fieldset><legend>l</legend>f</fieldset>',
   'push button': '<button>push</button>',
+  'audio controls': '<audio controls></audio>',
+  'a drawn select':
+    '<style>.bs,.bs::picker(select){appearance:base-select}</style><select class="bs"><option>one</select>',
+  'an input button':
+    '<input type="button" value="go" style="border:1px solid ButtonBorder">',
   disclosure: '<details open><summary>s</summary>d</details>',
   mark: '<mark>m</mark>',
   bars: '<div style="width:40px;height:30px;overflow:scroll"><p style="height:90px;width:90px">s</p></div>',
