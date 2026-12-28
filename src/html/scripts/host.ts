@@ -23261,8 +23261,20 @@ export class DomHost {
     if (frame.name !== 'iframe' && frame.name !== 'frame') return false;
     if ('srcdoc' in frame.attribs || !this.windows) return false;
     const doc = this._frames.get(frame);
-    if (!doc || !this._s.realms.has(doc)) return false;
+    if (!doc) return false;
     const to = this._frameSrc(frame);
+    // the initial `about:blank` too, which it stays: what the frame goes to
+    // next still takes its entry's place (WPT's iframe-src-204-fragment)
+    if (
+      this._initialBlank.has(doc) &&
+      to?.startsWith('about:blank#') &&
+      /^about:blank(?:#|$)/.test(this._frameAt.get(frame) ?? 'about:blank')
+    ) {
+      this._frameAt.set(frame, to);
+      this._s.framesChanged();
+      return true;
+    }
+    if (!this._s.realms.has(doc)) return false;
     const at = this._realmOf(doc)?.url;
     if (!to?.includes('#') || at?.split('#')[0] !== to.split('#')[0]) {
       return false;
