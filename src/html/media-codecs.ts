@@ -37,10 +37,18 @@
 // thread, where the codecs' thread would only cost a copy. Where the platform
 // has no H.264, nothing makes one, and an H.264 track is muted, as a VP8 one
 // is with no libav.js.
+//
+// AV1 is another build of libav.js, `av1-opus`, over libaom, and an optional
+// peer of its own: 32 megabytes that only a page's WebCodecs codecs of AV1
+// ask for. Each build is loaded the first time one of its codecs is opened,
+// so either may be there without the other, and a page that codes no AV1
+// loads none of it.
 
+import { av1Colour } from './av1.js';
 import { toI420 } from './media-devices.js';
 import { opusJoin } from './opus-packets.js';
 import type { MediaVideoFrame } from './media-devices.js';
+import type { ColourNames } from './platform-webcodecs.js';
 import { h264Profile, platform, platformRow } from './platform-codecs.js';
 import type {
   PlatformDecoder,
@@ -125,32 +133,54 @@ interface LibAVWrapper {
   }): Promise<LibAVInstance>;
 }
 
-/** Where libav.js is found: a variable, so no bundler follows it. */
-const LIBAV_MODULE = '@libav.js/variant-webm-vp9';
+/** The builds of libav.js codecs come from: libvpx's and Opus's, and
+ *  libaom's, which codes AV1. */
+export type LibAVBuild = 'webm-vp9' | 'av1-opus';
 
-let loading: Promise<LibAVInstance | null> | null = null;
+/** Where each build is found: a variable, so no bundler follows it. The
+ *  record is a test's to point a build at nothing with. */
+export const LIBAV_MODULES: Record<LibAVBuild, string> = {
+  'webm-vp9': '@libav.js/variant-webm-vp9',
+  'av1-opus': '@libav.js/variant-av1-opus',
+};
 
-/** libav.js's `webm-vp9` build, where it is installed, or null. */
-export function loadLibAV(): Promise<LibAVInstance | null> {
-  if (!loading) {
-    const specifier = LIBAV_MODULE;
-    loading = (
-      import(/* @vite-ignore */ specifier) as Promise<{
-        default?: LibAVWrapper;
-        LibAV?: LibAVWrapper['LibAV'];
-      }>
-    )
-      .then(async (m) => {
-        const wrapper = (m?.default ?? m) as LibAVWrapper;
-        if (typeof wrapper?.LibAV !== 'function') return null;
+const loading = new Map<LibAVBuild, Promise<LibAVInstance | null>>();
+
+/** A build's own module, some 28 kilobytes that load no WebAssembly until
+ *  they are asked for an instance: null where it is not installed. */
+async function wrapperOf(build: LibAVBuild): Promise<LibAVWrapper | null> {
+  const specifier = LIBAV_MODULES[build];
+  try {
+    const m = (await import(/* @vite-ignore */ specifier)) as {
+      default?: LibAVWrapper;
+      LibAV?: LibAVWrapper['LibAV'];
+    };
+    const wrapper = (m?.default ?? m) as LibAVWrapper;
+    return typeof wrapper?.LibAV === 'function' ? wrapper : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A build of libav.js, where it is installed, or null: one instance a
+ *  thread. */
+export function loadLibAV(
+  build: LibAVBuild = 'webm-vp9',
+): Promise<LibAVInstance | null> {
+  let instance = loading.get(build);
+  if (!instance) {
+    instance = wrapperOf(build)
+      .then(async (wrapper) => {
+        if (!wrapper) return null;
         const libav = await wrapper.LibAV({ noworker: true, nothreads: true });
         // it logs each codec's version to stderr as it opens one
         await libav.av_log_set_level?.(libav.AV_LOG_QUIET ?? -8);
         return libav;
       })
       .catch(() => null);
+    loading.set(build, instance);
   }
-  return loading;
+  return instance;
 }
 
 /** What libav.js does one call at a time: one WebAssembly memory. */
@@ -985,10 +1015,21 @@ class LibAVWebAudioDecoder implements WebAudioDecoderLike {
 
 // --- WebCodecs' video decoders ---------------------------------------------
 
-/** What a page's `VideoDecoder` is configured with, as the host hands it on:
- *  the codecs libvpx decodes for one. */
+/** The video codecs libav.js codes for a page's WebCodecs: libvpx's, and
+ *  libaom's AV1. */
+export type WebVideoCodec = 'vp8' | 'vp9' | 'av1';
+
+/** The libavcodec codec of each, which both decodes and encodes it. */
+const LIBRARIES: Record<WebVideoCodec, string> = {
+  vp8: 'libvpx',
+  vp9: 'libvpx-vp9',
+  av1: 'libaom-av1',
+};
+
+/** What a page's `VideoDecoder` is configured with, as the host hands it
+ *  on. */
 export interface WebVideoConfig {
-  codec: 'vp8' | 'vp9';
+  codec: WebVideoCodec;
 }
 
 /** Either of WebCodecs' configurations a codec on the thread is opened
@@ -1007,6 +1048,8 @@ export interface WebVideoOutput {
   height: number;
   data: Uint8Array;
   layout: { offset: number; stride: number }[];
+  /** What the stream says its colours are in, where it says. */
+  colour?: ColourNames | null;
 }
 
 export interface WebVideoDecoderLike {
@@ -1028,10 +1071,12 @@ const PICTURE_FORMATS: Record<number, WebVideoOutput['format']> = {
   14: 'I444',
 };
 
-/** One of WebCodecs' video decoders over libav.js's libvpx. */
+/** One of WebCodecs' video decoders over libav.js's libvpx or libaom. */
 class LibAVWebVideoDecoder implements WebVideoDecoderLike {
   private _open: Promise<[number, number, number] | string> | null = null;
   private _closed = false;
+  /** What an AV1 stream last said its colours are in. */
+  private _colour: ColourNames | null = null;
 
   constructor(
     private readonly _libav: LibAVInstance,
@@ -1040,7 +1085,7 @@ class LibAVWebVideoDecoder implements WebVideoDecoderLike {
 
   open(): Promise<string | null> {
     const libav = this._libav;
-    const name = this._config.codec === 'vp8' ? 'libvpx' : 'libvpx-vp9';
+    const name = LIBRARIES[this._config.codec];
     this._open ??= serial(async () => {
       const [, c, pkt, frame] = await libav.ff_init_decoder(name);
       return [c, pkt, frame] as [number, number, number];
@@ -1072,6 +1117,7 @@ class LibAVWebVideoDecoder implements WebVideoDecoderLike {
         height: frame.height ?? 0,
         data: frame.data,
         layout: frame.layout.slice(0, 3),
+        colour: this._colour,
       };
     });
   }
@@ -1080,6 +1126,11 @@ class LibAVWebVideoDecoder implements WebVideoDecoderLike {
     // a packet of nothing is libavcodec's end of input, and a chunk of
     // nothing is no picture
     if (!data.byteLength) return Promise.reject(new Error('An empty chunk.'));
+    // libav.js drops it, and a VP9 header's is read where its chunk is
+    // (`vp9Space`)
+    if (this._config.codec === 'av1') {
+      this._colour = av1Colour(data) ?? this._colour;
+    }
     return this._decode([{ data }], false);
   }
 
@@ -1111,24 +1162,25 @@ class LibAVWebVideoDecoder implements WebVideoDecoderLike {
 // --- WebCodecs' video encoders ---------------------------------------------
 
 /** What a page's `VideoEncoder` is configured with, as the host hands it
- *  on: libvpx's codec, the picture's size, and how it spends its bits. */
+ *  on: the codec, the picture's size, and how it spends its bits. */
 export interface WebVideoEncoderConfig {
-  codec: 'vp8' | 'vp9';
+  codec: WebVideoCodec;
   width: number;
   height: number;
   /** Bits a second. */
   bitrate: number;
-  /** Frames a second, which libvpx's rate control counts in. */
+  /** Frames a second, which the rate control counts in. */
   framerate: number;
-  /** Temporal layers, from `L1T1` to `L1T3`. */
+  /** Temporal layers, from `L1T1` to `L1T3`: one for AV1, whose layers
+   *  libavcodec's libaom has no option for. */
   layers: number;
   /** Whether each picture says its own quantizer (`encode`), in place of a
    *  rate. */
   quantizer?: boolean;
 }
 
-/** The quantizer of a picture that says none, in the middle of VP9's 0 to
- *  63, as libvpx's own quality is where nothing sets it. */
+/** The quantizer of a picture that says none, in the middle of VP9's and
+ *  AV1's 0 to 63, as libvpx's own quality is where nothing sets it. */
 const MIDDLE_QUANTIZER = 32;
 
 /** A chunk one of WebCodecs' video encoders made: its bytes, whether it is
@@ -1144,8 +1196,8 @@ export interface WebVideoChunk {
 export interface WebVideoEncoderLike {
   open(): Promise<string | null>;
   /** Codes a picture of I420 at the configured size, its planes packed one
-   *  after another: the chunks it came to. `quantizer` is VP9's, 0 to 63,
-   *  read where the configuration says so. */
+   *  after another: the chunks it came to. `quantizer` is VP9's or AV1's,
+   *  0 to 63, read where the configuration says so. */
   encode(
     picture: Uint8Array,
     key: boolean,
@@ -1164,11 +1216,19 @@ const TEMPORAL_PATTERNS: Record<number, number[]> = {
   3: [0, 2, 1, 2],
 };
 
-/** One of WebCodecs' video encoders over libav.js's libvpx. It codes in
- *  real time with no lag, so a picture comes out as it goes in, and a flush
- *  ends libvpx's input: the next picture opens an encoder of its own. So does
+/** What libaom is told: its realtime mode at its fastest there, and no
+ *  frames held back. */
+const AOM_OPTIONS: Record<string, string> = {
+  usage: 'realtime',
+  'cpu-used': '8',
+  'lag-in-frames': '0',
+};
+
+/** One of WebCodecs' video encoders over libav.js's libvpx or libaom. It
+ *  codes in real time with no lag, so a picture comes out as it goes in, and a flush
+ *  ends the library's input: the next picture opens an encoder of its own. So does
  *  one of another quantizer than the last, as a key frame, since libavcodec
- *  reads libvpx's quantizer only as it opens it. */
+ *  reads the quantizer only as it opens it. */
 class LibAVWebVideoEncoder implements WebVideoEncoderLike {
   private _open: Promise<[number, number, number] | string> | null = null;
   private _closed = false;
@@ -1187,13 +1247,19 @@ class LibAVWebVideoEncoder implements WebVideoEncoderLike {
     const libav = this._libav;
     const c = this._config;
     const layers = TEMPORAL_PATTERNS[c.layers] ? c.layers : 1;
-    const options: Record<string, string> = { ...VPX_OPTIONS };
-    if (c.codec === 'vp9') {
-      // what a VP9 header says its pictures are in, which a decoder told
-      // no colour space reads: BT.601 at limited range, as RGB is
-      // converted (`encoder-picture.ts`)
+    const options: Record<string, string> = {
+      ...(c.codec === 'av1' ? AOM_OPTIONS : VPX_OPTIONS),
+    };
+    if (c.codec !== 'vp8') {
+      // what a VP9 or an AV1 header says its pictures are in, which a
+      // decoder told no colour space reads: BT.601 at limited range, as RGB
+      // is converted (`encoder-picture.ts`)
       options.colorspace = 'smpte170m';
       options.color_range = 'tv';
+    }
+    if (c.codec === 'av1') {
+      // its header says the other two as well
+      options.color_primaries = options.color_trc = 'smpte170m';
     }
     if (c.quantizer) {
       options.qmin = options.qmax = options.crf = String(this._quantizer);
@@ -1210,7 +1276,7 @@ class LibAVWebVideoEncoder implements WebVideoEncoderLike {
     this._open ??= serial(async () => {
       this._count = 0;
       const [, ctx, frame, pkt] = await libav.ff_init_encoder(
-        c.codec === 'vp8' ? 'libvpx' : 'libvpx-vp9',
+        LIBRARIES[c.codec],
         {
           ctx: {
             width: c.width,
@@ -1583,7 +1649,7 @@ export async function webAudioEncoder(
 }
 
 /** One of WebCodecs' video encoders, on the codecs' thread where one can
- *  be made, else here: null where libav.js is not installed. */
+ *  be made, else here: null where its codec's build is not installed. */
 export async function webVideoEncoder(
   config: WebVideoEncoderConfig,
 ): Promise<WebVideoEncoderLike | null> {
@@ -1593,12 +1659,12 @@ export async function webVideoEncoder(
     (t, id) => new ThreadWebVideoEncoder(t, id),
   );
   if (there) return there;
-  const libav = await loadLibAV();
+  const libav = await loadLibAV(buildOf(config));
   return libav ? new LibAVWebVideoEncoder(libav, config) : null;
 }
 
 /** One of WebCodecs' video decoders, on the codecs' thread where one can
- *  be made, else here: null where libav.js is not installed. */
+ *  be made, else here: null where its codec's build is not installed. */
 export async function webVideoDecoder(
   config: WebVideoConfig,
 ): Promise<WebVideoDecoderLike | null> {
@@ -1608,14 +1674,21 @@ export async function webVideoDecoder(
     (t, id) => new ThreadWebVideoDecoder(t, id),
   );
   if (there) return there;
-  const libav = await loadLibAV();
+  const libav = await loadLibAV(buildOf(config));
   return libav ? new LibAVWebVideoDecoder(libav, config) : null;
 }
 
-/** Whether libav.js is to be had here, which is all WebCodecs' libav.js
- *  codecs need of the host to say they are supported. */
-export async function libavAvailable(): Promise<boolean> {
-  return (await loadLibAV()) !== null;
+/** The build of libav.js a codec is of. */
+export const buildOf = (
+  codec: VideoCodecName | AudioCodecName | WebCodecConfig,
+): LibAVBuild =>
+  typeof codec !== 'string' && codec.codec === 'av1' ? 'av1-opus' : 'webm-vp9';
+
+/** Whether a build of libav.js is installed, which is all WebCodecs' libav.js
+ *  codecs need of the host to say they are supported. It loads none of the
+ *  build's WebAssembly, which is the codecs' thread's to hold. */
+export async function libavAvailable(build: LibAVBuild): Promise<boolean> {
+  return (await wrapperOf(build)) !== null;
 }
 
 /** One of WebCodecs' audio decoders, on the codecs' thread where one can
@@ -1658,9 +1731,11 @@ export type AnyCodec =
   | WebVideoEncoderLike
   | WebAudioEncoderLike;
 
-/** What the page's thread posts to the codecs' thread: a codec opened under
- *  a number, a call of its `encode` or `decode`, and its end. */
+/** What the page's thread posts to the codecs' thread: a build of libav.js
+ *  to load, a codec opened under a number, a call of its `encode` or
+ *  `decode`, and its end. */
 export type ToCodecThread =
+  | { op: 'load'; call: number; build: LibAVBuild; module: string }
   | {
       op: 'open';
       id: number;
@@ -1676,11 +1751,11 @@ export type ToCodecThread =
     }
   | { op: 'close'; id: number };
 
-/** What the codecs' thread posts back: that its modules are in, and whether
- *  libav.js was among them; and what a call came to, nothing where it
- *  failed. */
+/** What the codecs' thread posts back: that its modules are in, and what a
+ *  call came to, nothing where it failed. A build's loading comes to whether
+ *  it was to be had. */
 export type FromCodecThread =
-  { op: 'up'; libav: boolean } | { op: 'done'; call: number; result: unknown };
+  { op: 'up' } | { op: 'done'; call: number; result: unknown };
 
 /** What a codec on the thread is asked to do. */
 export type CodecMethod = 'encode' | 'decode' | 'open' | 'flush';
@@ -1738,14 +1813,17 @@ export function buffersOf(value: unknown): ArrayBuffer[] {
 /**
  * The thread, for a test: the entry's name beside this module, whether
  * codecs run on the page's thread from now on, and how many threads were
- * started and run now. A thread that cannot be made, or that loads no
- * libav.js, sets `pageThread`, so the next codec does not try again.
+ * started and run now. A thread that cannot be made sets `pageThread`, so the
+ * next codec does not try again.
  */
 export const codecThreads = {
   entry: 'media-codec-thread',
   pageThread: false,
   started: 0,
   running: 0,
+  /** The builds of libav.js a thread found not installed, whose codecs start
+   *  no thread again. */
+  absent: new Set<LibAVBuild>(),
 };
 
 /**
@@ -1755,20 +1833,24 @@ export const codecThreads = {
  * listener for `message` refs a `Worker` again, so its holding is set after
  * the listeners, each time it changes.
  *
- * It ends only once it has said its modules are in: in Node 24.14 to 24.18,
+ * It ends only once it has said its modules are in, a build's it was asked to
+ * load among them: in Node 24.14 to 24.18,
  * 25.7 to 25.9 and 26.0 to 26.3, a thread terminated in the middle of the
  * native CommonJS lexer aborts the process (nodejs/node#63323, `PageWorkers`
  * has the same rule).
  */
 class CodecThread {
-  /** Whether its modules are in with libav.js among them, once it says; null
-   *  where it could not be made or ended before it said. */
-  readonly up: Promise<boolean | null>;
-  private _say: (up: boolean | null) => void = () => {};
+  /** Whether its modules are in, once it says: false where it could not be
+   *  made or ended before it said. */
+  readonly up: Promise<boolean>;
+  private _say: (up: boolean) => void = () => {};
   private _worker: WorkerLike | null = null;
   private _isUp = false;
   private _gone = false;
   private _codecs = 0;
+  /** Each build it was asked to load: whether it was to be had. */
+  private readonly _builds = new Map<LibAVBuild, Promise<boolean | null>>();
+  private _loading = 0;
   private readonly _calls = new Map<number, (result: unknown) => void>();
   private _next = 0;
 
@@ -1806,7 +1888,7 @@ class CodecThread {
   private _heard(m: FromCodecThread): void {
     if (m.op === 'up') {
       this._isUp = true;
-      this._say(m.libav);
+      this._say(true);
       if (this._codecs === 0) this._end();
     } else {
       const answer = this._calls.get(m.call);
@@ -1837,6 +1919,27 @@ class CodecThread {
     if (this._codecs === 0) this._end();
   }
 
+  /** A build of libav.js loaded on it, once: whether it is installed, or
+   *  null where the thread went first. */
+  load(build: LibAVBuild): Promise<boolean | null> {
+    let loaded = this._builds.get(build);
+    if (!loaded) {
+      this._loading += 1;
+      const call = (this._next += 1);
+      loaded = this._answer(
+        call,
+        { op: 'load', call, build, module: LIBAV_MODULES[build] },
+        [],
+      ).then((there) => {
+        this._loading -= 1;
+        if (this._codecs === 0) this._end();
+        return there === undefined ? null : there === true;
+      });
+      this._builds.set(build, loaded);
+    }
+    return loaded;
+  }
+
   post(m: ToCodecThread, transfer: ArrayBuffer[] = []): boolean {
     const worker = this._worker;
     if (!worker || this._gone) return false;
@@ -1862,9 +1965,18 @@ class CodecThread {
     transfer: ArrayBuffer[],
   ): Promise<unknown> {
     const call = (this._next += 1);
+    return this._answer(call, { op: 'call', call, id, method, args }, transfer);
+  }
+
+  /** Something posted that is answered under a number. */
+  private _answer(
+    call: number,
+    m: ToCodecThread,
+    transfer: ArrayBuffer[],
+  ): Promise<unknown> {
     return new Promise((answer) => {
       this._calls.set(call, answer);
-      if (!this.post({ op: 'call', call, id, method, args }, transfer)) {
+      if (!this.post(m, transfer)) {
         this._calls.delete(call);
         answer(undefined);
         return;
@@ -1873,9 +1985,9 @@ class CodecThread {
     });
   }
 
-  /** The last codec left: it goes, once it is up. */
+  /** The last codec left: it goes, once it is up and loading nothing. */
   private _end(): void {
-    if (!this._isUp || this._gone) return;
+    if (!this._isUp || this._gone || this._loading) return;
     const worker = this._worker;
     this._lost();
     void worker?.terminate().catch(() => {});
@@ -1890,7 +2002,7 @@ class CodecThread {
     if (current === this) current = null;
     if (!this._isUp) {
       codecThreads.pageThread = true;
-      this._say(null);
+      this._say(false);
     }
     for (const answer of this._calls.values()) answer(undefined);
     this._calls.clear();
@@ -1902,8 +2014,8 @@ let current: CodecThread | null = null;
 
 /**
  * Holds the codecs' thread open with no codec on it, for as long as the
- * hold is not let go: a thread loads libav.js as it starts and goes with its
- * last codec, which a page making WebCodecs' codecs one after another would
+ * hold is not let go: a thread loads libav.js for its first codec and goes
+ * with its last, which a page making WebCodecs' codecs one after another would
  * pay for at each. Idle, it holds no process open. Null where codecs run on
  * this thread, which there is nothing to hold.
  */
@@ -2107,14 +2219,16 @@ async function onThread<T>(
   codec: VideoCodecName | AudioCodecName | WebCodecConfig,
   make: (thread: CodecThread, id: number) => T,
 ): Promise<T | undefined> {
-  if (codecThreads.pageThread) return undefined;
+  const build = buildOf(codec);
+  if (codecThreads.pageThread || codecThreads.absent.has(build))
+    return undefined;
   const thread = (current ??= new CodecThread());
   const id = thread.enter();
-  const up = await thread.up;
-  if (up !== true) {
-    // no libav.js there: none here either, most likely, which the page's
+  const there = (await thread.up) ? await thread.load(build) : null;
+  if (!there) {
+    // no such build there: none here either, most likely, which the page's
     // thread finds out at the cost of a failed import
-    if (up === false) codecThreads.pageThread = true;
+    if (there === false) codecThreads.absent.add(build);
     thread.leave(id, false);
     return undefined;
   }

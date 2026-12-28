@@ -974,6 +974,22 @@ export function installWebCodecsCodecs(
     }
     return { profile, depth };
   };
+  /** An AV1 codec string's profile and bit depth (AV1 codec ISOBMFF
+   *  binding, 5), or null for what is none: a level of the specification's,
+   *  its high tier only from level 4.0, and what follows the depth left out
+   *  from any point on. A monochrome one is none that is decoded here. */
+  const av1Of = (codec: string): { profile: number; depth: number } | null => {
+    const m =
+      /^av01\.([012])\.(\d\d)([MH])\.(08|10|12)(?:\.(0)(?:\.\d{3}(?:\.\d\d){0,3}(?:\.[01])?)?)?$/.exec(
+        codec,
+      );
+    if (!m) return null;
+    const level = Number(m[2]);
+    if ((level > 23 && level !== 31) || (m[3] === 'H' && level < 8)) {
+      return null;
+    }
+    return { profile: Number(m[1]), depth: Number(m[4]) };
+  };
   /** The platform's codec a codec string is of, whose profile and level the
    *  host reads: H.264, or H.265. */
   const platformCodec = (codec: string): 'h264' | 'hevc' | null =>
@@ -982,14 +998,16 @@ export function installWebCodecsCodecs(
       : /^(hev1|hvc1)\./.test(codec)
         ? 'hevc'
         : null;
-  /** The video codec the host decodes a codec string with: VP8, and VP9 of 8
-   *  bits, where libav.js is there, and the platform's. */
+  /** The video codec the host decodes a codec string with: VP8, VP9 and AV1
+   *  of 8 bits, where libav.js is there, and the platform's. */
   const hostVideoCodec = (
     codec: string,
-  ): 'vp8' | 'vp9' | 'h264' | 'hevc' | null => {
+  ): 'vp8' | 'vp9' | 'av1' | 'h264' | 'hevc' | null => {
     if (codec === 'vp8') return 'vp8';
     const theirs = platformCodec(codec);
     if (theirs) return theirs;
+    const av1 = av1Of(codec);
+    if (av1) return av1.depth === 8 && av1.profile <= 1 ? 'av1' : null;
     const vp9 = vp9Of(codec);
     return vp9 && vp9.depth === 8 && vp9.profile <= 1 ? 'vp9' : null;
   };
@@ -1188,7 +1206,7 @@ export function installWebCodecsCodecs(
       // the number it was handed over under
       const times = new Map<number, Any>();
       // what the config says of a frame's colour space, else what a VP9
-      // header said, else BT.709 at limited range
+      // or an AV1 header said, else BT.709 at limited range
       let stream: Any = null;
       const spaceOf = (item: Any): Any => {
         if (codec === 'vp9' && item?.type === 'key' && item.data) {
@@ -1221,8 +1239,9 @@ export function installWebCodecsCodecs(
           if (theirs) {
             item = times.get(said.index);
             times.delete(said.index);
-            stream = said.colour ?? stream;
           }
+          // the platform's and AV1's pictures say what their stream does
+          stream = said.colour ?? stream;
           const width = Number(said.width);
           const height = Number(said.height);
           let displayWidth = width;
@@ -1306,13 +1325,15 @@ export function installWebCodecsCodecs(
   const LARGEST = 8192;
   const LARGEST_AREA = 8192 * 4352;
   /** The video codec the host encodes a codec string with: VP8, and VP9's
-   *  profile 0 at 8 bits, which is I420. */
+   *  and AV1's profile 0 at 8 bits, which is I420. */
   const hostVideoEncoderCodec = (
     codec: string,
-  ): 'vp8' | 'vp9' | 'h264' | 'hevc' | null => {
+  ): 'vp8' | 'vp9' | 'av1' | 'h264' | 'hevc' | null => {
     if (codec === 'vp8') return 'vp8';
     const theirs = platformCodec(codec);
     if (theirs) return theirs;
+    const av1 = av1Of(codec);
+    if (av1) return av1.depth === 8 && av1.profile === 0 ? 'av1' : null;
     const vp9 = vp9Of(codec);
     return vp9 && vp9.depth === 8 && vp9.profile === 0 ? 'vp9' : null;
   };
@@ -1533,9 +1554,11 @@ export function installWebCodecsCodecs(
         c.height > LARGEST ||
         c.width * c.height > LARGEST_AREA ||
         c.alpha === 'keep' ||
-        // a quantizer a frame is VP9's alone, and its layers' rates are none
+        // a quantizer a frame is VP9's and AV1's, and its layers' rates are
+        // none
         (c.bitrateMode === 'quantizer' &&
-          (codec !== 'vp9' || (SCALABILITY[c.scalabilityMode] ?? 1) > 1)) ||
+          ((codec !== 'vp9' && codec !== 'av1') ||
+            (SCALABILITY[c.scalabilityMode] ?? 1) > 1)) ||
         (c.scalabilityMode !== undefined && !SCALABILITY[c.scalabilityMode]) ||
         (c.framerate !== undefined && !(c.framerate > 0))
       ) {
@@ -1548,7 +1571,11 @@ export function installWebCodecsCodecs(
           (await ask('supports', platformEncoder(c, codec))) === true
         );
       }
-      // libvpx codes in software alone
+      // libaom's temporal layers are none libavcodec has an option for
+      if (codec === 'av1' && (SCALABILITY[c.scalabilityMode] ?? 1) > 1) {
+        return false;
+      }
+      // libvpx and libaom code in software alone
       if (c.hardwareAcceleration === 'prefer-hardware') return false;
       return (await ask('supports', { kind: 'video-encoder', codec })) === true;
     },
@@ -1628,7 +1655,7 @@ export function installWebCodecsCodecs(
               layout: p.layout,
               visible: p.visible,
               key: item.key,
-              quantizer: item.quantizer,
+              quantizer: codec === 'av1' ? item.av1 : item.vp9,
               index,
               colour: theirs ? codedSpace(p) : undefined,
               data: base64OfBytes(p.data),
@@ -1654,17 +1681,16 @@ export function installWebCodecsCodecs(
         throw fail(where, "parameter 1 is not of type 'VideoFrame'.");
       }
       const opts = dictionary(options, where, 'VideoEncoderEncodeOptions');
-      const keyFrame = !!opts.keyFrame;
-      // the VP9 registration's own options, 2.3: read whatever the codec
-      const vp9 = dictionary(
-        opts.vp9,
-        where,
-        'VideoEncoderEncodeOptionsForVp9',
-      );
-      const quantizer =
-        vp9.quantizer === undefined || vp9.quantizer === null
+      // the AV1 and VP9 registrations' own options, read whatever the codec
+      const quantizerOf = (v: Any, type: string): number | undefined => {
+        const { quantizer } = dictionary(v, where, type);
+        return quantizer === undefined || quantizer === null
           ? undefined
-          : enforced(vp9.quantizer, where, 'quantizer');
+          : enforced(quantizer, where, 'quantizer');
+      };
+      const av1 = quantizerOf(opts.av1, 'VideoEncoderEncodeOptionsForAv1');
+      const keyFrame = !!opts.keyFrame;
+      const vp9 = quantizerOf(opts.vp9, 'VideoEncoderEncodeOptionsForVp9');
       let parts: Any;
       try {
         parts = data.partsOf(frame);
@@ -1699,7 +1725,7 @@ export function installWebCodecsCodecs(
         scheduleDequeue(s);
         const ran = (async () => {
           if (!s.impl) return;
-          await s.impl.run({ parts, key: keyFrame, quantizer }, (out: Any) =>
+          await s.impl.run({ parts, key: keyFrame, av1, vp9 }, (out: Any) =>
             tellOutput(s, epoch, out),
           );
         })();

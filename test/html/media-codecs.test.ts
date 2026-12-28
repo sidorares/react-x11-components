@@ -14,23 +14,32 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, test as nodeTest } from 'node:test';
 
 import {
+  LIBAV_MODULES,
   audioDecoder,
   audioEncoder,
   codecThreads,
   holdCodecThread,
+  libavAvailable,
   loadLibAV,
   qualityOf,
   videoDecoder,
   videoEncoder,
+  webVideoDecoder,
+  webVideoEncoder,
 } from '../../src/html/media-codecs.js';
 import type { MediaVideoFrame } from '../../src/html/media-devices.js';
 
 const libav = await loadLibAV();
 const test = libav ? nodeTest : nodeTest.skip;
+/** And where the build that codes AV1 is, a peer of its own. */
+const av1Test = (await libavAvailable('av1-opus')) ? nodeTest : nodeTest.skip;
+const MODULES = { ...LIBAV_MODULES };
 
 afterEach(() => {
   codecThreads.entry = 'media-codec-thread';
   codecThreads.pageThread = false;
+  codecThreads.absent.clear();
+  Object.assign(LIBAV_MODULES, MODULES);
 });
 
 /** A canvas's frame, as a source hands one over: BGRA, a square on a
@@ -199,6 +208,80 @@ test('where no thread can be made, the codecs run on the page’s thread, and co
   assert.ok(lumaOf(picture).inside > 200);
   encoder.close();
   decoder.close();
+});
+
+/** A picture of I420 as an encoder is handed one: a white square on grey. */
+function picture(width: number, height: number): Uint8Array {
+  const luma = width * height;
+  const out = new Uint8Array(luma * 1.5).fill(128);
+  out.fill(60, 0, luma);
+  for (let y = 8; y < 24; y++) out.fill(220, y * width + 8, y * width + 24);
+  return out;
+}
+
+av1Test(
+  'AV1 is coded on the codecs’ thread with the other build of libav.js not installed',
+  async () => {
+    LIBAV_MODULES['webm-vp9'] = 'no-such-libav';
+    const codec = 'av1' as const;
+    const encoder = await webVideoEncoder({
+      codec,
+      width: 64,
+      height: 48,
+      bitrate: 200_000,
+      framerate: 30,
+      layers: 1,
+    });
+    const decoder = await webVideoDecoder({ codec });
+    assert.ok(encoder && decoder);
+    assert.equal(codecThreads.running, 1, 'one thread, for both');
+    assert.equal(codecThreads.pageThread, false);
+    const chunks = [
+      ...(await encoder.encode(picture(64, 48), true, 0)),
+      ...(await encoder.encode(picture(64, 48), false, 1)),
+      ...(await encoder.flush()),
+    ];
+    assert.deepEqual(
+      chunks.map((c) => [c.key, c.index]),
+      [
+        [true, 0],
+        [false, 1],
+      ],
+    );
+    const [out] = [
+      ...(await decoder.decode(chunks[0].data)),
+      ...(await decoder.flush()),
+    ];
+    assert.deepEqual([out.format, out.width, out.height], ['I420', 64, 48]);
+    const at = (x: number, y: number) =>
+      out.data[out.layout[0].offset + y * out.layout[0].stride + x];
+    assert.ok(Math.abs(at(16, 16) - 220) < 12, `the square: ${at(16, 16)}`);
+    assert.ok(Math.abs(at(50, 40) - 60) < 12, `the ground: ${at(50, 40)}`);
+    encoder.close();
+    decoder.close();
+    assert.equal(codecThreads.running, 0);
+  },
+);
+
+test('VP9 and Opus ask for no AV1 build, and AV1 with none is no codec and starts one thread to find out', async () => {
+  LIBAV_MODULES['av1-opus'] = 'no-such-libav';
+  const encoder = await videoEncoder('VP9');
+  const opus = await audioEncoder('OPUS');
+  assert.ok(encoder && opus);
+  assert.deepEqual([...codecThreads.absent], [], 'never asked for');
+
+  assert.equal(await libavAvailable('av1-opus'), false);
+  assert.equal(await libavAvailable('webm-vp9'), true);
+  assert.equal(await webVideoDecoder({ codec: 'av1' }), null);
+  assert.deepEqual([...codecThreads.absent], ['av1-opus']);
+  assert.equal(codecThreads.pageThread, false, 'VP9 stays where it was');
+  assert.equal(codecThreads.running, 1);
+  encoder.close();
+  opus.close();
+  assert.equal(codecThreads.running, 0);
+  const started = codecThreads.started;
+  assert.equal(await webVideoDecoder({ codec: 'av1' }), null);
+  assert.equal(codecThreads.started, started, 'and not tried again');
 });
 
 test('the codecs’ thread holds no process open, with a codec open on it', async (t) => {

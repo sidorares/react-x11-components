@@ -29,6 +29,7 @@ import type {
   WebAudioEncoderConfig,
   WebAudioOutput,
   WebVideoChunk,
+  WebVideoCodec,
   WebVideoConfig,
   WebVideoEncoderConfig,
   WebVideoOutput,
@@ -117,6 +118,10 @@ type Opened =
   | { kind: 'platform-encoder'; config: PlatformEncoderConfig }
   | { kind: 'audio-encoder'; config: WebAudioEncoderConfig };
 
+/** A video codec that is libav.js's to code. */
+const isLibAVVideo = (codec: unknown): codec is WebVideoCodec =>
+  codec === 'vp8' || codec === 'vp9' || codec === 'av1';
+
 const whole = (v: unknown, least: number, most: number): number | null => {
   const n = Number(v);
   return Number.isInteger(n) && n >= least && n <= most ? n : null;
@@ -202,12 +207,12 @@ function configOf(text: string): Opened | null {
     return platformConfigOf(c, c.codec);
   }
   if (c.kind === 'video-decoder') {
-    return c.codec === 'vp8' || c.codec === 'vp9'
+    return isLibAVVideo(c.codec)
       ? { kind: 'video-decoder', config: { codec: c.codec } }
       : null;
   }
   if (c.kind === 'video-encoder') {
-    if (c.codec !== 'vp8' && c.codec !== 'vp9') return null;
+    if (!isLibAVVideo(c.codec)) return null;
     const width = whole(c.width, 1, LARGEST);
     const height = whole(c.height, 1, LARGEST);
     const bitrate = whole(c.bitrate, 1, 1e9);
@@ -218,6 +223,7 @@ function configOf(text: string): Opened | null {
       height === null ||
       bitrate === null ||
       layers === null ||
+      (c.codec === 'av1' && layers > 1) ||
       width * height > LARGEST_AREA ||
       !(framerate > 0 && framerate <= 1000)
     ) {
@@ -232,7 +238,7 @@ function configOf(text: string): Opened | null {
         bitrate,
         framerate,
         layers,
-        quantizer: c.quantizer === true && c.codec === 'vp9' && layers === 1,
+        quantizer: c.quantizer === true && c.codec !== 'vp8' && layers === 1,
       },
     };
   }
@@ -468,10 +474,12 @@ export class PageCodecs {
         (c.kind === 'audio-decoder' &&
           (c.codec === 'opus' || c.codec === 'flac')) ||
         ((c.kind === 'video-decoder' || c.kind === 'video-encoder') &&
-          (c.codec === 'vp8' || c.codec === 'vp9')) ||
+          isLibAVVideo(c.codec)) ||
         (c.kind === 'audio-encoder' && c.codec === 'opus')
       ) {
-        supported = await libavAvailable();
+        supported = await libavAvailable(
+          c.codec === 'av1' ? 'av1-opus' : 'webm-vp9',
+        );
       }
     } catch {}
     if (!this._disposed) this._tell(ask, 'answer', supported);
