@@ -144,7 +144,7 @@ import {
   classOf,
   drawableCanvasOf,
 } from '../dom.js';
-import { TAINTED_CANVAS } from '../canvas-content.js';
+import { DRAWN_ELEMENT, TAINTED_CANVAS } from '../canvas-content.js';
 import type { CanvasPicture } from '../canvas-content.js';
 import type { AdoptedSheet, ParsedReplace, ParserCustom } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
@@ -16318,6 +16318,15 @@ export class DomHost {
       function (op, a, b, c, d) {
         const el = this._element(a) as { [TAINTED_CANVAS]?: boolean };
         el[TAINTED_CANVAS] = true;
+        return null;
+      },
+    ],
+    // an element a script drew into the canvas it is in, the first time
+    [
+      'elementDrawn',
+      function (op, a, b, c, d) {
+        const el = this._element(a) as { [DRAWN_ELEMENT]?: boolean };
+        el[DRAWN_ELEMENT] = true;
         return null;
       },
     ],

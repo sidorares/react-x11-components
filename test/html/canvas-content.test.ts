@@ -731,15 +731,16 @@ scripted(
 );
 
 scripted(
-  'a press on a canvas is on the canvas, and not on what it holds that nothing shows',
+  'what a canvas holds is under no pointer until a script has drawn it',
   async () => {
     const { out } = await ran(
       '<!doctype html><style>body{margin:0}canvas{display:block}#a{width:100px;height:100px;position:relative;z-index:3}</style>' +
         '<canvas id="c" width="200" height="200" content="drawable"><a id="a" drawable href="/x">text</a></canvas>' +
         `<p id="out"></p><script>${PIXEL}` +
-        'requestAnimationFrame(function () { say(document.elementsFromPoint(5, 5).map(function (e) { return e.id || e.localName })) });' +
+        'var under = function () { return document.elementsFromPoint(5, 5).map(function (e) { return e.id || e.localName }).join() };' +
+        '$("c").onpaint = function () { var before = under(); $("c").getContext("2d").drawElementImage($("a"), 0, 0); say([before, under()]) };' +
         '</script>',
     );
-    assert.strictEqual(out, 'c body html');
+    assert.strictEqual(out, 'c,body,html a,c,body,html');
   },
 );

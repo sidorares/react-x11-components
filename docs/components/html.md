@@ -7008,8 +7008,8 @@ filter is a `url()`.
 On X11 a surface's pixels are a round trip away, and the page's timers and next
 frame wait for them, up to 50 ms, so it comes in the frame of the change there too.
 A server slower than that is not waited for, and its pictures come in a later frame.
-What the canvas holds is under no pointer, since nothing shows it where it is laid
-out.
+What the canvas holds is under no pointer until a script has drawn it, and then
+where it is laid out, not yet where it was drawn.
 
 Not here yet: form controls, frames, videos and an element's own
 `backdrop-filter` in a picture; `updateElementGeometry`, pressing what was drawn;

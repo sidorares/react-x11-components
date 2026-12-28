@@ -60,11 +60,13 @@ import {
   classOf,
   drawableCanvasOf,
   isDrawable,
+  isDrawableCanvas,
   BASE_SELECTS,
   isBaseDropDown,
   isPickerOpen,
 } from './dom.js';
 import {
+  DRAWN_ELEMENT,
   readableOptions,
   samePicture,
   TAINTED_CANVAS,
@@ -2000,6 +2002,16 @@ interface FrameClock {
   indexAt(now: number): number;
   /** When to look again, or null once it shows what it will for good. */
   nextChange(now: number): number | null;
+}
+
+/** Whether an element a canvas holds for a script to draw is shown nowhere:
+ *  no script has drawn it, or the `drawable` element it is in. */
+function undrawnContent(el: Element): boolean {
+  for (let at: Element | null = el; at; at = flatParentOf(at)) {
+    if (at.name === 'canvas') return isDrawableCanvas(at);
+    if (at.attribs.drawable !== undefined && DRAWN_ELEMENT in at) return false;
+  }
+  return false;
 }
 
 /** Whether a box is in what a canvas holds for a script to draw. */
@@ -35679,6 +35691,7 @@ function deepestAt(
       return;
     }
     if (inert(el)) return;
+    if (inCanvas && undrawnContent(el)) return;
     // a table's rows, row groups and columns are no target of their own: a
     // point in a row is its cell's, and one between cells the table's, as
     // every browser finds it
@@ -35745,9 +35758,16 @@ function deepestAt(
     stack: readonly number[],
     clipped: readonly Box[],
   ): void => {
-    // what a canvas holds for a script to draw is shown nowhere, so nothing
-    // of it is under the pointer
-    if (CANVAS_AREAS.has(child)) return;
+    if (CANVAS_AREAS.has(child)) {
+      const was = inCanvas;
+      inCanvas = true;
+      try {
+        enterLive(child, context, stack, clipped);
+      } finally {
+        inCanvas = was;
+      }
+      return;
+    }
     if (skip?.has(child)) {
       // nothing of a captured element is under the point, but for its own
       // transition's tree where it is a scope (CSS View Transitions 2, 4),
@@ -35773,6 +35793,9 @@ function deepestAt(
     }
     enterLive(child, context, stack, clipped);
   };
+  /** Whether the walk is in what a canvas holds for a script to draw, of
+   *  which only what one has drawn is taken (`undrawnContent`). */
+  let inCanvas = false;
   /** How many captured boxes the walk is inside, which nothing in is
    *  taken (`skip`). */
   let dead = 0;
