@@ -615,6 +615,38 @@ test("a page's padding on a field it left its look keeps its text clear of the f
   assert.deepStrictEqual(pads('area'), [10, right, 0, left + 5]);
 });
 
+test('a text area of no width shows its text in the padding at the end of its lines', async () => {
+  // the text runs past a content box with no room into the padding, in
+  // every engine (WPT's textarea-padding-iend-overlaps-content-001): the
+  // widget cut it there, and drew none of it
+  await render(
+    ['ltr', 'rtl']
+      .map(
+        (dir) =>
+          `<textarea placeholder="${dir}" dir="${dir}" style="width:0;` +
+          'padding:0;padding-inline-end:80px"></textarea>',
+      )
+      .join('') +
+      '<textarea placeholder="wide" style="width:50px;padding:0 80px 0 0"></textarea>' +
+      '<textarea placeholder="none" style="padding:0"></textarea>',
+  );
+  const pads = (placeholder: string) => {
+    const { props } = screen.getByPlaceholder(placeholder) as unknown as {
+      props: { style?: unknown };
+    };
+    const style = Object.assign({}, ...[props.style].flat(Infinity)) as Record<
+      string,
+      number
+    >;
+    return [style.paddingLeft, style.paddingRight];
+  };
+  const [left, right] = pads('none');
+  assert.deepStrictEqual(pads('ltr'), [left, right]);
+  assert.deepStrictEqual(pads('rtl'), [left, right]);
+  // and one with room wraps in it, clear of its padding
+  assert.deepStrictEqual(pads('wide'), [left, right + 80]);
+});
+
 test('an image button with no image is its alt text, in its line where its display puts it', async () => {
   // HTML 15.4.2 (WPT's input-image-inline-alt): it was the palette's
   // button widget with the text in it, whatever its `display`

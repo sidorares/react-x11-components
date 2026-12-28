@@ -24115,6 +24115,34 @@ const OFFSETS =
 const whole = (style: string, body: string) =>
   `<!doctype html><html><head><style>${style}</style></head><body>${body}</body></html>`;
 
+test('a scroll a page makes is told once, though its pane says it again as it takes it', async () => {
+  // WPT's css-scroll-anchoring/position-change-heuristic-display-none-to-
+  // abspos-change, four times in ten: told before the pane's next pass, the
+  // scroll was told again after it
+  const doc = await hosted(
+    whole(
+      '.tall { height: 2000px }',
+      '<div class="tall"></div><p id="out"></p><p id="late"></p><script>' +
+        'var seen = [];' +
+        "addEventListener('scroll', function () {" +
+        "  if (!seen.length) setTimeout(function () { late.textContent = 'yes'; }, 100);" +
+        '  seen.push(scrollY);' +
+        "  out.textContent = seen.join(' ');" +
+        '});' +
+        'onload = function () { scrollTo(0, 100); };' +
+        '</script>',
+    ),
+    { pane: 300 },
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  await act(async () => doc.scrolled());
+  await settled(doc, 'late', (t) => t !== '');
+  assert.equal(doc.text('out'), '100');
+  await act(async () => doc.pane!.scrollTo(200));
+  await act(async () => doc.scrolled());
+  assert.equal(await settled(doc, 'out', (t) => t !== '100'), '100 200');
+});
+
 /** A click on the document's corner, and the turns after it: what a page
  *  that measures on a click measures at, once `<Html>` is laid out at its
  *  width rather than the probe a script run in the parse can see. */
@@ -33516,6 +33544,31 @@ test('a TimelineTrigger holds what it is handed at its start until its timeline 
     ['paused', 0, 1, '50%', 'NotSupportedError', 'running', 'paused', 0, 0],
     doc.logs.join('\n'),
   );
+});
+
+test('a trigger plays no CSS animation a style took away before it fired', async () => {
+  // WPT's animation-trigger-removed-during-snapshot: `animation: none`
+  // cancels it, which takes it off its trigger. Played by the trigger all
+  // the same, it ran as a script's own
+  const doc = await hosted(
+    '<style>#s { overflow: auto; width: 100px; height: 100px } #c { height: 500px }' +
+      ' @keyframes k { from { opacity: 0 } } .run { animation: k 100s }</style>' +
+      '<div id="s"><div id="c"></div></div><div id="u" class="run"></div><div id="v"></div>' +
+      '<p id="out"></p><script>' +
+      'onload = function () {' +
+      '  var trigger = new TimelineTrigger([{ timeline: new ScrollTimeline({ source: s }),' +
+      '    activationRangeStart: "50%", activationRangeEnd: "100%" }]);' +
+      '  var css = u.getAnimations()[0];' +
+      '  var own = new Animation(new KeyframeEffect(v, { opacity: [0, 1] }, 1));' +
+      '  trigger.addAnimation(css, "play-forwards", "reset");' +
+      '  trigger.addAnimation(own, "play-forwards", "reset");' +
+      '  s.scrollTop = 300; u.className = "";' +
+      '  own.finished.then(function () {' +
+      '    out.textContent = [css.playState, css.currentTime, trigger.getAnimations().length].join();' +
+      '  });' +
+      '};</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== '', 6000), 'idle,,1');
 });
 
 test('a scroll timeline is how far its source is scrolled, and an animation on it is drawn where the scroll has it', async () => {

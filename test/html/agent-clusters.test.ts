@@ -277,3 +277,34 @@ test("a module the constructor made posts: another cluster's frame hears a messa
   assert.equal(await s.until('thrown'), 'none');
   assert.equal(await s.until('heard'), 'messageerror');
 });
+
+test('a listener that is postMessage bound posts as the window that added it, whichever window hears the event', async () => {
+  // HTML's backup incumbent settings object (WPT's
+  // EventListener-incumbent-global-1 and -2): with no script of its own in
+  // the listener, the message was from the window whose event it heard
+  const s = await page(
+    `<iframe srcdoc="<!doctype html><body><script>
+       function own() { return postMessage.bind(window, 'its own', '*', undefined); }
+       onmessage = (e) => parent.console.log(e.data + ' ' + (e.source === parent ? 'page' : e.source === self ? 'frame' : 'other'));
+     </script>"></iframe><script>
+      const f = document.querySelector('iframe');
+      f.onload = () => {
+        const w = f.contentWindow;
+        const click = (listener) => {
+          w.document.body.addEventListener('click', listener, { once: true });
+          w.eval('document.body.click()');
+        };
+        click(w.postMessage.bind(w, 'taken', '*', undefined));
+        click(w.own());
+        w.eval("document.body.addEventListener('click', own(), { once: true }); document.body.click(); setTimeout(() => { document.body.addEventListener('click', postMessage.bind(window, 'late', '*', undefined), { once: true }); document.body.click(); })");
+        w.document.body.addEventListener('keyup', w.postMessage.bind(w, 'later', '*', undefined));
+        w.eval("setTimeout(() => document.body.dispatchEvent(new Event('keyup')), 20)");
+      };
+    </script>`,
+    {},
+  );
+  assert.equal(await s.until('taken'), 'page');
+  assert.equal(await s.until('its own'), 'page');
+  assert.equal(await s.until('late'), 'frame');
+  assert.equal(await s.until('later'), 'page');
+});
