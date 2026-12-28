@@ -3230,3 +3230,104 @@ test("a document's locks and broadcast channels are kept by its storage key, so 
   assert.ok(names(again).includes('kept'), 'first-party, the same lock');
   assert.ok(!names(back).includes('kept'), 'third-party, another');
 });
+
+test("a frame another site's document sends somewhere is asked for as that site's, and as the page's where the page sends it", async () => {
+  // Fetch 2.2.5: the `Origin` and `Sec-Fetch-Site` a server tells a forged
+  // form by (WPT's navigation-headers and same-site-cookies)
+  const posts = `<!doctype html><form method="post" action="${APP}post"></form>
+    <script>onload = function () { document.forms[0].submit(); };</script>`;
+  const page = await scene(
+    `<iframe src="${OTHER}posts"></iframe><iframe src="${APP}goes"></iframe>
+     <iframe sandbox="allow-scripts allow-forms" src="${APP}sandboxed"></iframe>
+     <iframe src="${OTHER}holds"></iframe>`,
+    {
+      [`${OTHER}posts`]: posts,
+      [`${APP}goes`]: `<!doctype html><script>onload = function () { location.href = '${APP}gone'; };</script>`,
+      [`${APP}sandboxed`]: posts.replace('post"></form>', 'opaque"></form>'),
+      [`${OTHER}holds`]: `<!doctype html><script>var a;</script><iframe src="${APP}held"></iframe>`,
+      [`${APP}held`]: `<!doctype html><script>onload = function () { location.href = '${APP}within'; };</script>`,
+    },
+  );
+  const told = (path: string): unknown[] | null => {
+    const request = page.asked.find((r) => r.url === APP + path);
+    return request
+      ? [
+          new URL(request.client ?? APP).origin,
+          !!request.opaqueOrigin,
+          request.sameSiteCookies ?? '',
+        ]
+      : null;
+  };
+  const paths = ['post', 'gone', 'opaque', 'held', 'within'];
+  for (let i = 0; !paths.every(told) && i < 1000; i += 1) {
+    await act(() => new Promise((go) => setTimeout(go, 10)));
+  }
+  assert.deepEqual(Object.fromEntries(paths.map((p) => [p, told(p)])), {
+    post: ['https://other.test', false, ''],
+    gone: ['https://app.test', false, ''],
+    opaque: ['https://app.test', true, ''],
+    held: ['https://other.test', false, 'none'],
+    within: ['https://app.test', false, 'none'],
+  });
+});
+
+test("the network sends another site's document in a frame none of the page's SameSite cookies, and says whose the request is", async () => {
+  const cookies = new CookieJar();
+  for (const [name, more] of [
+    ['strict', 'SameSite=Strict'],
+    ['lax', 'SameSite=Lax'],
+    ['none', 'SameSite=None'],
+  ]) {
+    cookies.store(APP, [`${name}=1; Secure; ${more}`], {
+      http: true,
+      sameSite: true,
+    });
+  }
+  const sent: Record<string, string>[] = [];
+  const network = new HtmlNetwork({
+    cookies,
+    fetch: async (_url, init) => {
+      sent.push(Object.fromEntries(new Headers(init.headers)));
+      return new Response('');
+    },
+  });
+  for (const client of [APP, OTHER]) {
+    await network.request(
+      {
+        url: `${APP}post`,
+        method: 'POST',
+        headers: [],
+        body: '',
+        credentials: 'include',
+        mode: 'navigate',
+        destination: 'iframe',
+        client,
+      },
+      APP,
+      new AbortController().signal,
+    );
+  }
+  assert.deepEqual(
+    sent.map((h) => [h.origin, h['sec-fetch-site'], h.cookie]),
+    [
+      ['https://app.test', 'same-origin', 'strict=1; lax=1; none=1'],
+      ['https://other.test', 'cross-site', 'none=1'],
+    ],
+  );
+});
+
+test("a form in an about:blank frame a script was written into is the page's own to the server", async () => {
+  const page = await scene(
+    `<iframe id="f"></iframe>` +
+      script(`addEventListener('load', () => {
+        const doc = document.getElementById('f').contentDocument;
+        doc.write('<form method="post" action="${APP}written"></form><script>var a; onload = () => document.forms[0].submit();<' + '/script>');
+        doc.close();
+      });`),
+  );
+  const sent = () => page.asked.find((r) => r.url === `${APP}written`);
+  for (let i = 0; !sent() && i < 400; i += 1) await settle(10);
+  assert.equal(sent()?.method, 'POST');
+  assert.equal(!!sent()?.opaqueOrigin, false);
+  assert.equal(new URL(sent()?.client ?? APP).origin, 'https://app.test');
+});

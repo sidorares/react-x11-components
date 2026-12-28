@@ -5068,6 +5068,8 @@ const SRCDOC_TEXTS = new WeakMap<Document, string>();
  *  for one of an opaque origin — and its referrer policy. */
 export interface FrameSource {
   url: string | null;
+  /** Its origin, `null` for an opaque one. Absent, `url`'s. */
+  origin?: string;
   policy: ReferrerPolicy;
   /** The document itself, whose policies a local document it sends the
    *  frame to takes, and which says for certain what asked, whatever code is
@@ -24823,10 +24825,11 @@ export class DomHost {
     }
     // where it was made from, under the frame's referrer policy or its
     // document's (HTML 2.5.5), which its document says it was
-    const { referrer, policy: referrerPolicy } = this._frameReferral(
-      frame,
-      src,
-    );
+    const {
+      referrer,
+      policy: referrerPolicy,
+      asker,
+    } = this._frameReferral(frame, src);
     // what its container sent it to is timed for the container's document,
     // which reads it as a resource the frame's element fetched (HTML 7.4.2.2,
     // a child navigable's navigation; Resource Timing 2, its initiator type
@@ -24883,6 +24886,15 @@ export class DomHost {
               // is all here (`_frameBody`)
               ...(frame.name === 'iframe' && { stream: true }),
               referrer,
+              // as what sent the frame there asks for it, which may be another
+              // site's document in the frame: said to be the page around it,
+              // that one's form was the page's own to the server it went to
+              ...asker,
+              // nor is it same-site under a document of another site, whoever
+              // sent it (6265bis 5.2.1, a request's ancestors)
+              ...(this.storageKeyOfFrame(src) !== originOf(src) && {
+                sameSiteCookies: 'none' as const,
+              }),
               // which each redirect works it out again under
               referrerPolicy:
                 referrerPolicy || 'strict-origin-when-cross-origin',
@@ -29477,7 +29489,14 @@ export class DomHost {
   private _frameReferral(
     frame: Element,
     url: string,
-  ): { referrer: string | null; policy: ReferrerPolicy } {
+  ): {
+    referrer: string | null;
+    policy: ReferrerPolicy;
+    /** Who the request says it is of (Fetch 2.2.5, a navigation's origin is
+     *  its source document's): its `Origin`, what `Sec-Fetch-Site` is
+     *  reckoned from, and what its cookies are held to. */
+    asker: Pick<FetchRequest, 'client' | 'opaqueOrigin'>;
+  } {
     const sent = this._frameNavigated.get(frame);
     this._frameNavigated.delete(frame);
     // made from the frame's own document where that is what sent it there
@@ -29496,9 +29515,19 @@ export class DomHost {
           this._originOfDocument(holder) === 'null'
             ? null
             : this._documentUrl(holder) || null,
+        origin: this._originOfDocument(holder),
         policy: this.referrerPolicyOfDocument(holder),
       };
     }
+    const origin = from
+      ? (from.origin ?? (from.url ? originOf(from.url) : 'null'))
+      : this._origin();
+    const asker =
+      origin === 'null' || !origin
+        ? { opaqueOrigin: true }
+        : origin === originOf(this.url)
+          ? {}
+          : { client: `${origin}/` };
     const source = from ? from.url : this._referrerSource(undefined);
     const own =
       sent ??
@@ -29506,8 +29535,8 @@ export class DomHost {
         ? referrerPolicyOf(frame.attribs.referrerpolicy)
         : '');
     const policy = own || (from ? from.policy : this.documentReferrerPolicy());
-    if (source === null) return { referrer: null, policy };
-    return { referrer: determineReferrer(source, url, policy), policy };
+    if (source === null) return { referrer: null, policy, asker };
+    return { referrer: determineReferrer(source, url, policy), policy, asker };
   }
   /** The address a request this document makes is referred from (Referrer
    *  Policy, 8.3): none for an opaque origin's. */
@@ -30984,6 +31013,7 @@ export class DomHost {
     if (doc === this.document) {
       return {
         url: this.referrerSourceUrl(),
+        origin: this._origin(),
         policy: this.documentReferrerPolicy(),
         policies: this.policyContainerOf(doc),
         host: this,
@@ -30994,6 +31024,7 @@ export class DomHost {
         this._originOfDocument(doc) === 'null'
           ? null
           : this._documentUrl(doc) || null,
+      origin: this._originOfDocument(doc),
       policy: this.referrerPolicyOfDocument(doc),
       policies: this.policyContainerOf(doc),
       host: this,

@@ -3731,6 +3731,14 @@ a dedicated one's and a shared one's, went with the page's address as it
 was loaded and the default policy, whatever a `<meta>`, a header or
 `replaceState` said since.
 
+**A frame's navigation is asked for as the document that sent the frame there**
+(`_frameReferral`'s `asker`, Fetch 2.2.5): its `Origin`, its `Sec-Fetch-Site`
+and its `SameSite` cookies go by that document, another site's in the frame as
+much as the page around it, and are cross-site under any document of another
+site (`sameSiteCookies`). Asked for as the page, another site's form in a frame
+was the page's own to the page's server. So **anything new that sends a frame
+somewhere hands `navigateFrame` its `FrameSource`, with its `origin`**.
+
 **A URL's credentials go beside the request, never in its URL**
 (`PageRequest.userinfo`, which `XMLHttpRequest` hands over from what
 `open()` was given): no `Request` takes a URL that has them, and no network
