@@ -4012,7 +4012,7 @@ function scanElements(
       !styleIsCss(el) &&
       (attr(el, 'type') ?? '').toLowerCase() === 'module'
     ) {
-      scanGate.sheet(el, rawTextOf(el));
+      scanGate.sheet(el, childTextOf(el));
     }
     if (tag === 'style' && isStyleOrScript(el) && styleIsCss(el)) {
       // A sheet whose `media` can hold nowhere here, `print`, is left
@@ -4020,7 +4020,7 @@ function scanElements(
       // were around all of it (HTML 4.2.6, 4.2.4).
       const media = sheetConditions(attr(el, 'media') ?? '');
       if (media !== false && !DISABLED_SHEETS.has(el)) {
-        const text = rawTextOf(el);
+        const text = childTextOf(el);
         if (!scanGate || scanGate.sheet(el, text)) {
           sheets.push({ kind: 'inline', text, element: el, media });
         } else facts.refusedSheets.push({ element: el, text });
@@ -4075,7 +4075,7 @@ function scanElements(
     } else if (shadow) {
       continue;
     } else if (tag === 'title' && facts.title === null && !isForeign(el)) {
-      facts.title = rawTextOf(el).trim();
+      facts.title = childTextOf(el).trim();
     } else if (tag === 'meta' && namesScheme(el)) {
       const content = attr(el, 'content')?.trim();
       if (content) facts.schemes.push(content);
@@ -4331,6 +4331,10 @@ class TreeHandler extends DomHandler {
    *  hold, and not a fragment's, whose root holds anything. */
   inDocument: () => boolean = () => false;
 
+  /** Whether characters go on the end of a text just before them, as HTML's
+   *  parser has it, where XML's ends one at a CDATA section. */
+  joinsTexts = true;
+
   /** Whether an element is open: its end tag not met yet. */
   isOpen(el: Element): boolean {
     return this.tagStack.includes(el);
@@ -4398,11 +4402,16 @@ class TreeHandler extends DomHandler {
     // left as it is, and the text goes in a new one, where `document.write`
     // after `document.body.innerText = ''` wrote into the text it took out
     let last = this.lastNode;
-    if (
-      last &&
-      (last.next || last.parent !== this.tagStack[this.tagStack.length - 1])
-    ) {
+    const stack = this.tagStack;
+    const parent = stack[Math.min(stack.length, MAX_DEPTH) - 1];
+    if (last && (last.next || last.parent !== parent)) {
       this.lastNode = last = null;
+    }
+    // and any text that is just before it is written on to, whatever came
+    // between: a script that took itself out, an end tag of nothing open
+    if (!last && this.joinsTexts) {
+      const before = parent.children[parent.children.length - 1];
+      if (before instanceof Text) this.lastNode = last = before;
     }
     // a text written on to that a chunk before this one put in
     const record = this.recording;
@@ -4849,6 +4858,13 @@ class Handler extends TreeHandler {
       ? before.prev
       : (parent.children[parent.children.length - 1] ?? null);
     if (prev instanceof Text) {
+      if (this.inserted) {
+        this.grew.push({
+          text: prev,
+          old: prev.data,
+          at: this.inserted.length,
+        });
+      }
       prev.data += data;
       if (this.recording) this.recording.unknown = true;
     } else {
@@ -5148,6 +5164,7 @@ export function xmlTree(
  * no `<head>` a document did not write and no `<tbody>` either.
  */
 class XmlHandler extends TreeHandler {
+  override joinsTexts = false;
   /** The prefixes in scope, an entry for each element open and the
    *  document's under them, and the default namespace's under `''`. */
   private _scopes: Map<string, string>[] = [new Map()];

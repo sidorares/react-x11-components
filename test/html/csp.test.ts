@@ -676,11 +676,14 @@ scripted(
      <script nonce="n">
       var d = document.getElementById('d');
       d.style.color = 'rgb(1, 2, 3)';
-      setTimeout(function () {
+      // the attribute's report comes as the document is first styled, which
+      // a slow machine does later than any time to wait
+      setTimeout(function look() {
+        if (seen.length < 2) return setTimeout(look, 5);
         var c = function (id) { return getComputedStyle(document.getElementById(id)).color; };
         console.log('out ' + JSON.stringify([c('a'), c('b'), c('c'), c('d'),
           seen.map(function (s) { return s[1] + ' ' + s[4]; })]));
-      }, 100);
+      }, 0);
     </script>`,
     );
     const [a, b, c, d, seen] = JSON.parse(await page.until('out'));
