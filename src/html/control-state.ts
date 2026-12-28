@@ -2,7 +2,7 @@
 // page's `matches()`: each compiles these (`Cascade`, `DomHost._selectOptions`)
 // and a page that styles a field by `:invalid` and reads `matches(':invalid')`
 // cannot hear two things. The pure half is `form.ts`.
-import type { Element } from 'domhandler';
+import { Element, Text } from 'domhandler';
 
 import { SVG_NS, hasCustomState, namespaceOf, tagOf } from './dom.js';
 import { directionOf } from './direction.js';
@@ -30,6 +30,17 @@ const hasHref = (el: Element): boolean =>
   (el.attribs['xlink:href'] !== undefined &&
     tagOf(el) === 'a' &&
     namespaceOf(el) === SVG_NS);
+
+/** What reads what an element holds, as browsers do. `:empty` is an element
+ *  with no element and no text in it, white space among it: css-select
+ *  takes white space for nothing, as Selectors 4 would have it and no
+ *  browser does. */
+export const TREE_PSEUDOS = {
+  empty: (el: Element): boolean =>
+    el.children.every(
+      (kid) => !(kid instanceof Element) && !(kid instanceof Text && kid.data),
+    ),
+};
 
 /**
  * css-select's `aliases` come before a function of the same name, so a

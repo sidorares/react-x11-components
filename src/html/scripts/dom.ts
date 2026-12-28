@@ -12461,7 +12461,10 @@ export function installDom(
    *  document, as `new Range()` is, and of the class `new` was called on,
    *  so a page's subclass of `Text` makes one of its own. */
   const constructed = (Kind: Any, type: string, data: string): Any => {
-    const made = wrap(Number(call('create', type, data, document._id)));
+    // of the document of the window whose constructor it is (DOM 4.11,
+    // "current global object's associated Document")
+    const doc = constructingIn ?? document;
+    const made = wrap(Number(call('create', type, data, doc._id)));
     if (Object.getPrototypeOf(made) !== Kind.prototype) {
       Object.setPrototypeOf(made, Kind.prototype);
     }
@@ -12541,11 +12544,16 @@ export function installDom(
     get isConnected(): boolean {
       return !!call('connected', this._id);
     }
+    // a document and a doctype have none, and setting it does nothing (DOM
+    // 4.4). A `DOMString?`: undefined is null
     get textContent(): Any {
-      return call('text', this._id);
+      const type = this.nodeType;
+      return type === 9 || type === 10 ? null : call('text', this._id);
     }
     set textContent(v: Any) {
-      call('setText', this._id, v === null ? '' : str(v));
+      const type = this.nodeType;
+      if (type === 9 || type === 10) return;
+      call('setText', this._id, v == null ? '' : str(v));
     }
     get nodeValue(): Any {
       return null;
@@ -12584,6 +12592,7 @@ export function installDom(
       }
     }
     contains(other: Any): boolean {
+      argsNeeded(arguments.length, 1, 'contains', 'Node');
       if (!other) return false;
       // an attribute is in no node's children (DOM 4.9)
       if (other instanceof Attr) return false;
@@ -12616,7 +12625,12 @@ export function installDom(
       return child;
     }
     removeChild(child: Any): Any {
-      if (child?.parentNode !== this) {
+      if (!anyNode(child)) {
+        throw new TypeError(
+          "Failed to execute 'removeChild' on 'Node': parameter 1 is not of type 'Node'.",
+        );
+      }
+      if (child.parentNode !== this) {
         throw new DOMException(
           'The node to be removed is not a child of this node.',
           'NotFoundError',
@@ -12684,7 +12698,9 @@ export function installDom(
         ? (this as Any).documentElement
         : this.nodeType === 1
           ? this
-          : this.parentElement;
+          : this.nodeType === 2
+            ? (this as Any).ownerElement
+            : this.parentElement;
     }
     lookupNamespaceURI(prefix: Any): string | null {
       const at = this._lookupElement;
@@ -12918,18 +12934,29 @@ export function installDom(
    *  moves among its siblings, each class's methods calling these. */
   const childBefore = (node: Any, items: Any[]): void => {
     const parent = call('parent', node._id);
-    if (parent) call('insert', parent, nodesFrom(items, node), node._id);
+    if (!parent) return;
+    // after the last sibling before it that is none of them, where it may
+    // be one itself (DOM 4.2.8, "viable previous sibling")
+    if (!items.includes(node)) {
+      call('insert', parent, nodesFrom(items, node), node._id);
+      return;
+    }
+    let prev = Number(call('prev', node._id)) || 0;
+    while (prev && items.includes(wrap(prev))) {
+      prev = Number(call('prev', prev)) || 0;
+    }
+    const put = nodesFrom(items, node);
+    const at = Number(prev ? call('next', prev) : call('first', parent));
+    call('insert', parent, put, at);
   };
   const childAfter = (node: Any, items: Any[]): void => {
     const parent = call('parent', node._id);
-    if (parent) {
-      call(
-        'insert',
-        parent,
-        nodesFrom(items, node),
-        Number(call('next', node._id)),
-      );
+    if (!parent) return;
+    let next = Number(call('next', node._id)) || 0;
+    while (next && items.includes(wrap(next))) {
+      next = Number(call('next', next)) || 0;
     }
+    call('insert', parent, nodesFrom(items, node), next);
   };
   /** `replaceWith()` (DOM 4.2.8): the node replaced where it still is,
    *  in one step, so a document's element can be replaced with another,
@@ -12952,6 +12979,19 @@ export function installDom(
     }
   };
 
+  /** Web IDL's count of what an operation is called with (3.7.7). */
+  const argsNeeded = (
+    given: number,
+    count: number,
+    name: string,
+    on: string,
+  ): void => {
+    if (given < count) {
+      throw new TypeError(
+        `Failed to execute '${name}' on '${on}': ${count} argument${count > 1 ? 's' : ''} required, but only ${given} present.`,
+      );
+    }
+  };
   class CharacterData extends Node {
     get data(): string {
       return String(call('text', this._id));
@@ -12962,14 +13002,15 @@ export function installDom(
     override get nodeValue(): Any {
       return this.data;
     }
+    // each a `DOMString?`, where `data` is none: undefined is null
     override set nodeValue(v: Any) {
-      this.data = v;
+      this.data = v ?? null;
     }
     override get textContent(): Any {
       return this.data;
     }
     override set textContent(v: Any) {
-      this.data = v;
+      this.data = v ?? null;
     }
     get length(): number {
       return this.data.length;
@@ -12977,12 +13018,15 @@ export function installDom(
     // what changes the data goes through the host, which moves the ranges
     // in it as DOM 4.10's "replace data" has them
     appendData(s: Any): void {
+      argsNeeded(arguments.length, 1, 'appendData', 'CharacterData');
       call('replaceData', this._id, this.length, 0, str(s));
     }
     insertData(offset: Any, s: Any): void {
+      argsNeeded(arguments.length, 2, 'insertData', 'CharacterData');
       call('replaceData', this._id, Number(offset) >>> 0, 0, str(s));
     }
     deleteData(offset: Any, count: Any): void {
+      argsNeeded(arguments.length, 2, 'deleteData', 'CharacterData');
       call(
         'replaceData',
         this._id,
@@ -12992,6 +13036,7 @@ export function installDom(
       );
     }
     replaceData(offset: Any, count: Any, s: Any): void {
+      argsNeeded(arguments.length, 3, 'replaceData', 'CharacterData');
       call(
         'replaceData',
         this._id,
@@ -13001,6 +13046,7 @@ export function installDom(
       );
     }
     substringData(offset: Any, count: Any): string {
+      argsNeeded(arguments.length, 2, 'substringData', 'CharacterData');
       const data = this.data;
       const at = Number(offset) >>> 0;
       if (at > data.length) {
@@ -13581,6 +13627,17 @@ export function installDom(
    */
   /** A valid attribute local name (DOM 4.9): not empty, and none of ASCII
    *  white space, NUL, `/`, `=` or `>` in it. */
+  /** A string's ASCII letters alone in the other case, as HTML and DOM read
+   *  a name and an enumerated attribute (HTML 2.3.3): `toLowerCase()` makes
+   *  U+212A KELVIN SIGN a `k`. */
+  const asciiLower = (s: string): string =>
+    /[^\0-\x7f]/.test(s)
+      ? s.replace(/[A-Z]/g, (c) => c.toLowerCase())
+      : s.toLowerCase();
+  const asciiUpper = (s: string): string =>
+    /[^\0-\x7f]/.test(s)
+      ? s.replace(/[a-z]/g, (c) => c.toUpperCase())
+      : s.toUpperCase();
   const validAttributeName = (n: string): boolean =>
     n.length > 0 && !/[\t\n\f\r \u0000/=>]/.test(n);
   /** A valid element local name (DOM 4.9): one that starts with an ASCII
@@ -14392,6 +14449,7 @@ export function installDom(
     cloneNode(): Any {
       const copy = new Attr(this._name, null, this.value);
       copy._doc = this.ownerDocument;
+      copy._ns = this.namespaceURI;
       return copy;
     }
     // a node with no parent and no children (DOM 4.9): what Node would ask
@@ -14706,7 +14764,7 @@ export function installDom(
       // it: one adopted into an XML document is as it is written (DOM 4.9)
       return (this._ns === undefined || this._ns === HTML_NS) &&
         !this.ownerDocument?._type
-        ? this._name.toUpperCase()
+        ? asciiUpper(this._name)
         : this._name;
     }
     override get nodeName(): string {
@@ -14880,9 +14938,10 @@ export function installDom(
      *  other as it is written (DOM 4.9). */
     _attrName(name: Any): string {
       const n = str(name);
-      return this._ns === undefined || this._ns === HTML_NS
-        ? n.toLowerCase()
-        : n;
+      if (this._ns !== undefined && this._ns !== HTML_NS) return n;
+      const lower = asciiLower(n);
+      // an XML document keeps an HTML element's as written too
+      return lower === n || this.ownerDocument?._type ? n : lower;
     }
     getAttribute(name: Any): string | null {
       const n = this._attrName(name);
@@ -14977,7 +15036,8 @@ export function installDom(
     }
     /** An attribute set by the name it is kept under. */
     _setAttr(n: string, value: Any): void {
-      if (!validAttributeName(n)) {
+      // one in a namespace was held to its parts, whose prefix takes more
+      if (!settingInNamespace && !validAttributeName(n)) {
         throw new DOMException(
           `'${n}' is not a valid attribute name.`,
           'InvalidCharacterError',
@@ -15259,10 +15319,18 @@ export function installDom(
       call('adjacent', this._id, position, markup, true);
     }
     insertAdjacentText(where: Any, text: Any): void {
-      this.insertAdjacentElement(where, document.createTextNode(text));
+      this._insertAdjacent(where, this.ownerDocument.createTextNode(text));
     }
     insertAdjacentElement(where: Any, el: Any): Any {
+      return this._insertAdjacent(where, el);
+    }
+    /** DOM 4.9, "insert adjacent": null where there is no parent to put it
+     *  in beside the element. */
+    _insertAdjacent(where: Any, el: Any): Any {
       const w = str(where).toLowerCase();
+      if ((w === 'beforebegin' || w === 'afterend') && !this.parentNode) {
+        return null;
+      }
       if (w === 'beforebegin') this.before(el);
       else if (w === 'afterbegin') this.prepend(el);
       else if (w === 'beforeend') this.append(el);
@@ -17334,16 +17402,6 @@ export function installDom(
     /^[\t\n\f\r ]*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)/;
   /** The greatest `long`, past which a reflected integer is out of range. */
   const MAX_LONG = 2147483647;
-  /** ASCII lower case, which is how an enumerated attribute matches (HTML
-   *  2.3.3): `toLowerCase()` makes U+212A KELVIN SIGN a `k`. */
-  const asciiLower = (s: string): string => {
-    let out = '';
-    for (let i = 0; i < s.length; i += 1) {
-      const c = s.charCodeAt(i);
-      out += c >= 0x41 && c <= 0x5a ? String.fromCharCode(c + 0x20) : s[i];
-    }
-    return out;
-  };
   /** WebIDL's `USVString`: a lone surrogate as U+FFFD. */
   const usv = (v: Any): string => str(v).replace(LONE_SURROGATE, '\uFFFD');
   const LONE_SURROGATE =
@@ -21714,6 +21772,10 @@ export function installDom(
     'Worker',
     'SharedWorker',
     'CSSStyleSheet',
+    // a node its constructor makes is of its window's document
+    'Text',
+    'Comment',
+    'DocumentFragment',
   ];
   /** The static methods of a constructor in `BASED_PER_WINDOW` that parse a
    *  URL, or set a timer, which a frame window's own runs with its document
@@ -33161,7 +33223,9 @@ export function installDom(
     get rows(): Any {
       return heldList(this, 'rows', () =>
         liveCollection(() => {
-          const kids = wrapAll(call('kids', this._id, 'elements'));
+          const kids = wrapAll(call('kids', this._id, 'elements')).filter(
+            (k: Any) => k.namespaceURI === HTML_NS,
+          );
           const out: Any[] = [];
           for (const k of kids) {
             if (k.localName === 'thead') out.push(...childrenNamed(k, ['tr']));
@@ -33218,9 +33282,7 @@ export function installDom(
     /** Where the row is in its table's `rows`, or -1 in none. */
     get rowIndex(): number {
       let table = this.parentNode;
-      if (table && ['thead', 'tbody', 'tfoot'].includes(table.localName)) {
-        table = table.parentNode;
-      }
+      if (table instanceof HTMLTableSectionElement) table = table.parentNode;
       if (!(table instanceof HTMLTableElement)) return -1;
       return Array.from(table.rows).indexOf(this);
     }
@@ -37319,7 +37381,7 @@ export function installDom(
    *  one whose interface it is and for a custom element's name, and
    *  `HTMLUnknownElement` for any other (HTML 3.2.2). */
   const htmlKind = (name: string): Any =>
-    PLAIN_HTML.has(name) || name.includes('-')
+    PLAIN_HTML.has(name) || /^[a-z][^A-Z]*-[^A-Z]*$/.test(name)
       ? HTMLElement
       : HTMLUnknownElement;
 
@@ -37353,6 +37415,8 @@ export function installDom(
     track: HTMLTrackElement,
     picture: HTMLPictureElement,
     pre: HTMLPreElement,
+    listing: HTMLPreElement,
+    xmp: HTMLPreElement,
     br: HTMLBRElement,
     hr: HTMLHRElement,
     title: HTMLTitleElement,
@@ -39102,7 +39166,7 @@ export function installDom(
     createElement(tag: Any, options?: Any): Any {
       // an XML document keeps the name's case, and makes it in no
       // namespace but XHTML's (DOM 4.5, `createElement`)
-      const name = this._type ? str(tag) : str(tag).toLowerCase();
+      const name = this._type ? str(tag) : asciiLower(str(tag));
       if (!validElementName(name)) {
         throw new DOMException(
           `The tag name provided ('${name}') is not a valid name.`,
@@ -39297,6 +39361,12 @@ export function installDom(
     /** A copy of a node in this document (DOM 4.5): `deep`, or options
      *  with a registry for the copy's elements and `selfOnly`. */
     importNode(node: Any, options: Any = false): Any {
+      // an attribute is no node of the host's
+      if (node instanceof Attr) {
+        const copy: Any = node.cloneNode();
+        copy._doc = this;
+        return copy;
+      }
       const dict = options !== null && typeof options === 'object';
       const deep = dict ? !options.selfOnly : !!options;
       const own = documentRegistryOf(this);
@@ -39322,6 +39392,11 @@ export function installDom(
       return documentRegistryOf(this);
     }
     adoptNode(node: Any): Any {
+      if (node instanceof Attr) {
+        if (node.ownerElement) node.ownerElement.removeAttributeNode(node);
+        node._doc = this;
+        return node;
+      }
       call('adoptNode', idOf(node), this._id);
       return node;
     }
@@ -41223,6 +41298,11 @@ export function installDom(
         );
       }
       const { startContainer, startOffset, endContainer, endOffset } = init;
+      if (startOffset === undefined || endOffset === undefined) {
+        throw new TypeError(
+          "Failed to construct 'StaticRange': Required member is undefined.",
+        );
+      }
       for (const node of [startContainer, endContainer]) {
         if (!(node instanceof Node)) {
           throw new TypeError(
@@ -60403,7 +60483,7 @@ export function installDom(
     readonly previousSibling: Any;
     readonly nextSibling: Any;
     readonly attributeName: string | null;
-    readonly attributeNamespace = null;
+    readonly attributeNamespace: string | null;
     readonly oldValue: string | null;
     constructor(raw: Any[]) {
       this.type = raw[0];
@@ -60414,6 +60494,7 @@ export function installDom(
       this.nextSibling = wrap(raw[5]);
       this.attributeName = raw[6];
       this.oldValue = raw[7];
+      this.attributeNamespace = raw[8] ?? null;
     }
   }
 

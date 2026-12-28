@@ -5121,11 +5121,17 @@ export interface XmlRead {
  * leniently, and a document that is not well-formed must run nothing —
  * Acid3's second XHTML frame has a stray `</strong>`.
  */
-export function xmlTree(raw: string): XmlRead {
+export function xmlTree(
+  raw: string,
+  /** Whether it was decoded from bytes, where a U+FFFD says some were none
+   *  of the encoding's; in a page's own string it is a character. */
+  decoded = true,
+): XmlRead {
   const prolog = readProlog(raw);
   const { text } = prolog;
   const { parser, handler } = createXmlParser(prolog.defaults);
-  handler.wellFormed = prolog.wellFormed && !text.includes('\ufffd');
+  handler.wellFormed =
+    prolog.wellFormed && !(decoded && text.includes('\ufffd'));
   parser.write(text);
   if (parser.opened > 0) handler.wellFormed = false;
   parser.end();
