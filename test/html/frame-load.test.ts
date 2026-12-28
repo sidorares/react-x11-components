@@ -216,3 +216,45 @@ test("the layout a frame's load is told from is the one it is drawn with", async
   t.diagnostic(`boxes laid out: ${soon}, and ${late} at the window's frame`);
   assert.ok(soon <= late, `${soon} boxes laid out, and ${late} without`);
 });
+
+test('a document that comes to a frame the page draws is mounted once, and one in a frame it stops drawing is held', async (t) => {
+  const page = await framed(
+    'for (var n = 0; n < 4; n++) add();' +
+      'var said = 0; onmessage = function () { said += 1; if (said < 4) return;' +
+      ' setTimeout(function () { document.querySelectorAll("iframe").forEach(' +
+      'function (f) { f.style.display = "none"; }); log("hidden"); }, 200); };',
+    '<!doctype html><body>frame<script>' +
+      'parent.postMessage("here", "*");</script>',
+    true,
+  );
+  const P = HtmlViewNode.prototype as unknown as {
+    destroySubtree(): void;
+    _noteEmbedding(...args: unknown[]): unknown;
+  };
+  const { destroySubtree, _noteEmbedding } = P;
+  const up = new Set<unknown>();
+  let gone = 0;
+  P.destroySubtree = function () {
+    gone += 1;
+    up.delete(this);
+    destroySubtree.call(this);
+  };
+  P._noteEmbedding = function (...args) {
+    up.add(this);
+    return _noteEmbedding.apply(this, args);
+  };
+  t.after(() => void Object.assign(P, { destroySubtree, _noteEmbedding }));
+  let before = -1;
+  await page.answered(4, 16, () => {
+    if (page.logs.filter((l) => l === 'load').length === 4 && before < 0) {
+      before = gone;
+    }
+    return page.logs.includes('hidden');
+  });
+  // what went as the documents came: the four blank ones, and none that a
+  // holder had mounted beside the page's own
+  assert.equal(before, 4);
+  // and the four hidden have a view of the holder's each
+  await page.until(() => gone === 8 && up.size === 4);
+  assert.deepEqual([gone, up.size], [8, 4]);
+});
