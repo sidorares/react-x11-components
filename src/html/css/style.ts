@@ -2529,6 +2529,9 @@ export interface RootLook {
    *  browser lights a selection in `Highlight`, and a page that paints
    *  its own in it matches (WPT's system-color-hightlights-vs-getSelection). */
   selection?: string;
+  /** Whether the host named `selection` (`HtmlProps.selectionColor`): one of
+   *  the palette's is drawn only on a page of the palette's scheme. */
+  selectionGiven?: boolean;
   /** The scheme `color-scheme: normal` is drawn in, the user agent's
    *  default (`HtmlProps.defaultColorScheme`): the palette's, where it is
    *  missing. */

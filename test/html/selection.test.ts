@@ -1,5 +1,5 @@
 // <Html> — selection, the caret and the text accessors.
-import { afterEach } from 'node:test';
+import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
 import {
   act,
@@ -13,8 +13,10 @@ import {
 import type { DrawnNode } from 'react-x11';
 import type { Text } from 'domhandler';
 import type { BoxTree } from '../../src/html/layout/boxes.js';
+import { ThemeProvider } from 'react-x11';
 import { Html } from '../../src/index.js';
 import { HtmlViewNode } from '../../src/html/index.js';
+import { litHighlight } from '../../src/html/css/color.js';
 import { pointOfUnit, unitOfPoint } from '../../src/html/dom-text.js';
 import { cocoaShapedLayout } from '../cocoa-shaped.js';
 import type { ShapedLayout } from '../cocoa-shaped.js';
@@ -325,6 +327,80 @@ metric(
     );
     const [band] = el.textRangeRects(0, 4);
     assert.ok(band.x >= start.x - 0.5, `nor in its bands: ${band.x}`);
+  },
+);
+
+test('a highlight is lit translucent, as it comes to over white', () => {
+  // Blink's `Color::BlendWithWhite`, and its alpha for a Mac's in dark
+  assert.strictEqual(
+    litHighlight('#b3d7ff', 'light'),
+    'rgba(128, 188, 255, 0.6)',
+  );
+  assert.strictEqual(litHighlight('#3f638b', 'dark'), 'rgba(63, 99, 139, 0.8)');
+  // a colour with an alpha of its own is as it came
+  assert.strictEqual(
+    litHighlight('rgba(1, 2, 3, 0.35)', 'light'),
+    'rgba(1, 2, 3, 0.35)',
+  );
+});
+
+/** A selected line under a palette, and the colour under its blank end. */
+async function litUnder(
+  theme: Record<string, unknown>,
+  props: Record<string, unknown> = {},
+) {
+  const result = await renderX11(
+    h(
+      ThemeProvider,
+      { value: theme },
+      h(
+        'box',
+        { style: { width: 400, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            '<style>body{margin:0;background:#f4f0e4}p{margin:0;font-size:20px}' +
+            '</style><p>a   b</p>',
+          partial: false,
+          'data-testname': 'doc',
+          ...props,
+        }),
+      ),
+    ),
+    { width: 440, height: 200, fonts: FONTS! },
+  );
+  const node = screen.getByTestName('doc') as DrawnNode;
+  await act(async () => {
+    fireEvent.mouseDown(node, {});
+    fireEvent.mouseUp(node, {});
+  });
+  await act(async () => {
+    fireEvent.key(0x61 /* a */, { modifiers: ['Control'] });
+  });
+  const el = view(node);
+  const [band] = el.textRangeRects(1, 2);
+  return pixelAt(result.ctx, band.x + 1, band.y + 1);
+}
+
+metric("the selection is lit in the palette's highlight", async () => {
+  // translucent, so the cream under it shows through: opaque it would be
+  // #b3d7ff, and `rgba(128, 188, 255, 0.6)` over the page is this
+  const pixel = await litUnder({ scheme: 'light', selection: '#b3d7ff' });
+  assert.ok(isNear(pixel, '#aed1f4', 2), String(pixel));
+});
+
+metric(
+  "a page in the other scheme than the palette's is lit in a browser's",
+  async () => {
+    const dark = { scheme: 'dark', selection: '#3f638b' };
+    const pixel = await litUnder(dark, { defaultColorScheme: 'light' });
+    assert.ok(isNear(pixel, '#aed1f4', 2), String(pixel));
+    cleanup();
+    // and a colour the host named stands
+    const named = await litUnder(dark, {
+      defaultColorScheme: 'light',
+      selectionColor: '#00ff00',
+    });
+    assert.ok(isNear(named, '#00ff00', 3), String(named));
   },
 );
 
