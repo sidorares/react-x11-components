@@ -43,6 +43,8 @@ export function lookKey(look: RootLook): string {
     look.linkColor,
     look.borderColor,
     look.mutedColor,
+    look.fieldBorder,
+    look.placeholder,
     look.background,
     look.surface,
     look.controlPadY,
@@ -92,8 +94,8 @@ function uaText(look: RootLook): string {
   // `ButtonBorder` in the dark: the theme's in its own scheme
   const fieldEdge =
     look.colorScheme === 'dark'
-      ? `light-dark(#767676, ${look.borderColor})`
-      : `light-dark(${look.borderColor}, #858585)`;
+      ? `light-dark(#767676, ${look.fieldBorder ?? look.borderColor})`
+      : `light-dark(${look.fieldBorder ?? look.borderColor}, #858585)`;
   return `
 /* HTML's sheet is in HTML's namespace (15.2): what of it an element of
    another language must not take, a \`popover\` attribute's rules, says so
@@ -416,7 +418,7 @@ input:focus-visible, textarea:focus-visible { outline-offset: 0; }
    which core's field draws a hint in where it is told none, and so the same
    in a document and in the window around it. The widget is handed what
    the rules make of it (\`Cascade.placeholderStyle\`). */
-::placeholder { color: ${inScheme(look.mutedColor, 'placeholder')}; }
+::placeholder { color: ${inScheme(look.placeholder ?? look.mutedColor, 'placeholder')}; }
 /* Chrome's own margins for the checkables and a range, which sit on their
    border box's bottom edge, the margin under the line */
 input[type=checkbox] { margin: 3px 3px 3px 4px; }

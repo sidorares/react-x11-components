@@ -142,6 +142,7 @@ import {
   animateClass,
   classOf,
 } from '../dom.js';
+import type { CanvasPicture } from '../canvas-content.js';
 import type { AdoptedSheet, ParsedReplace, ParserCustom } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
 import { IdbEngine, packStrings } from './idb-engine.js';
@@ -1751,6 +1752,15 @@ export interface HandleInternals {
   /** What the boxes were laid out and scrolled as, as a key that moves
    *  wherever a measurement of them may (`HtmlViewNode.geometryKey`). */
   geometryKey(): string;
+  /** The pictures a script may draw of a canvas's content, taken anew,
+   *  handed over, and where they stand (`HtmlViewNode.snapshotCanvases`). */
+  snapshotCanvases?(): void;
+  takeCanvasPictures?(): [Element, CanvasPicture | null][];
+  canvasPictures?(): {
+    reading: boolean;
+    waiting: boolean;
+    moved: boolean;
+  } | null;
   /** Whether a change waits to be laid out, asked with nothing moved,
    *  where `geometryKey` would make the key new (`renderingMoved`). */
   geometryOwed?(): boolean;
