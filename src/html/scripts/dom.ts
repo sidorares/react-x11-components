@@ -10324,6 +10324,19 @@ export function installDom(
     /** Whether the page replaced its timeline, which the cascade's run
      *  cannot follow, so neither does it the cascade. */
     _detached = false;
+    /** Whether the cascade runs it no more, its style having taken it away:
+     *  an animation as a script's own from then on, which the page may play
+     *  again (CSS Animations 2, 4.1, one with no owning element). */
+    _disowned = false;
+    /** Its keyframes its own as it is first played with none of the
+     *  cascade's run left to draw them. */
+    _keepFrames(): void {
+      const effect = this._made;
+      if (!effect?._css) return;
+      const frames = effect._ownFrames ? null : effect.getKeyframes();
+      effect._css = null;
+      if (frames) effect.setKeyframes(frames);
+    }
     /** The element and the pseudo-element whose style runs it, and the
      *  effect it was made with, whose timing is the style's: a page may
      *  give it another effect, or another's. */
@@ -10533,6 +10546,12 @@ export function installDom(
       followStyle(this);
       return super.ready;
     }
+    override get finished(): Any {
+      // one its style took away is cancelled before the page takes hold of
+      // it, and not as it is played again
+      followStyle(this);
+      return super.finished;
+    }
     override _rangeSet(end: boolean): void {
       // what the cascade reports of its range next is the page's own, which
       // it is aligned to already (`refreshCss`)
@@ -10603,6 +10622,11 @@ export function installDom(
      *  and the events it tells follow it. It is in no list of a script's
      *  animations: `getAnimations()` finds it through the cascade. */
     override _changed(): void {
+      if (this._disowned) {
+        this._keepFrames();
+        super._changed();
+        return;
+      }
       this._reschedule();
       this._tellEffect();
       this._report();
@@ -10690,7 +10714,11 @@ export function installDom(
     // `finished` settles at its end, by the timer every animation keeps —
     // but for an effect of another element the page gave it, which is drawn
     // there as any effect of a script's is
-    override _report(): void {
+    override _report(committing = false): void {
+      if (this._disowned) {
+        super._report(committing);
+        return;
+      }
       const effect = this._effect;
       if (this._made && effect?.target && !this._ownTarget(effect)) {
         super._report();
@@ -10701,7 +10729,9 @@ export function installDom(
       this._toldTo = null;
       this._told = '';
     }
-    override _watch(): void {}
+    override _watch(): void {
+      if (this._disowned) super._watch();
+    }
   }
   /** What of an effect's timing a page's `updateTiming()` may set over a
    *  CSS animation's longhands (`CSSAnimation._timingSet`). */
@@ -10813,7 +10843,8 @@ export function installDom(
    *  again as the cascade has them, and a start time its range aligns
    *  aligned again (`CSSAnimation.startTime`). */
   const refreshCss = (a: Any): void => {
-    if (!a._effect || a._following || a._detached || !a._finite()) return;
+    if (!a._effect || a._following || a._detached || a._disowned) return;
+    if (!a._finite()) return;
     const was = a._cssSeen;
     refreshCssTiming(a._effect);
     // where a style moved what it is aligned to: aligned again, and its
@@ -10998,7 +11029,7 @@ export function installDom(
    */
   const followStyle = (a: Any): void => {
     const target = a._on;
-    if (!target?._id || a._following || a._detached) return;
+    if (!target?._id || a._following || a._detached || a._disowned) return;
     // once for as long as nothing has changed since: the methods ask their
     // own play state as they go
     if (a._followedAt === opEpoch && a._followedIn === taskEpoch) return;
@@ -11016,6 +11047,12 @@ export function installDom(
           } finally {
             a._quiet = false;
           }
+        }
+        a._disowned = true;
+        // no animation of a rule's, which a subtree that is skipped holds
+        // back (`skippedNow`)
+        if (cssAnimationObjects.get(a._key) === a) {
+          cssAnimationObjects.delete(a._key);
         }
         return;
       }

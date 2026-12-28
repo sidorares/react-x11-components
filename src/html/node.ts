@@ -27296,6 +27296,15 @@ export class HtmlViewNode extends Node {
     if (!tree) return [];
     const order = new Map<object, number>();
     for (const el of tree.styles.keys()) order.set(el, order.size);
+    // what `content-visibility` skips has no style of the tree's, and its
+    // transitions go on (CSS Containment 2, 4.1): after what skips it
+    const placeOf = (el: Element): number | undefined => {
+      const at = order.get(el);
+      if (at !== undefined || !inSkipped(tree, el)) return at;
+      let up = flatParentOf(el);
+      while (up && !order.has(up)) up = flatParentOf(up as Element);
+      return up ? order.get(up)! + 0.5 : undefined;
+    };
     const PSEUDO_ORDER = ['', 'marker', 'before', 'backdrop', 'after'];
     const within = (el: Element): boolean => {
       if (!element || el === element) return true;
@@ -27312,13 +27321,13 @@ export class HtmlViewNode extends Node {
       .cssTransitions()
       .filter(
         (t) =>
-          order.has(t.el) &&
+          placeOf(t.el as Element) !== undefined &&
           PSEUDO_ORDER.includes(t.pseudo) &&
           within(t.el as Element),
       )
       .sort(
         (x, y) =>
-          order.get(x.el)! - order.get(y.el)! ||
+          placeOf(x.el as Element)! - placeOf(y.el as Element)! ||
           PSEUDO_ORDER.indexOf(x.pseudo) - PSEUDO_ORDER.indexOf(y.pseudo) ||
           x.run.generation - y.run.generation ||
           (x.run.property < y.run.property ? -1 : 1),
