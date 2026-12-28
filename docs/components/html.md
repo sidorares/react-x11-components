@@ -11398,6 +11398,8 @@ has its header row at the left with the rows under it.
   it, the ellipsis in the block's font and colour whatever text it ends, and
   drawn on every line it ends; a word too long for a line that wraps is cut
   the same way, and so are the lines a clamp leaves.
+  Under `text-align: justify` a clamp's last line fills its box with its
+  ellipsis, but for one a break ends.
   `text-overflow: "<string>"` draws the string in the ellipsis's place, in the
   paragraph's direction, a run of forced breaks in it made one space, or
   nothing between two wide characters, and a line's first character stays,
@@ -14367,6 +14369,7 @@ Enter and Space while it has the focus: a box in the top layer anchored to it, b
 at least by `position-area` and its fallbacks, framed, holding its options
 as the page styles them, each with its `::checkmark`.
 A press on an option picks it as the button comes up and shuts the picker;
+so does the press that opened it, dragged to an option and released there;
 a press outside it, a second press on the select, Enter, Space and Escape
 shut it, and its `:open` follows.
 A press on anything else in the picker, text or a button, leaves it open.

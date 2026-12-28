@@ -6439,6 +6439,13 @@ class Builder {
       style.minWidth = style.minHeight = 0;
       style.maxWidth = style.maxHeight = 'none';
     }
+    // an `<audio>`'s controls are of the browser's own size, which no ratio
+    // changes, as Chrome, Firefox and WebKit have it (WPT's
+    // replaced-element-035)
+    if (tag === 'audio' && style.aspectRatio) {
+      style = copyStyle(style);
+      style.aspectRatio = null;
+    }
     const box = new Box('replaced', el, style);
     box.replaced = replaced;
     into.append(box);

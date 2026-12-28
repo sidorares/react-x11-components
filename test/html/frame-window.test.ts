@@ -118,6 +118,39 @@ test('an image a page makes in a frame’s first document loads, though the fram
   );
 });
 
+test('an image a page writes into a frame’s first document has its size as it hears load', async () => {
+  // WPT's srcset-natural-size-in-dynamic-iframe
+  assert.deepEqual(
+    await logged(
+      '<script>var f = document.createElement("iframe"); f.onload = function () {' +
+        ' f.contentDocument.body.innerHTML = "<img srcset=\'/a.png 256w\'>";' +
+        ' var img = f.contentDocument.querySelector("img");' +
+        ' img.onload = function () { console.log(img.naturalWidth > 0, img.naturalHeight > 0); }; };' +
+        'document.body.appendChild(f);</script>',
+      1,
+    ),
+    ['true true'],
+  );
+});
+
+test('an image a page writes into a document a frame already shows is laid out as it hears load', async () => {
+  // WPT's quirks/percentage-height-calculation: a percentage of nothing is
+  // auto in a standards-mode document, and so the image's own height
+  assert.deepEqual(
+    await logged(
+      '<iframe id="f" style="height: 200px"></iframe><script>onload = function () { var d = f.contentDocument;' +
+        ' d.open(); d.write("<!doctype html><body>"); d.close();' +
+        ' var next = function (n) {' +
+        '  d.body.innerHTML = "<img src=\'/a.png\' height=100%>";' +
+        '  var img = d.images[0]; img.addEventListener("load", function () { Promise.resolve().then(function () {' +
+        '   console.log(img.naturalHeight + "px" === f.contentWindow.getComputedStyle(img).height);' +
+        '   if (n) next(n - 1); }); }); }; next(2); };</script>',
+      3,
+    ),
+    ['true', 'true', 'true'],
+  );
+});
+
 test('an image on its way in a frame’s document is told nothing once open() stops it loading', async () => {
   // WPT's abort-while-navigating (image loading): the page's own view had
   // loaded it, and told its load

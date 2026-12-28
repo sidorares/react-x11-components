@@ -3259,6 +3259,29 @@ metric(
 );
 
 metric(
+  'a clamped line is justified with its ellipsis, but for one a break ends',
+  async () => {
+    // the line wraps, with more of the paragraph after it, so it is no last
+    // line (CSS Text 3, 6.3; WPT's `block-ellipsis-032`)
+    const words = 'one two three four five six seven eight nine ten eleven';
+    const { node } = await render(
+      '<style>body{margin:0} p{margin:0;width:150px;line-clamp:2;' +
+        'text-align:justify}</style>' +
+        `<p id="a">${words} ${words} ${words}</p>` +
+        `<p id="b">${words.slice(0, 20)}<br>two three<br>${words}</p>`,
+    );
+    const el = view(node);
+    const a = linesOf(el, 'a');
+    assert.strictEqual(a.length, 2);
+    for (const line of a) {
+      assert.ok(Math.abs(line.width - 150) < 0.5, `fills: ${line.width}`);
+    }
+    assert.strictEqual(lastRunText(a[1]), '\u2026');
+    assert.ok(linesOf(el, 'b')[1].width < 140, 'ended by a break');
+  },
+);
+
+metric(
   'a clamp ends in its ellipsis where an inline box with a border is on its lines',
   async () => {
     // a paragraph whose inline boxes' edges are spacers in its one layout
