@@ -11395,6 +11395,8 @@ has its header row at the left with the rows under it.
   it, the ellipsis in the block's font and colour whatever text it ends, and
   drawn on every line it ends; a word too long for a line that wraps is cut
   the same way, and so are the lines a clamp leaves.
+  Under `text-align: justify` a clamp's last line fills its box with its
+  ellipsis, but for one a break ends.
   `text-overflow: "<string>"` draws the string in the ellipsis's place, in the
   paragraph's direction, a run of forced breaks in it made one space, or
   nothing between two wide characters, and a line's first character stays,
