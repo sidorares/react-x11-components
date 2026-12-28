@@ -79908,7 +79908,9 @@ export function installDom(
             }
             // the top's `window`, `self` and `top` are it, as here
             const value = Reflect.get(global, key, global);
-            return value === global ? window : value;
+            // but where it asks which window a method is called on
+            // (`globalThisOf`)
+            return value === global && key !== '__window' ? window : value;
           },
           set: (_t, key, value) => Reflect.set(global, key, value, global),
           has: (_t, key) => key in global,

@@ -80,7 +80,11 @@ const OWN = (free: boolean) =>
   `${PLAIN}<script>${HEARS} hears(b, ${free});</script>`;
 
 for (const [name, frame, script] of [
-  ['the page’s realm runs', PLAIN, 'hears(f.contentDocument.getElementById("b"), true);'],
+  [
+    'the page’s realm runs',
+    PLAIN,
+    'hears(f.contentDocument.getElementById("b"), true);',
+  ],
   ['another realm runs', OWN(true), ''],
 ] as const) {
   test(`a finger let go of goes into a document ${name}, and out of it`, async () => {

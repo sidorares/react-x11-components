@@ -3501,7 +3501,9 @@ function useDocumentEvents(
       // that holds it, and its moves are the frame's own
       const frame = embedded.elementOf(ev.target as DrawnNode);
       if (frame) {
-        fire('mouseover', frame, mouse(ev));
+        // a finger's moves are the view's it pressed wherever it goes, so
+        // one through a frame may be over none (`DomHost._fingerMoves`)
+        if (!isTouch(ev)) fire('mouseover', frame, mouse(ev));
         return;
       }
       const target = pointedAt(ev) ?? (pressed.current && offDocument());
