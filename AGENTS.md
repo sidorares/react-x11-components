@@ -16257,6 +16257,16 @@ in-flow bounds, is taken where the flow has it and never cut, so **anything
 new `reachOf` takes of what a child draws is plain or out of the flow**,
 which the group holds, and only its margin box is not.
 
+**The corner a box is resized by is the box's, whatever is mounted over it**
+(`resizer.ts`, `HtmlViewNode.resizeAt`): `<Html>`'s capture asks for it ahead
+of everything a press does, and cancels the press, which nothing else
+here does: it is the browser's own, and no page hears it. Its
+size is worked out from the press, in the box's own coordinates, and not from
+the box a limit holds. **Anything new that draws or hit-tests by a box's
+padding edge goes through `ownBorders`**, or a classic bar's room puts it
+inside the bars. The mark is painted with a scroll container's bars, over what
+it holds, and a text area's by its widget (`ControlRect.corner`).
+
 **A classic scrollbar's room is in its box's border while the box is laid
 out** (`<Html scrollbars="classic">`, `layout/gutters.ts`, `takeGutter` in
 `resolveEdges`). So whatever is measured from the padding box — the
