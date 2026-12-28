@@ -16088,6 +16088,9 @@ things are load-bearing.
   frame its element is (`makeFrame`'s walk): it is laid out against the
   viewport and drawn in the page's axes, and turned, a modal dialog's width
   was its height.
+  A vertical one is an orthogonal flow's root whatever flow its element is in,
+  and **`frameOf` stops at it**, or the page's turn is counted with its own and
+  nothing of it is drawn.
   Its own transforms are turned with it (`turnTransforms`): the frame draws
   the box through its turn, so a transform kept as written moved and
   scaled the box along the page's other axis. Each function is rewritten
