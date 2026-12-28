@@ -1282,10 +1282,15 @@ export function choosesSource(el: Element): boolean {
   return !!parent && isElement(parent) && tagOf(parent) === 'picture';
 }
 
-/** Whether an `<img>`'s `loading` attribute is in its Lazy state (HTML
- *  2.5.7): the keyword in any case, and anything else, or none, is Eager. */
+/** Whether the image an element shows, an `<img>`'s or a `<video>`'s poster,
+ *  is to load lazily: its `loading` attribute in its Lazy state (HTML
+ *  2.5.7), the keyword in any case. Anything else, or none, is Eager. */
 export function loadsLazily(el: Element): boolean {
-  return tagOf(el) === 'img' && attr(el, 'loading')?.toLowerCase() === 'lazy';
+  const tag = tagOf(el);
+  return (
+    (tag === 'img' || tag === 'video') &&
+    attr(el, 'loading')?.toLowerCase() === 'lazy'
+  );
 }
 
 /** The text under a node, uncollapsed — what `<style>` hands the CSS parser

@@ -5307,7 +5307,9 @@ export function parseMediaQuery(prelude: string): MediaCondition[] {
     else if (holds.some(isAlways)) out.push({ staticPass: true });
     else out.push(...holds);
   }
-  return out.length ? out : [{ staticPass: true }];
+  // no query at all holds everywhere, and a comma with nothing on either
+  // side of it is two that are none, which hold nowhere
+  return out.length ? out : [{ staticPass: !trimSelector(prelude) }];
 }
 
 /** A media query's condition, read: a feature's tests, a fact whatever the
@@ -5348,6 +5350,8 @@ const NOT_A_TYPE = new Set(['not', 'and', 'or', 'only', 'layer']);
 
 /** Where one query of a list holds: nowhere where it is none. */
 function queryHolds(text: string): MediaCondition[] {
+  // a bracket nothing opened is in no value, a part nobody knows included
+  if (/[\])}]/.test(text) && unbalanced(text)) return [];
   const tokens = mediaTokens(text);
   const first = tokens[0];
   // a condition, unless it starts with a media type: a `not` before a word
