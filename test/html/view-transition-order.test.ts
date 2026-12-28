@@ -660,6 +660,35 @@ test('a scoped transition is skipped where its scope has no box, or another draw
   );
 });
 
+test('an update that changes how tall the document is resizes no window', async () => {
+  // with no scroll pane around the element the window's height is the
+  // document's own, so a transition was skipped wherever the window laid
+  // its update out before it was ready
+  assert.deepEqual(
+    await scopedLog(
+      `<style>
+         div { width: 20px; height: 20px }
+         ::view-transition-group(*) { animation-play-state: paused }
+       </style>
+       <div></div><div id="gone"></div>
+       <script>
+         onload = async function () {
+           const was = innerHeight;
+           const t = document.startViewTransition(async () => {
+             gone.style.display = 'none';
+             while (innerHeight === was) await new Promise((r) => setTimeout(r));
+           });
+           console.log(await t.ready.then(() => 'ready', (e) => e.message));
+           t.skipTransition();
+           await t.finished;
+           console.log('over');
+         };
+       </script>`,
+    ),
+    ['ready'],
+  );
+});
+
 test("a page that finishes or cancels one scope's animations ends its transition alone", async () => {
   assert.deepEqual(
     await scopedLog(

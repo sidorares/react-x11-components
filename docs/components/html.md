@@ -3938,7 +3938,10 @@ pseudo-elements are there.
   taking another size between the old state's capture and the new one's,
   or at any frame while it animates: a `resizeTo()` in the update is heard
   as the new state is captured, not as it is asked, so `finished` waits
-  for the update as the specification has it. A window that has no size
+  for the update as the specification has it.
+  With no scroll pane around the element, its height is the document's own
+  and no window's, so an update that makes the page taller skips nothing.
+  A window that has no size
   yet, a popup before its first frame, is captured at its first frame that
   has one. One started in a document no longer fully active — a removed
   frame's — is skipped as it is made, with `AbortError`, its types kept.
