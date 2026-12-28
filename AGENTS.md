@@ -3443,6 +3443,13 @@ engine that would share it out otherwise: one with ideographs under
 `inter-word`, or on an engine that spaces only words, and one with an element
 of `text-justify: none` in it.
 
+**What `text-overflow` cut is as long as it was to all but its drawing**
+(`uncutLine`): anything new that measures a line — how far a scroll container
+reaches, a fragment's rect — reads the uncut one, or a page's `scrollWidth >
+clientWidth` says nothing was cut. The ellipsis is at the end of what shows
+(CSS Overflow 3, 5.1), so a scroll along a cut line lays its box out again
+(`noteCutScroll`, by the element) with its lines' end as much further on.
+
 **A line made a piece at a time is cut for `text-overflow` after the
 lines are placed** (`ellipsizeLines`, CSS Overflow 3, 5.1). A line with an
 image or an inline-block on it is pieces, which no engine sees whole, and
