@@ -905,8 +905,10 @@ export function useScripts(
     (element: Element, outcome: ImageOutcome) => {
       // a page not running yet waits on no `decode()`
       if (outcome === 'none') runner.current?.host.imageNone(element);
-      else if (runner.current) void fireDomEvent(onDomEvent, outcome, element);
-      else if (early.current.document) {
+      else if (runner.current) {
+        void fireDomEvent(onDomEvent, outcome, element);
+        runner.current.host.imageCameElsewhere(element, outcome);
+      } else if (early.current.document) {
         early.current.images.push([element, outcome]);
       }
     },

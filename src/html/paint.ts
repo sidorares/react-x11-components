@@ -23169,6 +23169,9 @@ function paintImage(ctx: PaintContext, box: Box, options: PaintOptions): void {
   // hole, and for an image still on its way, where a browser draws nothing
   // (WPT's image-loading-lazy-slow).
   if (box.el && options.mounted?.has(box.el)) return;
+  // nor is one whose metadata alone is here, its size known and no player
+  // to show it: a browser draws nothing for it (WPT's overflow-video)
+  if (box.el && tagOf(box.el) === 'video') return;
   if (options.imagePending?.(box)) return;
   if (!box.style.backgroundColor) {
     ctx.fillStyle = box.style.color;

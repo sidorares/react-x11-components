@@ -192,6 +192,17 @@ test('its end lets the player go, and a play after it is a new player from the s
   assert.equal(doc.players.last!.options.autoPlay, true);
 });
 
+test('an audio element with controls is a box the size of its controls, and one without is not drawn', async () => {
+  // HTML 15.3.12 and Chrome's size of them; WPT's
+  // audio-loading-lazy-autoplay-when-visible scrolls to it
+  const doc = await mount(
+    '<audio id="a" controls></audio><audio id="b"></audio>',
+  );
+  const rect = doc.handle.elementRect(doc.byId('a'));
+  assert.deepEqual([rect?.width, rect?.height], [300, 54]);
+  assert.equal(doc.handle.elementRect(doc.byId('b')), null);
+});
+
 test('a source the host declines is no player, and one the player fails on is the next source’s turn', async () => {
   const declined = await mount('<audio id="a" src="voice.ogg"></audio>', {
     answer: () => null,
@@ -249,6 +260,15 @@ scriptedTest(
     await act(() => player.state(true));
     await act(() => player.time(4.5));
     assert.equal(await now(), '9.72/4.5/false', 'the time the player said');
+    // what it plays is in its lists once its metadata is
+    await doc.exec(
+      'document.getElementById("now").textContent = [a.audioTracks.length,' +
+        ' a.audioTracks[0].enabled, a.audioTracks.getTrackById("2") === a.audioTracks[0],' +
+        ' a.videoTracks.length, a.videoTracks.selectedIndex,' +
+        ' new Audio().audioTracks.length].join()',
+    );
+    await settle();
+    assert.equal(doc.text('now'), '1,true,true,0,-1,0');
     // a player silent for longer than it reports is waiting, and so is the
     // clock, half a second on
     await new Promise((r) => setTimeout(r, 800));

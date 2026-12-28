@@ -162,6 +162,9 @@ export interface WindowOps {
   /** A new window with no opener, for a document with flags to hand on, which
    *  no tab could carry (`openApart`). */
   apart(ask: PopupAsk): void;
+  /** The same for a document at `url` this realm runs with `flags` of its
+   *  own, a frame's sandbox. */
+  apartFor(url: string, flags: number, ask: PopupAsk): void;
   /** The window of the group a name finds, or 0. */
   find(name: string): number;
   /** Close a window, or this one for 0. */
@@ -1378,6 +1381,10 @@ export function windowOps(
     apart(ask) {
       const popups = runner.seams.popups;
       if (!popups || allowed(popups, ask.url)) apart(ask);
+    },
+    apartFor(url, flags, ask) {
+      const popups = runner.seams.popups;
+      if (!popups || allowed(popups, ask.url)) runner.openFor(url, flags, ask);
     },
     find: (name) => {
       const slot = find(name);

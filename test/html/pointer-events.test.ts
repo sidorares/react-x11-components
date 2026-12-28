@@ -625,6 +625,25 @@ test('an image’s map is what a pointer over the image is over', async () => {
   assert.equal(p.log[0], 'pointerover@i');
 });
 
+test('a usemap names a map by what comes after its first #, and none where nothing does', () => {
+  // HTML's rules for parsing a hash-name reference; WPT's hash-name-reference
+  const finds = (use: string, name: string) => {
+    const source = new HtmlSource();
+    source.setSource(
+      `<img usemap="${use}"><map name="${name}"><area shape="default"></map>`,
+      true,
+    );
+    const [img, map] = source.document.children as Element[];
+    return areaAt(img, source.document, 1, 1) === map.children[0];
+  };
+  assert.ok(finds('#a', 'a'));
+  assert.ok(finds(' #a', 'a'));
+  assert.ok(finds('https://example.org/#a', 'a'));
+  assert.ok(finds('#a#b', 'a#b'));
+  assert.ok(!finds('#', ''));
+  assert.ok(!finds('a', 'a'));
+});
+
 test('an area’s coordinates are HTML’s list of numbers: apart by white space, commas and semicolons alone, and a polygon holds its edges', () => {
   // HTML 2.3.4.5 and 4.8.15.1; WPT's area-coords
   const hits = (shape: string, coords: string, x: number, y: number) => {
