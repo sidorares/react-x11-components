@@ -42088,6 +42088,12 @@ export function installDom(
     const height = Number(view.innerHeight);
     // a window not laid out yet, a popup before its first frame, has no
     // size to hold the transition to
+    // and in one as tall as the document, with no pane around it, the
+    // height is the document's: an update that makes the page taller is no
+    // resize, whenever the window comes to lay it out
+    if (vt._doc === document && viewport().fits) {
+      return width > 0 ? `${width}` : null;
+    }
     if (!(width > 0 && height > 0)) return null;
     return `${width}x${height}`;
   };
@@ -44243,12 +44249,10 @@ export function installDom(
     dpr: number;
     originX: number;
     originY: number;
+    fits: boolean;
   } => {
-    const [width, height, scrollX, scrollY, dpr, originX, originY] = String(
-      call('viewport', scrolled),
-    )
-      .split(',')
-      .map(Number);
+    const [width, height, scrollX, scrollY, dpr, originX, originY, fits] =
+      String(call('viewport', scrolled)).split(',').map(Number);
     return {
       width,
       height,
@@ -44257,6 +44261,7 @@ export function installDom(
       dpr,
       originX: originX || 0,
       originY: originY || 0,
+      fits: fits === 1,
     };
   };
   /** The viewport of a frame's document of this realm's, which has no realm

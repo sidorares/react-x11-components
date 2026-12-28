@@ -1230,10 +1230,58 @@ export class AnimationTimeline {
     );
     if (!targets) this._scripts.set(el, (targets = new Map()));
     let target = targets.get(pseudo);
-    if (!target) targets.set(pseudo, (target = { next, inherits: false }));
+    if (!target)
+      targets.set(pseudo, (target = { next, timed: next, inherits: false }));
     target.next = next;
+    target.timed = sampling.timed;
     target.inherits = sampling.inherits;
     this._seenScripts?.add(target);
+  }
+
+  /**
+   * A frame passes `el` over, what it animates being out of the viewport
+   * (`HtmlViewNode._animationReach`): no frame is owed it until the next
+   * thing one has to see of it — a transition's end, a delay's, an
+   * iteration's edge — or until it comes into view (`wake`). Left due, its
+   * time stayed behind the clock, and a frame was asked for every
+   * millisecond for as long as it was out. False where that time has come
+   * (`now`), and the frame samples it as it would one in view.
+   */
+  rest(el: object, now: number): boolean {
+    // each target of the element's, with the time it next has to be seen
+    const owed: [{ next: number }, number][] = [];
+    for (const target of this._targets.get(el)?.values() ?? []) {
+      // one on a scroll's timeline moves by a scroll alone, which
+      // `restyleScrolled` sees
+      owed.push([target, target.scrolled ? Infinity : target.timed]);
+    }
+    for (const state of this._transitions.get(el)?.values() ?? []) {
+      let ends = Infinity;
+      for (const run of state.running.values()) {
+        const end = transitSpan(run)[1];
+        // one a page holds at its end has nothing more to do
+        if (end > now || !run.holds) ends = Math.min(ends, end);
+      }
+      owed.push([state, ends]);
+    }
+    for (const target of this._scripts.get(el)?.values() ?? []) {
+      owed.push([target, target.timed]);
+    }
+    if (owed.some(([target, at]) => target.next !== Infinity && at <= now)) {
+      return false;
+    }
+    for (const [target, at] of owed) {
+      if (target.next !== Infinity) target.next = at;
+    }
+    return true;
+  }
+
+  /** `el` came into view after a frame passed it over (`rest`): its
+   *  animations are due at the next frame. */
+  wake(el: object): void {
+    for (const all of [this._targets, this._transitions, this._scripts]) {
+      for (const target of all.get(el)?.values() ?? []) target.next = 0;
+    }
   }
 
   /** Whether the timeline keeps a clock for an element's script
@@ -1250,7 +1298,7 @@ export class AnimationTimeline {
     if (!targets) this._scripts.set(el, (targets = new Map()));
     const target = targets.get(pseudo);
     if (target) target.next = 0;
-    else targets.set(pseudo, { next: 0, inherits: false });
+    else targets.set(pseudo, { next: 0, timed: Infinity, inherits: false });
   }
 
   /** An element is not displayed: its script animations draw nothing, and
@@ -3097,6 +3145,8 @@ interface ScriptTarget {
    *  end of a delay before one starts, never where each holds — and 0,
    *  the next frame, where a script changed one. */
   next: number;
+  /** When one waiting out its delay starts (`ScriptSampling.timed`). */
+  timed: number;
   /** Whether one sets an inherited property. */
   inherits: boolean;
 }

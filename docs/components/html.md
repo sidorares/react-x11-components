@@ -2498,7 +2498,14 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   FLAC on libav.js's thread where libav.js is installed; AAC, MP3 and
   Vorbis are unsupported, as `isConfigSupported` says.
   `VideoDecoder` decodes VP8 and VP9 profiles 0 and 1 at 8 bits on the
-  same thread, to I420, I422 or I444 frames; AV1 is unsupported.
+  same thread, to I420, I422 or I444 frames, and AV1's profiles 0 and 1 at
+  8 bits where its own build of libav.js is installed.
+  **AV1 is a second optional peer**, `@libav.js/variant-av1-opus`, libaom in
+  32 MB ([installing it](../optional-features.md#av1-in-webcodecs)), loaded on
+  that thread the first time a page opens a codec of AV1 and never for another.
+  Without it `isConfigSupported` answers false for AV1, and with it alone
+  AV1 is all there is.
+  Ten-bit and monochrome AV1 are unsupported.
   H.264 and HEVC are the platform's, encoded and decoded, as a call's H.264
   is: core's `videoCodecs(app)`, VideoToolbox on a Mac, and unsupported on
   X11, Wayland and Windows, which have none yet.
@@ -2517,9 +2524,13 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   configured size from any frame, RGB converted in BT.601 at limited
   range, with temporal layers `L1T2` and `L1T3`; alpha and hardware
   acceleration are unsupported.
-  VP9 takes the `quantizer` bitrate mode too, and a frame of another quantizer
-  than the last is a key frame, since libvpx through libav.js reads its
-  quantizer only as an encoder opens.
+  AV1's profile 0 is encoded the same way with no temporal layers, which
+  libavcodec has no option for: some 20 ms a frame at 640×360 and 80 at
+  720p on an M1 Pro, and as much as 115 of a busy picture.
+  VP9 and AV1 take the `quantizer` bitrate mode too, and a frame of another
+  quantizer than the last is a key frame, since libvpx and libaom through
+  libav.js read their quantizer only as an encoder opens.
+  A page's calls and its `MediaRecorder` code no AV1 yet.
   `AudioEncoder` encodes Opus on the same thread, in packets of any
   multiple of 2.5 ms up to 120 (one Opus packet of several frames where
   libopus codes no packet that long), at any rate from 3 kHz, resampled
@@ -3938,7 +3949,10 @@ pseudo-elements are there.
   taking another size between the old state's capture and the new one's,
   or at any frame while it animates: a `resizeTo()` in the update is heard
   as the new state is captured, not as it is asked, so `finished` waits
-  for the update as the specification has it. A window that has no size
+  for the update as the specification has it.
+  With no scroll pane around the element, its height is the document's own
+  and no window's, so an update that makes the page taller skips nothing.
+  A window that has no size
   yet, a popup before its first frame, is captured at its first frame that
   has one. One started in a document no longer fully active — a removed
   frame's — is skipped as it is made, with `AbortError`, its types kept.

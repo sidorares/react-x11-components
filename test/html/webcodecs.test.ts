@@ -10,10 +10,14 @@ import type { HtmlHandle } from '../../src/html/index.js';
 import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import {
+  LIBAV_MODULES,
   audioEncoder,
+  codecThreads,
+  libavAvailable,
   loadLibAV,
   videoEncoder,
 } from '../../src/html/media-codecs.js';
+import { av1Colour } from '../../src/html/av1.js';
 import { encoderPicture } from '../../src/html/scripts/encoder-picture.js';
 import { opusFrames, opusJoin } from '../../src/html/opus-packets.js';
 import { FONTS, findById, h } from './harness.js';
@@ -27,6 +31,12 @@ const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
  *  installed. */
 const libavTest =
   SCRIPTS_CONTAINED && (await loadLibAV()) ? nodeTest : nodeTest.skip;
+
+/** Where its other build, which codes AV1, is installed. */
+const av1Test =
+  SCRIPTS_CONTAINED && (await libavAvailable('av1-opus'))
+    ? nodeTest
+    : nodeTest.skip;
 
 interface Page {
   handle: HtmlHandle;
@@ -1035,6 +1045,127 @@ libavTest(
       false,
       'key0,delta1,key2',
       true,
+    ]);
+  },
+);
+
+/** What a page finds of AV1's support, a codec string a line. */
+const AV1_SUPPORT = `
+    const size = { width: 64, height: 64 };
+    const decodes = async (codec) => (await VideoDecoder.isConfigSupported({ codec })).supported;
+    const encodes = async (codec, more) => (await VideoEncoder.isConfigSupported({ codec, ...size, ...more })).supported;
+`;
+
+test('an AV1 sequence header says its colours, whatever is in front of it', () => {
+  const hex = (text: string) => Uint8Array.from(Buffer.from(text, 'hex'));
+  // libaom's, its temporal delimiter in front: BT.601 at limited range, and
+  // one that says nothing
+  assert.deepEqual(av1Colour(hex('12000a0d00000002afff9b5f220c0c0c08')), {
+    primaries: 'smpte170m',
+    transfer: 'smpte170m',
+    matrix: 'smpte170m',
+    fullRange: false,
+  });
+  assert.deepEqual(av1Colour(hex('12000a0a00000002afff9b5f2008')), {
+    primaries: null,
+    transfer: null,
+    matrix: null,
+    fullRange: false,
+  });
+  // cut short, a frame alone, and nothing
+  assert.equal(av1Colour(hex('0a0400000002')), null);
+  assert.equal(av1Colour(hex('12003203001020')), null);
+  assert.equal(av1Colour(new Uint8Array(0)), null);
+});
+
+av1Test(
+  'AV1 is coded both ways, its colours read from its stream and each frame at its own quantizer',
+  async () => {
+    // WPT's full-cycle-test?av1 and per-frame-qp-encoding?av1
+    const doc = await page(`${AV1_SUPPORT}
+    const r = [];
+    const main = 'av01.0.04M.08';
+    r.push([await decodes(main), await decodes('av01.0.04M.08.0.110.09.16.09.0'), await decodes('av01.1.04M.08.0.000'), await encodes(main), await encodes(main, { bitrateMode: 'quantizer' })]);
+    // ten bits, no tier, a high tier under level 4, a level that is none,
+    // monochrome, another profile to encode and layers there are none of
+    r.push([await decodes('av01.0.04M.10'), await decodes('av01.0.04.08'), await decodes('av01.0.04H.08'), await decodes('av01.0.24M.08'), await decodes('av01.0.04M.08.1'), await encodes('av01.1.04M.08'), await encodes(main, { scalabilityMode: 'L1T2' }), await encodes(main, { hardwareAcceleration: 'prefer-hardware' })]);
+    const chunks = [];
+    const encoder = new VideoEncoder({ output: (c, m) => chunks.push([c, m]), error: (e) => r.push('error ' + e.message) });
+    const encode = (at, colour, options) => {
+      const canvas = new OffscreenCanvas(64, 64);
+      const c = canvas.getContext('2d');
+      c.fillStyle = colour;
+      c.fillRect(0, 0, 64, 64);
+      const frame = new VideoFrame(canvas, { timestamp: at });
+      encoder.encode(frame, options);
+      frame.close();
+    };
+    encoder.configure({ codec: main, ...size });
+    encode(0, 'rgb(200, 40, 40)');
+    encode(1, 'rgb(40, 40, 200)');
+    await encoder.flush();
+    encoder.configure({ codec: main, ...size, bitrateMode: 'quantizer' });
+    encode(2, 'green', { av1: { quantizer: 5 }, vp9: { quantizer: 9 } });
+    encode(3, 'green', { av1: { quantizer: 5 }, vp9: { quantizer: 10 } });
+    encode(4, 'green', { av1: { quantizer: 50 } });
+    await encoder.flush();
+    r.push(chunks.map(([c]) => c.type + c.timestamp).join());
+    const decoder = new VideoDecoder({
+      output: async (f) => {
+        const { primaries, transfer, matrix, fullRange } = f.colorSpace;
+        const rgba = new Uint8Array(f.allocationSize({ format: 'RGBA' }));
+        await f.copyTo(rgba, { format: 'RGBA' });
+        r.push([f.timestamp, f.format, f.codedWidth, primaries, transfer, matrix, fullRange, Math.abs(rgba[0] - (f.timestamp ? 40 : 200)) < 10]);
+        f.close();
+      },
+      error: (e) => r.push('decoder ' + e.name),
+    });
+    // told no colour space
+    decoder.configure({ codec: main });
+    decoder.decode(chunks[0][0]);
+    decoder.decode(chunks[1][0]);
+    await decoder.flush();
+    // a chunk that is no AV1 closes it
+    decoder.decode(new EncodedVideoChunk({ type: 'key', timestamp: 9, data: new Uint8Array(40).fill(255) }));
+    await decoder.flush().catch((e) => r.push('flush ' + e.name));
+    r.push(decoder.state);
+    out(r);
+  `);
+    const space = ['smpte170m', 'smpte170m', 'smpte170m', false, true];
+    assert.deepEqual(await said(doc), [
+      [true, true, true, true, true],
+      [false, false, false, false, false, false, false, false],
+      'key0,delta1,key2,delta3,key4',
+      [0, 'I420', 64, ...space],
+      [1, 'I420', 64, ...space],
+      'decoder EncodingError',
+      'flush EncodingError',
+      'closed',
+    ]);
+  },
+);
+
+libavTest(
+  'without the build that codes it AV1 is unsupported, and VP9 as it was',
+  async (t) => {
+    const module = LIBAV_MODULES['av1-opus'];
+    LIBAV_MODULES['av1-opus'] = 'no-such-libav';
+    t.after(() => {
+      LIBAV_MODULES['av1-opus'] = module;
+      codecThreads.absent.clear();
+    });
+    const doc = await page(`${AV1_SUPPORT}
+    const r = [await decodes('av01.0.04M.08'), await encodes('av01.0.04M.08'), await decodes('vp09.00.10.08'), await encodes('vp09.00.10.08')];
+    const decoder = new VideoDecoder({ output: () => {}, error: (e) => { r.push(e.name, decoder.state); out(r); } });
+    decoder.configure({ codec: 'av01.0.04M.08' });
+  `);
+    assert.deepEqual(await said(doc), [
+      false,
+      false,
+      true,
+      true,
+      'NotSupportedError',
+      'closed',
     ]);
   },
 );
