@@ -72772,6 +72772,11 @@ export function installDom(
       enumerable: true,
       configurable: true,
     });
+    // every attribute of an interface is enumerable (Web IDL 3.7.6)
+    for (const name of Object.getOwnPropertyNames(Kind.prototype)) {
+      if (name === 'constructor') continue;
+      Object.defineProperty(Kind.prototype, name, { enumerable: true });
+    }
   }
 
   const classes: Record<string, Any> = {

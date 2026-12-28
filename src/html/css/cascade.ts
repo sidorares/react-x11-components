@@ -176,6 +176,8 @@ import { computedText, shapeOutsideText } from '../computed.js';
 import {
   NO_ANIMATIONS,
   NO_TRANSITIONS,
+  animationLonghand,
+  parseAnimation,
   restingFrames,
   spanAt,
   steepest as steepestOf,
@@ -13119,7 +13121,23 @@ export class Cascade {
     );
     // where the names are looked for: in the tree whose rule named them
     const tree = ANIMATION_TREES.get(style.animations) ?? null;
-    const keyframesOf = (name: string) => this.keyframes(name, tree);
+    // and the one the frames are found in, which may be one around it
+    let framesTree: ShadowRoot | null = null;
+    const keyframesOf = (name: string) => {
+      const found = this.keyframes(name, tree);
+      if (found && tree) {
+        framesTree = tree;
+        while (
+          framesTree &&
+          this._keyframesIn(this._rootInfo(framesTree).rules, name) !== found
+        ) {
+          framesTree = shadowRootAround(framesTree.host);
+        }
+      }
+      return found;
+    };
+    // how many of the layers are the rules' animations, under a page's own
+    let cssLayers = Infinity;
     const timeline = target === null ? null : this.timeline;
     // the fields its animations set now, which no transition starts on
     let animated: ReadonlySet<string> | null = null;
@@ -13158,6 +13176,7 @@ export class Cascade {
           style,
           samples,
           svgSteps,
+          framesTree,
         );
         // its next frame is when what they draw next changes
         timeline.pace(el, target!, timeline.now + this._unchangedFor);
@@ -13189,7 +13208,7 @@ export class Cascade {
               el,
               parentStyle,
               inFlexContainer,
-              withAnimations(candidates, layers),
+              withAnimations(candidates, layers, framesTree),
               own,
             )
           : style;
@@ -13204,6 +13223,7 @@ export class Cascade {
           target === 'marker' ? null : svgSteps,
         );
         unchanged = this._unchangedFor;
+        cssLayers = layers?.length ?? 0;
         layers = layers ? [...layers, ...declarations] : declarations;
         const fields = fieldsAnimatedBy(sampling.samples, under)!;
         animated = animated ? new Set([...animated, ...fields]) : fields;
@@ -13223,7 +13243,7 @@ export class Cascade {
         el,
         parentStyle,
         inFlexContainer,
-        withAnimations(candidates, layers),
+        withAnimations(candidates, layers, framesTree, cssLayers),
         own,
       );
     }
@@ -13529,6 +13549,8 @@ export class Cascade {
     /** Where the frames of SVG's properties are gathered, which no field
      *  of the style holds as `getComputedStyle` reads them (`SvgStep`). */
     svg: SvgStep[] | null = null,
+    /** The tree their frames are in (`withAnimations`). */
+    tree: ShadowRoot | null = null,
   ): Declaration[][] {
     // how long from now what they draw changes by nothing anyone sees
     // (`_unchangedFor`), and how far from where a transform turns or scales
@@ -13550,7 +13572,7 @@ export class Cascade {
           el,
           parentStyle,
           inFlexContainer,
-          withAnimations(candidates, [frame.declarations]),
+          withAnimations(candidates, [frame.declarations], tree),
           own,
         );
         styles.set(frame, style);
@@ -15059,6 +15081,31 @@ export class Cascade {
     return out;
   }
 
+  /** Whether an animation these rules name has a frame that reads a
+   *  `var()`, which is the custom properties' of the element it runs on. */
+  private _keyframesReadVars(
+    candidates: readonly Candidate[],
+    tree: ShadowRoot | null,
+  ): boolean {
+    for (const c of candidates) {
+      for (const d of pick(c)) {
+        if (d.prop !== 'animation' && d.prop !== 'animation-name') continue;
+        if (d.vars) return true;
+        const names =
+          d.prop === 'animation'
+            ? parseAnimation(d.value)?.names
+            : animationLonghand(NO_ANIMATIONS, 'names', d.value)?.names;
+        for (const name of names ?? []) {
+          const frames = name && this.keyframes(name, tree)?.frames;
+          if (frames && frames.some((f) => readsVars(f.declarations))) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   /** The rules of geometry alone, filed (`_geometryQueue`). */
   private get _geometry(): RuleIndex {
     let index = this._geometryIndex;
@@ -15648,6 +15695,17 @@ export class Cascade {
       }
       return style.custom;
     };
+    /** `customOf` with what its rules set, of an element and of what is
+     *  around it in the drawing. */
+    const ruledCustom = (el: Element): CustomProps | null => {
+      if (el === root) return style.custom;
+      const parent =
+        el.parent && isTag(el.parent)
+          ? ruledCustom(el.parent as Element)
+          : style.custom;
+      const set = this._ruleCustoms(el, false);
+      return set ? customProperties(set, parent) : parent;
+    };
     // the ids its elements name by a `url(#…)`, some of which may be of
     // elements outside it
     let refs: string[] | null = null;
@@ -15672,8 +15730,17 @@ export class Cascade {
         }
       }
       urlIds(el.name, el.attribs, refer);
-      const own =
-        candidates && resolve(candidates, el === root, customOf(el), el);
+      // the rules' are asked of nothing in a drawing that reads none, but its
+      // animations' frames may (`keyframesReadVars`)
+      const custom =
+        !ruleCustoms &&
+        candidates &&
+        el !== root &&
+        this._customQueue.length > 0 &&
+        this._keyframesReadVars(candidates, tree.root)
+          ? ruledCustom(el)
+          : customOf(el);
+      const own = candidates && resolve(candidates, el === root, custom, el);
       if (!own) return;
       urlIds('', own, refer);
       put(el, own);
@@ -18204,6 +18271,10 @@ function withPositionTry(
 function withAnimations(
   candidates: readonly Candidate[],
   frames: readonly Declaration[][],
+  /** The tree the `@keyframes` of the first `within` of them are in, which
+   *  what they name is looked for from (CSS Shadow 1, 3.5). */
+  tree: ShadowRoot | null = null,
+  within = Infinity,
 ): Candidate[] {
   let at = 0;
   while (at < candidates.length && candidates[at].origin < Origin.Animation) {
@@ -18214,7 +18285,7 @@ function withAnimations(
     ...frames.map((declarations, order) => ({
       origin: Origin.Animation,
       context: 0,
-      tree: null,
+      tree: order < within ? tree : null,
       layer: null,
       specificity: 0,
       order,

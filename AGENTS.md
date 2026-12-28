@@ -12324,7 +12324,8 @@ that set a custom property are kept apart, filed the first time a drawing
 asks, and an element's are its rules' in cascade order, then its `style`'s,
 then its rules' `!important` ones. They are asked only where the drawing
 reads a `var()`, in an attribute or a `style` (`drawingVars`), or a rule of
-its shapes' properties does (`_shapesReadVars`): a page that sets custom
+its shapes' properties does (`_shapesReadVars`), and of an element whose
+animation's frames do (`_keyframesReadVars`): a page that sets custom
 properties on `*`, as Tailwind does, asks them of no icon that reads none.
 **Anything new kept from a sheet's rules for drawings is taken over in
 `_takeOver`**, as these are.
@@ -13245,7 +13246,9 @@ showed while `getComputedStyle` had no `aspect-ratio` to read. **Anything new
 that keeps a property in two fields runs both the same way**, or what is
 drawn and what a page reads come apart.
 
-**A custom property a transition runs on is a field named for it**
+**A custom property a transition runs on is a field named for it**, in the
+case it is written in, where every other name in `transition-property` is
+lower case (`transitionProperty`)
 (`isCustom`, `fieldOf`), read from the style's `custom` and run as its
 registered syntax mixes it (`registered-mix.ts`): an unregistered one, or
 a syntax that does not mix, goes over at once, or half-way under
