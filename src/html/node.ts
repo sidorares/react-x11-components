@@ -230,7 +230,7 @@ import type { FieldSelection, SubmittedEntry } from './form.js';
 import type { HtmlDownloadRequest } from './download.js';
 import type { HtmlDrop } from './drag.js';
 import type { HtmlFile } from './files.js';
-import { fadeColor, rgbaOf } from './css/color.js';
+import { browserSystemColor, fadeColor, rgbaOf } from './css/color.js';
 import {
   alphaOf,
   colorFieldsOf,
@@ -14070,7 +14070,10 @@ export class HtmlViewNode extends Node {
    * and nothing selected or no replaced element, and kept until any of them
    * change.
    */
-  private _litReplaced(): ReadonlyMap<Box, readonly string[]> | undefined {
+  private _litReplaced(
+    /** What the selection is lit in where no rule says. */
+    colour = this.selectionColor ?? this._surfaceColor,
+  ): ReadonlyMap<Box, readonly string[]> | undefined {
     const tree = this._tree;
     const styler = tree?.highlightStyler;
     if (!tree || !this._cascade) return undefined;
@@ -14081,7 +14084,6 @@ export class HtmlViewNode extends Node {
       return undefined;
     }
     const generation = this._cascade.highlightGeneration;
-    const colour = this.selectionColor ?? this._surfaceColor;
     const selected = points ? `${this._rangeKey()}/${colour ?? ''}` : '';
     const kept = this._replacedLit;
     if (
@@ -31386,9 +31388,23 @@ export class HtmlViewNode extends Node {
       range && range.start !== range.end ? range : null,
       null,
     );
+    // as `drawImage` has it (`DomHost`'s `pixels`): one nothing says the
+    // origin of is another's
     const readable = (url: string | null | undefined): boolean =>
-      !!url && this._resources.readable(url);
+      !!url &&
+      this._resources.response(url) !== null &&
+      this._resources.readable(url);
+    // the selection in a browser's colour, not the palette's
+    const selectionColor = browserSystemColor(
+      'highlight',
+      this._cascade!.look.colorScheme,
+    );
+    const lit = this._replacedLit;
+    const litReplaced = this._litReplaced(selectionColor);
+    this._replacedLit = lit;
     return readableOptions(options, {
+      selectionColor,
+      litReplaced,
       originX,
       originY,
       damage: { x: 0, y: 0, width, height },

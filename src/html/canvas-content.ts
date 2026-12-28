@@ -6,8 +6,8 @@
  * goes into one is painted with none of what a page may not see: an image or
  * a frame of another origin, what is mounted over the document, the text a
  * link's `#:~:text=` named. (A visited link is never styled as one there,
- * `Cascade._withVisited`, and a document whose scripts run has no colour of
- * the desktop's, `webLook`.)
+ * `Cascade._withVisited`, nor is any of it in a colour of the desktop's,
+ * `ComputedStyle.webColors`.)
  *
  * The guard is what a paint is handed. Everything `paint.ts` draws that is
  * not a box of the document's reaches it through `PaintOptions`, so the
@@ -51,9 +51,9 @@ const READING = {
   // and never the text a fragment directive named
   selection: 'guarded',
   highlights: 'guarded',
-  selectionColor: 'same',
+  selectionColor: 'guarded',
   svgSelection: 'same',
-  litReplaced: 'same',
+  litReplaced: 'guarded',
   // whether one came, which an `error` event tells
   imagePending: 'same',
   imageFailed: 'same',

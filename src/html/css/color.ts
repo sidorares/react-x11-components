@@ -2158,6 +2158,40 @@ export function browserSystemColor(
   return SYSTEM_COLORS[name][scheme === 'dark' ? 1 : 0];
 }
 
+/**
+ * A browser's own colours as a palette's (`RootLook`), in a scheme: what a
+ * document whose scripts run is drawn in, whatever the application's palette
+ * is. A page reads what it is drawn in — `Highlight`, `AccentColor`, a link's
+ * colour and the text's, by `getComputedStyle` or off a canvas it fills —
+ * and the palette is the user's desktop's, which is none of a page's
+ * business. The palette's scheme it does hear, as `prefers-color-scheme`
+ * has a page told.
+ */
+export function browserColors(scheme: 'light' | 'dark'): {
+  color: string;
+  background: string;
+  linkColor: string;
+  surface: string;
+  borderColor: string;
+  fieldBorder: string;
+  mutedColor: string;
+  placeholder: string;
+  selection: string;
+} {
+  const of = (name: string): string => browserSystemColor(name, scheme);
+  return {
+    color: of('canvastext'),
+    background: of('canvas'),
+    linkColor: of('linktext'),
+    surface: of('buttonface'),
+    borderColor: of('buttonborder'),
+    fieldBorder: scheme === 'dark' ? '#858585' : '#767676',
+    mutedColor: of('graytext'),
+    placeholder: SCHEME_COLORS[scheme].placeholder,
+    selection: of('highlight'),
+  };
+}
+
 /** The deprecated system colours, each the same as one of the rest
  *  (CSS Color 4, 6.3). */
 const DEPRECATED_COLORS: Record<string, string> = {
@@ -2197,6 +2231,9 @@ export interface PaletteColors {
   colorScheme: 'light' | 'dark';
   /** What the selection is lit in, which `Highlight` is (`RootLook`). */
   selection?: string;
+  /** Whether these are a browser's own (`browserColors`), whose table each
+   *  system colour is then, as with no palette. */
+  webColors?: boolean;
 }
 
 /** Which of the palette's colours each system colour is: the window's
@@ -2224,8 +2261,9 @@ const FROM_PALETTE: Record<string, keyof PaletteColors> = {
  * scheme, and in an SVG image, which has no palette, they are Chrome's.
  */
 export function systemColorTable(
-  palette: PaletteColors | null,
+  look: PaletteColors | null,
 ): Map<string, string> {
+  const palette = look?.webColors ? null : look;
   const table = new Map<string, string>();
   const own = palette?.colorScheme === 'dark' ? 1 : 0;
   const pairOf = (name: string): string => {

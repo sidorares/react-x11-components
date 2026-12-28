@@ -99,6 +99,18 @@ export class CustomProps {
     return false;
   }
 
+  /** `under` with each of these set over it that `was` has otherwise. */
+  over(was: CustomProps | null, under: CustomProps | null): CustomProps {
+    const out = new CustomProps(under);
+    for (const name of this.folded().own.keys()) {
+      const value = this.get(name)!;
+      if (was?.get(name) === value) continue;
+      out.own.set(name, value);
+      if (this.tainted(name)) (out.taint ??= new Set()).add(name);
+    }
+    return out;
+  }
+
   /** The whole chain as one link, with the same answers. */
   private folded(): CustomProps {
     const out = new CustomProps(null);

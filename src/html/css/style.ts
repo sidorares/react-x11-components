@@ -1202,6 +1202,10 @@ export interface ComputedStyle {
    *  anything is drawn by — that is `colorScheme` — and not the page's
    *  `<meta name=color-scheme>`, which leaves the root's `normal`. */
   colorSchemeKeywords: string;
+  /** Whether the palette is nothing to it, nor to what inherits from it:
+   *  its system colours and the user agent's are a browser's own
+   *  (`Cascade._webParent`), as a script can read a picture of it. */
+  webColors: boolean;
   fontFamily: string;
   /** The list `fontFamily` was made from, as the sheets wrote it, where
    *  `fontFamily` is what the text engine is handed: two lists can come to
@@ -2506,6 +2510,13 @@ export interface RootLook {
   borderColor: string;
   mutedColor: string;
   background: string;
+  /** Whether the colours are a browser's own and not the palette's
+   *  (`browserColors`): a document's whose scripts can read them. */
+  webColors?: boolean;
+  /** The edge round a field, and a `::placeholder`'s colour, where they are
+   *  not `borderColor` and `mutedColor`. */
+  fieldBorder?: string;
+  placeholder?: string;
   /** Which scheme the palette is — what `@media (prefers-color-scheme)`
    *  is answered from. */
   colorScheme: 'light' | 'dark';
@@ -2638,6 +2649,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     // what the root has where no rule sets one: `normal`'s
     colorScheme: look.normalScheme ?? look.colorScheme,
     colorSchemeKeywords: 'normal',
+    webColors: look.webColors === true,
     fontFamily: look.fontFamily,
     // the host's, which is no list of the sheets' and is handed on as it is
     familyWritten: '',
@@ -3136,6 +3148,7 @@ export function inherit(
   out.caretColor = parent.caretColor;
   out.colorScheme = parent.colorScheme;
   out.colorSchemeKeywords = parent.colorSchemeKeywords;
+  out.webColors = parent.webColors;
   out.textFillColor = parent.textFillColor;
   out.passiveInherited = parent.passiveInherited;
   out.imageRendering = parent.imageRendering;
