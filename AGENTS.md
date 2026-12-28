@@ -9917,6 +9917,15 @@ scroll at a document's load does not yet.
   does not yet. A worker's own requests and scripts go straight to the
   network (`_network`), or a worker hears itself. A media element's is the
   worker's too (`_mediaFromWorker`), with its `Range`.
+  **A redirect a worker answers with is followed by the client**
+  (`ServiceClient.follow`), for a page's request, a subresource and a worker's
+  own script alike: where it goes is a worker's to hear again, at each hop held
+  to the policies, until one answers it or lets it go to the network, which has
+  it from there. So anything new that asks a client calls `follow`, and where
+  that answers nothing goes on from the request it hands back, never from the
+  one it was asked. A frame's navigation follows its own (`_navigationFetch`),
+  and is one client to every worker of an origin on its way
+  (`HtmlServiceWorkerRequest.resultingId`).
 - **A `Range` the user agent set goes where its request goes, and what it
   brought back says so.** A media element's `no-cors` request carries a
   privileged `Range`: `new Request(r)` and `fetch(r)` with nothing in the init

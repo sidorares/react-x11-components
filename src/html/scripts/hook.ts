@@ -380,6 +380,7 @@ async function answer(
         referrer: request.referrer,
         referrerPolicy: request.referrerPolicy,
         destination: request.destination,
+        ...(request.nextHop && { allowed: request.nextHop }),
       },
     );
     if (answered !== undefined) return answered;
