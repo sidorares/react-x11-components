@@ -105,6 +105,9 @@ import {
   attributeNamespaceOf,
   isQuirksDocument,
   EXTRA_ATTRIBUTES,
+  drawableCanvasOf,
+  isDrawable,
+  isDrawableCanvas,
 } from '../dom.js';
 import { QUIRKY, quirkyLength, svgAttributeLengths } from './quirks.js';
 import type { StyleGate } from '../dom.js';
@@ -126,6 +129,7 @@ import {
   lightDark,
   rgbaOf,
   SYSTEM_COLOR,
+  browserColors,
   systemColorTable,
   systemColors,
   usedColorScheme,
@@ -253,6 +257,7 @@ import {
   takeZoomedInitials,
   zoomedBy,
   initialStyle,
+  sameValue,
   sameStyle,
   drawingClipOf,
   keepComputedOverflow,
@@ -278,7 +283,7 @@ import {
 } from './counter-styles.js';
 import type { CounterStyleRule } from './counter-styles.js';
 import { paletteOfRule, paletteValuesParts } from './palette-values-rule.js';
-import { PALETTE_CHROME } from './ua.js';
+import { PALETTE_CHROME, uaStylesheet } from './ua.js';
 import {
   isMathMLElement,
   mathFontScale,
@@ -6040,6 +6045,43 @@ function faceKey(style: FaceSource): string {
   return `${style.fontFamily}\u0001${style.fontSize}\u0001${style.fontWeight}\u0001${style.fontStyle}\u0001${style.fontStretch}`;
 }
 
+/** What `Cascade._web` holds. */
+interface WebColors {
+  look: RootLook;
+  initial: ComputedStyle;
+  systemColors: Map<string, string>;
+  sheet: WeakMap<Declaration, Declaration>;
+}
+
+function webColorsOf(
+  look: RootLook,
+  scale: number,
+  ua: Stylesheet | undefined,
+): WebColors {
+  const web: RootLook = {
+    ...look,
+    ...browserColors(look.colorScheme),
+    webColors: true,
+  };
+  delete web.focusRing;
+  // the two sheets are one text but for the colours in it, so a rule and a
+  // declaration of one are the other's at the same place
+  const sheet = new WeakMap<Declaration, Declaration>();
+  const own = ua?.rules ?? [];
+  uaStylesheet(web).rules.forEach((rule, i) =>
+    rule.declarations.forEach((d, j) => {
+      const at = own[i]?.declarations[j];
+      if (at && at.value !== d.value) sheet.set(at, d);
+    }),
+  );
+  return {
+    look: web,
+    initial: initialStyle(web, scale),
+    systemColors: systemColorTable(web),
+    sheet,
+  };
+}
+
 /**
  * A cascade over a fixed set of stylesheets. Rebuilt when the sheets change;
  * re-run when the DOM, the viewport band or the pointer state does.
@@ -6276,6 +6318,9 @@ export class Cascade {
   /** Whether the host runs the document's scripts: what a `scripting`
    *  media query is answered from (`<Html scripting>`). */
   scripting = false;
+  /** Whether a `<canvas content="drawable">` lays its children out for a
+   *  script to draw (`HtmlScripts.htmlInCanvas`). */
+  canvasContent = false;
   /** The screen's size in CSS pixels, which `device-width` and its kin are
    *  answered from: the page's viewport for a frame's document, and null
    *  for a page's, whose screen is its own viewport. */
@@ -6933,6 +6978,7 @@ export class Cascade {
     this._documentElement = documentElement;
     this._codeFamily = familyList(look.monoFamily);
     this.systemColors = systemColorTable(documentElement ? null : look);
+    this._uaSheet = sheets[0];
     this.initial = initialStyle(look, scale);
     this.viewportWidth = viewportWidth;
     this.viewportHeight = viewportHeight;
@@ -10496,6 +10542,8 @@ export class Cascade {
       ].join('|');
     }
     if (key !== null && LIGHT_DARK.test(read)) key += `|${style.colorScheme}`;
+    // and a system colour the palette's or a browser's
+    if (key !== null && style.webColors) key += '|web';
     let kept = COMPUTED_SETS.get(raw);
     const hit = key === null ? undefined : kept?.get(key);
     if (hit) return hit;
@@ -10740,6 +10788,9 @@ export class Cascade {
     inFlexContainer: boolean,
     shared: SharedStyle,
   ): SharedStyle {
+    // what a script may draw into a canvas and read back is never styled as
+    // visited, whatever link it is or is in
+    if (this.canvasContent && drawableCanvasOf(el)) return shared;
     if (VISITED_STYLE.has(shared.style)) return shared;
     const parentVisited = VISITED_STYLE.get(parentStyle);
     if (!parentVisited && !this._isVisitedLink(el)) return shared;
@@ -11083,7 +11134,9 @@ export class Cascade {
       tag === 'table' ||
       'popover' in el.attribs ||
       isFullscreen(el) ||
-      isMathMLElement(el)
+      isMathMLElement(el) ||
+      // and one a canvas lays out the `drawable` attributes above it
+      (this.canvasContent && drawableCanvasOf(el) !== null)
     );
   }
 
@@ -12579,6 +12632,68 @@ export class Cascade {
     this._normalLines.clear();
   }
 
+  /** What a style with none of the palette's colours is made with
+   *  (`ComputedStyle.webColors`): a browser's in the palette's scheme, the
+   *  initial style and the system colours of them, and what each of the user
+   *  agent's declarations is under them. Made the first time one is. */
+  private get _web(): WebColors {
+    return (this._webMade ??= webColorsOf(
+      this.look,
+      this.scale,
+      this._uaSheet,
+    ));
+  }
+  private _webMade: WebColors | null = null;
+  /** The user agent's sheet as this cascade was handed it, the first. */
+  private readonly _uaSheet: Stylesheet | undefined;
+  private _lookFor(style: ComputedStyle): RootLook {
+    return style.webColors ? this._web.look : this.look;
+  }
+  private _colorsFor(style: ComputedStyle): Map<string, string> {
+    return style.webColors ? this._web.systemColors : this.systemColors;
+  }
+
+  /**
+   * The style a canvas's content inherits from: the canvas's, with each value
+   * the palette had a part in as a browser's colours make it. A colour it
+   * inherits may be the palette's however far up it was set, so the canvas is
+   * styled again from the root down, once with the palette and once without,
+   * and what differs is taken. Everything else, what an animation is at among
+   * it, is the canvas's own.
+   */
+  private _webParent(canvas: Element, style: ComputedStyle): ComputedStyle {
+    const known = this._webParents.get(style);
+    if (known) return known;
+    const root = this._root;
+    const [own, web] = this._bothColors(canvas);
+    this._root = root;
+    const out = copyStyle(style);
+    const to = out as unknown as Record<string, unknown>;
+    const a = own as unknown as Record<string, unknown>;
+    const b = web as unknown as Record<string, unknown>;
+    for (const key of Object.keys(a)) {
+      if (key !== 'custom' && !sameValue(a[key], b[key])) to[key] = b[key];
+    }
+    // a registered colour is computed where it is set (`_computedCustom`)
+    out.custom = web.custom?.over(own.custom, style.custom) ?? style.custom;
+    out.webColors = true;
+    this._webParents.set(style, out);
+    return out;
+  }
+  private readonly _webParents = new WeakMap<ComputedStyle, ComputedStyle>();
+
+  /** An element's style at rest with the palette's colours, and with none. */
+  private _bothColors(el: Element): [ComputedStyle, ComputedStyle] {
+    const parent = flatParentOf(el);
+    const [own, web] = parent
+      ? this._bothColors(parent)
+      : [this.initial, this._web.initial];
+    const flex = own.display === 'flex' || own.display === 'inline-flex';
+    const of = (from: ComputedStyle): ComputedStyle =>
+      this._computeStyle(el, from, flex, this._candidates(el), true, null);
+    return [of(own), of(web)];
+  }
+
   /** A colour as an element of a colour scheme computes it from: the system
    *  colours in it the palette's or a browser's, and the branch of each
    *  `light-dark()` the scheme picks. */
@@ -13708,7 +13823,15 @@ export class Cascade {
   ): ComputedStyle {
     // whose attributes an `attr()` in any declaration reads
     this._styling = el;
-    let style = inherit(parentStyle, this.initial);
+    // a script can read what a canvas's content is drawn in: none of it
+    // is the palette's
+    if (own && this.canvasContent && !parentStyle.webColors) {
+      const canvas = drawableCanvasOf(el);
+      if (canvas) parentStyle = this._webParent(canvas, parentStyle);
+      this._styling = el;
+    }
+    const initials = parentStyle.webColors ? this._web.initial : this.initial;
+    let style = inherit(parentStyle, initials);
     // custom properties first, in cascade order, so every `var()` in the
     // declarations below finds the one that wins
     if (rolling) style.custom = rolling.custom;
@@ -13727,7 +13850,7 @@ export class Cascade {
       if (own !== 1) {
         const custom = style.custom;
         parentStyle = zoomedBy(parentStyle, own);
-        style = inherit(parentStyle, this.initial);
+        style = inherit(parentStyle, initials);
         style.custom = custom;
         style.zoom = own;
       }
@@ -13736,9 +13859,8 @@ export class Cascade {
     // the initial values that are lengths are at the element's zoom too: a
     // border it leaves at `medium` is 3px at its zoom (CSS Viewport 1, 5),
     // and so is one an `initial` names
-    const initial =
-      zoom === 1 ? this.initial : initialAtZoom(this.initial, zoom);
-    if (initial !== this.initial) takeZoomedInitials(style, initial);
+    const initial = zoom === 1 ? initials : initialAtZoom(initials, zoom);
+    if (initial !== initials) takeZoomedInitials(style, initial);
 
     // The unit context has to be built twice: once with the parent's font
     // size, so a `font-size: 1.2em` in the cascade resolves against the
@@ -13815,10 +13937,10 @@ export class Cascade {
       rcap: () => this._rootFace(this._capOf(rootStyle) * rootZoom),
       rch: () => this._rootFace(this._chIn(rootStyle, rootStyle) * rootZoom),
       ric: () => this._rootFace(this._icIn(rootStyle, rootStyle) * rootZoom),
-      focusRing: this.look.focusRing,
+      focusRing: this._lookFor(style).focusRing,
       paletteScheme: this.preferredScheme,
       pageScheme: this._pageScheme(),
-      systemColors: this.systemColors,
+      systemColors: this._colorsFor(style),
     };
     // The writing mode and the direction first, where a sheet declares a
     // writing mode: a logical property maps by the element's own
@@ -14101,7 +14223,7 @@ export class Cascade {
       style.userSelect = parentStyle.userSelect;
     }
     settleOverflow(style);
-    settleOutline(style, this.look, this.scale * zoom);
+    settleOutline(style, this._lookFor(style), this.scale * zoom);
     settleContainer(style);
     settleContentVisibility(
       style,
@@ -14166,7 +14288,33 @@ export class Cascade {
     ) {
       style.float = 'none';
     }
-    blockify(style, inFlexContainer || (own && root));
+    // what a drawable canvas holds is laid out in the canvas, each child of
+    // it a block in its flow, and what a script may draw is a picture of its
+    // own, so a group of its own
+    let drawnAsBlock = false;
+    if (own && this.canvasContent) {
+      // one of no box of its own holds the canvas's children as well
+      let around = flatParentOf(el);
+      if (parentStyle.display === 'contents') {
+        const canvas = drawableCanvasOf(el);
+        while (
+          around &&
+          around !== canvas &&
+          this.stylesOf?.(around)?.display === 'contents'
+        ) {
+          around = flatParentOf(around);
+        }
+      }
+      if (around?.name === 'canvas' && isDrawableCanvas(around)) {
+        style.position = 'static';
+        style.float = 'none';
+        drawnAsBlock = true;
+      }
+      if (el.attribs.drawable !== undefined && isDrawable(el)) {
+        style.isolation = 'isolate';
+      }
+    }
+    blockify(style, inFlexContainer || (own && root) || drawnAsBlock);
     // a MathML element lays each of its children out as a box, so one that
     // would be inline — an `<annotation>` given `display: initial` — is a
     // block, where an inline box is on no line and drew nothing. But for a
@@ -14463,6 +14611,9 @@ export class Cascade {
       }
       return;
     }
+    // a colour of the palette's in the user agent's sheet is a browser's in
+    // a style that is to have none
+    if (style.webColors) d = this._web.sheet.get(d) ?? d;
     if (this._styling && INHERIT_VALUE.test(d.value)) {
       INHERITS_EXPLICITLY.add(this._styling);
     }
@@ -15253,7 +15404,7 @@ export class Cascade {
           scale: this.scale * zoom,
           zoom,
           initial: this.initial,
-          systemColors: this.systemColors,
+          systemColors: this._colorsFor(style),
           families: this._shapeFamilies,
         },
       };

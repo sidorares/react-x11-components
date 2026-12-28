@@ -1,6 +1,6 @@
 # HTML drawn into a canvas (design)
 
-Status: **design, nothing built.** The question: a page's script can now ask
+Status: **design; phases 0 to 2 agreed, nothing built yet.** The question: a page's script can now ask
 the browser to draw a piece of the document into a `<canvas>` and read the
 pixels back. Should `<Html scripts>` do it, and how, without handing a page
 something it may not see?
@@ -82,7 +82,7 @@ host refuses, and the bytes never enter the realm.
 | ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | Images of another origin: `<img>`, backgrounds, borders, masks, markers, `content`, `<object>`, posters       | left out                                       | **Left out.** Judged by the response, every redirect of it, as canvas taint is. One let in by CORS is drawn     |
 | The same reached through SVG: `<image>`, `feImage`, `<pattern>`, an external `<use>`, `clip-path` or `filter` | left out                                       | **Left out**, by the same test                                                                                  |
-| SVG resources outside the canvas (a gradient in a visited link's colour)                                      | not resolved                                   | **Not resolved**: a `url(#id)` finds only what is in the drawn element                                          |
+| SVG resources outside the canvas (a gradient in a visited link's colour)                                      | not resolved                                   | **Not resolved**: a `url(#id)` finds only what is in the same canvas. A `<use>` still copies from anywhere      |
 | Frames of another origin, and any inside a frame of ours                                                      | left out                                       | **Left out.** Unknown counts as another origin                                                                  |
 | Visited links                                                                                                 | drawn unvisited                                | **Never styled visited**, pseudo-elements and SVG paint included                                                |
 | Video of another origin                                                                                       | left out                                       | **Left out**; see widgets below for ours                                                                        |
@@ -106,8 +106,8 @@ Four things the proposal does not have, or that are ours:
    `getComputedStyle` answers `Highlight` and `AccentColor` with the palette's.
    Drawing them would therefore reveal little that is new, but the picture is
    the wrong place to widen it. A drawable canvas's content is styled with the
-   fixed colours a page's other-scheme controls have now. Closing
-   `getComputedStyle` as well is a separate question for the user.
+   fixed colours a page's other-scheme controls have now. `getComputedStyle`
+   is closed as well, in a change of its own.
 2. **When the `paint` event comes is a leak too.** Told whenever anything in the
    element repaints, it would say when a frame of another origin changed. So
    what is left out may not cause the event: it is decided by comparing
@@ -164,14 +164,34 @@ On X11 a drawing made in the event shows a frame late, and an element that
 changed twice in between is told once. A page that draws outside the event
 draws the last picture it was told of, as in Chrome.
 
-**What it costs.** Nothing without the attribute. With it, a paint of each
-changed drawable, and where the pixels cross, their bytes as text: an element of
-400 by 300 on a 2x display is 1.9 MB. From wland's readbacks, 1.3 GB in 2.6
-seconds ([native canvas on the GPU](prd-native-canvas-gpu.md)), that is about
-4 ms a frame — an estimate, not a measurement. It is fine for a card that
-changes on a click, and dear for a full-window one that animates. Two limits
-keep it bounded: only drawables some script has drawn or listens for are taken,
-and only the changed ones.
+**What it costs.** Nothing without the attribute. With it, a picture of each
+changed drawable and, where the canvas is in the realm, its pixels crossing.
+Measured on an M1 Pro, a card of a heading and four paragraphs changed 60 times
+(medians, in ms):
+
+|                           | X11 test server, 400×300 | macOS 2x, 400×300 | macOS 2x, 1200×800 |
+| ------------------------- | -----------------------: | ----------------: | -----------------: |
+| The picture               |                      0.7 |               4.0 |               24.7 |
+| `drawElementImage`        |                      0.7 |               0.6 |                3.3 |
+| `getImageData` after it   |                     0.02 |               4.0 |               37.2 |
+| The change to its `paint` |                       56 |                28 |                 70 |
+
+The X11 column leaves out the round trip, and its last row is mostly the test
+harness.
+The cost is the picture and not the crossing, which this design first had the
+wrong way round: 4 ms was its estimate for the crossing alone.
+So it is fine for a card that changes on a click or at every frame, and too dear
+for a full window at every frame.
+
+**Keeping the picture.** Looked at, and not built. Every drawable is painted
+again whole after any repaint of the document. Two things would save most of that.
+A claim for a repaint is a rectangle of the document, and a drawable's boxes have
+places in it, so one no claim met keeps its picture. And one a claim did meet can
+keep its surface, clear and paint the claimed part, and read that part alone, as
+the surface over a WebGL canvas is patched (`RetainedForeground.dirty`). The
+guard is unchanged by it, since the same options paint the part. What has to be
+found first is each change that repaints a box and claims nothing, as an image
+that comes late does.
 
 **A picture has a size.** The proposal's snapshot is a list of drawing commands,
 sharp at any scale; ours is pixels. It is made at the display's scale times the
@@ -253,15 +273,12 @@ If it is left out, nothing breaks that works now: a page that looks for
 `drawElementImage` finds none, as in Firefox and Safari, and we stay some 252
 tests short of the whole, 0.35% of the suite.
 
-## For the user to decide
+## Decided (2026-12-28)
 
-1. **Build phases 0 to 2 now, or wait** until a second browser ships it?
-   Recommended: build them.
-2. **On with scripts, or a switch of its own?** A page gets a new way to read
-   what it shows. Recommended: on, as a browser has it, with a prop that turns it
-   off.
+1. **Phases 0 to 2 are built now.** Phase 3 on waits until HTML has merged the
+   API or a second browser ships it.
+2. **On wherever scripts are**, with a prop that turns it off.
 3. **Stricter than Chrome** in two places: find-in-page marks and the text a link
-   named are left out of the picture. Recommended: yes.
-4. **Should `getComputedStyle` stop telling a page the desktop's colours?** It
-   does today, whatever is decided here. Recommended: yes, as a change of its
-   own.
+   named are left out of the picture.
+4. **`getComputedStyle` stops telling a page the desktop's colours**, as a change
+   of its own.

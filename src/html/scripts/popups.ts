@@ -1091,7 +1091,7 @@ export class Popup implements HtmlPopup {
      *  that is of its origin. */
     const senderBase = (): string | null => {
       const by = this.initial && incumbentRunner(this.initial);
-      return by && by.host.origin === this.initial!.host.origin
+      return by?.host.sameOriginDomainWith(this.initial!.host)
         ? by.host.documentBaseUrl()
         : null;
     };
@@ -1370,8 +1370,11 @@ export function windowOps(
     const popup = new Popup(ask, runner.host.url, from.group.number(), runner);
     popup.creatorOrigin = runner.host.opaqueOrigin;
     popup.creatorDocument = runner.host.document;
+    // a base alone, which a page's `<base>` may name any site in: what goes
+    // by the document's origin reads `creator` and `creatorOrigin`
+    const by = incumbentRunner(runner);
     popup.creatorBase = (
-      incumbentRunner(runner) ?? runner
+      by?.host.sameOriginDomainWith(runner.host) ? by : runner
     ).host.documentBaseUrl();
     popup.creatorCsp = runner.host.csp as PageCsp<unknown>;
     popup.creatorEmbedder = runner.host.embedderPolicy;
