@@ -5150,6 +5150,11 @@ export class DomShared {
    *  (HTML 7.4.2.2, "navigate": the initiator origin snapshot and the about
    *  base URL), whatever the document around it is. */
   readonly blankInitiators = new WeakMap<Document, BlankInitiator>();
+  /** The base URL of the document around each `srcdoc` one as that was made
+   *  (HTML 7.1.1, the about base URL), whatever it comes to later. A base
+   *  alone, which a `<base>` may name any site in: whose origin such a
+   *  document has is never read from it. */
+  readonly srcdocBases = new WeakMap<Document, string>();
   /** Each document's ancestor origins list (HTML 7.2.4,
    *  `location.ancestorOrigins`), made the first time it is asked for and
    *  kept: what the attributes of the frames around it say after that
@@ -7535,10 +7540,12 @@ export class DomHost {
    *  an `about:srcdoc` one, its creator's base. */
   private _fallbackBase(doc: Document): string {
     const made = this.creatorBase ?? this.creator;
-    if (doc === this.document) return made ?? this.url;
+    const around = this._s.srcdocBases.get(doc);
+    if (doc === this.document) return around ?? made ?? this.url;
     const at = this._documentUrl(doc);
     return !at || /^about:(?:blank|srcdoc)(?:[?#]|$)/i.test(at)
-      ? (this._s.blankInitiators.get(doc)?.base ??
+      ? (around ??
+          this._s.blankInitiators.get(doc)?.base ??
           this._handle.base ??
           made ??
           this.url)
@@ -7571,7 +7578,16 @@ export class DomHost {
         el.name === 'base' && el.attribs.href !== undefined && !isForeign(el),
       doc.children,
     );
-    if (!base) return doc === this.document ? own : fallback;
+    if (!base) {
+      if (doc !== this.document) return fallback;
+      // the view says the base it last read, whose `<base>` may have gone in
+      // this very task: it reads the tree again before it is believed
+      if (this._changes.length && own !== fallback) {
+        this.flush();
+        return this._addressBase();
+      }
+      return own;
+    }
     if (doc === this.document && !this._baseAllowed(base, base.attribs.href)) {
       return fallback;
     }
@@ -7649,9 +7665,12 @@ export class DomHost {
       if (!this._loadsFrame(frame)) continue;
       const document = this._frames.get(frame);
       let url = this._frameAt.get(frame) ?? 'about:blank';
-      // a `srcdoc` document's base is the page's (HTML 4.8.5)
-      if (url === 'about:srcdoc') url = this.url;
       if (!document) continue;
+      // a `srcdoc` document is of the page's origin, whose address it is
+      // shown at, and its base is what the page's was as it was made
+      const around =
+        url === 'about:srcdoc' ? this._s.srcdocBases.get(document) : undefined;
+      if (url === 'about:srcdoc') url = this.url;
       // an `<embed>` that loaded nothing has nothing to draw, and nothing a
       // page could write in: it has no `contentDocument`
       if (frame.name === 'embed' && url === 'about:blank') continue;
@@ -7660,7 +7679,7 @@ export class DomHost {
       // and it failed (WPT's link-load-event-alt-002)
       const base = /^about:blank(?:[?#]|$)/i.test(url)
         ? this._fallbackBase(document)
-        : undefined;
+        : around;
       out.push({
         frame,
         document,
@@ -15328,6 +15347,16 @@ export class DomHost {
         // of what made it: its base is its own address from here
         this.url = entry.url.split('#')[0];
         this.creator = null;
+        this._s.srcdocBases.delete(this.document);
+        // and a `srcdoc` document is at that address, where it came from kept
+        // (`frameAddressOf`)
+        const frame = this._frameOf.get(this.document);
+        if (frame && this._frameAt.get(frame) === 'about:srcdoc') {
+          if (!this._s.frameCameFrom.has(this.document)) {
+            this._s.frameCameFrom.set(this.document, 'about:srcdoc');
+          }
+          this._frameAt.set(frame, this.url);
+        }
         if (this._ruleSets.size) this._speculateSoon();
         return this.url;
       },
@@ -24300,6 +24329,9 @@ export class DomHost {
   /** What a frame's next `srcdoc` document is of, where a step or a reload
    *  goes to one and the attribute may say another now (`srcdocAgain`). */
   private _srcdocs = new WeakMap<Element, string>();
+  /** The base its last `srcdoc` document had, which a step back to it and a
+   *  reload of it keep (HTML 7.4.1, the entry's document state). */
+  private _srcdocBase = new WeakMap<Element, string>();
   /** What the attribute said for a `srcdoc` document. */
   srcdocOf(doc: Document): string {
     return SRCDOC_TEXTS.get(doc) ?? '';
@@ -24451,6 +24483,10 @@ export class DomHost {
         ? (again ?? frame.attribs.srcdoc)
         : undefined;
     if (srcdoc !== undefined) {
+      const base =
+        (again !== undefined ? this._srcdocBase.get(frame) : undefined) ??
+        this._documentBase(this._ownerOf(frame) ?? this.document);
+      this._srcdocBase.set(frame, base);
       setTimeout(() => {
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
         const sandbox = sandboxed;
@@ -24462,6 +24498,7 @@ export class DomHost {
           !(sandbox & SB_SCRIPTS),
         );
         SRCDOC_TEXTS.set(doc, srcdoc);
+        this._s.srcdocBases.set(doc, base);
         this._frameLoaded(
           frame,
           doc,
@@ -27440,14 +27477,11 @@ export class DomHost {
     if (!classic && !module) return;
     // an SVG script's source is its `href`, and a `src` is no attribute
     // of its
-    const src =
-      namespaceOf(el) === SVG_NS
-        ? (attribs.href ?? attribs['xlink:href'])
-        : attribs.src;
-    if (src !== undefined || module) {
+    const src = scriptUrlOf(el);
+    if (src !== null || module) {
       this.scriptConnected?.({
         type,
-        src: src === undefined ? null : src && this._resolve(src),
+        src: src && this._resolve(src),
         text: code,
         element: el,
       });

@@ -3063,33 +3063,29 @@ export class ScriptEngine {
     // told in a task queued as the checkpoint ends, so what the page queued
     // before it runs first and may handle the promise, which then is told
     // of nothing (HTML 8.1.6.3, "notify about rejected promises")
-    this._rejections.push([promise, reason]);
-    if (this._rejectionsDue) return;
-    this._rejectionsDue = true;
+    // Each in one of its own: told with those of an earlier checkpoint still
+    // waiting, one went ahead of what its own task had queued before it
+    const told: [unknown, unknown] = [promise, reason];
+    this._rejections.push(told);
     setTimeout(() => {
-      this._rejectionsDue = false;
-      for (const [at, why] of this._rejections.splice(0)) {
-        this._tellRejected(why, at);
-      }
-      for (const then of this._afterRejections.splice(0)) then();
+      const at = this._rejections.indexOf(told);
+      if (at < 0) return;
+      this._rejections.splice(at, 1);
+      this._tellRejected(reason, promise);
     }, 0);
   }
 
   /** Whether `then` waits for the rejections already queued to be told: a
    *  task the user agent queued after theirs. */
   afterRejections(then: () => void): boolean {
-    if (!this._rejectionsDue) return false;
-    this._afterRejections.push(then);
+    if (!this._rejections.length) return false;
+    setTimeout(then, 0);
     return true;
   }
-
-  private readonly _afterRejections: (() => void)[] = [];
 
   /** The promises rejected with no handler that the page has yet to hear of,
    *  with their reasons. */
   private readonly _rejections: [promise: unknown, reason: unknown][] = [];
-
-  private _rejectionsDue = false;
 
   private _tellRejected(reason: unknown, promise: unknown): void {
     if (this._broken || this._disposed) return;

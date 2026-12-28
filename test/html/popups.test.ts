@@ -3121,6 +3121,41 @@ test("a window's about:blank asks as its opener's origin, and a sandbox's as non
   );
 });
 
+test("a srcdoc document keeps the base the document around it had as it was made, a step back to it too, and asks as that document's origin whatever site the base names", async () => {
+  // WPT's document-base-url-changes-after-nav-about-srcdoc
+  const s = await scene(
+    '<base id="b" href="https://victim.test/">' +
+      pressed(`
+        const heard = () => new Promise((go) => { onmessage = (e) => go(e.data); });
+        const f = document.createElement('iframe');
+        f.srcdoc = ${JSON.stringify(
+          `<script>onmessage = (e) => { if (e.data === 'go') location.href = '${APP}other'; else parent.postMessage('base ' + document.baseURI, '*'); };
+            const img = new Image(); img.crossOrigin = 'anonymous'; img.src = 'inner.png';
+            parent.postMessage('up', '*');</script>`,
+        ).replaceAll('</', '<\\/')};
+        (async () => {
+          let next = heard(); document.body.append(f); await next;
+          document.getElementById('b').remove();
+          console.log('page ' + (document.baseURI === location.href));
+          next = heard(); f.contentWindow.postMessage('ask', '*'); console.log('made ' + await next);
+          next = heard(); f.contentWindow.postMessage('go', '*'); await next;
+          next = heard(); history.back(); await next;
+          next = heard(); f.contentWindow.postMessage('ask', '*'); console.log('again ' + await next);
+        })();
+      `),
+    { [`${APP}other`]: page("parent.postMessage('other', '*');") },
+    { frames: true },
+  );
+  await s.press();
+  assert.equal(
+    await s.until('asked https://victim.test/inner.png as '),
+    new URL(APP).origin,
+  );
+  assert.equal(await s.until('page '), 'true');
+  assert.equal(await s.until('made '), 'base https://victim.test/');
+  assert.equal(await s.until('again '), 'base https://victim.test/');
+});
+
 test("a popup another window sends to about:blank is that window's origin and base: its opener of another origin gets nothing of it, whatever it replaces, where the window that sent it there scripts it", async () => {
   const s = await scene(
     pressed(`

@@ -170,3 +170,39 @@ test("a rejection of a frame's realm that is gone is no one's, and ends nothing"
     process.off('unhandledRejection', onRejection);
   }
 });
+
+test('a rejection is told after what its own task queued before it, whatever was waiting to be told already', async () => {
+  // HTML 8.1.6.3 queues a task for each checkpoint: told with an earlier
+  // one's, the second went ahead of the toggle queued before it
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><body><script>' +
+        'function queue(run) { var d = document.createElement("details"); d.ontoggle = run; d.setAttribute("open", ""); }' +
+        'onunhandledrejection = function (e) { e.preventDefault(); console.log(e.reason); };' +
+        'Promise.reject("first");' +
+        'queue(function () { Promise.reject("second"); queue(function () { console.log("task"); }); });' +
+        // an address of white space is no address, and errs in a task too
+        'var s = document.createElement("script"); s.setAttribute("src", " \\n ");' +
+        's.onerror = function () { console.log("no address"); }; document.body.append(s);' +
+        '</script>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (logs.length < 4 && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(
+    logs.filter((l) => l !== 'no address'),
+    ['first', 'task', 'second'],
+  );
+  assert.ok(logs.includes('no address'), logs.join());
+});

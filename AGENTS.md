@@ -6735,6 +6735,11 @@ each styled all of the page again. Six things are load-bearing:
   page's realm loads it reads the markup's scratch tree, before
   `_frameLoaded` empties it**, and anything new a page's parse is told goes
   through a frame's too.
+- **A `srcdoc` document's base is what the document around it had as it was
+  made** (`DomShared.srcdocBases`, HTML 7.1.1's about base URL), kept across a
+  step back to it and a reload (`_srcdocBase`), and never read again from that
+  document, whose `<base>` may have moved. It is a base alone: the realm is at
+  its container's address (`frames()`), and its origin is read from there.
 - **A frame's HTML page is shown before it is all here, where it has a script**
   (`_frameBody`): the response is read as it comes up to its first whole
   script, past the kilobyte its encoding is told from, and the rest goes to its
