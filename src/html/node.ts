@@ -943,6 +943,9 @@ import {
   corsOfKey,
   resolveUrl,
   UrlResolver,
+  isOwnAddress,
+  originAt,
+  serializedOrigin,
 } from './url.js';
 import {
   EARLY_HINT_LINKS,
@@ -952,8 +955,7 @@ import {
 import { trustworthy } from './fetch-metadata.js';
 import { embedderPolicyOf } from './scripts/coop.js';
 import { policiesOfHeaders } from './csp.js';
-import type { CorsMode } from './url.js';
-import { originOf } from './scripts/fetch-hops.js';
+import type { CorsMode, DocumentOrigin } from './url.js';
 import { FRAME_VIEWPORTS } from './frame-viewport.js';
 
 /** The element name — registration key, `node.kind` and JSX tag alike. */
@@ -1134,6 +1136,10 @@ export interface HtmlViewProps {
   /** The colour scheme of what it is embedded in, for a frame's document,
    *  which a root in another is drawn on an opaque canvas against. */
   embedderScheme?: EmbedderScheme;
+  /** The document's origin, by its address, what made it and its sandbox,
+   *  and `null` where it is opaque: asked each time, and never read off
+   *  `baseUrl` once a `<base>` has had its say. Absent, it is nobody's. */
+  documentOrigin?: () => DocumentOrigin;
   /** The frame this document is shown in (`Cascade.frameElement`). */
   frameElement?: Element;
   /** The origin of the document that frame is in, which the document's
@@ -1451,6 +1457,7 @@ export function registerHtmlView(): void {
       'onPaint',
       'onCssEventsOwed',
       'cssEventsHeard',
+      'documentOrigin',
       'onSnapsOwed',
       'onImage',
       // what the caret is drawn by, which repaints the caret alone
@@ -2729,15 +2736,35 @@ export class HtmlViewNode extends Node {
     { sheet: string; policy: ReferrerPolicy; opaque: boolean }
   >();
 
+  /**
+   * The document's origin (HTML 7.1.1), and `null` where it is opaque or the
+   * host says nothing of it: the one answer for whatever the view asks, holds
+   * or lets a page read by an origin. **Never `_urls.base`'s**, which a
+   * page's `<base href>` sets to any address at all: read from there, a page
+   * asked for another site's image in that site's name, and read it.
+   */
+  private _documentOrigin(): DocumentOrigin {
+    return this._props().documentOrigin?.() ?? 'null';
+  }
+  /** Whether an address is of the document's origin. */
+  private _ownAddress(url: string): boolean {
+    return isOwnAddress(url, this._documentOrigin());
+  }
+  /** What `'self'` names in the document's policies: nothing, for an opaque
+   *  origin. */
+  private _selfOrigin(): string {
+    const origin = serializedOrigin(this._documentOrigin());
+    return origin === 'null' ? '' : origin;
+  }
+
   /** A sheet read from `base`, fetched as `url`: the URLs its rules name
    *  are noted as named by it. */
   private _noteSheet(text: string, base: string | null, url: string): void {
     if (!base) return;
-    const own = this._urls.base;
     const named = {
       sheet: base,
       policy: this._resources.sheetReferrerPolicy(url),
-      opaque: !!own && originOf(base) !== originOf(own),
+      opaque: !this._ownAddress(base),
     };
     for (const m of text.matchAll(
       /(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))|@import\s+(?:"([^"]*)"|'([^']*)'))/gi,
@@ -2825,6 +2852,7 @@ export class HtmlViewNode extends Node {
         }
       },
       this._urls,
+      () => this._documentOrigin(),
     );
     // a request that came to nothing changes nothing the layout reads, and
     // still counts to the document's `load`
@@ -2882,7 +2910,7 @@ export class HtmlViewNode extends Node {
             integrity: '',
             parserInserted: false,
           },
-          this._urls.base ? originOf(this._urls.base) : '',
+          this._selfOrigin(),
         )
       );
     };
@@ -2964,6 +2992,8 @@ export class HtmlViewNode extends Node {
     /** The element the document is shown in. */
     frameElement: Element | undefined,
     canvasFallback: boolean,
+    /** Its origin (`HtmlViewProps.documentOrigin`). */
+    documentOrigin: () => DocumentOrigin,
   ): HtmlViewNode {
     HtmlViewNode.viewlessMade += 1;
     return this._detached(
@@ -2974,6 +3004,7 @@ export class HtmlViewNode extends Node {
         charset,
         frameElement,
         canvasFallback,
+        documentOrigin,
       },
       this._props().onResource,
       size,
@@ -3060,6 +3091,7 @@ export class HtmlViewNode extends Node {
       | 'charset'
       | 'frameElement'
       | 'canvasFallback'
+      | 'documentOrigin'
     >,
     onResource: HtmlViewProps['onResource'],
     size: { width: number; height: number },
@@ -4240,8 +4272,9 @@ export class HtmlViewNode extends Node {
         destination = 'image';
       } else if (preload === 'script' || preload === 'font') {
         const mode = preloadCors(el);
-        const base = this._urls.base;
-        if (mode) cors = { origin: base ? originOf(base) : 'null', mode };
+        if (mode) {
+          cors = { origin: serializedOrigin(this._documentOrigin()), mode };
+        }
         kind = preload;
         destination = preload;
       } else {
@@ -4270,8 +4303,9 @@ export class HtmlViewNode extends Node {
             ? 'use-credentials'
             : 'anonymous';
       const mode = module ? (set ?? 'anonymous') : set;
-      const base = this._urls.base;
-      if (mode) cors = { origin: base ? originOf(base) : 'null', mode };
+      if (mode) {
+        cors = { origin: serializedOrigin(this._documentOrigin()), mode };
+      }
       kind = 'script';
       destination = 'script';
     } else return;
@@ -4284,7 +4318,7 @@ export class HtmlViewNode extends Node {
     const absolute = base
       ? resolveUrl(written, base, this._urls.encoding)
       : written;
-    const self = this._urls.base ? originOf(this._urls.base) : '';
+    const self = this._selfOrigin();
     const csp = {
       url: absolute,
       destination,
@@ -4953,7 +4987,7 @@ export class HtmlViewNode extends Node {
     const links: Element[] = [];
     const theirs: Element[] = [];
     const base = props.baseUrl;
-    const self = base ? originOf(base) : '';
+    const self = this._selfOrigin();
     const hinted = new Set<string>();
     const sameAs = (link: Element) =>
       [
@@ -5138,13 +5172,15 @@ export class HtmlViewNode extends Node {
     };
     this._preloadsAsked.set(el, entry);
     const cors = preloadCors(el);
-    const base = this._urls.base;
     const request: ResourceRequest = {
       url: this._urls.resolve(url),
       kind,
       element: el,
       ...(cors && {
-        cors: { origin: base ? originOf(base) : 'null', mode: cors },
+        cors: {
+          origin: serializedOrigin(this._documentOrigin()),
+          mode: cors,
+        },
       }),
     };
     const settle = (ok: boolean) => {
@@ -5162,8 +5198,7 @@ export class HtmlViewNode extends Node {
     // error (SRI 3.3.5), as an opaque one is wherever it names a hash: a
     // link of another origin with no `crossorigin` is `no-cors`
     const integrity = attr(el, 'integrity') ?? '';
-    const eligible =
-      !!cors || !base || originOf(request.url) === originOf(base);
+    const eligible = !!cors || this._ownAddress(request.url);
     Promise.resolve(answer)
       .then((result) =>
         result && integrity
@@ -7994,6 +8029,8 @@ export class HtmlViewNode extends Node {
    *  embedded in, whose origin its address does not say. */
   private _ownOrigin(): string {
     const props = this._props();
+    const origin = serializedOrigin(this._documentOrigin());
+    if (origin !== 'null') return origin;
     const url = props.baseUrl ?? '';
     if (/^about:/i.test(url) && props.embedderOrigin) {
       return props.embedderOrigin;
@@ -11225,15 +11262,19 @@ export class HtmlViewNode extends Node {
     ) {
       return true;
     }
-    const own = originOfUrl(this._props().baseUrl ?? null);
+    const own = this._documentOrigin();
     const view = this._props().embeddedView?.(el) as HtmlViewNode | undefined;
     let url: string | null = null;
     if (view && (view as unknown) !== this && !view.destroyed) {
       url = view._props().baseUrl ?? null;
+      if (url !== null && !/^about:/i.test(url)) {
+        if (view._documentOrigin() !== own) return true;
+        url = null;
+      }
     } else if (el.attribs?.srcdoc === undefined && el.attribs?.src) {
       url = resolveUrl(el.attribs.src, this._props().baseUrl ?? null);
     }
-    if (url !== null && !/^about:/i.test(url) && originOfUrl(url) !== own) {
+    if (url !== null && !/^about:/i.test(url) && originAt(url) !== own) {
       return true;
     }
     if (!view || depth > 8) return false;
@@ -40081,21 +40122,6 @@ function defaultSized(
   if (width === null) width = ratio ? height! * ratio : 300;
   if (height === null) height = ratio ? width / ratio : 150;
   return { width, height };
-}
-
-/** The origin of a URL as it is serialized, `'null'` for none or an
- *  opaque one (`HtmlViewNode._frameForeign`). Through `globalThis`, since
- *  `src/` compiles with `types: []`. */
-function originOfUrl(url: string | null): string {
-  const URLClass = (
-    globalThis as { URL?: new (url: string) => { origin: string } }
-  ).URL;
-  if (!url || !URLClass) return 'null';
-  try {
-    return new URLClass(url).origin;
-  } catch {
-    return 'null';
-  }
 }
 
 /** DOM 5.2's position of one boundary point relative to another: -1

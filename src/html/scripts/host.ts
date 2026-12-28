@@ -66,7 +66,8 @@ import { compileFilter } from '../css/svg-filter.js';
 import { DOCUMENT_ACCEPT, trustworthy } from '../fetch-metadata.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import type { SubmittedEntry } from '../form.js';
-import { inEncoding } from '../url.js';
+import { inEncoding, isOwnAddress, originAt } from '../url.js';
+import type { DocumentOrigin } from '../url.js';
 import {
   determineReferrer,
   linkReferrerPolicy,
@@ -1823,6 +1824,8 @@ export interface HandleInternals {
     charset: string | undefined,
     frame: Element,
     canvasFallback: boolean,
+    /** Its origin (`viewOriginOf`). */
+    documentOrigin: () => DocumentOrigin,
   ): HtmlHandle | null;
   /** The view itself, for `startsFrom`. */
   viewNode?(): HtmlViewNode | null;
@@ -22504,6 +22507,7 @@ export class DomHost {
         this.encodingOfDocument(at),
         frame,
         !!((this._s.sandboxes.get(at) ?? 0) & SB_SCRIPTS),
+        () => this.viewOriginOf(at),
       ) ?? null;
     if (view) this._viewlessViews.set(at, { view, ...size });
     else this._viewlessViews.delete(at);
@@ -23508,6 +23512,23 @@ export class DomHost {
 
   /** The origin of a document of this realm's: its own, or where the frame
    *  that shows it loaded it from, which is its own for one no frame shows. */
+  /** The origin of a document this realm runs, as the view that draws it
+   *  holds it: what it asks in the name of, and may read. */
+  viewOriginOf(doc: Document = this.document): DocumentOrigin {
+    const origin = this._originOfDocument(doc);
+    if (origin !== 'null') return origin;
+    // a `file:` page's files are its own, but in no sandbox
+    const { root, initiated } = this._originWalk(doc);
+    if (initiated) return 'null';
+    if (root === this.document || !this._frameOf.get(root)) {
+      return this.originless || this.creatorOrigin
+        ? 'null'
+        : originAt(this.url);
+    }
+    return (this._s.sandboxes.get(root) ?? 0) & SB_ORIGIN
+      ? 'null'
+      : originAt(this._documentUrl(root));
+  }
   private _originOfDocument(doc: Document): string {
     const { root, initiated } = this._originWalk(doc);
     if (initiated) return initiated.origin;
@@ -31334,7 +31355,7 @@ export class DomHost {
    *  origin's, or what no network answered. */
   private _ownImage(url: string): boolean {
     if (!url || /^(?:data|blob):/i.test(url)) return true;
-    return originOf(url) === this._origin();
+    return isOwnAddress(url, this.viewOriginOf());
   }
 
   /**

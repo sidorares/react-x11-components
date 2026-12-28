@@ -22,6 +22,7 @@ import { loadedEncodings, outputEncoding } from './encoding.js';
 
 interface UrlLike {
   readonly href: string;
+  readonly origin: string;
 }
 
 type UrlConstructor = new (url: string, base?: string) => UrlLike;
@@ -127,6 +128,39 @@ export class UrlResolver {
     }
     return out;
   }
+}
+
+/**
+ * A document's origin as its view holds it: `scheme://host:port`; `null`, an
+ * opaque one or one nobody said, which is the same as no other's and no
+ * address's; or `file:`, a `file:` page's that no sandbox took it from, whose
+ * files are its own to read here where a browser has them opaque.
+ */
+export type DocumentOrigin = string;
+const FILES: DocumentOrigin = 'file:';
+
+/** The origin a document at `url` has by its address alone. */
+export function originAt(url: string | null | undefined): DocumentOrigin {
+  if (!url) return 'null';
+  if (/^file:/i.test(url)) return FILES;
+  const URLClass = (globalThis as { URL?: UrlConstructor }).URL;
+  if (!URLClass) return 'null';
+  try {
+    return new URLClass(url).origin;
+  } catch {
+    return 'null';
+  }
+}
+
+/** Whether an address is of a document's origin. */
+export function isOwnAddress(url: string, origin: DocumentOrigin): boolean {
+  return origin !== 'null' && originAt(url) === origin;
+}
+
+/** An origin as a request says it (HTML 7.1.1, "ASCII serialization of an
+ *  origin"): `null` for whatever is opaque to a server. */
+export function serializedOrigin(origin: DocumentOrigin): string {
+  return origin === FILES ? 'null' : origin;
 }
 
 /** A CORS settings attribute's mode (HTML 2.5.4). */
