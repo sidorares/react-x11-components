@@ -1646,6 +1646,34 @@ test('what is behind a box with a backdrop filter is read again where an image b
   await waitForPixel(ctx, 40, 20, '#00ffff', { message: 'and inverted' });
 });
 
+test("an inline drawing's filter shows the image and the drawing its feImage names by a URL", async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  const bytes = {
+    'a.png': solidPng(8, 8, [0, 0, 255]),
+    'b.svg': new TextEncoder().encode(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#00ff00"/></svg>',
+    ),
+  };
+  const { ctx } = await renderX11(
+    h(Html, {
+      source:
+        '<body style="margin:0"><svg width="80" height="40" style="display:block">' +
+        '<filter id="a" x="0" y="0" width="1" height="1"><feImage href="a.png"/></filter>' +
+        '<filter id="b" x="0" y="0" width="1" height="1"><feImage href="b.svg"/></filter>' +
+        '<rect width="40" height="40" fill="#f00" filter="url(#a)"/>' +
+        '<rect x="40" width="40" height="40" fill="#f00" filter="url(#b)"/></svg>',
+      partial: false,
+      onResource: (r: { url: string }) => ({
+        kind: 'image' as const,
+        bytes: bytes[r.url as keyof typeof bytes],
+      }),
+    }),
+    { width: 200, height: 60, fonts: FONTS },
+  );
+  await waitForPixel(ctx, 20, 20, '#0000ff', { message: 'the image' });
+  await waitForPixel(ctx, 60, 20, '#00ff00', { message: 'the drawing' });
+});
+
 test("an inline box's backdrop filter is drawn under each of its fragments", async (t: TestContext) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   // an inline box was passed over, and drew no backdrop at all, and one with

@@ -56,14 +56,16 @@ const READING = {
   litReplaced: 'guarded',
   // whether one came, which an `error` event tells
   imagePending: 'same',
-  imageFailed: 'same',
+  imageFailed: 'guarded',
+  imageRefused: 'guarded',
   imageReadable: 'same',
   askImage: 'same',
   // a frame's document is drawn by its own view, with its own options
   framePicture: 'none',
   transitionImage: 'none',
   held: 'none',
-  captured: 'none',
+  // the elements in it a script may draw, which have pictures of their own
+  captured: 'guarded',
   // a video's player and the like, over the document and not in it
   mounted: 'none',
   // surfaces kept by box for the window's paint
@@ -157,6 +159,9 @@ export interface CanvasPicture {
   left: number;
   top: number;
   density: number;
+  /** Its `mix-blend-mode`, which it is drawn into the canvas with, since
+   *  there is nothing under it in its picture. */
+  blend: string;
   /** Its pixels, straight RGBA, and their size. */
   pixelWidth: number;
   pixelHeight: number;
@@ -171,6 +176,8 @@ export function samePicture(a: CanvasPicture, b: CanvasPicture): boolean {
     a.height !== b.height ||
     a.left !== b.left ||
     a.top !== b.top ||
+    a.density !== b.density ||
+    a.blend !== b.blend ||
     a.pixelWidth !== b.pixelWidth ||
     a.pixelHeight !== b.pixelHeight
   ) {

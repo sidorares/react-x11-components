@@ -14309,8 +14309,15 @@ export class Cascade {
         style.position = 'static';
         style.float = 'none';
         drawnAsBlock = true;
+        // nor does what decorates the canvas's line reach into it
+        style.underline = null;
+        style.lineThrough = null;
+        style.overline = null;
       }
-      if (el.attribs.drawable !== undefined && isDrawable(el)) {
+      if (
+        (el.name === 'canvas' && isDrawableCanvas(el)) ||
+        (el.attribs.drawable !== undefined && isDrawable(el))
+      ) {
         style.isolation = 'isolate';
       }
     }

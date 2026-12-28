@@ -1763,6 +1763,8 @@ export interface HandleInternals {
     reading: boolean;
     waiting: boolean;
     moved: boolean;
+    first: boolean;
+    changed: boolean;
   } | null;
   /** Whether a change waits to be laid out, asked with nothing moved,
    *  where `geometryKey` would make the key new (`renderingMoved`). */
@@ -8809,6 +8811,8 @@ export class DomHost {
   private _canvasDrawn = false;
   /** How many frames running its pictures were kept from the page. */
   private _canvasHeld = 0;
+  /** In how many of those the document had changed since the one before. */
+  private _canvasChanges = 0;
   /** Whether the page's `ResizeObserver`s watch anything, as their last
    *  frame said (`geometry`). */
   private _resizeWatched = false;
@@ -16100,14 +16104,25 @@ export class DomHost {
         this._canvasDrawn = !!pictures;
         if (!pictures) return '';
         view.snapshotCanvases?.();
-        // where newer pictures are on their way, a round trip off, the page
-        // is not told of older ones, which it would draw as the newest: but
-        // for twice running, or what moves at every frame would never come
-        if (view.canvasPictures?.()?.reading && this._canvasHeld < 2) {
+        // where newer pictures are on their way, a round trip off, or two
+        // of what is filtered, the page is not told of older ones, which it
+        // would draw as the newest; nor of any before each element has had
+        // one. But where the document has changed twice meanwhile it is, or
+        // what moves at every frame would never come; and after a second or
+        // so, of what never settles
+        const now = view.canvasPictures?.();
+        if (now?.changed) this._canvasChanges += 1;
+        if (
+          now &&
+          this._canvasHeld < 60 &&
+          ((now.reading && this._canvasChanges < 3) ||
+            (now.first && (now.reading || now.moved)))
+        ) {
           this._canvasHeld += 1;
           return '+[]';
         }
         this._canvasHeld = 0;
+        this._canvasChanges = 0;
         const out = (view.takeCanvasPictures?.() ?? []).map(([el, picture]) =>
           picture
             ? [
@@ -16118,6 +16133,7 @@ export class DomHost {
                 picture.left,
                 picture.top,
                 picture.density,
+                picture.blend,
                 picture.pixelWidth,
                 picture.pixelHeight,
                 Buffer.from(
