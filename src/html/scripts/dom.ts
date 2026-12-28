@@ -22323,6 +22323,7 @@ export function installDom(
     const owner: TimerOwner = {
       self: proxy,
       live: () => activeToTheTop(current),
+      run: (code) => runInFrame(current, code),
     };
     const frameTimer = (
       fn: Any,
@@ -44296,6 +44297,8 @@ export function installDom(
   interface TimerOwner {
     self: Any;
     live: () => boolean;
+    /** A string of its, run with its window's names. */
+    run?: (code: string) => Any;
   }
   const timers = new Map<
     number,
@@ -77932,7 +77935,8 @@ export function installDom(
       try {
         // as the script that set it, whose base URL and nonce an `import()`
         // in it has (HTML 8.6, step 9.7)
-        if (!timer.from) NativeEval(str(timer.fn));
+        if (timer.owner?.run) timer.owner.run(str(timer.fn));
+        else if (!timer.from) NativeEval(str(timer.fn));
         else if (call('runString', str(timer.fn), timer.from) === 'threw') {
           const thrown = G.__thrown;
           G.__thrown = undefined;

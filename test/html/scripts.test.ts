@@ -6692,6 +6692,19 @@ test("a timer's string is at no file in a stack, and at the page's address to on
   assert.match(nested, /^at (?:\S+ \()?<anonymous>:1:\d+\)?$/);
 });
 
+test("a string handed to a frame's window's timer runs with that window's names", async () => {
+  // WPT's crbug-583445-regression, whose frame opens its parent's document
+  const doc = await hosted(
+    '<p id="out"></p><iframe id="f"></iframe><script>' +
+      'var said = []; function say(a) { said.push(a); if (said.length === 2) document.getElementById("out").textContent = said.sort().join("|"); }' +
+      'var w = document.getElementById("f").contentWindow;' +
+      'w.setTimeout("parent.say([window === parent.w, document === parent.w.document].join())", 0);' +
+      'setTimeout("say(window === w)", 0);</script>',
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(doc.text('out'), 'false|true,true', doc.logs.join('\n'));
+});
+
 test('a string handed to a timer is run as the script that set it, whose base URL and nonce its import() has', async () => {
   // HTML 8.6, the timer initialization steps, step 9: the initiating
   // script's. WPT's dynamic-import/string-compilation-*
