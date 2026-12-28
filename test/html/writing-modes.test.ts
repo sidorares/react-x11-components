@@ -4104,3 +4104,25 @@ test("a popover's position-area in a vertical page is read in the page's writing
     p.result.unmount();
   }
 });
+test('a fixed popover in a vertical page in a scroll pane is seen, its anchor being on the page the pane shows', async () => {
+  // `position-visibility: anchors-visible` compared the button, laid out in
+  // the page's frame, with the pane's viewport as though it were on the page
+  // (WPT's select-appearance-writing-mode-vertical-rl)
+  const { el, result } = await renderScrolled(
+    '<!doctype html><html style="writing-mode:vertical-rl">' +
+      '<body style="margin:0"><button style="anchor-name:--b;padding:0;' +
+      'border:0;width:30px;height:60px"></button><div id="q" style="' +
+      'position:fixed;position-anchor:--b;position-area:block-end ' +
+      'span-inline-end;width:40px;height:20px;background:#f00"></div>' +
+      '</body></html>',
+    200,
+    400,
+  );
+  const { x, y } = el.elementRect(
+    findById(el.document, 'q') as never as Parameters<typeof el.elementRect>[0],
+  )!;
+  assert.deepStrictEqual([x, y], [330, 0]);
+  const at = (x: number) =>
+    pixelsIn(result.ctx, { x, y: 10, width: 1, height: 1 });
+  assert.deepStrictEqual([...(await at(350))], [255, 0, 0, 255]);
+});

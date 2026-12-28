@@ -2372,7 +2372,20 @@ export function updatePositionVisibility(
             !!viewport &&
             // on the axes it follows its anchor on: where it does not, the
             // pane's scroll is no clip between them, as Chromium has it
-            outside(anchor, viewport, scrolled.get(box)!))));
+            anchor.kind !== 'inline' &&
+            outside(
+              // a rect in a frame of a writing mode is in the frame's axes
+              (framed.any && frameOf(anchor) !== null
+                ? onPage(anchor, {
+                    x: anchor.x,
+                    y: anchor.y,
+                    width: anchor.width,
+                    height: anchor.height,
+                  })
+                : anchor) as Box,
+              viewport,
+              scrolled.get(box)!,
+            ))));
     if (hidden === CLAMPED.has(box)) continue;
     if (hidden) clampBox(box);
     else unclampBox(box);
