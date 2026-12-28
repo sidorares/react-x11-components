@@ -3568,7 +3568,9 @@ until the paint that first shows it, with no start time; an
 `animation-play-state` that pauses it or plays it again makes it
 pause-pending or play-pending, with a new `ready` promise, as `pause()`
 and `play()` would; and a style that takes it away — `animation-name:
-none`, `display: none` — cancels it, its `finished` rejected. A page's
+none`, `display: none` — cancels it, its `finished` rejected. One taken
+away so is a script's own from then on: the page may play it again, by the
+keyframes it had, and it tells `finish` and no `animationend`. A page's
 `play()`, `pause()`, `reverse()` or start time stands over its
 `animation-play-state` from then on, where a seek does not; and once a
 page replaces its effect or its timeline it follows the page alone.

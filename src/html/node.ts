@@ -26671,6 +26671,9 @@ export class HtmlViewNode extends Node {
     element: Element,
     pseudo: string,
     name: string,
+    /** Its `animation-timing-function` as last read, for one no style of
+     *  the tree's says it of: taken away, or skipped. */
+    lastEasing = 'ease',
   ):
     | {
         offset: number | { rangeName: string; pct: number };
@@ -26697,7 +26700,7 @@ export class HtmlViewNode extends Node {
       place,
       progress,
       easing: animationEasing,
-    } = this._timelineOffsetsOf(element, pseudo, name);
+    } = this._timelineOffsetsOf(element, pseudo, name, lastEasing);
     const frames: Frame[] = [];
     const placed: Frame[] = [];
     // placed in the iteration: not nowhere (null), nor unresolved (NaN)
@@ -26871,13 +26874,14 @@ export class HtmlViewNode extends Node {
     element: Element,
     pseudo: string,
     name: string,
+    lastEasing: string,
   ): {
     place: ((range: { name: string; pct: number }) => number) | null;
     /** Whether its timeline is progress-based, active or not. */
     progress: boolean;
     easing: string;
   } {
-    const none = { place: null, progress: false, easing: 'ease' };
+    const none = { place: null, progress: false, easing: lastEasing };
     const tree = this._tree;
     if (!tree) return none;
     const a = this._timeline
@@ -27326,6 +27330,15 @@ export class HtmlViewNode extends Node {
     if (!tree) return [];
     const order = new Map<object, number>();
     for (const el of tree.styles.keys()) order.set(el, order.size);
+    // what `content-visibility` skips has no style of the tree's, and its
+    // transitions go on (CSS Containment 2, 4.1): after what skips it
+    const placeOf = (el: Element): number | undefined => {
+      const at = order.get(el);
+      if (at !== undefined || !inSkipped(tree, el)) return at;
+      let up = flatParentOf(el);
+      while (up && !order.has(up)) up = flatParentOf(up as Element);
+      return up ? order.get(up)! + 0.5 : undefined;
+    };
     const PSEUDO_ORDER = ['', 'marker', 'before', 'backdrop', 'after'];
     const within = (el: Element): boolean => {
       if (!element || el === element) return true;
@@ -27342,13 +27355,13 @@ export class HtmlViewNode extends Node {
       .cssTransitions()
       .filter(
         (t) =>
-          order.has(t.el) &&
+          placeOf(t.el as Element) !== undefined &&
           PSEUDO_ORDER.includes(t.pseudo) &&
           within(t.el as Element),
       )
       .sort(
         (x, y) =>
-          order.get(x.el)! - order.get(y.el)! ||
+          placeOf(x.el as Element)! - placeOf(y.el as Element)! ||
           PSEUDO_ORDER.indexOf(x.pseudo) - PSEUDO_ORDER.indexOf(y.pseudo) ||
           x.run.generation - y.run.generation ||
           (x.run.property < y.run.property ? -1 : 1),
