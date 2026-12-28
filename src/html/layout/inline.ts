@@ -144,7 +144,7 @@ import {
   breakOpportunities,
   movesBreaks,
 } from './word-break.js';
-import LineBreaker from 'linebreak';
+import { LineBreaker } from 'linebreak';
 import { languageOf } from '../css/cascade.js';
 import { emBoxOf } from './annotations.js';
 import { sizedFor } from './cache.js';
@@ -980,7 +980,7 @@ const SPACE_BREAKS = new WeakMap<TextLayoutLike, boolean>();
  * Whether a layout's text breaks only at its spaces: letters and digits of
  * the Latin, Greek and Cyrillic scripts, and the punctuation that UAX #14
  * never breaks after between two letters — no hyphen, slash, `!`, `?`,
- * `|`, `}`, soft hyphen or ellipsis, and nothing of a script that breaks
+ * `|`, `}`, `$`, `%`, soft hyphen or ellipsis, and nothing of a script that breaks
  * between its letters or by dictionary. Where it does, its widest word
  * (`widestWord`) is exactly its min-content width.
  */
@@ -1006,7 +1006,8 @@ export function spaceBreaksOnly(layout: TextLayoutLike): boolean {
 
 function breaksOnlyAtSpace(c: number): boolean {
   if (c < 0x80) {
-    // `-` `/` `!` `?` `|` `}`: a break may follow each
+    // `-` `/` `!` `?` `|` `}`: a break may follow each; `$` `%` `+` `\`: one
+    // may fall between each and a bracket
     return (
       c >= 0x20 &&
       c !== 0x2d &&
@@ -1015,12 +1016,21 @@ function breaksOnlyAtSpace(c: number): boolean {
       c !== 0x3f &&
       c !== 0x7c &&
       c !== 0x7d &&
+      c !== 0x24 &&
+      c !== 0x25 &&
+      c !== 0x2b &&
+      c !== 0x5c &&
       c !== 0x7f
     );
   }
   // Latin-1 but the soft hyphen and the acute accent, which a break may
-  // precede; Latin Extended, the combining marks, Greek and Cyrillic
-  if (c >= 0xa0 && c < 0x530) return c !== 0xad && c !== 0xb4 && c !== 0x2c8;
+  // precede, the currency signs, `°` and `±`, as `$`, and the middle dot;
+  // Latin Extended, the combining marks, Greek and Cyrillic
+  if (c >= 0xa0 && c < 0x530) {
+    if (c >= 0xa2 && c <= 0xa5) return false;
+    if (c === 0xb0 || c === 0xb1 || c === 0xb7 || c === 0x387) return false;
+    return c !== 0xad && c !== 0xb4 && c !== 0x2c8;
+  }
   // the curly quotes, and the line separator `text-wrap: pretty` makes of
   // a space
   return (c >= 0x2018 && c <= 0x201f) || c === 0x2028;
