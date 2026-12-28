@@ -2377,11 +2377,20 @@ export function settleSums(value: unknown): unknown {
       ? (clippedColor(value) ?? value)
       : value;
   }
-  if (Array.isArray(value)) return value.map(settleSums);
-  if (isRecord(value)) {
-    const out: Record<string, unknown> = {};
-    for (const k of Object.keys(value)) out[k] = settleSums(value[k]);
-    return out;
+  if (Array.isArray(value)) {
+    const out = value.map(settleSums);
+    return out.every((v, i) => v === value[i]) ? value : out;
+  }
+  // a plain record, and no tree a name was written in (`noteTree`), whose
+  // every node leads back to it; and itself where nothing in it is one, since
+  // some of what is kept of a value is kept by it
+  if (isRecord(value) && Object.getPrototypeOf(value) === Object.prototype) {
+    let out: Record<string, unknown> | null = null;
+    for (const k of Object.keys(value)) {
+      const v = settleSums(value[k]);
+      if (v !== value[k]) (out ??= { ...value })[k] = v;
+    }
+    return out ?? value;
   }
   return value;
 }
