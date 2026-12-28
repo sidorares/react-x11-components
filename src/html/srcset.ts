@@ -523,7 +523,12 @@ export class ImageSources {
    *  orientation or an aspect ratio, or a `vh` in `sizes`. */
   readsHeight = false;
 
-  constructor(store: SourceStore) {
+  constructor(
+    store: SourceStore,
+    /** The environment there is before the first round, which a style read
+     *  as the page is parsed is worked out in (`dimensionSource`). */
+    private readonly _envNow: () => SourceEnv | null = () => null,
+  ) {
     this._store = store;
   }
 
@@ -716,10 +721,10 @@ export class ImageSources {
     const choice = this._choices.get(el);
     // one nothing has chosen for yet, whose style a page reads in the task
     // that put it in, is answered by what it would choose
-    const source =
-      choice === undefined && this._env
-        ? this._select(el, this._env).source
-        : (choice?.source ?? null);
+    const env = choice === undefined ? (this._env ?? this._envNow()) : null;
+    const source = env
+      ? this._select(el, env).source
+      : (choice?.source ?? null);
     return dimensionsOf(el, source);
   }
 
