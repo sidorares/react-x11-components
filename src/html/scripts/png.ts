@@ -9,7 +9,13 @@
 // no compressor, and a canvas's flat fills come to a few hundred bytes
 // where stored blocks would be its whole bitmap again.
 import { jpegProfile, profileTransform } from '../icc.js';
-import { p3ToSrgb, pngColourSpace, pngProfile, toSrgb } from '../png-colour.js';
+import {
+  p3ToSrgb,
+  pngColourSpace,
+  pngGamma,
+  pngProfile,
+  toSrgb,
+} from '../png-colour.js';
 import { nodeModule } from './platform.js';
 
 interface ZlibModule {
@@ -26,7 +32,7 @@ const { deflateSync } = zlib;
 
 /**
  * A decoded image's straight RGBA made sRGB's, in place, by the colour
- * space its file tags it with — a PNG's `cICP` or `iCCP`, a JPEG's ICC
+ * space its file tags it with — a PNG's `cICP`, `iCCP` or `gAMA`, a JPEG's ICC
  * profile — as a document's images are (`resources.ts`): what
  * `createImageBitmap` of a `Blob` decodes. Its colours in Display P3 where
  * making them sRGB's clipped one, else null (`toSrgb`).
@@ -39,7 +45,10 @@ export function taggedColours(
   let icc = jpegProfile(bytes);
   if (!icc) {
     const compressed = pngProfile(bytes);
-    if (!compressed) return null;
+    if (!compressed) {
+      const gamma = pngGamma(bytes);
+      return gamma ? toSrgb(rgba, gamma, true) : null;
+    }
     try {
       icc = zlib.inflateSync(compressed, {
         finishFlush: zlib.constants?.Z_SYNC_FLUSH ?? 2,

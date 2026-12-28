@@ -208,6 +208,12 @@ async function keepCompiledApart(): Promise<void> {
       'v8',
     );
     v8.setFlagsFromString('--no-compilation-cache');
+    // and a regular expression that goes back over its text for ever, a
+    // page's or a field's `pattern`, is finished by V8's other engine, as
+    // Chrome has it finished, where that engine can run it
+    v8.setFlagsFromString(
+      '--enable-experimental-regexp-engine-on-excessive-backtracks',
+    );
   } catch {
     // a runtime with no such flag has no such cache to turn off
   }

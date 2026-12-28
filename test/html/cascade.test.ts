@@ -3887,6 +3887,24 @@ test('an implicit @scope is rooted at the parent of the sheet’s element', asyn
   assert.strictEqual(z('out'), 'auto');
 });
 
+test('a heading a headingoffset moves is drawn as its level is', async () => {
+  // HTML 15.3.7 (WPT's headingoffset-and-headingreset)
+  const { node } = await render(
+    '<h3 id="h3">a</h3><h6 id="h6">a</h6><section headingoffset="2">' +
+      '<h1 id="one">a</h1><h5 id="five">a</h5>' +
+      '<div headingreset><h3 id="reset">a</h3></div></section>',
+  );
+  const look = (id: string) => {
+    const { style } = boxOf(view(node), id) as unknown as {
+      style: { fontSize: number; marginTop: number };
+    };
+    return [style.fontSize, style.marginTop];
+  };
+  assert.deepStrictEqual(look('one'), look('h3'));
+  assert.deepStrictEqual(look('five'), look('h6'));
+  assert.deepStrictEqual(look('reset'), look('h3'));
+});
+
 test(':heading matches the six headings, :heading() their level, which headingoffset moves and headingreset stops', async () => {
   // Selectors 5, 14.3, and HTML's heading level: css-select had neither, and
   // every rule that named one was dropped

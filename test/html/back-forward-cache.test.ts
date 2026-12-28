@@ -28,6 +28,7 @@ import type {
   FetchRequest,
   FetchResponse,
 } from '../../src/html/scripts/host.js';
+import { HtmlServiceWorkers } from '../../src/html/service-workers.js';
 import { FakeTransport } from '../fake-transport.js';
 import { FakeSockets } from '../fake-socket.js';
 import { FONTS, h } from './harness.js';
@@ -1424,6 +1425,46 @@ test(
     await whenever(t, () => doc.logs.includes('a worker heard 1'));
   },
 );
+
+test('a kept document is let go as the service worker that controls it is unregistered', async (t) => {
+  // WPT's back-forward-cache/service-worker-unregister: it came back with a
+  // controller that was gone
+  const keeper = new HtmlServiceWorkers();
+  const doc = await tab(
+    {
+      'a.html': page(
+        'a',
+        'var w = navigator.serviceWorker;' +
+          'if (!w.controller) w.oncontrollerchange = function () { say("controlled"); };' +
+          'w.register("/sw.js", { scope: "/a.html" }).catch(function (e) { say(e.name + e.message); });',
+      ),
+      'b.html': page('b'),
+    },
+    `${SITE}a.html`,
+    3,
+    undefined,
+    undefined,
+    async (request) => ({
+      url: request.url,
+      status: 200,
+      statusText: 'OK',
+      redirected: false,
+      headers: [['content-type', 'text/javascript']],
+      body: 'onactivate = function (e) { e.waitUntil(clients.claim()); };',
+    }),
+    () => ({ serviceWorkers: keeper }),
+  );
+  await whenever(t, () => doc.logs.includes('a controlled'));
+  doc.run('location.href = "b.html";');
+  await until(doc, 'b pageshow false 1');
+  assert.equal(doc.session.kept.length, 1);
+  doc.run(
+    'navigator.serviceWorker.getRegistration("/a.html").then(function (r) { return r.unregister(); }).then(function (did) { say("gone " + did); });',
+  );
+  await whenever(t, () => doc.logs.includes('b gone true'));
+  await settle();
+  assert.deepEqual(doc.session.kept, []);
+});
 
 test('a kept document holding a lock stays kept where another asks for a lock of another name', async () => {
   const doc = await tab(

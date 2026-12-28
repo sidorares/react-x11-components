@@ -634,6 +634,12 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     if (type === 'pointermove' && deps.rawHeard() && deps.secure()) {
       dispatch(to, atPointer('pointerrawupdate', at, { cancelable: false }));
     }
+    // a press and its release outside the open popovers and dialogs dismiss
+    // them (HTML 6.12, 4.11.4), before either is told: a popover's
+    // `beforetoggle` comes ahead of the `pointerup` that hides it
+    if (type !== 'pointermove') {
+      lightDismiss(type, to, at.init.clientX, at.init.clientY);
+    }
     const pointerGo = tell(to, atPointer(type, at, undefined));
     // a cancelled pointerdown keeps the mouse's events back until the
     // release, and its default with them (11.2), as Chrome has it
@@ -652,11 +658,6 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       state.quiet = false;
       state.pending = null;
       if (takeCapture(at)) setOver(POINTER, target, at);
-    }
-    // a press and its release outside the open popovers and dialogs
-    // dismiss them (HTML 6.12, 4.11.4)
-    if (type === 'pointerdown' || type === 'pointerup') {
-      lightDismiss(type, to, at.init.clientX, at.init.clientY);
     }
     // a press in an editing host focuses it and puts the caret there, and
     // the document's own press goes on from it: a drag selects, as a double
@@ -723,6 +724,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     // a release is a move as well: what it pressed was taken out, and it is
     // over what is there now (WPT's pointerevent_after_target_removed)
     setOver(POINTER, hit, at);
+    lightDismiss('pointerup', hit, at.init.clientX, at.init.clientY);
     const go = tell(hit, atPointer('pointerup', at, undefined));
     if (!touchEvent('touchend', at, false)) {
       state.quiet = state.tapCancelled = true;
@@ -731,7 +733,6 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     state.pending = null;
     takeCapture(at);
     setOver(POINTER, null, at);
-    lightDismiss('pointerup', hit, at.init.clientX, at.init.clientY);
     // a cancelled pointerdown keeps the tap's mouse events back, and a
     // swipe is no tap
     if (state.quiet || e.swiped || deps.disabled(target)) {

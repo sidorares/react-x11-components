@@ -12,8 +12,8 @@
 // (primaries 12, transfer 13), and sRGB's own (1, 13), which needs nothing.
 // Any other — BT.2020's, a PQ or an HLG transfer — needs a tone mapping no
 // context here does, and is drawn as it was. A `cICP` wins over an `iCCP`,
-// a `gAMA`, a `cHRM` and an `sRGB` (11.3.2.6), none of which is read here,
-// so an image with both is converted by its `cICP` alone.
+// that over an `sRGB`, and that over a `gAMA` and a `cHRM` (11.3.2.6): so an
+// image is converted by the first of them it has alone.
 
 import { srgbLinear } from './icc.js';
 import type { ColourTransform } from './icc.js';
@@ -200,4 +200,81 @@ export function pngProfile(bytes: Uint8Array): Uint8Array | null {
     at = body + length + 4;
   }
   return profile;
+}
+
+/** sRGB's primaries and white as a `cHRM` writes them, and XYZ to linear
+ *  sRGB (CSS Color 4). */
+const SRGB_CHRM = [31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000];
+const XYZ_TO_SRGB = [
+  3.2409699419045226, -1.537383177570094, -0.4986107602930034,
+  -0.9692436362808796, 1.8759675015077202, 0.04155505740717559,
+  0.05563007969699366, -0.20397695888897652, 1.0569715142428786,
+];
+
+/**
+ * What a PNG's `gAMA` and `cHRM` chunks say of its samples: a power, and
+ * its primaries where they are not sRGB's (PNG 3, 11.3.2.1 and 11.3.2.2).
+ * Null where a chunk that wins over them is there, or either is missing: a
+ * `gAMA` alone is honoured by Chrome and not by Firefox. A white that is not
+ * D65 is left unread, as it would have to be adapted to it.
+ */
+export function pngGamma(bytes: Uint8Array): ColourTransform | null {
+  if (bytes.length < 33 || bytes[0] !== 0x89 || bytes[1] !== 0x50) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let gamma = 0;
+  let chrm: number[] | null = null;
+  for (let at = 8; at + 12 <= bytes.length;) {
+    const length = view.getUint32(at);
+    const name = String.fromCharCode(...bytes.subarray(at + 4, at + 8));
+    if (name === 'IDAT' || name === 'IEND') break;
+    const body = at + 8;
+    if (body + length > bytes.length) return null;
+    if (name === 'cICP' || name === 'iCCP' || name === 'sRGB') return null;
+    if (name === 'gAMA' && length === 4) gamma = view.getUint32(body);
+    if (name === 'cHRM' && length === 32) {
+      chrm = SRGB_CHRM.map((_, i) => view.getUint32(body + i * 4));
+    }
+    at = body + length + 4;
+  }
+  if (!gamma || !chrm) return null;
+  const curve = new Float64Array(256);
+  for (let i = 0; i < 256; i += 1) curve[i] = (i / 255) ** (100000 / gamma);
+  const near = (from: number, to: number): boolean =>
+    chrm
+      .slice(from, to)
+      .every((v, i) => Math.abs(v - SRGB_CHRM[from + i]) < 20);
+  if (!near(0, 2)) return null;
+  const matrix = near(2, 8)
+    ? [1, 0, 0, 0, 1, 0, 0, 0, 1]
+    : fromPrimaries(chrm.map((v) => v / 100000));
+  return matrix && { curves: [curve, curve, curve], matrix };
+}
+
+/** Linear samples of a space of these white and primaries, each an x and a
+ *  y, to linear sRGB; null where they enclose nothing. */
+function fromPrimaries(c: number[]): number[] | null {
+  const column = (at: number): number[] => [
+    c[at] / c[at + 1],
+    1,
+    (1 - c[at] - c[at + 1]) / c[at + 1],
+  ];
+  if ([1, 3, 5, 7].some((at) => !(c[at] > 0))) return null;
+  const [w, r, g, b] = [0, 2, 4, 6].map(column);
+  const det = (x: number[], y: number[], z: number[]): number =>
+    x[0] * (y[1] * z[2] - y[2] * z[1]) -
+    y[0] * (x[1] * z[2] - x[2] * z[1]) +
+    z[0] * (x[1] * y[2] - x[2] * y[1]);
+  const all = det(r, g, b);
+  if (Math.abs(all) < 1e-9) return null;
+  // how much of each primary makes the white
+  const by = [det(w, g, b) / all, det(r, w, b) / all, det(r, g, w) / all];
+  const m = XYZ_TO_SRGB;
+  const out: number[] = [];
+  for (let i = 0; i < 3; i += 1) {
+    [r, g, b].forEach((p, j) => {
+      const sum = m[i * 3] * p[0] + m[i * 3 + 1] * p[1] + m[i * 3 + 2] * p[2];
+      out.push(sum * by[j]);
+    });
+  }
+  return out;
 }

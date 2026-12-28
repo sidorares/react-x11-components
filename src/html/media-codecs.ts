@@ -1122,7 +1122,14 @@ export interface WebVideoEncoderConfig {
   framerate: number;
   /** Temporal layers, from `L1T1` to `L1T3`. */
   layers: number;
+  /** Whether each picture says its own quantizer (`encode`), in place of a
+   *  rate. */
+  quantizer?: boolean;
 }
+
+/** The quantizer of a picture that says none, in the middle of VP9's 0 to
+ *  63, as libvpx's own quality is where nothing sets it. */
+const MIDDLE_QUANTIZER = 32;
 
 /** A chunk one of WebCodecs' video encoders made: its bytes, whether it is
  *  a key frame, the temporal layer it is of, and the number of the picture
@@ -1137,11 +1144,13 @@ export interface WebVideoChunk {
 export interface WebVideoEncoderLike {
   open(): Promise<string | null>;
   /** Codes a picture of I420 at the configured size, its planes packed one
-   *  after another: the chunks it came to. */
+   *  after another: the chunks it came to. `quantizer` is VP9's, 0 to 63,
+   *  read where the configuration says so. */
   encode(
     picture: Uint8Array,
     key: boolean,
     index: number,
+    quantizer?: number,
   ): Promise<WebVideoChunk[]>;
   flush(): Promise<WebVideoChunk[]>;
   close(): void;
@@ -1157,13 +1166,17 @@ const TEMPORAL_PATTERNS: Record<number, number[]> = {
 
 /** One of WebCodecs' video encoders over libav.js's libvpx. It codes in
  *  real time with no lag, so a picture comes out as it goes in, and a flush
- *  ends libvpx's input: the next picture opens an encoder of its own. */
+ *  ends libvpx's input: the next picture opens an encoder of its own. So does
+ *  one of another quantizer than the last, as a key frame, since libavcodec
+ *  reads libvpx's quantizer only as it opens it. */
 class LibAVWebVideoEncoder implements WebVideoEncoderLike {
   private _open: Promise<[number, number, number] | string> | null = null;
   private _closed = false;
   /** Pictures handed to the encoder open now, which says each one's
    *  temporal layer. */
   private _count = 0;
+  /** The quantizer of the encoder open now, where pictures say theirs. */
+  private _quantizer = MIDDLE_QUANTIZER;
 
   constructor(
     private readonly _libav: LibAVInstance,
@@ -1181,6 +1194,9 @@ class LibAVWebVideoEncoder implements WebVideoEncoderLike {
       // converted (`encoder-picture.ts`)
       options.colorspace = 'smpte170m';
       options.color_range = 'tv';
+    }
+    if (c.quantizer) {
+      options.qmin = options.qmax = options.crf = String(this._quantizer);
     }
     if (layers > 1) {
       // each layer's share of the rate, counted up from the base layer
@@ -1200,7 +1216,8 @@ class LibAVWebVideoEncoder implements WebVideoEncoderLike {
             width: c.width,
             height: c.height,
             pix_fmt: libav.AV_PIX_FMT_YUV420P,
-            bit_rate: c.bitrate,
+            // with a quantizer, no rate at all is libvpx's constant quality
+            bit_rate: c.quantizer ? 0 : c.bitrate,
             gop_size: 1 << 30,
             keyint_min: 1 << 30,
           },
@@ -1245,7 +1262,12 @@ class LibAVWebVideoEncoder implements WebVideoEncoderLike {
     picture: Uint8Array,
     key: boolean,
     index: number,
+    quantizer?: number,
   ): Promise<WebVideoChunk[]> {
+    if (this._config.quantizer && quantizer !== undefined) {
+      if (quantizer !== this._quantizer) this._release();
+      this._quantizer = quantizer;
+    }
     const { width, height } = this._config;
     const chroma = (width + 1) >> 1;
     const luma = width * height;
@@ -2036,10 +2058,11 @@ class ThreadWebVideoEncoder extends ThreadCodec implements WebVideoEncoderLike {
     picture: Uint8Array,
     key: boolean,
     index: number,
+    quantizer?: number,
   ): Promise<WebVideoChunk[]> {
     const out = await this._ask<WebVideoChunk[] | null>(
       'encode',
-      [picture, key, index],
+      [picture, key, index, quantizer],
       null,
     );
     if (!out) throw new Error('The picture did not encode.');

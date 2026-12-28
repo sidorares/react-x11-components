@@ -7164,7 +7164,13 @@ export function installDom(
     const target = effect._target;
     if (!(target instanceof Element)) return [];
     const raw = str(
-      call('cssKeyframes', target._id, effect._css.pseudo, effect._css.name),
+      call(
+        'cssKeyframes',
+        target._id,
+        effect._css.pseudo,
+        effect._css.name,
+        effect._css.easing,
+      ),
     );
     if (!raw) return [];
     return (JSON.parse(raw) as Any[]).map((frame) => {
@@ -7372,7 +7378,7 @@ export function installDom(
     }
     /** The CSS animation it is of, where it is one's: its name and its
      *  pseudo-element's key, by which the host answers its keyframes. */
-    _css: { name: string; pseudo: string } | null = null;
+    _css: { name: string; pseudo: string; easing?: string } | null = null;
     /** Whether a page set its keyframes (`setKeyframes()`), which stand
      *  over a CSS animation's `@keyframes` from then on. */
     _ownFrames = false;
@@ -10337,6 +10343,19 @@ export function installDom(
     /** Whether the page replaced its timeline, which the cascade's run
      *  cannot follow, so neither does it the cascade. */
     _detached = false;
+    /** Whether the cascade runs it no more, its style having taken it away:
+     *  an animation as a script's own from then on, which the page may play
+     *  again (CSS Animations 2, 4.1, one with no owning element). */
+    _disowned = false;
+    /** Its keyframes its own as it is first played with none of the
+     *  cascade's run left to draw them. */
+    _keepFrames(): void {
+      const effect = this._made;
+      if (!effect?._css) return;
+      const frames = effect._ownFrames ? null : effect.getKeyframes();
+      effect._css = null;
+      if (frames) effect.setKeyframes(frames);
+    }
     /** The element and the pseudo-element whose style runs it, and the
      *  effect it was made with, whose timing is the style's: a page may
      *  give it another effect, or another's. */
@@ -10546,6 +10565,12 @@ export function installDom(
       followStyle(this);
       return super.ready;
     }
+    override get finished(): Any {
+      // one its style took away is cancelled before the page takes hold of
+      // it, and not as it is played again
+      followStyle(this);
+      return super.finished;
+    }
     override _rangeSet(end: boolean): void {
       // what the cascade reports of its range next is the page's own, which
       // it is aligned to already (`refreshCss`)
@@ -10616,6 +10641,11 @@ export function installDom(
      *  and the events it tells follow it. It is in no list of a script's
      *  animations: `getAnimations()` finds it through the cascade. */
     override _changed(): void {
+      if (this._disowned) {
+        this._keepFrames();
+        super._changed();
+        return;
+      }
       this._reschedule();
       this._tellEffect();
       this._report();
@@ -10703,7 +10733,11 @@ export function installDom(
     // `finished` settles at its end, by the timer every animation keeps —
     // but for an effect of another element the page gave it, which is drawn
     // there as any effect of a script's is
-    override _report(): void {
+    override _report(committing = false): void {
+      if (this._disowned) {
+        super._report(committing);
+        return;
+      }
       const effect = this._effect;
       if (this._made && effect?.target && !this._ownTarget(effect)) {
         super._report();
@@ -10714,7 +10748,9 @@ export function installDom(
       this._toldTo = null;
       this._told = '';
     }
-    override _watch(): void {}
+    override _watch(): void {
+      if (this._disowned) super._watch();
+    }
   }
   /** What of an effect's timing a page's `updateTiming()` may set over a
    *  CSS animation's longhands (`CSSAnimation._timingSet`). */
@@ -10826,7 +10862,8 @@ export function installDom(
    *  again as the cascade has them, and a start time its range aligns
    *  aligned again (`CSSAnimation.startTime`). */
   const refreshCss = (a: Any): void => {
-    if (!a._effect || a._following || a._detached || !a._finite()) return;
+    if (!a._effect || a._following || a._detached || a._disowned) return;
+    if (!a._finite()) return;
     const was = a._cssSeen;
     refreshCssTiming(a._effect);
     // where a style moved what it is aligned to: aligned again, and its
@@ -10862,6 +10899,9 @@ export function installDom(
    *  object did itself. */
   const SAME_START_MS = 50;
   const applyCssInfo = (a: Any, info: Any): void => {
+    // its timing function, which its frames have still once its style is
+    // gone (`cssKeyframes`)
+    if (a._made?._css) a._made._css.easing = info.easing;
     // an effect the page gave it has a timing of its own
     if (a._effect === a._made) {
       a._effect._timing = cssTimingOf(info, a._effect);
@@ -11011,7 +11051,7 @@ export function installDom(
    */
   const followStyle = (a: Any): void => {
     const target = a._on;
-    if (!target?._id || a._following || a._detached) return;
+    if (!target?._id || a._following || a._detached || a._disowned) return;
     // once for as long as nothing has changed since: the methods ask their
     // own play state as they go
     if (a._followedAt === opEpoch && a._followedIn === taskEpoch) return;
@@ -11029,6 +11069,12 @@ export function installDom(
           } finally {
             a._quiet = false;
           }
+        }
+        a._disowned = true;
+        // no animation of a rule's, which a subtree that is skipped holds
+        // back (`skippedNow`)
+        if (cssAnimationObjects.get(a._key) === a) {
+          cssAnimationObjects.delete(a._key);
         }
         return;
       }
@@ -17358,7 +17404,7 @@ export function installDom(
     }
     let exposed = field;
     if (category[0] === 'credential') {
-      if (index === 0) return '';
+      if (index === 0) return field;
       index -= 1;
       field = tokens[index];
       category = autofillCategory(field);
@@ -18674,7 +18720,11 @@ export function installDom(
       const active = focusedIn(document);
       // in the dialog in the flat tree: in a shadow tree in it, or slotted
       // into it from outside (whatwg/html#8904)
-      if (wasModal || (active && flatHolds(el, active))) previous.focus();
+      // and with nothing scrolled for it (HTML 4.11.4, "close the dialog",
+      // step 10.3)
+      if (wasModal || (active && flatHolds(el, active))) {
+        previous.focus({ preventScroll: true });
+      }
     }
     // a dialog that held the focus itself, with nothing to give it back
     // to, is no longer rendered to hold it (HTML 6.6.5, the focus fixup)
@@ -18919,14 +18969,6 @@ export function installDom(
     declare required: boolean;
     get form(): Any {
       return formOf(this);
-    }
-    get labels(): Any {
-      // a hidden input labels nothing, and keeps its list for when it is
-      // something else again
-      if (this.localName === 'input' && (this as Any).type === 'hidden') {
-        return null;
-      }
-      return labelsOf(this);
     }
     get willValidate(): boolean {
       return call('willValidate', this._id) === true;
@@ -19940,8 +19982,12 @@ export function installDom(
       call('setFiles', this._id, JSON.stringify(given));
       // its selected files are the File objects it was given, which the
       // getter and the entry list hand back (HTML 4.10.5.4): made again
-      // from what the host holds, `formData.get()` answered another File
-      this._files = listMade(FileList, Array.from(v as Any), null, false, null);
+      // from what the host holds, `formData.get()` answered another File.
+      // And its list is the one it was given, which two inputs may share
+      this._files =
+        v instanceof FileList
+          ? v
+          : listMade(FileList, Array.from(v as Any), null, false, null);
       this._filesAs = str(call('fileList', this._id));
     }
     select(): void {
@@ -20061,7 +20107,7 @@ export function installDom(
       valueSet(this, was);
     }
     get defaultValue(): string {
-      return this.textContent;
+      return childText(this);
     }
     set defaultValue(v: Any) {
       this.textContent = v;
@@ -20863,7 +20909,8 @@ export function installDom(
       : (root.querySelector?.(`#${cssEscape(id)}`) ?? null);
   };
   /** HTML's "popover target element": the popover a button that is not
-   *  disabled, nor a form's submit button, shows and hides. */
+   *  disabled, nor a form's submit or reset button, shows and hides: that
+   *  one's activation is its form's (4.10.6, step 3). */
   const popoverTargetOf = (el: Any): Any => {
     const button =
       el instanceof HTMLButtonElement ||
@@ -20874,7 +20921,7 @@ export function installDom(
       el instanceof HTMLButtonElement
         ? el.type === 'submit'
         : el.type === 'submit' || el.type === 'image';
-    if (submits && el.form) return null;
+    if ((submits || el.type === 'reset') && el.form) return null;
     const target = popoverTargetAttribute(el);
     return popoverType(target) === null ? null : target;
   };
@@ -21057,6 +21104,8 @@ export function installDom(
   /** The press a light dismiss started at (HTML 6.12, the document's
    *  popover pointerdown target and its dialog pointerdown target). */
   let pressedPopover: Any = null;
+  /** No press of a light dismiss: what a page's own menu came of. */
+  const NO_PRESS = {};
   let pressedDialog: Any = null;
   /** A popover's place in the stacks, from 1, hints after the auto
    *  popovers; 0 for none (HTML's "popover stack position"). */
@@ -21122,6 +21171,18 @@ export function installDom(
     if (!same || clicked === top || closedByOf(top) !== 'any') return;
     requestClose(top, null);
   };
+  /** A `ShowPopoverOptions`' `source`, an `HTMLElement` where it has one
+   *  (HTML 6.12). */
+  const invokerOf = (options: Any): Any => {
+    const { source } = options;
+    if (source === undefined) return null;
+    if (source === null || !(typeof source === 'object' && source._id)) {
+      throw new TypeError(
+        "Failed to read the 'source' property from 'ShowPopoverOptions': Failed to convert value to 'HTMLElement'.",
+      );
+    }
+    return source;
+  };
   Object.defineProperties(HTMLElement.prototype, {
     popover: {
       get(this: Any): string | null {
@@ -21137,9 +21198,7 @@ export function installDom(
     showPopover: {
       value(this: Any, options?: Any): void {
         const source =
-          options && typeof options === 'object'
-            ? (options.source ?? null)
-            : null;
+          options && typeof options === 'object' ? invokerOf(options) : null;
         showPopoverOf(this, true, source);
       },
       writable: true,
@@ -21159,7 +21218,7 @@ export function installDom(
         if (typeof options === 'boolean') force = options;
         else if (options && typeof options === 'object') {
           force = options.force;
-          source = options.source ?? null;
+          source = invokerOf(options);
         }
         const showing = popoverShowing(this);
         if (showing && force !== true) hidePopoverOf(this, true, true, true);
@@ -21343,6 +21402,9 @@ export function installDom(
         }
       }
       if (firingSubmission.has(this)) return;
+      // a form that cannot navigate, one in no document, tells no `submit`
+      // (HTML 4.10.21.3, step 1)
+      if (!this.isConnected) return;
       // what its `submit` listeners submit gives way to its own submission
       const held = holdSubmissions(this);
       try {
@@ -21416,16 +21478,11 @@ export function installDom(
       return valid;
     }
     reportValidity(): boolean {
-      // a form-associated custom element's validity is its internals',
-      // which the host's validation does not read
-      let custom = true;
-      for (const el of Array.from(this.elements as Any[])) {
-        const internals = customOf.get(el)?.internals;
-        if (internals && customOf.get(el)?.def?.formAssociated) {
-          if (!internalsCheck(internals)) custom = false;
-        }
-      }
-      return !!call('validate', this._id, 0) && custom;
+      // each control told, as by `checkValidity()` (HTML 4.10.21.2,
+      // "interactively validate the constraints"), and the host then shows
+      // the user what is wrong
+      const valid = this.checkValidity();
+      return !!call('validate', this._id, 0) && valid;
     }
   }
   // an indexed getter and a `length`, so `@@iterator` is the array's
@@ -22294,6 +22351,9 @@ export function installDom(
         made.session.transition = null;
         made.session.upcoming?.clear();
         made.owner.doc = doc;
+        // `history` is of a document, whatever window shows it (HTML 7.2.5)
+        retiredHistories.add(made.history);
+        made.history = new History(TOKEN, made.session);
         frameSessions.set(doc, made);
       }
       // a new document on a kept window hears none of the last one's
@@ -22642,7 +22702,8 @@ export function installDom(
     });
     // what opened it, where a window of a name sent it here (HTML 7.2.2.2)
     Object.defineProperty(win, 'opener', {
-      get: () => frameOpeners.get(frame) ?? null,
+      // and nothing once it is discarded
+      get: () => (frame.isConnected ? frameOpeners.get(frame) : null) ?? null,
       set(value: Any) {
         if (value === null) frameOpeners.delete(frame);
         else {
@@ -29342,6 +29403,8 @@ export function installDom(
     let from: { data: Uint8ClampedArray; width: number; height: number };
     let opaque = false;
     let timestamp: number | undefined;
+    // a CSS image says nothing of where it is from, so none is origin-clean
+    if (source instanceof CSSImageValue) throw insecure();
     // a bitmap is known by its slot, which no page can make, and not by
     // `instanceof`, which it can
     const bitmap =
@@ -32478,6 +32541,25 @@ export function installDom(
         ? frameProxyOf(this)
         : null;
     }
+  }
+  // the labelable ones' labels (HTML 4.10.2), which a fieldset is not
+  for (const Kind of [
+    HTMLInputElement,
+    HTMLTextAreaElement,
+    HTMLSelectElement,
+    HTMLButtonElement,
+    HTMLOutputElement,
+  ]) {
+    Object.defineProperty(Kind.prototype, 'labels', {
+      get(this: Any): Any {
+        // a hidden input labels nothing, and keeps its list for when it is
+        // something else again
+        if (this.localName === 'input' && this.type === 'hidden') return null;
+        return labelsOf(this);
+      },
+      enumerable: true,
+      configurable: true,
+    });
   }
   // a listed element (HTML 4.10.2), with a form owner and the constraint
   // validation members, never a candidate for constraint validation: a
@@ -37023,7 +37105,9 @@ export function installDom(
     // what the click activates is found before its listeners run (DOM 2.9,
     // dispatch, steps 5.5 and 5.9): a listener that takes the target out of
     // the tree, a span in a button, leaves the button to be pressed
-    const path = elementPath(target);
+    // — and what is around the target only by a click that bubbles
+    const around = elementPath(target);
+    const path = event.bubbles ? around : around.slice(0, 1);
     const owner: Any = path.find(
       (at) =>
         at instanceof HTMLButtonElement ||
@@ -37071,7 +37155,8 @@ export function installDom(
       if (checkable && (!go || stillCheckable)) {
         if (!go) {
           input.checked = was;
-          if (mixed) input.indeterminate = true;
+          // as it was, whatever a listener made it
+          if (input.type === 'checkbox') input.indeterminate = !!mixed;
           for (const r of radioWas) r.checked = true;
         } else if ((input.type === 'checkbox' || !was) && input.isConnected) {
           // and only one in a document: a detached box's state changes and
@@ -37127,7 +37212,7 @@ export function installDom(
         if (role === 'reset') form._resetForm();
         else {
           if (form.noValidate || owner.hasAttribute('formnovalidate')) {
-            if (!firingSubmission.has(form)) {
+            if (form.isConnected && !firingSubmission.has(form)) {
               const ev = new SubmitEvent('submit', {
                 bubbles: true,
                 cancelable: true,
@@ -38605,8 +38690,12 @@ export function installDom(
         const at = sel.anchorNode;
         const held = !!at && !!editingHostOf(at);
         this._designMode = true;
+        call('designMode', this._id, true);
         if (editsIn(this) && !held) sel.collapse(this, 0);
-      } else if (value === 'off') this._designMode = false;
+      } else if (value === 'off' && this._designMode) {
+        this._designMode = false;
+        call('designMode', this._id, false);
+      }
     }
     getElementById(id: Any): Any {
       return byIdIn(this, id);
@@ -47131,6 +47220,7 @@ export function installDom(
    *  fetches and the requests it has under way end, a fetch rejecting as
    *  aborted and an `XMLHttpRequest` hearing `abort` in a task of its own. */
   const stopLoading = (doc: Any): void => {
+    call('imagesStop', doc._id);
     const held = DOCUMENT_FETCHES.get(doc);
     if (held) {
       DOCUMENT_FETCHES.delete(doc);
@@ -62354,8 +62444,11 @@ export function installDom(
    *  traversal queue"): a step a `navigate` listener of the one before asks
    *  for is taken once that one's `popstate` and `hashchange` are told. */
   const traversals: (() => void)[] = [];
+  /** Those that step the joint history by a delta, and by how much. */
+  const traversalDeltas = new WeakMap<() => void, number>();
   let traversing = false;
-  const queueTraversal = (job: () => void): void => {
+  const queueTraversal = (job: () => void, delta?: number): void => {
+    if (delta !== undefined) traversalDeltas.set(job, delta);
     traversals.push(job);
     if (!traversing && traversals.length === 1) nextTraversal();
   };
@@ -64507,6 +64600,9 @@ export function installDom(
     if (image && submitter.name) {
       formData.append(submitter.name, submitter.value ?? '');
     }
+    // a `formdata` listener may have taken the form out (HTML 4.10.21.3,
+    // step 9), which then goes nowhere
+    if (!form.isConnected) return;
     const post = method === 'post';
     // the action as it is for a `javascript:` URL, GET or POST (HTML
     // 4.10.21.3, its scheme's "plan to navigate to parsed action")
@@ -64729,6 +64825,18 @@ export function installDom(
   /** The step being taken, for the document it takes the page to
    *  (`traverseAway`). */
   let steppingTo: number | null = null;
+  /** Whether a step takes frames alone to other documents: the page stays. */
+  const loadsFrames = (step: number): boolean => {
+    let loads = false;
+    for (const { s, frame } of jointTree()) {
+      if (!s || !s.ctx.active()) continue;
+      const to = entryAtStep(s, step);
+      if (!to || to === currentOf(s) || !ofAnotherDocument(s, to)) continue;
+      if (!frame) return false;
+      loads = true;
+    }
+    return loads;
+  };
   /**
    * HTML 7.4.6.1, "apply the traverse history step": each navigable whose
    * entry at `step` is not the one it shows goes to it. The page's first,
@@ -64946,8 +65054,22 @@ export function installDom(
           steps = steps.filter((step) => step <= askedLast);
           at = askedAt;
         }
-        const index = steps.indexOf(at) + delta;
-        const step = steps[index];
+        let index = steps.indexOf(at) + delta;
+        let step = steps[index];
+        // one that takes a frame to another document has the documents loaded
+        // on the way to where those asked for after it go, which never come
+        // to be shown (HTML 7.4.6.1: each step's tasks are gone once the next
+        // has another document active), so they go there at once: `back()`
+        // and `forward()` load nothing
+        while (step !== undefined && traversals.length && loadsFrames(step)) {
+          const more = traversalDeltas.get(traversals[0]);
+          const next = more === undefined ? undefined : steps[index + more];
+          if (next === undefined) break;
+          traversals.shift();
+          index += more!;
+          step = next;
+        }
+        if (step === at) return;
         if (step !== undefined) {
           applyStep(step, null);
           if (jumped) clearForward(askedLast, null)();
@@ -64958,7 +65080,7 @@ export function installDom(
         if (page.host) return;
         if (index < 0) page.ctx.go(index);
         else page.ctx.go(index - (steps.length - 1));
-      });
+      }, delta);
       return;
     }
     // a frame's in a realm of its own: that many steps of the history above
@@ -65345,6 +65467,8 @@ export function installDom(
 
   /** Each window's `history`, by the session it is of (`History`). */
   const historySessions = new WeakMap<object, Session>();
+  /** Those of a document its frame shows no more. */
+  const retiredHistories = new WeakSet<object>();
   /** The session of the `history` a member of `History` is called on —
    *  never of the window the member was read from. YouTube takes
    *  `replaceState` off a hidden `about:blank` frame's `history`, for one
@@ -65357,7 +65481,7 @@ export function installDom(
     // every member of a `History` whose document is not fully active is a
     // `SecurityError`, before anything else it checks, the rate limit among
     // them (HTML 7.4.3): a removed frame's, held by the page
-    if (!fullyActive(s)) {
+    if (retiredHistories.has(h) || !fullyActive(s)) {
       throw new DOMException(
         'The document is not fully active.',
         'SecurityError',
@@ -77581,6 +77705,10 @@ export function installDom(
         );
         // the menu that opens takes the release, which is told to nobody
         if (go) POINTERS.menuOpened();
+        // and where the page's own menu is a popover it shows, the release
+        // of the button that asked for it is outside it, and leaves it
+        // open, as in Chromium
+        else pressedPopover = NO_PRESS;
         return go;
       }
       case 'keydown':

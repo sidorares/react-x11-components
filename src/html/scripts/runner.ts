@@ -1218,6 +1218,8 @@ export class ScriptRunner {
           this.host.cspScan();
           return this.host.csp.request({ url, destination: 'serviceworker' });
         },
+        corpRefuses: (corp, destination, asked) =>
+          this.host.corpRefuses(corp, destination, asked),
       },
       parent,
     );

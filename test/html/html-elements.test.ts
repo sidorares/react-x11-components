@@ -1,7 +1,14 @@
 // <Html> — what HTML's own elements and attributes look like.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
-import { act, cleanup, renderX11, screen } from 'react-x11/test';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  renderX11,
+  screen,
+  userEvent,
+} from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 import { Html, useHtmlHandle } from '../../src/index.js';
 import { animationClock } from '../../src/html/node.js';
@@ -14,14 +21,18 @@ import type { Element, HtmlViewNode } from '../../src/html/index.js';
 import {
   FONTS,
   boxOf,
+  bytesApart,
   clipsAround,
+  drawnText,
   edgesOf,
   fillsOf,
   findById,
   h,
   metric,
   pixelsIn,
+  pointIn,
   render,
+  snapshot,
   view,
 } from './harness.js';
 import type { LaidBox, PaintOp } from './harness.js';
@@ -872,6 +883,54 @@ test('a details holds all but its summary in its ::details-content, and :open te
   assert.strictEqual(shutDetails.children[0].el, findById(el.document, 's1'));
 });
 
+test('a ::details-content has a ::before, an ::after, a first line, a first letter and a :hover of its own', async () => {
+  // CSS Pseudo 4, 4.2 (WPT's details-pseudo-elements-004 to -006 and
+  // details-content-pseudo-attr): no rule of one reached anything
+  const style = (rules: string) =>
+    `<style>body{margin:0}b{font-weight:400}${rules}</style>`;
+  const drawn = async (source: string) => {
+    const { result, node } = await render(source);
+    return snapshot(result, view(node));
+  };
+  const inside = await drawn(
+    style(
+      'details::details-content::before{content:attr(data-b);color:#ff0000}' +
+        'details::details-content::after{content:"[z]";color:#0000ff}' +
+        'details::details-content::first-line{background:#00ff00}' +
+        'details::details-content::first-letter{font-size:2em}',
+    ) +
+      '<details open data-b="abc "><summary>s</summary>text<br>more </details>',
+  );
+  const written = await drawn(
+    style('') +
+      '<details open><summary>s</summary>' +
+      '<b style="background:#00ff00"><b style="color:#ff0000">' +
+      '<b style="font-size:2em">a</b>bc </b>text</b><br>more ' +
+      '<b style="color:#0000ff">[z]</b></details>',
+  );
+  assert.strictEqual(bytesApart(inside, written), 0);
+});
+
+test('a ::details-content is hovered where its details is and its summary is not', async () => {
+  const { node } = await render(
+    '<style>body{margin:0}details{width:100px}summary{height:30px}' +
+      'details::details-content:hover{color:#ff0000}</style>' +
+      '<details open><summary id="s">s</summary><p id="p">held</p></details>',
+  );
+  const el = view(node);
+  const color = () =>
+    (boxOf(el, 'p') as unknown as Box).style.color === parseColor('#ff0000');
+  const over = async (x: number, y: number) => {
+    el.setHover(x, y);
+    await act();
+    return color();
+  };
+  const [x, y] = pointIn(el, 'p');
+  assert.ok(!(await over(300, y)), 'beside it');
+  assert.ok(await over(x, y), 'over what it holds');
+  assert.ok(!(await over(...pointIn(el, 's'))), 'over the summary');
+});
+
 test('a ::details-content of display: contents makes no box, and what it holds is in the flow around it, open or shut', async () => {
   // CSS Display 3, 2.5: it is a box of the display it is given, and
   // `contents` is none, so what it holds goes in the flow around it,
@@ -998,6 +1057,44 @@ test('a closed details shows its summary, and an open one all of it', async () =
   };
   assert.deepStrictEqual(margins('closed'), [0, 0]);
   assert.deepStrictEqual(margins('open'), [0, 0]);
+});
+
+test('a details with no summary is given one, which a press and a key open and shut it by', async () => {
+  // HTML 4.11.1, the user agent's own summary (WPT's details-toggle-source
+  // and popover-focus-5)
+  const { node } = await render(
+    '<style>body{margin:0}</style><details id="d"><p id="p">Answer</p></details>' +
+      '<details id="own"><summary>Mine</summary></details>',
+  );
+  const el = view(node);
+  const document = (el as unknown as HtmlViewNode).document;
+  const d = findById(document, 'd')! as unknown as Element;
+  const isOpen = () => d.attribs.open !== undefined;
+  assert.match(drawnText(el), /\u25b8 Details/);
+  assert.doesNotMatch(drawnText(el), /Details[^]*Details/);
+  const press = async (id: string) => {
+    // the view is as tall as the document, which the press changes
+    const { abs } = el as unknown as DrawnNode;
+    const box = boxOf(el, id);
+    await act(async () => {
+      fireEvent.click(el as unknown as DrawnNode, {
+        dx: Math.round(box.x + 20 - abs.width / 2),
+        dy: Math.round(box.y + 9 - abs.height / 2),
+      });
+    });
+    await act();
+  };
+  await press('d');
+  assert.ok(isOpen(), 'a press on it opens');
+  assert.match(drawnText(el), /\u25be Details/);
+  await press('p');
+  assert.ok(isOpen(), 'one on what it holds does nothing');
+  await press('d');
+  assert.ok(!isOpen(), 'and another shuts');
+  assert.equal((el as unknown as HtmlViewNode).focusedElement, d);
+  await userEvent.key(0xff0d); // XK_Return
+  await act();
+  assert.ok(isOpen(), 'a key opens it');
 });
 
 test('hidden until found keeps its box and skips what it holds, whatever display the page gives it', async () => {
@@ -1421,9 +1518,11 @@ test("nowrap, a clearing br, an image aligned in its line, and a rule's own attr
   assert.strictEqual(box('n').lines?.length, 1, 'one line, and no wrap');
   const f = box('f');
   assert.ok(box('after').y >= f.y + f.height, 'below the float');
+  // the image's middle on the baseline, which CSS has no keyword for and
+  // Chromium reads back so (HTML 15.4.3)
   assert.strictEqual(
     el.computedStyle(findById(el.document, 'm')!)?.['vertical-align'],
-    'middle',
+    '-webkit-baseline-middle',
   );
   const h = box('h');
   assert.strictEqual(h.x, 99, 'centred, as a browser centres a rule');

@@ -1003,3 +1003,68 @@ libavTest(
     ]);
   },
 );
+
+libavTest(
+  'a VP9 VideoEncoder codes each frame at the quantizer it is handed',
+  async () => {
+    // WPT's per-frame-qp-encoding: bitrateMode "quantizer" was unsupported
+    const doc = await page(`
+    const config = { codec: 'vp09.00.10.08', width: 64, height: 64, bitrateMode: 'quantizer', framerate: 30 };
+    const supported = async (more) =>
+      (await VideoEncoder.isConfigSupported({ ...config, ...more })).supported;
+    const r = [await supported({}), await supported({ codec: 'vp8' }), await supported({ scalabilityMode: 'L1T2' })];
+    const chunks = [];
+    const encoder = new VideoEncoder({ output: (c) => chunks.push(c), error: (e) => r.push('error ' + e.name) });
+    encoder.configure(config);
+    const noise = new Uint8Array(64 * 64 * 4);
+    for (let i = 0; i < noise.length; i += 1) noise[i] = i % 4 === 3 ? 255 : (i * i * 31) >> 5;
+    const encode = (at, quantizer) => {
+      const frame = new VideoFrame(noise, { format: 'RGBA', codedWidth: 64, codedHeight: 64, timestamp: at });
+      encoder.encode(frame, { vp9: { quantizer } });
+      frame.close();
+    };
+    encode(0, 5); encode(1, 5); encode(2, 60);
+    await encoder.flush();
+    r.push(chunks.map((c) => c.type + c.timestamp).join());
+    r.push(chunks[0].byteLength > 2 * chunks[2].byteLength);
+    out(r);
+  `);
+    assert.deepEqual(await said(doc), [
+      true,
+      false,
+      false,
+      'key0,delta1,key2',
+      true,
+    ]);
+  },
+);
+
+test("WebCodecs' interfaces have the shapes their IDL gives them, and a CSS image makes no frame", async () => {
+  // WPT's webcodecs/idlharness and videoFrame-canvasImageSource
+  const doc = await page(`
+    const get = (k, n) => Object.getOwnPropertyDescriptor(k.prototype, n).get.name;
+    const r = [
+      VideoEncoder.length, AudioData.length, VideoColorSpace.length,
+      VideoDecoder.isConfigSupported.length, VideoDecoder.prototype.configure.length,
+      AudioData.prototype.copyTo.length, VideoFrame.prototype.copyTo.length,
+      get(AudioEncoder, 'encodeQueueSize'), get(VideoDecoder, 'ondequeue'),
+    ];
+    const p = document.getElementById('out');
+    p.style.backgroundImage = 'url("data:image/gif;base64,")';
+    try { new VideoFrame(p.computedStyleMap().get('background-image'), { timestamp: 0 }); }
+    catch (e) { r.push(e.name); }
+    out(r);
+  `);
+  assert.deepEqual(await said(doc), [
+    1,
+    1,
+    0,
+    1,
+    1,
+    2,
+    1,
+    'get encodeQueueSize',
+    'get ondequeue',
+    'SecurityError',
+  ]);
+});

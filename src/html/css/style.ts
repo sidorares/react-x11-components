@@ -1117,7 +1117,10 @@ export type AlignmentBaseline =
   /** `vertical-align: middle`, which reads back as `middle` and is not it:
    *  every browser keeps CSS 2.1's (10.8.1), the box's own middle on its
    *  parent's, and the longhand alone sets the two fonts' on each other. */
-  | 'box-middle';
+  | 'box-middle'
+  /** An image's `align=middle` (HTML 15.4.3), which CSS has no keyword for:
+   *  Blink's and WebKit's name for it, a `vertical-align` alone. */
+  | '-webkit-baseline-middle';
 /** `baseline-shift` as it computes (CSS Inline 3, 4.2.2). */
 export type BaselineShift =
   'sub' | 'super' | 'top' | 'center' | 'bottom' | number | Pct;
@@ -5283,7 +5286,7 @@ export function applyDeclaration(
         if (v === 'first' || v === 'last') {
           if (source !== null) return;
           source = v;
-        } else if (isAlignmentBaseline(v)) {
+        } else if (isAlignmentBaseline(v) || v === '-webkit-baseline-middle') {
           if (alignment !== null) return;
           alignment = v;
         } else {
@@ -15693,6 +15696,18 @@ export function holdsItems(style: ComputedStyle): boolean {
  * flex item are blocks first.
  */
 export function settleButton(style: ComputedStyle): void {
+  const written = style.display;
+  style.displayAsWritten = null;
+  // a ruby, or a part of one, is a box of its own as any other is
+  if (style.rubyKind) {
+    style.displayAsWritten =
+      style.rubyKind === 'ruby' && written === 'block'
+        ? 'block ruby'
+        : style.rubyKind;
+    style.rubyKind = null;
+    if (written === 'inline') style.display = 'inline-block';
+    return;
+  }
   switch (style.display) {
     case 'inline':
     case 'inline-table':
@@ -15704,10 +15719,12 @@ export function settleButton(style: ComputedStyle): void {
     case 'table-caption':
     case 'table-column':
     case 'table-column-group':
+      style.displayAsWritten = written;
       style.display = 'inline-block';
       return;
     case 'list-item':
     case 'table':
+      style.displayAsWritten = written;
       style.display = 'block';
       return;
     default:
@@ -15778,6 +15795,29 @@ export function settleFieldset(style: ComputedStyle): void {
     default:
       return;
   }
+}
+
+/**
+ * The `display` a fieldset's rendered legend is laid out with (HTML
+ * 15.3.13): it is blockified, a ruby's part and a table's column, which are
+ * no box of their own, a block container. A page reads what was written.
+ */
+export function settleLegend(style: ComputedStyle): void {
+  const written = style.display;
+  if (style.rubyKind) {
+    style.displayAsWritten =
+      style.rubyKind === 'ruby' && style.display === 'block'
+        ? 'block ruby'
+        : style.rubyKind;
+    style.rubyKind = null;
+  } else if (
+    written === 'inline' ||
+    written === 'table-column' ||
+    written === 'table-column-group'
+  ) {
+    style.displayAsWritten = written;
+  } else return;
+  style.display = 'block';
 }
 
 /** The generic font families, which a list ending in one falls back
