@@ -6815,8 +6815,10 @@ test('fetch is the page’s own origin’s, and answers as the network does', as
           : null,
     },
   );
-  await settle(60);
-  assert.equal(doc.text('out'), '200 yes basic null');
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '200 yes basic null',
+  );
   assert.deepEqual(
     doc.fetched.map((r) => [r.method, r.url, r.body, r.headers]),
     [
@@ -6953,8 +6955,7 @@ test('a request is sent with its method in the case the page wrote it, but for t
       }),
     },
   );
-  await settle(60);
-  assert.equal(doc.text('out'), 'done');
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'done');
   assert.deepEqual(
     doc.fetched.map((r) => r.method),
     ['xUNIcorn', 'POST', 'Patch'],
@@ -7221,9 +7222,8 @@ test("an observer's filter, takeRecords and disconnect, and a change its callbac
       'try { new MutationObserver(function () {}).observe(t, {}); } catch (e) { log.push(e.name); }' +
       '</script>',
   );
-  await settle(60);
   assert.equal(
-    doc.text('out'),
+    await settled(doc, 'out', (t) => t !== ''),
     // `taken` made after the lang was set, and its records taken; `{}`
     // asks for nothing; the filter's: the title, and not the lang or the
     // dir; the change its callback made a second round, which `taken`
@@ -8050,9 +8050,8 @@ test('XMLHttpRequest is fetch with its states, its events and its headers', asyn
       }),
     },
   );
-  await settle(120);
   assert.equal(
-    doc.text('out'),
+    await settled(doc, 'out', (t) => t !== ''),
     'rs1 start rs2 rs3 rs4 load:200:yes:application/json:12 end ' +
       'post:12 abort:4:0 after:0 InvalidAccessError',
   );
@@ -8971,8 +8970,7 @@ test('two import()s whose modules share one are both linked, the shared one once
       },
     },
   );
-  await settle(120);
-  assert.equal(doc.text('out'), '11 12 1');
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '11 12 1');
 });
 
 /** A response a module is answered with, of a type. */
@@ -17959,8 +17957,11 @@ test('what a canvas holds keeps the focus it took through the frames after, and 
        }));
      </script>`,
   );
-  await settle();
-  assert.equal(doc.text('out'), 't true 10px', doc.logs.join('\n'));
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    't true 10px',
+    doc.logs.join('\n'),
+  );
 });
 
 test('focus() of what a canvas holds goes by its display, scripts on or off', async () => {
@@ -22669,8 +22670,7 @@ test('document.currentScript is the script through the microtasks it queued, and
       "  document.getElementById('out').textContent = seen.join(' '); }, 0);" +
       '</script>',
   );
-  await settle(60);
-  assert.equal(doc.text('out'), 's s null');
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 's s null');
 });
 
 test('a script in a shadow tree, inline or from a file, is no document.currentScript, and one taken out of its tree before it runs is', async () => {
@@ -22796,8 +22796,10 @@ test('a promise nothing catches is told as unhandledrejection and reported with 
       "setTimeout(function () { document.getElementById('out').textContent = heard.sort().join(' '); }, 30);" +
       '</script>',
   );
-  await settle(80);
-  assert.equal(doc.text('out'), 'kept:true told:true');
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'kept:true told:true',
+  );
   const reported = doc.logs.filter((l) => l.includes('Uncaught (in promise)'));
   assert.equal(reported.length, 1, reported.join('\n'));
   assert.match(reported[0], /TypeError: told/);
