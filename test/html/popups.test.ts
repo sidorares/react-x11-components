@@ -2686,6 +2686,40 @@ test('two frames of one origin behind a page of another reach each other through
   );
 });
 
+test("a sibling frame's location held from before document.domain parts the two is out of reach after", async () => {
+  // HTML 7.2.3.4 (WPT's document_domain_access_details)
+  const s = await scene(
+    page(`
+      addEventListener('message', () => frames.one.postMessage('ready', '*'));
+      for (const name of ['one', 'two']) {
+        const f = document.createElement('iframe');
+        f.src = '${PROVIDER}' + name;
+        f.name = name;
+        document.body.append(f);
+      }
+    `),
+    {
+      [`${PROVIDER}one`]: page(`
+        addEventListener('message', (e) => {
+          if (e.data !== 'ready') return;
+          const held = parent.two.location;
+          const read = () => {
+            try { return held.pathname; } catch (error) { return error.name; }
+          };
+          const before = read();
+          document.domain = 'provider.test';
+          console.log('held', before, read());
+        });
+      `),
+      [`${PROVIDER}two`]: page(`parent.postMessage('two', '*');`),
+    },
+  );
+  assert.equal(
+    await s.until(`[frame ${PROVIDER}one] held`),
+    '/two SecurityError',
+  );
+});
+
 test('document.domain refuses what is not its host or a registrable suffix of it, whatever the page replaces', async () => {
   // the host checks the value (HTML 7.1.1, "is a registrable domain suffix
   // of or is equal to"): a public suffix, another site, a port, a path, an
