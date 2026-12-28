@@ -3231,6 +3231,72 @@ test("a document's locks and broadcast channels are kept by its storage key, so 
   assert.ok(!names(back).includes('kept'), 'third-party, another');
 });
 
+test("a frame's own policy holds the javascript: URLs and the string timers a page hands its window", async () => {
+  // CSP 3, 4.2.4 and HTML 8.6, of a frame's document the page's realm runs
+  // (WPT's to-javascript-parent-initiated-child-csp and
+  // eval-scripts-setTimeout-setInterval-cross-realm)
+  const policy = (text: string): Answer => ({
+    body: '<p>held',
+    headers: [['content-security-policy', text]],
+  });
+  const page = await scene(
+    `<iframe id="none" src="${APP}none"></iframe>
+     <iframe id="inline" src="${APP}inline"></iframe>` +
+      script(`
+        const win = (id) => document.getElementById(id).contentWindow;
+        const told = [];
+        addEventListener('message', (e) => told.push(e.data));
+        addEventListener('securitypolicyviolation', () => told.push('page'));
+        addEventListener('load', () => {
+          win('none').addEventListener('securitypolicyviolation', (e) =>
+            told.push(e.violatedDirective + ' ' + e.blockedURI));
+          for (const id of ['none', 'inline']) {
+            win(id).location.href = 'javascript:parent.postMessage("ran ' + id + '", "*")';
+          }
+          console.log('TIMERS ' + [
+            win('inline').setTimeout('void 0', 0),
+            win('inline').setInterval('void 0', 0),
+            setTimeout('void 0', 0) > 0,
+            win('inline').setTimeout.call(window, 'void 0', 0) > 0,
+            win('inline').setTimeout(() => {}, 0) > 0,
+          ]);
+          setTimeout(() => console.log('TOLD ' + told.sort()), 300);
+        });`),
+    {
+      [`${APP}none`]: policy("script-src 'none'"),
+      [`${APP}inline`]: policy("script-src 'unsafe-inline'"),
+    },
+  );
+  assert.equal(await until(page, 'TIMERS'), '0,0,true,true,true');
+  assert.equal(await until(page, 'TOLD'), 'ran inline,script-src-elem inline');
+});
+
+test("a frame is referred from the document whose code set its location, the page's as much as its own", async () => {
+  // HTML 7.2.4, "Location-object navigate": the incumbent's (WPT's
+  // context-for-location)
+  const page = await scene(
+    `<iframe id="sent" src="${APP}sent"></iframe><iframe src="${APP}goes"></iframe>` +
+      script(`addEventListener('load', () => {
+        document.getElementById('sent').contentWindow.location = '${APP}by-page';
+      });`),
+    {
+      [`${APP}sent`]: script('var a;'),
+      [`${APP}goes`]: script(
+        `onload = () => { location = '${APP}by-itself'; };`,
+      ),
+    },
+    {},
+    `${APP}page`,
+  );
+  const from = (path: string): string | null | undefined =>
+    page.asked.find((r) => r.url === APP + path)?.referrer;
+  for (let i = 0; !(from('by-page') && from('by-itself')) && i < 400; i += 1) {
+    await settle(10);
+  }
+  assert.equal(from('by-page'), `${APP}page`);
+  assert.equal(from('by-itself'), `${APP}goes`);
+});
+
 /** Waits, up to ten seconds, until a page logged `count` lines. */
 async function logged(page: Scene, count: number): Promise<string[]> {
   for (let i = 0; page.logs.length < count && i < 1000; i += 1) {

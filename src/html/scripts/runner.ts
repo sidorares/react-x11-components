@@ -385,10 +385,11 @@ export function frameSeams(
         return;
       }
       // the document it leaves loads no further, and tells no `load` (HTML
-      // 7.4.2.2, "navigate"); it is referred from the frame's document, as
-      // it stands, under its policy
+      // 7.4.2.2, "navigate"); it is referred from the document that sent it
+      // on, the frame's own but where another's code set its `location`, as
+      // that stands, under its policy
       runner()?.abortLoad();
-      const own = runner()?.host;
+      const own = runner()?.host.navigatedBy;
       host.navigateFrame(
         frame,
         to,

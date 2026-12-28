@@ -62,6 +62,15 @@ export class FrameStylePolicies {
     };
   }
 
+  /** Whether it has a policy it did not inherit, its response's or a
+   *  `<meta>`'s: what it inherited is its maker's, which asks itself. */
+  ownPolicies(): boolean {
+    this._scan(null);
+    return (
+      this.csp.policies.length > (this._seams.inherited?.policies.length ?? 0)
+    );
+  }
+
   /** Whether the document has a policy, its head's `<meta>`s looked for. */
   policed(upTo: AnyNode | null = null): boolean {
     if (this.csp.policies.length) return true;

@@ -18847,12 +18847,28 @@ export class DomHost {
     [
       'navigate',
       function (op, a, b, c, d) {
-        this._seams.navigate(text(a), b ? 'replace' : 'here', null, undefined, {
-          ...this.navigationSource(text(a)),
-          // a followed link's, over the document's (HTML 7.4.2.2, "follow
-          // the hyperlink"): `no-referrer` for a `rel=noreferrer`
-          ...(text(c) && { referrerPolicy: referrerPolicyOf(text(c)) }),
-        });
+        // the document whose code set the `location`, a page's of its frame's
+        // as much as the frame's own (HTML 7.2.4, "Location-object navigate":
+        // the incumbent global object's)
+        const running = d ? incumbentEntries() : null;
+        const by = running && ENTRY_HOSTS.get(running);
+        this.navigatedBy = by && !by._disposed ? by : this;
+        try {
+          this._seams.navigate(
+            text(a),
+            b ? 'replace' : 'here',
+            null,
+            undefined,
+            {
+              ...this.navigationSource(text(a)),
+              // a followed link's, over the document's (HTML 7.4.2.2, "follow
+              // the hyperlink"): `no-referrer` for a `rel=noreferrer`
+              ...(text(c) && { referrerPolicy: referrerPolicyOf(text(c)) }),
+            },
+          );
+        } finally {
+          this.navigatedBy = this;
+        }
         return null;
       },
     ],
@@ -28013,7 +28029,9 @@ export class DomHost {
       origin: () => (local ? this._cspSelf() : originOf(url) || 'null'),
       referrer: () => this.url,
       status: () => (/^https?:/i.test(url) ? 200 : 0),
-      tell: (v, target) => this._tellViolation(v, target),
+      // at the document where no element of it is what was refused
+      tell: (v, target) =>
+        this._tellViolation(v, target ?? (doc as unknown as Element)),
       send: (to, body, type) => this._sendReport(to, body, type),
       headers: this.responseHeadersOf(doc),
       inherited: local ? (this._s.policyContainers.get(doc) ?? this.csp) : null,
@@ -29624,6 +29642,19 @@ export class DomHost {
           text(a),
           Array.isArray(created) ? created.map(String) : [],
         );
+      }
+      // the script of a `javascript:` URL, or a string a timer is handed, in a
+      // frame's document this realm runs, which that document's policies hold
+      // whatever this one's say
+      case 'frameNav':
+      case 'frameEval': {
+        const doc = this._node(b);
+        if (!(doc instanceof Document)) return true;
+        const held = this.frameStylePolicies(doc);
+        if (!held?.ownPolicies()) return true;
+        return kind === 'frameNav'
+          ? held.csp.inline('navigation', text(a), '', doc as never, where)
+          : held.csp.compile(text(a), where);
       }
       case 'nav': {
         // no element where the document itself was sent there
@@ -31279,6 +31310,11 @@ export class DomHost {
       document: doc,
     };
   }
+
+  /** The realm whose document sends this window where it is going, while its
+   *  `navigate` seam is asked: this one's but where another's code set its
+   *  `location`. */
+  navigatedBy: DomHost = this;
 
   /** Whose policies a frame sent to `url` takes them of, where the document
    *  that brings has no response of its own: `source`, or the document of the
