@@ -1330,15 +1330,25 @@ export function installDom(
     return was;
   };
   /** The other realm whose callback this one is running, a listener an
-   *  opener set on a popup's window say: the entry settings object while it
-   *  runs (Web IDL 3.11, HTML 8.1.4.4), where what it calls here resolves a
-   *  URL (`locationUrl`). */
+   *  opener set on a popup's window say, or `G` for one of its own: the
+   *  entry settings object while it runs (Web IDL 3.11, HTML 8.1.4.4),
+   *  where what it calls here resolves a URL (`locationUrl`,
+   *  `openBase`). */
   let callbackGlobal: Any = null;
   const enteredBy = (where: Any): Any => {
     const was = callbackGlobal;
-    callbackGlobal = where && foreignRealms.has(where) ? where : null;
+    callbackGlobal =
+      where === null ? G : where && foreignRealms.has(where) ? where : null;
     return was;
   };
+  /** What `window.open()` reads a URL against (HTML 7.2.2.1): the entry
+   *  document. One of this realm's own callbacks is its own, whichever
+   *  window's code made the event: a frame's button the page clicks opens
+   *  what its `onclick` says beside the frame. */
+  const openBase = (): string =>
+    callbackGlobal && callbackGlobal !== G
+      ? str(callbackGlobal.document.baseURI)
+      : str(call('windowBase', callbackGlobal === G));
   /** The window a callback is of, as `handles` takes it. */
   let callbackWindow: (fn: Any) => Any = () => null;
 
@@ -45148,7 +45158,7 @@ export function installDom(
     const raw = str(value);
     let url = '';
     try {
-      const entry = callbackGlobal?.document;
+      const entry = callbackGlobal === G ? null : callbackGlobal?.document;
       url = entry
         ? new URL(raw, str(entry.baseURI)).href
         : String(call('resolve', raw, 0, true, true));
@@ -77669,6 +77679,8 @@ export function installDom(
     parserConstructing = null;
     if (!pending) return 0;
     const queue = reactionStack.pop()!;
+    let made = 0;
+    let put = 0;
     try {
       reactionStack.push(queue);
       let el: Any;
@@ -77691,10 +77703,8 @@ export function installDom(
                 pending.doc,
               );
         const id = nodeStateOf(el)?.id ?? 0;
-        // where its constructor put it somewhere, the parser's insertion
-        // takes it from there first, as an insert does (DOM 4.2.3). A callback
-        // for its attributes may put it somewhere too, where it stays
-        if (call('parent', id)) call('remove', id);
+        made = id;
+        put = Number(call('parent', id)) || 0;
         for (const [key, value] of pending.attrs) {
           try {
             el._setAttr(key, value);
@@ -77703,10 +77713,22 @@ export function installDom(
             call('setAttr', id, key, value);
           }
         }
-        return id;
       } finally {
         invokeReactions(reactionStack.pop()!);
       }
+      // where its constructor put it somewhere, its attributes came to it
+      // there, its collections and observers with them, and the parser's
+      // insertion takes it from there as an insert does (DOM 4.2.3). A
+      // callback for its attributes may put it somewhere too, where it stays
+      if (put && Number(call('parent', made)) === put) {
+        reactionStack.push([]);
+        try {
+          call('remove', made);
+        } finally {
+          invokeReactions(reactionStack.pop()!);
+        }
+      }
+      return made;
     } finally {
       const held = (markupInsertionHeld.get(pending.doc) ?? 1) - 1;
       if (held > 0) markupInsertionHeld.set(pending.doc, held);
@@ -80841,6 +80863,7 @@ export function installDom(
     setWindowName(name) {
       windowName = name;
     },
+    openBase,
     encodingParse,
   });
   // made by the windows, after what a frame's window shares was taken
