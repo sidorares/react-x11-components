@@ -276,6 +276,27 @@ metric(
 );
 
 metric(
+  'a float after the last line is put at its foot as it is trimmed',
+  async () => {
+    // WPT's css-inline/text-box-trim/out-of-flow-002
+    const { node } = await render(
+      '<style>body{margin:0} i{float:right;width:10px;height:10px}</style>' +
+        '<div id="a" style="text-box-trim:trim-end;font:20px/80px monospace">' +
+        'x<br>x<br><i id="f"></i></div>',
+    );
+    const el = view(node);
+    await act();
+    const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+    const { y, height } = rect('a');
+    assert.ok(height < 150, `trimmed: ${height}`);
+    assert.ok(
+      Math.abs(rect('f').y - y - height) < 0.01,
+      `${rect('f').y} at ${y + height}`,
+    );
+  },
+);
+
+metric(
   "an inline box's background is trimmed to the edges it names, on every line, and its line is not",
   async () => {
     // CSS Inline 3, 5.1: `text-box-trim` on an inline box trims its content

@@ -34,7 +34,12 @@ import { codePointAtOffset, codeUnitOffsets } from '../../internal/text.js';
 import type { TextRun } from '../../richtext/index.js';
 import { autospaceFlags } from '../css/autospace.js';
 import { fadeColor } from '../css/color.js';
-import type { BoxShadow, ComputedStyle, FontPalette } from '../css/style.js';
+import type {
+  AlignmentBaseline,
+  BoxShadow,
+  ComputedStyle,
+  FontPalette,
+} from '../css/style.js';
 import {
   drawnShadows,
   CONTAIN_LAYOUT,
@@ -45,7 +50,11 @@ import {
   scrolls,
   THICKNESS_FROM_FONT,
   undecorated,
+  lineEdgeOf,
+  onBaseline,
 } from '../css/style.js';
+import { fileBaselines } from '../font-baselines.js';
+import type { BaseFace, FileBaselines } from '../font-baselines.js';
 import {
   AUTO,
   inkColor,
@@ -2232,8 +2241,8 @@ function layLinesOf(
     } else if (item.kind === 'edge') {
       hasEdges = true;
       if (
-        item.box.style.verticalAlign !== 'baseline' ||
-        (central && fonts && offCentre(fonts, item.box)) ||
+        !onBaseline(item.box.style) ||
+        (fonts && offDominant(fonts, item.box, central)) ||
         ownsLeading(fonts, block.style, item.box.style) ||
         tallerStrut(fonts, block.style, item.box)
       ) {
@@ -2298,6 +2307,7 @@ function layLinesOf(
     !options.clamp?.ellipsis
   ) {
     const laid = layoutSpaced(
+      block,
       items,
       base,
       style,
@@ -2426,6 +2436,7 @@ function layLinesOf(
     // an embedding cannot be cut into chunks
     if (perLine && !hasControls(items)) {
       return layoutChunked(
+        block,
         textItems,
         base,
         style,
@@ -2440,6 +2451,7 @@ function layLinesOf(
     if (perLine) cut = null;
     if (total > CHUNK_TRIGGER_CHARS && hasNewline && !hasControls(items)) {
       const chunked = layoutChunked(
+        block,
         textItems,
         base,
         style,
@@ -2487,7 +2499,7 @@ function layLinesOf(
       !clamp &&
       !cut &&
       !pretty &&
-      engineShares(fonts, runs, justification(style).between) &&
+      engineShares(fonts, runs, justification(style, block).between) &&
       engineJustifies(
         fonts,
         runs,
@@ -2666,7 +2678,7 @@ function layLinesOf(
         layoutOptions,
         layout,
         options.width,
-        justification(style),
+        justification(style, block),
       ).layout;
     }
     const lines: LineBox[] = [];
@@ -2796,7 +2808,7 @@ function layLinesOf(
   const restShift = alignShift(style.textAlign, rtl);
   const lastShift = alignShift(lastAlign, rtl);
   // a justified line fills its room, whatever made it a piece at a time
-  const justify = justification(style);
+  const justify = justification(style, block);
   const lineJustify: LineJustify | null =
     fonts && (justify.rest || justify.last)
       ? {
@@ -2810,6 +2822,7 @@ function layLinesOf(
             fit: PARAGRAPH_FIT,
           },
           between: justify.between,
+          around: justify.around,
         }
       : null;
   // The first line in its `::first-line` fonts, until a line is closed
@@ -3840,6 +3853,7 @@ function spacersHold(style: ComputedStyle, items: Item[]): boolean {
  * together, and a line breaks there as it does anywhere.
  */
 function layoutSpaced(
+  block: Box,
   items: Item[],
   base: Record<string, unknown>,
   style: ComputedStyle,
@@ -3917,7 +3931,7 @@ function layoutSpaced(
     layoutOptions,
     layout,
     width,
-    justification(style),
+    justification(style, block),
     new Set(spacers.flatMap(({ at, bare }) => (bare ? [] : [at]))),
   ).layout;
   const place = wraps(style) ? null : unwrappedPlacer(style, width);
@@ -4109,6 +4123,7 @@ const CHUNKS: Chunking = {
  * invisible; each chunk stays a single batch a viewport can keep whole.
  */
 function layoutChunked(
+  block: Box,
   items: Extract<Item, { kind: 'text' }>[],
   base: Record<string, unknown>,
   style: ComputedStyle,
@@ -4182,7 +4197,7 @@ function layoutChunked(
       chunkOptions,
       layout,
       width,
-      justification(style),
+      justification(style, block),
     ).layout;
     const from = lines.length;
     widest = Math.max(
@@ -5678,7 +5693,7 @@ function finishLine(
   const lifted = lifts ? open.texts.map((text) => lifts.of(text)) : null;
   let edges: Map<
     Box,
-    { to: 'top' | 'bottom'; ascent: number; descent: number }
+    { to: 'top' | 'center' | 'bottom'; ascent: number; descent: number }
   > | null = null;
   for (let i = 0; i < open.texts.length; i += 1) {
     if (emphasized) placeMarks(emphasized, open.texts[i]);
@@ -5776,16 +5791,19 @@ function finishLine(
       descent = Math.max(descent, room.descent - room.raise);
     }
   }
-  // `top` and `bottom` boxes are set against the line's edges rather than
-  // its baseline, so all they ask of it is to be as tall as they are
+  // `top`, `bottom` and `center` boxes are set against the line's edges or
+  // its middle rather than its baseline, so all they ask of it is to be as
+  // tall as they are
   let top = 0;
+  let middle = 0;
   let bottom = 0;
   for (const placed of open.atomics) {
     const box = placed.box;
     const h = box.height + box.marginTop + box.marginBottom;
-    const va = box.style.verticalAlign;
-    if (va === 'top' || va === 'bottom') {
-      if (va === 'top') top = Math.max(top, h);
+    const edge = lineEdgeOf(box.style);
+    if (edge) {
+      if (edge === 'top') top = Math.max(top, h);
+      else if (edge === 'center') middle = Math.max(middle, h);
       else bottom = Math.max(bottom, h);
       continue;
     }
@@ -5800,6 +5818,7 @@ function finishLine(
     for (const room of edges.values()) {
       const h = room.ascent + room.descent;
       if (room.to === 'top') top = Math.max(top, h);
+      else if (room.to === 'center') middle = Math.max(middle, h);
       else bottom = Math.max(bottom, h);
     }
   }
@@ -5813,6 +5832,11 @@ function finishLine(
   if (bottom > height) {
     baseline += bottom - height;
     height = bottom;
+  }
+  // one set by its middle reaches as far past the rest above as below
+  if (middle > height) {
+    baseline += (middle - height) / 2;
+    height = middle;
   }
   height = Math.max(height, top);
 
@@ -5896,9 +5920,9 @@ function finishLine(
     const lift = lifted?.[i];
     if (lift) {
       const room = lift.edge && edges!.get(lift.edge.box)!;
-      if (lift.edge?.to === 'top') at = y + room!.ascent - lift.raise;
-      else if (lift.edge) at = y + height - room!.descent - lift.raise;
-      else at -= lift.raise;
+      if (lift.edge) {
+        at = y + edgeBaseline(lift.edge.to, room!, height) - lift.raise;
+      } else at -= lift.raise;
       if (at !== y + baseline) {
         TEXT_RAISES.set(text, y + baseline - at);
         SHIFTED_LINES.add(line);
@@ -5917,9 +5941,7 @@ function finishLine(
           const room = edges!.get(placed.edge);
           if (!room) break;
           const own =
-            placed.edge.style.verticalAlign === 'top'
-              ? y + room.ascent
-              : y + height - room.descent;
+            y + edgeBaseline(lineEdgeOf(placed.edge.style), room, height);
           let raises = LINE_BOX_RAISES.get(line);
           if (!raises) LINE_BOX_RAISES.set(line, (raises = new Map()));
           raises.set(at2, y + baseline - (own - placed.raise));
@@ -6815,14 +6837,29 @@ const LEFT_TO_RIGHT =
 /** Where an atomic's top edge sits, relative to the line box top. */
 function alignAtomic(placed: AtomicPlacement, line: LineBox): number {
   const box = placed.box;
-  switch (box.style.verticalAlign) {
+  const h = box.height + box.marginTop + box.marginBottom;
+  switch (lineEdgeOf(box.style)) {
     case 'top':
       return 0;
+    case 'center':
+      return (line.height - h) / 2;
     case 'bottom':
-      return line.height - (box.height + box.marginTop + box.marginBottom);
+      return line.height - h;
     default:
       return line.baseline - atomicBaseline(box) - (placed.raise ?? 0);
   }
+}
+
+/** Where the baseline of a box set against a line's edge or its middle is,
+ *  from the line's top (`baseline-shift: top`, `center` and `bottom`). */
+function edgeBaseline(
+  to: 'top' | 'center' | 'bottom' | null,
+  room: { ascent: number; descent: number },
+  height: number,
+): number {
+  if (to === 'top') return room.ascent;
+  if (to === 'bottom') return height - room.descent;
+  return (height - room.ascent - room.descent) / 2 + room.ascent;
 }
 
 /**
@@ -6853,10 +6890,27 @@ function atomicRaise(
   parent: ComputedStyle,
   vertical: boolean,
 ): number {
-  const va = box.style.verticalAlign;
-  switch (va) {
+  if (lineEdgeOf(box.style)) return 0;
+  return (
+    alignmentRaise(fonts, box, parent, vertical) +
+    shiftRaise(fonts, box.style, parent)
+  );
+}
+
+/** How far an atomic's `alignment-baseline` raises its baseline above its
+ *  parent's alphabetic one. */
+function alignmentRaise(
+  fonts: FontsLike,
+  box: Box,
+  parent: ComputedStyle,
+  vertical: boolean,
+): number {
+  const to = alignmentOf(box.style, parent);
+  switch (to) {
     case 'baseline':
-      if (!vertical || !centralBaseline(parent)) return 0;
+      if (!vertical || !centralBaseline(parent)) {
+        return baselineRaise(fonts, box, parent, 'alphabetic');
+      }
       // by its middle where it has no baseline, and by its own central
       // one where it has: its first or last line's, in its own font
       {
@@ -6880,22 +6934,22 @@ function atomicRaise(
           centralLift(fonts, parent) - (lift || centralLift(fonts, box.style))
         );
       }
-    case 'top':
-    case 'bottom':
-      return 0;
-    case 'sub':
-      return -(parent.fontSize / 5 + parent.fontSize / 16);
-    case 'super':
-      return parent.fontSize / 3 + parent.fontSize / 16;
+    case 'alphabetic':
+    case 'ideographic':
+    case 'central':
+    case 'mathematical':
+    case 'middle':
+    case 'hanging':
+      return baselineRaise(fonts, box, parent, to);
   }
   const h = box.height + box.marginTop + box.marginBottom;
   const b = atomicBaseline(box);
-  switch (va) {
+  switch (to) {
     case 'text-top':
       return faceExtent(fonts, parent).ascent - b;
     case 'text-bottom':
       return h - b - faceExtent(fonts, parent).descent;
-    case 'middle': {
+    case 'box-middle': {
       // half the parent's x-height above its dominant baseline, which in a
       // vertical line set upright or mixed is the central one (CSS Writing
       // Modes 4, 7.5: WPT's css-writing-modes/vertical-alignment-vrl-022)
@@ -6903,11 +6957,159 @@ function atomicRaise(
         vertical && centralBaseline(parent) ? centralLift(fonts, parent) : 0;
       return over + xHeightOf(fonts, parent) / 2 + h / 2 - b;
     }
-    default:
-      return typeof va === 'number'
-        ? va
-        : resolve(va, lineHeightOf(fonts, box.style));
   }
+}
+
+/** Which of its baselines a box is lined up by: its own to say, or the
+ *  `dominant-baseline` around it where it says `baseline` (CSS Inline 3,
+ *  4.1); `baseline` for one that names neither, whose line does. */
+function alignmentOf(
+  style: ComputedStyle,
+  parent: ComputedStyle,
+): AlignmentBaseline {
+  if (style.alignmentBaseline !== 'baseline') return style.alignmentBaseline;
+  const dominant = passiveValue(parent.passiveInherited, 'dominant-baseline');
+  return dominant === 'auto' ? 'baseline' : (dominant as AlignmentBaseline);
+}
+
+/**
+ * How far one of an atomic's baselines on the same one of its parent's
+ * raises its own above the parent's alphabetic baseline (CSS Inline 3,
+ * 4.2.1): by its own font's where it has a baseline, and by an edge or the
+ * middle of its margin box where it has none (Appendix A.3), its line-under
+ * one for the alphabetic and the ideographic baselines, its line-over one
+ * for the hanging and half way between for the other two.
+ */
+function baselineRaise(
+  fonts: FontsLike,
+  box: Box,
+  parent: ComputedStyle,
+  name: Exclude<BaselineName, 'ideographicOver'>,
+): number {
+  if (name === 'alphabetic' && baselineIn(fonts, parent, 'alphabetic') === 0) {
+    const own = baselineIn(fonts, box.style, 'alphabetic');
+    return own === 0 || ownBaseline(box) === null ? 0 : -own;
+  }
+  const at = baselinesOf(fonts, parent)[name];
+  const own = ownBaseline(box);
+  if (own !== null) return at - baselinesOf(fonts, box.style)[name];
+  switch (name) {
+    case 'alphabetic':
+    case 'ideographic':
+      return at;
+    case 'hanging':
+      return at - madeUpBaseline(box);
+    default: {
+      const h = box.height + box.marginTop + box.marginBottom;
+      return at + h / 2 - madeUpBaseline(box);
+    }
+  }
+}
+
+/** How far a `baseline-shift` raises a box, by its parent's size for the
+ *  two keywords and a percentage of its own line height (CSS Inline 3,
+ *  4.2.2). */
+function shiftRaise(
+  fonts: FontsLike,
+  style: ComputedStyle,
+  parent: ComputedStyle,
+): number {
+  const shift = style.baselineShift;
+  if (typeof shift === 'number') return shift;
+  switch (shift) {
+    case 'sub':
+      return -(parent.fontSize / 5 + parent.fontSize / 16);
+    case 'super':
+      return parent.fontSize / 3 + parent.fontSize / 16;
+    case 'top':
+    case 'center':
+    case 'bottom':
+      return 0;
+  }
+  return resolve(shift, lineHeightOf(fonts, style));
+}
+
+/** The baselines a font has of its own (CSS Inline 3, 4.1). */
+export type BaselineName =
+  | 'alphabetic'
+  | 'ideographic'
+  | 'ideographicOver'
+  | 'middle'
+  | 'central'
+  | 'mathematical'
+  | 'hanging';
+
+/**
+ * Where a style's font has each baseline, in pixels above the origin its
+ * glyphs are set on: as its BASE table says, and where it says nothing the
+ * alphabetic one there, and the others made up from its ascent and descent
+ * as a drawing's text has them (`baselineShift` in svg-geometry.ts).
+ */
+export function baselinesOf(
+  fonts: FontsLike,
+  style: ComputedStyle,
+): Readonly<Record<BaselineName, number>> {
+  const { baselines } = faceExtentsOf(fonts);
+  let known = baselines.get(style);
+  if (known) return known;
+  const face = faceExtent(fonts, style);
+  const size = style.textSize;
+  const file = fileBaselinesOf(fonts, style);
+  const under = file.ideographic;
+  const over = file.ideographicOver;
+  known = {
+    alphabetic: (file.alphabetic ?? 0) * size,
+    ideographic: under === undefined ? -face.descent : under * size,
+    ideographicOver: over === undefined ? face.ascent : over * size,
+    // half way to the top of a lower-case x
+    middle: ((file.alphabetic ?? 0) * size + xHeightOf(fonts, style)) / 2,
+    central:
+      under === undefined || over === undefined
+        ? liftOf(face)
+        : ((under + over) / 2) * size,
+    mathematical:
+      file.mathematical === undefined
+        ? face.ascent / 2
+        : file.mathematical * size,
+    hanging:
+      file.hanging === undefined ? face.ascent * 0.8 : file.hanging * size,
+  };
+  baselines.set(style, known);
+  return known;
+}
+
+/** The baselines the file of a style's font has, in ems. */
+function fileBaselinesOf(
+  fonts: FontsLike,
+  style: ComputedStyle,
+): FileBaselines {
+  try {
+    return fileBaselines(
+      fonts.match(style.fontFamily, {
+        size: style.textSize,
+        weight: style.fontWeight,
+        style: style.fontStyle,
+      }) as BaseFace,
+    );
+  } catch {
+    // no font to ask
+    return {};
+  }
+}
+
+/** One of a style's font's baselines, above its glyphs' origin. The
+ *  alphabetic one, which each inline box in another font than its parent's
+ *  is asked for, is its file's alone: what the others are made up from is a
+ *  question to the engine for each style. */
+function baselineIn(
+  fonts: FontsLike,
+  style: ComputedStyle,
+  name: BaselineName,
+): number {
+  if (name !== 'alphabetic') return baselinesOf(fonts, style)[name];
+  const known = faceExtentsOf(fonts).baselines.get(style);
+  if (known) return known.alphabetic;
+  return (fileBaselinesOf(fonts, style).alphabetic ?? 0) * style.textSize;
 }
 
 /** Whether a vertical line in `style` has the central baseline for its
@@ -6957,20 +7159,31 @@ export function dominantLift(fonts: FontsLike, style: ComputedStyle): number {
     : 0;
 }
 
-/** Whether an inline box's font has another central baseline than its
- *  parent's, which a vertical line lines it up by (`centralBaseline`). */
-function offCentre(fonts: FontsLike, box: Box): boolean {
-  const parent = box.parent;
-  return (
-    parent !== null &&
-    centralLift(fonts, box.style) !== centralLift(fonts, parent.style)
-  );
+/** Whether an inline box's font has its dominant baseline elsewhere than its
+ *  parent's, which the line lines the two up by: the central one of a
+ *  vertical line (`centralBaseline`), and otherwise the alphabetic one, on
+ *  the glyphs' origin in nearly every font. */
+function offDominant(fonts: FontsLike, box: Box, central: boolean): boolean {
+  const parent = box.parent?.style;
+  if (!parent) return false;
+  const style = box.style;
+  if (alignmentOf(style, parent) !== 'baseline') return true;
+  if (
+    style.textSize === parent.textSize &&
+    style.fontFamily === parent.fontFamily &&
+    style.fontWeight === parent.fontWeight &&
+    style.fontStyle === parent.fontStyle
+  ) {
+    return false;
+  }
+  const name = central ? 'central' : 'alphabetic';
+  return baselineIn(fonts, style, name) !== baselineIn(fonts, parent, name);
 }
 
 /** How far a font's central baseline is above its alphabetic one
  *  (`liftOf`). */
 function centralLift(fonts: FontsLike, style: ComputedStyle): number {
-  return liftOf(faceExtent(fonts, style));
+  return baselinesOf(fonts, style).central;
 }
 
 /** A face's reach about its baseline as a line with a central one takes it
@@ -8257,14 +8470,17 @@ function collect(
             child.style.borderRadius.some((r) => r !== 0)) ||
           outlineAlone(child) ||
           laidApart(child) ||
-          child.style.verticalAlign !== 'baseline' ||
+          !onBaseline(child.style) ||
           (fonts !== null && ownsLeading(fonts, block, child.style)) ||
-          // and one a vertical line lines up by its own middle
+          // and one its line lines up by another place in its font
           (fonts !== null &&
-            framed.any &&
-            block.writingMode !== 'horizontal-tb' &&
-            centralBaseline(block) &&
-            offCentre(fonts, child));
+            offDominant(
+              fonts,
+              child,
+              framed.any &&
+                block.writingMode !== 'horizontal-tb' &&
+                centralBaseline(block),
+            ));
         if (edged) {
           out.push({ kind: 'edge', box: child, side: 'start', width: start });
         }
@@ -8357,15 +8573,18 @@ const OVERHUNG = new WeakMap<
   { left: number; right: number; marginLeft: number; marginRight: number }
 >();
 
-/** Whether a character is a space an annotation may hang over. */
-const OVERHANG_SPACE = /[ \u00a0\u3000]$/;
+/** Whether a character is a space an annotation may hang over: a space
+ *  separator of any width, or a tab. */
+const OVERHANG_SPACE = /^[\p{Zs}\t]$/u;
+/** A middle dot, with a quarter of an em blank at either side of it. */
+const MIDDLE_DOT = /^[\u30fb\u00b7]$/;
 
 /**
  * `ruby-overhang` (CSS Ruby 1, 4.2): a ruby column whose annotation is
  * wider than its base hangs that much over what is beside it, at either
  * end, as far as its `ruby-align` leaves the annotation past the base
- * there: with `spaces`, over a space and no further than the space is
- * wide; with `auto`, over text no larger than the base, and no further
+ * there: with `spaces`, over the spaces beside it and the blank side of the
+ * fullwidth punctuation past them, and no further than they are wide; with `auto`, over text no larger than the base, and no further
  * than half the annotation's font size, as Blink hangs it, and not at all
  * from a base that holds nothing on a line. Taken off the
  * column's margins, so the line sets the column into the space.
@@ -8397,7 +8616,10 @@ function rubyOverhang(items: readonly Item[], fonts: FontsLike): void {
       'ruby-overhang',
     );
     // nor where the base holds nothing on a line, as Blink has it
-    if (overhang === 'none' || !ruby.base.lines?.length) continue;
+    const holds = ruby.base.lines?.some(
+      (line) => line.texts.length > 0 || line.atomics.length > 0,
+    );
+    if (overhang === 'none' || !holds) continue;
     const excess = column.contentWidth - baseWidth(ruby.base);
     if (!(excess > 0)) continue;
     const align = passiveValue(column.style.passiveInherited, 'ruby-align');
@@ -8411,12 +8633,13 @@ function rubyOverhang(items: readonly Item[], fonts: FontsLike): void {
     const annotation = ruby.annotations[0];
     const half = annotation ? annotation.style.fontSize / 2 : 0;
     const beside = (step: 1 | -1): number => {
-      const most =
-        overhang === 'spaces'
-          ? spaceBeside(items, i, step, fonts)
-          : textBeside(items, i, step, ruby.base.style.fontSize)
-            ? half
-            : 0;
+      if (overhang === 'spaces') {
+        const { room, past } = spaceBeside(items, i, step, fonts);
+        return Math.max(0, room - ((past && hung.get(past)) || 0));
+      }
+      const most = textBeside(items, i, step, ruby.base.style.fontSize)
+        ? half
+        : 0;
       if (!(most > 0)) return 0;
       // and no further than that text is wide, less what the column
       // before it hangs over it
@@ -8438,6 +8661,7 @@ function rubyOverhang(items: readonly Item[], fonts: FontsLike): void {
     if (right > 0) {
       const next = textItemBeside(items, i, 1);
       if (next) hung.set(next, right);
+      hung.set(item, right);
     }
     if (!(left > 0 || right > 0)) continue;
     column.marginLeft -= left;
@@ -8472,35 +8696,73 @@ function textItemBeside(
   return null;
 }
 
-/** How wide the space next to an item is, the way `step` goes in the
- *  stream: the last or first character of the text there, past the edges
- *  of inline boxes that take no room; 0 where it is no space. */
+/**
+ * How wide the spaces next to a ruby column are, the way `step` goes past
+ * the edges of inline boxes that take no room, with the blank side of the
+ * fullwidth punctuation they end at: half an em of a bracket's or a stop's,
+ * a quarter of a middle dot's, where it is set its whole width. And the item
+ * past them, where they end at one that is no text: another column, which
+ * may hang over them too.
+ */
 function spaceBeside(
   items: readonly Item[],
   at: number,
   step: 1 | -1,
   fonts: FontsLike,
-): number {
+): { room: number; past: Item | null } {
+  let room = 0;
   for (let k = at + step; k >= 0 && k < items.length; k += step) {
     const next = items[k];
     if (next.kind === 'edge') {
-      if (next.width > 0) return 0;
+      if (next.width > 0) return { room, past: null };
       continue;
     }
-    if (next.kind !== 'text') return 0;
+    if (next.kind !== 'text') return { room, past: next };
     if (next.control) continue;
-    const text = next.run.text;
-    if (!text) continue;
-    const ch = step < 0 ? text.slice(-1) : text.slice(0, 1);
-    if (!OVERHANG_SPACE.test(ch)) return 0;
+    const { style } = next.box;
     // between two letters: a space at a line's end hangs, and takes no
     // width of the line's
     const face: Record<string, unknown> = { ...next.run };
-    const width = (text: string) =>
+    const across = (text: string): number =>
       fonts.layout([{ ...next.run, text }], face, {}).width;
-    return Math.max(0, width(`x${ch}x`) - width('xx'));
+    const width = (ch: string): number =>
+      Math.max(0, across(`x${ch}x`) - across('xx'));
+    const letters = Array.from(next.run.text);
+    if (step < 0) letters.reverse();
+    for (const ch of letters) {
+      if (OVERHANG_SPACE.test(ch)) {
+        room +=
+          ch !== '\t'
+            ? width(ch)
+            : style.tabSizeIsLength
+              ? style.tabSize
+              : style.tabSize * width(' ');
+        continue;
+      }
+      const kind = trimClass(
+        ch.codePointAt(0)!,
+        trimLanguage(next.box.el ? languageOf(next.box.el) : ''),
+        false,
+      );
+      const blank = MIDDLE_DOT.test(ch)
+        ? 1 / 4
+        : kind === (step < 0 ? TrimClass.Close : TrimClass.Open)
+          ? 1 / 2
+          : 0;
+      // one set half its width already has no blank side
+      const { features } = next.run as DocumentRun;
+      if (
+        blank &&
+        !features?.halt &&
+        !features?.vhal &&
+        width(ch) > style.textSize * 0.9
+      ) {
+        room += style.textSize * blank;
+      }
+      return { room, past: null };
+    }
   }
-  return 0;
+  return { room, past: null };
 }
 
 /** Whether the item next to a ruby column, the way `step` goes past the
@@ -8536,6 +8798,7 @@ function baseWidth(base: Box): number {
       width +=
         atomic.box.width + atomic.box.marginLeft + atomic.box.marginRight;
     }
+    for (const edge of line.edges ?? []) width += edge.width;
     widest = Math.max(widest, width);
   }
   return widest;
@@ -9698,6 +9961,7 @@ const FACE_EXTENTS = new WeakMap<
   {
     byStyle: WeakMap<ComputedStyle, InlineDecoration>;
     byFace: Map<string, InlineDecoration>;
+    baselines: WeakMap<ComputedStyle, Readonly<Record<BaselineName, number>>>;
   }
 >();
 
@@ -9741,7 +10005,11 @@ function faceExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {
 function faceExtentsOf(fonts: FontsLike) {
   let cache = FACE_EXTENTS.get(fonts);
   if (!cache) {
-    cache = { byStyle: new WeakMap(), byFace: new Map() };
+    cache = {
+      byStyle: new WeakMap(),
+      byFace: new Map(),
+      baselines: new WeakMap(),
+    };
     FACE_EXTENTS.set(fonts, cache);
   }
   return cache;
@@ -10863,7 +11131,7 @@ function boxFonts(
     for (let at = parent; at?.kind === 'inline'; at = at.parent) {
       const style = boxed.styleOf(at);
       // one raised off the baseline is `Lifts`' to place
-      if (style.verticalAlign !== 'baseline') break;
+      if (!onBaseline(style)) break;
       if (style.lineHeight !== 'normal') continue;
       const room = strutOf(boxed.fonts, style);
       ascent = Math.max(ascent, room.ascent);
@@ -14340,6 +14608,7 @@ function justifiedRuns(
   /** Which letters it is shared out between, besides the words
    *  (`sharesIn`). */
   between: JustifyBetween = 'words',
+  around = false,
 ): TextRun[] | null {
   const text = runs.map((run) => run.text).join('');
   // each space's extra, by its offset in the paragraph — or each
@@ -14381,8 +14650,9 @@ function justifiedRuns(
     // a hair short, so that the engine breaks where it did
     const slack = width - line.width - 0.01;
     if (!spaces.length || !(slack > 0)) continue;
+    const count = spaces.length + (around ? 1 : 0);
     for (const at of spaces) {
-      extra.set(at, (extra.get(at) ?? 0) + slack / spaces.length);
+      extra.set(at, (extra.get(at) ?? 0) + slack / count);
     }
   }
   return extra.size ? widenedAt(runs, extra, lengths) : null;
@@ -14479,6 +14749,17 @@ function sharesIn(
   return { before, shares };
 }
 
+/** Whether a share goes ahead of a text that takes none inside, a ruby's
+ *  base, which leaves `state` as the text does. */
+function sharesAhead(
+  text: string,
+  state: Sharing,
+  between: JustifyBetween,
+): boolean {
+  const all = (): boolean => true;
+  return sharesIn(text, 0, text.length, state, between, all).before > 0;
+}
+
 /** The runs' text before offset `end`, cut where it falls in one. */
 function runsBefore(runs: TextRun[], end: number): TextRun[] {
   const out: TextRun[] = [];
@@ -14541,6 +14822,8 @@ interface LineJustify {
   options: Parameters<FontsLike['layout']>[2];
   /** What its room is shared out between (`sharesIn`). */
   between: JustifyBetween;
+  /** Whether half a share is left at either end (`justification`). */
+  around: boolean;
 }
 
 /**
@@ -14593,12 +14876,20 @@ function justifyLine(open: OpenLine, free: number, how: LineJustify): number {
   for (let i = Math.max(0, tabbed); i < order.length; i += 1) {
     const placed = order[i];
     if (placed.kind === 'atomic') {
-      if (state.owed) {
+      // a ruby is its base's text to a line, so room goes between two of
+      // them as between their letters
+      const base = annotated.any ? columnText(placed.item.box) : null;
+      const at = base
+        ? sharesAhead(base.map((run) => run.text).join(''), state, how.between)
+        : state.owed;
+      if (at) {
         ahead.set(i, 1);
         count += 1;
       }
-      state.owed = false;
-      state.shared = false;
+      if (!base) {
+        state.owed = false;
+        state.shared = false;
+      }
     }
     if (placed.kind !== 'text') continue;
     const text = placed.item;
@@ -14633,7 +14924,7 @@ function justifyLine(open: OpenLine, free: number, how: LineJustify): number {
     plans.set(text, { runs, before, inside, after });
   }
   if (!count) return 0;
-  const share = free / count;
+  const share = free / (count + (how.around ? 1 : 0));
   let moved = 0;
   for (let i = 0; i < order.length; i += 1) {
     const placed = order[i];
@@ -14727,16 +15018,28 @@ function unjustifiedIn(runs: readonly TextRun[]): Set<number> | null {
 /** Which of a paragraph's lines are justified (CSS Text 3, 7.4): those
  *  its end or a forced break does not end, where `text-align` is
  *  `justify`, and those it does, where `text-align-last` is — neither
- *  where the text does not wrap, nor under `text-justify: none`. */
-function justification(style: ComputedStyle): {
+ *  where its white space is all kept, `pre`, nor under `text-justify:
+ *  none`. */
+function justification(
+  style: ComputedStyle,
+  block: Box,
+): {
   rest: boolean;
   last: boolean;
   between: JustifyBetween;
+  /** Whether half a share goes before the line and after it, as a ruby's
+   *  `space-around` has it (CSS Ruby 1, 4.3): what the shares leave of the
+   *  room, which its alignment divides. */
+  around: boolean;
 } {
-  const on = wraps(style) && style.textJustify !== 'none';
+  const around =
+    annotated.any &&
+    !!(block.parent && RUBY_COLUMNS.get(block.parent)?.around.has(block));
+  const on = style.whiteSpace !== 'pre' && style.textJustify !== 'none';
   return {
     rest: on && style.textAlign === 'justify',
-    last: on && lastAlignOf(style) === 'justify',
+    last: on && (around || lastAlignOf(style) === 'justify'),
+    around,
     between:
       style.textJustify === 'inter-character'
         ? 'letters'
@@ -14782,7 +15085,7 @@ function justifiedLayout(
   options: Parameters<FontsLike['layout']>[2],
   layout: TextLayoutLike,
   width: number,
-  { rest, last, between }: ReturnType<typeof justification>,
+  { rest, last, between, around }: ReturnType<typeof justification>,
   skip?: ReadonlySet<number>,
 ): { layout: TextLayoutLike; runs: TextRun[] } {
   if (
@@ -14796,6 +15099,7 @@ function justifiedLayout(
   // space through letter spacing shaped the text again at every width
   const mode = justifyOption(rest, last);
   if (
+    !around &&
     engineJustifies(fonts, runs, options, width, mode) &&
     !skip?.size &&
     engineShares(fonts, runs, between)
@@ -14817,6 +15121,7 @@ function justifiedLayout(
     last,
     none ?? skip,
     between,
+    around,
   );
   const out = justified ? fonts.layout(justified, base, options) : measured;
   const outRuns = justified ?? spaced;
@@ -15160,7 +15465,7 @@ interface Lift {
    *  font takes: its content on the line adds to it (`finishLine`). */
   edge: {
     box: Box;
-    to: 'top' | 'bottom';
+    to: 'top' | 'center' | 'bottom';
     ascent: number;
     descent: number;
   } | null;
@@ -15233,7 +15538,7 @@ class Lifts {
       const room = strutOf(this.fonts, this.styleOf(edge));
       to = {
         box: edge,
-        to: this.styleOf(edge).verticalAlign === 'top' ? 'top' : 'bottom',
+        to: lineEdgeOf(this.styleOf(edge)) ?? 'bottom',
         ascent: room.ascent,
         descent: room.descent,
       };
@@ -15265,10 +15570,9 @@ class Lifts {
     if (box.kind !== 'inline' || !box.parent) return NO_LIFT;
     const known = this._boxes.get(box);
     if (known) return known;
-    const va = this.styleOf(box).verticalAlign;
     const own = ownsLeading(this.fonts, this.block, this.styleOf(box));
     let lift: { raise: number; edge: Box | null; lead: boolean };
-    if (va === 'top' || va === 'bottom') {
+    if (lineEdgeOf(this.styleOf(box))) {
       // what is in it is raised from its baseline, which the line's edge
       // sets, whatever is around it
       lift = { raise: 0, edge: box, lead: own };
@@ -15288,49 +15592,52 @@ class Lifts {
   /** How far a box's own `vertical-align` raises it from its parent's
    *  baseline. */
   private _own(box: Box, parent: Box): number {
-    const va = this.styleOf(box).verticalAlign;
-    const size = this.styleOf(parent).fontSize;
-    switch (va) {
+    const own = this.styleOf(box);
+    const around = this.styleOf(parent);
+    return this._aligned(own, around) + shiftRaise(this.fonts, own, around);
+  }
+
+  /** And its `alignment-baseline` alone. */
+  private _aligned(style: ComputedStyle, parent: ComputedStyle): number {
+    const to = alignmentOf(style, parent);
+    switch (to) {
       case 'baseline':
-        // its middle on its parent's, both above their alphabetic ones
-        return this.central
-          ? centralLift(this.fonts, this.styleOf(parent)) -
-              centralLift(this.fonts, this.styleOf(box))
-          : 0;
-      case 'top':
-      case 'bottom':
-        return 0;
-      case 'sub':
-        return -(size / 5 + size / 16);
-      case 'super':
-        return size / 3 + size / 16;
+      case 'alphabetic':
+      case 'ideographic':
+      case 'middle':
+      case 'central':
+      case 'mathematical':
+      case 'hanging': {
+        // the dominant one on its parent's, each as far above its font's
+        // origin as that font has it
+        const name =
+          to !== 'baseline' ? to : this.central ? 'central' : 'alphabetic';
+        return (
+          baselineIn(this.fonts, parent, name) -
+          baselineIn(this.fonts, style, name)
+        );
+      }
       case 'text-top':
         return (
-          faceExtent(this.fonts, this.styleOf(parent)).ascent -
-          strutOf(this.fonts, this.styleOf(box)).ascent
+          faceExtent(this.fonts, parent).ascent -
+          strutOf(this.fonts, style).ascent
         );
       case 'text-bottom':
         return (
-          strutOf(this.fonts, this.styleOf(box)).descent -
-          faceExtent(this.fonts, this.styleOf(parent)).descent
+          strutOf(this.fonts, style).descent -
+          faceExtent(this.fonts, parent).descent
         );
-      case 'middle': {
+      case 'box-middle': {
         // half the parent's x-height above its dominant baseline, the
         // central one in a vertical line with one (`atomicRaise`)
-        const own = strutOf(this.fonts, this.styleOf(box));
-        const over = this.central
-          ? centralLift(this.fonts, this.styleOf(parent))
-          : 0;
+        const own = strutOf(this.fonts, style);
+        const over = this.central ? centralLift(this.fonts, parent) : 0;
         return (
           over +
-          xHeightOf(this.fonts, this.styleOf(parent)) / 2 -
+          xHeightOf(this.fonts, parent) / 2 -
           (own.ascent - own.descent) / 2
         );
       }
-      default:
-        return typeof va === 'number'
-          ? va
-          : resolve(va, lineHeightOf(this.fonts, this.styleOf(box)));
     }
   }
 }

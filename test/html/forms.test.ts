@@ -2482,8 +2482,7 @@ test("a list box sits on the bottom of the text beside it unless the page's vert
   );
   const el = view(node);
   const align = (id: string) =>
-    (boxOf(el, id) as unknown as { style: { verticalAlign: unknown } }).style
-      .verticalAlign;
+    el.computedStyle(findById(el.document, id)!)?.['vertical-align'];
   assert.strictEqual(align('multiple'), 'text-bottom');
   assert.strictEqual(align('sized'), 'text-bottom');
   assert.strictEqual(

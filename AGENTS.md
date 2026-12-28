@@ -5526,6 +5526,21 @@ it is its shorthand.
 A `<textarea>` holds no line here, its text being its widget's, so where its
 first line stands is noted as it is built (`CONTROL_BASELINES`' `line`).
 
+**`vertical-align` is a shorthand, and no style has a field of it** (CSS
+Inline 3, 4.2): `alignmentBaseline` and `baselineShift` are, beside the passive
+`baseline-source`. A box is raised by the sum of the two (`atomicRaise` for an
+atomic, `Lifts` for an inline box), and one whose shift is `top`, `center` or
+`bottom` is raised by neither, but set against its line (`lineEdgeOf`). So
+**anything new that asks whether a box is on its parent's baseline asks
+`onBaseline`**, and a paragraph's one layout asks `offDominant` too: a font
+whose BASE table puts its alphabetic baseline off its glyphs' origin raises a
+box of another size that says nothing (`baselinesOf`).
+Which baseline a box goes by is `alignmentOf`'s to say, its own or the
+`dominant-baseline` around it. And `vertical-align: middle` is kept as
+`box-middle`, which reads back as `middle`: every browser keeps CSS 2.1's
+meaning of it, and only the longhand sets the two fonts' x-middles on each
+other.
+
 **An inline box's `text-box-trim` trims its content area and nothing else**
 (`trimmedExtent`, CSS Inline 3, 5.1): the ascent and descent its fragments'
 backgrounds and borders are drawn over (`InlineDecoration`), each side to the
@@ -16502,9 +16517,19 @@ line is an annotation's. A line breaks beside a column only where it may
 between the letters of the base and of what is beside it (`columnText`,
 `runsOn`), where an atomic has a place to break either side: **anything new
 that asks whether a line may break at an atomic asks `columnText` first**.
-And an annotation that is in no ruby is wrapped in one
-(`wrapAnnotations`), but in a column's own blocks (`ANNOTATION_HOLDERS`)
-and in a `ruby-text-container`, or the fix-up wraps its own work for good.
+And a base or an annotation that is in no ruby is wrapped in one
+(`wrapRubies`), but where it belongs (`belongsIn`): in a container of its
+kind, and in a column's own blocks (`BASE_HOLDERS`, `ANNOTATION_HOLDERS`), or
+the fix-up wraps its own work for good. A base container of several stays in
+the ruby around its columns, which is what orders them by its direction.
+**Nothing in a column is the line's, and what is goes back to it**
+(`intoColumn`, `endSpace`): a float goes ahead of the column, a base's last
+space after it, and a `<br>` goes. So anything new on a line that is not a
+column's own — a float, a space that hangs — is taken out there. **An
+annotation leaves the builder's white space as its base did**, a space its
+base ends in counting and one between the two not (`annotates` in
+`_element`), or the space before the next base collapses into one that was
+dropped.
 Three things are load-bearing. **The base is before its annotations in a
 column, and a column of one pair keeps the tree's text in the document's
 order**: a segment of several pairs does not, and is the one place it is
