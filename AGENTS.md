@@ -6676,6 +6676,13 @@ anything new that dispatches a user's event of one of those kinds calls it.
 then, with the duration its own update gave it. And **`event` entries are
 no timeline's** (`eventBuffer`, for `buffered`, from 104 ms, 150 at most),
 where `first-input` is.
+A press of any button is held so, and one that brings up a menu is an
+interaction as the menu comes, since its pointerup may never
+(`menuInteraction`), which the pointerup shares where it does.
+A press let go of is told at the next rendering update (`pointersReleased`),
+never as its release comes: told there, its entry came ahead of the click the
+release makes. Nor are observers told on a timer, which loses to the next
+input: a page heard of a move after the press that followed it.
 
 **A script the parser met waits for the sheets before it, and `<Html>`
 knows which those are** (`scriptsUnblocked`, `_blocksScripts`): HTML's
@@ -7794,6 +7801,12 @@ closes a way out a DOM binding opens by accident:
   whose wrapper has the listeners, is told as well (`imageCameElsewhere`). And
   one a page makes in a frame's first `about:blank` is the page's own view's
   to load (`_imagesApart`): the frame's view of that document goes with it.
+- **An image asked for before its document has a view is asked for again as
+  the view is in** (`_imagesUndrawn`, `imagesDrawn`): a window's first
+  document is there before any `<Html>` draws it, and what an opener made in
+  it was told nothing and answered `complete`. The handle's `askImage` says
+  whether there is a view, so **anything new a script asks of a handle that a
+  view has to do says so too**, or it is dropped for a window just opened.
 - **What a page reads of an `<img>`'s size is its content box where it is
   drawn, and else its attribute or its natural size** (`imageSize` in the
   facade, HTML 4.8.4.3.15): an attribute read as a non-negative integer

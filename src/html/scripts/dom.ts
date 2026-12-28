@@ -50095,6 +50095,9 @@ export function installDom(
   /** `performance`'s marks and measures, and what observes them. */
   const entries: Any[] = [];
   const observers = new Set<Any>();
+  /** The document's navigation (Performance Timeline 2, `navigationId`): a
+   *  new one each time it is shown again from the back-forward cache. */
+  let navigationId = 1 + Math.floor(Math.random() * 9999);
   const noteEntry = (entry: Any): Any => {
     entries.push(entry);
     queueEntry(entry);
@@ -50130,6 +50133,7 @@ export function installDom(
     queue: queueEntry,
     now: () => now(),
     clone: (value: Any) => structuredCopy(value, new Map()),
+    navigationId: () => (workerGlobal ? 0 : navigationId),
     inWindow: () => !workerGlobal,
     timing: (name: string) => Number(legacyTiming()[name] ?? 0),
     entries: () => entries,
@@ -50144,6 +50148,16 @@ export function installDom(
   /** Performance Timeline 2's `PerformanceObserverEntryList` (5.3): what
    *  an observer's callback is handed, its entries by their start times. */
   const ENTRY_LIST = Symbol('entry list');
+  const entryArguments = (self: Any, name: string, count: number): void => {
+    if (count > 0) return;
+    const of =
+      self instanceof PerformanceObserverEntryList
+        ? 'PerformanceObserverEntryList'
+        : 'Performance';
+    throw new TypeError(
+      `Failed to execute '${name}' on '${of}': 1 argument required, but only 0 present.`,
+    );
+  };
   class PerformanceObserverEntryList {
     _list: Any[];
     constructor(token?: Any, list: Any[] = []) {
@@ -50155,9 +50169,11 @@ export function installDom(
       return this._list.slice();
     }
     getEntriesByType(type: Any): Any[] {
+      entryArguments(this, 'getEntriesByType', arguments.length);
       return this._list.filter((e) => e.entryType === str(type));
     }
-    getEntriesByName(name: Any, type?: Any): Any[] {
+    getEntriesByName(name: Any, type: Any = undefined): Any[] {
+      entryArguments(this, 'getEntriesByName', arguments.length);
       return this._list.filter(
         (e) =>
           e.name === str(name) &&
@@ -50175,6 +50191,7 @@ export function installDom(
     Symbol.toStringTag,
     { value: 'PerformanceObserverEntryList', configurable: true },
   );
+  Object.defineProperty(PerformanceObserverEntryList, 'length', { value: 0 });
   const entryList = (unsorted: Any[]): Any =>
     new PerformanceObserverEntryList(ENTRY_LIST, byStartTime(unsorted));
   /** Navigation Timing 2's type for how a document came to be shown: a
@@ -50274,6 +50291,7 @@ export function installDom(
     let entry = navigationTimings.get(doc);
     if (!entry) {
       entry = Object.assign(new PerformanceNavigationTiming(TOKEN), {
+        ...resourceTiming.internals.numbered(),
         name: url,
         entryType: 'navigation',
         startTime: 0,
@@ -50534,6 +50552,11 @@ export function installDom(
       }
     }
   }
+  for (const name of ['observe', 'disconnect', 'takeRecords']) {
+    Object.defineProperty(PerformanceObserver.prototype, name, {
+      enumerable: true,
+    });
+  }
 
   /**
    * Event Timing 1. A user's event of a kind it times (`TIMED_EVENTS`) is
@@ -50546,7 +50569,9 @@ export function installDom(
    * `first-input` entry whatever it took. An event's interaction (4.4): a
    * key's down, press and up share one, as a pointer's down, up and the
    * click after do; a pointerdown is told only once its pointerup or its
-   * cancel says which, and a pointerup no down was held for has none.
+   * cancel says which, and a pointerup no down was held for has none. One
+   * that brings up a menu is told as the menu comes, since the menu may take
+   * the pointerup.
    */
   const eventCounts = new Map<string, number>(
     [...TIMED_EVENTS].map((type) => [type, 0]),
@@ -50640,6 +50665,9 @@ export function installDom(
   const pointersDown = new Map<number, EventTimed>();
   /** The interaction a click goes with: its pointerup's, until it comes. */
   let clickInteraction = 0;
+  /** The interaction of the press that brought up a menu, for its pointerup
+   *  where one comes. */
+  let menuInteraction = 0;
   let firstInputTold = false;
   const eventBuffer: Any[] = [];
   const timedDispatch = (target: Any, event: Any): boolean => {
@@ -50693,15 +50721,24 @@ export function installDom(
         return;
       }
       case 'pointerdown':
-        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        menuInteraction = 0;
         timed.held = true;
         // a pointerdown no pointerup came for is no interaction
         releasePointer(timed.pointerId, 0);
         pointersDown.set(timed.pointerId, timed);
         return;
+      case 'contextmenu':
+        if (!pointersDown.has(timed.pointerId)) return;
+        menuInteraction = newInteraction();
+        releasePointer(timed.pointerId, menuInteraction);
+        return;
       case 'pointerup': {
         const down = pointersDown.get(timed.pointerId);
-        if (!down) return;
+        if (!down) {
+          timed.interactionId = menuInteraction;
+          menuInteraction = 0;
+          return;
+        }
         const id = newInteraction();
         timed.interactionId = clickInteraction = id;
         releasePointer(timed.pointerId, id);
@@ -50717,15 +50754,18 @@ export function installDom(
         return;
     }
   };
-  /** A held pointerdown learns its interaction, and is told where its
-   *  rendering update has come. */
+  /** The presses let go of whose rendering update had come, told at the
+   *  next with what let them go: told there and then, a press's entry came
+   *  before the `click` its release makes. */
+  let pointersReleased: EventTimed[] = [];
+  /** A held pointerdown learns its interaction. */
   const releasePointer = (pointerId: number, id: number): void => {
     const down = pointersDown.get(pointerId);
     if (!down) return;
     pointersDown.delete(pointerId);
     down.interactionId = id;
     down.held = false;
-    if (down.paintTime) tellEventTiming(down);
+    if (down.paintTime) pointersReleased.push(down);
   };
   /** At a rendering update: each event timed since the last ends here. */
   const finishEventTimings = (): void => {
@@ -50733,6 +50773,9 @@ export function installDom(
     const at = now();
     const timed = eventsTimed;
     eventsTimed = [];
+    const released = pointersReleased;
+    pointersReleased = [];
+    for (const one of released) tellEventTiming(one);
     for (const one of timed) {
       one.paintTime = at;
       one.duration = Math.max(0, Math.round((at - one.startTime) / 8) * 8);
@@ -66718,6 +66761,7 @@ export function installDom(
    *  (HTML 7.4.6.3, "reactivate a document"): `pageshow` with `persisted`
    *  true and the visibility visible, the document before its frames. */
   const showTree = (doc: Any, target: Any): void => {
+    if (doc === document) navigationId += 1;
     for (const [d, at] of documentTree(doc, target)) {
       if (d._unloaded) continue;
       // a navigation from it later asks it again
@@ -74050,7 +74094,7 @@ export function installDom(
   // drifting from the monotonic one, and came to a millisecond or so
   // before the host's: a source stamped as a packet came was read as after
   // the `performance.now()` the page read straight after asking for it.
-  const timeOrigin = Number(bridge('timeOrigin'));
+  let timeOrigin = Number(bridge('timeOrigin'));
   /** How the page's document came to be shown, for its navigation entry. */
   const pageArrival = (): string | null =>
     pageSession.session.arrived?.type ?? null;
@@ -74181,12 +74225,18 @@ export function installDom(
   /** `performance`, the one `Performance` there is, and its members. */
   const performanceMembers = {
     now,
-    timeOrigin,
+    get timeOrigin() {
+      return timeOrigin;
+    },
     getEntries: () => pageEntries(),
-    getEntriesByType: (type: Any) =>
-      entryList(pageEntries()).getEntriesByType(type),
-    getEntriesByName: (name: Any, type?: Any) =>
-      entryList(pageEntries()).getEntriesByName(name, type),
+    getEntriesByType(type: Any) {
+      entryArguments(this, 'getEntriesByType', arguments.length);
+      return entryList(pageEntries()).getEntriesByType(type);
+    },
+    getEntriesByName(name: Any, type: Any = undefined) {
+      entryArguments(this, 'getEntriesByName', arguments.length);
+      return entryList(pageEntries()).getEntriesByName(name, type);
+    },
     // the legacy timing, where a page reads how long it took to load
     get timing() {
       return timingObject;
@@ -74216,13 +74266,37 @@ export function installDom(
           };
     },
   };
-  define(
-    'performance',
-    Object.defineProperties(
-      resourceTiming.internals.makePerformance(),
-      Object.getOwnPropertyDescriptors(performanceMembers),
-    ),
-  );
+  // on the interface, where a page patches them for every `performance` and
+  // looks for them, each checking what it is called on
+  const { Performance: PerformanceClass } = resourceTiming.interfaces as Any;
+  for (const [name, d] of Object.entries(
+    Object.getOwnPropertyDescriptors(performanceMembers) as Record<
+      string,
+      PropertyDescriptor
+    >,
+  )) {
+    const checked = (fn: Any, as: string, length: number): Any => {
+      const member = {
+        [as](this: Any): Any {
+          if (!(this instanceof PerformanceClass)) {
+            throw new TypeError('Illegal invocation');
+          }
+          return fn.apply(this, arguments);
+        },
+      }[as];
+      Object.defineProperty(member, 'length', { value: length });
+      Object.defineProperty(member, 'name', { value: as });
+      return member;
+    };
+    Object.defineProperty(PerformanceClass.prototype, name, {
+      ...(d.get
+        ? { get: checked(d.get, `get ${name}`, 0), set: undefined }
+        : { value: checked(d.value, name, d.value.length), writable: true }),
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  define('performance', resourceTiming.internals.makePerformance());
   const screenObject = {
     get width() {
       return viewport().width;
@@ -78911,7 +78985,7 @@ export function installDom(
     const at = Number(bridge('timeOrigin')) + threadNow;
     const origin = typeof born === 'number' && born <= at ? born : at;
     clockFrom = threadNow - (at - origin);
-    (G as Any).performance.timeOrigin = origin;
+    timeOrigin = origin;
     // a worker's navigator has no container of the page's
     delete Object.getPrototypeOf(navigator).serviceWorker;
     // and a service worker starts no workers of its own (`Worker` is
@@ -78966,14 +79040,16 @@ export function installDom(
     // alone (`[Exposed=Window] partial interface Performance`)
     const performanceProto = (G as Any).Performance?.prototype;
     if (performanceProto) {
-      for (const name of ['eventCounts', 'interactionCount']) {
+      // nor the legacy timing and navigation (Navigation Timing 2, A,
+      // `[Exposed=Window]`)
+      for (const name of [
+        'eventCounts',
+        'interactionCount',
+        'timing',
+        'navigation',
+      ]) {
         delete performanceProto[name];
       }
-    }
-    // nor the legacy timing and navigation (Navigation Timing 2, A,
-    // `[Exposed=Window]`)
-    for (const name of ['timing', 'navigation']) {
-      delete (G as Any).performance[name];
     }
     // and no `on…` of a window's but its own (`WORKER_HANDLERS`)
     const handlersKept = new Set(WORKER_HANDLERS);

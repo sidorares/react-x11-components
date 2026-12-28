@@ -61,7 +61,7 @@ import {
   windowOps,
 } from '../../src/html/scripts/popups.js';
 import type { ScriptRunner } from '../../src/html/scripts/runner.js';
-import { FONTS, h } from './harness.js';
+import { FONTS, RED_PNG, h } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -292,6 +292,9 @@ async function scene(
         if (request.cors) {
           logs.push(`log: asked ${request.url} as ${request.cors.origin}`);
         }
+        if (request.url.endsWith('/loads.png')) {
+          return { kind: 'image', bytes: RED_PNG };
+        }
         return request.kind === 'script' && typeof answer === 'string'
           ? { kind: 'script', text: answer }
           : null;
@@ -383,6 +386,30 @@ const page = (code: string): string =>
 
 const pressed = (code: string): string =>
   page(`addEventListener('mousedown', () => { ${code} });`);
+
+test('an image a page makes in the window it just opened loads, though no view draws that window yet', async () => {
+  // WPT's largest-contentful-paint/image-upscaling
+  const s = await scene(
+    pressed(`
+      const w = window.open('about:blank'), i = w.document.createElement('img');
+      i.src = '${APP}loads.png';
+      console.log('complete ' + i.complete);
+      i.onload = () => console.log('loaded');
+      i.decode().then(
+        () => console.log('decoded ' + (i.width > 0)),
+        (e) => console.log('decoded ' + e.name),
+      );
+    `),
+    {},
+    { late: 60 },
+  );
+  await s.press();
+  assert.equal(await s.until('decoded'), 'true');
+  assert.deepEqual(
+    s.logs.filter((l) => /complete|loaded/.test(l)),
+    ['log: complete false', 'log: loaded'],
+  );
+});
 
 test('a document sandboxed from scripts sends no window to a javascript: URL, though the window may run scripts', async () => {
   // its popups escape the sandbox, and the URL ran in the popup (WPT's
