@@ -15283,6 +15283,12 @@ export function installDom(
       return requestPointerLock(this, options);
     }
     setPointerCapture(pointerId: Any): void {
+      if (
+        Number(pointerId) === POINTERS.fingerId &&
+        call('fingerElsewhere') === true
+      ) {
+        return;
+      }
       if (Number(pointerId) !== POINTERS.id) {
         throw new DOMException(
           'No active pointer with that id',
@@ -77234,6 +77240,14 @@ export function installDom(
   };
   // an event `<Html>` was told of, dispatched as the browser would, and
   // whether its default goes on
+  // whether something here has the finger captured, and a page's asking to
+  // capture it where it is not (`DomHost._fingerMoves`)
+  entry('__fingerCaptured', () => POINTERS.captured());
+  entry('__fingerFree', () => {
+    POINTERS.free();
+    return true;
+  });
+
   entry('__event', () => {
     const e = input();
     // a user's press or key has used the page (HTML 6.4.1, "activation
@@ -77341,6 +77355,10 @@ export function installDom(
       // before the host pans
       case 'touchmove':
         return POINTERS.touchMoved(e, target, mods);
+      // a finger pressed here was lifted in another of the page's documents
+      case 'touchend':
+        POINTERS.lifted(e, target, mods);
+        return true;
       // a finger's press that became a pan
       case 'pointercancel':
         POINTERS.cancel(e, target, mods);
@@ -80144,7 +80162,9 @@ export function installDom(
             }
             // the top's `window`, `self` and `top` are it, as here
             const value = Reflect.get(global, key, global);
-            return value === global ? window : value;
+            // but where it asks which window a method is called on
+            // (`globalThisOf`)
+            return value === global && key !== '__window' ? window : value;
           },
           set: (_t, key, value) => Reflect.set(global, key, value, global),
           has: (_t, key) => key in global,

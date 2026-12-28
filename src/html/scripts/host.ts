@@ -1708,6 +1708,12 @@ export interface HandleInternals {
    *  URL of a feed (`feeds.ts`), whose player says what it does
    *  (`reports`). */
   showClip(element: Element, file: string | null, reports?: boolean): void;
+  /** What a point of the window is on in this view's document
+   *  (`HtmlViewNode.atWindow`). */
+  atWindow?(
+    x: number,
+    y: number,
+  ): { element: Element | null; x: number; y: number } | null;
   /** What a media element whose `srcObject` is a `MediaStream` shows and
    *  plays, or null for none any more (`HtmlViewNode.showStream`). */
   showStream?(element: Element, shown: StreamShown | null): void;
@@ -5083,6 +5089,10 @@ export class DomShared {
    *  sets `async` or adds the attribute. A script the parser made has
    *  none. */
   readonly forceAsync = new WeakMap<Element, boolean>();
+  /** The finger that is down: the documents it is over, the page's first and
+   *  the one its events go to last, and where it was pressed
+   *  (`DomHost._fingerMoves`). */
+  finger: { over: Document[]; pressed: Document; from: DomHost } | null = null;
   readonly frames = new WeakMap<Element, Document>();
   readonly frameOf = new WeakMap<Document, Element>();
   /** The origin a frame's next document has storage access at, from the
@@ -6088,6 +6098,7 @@ export class DomHost {
       pointerType: event.pointerType,
       swiped: event.swiped,
       touchGoesOn: event.touchGoesOn,
+      carried: event.carried,
       width: event.width,
       height: event.height,
       pressure: event.pressure,
@@ -6119,6 +6130,144 @@ export class DomHost {
         dropEffect: event.drag.dropEffect,
       },
     });
+  }
+
+  /**
+   * A finger goes from one of the page's documents to another: core hands
+   * all its moves to the view it pressed, as it does a mouse's, and a mouse's
+   * events are that document's until its release in every engine. A finger's
+   * are its capture's, the element it pressed, and once that is let go they
+   * go to what is under it, whichever document that is in (Pointer Events 3,
+   * 10.1; WPT's pointerevent_boundary_events_cross_origin). So the documents
+   * around the one it is over have it over their frame, one it left hears it
+   * leave, and one it came to hears its moves and its release; and no
+   * document is told of an element in another. Answers whether the event's
+   * default goes on, or null where it is this document's as it is.
+   */
+  private _fingerMoves(event: HtmlDomEvent): boolean | null {
+    const shared = this._s;
+    const own = this._ownerOf(event.target);
+    const tell = (doc: Document, more: Partial<HtmlDomEvent>): boolean => {
+      const host = this._realmOf(doc);
+      const view = (
+        host?.document === doc ? host._seams.handle : shared.drawn.get(doc)
+      ) as Partial<HandleInternals> | undefined;
+      const at = view?.atWindow?.(event.windowX!, event.windowY!);
+      const target =
+        more.target ??
+        at?.element ??
+        doc.children.find((n): n is Element => n instanceof Element);
+      if (!host || !at || !target) return true;
+      return host.dispatch({
+        ...event,
+        samples: undefined,
+        x: at.x,
+        y: at.y,
+        ...more,
+        target,
+        carried: true,
+      });
+    };
+    /** The documents up from `doc`, its own window's first. */
+    const around = (doc: Document): Document[] => {
+      const out = [doc];
+      for (let depth = 0; depth < MAX_FRAME_DEPTH; depth++) {
+        const frame = shared.frameOf.get(out[0]!);
+        const root = frame && shadowIncludingRoot(frame);
+        if (!(root instanceof Document)) break;
+        out.unshift(root);
+      }
+      return out;
+    };
+    /** The documents a finger is over but the last have it over the frame
+     *  the next is in. */
+    const overFrames = (docs: Document[]) => {
+      for (let i = 0; i + 1 < docs.length; i++) {
+        const frame = shared.frameOf.get(docs[i + 1]!);
+        if (frame) tell(docs[i]!, { type: 'mouseover', target: frame });
+      }
+    };
+    const leave = (docs: Document[]) => {
+      for (const doc of docs.reverse()) {
+        if (this._realmOf(doc)?._documentActive(doc)) {
+          tell(doc, { type: 'mouseleave' });
+        }
+      }
+    };
+    /** The release in this document, and then the finger gone from those
+     *  around it, whose realm may be this one. */
+    const lift = (docs: Document[]): boolean => {
+      shared.finger = null;
+      const go = this.dispatch({ ...event, carried: true });
+      leave(docs.slice(0, -1));
+      return go;
+    };
+    if (event.type === 'mousedown') {
+      const over = around(own);
+      shared.finger = { over, pressed: own, from: this };
+      overFrames(over);
+      return null;
+    }
+    const finger = shared.finger;
+    // the browser took it for a pan: the page's documents hear no more
+    if (finger && event.type === 'pointercancel') {
+      shared.finger = null;
+      leave(finger.over.slice(0, -1));
+    }
+    if (!finger || !/^mouse(?:move|up)$/.test(event.type)) return null;
+    const up = event.type === 'mouseup';
+    const was = finger.over;
+    const last = was[was.length - 1]!;
+    // captured where it is, or in the document it came to
+    const holder = this._realmOf(last);
+    if (holder?.entries?.call('__fingerCaptured', []) === true) {
+      if (last !== own) {
+        const told = tell(last, up ? { swiped: true } : {});
+        if (up) this._fingerLifted(event, holder);
+        return told;
+      }
+      return up ? lift(was) : null;
+    }
+    // what it is on now, from the window's document down
+    const over = [around(own)[0]!];
+    for (let depth = 0; depth < MAX_FRAME_DEPTH; depth++) {
+      const doc = over[over.length - 1]!;
+      const host = this._realmOf(doc);
+      const view = (
+        host?.document === doc ? host._seams.handle : shared.drawn.get(doc)
+      ) as Partial<HandleInternals> | undefined;
+      const el = view?.atWindow?.(event.windowX!, event.windowY!)?.element;
+      const next = el && shared.frames.get(el);
+      if (!next || !this._realmOf(next)) break;
+      over.push(next);
+    }
+    finger.over = over;
+    const to = over[over.length - 1]!;
+    leave(was.filter((doc) => !over.includes(doc)));
+    overFrames(over);
+    let told: boolean | null = null;
+    if (to !== own || own !== finger.pressed || last !== own) {
+      told = tell(to, up ? { swiped: true } : {});
+      const here = this._realmOf(to);
+      if (up) this._fingerLifted(event, here);
+      // its touch is the document's it pressed, wherever it goes
+      else if (here !== finger.from && !finger.from._disposed) {
+        finger.from._dispatchEvent({ ...event, type: 'touchmove' }, null);
+      }
+    }
+    if (!up) return told;
+    if (told === null) return lift(over);
+    shared.finger = null;
+    leave(over.slice(0, -1));
+    return told;
+  }
+
+  /** A finger was lifted over a document `there` runs: the realm it pressed,
+   *  where that is another, has its touch end. */
+  private _fingerLifted(event: HtmlDomEvent, there: DomHost | null): void {
+    const from = this._s.finger?.from;
+    if (!from || from === there || from._disposed) return;
+    from._dispatchEvent({ ...event, type: 'touchend' as 'touchmove' }, null);
   }
 
   dispatch(event: HtmlDomEvent): boolean {
@@ -6167,6 +6316,10 @@ export class DomHost {
         el.attribs.open === undefined ? '' : null,
       );
       return true;
+    }
+    if (event.windowX !== undefined && !event.carried) {
+      const told = this._fingerMoves(event);
+      if (told !== null) return told;
     }
     if (event.type.startsWith('mouse')) this._under = event.target;
     // a rule that waits for the pointer on a link (`_pointerAt`)
@@ -10651,6 +10804,21 @@ export class DomHost {
       function (op, a, b, c, d) {
         this._captureOf = this._node(a);
         return null;
+      },
+    ],
+    // the finger that is down in another of the page's documents was asked
+    // to be captured by an element of this one's, which has no such pointer:
+    // nothing captures it, what it pressed no more than this (WPT's
+    // pointerevent_pointercapture_in_frame). Whether there is one
+    [
+      'fingerElsewhere',
+      function (op, a, b, c, d) {
+        const from = this._s.finger?.from;
+        if (!from || from === this || !this.sameOriginDomainWith(from)) {
+          return false;
+        }
+        from.entries?.call('__fingerFree', []);
+        return true;
       },
     ],
     // whether what asked for it was not taken out of the document since

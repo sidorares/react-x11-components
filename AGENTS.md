@@ -6064,6 +6064,20 @@ uncancelable, and its `touchend`. The window has no `ontouchstart`, as
 Chrome has none on a desktop with no touch screen: pages read that property
 as a touch device.
 
+**A finger let go of goes to whichever document is under it**
+(`DomHost._fingerMoves`, `DomShared.finger`; Pointer Events 3, 10.1). Core
+hands every move of a press to the view it began in, and a mouse's stay that
+document's, as in every engine but over a frame of the page's. A finger's are
+its capture's, and once a page releases that they are told in the document
+under the finger: the documents it left hear it leave, those around the one
+it is over have it over their frame, and the last hears the event itself,
+marked `carried`. Three things are load-bearing. **No document is told of an
+element in another**: each hears a `mouseover` at its own frame, or a
+`mouseleave`. **A release leaves the documents around it only after its own
+event**, since they may share a realm, and one state in `pointers.ts`. And
+**the touch stays the document's that was pressed**, whose realm is told its
+moves and its end apart (`touchmove`, `touchend`).
+
 **An event's path is worked out where the tree is** (`scripts/event-path.ts`,
 DOM 2.9): one op answers the whole of it, every step's shadow-adjusted target
 and retargeted `relatedTarget`, where an op a level was `parentNode` per node
@@ -15251,6 +15265,17 @@ sticky box is placed again at every scroll, so a held control has no
 report of the controls and a render of every widget. A control a vertical
 flow turns follows nothing of this: its box is across what it is drawn as. The validation message is still `keptWithBox`'s, which places
 it and does not size it.
+
+**What a `position` value holds of the document, it holds weakly**
+(`heldWeakly`, `widgets.ts`). In development core remembers each value its
+layout took, up to 256 `position` objects for the life of the process, so one
+that held its element held the element's document and the realm of its frame:
+Speedometer ran the page's process out of memory in its second iteration, on
+Node and on Bun, and in no run with `NODE_ENV=production`. **Anything new in
+a position's options that reaches the document goes through `heldWeakly`**,
+and the test is `scripts.test.ts`'s frames that are collected, whose page has
+a form control in it. react-x11#1153 has core keep no object. **Measure memory without `NODE_ENV` as well**: what
+development keeps is what an application run from a checkout keeps.
 
 **A sticky box the viewport holds cuts a mount as a fixed box does, and
 refuses none** (`heldSet`, `heldOver`, `cutByFixed`'s `held`). The pane's
