@@ -2612,6 +2612,103 @@ test("a cache's match under an embedder policy rejects another origin's opaque a
   assert.equal(await read.text('out'), 'TypeError opaque');
 });
 
+test("another origin's opaque answer a service worker gives a page is refused by the page's own embedder policy, from the network and from a cache", async (t) => {
+  // Fetch 4.3 (WPT's none-sw-from-require-corp and
+  // coep-on-response-from-service-worker): the worker may have it, and the
+  // page may not
+  const images = await serve(
+    {
+      '/plain': ['text/plain', 'plain'],
+      '/open': [
+        'text/plain',
+        'open',
+        { 'cross-origin-resource-policy': 'cross-origin' },
+      ],
+    },
+    t,
+  );
+  const other = images.url('/').replace('localhost', '127.0.0.1');
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/sw.js': `self.addEventListener('fetch', function (e) {
+        var url = new URL(e.request.url);
+        if (url.pathname.indexOf('/via/') !== 0) return;
+        var asked = new Request(${JSON.stringify(other)} + url.pathname.slice(5), { mode: 'no-cors' });
+        if (!url.search) return e.respondWith(fetch(asked));
+        e.respondWith(caches.open('c').then(function (c) {
+          return fetch(asked).then(function (r) { return c.put(asked, r); })
+            .then(function () { return c.match(asked); });
+        }));
+      });`,
+      '/page': `<!doctype html><p id="out"></p><script>
+        Promise.all(['/via/plain', '/via/open', '/via/plain?kept', '/via/open?kept'].map(function (url) {
+          return fetch(url, { mode: 'no-cors' }).then(function (r) { return r.type; }, function (e) { return e.name; });
+        })).then(function (said) { document.getElementById('out').textContent = said.join(' '); });
+        </script>`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const first = await show(site.url('/register'), network, keeper);
+  await first.text('state', (text) => text === 'ready');
+  const free = await show(site.url('/page'), network, keeper);
+  assert.equal(await free.text('out'), 'opaque opaque opaque opaque');
+  const held = await show(site.url('/page'), network, keeper, {
+    headers: [['cross-origin-embedder-policy', 'require-corp']],
+  });
+  assert.equal(await held.text('out'), 'TypeError opaque TypeError opaque');
+});
+
+test("a service worker under require-corp imports no script of another origin's that names no Cross-Origin-Resource-Policy", async (t) => {
+  // WPT's require-corp-sw
+  const scripts = await serve(
+    {
+      '/plain.js': ['text/javascript', ''],
+      '/open.js': [
+        'text/javascript',
+        '',
+        { 'cross-origin-resource-policy': 'cross-origin' },
+      ],
+    },
+    t,
+  );
+  const other = (path: string) =>
+    scripts.url(path).replace('localhost', '127.0.0.1');
+  const coep = { 'cross-origin-embedder-policy': 'require-corp' };
+  const site = await serve(
+    {
+      '/page': `<!doctype html><p id="out"></p><script>
+        var try1 = function (url, scope) {
+          return navigator.serviceWorker.register(url, { scope: scope })
+            .then(function () { return 'registered'; }, function (e) { return e.name; });
+        };
+        try1('/plain-sw.js', '/a/').then(function (a) {
+          return try1('/open-sw.js', '/b/').then(function (b) {
+            document.getElementById('out').textContent = a + ' ' + b;
+          });
+        });
+        </script>`,
+      '/plain-sw.js': [
+        'text/javascript',
+        `importScripts(${JSON.stringify(other('/plain.js'))});`,
+        coep,
+      ],
+      '/open-sw.js': [
+        'text/javascript',
+        `importScripts(${JSON.stringify(other('/open.js'))});`,
+        coep,
+      ],
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(await page.text('out'), 'TypeError registered');
+});
+
 test("a registration's cookie change subscriptions are kept with it, held to its scope, and gone with it", async (t) => {
   // WPT's cookiestore/cookieStoreManager_getSubscriptions_*,
   // cookieStore_subscribe_arguments and the subscriptions' reset:

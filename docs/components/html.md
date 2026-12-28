@@ -154,10 +154,16 @@ fields and its rows either way up, and RLE is none (`src/html/bmp.ts`).
 A Windows icon is read here too, as the largest image it holds
 (`src/html/ico.ts`).
 A JPEG XL is read where `jxl-oxide-wasm`, an optional peer, is installed
-(`src/html/jxl.ts`): its first frame, in sRGB, goes on as a PNG to the same
-decoder, and `image/jxl` is a `<source type>` that decodes only then. Without
-it a JPEG XL is drawn as a declined image, as in a browser with no JPEG XL.
-Progressive decoding and an animated JPEG XL's frames are not there yet.
+(`src/html/jxl.ts`), and `image/jxl` is a `<source type>` that decodes only
+then.
+Its colours are made sRGB's and its animation is played, and `ImageDecoder` and
+`createImageBitmap` read one too. Without the package a JPEG XL is drawn as a
+declined image, as in a browser with no JPEG XL.
+One in CMYK is a declined image as well, which jxl-oxide draws no pixels of, and
+one cut short is drawn as far as jxl-oxide has it, which is coarser than a
+browser's.
+A PNG's `gAMA` and `cHRM` are read where it has both and no chunk that wins
+over them, as Chrome and Firefox read them.
 Everything but GIF, BMP, an icon's bitmaps and SVG is decoded by the
 decoder core's `<image>` uses (react-x11's `decodeImageBytes`), so an
 image shows in a document exactly where it would show in an `<image>`: a
@@ -2509,9 +2515,11 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   no `quantizer` mode.
   `VideoEncoder` encodes VP8 and VP9's profile 0 the same way, at the
   configured size from any frame, RGB converted in BT.601 at limited
-  range, with temporal layers `L1T2` and `L1T3`; the `quantizer` bitrate
-  mode, alpha and hardware acceleration are unsupported, since libvpx
-  through libav.js sets no quantizer a frame at a time.
+  range, with temporal layers `L1T2` and `L1T3`; alpha and hardware
+  acceleration are unsupported.
+  VP9 takes the `quantizer` bitrate mode too, and a frame of another quantizer
+  than the last is a key frame, since libvpx through libav.js reads its
+  quantizer only as an encoder opens.
   `AudioEncoder` encodes Opus on the same thread, in packets of any
   multiple of 2.5 ms up to 120 (one Opus packet of several frames where
   libopus codes no packet that long), at any rate from 3 kHz, resampled
@@ -2521,7 +2529,8 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   decoders hand it, and an encoder's `configure()` codes what it holds
   under the configuration before.
   `ImageDecoder` decodes PNG, animated PNG, JPEG (turned by its EXIF
-  orientation), GIF and WebP, still or animated, from a buffer or a stream,
+  orientation), GIF, WebP and JPEG XL, still or animated, from a buffer or a
+  stream,
   frames counted as their data arrives, each to an RGBA `VideoFrame`; AVIF
   is unsupported, and nothing decodes to YUV.
   An RGB JPEG (Adobe APP14 transform 0) decodes with the wrong colours,

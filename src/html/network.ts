@@ -1489,7 +1489,7 @@ export class HtmlNetwork {
     hops: HtmlDocumentHop[] | null = null,
     cors: { origin: string; credentials: string } | null = null,
     metadata: FetchMetadata | null = null,
-    nextHop: ((url: string) => string | null) | null = null,
+    nextHop: FetchRequest['nextHop'] | null = null,
     authenticate = false,
   ): Promise<ResponseLike> {
     const once = () =>
@@ -1593,7 +1593,7 @@ export class HtmlNetwork {
     metadata: FetchMetadata | null = null,
     /** Where a redirect is followed to, or null where it may not be, asked
      *  before the next hop is sent (`FetchRequest.nextHop`). */
-    nextHop: ((url: string) => string | null) | null = null,
+    nextHop: FetchRequest['nextHop'] | null = null,
     /** Whether it is an HTTP-network-or-cache fetch of a document's
      *  subresource (Fetch 4.5): a credential in its URL goes as Basic where a
      *  401 asks for it, and an authentication entry for where a hop goes is
@@ -1638,7 +1638,9 @@ export class HtmlNetwork {
       const sending =
         carrying &&
         (carrying.cookies.credentials === 'include' ||
-          originOf(at) === carrying.cookies.origin)
+          // a `same-origin` request's while its way has not left its origin
+          // (Fetch 4.1, "main fetch": its response tainting stays `opaque`)
+          [...before, at].every((b) => originOf(b) === carrying.cookies.origin))
           ? {
               jar: carrying.jar,
               context: {
@@ -1804,7 +1806,7 @@ export class HtmlNetwork {
       }
       // what the page's policies refuse is never asked for (Fetch 4.1,
       // "main fetch", step 7, for each request a redirect makes)
-      const to = nextHop ? nextHop(next) : next;
+      const to = nextHop ? nextHop(next, { url: at, headers: entries }) : next;
       if (to === null) {
         throw new TypeError('Failed to fetch: a redirect the page refuses.');
       }
@@ -3319,7 +3321,7 @@ export class HtmlNetwork {
        *  works it out again under (`FetchRequest.referrerPolicy`). */
       referrerPolicy?: string;
       /** Where a redirect is followed to (`FetchRequest.nextHop`). */
-      nextHop?: (url: string) => string | null;
+      nextHop?: FetchRequest['nextHop'];
       /** The revalidation a stale response's `stale-while-revalidate` set
        *  going behind it: the server is asked, whatever is kept. */
       revalidating?: boolean;
@@ -3977,7 +3979,7 @@ export class HtmlNetwork {
       cors?: ResourceCors;
       opaque?: boolean;
       metadata?: FetchMetadata;
-      nextHop?: (url: string) => string | null;
+      nextHop?: FetchRequest['nextHop'];
       clock?: ResourceClock;
     },
   ): Promise<Answer> {
@@ -4001,7 +4003,7 @@ export class HtmlNetwork {
       cors?: ResourceCors;
       opaque?: boolean;
       metadata?: FetchMetadata;
-      nextHop?: (url: string) => string | null;
+      nextHop?: FetchRequest['nextHop'];
       clock?: ResourceClock;
     },
   ): Promise<Answer> {

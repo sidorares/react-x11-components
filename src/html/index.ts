@@ -137,7 +137,7 @@ import {
   sandboxOfPolicy,
 } from './scripts/sandbox.js';
 import { linkTarget, navigableFor } from './scripts/target.js';
-import { fontAllowed } from './scripts/script-origin.js';
+import { corsSetting, fontAllowed } from './scripts/script-origin.js';
 import { embedderPolicyOf } from './scripts/coop.js';
 import { trustworthy } from './fetch-metadata.js';
 import type {
@@ -1578,19 +1578,41 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
           : embedder === 'require-corp'
             ? { ...marked, requireCorp: true }
             : marked;
+      // a sheet is asked for by CORS as its link's `crossorigin` says, and
+      // what the sheet names is not
+      const sheetMode =
+        request.kind === 'stylesheet' &&
+        !request.referrer &&
+        !!request.element &&
+        tagOf(request.element) === 'link'
+          ? corsSetting(attr(request.element, 'crossorigin'))
+          : null;
       if (
-        request.kind !== 'font' ||
+        (request.kind !== 'font' && !sheetMode) ||
         origin === null ||
         ownFont(request.url, origin, baseUrl)
       ) {
         return given(asked);
       }
-      const cors = { origin, mode: 'anonymous' as const };
-      return Promise.resolve(given({ ...asked, cors })).then((result) =>
-        result?.kind === 'font' && !fontAllowed(result, request.url, origin)
-          ? null
-          : result,
-      );
+      const cors = { origin, mode: sheetMode ?? ('anonymous' as const) };
+      return Promise.resolve(given({ ...asked, cors })).then((result) => {
+        // a service worker's answer says what it is, and is judged there
+        const judged =
+          result?.kind === 'font' ||
+          (result?.kind === 'stylesheet' && !result.type);
+        if (!judged) return result;
+        const allowed = fontAllowed(
+          result,
+          request.url,
+          origin,
+          sheetMode === 'use-credentials' ? 'include' : 'same-origin',
+        );
+        if (!allowed) return null;
+        // a sheet its answer let the page have is the page's to read
+        return result.kind === 'stylesheet' && result.headers
+          ? { ...result, type: 'cors' as const }
+          : result;
+      });
     };
   }, [props.onResource, sandbox, baseUrl, headers]);
   const followed = React.useMemo(() => {

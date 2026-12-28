@@ -1269,7 +1269,12 @@ out. Its own initializer fetches its WebAssembly by URL, which no runtime's
 `fetch` does of a file, so the loader resolves the file (`import.meta.resolve`)
 and hands its bytes to `initSync`. **A frame's `encodeToPng()` consumes it**,
 and a `free()` after it throws, which failed every decode. What it makes is a
-PNG, which goes on to the ladder as any PNG does (`decodeImage`).
+PNG, and **only `jxl-image.ts` makes pixels of one**: its samples are in the
+file's own space whatever `forceSrgb` says, Display P3 written with JPEG XL's
+number for it, 11, and not PNG's 12; its colours are premultiplied where the
+file's are, which only the header says (`jxl-header.ts`); and a frame's length
+is multiplied by the ticks a second where it is to be divided by them. So
+anything new that reads a JPEG XL goes through `decodeJxl` or `jxlAnimation`.
 
 `publicSuffixList()` in `src/html/cookies.ts` is the fourth: `tldts`, the
 Public Suffix List with its private domains, is an **optional peer** and a
@@ -10647,6 +10652,19 @@ connection meets that first.
   `_permissionMoved`**: a host's `watch`, and a `request` a page made. A worker
   has no way to ask its page at once, so it reads a copy made as it starts
   (`WorkerThreadData.permissions`), which `permissionMoved` keeps current.
+- **An opaque response carries what an embedder policy asks of it, wherever it
+  came by** (`OpaqueCorp`, `_corpOf`, Fetch 3.7): where it was from, its
+  `Cross-Origin-Resource-Policy` and whether its request had credentials, on the
+  host alone and through a cache as much as through a service worker, whose
+  answer the client that asked judges by its own policy
+  (`ServiceClientSeams.corpRefuses`). So **anything new that hands a document
+  another origin's `no-cors` response asks `corpRefuses`**, which also tells the
+  report, first the report-only policy's and then the enforced one's, to the
+  document's own observers whether or not the policy names a group.
+- **A `same-origin` request carries credentials only while its way has not left
+  its origin**, back home or not (Fetch 4.1's response tainting), in
+  `HtmlNetwork._exchange` and in `_hops` alike: a check of the hop's origin alone
+  sent the site's cookies through another site's redirect.
 - **A document's Permissions Policy is worked out on the host, up its frames,
   once** (`_featureAllowed`, `_policyInherited`, `permissions-policy.ts`,
   Permissions Policy 9.7 and 9.8). Three things are load-bearing. **What a

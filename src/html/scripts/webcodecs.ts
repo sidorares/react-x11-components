@@ -271,7 +271,16 @@ export function installWebCodecs(deps: WebCodecsDeps): WebCodecsInternals {
 
   /** An interface's members as Web IDL has them: enumerable, and its name
    *  its `toStringTag`. */
+  /** How many arguments an interface's operations and constructor require,
+   *  where their methods here say fewer. */
+  const REQUIRED: Record<string, number> = {
+    'AudioData allocationSize': 1,
+    'AudioData copyTo': 2,
+  };
   const webIdl = (Kind: Any, name: string): void => {
+    if (name !== 'VideoColorSpace') {
+      Object.defineProperty(Kind, 'length', { value: 1 });
+    }
     for (const on of [Kind.prototype, Kind]) {
       for (const key of Object.getOwnPropertyNames(on)) {
         if (['constructor', 'prototype', 'length', 'name'].includes(key)) {
@@ -279,6 +288,17 @@ export function installWebCodecs(deps: WebCodecsDeps): WebCodecsInternals {
         }
         const d = Object.getOwnPropertyDescriptor(on, key)!;
         if (!d.get && typeof d.value !== 'function') continue;
+        // an attribute's functions are named for it (Web IDL 3.7.6), and an
+        // operation's length counts what it requires (3.7.7), where an
+        // argument with a default here is one its method checks for itself
+        if (d.get)
+          Object.defineProperty(d.get, 'name', { value: `get ${key}` });
+        if (d.set)
+          Object.defineProperty(d.set, 'name', { value: `set ${key}` });
+        const required = REQUIRED[`${name} ${key}`];
+        if (d.value && required !== undefined) {
+          Object.defineProperty(d.value, 'length', { value: required });
+        }
         Object.defineProperty(on, key, { ...d, enumerable: true });
       }
     }

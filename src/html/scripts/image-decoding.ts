@@ -19,6 +19,9 @@ import { ApngCanvas, readApng } from '../apng.js';
 import { WebPCanvas, readAnimatedWebP } from '../webp.js';
 import { headerSize } from '../image-header.js';
 import { pngStills, webpStills } from '../image-stills.js';
+import { jxlDecodes } from '../jxl.js';
+import { decodeJxl, jxlAnimation } from '../jxl-image.js';
+import { readJxlHeader } from '../jxl-header.js';
 import type { BufferClass } from './platform.js';
 
 declare const Buffer: BufferClass;
@@ -34,13 +37,17 @@ const TYPES = new Set([
 
 /** Whether a MIME type is one decoded here. */
 export function imageTypeDecoded(type: string): boolean {
-  return TYPES.has(type.trim().toLowerCase());
+  const essence = type.trim().toLowerCase();
+  // a JPEG XL, where its optional decoder is installed (`jxl.ts`)
+  return TYPES.has(essence) || (essence === 'image/jxl' && jxlDecodes());
 }
 
 /** What the page is told of what it has handed over (WebCodecs 10.2,
  *  "decode track metadata"): nothing yet, an error, or its track. */
 export interface ImageInfo {
-  status: 'pending' | 'error' | 'ready';
+  /** `waiting` is a track the host will tell of when it is asked for
+   *  (`track`): a JPEG XL's frames are counted by a decoder still to load. */
+  status: 'pending' | 'error' | 'ready' | 'waiting';
   width?: number;
   height?: number;
   /** Each frame's length, in milliseconds. */
@@ -63,6 +70,8 @@ interface Held {
   complete: boolean;
   /** What the bytes were read as, kept until more come. */
   read: Read | null;
+  /** What a JPEG XL's frames will be read as. */
+  reading: Promise<Read> | null;
 }
 
 /** The bytes read: its frames, and how one is drawn. */
@@ -92,6 +101,42 @@ function ended(bytes: Uint8Array, at: number): boolean {
 const repeats = (plays: number): number | null =>
   plays === Infinity ? null : Math.max(0, plays - 1);
 
+/** All of a JPEG XL read: its frames, as its decoder counts them. */
+async function readJxl(bytes: Uint8Array): Promise<Read> {
+  if (readJxlHeader(bytes)?.ticks) {
+    const source = await jxlAnimation(bytes);
+    const { width, height, frames } = source;
+    return {
+      info: {
+        status: 'ready',
+        width,
+        height,
+        delays: frames.map((f) => f.delay),
+        repetition: repeats(source.plays),
+        animated: frames.length > 1,
+        decodable: frames.length,
+      },
+      frame: async (index) =>
+        index < frames.length
+          ? { width, height, data: new Uint8Array(source.at(index)) }
+          : null,
+    };
+  }
+  const image = await decodeJxl(bytes);
+  return {
+    info: {
+      status: 'ready',
+      width: image.width,
+      height: image.height,
+      delays: [0],
+      repetition: 0,
+      animated: false,
+      decodable: 1,
+    },
+    frame: async (index) => (index === 0 ? image : null),
+  };
+}
+
 export class PageImageDecoders {
   private readonly _held = new Map<number, Held>();
 
@@ -100,7 +145,8 @@ export class PageImageDecoders {
   /** The `imageDecoder` op: what it is asked, and the decoder's number.
    *  `data` is handed a chunk as base64 and `'1'` or `'0'` — whether the
    *  stream has ended — before the type; `frame` an ask's number and the
-   *  frame's index, as `<ask>,<index>`. */
+   *  frame's index, as `<ask>,<index>`; `track` an ask's number, told once
+   *  a track that was `waiting` is read. */
   op(
     what: string,
     a: unknown,
@@ -121,6 +167,9 @@ export class PageImageDecoders {
         void this._frame(Number(a), ask, index);
         return null;
       }
+      case 'track':
+        void this._track(Number(a), Number(b));
+        return null;
       case 'close':
         this._held.delete(Number(a));
         return null;
@@ -147,6 +196,7 @@ export class PageImageDecoders {
         bytes: new Uint8Array(0),
         complete: false,
         read: null,
+        reading: null,
       };
       this._held.set(id, held);
     }
@@ -231,6 +281,13 @@ export class PageImageDecoders {
           };
         }
       }
+      if (type === 'image/jxl') {
+        if (!complete) return pending;
+        held.reading = readJxl(bytes);
+        // heard where the track is asked for
+        held.reading.catch(() => {});
+        return { ...pending, info: { status: 'waiting' } };
+      }
       if (type === 'image/webp') {
         const webp = readAnimatedWebP(bytes);
         if (webp && complete) {
@@ -283,6 +340,17 @@ export class PageImageDecoders {
       };
     } catch {
       return pending;
+    }
+  }
+
+  private async _track(id: number, ask: number): Promise<void> {
+    const held = this._held.get(id);
+    try {
+      const read = await held!.reading!;
+      held!.read = read;
+      this._tell(ask, 'track', read.info);
+    } catch {
+      this._tell(ask, 'track', { status: 'error' });
     }
   }
 

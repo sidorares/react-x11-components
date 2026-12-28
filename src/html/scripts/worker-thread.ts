@@ -40,7 +40,7 @@ import type {
   HtmlNotifications,
   HtmlShownNotification,
 } from '../notifications.js';
-import type { EmbedderPolicy } from './coop.js';
+import type { EmbedderPolicy, EmbedderReporting } from './coop.js';
 import type { HtmlPermissions, HtmlPermissionState } from '../permissions.js';
 import type { HtmlCacheAnswer, HtmlCacheAsk } from '../cache-storage.js';
 import { gpuWebGL, useGpuLock } from '../webgl.js';
@@ -824,6 +824,8 @@ const importScript = (
       policy?: string;
       csp?: [string, string][];
       embedder?: EmbedderPolicy;
+      reporting?: EmbedderReporting;
+      endpoints?: [string, string][];
       url?: string;
       status?: number;
       headers?: [string, string][];
@@ -878,6 +880,8 @@ const importScript = (
         return null;
       }
       host.embedderPolicy = own;
+      if (init.secure) host.embedderReporting = answer.reporting ?? null;
+      host.reportEndpoints = new Map(answer.endpoints ?? []);
     }
   }
   return answer?.source ?? null;
