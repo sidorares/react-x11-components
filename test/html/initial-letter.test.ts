@@ -104,11 +104,9 @@ metric(
     const at = (id: string) => linesOf(boxOf(view(node), id) as unknown as Box);
     const a = at('a').letter!;
     near(at('b').lines[0].x, a.x + a.width, 'beside');
-    const c = at('c').letter!;
-    // whose foot is its baseline, with nothing of it below that
-    const own = c.lines![0] as LineBox;
-    const gap = at('d').lines[0].y - baseline(own);
-    assert.ok(Math.abs(gap) < 1.1, `${gap}`);
+    // at the foot of the line it sinks to
+    const foot = boxOf(view(node), 'c')!.y + 90;
+    near(at('d').lines[0].y, foot, 'below');
   },
 );
 

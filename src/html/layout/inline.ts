@@ -9926,9 +9926,9 @@ function exactExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {
  * How far above the baseline an inline box's over edge is that
  * `text-box-edge` names, or below it its under edge: the face's ascent or
  * descent for `text`, the height of a capital or an x for `cap` and `ex`,
- * nothing for `alphabetic`, and an em box centred between the ascent and
- * the descent for the ideographic edges (CSS Inline 3, 3.3), which no face
- * here says. A face that gives no capital or x height has one synthesized
+ * the alphabetic baseline for `alphabetic`, and the ideographic edges the
+ * face's file names (`fileBaselines`), or an em box centred between the
+ * ascent and the descent where it names none (CSS Inline 3, 3.3). A face that gives no capital or x height has one synthesized
  * from its size.
  */
 export function edgeMetric(
@@ -9944,7 +9944,7 @@ export function edgeMetric(
     case 'text':
       return over ? face.ascent : face.descent;
     case 'alphabetic':
-      return 0;
+      return -(fileBaselinesOf(fonts, style).alphabetic ?? 0) * style.textSize;
     case 'cap':
     case 'ex': {
       const size = style.fontSize;
@@ -9966,6 +9966,15 @@ export function edgeMetric(
         : size * (kind === 'cap' ? 0.7 : 0.5);
     }
     default: {
+      const file = fileBaselinesOf(fonts, style);
+      // the ink's edge is the em box's where the file names only that
+      const at =
+        (kind === 'ideographic-ink'
+          ? over
+            ? file.ideographicInkOver
+            : file.ideographicInk
+          : undefined) ?? (over ? file.ideographicOver : file.ideographic);
+      if (at !== undefined) return (over ? at : -at) * style.textSize;
       const centre = (face.ascent - face.descent) / 2;
       const half = style.fontSize / 2;
       return over ? centre + half : half - centre;

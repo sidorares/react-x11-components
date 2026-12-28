@@ -3,11 +3,15 @@
 // text, a capital or an x, or the baseline. WPT's
 // `css/css-inline/text-box-trim/` holds the rest.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { afterEach, test } from 'node:test';
-import { act, cleanup } from 'react-x11/test';
+import { act, cleanup, waitFor } from 'react-x11/test';
 
 import {
+  FONTS,
   baselinesOf,
+  boxOf,
+  withFileMetrics,
   fillsOf,
   findById,
   metric,
@@ -489,5 +493,42 @@ metric(
       Math.abs(state.height - (120 - (40 - plain.height))) < 0.01,
       `${state.height} of ${plain.height}`,
     );
+  },
+);
+
+metric(
+  "the ideographic edges and the alphabetic one are where the font's file has them",
+  async () => {
+    // WPT's text-box-trim-start-001 and -end-002
+    const at = { icfb: 0.02, icft: 0.68, ideo: -0.05, idtp: 0.75, romn: 0.05 };
+    const bytes = withFileMetrics(
+      new Uint8Array(readFileSync(FONTS!['sans-serif'])),
+      [0.8, 0.2],
+      at,
+    );
+    const cases: [string, number][] = [
+      ['ideographic', at.idtp - at.ideo],
+      ['ideographic-ink', at.icft - at.icfb],
+      ['text alphabetic', 0.8 - at.romn],
+    ];
+    const { node } = await render(
+      '<style>@font-face{font-family:Based;src:url(based.ttf)}' +
+        'p{margin:0;font:100px/2 Based}</style>' +
+        cases
+          .map(([edge], i) => `<p id="p${i}" style="text-box:${edge}">x</p>`)
+          .join(''),
+      600,
+      {
+        baseUrl: 'https://example.test/',
+        onResource: ({ kind }: { kind: string }) =>
+          kind === 'font' ? { kind: 'font', bytes } : null,
+      },
+    );
+    await waitFor(() => {
+      cases.forEach(([edge, em], i) => {
+        const { height } = boxOf(view(node), `p${i}`)!;
+        assert.ok(Math.abs(height - em * 100) < 0.6, `${edge}: ${height}`);
+      });
+    });
   },
 );

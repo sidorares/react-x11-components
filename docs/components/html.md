@@ -11343,8 +11343,8 @@ has its header row at the left with the rows under it.
   of one level; a `<br>` that clears floats after the last line is passed over
   for it, and the box ends no higher than the floats it cleared; a face that
   says no capital or x height has one of 0.7em or 0.5em; the ideographic edges
-  are an em box centred on the text, as no face here says where its
-  ideographic baselines are; an inline box's trims its content area, which is
+  and the alphabetic one are where the font's BASE table has them, and without
+  one the ideographic edges are an em box centred on the text; an inline box's trims its content area, which is
   what it draws and measures; a multicol container trims the lines each
   column starts and ends with, and one a spanner breaks into rows its first
   line and its last)
