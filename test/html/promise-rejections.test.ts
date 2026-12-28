@@ -10,6 +10,7 @@ import { act, cleanup, renderX11 } from 'react-x11/test';
 import { Html } from '../../src/html/index.js';
 import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { timerClock } from '../../src/html/scripts/host.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -54,6 +55,55 @@ test('a rejection handled after the page was told of it is rejectionhandled, and
     ['unhandled true', 'handled true true false', 'onerror e2'],
     `it said:\n${said.join('\n')}`,
   );
+});
+
+test('a rejection is told before a timer the page sets after it, which another timer brings along early', async (t) => {
+  // Node wakes a timer up to a millisecond early, and a page timer runs every
+  // other due by its own time: a frame's ran one the page set after a
+  // rejection, which handled the promise, ahead of the report waiting on the
+  // runtime's clock. One page in 270 heard nothing. Here a timer of no wait
+  // set by another runs as that one's turn ends, which no clock comes before
+  const { arm } = timerClock;
+  let inside = false;
+  t.mock.method(timerClock, 'arm', (step: () => void, ms: number) => {
+    if (ms > 0) return arm(step, ms);
+    const run = (): void => {
+      inside = true;
+      try {
+        step();
+      } finally {
+        inside = false;
+      }
+    };
+    if (inside) process.nextTick(run);
+    else setImmediate(run);
+    return undefined;
+  });
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><body><script>' +
+        'window.onunhandledrejection = function () { console.log("unhandled"); };' +
+        'window.onrejectionhandled = function () { console.log("handled"); };' +
+        'var p = Promise.reject(new Error("e"));' +
+        'setTimeout(function () { setTimeout(function () {' +
+        '  console.log("caught"); p.catch(function () {}); }, 0); }, 0);' +
+        '</script>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.includes('handled') && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(logs, ['unhandled', 'caught', 'handled']);
 });
 
 test('a rejection the page handles in its own unhandledrejection is never rejectionhandled', async () => {

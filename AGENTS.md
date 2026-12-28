@@ -9752,6 +9752,13 @@ scroll at a document's load does not yet.
   went, and the time it was kept counts for nothing — WPT's
   `back-forward-cache/timers.html`. **Anything new the host arms for a page on
   the wall clock is paused with the document**, or it comes due early.
+- **A rejection is told before a page's timer armed after it** (`tellRejections`,
+  asked in `_runDue`'s `fire`, HTML 8.1.6.3). The report waits on the
+  runtime's clock, and a page's timer need not: Node wakes one up to a
+  millisecond early, it runs every other due by its own time, and one that
+  handled the promise left the page hearing nothing, once in some 400 pages.
+  So **anything new that runs a page's task from another's turn asks
+  `tellRejections` with the count the task was armed at**.
 - **A page's timer runs every timer due by its time** (`_runDue`, HTML 8.6's
   order), so **no wait the runtime cannot take reaches it** (`_armClock`):
   Node fires a timeout past 2^31 - 1ms after 1ms, and a Web Audio automation
