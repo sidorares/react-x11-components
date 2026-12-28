@@ -8261,7 +8261,15 @@ export function installDom(
       return this._ranges.map((r) => ({ ...r.text }));
     }
     getAnimations(): Any[] {
+      this._follow();
       return this._attached.map((a) => a.animation);
+    }
+    /** What it holds as the styles are now: one its style took away since is
+     *  cancelled, which lets it go of the trigger, and is not played again
+     *  by it as a page may play it (`CSSAnimation._disowned`). */
+    _follow(): void {
+      // its state asks the cascade (`followStyle`)
+      for (const { animation } of [...this._attached]) void animation.playState;
     }
     addAnimation(animation: Any, on: Any = 'play', off: Any = 'none'): void {
       if (!(animation instanceof Animation)) {
@@ -8326,6 +8334,7 @@ export function installDom(
       const now = this._inside(this._active);
       if (now === this._active) return;
       this._active = now;
+      this._follow();
       for (const entry of [...this._attached]) {
         this._act(entry, now ? entry.on : entry.off);
       }

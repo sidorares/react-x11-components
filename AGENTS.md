@@ -5409,6 +5409,8 @@ zoomed element leaves as it is, or names with `initial`, is 3px at its zoom
 **Anything new that keeps a length in a field that does not inherit joins
 `zoomedBy`, and one whose initial value is a length joins
 `ZOOMED_INITIALS`**, or `zoom` reaches it only where it is written.
+A length alone in its field joins `INHERIT_LENGTHS`; one in a list or a record,
+a shadow or a track list, is scaled in `zoomInherited`.
 
 **What a `<select>` or a `<details>` holds inherits from the slot of its
 user agent's shadow tree** (`slotStyleAbove`, whatwg/html#3748): a select's
@@ -8126,6 +8128,11 @@ closes a way out a DOM binding opens by accident:
   `documentTimeline`, which is the realm's own document's. And anything a frame
   must do before the page's callbacks goes in `runFrame`'s first half, in
   the order HTML's "update the rendering" has it.
+- **A page's scroll of the viewport is told by the page's own op, and its pane
+  says it again** (`ScriptRunner.scrolled`): the pane's report comes at core's
+  next pass, before the page was told or after, so the one that finds the
+  viewport where the page was told it is tells nothing. A host's `scrolled`
+  with no page's scroll before it is always told.
 - **What a frame tells, it takes from the host at that step.** The scroll
   steps take the targets that scrolled — each scroll container in a
   document the realm runs, and a scriptless frame's document whose pane
@@ -15937,7 +15944,9 @@ reported, never until it is some way in particular** (`_linkPictured`,
 looks again: asked whether the frame is of another origin and not whether that
 moved, a sandboxed frame under a turn or a `blur()` was reported until the stack
 ran out. So anything new a look asks of a frame is compared with what the last
-report was made from.
+report was made from. A frame mounted with its filter left off for its origin is
+looked at as well (`_unfilteredFrames`): on its way to its first page a frame's
+view has, for a moment, a document of no origin.
 
 **A frame no mount can stand for is drawn the same way, its mount hidden**
 (`unmountedOf` in `media.ts`): one drawn through a turn, a skew or a

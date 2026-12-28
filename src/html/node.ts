@@ -2689,6 +2689,9 @@ export class HtmlViewNode extends Node {
   /** Which of them were of another origin as they were last reported
    *  (`_frameForeign`): what a look at one again compares with. */
   private readonly _picturedForeign = new Set<Element>();
+  /** The frames mounted with a filter around them left off, for being of
+   *  another origin (`_frameForeign`). */
+  private readonly _unfilteredFrames = new Set<Element>();
   /** The document whose picture of this one's is drawn in a frame's box
    *  under a filter, told when this one changes (`_framePictureChanged`). */
   private _picturedBy: HtmlViewNode | null = null;
@@ -11262,6 +11265,7 @@ export class HtmlViewNode extends Node {
     if (!tree || !this._props().onEmbedded) return;
     this._embeddedCovers = new Map();
     const pictured = new Set<Element>();
+    this._unfilteredFrames.clear();
     this._embeddedLaid = tree.embedded.length
       ? embeddedRectsOf(
           tree,
@@ -11269,8 +11273,11 @@ export class HtmlViewNode extends Node {
           this._embeddedCovers,
           (style) => this._frameScheme(style),
           this._props().embeddedView
-            ? (box) =>
-                box.el && this._frameForeign(box.el) ? 'mount' : 'picture'
+            ? (box) => {
+                if (!box.el || !this._frameForeign(box.el)) return 'picture';
+                this._unfilteredFrames.add(box.el);
+                return 'mount';
+              }
             : undefined,
           pictured,
         )
@@ -11296,7 +11303,7 @@ export class HtmlViewNode extends Node {
     }
     this._publishEmbedded();
     if (unpictured) this.invalidate(false, this);
-    if (pictured.size) this._linkPictured();
+    if (pictured.size || this._unfilteredFrames.size) this._linkPictured();
   }
 
   /**
@@ -11366,6 +11373,16 @@ export class HtmlViewNode extends Node {
       // and the frames in it, which its picture draws, tell it in turn
       if (view._linkInner()) changed = true;
     }
+    // and one whose filter was left off for its origin, which goes with the
+    // document it shows: a frame on its way to its first page has, for a
+    // moment, a document that is no frame's and of no origin, and stayed
+    // unfiltered once the page was in (WPT's
+    // svg-filter-render-same-origin-frame)
+    for (const el of this._unfilteredFrames) {
+      if (!this._picturedFrames.has(el) && !this._frameForeign(el)) {
+        changed = true;
+      }
+    }
     if (changed) {
       // a view of another document, which may be of another origin: the
       // frame is asked about again (`_frameForeign`), which looks again
@@ -11373,11 +11390,13 @@ export class HtmlViewNode extends Node {
       this._reportEmbedded();
       return;
     }
-    if (this.destroyed || !this._picturedFrames.size) return;
+    const looked = (): boolean =>
+      this._picturedFrames.size > 0 || this._unfilteredFrames.size > 0;
+    if (this.destroyed || !looked()) return;
     this._linkArmed = true;
     const timer = timers.setTimeout?.(() => {
       this._linkArmed = false;
-      if (!this.destroyed && this._picturedFrames.size) this._linkPictured();
+      if (!this.destroyed && looked()) this._linkPictured();
     }, PICTURE_LOOK_MS) as { unref?(): void } | undefined;
     timer?.unref?.();
   }
