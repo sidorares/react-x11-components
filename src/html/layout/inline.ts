@@ -2639,12 +2639,17 @@ function layLinesOf(
           (layout.truncated ?? inkBeyond(runs, layout.lines[shown - 1].end)));
       let kept = 0;
       for (const run of runs) kept += run.text.length;
+      // whether its last line ends at a break the text wraps at, with more
+      // of the paragraph after it, and so is no last line of a paragraph
+      let wrapped = false;
       if (
         clamp!.ellipsis &&
         shown > 0 &&
         shown === clamp!.lines &&
         (clampCut || clamp!.follows)
       ) {
+        const end = layout.lines[shown - 1].end;
+        wrapped = clampCut && charAt(runs, end - 1) !== '\n';
         const ended = ellipsized(
           fonts,
           textItems,
@@ -2665,7 +2670,7 @@ function layLinesOf(
           kept += runs[i].text.length;
         }
       }
-      return { layout, runs, spans, clampCut, kept, shown };
+      return { layout, runs, spans, clampCut, kept, shown, wrapped };
     };
     // A clamp that cut the text short says so, for the clamp point after
     // it, and its last line ends in an ellipsis — as it does where the
@@ -2758,6 +2763,8 @@ function layLinesOf(
         layout,
         options.width,
         justification(style, block),
+        undefined,
+        !!clamped?.wrapped,
       ).layout;
     }
     const lines: LineBox[] = [];
@@ -14794,6 +14801,8 @@ function justifiedRuns(
    *  (`sharesIn`). */
   between: JustifyBetween = 'words',
   around = false,
+  /** Whether the last line ends at a wrap (`justifiedLayout`). */
+  wrapped = false,
 ): TextRun[] | null {
   const text = runs.map((run) => run.text).join('');
   // each space's extra, by its offset in the paragraph — or each
@@ -14807,7 +14816,9 @@ function justifiedRuns(
     // the paragraph's last line, or one a forced break ends, is
     // `text-align-last`'s to justify
     const ends =
-      i === lines.length - 1 || text[end - 1] === '\n' || text[end] === '\n';
+      (i === lines.length - 1 && !wrapped) ||
+      text[end - 1] === '\n' ||
+      text[end] === '\n';
     if (!(ends ? last : rest)) continue;
     // the break itself is no letter to share room with
     if (text[end - 1] === '\n') end -= 1;
@@ -15274,12 +15285,23 @@ function justifiedLayout(
   width: number,
   { rest, last, between, around }: ReturnType<typeof justification>,
   skip?: ReadonlySet<number>,
+  /** Whether the last line ends at a wrap and not at the paragraph's end:
+   *  a clamp's, with its ellipsis, which `text-align` justifies. */
+  wrapped = false,
 ): { layout: TextLayoutLike; runs: TextRun[] } {
   if (
     !Number.isFinite(width) ||
-    !((rest && layout.lines.length > 1) || (last && layout.lines.length > 0))
+    !(
+      (rest && layout.lines.length > (wrapped ? 0 : 1)) ||
+      (last && layout.lines.length > 0)
+    )
   ) {
     return { layout, runs };
+  }
+  if (wrapped && options?.maxWidth !== undefined) {
+    // each run on the line is rounded up to a 64th (`fit`), which would
+    // take the ellipsis to the lines the clamp hides
+    options = { ...options, maxWidth: options.maxWidth + runs.length / 64 };
   }
   // the engine's own, where it has it: the lines it broke, spaced at their
   // separators, from the shaping the paragraph keeps — where spacing every
@@ -15287,6 +15309,7 @@ function justifiedLayout(
   const mode = justifyOption(rest, last);
   if (
     !around &&
+    !wrapped &&
     engineJustifies(fonts, runs, options, width, mode) &&
     !skip?.size &&
     engineShares(fonts, runs, between)
@@ -15309,6 +15332,7 @@ function justifiedLayout(
     none ?? skip,
     between,
     around,
+    wrapped,
   );
   const out = justified ? fonts.layout(justified, base, options) : measured;
   const outRuns = justified ?? spaced;
