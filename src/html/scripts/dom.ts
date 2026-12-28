@@ -47023,6 +47023,7 @@ export function installDom(
    *  fetches and the requests it has under way end, a fetch rejecting as
    *  aborted and an `XMLHttpRequest` hearing `abort` in a task of its own. */
   const stopLoading = (doc: Any): void => {
+    call('imagesStop', doc._id);
     const held = DOCUMENT_FETCHES.get(doc);
     if (held) {
       DOCUMENT_FETCHES.delete(doc);

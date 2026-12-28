@@ -40,14 +40,18 @@ async function logged(
       },
       scripts: {
         log: (_level: string, text: string) => void logs.push(text),
-        fetch: async ({ url }: FetchRequest) => ({
-          url,
-          status: 200,
-          statusText: 'OK',
-          redirected: false,
-          headers: [['content-type', 'text/html']] as [string, string][],
-          body: files[new URL(url).pathname] ?? '',
-        }),
+        fetch: async ({ url }: FetchRequest) => {
+          // one still on its way as the page's timers run
+          if (url.includes('slow')) await new Promise((r) => setTimeout(r, 80));
+          return {
+            url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [['content-type', 'text/html']] as [string, string][],
+            body: files[new URL(url).pathname] ?? '',
+          };
+        },
       },
     }),
     FONTS ? { width: 400, height: 300, fonts: FONTS } : { backend: 'mock' },
@@ -111,6 +115,24 @@ test('an image a page makes in a frame’s first document loads, though the fram
       2,
     ),
     ['load', 'EncodingError'],
+  );
+});
+
+test('an image on its way in a frame’s document is told nothing once open() stops it loading', async () => {
+  // WPT's abort-while-navigating (image loading): the page's own view had
+  // loaded it, and told its load
+  assert.deepEqual(
+    await logged(
+      '<iframe id="f" src="/slow.html"></iframe><script>' +
+        'var make = function (name) { var img = f.contentDocument.createElement("img");' +
+        '  img.src = "/slow.png?" + name;' +
+        '  img.onload = img.onerror = function (e) { console.log(name, e.type); }; };' +
+        'make("before");' +
+        'setTimeout(function () { f.contentDocument.open(); make("after"); }, 0);' +
+        '</script>',
+      1,
+    ),
+    ['after load'],
   );
 });
 
