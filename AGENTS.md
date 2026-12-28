@@ -15006,6 +15006,14 @@ holding an absolute box. Lifting those out takes laying them apart, a line at
 a time, for a box that moves nowhere, so one still goes under an absolute box
 before it, where all three engines draw it over.
 
+**A `<style>`'s sheet is its child text content** (`childTextOf`, DOM 4.11):
+the texts straight in it, and not what an element a script put in it holds.
+So **anything new that reads a sheet, a title or a text area's default off an
+element reads `childTextOf`**, never `textContent`, or the scan and the
+CSSOM read two sheets. And the parser writes characters on the end of the text
+just before them, whatever came between (HTML 13.2.6.1, `ontext`), but in XML
+(`joinsTexts`).
+
 **A template's content is one list with the template.** The parser and
 `innerHTML` put what a template holds in its `children`, which no page walks,
 and `content` is a fragment over that same array (`templateContent`), made the

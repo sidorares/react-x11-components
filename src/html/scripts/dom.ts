@@ -20277,7 +20277,7 @@ export function installDom(
     }
     get value(): string {
       const v = controlValue(this);
-      return typeof v === 'string' ? v : this.textContent;
+      return typeof v === 'string' ? v : childText(this);
     }
     set value(v: Any) {
       fieldHistories.delete(this);
@@ -21523,6 +21523,22 @@ export function installDom(
   const CONTROLS =
     'button,fieldset,input,object,output,select,textarea,:-rx-form-associated';
 
+  /** Whether every control of a form's is valid, each that is not told
+   *  `invalid`, in tree order, a form-associated custom element among them
+   *  (HTML 4.10.21.2, "statically validate the constraints"). */
+  const controlsValid = (form: Any): boolean => {
+    // every control told, the invalid ones each an `invalid`
+    let valid = true;
+    for (const el of Array.from(form.elements as Any[])) {
+      const internals = customOf.get(el)?.internals;
+      const ok =
+        internals && customOf.get(el)?.def?.formAssociated
+          ? internalsCheck(internals)
+          : (el.checkValidity?.() ?? true);
+      if (!ok) valid = false;
+    }
+    return valid;
+  };
   class HTMLFormElement extends HTMLElement {
     /** The controls the form owns: those in it, and those in its tree
      *  that name it by its `form` attribute, in tree order — an image
@@ -21597,17 +21613,7 @@ export function installDom(
           const validating =
             !this.hasAttribute('novalidate') &&
             !submitter?.hasAttribute?.('formnovalidate');
-          let wrong = false;
-          if (validating) {
-            for (const el of Array.from(this.elements as Any[])) {
-              if (
-                typeof el.checkValidity === 'function' &&
-                !el.checkValidity()
-              ) {
-                wrong = true;
-              }
-            }
-          }
+          const wrong = validating && !controlsValid(this);
           if (!call('validate', this._id, id, true) || wrong) return;
           const ev = new SubmitEvent('submit', {
             bubbles: true,
@@ -21644,17 +21650,7 @@ export function installDom(
       resetFaces(this);
     }
     checkValidity(): boolean {
-      // every control told, the invalid ones each an `invalid`
-      let valid = true;
-      for (const el of Array.from(this.elements as Any[])) {
-        const internals = customOf.get(el)?.internals;
-        const ok =
-          internals && customOf.get(el)?.def?.formAssociated
-            ? internalsCheck(internals)
-            : (el.checkValidity?.() ?? true);
-        if (!ok) valid = false;
-      }
-      return valid;
+      return controlsValid(this);
     }
     reportValidity(): boolean {
       // each control told, as by `checkValidity()` (HTML 4.10.21.2,
@@ -81008,7 +81004,7 @@ export function installDom(
   // own methods a script calls by name, which answer for the frame's
   // viewport and not the page's, and what it declares is that function's
   entry('__frameScript', () => {
-    const [id, given, url, scoped] = input();
+    const [id, given, url, scoped, scriptId] = input();
     // a script of a document a script opened and wrote, whose names reach
     // what that document's own scripts set on its window first
     // (`DomHost._frameRun`): a testlib loaded in the frame defines `log`
@@ -81023,6 +81019,12 @@ export function installDom(
     const was = entryFrameDocument;
     entryFrameDocument = doc;
     FRAME_SCRIPTED.add(doc);
+    // its document's `currentScript` while it runs, but in a shadow tree
+    // (HTML 4.12.1.1, "execute the script element")
+    const outerScript = doc._current;
+    const script = scriptId ? wrap(scriptId) : null;
+    doc._current =
+      script && !(script.getRootNode() instanceof ShadowRoot) ? script : null;
     try {
       if (!strict) {
         runAtWindow(
@@ -81056,6 +81058,7 @@ export function installDom(
       return false;
     } finally {
       entryFrameDocument = was;
+      doc._current = outerScript;
     }
   });
 
