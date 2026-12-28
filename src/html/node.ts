@@ -11284,7 +11284,8 @@ export class HtmlViewNode extends Node {
         url = null;
       }
     } else if (el.attribs?.srcdoc === undefined && el.attribs?.src) {
-      url = resolveUrl(el.attribs.src, this._props().baseUrl ?? null);
+      // where its load goes, by the document's base (`<base href>`)
+      url = this._urls.resolve(el.attribs.src);
     }
     if (url !== null && !/^about:/i.test(url) && !isOwnAddress(url, own)) {
       return true;

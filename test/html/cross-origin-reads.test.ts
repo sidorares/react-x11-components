@@ -2954,3 +2954,32 @@ nodeTest(
     ]);
   },
 );
+
+nodeTest(
+  "a frame with no view yet is another origin's by where its load goes, the page's base and all",
+  async () => {
+    const foreign = async (head: string, src: string): Promise<boolean> => {
+      await renderX11(
+        h(Html, {
+          source: `<!doctype html><head>${head}</head><body><iframe id=f src="${src}"></iframe></body>`,
+          partial: false,
+          baseUrl: APP,
+          'data-testname': 'doc',
+          renderEmbedded: () => null,
+        }),
+        { backend: 'mock' as const },
+      );
+      const el = view(screen.getByTestName('doc') as DrawnNode);
+      const frame = findById(el.document, 'f')!;
+      const said = (
+        el as unknown as { _frameForeign(el: Element): boolean }
+      )._frameForeign(frame);
+      await cleanup();
+      return said;
+    };
+    const base = `<base href="${OTHER}">`;
+    assert.equal(await foreign('', 'a.html'), false);
+    assert.equal(await foreign(base, 'a.html'), true);
+    assert.equal(await foreign(base, `${APP}a.html`), false);
+  },
+);
