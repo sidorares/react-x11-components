@@ -63,7 +63,7 @@ import {
 import {
   NO_TRANSITIONS,
   TRANSITION_LONGHANDS,
-  easingText,
+  easingSpecified,
   transitionItemText,
   transitionLonghand,
   transitionLonghandsOf,
@@ -90,7 +90,12 @@ import {
   gradientSyntax,
   lightDarkImage,
 } from './gradient-syntax.js';
-import { mathAngle, mathNumber, specifiedMath } from './math.js';
+import {
+  mathAngle,
+  mathLengthPercentage,
+  mathNumber,
+  specifiedMath,
+} from './math.js';
 import { CALC_SIZE, calcSizeSpecified } from './calc-size.js';
 import {
   ANIMATION_LONGHANDS,
@@ -134,6 +139,7 @@ import {
   textBoxText,
 } from './text-box.js';
 import {
+  isMathFunction,
   parseColor,
   parseLength,
   parseZoom,
@@ -771,18 +777,27 @@ export function specifiedValue(
   if (transitionKey || transitionShorthand) {
     const word = value.trim();
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
-    if (transitionKey !== 'properties' && MATH_IN.test(word)) {
+    if (
+      transitionKey !== 'properties' &&
+      transitionKey !== 'easings' &&
+      MATH_IN.test(word)
+    ) {
       return undefined;
     }
     if (!transitionKey) {
       const parts = transitionLonghandsOf(word);
       return parts ? composeTransition(parts.map(([, v]) => v)) : null;
     }
-    const read = transitionLonghand(NO_TRANSITIONS, transitionKey, word);
+    const read = transitionLonghand(
+      NO_TRANSITIONS,
+      transitionKey,
+      word,
+      lengthIn(CHECK),
+    );
     if (read === null) return null;
     // a timing function is written as its function, as Chromium writes it
     if (transitionKey === 'easings') {
-      return read.easings.map(easingText).join(', ');
+      return splitCommas(word).map(easingSpecified).join(', ');
     }
     // a property in lower case, and a name of a page's own as it is written
     return transitionKey === 'properties'
@@ -1016,8 +1031,16 @@ export function specifiedValue(
   if (animationKey) {
     const word = value.trim();
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
-    const read = animationLonghand(NO_ANIMATIONS, animationKey, word);
+    const read = animationLonghand(
+      NO_ANIMATIONS,
+      animationKey,
+      word,
+      lengthIn(CHECK),
+    );
     if (!read) return null;
+    if (animationKey === 'easings') {
+      return splitCommas(word).map(easingSpecified).join(', ');
+    }
     if (animationKey !== 'names') return word;
     // a name as its identifier, or as a string where it would read as a
     // keyword (CSS Animations 1, 3.2), and none as an empty string
@@ -1044,7 +1067,6 @@ export function specifiedValue(
     const word = value.trim();
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
     if (!parseEdges(word, name === 'animation-range-end', CHECK)) return null;
-    if (word.includes('(')) return word;
     const edges = rangeListOf(word, false);
     return edges
       ? edges
@@ -1057,7 +1079,6 @@ export function specifiedValue(
     const word = value.trim();
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
     if (!parseAnimationRanges(word, CHECK)) return null;
-    if (word.includes('(')) return word;
     const ranges = rangeListOf(word, true);
     return ranges ? ranges.map(([a, b]) => rangeText(a, b)).join(', ') : word;
   }
@@ -1066,7 +1087,7 @@ export function specifiedValue(
   if (name === 'animation') {
     const word = value.trim();
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
-    return animationLonghandsOf(word) ? word : null;
+    return animationLonghandsOf(word, lengthIn(CHECK)) ? word : null;
   }
   // a number or a percentage, neither below nought, or `normal` (CSS
   // Viewport 1, 5)
@@ -1545,7 +1566,7 @@ export function withoutHighlights(selector: string): string[] {
  *  since what it names is no element. A function's argument may hold two
  *  levels of brackets, as `::slotted(:not(:nth-last-of-type(2)))` does. */
 const TRAILING_PSEUDO_ELEMENT =
-  /(?:::(?:-webkit-(?:[\w-]|\\.)+|before|after|first-line|first-letter|marker|placeholder|selection|backdrop|file-selector-button|target-text|spelling-error|grammar-error|cue|details-content|checkmark|picker-icon|scroll-marker|scroll-marker-group|scroll-button\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|picker\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|part\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|slotted\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|cue\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))|:(?:before|after|first-line|first-letter))(?::[\w-]+(?:\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))?)*\s*$/i;
+  /(?:::(?:-webkit-(?:[\w-]|\\.)+|before|after|first-line|first-letter|marker|placeholder|selection|backdrop|file-selector-button|target-text|spelling-error|grammar-error|cue|details-content|search-text|checkmark|picker-icon|scroll-marker|scroll-marker-group|scroll-button\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|picker\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|part\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|slotted\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|cue\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))|:(?:before|after|first-line|first-letter))(?::[\w-]+(?:\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))?)*\s*$/i;
 
 /** A selector list's complex selectors that end in no pseudo-element, or
  *  null where none is left, which matches nothing. */
@@ -2762,7 +2783,8 @@ function rangeListOf(
 /** One end of a range as Chromium writes it: a nought `0px`, and a name's
  *  offset left out where it is the one the name alone means. */
 function rangeEdgeText(edge: RangeWords, end: boolean): string {
-  const offset = (w: string) => (w === '0' ? '0px' : w);
+  const offset = (w: string) =>
+    w === '0' ? '0px' : isMathFunction(w) ? (mathLengthPercentage(w) ?? w) : w;
   if (edge.length === 1) {
     return RANGE_NAME.test(edge[0]) ? edge[0] : offset(edge[0]);
   }

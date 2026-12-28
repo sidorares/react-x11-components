@@ -14902,6 +14902,16 @@ reach that half. **What a pseudo-element runs and starts reads
 `generatedStyle`**, never `box.style`, which has less than it does: its
 animations, and what a transition starts from.
 
+**A calculation that comes to a time, a number or an easing's argument is
+read in the element's units** (`Lengths` in `css/animation.ts`): `calc(10s +
+5s * sign(2cqw - 10px))` is a time, and what it comes to is held to what the
+property takes, a duration to nought and a `steps()` to one, where a value
+written out of range is refused. **Anything new that reads a time or a number
+from a declaration takes `lengthIn(ctx)`**, and `lengthIn(CHECK)` where
+`el.style` judges it. An easing is kept as written, simplified
+(`easingSpecified`), and `start` stays apart from `jump-start` in
+`StepPosition`, since each reads back as itself.
+
 **A `calc-size()` reads as it was written and is laid out from numbers**
 (`css/calc-size.ts`). A style keeps each size's keyword and length as it
 would for any size, and beside them a `SizeOf` (`widthSize`, `minWidthSize`,

@@ -18,10 +18,22 @@
 // such frame and applies them above the author's own, as the animation
 // origin is (CSS Cascade 5, 6.1).
 
-import { TIME_LARGEST, parseMath } from './calc.js';
+import {
+  TIME_LARGEST,
+  mathNumberRaw,
+  parseMath,
+  parseMathFactor,
+  parseMathNumberWith,
+} from './calc.js';
+import { mathNumber, mathPercentage } from './math.js';
 import { BROWSER_PROPERTIES } from './property-names.js';
 import type { Declaration, Keyframe, KeyframesRule } from './parse.js';
-import { parseNumber, splitCommas, splitValue } from './values.js';
+import {
+  isMathFunction,
+  parseNumber,
+  splitCommas,
+  splitValue,
+} from './values.js';
 import { parseAnimationTrigger } from './triggers.js';
 import type { AnimationTrigger } from './triggers.js';
 
@@ -36,8 +48,13 @@ export type Easing =
   | { type: 'steps'; count: number; position: StepPosition }
   | { type: 'points'; points: readonly { input: number; output: number }[] };
 
+/** `start` is `jump-start`, kept apart since each reads back as written. */
 export type StepPosition =
-  'jump-start' | 'jump-end' | 'jump-none' | 'jump-both';
+  'start' | 'jump-start' | 'jump-end' | 'jump-none' | 'jump-both';
+
+/** How a length in a calculation that comes to a time or a number is read,
+ *  the element's units: `calc(10s + 5s * sign(2cqw - 10px))`. */
+export type Lengths = (token: string) => number | null;
 
 export type AnimationDirection =
   'normal' | 'reverse' | 'alternate' | 'alternate-reverse';
@@ -86,7 +103,7 @@ const EASINGS: Record<string, Easing> = {
   'ease-in': { type: 'cubic', x1: 0.42, y1: 0, x2: 1, y2: 1 },
   'ease-out': { type: 'cubic', x1: 0, y1: 0, x2: 0.58, y2: 1 },
   'ease-in-out': { type: 'cubic', x1: 0.42, y1: 0, x2: 0.58, y2: 1 },
-  'step-start': { type: 'steps', count: 1, position: 'jump-start' },
+  'step-start': { type: 'steps', count: 1, position: 'start' },
   'step-end': { type: 'steps', count: 1, position: 'jump-end' },
 };
 
@@ -131,17 +148,19 @@ const PLAY_STATES = new Set<string>(['running', 'paused']);
 const ONE: {
   [K in keyof Animations]: (
     value: string,
+    lengths?: Lengths,
   ) => Animations[K][number] | null | undefined;
 } = {
   names: animationName,
-  durations: (v) => (v.toLowerCase() === 'auto' ? 'auto' : duration(v)),
+  durations: (v, lengths) =>
+    v.toLowerCase() === 'auto' ? 'auto' : duration(v, lengths),
   easings: parseEasing,
   delays: parseTime,
   iterations: iterationCount,
   directions: (v) => keyword(v, DIRECTIONS) as AnimationDirection | null,
   fillModes: (v) => keyword(v, FILL_MODES) as FillMode | null,
   playStates: (v) => keyword(v, PLAY_STATES) as PlayState | null,
-  triggers: parseAnimationTrigger,
+  triggers: (v) => parseAnimationTrigger(v),
 };
 
 /**
@@ -153,11 +172,12 @@ export function animationLonghand(
   animations: Animations,
   key: keyof Animations,
   value: string,
+  lengths?: Lengths,
 ): Animations | null {
-  const read = ONE[key] as (value: string) => unknown;
+  const read = ONE[key] as (value: string, lengths?: Lengths) => unknown;
   const list: unknown[] = [];
   for (const item of splitCommas(value)) {
-    const one = read(item.trim());
+    const one = read(item.trim(), lengths);
     if (
       one === undefined ||
       (one === null && key !== 'names' && key !== 'triggers')
@@ -178,7 +198,10 @@ export function animationLonghand(
  * `animation: none` is a fill mode and `animation: 1s forwards slide` names
  * `slide` (CSS Animations 1, 4.9).
  */
-export function parseAnimation(value: string): Animations | null {
+export function parseAnimation(
+  value: string,
+  lengths?: Lengths,
+): Animations | null {
   const names: (string | null)[] = [];
   const durations: AnimationDuration[] = [];
   const easings: Easing[] = [];
@@ -207,11 +230,11 @@ export function parseAnimation(value: string): Animations | null {
         time = 1;
         continue;
       }
-      const t = parseTime(token);
+      const t = parseTime(token, lengths);
       if (t !== null) {
         if (time === 0) {
-          if (t < 0) return null;
-          dur = t;
+          if (t < 0 && !isMathFunction(token)) return null;
+          dur = Math.max(0, t);
         } else if (time === 1) {
           del = t;
         } else {
@@ -221,14 +244,14 @@ export function parseAnimation(value: string): Animations | null {
         continue;
       }
       if (easing === undefined) {
-        const e = parseEasing(token);
+        const e = parseEasing(token, lengths);
         if (e !== null) {
           easing = e;
           continue;
         }
       }
       if (count === undefined) {
-        const n = iterationCount(token);
+        const n = iterationCount(token, lengths);
         if (n !== null) {
           count = n;
           continue;
@@ -333,7 +356,10 @@ function transitionProperty(value: string): string | undefined {
 
 /** One value of each longhand's list; null where it is none. */
 const ONE_TRANSITION: {
-  [K in keyof Transitions]: (value: string) => Transitions[K][number] | null;
+  [K in keyof Transitions]: (
+    value: string,
+    lengths?: Lengths,
+  ) => Transitions[K][number] | null;
 } = {
   properties: (v) => transitionProperty(v) ?? null,
   durations: duration,
@@ -352,14 +378,18 @@ export function transitionLonghand(
   transitions: Transitions,
   key: keyof Transitions,
   value: string,
+  lengths?: Lengths,
 ): Transitions | null {
   if (key === 'properties' && value.trim().toLowerCase() === 'none') {
     return { ...transitions, properties: [] };
   }
-  const read = ONE_TRANSITION[key] as (value: string) => unknown;
+  const read = ONE_TRANSITION[key] as (
+    value: string,
+    lengths?: Lengths,
+  ) => unknown;
   const list: unknown[] = [];
   for (const item of splitCommas(value)) {
-    const one = read(item.trim());
+    const one = read(item.trim(), lengths);
     if (one === null) return null;
     list.push(one);
   }
@@ -373,7 +403,12 @@ export function transitionLonghand(
  * and the second the delay — or null where an item is not one, or where
  * `none` is one of several (CSS Transitions 1, 2.5; 2, 2.1).
  */
-export function parseTransition(value: string): Transitions | null {
+export function parseTransition(
+  value: string,
+  lengths?: Lengths,
+): Transitions | null {
+  // what a calculation comes to may be the element's own
+  if (lengths && MATH_WITHIN.test(value)) return readTransition(value, lengths);
   // one object for one value: a reset gives every element the same, and
   // what a list runs on is kept by the list (`transitionFields`)
   let parsed = PARSED_TRANSITIONS.get(value);
@@ -385,9 +420,13 @@ export function parseTransition(value: string): Transitions | null {
   return parsed;
 }
 
+/** A math function anywhere in a value. */
+const MATH_WITHIN =
+  /(?<![\w-])(?:-webkit-)?(?:calc|min|max|clamp|round|mod|rem|a?sin|a?cos|a?tan2?|pow|sqrt|hypot|log|exp|abs|sign|progress)\(/i;
+
 const PARSED_TRANSITIONS = new Map<string, Transitions | null>();
 
-function readTransition(value: string): Transitions | null {
+function readTransition(value: string, lengths?: Lengths): Transitions | null {
   const properties: string[] = [];
   const durations: number[] = [];
   const easings: Easing[] = [];
@@ -405,11 +444,11 @@ function readTransition(value: string): Transitions | null {
     let easing: Easing | undefined;
     let behavior: TransitionBehavior | undefined;
     for (const token of tokens) {
-      const t = parseTime(token);
+      const t = parseTime(token, lengths);
       if (t !== null) {
         if (time === 0) {
-          if (t < 0) return null;
-          dur = t;
+          if (t < 0 && !isMathFunction(token)) return null;
+          dur = Math.max(0, t);
         } else if (time === 1) {
           del = t;
         } else {
@@ -419,7 +458,7 @@ function readTransition(value: string): Transitions | null {
         continue;
       }
       if (easing === undefined) {
-        const e = parseEasing(token);
+        const e = parseEasing(token, lengths);
         if (e !== null) {
           easing = e;
           continue;
@@ -507,7 +546,7 @@ const RESERVED = new Set([
 
 /** A `<time>` in milliseconds: `2s`, `150ms`, a `calc()` of them; null
  *  for anything else. */
-export function parseTime(value: string): number | null {
+export function parseTime(value: string, lengths?: Lengths): number | null {
   const v = value.trim().toLowerCase();
   const m = TIME.exec(v);
   if (m) return Number(m[1]) * (m[2] === 's' ? 1000 : 1);
@@ -519,7 +558,7 @@ export function parseTime(value: string): number | null {
       return unit ? Number(unit[1]) * (unit[2] === 's' ? 1000 : 1) : null;
     },
     null,
-    undefined,
+    lengths,
     TIME_LARGEST,
   );
   return typeof sum === 'number' ? sum : null;
@@ -527,18 +566,29 @@ export function parseTime(value: string): number | null {
 
 const TIME = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(s|ms)$/;
 
-/** A duration: a time that is not negative. */
-function duration(value: string): number | null {
-  const t = parseTime(value);
+/** A duration: a time that is not negative, which a calculation is held
+ *  to (CSS Values 4, 10.12). */
+function duration(value: string, lengths?: Lengths): number | null {
+  const t = parseTime(value, lengths);
+  if (t !== null && isMathFunction(value)) return Math.max(0, t);
   return t !== null && t >= 0 ? t : null;
 }
 
 /** `infinite`, or a number that is not negative. */
-function iterationCount(value: string): number | null {
+function iterationCount(value: string, lengths?: Lengths): number | null {
   const v = value.trim().toLowerCase();
   if (v === 'infinite') return Infinity;
-  const n = parseNumber(v);
+  const n = numberOf(v, lengths);
+  if (n !== null && isMathFunction(v)) return Math.max(0, n);
   return n !== null && n >= 0 ? n : null;
+}
+
+/** A number, or a calculation that comes to one, a length in it read by
+ *  `lengths`. */
+function numberOf(value: string, lengths?: Lengths): number | null {
+  return lengths && isMathFunction(value)
+    ? parseMathNumberWith(value, lengths)
+    : parseNumber(value);
 }
 
 function keyword(value: string, set: ReadonlySet<string>): string | null {
@@ -550,47 +600,71 @@ function keyword(value: string, set: ReadonlySet<string>): string | null {
  * An easing function (CSS Easing 2): a keyword, `cubic-bezier()`,
  * `steps()` or `linear()`; null for anything else.
  */
-export function parseEasing(value: string): Easing | null {
+export function parseEasing(value: string, lengths?: Lengths): Easing | null {
   const v = value.trim().toLowerCase();
   const named = EASINGS[v];
   if (named) return named;
   const m = /^(cubic-bezier|steps|linear)\((.*)\)$/s.exec(v);
   if (!m) return null;
-  const args = splitCommas(m[2]);
+  const args = splitCommas(m[2]).map((a) => a.trim());
   if (m[1] === 'cubic-bezier') {
     if (args.length !== 4) return null;
-    const [x1, y1, x2, y2] = args.map(parseNumber);
+    const at = args.map((arg, i) => {
+      const n = numberOf(arg, lengths);
+      // the x of each control point is a time, inside the interval, which a
+      // calculation is held to
+      if (n === null || i % 2) return n;
+      if (isMathFunction(arg)) return Math.max(0, Math.min(1, n));
+      return n < 0 || n > 1 ? null : n;
+    });
+    const [x1, y1, x2, y2] = at;
     if (x1 === null || y1 === null || x2 === null || y2 === null) return null;
-    // the x of each control point is a time, inside the interval
-    if (x1 < 0 || x1 > 1 || x2 < 0 || x2 > 1) return null;
     return { type: 'cubic', x1, y1, x2, y2 };
   }
   if (m[1] === 'steps') {
     if (args.length < 1 || args.length > 2) return null;
-    // an <integer>: a number token written as one, not `1e1`, or a
-    // calculation, rounded half up (CSS Values 4, 10.9; WPT's
-    // calc-rounds-to-integer)
-    const written = args[0].trim();
-    const read = /^[+-]?\d+$/.test(written)
-      ? Number(written)
-      : /^[a-z-]+\(/i.test(written)
-        ? parseNumber(written)
-        : null;
-    if (read === null || !Number.isFinite(read)) return null;
-    const count = Math.floor(read + 0.5);
     const position = stepPosition(args[1]);
     if (!position) return null;
-    if (count < (position === 'jump-none' ? 2 : 1)) return null;
+    const least = position === 'jump-none' ? 2 : 1;
+    // an <integer>: a number token written as one, not `1e1`, or a
+    // calculation, rounded half up and held to the least there may be (CSS
+    // Values 4, 10.9 and 10.12; WPT's calc-rounds-to-integer), but for one
+    // that is no number at all, which the engines refuse
+    if (/^[+-]?\d+$/.test(args[0])) {
+      const count = Number(args[0]);
+      return count < least ? null : { type: 'steps', count, position };
+    }
+    if (!isMathFunction(args[0]) || Number.isNaN(mathNumberRaw(args[0]))) {
+      return null;
+    }
+    const read = numberOf(args[0], lengths);
+    if (read === null || !Number.isFinite(read)) return null;
+    const count = Math.max(least, Math.floor(read + 0.5));
     return { type: 'steps', count, position };
   }
-  return linearPoints(args);
+  return linearPoints(args, lengths);
+}
+
+/** A `linear()`'s stop as its output and its inputs, as written: a number
+ *  with up to two percentages, together and on either side of it. */
+function linearStop(arg: string): { output: string; inputs: string[] } | null {
+  const parts = splitValue(arg);
+  const isInput = parts.map(
+    (p) => p.endsWith('%') || typeof mathPercentage(p) === 'string',
+  );
+  const at = isInput.indexOf(false);
+  if (at < 0 || isInput.lastIndexOf(false) !== at || parts.length > 3) {
+    return null;
+  }
+  if (at !== 0 && at !== parts.length - 1) return null;
+  return { output: parts[at], inputs: parts.filter((_, i) => i !== at) };
 }
 
 function stepPosition(value: string | undefined): StepPosition | null {
   const v = value?.trim() ?? 'jump-end';
-  if (v === 'start') return 'jump-start';
   if (v === 'end') return 'jump-end';
-  return v === 'jump-start' ||
+  return v === 'start' ||
+    v === 'jump-start' ||
     v === 'jump-end' ||
     v === 'jump-none' ||
     v === 'jump-both'
@@ -605,26 +679,25 @@ function stepPosition(value: string | undefined): StepPosition | null {
  * it is that one, and the points between two that have one are spread
  * evenly between them.
  */
-function linearPoints(args: string[]): Easing | null {
+function linearPoints(args: string[], lengths?: Lengths): Easing | null {
+  if (args.length < 2) return null;
   const points: { input: number | null; output: number }[] = [];
   for (const arg of args) {
-    const parts = splitValue(arg.trim());
-    let output: number | null = null;
-    const inputs: number[] = [];
-    for (const part of parts) {
-      if (part.endsWith('%')) {
-        const pct = parseNumber(part.slice(0, -1));
-        if (pct === null || inputs.length === 2) return null;
-        inputs.push(pct / 100);
-      } else {
-        if (output !== null) return null;
-        output = parseNumber(part);
-        if (output === null) return null;
-      }
-    }
+    const stop = linearStop(arg);
+    if (!stop) return null;
+    const output = numberOf(stop.output, lengths);
     if (output === null) return null;
-    if (!inputs.length) points.push({ input: null, output });
-    for (const input of inputs) points.push({ input, output });
+    if (!stop.inputs.length) points.push({ input: null, output });
+    for (const part of stop.inputs) {
+      const input = isMathFunction(part)
+        ? parseMathFactor(part, lengths)
+        : parseNumber(part.slice(0, -1));
+      if (input === null) return null;
+      points.push({
+        input: isMathFunction(part) ? input : input / 100,
+        output,
+      });
+    }
   }
   if (points.length < 2) return null;
   if (points[0].input === null) points[0].input = 0;
@@ -860,7 +933,13 @@ function steps(
   before: boolean,
 ): number {
   let step = Math.floor(t * count);
-  if (position === 'jump-start' || position === 'jump-both') step += 1;
+  if (
+    position === 'start' ||
+    position === 'jump-start' ||
+    position === 'jump-both'
+  ) {
+    step += 1;
+  }
   if (before && Number.isInteger(t * count)) step -= 1;
   const jumps =
     position === 'jump-both'
@@ -911,12 +990,49 @@ export function easingText(e: Easing): string {
     case 'steps':
       return e.position === 'jump-end'
         ? `steps(${e.count})`
-        : e.position === 'jump-start'
-          ? `steps(${e.count}, start)`
-          : `steps(${e.count}, ${e.position})`;
+        : `steps(${e.count}, ${e.position})`;
     case 'points':
-      return `linear(${e.points.map((p) => `${p.output} ${p.input * 100}%`).join(', ')})`;
+      return `linear(${e.points.map((p) => `${p.output} ${Number((p.input * 100).toFixed(6))}%`).join(', ')})`;
   }
+}
+
+/**
+ * An easing function as `el.style` keeps it (CSS Easing 2, 2.4): `step-end`
+ * and `step-start` as the `steps()` they are, an `end` left out, a stop's
+ * output ahead of its inputs and each calculation simplified. The value is
+ * one `parseEasing` takes.
+ */
+export function easingSpecified(value: string): string {
+  const v = value.trim().toLowerCase();
+  if (v === 'step-start') return 'steps(1, start)';
+  if (v === 'step-end') return 'steps(1)';
+  const m = /^(cubic-bezier|steps|linear)\((.*)\)$/s.exec(v);
+  if (!m) return v;
+  const number = (arg: string): string =>
+    isMathFunction(arg)
+      ? (mathNumber(arg) ?? arg)
+      : String(parseNumber(arg) ?? arg);
+  const args = splitCommas(m[2]).map((a) => a.trim());
+  if (m[1] === 'cubic-bezier') {
+    return `cubic-bezier(${args.map(number).join(', ')})`;
+  }
+  if (m[1] === 'steps') {
+    const position = stepPosition(args[1]);
+    return position === 'jump-end'
+      ? `steps(${number(args[0])})`
+      : `steps(${number(args[0])}, ${position})`;
+  }
+  const stops = args.map((arg) => {
+    const stop = linearStop(arg);
+    if (!stop) return arg;
+    const inputs = stop.inputs.map((p) =>
+      isMathFunction(p)
+        ? (mathPercentage(p) ?? p)
+        : `${parseNumber(p.slice(0, -1))}%`,
+    );
+    return [number(stop.output), ...inputs].join(' ');
+  });
+  return `linear(${stops.join(', ')})`;
 }
 
 /**
@@ -996,8 +1112,11 @@ export function secondsText(ms: number): string {
  * range it sets back (CSS Animations 2, 4) — or null for a value that is
  * none.
  */
-export function animationLonghandsOf(value: string): [string, string][] | null {
-  const a = parseAnimation(value);
+export function animationLonghandsOf(
+  value: string,
+  lengths?: Lengths,
+): [string, string][] | null {
+  const a = parseAnimation(value, lengths);
   if (!a) return null;
   return [
     [

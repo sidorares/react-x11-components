@@ -4503,7 +4503,7 @@ export function applyDeclaration(
         const n = /^\d+$/.test(v)
           ? Number(v)
           : math && bit & 1
-            ? parseNumber(v, MOST_COLUMN_COUNT)
+            ? parseMathNumberWith(v, lengthIn(ctx), MOST_COLUMN_COUNT)
             : null;
         if (n !== null && Math.round(n) >= 1) {
           if (count !== null || !(bit & 1)) return;
@@ -5292,7 +5292,7 @@ export function applyDeclaration(
       return;
     }
     case 'animation': {
-      const animations = parseAnimation(value);
+      const animations = parseAnimation(value, lengthIn(ctx));
       if (animations) style.animations = animations;
       return;
     }
@@ -5309,6 +5309,7 @@ export function applyDeclaration(
         style.animations,
         ANIMATION_LONGHANDS[name],
         value,
+        lengthIn(ctx),
       );
       if (animations) style.animations = animations;
       return;
@@ -5338,7 +5339,7 @@ export function applyDeclaration(
       return;
     }
     case 'transition': {
-      const transitions = parseTransition(value);
+      const transitions = parseTransition(value, lengthIn(ctx));
       if (transitions) style.transitions = transitions;
       return;
     }
@@ -5351,6 +5352,7 @@ export function applyDeclaration(
         style.transitions,
         TRANSITION_LONGHANDS[name],
         value,
+        lengthIn(ctx),
       );
       if (transitions) style.transitions = transitions;
       return;
@@ -7142,7 +7144,7 @@ export function applyDeclaration(
       const n = /^[+-]?\d+$/.test(v)
         ? Number(v)
         : isMathFunction(v)
-          ? parseNumber(v, LARGEST_INTEGER)
+          ? parseMathNumberWith(v.toLowerCase(), lengthIn(ctx), LARGEST_INTEGER)
           : null;
       if (n === null) return;
       style.order = Math.min(

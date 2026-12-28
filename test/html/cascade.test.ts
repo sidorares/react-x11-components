@@ -2697,6 +2697,18 @@ test('a @supports test is answered by what is drawn, and what only a browser dra
   // a selector by whether it is one, `&` the scope and a relative one none
   assert.strictEqual(supportsCondition('selector(:focus-visible)'), true);
   assert.strictEqual(supportsCondition('selector(&)'), true);
+  for (const [condition, answer] of [
+    ['selector(:nth-child(2n 4))', false],
+    ['selector(:nth-child(2n + 4 of .a))', true],
+    ['selector(::search-text:not(:current))', true],
+    ['selector(::search-text:hover)', false],
+    ['selector(::slotted(*)::checkmark)', true],
+    ['selector(::file-selector-button:is(:hover))', true],
+    ['at-rule( @media )', true],
+    ['at-rule(@swash)', true],
+  ] as const) {
+    assert.strictEqual(supportsCondition(condition), answer, condition);
+  }
   assert.strictEqual(supportsCondition('not selector(> .a)'), true);
   // and by what a browser has of pseudo-elements, which a rule does not
   // take: the form controls' and scrolling's, a `::marker` of a
@@ -3326,6 +3338,15 @@ test("an author's revert-layer rolls a property back to what the layers under it
   // Chrome's `getComputedStyle`: the sheet, the element's `style`, the
   // property, and the element, a `::before` where it says so.
   const cases: [string, string, string, string, string][] = [
+    // and one a `var()` falls back to, beside a registered property, which
+    // has every element's custom properties computed a second time
+    [
+      '@property --n{syntax:"<color>";inherits:false;initial-value:tan} @layer{#t{--x:green}} @layer{#t{--x:var(--none,revert-layer)}} #t{color:var(--x)}',
+      '',
+      'color',
+      'div',
+      'rgb(0, 128, 0)',
+    ],
     [
       '@layer{#t{color:green}} @layer{#t{color:red;color:revert-layer}}',
       '',
