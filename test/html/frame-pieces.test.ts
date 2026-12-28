@@ -182,3 +182,24 @@ test('a frame sent elsewhere while its page is still coming lets the rest of it 
   await opened.said('load mine');
   assert.ok(!opened.logs.includes('too late'), opened.logs.join('\n'));
 });
+
+test('a script the parser ends in an element that went to another document meanwhile runs nowhere, moved back or not', async () => {
+  const { body, logs, said } = await framed(
+    `<iframe id="f" src="${SLOW}"></iframe><script>
+      window.say = (s) => console.log(s);
+      const from = () => document.getElementById('f').contentDocument;
+      window.away = () => { document.body.append(from().getElementById('m')); say('away'); };
+      window.back = () => { from().body.append(document.getElementById('m')); say('back'); };
+    </script>`,
+  );
+  const inner = (n: number): string =>
+    `<script>parent.say('ran ${n}')</script>`;
+  body.send(
+    `<!doctype html>${FILL}<script>setTimeout(() => parent.away(), 0)</script><div id=m>`,
+  );
+  await said('away');
+  body.send(`${inner(1)}</div><script>parent.back()</script>${inner(2)}`);
+  body.send(null);
+  await said('ran 2');
+  assert.deepEqual(logs, ['away', 'back', 'ran 2']);
+});

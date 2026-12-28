@@ -27182,6 +27182,7 @@ export class DomHost {
   private _prepareScript(el: Element): void {
     const exec = this.entries?.exec;
     if (!exec || this.inert.has(el) || !isStyleOrScript(el)) return;
+    if (unendedScript(el)) return;
     // one a reopened document's parser made is that parser's to run
     // (`_frameDrive`)
     if (this._frameParserMade.has(el)) return;

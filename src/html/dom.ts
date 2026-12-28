@@ -299,10 +299,23 @@ export function setScriptText(el: Element, text: string): void {
  * the input ended in (13.2.6.4.8, "text" mode's end of file), and in a
  * drawing one that a breakout or the end tag of what holds it closed,
  * since an SVG script is processed at its own end tag alone (13.2.6.5).
- * Each is already started, and never runs.
+ * And one it ended in another document, in an element a script had moved
+ * there (4.12.1.1, "prepare the script element", where the parser document is
+ * not the preparation-time one). Each is already started, and never runs.
  */
 const UNENDED_SCRIPTS = new WeakSet<Element>();
-/** Whether the parser left a script with no end tag (`UNENDED_SCRIPTS`). */
+/** The document a node is in, through the hosts of its shadow trees. */
+function documentAround(node: AnyNode): Document | null {
+  let at: AnyNode | null = node;
+  while (at) {
+    // a shadow root is a `Document` too
+    if (at instanceof ShadowRoot) at = at.host;
+    else if (at instanceof DomDocument) return at;
+    else at = at.parent;
+  }
+  return null;
+}
+/** Whether the parser left a script that never runs (`UNENDED_SCRIPTS`). */
 export function unendedScript(el: Element): boolean {
   return UNENDED_SCRIPTS.has(el);
 }
@@ -4740,6 +4753,9 @@ class Handler extends TreeHandler {
       if (this.endingScript) {
         this.endingScript = false;
         this.closedScript = closing;
+        const made = parserDocumentOf(closing);
+        const at = made && documentAround(closing);
+        if (at && at !== made) UNENDED_SCRIPTS.add(closing);
       } else {
         UNENDED_SCRIPTS.add(closing);
       }
