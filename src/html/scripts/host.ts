@@ -1536,6 +1536,9 @@ export interface HandleInternals {
     height: number;
     data: Uint8Array;
   } | null> | null;
+  /** Told once the image an element shows is in or has failed
+   *  (`HtmlViewNode.imageCame`). */
+  imageCame(element: Element, run: () => void): void;
   /** What a page reads of an `<img>`: `complete` and its kin
    *  (`HtmlViewNode.imageState`). */
   imageState(element: Element): {
@@ -1705,9 +1708,18 @@ export interface HandleInternals {
    *  URL of a feed (`feeds.ts`), whose player says what it does
    *  (`reports`). */
   showClip(element: Element, file: string | null, reports?: boolean): void;
+  /** What a point of the window is on in this view's document
+   *  (`HtmlViewNode.atWindow`). */
+  atWindow?(
+    x: number,
+    y: number,
+  ): { element: Element | null; x: number; y: number } | null;
   /** What a media element whose `srcObject` is a `MediaStream` shows and
    *  plays, or null for none any more (`HtmlViewNode.showStream`). */
   showStream?(element: Element, shown: StreamShown | null): void;
+  /** The size a `<video>`'s metadata says, or 0 by 0 for none any more
+   *  (`HtmlViewNode.videoSized`). */
+  videoSized?(element: Element, width: number, height: number): void;
   /** What the boxes were laid out and scrolled as, as a key that moves
    *  wherever a measurement of them may (`HtmlViewNode.geometryKey`). */
   geometryKey(): string;
@@ -2413,6 +2425,13 @@ type HostUrlPattern = {
 type HostUrlPatternClass = new (...args: unknown[]) => HostUrlPattern;
 
 /** The elements that hold a document of their own: a frame's. */
+/** Whether an element is in a document's tree, its shadow trees aside. */
+function connectedIn(el: Element, doc: Document): boolean {
+  let at: AnyNode | null = el;
+  while (at.parent) at = at.parent as AnyNode;
+  return at === (doc as AnyNode);
+}
+
 const FRAME_TAGS = new Set(['iframe', 'frame', 'object', 'embed']);
 
 /** Where each frame of a document a step came back to was as it was left
@@ -5068,6 +5087,10 @@ export class DomShared {
    *  sets `async` or adds the attribute. A script the parser made has
    *  none. */
   readonly forceAsync = new WeakMap<Element, boolean>();
+  /** The finger that is down: the documents it is over, the page's first and
+   *  the one its events go to last, and where it was pressed
+   *  (`DomHost._fingerMoves`). */
+  finger: { over: Document[]; pressed: Document; from: DomHost } | null = null;
   readonly frames = new WeakMap<Element, Document>();
   readonly frameOf = new WeakMap<Document, Element>();
   /** The origin a frame's next document has storage access at, from the
@@ -5184,6 +5207,10 @@ export class DomShared {
    *  window's events are dispatched, for a frame's document with no realm
    *  of its own the realm of the document its frame is in. */
   readonly runs = new WeakMap<Document, DomHost>();
+  /** The images a page moved to a document another realm runs, by the
+   *  realm that moved each (`DomHost.imageCameElsewhere`): held weakly, since
+   *  the image outlives a frame whose realm it came from. */
+  readonly imagesFrom = new WeakMap<Element, WeakRef<DomHost>>();
 
   /** Each `<canvas>`'s pixels, whichever realm's script drew them, and who
    *  is told as they change. */
@@ -6069,6 +6096,7 @@ export class DomHost {
       pointerType: event.pointerType,
       swiped: event.swiped,
       touchGoesOn: event.touchGoesOn,
+      carried: event.carried,
       width: event.width,
       height: event.height,
       pressure: event.pressure,
@@ -6100,6 +6128,144 @@ export class DomHost {
         dropEffect: event.drag.dropEffect,
       },
     });
+  }
+
+  /**
+   * A finger goes from one of the page's documents to another: core hands
+   * all its moves to the view it pressed, as it does a mouse's, and a mouse's
+   * events are that document's until its release in every engine. A finger's
+   * are its capture's, the element it pressed, and once that is let go they
+   * go to what is under it, whichever document that is in (Pointer Events 3,
+   * 10.1; WPT's pointerevent_boundary_events_cross_origin). So the documents
+   * around the one it is over have it over their frame, one it left hears it
+   * leave, and one it came to hears its moves and its release; and no
+   * document is told of an element in another. Answers whether the event's
+   * default goes on, or null where it is this document's as it is.
+   */
+  private _fingerMoves(event: HtmlDomEvent): boolean | null {
+    const shared = this._s;
+    const own = this._ownerOf(event.target);
+    const tell = (doc: Document, more: Partial<HtmlDomEvent>): boolean => {
+      const host = this._realmOf(doc);
+      const view = (
+        host?.document === doc ? host._seams.handle : shared.drawn.get(doc)
+      ) as Partial<HandleInternals> | undefined;
+      const at = view?.atWindow?.(event.windowX!, event.windowY!);
+      const target =
+        more.target ??
+        at?.element ??
+        doc.children.find((n): n is Element => n instanceof Element);
+      if (!host || !at || !target) return true;
+      return host.dispatch({
+        ...event,
+        samples: undefined,
+        x: at.x,
+        y: at.y,
+        ...more,
+        target,
+        carried: true,
+      });
+    };
+    /** The documents up from `doc`, its own window's first. */
+    const around = (doc: Document): Document[] => {
+      const out = [doc];
+      for (let depth = 0; depth < MAX_FRAME_DEPTH; depth++) {
+        const frame = shared.frameOf.get(out[0]!);
+        const root = frame && shadowIncludingRoot(frame);
+        if (!(root instanceof Document)) break;
+        out.unshift(root);
+      }
+      return out;
+    };
+    /** The documents a finger is over but the last have it over the frame
+     *  the next is in. */
+    const overFrames = (docs: Document[]) => {
+      for (let i = 0; i + 1 < docs.length; i++) {
+        const frame = shared.frameOf.get(docs[i + 1]!);
+        if (frame) tell(docs[i]!, { type: 'mouseover', target: frame });
+      }
+    };
+    const leave = (docs: Document[]) => {
+      for (const doc of docs.reverse()) {
+        if (this._realmOf(doc)?._documentActive(doc)) {
+          tell(doc, { type: 'mouseleave' });
+        }
+      }
+    };
+    /** The release in this document, and then the finger gone from those
+     *  around it, whose realm may be this one. */
+    const lift = (docs: Document[]): boolean => {
+      shared.finger = null;
+      const go = this.dispatch({ ...event, carried: true });
+      leave(docs.slice(0, -1));
+      return go;
+    };
+    if (event.type === 'mousedown') {
+      const over = around(own);
+      shared.finger = { over, pressed: own, from: this };
+      overFrames(over);
+      return null;
+    }
+    const finger = shared.finger;
+    // the browser took it for a pan: the page's documents hear no more
+    if (finger && event.type === 'pointercancel') {
+      shared.finger = null;
+      leave(finger.over.slice(0, -1));
+    }
+    if (!finger || !/^mouse(?:move|up)$/.test(event.type)) return null;
+    const up = event.type === 'mouseup';
+    const was = finger.over;
+    const last = was[was.length - 1]!;
+    // captured where it is, or in the document it came to
+    const holder = this._realmOf(last);
+    if (holder?.entries?.call('__fingerCaptured', []) === true) {
+      if (last !== own) {
+        const told = tell(last, up ? { swiped: true } : {});
+        if (up) this._fingerLifted(event, holder);
+        return told;
+      }
+      return up ? lift(was) : null;
+    }
+    // what it is on now, from the window's document down
+    const over = [around(own)[0]!];
+    for (let depth = 0; depth < MAX_FRAME_DEPTH; depth++) {
+      const doc = over[over.length - 1]!;
+      const host = this._realmOf(doc);
+      const view = (
+        host?.document === doc ? host._seams.handle : shared.drawn.get(doc)
+      ) as Partial<HandleInternals> | undefined;
+      const el = view?.atWindow?.(event.windowX!, event.windowY!)?.element;
+      const next = el && shared.frames.get(el);
+      if (!next || !this._realmOf(next)) break;
+      over.push(next);
+    }
+    finger.over = over;
+    const to = over[over.length - 1]!;
+    leave(was.filter((doc) => !over.includes(doc)));
+    overFrames(over);
+    let told: boolean | null = null;
+    if (to !== own || own !== finger.pressed || last !== own) {
+      told = tell(to, up ? { swiped: true } : {});
+      const here = this._realmOf(to);
+      if (up) this._fingerLifted(event, here);
+      // its touch is the document's it pressed, wherever it goes
+      else if (here !== finger.from && !finger.from._disposed) {
+        finger.from._dispatchEvent({ ...event, type: 'touchmove' }, null);
+      }
+    }
+    if (!up) return told;
+    if (told === null) return lift(over);
+    shared.finger = null;
+    leave(over.slice(0, -1));
+    return told;
+  }
+
+  /** A finger was lifted over a document `there` runs: the realm it pressed,
+   *  where that is another, has its touch end. */
+  private _fingerLifted(event: HtmlDomEvent, there: DomHost | null): void {
+    const from = this._s.finger?.from;
+    if (!from || from === there || from._disposed) return;
+    from._dispatchEvent({ ...event, type: 'touchend' as 'touchmove' }, null);
   }
 
   dispatch(event: HtmlDomEvent): boolean {
@@ -6148,6 +6314,10 @@ export class DomHost {
         el.attribs.open === undefined ? '' : null,
       );
       return true;
+    }
+    if (event.windowX !== undefined && !event.carried) {
+      const told = this._fingerMoves(event);
+      if (told !== null) return told;
     }
     if (event.type.startsWith('mouse')) this._under = event.target;
     // a rule that waits for the pointer on a link (`_pointerAt`)
@@ -8029,6 +8199,9 @@ export class DomHost {
     }, 0);
   }
 
+  /** The `javascript:` address each `<object>` was refused, told once. */
+  private _objectsRefused = new WeakMap<Element, string>();
+
   /** What an `<object>` no outcome was noted for represents now: one that
    *  is loading is deciding, one that holds a document what it names, and
    *  any other its fallback. */
@@ -9572,7 +9745,11 @@ export class DomHost {
     if (!visible) return true;
     // a frame's document no view draws yet has no boxes to ask about
     const doc = this._ownerOf(el);
-    if (doc !== this.document && !this._s.drawn.has(doc)) return true;
+    // but an option of a drop-down has none while its picker is shut
+    if (doc !== this.document && !this._s.drawn.has(doc)) {
+      const select = tagOf(el) === 'option' ? selectOf(el) : null;
+      return !select || !isDropDown(select) || isPickerOpen(select);
+    }
     const asks = { opacity: false, visibility: false };
     if (visible(el, asks) || tagOf(el) === 'area') return true;
     const between: Element[] = [el];
@@ -9704,7 +9881,14 @@ export class DomHost {
     else this._owners.set(node, doc);
     // an `<img>` whose node document changed updates its image data again
     // (HTML 4.8.4.3.8's relevant mutations), now the new document's to load
-    if (old !== doc) this._imagesMade([node]);
+    if (old !== doc) {
+      // one that goes to a document another realm runs is loaded by that
+      // document's view, which tells its own realm: this one's wrapper of
+      // it has the listeners a page here put on it (`imageCameElsewhere`)
+      const there = this._s.runs.get(doc);
+      if (there && there !== this) there._imagesTaken(node, this);
+      this._imagesMade([node]);
+    }
   }
 
   /** A copy of a node, its document's (DOM 4.5, "clone"). */
@@ -10618,6 +10802,21 @@ export class DomHost {
       function (op, a, b, c, d) {
         this._captureOf = this._node(a);
         return null;
+      },
+    ],
+    // the finger that is down in another of the page's documents was asked
+    // to be captured by an element of this one's, which has no such pointer:
+    // nothing captures it, what it pressed no more than this (WPT's
+    // pointerevent_pointercapture_in_frame). Whether there is one
+    [
+      'fingerElsewhere',
+      function (op, a, b, c, d) {
+        const from = this._s.finger?.from;
+        if (!from || from === this || !this.sameOriginDomainWith(from)) {
+          return false;
+        }
+        from.entries?.call('__fingerFree', []);
+        return true;
       },
     ],
     // whether what asked for it was not taken out of the document since
@@ -15513,6 +15712,24 @@ export class DomHost {
         return this._handle.hiddenFromUser?.(el) ?? false;
       },
     ],
+    // an element scrolled into view in the realm that runs its document,
+    // where that is another one of this origin-domain: whether it was
+    [
+      'intoViewThere',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        const there = this._s.runs.get(this._ownerOf(el));
+        if (
+          !there?.entries ||
+          there === this ||
+          !this.sameOriginDomainWith(there)
+        ) {
+          return false;
+        }
+        there.entries.call('__intoView', [there.idOf(el), text(b)]);
+        return true;
+      },
+    ],
     // which `content-visibility: auto` elements are relevant to the user,
     // at the rendering update's intersection steps
     [
@@ -16813,6 +17030,16 @@ export class DomHost {
     // its first live video track's source and its first live audio
     // track's, each a number, negative where the page disabled the track
     // and 0 for none (`mediaStreamPlay`)
+    // the size of what a `<video>` plays, 0 for none any more
+    [
+      'videoSize',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        const view = this._drawing(el) as Partial<HandleInternals> | null;
+        view?.videoSized?.(el, Number(b) || 0, Number(c) || 0);
+        return null;
+      },
+    ],
     [
       'mediaStream',
       function (op, a, b, c, d) {
@@ -18170,6 +18397,35 @@ export class DomHost {
         return this.windows?.access(Number(a), text(b), !!c) ?? '';
       },
     ],
+    // a link a script clicked in a sandboxed document this realm runs, to a
+    // window of its own: with the document's flags, as its view opens one a
+    // user clicked (`send` in `frames.ts`), where this document's own were
+    // all a window went with (WPT's
+    // iframe_sandbox_anchor_download_block_downloads). Whether it is seen to
+    [
+      'followSandboxed',
+      function (op, a, b, c, d) {
+        const doc = this._node(a) as Document;
+        const flags = this._s.sandboxes.get(doc) ?? 0;
+        if (flags & SB_POPUPS) return true;
+        if (!(flags & SB_PROPAGATES) || !this.windows) return false;
+        const [to, target, rel, policy] = JSON.parse(text(b)) as string[];
+        const { noreferrer } = linkOpener(target!, rel!);
+        const frame = this._frameOf.get(doc);
+        this.windows.apartFor(
+          (frame && this._frameAt.get(frame)) || this.url,
+          flags,
+          {
+            url: to!,
+            name: /^_blank$/i.test(target!) ? '' : target!,
+            features: { popup: false, noreferrer },
+            post: null,
+            policy: referrerPolicyOf(policy),
+          },
+        );
+        return true;
+      },
+    ],
     [
       'windowFollow',
       function (op, a, b, c, d) {
@@ -18584,6 +18840,7 @@ export class DomHost {
             "A node of another origin's is none of this document's.",
           );
         }
+        if (handed.host !== this) this._imagesTaken(handed.node, handed.host);
         return this.idOf(handed.node);
       },
     ],
@@ -21369,13 +21626,33 @@ export class DomHost {
   private _imageDrawn(el: Element): Partial<HandleInternals> | null {
     if (this._inTemplate(el)) return null;
     const owner = this._ownerOf(el);
-    return (
-      ((owner === this.document
-        ? this._seams.handle
-        : this._s.drawn.get(owner)) as Partial<HandleInternals> | undefined) ??
-      null
-    );
+    const handle = this._seams.handle as Partial<HandleInternals> | undefined;
+    if (owner === this.document) return handle ?? null;
+    // one a page made in a frame's first `about:blank`, or in a document no
+    // view draws yet, and put nowhere is the page's own view's to load: that
+    // document goes as the frame's own comes, and its view with it, and the
+    // image was told nothing
+    const apart = !connectedIn(el, owner);
+    if (apart && (this._imagesApart.has(el) || this._initialBlank.has(owner))) {
+      this._imagesApart.add(el);
+      return handle ?? null;
+    }
+    const drawn = this._s.drawn.get(owner) as
+      Partial<HandleInternals> | undefined;
+    if (drawn) return drawn;
+    if (
+      apart &&
+      [...this._s.frameList].some((frame) => this._frames.get(frame) === owner)
+    ) {
+      this._imagesApart.add(el);
+      return handle ?? null;
+    }
+    return null;
   }
+
+  /** The images the page's own view loads though they are a frame's
+   *  document's (`_imageDrawn`). */
+  private _imagesApart = new WeakSet<Element>();
 
   /** The `<img>`s in what a page's script made out of the document, which
    *  `<Html>` meets in no tree it reads: `innerHTML` on an element of its
@@ -21423,6 +21700,22 @@ export class DomHost {
         : null;
     // every one, since each takes the place of the one before it
     this.entries.call('__imageUpdate', [this.idOf(el), now, pictured]);
+  }
+
+  /** A node another realm made came to this one: what its images come to is
+   *  that realm's to hear as well. */
+  private _imagesTaken(node: AnyNode, from: DomHost): void {
+    for (const el of DomUtils.findAll(isImage, [node])) {
+      this._s.imagesFrom.set(el, new WeakRef(from));
+    }
+  }
+
+  /** An image this realm's document shows came to `outcome`: told in the
+   *  realm that put it here as well, where that is another. */
+  imageCameElsewhere(el: Element, outcome: 'load' | 'error'): void {
+    const from = this._s.imagesFrom.get(el)?.deref();
+    if (!from || from === this || from._disposed) return;
+    from.entries?.call('__fire', [from.idOf(el), outcome]);
   }
 
   /** An `<img>` chose no image at all, which no event tells: what waits to
@@ -23283,7 +23576,7 @@ export class DomHost {
    *  eager goes where it was waiting to (HTML 2.5.7, its attribute change
    *  steps). */
   private _lazyLoadingChanged(frame: Element): void {
-    if (frame.name === 'img') {
+    if (frame.name === 'img' || frame.name === 'video') {
       this._imageDrawn(frame)?.imageLoadingChanged?.(frame);
       return;
     }
@@ -24484,8 +24777,38 @@ export class DomHost {
     // page mounts over the frame asks for (`_waitsForView`). Owed before
     // anything hears of the document, so no view can say it is loaded first.
     const owed = !realm && this._waitsForView(frame);
+    // and a drawing an `<object>` or an `<embed>` shows as a picture is the
+    // store's image as well as this document, whose arrival sizes its box:
+    // told before it, a page read the size of one with nothing in it from
+    // its `load` (WPT's embed-change-src-2)
+    if (
+      !realm &&
+      type === 'image/svg+xml' &&
+      (frame.name === 'object' || frame.name === 'embed') &&
+      !drawnAsDocument(doc)
+    ) {
+      const told = loaded;
+      loaded = () => {
+        const drawn = this._imageDrawn(frame);
+        if (!drawn?.imageCame) told();
+        else {
+          drawn.imageCame(frame, () => {
+            if (!this._disposed) told();
+          });
+        }
+      };
+    }
     if (owed) this._loadsOwed.set(doc, loaded);
     this._keepFocusIn(frame, doc);
+    const was = this._frames.get(frame);
+    if (
+      was &&
+      this._initialBlank.has(was) &&
+      !(sandbox & SB_ORIGIN) &&
+      (address === 'about:srcdoc' || this._sameOrigin(address))
+    ) {
+      this._windowNext.set(was, new WeakRef(doc));
+    }
     this._showDocument(frame, doc);
     this._frameOf.set(doc, frame);
     this._takeContainer(frame, doc);
@@ -25186,7 +25509,17 @@ export class DomHost {
       frame.name === 'object' &&
       (!frame.attribs.data || /^\s*javascript:/i.test(frame.attribs.data))
     ) {
-      this._objectShown(frame, 'fallback');
+      // and hears that it failed, where one that names nothing hears
+      // nothing
+      const data = frame.attribs.data;
+      if (
+        data &&
+        this._loadsFrame(frame) &&
+        this._objectsRefused.get(frame) !== data
+      ) {
+        this._objectsRefused.set(frame, data);
+        this._objectFailed(frame);
+      } else this._objectShown(frame, 'fallback');
       return;
     }
     if (
@@ -29684,11 +30017,18 @@ export class DomHost {
     return true;
   }
 
+  /** The document whose window an initial `about:blank`'s went on to be, of
+   *  its origin (HTML 7.4.6.2): what a page made in the first goes by
+   *  whether the second is active, its listeners' global being that window.
+   *  Held weakly, since a page's hold on the first is for good and the
+   *  second goes with its frame. */
+  private _windowNext = new WeakMap<Document, WeakRef<Document>>();
+
   /** Whether a document of a browsing context is fully active (HTML 7.3.3),
    *  whichever realm runs it: the one its frame shows, that frame in a
    *  document that is, up to a window's own. Null for one that has none. */
   private _documentActive(doc: Document): boolean | null {
-    let at = doc;
+    let at = this._windowNext.get(doc)?.deref() ?? doc;
     for (let depth = 0; depth < MAX_FRAME_DEPTH; depth += 1) {
       const frame = this._frameOf.get(at);
       if (!frame) return this._realmOf(at)?.document === at ? true : null;

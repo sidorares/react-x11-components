@@ -25,6 +25,9 @@ const DECODED = new Set([
   'image/bmp',
   'image/x-bmp',
   'image/x-ms-bmp',
+  // and a Windows icon (`ico.ts`)
+  'image/x-icon',
+  'image/vnd.microsoft.icon',
 ]);
 
 /** What it reads through the system's codecs: on macOS, ImageIO, which

@@ -353,6 +353,18 @@ test('a sheet of its own origin a quirks-mode document asks for is a sheet whate
     null,
     'through another origin',
   );
+  assert.equal(
+    resourceResult(
+      fetched('text/plain', page, false, ['https://y.test/a.css']),
+      'stylesheet',
+      page,
+      false,
+      false,
+      true,
+    )?.kind,
+    'stylesheet',
+    'through another origin, by CORS (link-style-quirks-crossorigin)',
+  );
   // a type that is no MIME type is none, and nosniff takes only CSS
   assert.equal(sheet(fetched('oops'), null), 'stylesheet');
   assert.equal(sheet(fetched('', page, true), null), null);

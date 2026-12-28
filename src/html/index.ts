@@ -2217,6 +2217,10 @@ export function makeHtmlHandle(
     imagePixelsAt: (element, width, height) =>
       nodeRef.current?.imagePixelsAt(element, width, height) ?? null,
     sheetResponse: (element) => nodeRef.current?.sheetResponse(element) ?? null,
+    imageCame: (element, run) => {
+      if (nodeRef.current) nodeRef.current.imageCame(element, run);
+      else run();
+    },
     imageState: (element) =>
       nodeRef.current?.imageState(element) ?? {
         complete: true,
@@ -2273,8 +2277,11 @@ export function makeHtmlHandle(
       nodeRef.current?.scrollMoves(scroller, element) ?? false,
     showClip: (element: Element, file: string | null, reports?: boolean) =>
       nodeRef.current?.showClip(element, file, reports),
+    atWindow: (x: number, y: number) => nodeRef.current?.atWindow(x, y) ?? null,
     showStream: (element: Element, shown: StreamShown | null) =>
       nodeRef.current?.showStream(element, shown),
+    videoSized: (element: Element, width: number, height: number) =>
+      nodeRef.current?.videoSized(element, width, height),
     geometryKey: () => nodeRef.current?.geometryKey() ?? '',
     customPropertyNames: (element: Element, pseudo: string | null) =>
       nodeRef.current?.customPropertyNames(element, pseudo) ?? [],
@@ -3045,7 +3052,12 @@ function useDocumentEvents(
     return at && at.element === target ? at.which : undefined;
   };
   const mouse = (ev: X11MouseEvent<DrawnNode>): DomEventInit => ({
-    ...(isTouch(ev) && { pointerType: 'touch' as const, ...contactOf(ev) }),
+    ...(isTouch(ev) && {
+      pointerType: 'touch' as const,
+      windowX: ev.x,
+      windowY: ev.y,
+      ...contactOf(ev),
+    }),
     ...documentPoint(ev, view.current?.getClientRects()[0]),
     screenX: ev.screenX,
     screenY: ev.screenY,
@@ -3486,13 +3498,18 @@ function useDocumentEvents(
         );
       }
       // a move nothing listens for costs the hit test nothing, and lays
-      // nothing out: `elementAtPoint` settles what is owed
-      if (!onDomEvent || movesHeard?.() === false) return;
+      // nothing out: `elementAtPoint` settles what is owed. A finger's may
+      // be another document's to hear, whose listeners this one knows
+      // nothing of
+      if (!onDomEvent) return;
+      if (movesHeard?.() === false && !(isTouch(ev) && pressed.current)) return;
       // the pointer over a frame is over the frame's element, to the page
       // that holds it, and its moves are the frame's own
       const frame = embedded.elementOf(ev.target as DrawnNode);
       if (frame) {
-        fire('mouseover', frame, mouse(ev));
+        // a finger's moves are the view's it pressed wherever it goes, so
+        // one through a frame may be over none (`DomHost._fingerMoves`)
+        if (!isTouch(ev)) fire('mouseover', frame, mouse(ev));
         return;
       }
       const target = pointedAt(ev) ?? (pressed.current && offDocument());

@@ -4997,3 +4997,26 @@ test("a location.replace() of a frame of another origin, by the page or by a fra
   assert.equal(await s.until('heard2'), 'c replace 1');
   assert.equal(await s.until('heard3'), 'd replace 1');
 });
+
+test('an image a page moves to a window it opened tells the page’s own listeners it came', async () => {
+  // WPT's image-loading-lazy-move-document: the window's view loads it, and
+  // the listener is on the opener's wrapper of it
+  const s = await scene(
+    page(`
+      const far = document.createElement('div');
+      far.style.height = '6000px';
+      const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.src = '/a.png';
+      document.body.append(far, img);
+      const heard = (e) => console.log('image', e.type, img.ownerDocument !== document);
+      img.addEventListener('load', heard);
+      img.addEventListener('error', heard);
+      const win = window.open('/pop');
+      win.addEventListener('load', () => win.document.body.append(img));
+    `),
+    { [`${APP}pop`]: page('') },
+    { popups: { unblocked: true } },
+  );
+  assert.equal(await s.until('image'), 'error true');
+});

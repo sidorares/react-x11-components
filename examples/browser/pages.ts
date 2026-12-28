@@ -9,6 +9,9 @@ import { escapeHtml } from '../../src/html/index.js';
 
 export const HOME = 'about:home';
 export const BLANK = 'about:blank';
+/** The history page, which the browser draws over the tab (`history-page.tsx`):
+ *  its document is only its title. */
+export const HISTORY = 'about:history';
 
 /** The sites the start page offers — ones that read well with no script
  *  running, which is most of what this browser is. */

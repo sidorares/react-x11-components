@@ -1457,6 +1457,12 @@ function placeAtViewport(
   return { x: origin.x - context.laidOut.x, y: origin.y - context.laidOut.y };
 }
 
+/** The element a registered position is for, which its value holds weakly
+ *  (`heldWeakly` in `widgets.ts`): there while its widget is mounted. */
+function positionElement(context: PositionContext): Element | undefined {
+  return (context.options.element as WeakRef<Element>).deref();
+}
+
 /**
  * How far to move a box in the `HELD_AT_VIEWPORT` position from where
  * layout put it: as far as the sticky boxes the viewport keeps hold the
@@ -1468,7 +1474,9 @@ function placeHeld(
   node: Node,
   context: PositionContext,
 ): { x: number; y: number } | null {
-  const { element, drawn } = context.options;
+  const { drawn } = context.options;
+  const element = positionElement(context);
+  if (!element) return null;
   return viewAround(node)?.heldShiftOf(element, node, drawn) ?? null;
 }
 
@@ -1483,9 +1491,10 @@ function placeFollowing(
   node: Node,
   context: PositionContext,
 ): { x: number; y: number } | null {
-  const { element, follows, x, y, atViewport, held } = context.options;
+  const { follows, x, y, atViewport, held } = context.options;
+  const element = positionElement(context);
   const view = viewAround(node);
-  if (!view) return null;
+  if (!view || !element) return null;
   if (held) return view.heldShiftOf(element, node, false);
   let dx = 0;
   let dy = 0;
@@ -2795,6 +2804,11 @@ export class HtmlViewNode extends Node {
     // still counts to the document's `load`
     this._resources.settled = (key) => {
       this._imageSettled(key);
+      const calls = this._imageCalls.get(key);
+      if (calls) {
+        this._imageCalls.delete(key);
+        for (const run of calls) run();
+      }
       this._lifecycle();
     };
     this._resources.imageDocument = (svg) => this._imageDocument(svg);
@@ -4149,8 +4163,9 @@ export class HtmlViewNode extends Node {
     let kind: 'image' | 'stylesheet' | 'script' | 'font';
     let destination: SpeculativeDestination;
     let cors: ResourceCors | undefined;
+    // an `<img>`'s or a poster's that waits for the viewport
+    if (loadsLazily(el)) return;
     if (tag === 'img') {
-      if (loadsLazily(el)) return;
       url = choosesSource(el)
         ? this._images.speculate(
             el,
@@ -4830,7 +4845,7 @@ export class HtmlViewNode extends Node {
       }
       // what a `<link rel=preload>` fetches is nobody's yet: its arrival
       // changes nothing, until a sheet's link or an image asks for it too
-      const key = tag === 'img' ? this._toAsk(el, url) : url;
+      const key = tag === 'img' || tag === 'video' ? this._toAsk(el, url) : url;
       if (tag === 'use') this._askUse(el, url);
       else if (key !== null) {
         this._resources.request(
@@ -5146,6 +5161,9 @@ export class HtmlViewNode extends Node {
   /** The images in the document a page's script changed that choose their
    *  source, which the next `_update` chooses for (`_imagesChosen`). */
   private _imagesOwed = new Set<Element>();
+  /** Those of them whose `sizes` is `auto`, waiting on a layout to pick
+   *  their candidate (`_chooseUnrendered`). */
+  private _imagesUnlaid = new Set<Element>();
   /** What the next microtask tells: one outcome an element, and none for
    *  one that asked for something else since. */
   private _imageTells = new Map<Element, ImageOutcome>();
@@ -5174,6 +5192,7 @@ export class HtmlViewNode extends Node {
       void Promise.resolve().then(() => {
         this._images.settle(el);
         if (!this._asked.has(el)) this._noteChoosesFrom(el);
+        this._chooseUndrawn(el);
       });
       return;
     }
@@ -5199,6 +5218,33 @@ export class HtmlViewNode extends Node {
       void Promise.resolve().then(() => this._askDue());
     }
     this._imagesDue.add(el);
+  }
+
+  /** One in the document that is not rendered chooses here where its change
+   *  owes no layout, which is where the rest choose: nothing draws it, so
+   *  nothing would come to update, and it asked for nothing. */
+  private _chooseUndrawn(el: Element): void {
+    if (
+      this.destroyed ||
+      !this._tree ||
+      this._stale !== Stale.Nothing ||
+      !this._imagesOwed.has(el) ||
+      this._firstBoxesOf(this._tree).get(el)
+    ) {
+      return;
+    }
+    this._imagesOwed.delete(el);
+    this._images.choose(
+      [el],
+      this._sourceEnv(
+        this._laidOutWidth > 0 ? this._laidOutWidth : this._width,
+        this._viewportHeight(),
+      ),
+    );
+    if (this._images.chosen(el) === undefined) {
+      this._images.chooseLaidOut([el], () => null);
+    }
+    this._watchImage(el, true);
   }
 
   /** An `<img>`'s `loading` was set or taken away: one that waited and is
@@ -5327,6 +5373,24 @@ export class HtmlViewNode extends Node {
     return url && !this._waits(el, url) ? this._keptAt(el, url) : undefined;
   }
 
+  /** What waits on the images on their way, by what each is kept by
+   *  (`imageCame`). */
+  private _imageCalls = new Map<string, (() => void)[]>();
+
+  /** Run once the image an element shows is in or has failed: at once where
+   *  nothing of it is on its way. */
+  imageCame(el: Element, run: () => void): void {
+    const url = this._requestOf(el);
+    if (!url || this._resources.state(url) !== 'pending') {
+      run();
+      return;
+    }
+    const key = this._resources.keyOf(url);
+    const calls = this._imageCalls.get(key);
+    if (calls) calls.push(run);
+    else this._imageCalls.set(key, [run]);
+  }
+
   /** A lazy image's request made, by the viewport or by `loading` turned
    *  eager: told at once where another element has brought it in since. */
   private _resumeImage(
@@ -5335,7 +5399,10 @@ export class HtmlViewNode extends Node {
   ): void {
     asked.waits = false;
     const here = this._resources.state(asked.key);
-    if (this._props().onImage) this._watchImage(el, true);
+    // a poster is told of by no event
+    if (this._props().onImage && tagOf(el) !== 'video') {
+      this._watchImage(el, true);
+    }
     this._resources.request(
       { url: asked.key, kind: 'image', element: el },
       false,
@@ -5437,7 +5504,10 @@ export class HtmlViewNode extends Node {
         ? this._images.chosen(el)?.url
         : imageUrlOf(el);
       if (!url || !this._waits(el, url)) return;
-      const box = boxes.get(el);
+      // a video is a frame until its poster is in
+      const box =
+        boxes.get(el) ??
+        (tagOf(el) === 'video' ? this._firstBoxesOf(tree).get(el) : undefined);
       const away = box
         ? this._lazyAway(tree, box, seen, shift)
         : foreign?.has(el)
@@ -5593,6 +5663,7 @@ export class HtmlViewNode extends Node {
       }
     }
     this._imageTells.delete(el);
+    this._imagesMoved.delete(el);
     this._imageKeys.set(el, key);
     this._imageShown.delete(el);
     if (!url) {
@@ -5636,16 +5707,29 @@ export class HtmlViewNode extends Node {
     }
   }
 
+  /** The images that show another source because the environment changed and
+   *  not their attributes: one that fails is told nothing, since the update
+   *  is given up there (HTML 4.8.4.3.12, "reacting to environment
+   *  changes"; WPT's environment-changes/viewport-change). */
+  private _imagesMoved = new WeakSet<Element>();
+
   /** The images `_choose` chose for: each watched for what it chose, as
    *  `_sweep` watches the rest, and those a page's script changed told
    *  again. */
   private _imagesChosen(): void {
     if (!this._props().onImage) return;
-    for (const el of this._source.facts().pictures) this._watchImage(el);
+    for (const el of this._source.facts().pictures) {
+      const was = this._imageKeys.get(el);
+      this._watchImage(el);
+      if (was && was !== this._imageKeys.get(el)) this._imagesMoved.add(el);
+    }
     if (!this._imagesOwed.size) return;
     const owed = this._imagesOwed;
     this._imagesOwed = new Set();
-    for (const el of owed) this._watchImage(el, true);
+    for (const el of owed) {
+      if (this._images.chosen(el) === undefined) this._imagesUnlaid.add(el);
+      this._watchImage(el, true);
+    }
   }
 
   /** Tell what an image came to, as a task of its own: never inside the
@@ -5692,6 +5776,7 @@ export class HtmlViewNode extends Node {
     this._imageTells.clear();
     if (this._source.document !== doc || this.destroyed) return;
     for (const [element, told] of tells) {
+      if (told === 'error' && this._imagesMoved.has(element)) continue;
       this._props().onImage?.(element, told);
     }
   }
@@ -9098,7 +9183,10 @@ export class HtmlViewNode extends Node {
           this._followOrigin();
         }
       }
-      if (!laysOut || !this._tree) break;
+      if (!laysOut || !this._tree) {
+        this._chooseUnrendered();
+        break;
+      }
       const chose = pass === 0 && this._chooseLaidOut(this._tree);
       if (chose) this._imagesChosen();
       // And where the container queries answer otherwise for the sizes the
@@ -10509,6 +10597,22 @@ export class HtmlViewNode extends Node {
     });
   }
 
+  /** The candidates of the images whose `sizes` is `auto` that this change
+   *  chose for and no layout will answer, since they are not rendered and
+   *  nothing else was laid out: the width each last had, or the size its
+   *  `sizes` goes on to (HTML 4.8.4.3.10). */
+  private _chooseUnrendered(): void {
+    if (!this._imagesUnlaid.size || !this._tree) return;
+    const boxes = this._firstBoxesOf(this._tree);
+    const waiting = [...this._imagesUnlaid].filter(
+      (el) => !boxes.get(el) && this._images.chosen(el) === undefined,
+    );
+    this._imagesUnlaid.clear();
+    if (!waiting.length) return;
+    this._images.chooseLaidOut(waiting, () => null);
+    for (const el of waiting) this._watchImage(el, true);
+  }
+
   /** The element whose `width` and `height` size an `<img>`, for the
    *  cascade (`Cascade.dimensionSource`). */
   private _dimensionSource = (img: Element): Element =>
@@ -11886,6 +11990,33 @@ export class HtmlViewNode extends Node {
    */
   mediaLoaded(element: Element, width: number, height: number): void {
     if (!(width > 0 && height > 0)) return;
+    this._playerSized.add(element);
+    this._sizeVideo(element, width, height);
+  }
+
+  /** The videos whose player said their size, which turns a picture its
+   *  container says is turned: over what the page's realm read there. */
+  private _playerSized = new WeakSet<Element>();
+
+  /**
+   * The size a video's metadata says, as the page's realm read it from the
+   * container: its box's natural size where no player is there to say it,
+   * or has not yet. 0 by 0 as it loads something else, which has none.
+   */
+  videoSized(element: Element, width: number, height: number): void {
+    if (width > 0 && height > 0) {
+      if (!this._playerSized.has(element)) {
+        this._sizeVideo(element, width, height);
+      }
+      return;
+    }
+    this._playerSized.delete(element);
+    if (this._videoSizes.delete(element)) {
+      this._invalidate(Stale.Boxes, EMPTY_SET);
+    }
+  }
+
+  private _sizeVideo(element: Element, width: number, height: number): void {
     const was = this._videoSizes.get(element);
     if (was?.width === width && was.height === height) return;
     this._videoSizes.set(element, { width, height, ratio: width / height });
@@ -16964,6 +17095,22 @@ export class HtmlViewNode extends Node {
   elementAtPoint(x: number, y: number, on = 0): Element | null {
     this._prepare(this._width);
     return this._drawnAt(x, y, this._scrolledOrigin(), on);
+  }
+
+  /** What a logical window point is on here, and where that point is in the
+   *  document, as an event told of it says it (`documentPoint`): for a
+   *  finger that came from another of the page's documents. */
+  atWindow(
+    x: number,
+    y: number,
+  ): { element: Element | null; x: number; y: number } | null {
+    const rect = this.getClientRects()[0];
+    if (!rect) return null;
+    return {
+      element: this.elementAtPoint(x, y),
+      x: x - rect.x,
+      y: y - rect.y,
+    };
   }
 
   /**

@@ -9,7 +9,7 @@
 // pane is not a window of its own — Cocoa, Windows, or a page run inline —
 // the browser sees every key first, and the page passes nothing back.
 //
-// The developer tools' chords are the menu bar's (`DEVELOP`): a `MenuBar`
+// The history page's and the developer tools' chords are the menu bar's (`MENU_COMMANDS`): a `MenuBar`
 // binds the chords of its items, and on macOS the system's menu bar runs
 // them itself, so the window's handler leaves them alone or they would run
 // twice. The page still passes them back, since on X11 the menu bar's
@@ -34,6 +34,7 @@ export type Command =
   | 'console'
   | 'pick'
   | 'viewSource'
+  | 'history'
   | 'tab1'
   | 'tab2'
   | 'tab3'
@@ -97,6 +98,7 @@ export function shortcuts(mod: 'Super' | 'Control'): [Command, MenuShortcut][] {
     ['zoomOut', [[mod, 'minus']]],
     ['zoomReset', [[mod, '0']]],
     ['stop', [['Escape']]],
+    ['history', historyShortcut(mod)],
     ...developShortcuts(mod),
     ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n): [Command, MenuShortcut] => [
       `tab${n}` as Command,
@@ -105,13 +107,20 @@ export function shortcuts(mod: 'Super' | 'Control'): [Command, MenuShortcut][] {
   ];
 }
 
-/** The Develop menu's commands, which its items run. */
-export const DEVELOP: ReadonlySet<Command> = new Set<Command>([
+/** The menu bar's commands, which its items run. */
+export const MENU_COMMANDS: ReadonlySet<Command> = new Set<Command>([
+  'history',
   'devtools',
   'console',
   'pick',
   'viewSource',
 ]);
+
+/** The history page's: Cmd+Y on a Mac, where Cmd+H hides the application,
+ *  and Ctrl+H elsewhere. */
+export function historyShortcut(mod: 'Super' | 'Control'): MenuShortcut {
+  return [[mod, mod === 'Super' ? 'Y' : 'H']];
+}
 
 /** Their chords: Safari's and Chrome's on a Mac, and Chrome's elsewhere. */
 export function developShortcuts(
