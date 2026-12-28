@@ -3231,6 +3231,144 @@ test("a document's locks and broadcast channels are kept by its storage key, so 
   assert.ok(!names(back).includes('kept'), 'third-party, another');
 });
 
+/** Waits, up to ten seconds, until a page logged `count` lines. */
+async function logged(page: Scene, count: number): Promise<string[]> {
+  for (let i = 0; page.logs.length < count && i < 1000; i += 1) {
+    await act(() => new Promise((go) => setTimeout(go, 10)));
+  }
+  return page.logs.map((l) => l.replace(/^log: /, ''));
+}
+
+const READS = `<!doctype html><script>
+  onmessage = function (e) {
+    var url = e.data.url;
+    if (e.data.revoke) { URL.revokeObjectURL(url); return parent.postMessage('revoked', '*'); }
+    fetch(url).then(function (r) { return r.text(); }).then(
+      function (t) { top.postMessage(location.host + ' read ' + t, '*'); },
+      function () { top.postMessage(location.host + ' refused', '*'); });
+  };
+</script>`;
+
+test("a blob URL is read and revoked by the frames of its storage key, and not by its own site's frame inside another's", async () => {
+  // File API 8.3 and 8.4 (WPT's BlobURL/cross-partition,
+  // url/cross-global-revoke and storage-access-beyond-cookies'
+  // thirdPartyBlobStorage)
+  const page = await scene(
+    `<iframe src="${APP}reads"></iframe><iframe src="${OTHER}around"></iframe>
+     <script>
+       var url = URL.createObjectURL(new Blob(['kept']));
+       onmessage = function (e) {
+         console.log(e.data);
+         if (e.data === 'app.test read kept') frames[1][0].postMessage({ url: url }, '*');
+         else if (e.data === 'app.test refused') frames[0].postMessage({ url: url, revoke: true }, '*');
+         else fetch(url).then(function () { console.log('still'); }, function () { console.log('gone'); });
+       };
+       onload = function () { frames[0].postMessage({ url: url }, '*'); };
+     </script>`,
+    {
+      [`${APP}reads`]: READS,
+      [`${OTHER}around`]: `<!doctype html><script>var a;</script><iframe src="${APP}reads"></iframe>`,
+    },
+  );
+  assert.deepEqual(await logged(page, 4), [
+    'app.test read kept',
+    'app.test refused',
+    'revoked',
+    'gone',
+  ]);
+});
+
+test("a blob URL a worker made is its page's to read until the worker ends, and a worker revokes one of its page's", async () => {
+  // WPT's url/url-lifetime and url/cross-global-revoke
+  const page = await scene(
+    `<script>
+       var code = 'onmessage = function (e) { if (e.data) { URL.revokeObjectURL(e.data); postMessage("revoked"); }' +
+         ' else postMessage(URL.createObjectURL(new Blob(["made there"]))); }';
+       var w = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+       var mine = URL.createObjectURL(new Blob(['mine']));
+       var read = function (url) {
+         return fetch(url).then(function (r) { return r.text(); }).catch(function () { return 'gone'; });
+       };
+       var next = function (said) {
+         return new Promise(function (go) { w.onmessage = function (e) { go(e.data); }; w.postMessage(said); });
+       };
+       (async function () {
+         var url = await next('');
+         console.log(await read(url));
+         console.log(await read(mine), await next(mine), await read(mine));
+         w.terminate();
+         for (var i = 0, t = ''; t !== 'gone' && i < 200; i++) {
+           await new Promise(function (go) { setTimeout(go, 20); });
+           t = await read(url);
+         }
+         console.log(t);
+       })();
+     </script>`,
+  );
+  assert.deepEqual(await logged(page, 3), [
+    'made there',
+    'mine revoked gone',
+    'gone',
+  ]);
+});
+
+test('a bound postMessage a page adds as a listener in a frame posts as the page, and a function of the frame as the frame', async () => {
+  // Web IDL 3.11, the callback context (WPT's
+  // EventListener-incumbent-global-1 and -2)
+  const page = await scene(
+    `<iframe src="https://b.app.test/f"></iframe>
+     <script>
+       document.domain = 'app.test';
+       onload = function () {
+         var f = frames[0];
+         f.addEventListener('one', f.postMessage.bind(f, 'page bound', '*', undefined));
+         f.addEventListener('two', f.bound());
+         f.postMessage('go', '*');
+         f.says();
+       };
+       onmessage = function (e) { console.log(e.data); };
+     </script>`,
+    {
+      'https://b.app.test/f': `<!doctype html><script>
+        document.domain = 'app.test';
+        function bound() { return postMessage.bind(this, 'frame bound', '*', undefined); }
+        function says() { postMessage('called', '*'); }
+        onmessage = function (e) {
+          if (e.data === 'go') {
+            dispatchEvent(new Event('one'));
+            dispatchEvent(new Event('two'));
+          } else parent.postMessage([e.data, e.origin, e.source === parent].join(' '), '*');
+        };
+      </script>`,
+    },
+    {},
+    'https://a.app.test/',
+  );
+  assert.deepEqual((await logged(page, 3)).sort(), [
+    'called https://b.app.test false',
+    'frame bound https://a.app.test true',
+    'page bound https://a.app.test true',
+  ]);
+});
+
+test('a worker made of a blob URL that names nothing hears an error, and its constructor throws nothing', async () => {
+  // HTML 10.2.6.3: the script is fetched after the constructor returned
+  // (WPT's BlobURL/cross-partition-worker-creation)
+  const page = await scene(
+    `<script>
+       var url = URL.createObjectURL(new Blob(['postMessage("ran")']));
+       URL.revokeObjectURL(url);
+       var w = new Worker(url), s = new SharedWorker(url);
+       w.onerror = function (e) { console.log('worker', e.type); };
+       s.onerror = function (e) { console.log('shared', e.type); };
+     </script>`,
+  );
+  assert.deepEqual((await logged(page, 2)).sort(), [
+    'shared error',
+    'worker error',
+  ]);
+});
+
 test("a frame another site's document sends somewhere is asked for as that site's, and as the page's where the page sends it", async () => {
   // Fetch 2.2.5: the `Origin` and `Sec-Fetch-Site` a server tells a forged
   // form by (WPT's navigation-headers and same-site-cookies)

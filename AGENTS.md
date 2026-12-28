@@ -8818,10 +8818,15 @@ closes a way out a DOM binding opens by accident:
   its origin, and for the worker's own origin alone, held on the host: a
   data: URL's worker, and any of an opaque origin, reads none. So
   **anything new a worker's realm resolves a blob URL by goes through
-  `blobAt`**, never `blobUrls` alone. A frame sent to a blob URL is the
-  same (`_blobResponse`): the realms up its frames first, then any realm of
-  the page tree of the URL's origin, a window's or a frame's, whichever
-  realm puts the frame in.
+  `blobAt`**, never `blobUrls` alone. A document's are the same
+  (`DomHost.blobOfAnother`): what its own realm did not make, any realm of
+  the page tree of the URL's origin and the asker's storage key did, and a
+  worker's are in the page process's store as it makes them
+  (`DomShared.workerBlobs`), since nothing can ask its thread at once. **So
+  what reads one says whose key it asks by**: this document's, the frame's
+  for what a frame is sent to, and none for a window's navigation, or a frame
+  of another site's page reads its own site's blobs. A URL is revoked the
+  same way (`revokeBlob`), by whichever realm of the key.
   **A worker's global is made of the window's by taking away**: what the
   window has that the worker's global does not is in `WINDOW_ONLY`, and its
   `on…` handlers are cut to `WORKER_HANDLERS`, since a script tells which

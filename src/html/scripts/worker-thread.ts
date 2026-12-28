@@ -506,6 +506,11 @@ seams.ownerBlob = (url) => {
   return answer?.value ?? null;
 };
 
+// before whatever the worker's code posts next, down the same channel
+seams.blobMade = (url, type, base64) =>
+  tell({ kind: 'blob', url, type, base64 });
+seams.blobRevoked = (url) => tell({ kind: 'blob', url });
+
 /** Its IndexedDB databases, where the page process keeps them. */
 if (threadData.databases) {
   seams.databases = remoteDatabases((ask) => {
