@@ -3257,6 +3257,7 @@ test("a frame's own policy holds the javascript: URLs and the string timers a pa
             win('inline').setTimeout('void 0', 0),
             win('inline').setInterval('void 0', 0),
             setTimeout('void 0', 0) > 0,
+            win('inline').setTimeout.call(window, 'void 0', 0) > 0,
             win('inline').setTimeout(() => {}, 0) > 0,
           ]);
           setTimeout(() => console.log('TOLD ' + told.sort()), 300);
@@ -3266,7 +3267,7 @@ test("a frame's own policy holds the javascript: URLs and the string timers a pa
       [`${APP}inline`]: policy("script-src 'unsafe-inline'"),
     },
   );
-  assert.equal(await until(page, 'TIMERS'), '0,0,true,true');
+  assert.equal(await until(page, 'TIMERS'), '0,0,true,true,true');
   assert.equal(await until(page, 'TOLD'), 'ran inline,script-src-elem inline');
 });
 

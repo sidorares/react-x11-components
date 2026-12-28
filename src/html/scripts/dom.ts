@@ -22447,8 +22447,15 @@ export function installDom(
       args: Any[],
       repeat: boolean,
       name: string,
+      /** Called on the page's window, whose timer and whose policy it is. */
+      page: boolean,
     ): number => {
       const handler = timerHandler(fn, name);
+      if (page) {
+        return stringRefused(handler)
+          ? 0
+          : setTimer(handler, timeoutOf(ms), args, repeat, true);
+      }
       // held to the policies of the window it is called on, the frame's
       return stringRefused(handler) ||
         (typeof handler !== 'function' &&
@@ -22923,10 +22930,12 @@ export function installDom(
       },
       // its timers are its document's tasks, which run only while that is
       // fully active (HTML 8.6): a removed frame's never do
-      setTimeout: (fn: Any, ms?: Any, ...args: Any[]) =>
-        frameTimer(fn, ms, args, false, 'setTimeout'),
-      setInterval: (fn: Any, ms?: Any, ...args: Any[]) =>
-        frameTimer(fn, ms, args, true, 'setInterval'),
+      setTimeout(this: Any, fn: Any, ms?: Any, ...args: Any[]) {
+        return frameTimer(fn, ms, args, false, 'setTimeout', this === G);
+      },
+      setInterval(this: Any, fn: Any, ms?: Any, ...args: Any[]) {
+        return frameTimer(fn, ms, args, true, 'setInterval', this === G);
+      },
       // and its idle callbacks are its document's, which a removed frame's
       // window asks for and never hears
       requestIdleCallback: function requestIdleCallback(fn: Any) {
