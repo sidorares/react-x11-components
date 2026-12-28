@@ -11170,7 +11170,9 @@ has its header row at the left with the rows under it.
   between the letters of Chinese and Japanese, `inter-word` at the spaces
   alone, `inter-character` between every two letters, images side by side
   one of them, and `none` nowhere, the spaces
-  of an inline element of `none` in a justified block among them
+  of an inline element of `none` in a justified block among them.
+  A line with a preserved tab in it is spaced after its last one alone, so
+  what the tabs set to their stops stays there
 - `text-indent` (with `hanging`, which indents every line but those that would
   be, and `each-line`, which indents a line after a forced break or a
   block-level box as the first; CSS Text 3, 7.1; an anonymous flex or grid
@@ -11187,11 +11189,14 @@ has its header row at the left with the rows under it.
   `auto-phrase` finds no phrases, and adds nothing)
 - `text-autospace` and `text-autospace-size` (an eighth of an em, or what the
   size says, between an ideograph and a letter or a numeral of another script
-  beside it, inside a text and across the inline boxes the two are in, put
-  after the character before the boundary in its style, in the ems of its
+  beside it, inside a text and across the inline boxes the two are in, in the
+  ems of the text before the boundary, or of its
   `::first-line` where it is on the first line; `normal` and `auto` space
   both, as Chrome does; an atomic between them parts them, and the
-  `punctuation` class and `replace` are read and do nothing)
+  `punctuation` class and `replace` are read and do nothing).
+  The room is on neither line where one breaks there, and parts no ligature
+  and no accent from its letter; in a justified block, and under
+  `break-spaces`, it stays on the line it ends
 - `text-spacing-trim` (fullwidth punctuation beside another set at half its
   width with the face's `halt`, or `vhal` down a vertical line, as Chrome sets
   it: a closing one before a closing or a middle one, an opening one after an
@@ -11336,6 +11341,13 @@ has its header row at the left with the rows under it.
 - a quotation mark between two East Asian characters, which UAX #14 lets a
   line break beside (LB19a): before an opening quote and after a closing one,
   as Chrome breaks `中“中` and `中”中`
+- `word-break: break-all` and `line-break: anywhere` in text that all reads
+  right to left as in text that reads left to right, Arabic letters joined
+  across the break; a paragraph that reads both ways is broken by the text
+  engine, at its spaces
+- a line break in the source between two Chinese or Japanese characters, which
+  is no space, nor is one beside their punctuation in text whose language is
+  Chinese, Japanese or Yi, whatever is on its other side, as in Firefox
 - `direction`
 - `unicode-bidi`
 - `vertical-align`, a shorthand of `alignment-baseline`, `baseline-shift` and

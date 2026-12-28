@@ -1121,6 +1121,10 @@ type Item =
       /** A bidi control `unicode-bidi` stands for (`bidiControls`): laid
        *  out, and no text of the document's. */
       control?: true;
+      /** A control that is the room `text-autospace` puts between two
+       *  characters (`autospaced`), or a joiner at an inline box's edge
+       *  (`joinedAtEdges`), and orders nothing. */
+      room?: true;
       /** Where the run's text has a soft hyphen `hyphens: auto` put there
        *  (`hyphenated`), ascending: laid out, and no text of the
        *  document's either. */
@@ -1786,7 +1790,10 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
   // is in the document's text, which a line that starts at one sets whole
   const trimmedAfter: number[] = [];
   const items = spacingTrimmed(
-    autospaced(collected, statics),
+    joinedAtEdges(
+      autospaced(collected, statics, block.style, options.fonts),
+      statics,
+    ),
     statics,
     block.style.writingMode === 'vertical-rl' ||
       block.style.writingMode === 'vertical-lr',
@@ -1986,7 +1993,19 @@ function scaleForFit(
   };
   for (let k = 0; k < items.length; k += 1) {
     const item = items[k];
-    if (item.kind !== 'text' || item.control) continue;
+    if (item.kind !== 'text') continue;
+    if (item.control) {
+      // the autospace room, which is ems of the text's size
+      const f = factors[lineOf(item.start)];
+      if (item.room && f !== 1) {
+        item.run = {
+          ...item.run,
+          size: (item.run.size ?? base) * f,
+          letterSpacing: (item.run.letterSpacing ?? 0) * f,
+        };
+      }
+      continue;
+    }
     // cut at the first line start inside it; the rest is the next item
     const end = item.start + item.length;
     const cut = starts.find((s) => s > item.start && s < end);
@@ -4560,8 +4579,9 @@ function breakRulesOf(
  * (`breakOpportunities`), the text laid out on one line to measure where
  * each is (`caretPosition`), and each line ends at the last that fits —
  * past the room at the first where none does — and is laid out alone, as a
- * `break-spaces` line is. Left to right only: a caret's place says nothing
- * of a line's width where the text is reordered.
+ * `break-spaces` line is. Not where the text is reordered, of which a
+ * caret's place says nothing of a line's width: left to right, or all of it
+ * right to left, whose places are from its line's right.
  */
 /**
  * Whether a paragraph's text fits its room on one line, with no forced
@@ -4612,7 +4632,8 @@ function layoutOwnBreaks(
     text += item.run.text;
   }
   // nothing that reorders a line, whose width no caret says
-  if (style.direction === 'rtl' || RTL_TEXT.test(text)) return null;
+  const rtl = style.direction === 'rtl';
+  if (rtl ? !ONLY_RTL.test(text) : RTL_TEXT.test(text)) return null;
   const starts = runStarts(runs);
   const rules = breakRulesOf(items);
   const breaks = breakOpportunities(text, rules);
@@ -4662,8 +4683,11 @@ function layoutOwnBreaks(
   const lineOf = new Map<number, number>();
   for (let l = 0; l < one.lines.length; l += 1) {
     for (const run of one.lines[l].runs) {
-      if (!xs.has(run.start)) xs.set(run.start, run.x);
-      if (!xs.has(run.end)) xs.set(run.end, run.x + run.width);
+      const [first, last] = rtl
+        ? [-run.x - run.width, -run.x]
+        : [run.x, run.x + run.width];
+      if (!xs.has(run.start)) xs.set(run.start, first);
+      if (!xs.has(run.end)) xs.set(run.end, last);
     }
     lineOf.set(one.lines[l].start, l);
   }
@@ -4672,7 +4696,12 @@ function layoutOwnBreaks(
     const x = xs.get(at);
     if (x !== undefined) return x;
     offsets ??= codeUnitOffsets(text);
-    return one.caretPosition(codePointAtOffset(offsets, at)).x;
+    const caret = one.caretPosition(codePointAtOffset(offsets, at));
+    if (!rtl) return caret.x;
+    // which counts in where its line is, as a run's place does not
+    let line = one.lines[0];
+    for (const l of one.lines) if (l.start <= at) line = l;
+    return line.x - caret.x;
   };
   // the white space a line ends on hangs past it, but for the spaces
   // `break-spaces` keeps, which take room
@@ -4710,7 +4739,13 @@ function layoutOwnBreaks(
     let last = b;
     while (last < breaks.length - 1 && !breaks[last].required) last += 1;
     // a forced break starts a line of its own in the measuring layout
-    const x0 = lineOf.has(from) ? 0 : xAt(from);
+    const l = lineOf.get(from);
+    const x0 =
+      l === undefined
+        ? xAt(from)
+        : rtl
+          ? -Math.max(...one.lines[l].runs.map((run) => run.x + run.width))
+          : 0;
     const fits = (k: number): boolean =>
       xAt(inkEnd(breaks[k].at, from)) - x0 <= width + FIT_SLACK;
     if (!fits(b)) return cuts ? -1 : breaks[b].at;
@@ -4732,21 +4767,35 @@ function layoutOwnBreaks(
     if (to <= from) to = total;
     const own = sliceRuns(runs, from, to).slice();
     const spans = new SpanMap();
+    // letters that join stay joined where a line breaks between them (CSS
+    // Text 3, 5.6): a joiner at each end, no text of the document's
+    const joined = [joinsAt(text, from), joinsAt(text, to)];
     let piece = 0;
+    let done = 0;
     for (let k = 0; k < items.length; k += 1) {
       const start = starts[k];
       const end = start + runs[k].text.length;
       if (end <= from || start >= to) continue;
       const lo = Math.max(start, from);
+      const hi = Math.min(end, to);
+      if (joined[0] && !piece) spans.add(items[k].start + (lo - start), 1);
       spans.add(
         items[k].start + (lo - start),
-        Math.min(end, to) - lo,
+        hi - lo,
         items[k].control ? null : items[k].box,
       );
+      done = items[k].start + (hi - start);
       // the spaces `break-spaces` keeps as no-break spaces, which an
       // engine measures, aligns and never hangs (`layoutBreakSpaces`)
       if (rules[k].breakSpaces) own[piece] = keptRun(own[piece]);
       piece += 1;
+    }
+    if (joined[0]) own[0] = { ...own[0], text: '\u200d' + own[0].text };
+    if (joined[1]) {
+      const end = own.length - 1;
+      own[end] = { ...own[end], text: own[end].text + '\u200d' };
+      // which ends where the text before it does
+      spans.add(done - 1, 1);
     }
     // a layout of its own, as a `break-spaces` line is
     let layout = fonts.layout(own, base, {
@@ -4764,11 +4813,34 @@ function layoutOwnBreaks(
     const first = lines.length;
     widest = Math.max(widest, emitLayout(layout, spans, 0, y, lines));
     // the spaces `pre-wrap` keeps that the line hangs, drawn past its end
-    if (keepsSpaces) hangLines(lines, first, own, fonts, false);
+    if (keepsSpaces) hangLines(lines, first, own, fonts, rtl);
     y += layout.height;
     from = to;
   }
   return { lines, height: y, width: widest };
+}
+
+/** Text all of which reads right to left: no letter or numeral of another
+ *  direction, and no control. */
+const ONLY_RTL =
+  /^(?:(?![\u200e\u200f\u202a-\u202e\u2066-\u2069])(?:[\u0590-\u065f\u066a-\u06ef\u06fa-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]|[^\p{L}\p{N}]))*$/u;
+
+/** An Arabic letter that joins the one after it, its marks with it: not one
+ *  that joins only what is before it, nor a hamza. */
+const JOINS_NEXT =
+  /(?![\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2\u06d3\u06d5\u06ee\u06ef])[\u0620-\u064a\u066e-\u06ff\u0750-\u077f]\p{Mn}*$/u;
+/** And one that joins the one before it. */
+const JOINS_LAST =
+  /^(?![\u0621\u0674])[\u0620-\u064a\u066e-\u06ff\u0750-\u077f]/;
+
+/** Whether the letters either side of a place in a text join there. */
+function joinsAt(text: string, at: number): boolean {
+  return (
+    at > 0 &&
+    at < text.length &&
+    JOINS_LAST.test(text.slice(at, at + 1)) &&
+    JOINS_NEXT.test(text.slice(Math.max(0, at - 8), at))
+  );
 }
 
 /**
@@ -8284,7 +8356,10 @@ export function emptyBoxPoint(
     1,
     seek,
   );
-  const items = autospaced(collected, [seek]);
+  const items = joinedAtEdges(
+    autospaced(collected, [seek], block.style, fonts),
+    [seek],
+  );
   if (seek.index < 0) return null;
   const rtl = block.style.direction === 'rtl';
   const before = penAfter(items, seek.index, lines, rtl);
@@ -8516,9 +8591,11 @@ function collect(
         );
         // shaping is broken across a margin, a border or a padding (CSS
         // Text 3, 7.3), and the engine shapes a word that runs across spans
-        // shaped alike as one. At both of the box's sides, the one with no
-        // edge among them, as the engine takes it
-        if (start !== 0 || end !== 0) shapeBoxApart(out, from);
+        // shaped alike as one. At the side that has one alone: the other
+        // joins what is beside it (WPT's boundary-shaping-003)
+        if (start !== 0 || end !== 0) {
+          shapeBoxApart(out, from, start !== 0, end !== 0, child.style);
+        }
         if (controls) {
           pushControls(out, controls[1], child, child.subtreeTextEnd, inner);
         }
@@ -8538,11 +8615,20 @@ function collect(
 }
 
 /** The text of an inline box that has edges, `items` from `from` on, shaped
- *  apart from what is before the box and after it, and not from itself:
+ *  apart from what is before the box, after it or both, and not from itself:
  *  two text nodes in it, or a text and a `<b>`'s, kern and join as one text
  *  does (WPT's block-in-inline-remove-002, where a script took out what was
- *  between them). */
-function shapeBoxApart(items: readonly Item[], from: number): void {
+ *  between them). Text that reads the other way from the box starts at its
+ *  far edge, so a `padding-left` in a left-to-right box is past the end of an
+ *  Arabic word in it and parts nothing from the word before (WPT's
+ *  boundary-shaping-009). */
+function shapeBoxApart(
+  items: readonly Item[],
+  from: number,
+  start: boolean,
+  end: boolean,
+  style: ComputedStyle,
+): void {
   let first: DocumentRun | null = null;
   let last: DocumentRun | null = null;
   for (let i = from; i < items.length; i += 1) {
@@ -8552,12 +8638,91 @@ function shapeBoxApart(items: readonly Item[], from: number): void {
     first ??= last;
   }
   if (!first || !last) return;
+  const against = (text: string): boolean =>
+    style.direction === 'rtl' ? !RTL_TEXT.test(text) : RTL_TEXT.test(text);
+  const before = against(first.text) ? end : start;
+  const after = against(last.text) ? start : end;
   // of a box in this one that is apart already, the side it lacks
-  const side = first.shapeApart;
-  first.shapeApart = side && side !== 'before' ? true : 'before';
-  const other = last.shapeApart;
-  last.shapeApart = other && other !== 'after' ? true : 'after';
+  if (before) {
+    const side = first.shapeApart;
+    first.shapeApart = side && side !== 'before' ? true : 'before';
+  }
+  if (after) {
+    const side = last.shapeApart;
+    last.shapeApart = side && side !== 'after' ? true : 'after';
+  }
 }
+
+/**
+ * A joiner either side of an inline box's edge that parts no letters which
+ * join (`shapeBoxApart`), where what is on either side of it may be laid out
+ * apart, as a line that turns is, a piece at a time. No text of the
+ * document's, and none where the two are laid out as one.
+ */
+function joinedAtEdges(items: Item[], marks: { index: number }[]): Item[] {
+  if (
+    !items.some((item) => item.kind === 'text' && JOINING.test(item.run.text))
+  )
+    return items;
+  // with a right-to-left mark on its outside, which keeps it at the level of
+  // the letters: at the end of a line that reads left to right it is at that
+  // line's own, and shaped apart from them (UAX #9, N2)
+  const joiner = (
+    item: Extract<Item, { kind: 'text' }>,
+    text: string,
+    start: number,
+  ): Item => ({
+    kind: 'text',
+    // shaped with the text it is of, on whichever side that has an edge
+    run: { ...item.run, text, shapeApart: undefined } as TextRun,
+    box: item.box,
+    length: text.length,
+    start,
+    control: true,
+    room: true,
+  });
+  const out: Item[] = [];
+  const moved = new Array<number>(items.length + 1);
+  let last: { item: Extract<Item, { kind: 'text' }>; at: number } | null = null;
+  let edged = false;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    moved[i] = out.length;
+    if (item.kind === 'edge') edged = true;
+    else if (item.kind !== 'text') last = null;
+    else if (!item.control) {
+      const a = last?.item.run as DocumentRun | undefined;
+      const b = item.run as DocumentRun;
+      if (
+        last &&
+        a &&
+        edged &&
+        !(a.shapeApart && a.shapeApart !== 'before') &&
+        !(b.shapeApart && b.shapeApart !== 'after') &&
+        joinsAt(a.text + b.text, a.text.length)
+      ) {
+        // ending where the text before it does
+        const end = last.item.start + last.item.length;
+        out.splice(last.at, 0, joiner(last.item, '\u200d\u200f', end - 2));
+        for (let k = 0; k <= i; k += 1) if (moved[k] >= last.at) moved[k] += 1;
+        out.push(joiner(item, '\u200f\u200d', item.start));
+      }
+      edged = false;
+      out.push(item);
+      last = { item, at: out.length };
+      continue;
+    }
+    out.push(item);
+  }
+  moved[items.length] = out.length;
+  for (const mark of marks) {
+    if (mark.index >= 0) mark.index = moved[mark.index];
+  }
+  return out;
+}
+
+/** An Arabic letter, or one of the scripts whose letters join as its do. */
+const JOINING = /[\u0620-\u064a\u066e-\u06ff\u0750-\u077f]/;
 
 /** What each ruby column was last made to hang over beside it, and the
  *  margins that left it with: a layout of its lines may come again with
@@ -9196,7 +9361,7 @@ const NO_HYPHENS: readonly number[] = [];
 
 function hasControls(items: Item[]): boolean {
   for (const item of items)
-    if (item.kind === 'text' && item.control) return true;
+    if (item.kind === 'text' && item.control && !item.room) return true;
   return false;
 }
 
@@ -9437,13 +9602,24 @@ function autospaceClass(ch: string): -1 | 0 | 1 | 2 | 3 {
  * `text-autospace` (CSS Text 4, 6.4): room between an ideograph and a letter
  * or a numeral of another script beside it, `text-autospace-size` ems of
  * the text before the boundary, which the style of that text has to ask
- * for. It goes on as letter spacing on the character before the boundary,
- * split from its run into one of its own, inside a text and across the
- * edges of the inline boxes the two are in; an atomic between them parts
- * them. `marks` are indexes into `items`, moved along with the items they
+ * for, inside a text and across the edges of the inline boxes the two are
+ * in; an atomic between them parts them. It is a space of the engine's own,
+ * no text of the document's, spaced to be as wide: a line may break there
+ * and hangs it, where it is no part of either line, and nothing before it is
+ * cut, neither a ligature nor a base from its mark. One that does not break,
+ * where no line may break between the two (`word-break: keep-all`, `nowrap`).
+ * In a justified block, whose lines share their room out at spaces, and under
+ * `break-spaces`, which keeps a space on its line, it is letter spacing on
+ * the character before the boundary instead, split from its run into one of
+ * its own. `marks` are indexes into `items`, moved along with the items they
  * point at. Nothing is split where no text holds an ideograph.
  */
-function autospaced(items: Item[], marks: { index: number }[]): Item[] {
+function autospaced(
+  items: Item[],
+  marks: { index: number }[],
+  block: ComputedStyle,
+  fonts: FontsLike | null | undefined,
+): Item[] {
   if (
     !items.some((item) => item.kind === 'text' && IDEOGRAPH.test(item.run.text))
   ) {
@@ -9515,7 +9691,13 @@ function autospaced(items: Item[], marks: { index: number }[]): Item[] {
     }
     const { run } = item;
     const style = item.box.style;
-    const room = (run.size ?? style.fontSize) * style.textAutospaceSize;
+    const size = run.size ?? style.fontSize;
+    const room = size * style.textAutospaceSize;
+    const apart =
+      !!fonts &&
+      block.textAlign !== 'justify' &&
+      block.textAlignLast !== 'justify' &&
+      !style.breakSpaces;
     let from = 0;
     const push = (to: number, extra: number): void => {
       if (to <= from) return;
@@ -9538,6 +9720,32 @@ function autospaced(items: Item[], marks: { index: number }[]): Item[] {
       from = to;
     };
     for (const [base, last] of list) {
+      if (apart) {
+        push(last + 1, 0);
+        const whole = !wraps(style) || style.wordBreak === 'keep-all';
+        const text = whole ? '\u00a0' : ' ';
+        const extra = room - advanceOf(fonts, run as Face, text);
+        const space: AutospacedRun = {
+          ...run,
+          text,
+          letterSpacing: extra,
+          // nor kerned with the letter after it: Times moves an `A` in to a
+          // space, which would take from the room
+          kernAcross: false,
+          autospace: size ? extra / size : 0,
+        };
+        out.push({
+          kind: 'text',
+          run: space,
+          box: item.box,
+          length: 1,
+          // ending where the text before it does
+          start: item.start + last,
+          control: true,
+          room: true,
+        });
+        continue;
+      }
       // the character the room is after, alone in its run: its cluster,
       // its marks with it, since the engine puts no spacing after a mark
       // alone; or its code point, whose low surrogate `last` may be, where
@@ -10448,7 +10656,8 @@ function setTabs(
         ...tabRun,
         text: spaceIn(item.box),
         letterSpacing: (tabRun.letterSpacing ?? 0) + (extra.get(at + p) ?? 0),
-      });
+        tab: true,
+      } as TabRun);
       done = p + 1;
     }
     if (done < text.length) {
@@ -14598,9 +14807,10 @@ function justifiedRuns(
     )
       end -= 1;
     const spaces: number[] = [];
+    const tabEnd = afterTabs(runs, line.start, end);
     const at = sharesIn(
       text,
-      line.start,
+      Math.max(line.start, tabEnd),
       end,
       { shared: true, owed: false },
       between,
@@ -14614,7 +14824,7 @@ function justifiedRuns(
     // a hair short, so that the engine breaks where it did
     const slack = width - line.width - 0.01;
     if (!spaces.length || !(slack > 0)) continue;
-    const count = spaces.length + (around ? 1 : 0);
+    const count = spaces.length + (around && tabEnd < 0 ? 1 : 0);
     for (const at of spaces) {
       extra.set(at, (extra.get(at) ?? 0) + slack / count);
     }
@@ -14824,7 +15034,20 @@ function justifyLine(open: OpenLine, free: number, how: LineJustify): number {
   const ahead = new Map<number, number>();
   const state: Sharing = { shared: true, owed: false };
   let count = 0;
-  for (let i = 0; i < order.length; i += 1) {
+  // the text that holds the line's last tab, and the place after it
+  let tabbed = order.length - 1;
+  let tabEnd = -1;
+  for (; tabbed >= 0; tabbed -= 1) {
+    const placed = order[tabbed];
+    if (placed.kind !== 'text') continue;
+    const { layout, layoutLine } = placed.item;
+    const kept = LAYOUT_RUNS.get(layout);
+    const line = layout.lines[layoutLine];
+    if (!line || !kept?.length || typeof kept[0] === 'number') continue;
+    tabEnd = afterTabs(kept as TextRun[], line.start, line.end);
+    if (tabEnd >= 0) break;
+  }
+  for (let i = Math.max(0, tabbed); i < order.length; i += 1) {
     const placed = order[i];
     if (placed.kind === 'atomic') {
       // a ruby is its base's text to a line, so room goes between two of
@@ -14863,7 +15086,7 @@ function justifyLine(open: OpenLine, free: number, how: LineJustify): number {
     const none = unjustifiedIn(runs);
     const { before, shares } = sharesIn(
       all,
-      line.start,
+      i === tabbed ? tabEnd : line.start,
       to,
       state,
       how.between,
@@ -14875,7 +15098,8 @@ function justifyLine(open: OpenLine, free: number, how: LineJustify): number {
     plans.set(text, { runs, before, inside, after });
   }
   if (!count) return 0;
-  const share = free / (count + (how.around ? 1 : 0));
+  // and none at a tabbed line's ends, which would move what is at a stop
+  const share = free / (count + (how.around && tabbed < 0 ? 1 : 0));
   let moved = 0;
   for (let i = 0; i < order.length; i += 1) {
     const placed = order[i];
@@ -14924,6 +15148,30 @@ function justifyLine(open: OpenLine, free: number, how: LineJustify): number {
 /** A run of text under `text-justify: none` in a block that is justified,
  *  whose spaces take no share. No engine reads it. */
 type UnjustifiedRun = DocumentRun & { unjustified?: true };
+
+/** A preserved tab, laid out as a space spaced out to its stop
+ *  (`setTabs`). No engine reads it. */
+type TabRun = DocumentRun & { tab?: true };
+
+/**
+ * Where the room a justified line leaves starts to be shared out: after the
+ * last of its tabs from `start` to `end`, so that what is set to a stop
+ * stays at it (CSS Text 3, 7.3), or -1 where it has none.
+ */
+function afterTabs(
+  runs: readonly TextRun[],
+  start: number,
+  end: number,
+): number {
+  let out = -1;
+  let at = 0;
+  for (const run of runs) {
+    if (at >= end) break;
+    if ((run as TabRun).tab && at >= start) out = at + run.text.length;
+    at += run.text.length;
+  }
+  return out;
+}
 
 /** The offsets of the spaces in those of a paragraph's runs; null where it
  *  has none. */
@@ -14991,6 +15239,7 @@ function engineShares(
   return runs.every(
     (run) =>
       !(run as UnjustifiedRun).unjustified &&
+      !(run as TabRun).tab &&
       (between === its || !IDEOGRAPHIC.test(run.text)),
   );
 }

@@ -682,6 +682,7 @@ import {
   fadeRun,
   inlineDecoration,
   isButton,
+  blockIndents,
   lineHeightOf,
   runFor,
   fontOf,
@@ -13894,14 +13895,18 @@ export class HtmlViewNode extends Node {
       const right = block.x + block.width - block.borderRight - block.padRight;
       const align = bs.textAlign;
       const rtl = bs.direction === 'rtl';
+      // past the first line's indent, which text put there starts after
+      // (WPT's text-indent-caret-001)
+      const { first } = blockIndents(block, block.contentWidth);
+      const indent = rtl ? -first : first;
       const x =
         align === 'center'
-          ? (left + right) / 2
+          ? (left + right + indent) / 2
           : align === 'right' ||
               (align === 'end' && !rtl) ||
               ((align === 'start' || align === 'justify') && rtl)
-            ? right
-            : left;
+            ? right + (rtl ? indent : 0)
+            : left + (rtl ? 0 : indent);
       // at the right edge, inside it, as Blink keeps an empty block's
       // caret within its content box (WPT's
       // css-ui/caret-shape-underscore-empty-001, `direction: rtl`)
