@@ -6057,6 +6057,20 @@ uncancelable, and its `touchend`. The window has no `ontouchstart`, as
 Chrome has none on a desktop with no touch screen: pages read that property
 as a touch device.
 
+**A finger let go of goes to whichever document is under it**
+(`DomHost._fingerMoves`, `DomShared.finger`; Pointer Events 3, 10.1). Core
+hands every move of a press to the view it began in, and a mouse's stay that
+document's, as in every engine but over a frame of the page's. A finger's are
+its capture's, and once a page releases that they are told in the document
+under the finger: the documents it left hear it leave, those around the one
+it is over have it over their frame, and the last hears the event itself,
+marked `carried`. Three things are load-bearing. **No document is told of an
+element in another**: each hears a `mouseover` at its own frame, or a
+`mouseleave`. **A release leaves the documents around it only after its own
+event**, since they may share a realm, and one state in `pointers.ts`. And
+**the touch stays the document's that was pressed**, whose realm is told its
+moves and its end apart (`touchmove`, `touchend`).
+
 **An event's path is worked out where the tree is** (`scripts/event-path.ts`,
 DOM 2.9): one op answers the whole of it, every step's shadow-adjusted target
 and retargeted `relatedTarget`, where an op a level was `parentNode` per node
@@ -9536,6 +9550,22 @@ scroll at a document's load does not yet.
   page, whose `navigate` cancels it for the frame; one to another document the
   frame goes to itself and says so (`steppedTo`), and so does a sandbox's,
   whose flags are asked by `stepAllowed`.
+- **A step two frames down is taken by the realm the frame's document is in**
+  (`_nestedSteps`, `_takeNested`). The page's realm keeps the history and knows
+  only its own frames, so each push further down is told up with the frame it is
+  of (`InnerFrame`), and a step across it is handed back to that frame's own
+  session (`frameSessionOf`), or to its realm where it stays in the document it
+  shows (`within`, `__frameGo`). So **anything new that pushes an entry of a
+  frame tells `jointPush` which frame**, or `frameStepped` from the host, or
+  `history.length` does not count it and a step back moves nothing.
+- **An entry of a `srcdoc` document keeps what the attribute said then**
+  (`noteSrcdoc`, `srcdocAgain`), since the attribute may say another by the time
+  a step comes back to it. Its entry's address is its parent's, so **anything
+  that loads an entry again asks `entryAddress`**, or the frame shows the page it
+  is in.
+- **A message within one origin is from the realm whose code posts it too**
+  (`postsAs`): `parent.opener.postMessage()` in a frame runs the opener's proxy
+  in the parent's realm, and is the frame's all the same.
 - **A step back to a document made again puts its frames where they were
   left** (HTML 7.4.1's nested histories, `keepFrames`, `claimNested`,
   `_restoreFrame`): as the document is left, each of its entries keeps what
