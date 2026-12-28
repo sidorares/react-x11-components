@@ -26018,6 +26018,7 @@ export class DomHost {
         code,
         this.url,
         true,
+        this.idOf(el),
       ]);
       return;
     }
@@ -26041,6 +26042,7 @@ export class DomHost {
               code,
               url,
               true,
+              this.idOf(el),
             ]);
           }
           this.entries.call('__fire', [id, 'load']);
@@ -26152,7 +26154,13 @@ export class DomHost {
       // the realm's own document's, as a script of its own, globals and all
       if (doc === this.document) this.runOwnScript?.(text, url, el);
       else {
-        this.entries?.call('__frameScript', [this.idOf(doc), text, url, true]);
+        this.entries?.call('__frameScript', [
+          this.idOf(doc),
+          text,
+          url,
+          true,
+          this.idOf(el),
+        ]);
       }
     } finally {
       parser.running.pop();
@@ -27975,8 +27983,7 @@ export class DomHost {
           isStyleOrScript(e) &&
           styleIsCss(e) &&
           !sheetDisabled(e) &&
-          (!policies ||
-            policies.allows(e, DomUtils.textContent(e), 'style'))) ||
+          (!policies || policies.allows(e, childTextOf(e), 'style'))) ||
         (e.name === 'link' &&
           !isForeign(e) &&
           relTokens(e.attribs.rel).includes('stylesheet') &&
@@ -27987,7 +27994,7 @@ export class DomHost {
       const media = DomUtils.getAttributeValue(s, 'media') ?? '';
       const under = sheetConditions(media);
       if (under === false) return [];
-      const text = s.name === 'link' ? linkedText(s) : DomUtils.textContent(s);
+      const text = s.name === 'link' ? linkedText(s) : childTextOf(s);
       return text === null ? [] : [{ text, media, under }];
     });
     for (const { text } of adoptedBy(doc)) {

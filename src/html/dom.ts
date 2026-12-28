@@ -4018,7 +4018,7 @@ function scanElements(
       !styleIsCss(el) &&
       (attr(el, 'type') ?? '').toLowerCase() === 'module'
     ) {
-      scanGate.sheet(el, rawTextOf(el));
+      scanGate.sheet(el, childTextOf(el));
     }
     if (tag === 'style' && isStyleOrScript(el) && styleIsCss(el)) {
       // A sheet whose `media` can hold nowhere here, `print`, is left
@@ -4026,7 +4026,7 @@ function scanElements(
       // were around all of it (HTML 4.2.6, 4.2.4).
       const media = sheetConditions(attr(el, 'media') ?? '');
       if (media !== false && !DISABLED_SHEETS.has(el)) {
-        const text = rawTextOf(el);
+        const text = childTextOf(el);
         if (!scanGate || scanGate.sheet(el, text)) {
           sheets.push({ kind: 'inline', text, element: el, media });
         } else facts.refusedSheets.push({ element: el, text });
@@ -4081,7 +4081,7 @@ function scanElements(
     } else if (shadow) {
       continue;
     } else if (tag === 'title' && facts.title === null && !isForeign(el)) {
-      facts.title = rawTextOf(el).trim();
+      facts.title = childTextOf(el).trim();
     } else if (tag === 'meta' && namesScheme(el)) {
       const content = attr(el, 'content')?.trim();
       if (content) facts.schemes.push(content);

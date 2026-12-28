@@ -80438,7 +80438,7 @@ export function installDom(
   // own methods a script calls by name, which answer for the frame's
   // viewport and not the page's, and what it declares is that function's
   entry('__frameScript', () => {
-    const [id, given, url, scoped] = input();
+    const [id, given, url, scoped, scriptId] = input();
     // a script of a document a script opened and wrote, whose names reach
     // what that document's own scripts set on its window first
     // (`DomHost._frameRun`): a testlib loaded in the frame defines `log`
@@ -80453,6 +80453,12 @@ export function installDom(
     const was = entryFrameDocument;
     entryFrameDocument = doc;
     FRAME_SCRIPTED.add(doc);
+    // its document's `currentScript` while it runs, but in a shadow tree
+    // (HTML 4.12.1.1, "execute the script element")
+    const outerScript = doc._current;
+    const script = scriptId ? wrap(scriptId) : null;
+    doc._current =
+      script && !(script.getRootNode() instanceof ShadowRoot) ? script : null;
     try {
       if (!strict) {
         runAtWindow(
@@ -80486,6 +80492,7 @@ export function installDom(
       return false;
     } finally {
       entryFrameDocument = was;
+      doc._current = outerScript;
     }
   });
 

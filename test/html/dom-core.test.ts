@@ -2396,3 +2396,20 @@ test('a form a button submits tells a custom control that is not valid', async (
   `);
   assert.deepEqual(out, ['invalid', 'submit']);
 });
+
+test("a script of a frame's document a page writes is that document's currentScript while it runs", async () => {
+  const page = await scriptedPage(
+    `<iframe id="f"></iframe><script>
+     addEventListener('load', () => {
+       const doc = document.getElementById('f').contentDocument;
+       doc.open();
+       doc.write('<p id="p">a<script id="s">window.ran = document.currentScript && document.currentScript.id; document.currentScript.remove();<\\/script>b</p>');
+       const inner = doc.defaultView.ran, after = doc.currentScript;
+       doc.close();
+       console.log('out ' + JSON.stringify([inner, after, doc.getElementById('p').childNodes.length]));
+     });
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), ['s', null, 1]);
+  page.result.unmount();
+});
