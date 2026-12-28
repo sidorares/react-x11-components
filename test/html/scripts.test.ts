@@ -10797,7 +10797,7 @@ test('blobs, files, form data and the media a page reads at rest', async () => {
       'r.push(v instanceof HTMLVideoElement, v.paused, isNaN(v.duration), v.muted, v.textTracks.length, v.buffered.length);' +
       'v.textTracks.addEventListener("addtrack", function () {});' +
       'r.push(document.createElement("source") instanceof HTMLSourceElement, new Audio() instanceof HTMLAudioElement);' +
-      'var keys = []; for (var k in navigator.plugins) keys.push(k); r.push(keys.length);' +
+      'var keys = []; for (var k in navigator.plugins) keys.push(k); r.push(keys.sort().join());' +
       'b.text().then(function (t) { r.push(t); document.getElementById("out").textContent = r.join("|"); });' +
       '</script>',
   );
@@ -10823,7 +10823,7 @@ test('blobs, files, form data and the media a page reads at rest', async () => {
       '0',
       'true',
       'true',
-      '0',
+      'item,length,namedItem,refresh',
       'aé!',
     ].join('|'),
   );
