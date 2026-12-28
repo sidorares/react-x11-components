@@ -5,7 +5,7 @@
 // clusters. Neither engine reads either property — each breaks where UAX
 // #14 says — so a paragraph with one is broken a line at a time from these
 // (`layoutOwnBreaks` in inline.ts). Pure: asserted with no display.
-import LineBreaker from 'linebreak';
+import { LineBreaker } from 'linebreak';
 
 /** How a stretch of the text breaks. */
 export interface BreakRule {
@@ -43,9 +43,10 @@ export interface BreakAt {
  * and NU as ID), which UAX #14 then lets a line break between, and
  * `keep-all` an ideograph or a Hangul syllable as a letter, which it does
  * not. Everything else UAX #14 says stands: no break before a full stop,
- * after a prefix such as `\\`, or inside a cluster. `nextCharClass` is the
- * one place the package reads a character's class, and it is a method of
- * the class it exports.
+ * after a prefix such as `\\`, or inside a cluster. `_nextCharClass` is the
+ * one place the package reads a character, a method of the class it exports:
+ * it returns the class and keeps it on the character's context, which the
+ * pair rules read, so a class moved is moved in both.
  */
 class RemappedBreaker extends LineBreaker {
   constructor(
@@ -54,19 +55,28 @@ class RemappedBreaker extends LineBreaker {
   ) {
     super(text);
   }
-  nextCharClass(): number {
-    const at = (this as unknown as BreakerInternals).pos;
+  _nextCharClass(): number {
+    const self = this as unknown as BreakerInternals;
+    const { pos, context } = self;
     const read = (LineBreaker.prototype as unknown as BreakerInternals)
-      .nextCharClass;
-    return this.remap(read.call(this), at);
+      ._nextCharClass;
+    const cls = read.call(this);
+    const to = this.remap(cls, pos);
+    // a mark keeps its base's context, and no rule moves a mark
+    if (to !== cls && self.context && self.context !== context) {
+      self.context.type = to;
+      self.context.numeric = false;
+    }
+    return to;
   }
 }
 
-/** What `linebreak` declares nothing of: where it reads next, and the
- *  method that reads a class, which the subclass wraps. */
+/** What `linebreak` declares nothing of: where it reads next, what it keeps
+ *  of the last character, and the method that reads one. */
 interface BreakerInternals {
   pos: number;
-  nextCharClass(): number;
+  context: { type: number; numeric: boolean } | null;
+  _nextCharClass(): number;
 }
 
 /** The class `linebreak` gives a character, read off the breaker itself so
@@ -112,15 +122,8 @@ export function movesBreaks(
         r.lineBreak === 'loose' ||
         (r.lineBreak !== 'strict' &&
           SMALL_KANA.test(text.slice(r.start, r.end))) ||
-        DICTIONARY_LETTERS.test(text.slice(r.start, r.end)) ||
-        quotedEastAsian(text.slice(r.start, r.end))),
+        DICTIONARY_LETTERS.test(text.slice(r.start, r.end))),
   );
-}
-
-/** Whether text holds a quotation mark between East Asian characters. */
-export function quotedEastAsian(text: string): boolean {
-  QUOTED_EAST_ASIAN.lastIndex = 0;
-  return QUOTED_EAST_ASIAN.test(text);
 }
 
 /**
@@ -141,25 +144,6 @@ const DICTIONARY_RUN =
   /[\u0E00-\u0EFF\u1000-\u109F\u1780-\u17FF\u19E0-\u19FF\uA9E0-\uA9FF\uAA60-\uAA7F\p{M}\u200C\u200D]+/gu;
 
 let words: Intl.Segmenter | null = null;
-
-/** Characters of East Asian width wide, full or half: the ideographs, kana,
- *  Hangul, the CJK punctuation and the fullwidth forms, as ranges. */
-const EAST_ASIAN =
-  '\u1100-\u115F\u2E80-\u303E\u3041-\u33FF\u3400-\u4DBF\u4E00-\u9FFF' +
-  '\uA960-\uA97F\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFFE6';
-
-/**
- * A quotation mark between two East Asian characters, which UAX #14 lets a
- * line break beside (LB19a), and which `linebreak` breaks beside nowhere,
- * as UAX #14 did before Unicode 15.1. A browser breaks before an opening
- * quote and after a closing one there: `中“中` in two characters' room is
- * `中` and `“中`, and `中”中` is `中”` and `中` (WPT's
- * line-break-quotation-double-cjk-001 and -002).
- */
-export const QUOTED_EAST_ASIAN = new RegExp(
-  `[${EAST_ASIAN}][\u2018\u2019\u201C\u201D](?=[${EAST_ASIAN}])`,
-  'g',
-);
 
 /**
  * UAX #14's CJ: small kana and the prolonged sound marks, which `linebreak`
@@ -199,6 +183,8 @@ const WORD_LETTER = /[\p{L}\p{N}\p{M}]/u;
 /** A closing bracket or quote, which `keep-all` keeps with the letter
  *  after it. */
 const CLOSES_WORD = /[\p{Pe}\p{Pf}"']/u;
+/** An opening bracket or quote, which it keeps with the letter before it. */
+const OPENS_WORD = /[\p{Ps}\p{Pi}]/u;
 
 let graphemes: Intl.Segmenter | null = null;
 
@@ -228,7 +214,9 @@ const isSpace = (code: number): boolean => code === 0x20 || code === 0x09;
  */
 export function engineBreaks(
   text: string,
-  breaker: LineBreaker = new LineBreaker(text),
+  breaker: {
+    nextBreak(): { position: number; required: boolean } | null;
+  } = new LineBreaker(text),
 ): BreakAt[] {
   const out: BreakAt[] = [];
   let next = 1;
@@ -312,6 +300,15 @@ export function breakOpportunities(
     return cls;
   }
   for (const { at, required } of engineBreaks(text, breaker)) {
+    // none between two characters of text that does not wrap
+    if (
+      !required &&
+      at < text.length &&
+      ruleAt(at - 1)?.wraps === false &&
+      ruleAt(at)?.wraps === false
+    ) {
+      continue;
+    }
     out.set(at, required);
   }
   // `break-all` breaks between typographic letter units, which are
@@ -332,20 +329,23 @@ export function breakOpportunities(
       }
     }
   }
-  // keep-all keeps a word whole where a closing bracket or quote is inside
-  // it, which UAX #14 breaks after: Chromium, Firefox and WebKit set
-  // `（普通席）は` and `"라고` on one line, and still break after `、`
-  // (WPT's word-break-keep-all-001 and -002)
+  // keep-all keeps a word whole where a bracket or quote is inside it,
+  // which UAX #14 breaks after a closing one and before an East Asian
+  // opening one: Chromium, Firefox and WebKit set `（普通席）は` and `"라고`
+  // on one line, and still break after `、` (WPT's word-break-keep-all-001
+  // and -002)
   if (rules.some((r) => r.wordBreak === 'keep-all')) {
     for (const [at, required] of out) {
       if (required || at <= 0 || at >= text.length) continue;
       const a = ruleAt(at - 1);
       const b = ruleAt(at);
       if (a?.wordBreak !== 'keep-all' || b?.wordBreak !== 'keep-all') continue;
+      const prev = before(text, at);
+      const next = after(text, at);
       if (
-        WORD_LETTER.test(after(text, at)) &&
-        (WORD_LETTER.test(before(text, at)) ||
-          CLOSES_WORD.test(before(text, at)))
+        (WORD_LETTER.test(next) &&
+          (WORD_LETTER.test(prev) || CLOSES_WORD.test(prev))) ||
+        (WORD_LETTER.test(prev) && OPENS_WORD.test(next))
       ) {
         out.delete(at);
       }
@@ -376,20 +376,6 @@ export function breakOpportunities(
         out.set(at, false);
       }
     }
-  }
-  // beside a quotation mark between East Asian characters: before an
-  // opening one and after a closing one (`QUOTED_EAST_ASIAN`)
-  QUOTED_EAST_ASIAN.lastIndex = 0;
-  for (const quoted of text.matchAll(QUOTED_EAST_ASIAN)) {
-    const quote = quoted.index + 1;
-    const opens = text[quote] === '\u2018' || text[quote] === '\u201C';
-    const at = opens ? quote : quote + 1;
-    if (out.has(at)) continue;
-    const a = ruleAt(at - 1);
-    const b = ruleAt(at);
-    if (!a?.wraps || !b?.wraps) continue;
-    if (a.wordBreak === 'keep-all' || b.wordBreak === 'keep-all') continue;
-    out.set(at, false);
   }
   // anywhere: between grapheme clusters
   graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });

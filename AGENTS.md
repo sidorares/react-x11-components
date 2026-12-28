@@ -1878,8 +1878,9 @@ least width. `text-wrap: pretty` reads the places a line may break from it
 decodes its tables as it is imported, which no bundler can drop, so only
 `<Html>`'s layout imports it, and this package's `sideEffects: false` drops
 it with that layout from an app that renders no `<Html>`. `jpeg-js` is the
-seventh: ntk decodes JPEG with it, and a canvas is had as a JPEG with its
-encoder (`encodeJpeg`), required the first time a page asks for one.
+seventh, and since ntk 8.33.1, whose JPEG decoder is its own, this package's
+alone to justify: a canvas is had as a JPEG with its encoder (`encodeJpeg`),
+required the first time a page asks for one.
 
 What is still written out, and why the line falls there: the **CSS parser**
 (postcss is a tooling parser — positions, comments and raws, none of which
@@ -3232,6 +3233,17 @@ line's start and goes, as one after any float does, where it had been kept
 as after the letter's text. Anything new that splits a text node into boxes
 out of the flow keeps the collapse state the line had before them.
 
+**An `initial-letter` is a float the cascade sizes and its block stands**
+(`_sizeInitialLetter`, `initialIn`, CSS Inline 3, 7). The style a letter is
+laid out in has the font size its lines come to, a `normal` line height and a
+`float`; `standInitial` then sets its margins so that a float at the first
+line's top has its baseline on the line it sinks to, and what is over the
+first line is the block's `lead`, which its lines start below. Two things are
+load-bearing. **A page reads the style as written** (`firstLetterStyle`'s
+`asRead`), so anything new that answers a page from a letter's style passes
+it. And **a letter is told from another float by the `FloatContext`**
+(`FloatBox.initial`), since the next block with one starts below it.
+
 **A first line a `::first-line` restyles stands on that style's strut alone**
 (`firstLineSetting`): the line's root inline box takes the pseudo-element's
 font and line height, as Chrome sets it. The larger of it and the block's kept
@@ -3349,7 +3361,11 @@ word that runs through `<b>` stays whole. Probed, a long ProseMirror
 document at its least width was a line a word, tens of thousands of
 CoreText layouts, and held Speedometer's TipTap task past its time on a Mac.
 **Anything new `widestPiece` takes is a character the `linebreak` package
-breaks as ntk does**: CJK and a dictionary's letters are `word-break.ts`'s
+breaks as ntk does**, and our range of the package moves with ntk's
+(`word-break.test.ts` holds the two to each other over generated text): 2.2
+is Unicode 18's UAX #14, and breaks before a bracket after a closing quote
+where 1.1 did not, so a copy a major behind measured other words than the
+engine set. CJK and a dictionary's letters are `word-break.ts`'s
 and another breaker's, and stay with the probe.
 
 **`break-spaces` is read the same way, off its text as written**
@@ -7606,7 +7622,11 @@ closes a way out a DOM binding opens by accident:
   set. An image an `<img>` goes on from before it came holds the window's
   `load` no more (`ResourceStore.abandon`, HTML's "abort the image
   request"), and one adopted into another document is asked for there
-  (`_adopt` through `_imagesMade`).
+  (`_adopt` through `_imagesMade`). Where another realm runs that document,
+  its view loads the image and its realm is told, so the realm that moved it,
+  whose wrapper has the listeners, is told as well (`imageCameElsewhere`). And
+  one a page makes in a frame's first `about:blank` is the page's own view's
+  to load (`_imagesApart`): the frame's view of that document goes with it.
 - **What a page reads of an `<img>`'s size is its content box where it is
   drawn, and else its attribute or its natural size** (`imageSize` in the
   facade, HTML 4.8.4.3.15): an attribute read as a non-negative integer
@@ -9090,7 +9110,8 @@ closes a way out a DOM binding opens by accident:
   `follow` answers true wherever the document has flags, so no caller takes
   its false for leave to open a tab. **A document with no runner has its
   window opened for it**: a frame's by the page's runner (`openFor`, from
-  `send` in `frames.ts`), and a top-level one's through `openWindowApart`, the
+  `send` in `frames.ts`, and from `followSandboxed` for a link a script
+  clicks there, which is the page's realm's to follow), and a top-level one's through `openWindowApart`, the
   engine loaded for it (`heldByFlags`, `ScriptProps.openApart`). **With scripts
   off, a document's own `<Html>` holds its links** (`_linksAlone`, from
   `<Html headers>`), and nothing else, since a frame's view has no `scripts`
@@ -11036,6 +11057,11 @@ not before. Three things are load-bearing:
   new window, and the ones a page held stay the window they were, with no
   parent and no top. Kept by the frame alone, a window held across a move
   was the new document's.
+  **The window of a frame's initial `about:blank` is the next document's**
+  (HTML 7.4.6.2), in a realm of its own as much as in this one: what a page
+  put on it, its listeners and its handlers go to that realm as it is linked
+  (`__frameKept`), so anything new the facade keeps by a frame's window that
+  a page can set goes with them.
 
 **A read of `document.fonts` styles nothing for what a script put in it.** A
 face a script adds changes what every family reads, so the document is styled
@@ -15234,6 +15260,17 @@ sticky box is placed again at every scroll, so a held control has no
 report of the controls and a render of every widget. A control a vertical
 flow turns follows nothing of this: its box is across what it is drawn as. The validation message is still `keptWithBox`'s, which places
 it and does not size it.
+
+**What a `position` value holds of the document, it holds weakly**
+(`heldWeakly`, `widgets.ts`). In development core remembers each value its
+layout took, up to 256 `position` objects for the life of the process, so one
+that held its element held the element's document and the realm of its frame:
+Speedometer ran the page's process out of memory in its second iteration, on
+Node and on Bun, and in no run with `NODE_ENV=production`. **Anything new in
+a position's options that reaches the document goes through `heldWeakly`**,
+and the test is `scripts.test.ts`'s frames that are collected, whose page has
+a form control in it. react-x11#1153 has core keep no object. **Measure memory without `NODE_ENV` as well**: what
+development keeps is what an application run from a checkout keeps.
 
 **A sticky box the viewport holds cuts a mount as a fixed box does, and
 refuses none** (`heldSet`, `heldOver`, `cutByFixed`'s `held`). The pane's

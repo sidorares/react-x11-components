@@ -138,13 +138,12 @@ import { endsShort, prettyBreaks, shortLine, spacedWords } from './pretty.js';
 import {
   CJK_HYPHENS,
   DICTIONARY_LETTERS,
-  quotedEastAsian,
   LOOSE_CJK,
   SMALL_KANA,
   breakOpportunities,
   movesBreaks,
 } from './word-break.js';
-import LineBreaker from 'linebreak';
+import { LineBreaker } from 'linebreak';
 import { languageOf } from '../css/cascade.js';
 import { emBoxOf } from './annotations.js';
 import { sizedFor } from './cache.js';
@@ -981,7 +980,9 @@ const SPACE_BREAKS = new WeakMap<TextLayoutLike, boolean>();
  * the Latin, Greek and Cyrillic scripts, and the punctuation that UAX #14
  * never breaks after between two letters — no hyphen, slash, `!`, `?`,
  * `|`, `}`, soft hyphen or ellipsis, and nothing of a script that breaks
- * between its letters or by dictionary. Where it does, its widest word
+ * between its letters or by dictionary. Two marks side by side may part,
+ * `)` and `(` or `%` and `(`, so a text with two is asked of the breaker.
+ * Where it does, its widest word
  * (`widestWord`) is exactly its min-content width.
  */
 export function spaceBreaksOnly(layout: TextLayoutLike): boolean {
@@ -990,8 +991,10 @@ export function spaceBreaksOnly(layout: TextLayoutLike): boolean {
   const held = LAYOUT_RUNS.get(layout);
   only = !!held && (held.length === 0 || typeof held[0] !== 'number');
   if (only) {
+    let all = '';
     outer: for (const run of held as TextRun[]) {
       const text = run.text;
+      all += text;
       for (let i = 0; i < text.length; i += 1) {
         if (!breaksOnlyAtSpace(text.charCodeAt(i))) {
           only = false;
@@ -999,9 +1002,24 @@ export function spaceBreaksOnly(layout: TextLayoutLike): boolean {
         }
       }
     }
+    if (only && MARKS_TOGETHER.test(all)) only = !breaksInAWord(all);
   }
   SPACE_BREAKS.set(layout, only);
   return only;
+}
+
+/** Two characters side by side that are no letter, numeral or space. */
+const MARKS_TOGETHER = /[^\s\p{L}\p{N}\p{M}]\p{M}*[^\s\p{L}\p{N}\p{M}]/u;
+
+/** Whether UAX #14 breaks a text anywhere but after white space. */
+function breaksInAWord(text: string): boolean {
+  const breaker = new LineBreaker(text);
+  for (let bk = breaker.nextBreak(); bk; bk = breaker.nextBreak()) {
+    if (bk.position < text.length && !/\s/.test(text[bk.position - 1])) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function breaksOnlyAtSpace(c: number): boolean {
@@ -1019,8 +1037,13 @@ function breaksOnlyAtSpace(c: number): boolean {
     );
   }
   // Latin-1 but the soft hyphen and the acute accent, which a break may
-  // precede; Latin Extended, the combining marks, Greek and Cyrillic
-  if (c >= 0xa0 && c < 0x530) return c !== 0xad && c !== 0xb4 && c !== 0x2c8;
+  // precede, as it may two of the tone letters; Latin Extended, the
+  // combining marks, Greek and Cyrillic
+  if (c >= 0xa0 && c < 0x530) {
+    return (
+      c !== 0xad && c !== 0xb4 && c !== 0x2c8 && c !== 0x2cc && c !== 0x2df
+    );
+  }
   // the curly quotes, and the line separator `text-wrap: pretty` makes of
   // a space
   return (c >= 0x2018 && c <= 0x201f) || c === 0x2028;
@@ -4409,8 +4432,7 @@ function breaksOwnWay(items: readonly Item[]): boolean {
       style.wordBreak === 'keep-all' ||
       style.lineBreak === 'loose' ||
       (style.lineBreak !== 'strict' && SMALL_KANA.test(item.run.text)) ||
-      DICTIONARY_LETTERS.test(item.run.text) ||
-      quotedEastAsian(item.run.text)
+      DICTIONARY_LETTERS.test(item.run.text)
     ) {
       return true;
     }
@@ -4569,7 +4591,6 @@ function layoutOwnBreaks(
     ) &&
     // a dictionary's words, which the engine finds none of
     !DICTIONARY_LETTERS.test(text) &&
-    !quotedEastAsian(text) &&
     !kanaMovesALine(fonts.layout(runs, base, options), breaks, width, text)
   ) {
     return null;
@@ -5831,6 +5852,7 @@ function finishLine(
     textEnd,
     atomics: open.atomics,
     ...(open.edges.length ? { edges: open.edges } : null),
+    ...(indent ? { indent } : null),
   };
   for (const placed of open.atomics) placed.y = y + alignAtomic(placed, line);
   // each atomic's place among the texts, which levelPieces may have split
@@ -9925,9 +9947,9 @@ function exactExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {
  * How far above the baseline an inline box's over edge is that
  * `text-box-edge` names, or below it its under edge: the face's ascent or
  * descent for `text`, the height of a capital or an x for `cap` and `ex`,
- * nothing for `alphabetic`, and an em box centred between the ascent and
- * the descent for the ideographic edges (CSS Inline 3, 3.3), which no face
- * here says. A face that gives no capital or x height has one synthesized
+ * the alphabetic baseline for `alphabetic`, and the ideographic edges the
+ * face's file names (`fileBaselines`), or an em box centred between the
+ * ascent and the descent where it names none (CSS Inline 3, 3.3). A face that gives no capital or x height has one synthesized
  * from its size.
  */
 export function edgeMetric(
@@ -9943,7 +9965,7 @@ export function edgeMetric(
     case 'text':
       return over ? face.ascent : face.descent;
     case 'alphabetic':
-      return 0;
+      return -(fileBaselinesOf(fonts, style).alphabetic ?? 0) * style.textSize;
     case 'cap':
     case 'ex': {
       const size = style.fontSize;
@@ -9965,6 +9987,15 @@ export function edgeMetric(
         : size * (kind === 'cap' ? 0.7 : 0.5);
     }
     default: {
+      const file = fileBaselinesOf(fonts, style);
+      // the ink's edge is the em box's where the file names only that
+      const at =
+        (kind === 'ideographic-ink'
+          ? over
+            ? file.ideographicInkOver
+            : file.ideographicInk
+          : undefined) ?? (over ? file.ideographicOver : file.ideographic);
+      if (at !== undefined) return (over ? at : -at) * style.textSize;
       const centre = (face.ascent - face.descent) / 2;
       const half = style.fontSize / 2;
       return over ? centre + half : half - centre;
@@ -15044,6 +15075,12 @@ export function blockIndents(
   const style = block.style;
   const raw = indentOf(style, width);
   if (!raw) return NO_INDENTS;
+  if (LETTER_INDENTED.has(block)) {
+    LETTER_INDENTED.delete(block);
+    const rest = blockIndents(block, width);
+    LETTER_INDENTED.add(block);
+    return { ...rest, first: 0 };
+  }
   const each = style.textIndentEachLine;
   const hanging = style.textIndentHanging;
   // an anonymous flex or grid item is a block container of its own, whose
@@ -15057,6 +15094,9 @@ export function blockIndents(
   const pick = (would: boolean): number => (would !== hanging ? raw : 0);
   return { first: pick(opens || each), forced: pick(each), soft: pick(false) };
 }
+
+/** The blocks whose first line's indent is taken by an initial letter. */
+export const LETTER_INDENTED = new WeakSet<Box>();
 
 const NO_INDENTS = { first: 0, forced: 0, soft: 0 };
 

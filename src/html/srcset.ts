@@ -40,7 +40,13 @@ import {
   tagOf,
 } from './dom.js';
 import { corsKeyed } from './url.js';
-import { mediaMatches, parseMediaQuery, splitSelectors } from './css/parse.js';
+import {
+  mediaMatches,
+  parseMediaQuery,
+  readIdent,
+  splitSelectors,
+} from './css/parse.js';
+import { closeBrackets } from './css/vars.js';
 import type { MediaCondition } from './css/parse.js';
 import { parseLength } from './css/values.js';
 
@@ -221,10 +227,20 @@ function candidateOf(url: string, descriptors: string[]): Candidate | null {
  */
 export function parseSizes(input: string): SizeEntry[] {
   const out: SizeEntry[] = [];
-  for (const entry of splitSelectors(input)) {
+  // a comment parts what is on either side of it, as a space does
+  const text = input.replace(/\/\*[^]*?(?:\*\/|$)/g, ' ');
+  for (const written of splitSelectors(text)) {
+    // as CSS's tokenizer reads it: a function the attribute ends in is
+    // closed there, and a unit may be written with escapes
+    const entry = closeBrackets(written);
     const at = lastComponent(entry);
     if (at < 0) continue;
     let length = entry.slice(at).trim();
+    const number = /^[-+]?(?:\d*\.)?\d+(?:e[-+]?\d+)?/i.exec(length)?.[0];
+    if (number && length.includes('\\')) {
+      const unit = readIdent(length, number.length);
+      if (unit.end === length.length) length = number + unit.value;
+    }
     const auto = /^auto$/i.test(length);
     if (auto) length = 'auto';
     else if (!isSourceSize(length)) continue;
