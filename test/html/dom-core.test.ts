@@ -347,6 +347,35 @@ test('what the parser puts in between two scripts is one batch of records to an 
   assert.deepEqual(out, ['BODY+P,BODY+SCRIPT,SCRIPT+#text']);
 });
 
+test('the parser writes on to the text just before it, whatever came between, and a style and a textarea are the texts straight in them', async () => {
+  // HTML 13.2.6.1, "insert a character"; WPT's
+  // parser-text-node-coalescing-and-mutations
+  const page = await scriptedPage(
+    `<div id="box">before<script>document.currentScript.remove();</script>after</div>
+     <p id="off">a<!-- c -->b</p>
+     <style id="st">#box { color: rgb(1, 2, </style><table><script>
+     document.getElementById('st').appendChild(document.querySelector('table'));</script>3); }</table>
+     <textarea id="ta">initial </textarea><script>
+     var i = document.createElement('i'); i.textContent = 'no';
+     document.getElementById('ta').append(i, 'more');
+     var box = document.getElementById('box');
+     console.log('out ' + JSON.stringify([box.childNodes.length, box.textContent,
+       document.getElementById('off').childNodes.length,
+       document.getElementById('st').sheet.cssRules.length, getComputedStyle(box).color,
+       document.getElementById('ta').value]));
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    1,
+    'beforeafter',
+    3,
+    1,
+    'rgb(1, 2, 3)',
+    'initial more',
+  ]);
+  page.result.unmount();
+});
+
 test('a textarea’s value has line feeds, and wrap=hard breaks what a form sends at its cols', async () => {
   // HTML 4.10.11; WPT forms/the-textarea-element/wrapping-transformation
   const out = await inPage(
@@ -912,6 +941,27 @@ test('a form a submit button sends tells each control that is not valid, and is 
   assert.deepEqual(out, [['a'], 1]);
 });
 
+test('a form a button submits tells a custom control that is not valid', async () => {
+  // WPT custom-elements/form-associated/ElementInternals-validation
+  const out = await inPage(`
+    customElements.define('x-f', class extends HTMLElement {
+      static formAssociated = true;
+      constructor() { super(); this.i = this.attachInternals(); }
+    });
+    const box = document.getElementById('box'), said = [];
+    box.innerHTML = '<form><input type="submit"><x-f tabindex="0"></x-f></form>';
+    const form = box.firstChild, el = form.lastChild;
+    el.addEventListener('invalid', () => said.push('invalid'));
+    form.addEventListener('submit', (e) => { e.preventDefault(); said.push('submit'); });
+    el.i.setValidity({ valueMissing: true }, 'Fill it in');
+    form.firstChild.click();
+    el.i.setValidity({});
+    form.firstChild.click();
+    return said;
+  `);
+  assert.deepEqual(out, ['invalid', 'submit']);
+});
+
 test('a custom element’s internals have ARIA, and its form value is submitted', async () => {
   const out = await inPage(
     `var C = class extends HTMLElement {
@@ -1333,6 +1383,23 @@ test('what a script writes into a frame’s document is in it as write returns, 
       'connected two',
     ],
   ]);
+  page.result.unmount();
+});
+
+test("a script of a frame's document a page writes is that document's currentScript while it runs", async () => {
+  const page = await scriptedPage(
+    `<iframe id="f"></iframe><script>
+     addEventListener('load', () => {
+       const doc = document.getElementById('f').contentDocument;
+       doc.open();
+       doc.write('<p id="p">a<script id="s">window.ran = document.currentScript && document.currentScript.id; document.currentScript.remove();<\\/script>b</p>');
+       const inner = doc.defaultView.ran, after = doc.currentScript;
+       doc.close();
+       console.log('out ' + JSON.stringify([inner, after, doc.getElementById('p').childNodes.length]));
+     });
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), ['s', null, 1]);
   page.result.unmount();
 });
 
@@ -2377,71 +2444,4 @@ test('getElementById finds an id whole and with its case, and getElementsByClass
     );
     page.result.unmount();
   }
-});
-
-test('the parser writes on to the text just before it, whatever came between, and a style and a textarea are the texts straight in them', async () => {
-  // HTML 13.2.6.1, "insert a character"; WPT's
-  // parser-text-node-coalescing-and-mutations
-  const page = await scriptedPage(
-    `<div id="box">before<script>document.currentScript.remove();</script>after</div>
-     <p id="off">a<!-- c -->b</p>
-     <style id="st">#box { color: rgb(1, 2, </style><table><script>
-     document.getElementById('st').appendChild(document.querySelector('table'));</script>3); }</table>
-     <textarea id="ta">initial </textarea><script>
-     var i = document.createElement('i'); i.textContent = 'no';
-     document.getElementById('ta').append(i, 'more');
-     var box = document.getElementById('box');
-     console.log('out ' + JSON.stringify([box.childNodes.length, box.textContent,
-       document.getElementById('off').childNodes.length,
-       document.getElementById('st').sheet.cssRules.length, getComputedStyle(box).color,
-       document.getElementById('ta').value]));
-     </script>`,
-  );
-  assert.deepEqual(JSON.parse(await page.until('out')), [
-    1,
-    'beforeafter',
-    3,
-    1,
-    'rgb(1, 2, 3)',
-    'initial more',
-  ]);
-  page.result.unmount();
-});
-
-test('a form a button submits tells a custom control that is not valid', async () => {
-  // WPT custom-elements/form-associated/ElementInternals-validation
-  const out = await inPage(`
-    customElements.define('x-f', class extends HTMLElement {
-      static formAssociated = true;
-      constructor() { super(); this.i = this.attachInternals(); }
-    });
-    const box = document.getElementById('box'), said = [];
-    box.innerHTML = '<form><input type="submit"><x-f tabindex="0"></x-f></form>';
-    const form = box.firstChild, el = form.lastChild;
-    el.addEventListener('invalid', () => said.push('invalid'));
-    form.addEventListener('submit', (e) => { e.preventDefault(); said.push('submit'); });
-    el.i.setValidity({ valueMissing: true }, 'Fill it in');
-    form.firstChild.click();
-    el.i.setValidity({});
-    form.firstChild.click();
-    return said;
-  `);
-  assert.deepEqual(out, ['invalid', 'submit']);
-});
-
-test("a script of a frame's document a page writes is that document's currentScript while it runs", async () => {
-  const page = await scriptedPage(
-    `<iframe id="f"></iframe><script>
-     addEventListener('load', () => {
-       const doc = document.getElementById('f').contentDocument;
-       doc.open();
-       doc.write('<p id="p">a<script id="s">window.ran = document.currentScript && document.currentScript.id; document.currentScript.remove();<\\/script>b</p>');
-       const inner = doc.defaultView.ran, after = doc.currentScript;
-       doc.close();
-       console.log('out ' + JSON.stringify([inner, after, doc.getElementById('p').childNodes.length]));
-     });
-     </script>`,
-  );
-  assert.deepEqual(JSON.parse(await page.until('out')), ['s', null, 1]);
-  page.result.unmount();
 });
