@@ -28583,10 +28583,13 @@ test('hidden reflects until-found, and every falsy value takes the attribute off
 test('an animation runs for its timing, then its promise resolves and its finish is told; a cancelled one rejects', async () => {
   // what it animates is not drawn, but a page that waits on it goes on:
   // the stand-in finished nothing, so a menu that hid a panel `onfinish`
-  // kept every panel it had left on screen
+  // kept every panel it had left on screen. The 40ms one and the two that
+  // are over at once are held to an order each: on a slow machine all three
+  // end by one frame, whose update settles `finished` before it tells the
+  // events owed (Web Animations 1, 4.4.19)
   const doc = await hosted(
     '<p id="out"></p><div id="b">b</div><script>' +
-      'var el = document.getElementById("b"), r = [];' +
+      'var el = document.getElementById("b"), r = [], over = [];' +
       'var a = el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 40 });' +
       'r.push(a.playState, typeof a.currentTime, a instanceof Animation,' +
       '  a.effect instanceof KeyframeEffect, a.effect.getComputedTiming().endTime,' +
@@ -28594,14 +28597,14 @@ test('an animation runs for its timing, then its promise resolves and its finish
       'a.finished.then(function (x) { r.push("finished:" + (x === a) + ":" + a.playState); });' +
       'a.onfinish = function (e) {' +
       '  r.push("finish:" + (e instanceof AnimationPlaybackEvent) + ":" + e.currentTime + ":" + el.getAnimations().length);' +
-      '  document.getElementById("out").textContent = r.join("|"); };' +
+      '  document.getElementById("out").textContent = r.concat(over).join("|"); };' +
       'var c = el.animate({ opacity: [0, 1] }, 1000);' +
-      'c.oncancel = function () { r.push("cancel:" + c.playState); };' +
-      'c.finished.catch(function (e) { r.push("rejected:" + e.name); });' +
+      'c.oncancel = function () { over.push("cancel:" + c.playState); };' +
+      'c.finished.catch(function (e) { over.push("rejected:" + e.name); });' +
       'c.cancel();' +
       // one with no duration finishes at once, and is told after the
       // script that made it set its handler
-      'el.animate({ opacity: [0, 1] }).onfinish = function () { r.push("zero"); };' +
+      'el.animate({ opacity: [0, 1] }).onfinish = function () { over.push("zero"); };' +
       '</script>',
   );
   const text = await settled(doc, 'out', (t) => t.includes('finish:'));
@@ -28615,11 +28618,11 @@ test('an animation runs for its timing, then its promise resolves and its finish
       '40',
       '1',
       '1',
+      'finished:true:finished',
+      'finish:true:40:0',
       'rejected:AbortError',
       'cancel:idle',
       'zero',
-      'finished:true:finished',
-      'finish:true:40:0',
     ].join('|'),
     doc.logs.join('\n'),
   );
