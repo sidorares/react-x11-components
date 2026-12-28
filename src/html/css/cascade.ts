@@ -28,7 +28,7 @@ import { parseMathNumberWith } from './calc.js';
 import { hasRandom, itemBase, randomBase, resolveRandoms } from './random.js';
 import type { AnyNode, Element } from 'domhandler';
 
-import { CONTROL_PSEUDOS } from '../control-state.js';
+import { CONTROL_PSEUDOS, TREE_PSEUDOS } from '../control-state.js';
 import { scrollButtonEnabled, scrollButtonFocus } from '../scroll-buttons.js';
 import {
   scrollMarkerFocus,
@@ -3213,6 +3213,28 @@ type Hoisted = string | ((el: Element) => boolean);
  * Only what is compiled changes: what reads a rule for what it reaches reads
  * it as written, and never sees `-rx-hoisted` or the `* > `.
  */
+const NO_WORD = /\[[^\]"'=]*~=\s*(?:""|'')\s*[is]?\s*\]/gi;
+
+/** A selector's hex escapes as css-what reads them: in lower case, one of no
+ *  character — NUL, a surrogate, past U+10FFFF — as U+FFFD, and what ends it
+ *  one space (CSS Syntax 3, 4.3.7). A NUL as written is U+FFFD too (3.3). */
+function plainEscapes(selector: string): string {
+  if (selector.includes('\0')) selector = selector.replace(/\0/g, '\ufffd');
+  if (!/[\\\x80-\xaf]/.test(selector)) return selector;
+  return selector.replace(
+    /\\(?:([\da-f]{1,6})(?:\r\n|[ \t\r\n\f])?|[^])|[\x80-\xaf]/gi,
+    (whole, hex?: string) => {
+      // a letter past ASCII css-what reads none of
+      if (whole.length === 1) return `\\${whole.charCodeAt(0).toString(16)} `;
+      if (!hex) return whole;
+      const code = parseInt(hex, 16);
+      const none =
+        code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff);
+      return `\\${none ? 'fffd' : code.toString(16)} `;
+    },
+  );
+}
+
 export function compileHoisted<Pseudos extends object>(
   selector: string,
   pseudos: Pseudos,
@@ -3221,7 +3243,12 @@ export function compileHoisted<Pseudos extends object>(
   xml = false,
 ): (el: Element) => boolean {
   const hoisted: Hoisted[] = [];
-  selector = headingBare(selector);
+  selector = plainEscapes(headingBare(selector));
+  // a word of no letters is in no list of words (Selectors 4, 6.1), where
+  // css-select finds it at the start of any
+  if (selector.includes('~=')) {
+    selector = selector.replace(NO_WORD, ':not(*)');
+  }
   const mixed =
     !xml && selector.includes('[') && MIXED_ATTRIBUTE.test(selector);
   let text =
@@ -17031,6 +17058,7 @@ function topThroughHosts(el: Element): AnyNode {
  *  the flow at the top of every page. */
 const PSEUDOS = {
   ...CONTROL_PSEUDOS,
+  ...TREE_PSEUDOS,
   ...HEADING_PSEUDOS,
   root: (el: Element) => {
     const parent = el.parent;
@@ -17089,16 +17117,6 @@ const PSEUDOS = {
       .join('');
     return value.split(CLASS_SPACE).includes(name);
   },
-  // no child but a comment, as every engine has it: css-select 7 takes an
-  // element of white space for an empty one, the Selectors 4 draft's
-  // reading, which none ships, and Acid3's test 38 asks the difference
-  empty: (el: Element) =>
-    el.children.every(
-      (k) =>
-        k.type === 'comment' ||
-        k.type === 'directive' ||
-        (k.type === 'text' && (k as unknown as { data: string }).data === ''),
-    ),
   // a custom element's to be that no definition has made one yet: a
   // page's scripts upgrade it (`isDefinedElement`)
   defined: (el: Element) => isDefinedElement(el),

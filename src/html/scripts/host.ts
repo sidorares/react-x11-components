@@ -413,7 +413,7 @@ import {
 } from '../css/syntax.js';
 import { propertyRuleText, readPropertyRule } from '../css/property-rule.js';
 import { focusableElement, isInert, isTabbable } from '../focus.js';
-import { CONTROL_PSEUDOS } from '../control-state.js';
+import { CONTROL_PSEUDOS, TREE_PSEUDOS } from '../control-state.js';
 import { serializeXml } from './xml.js';
 import { serializeHtml } from './serialize.js';
 import type { HtmlSerializer } from './serialize.js';
@@ -4603,8 +4603,8 @@ export function cssRulesOf(
  *  of the unrestricted type, which no ID selector is (CSS Syntax 3, 4.3.1;
  *  Selectors 4, 18), so a query of one throws, as css-select did not. The
  *  cascade's parser refuses one already. WPT's escaped-eof. */
-function numericHash(selector: string): boolean {
-  if (!selector.includes('#')) return false;
+function numericName(selector: string): boolean {
+  if (!/[#.]-?[\d.]/.test(selector)) return false;
   for (let i = 0; i < selector.length; i += 1) {
     const c = selector[i];
     if (c === '\\') i += 1;
@@ -4627,7 +4627,10 @@ function numericHash(selector: string): boolean {
           i += 1;
         } else i += 1;
       }
-    } else if (c === '#' && /^-?\d/.test(selector.slice(i + 1, i + 3))) {
+    } else if (
+      (c === '#' || c === '.') &&
+      /^(?:-?\d|\.)/.test(selector.slice(i + 1, i + 3))
+    ) {
       return true;
     }
   }
@@ -4735,7 +4738,30 @@ interface Mutation {
   previous: AnyNode | null;
   next: AnyNode | null;
   attributeName: string | null;
+  attributeNamespace?: string | null;
   oldValue: string | null;
+}
+
+/** The names a drawing's elements have that HTML's have not, which the
+ *  facade takes for a drawing's where nothing says otherwise: one a page
+ *  made with `createElement` is HTML's. */
+const DRAWN_NAMES = new Set(
+  'svg g path circle ellipse rect line polyline polygon text tspan use defs symbol stop mask pattern image lineargradient radialgradient clippath foreignobject'.split(
+    ' ',
+  ),
+);
+
+/** The name and the namespace a record says of an attribute (DOM 4.3.4),
+ *  which the tree keeps under its qualified name. */
+function attributeNamed(
+  el: Element,
+  key: string,
+): { attributeName: string; attributeNamespace: string | null } {
+  const ns = attributeNamespaceOf(el, key);
+  return {
+    attributeName: ns ? key.slice(key.indexOf(':') + 1) : key,
+    attributeNamespace: ns,
+  };
 }
 
 /** What `observe()` asked to see (DOM 4.3.1), its defaults filled in. */
@@ -5983,7 +6009,11 @@ export class DomHost {
       const ns =
         node.namespace ??
         foreignNamespace(node) ??
-        (node.parent && !node.name.includes(':') ? XHTML_NS : undefined);
+        ((node.parent ||
+          (DRAWN_NAMES.has(node.name) && MADE_AS_HTML.has(node))) &&
+        !node.name.includes(':')
+          ? XHTML_NS
+          : undefined);
       return ns === undefined
         ? `1|${node.name}`
         : `1|${node.name}\u0000${ns || '~'}`;
@@ -11364,11 +11394,11 @@ export class DomHost {
       'setText',
       function (op, a, b, c, d) {
         const node = this._node(a);
-        if (node instanceof ProcessingInstruction) {
-          node.data = text(b);
-          return null;
-        }
-        if (node instanceof Text || node instanceof Comment) {
+        if (
+          node instanceof Text ||
+          node instanceof Comment ||
+          node instanceof ProcessingInstruction
+        ) {
           this._replaceData(node, 0, node.data.length, text(b));
           return null;
         }
@@ -11553,7 +11583,11 @@ export class DomHost {
       'replaceData',
       function (op, a, b, c, d) {
         const node = this._node(a);
-        if (!(node instanceof Text || node instanceof Comment)) {
+        if (!(
+          node instanceof Text ||
+          node instanceof Comment ||
+          (node instanceof ProcessingInstruction && !isDoctype(node))
+        )) {
           throw new DomError('InvalidNodeTypeError', 'Not character data.');
         }
         this._replaceData(node, Number(b), Number(c), text(d));
@@ -12205,6 +12239,7 @@ export class DomHost {
             previous: null,
             next: null,
             attributeName: local,
+            attributeNamespace: ns,
             oldValue,
           });
         }
@@ -12243,6 +12278,7 @@ export class DomHost {
             previous: null,
             next: null,
             attributeName: local,
+            attributeNamespace: ns,
             oldValue: gone.value,
           });
         }
@@ -12309,10 +12345,21 @@ export class DomHost {
         }
         if (name in el.attribs) {
           const oldValue = el.attribs[name];
+          // one of another namespace after it keeps its place
+          const after = EXTRA_ATTRIBUTES.get(el)?.filter(
+            (x) => x.after === name,
+          );
+          if (after?.length) {
+            const keys = Object.keys(el.attribs);
+            const before = keys[keys.indexOf(name) - 1] ?? null;
+            for (const x of after) x.after = before;
+          }
           delete el.attribs[name];
-          ATTRIBUTE_SPACES.get(el)?.delete(name);
           if (name === 'disabled' && el.name === 'link') enableLink(el);
           this._changed(el, 'attributes', name, oldValue);
+          // after its record, which says the namespace it was in; one a
+          // callback set again since has its own
+          if (!(name in el.attribs)) ATTRIBUTE_SPACES.get(el)?.delete(name);
           if (name === 'loading') this._lazyLoadingChanged(el);
           // a frame that loses its `srcdoc` goes to its `src`, and one that
           // loses its `src` to `about:blank`
@@ -13677,10 +13724,16 @@ export class DomHost {
     [
       'parseXml',
       function (op, a, b, c, d) {
-        const xml = xmlTree(text(a));
+        // a page's string (DOMParser's), whose lone surrogates are U+FFFD,
+        // or a response's, decoded
+        const strict = text(c) === 'strict';
+        const xml = xmlTree(
+          strict ? text(a) : text(a).replace(/\p{Surrogate}/gu, '\ufffd'),
+          strict,
+        );
         // an `XMLHttpRequest`'s document is none at all where the markup is
         // not well-formed (XHR 3.6.9, "document response")
-        if (!xml.wellFormed && text(c) === 'strict') return null;
+        if (!xml.wellFormed && strict) return null;
         const kids = xml.wellFormed ? xml.kids : [parserError()];
         const doc = new Document(kids);
         for (const kid of kids) kid.parent = doc;
@@ -15853,15 +15906,17 @@ export class DomHost {
       'newDocument',
       function (op, a, b, c, d) {
         // its `<title>` the text given, where one was
-        const title =
-          a === null || a === undefined
-            ? ''
-            : `<title>${DomUtils.getOuterHTML(new Text(text(a)))}</title>`;
-        return this.idOf(
-          this._documentOf(
-            `<!doctype html><html><head>${title}</head><body></body></html>`,
-          ),
+        const titled = a !== null && a !== undefined;
+        const doc = this._documentOf(
+          `<!doctype html><html><head>${titled ? '<title></title>' : ''}</head><body></body></html>`,
         );
+        // a text of its own, an empty one too, which no parser reads (DOM
+        // 4.5.1): a carriage return in it stays one
+        if (titled) {
+          const title = DomUtils.findOne((el) => el.name === 'title', [doc]);
+          if (title) DomUtils.appendChild(title, new Text(text(a)));
+        }
+        return this.idOf(doc);
       },
     ],
     [
@@ -19987,6 +20042,7 @@ export class DomHost {
             this.idOf(r.next),
             r.attributeName,
             r.oldValue,
+            r.attributeNamespace,
           ]),
         );
       },
@@ -21338,7 +21394,9 @@ export class DomHost {
         removed: [],
         previous: null,
         next: null,
-        attributeName: name,
+        ...(type === 'attributes' && target instanceof Element
+          ? attributeNamed(target, name!)
+          : { attributeName: name }),
         oldValue,
       });
     }
@@ -22103,6 +22161,13 @@ export class DomHost {
       ...CONTROL_PSEUDOS,
       ...NAMESPACE_PSEUDOS,
       ...HEADING_PSEUDOS,
+      ...TREE_PSEUDOS,
+      // a document's element, and none at the top of a fragment, a shadow
+      // tree or a tree of its own
+      root: (el) =>
+        !!el.parent &&
+        this._isDocument(el.parent) &&
+        !(el.parent instanceof ShadowRoot),
       defined: (el) => isDefinedElement(el),
       // a form-associated custom element, a form's listed element (HTML
       // 4.10.2), which the facade asks a form's controls for by this
@@ -22291,8 +22356,11 @@ export class DomHost {
     if (TAKES_AN_IDENT.test(selector) && !selectorList(selector)) {
       throw new Error('a pseudo-class given what it does not take');
     }
+    if (!selector.trim()) throw new Error('an empty selector');
     if (!anPlusBValid(selector)) throw new Error('no An+B');
-    if (numericHash(selector)) throw new Error('a hash that is no identifier');
+    if (numericName(selector)) {
+      throw new Error('an id or a class that is no identifier');
+    }
     // no namespace is declared for a query, so a prefix makes it none
     const namespaced = qualifiedSelector(selector);
     if (namespaced === null) throw new Error('an undeclared namespace prefix');
@@ -23413,7 +23481,14 @@ export class DomHost {
     if (record.type === 'attributes') {
       if (!options.attributes) return;
       const filter = options.attributeFilter;
-      if (filter && !filter.includes(record.attributeName!)) return;
+      // a filter is of names in no namespace (DOM 4.3, "queue a mutation
+      // record")
+      if (
+        filter &&
+        (record.attributeNamespace || !filter.includes(record.attributeName!))
+      ) {
+        return;
+      }
     } else if (record.type === 'characterData') {
       if (!options.characterData) return;
     } else if (!options.childList) return;
@@ -28676,7 +28751,7 @@ export class DomHost {
     const declared = [...scope]
       .map(([name, value]) => ` ${name}="${escapeAttribute(value)}"`)
       .join('');
-    const read = xmlTree(`<fragment${declared}>${markup}</fragment>`);
+    const read = xmlTree(`<fragment${declared}>${markup}</fragment>`, false);
     const held = read.kids.find((k): k is Element => k instanceof Element);
     if (!read.wellFormed || !held) {
       throw new DomError('SyntaxError', 'The markup is not well-formed XML.');

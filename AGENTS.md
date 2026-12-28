@@ -8060,6 +8060,14 @@ closes a way out a DOM binding opens by accident:
   has taken it (`TRAILING_PSEUDO_ELEMENT`). **Anything new css-select
   takes that a sheet refuses joins `TAKES_AN_IDENT`**: it is asked once a
   selector, since a query is kept.
+  **An interface of the DOM is shaped by `idlAttributes` and
+  `idlOperations`**, right after its class: its members enumerable, brand
+  checked and held to their count of arguments. `Node`'s commonest calls are
+  not, since each asks the host of its node, and throws there for what is
+  none: `idlOperations`' `only` names the few that ask nothing.
+  **An interface HTML or DOM exposes to a window alone joins `WINDOW_ONLY`**,
+  or every worker has it, and a script that asks for one takes a worker for a
+  page.
 - **A document's mode is its parser's** (`isQuirksDocument`, HTML
   13.2.6.4.1): a document with no doctype, or an old one, is in quirks mode,
   which `compatMode` says and which makes the body, not the root, the
