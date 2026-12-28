@@ -1518,9 +1518,11 @@ test("nowrap, a clearing br, an image aligned in its line, and a rule's own attr
   assert.strictEqual(box('n').lines?.length, 1, 'one line, and no wrap');
   const f = box('f');
   assert.ok(box('after').y >= f.y + f.height, 'below the float');
+  // the image's middle on the baseline, which CSS has no keyword for and
+  // Chromium reads back so (HTML 15.4.3)
   assert.strictEqual(
     el.computedStyle(findById(el.document, 'm')!)?.['vertical-align'],
-    'middle',
+    '-webkit-baseline-middle',
   );
   const h = box('h');
   assert.strictEqual(h.x, 99, 'centred, as a browser centres a rule');
