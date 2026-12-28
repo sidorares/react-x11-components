@@ -1949,6 +1949,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     canvasLayer: props.canvasLayer,
     framed: props._framed,
     canvasFallback: !!(sandbox & SB_SCRIPTS),
+    canvasContent: props._canvasContent,
     domRevision,
     animate,
     reducedMotion,
@@ -2305,6 +2306,9 @@ export function makeHtmlHandle(
     videoSized: (element: Element, width: number, height: number) =>
       nodeRef.current?.videoSized(element, width, height),
     geometryKey: () => nodeRef.current?.geometryKey() ?? '',
+    snapshotCanvases: () => nodeRef.current?.snapshotCanvases(),
+    takeCanvasPictures: () => nodeRef.current?.takeCanvasPictures() ?? [],
+    canvasPictures: () => nodeRef.current?.canvasPictures() ?? null,
     customPropertyNames: (element: Element, pseudo: string | null) =>
       nodeRef.current?.customPropertyNames(element, pseudo) ?? [],
     geometryOwed: () => nodeRef.current?.geometryOwed() ?? false,

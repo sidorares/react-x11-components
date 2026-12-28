@@ -8826,7 +8826,11 @@ closes a way out a DOM binding opens by accident:
   location taken while linked is out of reach once the frame sets
   `document.domain`; the frame's realm takes the proxy as its location for
   its members' brand check (`__aliasLocation`), since a proxy cannot stand a
-  wrapper in for a method its target holds non-configurable. Its `replace()` is
+  wrapper in for a method its target holds non-configurable. So is the location of
+  a window reached by its number, a frame beside this one behind a parent of
+  another origin (`locationWhile`): **a window that hands out another realm's
+  global hands out its location through `locationWhile`**, or one held from
+  before `document.domain` parted the two goes on answering. Its `replace()` is
   told to the host as a replace (`acrossOnly`'s `go(url, true)`), through
   `frameNavigate`, `windowGo`, `navigateParent` and `navigateTop`
   alike: the realm that asks plans nothing in the history of the window it
@@ -14483,6 +14487,23 @@ one a later layer can reach stays the document's and stays pinned; a box
 fixed after it is a layer over it, and both go up. And **a few at most,
 none larger than the viewport** (`MAX_FIXED_PARTS`): each is a raster, and
 a fixed backdrop the size of the window is better drawn as it was.
+
+**A picture of a canvas's content is a page's to read, so what a page may not
+read is never in it** (HTML in canvas, `src/html/canvas-content.ts`,
+docs/prd-html-in-canvas.md). What a `<canvas content="drawable">` holds is laid
+out in an area of no opacity under the canvas's box (`CANVAS_AREAS`), and each
+`drawable` in it painted alone by `paintCapture`. Three things are load-bearing.
+**What reaches such a paint is the options it is handed**, and `READING` has an
+entry for every one of `PaintOptions`: an option added there does not compile
+until it says whether a page may read it, and `guarded` is for what the caller
+has asked the origin of (`_readableFor`). **Its colours are a browser's and not
+the palette's, inherited ones too** (`ComputedStyle.webColors`, `_webParent`), so
+anything new the cascade reads of the palette asks `_lookFor` or `_colorsFor`
+with the style, and anything kept by a style's values keys on `webColors`, as
+`_computedCustom` does. And **a new thing the document can draw that a page may
+not know gets a row in `test/html/canvas-privacy.test.ts`**, which draws one page
+with every secret in it and with each taken out and wants the same bytes. It is
+off (`_canvasContent`) until a page has all of it.
 
 **`:visited` is painted, and nothing a page can read knows of it**
 (`css/visited.ts`, Selectors 4, 8.2), as every browser keeps a reader's

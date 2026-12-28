@@ -759,6 +759,13 @@ export interface HtmlScripts {
    */
   crossOriginIsolation?: 'concrete';
   /**
+   * Whether a page's scripts may draw what a `<canvas content="drawable">`
+   * holds into it (HTML in canvas). Not finished, and off: a page finds none
+   * of it.
+   * @internal
+   */
+  htmlInCanvas?: boolean;
+  /**
    * What a page's `WebTransport` sessions are carried over: a session's
    * QUIC connection and HTTP/3 CONNECT, its datagrams and its streams'
    * bytes (`HtmlWebTransport`). Default: none, and every session fails,
@@ -1072,6 +1079,9 @@ export interface InternalHtmlProps extends HtmlProps {
    *  link opens, a download, `autofocus` — and that what it loads is asked for
    *  as of no origin. */
   _sandbox?: number;
+  /** Whether a canvas's content is laid out for a script to draw (HTML in
+   *  canvas). Off until a script has all of it to draw with. */
+  _canvasContent?: boolean;
   /** No engine has the document's links, scripts off: where they would open
    *  a window or save a file, `<Html>` holds them to `_sandbox` itself. */
   _linksAlone?: boolean;
@@ -1236,6 +1246,7 @@ export function useScriptedHtml(
     language: config.language ?? runtimeLanguage(),
     globalPrivacyControl: config.globalPrivacyControl === true,
     crossOriginIsolation: config.crossOriginIsolation,
+    htmlInCanvas: config.htmlInCanvas === true,
     get charset() {
       return latest.current.props.charset;
     },
@@ -1700,6 +1711,7 @@ export function useScriptedHtml(
     earlyHints: config.earlyHints ?? props.earlyHints,
     ...(refused && { source: '' }),
     _sandbox: sandbox,
+    _canvasContent: config.htmlInCanvas === true,
     scripting: scripts.scripting,
     onResource,
     onDocument,

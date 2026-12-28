@@ -58,10 +58,18 @@ import {
   modalBlockerOf,
   topLayerOf,
   classOf,
+  drawableCanvasOf,
+  isDrawable,
   BASE_SELECTS,
   isBaseDropDown,
   isPickerOpen,
 } from './dom.js';
+import {
+  readableOptions,
+  samePicture,
+  TAINTED_CANVAS,
+} from './canvas-content.js';
+import type { CanvasPicture } from './canvas-content.js';
 import type { Videos } from './videos.js';
 import {
   displayKey,
@@ -227,7 +235,7 @@ import type { FieldSelection, SubmittedEntry } from './form.js';
 import type { HtmlDownloadRequest } from './download.js';
 import type { HtmlDrop } from './drag.js';
 import type { HtmlFile } from './files.js';
-import { fadeColor, rgbaOf } from './css/color.js';
+import { browserSystemColor, fadeColor, rgbaOf } from './css/color.js';
 import {
   alphaOf,
   colorFieldsOf,
@@ -407,6 +415,7 @@ import {
   tailFrom,
   containerBoxes,
   drawnControl,
+  CANVAS_AREAS,
   CONTENT_IMAGES,
   CLEARED_FROM,
   COLUMN_LINES,
@@ -1145,6 +1154,9 @@ export interface HtmlViewProps {
   ) => { readonly live: boolean; readonly root: Element | null } | null;
   /** Whether a `<canvas>` is its fallback content (`BuildOptions`). */
   canvasFallback?: boolean;
+  /** Whether a `<canvas content="drawable">` lays its children out for a
+   *  script to draw (`snapshotCanvases`), where scripts run. */
+  canvasContent?: boolean;
   /** The parsed document, once per parse — the DOM handle. */
   onDocument?: (document: Document) => void;
   /** Bumped by the component to force a re-read of a mutated DOM. */
@@ -6327,6 +6339,7 @@ export class HtmlViewNode extends Node {
    * lifted box's hole claims no damage.
    */
   private _imagePainted(painters?: ReadonlySet<Element> | null): void {
+    this._picturesMoved();
     if (painters && this._paintedFor(painters)) return;
     this._sprites?.clear();
     this._filtered?.staleAll();
@@ -6964,6 +6977,7 @@ export class HtmlViewNode extends Node {
     this._cascade.displaySource = props.foldingScreen ?? null;
     const scripting = props.scripting ?? false;
     this._cascade.scripting = scripting;
+    this._cascade.canvasContent = scripting && !!props.canvasContent;
     this._cascade.styleGate = scripting
       ? styleGateOf(this._source.document)
       : null;
@@ -8853,6 +8867,7 @@ export class HtmlViewNode extends Node {
             this._props().frameElement?.name ?? '',
           ),
           canvasFallback: this._props().canvasFallback,
+          canvasContent: this._cascade!.canvasContent,
           sizePending: (el) => this._sizePending(el),
           urlSize: (url, style) =>
             this._resources.imageSize(url, !!style && storedAsWritten(style)),
@@ -14069,10 +14084,15 @@ export class HtmlViewNode extends Node {
    *  units with its name's styler, and over them the text the URL's text
    *  directives found, in `::target-text` (CSS Pseudo 4, 3.5); none where
    *  no rule styles any. */
-  private _litRanges(): PaintOptions['highlights'] {
+  private _litRanges(
+    /** Only what the page lit: not what its fragment directive named. */
+    page = false,
+  ): PaintOptions['highlights'] {
     const tree = this._tree;
     const styler = tree?.highlightStyler;
-    const targets = this._targetText?.ranges.filter((r) => r !== null);
+    const targets = page
+      ? undefined
+      : this._targetText?.ranges.filter((r) => r !== null);
     if (
       (!this._highlights.length && !targets?.length) ||
       !styler ||
@@ -14151,7 +14171,10 @@ export class HtmlViewNode extends Node {
    * and nothing selected or no replaced element, and kept until any of them
    * change.
    */
-  private _litReplaced(): ReadonlyMap<Box, readonly string[]> | undefined {
+  private _litReplaced(
+    /** What the selection is lit in where no rule says. */
+    colour = this.selectionColor ?? this._surfaceColor,
+  ): ReadonlyMap<Box, readonly string[]> | undefined {
     const tree = this._tree;
     const styler = tree?.highlightStyler;
     if (!tree || !this._cascade) return undefined;
@@ -14162,7 +14185,6 @@ export class HtmlViewNode extends Node {
       return undefined;
     }
     const generation = this._cascade.highlightGeneration;
-    const colour = this.selectionColor ?? this._surfaceColor;
     const selected = points ? `${this._rangeKey()}/${colour ?? ''}` : '';
     const kept = this._replacedLit;
     if (
@@ -22201,6 +22223,7 @@ export class HtmlViewNode extends Node {
    * build painted everything, and noted what drew the image then.
    */
   private readonly _gifFrame = (): void => {
+    this._picturesMoved();
     this._gifTimer = null;
     this._gifAt = Infinity;
     if (this.destroyed) return;
@@ -23564,6 +23587,7 @@ export class HtmlViewNode extends Node {
     // (`canvasChanged`): a part of the document is made again in it, and
     // anything else is all of it
     if (!this._canvasClaiming) {
+      this._pictureClaims += 1;
       const dirty = this._retained.dirty;
       if (
         damage &&
@@ -29178,6 +29202,10 @@ export class HtmlViewNode extends Node {
     if (!tree) return;
     const box = this._firstBoxesOf(tree).get(element);
     if (!box || box.replaced !== 'frame') return;
+    // one in another's content is in the picture of it
+    if (this._cascade?.canvasContent && drawableCanvasOf(element)) {
+      this._picturesMoved();
+    }
     // the repaint of the one canvas that what is over it is kept for
     // changes nothing over it; the largest canvas that changes is that one
     const kept = this._retainBox;
@@ -31359,6 +31387,293 @@ export class HtmlViewNode extends Node {
       },
       selection: null,
       captured: others,
+    });
+  }
+
+  /** The pictures a script may draw (`snapshotCanvases`), by element, and
+   *  those of them its page has yet to be handed. */
+  private _elementPictures = new Map<Element, CanvasPicture>();
+  private _elementPicturesNew = new Set<Element>();
+  /** The geometry the last pictures were of, and the reads on their way. */
+  private _elementPicturesOf = '';
+  private _canvasReads = new Map<Element, number>();
+  private _canvasReadSerial = 0;
+
+  /**
+   * Take a picture of every element a script may draw into the canvas it is
+   * in, as the document has it now (HTML in canvas): the step of the
+   * rendering update before the `paint` events. Painted with nothing a page
+   * may not read (`readableOptions`), and kept where it draws otherwise than
+   * the last. On a backend whose surfaces are read a round trip later the
+   * picture comes later, and `onPaint` is told, which brings the page a
+   * frame.
+   */
+  snapshotCanvases(): void {
+    this._prepare(this._width);
+    const tree = this._tree;
+    if (!tree || !this._cascade?.canvasContent) return;
+    const key = this._picturesKey();
+    if (key === this._elementPicturesOf) return;
+    this._elementPicturesOf = key;
+    const shown = new Set<Element>();
+    for (const canvas of tree.embedded) {
+      const area = canvas.children.find((b) => CANVAS_AREAS.has(b));
+      if (!area || !canvas.el) continue;
+      const walk = (box: Box): void => {
+        for (const child of box.children) {
+          // one in the top layer is shown over the page, and is in no canvas
+          if (child.topLayer) continue;
+          // a canvas in it has pictures of its own
+          if (CANVAS_AREAS.has(child)) continue;
+          const el = child.el;
+          if (
+            el &&
+            !shown.has(el) &&
+            el.attribs.drawable !== undefined &&
+            isDrawable(el)
+          ) {
+            shown.add(el);
+            this._pictureFor(tree, canvas, child);
+          }
+          walk(child);
+        }
+      };
+      walk(area);
+    }
+    for (const el of [...this._elementPictures.keys()]) {
+      if (shown.has(el)) continue;
+      this._elementPictures.delete(el);
+      this._canvasReads.delete(el);
+      this._elementPicturesNew.add(el);
+    }
+  }
+
+  /** The pictures that came since the page was last handed any, each null
+   *  where an element has none any more. */
+  takeCanvasPictures(): [Element, CanvasPicture | null][] {
+    const out = [...this._elementPicturesNew].map(
+      (el): [Element, CanvasPicture | null] => [
+        el,
+        this._elementPictures.get(el) ?? null,
+      ],
+    );
+    this._elementPicturesNew.clear();
+    return out;
+  }
+
+  /** Whether a picture is on its way, or has come and waits for a frame,
+   *  and whether the document has moved since they were taken; null where no
+   *  canvas has content to draw. */
+  canvasPictures(): {
+    reading: boolean;
+    waiting: boolean;
+    moved: boolean;
+  } | null {
+    const some =
+      this._elementPictures.size > 0 ||
+      this._elementPicturesNew.size > 0 ||
+      (!!this._cascade?.canvasContent &&
+        !!this._tree?.embedded.some((canvas) =>
+          canvas.children.some((box) => CANVAS_AREAS.has(box)),
+        ));
+    if (!some) return null;
+    return {
+      reading: this._canvasReads.size > 0 || !!this._pictureFilters?.busy,
+      waiting: this._elementPicturesNew.size > 0,
+      moved:
+        this._stale !== Stale.Nothing ||
+        this._picturesKey() !== this._elementPicturesOf,
+    };
+  }
+
+  /** Moved by every claim for a repaint but a canvas's own, and by what
+   *  changes a picture and claims nothing a window shows. */
+  private _pictureClaims = 0;
+  private _picturesKey(): string {
+    return `${this.geometryKey()} ${this._pictureClaims}`;
+  }
+  /** What some element a script may draw is drawn with has come, or moved
+   *  on: an image, a frame of one, a filter's pixels. No paint of the
+   *  window need follow, so the page is told of it here. */
+  private _picturesMoved(): void {
+    this._pictureClaims += 1;
+    if (!this._elementPictures.size && !this._pictureFilters) return;
+    if (this._picturesTold) return;
+    this._picturesTold = true;
+    void Promise.resolve().then(() => {
+      this._picturesTold = false;
+      if (!this.destroyed) this._props().onPaint?.();
+    });
+  }
+  private _picturesTold = false;
+  /** The filters of these pictures, where they are run over pixels read
+   *  back: apart from the window's, whose reads are of other paints. */
+  private _pictureFilters: FilterStore | null = null;
+
+  private _pictureFor(tree: BoxTree, canvas: Box, box: Box): void {
+    const el = box.el!;
+    const own = this._borderRect(box);
+    const inline = box.kind === 'inline';
+    const x0 = Math.floor(inline ? own.x : Math.min(box.boundsX, own.x));
+    const y0 = Math.floor(inline ? own.y : Math.min(box.boundsY, own.y));
+    const x1 = Math.ceil(
+      inline
+        ? own.x + own.width
+        : Math.max(box.boundsX + box.boundsWidth, own.x + own.width),
+    );
+    const y1 = Math.ceil(
+      inline
+        ? own.y + own.height
+        : Math.max(box.boundsY + box.boundsHeight, own.y + own.height),
+    );
+    const w = x1 - x0;
+    const height = y1 - y0;
+    const serial = (this._canvasReadSerial += 1);
+    const of = {
+      canvas: canvas.el!,
+      element: el,
+      width: own.width / this._scale,
+      height: own.height / this._scale,
+      left: (x0 - own.x) / this._scale,
+      top: (y0 - own.y) / this._scale,
+      density: this._scale,
+    };
+    const land = (data: Uint8ClampedArray | Uint8Array | null): void => {
+      const later = this._canvasReads.get(el) === serial;
+      if (later) this._canvasReads.delete(el);
+      // of no area, it is drawn as nothing: a picture all the same
+      const picture: CanvasPicture = {
+        ...of,
+        pixelWidth: data ? w : 0,
+        pixelHeight: data ? height : 0,
+        data: data ?? new Uint8Array(0),
+      };
+      const was = this._elementPictures.get(el);
+      if (was && samePicture(was, picture)) return;
+      this._elementPictures.set(el, picture);
+      this._elementPicturesNew.add(el);
+      if (later) this._props().onPaint?.();
+    };
+    if (!(w > 0 && height > 0) || w * height > CAPTURE_LIMIT) {
+      land(null);
+      return;
+    }
+    const surface = this._surface(w, height);
+    const ctx = surface?.getContext('2d') as
+      | (PaintContext & {
+          readPixels?(x: number, y: number, w: number, h: number): RasterPixels;
+          getImageData?(
+            x: number,
+            y: number,
+            w: number,
+            h: number,
+          ): Promise<RasterPixels> | RasterPixels;
+          destroy?(): void;
+        })
+      | null
+      | undefined;
+    if (!surface || !ctx) return;
+    paintCapture(ctx, tree, box, this._readableFor(-x0, -y0, w, height));
+    // a filter of it is run over pixels on their way: it is painted again
+    // once they are here, and what it draws without them is no picture
+    if (this._pictureFilters?.busy) {
+      ctx.destroy?.();
+      surface.destroy?.();
+      return;
+    }
+    let answer: Promise<RasterPixels> | RasterPixels | undefined;
+    try {
+      // at once on a native backend, where `readPixels` is straight RGBA:
+      // ntk's of that name is the server's own layout, a round trip later
+      answer =
+        (this.app as { nativeBezels?: unknown } | null)?.nativeBezels &&
+        ctx.readPixels
+          ? ctx.readPixels(0, 0, w, height)
+          : ctx.getImageData?.(0, 0, w, height);
+    } finally {
+      ctx.destroy?.();
+    }
+    if (
+      answer &&
+      typeof (answer as Promise<RasterPixels>).then === 'function'
+    ) {
+      this._canvasReads.set(el, serial);
+      const done = (pixels: RasterPixels | null): void => {
+        surface.destroy?.();
+        // one painted again since is that one's to land
+        if (this.destroyed || this._canvasReads.get(el) !== serial) return;
+        if (pixels) land(pixels.data as Uint8ClampedArray);
+        else this._canvasReads.delete(el);
+      };
+      (answer as Promise<RasterPixels>).then(done, () => done(null));
+    } else {
+      surface.destroy?.();
+      if (answer) land((answer as RasterPixels).data as Uint8ClampedArray);
+    }
+  }
+
+  /** What a picture a page can read is painted with: see
+   *  `canvas-content.ts`. */
+  private _readableFor(
+    originX: number,
+    originY: number,
+    width: number,
+    height: number,
+  ): PaintOptions {
+    const range = this.selectionRange;
+    const options = this._paintOptions(
+      range && range.start !== range.end ? range : null,
+      null,
+    );
+    // as `drawImage` has it (`DomHost`'s `pixels`): one nothing says the
+    // origin of is another's
+    const readable = (url: string | null | undefined): boolean =>
+      !!url &&
+      this._resources.response(url) !== null &&
+      this._resources.readable(url);
+    // the selection in a browser's colour, not the palette's
+    const selectionColor = browserSystemColor(
+      'highlight',
+      this._cascade!.look.colorScheme,
+    );
+    const lit = this._replacedLit;
+    const litReplaced = this._litReplaced(selectionColor);
+    this._replacedLit = lit;
+    return readableOptions(options, {
+      selectionColor,
+      litReplaced,
+      originX,
+      originY,
+      damage: { x: 0, y: 0, width, height },
+      viewport: { x: 0, y: 0, width, height },
+      selection: options.selection,
+      highlights: this._litRanges(true),
+      filters: (this._pictureFilters ??= new FilterStore(
+        this.app,
+        () => this._picturesMoved(),
+        undefined,
+        undefined,
+        animationClock,
+      )).painting(),
+      imageFor: (box) => {
+        // a canvas's picture is what its page's scripts drew, which holds no
+        // pixel they could not read (`DomHost._imageClean`). A frame's
+        // document is not drawn yet
+        if (box.replaced === 'frame') {
+          return box.el &&
+            tagOf(box.el) === 'canvas' &&
+            !(TAINTED_CANVAS in box.el)
+            ? options.imageFor(box)
+            : null;
+        }
+        // of a video its poster and no frame, whatever is playing in it
+        if (box.el && this._streamPictures.has(box.el)) return null;
+        const url =
+          CONTENT_IMAGES.get(box) ?? (box.el ? this._imageUrl(box.el) : null);
+        return readable(url) ? options.imageFor(box) : null;
+      },
+      backgroundImageFor: (url, box) =>
+        readable(url) ? (options.backgroundImageFor?.(url, box) ?? null) : null,
     });
   }
 

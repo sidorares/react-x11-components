@@ -141,7 +141,10 @@ import {
   isElement,
   animateClass,
   classOf,
+  drawableCanvasOf,
 } from '../dom.js';
+import { TAINTED_CANVAS } from '../canvas-content.js';
+import type { CanvasPicture } from '../canvas-content.js';
 import type { AdoptedSheet, ParsedReplace, ParserCustom } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
 import { IdbEngine, packStrings } from './idb-engine.js';
@@ -1752,6 +1755,15 @@ export interface HandleInternals {
   /** What the boxes were laid out and scrolled as, as a key that moves
    *  wherever a measurement of them may (`HtmlViewNode.geometryKey`). */
   geometryKey(): string;
+  /** The pictures a script may draw of a canvas's content, taken anew,
+   *  handed over, and where they stand (`HtmlViewNode.snapshotCanvases`). */
+  snapshotCanvases?(): void;
+  takeCanvasPictures?(): [Element, CanvasPicture | null][];
+  canvasPictures?(): {
+    reading: boolean;
+    waiting: boolean;
+    moved: boolean;
+  } | null;
   /** Whether a change waits to be laid out, asked with nothing moved,
    *  where `geometryKey` would make the key new (`renderingMoved`). */
   geometryOwed?(): boolean;
@@ -1944,6 +1956,8 @@ export interface HostSeams {
   /** `'concrete'` where the host holds its process to be one that may give a
    *  page the cross-origin isolated capability (`HtmlScripts`). */
   crossOriginIsolation?: 'concrete';
+  /** Whether a page may draw a canvas's content into it (`HtmlScripts`). */
+  htmlInCanvas?: boolean;
   /** A worker's: the cross-origin isolation mode of its agent cluster, and
    *  the cluster's key (HTML 7.1.2.1), which are not a group's to say, and
    *  whether it is one that is never given the capability, a dedicated
@@ -8726,6 +8740,16 @@ export class DomHost {
       this.entries.call('__rendering', null);
       return;
     }
+    // the pictures of a canvas's content, come from the server since, or of
+    // a document that has changed
+    if (this._canvasDrawn) {
+      const pictures = this._handle.canvasPictures?.();
+      if (pictures?.waiting || (pictures?.moved && !pictures.reading)) {
+        this._viewportsWoken = true;
+        this.entries.call('__rendering', null);
+        return;
+      }
+    }
     // the boxes the page's resize observers measure, laid out or scrolled
     // since their last frame
     // — once what is owed is laid out, where it can be: a frame now would
@@ -8774,6 +8798,11 @@ export class DomHost {
   }
   private _resizeLater: ReturnType<typeof setTimeout> | null = null;
 
+  /** Whether a canvas of this document laid out content for a script to
+   *  draw, as of the last frame (`canvasPaints`). */
+  private _canvasDrawn = false;
+  /** How many frames running its pictures were kept from the page. */
+  private _canvasHeld = 0;
   /** Whether the page's `ResizeObserver`s watch anything, as their last
    *  frame said (`geometry`). */
   private _resizeWatched = false;
@@ -16030,6 +16059,95 @@ export class DomHost {
         return '';
       },
     ],
+    // the step of the rendering update that takes the pictures a script may
+    // draw into the canvas they are content of (HTML in canvas): those that
+    // draw otherwise than the last, their pixels as straight RGBA; null for
+    // an element that has none any more. A leading `+` says more are on
+    // their way
+    [
+      'canvasPaints',
+      function (op, a, b, c, d) {
+        this.flush();
+        const view = this._handle;
+        const pictures = view.canvasPictures?.() ?? null;
+        this._canvasDrawn = !!pictures;
+        if (!pictures) return '';
+        view.snapshotCanvases?.();
+        // where newer pictures are on their way, a round trip off, the page
+        // is not told of older ones, which it would draw as the newest: but
+        // for twice running, or what moves at every frame would never come
+        if (view.canvasPictures?.()?.reading && this._canvasHeld < 2) {
+          this._canvasHeld += 1;
+          return '+[]';
+        }
+        this._canvasHeld = 0;
+        const out = (view.takeCanvasPictures?.() ?? []).map(([el, picture]) =>
+          picture
+            ? [
+                this.idOf(el),
+                this.idOf(picture.canvas as Element),
+                picture.width,
+                picture.height,
+                picture.left,
+                picture.top,
+                picture.density,
+                picture.pixelWidth,
+                picture.pixelHeight,
+                Buffer.from(
+                  picture.data.buffer,
+                  picture.data.byteOffset,
+                  picture.data.length,
+                ).toString('base64'),
+              ]
+            : [this.idOf(el)],
+        );
+        return `${view.canvasPictures?.()?.reading ? '+' : ''}${JSON.stringify(out)}`;
+      },
+    ],
+    // how many of a canvas's own pixels a CSS pixel of its content is,
+    // across and down: by the size it is shown at, `object-fit` and all
+    [
+      'canvasDensity',
+      function (op, a, b, c, d) {
+        this.flush();
+        const style = this._handle.computedStyle(this._element(a));
+        const w = parseFloat(style?.width ?? '');
+        const h = parseFloat(style?.height ?? '');
+        const [bw, bh] = [Number(b), Number(c)];
+        if (!(w > 0 && h > 0 && bw > 0 && bh > 0)) return '1 1';
+        const contain = Math.max(bw / w, bh / h);
+        const even =
+          style!['object-fit'] === 'contain'
+            ? contain
+            : style!['object-fit'] === 'cover'
+              ? Math.min(bw / w, bh / h)
+              : style!['object-fit'] === 'none'
+                ? 1
+                : style!['object-fit'] === 'scale-down'
+                  ? Math.max(1, contain)
+                  : null;
+        return even === null ? `${bw / w} ${bh / h}` : `${even} ${even}`;
+      },
+    ],
+    // a canvas whose page drew on it what it may not read
+    [
+      'canvasTainted',
+      function (op, a, b, c, d) {
+        const el = this._element(a) as { [TAINTED_CANVAS]?: boolean };
+        el[TAINTED_CANVAS] = true;
+        return null;
+      },
+    ],
+    // the canvas an element may be drawn into by a script, or 0
+    [
+      'drawableIn',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        const canvas =
+          el.attribs.drawable === undefined ? null : drawableCanvasOf(el);
+        return canvas ? this.idOf(canvas) : 0;
+      },
+    ],
     [
       'geometry',
       function (op, a, b, c, d) {
@@ -19016,6 +19134,12 @@ export class DomHost {
     ],
     // and the cross-origin isolated capability of this realm's document, or
     // of one of its frames' it runs, or of a worker (HTML 8.1.3.2)
+    [
+      'htmlInCanvas',
+      function () {
+        return this._seams.htmlInCanvas === true;
+      },
+    ],
     [
       'crossOriginIsolated',
       function (op, a, b, c, d) {

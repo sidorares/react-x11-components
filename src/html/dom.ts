@@ -145,6 +145,33 @@ export function mediaCues(el: Element): readonly ShownCue[] | null {
   return (el as { [MEDIA_CUES]?: ShownCue[] })[MEDIA_CUES] ?? null;
 }
 
+/** Whether a `<canvas>` lays its children out for a script to draw into it
+ *  (HTML in canvas): `content="drawable"`, where the default, `fallback`,
+ *  shows none of them. */
+export function isDrawableCanvas(el: Element): boolean {
+  return (
+    el.name === 'canvas' &&
+    el.attribs.content !== undefined &&
+    el.attribs.content.toLowerCase() === 'drawable' &&
+    !isForeign(el)
+  );
+}
+
+/** The canvas an element is content of, where that lays its content out:
+ *  the nearest `<canvas>` above it in the flat tree, or null. */
+export function drawableCanvasOf(el: Element): Element | null {
+  for (let at = flatParentOf(el); at; at = flatParentOf(at)) {
+    if (at.name === 'canvas') return isDrawableCanvas(at) ? at : null;
+  }
+  return null;
+}
+
+/** Whether a script may draw an element into the canvas it is in: it has a
+ *  `drawable` attribute, and is content of a drawable canvas. */
+export function isDrawable(el: Element): boolean {
+  return el.attribs.drawable !== undefined && drawableCanvasOf(el) !== null;
+}
+
 /** The same, where the host runs the document's scripts: a `<noscript>`'s
  *  content is then no part of what is rendered either (HTML 4.12.2), so
  *  the scan asks for none of its images or sheets and hands over none of

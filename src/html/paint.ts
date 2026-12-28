@@ -272,6 +272,7 @@ import {
   tagOf,
   topLayerOrder,
   treeGeneration,
+  drawableCanvasOf,
   PLAYING_AUDIO,
 } from './dom.js';
 import {
@@ -14417,9 +14418,12 @@ function documentIds(box: Box): Map<string, Element> | null {
 /** The elements of the tree a node is in, by id, as of a tree generation:
  *  a document's, or an SVG image's own. */
 function treeIds(at: { parent?: unknown } | null): Map<string, Element> | null {
-  let node = at;
-  if (!node) return null;
-  while (node.parent) node = node.parent as { parent?: unknown };
+  if (!at) return null;
+  // what a script may draw into a canvas finds nothing outside it
+  let node: { parent?: unknown } = drawableCanvasOf(at as Element) ?? at;
+  if (node === at || tagOf(node as Element) !== 'canvas') {
+    while (node.parent) node = node.parent as { parent?: unknown };
+  }
   const generation = treeGeneration();
   let kept = CLIP_IDS.get(node);
   if (!kept || kept.generation !== generation) {
