@@ -2915,7 +2915,7 @@ function drawnAsDocument(doc: Document): boolean {
   if (ROOT_BOX.test(root.attribs.style ?? '')) return true;
   return !!DomUtils.findOne((el) => {
     const tag = tagOf(el);
-    if (tag === 'style') return ROOT_BOX.test(DomUtils.textContent(el));
+    if (tag === 'style') return ROOT_BOX.test(childTextOf(el));
     return (
       tag.toLowerCase() === 'foreignobject' && el.children.some((k) => isTag(k))
     );
@@ -23272,7 +23272,7 @@ export class DomHost {
       (linked !== undefined && !state.edited && state.from !== linked)
     ) {
       state = {
-        rules: cssRulesOf(linked ?? DomUtils.textContent(el)),
+        rules: cssRulesOf(linked ?? childTextOf(el)),
         version: (this._s.sheetVersion += 1),
         from: linked,
       };
@@ -23328,7 +23328,7 @@ export class DomHost {
       // what the policies said of the sheet as it was, which holds for what
       // CSSOM makes of it (`_styleAllowed`)
       const before = this._policed(el)
-        ? this._styleAllowed(el, DomUtils.textContent(el), 'style')
+        ? this._styleAllowed(el, childTextOf(el), 'style')
         : true;
       const removed = el.children.slice();
       for (const kid of removed) DomUtils.removeElement(kid);
@@ -26673,7 +26673,7 @@ export class DomHost {
             tagOf(el) === 'style' &&
             isStyleOrScript(el) &&
             styleIsCss(el) &&
-            DomUtils.textContent(el) &&
+            childTextOf(el) &&
             this._isDocument(shadowIncludingRoot(el))
           ) {
             this._styleSheetAllowed(el);
@@ -27062,7 +27062,7 @@ export class DomHost {
     if (!(doc instanceof Document) || doc === this.document) return;
     if (this._realmOf(doc) || this._s.drawn.has(doc)) return;
     const urls: string[] = [];
-    for (const step of importHead(DomUtils.textContent(el), null)) {
+    for (const step of importHead(childTextOf(el), null)) {
       if (!('url' in step) || !step.url) continue;
       // against its own document's base, which for one a script made is
       // `about:blank`, and a path of the page's origin resolves against
@@ -27712,10 +27712,10 @@ export class DomHost {
    *  refuse does not. */
   private _styleSheetAllowed(el: Element): boolean {
     const frame = this._framePoliciesOf(el);
-    if (frame) return frame.allows(el, DomUtils.textContent(el), 'style');
+    if (frame) return frame.allows(el, childTextOf(el), 'style');
     return (
       !this.csp.policies.length ||
-      this._styleAllowed(el, DomUtils.textContent(el), 'style')
+      this._styleAllowed(el, childTextOf(el), 'style')
     );
   }
 

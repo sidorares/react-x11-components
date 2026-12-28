@@ -4337,6 +4337,10 @@ class TreeHandler extends DomHandler {
    *  hold, and not a fragment's, whose root holds anything. */
   inDocument: () => boolean = () => false;
 
+  /** Whether characters go on the end of a text just before them, as HTML's
+   *  parser has it, where XML's ends one at a CDATA section. */
+  joinsTexts = true;
+
   /** Whether an element is open: its end tag not met yet. */
   isOpen(el: Element): boolean {
     return this.tagStack.includes(el);
@@ -4404,11 +4408,16 @@ class TreeHandler extends DomHandler {
     // left as it is, and the text goes in a new one, where `document.write`
     // after `document.body.innerText = ''` wrote into the text it took out
     let last = this.lastNode;
-    if (
-      last &&
-      (last.next || last.parent !== this.tagStack[this.tagStack.length - 1])
-    ) {
+    const stack = this.tagStack;
+    const parent = stack[Math.min(stack.length, MAX_DEPTH) - 1];
+    if (last && (last.next || last.parent !== parent)) {
       this.lastNode = last = null;
+    }
+    // and any text that is just before it is written on to, whatever came
+    // between: a script that took itself out, an end tag of nothing open
+    if (!last && this.joinsTexts) {
+      const before = parent.children[parent.children.length - 1];
+      if (before instanceof Text) this.lastNode = last = before;
     }
     // a text written on to that a chunk before this one put in
     const record = this.recording;
@@ -4855,6 +4864,13 @@ class Handler extends TreeHandler {
       ? before.prev
       : (parent.children[parent.children.length - 1] ?? null);
     if (prev instanceof Text) {
+      if (this.inserted) {
+        this.grew.push({
+          text: prev,
+          old: prev.data,
+          at: this.inserted.length,
+        });
+      }
       prev.data += data;
       if (this.recording) this.recording.unknown = true;
     } else {
@@ -5148,6 +5164,7 @@ export function xmlTree(raw: string): XmlRead {
  * no `<head>` a document did not write and no `<tbody>` either.
  */
 class XmlHandler extends TreeHandler {
+  override joinsTexts = false;
   /** The prefixes in scope, an entry for each element open and the
    *  document's under them, and the default namespace's under `''`. */
   private _scopes: Map<string, string>[] = [new Map()];
