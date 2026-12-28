@@ -677,6 +677,9 @@ import {
   keepAuthEntry,
 } from '../auth-entries.js';
 import { encodeJpeg, encodePng, taggedColours } from './png.js';
+import { isJxl } from '../jxl.js';
+import { decodeJxl } from '../jxl-image.js';
+import type { JxlPixels } from '../jxl-image.js';
 import type {
   AbortControllerClass,
   AbortSignalLike,
@@ -6308,6 +6311,12 @@ export class DomHost {
   }
 
   dispatch(event: HtmlDomEvent): boolean {
+    if (
+      (event.type === 'load' || event.type === 'error') &&
+      this._imageStopped(event.target)
+    ) {
+      return true;
+    }
     // the user's first input or scroll ends Largest Contentful Paint (Largest
     // Contentful Paint 1, 3.3): what paints after it is no candidate
     if (this._lcpOn && LCP_ENDS.has(event.type)) this._lcpOn = false;
@@ -14092,15 +14101,18 @@ export class DomHost {
         void Promise.resolve()
           .then(
             () =>
-              decodeGif(bytes) ??
+              (isJxl(bytes) ? decodeJxl(bytes) : decodeGif(bytes)) ??
               ntk.decodeImageBytes(bytes, { offThread: true }),
           )
           .then(
             (image) => {
               // in the colour space its file tags it with, as a document's
-              // images are, with its colours past sRGB beside it
+              // images are, with its colours past sRGB beside it, which a
+              // JPEG XL's are as it is read
               const data = new Uint8Array(image.data);
-              const wide = taggedColours(data, bytes);
+              const wide = isJxl(bytes)
+                ? (image as JxlPixels).wide
+                : taggedColours(data, bytes);
               tell(
                 `${image.width},${image.height}`,
                 base64(data),
@@ -15562,6 +15574,16 @@ export class DomHost {
           if (this._s.realms.has(shown)) this.unloadRealm?.(shown);
           else this._unloadFrameDocument(frame, { gone: true });
         }
+        return null;
+      },
+    ],
+    // a document stopped loading: what its images on their way come to is
+    // told to nobody
+    [
+      'imagesStop',
+      function (op, a, b, c, d) {
+        const doc = this._node(a) as Document;
+        this._imageStops.set(doc, (this._imageStops.get(doc) ?? 0) + 1);
         return null;
       },
     ],
@@ -20773,7 +20795,7 @@ export class DomHost {
           (name === 'type' && target.name === 'input')) &&
         imageStateMoved(name!, oldValue, target.attribs[name!] ?? null)
       ) {
-        this._imageDrawn(target)?.askImage?.(target);
+        this._askImage(target);
         this._imageUpdateOwed(target);
       }
       // and a `<use>`'s, which asks for the document it names an element of
@@ -20784,7 +20806,7 @@ export class DomHost {
         tagOf(target) === 'use' &&
         this._inDocument(target)
       ) {
-        this._imageDrawn(target)?.askImage?.(target);
+        this._askImage(target);
       }
       // a `<source>` before an `<img>` in a `<picture>` says which image it
       // shows, so its attributes are the `<img>`'s relevant mutations too
@@ -20792,7 +20814,7 @@ export class DomHost {
       if (target instanceof Element && SOURCE_ATTRIBUTES.has(name!)) {
         const img = pictureImageAfter(target);
         if (img) {
-          this._imageDrawn(img)?.askImage?.(img);
+          this._askImage(img);
           this._imageUpdateOwed(img);
         }
       }
@@ -21967,6 +21989,29 @@ export class DomHost {
     return null;
   }
 
+  /** How often each document's loading was stopped (`imagesStop`), and how
+   *  often its document's had been as each image a page's script gave its
+   *  source was asked for. */
+  private _imageStops = new WeakMap<Document, number>();
+  private _imageAskedAt = new WeakMap<Element, number>();
+
+  /** An image a page's script changed the source of is asked for. */
+  private _askImage(el: Element): void {
+    this._imageAskedAt.set(el, this._imageStops.get(this._ownerOf(el)) ?? 0);
+    this._imageDrawn(el)?.askImage?.(el);
+  }
+
+  /** Whether an image was on its way as its document stopped loading, whose
+   *  fetch is aborted (HTML 7.5.10, "abort a document"): what it comes to is
+   *  told to nobody, where Chrome tells its `error` and Firefox nothing. */
+  private _imageStopped(el: Element): boolean {
+    const asked = this._imageAskedAt.get(el);
+    return (
+      asked !== undefined &&
+      asked < (this._imageStops.get(this._ownerOf(el)) ?? 0)
+    );
+  }
+
   /** The images the page's own view loads though they are a frame's
    *  document's (`_imageDrawn`). */
   private _imagesApart = new WeakSet<Element>();
@@ -21984,7 +22029,7 @@ export class DomHost {
       ) {
         continue;
       }
-      this._imageDrawn(el)?.askImage?.(el);
+      this._askImage(el);
       this._imageUpdateOwed(el);
     }
   }
@@ -22076,7 +22121,7 @@ export class DomHost {
       else if (tagOf(node) === 'source' && next) after(kids.indexOf(next));
     }
     for (const img of touched) {
-      this._imageDrawn(img)?.askImage?.(img);
+      this._askImage(img);
       this._imageUpdateOwed(img, pictureOffers(img) ? 'sourced' : 'bare');
     }
   }

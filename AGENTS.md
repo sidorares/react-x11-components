@@ -1269,7 +1269,12 @@ out. Its own initializer fetches its WebAssembly by URL, which no runtime's
 `fetch` does of a file, so the loader resolves the file (`import.meta.resolve`)
 and hands its bytes to `initSync`. **A frame's `encodeToPng()` consumes it**,
 and a `free()` after it throws, which failed every decode. What it makes is a
-PNG, which goes on to the ladder as any PNG does (`decodeImage`).
+PNG, and **only `jxl-image.ts` makes pixels of one**: its samples are in the
+file's own space whatever `forceSrgb` says, Display P3 written with JPEG XL's
+number for it, 11, and not PNG's 12; its colours are premultiplied where the
+file's are, which only the header says (`jxl-header.ts`); and a frame's length
+is multiplied by the ticks a second where it is to be divided by them. So
+anything new that reads a JPEG XL goes through `decodeJxl` or `jxlAnimation`.
 
 `publicSuffixList()` in `src/html/cookies.ts` is the fourth: `tldts`, the
 Public Suffix List with its private domains, is an **optional peer** and a
