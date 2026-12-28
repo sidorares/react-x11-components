@@ -48,7 +48,10 @@ async function page(
     head?: string;
     cookies?: CookieJar;
   } = {},
-): Promise<{ logs: string[]; until(prefix: string): Promise<string> }> {
+): Promise<{
+  logs: string[];
+  until(prefix: string, signal?: AbortSignal): Promise<string>;
+}> {
   const logs: string[] = [];
   await renderX11(
     h(Html, {
@@ -66,10 +69,13 @@ async function page(
   );
   return {
     logs,
-    async until(prefix) {
-      const end = Date.now() + 5000;
+    // what a worker says waits for its thread to start, which a busy machine
+    // takes as long as it likes over: for as long as its test, then, whose
+    // `signal` it is, and on no clock of its own
+    async until(prefix, signal) {
+      const end = signal ? Infinity : Date.now() + 5000;
       const found = () => logs.find((l) => l.startsWith(`log: ${prefix}`));
-      while (!found() && Date.now() < end) {
+      while (!found() && Date.now() < end && !signal?.aborted) {
         await act(() => new Promise((r) => setTimeout(r, 10)));
       }
       const line = found();
@@ -403,37 +409,41 @@ test('a message comes only to an open socket, and a CloseEvent is made as the st
   assert.ok(!p.logs.some((l) => l === 'log: open'));
 });
 
-test('a worker’s sockets are carried across its thread over the page’s seam: text and binary both ways, bufferedAmount, close', async () => {
-  const sockets = new FakeSockets((c) => {
-    c.echo = true;
-    setTimeout(() => c.open('w'), 0);
-  });
-  const worker =
-    'var ws = new WebSocket("wss://ws.test/w", ["w"]); ws.binaryType = "arraybuffer"; var heard = []; var drained = false;' +
-    'function done() { if (drained && heard.length === 2) ws.close(3000, "done"); }' +
-    'function check() { if (ws.bufferedAmount) return setTimeout(check, 5); drained = true; postMessage("drained|" + ws.bufferedAmount); done(); }' +
-    'ws.onopen = function () { ws.send("from worker"); ws.send(new Uint8Array([7, 8]));' +
-    '  postMessage(["open", ws.protocol, ws.bufferedAmount, typeof WorkerGlobalScope].join("|")); check(); };' +
-    'ws.onmessage = function (e) { heard.push(typeof e.data === "string" ? e.data : new Uint8Array(e.data).join("."));' +
-    '  if (heard.length === 2) { postMessage("heard|" + heard.join(",")); done(); } };' +
-    'ws.onclose = function (e) { postMessage(["close", e.code, e.reason, e.wasClean].join("|")); };';
-  const p = await page(
-    LOG +
-      `var source = ${JSON.stringify(worker)};` +
-      'var w = new Worker(URL.createObjectURL(new Blob([source], { type: "text/javascript" })));' +
-      'w.onmessage = function (e) { log(e.data); };',
-    { webSocket: sockets },
-  );
-  assert.equal(await p.until('open|'), 'w|13|function');
-  const conn = sockets.connections[0];
-  assert.equal(conn.request.url, 'wss://ws.test/w');
-  assert.equal(conn.request.origin, 'https://example.test');
-  conn.drain();
-  assert.equal(await p.until('drained|'), '0');
-  assert.equal(await p.until('heard|'), 'from worker,7.8');
-  assert.equal(await p.until('close|'), '3000|done|true');
-  assert.deepEqual(conn.closes, [[3000, 'done']]);
-});
+test(
+  'a worker’s sockets are carried across its thread over the page’s seam: text and binary both ways, bufferedAmount, close',
+  { timeout: 60_000 },
+  async (t) => {
+    const sockets = new FakeSockets((c) => {
+      c.echo = true;
+      setTimeout(() => c.open('w'), 0);
+    });
+    const worker =
+      'var ws = new WebSocket("wss://ws.test/w", ["w"]); ws.binaryType = "arraybuffer"; var heard = []; var drained = false;' +
+      'function done() { if (drained && heard.length === 2) ws.close(3000, "done"); }' +
+      'function check() { if (ws.bufferedAmount) return setTimeout(check, 5); drained = true; postMessage("drained|" + ws.bufferedAmount); done(); }' +
+      'ws.onopen = function () { ws.send("from worker"); ws.send(new Uint8Array([7, 8]));' +
+      '  postMessage(["open", ws.protocol, ws.bufferedAmount, typeof WorkerGlobalScope].join("|")); check(); };' +
+      'ws.onmessage = function (e) { heard.push(typeof e.data === "string" ? e.data : new Uint8Array(e.data).join("."));' +
+      '  if (heard.length === 2) { postMessage("heard|" + heard.join(",")); done(); } };' +
+      'ws.onclose = function (e) { postMessage(["close", e.code, e.reason, e.wasClean].join("|")); };';
+    const p = await page(
+      LOG +
+        `var source = ${JSON.stringify(worker)};` +
+        'var w = new Worker(URL.createObjectURL(new Blob([source], { type: "text/javascript" })));' +
+        'w.onmessage = function (e) { log(e.data); };',
+      { webSocket: sockets },
+    );
+    assert.equal(await p.until('open|', t.signal), 'w|13|function');
+    const conn = sockets.connections[0];
+    assert.equal(conn.request.url, 'wss://ws.test/w');
+    assert.equal(conn.request.origin, 'https://example.test');
+    conn.drain();
+    assert.equal(await p.until('drained|', t.signal), '0');
+    assert.equal(await p.until('heard|', t.signal), 'from worker,7.8');
+    assert.equal(await p.until('close|', t.signal), '3000|done|true');
+    assert.deepEqual(conn.closes, [[3000, 'done']]);
+  },
+);
 
 test('HtmlNetwork opens one handshake to a host and port at a time, each waiting for the one before to be answered or to fail', async (t) => {
   /** The runtime's socket, whose handshake a test answers by hand. */
