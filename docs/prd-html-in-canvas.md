@@ -160,8 +160,9 @@ told. A draw uses the last snapshot, never the document as it is. So:
 | X11, and the test server   | a round trip later     | **The `paint` event waits for the pixels.** The page is told a frame later and is never shown a wrong picture |
 | The mock backend           | never                  | No snapshot; `drawElementImage` throws as before the first one                                                |
 
-On X11 a drawing made in the event shows a frame late, and an element that
-changed twice in between is told once. A page that draws outside the event
+On X11 a drawing made in the event shows a frame late, or two where a filter is
+run over pixels read back, and an element that changed twice in between is told
+once. One that changes at every frame is told of the newest picture there is. A page that draws outside the event
 draws the last picture it was told of, as in Chrome.
 
 **What it costs.** Nothing without the attribute. With it, a picture of each

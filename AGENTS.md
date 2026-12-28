@@ -12372,7 +12372,9 @@ symbol that `<use>`s another file's draws without it.
 **And a `<use>` is an image element to what asks and tells**
 (`useDocumentUrl`, through `imageUrlOf`): the scan asks for its document as it
 goes in (`_askUse`) and `_watchImage` tells its `load` or `error`, which are the
-document's a page may read and not any image's (`_imageOutcome`).
+document's a page may read and not any image's (`_imageOutcome`). One with no
+fragment names the whole document, so `useDocumentUrl` and `externalHref` have
+to agree on what names another: asked for by a paint alone, it held no `load`.
 
 **A `url()` of another document's element in a `fill`, a `stroke`, a
 `clip-path`, a `filter`, a `marker` or a `mask` is a `<use>`'s sprite again**
@@ -14479,7 +14481,14 @@ anything new the cascade reads of the palette asks `_lookFor` or `_colorsFor`
 with the style, and anything kept by a style's values keys on `webColors`, as
 `_computedCustom` does. And **a new thing the document can draw that a page may
 not know gets a row in `test/html/canvas-privacy.test.ts`**, which draws one page
-with every secret in it and with each taken out and wants the same bytes. It is
+with every secret in it and with each taken out and wants the same bytes. When a
+page hears `paint` is `canvasPaints`' to say (`scripts/host.ts`): not while a
+picture's pixels, a filter's or an image only its paint asked for are on their
+way (`canvasPictures`' `reading`), so **anything new a picture waits for joins
+`reading`**, and what gives a picture up says so (`_picturesUnfiltered`), since
+the filter store tells nobody of pixels that came the same. It waits for a
+document that changed twice meanwhile, and no longer, or what moves at every
+frame would never be told. It is
 off (`_canvasContent`) until a page has all of it.
 
 **`:visited` is painted, and nothing a page can read knows of it**

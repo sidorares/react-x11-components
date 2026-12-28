@@ -4565,7 +4565,7 @@ makes keeps the namespace it was made in. How MathML is laid out is under
 whose `systemLanguage` names none the reader reads and each child of a
 `<switch>` but the one it draws, as it is drawn (SVG 2, 5.8).
 A `<use>` finds its element by a percent-encoded id, and one whose URL has no
-fragment draws the document whole.
+fragment draws the document whole, which the page's `load` waits for.
 A drawing's `<a>` is a link by XLink's `href` as well as by its own.
 
 **A drawing's attributes keep SVG's case** (HTML 13.2.6.1).

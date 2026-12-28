@@ -31414,8 +31414,12 @@ export class HtmlViewNode extends Node {
     if (!tree || !this._cascade?.canvasContent) return;
     const key = this._picturesKey();
     const draws = `${this.geometryKey()} ${this._pictureClaims}`;
-    this._picturesChanged = draws !== this._picturesDrawn;
+    const came = this._pictureArrivals + this._resources.arrivals;
+    // an image that came changes the document too, and settles
+    this._picturesChanged =
+      draws !== this._picturesDrawn && came === this._picturesCame;
     this._picturesDrawn = draws;
+    this._picturesCame = came;
     if (key === this._elementPicturesOf && !this._pictureOwed()) return;
     this._elementPicturesOf = key;
     this._picturesUnfiltered = false;
@@ -31493,7 +31497,10 @@ export class HtmlViewNode extends Node {
         ));
     if (!some) return null;
     return {
-      reading: this._canvasReads.size > 0 || !!this._pictureFilters?.busy,
+      reading:
+        this._canvasReads.size > 0 ||
+        !!this._pictureFilters?.busy ||
+        this._pictureImagesDue(),
       waiting: this._elementPicturesNew.size > 0,
       first: this._elementsDrawable.some(
         (el) => !this._elementPictures.has(el),
@@ -31516,6 +31523,7 @@ export class HtmlViewNode extends Node {
   /** What the document drew at the last look, and whether that look found
    *  it drawing otherwise than the one before. */
   private _picturesDrawn = '';
+  private _picturesCame = 0;
   private _picturesChanged = false;
   private _picturesKey(): string {
     // and what no window's paint has drawn, which its arrival tells nobody of
@@ -31544,6 +31552,20 @@ export class HtmlViewNode extends Node {
   private _picturesUnfiltered = false;
   private _pictureOwed(): boolean {
     return this._picturesUnfiltered && !this._pictureFilters?.busy;
+  }
+
+  /** The images only the paint of a picture asked for, a rule's mask of a
+   *  drawing's element among them: one still to come is a picture still to
+   *  come. */
+  private readonly _pictureImages = new Set<string>();
+  private _pictureImagesDue(): boolean {
+    for (const url of this._pictureImages) {
+      const state = this._resources.state(url);
+      if (state === 'ready' || state === 'failed') {
+        this._pictureImages.delete(url);
+      }
+    }
+    return this._pictureImages.size > 0;
   }
 
   private _pictureFor(
@@ -31693,8 +31715,15 @@ export class HtmlViewNode extends Node {
     const lit = this._replacedLit;
     const litReplaced = this._litReplaced(selectionColor);
     this._replacedLit = lit;
+    const { askImage } = options;
     return readableOptions(options, {
       captured: undefined,
+      ...(askImage && {
+        askImage: (url: string, box: Box, markup?: boolean) => {
+          if (!this._resources.image(url)) this._pictureImages.add(url);
+          askImage(url, box, markup);
+        },
+      }),
       selectionColor,
       litReplaced,
       // one a page may not read masks nothing, as one that never came

@@ -429,34 +429,60 @@ scripted(
   'the first paint event finds a picture of each element, one that shows another document or filters an image among them',
   async () => {
     const { out } = await ran(
-      '<!doctype html><canvas id="c" width="80" height="20" content="drawable">' +
+      '<!doctype html><canvas id="c" width="100" height="20" content="drawable">' +
         '<svg id="u" drawable width="20" height="20"><use href="https://page.test/a.svg"/></svg>' +
         '<svg id="f" drawable width="20" height="20"><filter id="fi"><feImage href="https://page.test/i.png"/></filter><rect width="20" height="20" filter="url(#fi)"/></svg>' +
         '<svg id="p" drawable width="20" height="20"><pattern id="pt" patternUnits="userSpaceOnUse" width="20" height="20"><rect width="20" height="20" filter="url(#fi)"/></pattern><rect width="20" height="20" fill="url(#pt)"/></svg>' +
+        '<style>#m rect { mask-image: url(https://page.test/m.svg) }</style><svg id="m" drawable width="20" height="20"><rect width="20" height="20" fill="#f0f"/></svg>' +
         '<svg id="x" drawable width="20" height="20"><filter id="fx"><feImage href="https://other.test/i.png"/></filter><rect width="20" height="10" filter="url(#fi)"/><rect y="10" width="20" height="10" fill="#0ff" filter="url(#fx)"/></svg>' +
         `</canvas><p id="out"></p><script>${PIXEL}` +
         'onload = function () { var c = $("c"), g = c.getContext("2d"); c.addEventListener("paint", function () {' +
-        '  var r = ["u", "f", "p", "x"].map(function (id, i) { return thrown(function () { g.drawElementImage($(id), 20 * i, 0) }) });' +
-        '  say(r.concat(at(g, 10, 10), at(g, 30, 10), at(g, 50, 10), at(g, 70, 5), at(g, 70, 15))) }, { once: true }); c.requestPaint() };' +
+        '  var r = ["u", "f", "p", "x", "m"].map(function (id, i) { return thrown(function () { g.drawElementImage($(id), 20 * i, 0) }) });' +
+        '  say(r.concat(at(g, 10, 10), at(g, 30, 10), at(g, 50, 10), at(g, 70, 5), at(g, 70, 15), at(g, 85, 10), at(g, 95, 10))) }, { once: true }); c.requestPaint() };' +
         '</script>',
       (async (r: ResourceRequest) => {
         await new Promise((go) => setTimeout(go, 60));
         return r.kind !== 'image'
           ? null
-          : r.url.endsWith('.svg')
+          : r.url.endsWith('m.svg')
             ? {
                 kind: 'image',
                 url: r.url,
                 bytes: new TextEncoder().encode(
-                  '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="#0f0"/></svg>',
+                  '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="10" height="20"/></svg>',
                 ),
               }
-            : { kind: 'image', url: r.url, bytes: square([0, 0, 255]) };
+            : r.url.endsWith('.svg')
+              ? {
+                  kind: 'image',
+                  url: r.url,
+                  bytes: new TextEncoder().encode(
+                    '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="#0f0"/></svg>',
+                  ),
+                }
+              : { kind: 'image', url: r.url, bytes: square([0, 0, 255]) };
       }) as never,
     );
     assert.strictEqual(
       out,
-      'none none none none 0,255,0,255 0,0,255,255 0,0,255,255 0,0,255,255 0,255,255,255',
+      'none none none none none 0,255,0,255 0,0,255,255 0,0,255,255 0,0,255,255 0,255,255,255 255,0,255,255 0,0,0,0',
     );
+  },
+);
+
+scripted(
+  'a page whose element changes at every frame still hears paint events, each with a picture of it',
+  async () => {
+    const { out } = await ran(
+      '<!doctype html><style>@keyframes k{from{background:#f00}to{background:#00f}}#a{width:20px;height:20px;animation:k 10s linear infinite}</style>' +
+        '<canvas id="c" width="40" height="40" content="drawable"><div id="a" drawable></div></canvas>' +
+        `<p id="out"></p><script>${PIXEL}` +
+        'var c = $("c"), g = c.getContext("2d"), n = 0, ok = 0; c.onpaint = function () {' +
+        '  if (n === 5) return; n += 1; g.clearRect(0, 0, 40, 40);' +
+        '  if (thrown(function () { g.drawElementImage($("a"), 0, 0) }) === "none" && g.getImageData(5, 5, 1, 1).data[3] === 255) ok += 1;' +
+        '  if (n === 5) say([ok]) };' +
+        '</script>',
+    );
+    assert.strictEqual(out, '5');
   },
 );
