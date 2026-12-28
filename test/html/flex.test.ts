@@ -5821,13 +5821,13 @@ test('a field a percentage width sizes shrinks beside another item to the room t
     field('a', 'text', '100%') +
       field('b', 'range', '100%') +
       field('c', 'text', 'calc(140px + 100%)') +
-      field('d', 'text', '180px') +
+      field('d', 'text', '120px') +
       field('e', 'text', 'auto'),
     400,
   );
   const el = view(node);
   const width = (id: string) =>
     el.elementRect(findById(el.document, id)!)!.width;
-  assert.deepEqual(['a', 'b', 'c', 'd'].map(width), [100, 100, 140, 180]);
+  assert.deepEqual(['a', 'b', 'c', 'd'].map(width), [100, 100, 140, 120]);
   assert.ok(width('e') > 100, 'its natural width, with none of its own');
 });
