@@ -173,7 +173,13 @@ async function scene(
           ...ok,
           url,
           redirected: hops > 0,
-          headers: [...ok.headers, ...answer.headers],
+          headers: [
+            ...ok.headers.filter(
+              ([name]) =>
+                !answer.headers.some(([n]) => n.toLowerCase() === name),
+            ),
+            ...answer.headers,
+          ],
           redirects,
         };
       }
@@ -5185,4 +5191,125 @@ test('an image a page moves to a window it opened tells the page’s own listene
     { popups: { unblocked: true } },
   );
   assert.equal(await s.until('image'), 'error true');
+});
+
+test('a listener a page set on its popup resolves the location it sets there against the page', async () => {
+  // the entry settings object is the callback's realm's (Web IDL 3.11, HTML
+  // 7.2.4), though the popup's runs it (WPT's coop-navigated-popup)
+  const s = await scene(
+    pressed(`
+      const w = window.open('/deep/first');
+      w.onload = () => { w.onload = null; w.location = 'second'; };
+    `),
+    {
+      [`${APP}deep/first`]: page(`console.log('first');`),
+      [`${APP}second`]: page(`console.log('second', location.pathname);`),
+      [`${APP}deep/second`]: page(`console.log('second', location.pathname);`),
+    },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  assert.equal(await s.until('second'), '/second');
+});
+
+test('no window of a group opens another while a document of any of them is being unloaded', async () => {
+  // HTML 7.2.2.1, "window open steps", the termination nesting level (WPT's
+  // no_window_open_when_term_nesting_level_nonzero)
+  const s = await scene(
+    pressed(`
+      const w = window.open('');
+      const f = w.document.createElement('iframe');
+      w.document.body.append(f);
+      const got = [];
+      f.contentWindow.onbeforeunload = () =>
+        got.push(window.open('') === null, w.open('') === null);
+      f.contentWindow.location.href = 'about:blank';
+      setTimeout(() => console.log('opened', got.join(' '), window.open('') !== null));
+    `),
+    {},
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  assert.equal(await s.until('opened'), 'true true true');
+});
+
+test("a page reaches a frame of its own origin inside another origin's frame, one with no script too", async () => {
+  // HTML 7.2.3.3 (WPT's cross-origin-video)
+  const s = await scene(
+    page(`
+      addEventListener('message', () => {
+        const inner = frames[0].frames[0];
+        let read;
+        try { read = inner.document.body.textContent.trim(); }
+        catch (e) { read = e.name; }
+        console.log('inner', read);
+      });
+      const f = document.createElement('iframe');
+      f.src = '${PROVIDER}outer';
+      document.body.append(f);
+    `),
+    {
+      [`${PROVIDER}outer`]: `<!doctype html><iframe src="${APP}plain"></iframe>
+        <script>onload = () => parent.postMessage('up', '*');</script>`,
+      [`${APP}plain`]: '<!doctype html><p>plain</p>',
+    },
+  );
+  assert.equal(await s.until('inner'), 'plain');
+});
+
+test("a frame's kept location says nothing once the frame has gone to another origin, and a PDF's frame has no document to reach", async () => {
+  // HTML 7.2.4, a location whose relevant document is null (WPT's
+  // location-ancestor-origins-inactive-document), and 7.5.7 (WPT's
+  // plugin-document.historical)
+  const s = await scene(
+    page(`
+      const f = document.createElement('iframe');
+      document.body.append(f);
+      const loc = f.contentWindow.location;
+      const before = loc.ancestorOrigins.length;
+      f.onload = () => {
+        const kept = [loc.href, loc.ancestorOrigins.length];
+        f.onload = () => {
+          let read;
+          try { read = String(f.contentWindow.document); }
+          catch (e) { read = e.name; }
+          console.log('kept', before, kept.join(' '), read, f.contentDocument);
+        };
+        f.src = '${APP}a.pdf';
+      };
+      f.src = '${PROVIDER}away';
+    `),
+    {
+      [`${PROVIDER}away`]: '<!doctype html><p>away</p>',
+      [`${APP}a.pdf`]: {
+        body: '%PDF-1.4',
+        headers: [['Content-Type', 'application/pdf']],
+      },
+    },
+  );
+  assert.equal(await s.until('kept'), '1 about:blank 0 SecurityError null');
+});
+
+test("a frame whose script named its window is no name its attribute gave it, and a javascript: URL's string has no lone surrogate", async () => {
+  // HTML 7.2.3.3 (WPT's window-named-properties) and 7.4.2.3.2 (WPT's
+  // javascript-url-return-value-handling-dynamic)
+  const s = await scene(
+    page(`
+      const f = document.createElement('iframe');
+      f.name = 'given';
+      f.srcdoc = '<script>window.name = "taken"<' + '/script>';
+      f.onload = () => {
+        const names = ['given' in window, window.given === undefined,
+          window.taken === f.contentWindow];
+        const g = document.createElement('iframe');
+        g.onload = () => console.log('names', names.join(' '),
+          g.contentDocument.body.textContent === '\\uFFFDA');
+        g.src = 'javascript:String.fromCharCode(0xDE0D, 0x41)';
+        document.body.append(g);
+      };
+      document.body.append(f);
+    `),
+    {},
+  );
+  assert.equal(await s.until('names'), 'false true true true');
 });

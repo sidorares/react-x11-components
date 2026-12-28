@@ -476,17 +476,23 @@ test('a <use> of another document hears load or error once it is settled, and on
       '    u.onerror = function () { log(name + " error"); next(); };' +
       '    svg.appendChild(u).setAttribute("href", href);' +
       '  }' +
-      '  var steps = [["same", "a.svg#g"], ["other", "b.svg#g"], ["gone", "none.svg#g"],' +
+      '  var steps = [["same", "a.svg#g"], ["other", "b.svg#g"], ["whole", "d.svg"], ["gone", "none.svg#g"],' +
       '    ["pixels", "c.png#g"], ["data", "data:image/svg+xml,<svg/>#g"]];' +
       '  function next() { var s = steps.shift(); if (s) use(s[0], s[1]); else log("end"); }' +
       '  use("own", "#here"); use("nothing", "#none"); next();' +
       '});</script>',
-    { 'a.svg': COLORS_SVG, 'b.svg': COLORS_SVG, 'c.png': RED_PNG },
+    {
+      'a.svg': COLORS_SVG,
+      'b.svg': COLORS_SVG,
+      'c.png': RED_PNG,
+      'd.svg': COLORS_SVG,
+    },
   );
-  assert.deepEqual(await logged(page, 7), [
+  assert.deepEqual(await logged(page, 8), [
     'markup',
     'same load',
     'other load',
+    'whole load',
     'gone error',
     'pixels error',
     'data error',
@@ -494,7 +500,7 @@ test('a <use> of another document hears load or error once it is settled, and on
   ]);
   assert.deepEqual(
     page.asked.filter((f) => /\.(?:svg|png)$/.test(f)),
-    ['a.svg', 'b.svg', 'none.svg', 'c.png'],
+    ['a.svg', 'b.svg', 'd.svg', 'none.svg', 'c.png'],
   );
 });
 

@@ -4567,7 +4567,7 @@ makes keeps the namespace it was made in. How MathML is laid out is under
 whose `systemLanguage` names none the reader reads and each child of a
 `<switch>` but the one it draws, as it is drawn (SVG 2, 5.8).
 A `<use>` finds its element by a percent-encoded id, and one whose URL has no
-fragment draws the document whole.
+fragment draws the document whole, which the page's `load` waits for.
 A drawing's `<a>` is a link by XLink's `href` as well as by its own.
 
 **A drawing's attributes keep SVG's case** (HTML 13.2.6.1).
@@ -9082,8 +9082,7 @@ An `feImage` fits its image into the subregion it is given, though the filter
 region cuts it, and in a box's filter draws an element of the document from
 that subregion's corner, as Chromium and WebKit place one.
 A filtered shape in a `<mask>` masks by the luminance of what the filter made.
-In an inline drawing's filter an `feImage` of an image file draws nothing yet,
-and a turned or skewed user space is taken by its scale.
+In an inline drawing's filter a turned or skewed user space is taken by its scale.
 Where react-x11's context runs a filter graph itself (`drawFilterGraph`, Metal
 on macOS), an element of an inline drawing whose list is one `url()` is run on
 the GPU instead, from the element painted on a surface and with nothing read
