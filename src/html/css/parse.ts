@@ -2300,7 +2300,10 @@ function isSelector(s: string, supports = false): boolean {
                 AFTER_SLOTTED.test(readIdent(s, i + 2).value)) ||
               // a `::marker` of a `::before` or an `::after`, which a rule
               // styles too (`splitPseudoElement`)
-              ((supports || endedBy === 'before' || endedBy === 'after') &&
+              ((supports ||
+                endedBy === 'before' ||
+                endedBy === 'after' ||
+                endedBy === 'details-content') &&
                 followsElement(endedBy, readIdent(s, i + 2).value)) ||
               // what is in a customizable select's picker, and a picker's
               // own (CSS Forms 1, the ::picker() pseudo-element)

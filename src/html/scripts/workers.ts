@@ -24,7 +24,13 @@ import type { ReferrerPolicy } from '../referrer.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import { trustworthy } from '../fetch-metadata.js';
 import { originOf } from './fetch-hops.js';
-import { embedderPolicyOf, type EmbedderPolicy } from './coop.js';
+import {
+  embedderPolicyOf,
+  embedderReportingOf,
+  type EmbedderPolicy,
+  type EmbedderReporting,
+} from './coop.js';
+import { reportEndpointsOf } from './csp-host.js';
 import { nodeModule, threadEntry } from './platform.js';
 import type {
   AbortControllerClass,
@@ -1455,6 +1461,10 @@ export class PageWorkers implements PageWorkersLike {
         csp?: [string, string][];
         /** Its embedder policy, its response's (HTML 7.1.4). */
         embedder?: EmbedderPolicy;
+        /** What that and its report-only kin report to, and the groups its
+         *  response names. */
+        reporting?: EmbedderReporting;
+        endpoints?: [string, string][];
         /** Where it came from, after its redirects. */
         url?: string;
         status?: number;
@@ -1549,6 +1559,13 @@ export class PageWorkers implements PageWorkersLike {
               response.headers,
               trustworthy(response.url || url),
             ),
+            // with what it reports, to its own observers and to the groups
+            // its response names
+            reporting: embedderReportingOf(
+              response.headers,
+              trustworthy(response.url || url),
+            ),
+            endpoints: [...reportEndpointsOf(response.headers)],
           }
         : // an import's, with where it came from, which says whose its
           // errors are (HTML 8.1.4.6, "muted errors"), and its status and

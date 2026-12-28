@@ -102,6 +102,7 @@ import {
   pixelsIn,
   rebuilt,
   snapshot,
+  pressButton,
   solidPng,
 } from './harness.js';
 import { mulberry32 } from '../mulberry32.js';
@@ -7249,7 +7250,7 @@ metric(
       told.push(changes);
       refresh(changes);
     };
-    await userEvent.click(screen.getByRole('button') as DrawnNode);
+    await pressButton();
     await settle();
     assert.equal(told.length, 1, 'one refresh for the task');
     const changes = told[0] as {
@@ -12024,7 +12025,7 @@ test("a video's play() and pause() are its player's, and paused, the events and 
   assert.equal(video.props.autoPlay, true, 'and its markup as it was');
   const sought: number[] = [];
   Object.assign(video, { seek: (t: number) => void sought.push(t) });
-  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  await pressButton();
   const text = await settled(doc, 'out', (t) => t !== '');
   assert.equal(
     text,
@@ -12107,7 +12108,7 @@ test('a sheet a page constructs and adopts is drawn after the document’s own, 
   const z = doc.byId('z');
   await settle();
   assert.equal(doc.view.computedStyle(z)?.color, 'rgb(1, 2, 3)');
-  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  await pressButton();
   await settle();
   assert.equal(doc.text('out'), 'NotAllowedError 2');
   assert.equal(doc.view.computedStyle(z)?.color, 'rgb(4, 5, 6)');
@@ -12146,7 +12147,7 @@ test('a sheet a shadow root adopts styles its tree, after the tree’s own, and 
   await settle();
   const colour = () => doc.view.computedStyle(inTree(doc, 'h', 'in'))?.color;
   const step = async (length: number) => {
-    await userEvent.click(screen.getByRole('button') as DrawnNode);
+    await pressButton();
     await settle();
     assert.equal(
       doc.text('out'),
@@ -12197,7 +12198,7 @@ metric(
     await waitForPixel(doc.result.ctx, 100, 15, '#00ff00', {
       message: 'the adopted sheet’s background',
     });
-    await userEvent.click(screen.getByRole('button') as DrawnNode);
+    await pressButton();
     await settled(doc, 'out', (text) => text === 'true');
     await waitForPixel(doc.result.ctx, 20, 15, '#0000ff', {
       message: 'the background it was replaced with',
@@ -12237,7 +12238,7 @@ test('elements that adopt a sheet as Lit does share its rules, and an edit reach
   const colour = (id: string) =>
     doc.view.computedStyle(inTree(doc, id, 'in'))?.color;
   const go = async (left: string) => {
-    await userEvent.click(screen.getByRole('button') as DrawnNode);
+    await pressButton();
     await settled(doc, 'out', (text) => text === left);
     await settle();
   };
@@ -12305,7 +12306,7 @@ test('a sheet a shadow root adopts builds its host, and none of the document aro
     );
   };
   const go = async (left: string) => {
-    await userEvent.click(screen.getByRole('button') as DrawnNode);
+    await pressButton();
     await settled(doc, 'out', (text) => text === left);
     await settle();
   };
@@ -13315,7 +13316,7 @@ test('a shadow root attached with nothing in it hides the host’s children at t
       '});</script>',
   );
   assert.ok(doc.view.computedStyle(doc.byId('gone')), 'not drawn before');
-  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  await pressButton();
   await settle();
   assert.equal(doc.view.computedStyle(doc.byId('gone')), null);
 });
@@ -16061,7 +16062,7 @@ test(':defined is false for a custom element no definition has upgraded, and res
   );
   assert.equal(doc.view.computedStyle(doc.byId('late'))?.display, 'none');
   assert.ok(doc.view.computedStyle(doc.byId('plain')));
-  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  await pressButton();
   await settle();
   assert.equal(doc.view.computedStyle(doc.byId('late'))?.color, 'rgb(1, 2, 3)');
 });
@@ -18434,7 +18435,7 @@ test('an anchor inside a popover anchors a popover inside it, and a box in the t
 
 test('Escape the page lets be closes the last modal dialog opened, after a cancel it may cancel where the user’s activation since let it, and gives the focus back', async () => {
   const doc = await hosted(
-    '<input type="button" id="opener" value="open">' +
+    '<input type="button" id="opener" tabindex="0" value="open">' +
       '<dialog id="a"><button id="in-a">a</button></dialog>' +
       '<dialog id="b"><button id="in-b">b</button></dialog>' +
       '<p id="out"></p><script>' +
@@ -18452,7 +18453,7 @@ test('Escape the page lets be closes the last modal dialog opened, after a cance
       '</script>',
     { pane: 300 },
   );
-  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  await pressButton();
   await settle();
   // a key typed since b opened, an activation (HTML 6.4.1): the one its
   // group may cancel a close request on (HTML 6.10.2), where the click that
@@ -18861,7 +18862,7 @@ metric(
 
 test('a modal dialog with nothing in it to focus keeps the keys in the document, and Escape closes it', async () => {
   const doc = await hosted(
-    '<input type="button" id="opener" value="open">' +
+    '<input type="button" id="opener" tabindex="0" value="open">' +
       '<dialog id="d"><p>Loading…</p></dialog><p id="out"></p><script>' +
       'var d = document.getElementById("d");' +
       'd.addEventListener("close", function () { document.getElementById("out").textContent = "closed"; });' +
@@ -18869,7 +18870,7 @@ test('a modal dialog with nothing in it to focus keeps the keys in the document,
       '</script>',
     { pane: 300 },
   );
-  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  await pressButton();
   await settle();
   assert.equal(doc.byId('d').attribs.open, '');
   // the button that opened it is the page's, which the dialog blocks, and
@@ -20463,7 +20464,7 @@ test('a navigation the page starts asks it first, after navigate, and it stays o
   assert.deepEqual(doc.links, [at('a.html')]);
   assert.equal(prompts, 0);
   // used: each way of asking is prompted, and the prompt keeps it
-  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  await pressButton();
   doc.run('go("cancel", "b.html")');
   doc.run('go("value", "c.html")');
   doc.run('go("return", "d.html")');
@@ -22180,15 +22181,14 @@ test("showPicker() wants the user's press behind it and spends it, refuses what 
   const holds = !(
     'onOpenChange' in (trigger as unknown as { props: object }).props
   );
-  const button = screen.getByRole('button') as DrawnNode;
-  await userEvent.click(button);
+  await pressButton();
   assert.equal(
     await settled(doc, 'out', (t) => t.startsWith('true|')),
     // a color input has a picker readonly does not reach, spent here on
     // nothing drawn, and the select after it has no activation left
     'true|NotSupportedError|InvalidStateError|true|ok|false|NotAllowedError',
   );
-  await userEvent.click(button);
+  await pressButton();
   assert.equal(
     await settled(doc, 'out', (t) => t.startsWith('ok')),
     `ok|false|${holds}|NotAllowedError`,
@@ -22233,7 +22233,7 @@ test('a form or a link to _blank spends the activation of the window it is in, a
         '};' +
         '</script>',
     );
-    await userEvent.click(screen.getByRole('button') as DrawnNode);
+    await pressButton();
     const text = doc.text('out');
     cleanup();
     return text;
@@ -22258,7 +22258,7 @@ test('window.open with noopener spends the activation too, and hands the tab whe
       '};' +
       '</script>',
   );
-  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  await pressButton();
   assert.equal(doc.text('out'), 'true|false');
   assert.deepEqual(
     doc.tabs.map((s) => [s?.origin, s?.user]),
@@ -23540,9 +23540,8 @@ metric(
         "  document.getElementById('t').value = 'filled';" +
         '  if (++sent > 1) e.preventDefault(); });</script>',
     );
-    const go = screen.getByRole('button') as DrawnNode;
-    await userEvent.click(go);
-    await userEvent.click(go);
+    await pressButton();
+    await pressButton();
     assert.deepEqual(
       doc.submitted.map((s) => s.url),
       ['https://example.test/go?token=filled&q=x'],
@@ -31356,7 +31355,7 @@ test('showModal() and requestFullscreen() refuse a showing popover and hide the 
       '};' +
       '</script></body></html>',
   );
-  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  await pressButton();
   assert.deepStrictEqual(
     JSON.parse(await settled(doc, 'out', (t) => t !== '')),
     [
@@ -31409,7 +31408,7 @@ test("requestFullscreen() wants the user's press behind it and spends it, so a s
     'TypeError',
     'no press yet',
   );
-  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  await pressButton();
   assert.equal(
     await settled(doc, 'out', (t) => t.startsWith('true')),
     'true|false|full|TypeError|true',
@@ -31439,7 +31438,7 @@ test('a fullscreen request takes effect at the next rendering update, and an svg
       '};' +
       '</script>',
   );
-  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  await pressButton();
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
     'after request null|change true|rect TypeError|1',
@@ -31473,18 +31472,6 @@ test("Fullscreen's and Pointer Lock's attributes check what they are called on, 
   );
 });
 
-/** A button by its name once it is laid out: one a fullscreen element made
- *  inert is mounted again as the fullscreen lets go, and on a slow runner a
- *  press can come before its widget has a rect. */
-async function laidOutButton(name: string): Promise<DrawnNode> {
-  let button: DrawnNode | null = null;
-  await waitFor(() => {
-    button = screen.getByRole('button', { name }) as DrawnNode;
-    assert.ok(button.abs.width > 0, `button ${name} is laid out`);
-  });
-  return button!;
-}
-
 test("a frame's document the page's realm shows has a fullscreen element of its own, and a request whose frame went is refused", async () => {
   // WPT's document-exit-fullscreen-nested-in-direct-fullscreen-iframe and
   // element-request-fullscreen-and-remove-iframe
@@ -31511,7 +31498,7 @@ test("a frame's document the page's realm shows has a fullscreen element of its 
   // the frame fullscreen makes the page's buttons inert for a while, and
   // a widget mounts again as it lets go
   for (const name of ['1', '2']) {
-    await userEvent.click(await laidOutButton(name));
+    await pressButton(name);
     await new Promise((r) => setTimeout(r, 300));
   }
   assert.equal(
@@ -31544,7 +31531,7 @@ test("an element of a frame's document that goes fullscreen takes its frame full
       '};' +
       '</script>',
   );
-  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  await pressButton();
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
     'top:true|frame|true|true|top:true|frame||',
@@ -31616,7 +31603,7 @@ test("a shadow root's fullscreenElement is the fullscreen element retargeted aga
   // a widget a fullscreen element blocks is mounted again as it lets go,
   // so each press asks for the buttons as they are
   for (let i = 0; i < 4; i += 1) {
-    await userEvent.click(await laidOutButton(String(i + 1)));
+    await pressButton(String(i + 1));
     await new Promise((r) => setTimeout(r, 300));
   }
   assert.equal(
@@ -31675,10 +31662,9 @@ test('a fullscreen request settles before its fullscreenchange, and the fullscre
       '};' +
       '</script>',
   );
-  const [go, again] = screen.getAllByRole('button') as DrawnNode[];
-  await userEvent.click(go);
+  await pressButton(0);
   await new Promise((r) => setTimeout(r, 300));
-  await userEvent.click(again);
+  await pressButton(1);
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
     'true|true||true',
@@ -31707,7 +31693,7 @@ test('the fullscreen element matches :modal, and taken out of the document it ex
       '};' +
       '</script>',
   );
-  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  await pressButton();
   assert.deepEqual(JSON.parse(await settled(doc, 'out', (t) => t !== '')), [
     true,
     'rgb(0, 0, 255)',
@@ -39920,4 +39906,64 @@ test('a frame of the page starts a worker from a blob URL the page made', async 
     'https://example.test',
     logs.join('\n'),
   );
+});
+
+test("a frame's history is its document's, its opener goes with it, and its initial about:blank stays the initial one through a fragment its src names", async () => {
+  // WPT's history-associated-with-document, embedded-opener-remove-frame
+  // and iframe-src-204-fragment
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe name="n"></iframe><script>' +
+      'onload = async function () {' +
+      '  var f = document.querySelector("iframe"), w = f.contentWindow, r = [], before = w.history, long = history.length;' +
+      '  var loaded = function () { return new Promise(function (go) { f.onload = go; }); };' +
+      '  f.src = "about:blank#1"; r.push(w.location.href);' +
+      '  var next = loaded(); f.src = "one.html"; await next;' +
+      '  r.push(w.history !== before, history.length - long);' +
+      '  try { before.state; r.push("read"); } catch (e) { r.push(e.name); }' +
+      '  await new Promise(function (go) { setTimeout(go, 20); });' +
+      '  next = loaded(); open("two.html", "n"); await next;' +
+      '  r.push(w.opener === window); f.remove(); r.push(w.opener);' +
+      '  document.getElementById("out").textContent = r.join(" ");' +
+      '};</script>',
+    { 'one.html': '<!doctype html>one', 'two.html': '<!doctype html>two' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'about:blank#1 true 0 SecurityError true ',
+    logs.join('\n'),
+  );
+});
+
+test("steps of a frame's history asked for together load only the document the last one goes to, and none where that is the one it shows", async () => {
+  // WPT's cross-document-traversal-cross-document-traversal
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe src="zero.html"></iframe><script>' +
+      'onload = async function () {' +
+      '  var f = document.querySelector("iframe"), h = f.contentWindow.history, r = [], loads = 0;' +
+      '  var wait = function (ms) { return new Promise(function (go) { setTimeout(go, ms); }); };' +
+      '  await wait(10);' +
+      '  for (var to of ["one.html", "two.html"]) {' +
+      '    var next = new Promise(function (go) { f.onload = go; });' +
+      '    f.contentWindow.location = to; await next; await wait(10);' +
+      '  }' +
+      '  f.onload = function () { loads += 1; };' +
+      '  var at = function () { return f.contentWindow.location.pathname + ":" + loads; };' +
+      '  f.contentWindow.history.back(); f.contentWindow.history.forward(); await wait(150); r.push(at());' +
+      '  f.contentWindow.history.back(); f.contentWindow.history.back(); await wait(150); r.push(at());' +
+      '  document.getElementById("out").textContent = r.join(" ");' +
+      '};</script>',
+    {
+      'zero.html': '<!doctype html>zero',
+      'one.html': '<!doctype html>one',
+      'two.html': '<!doctype html>two',
+    },
+  );
+  const said = await until(
+    () => text('page', 'out'),
+    (t) => t !== '',
+  );
+  assert.match(said, /^\S*\/two\.html:0 \S*\/zero\.html:1$/, logs.join('\n'));
 });

@@ -145,7 +145,7 @@ export const DRIVER = `(function () {
     while (held.length) seq.push({ type: 'keyUp', value: held.pop() });
     return post('actions', { actions: [{ type: 'key', actions: seq }] });
   };
-  internal.action_sequence = function (sources) {
+  function performed(sources) {
     var at = null;
     var out = sources.map(function (src) {
       return Object.assign({}, src, { actions: (src.actions || []).map(function (a) {
@@ -158,6 +158,31 @@ export const DRIVER = `(function () {
       }) });
     });
     return post('actions', { window: at, actions: out });
+  }
+  // WebDriver finds an element as the move to it is made, so a mouse's drag
+  // that moves what it is dragged to, as a source taken out at dragstart
+  // does, goes to where it is by then: sent in parts, one ahead of each move
+  // to an element with the button held
+  internal.action_sequence = function (sources) {
+    var mice = sources.filter(function (src) { return src.type === 'pointer'; });
+    var kind = mice[0] && mice[0].parameters && mice[0].parameters.pointerType;
+    if (mice.length !== 1 || (kind && kind !== 'mouse')) return performed(sources);
+    var held = false, cuts = [0];
+    var acts = mice[0].actions || [];
+    acts.forEach(function (a, i) {
+      if (a.type === 'pointerDown') held = true;
+      else if (a.type === 'pointerUp') held = false;
+      else if (a.type === 'pointerMove' && held && a.origin && a.origin.getBoundingClientRect) cuts.push(i);
+    });
+    var done = Promise.resolve();
+    cuts.forEach(function (from, i) {
+      done = done.then(function () {
+        return performed(sources.map(function (src) {
+          return Object.assign({}, src, { actions: (src.actions || []).slice(from, cuts[i + 1]) });
+        }));
+      });
+    });
+    return done;
   };
   internal.set_device_posture = function (posture) {
     return post('posture', { posture: String(posture) }).then(function () {});

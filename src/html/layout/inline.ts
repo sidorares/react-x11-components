@@ -2170,7 +2170,10 @@ function layLinesOf(
   const blockStyle = wrapsWithin(block.style, items)
     ? wrappingStyle(block.style)
     : block.style;
-  if (wraps(blockStyle)) holdNoWrap(items, block);
+  // A block that does not wrap holds all its text so too: the engine shapes
+  // apart what a line may break between, and a `pre`'s line breaks nowhere,
+  // so a font's rules see it whole, as in a browser
+  holdNoWrap(items, block, wraps(blockStyle));
   // one walk for what few paragraphs have: text that casts a shadow, and a
   // tab, which only a `white-space` that keeps it leaves — so no text is
   // searched for one where it cannot be
@@ -7026,6 +7029,8 @@ function alignmentRaise(
       return faceExtent(fonts, parent).ascent - b;
     case 'text-bottom':
       return h - b - faceExtent(fonts, parent).descent;
+    case '-webkit-baseline-middle':
+      return h / 2 - b;
     case 'box-middle': {
       // half the parent's x-height above its dominant baseline, which in a
       // vertical line set upright or mixed is the central one (CSS Writing
@@ -9015,8 +9020,11 @@ function breaksWords(style: ComputedStyle): boolean {
  * it is not the same element's: text that wraps, or another `nowrap`
  * element's — two tags side by side, a collapsed space between them. One
  * that a space after it collapsed into is no element's to hold.
+ *
+ * A paragraph that does not wrap has no break to keep, and its text is
+ * held as it is written, to be shaped whole.
  */
-function holdNoWrap(items: Item[], block: Box): void {
+function holdNoWrap(items: Item[], block: Box, wrapping: boolean): void {
   let last = true;
   let nextGroup: Box | null = null;
   for (let i = items.length - 1; i >= 0; i -= 1) {
@@ -9024,7 +9032,7 @@ function holdNoWrap(items: Item[], block: Box): void {
     if (item.kind !== 'text') continue;
     // the space one that wraps collapsed into, which a line may break after
     // whatever is next, on its own
-    if (endsBreakable(item)) {
+    if (wrapping && endsBreakable(item)) {
       const { box, start } = item;
       const at = item.length - 1;
       const text = item.run.text;
@@ -9046,7 +9054,11 @@ function holdNoWrap(items: Item[], block: Box): void {
       const text = item.run.text;
       let held = text;
       // `pre`'s are no-break spaces already (`runFor`)
-      if (item.box.style.whiteSpace === 'nowrap' && text.includes(' ')) {
+      if (
+        wrapping &&
+        item.box.style.whiteSpace === 'nowrap' &&
+        text.includes(' ')
+      ) {
         held = text.replace(/ /g, '\u00a0');
         if (text.endsWith(' ') && (last || nextGroup !== group)) {
           held = held.slice(0, -1) + ' ';
@@ -15811,6 +15823,10 @@ class Lifts {
           strutOf(this.fonts, style).descent -
           faceExtent(this.fonts, parent).descent
         );
+      case '-webkit-baseline-middle': {
+        const own = strutOf(this.fonts, style);
+        return -(own.ascent - own.descent) / 2;
+      }
       case 'box-middle': {
         // half the parent's x-height above its dominant baseline, the
         // central one in a vertical line with one (`atomicRaise`)

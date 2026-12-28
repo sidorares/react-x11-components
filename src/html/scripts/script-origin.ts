@@ -54,12 +54,14 @@ export function fontAllowed(
   came: CameFrom,
   asked: string,
   origin: string,
+  /** As a stylesheet whose link says `crossorigin` is (HTML 4.6.7.17). */
+  credentials: 'same-origin' | 'include' = 'same-origin',
 ): boolean {
   if (!came.headers) return true;
   const way = wayOf(asked, came);
   if (cameOwn(way, origin)) return true;
   const named = redirectTainted(way, origin) ? 'null' : origin;
-  return corsAllows(came.headers, 'same-origin', named);
+  return corsAllows(came.headers, credentials, named);
 }
 
 /** What a CORS settings attribute says (HTML 2.5.4): null for none. */

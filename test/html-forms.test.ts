@@ -22,6 +22,7 @@ import { Html } from '../src/html/index.js';
 import type { FormSubmission, HtmlViewNode } from '../src/html/index.js';
 import { ATTRIBUTE_SPACES, HtmlSource } from '../src/html/dom.js';
 import type { Element } from '../src/html/dom.js';
+import { pressButton } from './html/harness.js';
 import {
   FormState,
   controlValue,
@@ -37,6 +38,7 @@ import {
   validated,
   validationMessage,
   validityError,
+  constraintErrors,
 } from '../src/html/form.js';
 
 const h = React.createElement;
@@ -617,7 +619,12 @@ test('a date, a month, a week and a time are held to their limits and their step
   assert.strictEqual(controlValue(byId('no-week')), '', 'a year of 52 weeks');
   assert.strictEqual(flag('time'), 'rangeUnderflow');
   assert.strictEqual(flag('night'), null, 'past midnight is between them');
-  assert.strictEqual(flag('day'), 'rangeOverflow');
+  // past the greatest and short of the least at once, where the least is the
+  // later (HTML 4.10.5.3.7)
+  assert.deepStrictEqual(
+    constraintErrors(byId('day')).map((e) => e.flag),
+    ['rangeUnderflow', 'rangeOverflow'],
+  );
   assert.strictEqual(flag('local'), 'rangeUnderflow');
   assert.strictEqual(flag('step'), 'stepMismatch');
   assert.strictEqual(flag('tenth'), null, 'a double’s error is no mismatch');
@@ -713,10 +720,6 @@ async function renderForm(
   return { submitted, doc: root.children[0] };
 }
 
-/** The button widget that says `label`. */
-const button = (label: string) =>
-  screen.getByRole('button', { name: label, exact: true }) as DrawnNode;
-
 const DDG =
   '<form action="/lite/" method="post">' +
   '<input class="query" type="text" size="40" name="q" value="" autofocus>' +
@@ -738,7 +741,7 @@ metric('typing a query and pressing Enter submits the form', async () => {
 metric('pressing the submit button submits what was typed', async () => {
   const { submitted } = await renderForm(DDG);
   await userEvent.type(screen.getByRole('textbox') as DrawnNode, 'hello');
-  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  await pressButton();
   assert.deepStrictEqual(
     submitted.map((s) => s.body),
     ['q=hello'],
@@ -792,16 +795,14 @@ metric('a reset button puts the typed text back to the markup', async () => {
       '<input type="reset" value="Clear"><input type="submit" value="Go"></form>',
   );
   await userEvent.type(screen.getByRole('textbox') as DrawnNode, ' more');
-  await userEvent.click(button('Clear'));
+  await pressButton('Clear');
   await act();
   assert.strictEqual(
     (screen.getByRole('textbox') as unknown as { value: string }).value,
     'orig',
     'the field shows its markup again',
   );
-  // asked for where it is pressed, not held from before the reset: a node a
-  // render replaced is nowhere on screen to press
-  await userEvent.click(button('Go'));
+  await pressButton('Go');
   assert.deepStrictEqual(
     submitted.map((s) => s.body),
     ['q=orig'],
@@ -815,23 +816,24 @@ metric(
     // every control in the document again: the button pressed lost the
     // focus, every field its caret, its scroll and its undo — a field in
     // another form too, which a reset does not touch.
-    const { submitted } = await renderForm(
+    const { submitted, doc } = await renderForm(
       '<form method="post"><input name="q" value="orig">' +
         '<textarea name="t">start</textarea>' +
         '<input type="reset" value="Clear"><input type="submit" value="Go">' +
         '</form><form><input name="other"></form>',
     );
     const fields = screen.getAllByRole('textbox') as DrawnNode[];
-    const buttons = screen.getAllByRole('button') as DrawnNode[];
     const [field, area, other] = fields;
     await userEvent.type(field, ' more');
     await userEvent.type(area, '!');
     await userEvent.type(other, 'kept');
     // from the keyboard, as a browser's reset button is pressed with the
     // focus on it, and keeps it
-    const clear = button('Clear');
-    await act(() => clear.focus());
-    await userEvent.key(XK_SPACE, { target: clear });
+    await userEvent.click(area);
+    await userEvent.tab();
+    const clear = doc.focusedElement;
+    assert.strictEqual(clear?.attribs.value, 'Clear');
+    await userEvent.key(XK_SPACE);
     await act();
     const same = (now: DrawnNode[], before: DrawnNode[]) =>
       now.length === before.length && now.every((n, i) => n === before[i]);
@@ -839,17 +841,13 @@ metric(
       same(screen.getAllByRole('textbox') as DrawnNode[], fields),
       'the fields are the widgets they were',
     );
-    assert.ok(
-      same(screen.getAllByRole('button') as DrawnNode[], buttons),
-      'and so are the buttons',
-    );
-    assert.ok(clear.focused, 'the reset button keeps the focus');
+    assert.ok(doc.focusedElement === clear, 'the reset button keeps the focus');
     assert.deepStrictEqual(
       fields.map((node) => (node as unknown as { value: string }).value),
       ['orig', 'start', 'kept'],
       'its own form back to the markup, and the other left as it was',
     );
-    await userEvent.click(button('Go'));
+    await pressButton('Go');
     assert.deepStrictEqual(
       submitted.map((s) => s.body),
       ['q=orig&t=start'],
@@ -921,7 +919,7 @@ metric(
       typed,
       'with the text typed into the last one',
     );
-    await userEvent.click(screen.getByRole('button') as DrawnNode);
+    await pressButton();
     assert.strictEqual(submitted.length, 1);
     assert.strictEqual(
       submitted[0].entries.find(([name]) => name === 't')?.[1],
@@ -939,7 +937,7 @@ metric('without onSubmit, submitting does nothing', async () => {
   const field = screen.getByRole('textbox') as DrawnNode;
   await userEvent.type(field, 'x');
   await userEvent.key(XK_RETURN, { target: field });
-  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  await pressButton();
 });
 
 /** A press, and its release, on an element the document draws. */
@@ -976,7 +974,7 @@ metric(
       '<form method="post"><input name="q" required>' +
         '<input type="submit" value="Go"></form>',
     );
-    await userEvent.click(screen.getByRole('button') as DrawnNode);
+    await pressButton();
     assert.strictEqual(submitted.length, 0, 'nothing is sent');
     const field = screen.getByRole('textbox') as DrawnNode;
     assert.ok(field.focused, 'the field that stopped it has the focus');
@@ -1077,18 +1075,19 @@ metric('an image button submits the point it was pressed at', async () => {
 });
 
 metric(
-  'an image button with no image is a button saying what it is for',
+  'an image button with no image says what it is for, and is pressed at a point',
   async () => {
-    const { submitted } = await renderForm(
-      '<form><input type="image" name="go" src="m.png" alt="Search"></form>',
+    const { submitted, doc } = await renderForm(
+      '<form><input id="go" type="image" name="go" src="m.png" alt="Search">' +
+        '</form>',
     );
-    const button = screen.getByRole('button') as DrawnNode;
-    assert.ok(screen.queryByText('Search'), 'labelled with its alt');
-    await userEvent.click(button);
-    assert.deepStrictEqual(
-      submitted.map((s) => s.url),
-      ['https://lite.example.test/lite/?go.x=0&go.y=0'],
-    );
+    assert.match(doc.textContent(), /Search/, 'its alt is its text');
+    await pressOn(doc, 'go', { x: 12, y: 7 });
+    assert.strictEqual(submitted.length, 1);
+    const [x, y] = submitted[0].entries;
+    assert.deepStrictEqual([x[0], y[0]], ['go.x', 'go.y']);
+    assert.ok(Math.abs(Number(x[1]) - 12) <= 1, `x ${x[1]}`);
+    assert.ok(Math.abs(Number(y[1]) - 7) <= 1, `y ${y[1]}`);
   },
 );
 

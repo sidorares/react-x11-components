@@ -311,7 +311,10 @@ function verticalAlign(word: string): string | null {
     if (lower === 'first' || lower === 'last') {
       if (source) return null;
       source = lower;
-    } else if (ALIGNMENT_BASELINES.has(lower)) {
+    } else if (
+      ALIGNMENT_BASELINES.has(lower) ||
+      lower === '-webkit-baseline-middle'
+    ) {
       if (alignment) return null;
       alignment = lower;
     } else {

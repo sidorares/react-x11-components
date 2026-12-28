@@ -171,7 +171,10 @@ import {
   isModal,
   setActiveTransition,
   isDropDown,
+  anyPickerOpen,
+  hasPicker,
   isPickerOpen,
+  setPickerOpen,
   isNavigationSource,
   isPopoverOpen,
   setNavigationSource,
@@ -471,6 +474,14 @@ import {
   optionElements,
   optionLabel,
   radioGroup,
+  setDesignMode,
+  anyRadio,
+  formOwner,
+  rootOf,
+  selectsText,
+  settleTyped,
+  textareaDefault,
+  typedText,
   selectNone,
   selectOf,
   selectedDefault,
@@ -606,6 +617,7 @@ import type {
   HtmlCacheAnswer,
   HtmlCacheAsk,
   HtmlCacheStore,
+  OpaqueCorp,
 } from '../cache-storage.js';
 import type {
   HtmlServiceWorkerRequest,
@@ -666,6 +678,9 @@ import {
   keepAuthEntry,
 } from '../auth-entries.js';
 import { encodeJpeg, encodePng, taggedColours } from './png.js';
+import { isJxl } from '../jxl.js';
+import { decodeJxl } from '../jxl-image.js';
+import type { JxlPixels } from '../jxl-image.js';
 import type {
   AbortControllerClass,
   AbortSignalLike,
@@ -827,9 +842,10 @@ export interface FetchRequest {
    * followed. A document's Content Security Policy is held to each request a
    * redirect makes (Fetch 4.1, "main fetch", step 7), and a server should not
    * hear of one the policy refuses. A network that cannot ask is answered
-   * after it landed, held to every URL on its way.
+   * after it landed, held to every URL on its way. `from` is the redirect
+   * itself, its URL and its response's headers, where the network says.
    */
-  nextHop?: (url: string) => string | null;
+  nextHop?: (url: string, from?: RedirectHop) => string | null;
   /** Whether a redirect to an insecure URL is refused, as Mixed Content
    *  holds a blockable request from a secure context at each hop: what a
    *  worker's thread says where no `nextHop` can cross to the page. */
@@ -1085,6 +1101,9 @@ export interface FetchResponse {
    *  response's range-requested flag): an opaque one is no answer
    *  to a request with none, which a worker can hand it to. */
   rangeRequested?: boolean;
+  /** What an embedder policy asks of an opaque one, which a service worker
+   *  answered with or a cache kept: the host's alone, told to no realm. */
+  corp?: OpaqueCorp;
   /** Where the network answered it from, where that is a cache, a 304's
    *  answer to one it asked about among them: what a page's resource timing
    *  entry says. */
@@ -1092,6 +1111,12 @@ export interface FetchResponse {
   /** When the first informational (1xx) response to it came, on the clock a
    *  page reads (`performance.now()`), if any. */
   interimAt?: number;
+}
+
+/** A redirect a request went by: where it was, and what it said. */
+export interface RedirectHop {
+  url: string;
+  headers: [string, string][];
 }
 
 /** A page's request as the facade hands it over, with what decides
@@ -1474,6 +1499,7 @@ export interface HandleInternals {
     element: Element,
     pseudo: string,
     name: string,
+    lastEasing?: string,
   ):
     | {
         /** A number, or a timeline offset (`cover 0%`). */
@@ -1646,7 +1672,7 @@ export interface HandleInternals {
   textFragmentElement?(): Element | null;
   /** The element hidden until found that holds what a text directive not
    *  found yet names (`HtmlViewNode.textFragmentHidden`). */
-  textFragmentHidden?(): Element | null;
+  textFragmentHidden?(): AnyNode | null;
   /** `window.find()`'s search (`HtmlViewNode.findText`). */
   findText?(
     query: string,
@@ -6309,6 +6335,12 @@ export class DomHost {
   }
 
   dispatch(event: HtmlDomEvent): boolean {
+    if (
+      (event.type === 'load' || event.type === 'error') &&
+      this._imageStopped(event.target)
+    ) {
+      return true;
+    }
     // the user's first input or scroll ends Largest Contentful Paint (Largest
     // Contentful Paint 1, 3.3): what paints after it is no candidate
     if (this._lcpOn && LCP_ENDS.has(event.type)) this._lcpOn = false;
@@ -6328,6 +6360,16 @@ export class DomHost {
       if (event.type === 'focusin' && kept && event.target === kept) {
         return true;
       }
+    }
+    // the user chose another option, which a `<selectedcontent>` shows
+    // before anything is told of it (HTML 4.10.7, "send select update
+    // notifications")
+    if (
+      event.type === 'input' &&
+      event.target instanceof Element &&
+      event.target.name === 'select'
+    ) {
+      this._selectedChanged(event.target);
     }
     // a key is the focused document's (HTML 6.6.2, the focused area of the
     // focused navigable): one a script gave the focus to in a frame under
@@ -10250,12 +10292,57 @@ export class DomHost {
     for (const change of changes) this._tell(change.target, change);
   }
 
+  /** A text area whose value is its content, some of it taken out: its
+   *  selection is held to what was left of it before anything was `added`
+   *  (HTML 4.10.11). */
+  private _textTaken(el: Element, added: readonly AnyNode[]): void {
+    const at = this._handle.controlSelection(el);
+    if (!at) return;
+    let left = textareaDefault(el).length;
+    for (const node of added) {
+      if (node.type === 'text') left -= (node as Text).data.length;
+    }
+    const end = Math.min(at.end, Math.max(0, left));
+    this._handle.setControlSelection(
+      el,
+      Math.min(at.start, end),
+      end,
+      at.direction,
+    );
+  }
+
+  /** Radios a tree change moved to another group, those put in and those
+   *  taken out that named their form by its id, which reaches none from
+   *  another tree (HTML 4.10.5.1.18). */
+  private _radiosMoved(
+    added: readonly AnyNode[],
+    removed: readonly AnyNode[],
+  ): void {
+    const radios = (nodes: readonly AnyNode[], named: boolean) => {
+      if (!nodes.some((node) => node instanceof Element)) return [];
+      return DomUtils.findAll(
+        (el) =>
+          el.name === 'input' &&
+          el.attribs.type !== undefined &&
+          (!named || el.attribs.form !== undefined),
+        nodes as AnyNode[],
+      );
+    };
+    for (const el of radios(removed, true)) this._radioRegrouped(el);
+    // the last of several is the one that stays, each unchecking those that
+    // went in before it
+    for (const el of radios(added, false).reverse()) this._radioRegrouped(el);
+  }
+
   /** A radio whose group changed: where it is checked, the other radios
    *  of the group it is in now are unchecked, as a script's `checked =
    *  false` would leave them, dirty. */
   private _radioRegrouped(el: Element): void {
     if (!/^radio$/i.test((el.attribs.type ?? '').trim())) return;
     if (this._handle.controlValue(el) !== true) return;
+    // radios of no form in no document go in together as they are, in every
+    // engine
+    if (!formOwner(el) && !this._isDocument(shadowIncludingRoot(el))) return;
     for (const other of radioGroup(el)) {
       if (this._handle.controlValue(other) !== true) continue;
       if (!this._checkedDefaults.has(other)) {
@@ -14051,15 +14138,18 @@ export class DomHost {
         void Promise.resolve()
           .then(
             () =>
-              decodeGif(bytes) ??
+              (isJxl(bytes) ? decodeJxl(bytes) : decodeGif(bytes)) ??
               ntk.decodeImageBytes(bytes, { offThread: true }),
           )
           .then(
             (image) => {
               // in the colour space its file tags it with, as a document's
-              // images are, with its colours past sRGB beside it
+              // images are, with its colours past sRGB beside it, which a
+              // JPEG XL's are as it is read
               const data = new Uint8Array(image.data);
-              const wide = taggedColours(data, bytes);
+              const wide = isJxl(bytes)
+                ? (image as JxlPixels).wide
+                : taggedColours(data, bytes);
               tell(
                 `${image.width},${image.height}`,
                 base64(data),
@@ -14965,6 +15055,23 @@ export class DomHost {
         return this.idOf(frame);
       },
     ],
+    // a document's design mode, which `:read-write` reads of everything in
+    // it (HTML 6.8.2): told as its root's `contenteditable`
+    [
+      'designMode',
+      function (op, a, b, c, d) {
+        const doc = this._node(a) as Document;
+        const root = doc.children.find((child) => child instanceof Element);
+        if (setDesignMode(doc, b === true) && root) {
+          this._tell(root, {
+            type: 'attributes',
+            target: root,
+            attributeName: 'contenteditable',
+          });
+        }
+        return null;
+      },
+    ],
     // how many navigables a frame has had, each destroyed as it left the
     // document (`_discardNavigable`): a window proxy is of one, and a frame
     // put back has a new one (HTML 7.3.3)
@@ -15527,6 +15634,16 @@ export class DomHost {
           if (this._s.realms.has(shown)) this.unloadRealm?.(shown);
           else this._unloadFrameDocument(frame, { gone: true });
         }
+        return null;
+      },
+    ],
+    // a document stopped loading: what its images on their way come to is
+    // told to nobody
+    [
+      'imagesStop',
+      function (op, a, b, c, d) {
+        const doc = this._node(a) as Document;
+        this._imageStops.set(doc, (this._imageStops.get(doc) ?? 0) + 1);
         return null;
       },
     ],
@@ -16470,7 +16587,7 @@ export class DomHost {
         // where what it names is hidden until found, that element, for the
         // page to reveal and ask again: `r` and its id
         const hidden = this._handle.textFragmentHidden?.() ?? null;
-        return hidden && documentHolding(hidden) === this.document
+        return hidden && documentHolding(hidden as Element) === this.document
           ? `r${this.idOf(hidden)}`
           : 0;
       },
@@ -16986,7 +17103,9 @@ export class DomHost {
         this.flush();
         const el = this._element(a);
         const handle = this._drawing(el) as Partial<HandleInternals> | null;
-        const frames = handle?.cssKeyframes?.(el, text(b), text(c)) ?? null;
+        const frames =
+          handle?.cssKeyframes?.(el, text(b), text(c), text(d) || undefined) ??
+          null;
         // an unresolved offset, NaN, which JSON has none of, as `'nan'`
         return frames
           ? JSON.stringify(frames, (k, v) =>
@@ -17571,7 +17690,15 @@ export class DomHost {
       function (op, a, b, c, d) {
         this.flush();
         const el = this._element(a);
-        if (el.name === 'select' && !this._handle.elementRect(el)) {
+        if (
+          el.name === 'select' &&
+          // nor has one `content-visibility: hidden` skips a box
+          (!this._handle.elementRect(el) ||
+            this._handle.checkVisibility?.(el, {
+              opacity: false,
+              visibility: false,
+            }) === false)
+        ) {
           return 'unrendered';
         }
         return this._handle.showPicker(el) ? 'shown' : 'none';
@@ -20636,6 +20763,17 @@ export class DomHost {
       ) {
         this._detailsChanged(target, name, oldValue);
       }
+      // a drop-down made a list box, or an input made one with no picker,
+      // has none open (HTML 16.6.1)
+      if (
+        (name === 'size' || name === 'multiple' || name === 'type') &&
+        anyPickerOpen() &&
+        target instanceof Element &&
+        isPickerOpen(target) &&
+        !hasPicker(target)
+      ) {
+        this._shutPicker(target, target);
+      }
       // a dialog shown, modal or not, hides a control's picker (HTML
       // 4.11.4.1, "hide all popovers until" the document)
       if (
@@ -20658,6 +20796,34 @@ export class DomHost {
         namespaceOf(target) === XHTML_NS
       ) {
         this._radioRegrouped(target);
+        // and what it holds is what its new type leaves of it, with its
+        // caret at the start where the old one had no selection (HTML
+        // 4.10.5, "when an input element's type attribute changes state")
+        if (name === 'type') {
+          settleTyped(target);
+          if (!selectsText(oldValue) && selectsText(target.attribs.type)) {
+            this._handle.setControlSelection(target, 0, 0, 'none');
+          }
+        }
+      }
+      // and so did the group of each that names a form by an id a form
+      // took or gave up
+      if (
+        name === 'id' &&
+        target instanceof Element &&
+        target.name === 'form' &&
+        anyRadio()
+      ) {
+        const now = target.attribs.id;
+        for (const el of DomUtils.findAll(
+          (at) =>
+            at.name === 'input' &&
+            at.attribs.form !== undefined &&
+            (at.attribs.form === now || at.attribs.form === oldValue),
+          [rootOf(target)],
+        )) {
+          this._radioRegrouped(el);
+        }
       }
       // what resets a select's selectedness (HTML 4.10.7, 4.10.10): its
       // `size` or `multiple`, an option's or a group's `disabled`. Where
@@ -20696,7 +20862,7 @@ export class DomHost {
           (name === 'type' && target.name === 'input')) &&
         imageStateMoved(name!, oldValue, target.attribs[name!] ?? null)
       ) {
-        this._imageDrawn(target)?.askImage?.(target);
+        this._askImage(target);
         this._imageUpdateOwed(target);
       }
       // and a `<use>`'s, which asks for the document it names an element of
@@ -20707,7 +20873,7 @@ export class DomHost {
         tagOf(target) === 'use' &&
         this._inDocument(target)
       ) {
-        this._imageDrawn(target)?.askImage?.(target);
+        this._askImage(target);
       }
       // a `<source>` before an `<img>` in a `<picture>` says which image it
       // shows, so its attributes are the `<img>`'s relevant mutations too
@@ -20715,7 +20881,7 @@ export class DomHost {
       if (target instanceof Element && SOURCE_ATTRIBUTES.has(name!)) {
         const img = pictureImageAfter(target);
         if (img) {
-          this._imageDrawn(img)?.askImage?.(img);
+          this._askImage(img);
           this._imageUpdateOwed(img);
         }
       }
@@ -20761,6 +20927,16 @@ export class DomHost {
     }
   }
 
+  /** `el`'s picker shut at once, in the view that draws `at`: it was taken
+   *  out, or has no picker any more. */
+  private _shutPicker(el: Element, at: AnyNode): void {
+    const view = this._drawing(at as Element) as
+      (HtmlHandle & { hidePickers?(but?: Element): void }) | null;
+    view?.hidePickers?.();
+    // where no view drew it any more
+    setPickerOpen(el, false);
+  }
+
   /** Shut a control's picker in the view that draws `el`'s document. */
   private _hidePickers(el: Element): void {
     const view = this._drawing(el) as
@@ -20770,7 +20946,10 @@ export class DomHost {
 
   /** The `toggle` each details owes, by the state it started from: one a
    *  task, however many changes came before it ran. */
-  private _detailsToggles = new Map<Element, 'open' | 'closed'>();
+  private _detailsToggles = new Map<
+    Element,
+    { from: 'open' | 'closed'; task: ReturnType<typeof setTimeout> }
+  >();
 
   /**
    * HTML 4.11.1, the details element's attribute changed steps: a details
@@ -20790,6 +20969,8 @@ export class DomHost {
       return;
     }
     if ((oldValue !== null) === open) return;
+    // told here, and not again as it goes into a document
+    this._detailsSeen.add(el);
     this._detailsToggle(el, open ? 'closed' : 'open');
     if (open) {
       for (const other of this._openInGroup(el)) this._closeDetails(other);
@@ -20799,20 +20980,22 @@ export class DomHost {
   /** A details' toggle event, told once a task with the state it went from
    *  (HTML 4.11.1, "queue a details toggle event task"). */
   private _detailsToggle(el: Element, from: 'open' | 'closed'): void {
-    if (!this._detailsToggles.has(el)) {
-      this._detailsToggles.set(el, from);
-      setTimeout(() => {
-        const started = this._detailsToggles.get(el);
-        this._detailsToggles.delete(el);
-        if (this._disposed || !started) return;
-        this.dispatch({
-          type: 'toggle',
-          target: el,
-          oldState: started,
-          newState: el.attribs.open !== undefined ? 'open' : 'closed',
-        } as HtmlDomEvent);
-      }, 0);
-    }
+    // a change ahead of its task takes the task's place at the end of the
+    // queue, with the state that one started from
+    const owed = this._detailsToggles.get(el);
+    if (owed) clearTimeout(owed.task);
+    const oldState = owed?.from ?? from;
+    const task = setTimeout(() => {
+      this._detailsToggles.delete(el);
+      if (this._disposed) return;
+      this.dispatch({
+        type: 'toggle',
+        target: el,
+        oldState,
+        newState: el.attribs.open !== undefined ? 'open' : 'closed',
+      } as HtmlDomEvent);
+    }, 0);
+    this._detailsToggles.set(el, { from: oldState, task });
   }
 
   /** The details that have been put in a document, whose opening from
@@ -21238,6 +21421,21 @@ export class DomHost {
       this._toldSelectedness(selectedTakenOut(parent, removed, previous));
     }
     if (added.length) this._optionsInserted(added);
+    if (
+      removed.length &&
+      parent instanceof Element &&
+      parent.name === 'textarea' &&
+      typedText(parent) === undefined
+    ) {
+      this._textTaken(parent, added);
+    }
+    if (anyRadio() && !this._moving) this._radiosMoved(added, removed);
+    // what is taken out has no picker open, put back or not
+    if (removed.length && !this._moving && anyPickerOpen()) {
+      for (const el of DomUtils.findAll(isPickerOpen, [...removed])) {
+        this._shutPicker(el, parent);
+      }
+    }
     if (anyNoneSelected()) this._optionsListChanged(parent, added, removed);
     if (anySelectedContent()) this._selectedTouched(parent, added, removed);
     // a policy a `<meta>` brings is the document's once the element is in
@@ -21858,6 +22056,29 @@ export class DomHost {
     return null;
   }
 
+  /** How often each document's loading was stopped (`imagesStop`), and how
+   *  often its document's had been as each image a page's script gave its
+   *  source was asked for. */
+  private _imageStops = new WeakMap<Document, number>();
+  private _imageAskedAt = new WeakMap<Element, number>();
+
+  /** An image a page's script changed the source of is asked for. */
+  private _askImage(el: Element): void {
+    this._imageAskedAt.set(el, this._imageStops.get(this._ownerOf(el)) ?? 0);
+    this._imageDrawn(el)?.askImage?.(el);
+  }
+
+  /** Whether an image was on its way as its document stopped loading, whose
+   *  fetch is aborted (HTML 7.5.10, "abort a document"): what it comes to is
+   *  told to nobody, where Chrome tells its `error` and Firefox nothing. */
+  private _imageStopped(el: Element): boolean {
+    const asked = this._imageAskedAt.get(el);
+    return (
+      asked !== undefined &&
+      asked < (this._imageStops.get(this._ownerOf(el)) ?? 0)
+    );
+  }
+
   /** The images the page's own view loads though they are a frame's
    *  document's (`_imageDrawn`). */
   private _imagesApart = new WeakSet<Element>();
@@ -21875,7 +22096,7 @@ export class DomHost {
       ) {
         continue;
       }
-      this._imageDrawn(el)?.askImage?.(el);
+      this._askImage(el);
       this._imageUpdateOwed(el);
     }
   }
@@ -21967,7 +22188,7 @@ export class DomHost {
       else if (tagOf(node) === 'source' && next) after(kids.indexOf(next));
     }
     for (const img of touched) {
-      this._imageDrawn(img)?.askImage?.(img);
+      this._askImage(img);
       this._imageUpdateOwed(img, pictureOffers(img) ? 'sourced' : 'bare');
     }
   }
@@ -23341,8 +23562,20 @@ export class DomHost {
     if (frame.name !== 'iframe' && frame.name !== 'frame') return false;
     if ('srcdoc' in frame.attribs || !this.windows) return false;
     const doc = this._frames.get(frame);
-    if (!doc || !this._s.realms.has(doc)) return false;
+    if (!doc) return false;
     const to = this._frameSrc(frame);
+    // the initial `about:blank` too, which it stays: what the frame goes to
+    // next still takes its entry's place (WPT's iframe-src-204-fragment)
+    if (
+      this._initialBlank.has(doc) &&
+      to?.startsWith('about:blank#') &&
+      /^about:blank(?:#|$)/.test(this._frameAt.get(frame) ?? 'about:blank')
+    ) {
+      this._frameAt.set(frame, to);
+      this._s.framesChanged();
+      return true;
+    }
+    if (!this._s.realms.has(doc)) return false;
     const at = this._realmOf(doc)?.url;
     if (!to?.includes('#') || at?.split('#')[0] !== to.split('#')[0]) {
       return false;
@@ -24234,6 +24467,13 @@ export class DomHost {
     const clock: ResourceClock | null = /^https?:/i.test(src)
       ? { start: performance.now(), hops: [] }
       : null;
+    // the redirects it goes by, which its container's embedder policies are
+    // asked of as its response is (`_embedderRefuses`)
+    const redirects: RedirectHop[] = [];
+    const container = this._ownerOf(frame);
+    const coep =
+      this._embedderPolicyOfDoc(container) !== 'unsafe-none' ||
+      !!this._embedderReportingOfDoc(container);
     const landed = /^blob:/i.test(src)
       ? blob
         ? Promise.resolve(blob)
@@ -24273,8 +24513,9 @@ export class DomHost {
                 referrerPolicy || 'strict-origin-when-cross-origin',
               // each hop a redirect makes sent securely where the policies
               // upgrade, and asked of them before it is sent
-              ...((this.csp.policies.length || mixed) && {
-                nextHop: (to: string) => {
+              ...((this.csp.policies.length || mixed || coep) && {
+                nextHop: (to: string, from?: RedirectHop) => {
+                  if (from) redirects.push(from);
                   arriving.crossed ||= originOf(to) !== arriving.last;
                   arriving.last = originOf(to);
                   arriving.hops += 1;
@@ -24378,6 +24619,7 @@ export class DomHost {
           response,
           response.url || src!,
           sandbox,
+          redirects,
         );
         if (refused) {
           release(response);
@@ -24725,6 +24967,11 @@ export class DomHost {
     frame: Element,
     response: FetchResponse,
     url: string,
+    /** Which check: of its Cross-Origin-Resource-Policy, which Fetch makes
+     *  before the response is seen, or of its own embedder policy, which the
+     *  navigation makes (HTML 7.1.4). */
+    kind: 'corp' | 'navigation',
+    hops: RedirectHop[] = [],
   ): boolean {
     const doc = this._ownerOf(frame);
     const parent = this._embedderPolicyOfDoc(doc);
@@ -24740,41 +24987,35 @@ export class DomHost {
       return false;
     }
     const origin = doc ? this._docOrigin(doc) : this._origin();
-    // what it violates of each policy, the response's CORP first, as Fetch
-    // checks it before the navigation response is seen (HTML 7.1.4)
-    const violated = (policy: EmbedderPolicy): 'corp' | 'navigation' | null =>
-      policy === 'unsafe-none'
-        ? null
-        : corpBlocked(
+    const violates =
+      kind === 'corp'
+        ? [
+            // each redirect on its way too (Fetch 4.3, "HTTP fetch")
+            ...hops,
+            { url, headers: response.headers },
+          ].some((hop) =>
+            corpBlocked(
               origin,
-              url,
-              response.headers,
+              hop.url,
+              hop.headers,
               registrableSite,
               'require-corp',
-            )
-          ? 'corp'
-          : embedderPolicyOf(response.headers, trustworthy(url)) ===
-              'unsafe-none'
-            ? 'navigation'
-            : null;
+            ),
+          )
+        : embedderPolicyOf(response.headers, trustworthy(url)) ===
+          'unsafe-none';
+    if (!violates) return false;
+    const refused = parent !== 'unsafe-none';
     const reporting = this._embedderReportingOfDoc(doc);
     if (reporting) {
-      const enforced = violated(parent);
-      if (enforced) {
-        this._coepReport(doc, reporting.reportTo, enforced, url, 'enforce');
+      if (refused) {
+        this._coepReport(doc, reporting.reportTo, kind, url, 'enforce');
       }
-      const reported = violated(reporting.reportOnly);
-      if (reported) {
-        this._coepReport(
-          doc,
-          reporting.reportOnlyTo,
-          reported,
-          url,
-          'reporting',
-        );
+      if (reporting.reportOnly !== 'unsafe-none') {
+        this._coepReport(doc, reporting.reportOnlyTo, kind, url, 'reporting');
       }
     }
-    return violated(parent) !== null;
+    return refused;
   }
 
   /** The embedder policies a document's own response sent, with what they
@@ -24806,19 +25047,33 @@ export class DomHost {
     disposition: 'enforce' | 'reporting',
     destination = 'iframe',
   ): void {
-    if (group === null) return;
     const own = !doc || doc === this.document;
     const holder = own ? undefined : this._frameOf.get(doc);
     const docUrl = own ? this.url : (holder && this._frameAt.get(holder)) || '';
     const endpoints = own
       ? this.reportEndpoints
       : reportEndpointsOf(this.responseHeadersOf(doc));
-    const endpoint = endpointUrl(endpoints.get(group), docUrl);
-    if (!endpoint) return;
+    // a URL is reported with no fragment and no name (Reporting 1)
+    const blockedURL = reportedUrl(blocked);
     const body =
       type === 'corp'
-        ? { type, blockedURL: blocked, destination, disposition }
-        : { type, blockedURL: blocked, disposition };
+        ? { type, blockedURL, destination, disposition }
+        : { type, blockedURL, disposition };
+    // the document's own observers hear of it, whether or not the policy
+    // names a group to send it to (HTML 7.1.4; Reporting 1, "generate and
+    // queue a report")
+    if (own) {
+      const told = ['coep', reportedUrl(docUrl), JSON.stringify(body)] as const;
+      const tell = () => {
+        if (!this._disposed) this.entries?.call('__queueReport', [...told]);
+      };
+      // never inside the page's own op, whose input it would take
+      if (this.entries?.running) void Promise.resolve().then(tell);
+      else tell();
+    }
+    const endpoint =
+      group === null ? null : endpointUrl(endpoints.get(group), docUrl);
+    if (!endpoint) return;
     this._sendReport(
       endpoint,
       JSON.stringify([
@@ -24841,8 +25096,13 @@ export class DomHost {
     response: FetchResponse,
     url: string,
     sandbox: number,
+    /** The way it came, whose redirects are held to the embedder policy as
+     *  it is. */
+    hops: RedirectHop[] = [],
   ): 'frame-ancestors' | 'x-frame-options' | 'embedder policy' | null {
-    if (this._embedderRefuses(frame, response, url)) return 'embedder policy';
+    if (this._embedderRefuses(frame, response, url, 'corp', hops)) {
+      return 'embedder policy';
+    }
     const ancestors = this._ancestorOrigins(frame);
     const refused = framingRefused(
       response.headers,
@@ -24865,6 +25125,15 @@ export class DomHost {
       });
       own.addHeaders(response.headers);
       own.refusedAncestors(ancestors, url);
+    }
+    // its embedder policy is asked after `frame-ancestors` and before
+    // `X-Frame-Options` (HTML 7.4.2.3), and tells nothing of a response the
+    // first refused
+    if (
+      refused !== 'frame-ancestors' &&
+      this._embedderRefuses(frame, response, url, 'navigation')
+    ) {
+      return 'embedder policy';
     }
     return refused;
   }
@@ -31675,7 +31944,11 @@ export class DomHost {
                   body: null,
                   stream: true,
                   // a media element's request is `no-cors`, with its cookies
-                  credentials: 'include',
+                  // but where the embedder policy keeps them to the origin
+                  credentials:
+                    this.embedderPolicy === 'credentialless'
+                      ? 'same-origin'
+                      : 'include',
                   mode: 'no-cors',
                   destination,
                   nextHop,
@@ -32057,7 +32330,7 @@ export class DomHost {
       const embedderAllows =
         request.mode !== 'no-cors' ||
         this.embedderPolicy !== 'credentialless' ||
-        (!opaqueOrigin && originOf(hop.url) === page);
+        (!opaqueOrigin && tainting === 'basic');
       const include =
         embedderAllows &&
         (request.credentials === 'include' ||
@@ -32129,54 +32402,16 @@ export class DomHost {
       }
       // a `no-cors` response another origin keeps from this one, at any
       // hop (Fetch 4.3, "HTTP fetch", step 4.2)
-      // what the document's embedder policies keep or would keep from it is
-      // reported to the groups they name (HTML 7.1.4, "queue a
-      // cross-origin embedder policy CORP violation report")
-      const corpOf = (policy: EmbedderPolicy): boolean =>
-        request.mode === 'no-cors' &&
-        policy !== 'unsafe-none' &&
-        corpBlocked(
-          page,
-          response.url || hop.url,
-          response.headers,
-          registrableSite,
-          policy,
-          include,
-        );
-      if (this.embedderReporting && request.mode === 'no-cors') {
-        const { reportTo, reportOnly, reportOnlyTo } = this.embedderReporting;
-        const blocked = response.url || hop.url;
-        const destination = request.destination ?? '';
-        if (corpOf(this.embedderPolicy)) {
-          this._coepReport(
-            undefined,
-            reportTo,
-            'corp',
-            blocked,
-            'enforce',
-            destination,
-          );
-        }
-        if (corpOf(reportOnly)) {
-          this._coepReport(
-            undefined,
-            reportOnlyTo,
-            'corp',
-            blocked,
-            'reporting',
-            destination,
-          );
-        }
-      }
       if (
         request.mode === 'no-cors' &&
-        corpBlocked(
-          page,
-          response.url || hop.url,
-          response.headers,
-          registrableSite,
-          this.embedderPolicy,
-          include,
+        this.corpRefuses(
+          {
+            url: response.url || hop.url,
+            policy: headerOf(response.headers, 'cross-origin-resource-policy'),
+            credentialed: include,
+          },
+          request.destination ?? '',
+          request.url,
         )
       ) {
         release(response);
@@ -32405,8 +32640,8 @@ export class DomHost {
       (clock && hop) || intercepts
         ? {
             ...request,
-            nextHop: (to: string) => {
-              const go = then ? then(to) : to;
+            nextHop: (to: string, from?: RedirectHop) => {
+              const go = then ? then(to, from) : to;
               if (go !== null && intercepts && keeper!.controls(go)) {
                 throw new WorkerHop(go);
               }
@@ -32594,6 +32829,58 @@ export class DomHost {
     return { ...hidden, held: this._hold(response) };
   }
 
+  /**
+   * Whether another origin's `no-cors` response is kept from this document
+   * (Fetch 3.7), by its `Cross-Origin-Resource-Policy` or by the document's
+   * embedder policy, whoever fetched it: the network, or a service worker
+   * that answered with one it could have. What the embedder policies keep or
+   * would keep is reported to the groups they name (HTML 7.1.4, "queue a
+   * cross-origin embedder policy CORP violation report").
+   */
+  corpRefuses(
+    corp: OpaqueCorp,
+    destination: string,
+    /** What was asked for, which a report names, where a redirect or a
+     *  service worker made it another's. */
+    asked = corp.url,
+  ): boolean {
+    const page = this._origin();
+    const by = (policy: EmbedderPolicy): boolean =>
+      corpBlocked(
+        page,
+        corp.url,
+        corp.policy === null
+          ? []
+          : [['cross-origin-resource-policy', corp.policy]],
+        registrableSite,
+        policy,
+        corp.credentialed,
+      );
+    const enforced = this.embedderPolicy;
+    const refused = by(enforced);
+    // what its own policy keeps is no embedder policy's to report
+    if (this.embedderReporting && !by('unsafe-none')) {
+      const { reportTo, reportOnly, reportOnlyTo } = this.embedderReporting;
+      const tell = (to: string | null, how: 'enforce' | 'reporting') =>
+        this._coepReport(undefined, to, 'corp', asked, how, destination);
+      if (by(reportOnly)) tell(reportOnlyTo, 'reporting');
+      if (refused) tell(reportTo, 'enforce');
+    }
+    return refused;
+  }
+
+  /** What an embedder policy asks of an opaque response this realm holds,
+   *  null where nothing says: one a store kept before it kept this. */
+  private _corpOf(kept: FetchResponse): OpaqueCorp | null {
+    if (kept.corp) return kept.corp;
+    if (!kept.url) return null;
+    return {
+      url: kept.url,
+      policy: headerOf(kept.headers, 'cross-origin-resource-policy'),
+      credentialed: this._credentialed.has(kept),
+    };
+  }
+
   /** What a page is told of a redirect it asked to see (Fetch 2.2.6, "an
    *  opaque-redirect filtered response"): that there was one, at the address
    *  it asked for, and a number that holds where it goes, which a worker that
@@ -32747,7 +33034,10 @@ export class DomHost {
       return;
     }
     const { held, ...rest } = m;
-    const head = this._heldHead(held);
+    const kept = this._opaques.get(held);
+    const corp =
+      kept && kept.type !== 'opaqueredirect' ? this._corpOf(kept) : null;
+    const head = { ...this._heldHead(held), ...(corp && { corp }) };
     void this._opaqueBytes(held).then((bytes) =>
       scope.service!(
         JSON.stringify({ ...rest, head }),
@@ -32833,16 +33123,7 @@ export class DomHost {
             step.response = {
               ...this._heldHead(step.held),
               ...(kept && kept.type !== 'opaqueredirect'
-                ? {
-                    corp: {
-                      url: kept.url,
-                      policy: headerOf(
-                        kept.headers,
-                        'cross-origin-resource-policy',
-                      ),
-                      credentialed: this._credentialed.has(kept),
-                    },
-                  }
+                ? { corp: this._corpOf(kept) ?? undefined }
                 : {}),
             };
             step.bytes =
@@ -32864,16 +33145,7 @@ export class DomHost {
           (r) =>
             r.type === 'opaque' &&
             r.corp !== undefined &&
-            corpBlocked(
-              this._origin(),
-              r.corp.url,
-              r.corp.policy === null
-                ? []
-                : [['cross-origin-resource-policy', r.corp.policy]],
-              registrableSite,
-              this.embedderPolicy,
-              r.corp.credentialed,
-            ),
+            this.corpRefuses(r.corp, ''),
         )
       ) {
         return {
@@ -32899,6 +33171,8 @@ export class DomHost {
             status: 0,
             // a ranged answer keeps what makes it one (`_heldHead`)
             ...(ranged ? { rangeRequested: true } : {}),
+            // and what an embedder policy asks of it, for whom it answers
+            ...(!redirect && head.corp ? { corp: head.corp } : {}),
             statusText: '',
             redirected: false,
             headers: [],

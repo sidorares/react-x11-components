@@ -1269,7 +1269,12 @@ out. Its own initializer fetches its WebAssembly by URL, which no runtime's
 `fetch` does of a file, so the loader resolves the file (`import.meta.resolve`)
 and hands its bytes to `initSync`. **A frame's `encodeToPng()` consumes it**,
 and a `free()` after it throws, which failed every decode. What it makes is a
-PNG, which goes on to the ladder as any PNG does (`decodeImage`).
+PNG, and **only `jxl-image.ts` makes pixels of one**: its samples are in the
+file's own space whatever `forceSrgb` says, Display P3 written with JPEG XL's
+number for it, 11, and not PNG's 12; its colours are premultiplied where the
+file's are, which only the header says (`jxl-header.ts`); and a frame's length
+is multiplied by the ticks a second where it is to be divided by them. So
+anything new that reads a JPEG XL goes through `decodeJxl` or `jxlAnimation`.
 
 `publicSuffixList()` in `src/html/cookies.ts` is the fourth: `tldts`, the
 Public Suffix List with its private domains, is an **optional peer** and a
@@ -2934,15 +2939,15 @@ Blink, Gecko and WebKit lay one out.
 **Anything that sizes a size-contained box as though it held nothing reads a
 grid's `GRID_TRACKS` `empty`**, as `intrinsicWidth` and `finishHeight` do.
 
-**An input button the page styles is a `<button>`, not a widget.** One the
-page gives a border, a ground or `appearance: none` (`styledControl`) is
-built as a box with its label in it and drawn by the document, its press
-and its keyboard activation a `<button>`'s (`pressableAt`, `activate`); one
-it leaves alone is the palette's widget. **Anything that asks whether a box
-is a button asks `isButton` or `isButtonBlock`**, which answer for both,
-and a restyle that turns the styling on or off builds the box again
-(`drawnControl` in `_restyleInPlace`): a black pill was the palette's
-white framed button, half as wide again. A checkbox or a radio button at
+**An input button is a `<button>`, not a widget** (`isInputButton`), whether
+or not the page styles it: a box with its label in it that the document
+draws, its press and its keyboard activation a `<button>`'s (`pressableAt`,
+`activate`). It was the palette's widget where the page left it alone, and
+its label stood elsewhere than a `<button>`'s beside it. **Anything that asks
+whether a box is a button asks `isButton` or `isButtonBlock`**, which answer
+for both, and a test that presses one uses the harness's `pressButton`, since
+there is no widget to find. An image button with no image is its alternative
+text in an inline box. A checkbox or a radio button at
 `appearance: none` is the same, a box the document draws with its
 `::before` and `::after`, ticked by a press and by Space: **anything that
 asks whether a control is mounted or drawn asks `drawnControl`**.
@@ -2987,6 +2992,28 @@ release toggled the picker as a press on the button does.
 one of): the host asks the view that draws it (`_hidePickers`, `hidePickers`),
 from the `popoverOpen` op and a dialog's `open` coming, and a manual popover
 leaves it.
+**What a customizable drop-down holds is in its picker, but for its button**
+(`inPicker`): a press on any of it leaves the picker open, and `:hover`,
+`:active` and `:focus-within` pass from it to nothing around it, since the
+picker is in the top layer (`userActionParentOf`).
+**And a select has no picker open once it is taken out or made a list box**
+(`_shutPicker`), in the op that did it: `:open` is asked in the same task.
+**The picker scrolls as an element's box does, though it is none**
+(`PICKER_SCROLLS`, `scrollElementOf`): its offset is kept by its select. So
+**anything that finds a scroll container by its element asks `_scrollerOf`
+and then `_pickerOf`**, or a long picker is cut off where it ends.
+Shut, it is `display: none` by a candidate of the user agent's
+(`SHUT_PICKER`), so an author's `display` or a transition of it draws it all
+the same, and only `box.topLayer` says whether it is over the page.
+**It drops on the press, a microtask after it**: the press's default action
+takes back any focus still owed, and an option of the picker is owed it.
+**What a select looks like at `base-select` is two questions**: the select's
+own `appearance` draws its button and its options (`BASE_SELECTS`,
+`:-rx-base-option`), and its `::picker(select)`'s draws the picker
+(`BASE_PICKERS`, `:-rx-base-picker`). The button's look when hovered, pressed
+or disabled is chosen as its candidates are gathered
+(`BASE_DROPDOWN_DECLARATIONS`), and by no user agent rule, since whether it is
+a base-select one is known only once its own rules have matched.
 
 **A picker shuts when its select comes to be the other kind**, a
 customizable drop-down for a native one or the other way round, by a
@@ -3474,6 +3501,13 @@ Arabic letters joined where no edge parts them and a line that turns lays each
 side out apart. A right-to-left mark is on the outside of each: a joiner at
 the end of a left-to-right line is at that line's level without one, and joins
 nothing.
+
+**What `text-overflow` cut is as long as it was to all but its drawing**
+(`uncutLine`): anything new that measures a line — how far a scroll container
+reaches, a fragment's rect — reads the uncut one, or a page's `scrollWidth >
+clientWidth` says nothing was cut. The ellipsis is at the end of what shows
+(CSS Overflow 3, 5.1), so a scroll along a cut line lays its box out again
+(`noteCutScroll`, by the element) with its lines' end as much further on.
 
 **What `text-overflow` cut is as long as it was to all but its drawing**
 (`uncutLine`): anything new that measures a line — how far a scroll container
@@ -10610,7 +10644,9 @@ connection meets that first.
   press that starts no selection, as one past a text's end does, is declined
   in `defaultMouseDown` and never cancelled. Core reads `dragData` before
   `onDragStart`, so the root's is fixed, thunks that answer from `active`,
-  this process's drag. **A
+  this process's drag. **A drag that starts in a frame bubbles to the page's
+  root, which leaves it be**: turned down there, as a press on nothing is, no
+  drag of a frame's ever began. **A
   `<Frame>` pane on a Mac has neither half of it**: no `attachDropTransport`,
   so `_initDnd` makes no drop session and core takes every drag for one over
   another application; and no `beginDrag`. `onDrag` answers what is inside the
@@ -10635,6 +10671,19 @@ connection meets that first.
   `_permissionMoved`**: a host's `watch`, and a `request` a page made. A worker
   has no way to ask its page at once, so it reads a copy made as it starts
   (`WorkerThreadData.permissions`), which `permissionMoved` keeps current.
+- **An opaque response carries what an embedder policy asks of it, wherever it
+  came by** (`OpaqueCorp`, `_corpOf`, Fetch 3.7): where it was from, its
+  `Cross-Origin-Resource-Policy` and whether its request had credentials, on the
+  host alone and through a cache as much as through a service worker, whose
+  answer the client that asked judges by its own policy
+  (`ServiceClientSeams.corpRefuses`). So **anything new that hands a document
+  another origin's `no-cors` response asks `corpRefuses`**, which also tells the
+  report, first the report-only policy's and then the enforced one's, to the
+  document's own observers whether or not the policy names a group.
+- **A `same-origin` request carries credentials only while its way has not left
+  its origin**, back home or not (Fetch 4.1's response tainting), in
+  `HtmlNetwork._exchange` and in `_hops` alike: a check of the hop's origin alone
+  sent the site's cookies through another site's redirect.
 - **A document's Permissions Policy is worked out on the host, up its frames,
   once** (`_featureAllowed`, `_policyInherited`, `permissions-policy.ts`,
   Permissions Policy 9.7 and 9.8). Three things are load-bearing. **What a
@@ -16188,6 +16237,9 @@ things are load-bearing.
   frame its element is (`makeFrame`'s walk): it is laid out against the
   viewport and drawn in the page's axes, and turned, a modal dialog's width
   was its height.
+  A vertical one is an orthogonal flow's root whatever flow its element is in,
+  and **`frameOf` stops at it**, or the page's turn is counted with its own and
+  nothing of it is drawn.
   Its own transforms are turned with it (`turnTransforms`): the frame draws
   the box through its turn, so a transform kept as written moved and
   scaled the box along the page's other axis. Each function is rewritten
