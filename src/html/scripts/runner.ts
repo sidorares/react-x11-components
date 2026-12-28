@@ -103,9 +103,12 @@ import type { Popup, PopupAsk } from './popups.js';
 import {
   arriveAt,
   carriesActivation,
+  entryAddress,
   forgetKept,
+  fragmentAgain,
   frameSessionOf,
   liveSession,
+  noteSrcdoc,
   seedSession,
 } from './session.js';
 import { openApart, slotFor, windowOps } from './popups.js';
@@ -128,7 +131,6 @@ import {
   requestsOriginKeying,
 } from './agent-cluster.js';
 import type {
-  HtmlSessionEntry,
   HtmlSessionHistory,
   SessionArrival,
   SessionRecord,
@@ -335,22 +337,6 @@ export function openWindowApart(
     (blank, address, windowSeams) =>
       new ScriptRunner(blank, address, windowSeams),
   );
-}
-
-/** The documents of each frame's session that were its `srcdoc`, by their
- *  numbers: at their parent's address, which their entries have, and loaded
- *  again from the attribute (`entryAddress`). */
-const SRCDOCS = new WeakMap<HtmlSessionHistory, Set<number>>();
-
-/** What an entry of a frame's session is loaded again from: its address, or
- *  `about:srcdoc` for one of a `srcdoc` document (HTML 7.4.1.2, the entry's
- *  document state's resource). Sent to its address, the frame showed the page
- *  it is in. */
-function entryAddress(
-  session: HtmlSessionHistory,
-  entry: HtmlSessionEntry,
-): string {
-  return SRCDOCS.get(session)?.has(entry.document) ? 'about:srcdoc' : entry.url;
 }
 
 /**
@@ -1583,14 +1569,17 @@ export class ScriptRunner {
       // where a `location.replace()` sent the frame here, this document
       // takes the place of its last entry (`takeFrameReplace`)
       if (session && this.host.takeFrameReplace(frame)) session.replace();
+      // a step back to a fragment of a `srcdoc` document is at that fragment
+      if (session && this.host.frameAddressOf(frame) === 'about:srcdoc') {
+        url = url.replace(/#.*$/, '') + fragmentAgain(session);
+      }
       const arrival = session ? arriveAt(session, url, seams.redirects) : null;
       if (
         session &&
         arrival &&
         this.host.frameAddressOf(frame) === 'about:srcdoc'
       ) {
-        const kept = SRCDOCS.get(session) ?? new Set<number>();
-        SRCDOCS.set(session, kept.add(arrival.doc));
+        noteSrcdoc(session, arrival.doc, this.host.srcdocOf(document));
       }
       seat = Object.assign(made, {
         runner: new ScriptRunner(

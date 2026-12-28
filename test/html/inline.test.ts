@@ -1558,7 +1558,7 @@ metric(
 );
 
 metric(
-  "the text of an inline box with an edge is shaped apart from its neighbours'",
+  "the text of an inline box with an edge is shaped apart from its neighbours', on the side that has one",
   async () => {
     // CSS Text 3, 7.3: shaping is broken across an inline box's margin,
     // border or padding, where the engine shapes a word that runs across
@@ -1573,15 +1573,15 @@ metric(
       for (const text of line.texts) {
         const layout = text.layout as unknown as {
           lines: {
-            runs: { span?: { text: string; shapeApart?: boolean } }[];
+            runs: { span?: { text: string; shapeApart?: string } }[];
           }[];
         };
         for (const run of layout.lines[text.layoutLine].runs) {
-          if (run.span?.shapeApart) apart.push(run.span.text);
+          if (run.span?.shapeApart) apart.push(run.span.shapeApart);
         }
       }
     }
-    assert.deepStrictEqual(apart, ['ve', 've']);
+    assert.deepStrictEqual(apart, ['before', 'after']);
   },
 );
 

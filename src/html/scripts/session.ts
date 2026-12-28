@@ -1146,6 +1146,56 @@ export function frameSessionOf(frame: object): HtmlSessionHistory {
   return session;
 }
 
+/** The documents of each frame's session that were its `srcdoc`, by their
+ *  numbers, and what it held: at their parent's address, which their entries
+ *  have, and loaded again from what the attribute said then (`srcdocAgain`;
+ *  HTML 7.4.1.2, the entry's document state's resource). */
+const SRCDOCS = new WeakMap<HtmlSessionHistory, Map<number, string>>();
+
+export function noteSrcdoc(
+  session: HtmlSessionHistory,
+  doc: number,
+  text: string,
+): void {
+  const kept = SRCDOCS.get(session) ?? new Map<number, string>();
+  SRCDOCS.set(session, kept.set(doc, text));
+}
+
+/** What an entry of a frame's session is loaded again from: its address, or
+ *  `about:srcdoc` for one of a `srcdoc` document. Sent to its address, the
+ *  frame showed the page it is in. */
+export function entryAddress(
+  session: HtmlSessionHistory,
+  entry: HtmlSessionEntry,
+): string {
+  return SRCDOCS.get(session)?.has(entry.document) ? 'about:srcdoc' : entry.url;
+}
+
+/** What the attribute said of the `srcdoc` document a frame's session is
+ *  going to by the step planned, or loads again: undefined where it is none
+ *  the session knows. */
+export function srcdocAgain(session: HtmlSessionHistory): string | undefined {
+  const entry = goingTo(session);
+  return entry && SRCDOCS.get(session)?.get(entry.doc);
+}
+
+/** The fragment of the entry the session steps to or loads again, which a
+ *  `srcdoc` document is loaded without; '' for any other navigation. */
+export function fragmentAgain(session: HtmlSessionHistory): string {
+  const type = stateOf(session).plan?.type;
+  if (type !== 'traverse' && type !== 'reload') return '';
+  const url = goingTo(session)?.url ?? '';
+  return url.includes('#') ? url.slice(url.indexOf('#')) : '';
+}
+
+/** The entry a step planned goes to, else the current one. */
+function goingTo(session: HtmlSessionHistory): SessionRecord | undefined {
+  const { plan, entries, index } = stateOf(session);
+  return plan?.type === 'traverse'
+    ? entries.find((e) => e.key === plan.key)
+    : entries[index];
+}
+
 /** The documents with no realm of their own — a navigated `about:blank`, a
  *  `srcdoc` — that a frame's session has taken as its next entry. */
 const BARE_SHOWN = new WeakSet<object>();

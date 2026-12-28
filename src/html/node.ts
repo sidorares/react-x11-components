@@ -682,12 +682,14 @@ import {
   fadeRun,
   inlineDecoration,
   isButton,
+  blockIndents,
   lineHeightOf,
   runFor,
   fontOf,
   strutOf,
   TURNS_RTL,
   uncutLine,
+  noteCutScroll,
   caretBlocks,
 } from './layout/inline.js';
 import type { DocumentRun, FontsLike } from './layout/inline.js';
@@ -1457,6 +1459,12 @@ function placeAtViewport(
   return { x: origin.x - context.laidOut.x, y: origin.y - context.laidOut.y };
 }
 
+/** The element a registered position is for, which its value holds weakly
+ *  (`heldWeakly` in `widgets.ts`): there while its widget is mounted. */
+function positionElement(context: PositionContext): Element | undefined {
+  return (context.options.element as WeakRef<Element>).deref();
+}
+
 /**
  * How far to move a box in the `HELD_AT_VIEWPORT` position from where
  * layout put it: as far as the sticky boxes the viewport keeps hold the
@@ -1468,7 +1476,9 @@ function placeHeld(
   node: Node,
   context: PositionContext,
 ): { x: number; y: number } | null {
-  const { element, drawn } = context.options;
+  const { drawn } = context.options;
+  const element = positionElement(context);
+  if (!element) return null;
   return viewAround(node)?.heldShiftOf(element, node, drawn) ?? null;
 }
 
@@ -1483,9 +1493,10 @@ function placeFollowing(
   node: Node,
   context: PositionContext,
 ): { x: number; y: number } | null {
-  const { element, follows, x, y, atViewport, held } = context.options;
+  const { follows, x, y, atViewport, held } = context.options;
+  const element = positionElement(context);
   const view = viewAround(node);
-  if (!view) return null;
+  if (!view || !element) return null;
   if (held) return view.heldShiftOf(element, node, false);
   let dx = 0;
   let dy = 0;
@@ -8404,12 +8415,21 @@ export class HtmlViewNode extends Node {
     const viewport = this._viewportHeight();
     const viewportMoved =
       viewport !== this._laidOutUnder && this._readsViewportHeight();
+    // Laid out at this width as a question, before the element had it: a
+    // frame under half as wide as it was (WPT's
+    // vertical-rl-viewport-size-change-000). What keeps the pane where it is
+    // in the document passes a question over, so it is laid out as drawn
+    const answered =
+      this._questioned &&
+      this._laidOutWidth === target &&
+      target === Math.max(1, Math.floor(this.abs.width));
     // the sizes other widths came to were read from what just changed
     if (this._stale !== Stale.Nothing || viewportMoved) this._sizes.clear();
     if (
       this._stale === Stale.Nothing &&
       this._laidOutWidth === target &&
-      !viewportMoved
+      !viewportMoved &&
+      !answered
     ) {
       // a document no layout of which reads the viewport's height is not
       // laid out again as it grows taller, and a custom highlight's style,
@@ -8954,7 +8974,8 @@ export class HtmlViewNode extends Node {
         !!this._tree &&
         (this._laidOutWidth !== target ||
           viewportMoved ||
-          this._stale >= Stale.Layout);
+          this._stale >= Stale.Layout ||
+          answered);
       // A read that asks only what is styled and built — whether an element
       // is being rendered, for a `focus()` — leaves the layout owed, as a
       // browser updates its style and layout tree for one and lays out
@@ -12226,7 +12247,11 @@ export class HtmlViewNode extends Node {
     this._originX = origin;
     const pane = this._pane();
     if (!pane) return;
-    const from = pane.scrollX - was;
+    // from where it is about to be, where a layout before this one of the
+    // same pass moved the origin and the pane has yet to follow
+    const held = this.heldScrollX() === null ? null : this._heldScrollX;
+    const at = held === null ? pane.scrollX : held * (pane.scale || 1);
+    const from = at - was;
     this._heldScrollX = (from + origin) / (pane.scale || 1);
     this._heldFrom = pane.scrollX;
     this.invalidate(false, this, 'scroll');
@@ -13870,14 +13895,18 @@ export class HtmlViewNode extends Node {
       const right = block.x + block.width - block.borderRight - block.padRight;
       const align = bs.textAlign;
       const rtl = bs.direction === 'rtl';
+      // past the first line's indent, which text put there starts after
+      // (WPT's text-indent-caret-001)
+      const { first } = blockIndents(block, block.contentWidth);
+      const indent = rtl ? -first : first;
       const x =
         align === 'center'
-          ? (left + right) / 2
+          ? (left + right + indent) / 2
           : align === 'right' ||
               (align === 'end' && !rtl) ||
               ((align === 'start' || align === 'justify') && rtl)
-            ? right
-            : left;
+            ? right + (rtl ? indent : 0)
+            : left + (rtl ? 0 : indent);
       // at the right edge, inside it, as Blink keeps an empty block's
       // caret within its content box (WPT's
       // css-ui/caret-shape-underscore-empty-001, `direction: rtl`)
@@ -17086,6 +17115,22 @@ export class HtmlViewNode extends Node {
   elementAtPoint(x: number, y: number, on = 0): Element | null {
     this._prepare(this._width);
     return this._drawnAt(x, y, this._scrolledOrigin(), on);
+  }
+
+  /** What a logical window point is on here, and where that point is in the
+   *  document, as an event told of it says it (`documentPoint`): for a
+   *  finger that came from another of the page's documents. */
+  atWindow(
+    x: number,
+    y: number,
+  ): { element: Element | null; x: number; y: number } | null {
+    const rect = this.getClientRects()[0];
+    if (!rect) return null;
+    return {
+      element: this.elementAtPoint(x, y),
+      x: x - rect.x,
+      y: y - rect.y,
+    };
   }
 
   /**
@@ -27384,6 +27429,14 @@ export class HtmlViewNode extends Node {
     };
   }
 
+  /** Where the viewport's scroll origin is, in CSS pixels from the left and
+   *  the top of what the pane scrolls: what a page counts its scroll from
+   *  (`scrollOriginX`). */
+  scrollOrigin(): { x: number; y: number } {
+    const s = this._scale;
+    return { x: this._originX / s, y: this._originY / s };
+  }
+
   /**
    * Scroll the pane around the element to `x`, `y`, in CSS pixels, where the
    * viewport snaps (`snapViewport`), held for the pane's next pass where it
@@ -28860,6 +28913,11 @@ export class HtmlViewNode extends Node {
     if (offset.x || offset.y) this._scrollOffsets.set(el, offset);
     else this._scrollOffsets.delete(el);
     if (to.x === was.x && to.y === was.y) return offset;
+    // a line `text-overflow` cut ends where what is shown ends now
+    if (noteCutScroll(box, to.x - was.originX, to.y - was.originY)) {
+      forgetSizesIn(box, new Set());
+      this._invalidate(Stale.Layout);
+    }
     // what a layout that stopped set aside in a scroll container may be
     // what it is scrolled to now: the document is laid out whole
     if (this._partial) this._invalidate(Stale.Layout);

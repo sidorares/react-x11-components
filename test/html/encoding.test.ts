@@ -761,6 +761,20 @@ scripted('a document a host says nothing of is UTF-8', async () => {
 });
 
 scripted(
+  "a frame's first about:blank is UTF-8, whatever the page is in",
+  async () => {
+    // DOM 4.5's default (WPT's html/browsers/windows/browsing-context)
+    const p = await page(
+      LOG +
+        'var f = document.createElement("iframe"); document.documentElement.append(f);' +
+        'log("set", document.characterSet, f.contentDocument.characterSet);',
+      { charset: 'windows-1252' },
+    );
+    assert.equal(await p.until('set|'), 'windows-1252|UTF-8');
+  },
+);
+
+scripted(
   "a link in a document of the page's but none it shows resolves its query in that document's encoding",
   async () => {
     const p = await page(

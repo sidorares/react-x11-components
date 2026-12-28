@@ -186,6 +186,7 @@ import type { Emulation } from './emulation.js';
 import { NetworkTap } from './remote/network.js';
 import {
   BLANK,
+  HISTORY,
   HOME,
   blankPage,
   errorPage,
@@ -448,12 +449,14 @@ export interface PageProps {
   onDevtoolsDock(side: DockSide): void;
   /** A navigation's document started to arrive. `posted` when it is the
    *  answer to a POST — not to the GET a redirect after one turned it into
-   *  — so a reload sends the POST again. */
+   *  — so a reload sends the POST again; `failed` when it is the browser's
+   *  own page saying none could be shown. */
   onCommit(
     seq: number,
     url: string,
     title: string | null,
     posted: boolean,
+    failed: boolean,
   ): void;
   /** …and all of it has. */
   onFinish(seq: number): void;
@@ -1151,11 +1154,11 @@ export default function Page(props: PageProps): ReactElement {
       cocoa,
       controller.signal,
       {
-        commit: (committed, first, title, posted) => {
+        commit: (committed, first, title, posted, failed) => {
           store(seq, first);
           const { entry, again } = plan(how, key, seq);
           showDoc(seq, first, committed, entry, again);
-          live.current.onCommit(seq, committed, title, posted);
+          live.current.onCommit(seq, committed, title, posted, !!failed);
         },
         progress: (next) => store(seq, next),
         finish: () => live.current.onFinish(seq),
@@ -2506,7 +2509,13 @@ interface Navigation {
 interface LoadCallbacks {
   /** The document started to arrive, from `url` — where a redirect ended —
    *  and whether it answers a POST. */
-  commit(url: string, first: Doc, title: string | null, posted: boolean): void;
+  commit(
+    url: string,
+    first: Doc,
+    title: string | null,
+    posted: boolean,
+    failed?: boolean,
+  ): void;
   progress(next: Doc): void;
   finish(): void;
   /** It is to be saved, not shown. */
@@ -2531,17 +2540,33 @@ async function loadDocument(
     posted = false,
     viewer?: Viewer,
     filename?: string,
+    failed?: boolean,
   ) => {
     on.commit(
       url,
       { source, partial: false, baseUrl: null, url, viewer, filename },
       title,
       posted,
+      failed,
     );
     on.finish();
   };
+  /** The page saying why there is none, which no history remembers. */
+  const refused = (url: string, message: string, code: string) =>
+    own(
+      errorPage(url, message, code),
+      null,
+      nav.url,
+      false,
+      undefined,
+      undefined,
+      true,
+    );
   if (nav.url === HOME) return own(homePage(cocoa), 'New Tab');
   if (nav.url === BLANK) return own(blankPage(), 'about:blank');
+  if (nav.url === HISTORY) {
+    return own('<!doctype html><title>History</title>', 'History');
+  }
   if (schemeOf(nav.url) === 'about') {
     return own(
       errorPage(nav.url, 'There is no such page.', 'ERR_INVALID_URL'),
@@ -2562,7 +2587,7 @@ async function loadDocument(
     });
   } catch (error) {
     if (signal.aborted) return;
-    return own(errorPage(target, ...failure(error)), null);
+    return refused(target, ...failure(error));
   }
   if (signal.aborted) return;
   // no content is no navigation (HTML 7.4.2.3.3): the tab goes on showing
@@ -2611,7 +2636,7 @@ async function loadDocument(
           : await readAll(response.body, signal);
     } catch (error) {
       if (signal.aborted) return;
-      return own(errorPage(target, ...failure(error)), null);
+      return refused(target, ...failure(error));
     }
     if (signal.aborted) return;
     const url = viewSource ? `view-source:${response.url}` : response.url;
@@ -2673,7 +2698,7 @@ async function loadDocument(
     }
   } catch (error) {
     if (signal.aborted) return;
-    return own(errorPage(target, ...failure(error)), null);
+    return refused(target, ...failure(error));
   }
   const charset = isXmlType(response.type)
     ? sniffXmlEncoding(head, response.charset)
