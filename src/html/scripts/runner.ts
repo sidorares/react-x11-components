@@ -1865,7 +1865,14 @@ export class ScriptRunner {
       const element = this.host.idOf(request.element);
       this._delaying += 1;
       setTimeout(() => {
-        if (!this._disposed) this.engine.call('__fire', [element, 'error']);
+        // the parse has gone on past it, so what its handler writes has no
+        // insertion point and opens the document again
+        this.host.parserTelling = true;
+        try {
+          if (!this._disposed) this.engine.call('__fire', [element, 'error']);
+        } finally {
+          this.host.parserTelling = false;
+        }
         this._delayed();
       }, 0);
       return;

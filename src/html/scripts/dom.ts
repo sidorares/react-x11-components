@@ -1887,7 +1887,7 @@ export function installDom(
       this._key = nullable(init?.key);
       this._oldValue = nullable(init?.oldValue);
       this._newValue = nullable(init?.newValue);
-      this._url = init?.url === undefined ? '' : str(init.url);
+      this._url = init?.url === undefined ? '' : usv(init.url);
       this._storageArea = init?.storageArea ?? null;
     }
     get key(): Any {
@@ -12409,8 +12409,12 @@ export function installDom(
     static readonly DOCUMENT_POSITION_CONTAINS = 8;
     static readonly DOCUMENT_POSITION_CONTAINED_BY = 16;
     static readonly DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC = 32;
+    // what is no node, an interface's own prototype among them, has none, so
+    // each member that asks the host of its node throws for it (Web IDL 3.7.6)
     get _id(): number {
-      return nodeStateOf(this)?.id as number;
+      const state = nodeStateOf(this);
+      if (!state) throw new TypeError('Illegal invocation');
+      return state.id;
     }
     get _name(): string {
       return nodeStateOf(this)?.name as string;
@@ -12643,6 +12647,8 @@ export function installDom(
     get(): number {
       return n;
     },
+    enumerable: true,
+    configurable: true,
   });
 
   /** Whether a value is a node, one another realm of this group made among
@@ -39454,7 +39460,7 @@ export function installDom(
       {
         alt: TEXT,
         src: ADDRESS,
-        srcset: TEXT,
+        srcset: USV_TEXT,
         sizes: TEXT,
         // what decides whether a canvas it is drawn on stays the page's to read
         crossOrigin: CORS,
@@ -39593,7 +39599,7 @@ export function installDom(
       {
         src: ADDRESS,
         type: TEXT,
-        srcset: TEXT,
+        srcset: USV_TEXT,
         sizes: TEXT,
         media: TEXT,
         width: unsigned(0),
@@ -42453,6 +42459,8 @@ export function installDom(
   };
   Object.defineProperty(Document.prototype, 'nodeName', {
     get: () => '#document',
+    enumerable: true,
+    configurable: true,
   });
   /** `new Document()` (DOM 4.5): an XML document no browsing context has,
    *  of type `application/xml`. It, `Text`, `Comment` and
@@ -53037,6 +53045,7 @@ export function installDom(
     // what a worker's `buffered` answers is one, whose interface HTML exposes
     // to a window alone
     'TimeRanges',
+    'RadioNodeList',
     // a dedicated worker has these again (`MSE.worker`), and no other
     'ManagedMediaSource',
     'ManagedSourceBuffer',
@@ -64854,6 +64863,15 @@ export function installDom(
           `Failed to execute '${method}' on 'History': A history state object with URL '${str(url)}' cannot be created.`,
           'SecurityError',
         );
+      }
+      // a `srcdoc` document with a realm of its own is kept at its container's
+      // address, and shows `about:srcdoc`, which it may have a fragment of
+      if (
+        /^about:srcdoc(?=#|$)/.test(to) &&
+        s.ctx.owner() === document &&
+        String(call('shownLocation')).startsWith('about:srcdoc')
+      ) {
+        to = from.url.split('#')[0] + to.slice('about:srcdoc'.length);
       }
       if (!rewritable(from.url, to)) {
         throw new DOMException(
@@ -80939,6 +80957,28 @@ export function installDom(
         }
         if (changed) Object.defineProperty(proto, name, own);
       }
+    }
+  }
+
+  // An interface's attributes and operations are enumerable (Web IDL 3.7.6 and
+  // 3.7.7), where a class's members are not: `for (const k in document.forms)`
+  // reads `item`, `length` and `namedItem`.
+  for (const name of Object.getOwnPropertyNames(G)) {
+    if (
+      !/^(?:HTML\w+|Document|XMLDocument|DocumentFragment|ShadowRoot|Node|NodeList|RadioNodeList|Element|Attr|CharacterData|Range|MathMLElement|DOMStringList|DOMStringMap|DOMTokenList|DOMParser|XMLSerializer|CanvasGradient|CanvasPattern|TextMetrics|Path2D|ImageBitmap|ImageBitmapRenderingContext|OffscreenCanvas|MessageEvent|MessageChannel|MessagePort|BroadcastChannel|EventSource|Worker|SharedWorker|TextTrack\w*|TimeRanges|TrackEvent|ValidityState|CustomElementRegistry|ElementInternals|DataTransfer\w*|History|Navigat(?:ion|eEvent|ionHistoryEntry|ionDestination|ionPrecommitController)|PluginArray|MimeTypeArray|Worklet|Storage|StorageEvent)$/.test(
+        name,
+      )
+    ) {
+      continue;
+    }
+    const proto = Object.getOwnPropertyDescriptor(G, name)?.value?.prototype;
+    if (!proto) continue;
+    for (const key of Object.getOwnPropertyNames(proto)) {
+      if (key === 'constructor' || key.startsWith('_')) continue;
+      const own = Object.getOwnPropertyDescriptor(proto, key)!;
+      if (own.enumerable || !own.configurable) continue;
+      own.enumerable = true;
+      Object.defineProperty(proto, key, own);
     }
   }
 
