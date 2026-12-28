@@ -1659,8 +1659,15 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     unsetStateOverride: Any,
     getValueOverride: Any,
     setValueOverride: Any,
-    unsetValueOverride: Any;
+    unsetValueOverride: Any,
+    /** The order the state overrides wrap what is typed in, the innermost
+     *  first, where a deletion took them from nested elements
+     *  (`nestedOverrides`), and null where nothing said one. Gone with the
+     *  overrides. */
+    getOverrideNesting: Any,
+    setOverrideNesting: Any;
   (function () {
+    var nesting: Any = null;
     var stateOverrides: Any = {};
     var valueOverrides: Any = {};
     var storedRange: Any = null;
@@ -1669,6 +1676,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       var active = getActiveRange();
       // no selection is a change of it as well, and holds no overrides
       if (!active) {
+        nesting = null;
         stateOverrides = {};
         valueOverrides = {};
         storedRange = null;
@@ -1681,11 +1689,22 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         storedRange.startOffset != active.startOffset ||
         storedRange.endOffset != active.endOffset
       ) {
+        nesting = null;
         stateOverrides = {};
         valueOverrides = {};
         storedRange = active.cloneRange();
       }
     }
+
+    getOverrideNesting = function () {
+      resetOverrides();
+      return nesting;
+    };
+
+    setOverrideNesting = function (order: Any) {
+      resetOverrides();
+      nesting = order;
+    };
 
     getStateOverride = function (command: Any) {
       resetOverrides();
@@ -1874,6 +1893,23 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         replacementElement.childNodes.length,
       );
     }
+
+    // a caret in an element with nothing in it is in its replacement: a list
+    // made of an empty paragraph had what was typed next beside its item
+    [getActiveRange(), ...extraRanges].forEach(function (range: Any) {
+      if (
+        range &&
+        range.collapsed &&
+        range.startContainer == element &&
+        !replacementElement.hasChildNodes()
+      ) {
+        if (range == getActiveRange()) {
+          getSelection().collapse(replacementElement, 0);
+        }
+        range.setStart(replacementElement, 0);
+        range.collapse(true);
+      }
+    });
 
     // "Remove element from its parent."
     element.parentNode.removeChild(element);
@@ -5495,6 +5531,52 @@ export function installEditing(deps: EditingDeps): EditingInternals {
   ///// Recording and restoring overrides /////
   //@{
 
+  /** `overrides` with the state ones `order` names first among them, in its
+   *  order: each is applied around the ones before it, so the innermost
+   *  element's goes first, and `<b><i>` typed over is `<b><i>` again. The
+   *  reference applies them in one order whatever they were in; the browsers
+   *  keep the elements they were (WPT's editing/run/multitest). */
+  function nestedOverrides(overrides: Any[], order: Any): Any[] {
+    if (!order || order.length < 2) return overrides;
+    var at = function (pair: Any): number {
+      return typeof pair[1] == 'boolean' ? order.indexOf(pair[0]) : -1;
+    };
+    var ranked = overrides
+      .filter(function (pair: Any) {
+        return at(pair) >= 0;
+      })
+      .sort(function (a: Any, b: Any) {
+        return at(a) - at(b);
+      });
+    var next = 0;
+    return overrides.map(function (pair: Any) {
+      return at(pair) >= 0 ? ranked[next++] : pair;
+    });
+  }
+  /** The state commands whose elements the start of `node` is in, the
+   *  innermost first. */
+  function nestingAt(node: Any): string[] {
+    while (node.firstChild) node = node.firstChild;
+    var order: string[] = [];
+    for (var el = node; el && !isEditingHost(el); el = el.parentNode) {
+      var command = el.nodeType == 1 && NESTED_STATES[el.localName];
+      if (command && order.indexOf(command) == -1) order.push(command);
+    }
+    return order;
+  }
+  var NESTED_STATES: Any = {
+    __proto__: null,
+    b: 'bold',
+    strong: 'bold',
+    i: 'italic',
+    em: 'italic',
+    s: 'strikethrough',
+    strike: 'strikethrough',
+    sub: 'subscript',
+    sup: 'superscript',
+    u: 'underline',
+  };
+
   function recordCurrentOverrides(): Any {
     // "Let overrides be a list of (string, string or boolean) ordered pairs,
     // initially empty."
@@ -5535,7 +5617,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     });
 
     // "Return overrides."
-    return overrides;
+    return nestedOverrides(overrides, getOverrideNesting());
   }
 
   function recordCurrentStatesAndValues(): Any {
@@ -5599,7 +5681,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     overrides.push(['fontsize', getEffectiveCommandValue(node, 'fontsize')]);
 
     // "Return overrides."
-    return overrides;
+    return nestedOverrides(overrides, nestingAt(node));
   }
 
   function restoreStatesAndValues(overrides: Any): Any {
@@ -5694,6 +5776,14 @@ export function installEditing(deps: EditingDeps): EditingInternals {
 
       // "Otherwise, for each (command, override) pair in overrides, in order:"
     } else {
+      var states = overrides
+        .filter(function (pair: Any) {
+          return typeof pair[1] == 'boolean';
+        })
+        .map(function (pair: Any) {
+          return pair[0];
+        });
+      if (states.length) setOverrideNesting(states);
       for (var i = 0; i < overrides.length; i++) {
         var command = overrides[i][0];
         var override = overrides[i][1];
@@ -8700,7 +8790,23 @@ export function installEditing(deps: EditingDeps): EditingInternals {
   //@{
   // "A formattable block name is "address", "dd", "div", "dt", "h1", "h2", "h3",
   // "h4", "h5", "h6", "p", or "pre"."
+  //
+  // And the sections and the quotation Chromium, WebKit and Firefox format as
+  // too, where the reference refused them: an editor's quote button is
+  // `formatBlock` with `<blockquote>` (WPT's editing/run/formatblock).
+  var sectionBlockNames = [
+    'article',
+    'aside',
+    'blockquote',
+    'footer',
+    'header',
+    'hgroup',
+    'main',
+    'nav',
+    'section',
+  ];
   var formattableBlockNames = [
+    ...sectionBlockNames,
     'address',
     'dd',
     'div',
@@ -8838,7 +8944,9 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         fixDisallowedAncestors(
           wrap(
             sublist,
-            ['div', 'p'].indexOf(value) == -1
+            // a quotation is one for each block it is made of, as a
+            // paragraph is
+            ['div', 'p', ...sectionBlockNames].indexOf(value) == -1
               ? function (node: Any) {
                   return isHtmlElement(node, value) && !node.attributes.length;
                 }
@@ -9242,6 +9350,69 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       return true;
     },
   };
+
+  /** Both deletions leave the caret in a text, where they were made from one:
+   *  the reference leaves it in what holds the text, beside it, and every
+   *  browser in the text, which is what a page reads and what the next letter
+   *  typed looks like (WPT's editing/whitespaces/chrome-compat, and
+   *  typing-around-link-element-after-joining-paragraphs). In the text it was
+   *  in, at the end the caret is beside, or for a Backspace that joined two
+   *  blocks, at the end of the text before it. */
+  ['delete', 'forwarddelete'].forEach(function (name) {
+    var own = commands[name].action;
+    commands[name].action = function (value: Any) {
+      var range = getActiveRange();
+      var text = range.collapsed ? range.startContainer : null;
+      var block = text && text.nodeType == 3 ? blockAround(text) : null;
+      var done = own(value);
+      if (!block || !text.length || !text.isConnected) return done;
+      range = getActiveRange();
+      if (!range.collapsed || range.startContainer.nodeType == 3) return done;
+      if (name == 'delete' && blockAround(text) != block) {
+        // joined to the block before: the text the join is at the end of
+        var before = textBeside(range.startContainer, range.startOffset);
+        if (before && blockAround(before) == blockAround(text)) {
+          collapseIn(before, before.length);
+          return done;
+        }
+      }
+      if (nothingBetween(range, text, 0)) collapseIn(text, 0);
+      else if (nothingBetween(range, text, text.length)) {
+        collapseIn(text, text.length);
+      }
+      return done;
+    };
+  });
+  function blockAround(node: Any): Any {
+    var at = node.parentNode;
+    while (at && !isEditingHost(at) && isInlineNode(at)) at = at.parentNode;
+    return at;
+  }
+  function collapseIn(text: Any, offset: number): void {
+    getSelection().collapse(text, offset);
+    getActiveRange().setStart(text, offset);
+    getActiveRange().collapse(true);
+  }
+  /** The text that ends just before a point, inside the inline elements
+   *  there; null where something else does. */
+  function textBeside(node: Any, offset: number): Any {
+    var at = node.childNodes[offset - 1];
+    while (at && at.nodeType == 1 && isInlineNode(at)) at = at.lastChild;
+    return at && at.nodeType == 3 && at.length && isEditable(at) ? at : null;
+  }
+  /** Whether a caret at `range` is where (`text`, `offset`) is, with
+   *  nothing drawn between the two. */
+  function nothingBetween(range: Any, text: Any, offset: number): boolean {
+    var between = document.createRange();
+    between.setStart(text, offset);
+    between.collapse(true);
+    if (between.compareBoundaryPoints(0, range) > 0) {
+      between.setStart(range.startContainer, range.startOffset);
+    } else between.setEnd(range.startContainer, range.startOffset);
+    if (between.collapsed) return true;
+    var held = between.cloneContents();
+    return held.textContent == '' && !held.querySelector('br, img, hr, table');
+  }
 
   //@}
   ///// The indent command /////
@@ -10069,7 +10240,23 @@ export function installEditing(deps: EditingDeps): EditingInternals {
 
       // "Delete the selection."
       deleteSelection({ inserting: true });
+      if (atCaret) return splitting.paragraph(true);
 
+      // and what is typed next in the new paragraph looks as what was
+      // deleted did, as the browsers have it: the split moves the caret,
+      // which the overrides go with (WPT's editing/run/multitest)
+      var overrides = recordCurrentOverrides();
+      splitting.paragraph(false);
+      if (overrides.length && getActiveRange().collapsed) {
+        restoreStatesAndValues(overrides);
+      }
+      return true;
+    },
+  };
+  /** The insertParagraph command's action once the selection is deleted,
+   *  `atCaret` where there was none to delete. */
+  var splitting = {
+    paragraph: function (atCaret: boolean): Any {
       // what cannot be two is not split, as the browsers have it (WPT's
       // insertparagraph-in-non-splittable-element): the line of a button, a
       // legend or a caption is broken, and Enter in what holds no line of
