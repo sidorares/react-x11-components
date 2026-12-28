@@ -6676,6 +6676,13 @@ anything new that dispatches a user's event of one of those kinds calls it.
 then, with the duration its own update gave it. And **`event` entries are
 no timeline's** (`eventBuffer`, for `buffered`, from 104 ms, 150 at most),
 where `first-input` is.
+A press of any button is held so, and one that brings up a menu is an
+interaction as the menu comes, since its pointerup may never
+(`menuInteraction`), which the pointerup shares where it does.
+A press let go of is told at the next rendering update (`pointersReleased`),
+never as its release comes: told there, its entry came ahead of the click the
+release makes. Nor are observers told on a timer, which loses to the next
+input: a page heard of a move after the press that followed it.
 
 **A script the parser met waits for the sheets before it, and `<Html>`
 knows which those are** (`scriptsUnblocked`, `_blocksScripts`): HTML's
@@ -7794,6 +7801,12 @@ closes a way out a DOM binding opens by accident:
   whose wrapper has the listeners, is told as well (`imageCameElsewhere`). And
   one a page makes in a frame's first `about:blank` is the page's own view's
   to load (`_imagesApart`): the frame's view of that document goes with it.
+- **An image asked for before its document has a view is asked for again as
+  the view is in** (`_imagesUndrawn`, `imagesDrawn`): a window's first
+  document is there before any `<Html>` draws it, and what an opener made in
+  it was told nothing and answered `complete`. The handle's `askImage` says
+  whether there is a view, so **anything new a script asks of a handle that a
+  view has to do says so too**, or it is dropped for a window just opened.
 - **What a page reads of an `<img>`'s size is its content box where it is
   drawn, and else its attribute or its natural size** (`imageSize` in the
   facade, HTML 4.8.4.3.15): an attribute read as a non-negative integer
@@ -8047,6 +8060,14 @@ closes a way out a DOM binding opens by accident:
   has taken it (`TRAILING_PSEUDO_ELEMENT`). **Anything new css-select
   takes that a sheet refuses joins `TAKES_AN_IDENT`**: it is asked once a
   selector, since a query is kept.
+  **An interface of the DOM is shaped by `idlAttributes` and
+  `idlOperations`**, right after its class: its members enumerable, brand
+  checked and held to their count of arguments. `Node`'s commonest calls are
+  not, since each asks the host of its node, and throws there for what is
+  none: `idlOperations`' `only` names the few that ask nothing.
+  **An interface HTML or DOM exposes to a window alone joins `WINDOW_ONLY`**,
+  or every worker has it, and a script that asks for one takes a worker for a
+  page.
 - **A document's mode is its parser's** (`isQuirksDocument`, HTML
   13.2.6.4.1): a document with no doctype, or an old one, is in quirks mode,
   which `compatMode` says and which makes the body, not the root, the
@@ -8797,10 +8818,15 @@ closes a way out a DOM binding opens by accident:
   its origin, and for the worker's own origin alone, held on the host: a
   data: URL's worker, and any of an opaque origin, reads none. So
   **anything new a worker's realm resolves a blob URL by goes through
-  `blobAt`**, never `blobUrls` alone. A frame sent to a blob URL is the
-  same (`_blobResponse`): the realms up its frames first, then any realm of
-  the page tree of the URL's origin, a window's or a frame's, whichever
-  realm puts the frame in.
+  `blobAt`**, never `blobUrls` alone. A document's are the same
+  (`DomHost.blobOfAnother`): what its own realm did not make, any realm of
+  the page tree of the URL's origin and the asker's storage key did, and a
+  worker's are in the page process's store as it makes them
+  (`DomShared.workerBlobs`), since nothing can ask its thread at once. **So
+  what reads one says whose key it asks by**: this document's, the frame's
+  for what a frame is sent to, and none for a window's navigation, or a frame
+  of another site's page reads its own site's blobs. A URL is revoked the
+  same way (`revokeBlob`), by whichever realm of the key.
   **A worker's global is made of the window's by taking away**: what the
   window has that the worker's global does not is in `WINDOW_ONLY`, and its
   `on…` handlers are cut to `WORKER_HANDLERS`, since a script tells which
@@ -12331,7 +12357,8 @@ that set a custom property are kept apart, filed the first time a drawing
 asks, and an element's are its rules' in cascade order, then its `style`'s,
 then its rules' `!important` ones. They are asked only where the drawing
 reads a `var()`, in an attribute or a `style` (`drawingVars`), or a rule of
-its shapes' properties does (`_shapesReadVars`): a page that sets custom
+its shapes' properties does (`_shapesReadVars`), and of an element whose
+animation's frames do (`_keyframesReadVars`): a page that sets custom
 properties on `*`, as Tailwind does, asks them of no icon that reads none.
 **Anything new kept from a sheet's rules for drawings is taken over in
 `_takeOver`**, as these are.
@@ -13252,7 +13279,9 @@ showed while `getComputedStyle` had no `aspect-ratio` to read. **Anything new
 that keeps a property in two fields runs both the same way**, or what is
 drawn and what a page reads come apart.
 
-**A custom property a transition runs on is a field named for it**
+**A custom property a transition runs on is a field named for it**, in the
+case it is written in, where every other name in `transition-property` is
+lower case (`transitionProperty`)
 (`isCustom`, `fieldOf`), read from the style's `custom` and run as its
 registered syntax mixes it (`registered-mix.ts`): an unregistered one, or
 a syntax that does not mix, goes over at once, or half-way under
@@ -14673,7 +14702,13 @@ came: an image is told of with whether it is the page's (`_pagesOwn`), so
 **anything new that calls `_picturesMoved` or claims for an image says whose it is**
 (`_claimsNoPicture`). It waits for a
 document that changed twice meanwhile, and no longer, or what moves at every
-frame would never be told. It is
+frame would never be told. Pixels alone hold the page's clock as well
+(`_awaitPictures`), so that `paint` comes before what the page set to run after
+its frame: **anything new that runs a page's timers asks `_pictureTasks`**, and
+an image on its way never holds it, since a service worker may need the clock to
+answer. What a picture's filters were run over is made stale as the document draws
+otherwise (`_picturesFilteredOf`), and not as their own pixels land, which would
+ask for them without end. It is
 on wherever scripts run, `HtmlScripts.htmlInCanvas: false` aside.
 
 **`:visited` is painted, and nothing a page can read knows of it**

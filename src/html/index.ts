@@ -2260,7 +2260,10 @@ export function makeHtmlHandle(
       nodeRef.current?.offsetRect(element) ?? null,
     accessibility: (element: Element) =>
       nodeRef.current?.accessibility(element) ?? null,
-    askImage: (element) => nodeRef.current?.askImage(element),
+    askImage: (element) => {
+      nodeRef.current?.askImage(element);
+      return !!nodeRef.current;
+    },
     imageLoadingChanged: (element) =>
       nodeRef.current?.imageLoadingChanged(element),
     imageSelected: (element) => nodeRef.current?.imageSelected(element) ?? '',

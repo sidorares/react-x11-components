@@ -693,3 +693,54 @@ scripted(
     }
   },
 );
+
+scripted(
+  "a change's paint event comes before what the page set to run after its frame, though the pixels are a round trip off, and none comes for no change",
+  async () => {
+    const { out } = await ran(
+      '<!doctype html><style>[drawable]{width:20px;height:20px;background:#00f}.on{background:#0f0}#f{filter:invert(1)}</style>' +
+        '<canvas id="c" content="drawable"><div id="a" drawable></div><div id="f" drawable></div></canvas>' +
+        `<p id="out"></p><script>${PIXEL}` +
+        'var frame = function () { return new Promise(function (go) { requestAnimationFrame(function () { setTimeout(go, 0) }) }) };' +
+        'var c = $("c"), log = [], heard = [];' +
+        'var step = async function (name, change) { heard.length = 0; if (change) change(); await frame(); log.push(name + ":" + heard.join("/")) };' +
+        '(async function () { await frame();' +
+        '  c.onpaint = function (e) { heard.push(e.changedElements.map(function (x) { return x.id }).join("+") || "none") };' +
+        '  await step("still");' +
+        '  await step("changed", function () { $("a").className = "on" });' +
+        '  await step("after");' +
+        '  await step("filtered", function () { $("f").className = "on" });' +
+        '  var a = $("a"); await step("gone", function () { a.remove() });' +
+        '  await step("back-and-gone", function () { c.append(a); a.remove() });' +
+        '  await step("back", function () { c.append(a) });' +
+        '  await step("off", function () { c.removeAttribute("content") });' +
+        '  say(log) })();' +
+        '</script>',
+    );
+    assert.deepStrictEqual(out.split(' '), [
+      'still:',
+      'changed:a',
+      'after:',
+      'filtered:f',
+      'gone:none',
+      'back-and-gone:',
+      'back:a',
+      'off:',
+    ]);
+  },
+);
+
+scripted(
+  'what a canvas holds is under no pointer until a script has drawn it',
+  async () => {
+    const { out } = await ran(
+      '<!doctype html><style>body{margin:0}canvas{display:block}#a{width:100px;height:100px;position:relative;z-index:3}</style>' +
+        '<canvas id="c" width="200" height="200" content="drawable"><a id="a" drawable href="/x">text</a></canvas>' +
+        `<p id="out"></p><script>${PIXEL}` +
+        'var under = function () { return document.elementsFromPoint(5, 5).map(function (e) { return e.id || e.localName }).join() };' +
+        '$("c").onpaint = function () { var before = under(); $("c").getContext("2d").drawElementImage($("a"), 0, 0); say([before, under()]) };' +
+        '</script>',
+    );
+    assert.strictEqual(out, 'c,body,html a,c,body,html');
+  },
+);

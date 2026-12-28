@@ -2,7 +2,7 @@
 // page's `matches()`: each compiles these (`Cascade`, `DomHost._selectOptions`)
 // and a page that styles a field by `:invalid` and reads `matches(':invalid')`
 // cannot hear two things. The pure half is `form.ts`.
-import type { Element } from 'domhandler';
+import { Element, Text } from 'domhandler';
 
 import { SVG_NS, hasCustomState, namespaceOf, tagOf } from './dom.js';
 import { directionOf } from './direction.js';
@@ -30,6 +30,17 @@ const hasHref = (el: Element): boolean =>
   (el.attribs['xlink:href'] !== undefined &&
     tagOf(el) === 'a' &&
     namespaceOf(el) === SVG_NS);
+
+/** What reads what an element holds. `:empty` has no child but a comment,
+ *  as every engine has it: css-select takes an element of white space for an
+ *  empty one, the Selectors 4 draft's reading, which none ships, and Acid3's
+ *  test 38 asks the difference. */
+export const TREE_PSEUDOS = {
+  empty: (el: Element): boolean =>
+    el.children.every(
+      (kid) => !(kid instanceof Element) && !(kid instanceof Text && kid.data),
+    ),
+};
 
 /**
  * css-select's `aliases` come before a function of the same name, so a

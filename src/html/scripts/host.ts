@@ -144,7 +144,7 @@ import {
   classOf,
   drawableCanvasOf,
 } from '../dom.js';
-import { TAINTED_CANVAS } from '../canvas-content.js';
+import { DRAWN_ELEMENT, TAINTED_CANVAS } from '../canvas-content.js';
 import type { CanvasPicture } from '../canvas-content.js';
 import type { AdoptedSheet, ParsedReplace, ParserCustom } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
@@ -413,7 +413,7 @@ import {
 } from '../css/syntax.js';
 import { propertyRuleText, readPropertyRule } from '../css/property-rule.js';
 import { focusableElement, isInert, isTabbable } from '../focus.js';
-import { CONTROL_PSEUDOS } from '../control-state.js';
+import { CONTROL_PSEUDOS, TREE_PSEUDOS } from '../control-state.js';
 import { serializeXml } from './xml.js';
 import { serializeHtml } from './serialize.js';
 import type { HtmlSerializer } from './serialize.js';
@@ -1542,7 +1542,7 @@ export interface HandleInternals {
   importedCss(href: string): string | null;
   /** What a page's script changed of an `<img>`, or the one it made, is
    *  asked for and watched (`HtmlViewNode.askImage`). */
-  askImage(element: Element): void;
+  askImage(element: Element): boolean;
   /** An `<img>`'s `loading` changed (`HtmlViewNode.imageLoadingChanged`). */
   imageLoadingChanged(element: Element): void;
   /** The URL "update the image data" selects for an `<img>` now
@@ -1764,6 +1764,7 @@ export interface HandleInternals {
   takeCanvasPictures?(): [Element, CanvasPicture | null][];
   canvasPictures?(): {
     reading: boolean;
+    pixels: boolean;
     waiting: boolean;
     moved: boolean;
     first: boolean;
@@ -2053,6 +2054,11 @@ export interface HostSeams {
    *  process, which answers for the worker's own origin alone. Null for
    *  none. */
   ownerBlob?(url: string): { type: string; base64: string } | null;
+  /** A blob URL a worker's realm made, told to its page process, whose
+   *  documents read it as they read each other's; and one it revoked, its
+   *  own or another realm's. */
+  blobMade?(url: string, type: string, base64: string): void;
+  blobRevoked?(url: string): void;
   /** A `navigator.locks` op where this realm's locks are another thread's:
    *  a worker's, whose page process holds the origin's (`page-channels.ts`),
    *  which tells it what it was granted and what was stolen as
@@ -4602,8 +4608,8 @@ export function cssRulesOf(
  *  of the unrestricted type, which no ID selector is (CSS Syntax 3, 4.3.1;
  *  Selectors 4, 18), so a query of one throws, as css-select did not. The
  *  cascade's parser refuses one already. WPT's escaped-eof. */
-function numericHash(selector: string): boolean {
-  if (!selector.includes('#')) return false;
+function numericName(selector: string): boolean {
+  if (!/[#.]-?[\d.]/.test(selector)) return false;
   for (let i = 0; i < selector.length; i += 1) {
     const c = selector[i];
     if (c === '\\') i += 1;
@@ -4626,7 +4632,10 @@ function numericHash(selector: string): boolean {
           i += 1;
         } else i += 1;
       }
-    } else if (c === '#' && /^-?\d/.test(selector.slice(i + 1, i + 3))) {
+    } else if (
+      (c === '#' || c === '.') &&
+      /^(?:-?\d|\.)/.test(selector.slice(i + 1, i + 3))
+    ) {
       return true;
     }
   }
@@ -4734,7 +4743,30 @@ interface Mutation {
   previous: AnyNode | null;
   next: AnyNode | null;
   attributeName: string | null;
+  attributeNamespace?: string | null;
   oldValue: string | null;
+}
+
+/** The names a drawing's elements have that HTML's have not, which the
+ *  facade takes for a drawing's where nothing says otherwise: one a page
+ *  made with `createElement` is HTML's. */
+const DRAWN_NAMES = new Set(
+  'svg g path circle ellipse rect line polyline polygon text tspan use defs symbol stop mask pattern image lineargradient radialgradient clippath foreignobject'.split(
+    ' ',
+  ),
+);
+
+/** The name and the namespace a record says of an attribute (DOM 4.3.4),
+ *  which the tree keeps under its qualified name. */
+function attributeNamed(
+  el: Element,
+  key: string,
+): { attributeName: string; attributeNamespace: string | null } {
+  const ns = attributeNamespaceOf(el, key);
+  return {
+    attributeName: ns ? key.slice(key.indexOf(':') + 1) : key,
+    attributeNamespace: ns,
+  };
 }
 
 /** What `observe()` asked to see (DOM 4.3.1), its defaults filled in. */
@@ -5133,6 +5165,12 @@ export class DomShared {
    *  does (`PageWorkers.start`), where a realm's own map made each a thread
    *  of its own. */
   readonly sharedWorkers = new Map<string, SharedThread>();
+  /** The blob URLs the page's workers made, each with the storage key and
+   *  the worker it is of, until that revokes it or goes (File API 8.3). */
+  readonly workerBlobs = new Map<
+    string,
+    { key: string; of: unknown; type: string; base64: string }
+  >();
   /** An opaque response one of the page's realms hands another, which takes
    *  it by its token straight after (`heldOut`, `heldIn`). */
   heldOut: { token: string; response: FetchResponse; from: DomHost } | null =
@@ -5353,6 +5391,9 @@ interface DueTask {
    *  user agent queued. */
   page: boolean;
 }
+
+/** How long a frame waits for the pixels of its canvas pictures. */
+const PICTURES_MS = 50;
 
 /** How many of the scheduler's urgent tasks go ahead of the timers in one
  *  turn of the clock (`_runUrgent`). */
@@ -5979,7 +6020,11 @@ export class DomHost {
       const ns =
         node.namespace ??
         foreignNamespace(node) ??
-        (node.parent && !node.name.includes(':') ? XHTML_NS : undefined);
+        ((node.parent ||
+          (DRAWN_NAMES.has(node.name) && MADE_AS_HTML.has(node))) &&
+        !node.name.includes(':')
+          ? XHTML_NS
+          : undefined);
       return ns === undefined
         ? `1|${node.name}`
         : `1|${node.name}\u0000${ns || '~'}`;
@@ -7080,7 +7125,8 @@ export class DomHost {
     }
     // and hands over what a `blob:` URL names, read as the navigation
     // begins, since no host can fetch one
-    const blob = url && /^blob:/i.test(url) ? this._blobResponse(url) : null;
+    const blob =
+      url && /^blob:/i.test(url) ? this._blobResponse(url, null) : null;
     if (blob?.bytes) {
       const type = blob.headers.find(([n]) => n === 'content-type')?.[1];
       source = { ...source, blob: { type: type ?? '', bytes: blob.bytes } };
@@ -8862,6 +8908,55 @@ export class DomHost {
   /** Whether a canvas of this document laid out content for a script to
    *  draw, as of the last frame (`canvasPaints`). */
   private _canvasDrawn = false;
+  /**
+   * The timers of the page's that came due while a frame's pictures were on
+   * their way, null where none are waited for. A picture's pixels are read
+   * back from the server on X11, a round trip after the frame that drew
+   * them, and the frame is not over until the page has heard `paint`: so no
+   * task of its clock's, the next frame among them, runs before that, or the
+   * event of a change came after what the page set to run after its frame.
+   */
+  private _pictureTasks: number[] | null = null;
+  private _awaitPictures(): void {
+    if (this._pictureTasks || this._paused || this._disposed) return;
+    if (this._picturesLate) return;
+    this._pictureTasks = [];
+    // one wait a frame, however many reads what is filtered takes
+    const until = this._picturesUntil || performance.now() + PICTURES_MS;
+    const look = (): void => {
+      if (!this._pictureTasks) return;
+      if (this._disposed || this._paused) {
+        this._pictureTasks = null;
+        return;
+      }
+      const late = performance.now() >= until;
+      if (!late && this._handle.canvasPictures?.()?.pixels) {
+        setTimeout(look, 1);
+        return;
+      }
+      // a server too slow to wait for is waited for once, and its pictures
+      // are told in a later frame, until they come in time again
+      this._picturesLate = late;
+      const held = this._pictureTasks;
+      this._pictureTasks = null;
+      if (!late) {
+        this._picturesUntil = until;
+        this.entries?.call('__canvasPaints', null);
+        this._picturesUntil = 0;
+      }
+      if (this._pictureTasks) {
+        // a filter's pixels, of what was read first
+        (this._pictureTasks as number[]).push(...held);
+        return;
+      }
+      for (const id of held) this._runDue(id);
+    };
+    setTimeout(look, 0);
+  }
+  /** When the wait under way ends, while its pictures are asked for. */
+  private _picturesUntil = 0;
+  /** Whether the last pictures waited for came too late to wait for. */
+  private _picturesLate = false;
   /** How many frames running its pictures were kept from the page. */
   private _canvasHeld = 0;
   /** In how many of those the document had changed since the one before. */
@@ -9566,6 +9661,10 @@ export class DomHost {
   private _runDue(id: number): void {
     const own = this._due.get(id);
     if (!own) return;
+    if (this._pictureTasks) {
+      this._pictureTasks.push(id);
+      return;
+    }
     const ready = [...this._due]
       .filter(([, due]) => due.at <= own.at)
       .sort(([, a], [, b]) => a.at - b.at || a.seq - b.seq);
@@ -9590,6 +9689,12 @@ export class DomHost {
         this._runUrgent(urgent, fire, due.page);
         // what an earlier one cleared, or re-armed, is not this one any more
         if (this._due.get(other) !== due) continue;
+        // a frame whose pictures are on their way holds what is after it:
+        // the clock of each other one still runs, and brings it here again
+        if (this._pictureTasks) {
+          if (other === id) this._pictureTasks.push(id);
+          continue;
+        }
         fire(other, due);
       }
       this._runUrgent(urgent, fire);
@@ -9617,7 +9722,7 @@ export class DomHost {
     beforePage = true,
   ): void {
     // a frozen document's wait for its thaw (`pauseTimers`)
-    while (!this._paused && urgent.left > 0) {
+    while (!this._paused && !this._pictureTasks && urgent.left > 0) {
       const now = timerClock.now();
       let next: [number, DueTask] | null = null;
       for (const entry of this._due) {
@@ -9657,6 +9762,8 @@ export class DomHost {
   pauseTimers(): void {
     if (this._paused) return;
     const now = timerClock.now();
+    // what waits for a frame's pictures is still armed as far as this knows
+    this._pictureTasks = null;
     this._paused = new Map();
     for (const [id, handle] of this._timers) {
       timerClock.disarm(handle);
@@ -11299,11 +11406,11 @@ export class DomHost {
       'setText',
       function (op, a, b, c, d) {
         const node = this._node(a);
-        if (node instanceof ProcessingInstruction) {
-          node.data = text(b);
-          return null;
-        }
-        if (node instanceof Text || node instanceof Comment) {
+        if (
+          node instanceof Text ||
+          node instanceof Comment ||
+          node instanceof ProcessingInstruction
+        ) {
           this._replaceData(node, 0, node.data.length, text(b));
           return null;
         }
@@ -11488,7 +11595,11 @@ export class DomHost {
       'replaceData',
       function (op, a, b, c, d) {
         const node = this._node(a);
-        if (!(node instanceof Text || node instanceof Comment)) {
+        if (!(
+          node instanceof Text ||
+          node instanceof Comment ||
+          (node instanceof ProcessingInstruction && !isDoctype(node))
+        )) {
           throw new DomError('InvalidNodeTypeError', 'Not character data.');
         }
         this._replaceData(node, Number(b), Number(c), text(d));
@@ -12140,6 +12251,7 @@ export class DomHost {
             previous: null,
             next: null,
             attributeName: local,
+            attributeNamespace: ns,
             oldValue,
           });
         }
@@ -12178,6 +12290,7 @@ export class DomHost {
             previous: null,
             next: null,
             attributeName: local,
+            attributeNamespace: ns,
             oldValue: gone.value,
           });
         }
@@ -12244,10 +12357,21 @@ export class DomHost {
         }
         if (name in el.attribs) {
           const oldValue = el.attribs[name];
+          // one of another namespace after it keeps its place
+          const after = EXTRA_ATTRIBUTES.get(el)?.filter(
+            (x) => x.after === name,
+          );
+          if (after?.length) {
+            const keys = Object.keys(el.attribs);
+            const before = keys[keys.indexOf(name) - 1] ?? null;
+            for (const x of after) x.after = before;
+          }
           delete el.attribs[name];
-          ATTRIBUTE_SPACES.get(el)?.delete(name);
           if (name === 'disabled' && el.name === 'link') enableLink(el);
           this._changed(el, 'attributes', name, oldValue);
+          // after its record, which says the namespace it was in; one a
+          // callback set again since has its own
+          if (!(name in el.attribs)) ATTRIBUTE_SPACES.get(el)?.delete(name);
           if (name === 'loading') this._lazyLoadingChanged(el);
           // a frame that loses its `srcdoc` goes to its `src`, and one that
           // loses its `src` to `about:blank`
@@ -13612,10 +13736,16 @@ export class DomHost {
     [
       'parseXml',
       function (op, a, b, c, d) {
-        const xml = xmlTree(text(a));
+        // a page's string (DOMParser's), whose lone surrogates are U+FFFD,
+        // or a response's, decoded
+        const strict = text(c) === 'strict';
+        const xml = xmlTree(
+          strict ? text(a) : text(a).replace(/\p{Surrogate}/gu, '\ufffd'),
+          strict,
+        );
         // an `XMLHttpRequest`'s document is none at all where the markup is
         // not well-formed (XHR 3.6.9, "document response")
-        if (!xml.wellFormed && text(c) === 'strict') return null;
+        if (!xml.wellFormed && strict) return null;
         const kids = xml.wellFormed ? xml.kids : [parserError()];
         const doc = new Document(kids);
         for (const kid of kids) kid.parent = doc;
@@ -13963,7 +14093,7 @@ export class DomHost {
       function (op, a, b) {
         // of the document's own origin, as one it starts is
         return (
-          this._workerAllowed(text(a), false) &&
+          this._workerAllowed(text(a), true) &&
           !!this.workers?.sharedRuns?.(this.storageKey(), text(a), text(b))
         );
       },
@@ -13989,7 +14119,18 @@ export class DomHost {
         // "run a worker"): the worker's plain `error`, a task later, and no
         // thread. Asked here and not of the facade, whose answer is a
         // page's to change
-        if (!this._workerAllowed(String(init.url), typeof b === 'string')) {
+        // a shared worker that runs is found by its URL, whose blob may have
+        // gone since
+        const runs =
+          !!init.shared &&
+          !!this.workers.sharedRuns?.(
+            this.storageKey(),
+            String(init.url),
+            init.name ?? '',
+          );
+        if (
+          !this._workerAllowed(String(init.url), typeof b === 'string' || runs)
+        ) {
           // a script handed over with its source is a blob URL's, which only
           // a page that forged what it reads of itself gets here with
           if (typeof b === 'string') {
@@ -15788,15 +15929,17 @@ export class DomHost {
       'newDocument',
       function (op, a, b, c, d) {
         // its `<title>` the text given, where one was
-        const title =
-          a === null || a === undefined
-            ? ''
-            : `<title>${DomUtils.getOuterHTML(new Text(text(a)))}</title>`;
-        return this.idOf(
-          this._documentOf(
-            `<!doctype html><html><head>${title}</head><body></body></html>`,
-          ),
+        const titled = a !== null && a !== undefined;
+        const doc = this._documentOf(
+          `<!doctype html><html><head>${titled ? '<title></title>' : ''}</head><body></body></html>`,
         );
+        // a text of its own, an empty one too, which no parser reads (DOM
+        // 4.5.1): a carriage return in it stays one
+        if (titled) {
+          const title = DomUtils.findOne((el) => el.name === 'title', [doc]);
+          if (title) DomUtils.appendChild(title, new Text(text(a)));
+        }
+        return this.idOf(doc);
       },
     ],
     [
@@ -16280,10 +16423,12 @@ export class DomHost {
             (now.first && (now.reading || now.moved)))
         ) {
           this._canvasHeld += 1;
+          if (now.pixels) this._awaitPictures();
           return '+[]';
         }
         this._canvasHeld = 0;
         this._canvasChanges = 0;
+        if (!now?.pixels) this._picturesLate = false;
         const out = (view.takeCanvasPictures?.() ?? []).map(([el, picture]) =>
           picture
             ? [
@@ -16339,6 +16484,15 @@ export class DomHost {
       function (op, a, b, c, d) {
         const el = this._element(a) as { [TAINTED_CANVAS]?: boolean };
         el[TAINTED_CANVAS] = true;
+        return null;
+      },
+    ],
+    // an element a script drew into the canvas it is in, the first time
+    [
+      'elementDrawn',
+      function (op, a, b, c, d) {
+        const el = this._element(a) as { [DRAWN_ELEMENT]?: boolean };
+        el[DRAWN_ELEMENT] = true;
         return null;
       },
     ],
@@ -18447,6 +18601,7 @@ export class DomHost {
           const bytes = new Uint8Array(buffer, byteOffset, length);
           return `${px.width},${px.height}${space}|${base64Of(bytes)}`;
         }
+        if (b === 'complete' && this._imagesUndrawn.has(el)) return false;
         const state = this._imageDrawn(el)?.imageState?.(el);
         // nothing draws it: as it would be with no image to wait for
         if (!state) return b === 'complete' ? true : b === 'src' ? '' : 0;
@@ -19756,13 +19911,24 @@ export class DomHost {
           const blob = this._seams.ownerBlob(url);
           return blob ? `${blob.type}\u0000${blob.base64}` : null;
         }
-        // a window's: one another realm of the page made, of this
-        // document's own origin
-        if (!this._sameOrigin(url)) return null;
-        const made = this._blobResponse(url, true);
-        return made?.bytes
-          ? `${made.headers[0][1]}\u0000${Buffer.from(new Uint8Array(made.bytes).buffer).toString('base64')}`
-          : null;
+        // a window's: one another realm of its storage key made
+        const blob = this.blobOfAnother(url);
+        return blob ? `${blob.type}\u0000${blob.base64}` : null;
+      },
+    ],
+    [
+      'blobMade',
+      function (op, a, b, c, d) {
+        this._seams.blobMade?.(text(a), text(b), text(c));
+        return null;
+      },
+    ],
+    [
+      'blobRevoke',
+      function (op, a, b, c, d) {
+        if (this._seams.blobRevoked) this._seams.blobRevoked(text(a));
+        else this.revokeBlob(text(a));
+        return null;
       },
     ],
     [
@@ -19926,6 +20092,7 @@ export class DomHost {
             this.idOf(r.next),
             r.attributeName,
             r.oldValue,
+            r.attributeNamespace,
           ]),
         );
       },
@@ -21277,7 +21444,9 @@ export class DomHost {
         removed: [],
         previous: null,
         next: null,
-        attributeName: name,
+        ...(type === 'attributes' && target instanceof Element
+          ? attributeNamed(target, name!)
+          : { attributeName: name }),
         oldValue,
       });
     }
@@ -22042,6 +22211,13 @@ export class DomHost {
       ...CONTROL_PSEUDOS,
       ...NAMESPACE_PSEUDOS,
       ...HEADING_PSEUDOS,
+      ...TREE_PSEUDOS,
+      // a document's element, and none at the top of a fragment, a shadow
+      // tree or a tree of its own
+      root: (el) =>
+        !!el.parent &&
+        this._isDocument(el.parent) &&
+        !(el.parent instanceof ShadowRoot),
       defined: (el) => isDefinedElement(el),
       // a form-associated custom element, a form's listed element (HTML
       // 4.10.2), which the facade asks a form's controls for by this
@@ -22230,8 +22406,11 @@ export class DomHost {
     if (TAKES_AN_IDENT.test(selector) && !selectorList(selector)) {
       throw new Error('a pseudo-class given what it does not take');
     }
+    if (!selector.trim()) throw new Error('an empty selector');
     if (!anPlusBValid(selector)) throw new Error('no An+B');
-    if (numericHash(selector)) throw new Error('a hash that is no identifier');
+    if (numericName(selector)) {
+      throw new Error('an id or a class that is no identifier');
+    }
     // no namespace is declared for a query, so a prefix makes it none
     const namespaced = qualifiedSelector(selector);
     if (namespaced === null) throw new Error('an undeclared namespace prefix');
@@ -22421,7 +22600,10 @@ export class DomHost {
   /** An image a page's script changed the source of is asked for. */
   private _askImage(el: Element): void {
     this._imageAskedAt.set(el, this._imageStops.get(this._ownerOf(el)) ?? 0);
-    this._imageDrawn(el)?.askImage?.(el);
+    // `false` is a handle with no view behind it yet
+    if (this._imageDrawn(el)?.askImage?.(el) === false) {
+      this._imagesUndrawn.add(el);
+    }
   }
 
   /** Whether an image was on its way as its document stopped loading, whose
@@ -23349,7 +23531,14 @@ export class DomHost {
     if (record.type === 'attributes') {
       if (!options.attributes) return;
       const filter = options.attributeFilter;
-      if (filter && !filter.includes(record.attributeName!)) return;
+      // a filter is of names in no namespace (DOM 4.3, "queue a mutation
+      // record")
+      if (
+        filter &&
+        (record.attributeNamespace || !filter.includes(record.attributeName!))
+      ) {
+        return;
+      }
     } else if (record.type === 'characterData') {
       if (!options.characterData) return;
     } else if (!options.childList) return;
@@ -24398,7 +24587,10 @@ export class DomHost {
     else this._framesLoading.add(frame);
     const src = this._frameSrc(frame);
     const policy = referrerPolicyOf(frame.attribs.referrerpolicy);
-    const blob = src && /^blob:/i.test(src) ? this._blobResponse(src) : null;
+    const blob =
+      src && /^blob:/i.test(src)
+        ? this._blobResponse(src, this.storageKeyOfFrame(src))
+        : null;
     // a `javascript:` one runs its script as it resumes, as a navigation
     const script =
       frame.attribs.srcdoc === undefined && /^javascript:/i.test(raw);
@@ -24688,7 +24880,7 @@ export class DomHost {
     const blob = resumed
       ? resumed.blob
       : src && /^blob:/i.test(src)
-        ? this._blobResponse(src)
+        ? this._blobResponse(src, this.storageKeyOfFrame(src))
         : null;
     // whose policies a local document it brings has, where they are not this
     // document's: what made the blob, or what sent the frame there
@@ -25264,54 +25456,14 @@ export class DomHost {
     );
   }
 
-  /**
-   * A `blob:` URL as a frame's document is read, from the realm that made it
-   * or one of its own origin around this one, since no network has one: every
-   * preview written to a blob came out an empty document, with its `load`.
-   * Null for one none of them holds, which is a failed load, and a blob of
-   * another origin is none of this document's to read. `others` passes over
-   * this realm, which has looked.
-   */
-  private _blobResponse(src: string, others = false): FetchResponse | null {
-    const url = src.split('#')[0];
-    const found = (host: DomHost): FetchResponse | null => {
-      const bytes = host.entries?.call('__blobBytes', [url]);
-      if (typeof bytes !== 'string') return null;
-      const type = host.entries?.call('__blobType', [url]);
-      const answer: FetchResponse = {
-        url: src,
-        status: 200,
-        statusText: 'OK',
-        redirected: false,
-        headers: [['content-type', typeof type === 'string' ? type : '']],
-        body: '',
-        bytes: Buffer.from(bytes, 'base64'),
-      };
-      BLOB_POLICIES.set(answer, host.policyContainerOf(host.document));
-      return answer;
-    };
-    for (
-      let host: DomHost | null = others ? this.frameParent : this;
-      host;
-      host = host.frameParent
-    ) {
-      if (host !== this && !this._sameOrigin(src)) break;
-      const answer = found(host);
-      if (answer) return answer;
-    }
-    // the blob URL store is the agent's (File API 8.3), not a realm's: a
-    // realm of the page of the URL's origin made it, a window's or a
-    // frame's, whichever realm sends a frame there — WPT's
-    // RemoteContextHelper makes its blob in the test's page and has another
-    // window open it, or put it in a frame
-    let origin: string;
-    try {
-      origin = new URL(url.slice(5)).origin;
-    } catch {
-      return null;
-    }
-    if (origin === 'null') return null;
+  /** The other realms of the page whose blob URLs one of `origin` may name:
+   *  those of its origin and its storage key, or of any key where `key` is
+   *  null. */
+  private *_blobRealms(origin: string, key: string | null): Iterable<DomHost> {
     const realms = new Set<DomHost>();
+    for (let host = this.frameParent; host; host = host.frameParent) {
+      realms.add(host);
+    }
     for (const slot of this._s.windows?.slots ?? []) {
       if (slot.runner?.host) realms.add(slot.runner.host);
     }
@@ -25321,11 +25473,87 @@ export class DomHost {
       if (host) realms.add(host);
     }
     for (const host of realms) {
-      if (host === this || host.origin !== origin) continue;
-      const answer = found(host);
-      if (answer) return answer;
+      if (host === this || host._origin() !== origin) continue;
+      if (key === null || host.storageKey() === key) yield host;
     }
-    return null;
+  }
+
+  /**
+   * What a blob URL names that this realm did not make: the store is the
+   * agent's (File API 8.3), so a realm of the page of the URL's origin made
+   * it, a window's, a frame's or a worker's, and of `key`, the storage key
+   * that asks ("check for same-partition blob URL usage"): a frame of another
+   * site's page reads none of its site's own pages' blobs. Null for `key` is
+   * any, for a window's navigation. An opaque origin is no other's.
+   */
+  blobOfAnother(
+    src: string,
+    key: string | null = this.storageKey(),
+  ): { type: string; base64: string; of: DomHost | null } | null {
+    const url = src.split('#')[0];
+    const origin = originOf(url);
+    if (!origin || origin === 'null' || key === 'null') return null;
+    // a window opened at one reads itself, whichever key it was made under
+    if (!this.frameParent && url === this.url.split('#')[0]) key = null;
+    for (const host of this._blobRealms(origin, key)) {
+      const base64 = host.entries?.call('__blobBytes', [url]);
+      if (typeof base64 !== 'string') continue;
+      const type = host.entries?.call('__blobType', [url]);
+      return { type: typeof type === 'string' ? type : '', base64, of: host };
+    }
+    const made = this._s.workerBlobs.get(url);
+    return made && (key === null || made.key === key)
+      ? { type: made.type, base64: made.base64, of: null }
+      : null;
+  }
+
+  /** Revoke a blob URL a realm of this one's storage key made (File API
+   *  8.4): this one's own, for a worker of its. */
+  revokeBlob(url: string): void {
+    if (this.entries?.call('__blobRevoke', [url]) === true) return;
+    const key = this.storageKey();
+    const origin = originOf(url);
+    if (!origin || origin === 'null' || key === 'null') return;
+    for (const host of this._blobRealms(origin, key)) {
+      if (host.entries?.call('__blobRevoke', [url]) === true) return;
+    }
+    if (this._s.workerBlobs.get(url)?.key === key) {
+      this._s.workerBlobs.delete(url);
+    }
+  }
+
+  /**
+   * A `blob:` URL as a frame's document is read, from the realm that made it,
+   * this one or another (`blobOfAnother`, whose `key` is the storage key of
+   * what reads it), since no network has one: every preview written to a blob
+   * came out an empty document, with its `load`. Null for one none of them
+   * holds, which is a failed load.
+   */
+  private _blobResponse(
+    src: string,
+    key: string | null = this.storageKey(),
+  ): FetchResponse | null {
+    const url = src.split('#')[0];
+    const own = this.entries?.call('__blobBytes', [url]);
+    const type =
+      typeof own === 'string' ? this.entries?.call('__blobType', [url]) : '';
+    const blob =
+      typeof own === 'string'
+        ? { type: typeof type === 'string' ? type : '', base64: own, of: this }
+        : this.blobOfAnother(url, key);
+    if (!blob) return null;
+    const answer: FetchResponse = {
+      url: src,
+      status: 200,
+      statusText: 'OK',
+      redirected: false,
+      headers: [['content-type', blob.type]],
+      body: '',
+      bytes: Buffer.from(blob.base64, 'base64'),
+    };
+    const of = blob.of ?? this;
+    BLOB_POLICIES.set(answer, of.policyContainerOf(of.document));
+    return answer;
   }
 
   /** A `data:` URL as a frame's document is read: no network has one. */
@@ -26621,6 +26849,19 @@ export class DomHost {
     }, 16);
   }
   private _embedsLook: ReturnType<typeof setTimeout> | null = null;
+
+  /** The images a page's script asked for before any view drew its document,
+   *  as an opener's does in the window it just opened (`_askImage`). */
+  private _imagesUndrawn = new Set<Element>();
+
+  /** This document has a view: what was asked for before
+   *  it is asked of it. What is in the document it finds for itself. */
+  imagesDrawn(): void {
+    if (this._disposed || !this._imagesUndrawn.size) return;
+    const waiting = [...this._imagesUndrawn];
+    this._imagesUndrawn.clear();
+    for (const el of waiting) if (!this._inDocument(el)) this._askImage(el);
+  }
 
   /** A paint: an `<embed>` or an `<object>` that was not rendered may be
    *  now, its sheets in or a script having shown it; and a frame's view may
@@ -28601,7 +28842,7 @@ export class DomHost {
     const declared = [...scope]
       .map(([name, value]) => ` ${name}="${escapeAttribute(value)}"`)
       .join('');
-    const read = xmlTree(`<fragment${declared}>${markup}</fragment>`);
+    const read = xmlTree(`<fragment${declared}>${markup}</fragment>`, false);
     const held = read.kids.find((k): k is Element => k instanceof Element);
     if (!read.wellFormed || !held) {
       throw new DomError('SyntaxError', 'The markup is not well-formed XML.');
@@ -31086,7 +31327,7 @@ export class DomHost {
 
   /** The policies of the document that made the blob at `url`, or null. */
   private _blobPolicies(url: string): PolicyContainer | null {
-    const blob = this._blobResponse(url);
+    const blob = this._blobResponse(url, null);
     return (blob && BLOB_POLICIES.get(blob)) ?? null;
   }
 
@@ -31762,6 +32003,8 @@ export class DomHost {
     const origin = this._origin();
     // a `data:` script is any document's, and runs at an origin of none
     if (/^data:/i.test(url)) return true;
+    // a blob URL the realm found nothing at, which no network has
+    if (/^blob:/i.test(url) && !given) return false;
     if (origin !== 'null') return originOf(url) === origin;
     // a blob it made is `blob:null`, whatever a page's own `String` wrote
     if (/^blob:/i.test(url)) return given && originOf(url) === 'null';

@@ -781,8 +781,12 @@ export function specifiedValue(
     const read = transitionLonghand(NO_TRANSITIONS, transitionKey, word);
     if (read === null) return null;
     // a timing function is written as its function, as Chromium writes it
-    return transitionKey === 'easings'
-      ? read.easings.map(easingText).join(', ')
+    if (transitionKey === 'easings') {
+      return read.easings.map(easingText).join(', ');
+    }
+    // a property in lower case, and a name of a page's own as it is written
+    return transitionKey === 'properties'
+      ? read.properties.join(', ') || 'none'
       : undefined;
   }
   // a 3D transform's viewer (CSS Transforms 2, 7.1, 7.2): `none` or a

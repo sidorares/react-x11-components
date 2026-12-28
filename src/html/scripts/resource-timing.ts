@@ -34,6 +34,8 @@ export interface ResourceTimingDeps {
   clone(value: unknown): unknown;
   /** Whether the global is a `Window`, where the names of
    *  `PerformanceTiming`'s attributes are its and not a mark's. */
+  /** The document's navigation id now, 0 in a worker. */
+  navigationId(): number;
   inWindow(): boolean;
   /** `performance.timing[name]`, a time since the epoch or 0. */
   timing(name: string): number;
@@ -88,6 +90,8 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       targetSelector: string;
       interactionId: () => number;
     }): unknown;
+    /** A number and a navigation id for an entry that is not made here. */
+    numbered(): { id: number; navigationId: number };
     /** A response's `Server-Timing` metrics as an entry hands them out. */
     serverTimings(records: unknown[] | null | undefined): unknown;
   };
@@ -130,14 +134,37 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     });
   };
 
+  /** Each entry's number and its navigation's, apart from its slot, since a
+   *  largest contentful paint has an `id` of its own. Entries are numbered
+   *  from somewhere, a few apart, so that no page counts them (Performance
+   *  Timeline 2, "generate a Performance Entry id"). */
+  const numbers = new WeakMap<object, { id: number; navigationId: number }>();
+  let lastId = 100 + Math.floor(Math.random() * 9900);
+  const numbered = (): { id: number; navigationId: number } => ({
+    id: (lastId += 7),
+    navigationId: D.navigationId(),
+  });
+  const numberOf = (self: Any, name: 'id' | 'navigationId'): number => {
+    slotOf(self, name);
+    return numbers.get(self)![name];
+  };
   /** Performance Timeline 2's base of every entry. */
   class PerformanceEntry {
     constructor(token?: Any) {
       if (token !== KEY) illegal();
+      numbers.set(this, numbered());
+    }
+    get id(): Any {
+      return numberOf(this, 'id');
+    }
+    get navigationId(): number {
+      return numberOf(this, 'navigationId');
     }
     toJSON(this: Any): Any {
       slotOf(this, 'toJSON');
       return {
+        id: this.id,
+        navigationId: this.navigationId,
         name: this.name,
         entryType: this.entryType,
         startTime: this.startTime,
@@ -151,6 +178,12 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     'startTime',
     'duration',
   ]);
+  for (const name of ['id', 'navigationId', 'toJSON']) {
+    Object.defineProperty(PerformanceEntry.prototype, name, {
+      enumerable: true,
+    });
+  }
+  Object.defineProperty(PerformanceEntry, 'length', { value: 0 });
   tag(PerformanceEntry.prototype, 'PerformanceEntry');
 
   const RESOURCE = [
@@ -727,6 +760,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
         performanceObject = new Performance(KEY);
         return performanceObject;
       },
+      numbered,
       buffer: () => primary,
       serverTimings,
       made(record) {

@@ -7043,6 +7043,46 @@ metric(
 );
 
 metric(
+  'an animation in a shadow tree sets what names something of that tree',
+  async (t) => {
+    // WPT's keyframes-tree-scoped-property-with-var: the tree went with the
+    // value, and was copied node by node until the stack ran out
+    const doc = await running(
+      t,
+      '<style>body { margin: 0; background: #fff } @position-try --f { position-area: right center }</style><div><template shadowrootmode="open"><style>' +
+        '@keyframes a { from { position-try-fallbacks: var(--none, --f) } }' +
+        '@position-try --f { position-area: center }' +
+        '#a { width: 100px; height: 100px; anchor-name: --a; background: #ff0000 }' +
+        '#b { position: absolute; position-anchor: --a; position-area: left center; width: 100px; height: 100px; background: #00ff00; animation: a 1000s step-end }' +
+        '</style><div id="a"></div><div id="b"></div></template></div>',
+      200,
+    );
+    assert.deepStrictEqual(await pixelAt(doc, 50, 50), [0, 255, 0]);
+  },
+);
+
+metric(
+  "a frame of a drawing's animation reads the custom properties a rule sets on its element, and on what is around it",
+  async (t) => {
+    // WPT's svg-use-transform-keyframes-custom-property-override: nothing
+    // else in the drawing reads one, so its rules' were asked of nothing in it
+    const doc = await running(
+      t,
+      '<style>body { margin: 0; background: #fff } svg { --x: 0px }' +
+        '@keyframes s { from { transform: translateX(var(--x)) } to { transform: translateX(var(--x)) } }' +
+        '.a { animation: s 1s paused } #b { --x: 50px } #g { --x: 80px }</style>' +
+        '<svg width="100" height="100" viewBox="0 0 100 100" style="display: block"><defs><rect id="r" width="10" height="10" fill="#ff0000"/></defs>' +
+        '<use class="a" href="#r"/><use class="a" id="b" href="#r" y="20"/><g id="g"><use class="a" href="#r" y="40"/></g></svg>',
+      100,
+    );
+    assert.deepStrictEqual(await pixelAt(doc, 5, 5), [255, 0, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 55, 25), [255, 0, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 5, 25), [255, 255, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 85, 45), [255, 0, 0]);
+  },
+);
+
+metric(
   "a drawing's text runs a font-size between two lengths, and from the one it inherits",
   async (t) => {
     // it went from one to the other half way (WPT's use-element-animations)

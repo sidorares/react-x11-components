@@ -2378,3 +2378,179 @@ test('getElementById finds an id whole and with its case, and getElementsByClass
     page.result.unmount();
   }
 });
+
+test('a node’s text and data take what Web IDL has them take, and before() and after() may be handed the node itself', async () => {
+  // WPT dom/nodes/Node-textContent, CharacterData-*, ChildNode-before,
+  // ChildNode-after, insert-adjacent, Node-removeChild
+  const out = await inPage(`
+    const threw = (f) => { try { f(); return 'no'; } catch (e) { return e.name; } };
+    const doc = document.implementation.createHTMLDocument('');
+    doc.textContent = 'x'; doc.doctype.textContent = 'x';
+    const el = document.createElement('div');
+    el.textContent = 'a'; el.textContent = undefined;
+    const text = document.createTextNode('t');
+    text.data = undefined; const data = text.data; text.nodeValue = undefined;
+    el.innerHTML = '<a></a><b></b><i></i>';
+    const [a, b, i] = el.children;
+    b.before(a, b); b.after(i, b);
+    const order = Array.from(el.children, (k) => k.localName).join('');
+    b.before(b, i);
+    const pi = document.createProcessingInstruction('p', 'data');
+    pi.deleteData(0, 2);
+    return [doc.textContent, doc.doctype.textContent, doc.head.lastChild.childNodes.length,
+      document.implementation.createHTMLDocument('a\\rb').title.length,
+      el.textContent, data, text.data, order,
+      Array.from(el.children, (k) => k.localName).join(''), pi.data,
+      new DOMParser().parseFromString('<r><![CDATA[a' + String.fromCharCode(0xd83c) + ']]></r>', 'text/xml').documentElement.textContent,
+      threw(() => text.appendData()), threw(() => text.substringData(0)),
+      threw(() => el.contains()), threw(() => el.removeChild(null)),
+      threw(() => new StaticRange({ startContainer: el, endContainer: el, endOffset: 0 })),
+      document.createElement('p').insertAdjacentElement('beforebegin', a)];
+  `);
+  assert.deepEqual(out, [
+    null,
+    null,
+    1,
+    3,
+    '',
+    'undefined',
+    '',
+    'aib',
+    'abi',
+    'ta',
+    'a\ufffd',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    null,
+  ]);
+});
+
+test('a mutation record says an attribute’s namespace and local name, and an Attr looks a namespace up, is copied and is adopted with it', async () => {
+  // DOM 4.3.4 and 4.9; WPT MutationObserver-attributes, Node-lookupNamespaceURI,
+  // Document-importNode, attributes, name-validation
+  const out = await inPage(`
+    const el = document.createElement('div');
+    const all = new MutationObserver(() => {}), some = new MutationObserver(() => {});
+    all.observe(el, { attributes: true }); some.observe(el, { attributeFilter: ['lang'] });
+    el.setAttributeNS('urn:n', 'x:lang', 'a'); el.setAttribute('lang', 'b');
+    el.removeAttributeNS('urn:n', 'lang');
+    const said = (o) => o.takeRecords().map((r) => r.attributeName + ' ' + r.attributeNamespace);
+    el.setAttributeNS('urn:o', 'p:q', 'v');
+    const attr = el.getAttributeNodeNS('urn:o', 'q');
+    const doc = document.implementation.createHTMLDocument('');
+    const copy = doc.importNode(attr, true);
+    const before = attr.lookupNamespaceURI('xml');
+    doc.adoptNode(attr);
+    el.setAttributeNS('urn:e', '=:r', '1');
+    const f = document.createElement('div');
+    f.setAttribute('foo', ''); f.setAttributeNS('', 'FOO', '');
+    f.setAttributeNS('urn:a', 'foo', ''); f.setAttributeNS('urn:b', 'd:foo', '');
+    f.removeAttributeNS('', 'FOO');
+    return [said(all).slice(0, 3), said(some), copy.namespaceURI, copy.localName,
+      copy.ownerDocument === doc, before, attr.ownerDocument === doc, attr.ownerElement,
+      el.getAttributeNS('urn:e', 'r'), f.getAttributeNames()];
+  `);
+  assert.deepEqual(out, [
+    ['lang urn:n', 'lang null', 'lang urn:n'],
+    ['lang null'],
+    'urn:o',
+    'q',
+    true,
+    'http://www.w3.org/XML/1998/namespace',
+    true,
+    null,
+    '1',
+    ['foo', 'foo', 'd:foo'],
+  ]);
+});
+
+test('an element’s name is in ASCII case alone, its interface is by it, and a table’s rows are HTML’s', async () => {
+  // WPT Document-createElement, html/semantics/interfaces, table-rows, rowIndex
+  const out = await inPage(`
+    const kind = (n) => { const e = document.createElement(n);
+      return [e.localName, e.tagName, e.constructor.name].join(' '); };
+    const table = document.createElement('table');
+    const odd = document.createElementNS('urn:n', 'tbody');
+    odd.append(document.createElement('tr'));
+    table.append(odd, document.createElement('tr'));
+    return [kind('A\u00c7'), kind('mar\u212a'), kind('svg'), kind('image'),
+      kind('listing'), kind('xmp'), kind('foo-bar'), kind('\u00e5-bar'),
+      document.createElementNS('http://www.w3.org/1999/xhtml', 'foo-BAR').constructor.name,
+      table.rows.length, odd.firstChild.rowIndex, table.lastChild.rowIndex];
+  `);
+  assert.deepEqual(out, [
+    'a\u00c7 A\u00c7 HTMLUnknownElement',
+    'mar\u212a MAR\u212a HTMLUnknownElement',
+    'svg SVG HTMLUnknownElement',
+    'image IMAGE HTMLUnknownElement',
+    'listing LISTING HTMLPreElement',
+    'xmp XMP HTMLPreElement',
+    'foo-bar FOO-BAR HTMLElement',
+    '\u00e5-bar \u00e5-BAR HTMLUnknownElement',
+    'HTMLUnknownElement',
+    1,
+    -1,
+    0,
+  ]);
+});
+
+test('a page’s selector is held to its identifiers, its escapes and its words, and :empty and :root are what browsers have them', async () => {
+  // WPT ParentNode-querySelector-All, -escapes and -hyphen-prefix
+  const out = await inPage(`
+    const threw = (s) => { try { document.querySelector(s); return 'no'; } catch (e) { return e.name; } };
+    const box = document.createElement('div');
+    box.innerHTML = '<p id="hello" class=""></p><p> </p><p><!-- c --></p>';
+    const zero = document.createElement('i'); zero.id = 'z\ufffd'; box.append(zero);
+    const root = document.createDocumentFragment(); root.append(document.createElement('b'));
+    return [['', ' ', '.5cm', '..test', '.a..b', '.-1', '#1'].map(threw).join(),
+      box.querySelectorAll('p:empty').length, box.querySelector('[class~=""]'),
+      box.querySelector('#hel\\\\6C o') !== null, box.querySelector('#hel\\\\6c\\\\6F') !== null,
+      ['#z\\\\0', '#z\\\\110000', '#z\\\\d800', '#z\u0000'].map((s) => box.querySelector(s) === zero),
+      box.querySelector('[id=".5"], .a\\\\.5') , root.querySelector(':root'),
+      document.querySelector(':root') === document.documentElement];
+  `);
+  assert.deepEqual(out, [
+    Array(7).fill('SyntaxError').join(),
+    2,
+    null,
+    true,
+    true,
+    [true, true, true, true],
+    null,
+    null,
+    true,
+  ]);
+});
+
+test('the DOM’s interfaces are Web IDL’s: members enumerable, held to what they are called on and with how much', async () => {
+  // WPT dom/idlharness
+  const out = await inPage(`
+    const threw = (f) => { try { f(); return 'no'; } catch (e) { return e.name; } };
+    const shown = (K, k) => Object.getOwnPropertyDescriptor(K.prototype, k).enumerable;
+    const event = new CustomEvent('x', { detail: 1 });
+    event.initCustomEvent('y', false, false, 2);
+    return [[[Event, 'preventDefault'], [Range, 'setStart'], [TreeWalker, 'nextNode'],
+        [MutationRecord, 'target'], [AbortController, 'abort'], [DocumentType, 'name'],
+        [CustomEvent, 'detail'], [NamedNodeMap, 'item']].every(([K, k]) => shown(K, k)),
+      event.detail, Object.keys(event).join(),
+      threw(() => document.createRange().setStart(document.body)),
+      threw(() => AbstractRange.prototype.startContainer),
+      threw(() => Node.prototype.isSameNode.call({}, null)),
+      threw(() => document.isEqualNode()), threw(() => document.addEventListener('x')),
+      document.doctype.name];
+  `);
+  assert.deepEqual(out, [
+    true,
+    2,
+    'isTrusted',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'html',
+  ]);
+});
