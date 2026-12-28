@@ -437,8 +437,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^3.17.0` — what a consumer must supply.
-- `devDependencies.react-x11` is `^3.17.0` — what the suite runs against.
+- `peerDependencies.react-x11` is `^3.18.1` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.18.1` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -1043,6 +1043,14 @@ it up. **The floor is a running one and moves often** — every move since
   is mounted for an element reaches them through the role and the name
   `accessibleNow` gives it, as it reached AT-SPI and UI Automation. No seam
   here changed for either.
+- `^3.18.1` — a paragraph over 10,240 UTF-16 units keeps its font's rules on
+  a Mac (react-x11#1154). CoreText applies none to text that long, counted
+  over the whole paragraph, so ligatures and kerning stopped, Arabic came out
+  unjoined, and a font that runs programs drew its characters bare:
+  moonotype.jross.dev's two games in the example browser. Core lays such a
+  paragraph out with ntk where its faces were loaded by the app, which a web
+  font's are. No seam here changed for it; the floor moves for what a Mac
+  sets `<Html>`'s long text with.
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.
