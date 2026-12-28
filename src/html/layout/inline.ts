@@ -1108,7 +1108,8 @@ type Item =
        *  out, and no text of the document's. */
       control?: true;
       /** A control that is the room `text-autospace` puts between two
-       *  characters (`autospaced`), and orders nothing. */
+       *  characters (`autospaced`), or a joiner at an inline box's edge
+       *  (`joinedAtEdges`), and orders nothing. */
       room?: true;
       /** Where the run's text has a soft hyphen `hyphens: auto` put there
        *  (`hyphenated`), ascending: laid out, and no text of the
@@ -1730,7 +1731,10 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
   // is in the document's text, which a line that starts at one sets whole
   const trimmedAfter: number[] = [];
   const items = spacingTrimmed(
-    autospaced(collected, statics, block.style, options.fonts),
+    joinedAtEdges(
+      autospaced(collected, statics, block.style, options.fonts),
+      statics,
+    ),
     statics,
     block.style.writingMode === 'vertical-rl' ||
       block.style.writingMode === 'vertical-lr',
@@ -8289,7 +8293,10 @@ export function emptyBoxPoint(
     1,
     seek,
   );
-  const items = autospaced(collected, [seek], block.style, fonts);
+  const items = joinedAtEdges(
+    autospaced(collected, [seek], block.style, fonts),
+    [seek],
+  );
   if (seek.index < 0) return null;
   const rtl = block.style.direction === 'rtl';
   const before = penAfter(items, seek.index, lines, rtl);
@@ -8524,7 +8531,7 @@ function collect(
         // shaped alike as one. At the side that has one alone: the other
         // joins what is beside it (WPT's boundary-shaping-003)
         if (start !== 0 || end !== 0) {
-          shapeBoxApart(out, from, start !== 0, end !== 0);
+          shapeBoxApart(out, from, start !== 0, end !== 0, child.style);
         }
         if (controls) {
           pushControls(out, controls[1], child, child.subtreeTextEnd, inner);
@@ -8548,12 +8555,16 @@ function collect(
  *  apart from what is before the box, after it or both, and not from itself:
  *  two text nodes in it, or a text and a `<b>`'s, kern and join as one text
  *  does (WPT's block-in-inline-remove-002, where a script took out what was
- *  between them). */
+ *  between them). Text that reads the other way from the box starts at its
+ *  far edge, so a `padding-left` in a left-to-right box is past the end of an
+ *  Arabic word in it and parts nothing from the word before (WPT's
+ *  boundary-shaping-009). */
 function shapeBoxApart(
   items: readonly Item[],
   from: number,
-  before: boolean,
-  after: boolean,
+  start: boolean,
+  end: boolean,
+  style: ComputedStyle,
 ): void {
   let first: DocumentRun | null = null;
   let last: DocumentRun | null = null;
@@ -8564,6 +8575,10 @@ function shapeBoxApart(
     first ??= last;
   }
   if (!first || !last) return;
+  const against = (text: string): boolean =>
+    style.direction === 'rtl' ? !RTL_TEXT.test(text) : RTL_TEXT.test(text);
+  const before = against(first.text) ? end : start;
+  const after = against(last.text) ? start : end;
   // of a box in this one that is apart already, the side it lacks
   if (before) {
     const side = first.shapeApart;
@@ -8574,6 +8589,74 @@ function shapeBoxApart(
     last.shapeApart = side && side !== 'after' ? true : 'after';
   }
 }
+
+/**
+ * A joiner either side of an inline box's edge that parts no letters which
+ * join (`shapeBoxApart`), where what is on either side of it may be laid out
+ * apart, as a line that turns is, a piece at a time. No text of the
+ * document's, and none where the two are laid out as one.
+ */
+function joinedAtEdges(items: Item[], marks: { index: number }[]): Item[] {
+  if (
+    !items.some((item) => item.kind === 'text' && JOINING.test(item.run.text))
+  )
+    return items;
+  const joiner = (
+    item: Extract<Item, { kind: 'text' }>,
+    start: number,
+  ): Item => ({
+    kind: 'text',
+    run: { ...item.run, text: '\u200d', letterSpacing: 0 },
+    box: item.box,
+    length: 1,
+    start,
+    control: true,
+    room: true,
+  });
+  const out: Item[] = [];
+  const moved = new Array<number>(items.length + 1);
+  let last: { item: Extract<Item, { kind: 'text' }>; at: number } | null = null;
+  let edged = false;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    moved[i] = out.length;
+    if (item.kind === 'edge') edged = true;
+    else if (item.kind !== 'text') last = null;
+    else if (!item.control) {
+      const a = last?.item.run as DocumentRun | undefined;
+      const b = item.run as DocumentRun;
+      if (
+        last &&
+        a &&
+        edged &&
+        !(a.shapeApart && a.shapeApart !== 'before') &&
+        !(b.shapeApart && b.shapeApart !== 'after') &&
+        joinsAt(a.text + b.text, a.text.length)
+      ) {
+        out.splice(
+          last.at,
+          0,
+          joiner(last.item, last.item.start + last.item.length),
+        );
+        for (let k = 0; k <= i; k += 1) if (moved[k] >= last.at) moved[k] += 1;
+        out.push(joiner(item, item.start));
+      }
+      edged = false;
+      out.push(item);
+      last = { item, at: out.length };
+      continue;
+    }
+    out.push(item);
+  }
+  moved[items.length] = out.length;
+  for (const mark of marks) {
+    if (mark.index >= 0) mark.index = moved[mark.index];
+  }
+  return out;
+}
+
+/** An Arabic letter, or one of the scripts whose letters join as its do. */
+const JOINING = /[\u0620-\u064a\u066e-\u06ff\u0750-\u077f]/;
 
 /** What each ruby column was last made to hang over beside it, and the
  *  margins that left it with: a layout of its lines may come again with

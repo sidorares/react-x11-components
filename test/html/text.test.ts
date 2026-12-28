@@ -4743,3 +4743,40 @@ metric('a justified line shares its room out after its last tab', async () => {
     assert.ok(Math.abs(line.width - 400) < 1, `${id} fills: ${line.width}`);
   }
 });
+
+metric(
+  'Arabic letters join across the side of an inline box that has no edge between them',
+  async () => {
+    // WPT's css-text/boundary-shaping-009: laid out a piece at a time beside
+    // an edge, each piece took the forms of a word's end and start
+    const [a, b] = [
+      '\u0627\u0644\u0633\u0644\u0627\u0645',
+      '\u0639\u0644\u064a\u0643\u0645',
+    ];
+    const widths: number[] = [];
+    for (const html of [
+      `<p id="x">${a}${b}</p>`,
+      // past the end of the word in a left-to-right box, and its start side
+      `<p id="x">${a}<span style="padding-left:10px">${b}</span></p>`,
+      `<p id="x" dir="rtl">${a}<span style="padding-left:10px">${b}</span></p>`,
+      `<p id="x"><span style="margin-right:10px">${a}</span>${b}</p>`,
+      // between the two words
+      `<p id="x">${a}<span style="padding-right:10px">${b}</span></p>`,
+      `<p id="x">${a}</p>`,
+      `<p id="x">${b}</p>`,
+    ]) {
+      const { node } = await render(
+        `<style>p{font:36px sans-serif}</style>${html}`,
+        600,
+      );
+      widths.push(linesOf(view(node), 'x')[0].width);
+      cleanup();
+    }
+    const [joined, ltr, rtl, start, apart, one, two] = widths;
+    assert.ok(Math.abs(one + two - joined) > 0.5, 'the letters join');
+    for (const w of [ltr, rtl, start]) {
+      assert.ok(Math.abs(w - joined - 10) < 0.5, `${w} for ${joined + 10}`);
+    }
+    assert.ok(Math.abs(apart - one - two - 10) < 0.5, `${apart}`);
+  },
+);

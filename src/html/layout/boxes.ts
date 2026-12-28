@@ -9974,9 +9974,10 @@ function drawnFrom(text: string, at: number): number | undefined {
 }
 
 const IGNORABLE = /\p{Default_Ignorable_Code_Point}/u;
-/** A punctuation mark, and the full-width tilde, which is written as one. */
+/** A punctuation mark, the full-width tilde, which is written as one, and
+ *  the ideographic space. */
 const isPunctuation = (cp: number): boolean =>
-  /[\p{P}\uff5e]/u.test(String.fromCodePoint(cp));
+  /[\p{P}\uff5e\u3000]/u.test(String.fromCodePoint(cp));
 const isHangul = (cp: number): boolean => HANGUL.test(String.fromCodePoint(cp));
 const EAST_ASIAN_LANGUAGE = /^(?:zh|ja|ii)(?:-|$)/i;
 

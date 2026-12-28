@@ -72,6 +72,7 @@ test('a segment break beside a wide punctuation mark goes in Chinese and Japanes
   const { node } = await render(
     '<p lang="ja">\u5834\u5408\u3001\nEdge</p>' +
       '<p lang="zh-Hant">ab\n\uff08\u4e2d</p>' +
+      '<p lang="ja">\u6587\uff01\u3000\ngh</p>' +
       '<p lang="ja">5E\n\uff5e\nFF</p>' +
       '<p lang="ja">\u845b\u{e0100}\n\u845b\ufe00\n\u845b</p>' +
       // not in another language, nor beside a letter, nor Hangul
@@ -83,6 +84,7 @@ test('a segment break beside a wide punctuation mark goes in Chinese and Japanes
   for (const want of [
     '\u5834\u5408\u3001Edge',
     'ab\uff08\u4e2d',
+    '\u6587\uff01\u3000gh',
     '5E\uff5eFF',
     '\u845b\u{e0100}\u845b\ufe00\u845b',
     '\u5834\u3001 cd',
