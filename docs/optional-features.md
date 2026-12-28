@@ -16,6 +16,7 @@ This page is how to try each one. The component pages have the details.
 | [WebNN](#webnn) in a page                                    | `onnxruntime-node`                                       | 307 MB          | `scripts={{ webnn: await onnxWebNN() }}`           | no `navigator.ml`                                  |
 | [WebGL](#webgl) in a page                                    | `x11-dri`                                                | 1 MB            | `scripts={{ webgl: await gpuWebGL() }}`            | a context that keeps its state and draws nothing   |
 | [WebRTC](#webrtc) in a page                                  | `werift`, and `@libav.js/variant-webm-vp9` for its media | 21 MB and 19 MB | `scripts={{ webRTC: network.webRTC }}`             | operations are refused; without libav.js, no media |
+| [AV1](#av1-in-webcodecs) in a page's WebCodecs               | `@libav.js/variant-av1-opus`                             | 32 MB           | nothing: `<Html scripts>` finds it                 | `isConfigSupported` answers false for AV1          |
 | [WebTransport](#webtransport-and-http2) in a page            | `quico`                                                  | 2 MB            | `scripts={{ webTransport: network.webTransport }}` | every session fails, as with no network            |
 | [HTTP/2](#webtransport-and-http2) for a page                 | `undici`                                                 | 3 MB            | nothing: `HtmlNetwork` finds it                    | HTTP/1.1, before Node 26                           |
 | [The Public Suffix List](#cookies-by-the-public-suffix-list) | `tldts`                                                  | 3 MB            | `publicSuffixList()` into a `CookieJar`            | only a top-level domain is a suffix                |
@@ -282,6 +283,18 @@ function Page({ url, source }: { url: string; source: string }) {
 
 `mediaDevices` is a seam of its own: the machine's cameras, microphones and
 screen, which a call needs and a data channel does not.
+
+## AV1 in WebCodecs
+
+```bash
+npm install @libav.js/variant-av1-opus
+```
+
+A page's `VideoEncoder` and `VideoDecoder` code AV1 with it, at 8 bits. It is
+libaom in WebAssembly, on the thread VP8, VP9 and Opus are coded on, and loaded
+only when a page opens a codec of AV1; those three still need
+`@libav.js/variant-webm-vp9`, and either package works without the other. A
+page's calls and its `MediaRecorder` do not use it.
 
 ## WebTransport and HTTP/2
 

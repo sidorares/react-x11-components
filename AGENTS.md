@@ -1262,6 +1262,19 @@ layers go onto its DTLS transport through `sendRtp` with SSRCs of their own
 transceiver's `options.simulcast`. **Anything new a layer sends goes through
 `_sendVideo`**, which writes its MID and rid where werift would.
 
+`src/html/media-codecs.ts` loads two builds of libav.js, each an **optional
+peer** and a devDependency: `@libav.js/variant-webm-vp9` for VP8, VP9 and
+Opus, and `@libav.js/variant-av1-opus`, 32 MB, for a page's WebCodecs of AV1
+alone. Each is loaded on the codecs' thread the first time one of its codecs
+is opened (`buildOf`, `CodecThread.load`), so an app may have either.
+**Whether a codec is supported is asked with `libavAvailable`**, which imports
+a build's 28 KB of wrapper and none of its WebAssembly; `loadLibAV` on the
+page's thread makes an instance of some 10 to 20 MB there. **Anything new that
+opens a codec says its build through `buildOf`**, or an app without that build
+has it answered by the other, which has no such codec. libav.js drops the
+colours of a decoded picture, so AV1's are read off its sequence header
+(`av1.ts`).
+
 `src/html/jxl.ts` is a JPEG XL's shape of it: `jxl-oxide-wasm`, a decoder
 in Rust compiled to WebAssembly, is an **optional peer** and a
 devDependency, loaded the first time a JPEG XL arrives, its types written
