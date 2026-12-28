@@ -182,7 +182,7 @@ async function hosted(
       string,
       | LoadedScript
       | Promise<string>
-      | ((type?: ValueModule) => LoadedScript | null)
+      | ((type?: ValueModule) => LoadedScript | null | Promise<LoadedScript>)
     >;
     /** What the network answers, and the signal that aborts the request:
      *  at once, or later. */
@@ -2994,6 +2994,131 @@ test("a frame's document opens the one around it from its own unload, which it h
     '1,0',
     logs.join('\n'),
   );
+});
+
+test("what an observer writes as it hears of a script the parser has yet to run opens a frame's document again, and the script never runs", async () => {
+  // HTML 13.2.6.4.8, the microtask checkpoint of a `</script>`, where the
+  // parser has no insertion point (WPT's document-write/mutation-observer)
+  const observes =
+    '<!doctype html><script>new MutationObserver(function (l) {' +
+    '  l.forEach(function (r) { r.addedNodes.forEach(function (n) {' +
+    '    if (n.id !== "s") return;' +
+    '    document.write("written"); document.close(); }); });' +
+    '}).observe(document.documentElement, { childList: true, subtree: true });</script>first';
+  const { text, logs } = await hostedFrames(
+    '<iframe id="a" src="a.html"></iframe><iframe id="b" src="b.html"></iframe>' +
+      '<p id="out"></p><script>var ran = [], held = 2;' +
+      'function done() { if (--held) return;' +
+      '  document.getElementById("out").textContent = ["a", "b"].map(function (id) {' +
+      '    return document.getElementById(id).contentDocument.body.textContent; }) + "|" + ran; }' +
+      'onload = function () { setTimeout(function () { held = 1; done(); }, 0); };</script>',
+    {
+      'a.html': `${observes}<script id="s">parent.ran.push("classic")</script>`,
+      'b.html': `${observes}<script id="s" type="module">parent.ran.push("module")</script>`,
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      20_000,
+    ),
+    'written,written|',
+    logs.join('\n'),
+  );
+});
+
+test("one window's open and postMessage called on another's are that one's, by the code that called them, and a timer's callback is its own realm's", async () => {
+  // WPT's promise-job-entry and promise-job-incumbent, and url-entry-document
+  const { text, logs } = await hostedFrames(
+    '<iframe id="plain" src="plain.html"></iframe><iframe id="hears" src="hears.html"></iframe>' +
+      '<iframe id="timer" src="timer.html"></iframe><p id="out"></p><script>' +
+      'var got = {}; function say(k, v) { got[k] = v;' +
+      '  if (Object.keys(got).length === 2) document.getElementById("out").textContent = got.posted + "|" + got.opened; }' +
+      'addEventListener("message", function () { say("posted", "the page"); });' +
+      'function opens() { var d = document.getElementById("timer").contentDocument; d.open();' +
+      '  say("opened", d.URL === document.URL); d.close(); }' +
+      'onload = function () { var w = document.getElementById("hears").contentWindow;' +
+      '  document.getElementById("plain").contentWindow.postMessage.call(w, "m", "*"); };</script>',
+    {
+      'plain.html': '<!doctype html><p>plain',
+      'hears.html':
+        '<!doctype html><script>onmessage = function (e) {' +
+        '  parent.say("posted", e.source === parent ? "from the page" : "from another"); };</script>',
+      'timer.html':
+        '<!doctype html><script>onload = function () { setTimeout(parent.opens, 0); };</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      20_000,
+    ),
+    'from the page|true',
+    logs.join('\n'),
+  );
+});
+
+test("the page's load waits for a script it wrote into a frame, which writes back into the frame", async () => {
+  // WPT's document-write/iframe_005
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f"></iframe><script>var order = [1];' +
+      'var f = document.getElementById("f"), d = f.contentDocument;' +
+      'd.write("<script src=\'w.js\'></" + "script>"); f.contentDocument.write("<p>w</p>"); f.contentDocument.close(); order.push(2);' +
+      'onload = function () { document.getElementById("out").textContent = order.concat(f.contentDocument.body.textContent).join(); };' +
+      '</script><p id="out"></p>',
+    {},
+    false,
+    {},
+    {},
+    {
+      load: async (url) =>
+        url !== new URL('w.js', PAGE).href
+          ? `parent.order.push(${JSON.stringify(url)})`
+          : 'parent.order.push(3); document.write("<script>parent.order.push(4)</scr" + "ipt>"); parent.order.push(5);',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      20_000,
+    ),
+    '1,2,3,4,5,w',
+    logs.join('\n'),
+  );
+});
+
+test('a custom element whose constructor puts what it goes in into its own shadow root is dropped, and the parse goes on', async () => {
+  // put in all the same, the tree held itself and no walk of it ended
+  // (WPT's custom-element-reparenting-shadow-cycle and -template-cycle)
+  const define = (into: string): string =>
+    '<!doctype html><script>customElements.define("x-a", class extends HTMLElement {' +
+    '  constructor() { super(); if (window.el) return; window.el = this; window.b = document.body;' +
+    `    var root = this.attachShadow({ mode: "open" }); ${into} } });</script>` +
+    '<body><x-a><p>x</p></x-a>';
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var n = 0; function say(t) {' +
+      '  document.getElementById("out").textContent += t + (++n < 2 ? "|" : "."); }' +
+      '["a.html", "b.html"].forEach(function (src) {' +
+      '  var f = document.createElement("iframe"); f.src = src;' +
+      '  f.onload = function () { var w = f.contentWindow;' +
+      '    say([w.document.body, w.el.parentNode, w.el.innerHTML, w.b.innerHTML].join()); };' +
+      '  document.body.appendChild(f); });</script>',
+    {
+      'a.html': define('root.appendChild(b);'),
+      'b.html': define(
+        'var t = document.createElement("template"); t.content.appendChild(b); root.appendChild(t);',
+      ),
+    },
+  );
+  const out = await until(
+    () => text('page', 'out'),
+    (t) => t.endsWith('.'),
+    20_000,
+  );
+  assert.ok(out === ',,<p>x</p>,|,,<p>x</p>,.', `${out}\n${logs.join('\n')}`);
 });
 
 test('createContextualFragment in an XML document takes out an html, a head and a body for what they hold', async () => {
@@ -8617,6 +8742,46 @@ test('import.meta.resolve answers through the import map, and a later map change
     ].join(' '),
     doc.logs.join('\n'),
   );
+});
+
+test("two URLs that differ in a fragment are two modules, each at its own, and import.meta.resolve() of nothing resolves 'undefined'", async () => {
+  // WPT's import-meta-url and import-meta-resolve-importmap
+  const doc = await hosted(
+    '<p id="out"></p><script type="importmap">' +
+      JSON.stringify({ imports: { undefined: './u.js' } }) +
+      '</script><script type="module">' +
+      'const at = await Promise.all(["./m.js", "./m.js#1", "./m.js#2"].map((s) => import(s)));' +
+      'document.getElementById("out").textContent = at.map((m) => m.url.split("/").pop())' +
+      '  .concat(import.meta.resolve().split("/").pop(), at[0] === at[1]).join();</script>',
+    {
+      scripts: Object.fromEntries(
+        ['', '#1', '#2'].map((hash) => [
+          `https://example.test/dir/m.js${hash}`,
+          'export const url = import.meta.url;',
+        ]),
+      ),
+    },
+  );
+  await settled(doc, 'out', (text) => text !== '');
+  assert.equal(
+    doc.text('out'),
+    'm.js,m.js#1,m.js#2,u.js,false',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a block a script moved to another document, which the adoption agency puts back, is of the document it is in', async () => {
+  // WPT's adoption-agency-reparenting
+  const doc = await hosted(
+    '<div id="d"><b>1<p id="fb">2<script>' +
+      'var other = document.implementation.createHTMLDocument("");' +
+      'other.body.appendChild(document.getElementById("fb"));</script></b>3</p></div>' +
+      '<p id="out"></p><script>var fb = document.getElementById("fb");' +
+      'document.getElementById("out").textContent = [!!fb, fb && fb.ownerDocument === document,' +
+      '  fb && fb.firstChild.ownerDocument === document, other.body.childNodes.length].join();</script>',
+  );
+  await settled(doc, 'out', (text) => text !== '');
+  assert.equal(doc.text('out'), 'true,true,true,0', doc.logs.join('\n'));
 });
 
 test("a classic script's import() resolves against its own base URL, in what it evals and the functions it makes, and an event handler's against the document's now", async () => {
@@ -22548,6 +22713,74 @@ test("a promise a frame window's Promise made is told unhandled at that window",
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     'frame,true',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a rejection is told in a task of its own, so one handled in a task queued before it is told of nothing', async () => {
+  // HTML 8.1.6.3, "notify about rejected promises", and WPT's
+  // promise-rejection-events: the task a `<details>` toggles in is queued as
+  // it opens
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var heard = []; function task(f) { var d = document.createElement("details");' +
+      '  d.ontoggle = f; d.setAttribute("open", ""); }' +
+      'addEventListener("unhandledrejection", function (e) { e.preventDefault(); heard.push(e.reason); });' +
+      'addEventListener("rejectionhandled", function (e) { heard.push("handled " + e.reason);' +
+      '  document.getElementById("out").textContent = heard.join(); });' +
+      'var a, b; task(function () { a.catch(function () {}); heard.push("task"); });' +
+      'a = Promise.reject("a"); b = Promise.reject("b");' +
+      'task(function () { b.catch(function () {}); });' +
+      'var c = Promise.reject("c"); addEventListener("unhandledrejection", function () {' +
+      '  setTimeout(function () { c.catch(function () {}); }, 0); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'task,c,handled c',
+    doc.logs.join('\n'),
+  );
+});
+
+test('what a script rejects as the document is parsed is told before the document is complete', async () => {
+  // WPT's promise-rejection-event-during-parse
+  const doc = await hosted(
+    '<p id="out"></p><script>var heard = [];' +
+      'document.addEventListener("readystatechange", function () { heard.push(document.readyState); });' +
+      'addEventListener("unhandledrejection", function (e) { e.preventDefault(); heard.push("told"); });' +
+      'Promise.reject(1);' +
+      'addEventListener("load", function () { document.getElementById("out").textContent = heard.join(); });' +
+      // which holds the document's end a turn, and no longer
+      'var s = document.createElement("script"); s.src = "a.js"; document.head.append(s);</script>',
+    {
+      scripts: {
+        'https://example.test/dir/a.js': () =>
+          new Promise((go) => setImmediate(() => go(''))),
+      },
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'interactive,told,complete',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a custom element a callback for its attributes put somewhere stays there, and what follows goes in it', async () => {
+  // WPT's custom-element-reparenting
+  const doc = await hosted(
+    '<div id="there"></div><p id="out"></p><script>' +
+      'customElements.define("x-a", class extends HTMLElement {' +
+      '  static get observedAttributes() { return ["x"]; }' +
+      '  attributeChangedCallback() { if (!window.el) { window.el = this;' +
+      '    document.getElementById("there").append(this); } } });</script>' +
+      '<div id="here"><x-a x="1"><i>y</i></x-a></div>' +
+      '<script>document.getElementById("out").textContent =' +
+      '  [el.parentNode.id, document.getElementById("here").childNodes.length, el.innerHTML].join();</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'there,0,<i>y</i>',
     doc.logs.join('\n'),
   );
 });

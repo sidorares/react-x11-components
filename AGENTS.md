@@ -6856,7 +6856,8 @@ is reading. And **what the constructor put somewhere is taken from there
 before the parser inserts it**, as an insert takes a node (DOM 4.2.3),
 and where it took its intended parent into itself the parser opens it
 and puts it nowhere (`onopentag`): inserted, it would hold a node that
-holds it, and every walk of the tree would go round for good.
+holds it, and every walk of the tree would go round for good. One a callback
+for its attributes put somewhere stays there, and what follows goes in it.
 
 **While the parse waits, what it has yet to read is read ahead of it**
 (`speculate.ts`, `HtmlViewNode._speculate`, HTML 13.2.7): a browser's
@@ -7443,7 +7444,7 @@ closes a way out a DOM binding opens by accident:
   it fails no test is the check. Its `rejectionHandled` is told of a promise
   the page handled in its own `unhandledrejection` as much as of one handled
   later, so **what is outstanding is what the page left unhandled through the
-  event** (`rejected`, over the runtime's promise hooks, which see the handler
+  event** (`_tellRejected`, over the runtime's promise hooks, which see the handler
   as a promise made from it), or the page hears `rejectionhandled` of it.
   **A realm that is gone keeps its place in this** (`DISPOSED`): a
   rejection of a disposed engine's context is dropped, and never handed on
@@ -8024,12 +8025,30 @@ closes a way out a DOM binding opens by accident:
   `createEvent` goes through `uninitialized`**, and anything that reads a
   listener's options reads them through `listenerOptions`, as Web IDL
   reads them, whatever the callback is.
+- **A rejection is told in a task queued as it is heard of** (`_rejections`),
+  as HTML 8.1.6.3 queues it: what the page queued before runs first, and one
+  handled by then is told of nothing.
+- **An observer of the page's hears of a parser's script before the script is
+  prepared** (`parserTelling`), where the parser has no insertion point: a
+  `document.write` there opens the document again, its parse stops, and the
+  script, in no document by then, never runs (`_add`).
 - **What HTML gates on the user's gesture reads the realm's activation.**
   `__event` notes an activation-triggering press or key (`lastActivation`),
   `hasTransientActivation` holds for five seconds after, and
   `consumeActivation` spends it where the spec consumes it, as
   `showPicker()` does: anything new that needs a gesture asks those, never
   `stickyActivation`, which says only that the page was used.
+- **Sticky activation goes over to the next document of the same origin**
+  (`carriesActivation`, HTML 7.4.6.1): where nothing of another origin first
+  sent the window to that entry or redirected it there, or on a reload. The
+  host keeps which documents have it (`DomShared.activated`), and what each
+  entry was opened by beside the entries (`SessionState.opened`), or by the
+  frame and the address for a frame (`_frameEntries`); the next document's
+  realm is told before any script of it runs. **Anything new that shows a
+  document in place of another goes through `arriveAt` or `_frameCarries`**,
+  or a page the user pressed in loses its press on its next page. A frame's
+  window with no realm of its own reads its document's activation
+  (`documentActivations`), not the page's.
 - **What a page waits on settles.** A stand-in that answers and never
   finishes is worse than none: `animate()` handed back an object whose
   `onfinish` was never called, so a menu that hid a panel at the end of its

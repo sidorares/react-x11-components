@@ -18,10 +18,13 @@ const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
 
 test('a rejection handled after the page was told of it is rejectionhandled, and what its handler throws is reported', async () => {
   const logs: string[] = [];
+  // all it said, for a failure to tell a page that never ran from one that
+  // heard nothing: on CI it once logged nothing in five seconds
+  const said: string[] = [];
   await renderX11(
     React.createElement(Html, {
       source:
-        '<!doctype html><body><script>' +
+        '<!doctype html><body><script>console.info("ran");' +
         'var reason = new Error("e");' +
         'window.onerror = function (m, f, l, c, error) { console.log("onerror " + error.message); };' +
         'window.onunhandledrejection = function (e) { console.log("unhandled " + (e.reason === reason)); };' +
@@ -34,8 +37,10 @@ test('a rejection handled after the page was told of it is rejectionhandled, and
       partial: false,
       baseUrl: 'https://example.test/page.html',
       scripts: {
-        log: (level: string, text: string) =>
-          void (level === 'log' && logs.push(text)),
+        log: (level: string, text: string) => {
+          said.push(`${level}: ${text}`);
+          if (level === 'log') logs.push(text);
+        },
       },
     }),
     { backend: 'mock' },
@@ -44,11 +49,11 @@ test('a rejection handled after the page was told of it is rejectionhandled, and
   while (logs.length < 3 && Date.now() < end) {
     await act(() => new Promise((r) => setTimeout(r, 10)));
   }
-  assert.deepEqual(logs, [
-    'unhandled true',
-    'handled true true false',
-    'onerror e2',
-  ]);
+  assert.deepEqual(
+    logs,
+    ['unhandled true', 'handled true true false', 'onerror e2'],
+    `it said:\n${said.join('\n')}`,
+  );
 });
 
 test('a rejection the page handles in its own unhandledrejection is never rejectionhandled', async () => {

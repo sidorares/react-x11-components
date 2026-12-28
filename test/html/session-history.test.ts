@@ -856,6 +856,59 @@ test('an entry keeps the document that sent the window to it, for a step back to
   assert.equal(doc.session.current?.source?.origin, other);
 });
 
+test('a document shown in place of one of its origin that was used has its sticky activation, where nothing of another origin sent the window there or redirected it', async () => {
+  // HTML 7.4.6.1, "apply the history step", stickyActivationToCarryOver, and
+  // WPT's html/user-activation
+  const other = 'https://other.test';
+  const says =
+    '<script>console.log("used " + navigator.userActivation.hasBeenActive' +
+    ' + "," + navigator.userActivation.isActive);</script>';
+  const names = ['a', 'b', 'c', 'd', 'e'];
+  const doc = await tab(
+    Object.fromEntries(names.map((n) => [`${n}.html`, `<p>${n}</p>${says}`])),
+    `${SITE}a.html`,
+    {
+      redirects: { [`${SITE}c.html`]: [`${SITE}c`, `${other}/c`] },
+      sentBy: { [`${SITE}e.html`]: { origin: other, user: true } },
+    },
+  );
+  let seen = 0;
+  const next = async (): Promise<string> =>
+    (await logged(doc, 'used ', (seen += 1)))[seen - 1];
+  const press = (): void => {
+    const { host } = doc.runner()!;
+    host.dispatch({ type: 'mousedown', target: host.document } as never);
+  };
+  const go = (file: string): Promise<string> => {
+    doc.run(`location.href = "${file}.html"`);
+    return next();
+  };
+  assert.equal(await next(), 'false,false');
+  assert.equal(await go('b'), 'false,false', 'nobody used it');
+  press();
+  assert.equal(await go('a'), 'true,false', 'the sticky half alone');
+  assert.equal(await go('b'), 'true,false', 'and on from there');
+  doc.run('location.reload()');
+  assert.equal(await next(), 'true,false', 'a reload');
+  doc.run('history.back()');
+  assert.equal(await next(), 'true,false', 'a step');
+  assert.equal(await go('c'), 'false,false', 'a redirect across origins');
+  press();
+  assert.equal(await go('d'), 'true,false');
+  doc.run('history.back()');
+  assert.equal(
+    await next(),
+    'false,false',
+    'an entry a redirect across origins once took the window to',
+  );
+  press();
+  await doc.show(`${SITE}e.html`);
+  assert.equal(await next(), 'false,false', 'sent there by another origin');
+  press();
+  doc.run('location.reload()');
+  assert.equal(await next(), 'true,false', 'whose reload is its own');
+});
+
 test('a document a reload or a step makes again is referred by what first sent the window to it, and not by what stepped', async () => {
   // HTML 7.4.1.2: an entry's document state keeps the request's referrer
   // (WPT's history-traversal/document-state)
