@@ -751,6 +751,7 @@ function FrameDocument({
         _onParserBlocked: scripts._onParserBlocked,
         _parserCustom: realm ? parserCustom : scripts._parserCustom,
         _sandbox: sandbox,
+        _canvasContent: !!realm && scripts.canvasContent,
         _embedderScheme: host.isFirstBlank(document) ? 'any' : scheme,
         _preferredScheme: preferred,
         ...(SCROLLS_NOT.test(frame.attribs.scrolling ?? '') && {

@@ -31666,6 +31666,8 @@ export class HtmlViewNode extends Node {
             ? options.imageFor(box)
             : null;
         }
+        // of a video its poster and no frame, whatever is playing in it
+        if (box.el && this._streamPictures.has(box.el)) return null;
         const url =
           CONTENT_IMAGES.get(box) ?? (box.el ? this._imageUrl(box.el) : null);
         return readable(url) ? options.imageFor(box) : null;

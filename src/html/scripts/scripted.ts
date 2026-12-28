@@ -758,6 +758,13 @@ export interface HtmlScripts {
    */
   crossOriginIsolation?: 'concrete';
   /**
+   * Whether a page's scripts may draw what a `<canvas content="drawable">`
+   * holds into it (HTML in canvas). Not finished, and off: a page finds none
+   * of it.
+   * @internal
+   */
+  htmlInCanvas?: boolean;
+  /**
    * What a page's `WebTransport` sessions are carried over: a session's
    * QUIC connection and HTTP/3 CONNECT, its datagrams and its streams'
    * bytes (`HtmlWebTransport`). Default: none, and every session fails,
@@ -1238,6 +1245,7 @@ export function useScriptedHtml(
     language: config.language ?? runtimeLanguage(),
     globalPrivacyControl: config.globalPrivacyControl === true,
     crossOriginIsolation: config.crossOriginIsolation,
+    htmlInCanvas: config.htmlInCanvas === true,
     get charset() {
       return latest.current.props.charset;
     },
@@ -1699,6 +1707,7 @@ export function useScriptedHtml(
     earlyHints: config.earlyHints ?? props.earlyHints,
     ...(refused && { source: '' }),
     _sandbox: sandbox,
+    _canvasContent: config.htmlInCanvas === true,
     scripting: scripts.scripting,
     onResource,
     onDocument,
