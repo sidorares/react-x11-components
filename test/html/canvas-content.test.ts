@@ -292,6 +292,34 @@ scripted(
 );
 
 scripted(
+  "a drawing's mask tells a script nothing of the links in it: one outside the canvas is not there, and one inside has them unvisited",
+  async () => {
+    // white shows what is masked, so a visited link in the mask would show
+    const mask = (id: string) =>
+      `<mask id="${id}" maskContentUnits="objectBoundingBox"><a href="https://seen.test/"><rect width="1" height="1" fill="currentColor"/></a></mask>`;
+    for (const visited of [true, false]) {
+      const { out } = await ran(
+        '<!doctype html><style>mask a:link{color:#000}mask a:visited{color:#fff}</style>' +
+          `<svg width="0" height="0">${mask('outside')}</svg>` +
+          `<canvas id="c" content="drawable"><svg id="a" drawable width="40" height="20">${mask('inside')}` +
+          '<rect width="20" height="20" fill="#0f0" mask="url(#outside)"/><rect x="20" width="20" height="20" fill="#0f0" mask="url(#inside)"/></svg></canvas>' +
+          `<p id="out"></p><script>${PIXEL}` +
+          'var g = $("c").getContext("2d");' +
+          '$("c").onpaint = function () { g.fillStyle = "#00f"; g.fillRect(0, 0, 40, 20); g.drawElementImage($("a"), 0, 0); say([at(g, 10, 10), at(g, 30, 10)]) };' +
+          '</script>',
+        undefined,
+        { visitedLinks: () => visited },
+      );
+      assert.strictEqual(
+        out,
+        '0,255,0,255 0,0,255,255',
+        visited ? 'visited' : 'unvisited',
+      );
+    }
+  },
+);
+
+scripted(
   'a picture waits for what is drawn late: an image that comes after the page, and a filter run over pixels read back',
   async () => {
     const { out } = await ran(
