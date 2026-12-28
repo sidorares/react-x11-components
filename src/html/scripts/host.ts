@@ -696,7 +696,9 @@ declare const URL: UrlClass;
 declare const AbortController: AbortControllerClass;
 declare const Buffer: BufferClass;
 declare const TextEncoder: new () => { encode(text: string): Uint8Array };
-declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
+declare const TextDecoder: new () => {
+  decode(bytes?: Uint8Array, options?: { stream?: boolean }): string;
+};
 
 /** The elements HTML's media elements are. */
 const MEDIA_TAGS = new Set(['video', 'audio']);
@@ -2923,6 +2925,19 @@ const escapeAttribute = (text: string): string =>
 
 /** A response's body, where it arrives a chunk at a time, let go unread: a
  *  `no-cors` answer's, one CORS refused, one the page no longer wants. */
+/** The most of a frame's page read before any of it is shown, as much as
+ *  `HtmlNetwork` reads of a resource by default. */
+const FRAME_BODY_MOST = 256 * 1024 * 1024;
+
+/** What is still to come of a frame's page (`DomHost._frameBody`), after the
+ *  `text` it was shown with. */
+interface FrameRest {
+  text: string;
+  decoder: InstanceType<typeof TextDecoder>;
+  chunks: AsyncIterator<Uint8Array>;
+  bytes: number;
+}
+
 function release(response: FetchResponse): void {
   void response.chunks?.[Symbol.asyncIterator]().return?.();
 }
@@ -13018,7 +13033,11 @@ export class DomHost {
         }
         // no insertion point: the facade opens the document, where nothing
         // running holds the counter (HTML 8.4.3, "document write steps")
-        if (!script && this.parserTelling && parseOf(this.document)) {
+        if (
+          !script &&
+          parseOf(this.document) &&
+          (this.parserTelling || this._parserWaits)
+        ) {
           return 'between';
         }
         if (!script?.parent) return this.ignoreWrites > 0 ? false : 'open';
@@ -15259,6 +15278,12 @@ export class DomHost {
     ],
     // what this document's own parser has yet to read is read by nobody
     // (HTML 8.4.2, step 9, "abort a parser")
+    [
+      'parserWaits',
+      function () {
+        return this._parserWaits;
+      },
+    ],
     [
       'abortParse',
       function () {
@@ -24512,6 +24537,9 @@ export class DomHost {
               ...(this._s.storageAccessCarried.get(frame) === originOf(src)
                 ? { storageAccess: true }
                 : {}),
+              // read as it comes, a page with a script in it shown before it
+              // is all here (`_frameBody`)
+              ...(frame.name === 'iframe' && { stream: true }),
               referrer,
               // which each redirect works it out again under
               referrerPolicy:
@@ -24547,12 +24575,16 @@ export class DomHost {
       }
     };
     landed
-      .then((response) => {
+      .then((response) => this._frameBody(response, sandboxed, frame))
+      .then(({ response, rest }) => {
         landedNow();
-        if (this._disposed || this._frameLoads.get(frame) !== serial) return;
+        if (this._disposed || this._frameLoads.get(frame) !== serial) {
+          release(response);
+          return;
+        }
         // once the response is all in, and before the frame's document has
         // loaded: its body is all here
-        if (clock && clock.hops.length) {
+        if (clock && clock.hops.length && !rest) {
           clock.end = performance.now();
           clock.bytes = response.bytes?.length ?? response.body?.length ?? 0;
         }
@@ -24576,13 +24608,15 @@ export class DomHost {
           disposition.attachment ||
           (frame.name === 'iframe' && type === 'application/octet-stream');
         // a navigation that comes to no document reports no timing
-        if (clock && clock.hops.length && told && !saved) {
+        const mark = (): void => {
+          if (!clock?.hops.length || !told || saved) return;
           this._markTiming(clock, {
             name: asked,
             initiatorType: frame.name,
             mode: 'navigate',
           });
-        }
+        };
+        if (!rest) mark();
         // a network that followed redirects and named none may have gone by
         // any origin
         if (response.redirected && !arriving.hops) arriving.crossed = true;
@@ -24687,7 +24721,7 @@ export class DomHost {
           scripts = false;
         } else if (type === 'text/html') {
           doc = this._documentOf(
-            text,
+            rest ? rest.text : text,
             true,
             !!this._seams.drawsFrames,
             false,
@@ -24772,7 +24806,20 @@ export class DomHost {
           scripts,
           loaded,
           sandbox,
+          !!rest,
         );
+        if (rest) {
+          void this._frameRest(
+            rest,
+            doc,
+            () => this._frameLoads.get(frame) === serial,
+          ).then((bytes) => {
+            if (!clock) return;
+            clock.end = performance.now();
+            clock.bytes = bytes;
+            if (!this._disposed) mark();
+          });
+        }
       })
       .catch((error: unknown) => {
         landedNow();
@@ -25271,6 +25318,8 @@ export class DomHost {
     scripts: boolean,
     loaded: () => void,
     sandbox = 0,
+    /** Whether more of its markup is on its way (`_frameRest`). */
+    partial = false,
   ): void {
     // a frame the browser draws runs its own scripts, and tells its own
     // `load` once they have, in a realm of its own — where it has any,
@@ -25311,7 +25360,7 @@ export class DomHost {
     // whether it has any
     if (realm && scripted && read && type === 'text/html') {
       for (const kid of doc.children.slice()) DomUtils.removeElement(kid);
-      parseInto(doc, read.markup, read.srcdoc);
+      parseInto(doc, read.markup, read.srcdoc, partial);
     }
     // read before it unloads, and as it does: a press while the navigation
     // was under way counts
@@ -28492,6 +28541,121 @@ export class DomHost {
    * XML has no parent to go by, its own declaration or UTF-8 instead. A
    * response with no bytes was text before it got here.
    */
+  /**
+   * A frame's response with its body: all of it, but for a page that is HTML
+   * in UTF-8 and will run its scripts in a realm of its own, which is handed
+   * over with what came up to its first whole script, the rest to follow
+   * (`_frameRest`). So a page whose server is slow over the end of it runs
+   * its first scripts as a browser runs them, and one with no script, or one
+   * that came at once, is read as it always was.
+   */
+  private async _frameBody(
+    response: FetchResponse,
+    sandboxed: number,
+    frame: Element,
+  ): Promise<{ response: FetchResponse; rest: FrameRest | null }> {
+    if (!response.chunks) return { response, rest: null };
+    const chunks = response.chunks[Symbol.asyncIterator]();
+    // the one iterator, for whatever lets the response go (`release`)
+    const held = { [Symbol.asyncIterator]: () => chunks };
+    const streams =
+      !!this._seams.drawsFrames &&
+      !((sandboxed | sandboxOfPolicy(response.headers)) & SB_SCRIPTS) &&
+      !dispositionOf(headerOf(response.headers, 'content-disposition'))
+        .attachment &&
+      /^\s*text\/html\s*(?:;|$)/i.test(
+        headerOf(response.headers, 'content-type') ?? '',
+      );
+    const parts: Uint8Array[] = [];
+    let size = 0;
+    // whether an end tag of a script came, and the last bytes before each
+    // piece, which it may be cut across; null once it is to be read whole
+    let ended = false;
+    let tail: string | null = streams ? '' : null;
+    const all = (): Uint8Array => {
+      const bytes = new Uint8Array(size);
+      let at = 0;
+      for (const part of parts) {
+        bytes.set(part, at);
+        at += part.length;
+      }
+      return bytes;
+    };
+    for (;;) {
+      const { done, value } = await chunks.next();
+      if (done) break;
+      parts.push(value);
+      size += value.length;
+      if (size > FRAME_BODY_MOST) {
+        void chunks.return?.();
+        break;
+      }
+      if (tail === null) continue;
+      const piece =
+        tail + Buffer.from(new Uint8Array(value).buffer).toString('latin1');
+      ended ||= /<\/script[\s/>]/i.test(piece);
+      tail = piece.slice(-9);
+      // its encoding is told from its first kilobyte
+      if (!ended || size < 1024) continue;
+      const bytes = all();
+      const whole = { ...response, chunks: undefined, bytes };
+      if (this._frameText(whole, 'text/html', frame).encoding !== 'UTF-8') {
+        tail = null;
+        continue;
+      }
+      const decoder = new TextDecoder();
+      const text = decoder.decode(bytes, { stream: true });
+      // one in a comment, say, is none
+      if (!hasScripts(this._documentOf(text, true))) {
+        tail = null;
+        continue;
+      }
+      return {
+        response: { ...whole, chunks: held },
+        rest: { text, decoder, chunks, bytes: size },
+      };
+    }
+    return {
+      response: { ...response, chunks: undefined, bytes: all() },
+      rest: null,
+    };
+  }
+
+  /** Whether this document's parser has read all that has come and waits for
+   *  more, at no script: what a task writes then opens the document again. */
+  private get _parserWaits(): boolean {
+    const parse = parseOf(this.document);
+    return !!parse && !parse.complete && !parse.held && !this.writing;
+  }
+
+  /** The rest of a frame's page, handed to its parser as it comes, until the
+   *  frame goes on to another or its parse is over (`document.open()`,
+   *  `window.stop()`): how many bytes it all was. */
+  private async _frameRest(
+    rest: FrameRest,
+    doc: Document,
+    still: () => boolean,
+  ): Promise<number> {
+    const { decoder, chunks } = rest;
+    let { bytes } = rest;
+    try {
+      for (;;) {
+        const { done, value } = await chunks.next();
+        const parse = parseOf(doc);
+        if (done || !parse || parse.complete || this._disposed || !still()) {
+          break;
+        }
+        bytes += value.length;
+        parse.more(decoder.decode(value, { stream: true }), false);
+      }
+    } catch {
+      // cut off: the document is what came of it, as a browser has it
+    }
+    void chunks.return?.();
+    if (!this._disposed && still()) parseOf(doc)?.more(decoder.decode(), true);
+    return bytes;
+  }
+
   private _frameText(
     response: FetchResponse,
     type: string,

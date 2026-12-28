@@ -39234,10 +39234,12 @@ export function installDom(
       } else if (
         this === document &&
         this._written == null &&
-        (this._ready !== 'loading' || betweenScripts) &&
+        (this._ready !== 'loading' ||
+          betweenScripts ||
+          call('parserWaits') === true) &&
         !this._parserAborted
       ) {
-        if (betweenScripts) call('abortParse');
+        if (this._ready === 'loading') call('abortParse');
         // the realm's own document, its parse over: emptied and its
         // listeners erased, its markup what is written until `close`
         // (HTML 8.4.2). One still being parsed is left to its parser, as

@@ -4018,6 +4018,8 @@ export class HtmlViewNode extends Node {
       this._source.setScripting(props.scripting ?? false);
       this._source.setDocument(props.scripting ?? false);
     }
+    // what is still to come of it is for the view that draws it to read
+    if (parse && !parse.complete) parse.readers.add(this._readsMore);
     // a parse that waits for its scripts, where a host runs them: turned
     // off while it waits, it reads on to the end of what it has
     const released = this._source.setYields(!!props.onParserBlocked);
@@ -4028,7 +4030,7 @@ export class HtmlViewNode extends Node {
     const media =
       !props.document && !!props.contentType && showsMedia(props.contentType);
     const changed = parse
-      ? parse.begin() || taken
+      ? parse.begin() || (taken && parse.readMore()) || taken
       : props.document
         ? this._source.adopt(props.document)
         : media
@@ -4069,6 +4071,16 @@ export class HtmlViewNode extends Node {
     }
     this._parsedOn();
   }
+
+  /** More of the document came in (`HtmlSource.more`): read, where this view
+   *  still draws it. */
+  private _readsMore = (): boolean => {
+    const source = this._source;
+    if (this.destroyed || !source.readers.has(this._readsMore)) return false;
+    if (source.readMore()) this._parsedOnTo();
+    this._parsedOn();
+    return true;
+  };
 
   /** What the parser read since: the base it may have met, the scripts and
    *  the resources it handed over, where the document has got to, and the

@@ -6722,6 +6722,16 @@ each styled all of the page again. Six things are load-bearing:
   page's realm loads it reads the markup's scratch tree, before
   `_frameLoaded` empties it**, and anything new a page's parse is told goes
   through a frame's too.
+- **A frame's HTML page is shown before it is all here, where it has a script**
+  (`_frameBody`): the response is read as it comes up to its first whole
+  script, past the kilobyte its encoding is told from, and the rest goes to its
+  parser as it arrives (`_frameRest`, `HtmlSource.more`), whose document's end
+  and `load` wait for the last of it. Any other page, one in another encoding
+  among them, is read whole. **What reads a parse to its end asks `complete`**,
+  never whether it waits at a script, since it may wait for more at none
+  (`_parserWaits`), where a task's `document.open()` stops it. And **every view
+  that draws the document is one of the parse's `readers`**: a frame's view is
+  another as the frame gets a box, and the first is still there for a moment.
 - **An XML frame's document is parsed whole**, by the page's realm, before its
   scripts run (`adopt`), so its classic scripts run after its
   parse, in order. An `async` script queued behind one of them waits for

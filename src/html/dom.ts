@@ -344,9 +344,11 @@ export function parseInto(
   document: Document,
   markup: string,
   srcdoc: boolean,
+  /** Whether more of it is on its way (`HtmlSource.more`). */
+  partial = false,
 ): void {
   const source = new HtmlSource();
-  source.readInto(document, markup, srcdoc);
+  source.readInto(document, markup, srcdoc, partial);
   PARSES.set(document, source);
 }
 
@@ -3396,7 +3398,12 @@ export class HtmlSource {
    * the moment the frame shows it, and whose scripts run as its parser meets
    * them. Nothing is read until a view that draws it asks (`begin`).
    */
-  readInto(document: Document, markup: string, srcdoc: boolean): void {
+  readInto(
+    document: Document,
+    markup: string,
+    srcdoc: boolean,
+    partial = false,
+  ): void {
     this.scripting = true;
     this.yields = true;
     this._asDocument = true;
@@ -3410,7 +3417,7 @@ export class HtmlSource {
     this._written = markup;
     this._unhold();
     this._input = markup;
-    this._ending = true;
+    this._ending = !partial;
     this.complete = false;
     this._begun = false;
     this._facts = freshFacts();
@@ -3428,6 +3435,37 @@ export class HtmlSource {
     if (!this.complete) this._readOn();
     this._changed();
     return true;
+  }
+
+  /** The views that draw the document, each asked to read what more of it
+   *  came (`readMore`): one that is gone answers false. A frame's view is
+   *  another as the frame gets a box, and both are there for a moment. */
+  readonly readers = new Set<() => boolean>();
+
+  /** More of a document handed over before it was all here (`readInto`),
+   *  and whether it is the last: read by the view that draws it, and until
+   *  one does, or while the parse waits at a script, kept. */
+  more(markup: string, last: boolean): void {
+    if (this.complete) return;
+    this._input = this._input.slice(this._inputAt) + markup;
+    this._inputAt = 0;
+    this._ending = last;
+    if (!this._begun || this.held) return;
+    for (const read of [...this.readers]) {
+      if (read()) return;
+      this.readers.delete(read);
+    }
+  }
+
+  /** Read what came since, as a stream's chunk is. True where it read
+   *  anything. */
+  readMore(): boolean {
+    if (!this._begun || this.complete || this.held) return false;
+    this._record = null;
+    this._taken = null;
+    const read = this._recorded(() => this._constructing(() => this._readOn()));
+    if (read) this._changed();
+    return read;
   }
 
   /** The parse ends where it is: a script opened the document again (HTML
