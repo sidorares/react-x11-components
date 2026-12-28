@@ -8807,7 +8807,11 @@ closes a way out a DOM binding opens by accident:
   location taken while linked is out of reach once the frame sets
   `document.domain`; the frame's realm takes the proxy as its location for
   its members' brand check (`__aliasLocation`), since a proxy cannot stand a
-  wrapper in for a method its target holds non-configurable. Its `replace()` is
+  wrapper in for a method its target holds non-configurable. So is the location of
+  a window reached by its number, a frame beside this one behind a parent of
+  another origin (`locationWhile`): **a window that hands out another realm's
+  global hands out its location through `locationWhile`**, or one held from
+  before `document.domain` parted the two goes on answering. Its `replace()` is
   told to the host as a replace (`acrossOnly`'s `go(url, true)`), through
   `frameNavigate`, `windowGo`, `navigateParent` and `navigateTop`
   alike: the realm that asks plans nothing in the history of the window it
