@@ -72,6 +72,7 @@ import {
   hyphenPlaces,
 } from './hyphenation.js';
 import { overEdge, underEdge } from '../css/text-box.js';
+import { verticalMode as vertical } from '../css/style.js';
 import { slantOf } from '../fonts.js';
 import {
   metricDeltaOf,
@@ -1711,6 +1712,51 @@ function overflowTurned(style: ComputedStyle): ComputedStyle {
 
 const OVERFLOW_TURNED = new WeakMap<ComputedStyle, ComputedStyle>();
 
+/**
+ * Where the lines `text-overflow` cuts end while their scroll container is
+ * scrolled along them: as much further on, since the ellipsis is at the
+ * edge of what is shown and not of the content (CSS Overflow 3, 5.1), so a
+ * user who scrolls a cut line reads the rest of it. By the container's
+ * element, in device pixels from its scroll origin, which outlives its box;
+ * `HtmlViewNode._scrollBox` sets it and lays the box out again.
+ */
+const cutScrolls = {
+  any: false,
+  by: new WeakMap<Element, { x: number; y: number }>(),
+};
+
+/** Note where a scroll container whose lines `text-overflow` cuts is
+ *  scrolled to; answers whether that moved along its lines. */
+export function noteCutScroll(box: Box, x: number, y: number): boolean {
+  const { style, el } = box;
+  if (!el || style.textOverflow !== 'ellipsis') return false;
+  const was = cutScrolls.by.get(el);
+  if (x || y) {
+    cutScrolls.any = true;
+    cutScrolls.by.set(el, { x, y });
+  } else cutScrolls.by.delete(el);
+  return vertical(style.writingMode)
+    ? (was?.y ?? 0) !== y
+    : (was?.x ?? 0) !== x;
+}
+
+/** How far along a block's lines the box whose `text-overflow` they are cut
+ *  by (`overflowStyleOf`) is scrolled, in the coordinates they are laid
+ *  out in. */
+function cutScrollOf(block: Box): number {
+  if (!cutScrolls.any) return 0;
+  for (let box: Box | null = block; box; box = box.parent) {
+    const at = box.el ? cutScrolls.by.get(box.el) : undefined;
+    if (box.el || box.pseudo) {
+      if (!at) return 0;
+      const mode = box.style.writingMode;
+      if (!vertical(mode)) return at.x;
+      return mode === 'sideways-lr' ? -at.y : at.y;
+    }
+  }
+  return 0;
+}
+
 function layoutLines(block: Box, options: InlineOptions): InlineResult {
   const collected: Item[] = [];
   const statics: StaticMark[] = [];
@@ -2172,6 +2218,7 @@ function layLinesOf(
   // and what its `text-overflow` is read from, which an anonymous block's
   // container says
   const over = overflowStyleOf(block);
+  const cutScroll = cutScrollOf(block);
   const wrapWords = overflowWrapOf(style, items);
   // a line may break between any two letters, an edge between them or not
   const breaksAnywhere =
@@ -2283,7 +2330,9 @@ function layLinesOf(
   );
   // lines `text-overflow` cuts where no one layout can (`cutApart`)
   const cutsApart =
-    !options.clamp && cutApart(style, over, options.width, items);
+    !options.clamp &&
+    (cutApart(style, over, options.width, items) ||
+      (cutScroll !== 0 && linesCut(over, options.width)));
   let strutted = emphasized || cutsApart;
 
   // Inline boxes' edges as spacers in one layout, where the engine left
@@ -2719,6 +2768,7 @@ function layLinesOf(
         fonts,
         base,
         lineHeightMul,
+        cutScroll,
       );
       detachUncut(lines, layout, style, fonts, base, lineHeightMul);
     }
@@ -3588,6 +3638,7 @@ function layLinesOf(
       fonts,
       base,
       lineHeightMul,
+      cutScroll,
     );
   }
   // and a clamp's ellipsis at the end of the last line it leaves, where it
@@ -13138,6 +13189,8 @@ function ellipsizeLines(
   fonts: FontsLike,
   base: Record<string, unknown>,
   lineHeight: number,
+  /** How far the box is scrolled along them (`cutScrollOf`). */
+  scrolled: number,
 ): number {
   // what a cut took off a line is back on it, until it is cut again
   const hidden = new Set<Box>();
@@ -13159,7 +13212,8 @@ function ellipsizeLines(
     // block's (WPT's `text-overflow-006`): its left in a right-to-left
     // block, which a line runs past to the left
     const band = cuts ? bandAt(options, line.y, line.height) : null;
-    const end = band ? (rtl ? band.left : band.right) : rtl ? 0 : edge;
+    const end =
+      (band ? (rtl ? band.left : band.right) : rtl ? 0 : edge) + scrolled;
     const past = rtl
       ? line.x < end - CUT_SLACK
       : line.x + line.width > end + CUT_SLACK;

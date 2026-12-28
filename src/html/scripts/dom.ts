@@ -38698,7 +38698,22 @@ export function installDom(
         const n = Math.trunc(Number(v ?? 0));
         return Number.isFinite(n) ? n : 0;
       };
-      const at = caretPointIn(this, long(x), long(y), true);
+      let at = caretPointIn(this, long(x), long(y), true);
+      // in the viewport of a document that draws nothing there, its root's
+      // start (WPT's content-visibility-080, a root whose contents are
+      // hidden)
+      const root = this.documentElement;
+      if (
+        !at &&
+        this === document &&
+        root &&
+        long(x) >= 0 &&
+        long(y) >= 0 &&
+        long(x) < G.innerWidth &&
+        long(y) < G.innerHeight
+      ) {
+        at = [root, 0];
+      }
       if (!at) return null;
       const range = this.createRange();
       range.setStart(at[0], at[1]);

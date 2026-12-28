@@ -8306,8 +8306,14 @@ class CounterScopes {
   /** Whether an instance was made outside an element with style containment
    *  that this is inside, which counts none of it. */
   private _containedFrom(instance: CounterInstance, name: string): boolean {
-    const bound = this._contained[this._contained.length - 1];
-    if (bound === undefined || this._made.length - 1 <= bound) return false;
+    // the containment around it: an element's own is around what it holds
+    // and not what it counts, and it may be in another's (WPT's
+    // counter-scoping-004, items with containment in one)
+    const contained = this._contained;
+    let at = contained.length - 1;
+    while (at >= 0 && contained[at] >= this._made.length - 1) at -= 1;
+    if (at < 0) return false;
+    const bound = contained[at];
     if (instance.level > bound) return false;
     // what the contained element reset itself is no more in its subtree than
     // what is around it, whether that reaches its siblings or not — but a
