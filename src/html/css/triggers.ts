@@ -338,7 +338,7 @@ function readEdge(
       };
     }
     return {
-      edge: { name: lower as RangeName, offset: end ? { pct: 100 } : 0 },
+      edge: { name: lower as RangeName, offset: { pct: end ? 100 : 0 } },
       next: at + 1,
       named: true,
     };
