@@ -11508,18 +11508,33 @@ there with it.
   `getComputedStyle` reads back (CSS Ruby 1).
 
 The fix-up pairs what a ruby holds into columns (`fixUpRuby`): the n-th base
-of a segment and the n-th annotation of each level after it, a level of one
-annotation over several bases spanning them, and a `ruby-base-container` or a
-`ruby-text-container` of several being its bases or its annotations.
+of a segment and the n-th annotation of each level after it, and a base with
+no annotation to go with it has none.
+A container's own text, `<rtc>` with no `<rt>` in it, spans the bases of its
+segment, over the columns of any level that pairs with each.
+A `ruby-base-container` is a segment of its own, its bases in the order its
+direction runs them.
 A column is an atomic inline, so a line breaks between columns and never
-inside one, as wide as the widest of what it holds, each part centred in it
-but where `ruby-align: start` says otherwise.
+inside one, as wide as the widest of what it holds, each part set in it by
+`ruby-align`: `space-around`, the initial value, shares the room out between
+its words and between its ideographs, with half a share at either end, and
+centres it where it has neither.
+A `<br>` in a base or an annotation breaks nothing, and a line feed its white
+space keeps is a space there, as in Firefox.
+A float in either is at the side of the block the ruby is in.
+A justified line shares its room out between two rubies as between their
+bases' letters.
+An annotation that says what its base does is hidden, as the kana of a word
+annotated letter by letter are, and so is one of `visibility: collapse`: it
+takes no room, and is still the one its base pairs with (CSS Ruby 1, 2.4).
 A line breaks beside a ruby only where it may beside its base's letters: an
 opening bracket stays with the ruby after it, and a closing one with the ruby
 before it.
 An annotation is set against what its base holds, over it or under it by
 `ruby-position`: its em box on the em box of the base's text, or on a box on
 the base's line, whatever the ruby's own font.
+A second level goes under and a third over again, `alternate` being the
+initial value.
 A line is no taller for one, as in Chrome and Firefox: an annotation reaches
 into the leading of the line beside it, and the two lines are set apart only
 by what that has no room for, so a paragraph spaced for its ruby has every
@@ -11531,22 +11546,22 @@ Past the last line it makes the block taller, by what its bottom padding does
 not hold.
 At an edge `text-box-trim` trims to the text it takes no room.
 Under `ruby-overhang: spaces` an annotation wider than its base hangs over a
-space beside its ruby, a plain, no-break or ideographic one, as far as it
-passes the base on that side and no further than the space is wide, so the
-text beside it closes up.
+spaces beside its ruby, of any width, a tab among them, and the blank side of
+the fullwidth bracket or middle dot past them, as far as it passes the base on
+that side and no further than they are wide, so the text beside it closes up.
 White space between two bases or two segments is a space between their
 columns, and any other is dropped.
+A space a base ends in is the line's too, after its column.
 What a ruby holds is inline-level: a block in one is an inline block, and a
 `block ruby` a ruby.
-An annotation outside a ruby is in an anonymous one over an empty base.
+A base or an annotation outside a ruby is in an anonymous one, with those
+beside it.
 The UA sheet sets an annotation at half its base's size, on a line of
 `line-height: normal`, with `rp` hidden.
-Not here: `ruby-align`'s `space-between` and `space-around`, which centre;
-`ruby-overhang: auto`, which overhangs nothing, so an annotation wider than
-its base widens its column and pushes the text beside it apart; an overhang
-over anything but a space, such as the punctuation a `text-spacing-trim`
-halves; `inter-character` and the `alternate` of a second level, which go
-over; and an annotation's `::first-line` style.
+Not here: `inter-character`, which goes over; a base broken between two lines
+with its annotation; the room a spanning annotation is wider than its bases
+by, which goes around them all and not between them; and an annotation's
+`::first-line` style.
 A tab in a base goes to the stops of the line the ruby is on.
 A column that pairs a base with an annotation after other bases holds the
 annotation before them in the tree, so the tree's text is out of the

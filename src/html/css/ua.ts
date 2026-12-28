@@ -129,7 +129,7 @@ rp, script, style, template, title, col, colgroup { display: none; }
    which would reach its bases' and annotations' blocks, as Blink's and
    WebKit's sheets set it */
 ruby { display: ruby; text-indent: 0; }
-rb { display: ruby-base; }
+rb { display: ruby-base; white-space: nowrap; }
 rtc {
   display: ruby-text-container;
   font-size: 50%;

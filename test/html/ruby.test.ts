@@ -501,14 +501,199 @@ metric('rp is hidden, and bases pair with annotations one by one', async () => {
   assert.ok(!textIn(boxIn(view(node), 'p')).includes('('));
 });
 
-metric('one annotation over several bases spans them', async () => {
+metric('an annotation with no rt around it spans its bases', async () => {
   const { node } = await render(
-    '<p id=p style="font: 20px/1 sans-serif"><ruby><rb>A</rb><rb>B</rb><rt>ab</rt></ruby></p>',
+    '<p id=p style="font: 20px/1 sans-serif"><ruby><rb>A</rb><rb>B</rb><rtc>ab</rtc></ruby></p>',
   );
   const columns = columnsIn(boxIn(view(node), 'p')).map(parts);
   assert.equal(columns.length, 1);
   assert.equal(textIn(columns[0].base), 'AB');
 });
+
+/** What each column of a ruby in a paragraph pairs: its base, then what is
+ *  over it, and what is under it after a bar. */
+async function pairsOf(inner: string, style = ''): Promise<string[]> {
+  const { node } = await render(
+    `<p id=p style="font: 20px/3 sans-serif;${style}">${inner}</p>`,
+  );
+  const out = columnsIn(boxIn(view(node), 'p')).map((column) => {
+    const { base, annotations } = parts(column);
+    const at = (over: boolean) =>
+      annotations
+        .filter((a) => a.y < base.y + base.height / 2 === over)
+        .map((a) => textIn(a).trim());
+    const under = at(false);
+    return (
+      [textIn(base).trim(), ...at(true)].join(':') +
+      (under.length ? `|${under.join(':')}` : '')
+    );
+  });
+  cleanup();
+  return out;
+}
+
+metric(
+  'a base with no annotation of its own has none, and a base container is a segment of its own',
+  async () => {
+    // CSS Ruby 1, 2.3.2: only a container's text with no <rt> in it spans
+    // (WPT's html-ruby-010 and its kin)
+    assert.deepEqual(
+      await pairsOf('<ruby><rb>A</rb><rb>B</rb><rb>C</rb><rt>a</rt></ruby>'),
+      ['A:a', 'B', 'C'],
+    );
+    assert.deepEqual(
+      await pairsOf('<ruby><rb>A</rb><rb>B</rb><rtc><rt>a</rt></rtc></ruby>'),
+      ['A:a', 'B'],
+    );
+    // the spanning one over the columns of the level that pairs with each
+    assert.deepEqual(
+      await pairsOf(
+        '<ruby><rb>A</rb><rb>B</rb><rt>a</rt><rt>b</rt><rtc>ab</rtc></ruby>',
+      ),
+      ['AaBb|ab', 'A:a', 'B:b'],
+    );
+    const rbc = '<rbc style="display:ruby-base-container">';
+    assert.deepEqual(
+      await pairsOf(
+        `<ruby><rb>A</rb>${rbc}<rb>B</rb> <rb>C</rb></rbc><rt>b</rt><rt>c</rt></ruby>`,
+      ),
+      ['A', 'B:b', 'C:c'],
+    );
+    // in the order its own direction runs them
+    const { node } = await render(
+      `<p id=p style="font: 20px/3 sans-serif"><ruby>${rbc.replace('style="', 'dir=rtl style="')}<rb>B</rb><rb>C</rb></rbc><rt>b</rt><rt>c</rt></ruby></p>`,
+    );
+    const [b, c] = columnsIn(boxIn(view(node), 'p'));
+    assert.ok(c.x < b.x, `${c.x} ${b.x}`);
+  },
+);
+
+metric('bases outside a ruby pair in one of their own', async () => {
+  assert.deepEqual(
+    await pairsOf('<rb>A</rb><rb>B</rb> <rt>a</rt><rt>b</rt> after'),
+    ['A:a', 'B:b'],
+  );
+});
+
+metric(
+  'an annotation that says what its base does is hidden, and so is one of visibility: collapse',
+  async () => {
+    // CSS Ruby 1, 2.4 (WPT's ruby-autohide-001 and ruby-text-collapse)
+    assert.deepEqual(
+      await pairsOf('<ruby>振<rt>ふ</rt>り<rt>り</rt>仮<rt>が</rt></ruby>'),
+      ['振:ふ', 'り', '仮:が'],
+    );
+    assert.deepEqual(
+      await pairsOf(
+        '<ruby><rb>A</rb><rb>B</rb><rt style="visibility:collapse">a</rt><rt>b</rt></ruby>',
+      ),
+      ['A', 'B:b'],
+    );
+  },
+);
+
+metric('annotation levels go over and under in turn', async () => {
+  // CSS Ruby 1, 4.1, `alternate` being the initial value (WPT's
+  // ruby-position-alternate)
+  const levels = (first = '') =>
+    `<ruby>A<rtc style="${first}"><rt>1</rt></rtc><rtc><rt>2</rt></rtc><rtc><rt>3</rt></rtc></ruby>`;
+  assert.deepEqual(await pairsOf(levels()), ['A:1:3|2']);
+  assert.deepEqual(await pairsOf(levels(), 'ruby-position:alternate under'), [
+    'A:2|1:3',
+  ]);
+  assert.deepEqual(await pairsOf(levels('ruby-position:under')), ['A:2|1:3']);
+  assert.deepEqual(await pairsOf(levels(), 'ruby-position:over'), ['A:1:2:3']);
+});
+
+metric(
+  'a <br> breaks no line in a ruby, and a float in one is at the side of its block',
+  async () => {
+    const { node } = await render(
+      '<p id=p style="font: 20px/3 sans-serif">x<ruby>a<br>b<rt>c<br>d</rt></ruby></p>' +
+        '<p id=q style="font: 20px/3 sans-serif">x<ruby>ab<rt>c<i id=f style="float:right;width:9px;height:9px"></i>d</rt></ruby></p>',
+    );
+    const el = view(node);
+    const [column] = columnsIn(boxIn(el, 'p')).map(parts);
+    assert.equal(column.base.lines!.length, 1);
+    assert.equal(column.annotations[0].lines!.length, 1);
+    const block = boxIn(el, 'q');
+    const float = boxIn(el, 'f');
+    assert.equal(float.x + 9, block.x + block.width);
+    assert.equal(float.y, block.y);
+  },
+);
+
+metric(
+  "white space beside an annotation collapses with none of it, and a space a base ends in is the line's",
+  async () => {
+    const widthOf = async (inner: string): Promise<number> => {
+      const { node } = await render(
+        `<p id=p style="float:left;font: 20px/3 sans-serif">${inner}</p>`,
+      );
+      const { width } = boxIn(view(node), 'p');
+      cleanup();
+      return width;
+    };
+    const near = async (a: string, b: string): Promise<void> => {
+      const [x, y] = [await widthOf(a), await widthOf(b)];
+      assert.ok(Math.abs(x - y) < 0.1, `${a}: ${x}, not ${y}`);
+    };
+    const plain = '<ruby>m<rt>i</rt></ruby> <ruby>m<rt>i</rt></ruby>';
+    // the space after the container's own last one
+    await near(
+      '<ruby><rb>m</rb><rtc><rt>i</rt> </rtc> <rb>m</rb><rt>i</rt></ruby>',
+      plain,
+    );
+    // and the one inside the base, with one after the ruby or without
+    await near('<ruby>m <rt>i</rt></ruby><ruby>m<rt>i</rt></ruby>', plain);
+    await near('<ruby>m <rt>i</rt></ruby> <ruby>m<rt>i</rt></ruby>', plain);
+    // an annotation over nothing leaves one space of the two beside it
+    const box = '<b style="display:inline-block;width:20px"></b>';
+    await near(`m <rt>${box}</rt> m`, `m ${box}m`);
+    // white space round a container's one base is none of it
+    const rbc = '<rbc style="display:ruby-base-container">';
+    await near(
+      `m<ruby>${rbc} <i>m</i> </rbc><rt>i</rt></ruby>`,
+      'm<ruby><i>m</i><rt>i</rt></ruby>',
+    );
+  },
+);
+
+metric(
+  'ruby-align: space-around spreads letters out with half a share at either end, and a justified line shares room between two rubies',
+  async () => {
+    const wide = '<b style="display:inline-block;width:200px"></b>';
+    const { node } = await render(
+      `<p id=p style="font: 20px/3 sans-serif"><ruby>漢字<rt>${wide}</rt></ruby></p>` +
+        `<p id=q style="font: 20px/3 sans-serif"><ruby>a b<rt>${wide}</rt></ruby></p>` +
+        '<p id=j style="width:300px;font: 20px/3 sans-serif;text-align-last:justify"><ruby>漢<rt>i</rt></ruby><ruby>字<rt>i</rt></ruby></p>',
+    );
+    const el = view(node);
+    const caret = (line: LineBox, at: number): number => {
+      const [text] = line.texts;
+      return text.drawX + text.layout.caretPosition(at).x;
+    };
+    for (const id of ['p', 'q']) {
+      const [{ base }] = columnsIn(boxIn(el, id)).map(parts);
+      const line = base.lines![0] as LineBox;
+      const last = textIn(base).length - 1;
+      const before = caret(line, 0) - base.x;
+      const after = base.x + 200 - caret(line, last + 1);
+      assert.ok(before > 30, `${id}: ${before}`);
+      assert.ok(Math.abs(before - after) < 0.6, `${id}: ${before} ${after}`);
+      // and a whole one between the two, the first letter's width in it
+      const between = caret(line, last) - caret(line, 0) - 2 * before;
+      assert.ok(between > 8 && between < 21, `${id}: ${between}`);
+    }
+    const [first, second] = columnsIn(boxIn(el, 'j'));
+    const block = boxIn(el, 'j');
+    assert.ok(Math.abs(first.x - block.x) < 0.1);
+    assert.ok(
+      Math.abs(second.x + second.width - block.x - block.width) < 0.1,
+      `${second.x + second.width}`,
+    );
+  },
+);
 
 metric('an annotation outside a ruby is in a ruby of its own', async () => {
   const { node } = await render(
