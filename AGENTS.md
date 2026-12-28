@@ -2570,6 +2570,12 @@ only whether it came to be inert, which leaves its widget or stop mounted:
 **the fixup runs at every frame, so what it asks of an element that took the
 focus lays nothing out.**
 
+**A widget its element has no more use for takes no focus**
+(`WidgetBoxes.focus`): a field whose `type` a script made a button's is mounted
+until the next render, and given the focus it took the key meant for the button.
+The focus is owed to the stop that comes, and the old widget's blur is told to
+nobody while it is.
+
 **The cascade has a focus before the page hears of it** (`Forms.focused`):
 the document's `:focus` and `:focus-visible` are set before `focusin` and
 `focus` are told, so a listener that reads its element's computed style
@@ -3026,6 +3032,9 @@ and then `_pickerOf`**, or a long picker is cut off where it ends.
 Shut, it is `display: none` by a candidate of the user agent's
 (`SHUT_PICKER`), so an author's `display` or a transition of it draws it all
 the same, and only `box.topLayer` says whether it is over the page.
+**The press that drops it chooses the option it is dragged to and released
+on** (`dropped`), and one that never moved leaves it open, whatever option the
+picker put under it.
 **It drops on the press, a microtask after it**: the press's default action
 takes back any focus still owed, and an option of the picker is owed it.
 **What a select looks like at `base-select` is two questions**: the select's
@@ -8787,7 +8796,10 @@ closes a way out a DOM binding opens by accident:
   message is from the frame, named back to it as the page names it
   (`farWindowOf`, by `windowHeld`, as it names any frame of a document
   another realm of its origin-domain runs). So **anything new that says who sent
-  something across realms asks `incumbentRunner`**. Three things are
+  something across realms asks `incumbentRunner`**. A listener that is a
+  bound method of the platform's has no script in it, so the incumbent while
+  it runs is the realm that added it (`boundNative`, `incumbentRealm`), which
+  the host takes only of a realm this one is linked to. Three things are
   load-bearing. **Anything that reaches another document is refused on the host
   by origin**: `frameDocument`, `frameLocation`, `setFrameLocation`,
   `frameElement` (`foreignParent`) and `takeNode` (by origin-domain), whatever
@@ -8861,10 +8873,6 @@ closes a way out a DOM binding opens by accident:
   (`locationUrl`), where the realm the host entered last is the popup's. So
   **a realm handed another's global notes it** (`noteForeign`), as a frame, a
   parent and a window are, or its callbacks are taken for this realm's own.
-  One with no code of its own, a bound `postMessage`, has the realm that
-  added it for its incumbent (`Listener.by`, `ScriptEngine.standIn`): the
-  engine entered last is the dispatching one, and the message said it was
-  from there.
 - **No window of a group opens another while a document of any of them is
   being unloaded, or asked** (`terminates`, `DomShared.terminating`, HTML's
   termination nesting level). It is asked of the group and never of whose

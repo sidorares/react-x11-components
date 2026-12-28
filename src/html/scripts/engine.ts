@@ -2525,26 +2525,46 @@ export class ScriptEngine {
    *  entry. What a document of one realm asks of another's — a frame sent
    *  somewhere through its `location` — is that realm's to have asked. */
   static get incumbent(): ScriptEngine | null {
-    const at = ScriptEngine._entered.length;
-    const stood = ScriptEngine._stood;
-    if (stood && stood.at === at) return stood.engine;
-    return ScriptEngine._entered[at - 1] ?? null;
+    const last = ScriptEngine._entered.length - 1;
+    const backup = ScriptEngine._backup;
+    if (backup && backup.depth === last) {
+      const realm = backup.realm.deref();
+      if (realm && !realm._disposed) return realm;
+    }
+    return ScriptEngine._entered[last] ?? null;
   }
-  /** The realm that stands for the one entered last while a callback with no
-   *  code of its own runs, and how deep the entries were (`standIn`). */
-  private static _stood: { engine: ScriptEngine; at: number } | null = null;
-  /** Have a realm stand as the incumbent, or none any more: the one that
-   *  handed over the callback about to run (Web IDL 3.11, "prepare to run a
-   *  callback" with the callback context). */
-  /** Whether one stands so now. */
-  static get standing(): boolean {
-    return ScriptEngine._stood?.at === ScriptEngine._entered.length;
-  }
-  static standIn(engine: ScriptEngine | null): void {
-    ScriptEngine._stood = engine && {
-      engine,
-      at: ScriptEngine._entered.length,
-    };
+
+  /** The realm that added the listener now running, where nothing of that is
+   *  a script (HTML's backup incumbent settings object), for the entry it
+   *  runs in alone. */
+  private static _backup: {
+    realm: WeakRef<ScriptEngine>;
+    depth: number;
+  } | null = null;
+  /** The realms that added such a listener to another's target, by number. */
+  private static _adders: (WeakRef<ScriptEngine> | undefined)[] = [];
+  private _adder = 0;
+
+  /** `incumbentRealm`: a number for the realm whose code is running where
+   *  that is another than this, else 0; or, given one, that realm made the
+   *  incumbent of this entry, and with 0 no longer. */
+  incumbentRealm(number?: number): number {
+    const last = ScriptEngine._entered.length - 1;
+    if (number !== undefined) {
+      const realm = ScriptEngine._adders[number - 1];
+      // one whose global this realm was handed and no other, whatever number
+      // the page came to say: who a message is from goes by it
+      const linked = realm && this._realms.has(realm.deref()!);
+      ScriptEngine._backup = linked ? { realm, depth: last } : null;
+      return 0;
+    }
+    const by = ScriptEngine.incumbent;
+    if (!by || by === this) return 0;
+    if (!by._adder) {
+      ScriptEngine._adders.push(new WeakRef(by));
+      by._adder = ScriptEngine._adders.length;
+    }
+    return by._adder;
   }
 
   /** Whether the page's code is running: an entry under way, inside which

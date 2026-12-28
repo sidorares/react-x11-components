@@ -643,6 +643,17 @@ export function controlRectsOf(
         else if (mode === 'vertical-rl' || mode === 'sideways-rl') {
           rect.inset.left = 0;
         } else rect.inset.right = 0;
+        // and where the lines have no room at all, what is in them runs past
+        // their end into the padding there, which the widget would cut (WPT's
+        // textarea-padding-iend-overlaps-content)
+        const down = mode !== 'horizontal-tb';
+        if ((down ? height : width) < 1) {
+          const back =
+            (box.style.direction === 'rtl') !== (mode === 'sideways-lr');
+          rect.inset[
+            down ? (back ? 'top' : 'bottom') : back ? 'left' : 'right'
+          ] = 0;
+        }
       }
     }
     if (
