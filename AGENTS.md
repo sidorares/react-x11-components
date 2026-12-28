@@ -1878,8 +1878,9 @@ least width. `text-wrap: pretty` reads the places a line may break from it
 decodes its tables as it is imported, which no bundler can drop, so only
 `<Html>`'s layout imports it, and this package's `sideEffects: false` drops
 it with that layout from an app that renders no `<Html>`. `jpeg-js` is the
-seventh: ntk decodes JPEG with it, and a canvas is had as a JPEG with its
-encoder (`encodeJpeg`), required the first time a page asks for one.
+seventh, and since ntk 8.33.1, whose JPEG decoder is its own, this package's
+alone to justify: a canvas is had as a JPEG with its encoder (`encodeJpeg`),
+required the first time a page asks for one.
 
 What is still written out, and why the line falls there: the **CSS parser**
 (postcss is a tooling parser — positions, comments and raws, none of which
@@ -3349,7 +3350,11 @@ word that runs through `<b>` stays whole. Probed, a long ProseMirror
 document at its least width was a line a word, tens of thousands of
 CoreText layouts, and held Speedometer's TipTap task past its time on a Mac.
 **Anything new `widestPiece` takes is a character the `linebreak` package
-breaks as ntk does**: CJK and a dictionary's letters are `word-break.ts`'s
+breaks as ntk does**, and our range of the package moves with ntk's
+(`word-break.test.ts` holds the two to each other over generated text): 2.2
+is Unicode 18's UAX #14, and breaks before a bracket after a closing quote
+where 1.1 did not, so a copy a major behind measured other words than the
+engine set. CJK and a dictionary's letters are `word-break.ts`'s
 and another breaker's, and stay with the probe.
 
 **`break-spaces` is read the same way, off its text as written**
@@ -16506,19 +16511,9 @@ line is an annotation's. A line breaks beside a column only where it may
 between the letters of the base and of what is beside it (`columnText`,
 `runsOn`), where an atomic has a place to break either side: **anything new
 that asks whether a line may break at an atomic asks `columnText` first**.
-And a base or an annotation that is in no ruby is wrapped in one
-(`wrapRubies`), but where it belongs (`belongsIn`): in a container of its
-kind, and in a column's own blocks (`BASE_HOLDERS`, `ANNOTATION_HOLDERS`), or
-the fix-up wraps its own work for good. A base container of several stays in
-the ruby around its columns, which is what orders them by its direction.
-**Nothing in a column is the line's, and what is goes back to it**
-(`intoColumn`, `endSpace`): a float goes ahead of the column, a base's last
-space after it, and a `<br>` goes. So anything new on a line that is not a
-column's own — a float, a space that hangs — is taken out there. **An
-annotation leaves the builder's white space as its base did**, a space its
-base ends in counting and one between the two not (`annotates` in
-`_element`), or the space before the next base collapses into one that was
-dropped.
+And an annotation that is in no ruby is wrapped in one
+(`wrapAnnotations`), but in a column's own blocks (`ANNOTATION_HOLDERS`)
+and in a `ruby-text-container`, or the fix-up wraps its own work for good.
 Three things are load-bearing. **The base is before its annotations in a
 column, and a column of one pair keeps the tree's text in the document's
 order**: a segment of several pairs does not, and is the one place it is
