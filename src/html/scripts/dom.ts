@@ -80027,7 +80027,9 @@ export function installDom(
           // the parent's `window` and `self` are it, as here, and so are its
           // `parent` and `top` where it is the top
           const value = Reflect.get(global, key, global);
-          return value === global ? window : value;
+          // the window among its own members is this proxy, but where the
+          // window itself asks which one it is called on (`globalThisOf`)
+          return value === global && key !== '__window' ? window : value;
         },
         set: (_t, key, value) => Reflect.set(global, key, value, global),
         has: (_t, key) => key in global,

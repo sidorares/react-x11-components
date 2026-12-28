@@ -24639,7 +24639,7 @@ export class DomHost {
       !(sandbox & SB_ORIGIN) &&
       (address === 'about:srcdoc' || this._sameOrigin(address))
     ) {
-      this._windowNext.set(was, doc);
+      this._windowNext.set(was, new WeakRef(doc));
     }
     this._showDocument(frame, doc);
     this._frameOf.set(doc, frame);
@@ -29851,14 +29851,16 @@ export class DomHost {
 
   /** The document whose window an initial `about:blank`'s went on to be, of
    *  its origin (HTML 7.4.6.2): what a page made in the first goes by
-   *  whether the second is active, its listeners' global being that window. */
-  private _windowNext = new WeakMap<Document, Document>();
+   *  whether the second is active, its listeners' global being that window.
+   *  Held weakly, since a page's hold on the first is for good and the
+   *  second goes with its frame. */
+  private _windowNext = new WeakMap<Document, WeakRef<Document>>();
 
   /** Whether a document of a browsing context is fully active (HTML 7.3.3),
    *  whichever realm runs it: the one its frame shows, that frame in a
    *  document that is, up to a window's own. Null for one that has none. */
   private _documentActive(doc: Document): boolean | null {
-    let at = this._windowNext.get(doc) ?? doc;
+    let at = this._windowNext.get(doc)?.deref() ?? doc;
     for (let depth = 0; depth < MAX_FRAME_DEPTH; depth += 1) {
       const frame = this._frameOf.get(at);
       if (!frame) return this._realmOf(at)?.document === at ? true : null;

@@ -65,12 +65,14 @@ test('a frame’s parent is one object, its own window and parent among its memb
     await logged('<iframe src="/child.html"></iframe>', 2, {
       '/child.html':
         '<iframe src="/grandchild.html"></iframe><script>console.log("child", ' +
-        'parent !== window, parent.parent === parent, parent.self === parent, top === parent)</script>',
+        'parent !== window, parent.parent === parent, parent.self === parent, top === parent, ' +
+        // the parent's own methods, called on it
+        'parent.matchMedia("all").matches)</script>',
       '/grandchild.html':
         '<script>console.log("grandchild", parent !== window, ' +
         'parent.parent !== parent, parent.window === parent, top === parent.parent)</script>',
     }),
-    ['child true true true true', 'grandchild true true true true'],
+    ['child true true true true true', 'grandchild true true true true'],
   );
 });
 
