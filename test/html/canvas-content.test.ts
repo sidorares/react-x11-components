@@ -592,3 +592,47 @@ scripted(
     assert.strictEqual(out, '0 0 1');
   },
 );
+
+scripted(
+  'a picture taken while a view transition runs over the page holds none of it, of an element it captured either',
+  async () => {
+    const { out } = await ran(
+      '<!doctype html><style>div{width:20px;height:20px;background:#0f0}#named{view-transition-name:named}' +
+        '::view-transition{background:#f00}::view-transition-group(*){animation-duration:60s}::view-transition-new(*),::view-transition-old(*){background:#f00}</style>' +
+        '<canvas id="c" width="40" height="20" content="drawable"><div id="d" drawable></div><div id="named" drawable></div></canvas>' +
+        `<p id="out"></p><script>${PIXEL}` +
+        'var c = $("c"), g = c.getContext("2d");' +
+        'var told = function () { return new Promise(function (ok) { c.addEventListener("paint", ok, { once: true }); c.requestPaint() }) };' +
+        '(async function () { await told(); var t = document.startViewTransition(function () { $("d").style.background = "#00f" });' +
+        '  await t.ready; await told(); var live = document.getAnimations().length > 0; await told();' +
+        '  g.drawElementImage($("d"), 0, 0); g.drawElementImage($("named"), 20, 0);' +
+        '  say([live, at(g, 5, 5), at(g, 25, 5)]) })();' +
+        '</script>',
+    );
+    assert.strictEqual(out, 'true 0,0,255,255 0,255,0,255');
+  },
+);
+
+scripted(
+  'a canvas that handed its control on is in no picture once what it handed it to drew what the page may not read',
+  async () => {
+    const { out } = await ran(
+      '<!doctype html><style>[drawable]{width:20px;height:20px;background:#0f0}canvas canvas{display:block}</style>' +
+        '<canvas id="c" width="40" height="20" content="drawable"><div id="a" drawable><canvas id="own" width="20" height="20"></canvas></div><div id="b" drawable><canvas id="other" width="20" height="20"></canvas></div></canvas>' +
+        `<p id="out"></p><script>${PIXEL}` +
+        'var c = $("c"), g = c.getContext("2d");' +
+        'var told = function () { return new Promise(function (ok) { c.addEventListener("paint", ok, { once: true }); c.requestPaint() }) };' +
+        'var image = function (url) { return new Promise(function (ok) { var i = new Image(); i.onload = function () { ok(i) }; i.src = url }) };' +
+        '(async function () { for (var id of ["own", "other"]) { var o = $(id).transferControlToOffscreen().getContext("2d");' +
+        '    o.fillStyle = "#00f"; o.fillRect(0, 0, 20, 20); if (id === "other") o.drawImage(await image("https://other.test/i.png"), 0, 0) }' +
+        '  await new Promise(requestAnimationFrame); await told(); await told(); g.drawElementImage($("a"), 0, 0); g.drawElementImage($("b"), 20, 0);' +
+        '  say([at(g, 5, 5), at(g, 25, 5)]) })();' +
+        '</script>',
+      (r) =>
+        r.kind === 'image'
+          ? { kind: 'image', url: r.url, bytes: square([255, 0, 0]) }
+          : null,
+    );
+    assert.strictEqual(out, '0,0,255,255 0,255,0,255');
+  },
+);

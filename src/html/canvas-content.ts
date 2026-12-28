@@ -59,7 +59,8 @@ const READING = {
   imageFailed: 'guarded',
   imageRefused: 'guarded',
   imageReadable: 'same',
-  askImage: 'same',
+  // which says what a picture waits for
+  askImage: 'guarded',
   // a frame's document is drawn by its own view, with its own options
   framePicture: 'none',
   transitionImage: 'none',

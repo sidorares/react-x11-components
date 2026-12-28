@@ -25798,9 +25798,10 @@ export function installDom(
     const state = canvasState(canvas);
     if (state.tainted) return;
     state.tainted = true;
-    if (canvas instanceof HTMLCanvasElement) {
-      call('canvasTainted', idOf(canvas));
-    }
+    // one that handed its control on is what it handed it to
+    const shown =
+      canvas instanceof HTMLCanvasElement ? canvas : canvas._placeholder;
+    if (shown) call('canvasTainted', idOf(shown));
   };
   class CanvasRenderingContext2D {
     _canvas: Any;

@@ -16,6 +16,7 @@ import type { ResourceRequest, ResourceResult } from '../../src/html/index.js';
 import { TAINTED_CANVAS } from '../../src/html/canvas-content.js';
 import type { CanvasPicture } from '../../src/html/canvas-content.js';
 import { HtmlViewNode } from '../../src/html/index.js';
+import { SB_ORIGIN } from '../../src/html/scripts/sandbox.js';
 import { MEDIA_CUES } from '../../src/html/dom.js';
 import type { ShownCue } from '../../src/html/dom.js';
 import type { StreamShown } from '../../src/html/media-devices.js';
@@ -117,6 +118,10 @@ const IMAGES: Record<string, (url: string) => string> = {
     `<svg width="12" height="12"><pattern id="pt" width="12" height="12" patternUnits="userSpaceOnUse"><image href="${u}" width="12" height="12"/></pattern><rect width="12" height="12" fill="url(#pt)"/></svg>`,
   feImage: (u) =>
     `<svg width="0" height="0"><filter id="fi" x="0" y="0" width="1" height="1"><feImage href="${u}"/></filter></svg><b style="background:#0f0;filter:url(#fi)"></b>`,
+  'foreignObject img': (u) =>
+    `<svg width="12" height="12"><foreignObject width="12" height="12"><img src="${u}" width="12" height="12"></foreignObject></svg>`,
+  'foreignObject background': (u) =>
+    `<svg width="12" height="12"><foreignObject width="12" height="12"><b style="background:url(${u})"></b></foreignObject></svg>`,
   'nested background': (u) =>
     `<div style="opacity:.5"><div style="filter:invert(1)"><b style="background:url(${u})"></b></div></div>`,
 };
@@ -149,6 +154,9 @@ const VISITED: Record<string, string> = {
   'link border': `<a class="lr" ${LINK}>box</a>`,
   'link marker': `<a ${LINK}><ul style="margin:0"><li>i</li></ul></a>`,
   'link svg': `<a ${LINK}><svg width="12" height="12"><rect width="12" height="12" fill="currentColor"/></svg></a>`,
+  'link selection': `<a class="ls" ${LINK}>selected</a>`,
+  'link highlight': `<a class="lh" ${LINK}>marked</a>`,
+  'link foreignObject': `<svg width="40" height="20"><foreignObject width="40" height="20"><a ${LINK}><b style="background:currentColor"></b></a></foreignObject></svg>`,
   'svg link': `<svg width="12" height="12"><a ${LINK}><rect width="12" height="12"/></a></svg>`,
 };
 
@@ -197,6 +205,14 @@ const COLOURS: Record<string, string> = {
     '<svg width="12" height="12"><rect width="12" height="12" fill="AccentColor"/></svg>',
   'svg ink':
     '<svg width="12" height="12"><rect width="12" height="12" fill="currentColor"/></svg>',
+  foreignObject:
+    '<svg width="12" height="12"><foreignObject width="12" height="12"><b style="background:AccentColor"></b></foreignObject></svg>',
+  'foreignObject ink':
+    '<svg width="12" height="12"><foreignObject width="12" height="12"><b style="background:CanvasText"></b></foreignObject></svg>',
+  'an svg image':
+    '<img src="https://page.test/own.svg" width="12" height="12">',
+  'an svg background':
+    '<b style="background:url(https://page.test/own.svg)"></b>',
   inherited: '<b style="background:inherit"></b>',
   'inherited colour': '<b style="background:currentColor"></b>',
   registered: '<b style="background:var(--registered)"></b>',
@@ -231,7 +247,20 @@ const REST: Record<string, string> = {
     '<video src="https://other.test/film" controls width="12" height="12"></video>',
 };
 
-function page(origin: string): string {
+interface Shown {
+  /** Whether each cell is in the window as well, painted before any picture
+   *  of it is taken: what a paint keeps is shared with it. */
+  warm?: boolean;
+  /** The other origin, named by a `<base>` of the page's. */
+  base?: string;
+  sandbox?: number;
+  /** Whether no image says where its response came from. */
+  unsaid?: boolean;
+  /** A box the application draws over the page. */
+  over?: boolean;
+}
+
+function page(origin: string, { warm, base }: Shown = {}): string {
   const cells: [string, string][] = [
     ...Object.entries(IMAGES).map(([name, way], i): [string, string] => [
       `image: ${name}`,
@@ -252,7 +281,7 @@ function page(origin: string): string {
     ...Object.entries(REST),
   ];
   return (
-    '<!doctype html><style>' +
+    `<!doctype html>${base ? `<base href="${base}">` : ''}<style>` +
     '@property --registered{syntax:"<color>";inherits:true;initial-value:#0f0}' +
     ':root{--registered:Highlight;--custom:ButtonFace}' +
     'body{margin:0;background:ButtonFace}canvas{background:inherit;width:300px}b{display:block;width:12px;height:12px}p{margin:0}' +
@@ -260,6 +289,8 @@ function page(origin: string): string {
     ':link{color:#00f}:visited{color:#f00}.lb::before{content:"v"}.ld{text-decoration:underline double}.lr{border:3px solid}' +
     '.ll a::first-letter{color:currentColor}.sb::before{content:"";display:block;width:9px;height:9px;background:CanvasText}' +
     '[data-of="colour: unvisited link"] a{color:revert}' +
+    '.ls:visited::selection{background:#f00;color:#ff0}.ls::selection{background:#0ff}' +
+    '.lh::highlight(h){background:#0ff}.lh:visited::highlight(h){background:#f00;color:#ff0}' +
     '</style>' +
     `<a ${LINK}><svg width="0" height="0"><linearGradient id="outside"><stop stop-color="currentColor"/></linearGradient></svg></a>` +
     // in a colour the canvas's content may not find
@@ -271,7 +302,10 @@ function page(origin: string): string {
     cells
       .map(([name, cell]) => `<div drawable data-of="${name}">${cell}</div>`)
       .join('') +
-    '</canvas>'
+    '</canvas>' +
+    (warm
+      ? `<section style="display:flex;flex-wrap:wrap">${cells.map(([, cell]) => `<div style="width:60px;height:40px;overflow:hidden">${cell}</div>`).join('')}</section>`
+      : '')
   );
 }
 
@@ -285,12 +319,22 @@ interface Pictures {
 async function pictures(
   secrets: Secrets,
   origin = 'https://other.test',
+  shownAs: Shown = {},
 ): Promise<Map<string, CanvasPicture>> {
   let handle!: HtmlHandle;
   const onResource = (r: ResourceRequest): ResourceResult | null => {
     const color = r.url.startsWith('https://page.test/own')
       ? RED
       : secrets.image;
+    if (r.url === 'https://page.test/own.svg') {
+      return {
+        kind: 'image',
+        url: r.url,
+        bytes: new TextEncoder().encode(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><rect width="6" height="12" fill="AccentColor"/><rect x="6" width="6" height="12" fill="ButtonFace"/></svg>',
+        ),
+      } as ResourceResult;
+    }
     return r.url.endsWith('.svg')
       ? ({
           kind: 'image',
@@ -301,14 +345,20 @@ async function pictures(
         ? ({ kind: 'image', url: r.url, bytes: png(color) } as ResourceResult)
         : null;
   };
-  const source = page(origin).replaceAll('OUTSIDE', secrets.outside);
+  const source = page(origin, shownAs).replaceAll('OUTSIDE', secrets.outside);
   const nestedPicture = pixels(secrets.image);
   function App() {
     const own = useHtmlHandle();
     handle = own;
     return h(
       'box',
-      { style: { width: 400, height: 300, flexDirection: 'column' } },
+      {
+        style: {
+          width: 400,
+          height: shownAs.warm ? 1600 : 300,
+          flexDirection: 'column',
+        },
+      },
       h(Html, {
         source,
         partial: false,
@@ -319,8 +369,20 @@ async function pictures(
         canvasImage: (el: Element) =>
           el.attribs.id === 'nested' ? nestedPicture : null,
         _canvasContent: true,
+        ...(shownAs.sandbox !== undefined && { _sandbox: shownAs.sandbox }),
         ref: own.ref,
       } as never),
+      shownAs.over &&
+        h('box', {
+          style: {
+            position: 'absolute',
+            left: 0,
+            top: 0,
+            width: 400,
+            height: 300,
+            backgroundColor: '#f00',
+          },
+        }),
     );
   }
   const shown = await renderX11(
@@ -329,13 +391,17 @@ async function pictures(
       { colorScheme: 'light', value: secrets.theme } as never,
       h(App),
     ),
-    { fonts: FONTS! },
+    { fonts: FONTS!, width: 420, height: shownAs.warm ? 1640 : 340 },
   );
   await act();
   const doc = handle as unknown as HtmlHandle & Pictures;
   // drawn on with what its page may not read, but where it is all the page's
   const nested = findById(doc.document, 'nested') as Element;
-  if (origin !== 'https://page.test')
+  if (
+    origin !== 'https://page.test' ||
+    shownAs.unsaid ||
+    shownAs.sandbox !== undefined
+  )
     Object.assign(nested, { [TAINTED_CANVAS]: true });
   // a track's text, and a frame of what is playing, neither of which says
   // whose it is
@@ -346,7 +412,29 @@ async function pictures(
     findById(doc.document, 'playing') as Element,
     playing(secrets.image === RED ? 200 : 20),
   );
-  await act(() => (doc as unknown as { refresh(): void }).refresh());
+  const lit = (
+    [...walk(doc.document!)].find(
+      (n) => (n as Element).attribs?.class === 'lh',
+    ) as Element
+  ).children[0];
+  await act(() =>
+    htmlView(shown).setHighlights([
+      { name: 'h', priority: 0, ranges: [{ sc: lit, so: 0, ec: lit, eo: 6 }] },
+    ]),
+  );
+  // what a paint keeps, it keeps from the second on
+  for (let i = 0; i < (shownAs.warm ? 3 : 1); i += 1) {
+    await act(() => (doc as unknown as { refresh(): void }).refresh());
+  }
+  if (shownAs.unsaid) {
+    const store = (
+      htmlView(shown) as unknown as {
+        _resources: { _entries: Map<string, { response?: unknown }> };
+      }
+    )._resources;
+    for (const entry of store._entries.values()) entry.response = undefined;
+    await act(() => (doc as unknown as { refresh(): void }).refresh());
+  }
   if (secrets.selected) {
     await act(() =>
       view(
@@ -416,6 +504,11 @@ const playing = (grey: number) =>
       },
     },
   }) as unknown as StreamShown;
+
+function* walk(node: { children?: unknown[] }): Generator<unknown> {
+  yield node;
+  for (const child of node.children ?? []) yield* walk(child as never);
+}
 
 /** The document's own node. */
 function htmlView(root: unknown): HtmlViewNode {
@@ -492,5 +585,139 @@ test(
       .filter(([name, picture]) => !difference(picture, plain.get(name)!))
       .map(([name]) => name);
     assert.deepStrictEqual(blind, []);
+  },
+);
+
+/** The cells whose pictures differ with the secrets and without them. */
+async function leaks(
+  shownAs: Shown,
+  origin?: string,
+): Promise<[string, string | null][]> {
+  const secret = await pictures(SECRETS, origin, shownAs);
+  const without = await pictures(TAKEN_OUT, origin, shownAs);
+  assert.ok(secret.size > 60, `${secret.size} rows`);
+  return [...secret]
+    .map(([name, picture]): [string, string | null] => [
+      name,
+      difference(picture, without.get(name)!),
+    ])
+    .filter(([, how]) => how !== null);
+}
+
+test(
+  'nor where each secret is painted in the window first, at the same size, whose rasters a picture shares',
+  { skip: !FONTS },
+  async () => {
+    assert.deepStrictEqual(await leaks({ warm: true }), []);
+  },
+);
+
+test(
+  'nor where a <base> names the other origin, or the page is in a sandbox, to which its own address is another origin',
+  { skip: !FONTS },
+  async () => {
+    assert.deepStrictEqual(await leaks({ base: 'https://other.test/' }), []);
+    const sandboxed = await leaks({ sandbox: SB_ORIGIN }, 'https://page.test');
+    assert.deepStrictEqual(sandboxed, []);
+  },
+);
+
+test(
+  "an image that nothing says the origin of is in no picture, though its address is the page's own",
+  { skip: !FONTS },
+  async () => {
+    assert.deepStrictEqual(
+      await leaks({ unsaid: true }, 'https://page.test'),
+      [],
+    );
+  },
+);
+
+test(
+  'what the application draws over a page is in no picture of it',
+  { skip: !FONTS },
+  async () => {
+    const plain = await pictures(SECRETS);
+    const under = await pictures(SECRETS, undefined, { over: true });
+    const changed = [...under].filter(([name, p]) =>
+      difference(p, plain.get(name)!),
+    );
+    assert.deepStrictEqual(
+      changed.map(([name]) => name),
+      [],
+    );
+  },
+);
+
+test(
+  'an image of another origin holds up no picture and moves none as it comes, and one of the page does',
+  { skip: !FONTS },
+  async () => {
+    for (const [origin, own] of [
+      ['https://other.test', false],
+      ['https://page.test', true],
+    ] as const) {
+      let give!: (result: ResourceResult) => void;
+      let handle!: HtmlHandle;
+      const App = () => {
+        const mine = useHtmlHandle();
+        handle = mine;
+        return h(
+          'box',
+          { style: { width: 200, flexDirection: 'column' } },
+          h(Html, {
+            source:
+              '<!doctype html><style>b{display:block;width:12px;height:12px}</style>' +
+              '<canvas width="40" height="40" content="drawable"><svg drawable width="12" height="12">' +
+              `<rect width="12" height="12" fill="#00f" style="mask-image:url(${origin}/m.png)"/></svg></canvas>`,
+            partial: false,
+            scripting: true,
+            baseUrl: 'https://page.test/',
+            onResource: () =>
+              new Promise<ResourceResult>((ok) => {
+                give = ok;
+              }),
+            _canvasContent: true,
+            ref: mine.ref,
+          } as never),
+        );
+      };
+      await renderX11(h(App), { fonts: FONTS! });
+      const doc = handle as unknown as Pictures;
+      const settled = async (wanted: boolean) => {
+        let still = 0;
+        await waitFor(
+          async () => {
+            await act(() => doc.snapshotCanvases());
+            doc.takeCanvasPictures();
+            const now = doc.canvasPictures()!;
+            still = now.reading === wanted && !now.moved ? still + 1 : 0;
+            assert.ok(still > 3, `${origin}: ${JSON.stringify(now)}`);
+          },
+          { timeout: 5000 },
+        );
+      };
+      // the picture waits for the page's own image, and for no other
+      await settled(own);
+      await act(() =>
+        give({
+          kind: 'image',
+          url: `${origin}/m.png`,
+          bytes: png(RED),
+        } as ResourceResult),
+      );
+      if (own) await waitFor(() => assert.ok(doc.canvasPictures()!.moved));
+      else {
+        for (let i = 0; i < 5; i += 1) {
+          await act();
+          const { moved, reading } = doc.canvasPictures()!;
+          assert.deepStrictEqual(
+            { moved, reading },
+            { moved: false, reading: false },
+          );
+        }
+      }
+      cleanup();
+    }
   },
 );
