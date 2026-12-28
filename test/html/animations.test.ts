@@ -7049,7 +7049,7 @@ metric(
     // value, and was copied node by node until the stack ran out
     const doc = await running(
       t,
-      '<style>body { margin: 0; background: #fff }</style><div><template shadowrootmode="open"><style>' +
+      '<style>body { margin: 0; background: #fff } @position-try --f { position-area: right center }</style><div><template shadowrootmode="open"><style>' +
         '@keyframes a { from { position-try-fallbacks: var(--none, --f) } }' +
         '@position-try --f { position-area: center }' +
         '#a { width: 100px; height: 100px; anchor-name: --a; background: #ff0000 }' +

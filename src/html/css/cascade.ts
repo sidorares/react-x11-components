@@ -13121,7 +13121,23 @@ export class Cascade {
     );
     // where the names are looked for: in the tree whose rule named them
     const tree = ANIMATION_TREES.get(style.animations) ?? null;
-    const keyframesOf = (name: string) => this.keyframes(name, tree);
+    // and the one the frames are found in, which may be one around it
+    let framesTree: ShadowRoot | null = null;
+    const keyframesOf = (name: string) => {
+      const found = this.keyframes(name, tree);
+      if (found && tree) {
+        framesTree = tree;
+        while (
+          framesTree &&
+          this._keyframesIn(this._rootInfo(framesTree).rules, name) !== found
+        ) {
+          framesTree = shadowRootAround(framesTree.host);
+        }
+      }
+      return found;
+    };
+    // how many of the layers are the rules' animations, under a page's own
+    let cssLayers = Infinity;
     const timeline = target === null ? null : this.timeline;
     // the fields its animations set now, which no transition starts on
     let animated: ReadonlySet<string> | null = null;
@@ -13160,6 +13176,7 @@ export class Cascade {
           style,
           samples,
           svgSteps,
+          framesTree,
         );
         // its next frame is when what they draw next changes
         timeline.pace(el, target!, timeline.now + this._unchangedFor);
@@ -13191,7 +13208,7 @@ export class Cascade {
               el,
               parentStyle,
               inFlexContainer,
-              withAnimations(candidates, layers),
+              withAnimations(candidates, layers, framesTree),
               own,
             )
           : style;
@@ -13206,6 +13223,7 @@ export class Cascade {
           target === 'marker' ? null : svgSteps,
         );
         unchanged = this._unchangedFor;
+        cssLayers = layers?.length ?? 0;
         layers = layers ? [...layers, ...declarations] : declarations;
         const fields = fieldsAnimatedBy(sampling.samples, under)!;
         animated = animated ? new Set([...animated, ...fields]) : fields;
@@ -13225,7 +13243,7 @@ export class Cascade {
         el,
         parentStyle,
         inFlexContainer,
-        withAnimations(candidates, layers),
+        withAnimations(candidates, layers, framesTree, cssLayers),
         own,
       );
     }
@@ -13531,6 +13549,8 @@ export class Cascade {
     /** Where the frames of SVG's properties are gathered, which no field
      *  of the style holds as `getComputedStyle` reads them (`SvgStep`). */
     svg: SvgStep[] | null = null,
+    /** The tree their frames are in (`withAnimations`). */
+    tree: ShadowRoot | null = null,
   ): Declaration[][] {
     // how long from now what they draw changes by nothing anyone sees
     // (`_unchangedFor`), and how far from where a transform turns or scales
@@ -13552,7 +13572,7 @@ export class Cascade {
           el,
           parentStyle,
           inFlexContainer,
-          withAnimations(candidates, [frame.declarations]),
+          withAnimations(candidates, [frame.declarations], tree),
           own,
         );
         styles.set(frame, style);
@@ -18248,6 +18268,10 @@ function withPositionTry(
 function withAnimations(
   candidates: readonly Candidate[],
   frames: readonly Declaration[][],
+  /** The tree the `@keyframes` of the first `within` of them are in, which
+   *  what they name is looked for from (CSS Shadow 1, 3.5). */
+  tree: ShadowRoot | null = null,
+  within = Infinity,
 ): Candidate[] {
   let at = 0;
   while (at < candidates.length && candidates[at].origin < Origin.Animation) {
@@ -18258,7 +18282,7 @@ function withAnimations(
     ...frames.map((declarations, order) => ({
       origin: Origin.Animation,
       context: 0,
-      tree: null,
+      tree: order < within ? tree : null,
       layer: null,
       specificity: 0,
       order,
