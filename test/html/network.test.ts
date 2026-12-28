@@ -712,6 +712,35 @@ test("a credentialless document's no-cors request of another origin carries no c
   ]);
 });
 
+test("a request with its page's credentials alone carries none once it has left the page's origin, though it comes back", async (t) => {
+  // Fetch 4.1: its response tainting stays opaque (WPT's
+  // credentialless/redirect)
+  const { origin, seen } = await cookieSite(t);
+  const other = await cookieSite(t);
+  const jar = new CookieJar();
+  const network = new HtmlNetwork({ connectTimeout: null, cookies: jar });
+  const signal = new AbortController().signal;
+  await readText((await network.document(`${origin}/login`, signal)).body);
+  const resources = network.resources(`${origin}/page`);
+  seen.length = 0;
+  for (const url of [
+    `${origin}/hop?to=/stayed.png`,
+    `${other.origin}/hop?to=${origin}/back.png`,
+  ]) {
+    await resources({
+      url,
+      kind: 'image',
+      element: new Element('img', {}),
+      credentialless: true,
+    });
+  }
+  assert.deepEqual(seen, [
+    'GET /hop session=alice; theme=dark',
+    'GET /stayed.png session=alice; theme=dark; hopped=1',
+    'GET /back.png -',
+  ]);
+});
+
 test('a page’s fetch carries cookies as its credentials mode says, and a redirect’s Set-Cookie is kept', async (t) => {
   const { origin, seen } = await cookieSite(t);
   const jar = new CookieJar();

@@ -56,7 +56,9 @@ import type { ResourceKind } from '../network.js';
 import type { ResourceResult } from '../resources.js';
 import type { CorsMode } from '../url.js';
 import { joinBytes, wholeBytes } from './host.js';
-import { isRedirectStatus, redirectOf } from './fetch-hops.js';
+import { corpBlocked, isRedirectStatus, redirectOf } from './fetch-hops.js';
+import { registrableSite } from './agent-cluster.js';
+import type { OpaqueCorp } from '../cache-storage.js';
 import { resourceEntry } from '../resource-timing.js';
 import type { ResourceClock } from '../resource-timing.js';
 import { askCaches, memoryCaches } from '../cache-storage.js';
@@ -189,6 +191,9 @@ export interface ServiceClientSeams {
    *  under the job's client (Service Workers 1, "Update", its fetch of a
    *  module worker script graph), each request a `serviceworker`'s. */
   workerAllowed?(url: string): boolean;
+  /** Whether another origin's `no-cors` response is kept from it
+   *  (`DomHost.corpRefuses`). */
+  corpRefuses?(corp: OpaqueCorp, destination: string, asked: string): boolean;
 }
 
 interface Version {
@@ -436,7 +441,22 @@ export class ServiceClient {
     /** Whether it is the script of the worker this is the client for. */
     own = false,
   ): Promise<FetchResponse | null> {
-    return this._registry.subresource(this, request, signal, own);
+    return this._registry
+      .subresource(this, request, signal, own)
+      .then((response) => {
+        // another origin's, which the worker could have and this client may
+        // not (Fetch 4.3, "HTTP fetch", the cross-origin resource policy
+        // check of a response a service worker answered with)
+        const corp = response?.type === 'opaque' ? response.corp : undefined;
+        if (
+          corp &&
+          this.seams.corpRefuses?.(corp, request.destination ?? '', request.url)
+        ) {
+          void response!.chunks?.[Symbol.asyncIterator]().return?.();
+          throw new TypeError('Failed to fetch: Cross-Origin-Resource-Policy.');
+        }
+        return response;
+      });
   }
   /** A subresource `<Html>` asked for, as it takes one back: undefined where
    *  the network is to answer, and null for nothing there. `cors` is the
@@ -1258,6 +1278,9 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         version.registration,
         false,
         type,
+        undefined,
+        false,
+        version.type === 'classic' ? version.embedder : null,
       );
       const {
         referrerPolicy: _policy,
@@ -1508,6 +1531,9 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     referrer?: string,
     /** That the job is an update's and no `register()`'s. */
     updating = false,
+    /** For a classic worker's import, a `no-cors` request, the worker's
+     *  embedder policy, which another origin's script is held to. */
+    embedder: EmbedderPolicy | null = null,
   ): Promise<
     HtmlServiceWorkerScript & {
       referrerPolicy: string;
@@ -1581,6 +1607,21 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       throw new JobError(
         'TypeError',
         `Failed to register a ServiceWorker for scope ('${registration.scope}') with script ('${url}'): An unknown error occurred when fetching the script.`,
+      );
+    }
+    if (
+      embedder &&
+      corpBlocked(
+        originOf(registration.scope),
+        response.url || url,
+        response.headers,
+        registrableSite,
+        embedder,
+      )
+    ) {
+      throw new JobError(
+        'TypeError',
+        `The script '${url}' is kept from the worker by a Cross-Origin-Resource-Policy.`,
       );
     }
     // the main script's alone: what it imports may be redirected, whatever
@@ -2758,6 +2799,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           ...(head.type === 'opaque' && head.rangeRequested
             ? { rangeRequested: true }
             : {}),
+          ...(head.type === 'opaque' && head.corp ? { corp: head.corp } : {}),
         };
         if (m.streaming) {
           const body = new BodyQueue(() => {
@@ -2873,6 +2915,7 @@ type FetchSaid =
         redirectStatus?: number;
         redirectPolicy?: string;
         rangeRequested?: boolean;
+        corp?: OpaqueCorp;
       };
       base64?: string;
       streaming?: boolean;

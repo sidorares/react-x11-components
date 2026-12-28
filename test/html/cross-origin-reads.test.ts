@@ -127,7 +127,11 @@ async function scene(
         const r = answer(url, request);
         const to = r.headers.find(([k]) => k === 'location')?.[1];
         if (!to) return { ...r, redirected: hop > 0 };
-        url = new URL(to, url).href;
+        const next = new URL(to, url).href;
+        if (request.nextHop?.(next, { url, headers: r.headers }) === null) {
+          throw new TypeError('refused');
+        }
+        url = next;
       }
     }
     return answer(request.url, request);
@@ -528,6 +532,30 @@ test("a document's embedder policy refuses another origin's no-cors response tha
   }
 });
 
+test('a video of another origin is asked for with no credentials under credentialless, and with them under no policy', async () => {
+  // WPT's credentialless/video
+  for (const policy of ['credentialless', 'unsafe-none']) {
+    const { logs, asked } = await scene(
+      `
+      const v = document.createElement('video');
+      v.onerror = () => console.log('got error');
+      v.src = '${OTHER}clip.mp4';
+      document.body.append(v);
+      `,
+      {
+        headers: [['cross-origin-embedder-policy', policy]],
+        pages: { [`${OTHER}clip.mp4`]: { body: 'x' } },
+      },
+    );
+    assert.equal(await seen(logs, 'got'), 'error');
+    assert.equal(
+      asked.find((r) => r.url === `${OTHER}clip.mp4`)?.credentials,
+      policy === 'credentialless' ? 'same-origin' : 'include',
+    );
+    cleanup();
+  }
+});
+
 test("what a document's embedder policies keep, or would keep, from it is a coep report to the group each names", async () => {
   // WPT's reporting-to-document-reporting-endpoint: no report was sent
   // for a no-cors response a policy refused, enforced or report-only
@@ -574,6 +602,44 @@ test("what a document's embedder policies keep, or would keep, from it is a coep
   assert.equal(shape(await sent('rep-r')), `coep corp ${OTHER}none  reporting`);
 });
 
+test("a document's own observers hear what its embedder policies keep, the report-only one first, and nothing of what a response keeps itself", async () => {
+  // WPT's reporting-subresource-corp: a policy that named no group told
+  // nobody
+  const { logs } = await scene(
+    `
+    new ReportingObserver((all) => {
+      for (const r of all) {
+        const b = r.body;
+        console.log('told ' + [r.type, b.type, b.blockedURL, b.disposition, b.destination].join(' '));
+      }
+    }).observe();
+    const ask = (url) => fetch(url, { mode: 'no-cors' }).catch(() => {});
+    ask('${OTHER}own').then(() => ask('${OTHER}none#x')).then(() => setTimeout(() => console.log('got end'), 20));
+    `,
+    {
+      headers: [
+        ['cross-origin-embedder-policy', 'require-corp'],
+        ['cross-origin-embedder-policy-report-only', 'require-corp'],
+      ],
+      pages: {
+        [`${OTHER}none`]: { body: 'x' },
+        [`${OTHER}none#x`]: { body: 'x' },
+        [`${OTHER}own`]: {
+          body: 'x',
+          headers: [['cross-origin-resource-policy', 'same-origin']],
+        },
+      },
+    },
+  );
+  assert.equal(await seen(logs, 'got'), 'end');
+  assert.deepEqual(
+    logs
+      .filter((l) => l.includes('told '))
+      .map((l) => l.replace(/^.*told /, '')),
+    [`coep corp ${OTHER}none reporting `, `coep corp ${OTHER}none enforce `],
+  );
+});
+
 test("a credentialless iframe loads under its document's embedder policy, and credentialless reflects its attribute", async () => {
   // WPT's anonymous-iframe/embedding: the frame was refused for naming no
   // policy and no CORP, credentialless or not, and `credentialless` set as
@@ -606,6 +672,56 @@ test("a credentialless iframe loads under its document's embedder policy, and cr
   assert.equal(await seen(logs, 'heard'), 'cred');
   await new Promise((r) => setTimeout(r, 300));
   assert.ok(!logs.includes('log: heard plain'), logs.join('\n'));
+});
+
+test("a frame that comes through another origin's redirect is refused by an embedder policy the redirect's response does not meet", async () => {
+  // WPT's require-corp: the last response alone was asked
+  const COEP: [string, string] = [
+    'cross-origin-embedder-policy',
+    'require-corp',
+  ];
+  const { logs } = await scene(
+    `
+    addEventListener('message', (e) => console.log('heard ' + e.data));
+    for (const name of ['shut', 'open']) {
+      const f = document.createElement('iframe');
+      f.src = '${OTHER}' + name;
+      document.body.append(f);
+    }
+    `,
+    {
+      headers: [COEP],
+      follows: true,
+      pages: {
+        [`${OTHER}shut`]: {
+          status: 302,
+          headers: [['location', `${APP}home?shut`]],
+        },
+        [`${OTHER}open`]: {
+          status: 302,
+          headers: [
+            ['location', `${APP}home?open`],
+            ['cross-origin-resource-policy', 'cross-origin'],
+          ],
+        },
+        ...Object.fromEntries(
+          ['shut', 'open'].map((name) => [
+            `${APP}home?${name}`,
+            {
+              headers: [['content-type', 'text/html'], COEP] as [
+                string,
+                string,
+              ][],
+              body: '<script>parent.postMessage(location.search, "*")</script>',
+            },
+          ]),
+        ),
+      },
+    },
+  );
+  assert.equal(await seen(logs, 'heard'), '?open');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(!logs.includes('log: heard ?shut'), logs.join('\n'));
 });
 
 test('a HEAD of a data: URL has no body, and a blob URL is read by GET alone', async () => {
@@ -1365,6 +1481,87 @@ test("a worker's embedder policy is its own script's response's, its owner's for
   assert.equal(await seen(logs, 'none'), 'error');
   assert.equal(await seen(logs, 'corp'), 'TypeError');
   assert.equal(await seen(logs, 'blob'), 'TypeError');
+});
+
+test("a frame's response is asked of its CORP, then frame-ancestors, then its embedder policy, and each tells its own report", async () => {
+  // WPT's reporting-navigation
+  const CROSS: [string, string] = [
+    'cross-origin-resource-policy',
+    'cross-origin',
+  ];
+  const at = async (policy: string) => {
+    const { logs } = await scene(
+      `
+      new ReportingObserver((all) => {
+        for (const r of all) {
+          console.log('told ' + r.body.blockedURL.split('/').pop() + ' ' + r.body.type + ' ' + r.body.disposition);
+        }
+      }).observe();
+      let left = 3;
+      for (const name of ['bare', 'mine', 'shut']) {
+        const f = document.createElement('iframe');
+        f.onload = () => { left -= 1; if (!left) setTimeout(() => console.log('got end'), 20); };
+        f.src = '${OTHER}' + name;
+        document.body.append(f);
+      }
+      `,
+      {
+        headers: [[policy, 'require-corp']],
+        pages: {
+          [`${OTHER}bare`]: { body: 'x' },
+          [`${OTHER}mine`]: { body: 'x', headers: [CROSS] },
+          [`${OTHER}shut`]: {
+            body: 'x',
+            headers: [
+              CROSS,
+              ['content-security-policy', "frame-ancestors 'none'"],
+            ],
+          },
+        },
+      },
+    );
+    assert.equal(await seen(logs, 'got'), 'end');
+    cleanup();
+    return logs
+      .filter((l) => l.includes('told '))
+      .map((l) => l.replace(/^.*told /, ''))
+      .sort();
+  };
+  assert.deepEqual(await at('cross-origin-embedder-policy'), [
+    'bare corp enforce',
+    'mine navigation enforce',
+  ]);
+  // one that is not refused is asked everything
+  assert.deepEqual(await at('cross-origin-embedder-policy-report-only'), [
+    'bare corp reporting',
+    'bare navigation reporting',
+    'mine navigation reporting',
+  ]);
+});
+
+test("a worker's own observers hear what its embedder policy keeps", async () => {
+  // WPT's reporting-subresource-corp, in a worker
+  const { logs } = await scene(
+    `
+    const w = new Worker('${APP}w.js');
+    w.onmessage = (e) => console.log('told ' + e.data);
+    `,
+    {
+      pages: {
+        [`${APP}w.js`]: {
+          headers: [...JS, ['cross-origin-embedder-policy', 'require-corp']],
+          body: `new ReportingObserver((all) => postMessage(all.map((r) =>
+            [r.type, r.url, r.body.blockedURL, r.body.disposition].join(' ')).join())).observe();
+            fetch('${OTHER}none', { mode: 'no-cors' }).catch(() => {});`,
+        },
+        [`${OTHER}none`]: { body: 'x' },
+      },
+    },
+  );
+  assert.equal(
+    await seen(logs, 'told'),
+    `coep ${APP}w.js ${OTHER}none enforce`,
+  );
 });
 
 test('a worker of a document that is no secure context has no embedder policy, whatever its own URL', async () => {
@@ -2295,6 +2492,79 @@ metric(
     });
   },
 );
+
+test("a stylesheet whose link says crossorigin is asked for by CORS, applies only by its leave, and is then the page's to read", async () => {
+  // HTML 4.6.7.17 (WPT's credentialless/link): it was asked for with its
+  // origin's cookies, and applied whatever its answer said
+  const app = APP.slice(0, -1);
+  const open: [string, string][] = [['access-control-allow-origin', app]];
+  const headers: Record<string, [string, string][]> = {
+    'plain.css': [],
+    'shut.css': [],
+    'open.css': open,
+    'half.css': open,
+    'whole.css': [...open, ['access-control-allow-credentials', 'true']],
+  };
+  const said: Record<string, string> = {
+    'shut.css': 'crossorigin',
+    'open.css': 'crossorigin',
+    'half.css': 'crossorigin=use-credentials',
+    'whole.css': 'crossorigin=use-credentials',
+  };
+  const logs: string[] = [];
+  const modes: Record<string, string | undefined> = {};
+  await renderX11(
+    h(Html, {
+      source: `<!doctype html><head>${Object.keys(headers)
+        .map(
+          (name) =>
+            `<link rel=stylesheet ${said[name] ?? ''} href="${OTHER}${name}" ` +
+            `onload="console.log('${name}', 'load')" onerror="console.log('${name}', 'error')">`,
+        )
+        .join('')}</head><body><script>
+        onload = () => {
+          let read = [];
+          for (const link of document.querySelectorAll('link')) {
+            if (/half|shut/.test(link.href)) continue;
+            try { read.push(link.sheet.cssRules.length); } catch (e) { read.push(e.name); }
+          }
+          console.log('read', read.join(' '));
+        };
+      </script></body>`,
+      partial: false,
+      baseUrl: APP,
+      scripts: { log: (level, text) => void logs.push(`${level}: ${text}`) },
+      onResource: async (r: ResourceRequest) => {
+        const name = r.url.slice(OTHER.length);
+        if (r.kind !== 'stylesheet' || !headers[name]) return null;
+        modes[name] = r.cors && `${r.cors.origin} ${r.cors.mode}`;
+        return {
+          kind: 'stylesheet' as const,
+          text: 'p { color: red }',
+          url: r.url,
+          headers: headers[name],
+        };
+      },
+      style: { flexGrow: 1 },
+    }),
+    FONTS
+      ? { width: 320, height: 200, fonts: FONTS }
+      : { backend: 'mock' as const },
+  );
+  assert.equal(await seen(logs, 'plain.css'), 'load');
+  assert.equal(await seen(logs, 'shut.css'), 'error');
+  assert.equal(await seen(logs, 'open.css'), 'load');
+  assert.equal(await seen(logs, 'half.css'), 'error');
+  assert.equal(await seen(logs, 'whole.css'), 'load');
+  assert.equal(await seen(logs, 'read'), 'SecurityError 1 1');
+  assert.deepEqual(modes, {
+    'plain.css': undefined,
+    'shut.css': `${app} anonymous`,
+    'open.css': `${app} anonymous`,
+    'half.css': `${app} use-credentials`,
+    'whole.css': `${app} use-credentials`,
+  });
+});
 
 test("a stylesheet's rules are the page's to read by where the sheet came from, and not by the address the link names", async () => {
   // WPT's fetch/security/stylesheet-cssrules-serviceworker-passthrough-

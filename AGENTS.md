@@ -10647,6 +10647,19 @@ connection meets that first.
   `_permissionMoved`**: a host's `watch`, and a `request` a page made. A worker
   has no way to ask its page at once, so it reads a copy made as it starts
   (`WorkerThreadData.permissions`), which `permissionMoved` keeps current.
+- **An opaque response carries what an embedder policy asks of it, wherever it
+  came by** (`OpaqueCorp`, `_corpOf`, Fetch 3.7): where it was from, its
+  `Cross-Origin-Resource-Policy` and whether its request had credentials, on the
+  host alone and through a cache as much as through a service worker, whose
+  answer the client that asked judges by its own policy
+  (`ServiceClientSeams.corpRefuses`). So **anything new that hands a document
+  another origin's `no-cors` response asks `corpRefuses`**, which also tells the
+  report, first the report-only policy's and then the enforced one's, to the
+  document's own observers whether or not the policy names a group.
+- **A `same-origin` request carries credentials only while its way has not left
+  its origin**, back home or not (Fetch 4.1's response tainting), in
+  `HtmlNetwork._exchange` and in `_hops` alike: a check of the hop's origin alone
+  sent the site's cookies through another site's redirect.
 - **A document's Permissions Policy is worked out on the host, up its frames,
   once** (`_featureAllowed`, `_policyInherited`, `permissions-policy.ts`,
   Permissions Policy 9.7 and 9.8). Three things are load-bearing. **What a

@@ -616,6 +616,7 @@ import type {
   HtmlCacheAnswer,
   HtmlCacheAsk,
   HtmlCacheStore,
+  OpaqueCorp,
 } from '../cache-storage.js';
 import type {
   HtmlServiceWorkerRequest,
@@ -837,9 +838,10 @@ export interface FetchRequest {
    * followed. A document's Content Security Policy is held to each request a
    * redirect makes (Fetch 4.1, "main fetch", step 7), and a server should not
    * hear of one the policy refuses. A network that cannot ask is answered
-   * after it landed, held to every URL on its way.
+   * after it landed, held to every URL on its way. `from` is the redirect
+   * itself, its URL and its response's headers, where the network says.
    */
-  nextHop?: (url: string) => string | null;
+  nextHop?: (url: string, from?: RedirectHop) => string | null;
   /** Whether a redirect to an insecure URL is refused, as Mixed Content
    *  holds a blockable request from a secure context at each hop: what a
    *  worker's thread says where no `nextHop` can cross to the page. */
@@ -1095,6 +1097,9 @@ export interface FetchResponse {
    *  response's range-requested flag): an opaque one is no answer
    *  to a request with none, which a worker can hand it to. */
   rangeRequested?: boolean;
+  /** What an embedder policy asks of an opaque one, which a service worker
+   *  answered with or a cache kept: the host's alone, told to no realm. */
+  corp?: OpaqueCorp;
   /** Where the network answered it from, where that is a cache, a 304's
    *  answer to one it asked about among them: what a page's resource timing
    *  entry says. */
@@ -1102,6 +1107,12 @@ export interface FetchResponse {
   /** When the first informational (1xx) response to it came, on the clock a
    *  page reads (`performance.now()`), if any. */
   interimAt?: number;
+}
+
+/** A redirect a request went by: where it was, and what it said. */
+export interface RedirectHop {
+  url: string;
+  headers: [string, string][];
 }
 
 /** A page's request as the facade hands it over, with what decides
@@ -24310,6 +24321,13 @@ export class DomHost {
     const clock: ResourceClock | null = /^https?:/i.test(src)
       ? { start: performance.now(), hops: [] }
       : null;
+    // the redirects it goes by, which its container's embedder policies are
+    // asked of as its response is (`_embedderRefuses`)
+    const redirects: RedirectHop[] = [];
+    const container = this._ownerOf(frame);
+    const coep =
+      this._embedderPolicyOfDoc(container) !== 'unsafe-none' ||
+      !!this._embedderReportingOfDoc(container);
     const landed = /^blob:/i.test(src)
       ? blob
         ? Promise.resolve(blob)
@@ -24349,8 +24367,9 @@ export class DomHost {
                 referrerPolicy || 'strict-origin-when-cross-origin',
               // each hop a redirect makes sent securely where the policies
               // upgrade, and asked of them before it is sent
-              ...((this.csp.policies.length || mixed) && {
-                nextHop: (to: string) => {
+              ...((this.csp.policies.length || mixed || coep) && {
+                nextHop: (to: string, from?: RedirectHop) => {
+                  if (from) redirects.push(from);
                   const upgraded = this.csp.upgrade(to);
                   if (mixed && insecureUrl(upgraded)) return null;
                   return this.csp.request({ url: src!, destination }, frame, [
@@ -24448,6 +24467,7 @@ export class DomHost {
           response,
           response.url || src!,
           sandbox,
+          redirects,
         );
         if (refused) {
           release(response);
@@ -24795,6 +24815,11 @@ export class DomHost {
     frame: Element,
     response: FetchResponse,
     url: string,
+    /** Which check: of its Cross-Origin-Resource-Policy, which Fetch makes
+     *  before the response is seen, or of its own embedder policy, which the
+     *  navigation makes (HTML 7.1.4). */
+    kind: 'corp' | 'navigation',
+    hops: RedirectHop[] = [],
   ): boolean {
     const doc = this._ownerOf(frame);
     const parent = this._embedderPolicyOfDoc(doc);
@@ -24810,41 +24835,35 @@ export class DomHost {
       return false;
     }
     const origin = doc ? this._docOrigin(doc) : this._origin();
-    // what it violates of each policy, the response's CORP first, as Fetch
-    // checks it before the navigation response is seen (HTML 7.1.4)
-    const violated = (policy: EmbedderPolicy): 'corp' | 'navigation' | null =>
-      policy === 'unsafe-none'
-        ? null
-        : corpBlocked(
+    const violates =
+      kind === 'corp'
+        ? [
+            // each redirect on its way too (Fetch 4.3, "HTTP fetch")
+            ...hops,
+            { url, headers: response.headers },
+          ].some((hop) =>
+            corpBlocked(
               origin,
-              url,
-              response.headers,
+              hop.url,
+              hop.headers,
               registrableSite,
               'require-corp',
-            )
-          ? 'corp'
-          : embedderPolicyOf(response.headers, trustworthy(url)) ===
-              'unsafe-none'
-            ? 'navigation'
-            : null;
+            ),
+          )
+        : embedderPolicyOf(response.headers, trustworthy(url)) ===
+          'unsafe-none';
+    if (!violates) return false;
+    const refused = parent !== 'unsafe-none';
     const reporting = this._embedderReportingOfDoc(doc);
     if (reporting) {
-      const enforced = violated(parent);
-      if (enforced) {
-        this._coepReport(doc, reporting.reportTo, enforced, url, 'enforce');
+      if (refused) {
+        this._coepReport(doc, reporting.reportTo, kind, url, 'enforce');
       }
-      const reported = violated(reporting.reportOnly);
-      if (reported) {
-        this._coepReport(
-          doc,
-          reporting.reportOnlyTo,
-          reported,
-          url,
-          'reporting',
-        );
+      if (reporting.reportOnly !== 'unsafe-none') {
+        this._coepReport(doc, reporting.reportOnlyTo, kind, url, 'reporting');
       }
     }
-    return violated(parent) !== null;
+    return refused;
   }
 
   /** The embedder policies a document's own response sent, with what they
@@ -24876,19 +24895,33 @@ export class DomHost {
     disposition: 'enforce' | 'reporting',
     destination = 'iframe',
   ): void {
-    if (group === null) return;
     const own = !doc || doc === this.document;
     const holder = own ? undefined : this._frameOf.get(doc);
     const docUrl = own ? this.url : (holder && this._frameAt.get(holder)) || '';
     const endpoints = own
       ? this.reportEndpoints
       : reportEndpointsOf(this.responseHeadersOf(doc));
-    const endpoint = endpointUrl(endpoints.get(group), docUrl);
-    if (!endpoint) return;
+    // a URL is reported with no fragment and no name (Reporting 1)
+    const blockedURL = reportedUrl(blocked);
     const body =
       type === 'corp'
-        ? { type, blockedURL: blocked, destination, disposition }
-        : { type, blockedURL: blocked, disposition };
+        ? { type, blockedURL, destination, disposition }
+        : { type, blockedURL, disposition };
+    // the document's own observers hear of it, whether or not the policy
+    // names a group to send it to (HTML 7.1.4; Reporting 1, "generate and
+    // queue a report")
+    if (own) {
+      const told = ['coep', reportedUrl(docUrl), JSON.stringify(body)] as const;
+      const tell = () => {
+        if (!this._disposed) this.entries?.call('__queueReport', [...told]);
+      };
+      // never inside the page's own op, whose input it would take
+      if (this.entries?.running) void Promise.resolve().then(tell);
+      else tell();
+    }
+    const endpoint =
+      group === null ? null : endpointUrl(endpoints.get(group), docUrl);
+    if (!endpoint) return;
     this._sendReport(
       endpoint,
       JSON.stringify([
@@ -24911,8 +24944,13 @@ export class DomHost {
     response: FetchResponse,
     url: string,
     sandbox: number,
+    /** The way it came, whose redirects are held to the embedder policy as
+     *  it is. */
+    hops: RedirectHop[] = [],
   ): 'frame-ancestors' | 'x-frame-options' | 'embedder policy' | null {
-    if (this._embedderRefuses(frame, response, url)) return 'embedder policy';
+    if (this._embedderRefuses(frame, response, url, 'corp', hops)) {
+      return 'embedder policy';
+    }
     const ancestors = this._ancestorOrigins(frame);
     const refused = framingRefused(
       response.headers,
@@ -24935,6 +24973,15 @@ export class DomHost {
       });
       own.addHeaders(response.headers);
       own.refusedAncestors(ancestors, url);
+    }
+    // its embedder policy is asked after `frame-ancestors` and before
+    // `X-Frame-Options` (HTML 7.4.2.3), and tells nothing of a response the
+    // first refused
+    if (
+      refused !== 'frame-ancestors' &&
+      this._embedderRefuses(frame, response, url, 'navigation')
+    ) {
+      return 'embedder policy';
     }
     return refused;
   }
@@ -31616,7 +31663,11 @@ export class DomHost {
                   body: null,
                   stream: true,
                   // a media element's request is `no-cors`, with its cookies
-                  credentials: 'include',
+                  // but where the embedder policy keeps them to the origin
+                  credentials:
+                    this.embedderPolicy === 'credentialless'
+                      ? 'same-origin'
+                      : 'include',
                   mode: 'no-cors',
                   destination,
                   nextHop,
@@ -31998,7 +32049,7 @@ export class DomHost {
       const embedderAllows =
         request.mode !== 'no-cors' ||
         this.embedderPolicy !== 'credentialless' ||
-        (!opaqueOrigin && originOf(hop.url) === page);
+        (!opaqueOrigin && tainting === 'basic');
       const include =
         embedderAllows &&
         (request.credentials === 'include' ||
@@ -32070,54 +32121,16 @@ export class DomHost {
       }
       // a `no-cors` response another origin keeps from this one, at any
       // hop (Fetch 4.3, "HTTP fetch", step 4.2)
-      // what the document's embedder policies keep or would keep from it is
-      // reported to the groups they name (HTML 7.1.4, "queue a
-      // cross-origin embedder policy CORP violation report")
-      const corpOf = (policy: EmbedderPolicy): boolean =>
-        request.mode === 'no-cors' &&
-        policy !== 'unsafe-none' &&
-        corpBlocked(
-          page,
-          response.url || hop.url,
-          response.headers,
-          registrableSite,
-          policy,
-          include,
-        );
-      if (this.embedderReporting && request.mode === 'no-cors') {
-        const { reportTo, reportOnly, reportOnlyTo } = this.embedderReporting;
-        const blocked = response.url || hop.url;
-        const destination = request.destination ?? '';
-        if (corpOf(this.embedderPolicy)) {
-          this._coepReport(
-            undefined,
-            reportTo,
-            'corp',
-            blocked,
-            'enforce',
-            destination,
-          );
-        }
-        if (corpOf(reportOnly)) {
-          this._coepReport(
-            undefined,
-            reportOnlyTo,
-            'corp',
-            blocked,
-            'reporting',
-            destination,
-          );
-        }
-      }
       if (
         request.mode === 'no-cors' &&
-        corpBlocked(
-          page,
-          response.url || hop.url,
-          response.headers,
-          registrableSite,
-          this.embedderPolicy,
-          include,
+        this.corpRefuses(
+          {
+            url: response.url || hop.url,
+            policy: headerOf(response.headers, 'cross-origin-resource-policy'),
+            credentialed: include,
+          },
+          request.destination ?? '',
+          request.url,
         )
       ) {
         release(response);
@@ -32346,8 +32359,8 @@ export class DomHost {
       (clock && hop) || intercepts
         ? {
             ...request,
-            nextHop: (to: string) => {
-              const go = then ? then(to) : to;
+            nextHop: (to: string, from?: RedirectHop) => {
+              const go = then ? then(to, from) : to;
               if (go !== null && intercepts && keeper!.controls(go)) {
                 throw new WorkerHop(go);
               }
@@ -32535,6 +32548,58 @@ export class DomHost {
     return { ...hidden, held: this._hold(response) };
   }
 
+  /**
+   * Whether another origin's `no-cors` response is kept from this document
+   * (Fetch 3.7), by its `Cross-Origin-Resource-Policy` or by the document's
+   * embedder policy, whoever fetched it: the network, or a service worker
+   * that answered with one it could have. What the embedder policies keep or
+   * would keep is reported to the groups they name (HTML 7.1.4, "queue a
+   * cross-origin embedder policy CORP violation report").
+   */
+  corpRefuses(
+    corp: OpaqueCorp,
+    destination: string,
+    /** What was asked for, which a report names, where a redirect or a
+     *  service worker made it another's. */
+    asked = corp.url,
+  ): boolean {
+    const page = this._origin();
+    const by = (policy: EmbedderPolicy): boolean =>
+      corpBlocked(
+        page,
+        corp.url,
+        corp.policy === null
+          ? []
+          : [['cross-origin-resource-policy', corp.policy]],
+        registrableSite,
+        policy,
+        corp.credentialed,
+      );
+    const enforced = this.embedderPolicy;
+    const refused = by(enforced);
+    // what its own policy keeps is no embedder policy's to report
+    if (this.embedderReporting && !by('unsafe-none')) {
+      const { reportTo, reportOnly, reportOnlyTo } = this.embedderReporting;
+      const tell = (to: string | null, how: 'enforce' | 'reporting') =>
+        this._coepReport(undefined, to, 'corp', asked, how, destination);
+      if (by(reportOnly)) tell(reportOnlyTo, 'reporting');
+      if (refused) tell(reportTo, 'enforce');
+    }
+    return refused;
+  }
+
+  /** What an embedder policy asks of an opaque response this realm holds,
+   *  null where nothing says: one a store kept before it kept this. */
+  private _corpOf(kept: FetchResponse): OpaqueCorp | null {
+    if (kept.corp) return kept.corp;
+    if (!kept.url) return null;
+    return {
+      url: kept.url,
+      policy: headerOf(kept.headers, 'cross-origin-resource-policy'),
+      credentialed: this._credentialed.has(kept),
+    };
+  }
+
   /** What a page is told of a redirect it asked to see (Fetch 2.2.6, "an
    *  opaque-redirect filtered response"): that there was one, at the address
    *  it asked for, and a number that holds where it goes, which a worker that
@@ -32688,7 +32753,10 @@ export class DomHost {
       return;
     }
     const { held, ...rest } = m;
-    const head = this._heldHead(held);
+    const kept = this._opaques.get(held);
+    const corp =
+      kept && kept.type !== 'opaqueredirect' ? this._corpOf(kept) : null;
+    const head = { ...this._heldHead(held), ...(corp && { corp }) };
     void this._opaqueBytes(held).then((bytes) =>
       scope.service!(
         JSON.stringify({ ...rest, head }),
@@ -32774,16 +32842,7 @@ export class DomHost {
             step.response = {
               ...this._heldHead(step.held),
               ...(kept && kept.type !== 'opaqueredirect'
-                ? {
-                    corp: {
-                      url: kept.url,
-                      policy: headerOf(
-                        kept.headers,
-                        'cross-origin-resource-policy',
-                      ),
-                      credentialed: this._credentialed.has(kept),
-                    },
-                  }
+                ? { corp: this._corpOf(kept) ?? undefined }
                 : {}),
             };
             step.bytes =
@@ -32805,16 +32864,7 @@ export class DomHost {
           (r) =>
             r.type === 'opaque' &&
             r.corp !== undefined &&
-            corpBlocked(
-              this._origin(),
-              r.corp.url,
-              r.corp.policy === null
-                ? []
-                : [['cross-origin-resource-policy', r.corp.policy]],
-              registrableSite,
-              this.embedderPolicy,
-              r.corp.credentialed,
-            ),
+            this.corpRefuses(r.corp, ''),
         )
       ) {
         return {
@@ -32840,6 +32890,8 @@ export class DomHost {
             status: 0,
             // a ranged answer keeps what makes it one (`_heldHead`)
             ...(ranged ? { rangeRequested: true } : {}),
+            // and what an embedder policy asks of it, for whom it answers
+            ...(!redirect && head.corp ? { corp: head.corp } : {}),
             statusText: '',
             redirected: false,
             headers: [],
