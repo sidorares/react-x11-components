@@ -37949,6 +37949,7 @@ const DRAG_REST_MS = 300;
 const PAINT_ONLY = new Set([
   'color',
   'textFillColor',
+  'textStrokeColor',
   'cursor',
   'pointerEvents',
   'fill',

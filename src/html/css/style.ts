@@ -2173,6 +2173,14 @@ export interface ComputedStyle {
    *  is not the text's `color` — Tailwind's `text-transparent` over a
    *  `bg-clip-text` gradient; null for `color`, as `currentColor` is. */
   textFillColor: string | null;
+  /** `-webkit-text-stroke-width` and `-color` (Compat 4.2): the pen the
+   *  glyphs' outlines are drawn with, in device pixels, no pen at 0, and its
+   *  colour, null for `color`. */
+  textStrokeWidth: number;
+  textStrokeColor: string | null;
+  /** Whether `paint-order` draws that stroke under the fill (CSS Fill and
+   *  Stroke 3, 5). */
+  textStrokeFirst: boolean;
 
   /** `none`, or the lines drawn, space-separated in the order written:
    *  `underline line-through` draws both. */
@@ -2401,6 +2409,9 @@ export const INHERITED = [
   'colorScheme',
   'colorSchemeKeywords',
   'textFillColor',
+  'textStrokeWidth',
+  'textStrokeColor',
+  'textStrokeFirst',
   'fontFamily',
   'familyWritten',
   'fontFamilyText',
@@ -3007,6 +3018,9 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     borderImage: NO_BORDER_IMAGE,
     mask: NO_MASK,
     textFillColor: null,
+    textStrokeWidth: 0,
+    textStrokeColor: null,
+    textStrokeFirst: false,
 
     textDecorationLine: 'none',
     textDecorationColor: null,
@@ -3157,6 +3171,9 @@ export function inherit(
   out.colorSchemeKeywords = parent.colorSchemeKeywords;
   out.webColors = parent.webColors;
   out.textFillColor = parent.textFillColor;
+  out.textStrokeWidth = parent.textStrokeWidth;
+  out.textStrokeColor = parent.textStrokeColor;
+  out.textStrokeFirst = parent.textStrokeFirst;
   out.passiveInherited = parent.passiveInherited;
   out.imageRendering = parent.imageRendering;
   out.fontFamily = parent.fontFamily;
@@ -3489,6 +3506,7 @@ export function zoomedBy(style: ComputedStyle, r: number): ComputedStyle {
     out.lineHeight = style.lineHeight * r;
   }
   out.textIndent = zoomLen(style.textIndent, r);
+  out.textStrokeWidth *= r;
   out.letterSpacing *= r;
   out.wordSpacing *= r;
   out.letterSpacingFixed *= r;
@@ -3724,6 +3742,9 @@ export const FIRST_LINE_INHERITED = [
   'color',
   'colorSource',
   'textFillColor',
+  'textStrokeWidth',
+  'textStrokeColor',
+  'textStrokeFirst',
   'fontFamily',
   'familyWritten',
   'fontFamilyText',
@@ -3803,6 +3824,7 @@ const COLOR_PROPS: Record<string, keyof ComputedStyle> = {
   'border-left-color': 'borderLeftColor',
   'text-decoration-color': 'textDecorationColor',
   '-webkit-text-fill-color': 'textFillColor',
+  '-webkit-text-stroke-color': 'textStrokeColor',
 };
 
 /** The source fields `COLOR_SOURCES` names: what draws nothing, and changes
@@ -5869,6 +5891,41 @@ export function applyDeclaration(
     case 'box-shadow': {
       const shadows = parseBoxShadow(value, ctx);
       if (shadows !== undefined) style.boxShadow = shadows;
+      return;
+    }
+    // the pen the glyphs' outlines are drawn with (Compat 4.2): a border's
+    // width, but for the snapping, since a tenth of a pixel is a faint line
+    case '-webkit-text-stroke-width': {
+      const width = strokeWidth(value, ctx);
+      if (width !== null) style.textStrokeWidth = width;
+      return;
+    }
+    case '-webkit-text-stroke': {
+      let width: number | null = null;
+      let color: string | null = null;
+      for (const word of splitValue(value)) {
+        const w: number | null = width === null ? strokeWidth(word, ctx) : null;
+        if (w !== null) {
+          width = w;
+          continue;
+        }
+        const c: string | null = color === null ? parseColor(word) : null;
+        if (c === null) return;
+        color = c;
+      }
+      if (width === null && color === null) return;
+      style.textStrokeWidth = width ?? 0;
+      style.textStrokeColor = color === 'currentColor' ? null : color;
+      return;
+    }
+    case 'paint-order': {
+      const order = value.trim().toLowerCase().split(/\s+/);
+      const known = order.every((w) => /^(?:fill|stroke|markers)$/.test(w));
+      if (order.join() !== 'normal' && !known) return;
+      // what is not named comes after, in the order it is drawn
+      style.textStrokeFirst =
+        order.includes('stroke') &&
+        !order.slice(0, order.indexOf('stroke')).includes('fill');
       return;
     }
     case 'text-shadow': {
@@ -8369,6 +8426,16 @@ function borderWidth(value: string, ctx: UnitContext): number | null {
   // to the range the property takes (CSS Values 4, 10.12)
   if (len < 0) return MATH_FUNCTION.test(value.trim()) ? 0 : null;
   return snapBorderWidth(len);
+}
+
+/** A `-webkit-text-stroke-width`: a border's keywords and lengths, unsnapped. */
+function strokeWidth(value: string, ctx: UnitContext): number | null {
+  const kw = BORDER_WIDTH_KEYWORDS[value.trim().toLowerCase()];
+  if (kw !== undefined) return kw * ctx.scale;
+  const len = parseLength(value, ctx);
+  if (typeof len !== 'number') return null;
+  if (len < 0) return MATH_FUNCTION.test(value.trim()) ? 0 : null;
+  return len;
 }
 
 /** An `outline-offset` in whole device pixels, as `snapBorderWidth` has a
@@ -13464,6 +13531,10 @@ const INHERITED_NAMES = new Set<string>([
   'caret-color',
   'color-scheme',
   '-webkit-text-fill-color',
+  '-webkit-text-stroke',
+  '-webkit-text-stroke-width',
+  '-webkit-text-stroke-color',
+  'paint-order',
   'font',
   'font-family',
   'font-size',
@@ -14536,6 +14607,10 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   color: ['color'],
   'color-scheme': ['colorScheme', 'colorSchemeKeywords'],
   '-webkit-text-fill-color': ['textFillColor'],
+  '-webkit-text-stroke': ['textStrokeWidth', 'textStrokeColor'],
+  '-webkit-text-stroke-width': ['textStrokeWidth'],
+  '-webkit-text-stroke-color': ['textStrokeColor'],
+  'paint-order': ['textStrokeFirst'],
   'background-clip': [
     'backgroundClipText',
     'backgroundClip',

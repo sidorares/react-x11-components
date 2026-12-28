@@ -105,6 +105,7 @@ import {
   laidApart,
   letteredAfter,
   SHADOWED_TEXT,
+  STROKED_TEXT,
   SHIFTED_LINES,
   TEXT_RAISES,
   textFade,
@@ -2180,6 +2181,8 @@ function layLinesOf(
   let tabbed = false;
   // each list of shadows, which the styles that cast it share
   let shadowed: Set<BoxShadow[]> | null = null;
+  // and the widest pen its glyphs' outlines are drawn with
+  let stroked = 0;
   // and text that keeps its spaces where its lines wrap, whose spaces a
   // line may end on (`hangPreserved`)
   let keepsSpaces = false;
@@ -2190,6 +2193,7 @@ function layLinesOf(
     const style = item.box.style;
     const shadows = drawnShadows(style.textShadow);
     if (shadows) (shadowed ??= new Set()).add(shadows);
+    if (style.textStrokeWidth > stroked) stroked = style.textStrokeWidth;
     if (style.whiteSpace === 'pre-wrap') keepsSpaces = true;
     // and ideographic spaces, which hang wherever white space collapses
     if ((item.run as IdeographicRun).ideographic !== undefined) {
@@ -2208,6 +2212,8 @@ function layLinesOf(
   }
   if (shadowed) SHADOWED_TEXT.set(block, [...shadowed]);
   else SHADOWED_TEXT.delete(block);
+  if (stroked) STROKED_TEXT.set(block, stroked);
+  else STROKED_TEXT.delete(block);
   if (tabbed) {
     setTabs(
       items,

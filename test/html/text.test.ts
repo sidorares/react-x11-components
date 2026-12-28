@@ -4817,3 +4817,40 @@ metric(
     assert.ok(Math.abs(apart - one - two - 10) < 0.5, `${apart}`);
   },
 );
+
+test('-webkit-text-stroke draws the outlines of the glyphs, over the fill or under it as paint-order says', async () => {
+  // WPT's css/fill-stroke/paint-order-001: the text was drawn unstroked
+  const { result } = await render(
+    '<style>body{margin:0;background:#fff}p{margin:0;height:100px;font:80px/100px sans-serif;' +
+      'color:#0000ff;-webkit-text-stroke:8px #ff0000}</style>' +
+      '<p>I</p><p style="paint-order:stroke">I</p>' +
+      '<p style="-webkit-text-fill-color:transparent;-webkit-text-stroke-width:2px">I</p>' +
+      '<p style="-webkit-text-stroke-width:0">I</p>',
+    400,
+  );
+  await act();
+  // each I's own colours along a row through its middle
+  const along = async (y: number) => {
+    const data = await pixelsIn(result.ctx, { x: 0, y, width: 60, height: 1 });
+    let red = 0;
+    let blue = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const [r, g, b] = [data[i], data[i + 1], data[i + 2]];
+      if (r > 200 && g < 60 && b < 60) red += 1;
+      if (b > 200 && g < 60 && r < 60) blue += 1;
+    }
+    return { red, blue };
+  };
+  const over = await along(50);
+  const under = await along(150);
+  const hollow = await along(250);
+  const none = await along(350);
+  assert.strictEqual(none.red, 0);
+  assert.ok(none.blue > 4, `the stem, ${none.blue}`);
+  // half the pen is inside the stem, and half outside
+  assert.ok(over.red >= 12, `the stroke, ${over.red}`);
+  assert.ok(over.blue < none.blue, `over the stem, ${over.blue}`);
+  assert.strictEqual(under.blue, none.blue, 'the stem whole, over its stroke');
+  assert.ok(under.red >= 5, `and the half outside it, ${under.red}`);
+  assert.ok(hollow.red >= 2 && hollow.blue === 0, 'an outline alone');
+});

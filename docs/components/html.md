@@ -11226,6 +11226,9 @@ has its header row at the left with the rows under it.
   and mini kin): the family and the size the palette's widgets are set in,
   smaller for the small ones, with every other longhand at its initial value
 - `text-shadow` (any number, blurred or hard)
+- `-webkit-text-stroke` and its width and colour, over the fill or, by
+  `paint-order`, under it (not in the text's shadow, nor on an upright character
+  of a vertical line)
 - `line-height` (`normal` is the first available font's own line at the size
   `font-size-adjust` sets it)
 - `font-variation-settings`, read back as an animation or a transition runs it
