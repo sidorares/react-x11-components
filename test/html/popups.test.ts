@@ -218,6 +218,12 @@ async function scene(
       sentBy?: HtmlNavigationSource,
     ): void => {
       if (post) session.push();
+      // a blob URL's is handed over, which no network has
+      if (sentBy?.blob) {
+        const body = Buffer.from(sentBy.blob.bytes).toString();
+        setDoc((was) => ({ n: was.n + 1, url: to, body, headers: [], sentBy }));
+        return;
+      }
       void fetch({
         url: to,
         method: post ? 'POST' : 'GET',
@@ -235,7 +241,9 @@ async function scene(
       });
     };
     useEffect(() => {
-      if (popup && popup.url !== 'about:blank') load(popup.url, popup.post);
+      if (popup && popup.url !== 'about:blank') {
+        load(popup.url, popup.post, popup.source);
+      }
     }, []);
     const seam: HtmlPopups | undefined =
       options.popups === null
@@ -1375,6 +1383,28 @@ test("a blob URL one realm made loads in a frame another realm of the page puts 
   );
   await s.press();
   assert.equal(await s.until('framed'), 'from the opener');
+});
+
+test("a window opened at a blob URL its site's frame in another site's page made reads that URL itself", async () => {
+  // WPT's BlobURL/cross-partition-self-fetch
+  const s = await scene(
+    pressed(`
+      onmessage = (e) => { window.open(e.data); };
+      document.body.innerHTML += '<iframe src="${PROVIDER}around"></iframe>';
+    `),
+    {
+      [`${PROVIDER}around`]: page(`
+        document.body.innerHTML = '<iframe src="${APP}maker"></iframe>';
+      `),
+      [`${APP}maker`]: page(`
+        const html = '<!doctype html><script>fetch(location.href).then((r) => r.text())' +
+          '.then((t) => console.log("itself", t.length > 0), () => console.log("itself", "refused"));<\\/script>';
+        top.postMessage(URL.createObjectURL(new Blob([html], { type: 'text/html' })), '*');
+      `),
+    },
+  );
+  await s.press();
+  assert.equal(await s.until('itself'), 'true');
 });
 
 test('a window sent to about:blank before what it opened at came keeps its window, which hears the load, and one sent on from there hears the one it goes to', async () => {

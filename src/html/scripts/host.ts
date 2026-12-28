@@ -2053,6 +2053,11 @@ export interface HostSeams {
    *  process, which answers for the worker's own origin alone. Null for
    *  none. */
   ownerBlob?(url: string): { type: string; base64: string } | null;
+  /** A blob URL a worker's realm made, told to its page process, whose
+   *  documents read it as they read each other's; and one it revoked, its
+   *  own or another realm's. */
+  blobMade?(url: string, type: string, base64: string): void;
+  blobRevoked?(url: string): void;
   /** A `navigator.locks` op where this realm's locks are another thread's:
    *  a worker's, whose page process holds the origin's (`page-channels.ts`),
    *  which tells it what it was granted and what was stolen as
@@ -5128,6 +5133,12 @@ export class DomShared {
    *  does (`PageWorkers.start`), where a realm's own map made each a thread
    *  of its own. */
   readonly sharedWorkers = new Map<string, SharedThread>();
+  /** The blob URLs the page's workers made, each with the storage key and
+   *  the worker it is of, until that revokes it or goes (File API 8.3). */
+  readonly workerBlobs = new Map<
+    string,
+    { key: string; of: unknown; type: string; base64: string }
+  >();
   /** An opaque response one of the page's realms hands another, which takes
    *  it by its token straight after (`heldOut`, `heldIn`). */
   heldOut: { token: string; response: FetchResponse; from: DomHost } | null =
@@ -7075,7 +7086,8 @@ export class DomHost {
     }
     // and hands over what a `blob:` URL names, read as the navigation
     // begins, since no host can fetch one
-    const blob = url && /^blob:/i.test(url) ? this._blobResponse(url) : null;
+    const blob =
+      url && /^blob:/i.test(url) ? this._blobResponse(url, null) : null;
     if (blob?.bytes) {
       const type = blob.headers.find(([n]) => n === 'content-type')?.[1];
       source = { ...source, blob: { type: type ?? '', bytes: blob.bytes } };
@@ -19424,6 +19436,26 @@ export class DomHost {
       },
     ],
     [
+      'postsHere',
+      function (op, a, b, c, d) {
+        const as = this.windows?.postsHere();
+        return as ? `${as.from} ${as.origin}` : null;
+      },
+    ],
+    [
+      'incumbent',
+      function (op, a, b, c, d) {
+        return this.windows?.incumbent() ?? 0;
+      },
+    ],
+    [
+      'standIn',
+      function (op, a, b, c, d) {
+        this.windows?.standIn(Number(a));
+        return null;
+      },
+    ],
+    [
       'realmWire',
       function (op, a, b, c, d) {
         this.windows?.wire(Number(a), text(b));
@@ -19645,13 +19677,24 @@ export class DomHost {
           const blob = this._seams.ownerBlob(url);
           return blob ? `${blob.type}\u0000${blob.base64}` : null;
         }
-        // a window's: one another realm of the page made, of this
-        // document's own origin
-        if (!this._sameOrigin(url)) return null;
-        const made = this._blobResponse(url, true);
-        return made?.bytes
-          ? `${made.headers[0][1]}\u0000${Buffer.from(new Uint8Array(made.bytes).buffer).toString('base64')}`
-          : null;
+        // a window's: one another realm of its storage key made
+        const blob = this.blobOfAnother(url);
+        return blob ? `${blob.type}\u0000${blob.base64}` : null;
+      },
+    ],
+    [
+      'blobMade',
+      function (op, a, b, c, d) {
+        this._seams.blobMade?.(text(a), text(b), text(c));
+        return null;
+      },
+    ],
+    [
+      'blobRevoke',
+      function (op, a, b, c, d) {
+        if (this._seams.blobRevoked) this._seams.blobRevoked(text(a));
+        else this.revokeBlob(text(a));
+        return null;
       },
     ],
     [
@@ -24287,7 +24330,10 @@ export class DomHost {
     else this._framesLoading.add(frame);
     const src = this._frameSrc(frame);
     const policy = referrerPolicyOf(frame.attribs.referrerpolicy);
-    const blob = src && /^blob:/i.test(src) ? this._blobResponse(src) : null;
+    const blob =
+      src && /^blob:/i.test(src)
+        ? this._blobResponse(src, this.storageKeyOfFrame(src))
+        : null;
     // a `javascript:` one runs its script as it resumes, as a navigation
     const script =
       frame.attribs.srcdoc === undefined && /^javascript:/i.test(raw);
@@ -24577,7 +24623,7 @@ export class DomHost {
     const blob = resumed
       ? resumed.blob
       : src && /^blob:/i.test(src)
-        ? this._blobResponse(src)
+        ? this._blobResponse(src, this.storageKeyOfFrame(src))
         : null;
     // whose policies a local document it brings has, where they are not this
     // document's: what made the blob, or what sent the frame there
@@ -25143,54 +25189,14 @@ export class DomHost {
     );
   }
 
-  /**
-   * A `blob:` URL as a frame's document is read, from the realm that made it
-   * or one of its own origin around this one, since no network has one: every
-   * preview written to a blob came out an empty document, with its `load`.
-   * Null for one none of them holds, which is a failed load, and a blob of
-   * another origin is none of this document's to read. `others` passes over
-   * this realm, which has looked.
-   */
-  private _blobResponse(src: string, others = false): FetchResponse | null {
-    const url = src.split('#')[0];
-    const found = (host: DomHost): FetchResponse | null => {
-      const bytes = host.entries?.call('__blobBytes', [url]);
-      if (typeof bytes !== 'string') return null;
-      const type = host.entries?.call('__blobType', [url]);
-      const answer: FetchResponse = {
-        url: src,
-        status: 200,
-        statusText: 'OK',
-        redirected: false,
-        headers: [['content-type', typeof type === 'string' ? type : '']],
-        body: '',
-        bytes: Buffer.from(bytes, 'base64'),
-      };
-      BLOB_POLICIES.set(answer, host.policyContainerOf(host.document));
-      return answer;
-    };
-    for (
-      let host: DomHost | null = others ? this.frameParent : this;
-      host;
-      host = host.frameParent
-    ) {
-      if (host !== this && !this._sameOrigin(src)) break;
-      const answer = found(host);
-      if (answer) return answer;
-    }
-    // the blob URL store is the agent's (File API 8.3), not a realm's: a
-    // realm of the page of the URL's origin made it, a window's or a
-    // frame's, whichever realm sends a frame there — WPT's
-    // RemoteContextHelper makes its blob in the test's page and has another
-    // window open it, or put it in a frame
-    let origin: string;
-    try {
-      origin = new URL(url.slice(5)).origin;
-    } catch {
-      return null;
-    }
-    if (origin === 'null') return null;
+  /** The other realms of the page whose blob URLs one of `origin` may name:
+   *  those of its origin and its storage key, or of any key where `key` is
+   *  null. */
+  private *_blobRealms(origin: string, key: string | null): Iterable<DomHost> {
     const realms = new Set<DomHost>();
+    for (let host = this.frameParent; host; host = host.frameParent) {
+      realms.add(host);
+    }
     for (const slot of this._s.windows?.slots ?? []) {
       if (slot.runner?.host) realms.add(slot.runner.host);
     }
@@ -25200,11 +25206,87 @@ export class DomHost {
       if (host) realms.add(host);
     }
     for (const host of realms) {
-      if (host === this || host.origin !== origin) continue;
-      const answer = found(host);
-      if (answer) return answer;
+      if (host === this || host._origin() !== origin) continue;
+      if (key === null || host.storageKey() === key) yield host;
     }
-    return null;
+  }
+
+  /**
+   * What a blob URL names that this realm did not make: the store is the
+   * agent's (File API 8.3), so a realm of the page of the URL's origin made
+   * it, a window's, a frame's or a worker's, and of `key`, the storage key
+   * that asks ("check for same-partition blob URL usage"): a frame of another
+   * site's page reads none of its site's own pages' blobs. Null for `key` is
+   * any, for a window's navigation. An opaque origin is no other's.
+   */
+  blobOfAnother(
+    src: string,
+    key: string | null = this.storageKey(),
+  ): { type: string; base64: string; of: DomHost | null } | null {
+    const url = src.split('#')[0];
+    const origin = originOf(url);
+    if (!origin || origin === 'null' || key === 'null') return null;
+    // a window opened at one reads itself, whichever key it was made under
+    if (!this.frameParent && url === this.url.split('#')[0]) key = null;
+    for (const host of this._blobRealms(origin, key)) {
+      const base64 = host.entries?.call('__blobBytes', [url]);
+      if (typeof base64 !== 'string') continue;
+      const type = host.entries?.call('__blobType', [url]);
+      return { type: typeof type === 'string' ? type : '', base64, of: host };
+    }
+    const made = this._s.workerBlobs.get(url);
+    return made && (key === null || made.key === key)
+      ? { type: made.type, base64: made.base64, of: null }
+      : null;
+  }
+
+  /** Revoke a blob URL a realm of this one's storage key made (File API
+   *  8.4): this one's own, for a worker of its. */
+  revokeBlob(url: string): void {
+    if (this.entries?.call('__blobRevoke', [url]) === true) return;
+    const key = this.storageKey();
+    const origin = originOf(url);
+    if (!origin || origin === 'null' || key === 'null') return;
+    for (const host of this._blobRealms(origin, key)) {
+      if (host.entries?.call('__blobRevoke', [url]) === true) return;
+    }
+    if (this._s.workerBlobs.get(url)?.key === key) {
+      this._s.workerBlobs.delete(url);
+    }
+  }
+
+  /**
+   * A `blob:` URL as a frame's document is read, from the realm that made it,
+   * this one or another (`blobOfAnother`, whose `key` is the storage key of
+   * what reads it), since no network has one: every preview written to a blob
+   * came out an empty document, with its `load`. Null for one none of them
+   * holds, which is a failed load.
+   */
+  private _blobResponse(
+    src: string,
+    key: string | null = this.storageKey(),
+  ): FetchResponse | null {
+    const url = src.split('#')[0];
+    const own = this.entries?.call('__blobBytes', [url]);
+    const type =
+      typeof own === 'string' ? this.entries?.call('__blobType', [url]) : '';
+    const blob =
+      typeof own === 'string'
+        ? { type: typeof type === 'string' ? type : '', base64: own, of: this }
+        : this.blobOfAnother(url, key);
+    if (!blob) return null;
+    const answer: FetchResponse = {
+      url: src,
+      status: 200,
+      statusText: 'OK',
+      redirected: false,
+      headers: [['content-type', blob.type]],
+      body: '',
+      bytes: Buffer.from(blob.base64, 'base64'),
+    };
+    const of = blob.of ?? this;
+    BLOB_POLICIES.set(answer, of.policyContainerOf(of.document));
+    return answer;
   }
 
   /** A `data:` URL as a frame's document is read: no network has one. */
@@ -30926,7 +31008,7 @@ export class DomHost {
 
   /** The policies of the document that made the blob at `url`, or null. */
   private _blobPolicies(url: string): PolicyContainer | null {
-    const blob = this._blobResponse(url);
+    const blob = this._blobResponse(url, null);
     return (blob && BLOB_POLICIES.get(blob)) ?? null;
   }
 
@@ -31602,6 +31684,8 @@ export class DomHost {
     const origin = this._origin();
     // a `data:` script is any document's, and runs at an origin of none
     if (/^data:/i.test(url)) return true;
+    // a blob URL the realm found nothing at, which no network has
+    if (/^blob:/i.test(url) && !given) return false;
     if (origin !== 'null') return originOf(url) === origin;
     // a blob it made is `blob:null`, whatever a page's own `String` wrote
     if (/^blob:/i.test(url)) return given && originOf(url) === 'null';

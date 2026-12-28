@@ -1278,6 +1278,9 @@ export function installDom(
     /** The place of the target's `on<type>` handler, which runs where it
      *  is in the list (`activateHandler`). */
     handler?: true;
+    /** The realm that added it, where that is another and the callback has
+     *  no code of its own to be the incumbent (`standIn`). */
+    by?: number;
   }
   const NO_LISTENERS: readonly Listener[] = [];
 
@@ -1313,6 +1316,8 @@ export function installDom(
   const FRAME_SCRIPTED = new WeakSet<object>();
   /** The globals of this page's other realms, which this one reaches. */
   const foreignRealms = new WeakSet<object>();
+  /** Whether it was handed any. */
+  let foreignSeen = false;
   /** Set the event a callback's window handles, and answer what it was: this
    *  realm's (null), a frame's of no realm of its own, or another realm's. */
   const handles = (where: Any, event: Any): Any => {
@@ -2557,6 +2562,9 @@ export function installDom(
         passive: opts.passive ?? defaultPassive(this, String(type)),
         signal,
       };
+      if (foreignSeen && nativeOnly(fn)) {
+        listener.by = Number(call('incumbent')) || undefined;
+      }
       list.push(listener);
       signal?.addEventListener?.('abort', () =>
         this.removeEventListener(type, fn, { capture }),
@@ -3182,7 +3190,17 @@ export function installDom(
         if (l.once) list!.splice(list!.indexOf(l), 1);
         event._passive = l.passive;
         try {
-          if (typeof l.fn === 'function') l.fn.call(self, event);
+          if (l.by) {
+            // it has no script of its own to be the incumbent (Web IDL 3.11):
+            // `other.postMessage.bind(other, 'x', '*')` posts as the page
+            // that added it
+            call('standIn', l.by);
+            try {
+              l.fn.call(self, event);
+            } finally {
+              call('standIn', 0);
+            }
+          } else if (typeof l.fn === 'function') l.fn.call(self, event);
           else {
             // a callback interface's `handleEvent` is looked up as it is
             // called, and one that is no function a TypeError (Web IDL
@@ -45549,7 +45567,8 @@ export function installDom(
         "execute 'createObjectURL' on 'URL'",
       );
       const source = MSE.isSource(blob);
-      if (!source && !(blob instanceof Blob)) {
+      if (!source) blob = blobIn(blob);
+      if (!source && !blob) {
         throw new TypeError(
           "Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.",
         );
@@ -45558,6 +45577,11 @@ export function installDom(
       const origin = workerLocation ? str(location.origin) : documentOrigin();
       const url = `blob:${origin === 'null' ? 'null' : origin}/${str(call('uuid'))}`;
       (source ? mediaSourceUrls : blobUrls).set(url, blob);
+      // a worker's is in the page process's store as well, which no document
+      // could ask its thread for at once
+      if (workerLocation && !source && blob.size <= BLOB_TOLD_MOST) {
+        call('blobMade', url, str(blob.type), base64OfBytes(blob._bytes));
+      }
       return url;
     }
     static revokeObjectURL(url: Any): void {
@@ -45566,8 +45590,12 @@ export function installDom(
         1,
         "execute 'revokeObjectURL' on 'URL'",
       );
-      blobUrls.delete(str(url));
-      mediaSourceUrls.delete(str(url));
+      const href = str(url);
+      const own = blobUrls.delete(href);
+      if (mediaSourceUrls.delete(href) || (own && !workerLocation)) return;
+      // one another realm of this storage key made is this one's to revoke
+      // too (File API 8.4)
+      if (/^blob:/i.test(href)) call('blobRevoke', href);
     }
     get href(): string {
       return urlRecord(this).href;
@@ -53816,6 +53844,22 @@ export function installDom(
    *  name: what a worker is started from where a library bundles one, as
    *  Parcel does, and what `fetch` reads. */
   const blobUrls = new Map<string, Any>();
+  /** The most of a worker's blob its page process is told of as a URL is
+   *  made for it, so that its documents read it. */
+  const BLOB_TOLD_MOST = 64 * 1024 * 1024;
+  /** A blob as this realm's: one another realm of its origin-domain made is
+   *  no `instanceof` of its class. Null for what is none. */
+  const blobIn = (value: Any): Any => {
+    if (value instanceof Blob) return value;
+    if (value === null || typeof value !== 'object' || !foreignSeen) {
+      return null;
+    }
+    const kind = Object.prototype.toString.call(value);
+    if (kind !== '[object Blob]' && kind !== '[object File]') return null;
+    const bytes = value._bytes;
+    if (!ArrayBuffer.isView(bytes)) return null;
+    return new Blob([bytes], { type: str(value.type) });
+  };
   /** A blob URL this realm made, or another realm of its origin and its page
    *  did (File API 8.3: the store is the agent's), asked of the host
    *  (`ownerBlob`): a worker's of its page process, which answers for the
@@ -53851,12 +53895,9 @@ export function installDom(
     const href = trustedString(url, 'TrustedScriptURL', `${made} constructor`);
     if (href.startsWith('blob:')) {
       const blob = blobAt(href);
-      if (!blob) {
-        throw new DOMException(
-          `Failed to construct '${made}': Script at '${href}' cannot be accessed from origin '${location.origin}'.`,
-          'SecurityError',
-        );
-      }
+      // one that names nothing here, revoked or of another storage key, is a
+      // fetch that fails, told as the worker's `error`
+      if (!blob) return { resolved: href, source: null };
       return {
         resolved: href,
         source: new TextDecoder().decode(blob._bytes),
@@ -74832,9 +74873,15 @@ export function installDom(
     const { data, ports } = cloneMoving(message, list);
     giveUp(list);
     if (!allowed) return;
-    const source = incumbentWindow ?? G;
+    // from the realm whose code posts it, another's among them, which holds
+    // this window (HTML 9.3.3, the incumbent settings object)
+    const as = foreignSeen && !incumbentWindow ? call('postsHere') : null;
+    const [by, at] = typeof as === 'string' ? as.split(' ') : [];
+    const source = by
+      ? (windowByName(Number(by)) ?? G)
+      : (incumbentWindow ?? G);
     // the document's own (`deliverInto`)
-    const origin = documentOrigin();
+    const origin = at ?? documentOrigin();
     setTimer(
       () => {
         const ev = deliveredMessage('message', {
@@ -80606,7 +80653,10 @@ export function installDom(
       const F = global?.Function;
       if (typeof F !== 'function') return;
       FOREIGN_GLOBALS.set(F, global);
-      if (typeof global.__eventHere === 'function') foreignRealms.add(global);
+      if (typeof global.__eventHere === 'function') {
+        foreignRealms.add(global);
+        foreignSeen = true;
+      }
     } catch {}
   };
   entry('__linkFrame', () => {
@@ -81236,6 +81286,12 @@ export function installDom(
     const [url] = input();
     const blob = blobUrls.get(str(url));
     return blob instanceof Blob ? base64OfBytes(blob._bytes) : null;
+  });
+
+  // another realm of its storage key revoked one of this realm's
+  entry('__blobRevoke', () => {
+    const [url] = input();
+    return blobUrls.delete(str(url));
   });
 
   // and the type of one, which a frame sent to it reads as a response's

@@ -8742,10 +8742,15 @@ closes a way out a DOM binding opens by accident:
   its origin, and for the worker's own origin alone, held on the host: a
   data: URL's worker, and any of an opaque origin, reads none. So
   **anything new a worker's realm resolves a blob URL by goes through
-  `blobAt`**, never `blobUrls` alone. A frame sent to a blob URL is the
-  same (`_blobResponse`): the realms up its frames first, then any realm of
-  the page tree of the URL's origin, a window's or a frame's, whichever
-  realm puts the frame in.
+  `blobAt`**, never `blobUrls` alone. A document's are the same
+  (`DomHost.blobOfAnother`): what its own realm did not make, any realm of
+  the page tree of the URL's origin and the asker's storage key did, and a
+  worker's are in the page process's store as it makes them
+  (`DomShared.workerBlobs`), since nothing can ask its thread at once. **So
+  what reads one says whose key it asks by**: this document's, the frame's
+  for what a frame is sent to, and none for a window's navigation, or a frame
+  of another site's page reads its own site's blobs. A URL is revoked the
+  same way (`revokeBlob`), by whichever realm of the key.
   **A worker's global is made of the window's by taking away**: what the
   window has that the worker's global does not is in `WINDOW_ONLY`, and its
   `on…` handlers are cut to `WORKER_HANDLERS`, since a script tells which
@@ -8856,6 +8861,10 @@ closes a way out a DOM binding opens by accident:
   (`locationUrl`), where the realm the host entered last is the popup's. So
   **a realm handed another's global notes it** (`noteForeign`), as a frame, a
   parent and a window are, or its callbacks are taken for this realm's own.
+  One with no code of its own, a bound `postMessage`, has the realm that
+  added it for its incumbent (`Listener.by`, `ScriptEngine.standIn`): the
+  engine entered last is the dispatching one, and the message said it was
+  from there.
 - **No window of a group opens another while a document of any of them is
   being unloaded, or asked** (`terminates`, `DomShared.terminating`, HTML's
   termination nesting level). It is asked of the group and never of whose

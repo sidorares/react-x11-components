@@ -110,6 +110,10 @@ function findRealm(
   return null;
 }
 
+/** A number for each realm that handed another a callback (`standIn`). */
+const REALM_NUMBERS = new WeakMap<ScriptRunner, number>();
+let realmNumbers = 0;
+
 /** The realm of the page whose code is running (`ScriptEngine.incumbent`),
  *  among the realms `runner` shares a tree or a group with, else null. */
 function incumbentRunner(runner: ScriptRunner): ScriptRunner | null {
@@ -200,6 +204,15 @@ export interface WindowOps {
    *  object), where that is another realm's code: the origin, and what the
    *  receiver calls it. Null for this realm's own. */
   postsAs(name: number): { origin: string; from: number } | null;
+  /** The same of a message this realm's window posts to itself, by a
+   *  callback another realm handed it (`standIn`). */
+  postsHere(): { origin: string; from: number } | null;
+  /** The other realm of the page whose code is running, by a number for
+   *  `standIn`, or 0 for this one. */
+  incumbent(): number;
+  /** Have that realm be the incumbent while a callback it handed over runs
+   *  that has no code of its own, a bound `postMessage`; 0 for no more. */
+  standIn(realm: number): void;
   /** A port's message to another realm. */
   wire(name: number, text: string): void;
   /**
@@ -1502,6 +1515,26 @@ export function windowOps(
       const to = there && realmAt(name);
       const from = to && nameFor(to.runner, there);
       return from === null ? null : { origin: there!.host.origin, from };
+    },
+    postsHere() {
+      // another realm's code that calls a function of this one's which posts
+      // is not told from it here, so only a callback's own realm is said
+      const there = ScriptEngine.standing ? incumbentRunner(runner) : null;
+      const from = there && nameFor(runner, there);
+      return from === null ? null : { origin: there!.host.origin, from };
+    },
+    incumbent() {
+      const there = incumbentRunner(runner);
+      if (!there) return 0;
+      let number = REALM_NUMBERS.get(there);
+      if (!number) REALM_NUMBERS.set(there, (number = ++realmNumbers));
+      return number;
+    },
+    standIn(realm) {
+      const there = realm
+        ? findRealm(runner, (at) => REALM_NUMBERS.get(at) === realm)
+        : null;
+      ScriptEngine.standIn(there?.engine ?? null);
     },
     wire(name, text) {
       const to = realmAt(name);

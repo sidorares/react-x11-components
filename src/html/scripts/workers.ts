@@ -129,6 +129,10 @@ export interface PageWorkersSeams {
    *  and its bytes as base64, or null for none. Asked only for one of the
    *  worker's own origin. */
   blob?(id: number, url: string): { type: string; base64: string } | null;
+  /** One the worker made, for the page's documents to read, and one it
+   *  revoked, whoever made it. */
+  blobMade?(id: number, url: string, type: string, base64: string): void;
+  blobRevoked?(url: string): void;
   /** The page's shared workers (`DomShared.sharedWorkers`), which every
    *  realm of the page connects to: where there are none, each set of
    *  workers has its own. */
@@ -251,6 +255,8 @@ export type FromWorker =
   /** A worker's pressure connection, over the page's seam. */
   | { kind: 'pressure'; id: number; source: string }
   | { kind: 'pressure'; id: number; stop: true }
+  /** A blob URL the worker made, with what it names, or revoked. */
+  | { kind: 'blob'; url: string; type?: string; base64?: string }
   | { kind: 'message'; data: string; memory?: Beside }
   | {
       kind: 'error';
@@ -446,6 +452,8 @@ export type GLAsk =
   | ['dispose', number];
 
 interface Running {
+  /** What it was started as. */
+  init: WorkerInit;
   thread: WorkerLike;
   /** Whether its modules are in, as it said (`end`). */
   up: boolean;
@@ -728,6 +736,14 @@ function blobOrigin(url: string): string | null {
   }
 }
 
+/** Whether a blob URL is of a worker's origin: its own to read, to hand its
+ *  page and to revoke. */
+function ownsBlob(init: WorkerInit, url: string): boolean {
+  return init.origin !== 'null'
+    ? !/^data:/i.test(init.url) && blobOrigin(url) === init.origin
+    : /^blob:null\//i.test(init.url) && /^blob:null\//i.test(url);
+}
+
 /**
  * A shared worker's thread, which every realm of a page connects to (HTML
  * 10.2.6.4, "the SharedWorker constructor": one for the origin that made
@@ -902,6 +918,7 @@ export class PageWorkers implements PageWorkersLike {
      *  its thread ends. */
     const owner = `worker:${this._uid}:${id}`;
     const running: Running = {
+      init,
       thread,
       up: started.up,
       url: init.url,
@@ -1033,11 +1050,7 @@ export class PageWorkers implements PageWorkersLike {
         // its blobs, whose origin is that owner's (HTML 10.2.4), and what
         // the page answers with is the owner's own
         let value: { type: string; base64: string } | null = null;
-        if (
-          init.origin !== 'null'
-            ? !/^data:/i.test(init.url) && blobOrigin(m.blob) === init.origin
-            : /^blob:null\//i.test(init.url) && /^blob:null\//i.test(m.blob)
-        ) {
+        if (ownsBlob(init, m.blob)) {
           try {
             value = this._seams.blob?.(id, m.blob) ?? null;
           } catch {
@@ -1603,6 +1616,9 @@ export class PageWorkers implements PageWorkersLike {
         const workers = new PageWorkers(
           {
             ...this._seams,
+            // gone with this worker, as its own workers are
+            blobMade: (_sub, url, type, base64) =>
+              this._seams.blobMade?.(id, url, type, base64),
             message: (sub, data) => {
               const child = childOf(sub);
               if (child) {
@@ -1909,6 +1925,11 @@ export class PageWorkers implements PageWorkersLike {
         return;
       case 'notification':
         this._notification(id, running, m);
+        return;
+      case 'blob':
+        if (!ownsBlob(running.init, m.url)) return;
+        if (m.base64 === undefined) this._seams.blobRevoked?.(m.url);
+        else this._seams.blobMade?.(id, m.url, m.type ?? '', m.base64);
         return;
       case 'pressure': {
         running.pressure.get(m.id)?.();

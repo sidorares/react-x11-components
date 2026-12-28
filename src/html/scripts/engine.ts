@@ -2525,7 +2525,26 @@ export class ScriptEngine {
    *  entry. What a document of one realm asks of another's — a frame sent
    *  somewhere through its `location` — is that realm's to have asked. */
   static get incumbent(): ScriptEngine | null {
-    return ScriptEngine._entered[ScriptEngine._entered.length - 1] ?? null;
+    const at = ScriptEngine._entered.length;
+    const stood = ScriptEngine._stood;
+    if (stood && stood.at === at) return stood.engine;
+    return ScriptEngine._entered[at - 1] ?? null;
+  }
+  /** The realm that stands for the one entered last while a callback with no
+   *  code of its own runs, and how deep the entries were (`standIn`). */
+  private static _stood: { engine: ScriptEngine; at: number } | null = null;
+  /** Have a realm stand as the incumbent, or none any more: the one that
+   *  handed over the callback about to run (Web IDL 3.11, "prepare to run a
+   *  callback" with the callback context). */
+  /** Whether one stands so now. */
+  static get standing(): boolean {
+    return ScriptEngine._stood?.at === ScriptEngine._entered.length;
+  }
+  static standIn(engine: ScriptEngine | null): void {
+    ScriptEngine._stood = engine && {
+      engine,
+      at: ScriptEngine._entered.length,
+    };
   }
 
   /** Whether the page's code is running: an entry under way, inside which

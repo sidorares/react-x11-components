@@ -914,6 +914,12 @@ export class ScriptRunner {
             },
             exited: (id) => {
               this._crossSiteWorkers.delete(id);
+              const { workerBlobs } = this.host.shared;
+              const of = this._workerNumber(id);
+              for (const [url, made] of workerBlobs) {
+                if (made.of === of) workerBlobs.delete(url);
+              }
+              this._workerNumbers.delete(id);
               this._workerClients.get(id)?.detach();
               this._workerClients.delete(id);
             },
@@ -933,6 +939,16 @@ export class ScriptRunner {
             // a blob URL this document made, which its workers read as their
             // own (`blobAt`); asked for their own origin alone
             blob: (_id, url) => this._blobOf(url),
+            // and one a worker made or revoked, which is this document's
+            // storage key's (File API 8.3)
+            blobMade: (id, url, type, base64) => {
+              const { workerBlobs } = this.host.shared;
+              if (workerBlobs.has(url)) return;
+              const key = this.host.storageKey();
+              const of = this._workerNumber(id);
+              workerBlobs.set(url, { key, of, type, base64 });
+            },
+            blobRevoked: (url) => this.host.revokeBlob(url),
             // one thread for each of the page's shared workers, whichever of
             // its realms connects
             sharedWorkers: () => this.host.shared.sharedWorkers,
@@ -1231,10 +1247,22 @@ export class ScriptRunner {
   private _blobOf(url: string): { type: string; base64: string } | null {
     if (this._disposed || this.engine.frozen) return null;
     const base64 = this.engine.call('__blobBytes', [url]);
-    if (typeof base64 !== 'string') return null;
+    if (typeof base64 !== 'string') {
+      // data alone: it goes to the worker's thread
+      const other = this.host.blobOfAnother(url);
+      return other && { type: other.type, base64: other.base64 };
+    }
     const type = this.engine.call('__blobType', [url]);
     return { type: typeof type === 'string' ? type : '', base64 };
   }
+
+  /** A worker of this document's, told from every other document's. */
+  private _workerNumber(id: number): object {
+    let of = this._workerNumbers.get(id);
+    if (!of) this._workerNumbers.set(id, (of = {}));
+    return of;
+  }
+  private _workerNumbers = new Map<number, object>();
 
   /** The classic script running now, whose `import()`s are its own. */
   private _executing: Element | null = null;
@@ -2811,7 +2839,9 @@ export class ScriptRunner {
   /** The bytes of a blob URL this realm made, or null for one it did not,
    *  or revoked. */
   blobBytes(url: string): Uint8Array | null {
-    const text = this.engine.call('__blobBytes', [url]);
+    const own = this.engine.call('__blobBytes', [url]);
+    const text =
+      typeof own === 'string' ? own : this.host.blobOfAnother(url)?.base64;
     return typeof text === 'string' ? Buffer.from(text, 'base64') : null;
   }
 
