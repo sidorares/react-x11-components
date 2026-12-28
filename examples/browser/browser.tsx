@@ -96,7 +96,13 @@ import type {
   NtkWindow,
   TextInputNode,
 } from 'react-x11';
-import { XK_ESCAPE } from 'react-x11/keysyms';
+import {
+  XK_DELETE,
+  XK_DOWN,
+  XK_ESCAPE,
+  XK_RETURN,
+  XK_UP,
+} from 'react-x11/keysyms';
 
 import {
   Tabs,
@@ -117,7 +123,12 @@ import type {
 } from './page.js';
 import { acceptFilters, safeFilename } from '../../src/html/index.js';
 import type { PostData } from '../../src/html/index.js';
-import { DEVELOP, developShortcuts, shortcuts } from './keys.js';
+import {
+  MENU_COMMANDS,
+  developShortcuts,
+  historyShortcut,
+  shortcuts,
+} from './keys.js';
 import type { Command } from './keys.js';
 import { DOCK_SIDES } from './devtools/model.js';
 import './host-rules.js';
@@ -128,8 +139,14 @@ import { PermissionBar, QUESTIONS } from './permissions.js';
 import type { PermissionAsk } from './permissions.js';
 import { downloadsDir, freeName } from './downloads.js';
 import type { DownloadState } from './downloads.js';
-import { HOME, fileName } from './pages.js';
+import { HISTORY, HOME, fileName } from './pages.js';
+import { BrowsingHistory } from './history.js';
+import { HistoryView } from './history-page.js';
+import { SiteIcon } from './site-icon.js';
+import { Suggestions, suggestionsFor } from './suggestions.js';
+import type { OpenTab, Suggestion } from './suggestions.js';
 import {
+  PROFILE_DIR,
   openProfile,
   readPreferences,
   readSession,
@@ -222,6 +239,8 @@ interface DocInfo {
   /** The form data it answered, where a POST loaded it: a reload sends it
    *  again. */
   post: PostData | null;
+  /** Whether it is the browser's own page saying none could be shown. */
+  failed: boolean;
 }
 
 interface Navigation {
@@ -309,6 +328,7 @@ type Action =
       seq: number;
       title: string | null;
       posted: boolean;
+      failed: boolean;
     }
   | { type: 'finish'; id: string; seq: number }
   | { type: 'stop'; id: string }
@@ -528,6 +548,7 @@ function apply(state: State, action: Action): State {
           title: action.title,
           icon: null,
           post: action.posted ? nav.post : null,
+          failed: action.failed,
         });
         return { ...tab, docs, last: nav.seq };
       });
@@ -665,36 +686,8 @@ function focusField(node: TextInputNode | null | undefined): void {
 // --- glyphs ---------------------------------------------------------------
 //
 // Core's icon set is affordances — chevrons, a close, a plus — and those
-// come from it. A globe and a circular arrow are nouns and are drawn here,
-// the line AGENTS.md draws for this package. They are drawn on every paint
-// rather than through the paint cache: a cached one-colour drawing inside
-// a rounded button composites empty (core's docs/elements.md, `mono`), and
-// three strokes cost nothing to draw again.
-
-function Globe({ size = 16 }: { size?: number }): ReactElement {
-  const theme = useTheme() as unknown as { textMuted?: string };
-  return (
-    <canvas
-      style={{ width: size, height: size, flexShrink: 0 }}
-      onDraw={(ctx, info) => {
-        const c = info.width / 2;
-        const r = c - info.scale;
-        ctx.strokeStyle = theme.textMuted ?? '#7f8c8d';
-        ctx.lineWidth = 1.2 * info.scale;
-        ctx.beginPath();
-        ctx.arc(c, c, r, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.ellipse(c, c, r * 0.45, r, 0, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(c - r, c);
-        ctx.lineTo(c + r, c);
-        ctx.stroke();
-      }}
-    />
-  );
-}
+// come from it. A globe (`site-icon.tsx`) and a circular arrow are nouns and
+// are drawn here, the line AGENTS.md draws for this package.
 
 /** ↻: a circle open at the top, its end an arrowhead turning clockwise. */
 function ReloadGlyph({ size = 14 }: { size?: number }): ReactElement {
@@ -769,23 +762,7 @@ function TabGlyph({
   icon: TabIcon | null;
   loading: boolean;
 }): ReactElement {
-  if (loading) return <Spinner />;
-  if (!icon) return <Globe />;
-  if (icon.kind === 'svg') {
-    return (
-      <svg
-        source={icon.source}
-        style={{ width: 16, height: 16, flexShrink: 0 }}
-      />
-    );
-  }
-  return (
-    <image
-      src={icon.src}
-      cacheKey={icon.key}
-      style={{ width: 16, height: 16, flexShrink: 0 }}
-    />
-  );
+  return loading ? <Spinner /> : <SiteIcon icon={icon} />;
 }
 
 // --- the tab strip -----------------------------------------------------------
@@ -862,6 +839,12 @@ interface ToolbarProps {
   register: (id: string, input: TextInputNode | null) => void;
   /** The address bar took the focus, or gave it up. */
   onAddressFocus: (focused: boolean) => void;
+  /** What the address bar completes from. */
+  history: BrowsingHistory;
+  /** The other tabs, which it offers to switch to. */
+  openTabs: () => OpenTab[];
+  /** An address was typed to go to, so the visit counts as typed. */
+  onTyped: (tab: string) => void;
 }
 
 function Toolbar({
@@ -870,6 +853,9 @@ function Toolbar({
   dispatch,
   register,
   onAddressFocus,
+  history,
+  openTabs,
+  onTyped,
 }: ToolbarProps): ReactElement {
   const entry = tab.entries[tab.index] ?? null;
   const input = useRef<TextInputNode | null>(null);
@@ -885,6 +871,25 @@ function Toolbar({
     shownDoc.current = entry?.doc;
     if (before !== undefined) setDraft(null);
   }, [entry?.doc]);
+  // The suggestions, offered while something is typed into the focused
+  // field: `picked` is the row the arrow keys moved to, or null for the one
+  // the text itself chooses
+  const [focused, setFocused] = useState(false);
+  const [dismissed, setDismissed] = useState(true);
+  const [picked, setPicked] = useState<number | null>(null);
+  const [width, setWidth] = useState(0);
+  const [forgotten, forgot] = useReducer((n: number) => n + 1, 0);
+  const offering = active && focused && !dismissed && !!draft?.trim();
+  // worked out as the text changes, not at every render: it reads all of the
+  // history. `forgotten` counts the rows removed from the list itself.
+  const offered = useMemo(
+    () =>
+      offering
+        ? suggestionsFor(draft!, history, openTabs(), urlFromInput)
+        : { rows: [], first: 0 },
+    [offering, draft, history, forgotten],
+  );
+  const selected = Math.min(picked ?? offered.first, offered.rows.length - 1);
 
   useEffect(() => {
     register(tab.id, input.current);
@@ -899,11 +904,23 @@ function Toolbar({
   const address =
     draft ??
     displayUrl(tab.loading && !entry ? tab.loading.url : (entry?.url ?? ''));
+  const visit = (url: string) => {
+    setDraft(null);
+    setDismissed(true);
+    onTyped(tab.id);
+    navigateIn(tab, url, dispatch);
+    // the keys are the page's once there is one to have them
+    input.current?.blur();
+  };
   const go = (text: string) => {
     const url = urlFromInput(text);
-    if (!url) return;
+    if (url) visit(url);
+  };
+  const pick = (row: Suggestion) => {
+    if (row.kind !== 'tab') return visit(row.url);
     setDraft(null);
-    navigateIn(tab, url, dispatch);
+    setDismissed(true);
+    dispatch({ type: 'select', id: row.tab });
   };
   const busy = !!tab.loading;
 
@@ -956,13 +973,42 @@ function Toolbar({
         ref={input}
         value={address}
         placeholder="Search, or enter an address"
-        onChange={(ev) => setDraft(ev.value)}
+        onChange={(ev) => {
+          setDraft(ev.value);
+          setDismissed(false);
+          setPicked(null);
+          setWidth(input.current?.getClientRects()[0]?.width ?? 0);
+        }}
         onSubmit={(ev) => go(ev.value)}
-        onFocus={() => onAddressFocus(true)}
-        onBlur={() => onAddressFocus(false)}
+        onFocus={() => {
+          setFocused(true);
+          onAddressFocus(true);
+        }}
+        onBlur={() => {
+          setFocused(false);
+          onAddressFocus(false);
+        }}
         onKeyDown={(ev) => {
-          // Escape puts back the address the page is at
-          if (ev.keysym === XK_ESCAPE) setDraft(null);
+          const count = offered.rows.length;
+          if (count && (ev.keysym === XK_UP || ev.keysym === XK_DOWN)) {
+            ev.preventDefault();
+            const by = ev.keysym === XK_UP ? -1 : 1;
+            setPicked((selected + by + count) % count);
+          } else if (count && ev.keysym === XK_RETURN) {
+            ev.preventDefault();
+            pick(offered.rows[selected]);
+          } else if (count && ev.keysym === XK_DELETE && ev.shiftKey) {
+            // as browsers have it: the highlighted suggestion is forgotten
+            const row = offered.rows[selected];
+            if (row.kind !== 'page') return;
+            ev.preventDefault();
+            history.remove(row.url);
+            forgot();
+          } else if (ev.keysym === XK_ESCAPE) {
+            // the list goes first, then what was typed
+            if (count) setDismissed(true);
+            else setDraft(null);
+          }
         }}
         // the field is the pill, so the focus ring core draws round it
         // follows its corners
@@ -980,6 +1026,16 @@ function Toolbar({
           color: '$text',
         }}
       />
+      {offered.rows.length && width ? (
+        <Suggestions
+          anchor={input}
+          width={width}
+          rows={offered.rows}
+          selected={selected}
+          history={history}
+          onPick={pick}
+        />
+      ) : null}
       {tab.zoom !== 1 ? (
         <Button
           variant="ghost"
@@ -1099,8 +1155,13 @@ function TabPage({
   latest.current = tab;
 
   const onCommit = useCallback(
-    (seq: number, _url: string, title: string | null, posted: boolean) =>
-      dispatch({ type: 'commit', id, seq, title, posted }),
+    (
+      seq: number,
+      _url: string,
+      title: string | null,
+      posted: boolean,
+      failed: boolean,
+    ) => dispatch({ type: 'commit', id, seq, title, posted, failed }),
     [id, dispatch],
   );
   const onHistory = useCallback(
@@ -1417,6 +1478,9 @@ function useSettledSize(): [Size | null, (ev: LayoutEvent) => void] {
 // --- the window --------------------------------------------------------------
 
 export interface BrowserProps {
+  /** Where the browser has been, kept by the host: absent, this run's
+   *  alone, in memory. */
+  history?: BrowsingHistory;
   start?: string;
   /** A seam for screenshots; by default the browser, and every page's
    *  `prefers-color-scheme`, follow the desktop. */
@@ -1526,6 +1590,7 @@ export function Browser({
   devtoolsDock: keptDock = 'bottom',
   onDevtoolsDock,
   remoteDebuggingPort = null,
+  history: keptHistory,
 }: BrowserProps): ReactElement {
   const [state, dispatch] = useReducer(reducer, start, (url) => {
     if (restore?.tabs.length) {
@@ -1544,6 +1609,38 @@ export function Browser({
     const now = new Set(state.tabs.map((tab) => tab.key));
     for (const key of keys.current) if (!now.has(key)) onTabClosed?.(key);
     keys.current = now;
+  }, [state.tabs]);
+  // Where the browser has been (`history.ts`): each tab's entry is a visit
+  // the first time the tab shows it at that address, and its document's
+  // title and icon are the page's as they come. A restored tab's entries
+  // were visited by the run that kept them.
+  const [history] = useState(() => keptHistory ?? new BrowsingHistory());
+  const [seen] = useState(
+    () =>
+      new Set(
+        state.tabs.flatMap((tab) =>
+          tab.entries.map((e) => `${tab.id} ${e.id} ${e.url}`),
+        ),
+      ),
+  );
+  const typedIn = useRef(new Set<string>());
+  const onTyped = useCallback((tab: string) => {
+    typedIn.current.add(tab);
+  }, []);
+  useEffect(() => {
+    for (const tab of state.tabs) {
+      const entry = tab.entries[tab.index];
+      const info = infoOf(tab, entry);
+      // a restored tab's entry has no document until its page has one
+      if (!entry || !info || info.failed) continue;
+      const key = `${tab.id} ${entry.id} ${entry.url}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        history.visit(entry.url, typedIn.current.delete(tab.id));
+      }
+      if (info.title) history.title(entry.url, info.title);
+      if (info.icon) history.icon(entry.url, info.icon);
+    }
   }, [state.tabs]);
   // The next tab's process, started before it is asked for, where the
   // browser starts its own (`spare-pane.ts`); `BROWSER_SPARE_PANE=0` turns
@@ -1866,8 +1963,28 @@ export function Browser({
     }
   }, [state.tabs]);
 
+  const openTabs = (): OpenTab[] =>
+    state.tabs.flatMap((tab) => {
+      const url = tab.entries[tab.index]?.url;
+      return tab.id !== active.id && url && url !== HOME
+        ? [{ id: tab.id, url, title: titleOf(tab) ?? '' }]
+        : [];
+    });
+  /** The history page: here where the tab shown is new, else in a tab of
+   *  its own, as browsers open it. */
+  const showHistory = () => {
+    if (entry?.url === HISTORY) return;
+    if (!entry || entry.url === HOME) {
+      navigateIn(active, HISTORY, dispatch);
+    } else open(HISTORY, false);
+  };
+  // the history page is drawn here, over the tab's place
+  const historyShown = entry?.url === HISTORY && !active.loading;
+
   const run = (command: Command) => {
     switch (command) {
+      case 'history':
+        return showHistory();
       case 'newTab':
         return open(HOME, false);
       case 'closeTab':
@@ -1929,7 +2046,9 @@ export function Browser({
   // handler on the window sees every key first, and a key it takes
   // (`preventDefault`) goes no further. A page the pointer rests on is sent
   // keys past all of this on X11, and passes the chords back (`keys.ts`).
-  const chords = shortcuts(mod).filter(([command]) => !DEVELOP.has(command));
+  const chords = shortcuts(mod).filter(
+    ([command]) => !MENU_COMMANDS.has(command),
+  );
   const onKeyDown = (ev: X11KeyboardEvent) => {
     for (const [command, shortcut] of chords) {
       if (!matchesShortcut(ev, shortcut)) continue;
@@ -1958,6 +2077,17 @@ export function Browser({
   // a page whose site has a switch: what the web and local files load
   const scriptable = !!entry && /^(https?|file):/.test(entry.url);
   const menus: MenuBarMenu[] = [
+    {
+      label: 'History',
+      items: [
+        {
+          key: 'history',
+          label: 'Show All History',
+          shortcut: historyShortcut(mod),
+          onSelect: () => run('history'),
+        },
+      ],
+    },
     {
       label: 'Develop',
       items: [
@@ -2118,6 +2248,9 @@ export function Browser({
                   dispatch={dispatch}
                   register={register}
                   onAddressFocus={chrome.setTyping}
+                  history={history}
+                  openTabs={openTabs}
+                  onTyped={onTyped}
                 />
               </TabsContent>
             ))}
@@ -2148,7 +2281,9 @@ export function Browser({
               style={{
                 position: 'absolute',
                 top: 0,
-                left: tab.id === active.id ? 0 : ASIDE,
+                // its pane is a window over whatever is drawn here, so a
+                // tab showing the history page stands aside too
+                left: tab.id === active.id && !historyShown ? 0 : ASIDE,
                 ...(tab.id === active.id || !settled
                   ? { bottom: 0, width: '100%' }
                   : settled),
@@ -2157,7 +2292,7 @@ export function Browser({
             >
               <TabPage
                 tab={tab}
-                active={tab.id === active.id}
+                active={tab.id === active.id && !historyShown}
                 scripts={scriptsFor(
                   tab.loading?.url ?? tab.entries[tab.index]?.url ?? '',
                 )}
@@ -2181,6 +2316,25 @@ export function Browser({
               />
             </box>
           ))}
+          {historyShown ? (
+            <box
+              style={{
+                position: 'absolute',
+                top: 0,
+                bottom: 0,
+                left: 0,
+                width: '100%',
+              }}
+            >
+              <HistoryView
+                history={history}
+                onOpen={(url, background) => {
+                  if (background) open(url, true);
+                  else navigateIn(active, url, dispatch);
+                }}
+              />
+            </box>
+          ) : null}
         </box>
         <DownloadShelf
           downloads={downloads}
@@ -2240,6 +2394,7 @@ if (!process.env.REACT_X11_NO_AUTORUN) {
   });
   const root = await createRoot();
   const kept = readPreferences();
+  const history = await BrowsingHistory.open(PROFILE_DIR);
   /** One preference changed: the rest kept as they are on disk. */
   const keep = (change: Partial<Preferences>) =>
     savePreferences({
@@ -2251,6 +2406,7 @@ if (!process.env.REACT_X11_NO_AUTORUN) {
   root.render(
     <Browser
       start={start}
+      history={history}
       inline={process.env.BROWSER_INLINE === '1'}
       restore={restore}
       onSession={saveSession}
