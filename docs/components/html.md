@@ -2515,9 +2515,11 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   no `quantizer` mode.
   `VideoEncoder` encodes VP8 and VP9's profile 0 the same way, at the
   configured size from any frame, RGB converted in BT.601 at limited
-  range, with temporal layers `L1T2` and `L1T3`; the `quantizer` bitrate
-  mode, alpha and hardware acceleration are unsupported, since libvpx
-  through libav.js sets no quantizer a frame at a time.
+  range, with temporal layers `L1T2` and `L1T3`; alpha and hardware
+  acceleration are unsupported.
+  VP9 takes the `quantizer` bitrate mode too, and a frame of another quantizer
+  than the last is a key frame, since libvpx through libav.js reads its
+  quantizer only as an encoder opens.
   `AudioEncoder` encodes Opus on the same thread, in packets of any
   multiple of 2.5 ms up to 120 (one Opus packet of several frames where
   libopus codes no packet that long), at any rate from 3 kHz, resampled
@@ -2527,7 +2529,8 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   decoders hand it, and an encoder's `configure()` codes what it holds
   under the configuration before.
   `ImageDecoder` decodes PNG, animated PNG, JPEG (turned by its EXIF
-  orientation), GIF and WebP, still or animated, from a buffer or a stream,
+  orientation), GIF, WebP and JPEG XL, still or animated, from a buffer or a
+  stream,
   frames counted as their data arrives, each to an RGBA `VideoFrame`; AVIF
   is unsupported, and nothing decodes to YUV.
   An RGB JPEG (Adobe APP14 transform 0) decodes with the wrong colours,
