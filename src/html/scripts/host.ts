@@ -1542,7 +1542,7 @@ export interface HandleInternals {
   importedCss(href: string): string | null;
   /** What a page's script changed of an `<img>`, or the one it made, is
    *  asked for and watched (`HtmlViewNode.askImage`). */
-  askImage(element: Element): void;
+  askImage(element: Element): boolean;
   /** An `<img>`'s `loading` changed (`HtmlViewNode.imageLoadingChanged`). */
   imageLoadingChanged(element: Element): void;
   /** The URL "update the image data" selects for an `<img>` now
@@ -18359,6 +18359,7 @@ export class DomHost {
           const bytes = new Uint8Array(buffer, byteOffset, length);
           return `${px.width},${px.height}${space}|${base64Of(bytes)}`;
         }
+        if (b === 'complete' && this._imagesUndrawn.has(el)) return false;
         const state = this._imageDrawn(el)?.imageState?.(el);
         // nothing draws it: as it would be with no image to wait for
         if (!state) return b === 'complete' ? true : b === 'src' ? '' : 0;
@@ -22310,7 +22311,10 @@ export class DomHost {
   /** An image a page's script changed the source of is asked for. */
   private _askImage(el: Element): void {
     this._imageAskedAt.set(el, this._imageStops.get(this._ownerOf(el)) ?? 0);
-    this._imageDrawn(el)?.askImage?.(el);
+    // `false` is a handle with no view behind it yet
+    if (this._imageDrawn(el)?.askImage?.(el) === false) {
+      this._imagesUndrawn.add(el);
+    }
   }
 
   /** Whether an image was on its way as its document stopped loading, whose
@@ -26500,6 +26504,19 @@ export class DomHost {
     }, 16);
   }
   private _embedsLook: ReturnType<typeof setTimeout> | null = null;
+
+  /** The images a page's script asked for before any view drew its document,
+   *  as an opener's does in the window it just opened (`_askImage`). */
+  private _imagesUndrawn = new Set<Element>();
+
+  /** This document has a view: what was asked for before
+   *  it is asked of it. What is in the document it finds for itself. */
+  imagesDrawn(): void {
+    if (this._disposed || !this._imagesUndrawn.size) return;
+    const waiting = [...this._imagesUndrawn];
+    this._imagesUndrawn.clear();
+    for (const el of waiting) if (!this._inDocument(el)) this._askImage(el);
+  }
 
   /** A paint: an `<embed>` or an `<object>` that was not rendered may be
    *  now, its sheets in or a script having shown it; and a frame's view may

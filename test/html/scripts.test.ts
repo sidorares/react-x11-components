@@ -23001,6 +23001,49 @@ metric(
 );
 
 metric(
+  'a press’s entry is told after the click its release makes, and a press that brings up a menu as the menu comes',
+  async () => {
+    // WPT's event-timing/event-retarget, interactionid-auxclick and
+    // interactionid-aux-pointerdown
+    const doc = await hosted(
+      '<style>body{margin:0}</style><button id="b">go</button><p id="out"></p><script>' +
+        "var b = document.getElementById('b'), out = [], ids = [], clicked = false;" +
+        'var slow = function () { var end = performance.now() + 30; while (performance.now() < end); };' +
+        "['pointerdown', 'pointerup'].forEach(function (t) { b.addEventListener(t, slow); });" +
+        'b.onclick = function () { clicked = true; };' +
+        // the page's own menu, so that the release reaches it
+        'b.oncontextmenu = function (e) { e.preventDefault(); };' +
+        'new PerformanceObserver(function (list) { list.getEntries().forEach(function (e) {' +
+        '  if (e.name === "pointerdown") out.push(clicked + ":" + (e.interactionId > 0));' +
+        '  if (/^pointer(down|up)$/.test(e.name)) ids.push(e.interactionId);' +
+        "  document.getElementById('out').textContent = out.join(' ') + ' ' + ids.length + ' ' + (ids[2] === ids[3]);" +
+        '}); }).observe({ type: "event", durationThreshold: 16 });</script>',
+    );
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId('b'))!;
+    const dx = rect.x + rect.width / 2 - node.abs.width / 2;
+    const dy = rect.y + rect.height / 2 - node.abs.height / 2;
+    await act(async () => {
+      fireEvent.mouseDown(node, { dx, dy });
+      fireEvent.mouseUp(node, { dx, dy });
+    });
+    await settled(doc, 'out', (t) => t.includes(' 2 '));
+    await act(async () => fireEvent.mouseDown(node, { dx, dy, button: 3 }));
+    assert.equal(
+      await settled(doc, 'out', (t) => t.includes(' 3 ')),
+      'true:true true:true 3 false',
+      'told with no release',
+    );
+    await act(async () => fireEvent.mouseUp(node, { dx, dy, button: 3 }));
+    assert.equal(
+      await settled(doc, 'out', (t) => t.includes(' 4 ')),
+      'true:true true:true 4 true',
+      doc.logs.join('\n'),
+    );
+  },
+);
+
+metric(
   'an event timing entry’s target is the shadow host the event is retargeted to',
   async () => {
     // Event Timing 1, 4.3: the target retargeted against the document, so a
