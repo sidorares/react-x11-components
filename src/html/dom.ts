@@ -326,10 +326,23 @@ export function setScriptText(el: Element, text: string): void {
  * the input ended in (13.2.6.4.8, "text" mode's end of file), and in a
  * drawing one that a breakout or the end tag of what holds it closed,
  * since an SVG script is processed at its own end tag alone (13.2.6.5).
- * Each is already started, and never runs.
+ * And one it ended in another document, in an element a script had moved
+ * there (4.12.1.1, "prepare the script element", where the parser document is
+ * not the preparation-time one). Each is already started, and never runs.
  */
 const UNENDED_SCRIPTS = new WeakSet<Element>();
-/** Whether the parser left a script with no end tag (`UNENDED_SCRIPTS`). */
+/** The document a node is in, through the hosts of its shadow trees. */
+function documentAround(node: AnyNode): Document | null {
+  let at: AnyNode | null = node;
+  while (at) {
+    // a shadow root is a `Document` too
+    if (at instanceof ShadowRoot) at = at.host;
+    else if (at instanceof DomDocument) return at;
+    else at = at.parent;
+  }
+  return null;
+}
+/** Whether the parser left a script that never runs (`UNENDED_SCRIPTS`). */
 export function unendedScript(el: Element): boolean {
   return UNENDED_SCRIPTS.has(el);
 }
@@ -371,9 +384,11 @@ export function parseInto(
   document: Document,
   markup: string,
   srcdoc: boolean,
+  /** Whether more of it is on its way (`HtmlSource.more`). */
+  partial = false,
 ): void {
   const source = new HtmlSource();
-  source.readInto(document, markup, srcdoc);
+  source.readInto(document, markup, srcdoc, partial);
   PARSES.set(document, source);
 }
 
@@ -3426,7 +3441,12 @@ export class HtmlSource {
    * the moment the frame shows it, and whose scripts run as its parser meets
    * them. Nothing is read until a view that draws it asks (`begin`).
    */
-  readInto(document: Document, markup: string, srcdoc: boolean): void {
+  readInto(
+    document: Document,
+    markup: string,
+    srcdoc: boolean,
+    partial = false,
+  ): void {
     this.scripting = true;
     this.yields = true;
     this._asDocument = true;
@@ -3440,7 +3460,7 @@ export class HtmlSource {
     this._written = markup;
     this._unhold();
     this._input = markup;
-    this._ending = true;
+    this._ending = !partial;
     this.complete = false;
     this._begun = false;
     this._facts = freshFacts();
@@ -3458,6 +3478,37 @@ export class HtmlSource {
     if (!this.complete) this._readOn();
     this._changed();
     return true;
+  }
+
+  /** The views that draw the document, each asked to read what more of it
+   *  came (`readMore`): one that is gone answers false. A frame's view is
+   *  another as the frame gets a box, and both are there for a moment. */
+  readonly readers = new Set<() => boolean>();
+
+  /** More of a document handed over before it was all here (`readInto`),
+   *  and whether it is the last: read by the view that draws it, and until
+   *  one does, or while the parse waits at a script, kept. */
+  more(markup: string, last: boolean): void {
+    if (this.complete) return;
+    this._input = this._input.slice(this._inputAt) + markup;
+    this._inputAt = 0;
+    this._ending = last;
+    if (!this._begun || this.held) return;
+    for (const read of [...this.readers]) {
+      if (read()) return;
+      this.readers.delete(read);
+    }
+  }
+
+  /** Read what came since, as a stream's chunk is. True where it read
+   *  anything. */
+  readMore(): boolean {
+    if (!this._begun || this.complete || this.held) return false;
+    this._record = null;
+    this._taken = null;
+    const read = this._recorded(() => this._constructing(() => this._readOn()));
+    if (read) this._changed();
+    return read;
   }
 
   /** The parse ends where it is: a script opened the document again (HTML
@@ -4732,6 +4783,13 @@ class Handler extends TreeHandler {
       if (this.endingScript) {
         this.endingScript = false;
         this.closedScript = closing;
+        // against where the parse's root is now: what a script writes into a
+        // frame is parsed in a tree of its own and moved (`_frameParsed`)
+        const at = documentAround(closing);
+        const root = this.tagStack[1] ?? closing;
+        if (at && at !== documentAround(root as Element)) {
+          UNENDED_SCRIPTS.add(closing);
+        }
       } else {
         UNENDED_SCRIPTS.add(closing);
       }
