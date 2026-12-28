@@ -9578,8 +9578,11 @@ const KEPT_IDEOGRAPHIC = /[ \u3000]*\u3000[ \u3000]*/g;
 const BREAK_IDEOGRAPHIC = /\u3000+/g;
 
 /** A character an ideograph is (CSS Text 4, 6.4.1): a letter or a number of
- *  the Han, Hiragana, Katakana or Bopomofo scripts. */
-const IDEOGRAPH = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Bopomofo}]/u;
+ *  the Han, Hiragana, Katakana or Bopomofo scripts, or of what the two kana
+ *  share: the prolonged sound marks, and the half-width voicing marks,
+ *  which are of neither script (WPT's css3-text-line-break-opclns-225). */
+const IDEOGRAPH =
+  /[\p{sc=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{sc=Bopomofo}]/u;
 const LETTER_OR_NUMBER = /[\p{L}\p{N}]/u;
 const MARK = /\p{M}/u;
 const DIGIT = /\p{Nd}/u;

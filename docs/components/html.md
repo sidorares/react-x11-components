@@ -12055,6 +12055,8 @@ image's, an SVG's, a canvas's and a frame's natural size are zoomed with it.
 An inline drawing is drawn at its zoom as a whole: its user unit is a CSS
 pixel, so its geometry, its strokes and its text, in whatever unit they are,
 are its zoom times the size they are unzoomed.
+An `inherit` of any property that holds a length, a shadow's, a grid's tracks or
+a filter's among them, reads as the parent's value whatever the two zooms are.
 A frame's document is laid out at its CSS size and drawn zoomed, at the
 product of the zooms where frames nest, and laid out again when a zoom around
 it moves — a frame's script zooming the `<iframe>` it holds.
