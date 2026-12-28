@@ -5329,6 +5329,15 @@ export class HtmlViewNode extends Node {
     this._imagesDue.add(el);
   }
 
+  /** Whether an image is in another document than this one, whose own view
+   *  asks for it and tells of it: one the page made here, or as it was
+   *  adopted there, and put in a frame's since. Told from both, a page heard
+   *  its `load` before the frame had laid it out, and heard it twice (WPT's
+   *  percentage-height-calculation). */
+  private _elsewhere(el: Element): boolean {
+    return elementConnected(el) && !inDocument(el, this._source.document);
+  }
+
   /** One in the document that is not rendered chooses here where its change
    *  owes no layout, which is where the rest choose: nothing draws it, so
    *  nothing would come to update, and it asked for nothing. */
@@ -5380,6 +5389,7 @@ export class HtmlViewNode extends Node {
     this._imagesDue = new Set();
     if (this.destroyed) return;
     for (const el of due) {
+      if (this._elsewhere(el)) continue;
       if (choosesSource(el)) {
         this._images.choose(
           [el],
@@ -5886,6 +5896,7 @@ export class HtmlViewNode extends Node {
     if (this._source.document !== doc || this.destroyed) return;
     for (const [element, told] of tells) {
       if (told === 'error' && this._imagesMoved.has(element)) continue;
+      if (this._elsewhere(element)) continue;
       this._props().onImage?.(element, told);
     }
   }
@@ -10333,6 +10344,8 @@ export class HtmlViewNode extends Node {
         const el = box.el;
         switch (box.replaced) {
           case 'image': {
+            // a video whose size is known: its poster, or its first frame
+            if (el && FRAMED_VIDEOS.has(el)) return true;
             const url =
               CONTENT_IMAGES.get(box) ?? (el ? this._imageUrl(el) : undefined);
             if (url === undefined) return false;
