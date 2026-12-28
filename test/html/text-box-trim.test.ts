@@ -532,3 +532,22 @@ metric(
     });
   },
 );
+
+metric(
+  'the last line trimmed is the last a line-clamp leaves, in a block or out of one',
+  async () => {
+    // WPT's text-box-trim-line-clamp-002
+    const { node } = await render(
+      '<style>p,div{margin:0}.t{font:20px/40px sans-serif;line-clamp:3;' +
+        'text-box:trim-end text alphabetic}</style>' +
+        '<div class="t" id="in">A<br>B<div>C<br>D</div>E</div>' +
+        '<div class="t" id="out">A<br>B<br>C<br>D</div>',
+    );
+    const tall = (id: string) => boxOf(view(node), id)!.height;
+    assert.ok(tall('out') < 112, `${tall('out')}`);
+    assert.ok(
+      Math.abs(tall('in') - tall('out')) < 0.05,
+      `${tall('in')} ${tall('out')}`,
+    );
+  },
+);

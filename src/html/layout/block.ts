@@ -225,6 +225,7 @@ import {
   TEXT_SHIFTS,
   columned,
   containmentApplies,
+  CLAMPED,
   isBlank,
   unclampBox,
 } from './boxes.js';
@@ -7637,6 +7638,8 @@ function edgeLine(
     for (let i = 0; i < children.length; i += 1) {
       const child = children[end ? children.length - 1 - i : i];
       if (child.outOfFlow || child.isFloat || whiteSpaceAlone(child)) continue;
+      // the last line is the last a clamp leaves
+      if (end && CLAMPED.has(child)) continue;
       if (end && at === box && clearingBreak(child)) {
         breaks.push(child);
         continue;
