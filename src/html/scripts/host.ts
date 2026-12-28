@@ -16015,7 +16015,11 @@ export class DomHost {
         // And of none before each element has had one, or the page is told
         // to draw what has nothing to be drawn
         const now = view.canvasPictures?.();
-        if (now?.reading && (now.first || this._canvasHeld < 2)) {
+        if (
+          now &&
+          ((now.reading && this._canvasHeld < 2) ||
+            (now.first && (now.reading || now.moved)))
+        ) {
           this._canvasHeld += 1;
           return '+[]';
         }

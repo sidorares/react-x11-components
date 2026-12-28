@@ -9080,8 +9080,7 @@ An `feImage` fits its image into the subregion it is given, though the filter
 region cuts it, and in a box's filter draws an element of the document from
 that subregion's corner, as Chromium and WebKit place one.
 A filtered shape in a `<mask>` masks by the luminance of what the filter made.
-In an inline drawing's filter an `feImage` of an image file draws nothing yet,
-and a turned or skewed user space is taken by its scale.
+In an inline drawing's filter a turned or skewed user space is taken by its scale.
 Where react-x11's context runs a filter graph itself (`drawFilterGraph`, Metal
 on macOS), an element of an inline drawing whose list is one `url()` is run on
 the GPU instead, from the element painted on a surface and with nothing read
