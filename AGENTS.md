@@ -6057,6 +6057,20 @@ uncancelable, and its `touchend`. The window has no `ontouchstart`, as
 Chrome has none on a desktop with no touch screen: pages read that property
 as a touch device.
 
+**A finger let go of goes to whichever document is under it**
+(`DomHost._fingerMoves`, `DomShared.finger`; Pointer Events 3, 10.1). Core
+hands every move of a press to the view it began in, and a mouse's stay that
+document's, as in every engine but over a frame of the page's. A finger's are
+its capture's, and once a page releases that they are told in the document
+under the finger: the documents it left hear it leave, those around the one
+it is over have it over their frame, and the last hears the event itself,
+marked `carried`. Three things are load-bearing. **No document is told of an
+element in another**: each hears a `mouseover` at its own frame, or a
+`mouseleave`. **A release leaves the documents around it only after its own
+event**, since they may share a realm, and one state in `pointers.ts`. And
+**the touch stays the document's that was pressed**, whose realm is told its
+moves and its end apart (`touchmove`, `touchend`).
+
 **An event's path is worked out where the tree is** (`scripts/event-path.ts`,
 DOM 2.9): one op answers the whole of it, every step's shadow-adjusted target
 and retargeted `relatedTarget`, where an op a level was `parentNode` per node

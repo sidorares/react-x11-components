@@ -695,6 +695,16 @@ test('a change to the attribute is read at the next load, and not before', async
   assert.equal(await until(s, 'second'), 'null');
 });
 
+test('the top’s own methods can be called on it, from under a frame of another origin', async () => {
+  const s = await scene(`<iframe src="${OTHER}a"></iframe>`, {
+    [`${OTHER}a`]: `<iframe src="${APP}b"></iframe>`,
+    [`${APP}b`]: script(
+      `console.log('under', top !== parent && top.matchMedia('all').matches);`,
+    ),
+  });
+  assert.equal(await until(s, 'under'), 'true');
+});
+
 test('a form in a sandbox goes nowhere without allow-forms', async () => {
   const s = await scene(
     `<iframe id=a sandbox="allow-scripts" src="${APP}a"></iframe>
