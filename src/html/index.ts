@@ -70,6 +70,7 @@ import { documentReferrerPolicy, referrerPolicyOf } from './referrer.js';
 import type { Document, Element, HtmlChange } from './dom.js';
 import { markerPlace } from './marker-stand-ins.js';
 import type { AnyNode } from 'domhandler';
+import { litHighlight } from './css/color.js';
 import {
   ELEMENT,
   HtmlViewNode,
@@ -1402,7 +1403,14 @@ function deriveLook(
     background: String(theme.background ?? 'white'),
     colorScheme: theme.scheme === 'dark' ? 'dark' : 'light',
     selection:
-      props.selectionColor ?? tint(String(theme.accent ?? '#2980b9'), 0.35),
+      props.selectionColor ??
+      litHighlight(
+        String(
+          theme.selection ?? tint(String(theme.accent ?? '#2980b9'), 0.35),
+        ),
+        theme.scheme === 'dark' ? 'dark' : 'light',
+      ),
+    ...(props.selectionColor !== undefined && { selectionGiven: true }),
     ...(props.defaultColorScheme && { normalScheme: props.defaultColorScheme }),
     ...(((props as InternalHtmlProps)._preferredScheme ??
       props.preferredColorScheme) && {
