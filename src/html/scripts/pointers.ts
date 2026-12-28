@@ -720,6 +720,9 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     at.finger = true;
     takeCapture(at);
     const hit = stillHere(state.target ?? target);
+    // a release is a move as well: what it pressed was taken out, and it is
+    // over what is there now (WPT's pointerevent_after_target_removed)
+    setOver(POINTER, hit, at);
     const go = tell(hit, atPointer('pointerup', at, undefined));
     if (!touchEvent('touchend', at, false)) {
       state.quiet = state.tapCancelled = true;
