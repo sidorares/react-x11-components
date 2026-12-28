@@ -52,6 +52,7 @@ import {
   firstFormattedLine,
   forgetOwnLayout,
   moveTo,
+  unalignBroken,
 } from './block.js';
 import { lanesAreRows, rowSubgrid } from './css-grid.js';
 import type { FontsLike } from './inline.js';
@@ -3036,7 +3037,7 @@ export function layoutColumns(
     gather(box, into);
     return into;
   };
-  let gathered = gatherAll();
+  let gathered: Gathered;
   // a box `break-inside: avoid` keeps whole that is taller than a column
   // can be is broken after all, as a last resort: where the columns' height
   // is known before the content is set (WPT's multicol-nested-028)
@@ -3047,6 +3048,8 @@ export function layoutColumns(
     knownHeight(box, limit, row ? row.grid : undefined),
     about && cutAbout(box, about.box) ? about.height : Infinity,
   );
+  if (Number.isFinite(known)) unalignBroken(box, known);
+  gathered = gatherAll();
   if (Number.isFinite(known)) {
     const tall = new Set<Box>();
     for (let pass = 0; pass < 8; pass += 1) {

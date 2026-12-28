@@ -277,12 +277,6 @@ export function blocksParser(el: Element, scripting: boolean): boolean {
  *  `xlink:href` (SVG 2, 15.3), which an XML parser says it is (HTML's says
  *  nothing of a `<script>` in a drawing). */
 export function scriptUrlOf(el: Element): string | null {
-  const url = writtenScriptUrl(el);
-  // one of white space alone is empty, which is an `error` and no address, as
-  // Chromium and Firefox have it
-  return url && /^[ \t\n\f\r]+$/.test(url) ? '' : url;
-}
-function writtenScriptUrl(el: Element): string | null {
   const { attribs } = el;
   if (namespaceOf(el) === SVG_NS) {
     return attribs.href ?? attribs['xlink:href'] ?? null;

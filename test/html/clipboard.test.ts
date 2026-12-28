@@ -379,6 +379,63 @@ test('a paste in an editing host goes in as text with a beforeinput that holds i
   assert.equal(await shown.until('html'), 'aone<br>twob');
 });
 
+test('what is copied of a page keeps its markup, which a paste into a rich host puts in and any other takes the text of', async () => {
+  // WPT's editing/other/html-text-copy-paste-of-anchor-with-href
+  const clipboard = memoryClipboard();
+  const shown = await page(
+    `<p>see <a href="/more"><b id=b>the page</b></a> now</p>
+     <div id=rich contenteditable></div><div id=plain contenteditable="plaintext-only"></div><input id=field><script>
+      onmouseup = () => setTimeout(() => getSelection().selectAllChildren(b));
+      for (const n of [rich, plain, field]) n.addEventListener('input', (ev) =>
+        console.log(n.id, ev.inputType, n === field ? n.value : n.innerHTML));
+      onpaste = () => console.log('pasting');
+    </script>`,
+    { clipboard },
+  );
+  await shown.press();
+  await shown.chord('c');
+  const link = '<a href="https://example.test/more"><b id="b">the page</b></a>';
+  assert.deepEqual(clipboard.data, {
+    'text/plain': 'the page',
+    'text/html': link,
+  });
+  const paste = async (id: string) => {
+    await act(async () => {
+      shown.handle.evaluate?.(`document.getElementById('${id}').focus()`);
+    });
+    await shown.settle();
+    await shown.chord('v');
+    return shown.until(id);
+  };
+  assert.equal(await paste('rich'), `insertFromPaste ${link}`);
+  assert.equal(await paste('plain'), 'insertFromPaste the page');
+  assert.equal(await paste('field'), 'insertFromPaste the page');
+});
+
+test('markup another application put on the clipboard is pasted without what would run, or load', async () => {
+  const clipboard = memoryClipboard({
+    'text/plain': 'one two',
+    'text/html':
+      '<html><head><style>p{color:red}</style></head><body><!--StartFragment--><p onclick="hit()">one <i>two</i></p>' +
+      '<script>hit()</script><iframe src="https://x.test/"></iframe><a href="javascript:hit()">x</a><a href=" &#1;java&#9;script:hit()">y</a><!--EndFragment--></body></html>',
+  });
+  // a page that takes no markup but its own policies' is no judge of the
+  // user's paste
+  const shown = await page(
+    `<meta http-equiv=Content-Security-Policy content="require-trusted-types-for 'script'"><div id=e contenteditable></div><script>
+      e.focus();
+      e.addEventListener('input', () => console.log('html', e.innerHTML));
+    </script>`,
+    { clipboard },
+  );
+  await shown.settle();
+  await shown.chord('v');
+  assert.equal(
+    await shown.until('html'),
+    '<p>one <i>two</i></p><a>x</a><a>y</a>',
+  );
+});
+
 test('a paste as plain text, the chord with Shift, hands a page the text alone, where the chord alone hands it all', async () => {
   const clipboard = memoryClipboard({
     'text/plain': 'one',
@@ -449,7 +506,7 @@ test('a cut in an editing host puts the selection on the clipboard and takes it 
   await shown.settle();
   await shown.chord('x');
   assert.equal(await shown.until('input'), 'deleteByCut ad');
-  assert.deepEqual(clipboard.data, { 'text/plain': 'bc' });
+  assert.deepEqual(clipboard.data, { 'text/plain': 'bc', 'text/html': 'bc' });
 });
 
 test('the chord is the primary modifier: Cmd on a backend that says so', async () => {

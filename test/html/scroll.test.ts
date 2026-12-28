@@ -161,6 +161,50 @@ test('the wheel goes on to the pane around the document where the scroll contain
   assert.equal(node.scrollStateOf(list)?.y, 300 - 48);
 });
 
+test("a scroll container's overscroll-behavior keeps the wheel, a finger and the scroll keys from the page around it, on its axis, with nothing to scroll in it as much", async () => {
+  // CSS Overscroll Behavior 1, 3 (WPT's css-overscroll-behavior): the page
+  // scrolled behind a panel at its end
+  const page = (style: string) =>
+    LIST.replace('#foot{height:20px', '#foot{height:600px').replace(
+      '<div id="s">',
+      `<div id="s" tabindex="0" style="${style}">`,
+    );
+  const moved = async (style: string, by: 'wheel' | 'key' | 'finger') => {
+    const { el: node } = await renderScrolled(page(style), 300);
+    const list = el(node, 's');
+    node.scrollElementTo(list, { y: 1000 });
+    await act();
+    if (by === 'wheel') await wheel(node, 50, 50);
+    else if (by === 'finger') {
+      node.touchStart(50, 50);
+      await act(async () => void node.touchPan(0, -40));
+    } else await act(async () => void node.scrollForKey('y', 'line', 1, list));
+    // a key's scroll glides
+    for (let i = 0; by === 'key' && i < 20 && !paneOf(node).scrollY; i += 1) {
+      await act(async () => void (await new Promise((r) => setTimeout(r, 10))));
+    }
+    const y = paneOf(node).scrollY;
+    await cleanup();
+    return y > 0;
+  };
+  for (const by of ['wheel', 'finger', 'key'] as const) {
+    assert.equal(await moved('', by), true, `${by}: on to the page`);
+    for (const kept of ['contain', 'none']) {
+      const style = `overscroll-behavior:${kept}`;
+      assert.equal(await moved(style, by), false, `${by}: ${kept}`);
+    }
+    const across = 'overscroll-behavior-x:contain';
+    assert.equal(await moved(across, by), true, `${by}: the other axis`);
+  }
+  const hidden = 'overflow:hidden;overscroll-behavior:contain';
+  assert.equal(await moved(hidden, 'wheel'), false, 'and one no user scrolls');
+  // clipped on the axis, it is no scroll container there (WPT's
+  // overscroll-behavior-single-axis)
+  const clipped =
+    'overflow-x:scroll;overflow-y:clip;overscroll-behavior-y:contain';
+  assert.equal(await moved(clipped, 'wheel'), true, 'an axis it clips');
+});
+
 test('scroll-axis-lock: none scrolls a container, or the viewport where the root says it, on both axes under a wheel mostly along one', async () => {
   // CSS Overflow 5, scroll axis locking: a gesture mostly along one axis is
   // kept to it, as core keeps it, but where what it scrolls says `none`

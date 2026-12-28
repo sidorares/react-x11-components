@@ -29,6 +29,12 @@ export const TAINTED_CANVAS = Symbol.for(
   '@react-x11/components/html tainted canvas',
 );
 
+/** On an element a script drew into the canvas it is in, which is under the
+ *  pointer from then on; before that nothing shows it anywhere. */
+export const DRAWN_ELEMENT = Symbol.for(
+  '@react-x11/components/html drawn element',
+);
+
 /**
  * - `same`: nothing of it is anyone's but the page's: a number, a cache, how
  *   something is drawn and not what.

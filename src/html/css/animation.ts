@@ -19,6 +19,7 @@
 // origin is (CSS Cascade 5, 6.1).
 
 import { TIME_LARGEST, parseMath } from './calc.js';
+import { BROWSER_PROPERTIES } from './property-names.js';
 import type { Declaration, Keyframe, KeyframesRule } from './parse.js';
 import { parseNumber, splitCommas, splitValue } from './values.js';
 import { parseAnimationTrigger } from './triggers.js';
@@ -314,13 +315,20 @@ export const TRANSITION_LONGHANDS: Record<string, keyof Transitions> = {
 
 const BEHAVIORS = new Set<string>(['normal', 'allow-discrete']);
 
-/** A `transition-property` entry: `all`, or a property's name, lowercased;
- *  undefined for what is neither — `none`, a CSS-wide keyword, or no
+let propertyNames: ReadonlySet<string> | null = null;
+
+/** A `transition-property` entry: `all` or a property's name, lowercased, and
+ *  a custom property's, or a name of none there is, in the case it is written
+ *  in; undefined for what is neither — `none`, a CSS-wide keyword, or no
  *  identifier. */
 function transitionProperty(value: string): string | undefined {
-  const v = value.trim().toLowerCase();
-  if (v === 'none' || !IDENT.test(v) || RESERVED.has(v)) return undefined;
-  return v;
+  const v = value.trim();
+  const lower = v.toLowerCase();
+  if (lower === 'none' || !IDENT.test(v) || RESERVED.has(lower)) {
+    return undefined;
+  }
+  propertyNames ??= new Set(BROWSER_PROPERTIES);
+  return lower === 'all' || propertyNames.has(lower) ? lower : v;
 }
 
 /** One value of each longhand's list; null where it is none. */
@@ -450,7 +458,8 @@ function animationName(value: string): string | null | undefined {
   const v = value.trim();
   if (v[0] === '"' || v[0] === "'") {
     const q = v[0];
-    return v.length >= 2 && v[v.length - 1] === q
+    // an empty string is no name (CSS Animations 1, 3)
+    return v.length > 2 && v[v.length - 1] === q
       ? unescapeString(v.slice(1, -1))
       : undefined;
   }

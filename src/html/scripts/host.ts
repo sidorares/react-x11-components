@@ -144,7 +144,7 @@ import {
   classOf,
   drawableCanvasOf,
 } from '../dom.js';
-import { TAINTED_CANVAS } from '../canvas-content.js';
+import { DRAWN_ELEMENT, TAINTED_CANVAS } from '../canvas-content.js';
 import type { CanvasPicture } from '../canvas-content.js';
 import type { AdoptedSheet, ParsedReplace, ParserCustom } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
@@ -1542,7 +1542,7 @@ export interface HandleInternals {
   importedCss(href: string): string | null;
   /** What a page's script changed of an `<img>`, or the one it made, is
    *  asked for and watched (`HtmlViewNode.askImage`). */
-  askImage(element: Element): void;
+  askImage(element: Element): boolean;
   /** An `<img>`'s `loading` changed (`HtmlViewNode.imageLoadingChanged`). */
   imageLoadingChanged(element: Element): void;
   /** The URL "update the image data" selects for an `<img>` now
@@ -1764,6 +1764,7 @@ export interface HandleInternals {
   takeCanvasPictures?(): [Element, CanvasPicture | null][];
   canvasPictures?(): {
     reading: boolean;
+    pixels: boolean;
     waiting: boolean;
     moved: boolean;
     first: boolean;
@@ -5068,6 +5069,8 @@ const SRCDOC_TEXTS = new WeakMap<Document, string>();
  *  for one of an opaque origin — and its referrer policy. */
 export interface FrameSource {
   url: string | null;
+  /** Its origin, `null` for an opaque one. Absent, `url`'s. */
+  origin?: string;
   policy: ReferrerPolicy;
   /** The document itself, whose policies a local document it sends the
    *  frame to takes, and which says for certain what asked, whatever code is
@@ -5351,6 +5354,9 @@ interface DueTask {
    *  user agent queued. */
   page: boolean;
 }
+
+/** How long a frame waits for the pixels of its canvas pictures. */
+const PICTURES_MS = 50;
 
 /** How many of the scheduler's urgent tasks go ahead of the timers in one
  *  turn of the clock (`_runUrgent`). */
@@ -8860,6 +8866,55 @@ export class DomHost {
   /** Whether a canvas of this document laid out content for a script to
    *  draw, as of the last frame (`canvasPaints`). */
   private _canvasDrawn = false;
+  /**
+   * The timers of the page's that came due while a frame's pictures were on
+   * their way, null where none are waited for. A picture's pixels are read
+   * back from the server on X11, a round trip after the frame that drew
+   * them, and the frame is not over until the page has heard `paint`: so no
+   * task of its clock's, the next frame among them, runs before that, or the
+   * event of a change came after what the page set to run after its frame.
+   */
+  private _pictureTasks: number[] | null = null;
+  private _awaitPictures(): void {
+    if (this._pictureTasks || this._paused || this._disposed) return;
+    if (this._picturesLate) return;
+    this._pictureTasks = [];
+    // one wait a frame, however many reads what is filtered takes
+    const until = this._picturesUntil || performance.now() + PICTURES_MS;
+    const look = (): void => {
+      if (!this._pictureTasks) return;
+      if (this._disposed || this._paused) {
+        this._pictureTasks = null;
+        return;
+      }
+      const late = performance.now() >= until;
+      if (!late && this._handle.canvasPictures?.()?.pixels) {
+        setTimeout(look, 1);
+        return;
+      }
+      // a server too slow to wait for is waited for once, and its pictures
+      // are told in a later frame, until they come in time again
+      this._picturesLate = late;
+      const held = this._pictureTasks;
+      this._pictureTasks = null;
+      if (!late) {
+        this._picturesUntil = until;
+        this.entries?.call('__canvasPaints', null);
+        this._picturesUntil = 0;
+      }
+      if (this._pictureTasks) {
+        // a filter's pixels, of what was read first
+        (this._pictureTasks as number[]).push(...held);
+        return;
+      }
+      for (const id of held) this._runDue(id);
+    };
+    setTimeout(look, 0);
+  }
+  /** When the wait under way ends, while its pictures are asked for. */
+  private _picturesUntil = 0;
+  /** Whether the last pictures waited for came too late to wait for. */
+  private _picturesLate = false;
   /** How many frames running its pictures were kept from the page. */
   private _canvasHeld = 0;
   /** In how many of those the document had changed since the one before. */
@@ -9564,6 +9619,10 @@ export class DomHost {
   private _runDue(id: number): void {
     const own = this._due.get(id);
     if (!own) return;
+    if (this._pictureTasks) {
+      this._pictureTasks.push(id);
+      return;
+    }
     const ready = [...this._due]
       .filter(([, due]) => due.at <= own.at)
       .sort(([, a], [, b]) => a.at - b.at || a.seq - b.seq);
@@ -9588,6 +9647,12 @@ export class DomHost {
         this._runUrgent(urgent, fire, due.page);
         // what an earlier one cleared, or re-armed, is not this one any more
         if (this._due.get(other) !== due) continue;
+        // a frame whose pictures are on their way holds what is after it:
+        // the clock of each other one still runs, and brings it here again
+        if (this._pictureTasks) {
+          if (other === id) this._pictureTasks.push(id);
+          continue;
+        }
         fire(other, due);
       }
       this._runUrgent(urgent, fire);
@@ -9615,7 +9680,7 @@ export class DomHost {
     beforePage = true,
   ): void {
     // a frozen document's wait for its thaw (`pauseTimers`)
-    while (!this._paused && urgent.left > 0) {
+    while (!this._paused && !this._pictureTasks && urgent.left > 0) {
       const now = timerClock.now();
       let next: [number, DueTask] | null = null;
       for (const entry of this._due) {
@@ -9655,6 +9720,8 @@ export class DomHost {
   pauseTimers(): void {
     if (this._paused) return;
     const now = timerClock.now();
+    // what waits for a frame's pictures is still armed as far as this knows
+    this._pictureTasks = null;
     this._paused = new Map();
     for (const [id, handle] of this._timers) {
       timerClock.disarm(handle);
@@ -10815,15 +10882,17 @@ export class DomHost {
       docs.push(at);
     }
     const origin = this._realmOf(doc)?._originOfDocument(doc) ?? 'null';
-    if (origin !== 'null') {
+    const withFramesIn = (above: Document): void => {
+      if (origin === 'null') return;
       for (const frame of this._s.frameList) {
         const shown = this._s.frames.get(frame);
-        if (!shown || shown === doc || !this._isAbove(doc, shown)) continue;
+        if (!shown || shown === above || !this._isAbove(above, shown)) continue;
         if (this._realmOf(shown)?._originOfDocument(shown) === origin) {
           docs.push(shown);
         }
       }
-    }
+    };
+    withFramesIn(doc);
     // a document Picture-in-Picture window and its opener share their
     // activation, either way (Document Picture-in-Picture, 2.5)
     const group = this._s.windows;
@@ -10839,6 +10908,8 @@ export class DomHost {
         const shown = slot.runner?.host.document;
         if (shown && (pipOf(slot, mine) || pipOf(mine, slot))) {
           docs.push(shown);
+          // and its frames of the origin of the document used
+          withFramesIn(shown);
         }
       }
     }
@@ -13023,6 +13094,85 @@ export class DomHost {
           });
         }
         return isFullscreen(el);
+      },
+    ],
+    // this realm's document went fullscreen, or left it, in a frame another
+    // realm holds, whose frame goes with it: whether there is one
+    [
+      'fullscreenAbove',
+      function (op, a, b, c, d) {
+        const frame = this._s.frameOf.get(this.document);
+        const there = frame && this._realmOf(this._ownerOf(frame));
+        if (!there || there === this) return false;
+        there.entries?.call('__frameFullscreen', [
+          there.idOf(frame),
+          a === true,
+          b === true,
+        ]);
+        return true;
+      },
+    ],
+    // whether a document above this realm's, which another realm runs, has
+    // still to hear of a fullscreen change
+    [
+      'fullscreenPendingAbove',
+      function (op, a, b, c, d) {
+        let at: Document = this.document;
+        for (let depth = 0; depth < MAX_FRAME_DEPTH; depth += 1) {
+          const frame = this._s.frameOf.get(at);
+          if (!frame) return false;
+          at = this._ownerOf(frame);
+          const there = this._realmOf(at);
+          if (
+            there &&
+            there !== this &&
+            there.entries?.call('__fullscreenPending', []) === true
+          ) {
+            return true;
+          }
+        }
+        return false;
+      },
+    ],
+    // a document left all of its fullscreen, and what other realms run in
+    // its frames, however deep, leave theirs
+    [
+      'fullscreenBelow',
+      function (op, a, b, c, d) {
+        const from = this._node(a);
+        const told = new Set<DomHost>([this]);
+        for (const frame of [...this._s.frameList]) {
+          const shown = this._s.frames.get(frame);
+          const host = shown && this._realmOf(shown);
+          if (!host || told.has(host)) continue;
+          let at: Document | null | undefined = shown;
+          for (let depth = 0; at && depth < MAX_FRAME_DEPTH; depth += 1) {
+            const holder: Element | undefined = this._s.frameOf.get(at);
+            at = holder && this._ownerOf(holder);
+            if (at === from) break;
+          }
+          if (at !== from) continue;
+          told.add(host);
+          host.entries?.call('__leaveFullscreen', []);
+        }
+        return null;
+      },
+    ],
+    // Escape: whether the page was fullscreen, which it leaves
+    [
+      'fullscreenEscape',
+      function (op, a, b, c, d) {
+        let top: Document = this.document;
+        for (let depth = 0; depth < MAX_FRAME_DEPTH; depth += 1) {
+          const frame = this._s.frameOf.get(top);
+          if (!frame) break;
+          top = this._ownerOf(frame);
+        }
+        return (
+          (this._realmOf(top) ?? this).entries?.call('__fullyLeaveFullscreen', [
+            a === true,
+          ]) === true
+        );
       },
     ],
     // a popover shown or hidden (HTML 6.12), told as a change of an
@@ -16195,10 +16345,12 @@ export class DomHost {
             (now.first && (now.reading || now.moved)))
         ) {
           this._canvasHeld += 1;
+          if (now.pixels) this._awaitPictures();
           return '+[]';
         }
         this._canvasHeld = 0;
         this._canvasChanges = 0;
+        if (!now?.pixels) this._picturesLate = false;
         const out = (view.takeCanvasPictures?.() ?? []).map(([el, picture]) =>
           picture
             ? [
@@ -16254,6 +16406,15 @@ export class DomHost {
       function (op, a, b, c, d) {
         const el = this._element(a) as { [TAINTED_CANVAS]?: boolean };
         el[TAINTED_CANVAS] = true;
+        return null;
+      },
+    ],
+    // an element a script drew into the canvas it is in, the first time
+    [
+      'elementDrawn',
+      function (op, a, b, c, d) {
+        const el = this._element(a) as { [DRAWN_ELEMENT]?: boolean };
+        el[DRAWN_ELEMENT] = true;
         return null;
       },
     ],
@@ -18362,6 +18523,7 @@ export class DomHost {
           const bytes = new Uint8Array(buffer, byteOffset, length);
           return `${px.width},${px.height}${space}|${base64Of(bytes)}`;
         }
+        if (b === 'complete' && this._imagesUndrawn.has(el)) return false;
         const state = this._imageDrawn(el)?.imageState?.(el);
         // nothing draws it: as it would be with no image to wait for
         if (!state) return b === 'complete' ? true : b === 'src' ? '' : 0;
@@ -18762,8 +18924,8 @@ export class DomHost {
       function (op, a, b, c, d) {
         // the entry document's (HTML 7.2.2.1, "window open steps"): one
         // window's `open` called from another's code reads its URL against
-        // that one's document
-        const running = incumbentEntries();
+        // that one's document. Not in a callback of this realm's (`a`)
+        const running = a === true ? null : incumbentEntries();
         const by = running && ENTRY_HOSTS.get(running);
         return by && by !== this && !by._disposed && this._sameOrigin(by.url)
           ? by._addressBase()
@@ -22320,7 +22482,10 @@ export class DomHost {
   /** An image a page's script changed the source of is asked for. */
   private _askImage(el: Element): void {
     this._imageAskedAt.set(el, this._imageStops.get(this._ownerOf(el)) ?? 0);
-    this._imageDrawn(el)?.askImage?.(el);
+    // `false` is a handle with no view behind it yet
+    if (this._imageDrawn(el)?.askImage?.(el) === false) {
+      this._imagesUndrawn.add(el);
+    }
   }
 
   /** Whether an image was on its way as its document stopped loading, whose
@@ -24740,10 +24905,11 @@ export class DomHost {
     }
     // where it was made from, under the frame's referrer policy or its
     // document's (HTML 2.5.5), which its document says it was
-    const { referrer, policy: referrerPolicy } = this._frameReferral(
-      frame,
-      src,
-    );
+    const {
+      referrer,
+      policy: referrerPolicy,
+      asker,
+    } = this._frameReferral(frame, src);
     // what its container sent it to is timed for the container's document,
     // which reads it as a resource the frame's element fetched (HTML 7.4.2.2,
     // a child navigable's navigation; Resource Timing 2, its initiator type
@@ -24800,6 +24966,15 @@ export class DomHost {
               // is all here (`_frameBody`)
               ...(frame.name === 'iframe' && { stream: true }),
               referrer,
+              // as what sent the frame there asks for it, which may be another
+              // site's document in the frame: said to be the page around it,
+              // that one's form was the page's own to the server it went to
+              ...asker,
+              // nor is it same-site under a document of another site, whoever
+              // sent it (6265bis 5.2.1, a request's ancestors)
+              ...(this.storageKeyOfFrame(src) !== originOf(src) && {
+                sameSiteCookies: 'none' as const,
+              }),
               // which each redirect works it out again under
               referrerPolicy:
                 referrerPolicy || 'strict-origin-when-cross-origin',
@@ -26518,6 +26693,19 @@ export class DomHost {
     }, 16);
   }
   private _embedsLook: ReturnType<typeof setTimeout> | null = null;
+
+  /** The images a page's script asked for before any view drew its document,
+   *  as an opener's does in the window it just opened (`_askImage`). */
+  private _imagesUndrawn = new Set<Element>();
+
+  /** This document has a view: what was asked for before
+   *  it is asked of it. What is in the document it finds for itself. */
+  imagesDrawn(): void {
+    if (this._disposed || !this._imagesUndrawn.size) return;
+    const waiting = [...this._imagesUndrawn];
+    this._imagesUndrawn.clear();
+    for (const el of waiting) if (!this._inDocument(el)) this._askImage(el);
+  }
 
   /** A paint: an `<embed>` or an `<object>` that was not rendered may be
    *  now, its sheets in or a script having shown it; and a frame's view may
@@ -29401,7 +29589,14 @@ export class DomHost {
   private _frameReferral(
     frame: Element,
     url: string,
-  ): { referrer: string | null; policy: ReferrerPolicy } {
+  ): {
+    referrer: string | null;
+    policy: ReferrerPolicy;
+    /** Who the request says it is of (Fetch 2.2.5, a navigation's origin is
+     *  its source document's): its `Origin`, what `Sec-Fetch-Site` is
+     *  reckoned from, and what its cookies are held to. */
+    asker: Pick<FetchRequest, 'client' | 'opaqueOrigin'>;
+  } {
     const sent = this._frameNavigated.get(frame);
     this._frameNavigated.delete(frame);
     // made from the frame's own document where that is what sent it there
@@ -29420,9 +29615,19 @@ export class DomHost {
           this._originOfDocument(holder) === 'null'
             ? null
             : this._documentUrl(holder) || null,
+        origin: this._originOfDocument(holder),
         policy: this.referrerPolicyOfDocument(holder),
       };
     }
+    const origin = from
+      ? (from.origin ?? (from.url ? originOf(from.url) : 'null'))
+      : this._origin();
+    const asker =
+      origin === 'null' || !origin
+        ? { opaqueOrigin: true }
+        : origin === originOf(this.url)
+          ? {}
+          : { client: `${origin}/` };
     const source = from ? from.url : this._referrerSource(undefined);
     const own =
       sent ??
@@ -29430,8 +29635,8 @@ export class DomHost {
         ? referrerPolicyOf(frame.attribs.referrerpolicy)
         : '');
     const policy = own || (from ? from.policy : this.documentReferrerPolicy());
-    if (source === null) return { referrer: null, policy };
-    return { referrer: determineReferrer(source, url, policy), policy };
+    if (source === null) return { referrer: null, policy, asker };
+    return { referrer: determineReferrer(source, url, policy), policy, asker };
   }
   /** The address a request this document makes is referred from (Referrer
    *  Policy, 8.3): none for an opaque origin's. */
@@ -30908,6 +31113,7 @@ export class DomHost {
     if (doc === this.document) {
       return {
         url: this.referrerSourceUrl(),
+        origin: this._origin(),
         policy: this.documentReferrerPolicy(),
         policies: this.policyContainerOf(doc),
         host: this,
@@ -30918,6 +31124,7 @@ export class DomHost {
         this._originOfDocument(doc) === 'null'
           ? null
           : this._documentUrl(doc) || null,
+      origin: this._originOfDocument(doc),
       policy: this.referrerPolicyOfDocument(doc),
       policies: this.policyContainerOf(doc),
       host: this,
@@ -32595,6 +32802,7 @@ export class DomHost {
     clock: ResourceClock | null = null,
   ): Promise<FetchResponse> {
     this._checkRequest(request);
+    let gone: { request: FetchRequest; urls: string[] } | null = null;
     const preloaded = this._takePreload(request);
     if (preloaded) {
       try {
@@ -32609,13 +32817,30 @@ export class DomHost {
     // anything of it (Fetch 4.3, "HTTP fetch")
     if (this.serviceClient?.controlled && /^https?:/i.test(request.url)) {
       if (clock) clock.worker = performance.now();
-      const answered = await this.serviceClient.fetch(
+      // held to the document's policies before a worker hears of it, as at
+      // each hop after (Fetch 4.1, "main fetch", step 7)
+      request = { ...request, url: this._allowed(request, []) };
+      const went = await this.serviceClient.follow(
         this._forWorker(request),
         signal,
+        false,
+        (url) => this._allowed(request, [url]),
       );
-      if (answered) return this._fromWorker(answered, request);
+      const { response, urls } = went;
+      if (response) {
+        const answer = this._fromWorker(response, {
+          ...request,
+          url: went.request.url,
+        });
+        const from = response.url || response.corp?.url;
+        if (from && from !== went.request.url) this._allowed(request, [from]);
+        return urls.length && answer.type?.startsWith('opaque') === false
+          ? { ...answer, redirected: true }
+          : answer;
+      }
+      gone = { request: went.request, urls };
     }
-    const hops = this._hops(request);
+    const hops = this._hops(request, gone);
     let step = hops.next();
     while (!step.done) {
       const sent = performance.now();
@@ -32645,6 +32870,33 @@ export class DomHost {
     return made;
   }
 
+  /**
+   * Where a page's request goes at a hop, by way of `through` (none is the
+   * request itself), under the document's policies, which throw where they
+   * refuse it.
+   */
+  private _allowed(request: PageRequest, through: string[]): string {
+    this.cspScan();
+    const said = through[through.length - 1] ?? request.url;
+    // sent securely where the document's policies upgrade its insecure
+    // requests, at each hop (Fetch 4.1, "main fetch", step 4)
+    const url = this.csp.upgrades ? this.csp.upgrade(said) : said;
+    // held to the document's policies at each hop, and reported by the URL
+    // it was first asked for (CSP 3, 4.1.2; Fetch 4.4, step 15)
+    if (
+      !this.csp.request(
+        { url: request.url, destination: request.destination ?? '' },
+        request.element ?? null,
+        url === request.url ? [] : [url],
+      )
+    ) {
+      throw new PolicyRefusal(
+        `${url} is refused by the document's Content Security Policy.`,
+      );
+    }
+    return url;
+  }
+
   /** What no page's request may be, whichever way it is waited for. */
   private _checkRequest(request: PageRequest): void {
     try {
@@ -32666,18 +32918,29 @@ export class DomHost {
    */
   private *_hops(
     request: PageRequest,
+    /** Where the redirects the document's workers answered with have left it,
+     *  by way of `urls`, its policies asked of each. */
+    gone: { request: FetchRequest; urls: string[] } | null = null,
   ): Generator<FetchRequest, FetchResponse, FetchResponse> {
     const page = this._origin();
-    const urls: string[] = [];
+    const urls: string[] = gone ? [...gone.urls] : [];
+    const at = gone?.request ?? request;
     let hop: Hop = {
-      url: request.url,
-      method: request.method,
-      headers: request.headers,
-      body: request.body,
-      ...(request.bytes ? { bytes: request.bytes } : {}),
-      ...(request.streamedBody ? { streamedBody: true } : {}),
+      url: at.url,
+      method: at.method,
+      headers: at.headers,
+      body: at.body,
+      ...(at.bytes ? { bytes: at.bytes } : {}),
+      ...(at.streamedBody ? { streamedBody: true } : {}),
     };
-    let tainting: 'basic' | 'cors' | 'opaque' | null = null;
+    let heard = !!gone;
+    let tainting: 'basic' | 'cors' | 'opaque' | null = !urls.length
+      ? null
+      : urls.every((url) => page !== 'null' && originOf(url) === page)
+        ? 'basic'
+        : request.mode === 'no-cors'
+          ? 'opaque'
+          : 'cors';
     // the request's referrer, which each hop works out again from what the
     // one before came to, and its policy, which a redirect may change
     // (Fetch 4.1, "main fetch", step 8; 4.4, "HTTP-redirect fetch")
@@ -32686,28 +32949,21 @@ export class DomHost {
       referrerPolicyOf(request.referrerPolicy) || this.documentReferrerPolicy();
     this.cspScan();
     for (;;) {
-      // sent securely where the document's policies upgrade its insecure
-      // requests, at each hop (Fetch 4.1, "main fetch", step 4)
-      if (this.csp.upgrades) hop = { ...hop, url: this.csp.upgrade(hop.url) };
+      if (!heard) {
+        const url = this._allowed(
+          request,
+          hop.url === request.url ? [] : [hop.url],
+        );
+        if (url !== hop.url) hop = { ...hop, url };
+      }
+      heard = false;
       // an insecure URL a secure document may not ask for, at any hop
       // (Mixed Content, 4.3, "Should fetching request be blocked as mixed
-      // content?": a page's `fetch` and `XMLHttpRequest` are blockable)
+      // content?": a page's `fetch` and `XMLHttpRequest` are blockable): asked
+      // of what goes to the network, as a worker may answer one, as in Chrome
       if (this.prohibitsMixedContent() && insecureUrl(hop.url)) {
         throw new PolicyRefusal(
           `Mixed Content: The page at '${this.url}' was loaded over HTTPS, but requested an insecure resource '${hop.url}'. This request has been blocked; the content must be served over HTTPS.`,
-        );
-      }
-      // held to the document's policies at each hop, and reported by the URL
-      // it was first asked for (CSP 3, 4.1.2; Fetch 4.4, step 15)
-      if (
-        !this.csp.request(
-          { url: request.url, destination: request.destination ?? '' },
-          request.element ?? null,
-          hop.url === request.url ? [] : [hop.url],
-        )
-      ) {
-        throw new PolicyRefusal(
-          `${hop.url} is refused by the document's Content Security Policy.`,
         );
       }
       const own = page !== 'null' && originOf(hop.url) === page;
@@ -32948,8 +33204,13 @@ export class DomHost {
      *  document makes of it: each hop the network follows, stamped as it
      *  goes on to the next, and the last as it is answered. */
     clock: ResourceClock | null = null,
+    /** The client a worker on its way was told it makes, by its origin (HTML
+     *  7.4.5, the reserved environment, one for each origin in turn). */
+    made: { id: string; origin: string } | null = null,
   ): Promise<FetchResponse> {
     const keeper = this._seams.serviceWorkers;
+    const origin = originOf(request.url);
+    if (made && made.origin !== origin) made = null;
     // the registrations of the key the frame's document will have, a third
     // party's apart from its first party's
     const storageKey = this.storageKeyOfFrame(request.url);
@@ -32963,6 +33224,7 @@ export class DomHost {
       // timed from here as the worker's, and to the end of its answer
       const asked = performance.now();
       if (clock) clock.worker = asked;
+      made ??= { id: crypto.randomUUID(), origin };
       const answered = await keeper.navigation(
         {
           ...data,
@@ -32977,6 +33239,7 @@ export class DomHost {
               ? this.url
               : (request.referrer ?? ''),
           clientId: this.serviceClient?.id,
+          resultingId: made.id,
           storageKey,
         },
         signal,
@@ -33036,6 +33299,7 @@ export class DomHost {
             sandbox,
             hops + 1,
             clock,
+            made,
           );
           return landed.referred === undefined
             ? { ...landed, referred: sent.referrer }
@@ -33127,6 +33391,7 @@ export class DomHost {
         sandbox,
         hops + 1,
         clock,
+        made,
       );
     }
     if (hop) {
@@ -33151,6 +33416,10 @@ export class DomHost {
           body: new TextDecoder().decode(bytes),
         };
       }
+    }
+    if (made) {
+      const landed = fetched.url || request.url;
+      if (originOf(landed) === made.origin) keeper!.reserve(landed, made.id);
     }
     // the document is at the fragment it was asked for, which a response's
     // address drops

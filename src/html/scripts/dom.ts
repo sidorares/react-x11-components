@@ -669,6 +669,7 @@ export function installDom(
     'canvasPaints',
     'canvasDensity',
     'canvasTainted',
+    'elementDrawn',
     'drawableIn',
     'contentVisibility',
     'rememberSizes',
@@ -1330,15 +1331,25 @@ export function installDom(
     return was;
   };
   /** The other realm whose callback this one is running, a listener an
-   *  opener set on a popup's window say: the entry settings object while it
-   *  runs (Web IDL 3.11, HTML 8.1.4.4), where what it calls here resolves a
-   *  URL (`locationUrl`). */
+   *  opener set on a popup's window say, or `G` for one of its own: the
+   *  entry settings object while it runs (Web IDL 3.11, HTML 8.1.4.4),
+   *  where what it calls here resolves a URL (`locationUrl`,
+   *  `openBase`). */
   let callbackGlobal: Any = null;
   const enteredBy = (where: Any): Any => {
     const was = callbackGlobal;
-    callbackGlobal = where && foreignRealms.has(where) ? where : null;
+    callbackGlobal =
+      where === null ? G : where && foreignRealms.has(where) ? where : null;
     return was;
   };
+  /** What `window.open()` reads a URL against (HTML 7.2.2.1): the entry
+   *  document. One of this realm's own callbacks is its own, whichever
+   *  window's code made the event: a frame's button the page clicks opens
+   *  what its `onclick` says beside the frame. */
+  const openBase = (): string =>
+    callbackGlobal && callbackGlobal !== G
+      ? str(callbackGlobal.document.baseURI)
+      : str(call('windowBase', callbackGlobal === G));
   /** The window a callback is of, as `handles` takes it. */
   let callbackWindow: (fn: Any) => Any = () => null;
 
@@ -26919,6 +26930,10 @@ export function installDom(
       }
       const n = args.map(Number);
       const picture = pictureOf(this._canvas, element, where);
+      if (!elementsDrawn.has(element)) {
+        elementsDrawn.add(element);
+        call('elementDrawn', idOf(element));
+      }
       if (!n.every(Number.isFinite) || !picture.bitmap) return;
       const [kx, ky] = canvasDensity(this._canvas);
       // the part drawn, in CSS pixels from the border box's corner: that box
@@ -29725,6 +29740,8 @@ export function installDom(
     ).split(' ');
     return [Number(kx), Number(ky)];
   };
+  /** The elements a script has drawn into the canvas they are in. */
+  const elementsDrawn = new WeakSet<Any>();
   /** The picture a script may draw of an element into a canvas, or the
    *  error it is told. */
   const pictureOf = (
@@ -29783,7 +29800,18 @@ export function installDom(
       const element = wrap(one[0]);
       if (!element) continue;
       if (one.length === 1) {
+        // one gone from its canvas changes what the canvas draws, and is no
+        // changed element itself
+        const was = elementPictures.get(element)?.canvas;
         elementPictures.delete(element);
+        if (
+          was?.isConnected &&
+          str(call('attr', idOf(was), 'content')).toLowerCase() ===
+            'drawable' &&
+          !changed.has(was)
+        ) {
+          changed.set(was, []);
+        }
         continue;
       }
       const canvas = wrap(one[1]);
@@ -40957,11 +40985,13 @@ export function installDom(
           "Failed to execute 'createContextualFragment' on 'Range': 1 argument required, but only 0 present.",
         );
       }
-      html = trustedString(
-        html,
-        'TrustedHTML',
-        'Range createContextualFragment',
-      );
+      if (!pastedMarkup || html !== pastedMarkup) {
+        html = trustedString(
+          html,
+          'TrustedHTML',
+          'Range createContextualFragment',
+        );
+      }
       const start = this.startContainer;
       let context = start;
       while (context && !(context instanceof Element)) {
@@ -43297,11 +43327,21 @@ export function installDom(
    *  element, and the documents' stacks are kept apart by each element's
    *  document (`fullscreenOf`). */
   const fullscreenStack: Any[] = [];
+  /** The document each of them went fullscreen in, which one moved into
+   *  another is no longer in. */
+  const fullscreenIn = new WeakMap<Any, Any>();
   /** The frame elements that went fullscreen for a request in the document
    *  they hold, and not for one of their own: their iframe fullscreen flag
    *  (Fullscreen 2), which "collect documents to unfullscreen" goes up
    *  through. */
   const fullscreenForFrame = new WeakSet<Any>();
+  /** The elements last made fullscreen with `keyboardLock: 'browser'`, and
+   *  the frames around them: a tap of Escape is the page's there, and one
+   *  held for `ESCAPE_HOLD_MS` leaves it, as Chromium has it. */
+  const fullscreenLocked = new WeakSet<Any>();
+  const ESCAPE_HOLD_MS = 1500;
+  /** When the Escape that is down went down. */
+  let escapeDownAt = 0;
   /** A document's frame element, where the page's realm holds it. */
   const fullscreenContainer = (doc: Any): Any =>
     doc === document ? null : wrap(Number(call('frameElement', doc._id)));
@@ -43373,10 +43413,13 @@ export function installDom(
   const fullscreenGone = (): void => {
     // each document's fullscreen element, before what went is taken out
     const tops = new Map<Any, Any>();
-    for (const el of fullscreenStack) tops.set(el.ownerDocument, el);
+    // moved into another document it is taken out of its own all the same
+    // (WPT's fullscreen/model/move-to-iframe)
+    const gone = (el: Any): boolean =>
+      !el.isConnected || el.ownerDocument !== fullscreenIn.get(el);
+    for (const el of fullscreenStack) tops.set(fullscreenIn.get(el), el);
     for (let i = fullscreenStack.length - 1; i >= 0; i -= 1) {
-      const el = fullscreenStack[i];
-      if (!el.isConnected) fullscreenStack.splice(i, 1);
+      if (gone(fullscreenStack[i])) fullscreenStack.splice(i, 1);
     }
     if (!fullscreenStack.length) afterFullscreenOp = null;
     // the fullscreen element taken out exits its document's fullscreen:
@@ -43384,7 +43427,7 @@ export function installDom(
     // fullscreen" has it, and its event told there, at the document since
     // the element is gone (Fullscreen 2, the removing steps)
     for (const [doc, top] of tops) {
-      if (top.isConnected) continue;
+      if (!gone(top)) continue;
       atFullscreenFrame(() => {
         for (let i = fullscreenStack.length - 1; i >= 0; i -= 1) {
           const el = fullscreenStack[i];
@@ -43418,13 +43461,20 @@ export function installDom(
     // one's make is told at the next: a request's promise settles before its
     // event, so a page that awaits the request and then listens hears it,
     // as Blink tells it
-    for (const [type, el, doc] of fullscreenEvents.splice(0)) {
+    // and after those of a document above that another realm runs, whose
+    // updates are its own: a document hears before the ones in its frames
+    const waits =
+      fullscreenEvents.length > 0 && call('fullscreenPendingAbove') === true;
+    if (waits) wantFrame();
+    for (const [type, el, doc] of waits ? [] : fullscreenEvents.splice(0)) {
       // a document no longer fully active runs no rendering update, so its
       // list of pending events is never fired (Fullscreen 2)
       if (!documentFullyActive(doc)) continue;
       const ev = new Event(type, { bubbles: true, composed: true });
       ev.isTrusted = true;
-      dispatch(el.isConnected && el.ownerDocument === doc ? el : doc, ev);
+      // a callback's microtasks run as it returns, the event still the
+      // window's (WPT's element-request-fullscreen reads `event` there)
+      dispatchTask(el.isConnected && el.ownerDocument === doc ? el : doc, ev);
     }
     for (const task of fullscreenTasks.splice(0)) {
       try {
@@ -43433,6 +43483,111 @@ export function installDom(
         report(error);
       }
     }
+  };
+  /** The element and each frame up from it made fullscreen, the outermost
+   *  first, so a document's event is told before the one of the document it
+   *  holds; one already its document's fullscreen element is told nothing of
+   *  it again (Fullscreen 2, step 9's fullscreenElements). `held` says it is
+   *  a frame, for an element of the document another realm runs in it. */
+  const enterFullscreen = (el: Any, held: boolean, locked: boolean): void => {
+    const chain = [el];
+    for (let depth = 0; depth < 64; depth++) {
+      const frame = fullscreenContainer(chain[chain.length - 1].ownerDocument);
+      if (!frame) break;
+      chain.push(frame);
+    }
+    // and up from this realm's own document, in the realm that holds its
+    // frame, whose window hears first (`__frameFullscreen`)
+    if (chain[chain.length - 1].ownerDocument === document) {
+      call('fullscreenAbove', true, locked);
+    }
+    for (const at of chain.reverse()) {
+      const doc = at.ownerDocument;
+      // asked again of one that is fullscreen, it is the last request's
+      if (locked) fullscreenLocked.add(at);
+      else fullscreenLocked.delete(at);
+      if (fullscreenOf(doc) === at) continue;
+      call('fullscreen', at._id, true);
+      const was = fullscreenStack.indexOf(at);
+      if (was >= 0) fullscreenStack.splice(was, 1);
+      fullscreenStack.push(at);
+      fullscreenIn.set(at, doc);
+      if (at === el && !held) fullscreenForFrame.delete(at);
+      else fullscreenForFrame.add(at);
+      afterFullscreenOp = fullscreenGone;
+      fullscreenEvents.push(['fullscreenchange', at, doc]);
+    }
+  };
+  /** A document's fullscreen element out of it, at a rendering update
+   *  (Fullscreen 2, "exit fullscreen"). */
+  const leaveFullscreen = (doc: Any): void => {
+    // up through the frames that went fullscreen for it alone, and
+    // all of the top-level document's fullscreen where that is
+    // reached and simple (Fullscreen 2, "exit fullscreen")
+    let from = doc;
+    let resize = false;
+    const docs = collectToUnfullscreen(doc);
+    const top = docs[docs.length - 1];
+    // a document in a frame another realm holds goes on up there, whose
+    // windows hear first (`__frameFullscreen`)
+    const above =
+      top === document &&
+      simpleFullscreen(top) &&
+      call('fullscreenAbove', false) === true;
+    if (!above && !fullscreenContainer(top) && simpleFullscreen(top)) {
+      from = top;
+      resize = true;
+    }
+    const exitDocs = collectToUnfullscreen(from);
+    // the documents below it with a fullscreen element exit all of
+    // it
+    const below = new Set<Any>();
+    for (const el of fullscreenStack) {
+      const d = el.ownerDocument;
+      for (let at = d, depth = 0; at && depth < 64; depth++) {
+        const frame = fullscreenContainer(at);
+        if (!frame) break;
+        at = frame.ownerDocument;
+        if (at === from) {
+          below.add(d);
+          break;
+        }
+      }
+    }
+    for (const exitDoc of exitDocs) {
+      const el = fullscreenOf(exitDoc);
+      if (!el) continue;
+      fullscreenEvents.push(['fullscreenchange', el, exitDoc]);
+      if (!resize) unfullscreen(el);
+      else
+        for (const any of fullscreenStack.slice())
+          if (any.ownerDocument === exitDoc) unfullscreen(any);
+    }
+    for (const d of below) {
+      const el = fullscreenOf(d);
+      if (!el) continue;
+      fullscreenEvents.push(['fullscreenchange', el, d]);
+      for (const any of fullscreenStack.slice())
+        if (any.ownerDocument === d) unfullscreen(any);
+    }
+    if (resize) call('fullscreenBelow', from._id);
+    if (!fullscreenStack.length) afterFullscreenOp = null;
+  };
+  /** All of a document's fullscreen left at the next update ("fully exit
+   *  fullscreen"), which is Escape's, `held` long enough or not: false where
+   *  it has none, or a lock keeps the key for the page. */
+  const fullyLeaveFullscreen = (doc: Any, held: boolean): boolean => {
+    const shown = fullscreenOf(doc);
+    if (!shown || (fullscreenLocked.has(shown) && !held)) return false;
+    atFullscreenFrame(() => {
+      const top = fullscreenOf(doc);
+      if (!top) return;
+      for (const el of fullscreenStack.slice()) {
+        if (el !== top && el.ownerDocument === doc) unfullscreen(el);
+      }
+      leaveFullscreen(doc);
+    });
+    return true;
   };
   /** The fullscreen element ready check's half that is the element's own
    *  (Fullscreen 2, 4): an HTML element, an `<svg>` or a `<math>`, in the
@@ -43482,6 +43637,15 @@ export function installDom(
           );
         }
       }
+      const lock = options?.keyboardLock;
+      if (lock !== undefined && !['none', 'browser'].includes(str(lock))) {
+        return Promise.reject(
+          new TypeError(
+            `Failed to execute 'requestFullscreen' on 'Element': Failed to read the 'keyboardLock' property from 'FullscreenOptions': The provided value '${str(lock)}' is not a valid enum value of type FullscreenKeyboardLock.`,
+          ),
+        );
+      }
+      const locked = lock !== undefined && str(lock) === 'browser';
       const pending = el.ownerDocument;
       return new Promise<void>((resolve, reject) => {
         let error =
@@ -43510,30 +43674,7 @@ export function installDom(
             reject(new TypeError('Fullscreen request denied.'));
             return;
           }
-          // the element and each frame up from it, the outermost first, so
-          // a document's event is told before the one of the document it
-          // holds; one already its document's fullscreen element is told
-          // nothing of it again (Fullscreen 2, step 9's fullscreenElements)
-          const chain = [el];
-          for (let depth = 0; depth < 64; depth++) {
-            const frame = fullscreenContainer(
-              chain[chain.length - 1].ownerDocument,
-            );
-            if (!frame) break;
-            chain.push(frame);
-          }
-          for (const at of chain.reverse()) {
-            const doc = at.ownerDocument;
-            if (fullscreenOf(doc) === at) continue;
-            call('fullscreen', at._id, true);
-            const was = fullscreenStack.indexOf(at);
-            if (was >= 0) fullscreenStack.splice(was, 1);
-            fullscreenStack.push(at);
-            if (at === el) fullscreenForFrame.delete(at);
-            else fullscreenForFrame.add(at);
-            afterFullscreenOp = fullscreenGone;
-            fullscreenEvents.push(['fullscreenchange', at, doc]);
-          }
+          enterFullscreen(el, false, locked);
           resolve(undefined);
         });
       });
@@ -43603,50 +43744,7 @@ export function installDom(
               resolve(undefined);
               return;
             }
-            // up through the frames that went fullscreen for it alone, and
-            // all of the top-level document's fullscreen where that is
-            // reached and simple (Fullscreen 2, "exit fullscreen")
-            let from = doc;
-            let resize = false;
-            const docs = collectToUnfullscreen(doc);
-            const top = docs[docs.length - 1];
-            if (!fullscreenContainer(top) && simpleFullscreen(top)) {
-              from = top;
-              resize = true;
-            }
-            const exitDocs = collectToUnfullscreen(from);
-            // the documents below it with a fullscreen element exit all of
-            // it
-            const below = new Set<Any>();
-            for (const el of fullscreenStack) {
-              const d = el.ownerDocument;
-              for (let at = d, depth = 0; at && depth < 64; depth++) {
-                const frame = fullscreenContainer(at);
-                if (!frame) break;
-                at = frame.ownerDocument;
-                if (at === from) {
-                  below.add(d);
-                  break;
-                }
-              }
-            }
-            for (const exitDoc of exitDocs) {
-              const el = fullscreenOf(exitDoc);
-              if (!el) continue;
-              fullscreenEvents.push(['fullscreenchange', el, exitDoc]);
-              if (!resize) unfullscreen(el);
-              else
-                for (const any of fullscreenStack.slice())
-                  if (any.ownerDocument === exitDoc) unfullscreen(any);
-            }
-            for (const d of below) {
-              const el = fullscreenOf(d);
-              if (!el) continue;
-              fullscreenEvents.push(['fullscreenchange', el, d]);
-              for (const any of fullscreenStack.slice())
-                if (any.ownerDocument === d) unfullscreen(any);
-            }
-            if (!fullscreenStack.length) afterFullscreenOp = null;
+            leaveFullscreen(doc);
             resolve(undefined);
           });
         });
@@ -45074,7 +45172,7 @@ export function installDom(
     const raw = str(value);
     let url = '';
     try {
-      const entry = callbackGlobal?.document;
+      const entry = callbackGlobal === G ? null : callbackGlobal?.document;
       url = entry
         ? new URL(raw, str(entry.baseURI)).href
         : String(call('resolve', raw, 0, true, true));
@@ -49993,6 +50091,9 @@ export function installDom(
   /** `performance`'s marks and measures, and what observes them. */
   const entries: Any[] = [];
   const observers = new Set<Any>();
+  /** The document's navigation (Performance Timeline 2, `navigationId`): a
+   *  new one each time it is shown again from the back-forward cache. */
+  let navigationId = 1 + Math.floor(Math.random() * 9999);
   const noteEntry = (entry: Any): Any => {
     entries.push(entry);
     queueEntry(entry);
@@ -50028,6 +50129,7 @@ export function installDom(
     queue: queueEntry,
     now: () => now(),
     clone: (value: Any) => structuredCopy(value, new Map()),
+    navigationId: () => (workerGlobal ? 0 : navigationId),
     inWindow: () => !workerGlobal,
     timing: (name: string) => Number(legacyTiming()[name] ?? 0),
     entries: () => entries,
@@ -50042,6 +50144,16 @@ export function installDom(
   /** Performance Timeline 2's `PerformanceObserverEntryList` (5.3): what
    *  an observer's callback is handed, its entries by their start times. */
   const ENTRY_LIST = Symbol('entry list');
+  const entryArguments = (self: Any, name: string, count: number): void => {
+    if (count > 0) return;
+    const of =
+      self instanceof PerformanceObserverEntryList
+        ? 'PerformanceObserverEntryList'
+        : 'Performance';
+    throw new TypeError(
+      `Failed to execute '${name}' on '${of}': 1 argument required, but only 0 present.`,
+    );
+  };
   class PerformanceObserverEntryList {
     _list: Any[];
     constructor(token?: Any, list: Any[] = []) {
@@ -50053,9 +50165,11 @@ export function installDom(
       return this._list.slice();
     }
     getEntriesByType(type: Any): Any[] {
+      entryArguments(this, 'getEntriesByType', arguments.length);
       return this._list.filter((e) => e.entryType === str(type));
     }
-    getEntriesByName(name: Any, type?: Any): Any[] {
+    getEntriesByName(name: Any, type: Any = undefined): Any[] {
+      entryArguments(this, 'getEntriesByName', arguments.length);
       return this._list.filter(
         (e) =>
           e.name === str(name) &&
@@ -50073,6 +50187,7 @@ export function installDom(
     Symbol.toStringTag,
     { value: 'PerformanceObserverEntryList', configurable: true },
   );
+  Object.defineProperty(PerformanceObserverEntryList, 'length', { value: 0 });
   const entryList = (unsorted: Any[]): Any =>
     new PerformanceObserverEntryList(ENTRY_LIST, byStartTime(unsorted));
   /** Navigation Timing 2's type for how a document came to be shown: a
@@ -50172,6 +50287,7 @@ export function installDom(
     let entry = navigationTimings.get(doc);
     if (!entry) {
       entry = Object.assign(new PerformanceNavigationTiming(TOKEN), {
+        ...resourceTiming.internals.numbered(),
         name: url,
         entryType: 'navigation',
         startTime: 0,
@@ -50432,6 +50548,11 @@ export function installDom(
       }
     }
   }
+  for (const name of ['observe', 'disconnect', 'takeRecords']) {
+    Object.defineProperty(PerformanceObserver.prototype, name, {
+      enumerable: true,
+    });
+  }
 
   /**
    * Event Timing 1. A user's event of a kind it times (`TIMED_EVENTS`) is
@@ -50444,7 +50565,9 @@ export function installDom(
    * `first-input` entry whatever it took. An event's interaction (4.4): a
    * key's down, press and up share one, as a pointer's down, up and the
    * click after do; a pointerdown is told only once its pointerup or its
-   * cancel says which, and a pointerup no down was held for has none.
+   * cancel says which, and a pointerup no down was held for has none. One
+   * that brings up a menu is told as the menu comes, since the menu may take
+   * the pointerup.
    */
   const eventCounts = new Map<string, number>(
     [...TIMED_EVENTS].map((type) => [type, 0]),
@@ -50538,6 +50661,9 @@ export function installDom(
   const pointersDown = new Map<number, EventTimed>();
   /** The interaction a click goes with: its pointerup's, until it comes. */
   let clickInteraction = 0;
+  /** The interaction of the press that brought up a menu, for its pointerup
+   *  where one comes. */
+  let menuInteraction = 0;
   let firstInputTold = false;
   const eventBuffer: Any[] = [];
   const timedDispatch = (target: Any, event: Any): boolean => {
@@ -50591,15 +50717,24 @@ export function installDom(
         return;
       }
       case 'pointerdown':
-        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        menuInteraction = 0;
         timed.held = true;
         // a pointerdown no pointerup came for is no interaction
         releasePointer(timed.pointerId, 0);
         pointersDown.set(timed.pointerId, timed);
         return;
+      case 'contextmenu':
+        if (!pointersDown.has(timed.pointerId)) return;
+        menuInteraction = newInteraction();
+        releasePointer(timed.pointerId, menuInteraction);
+        return;
       case 'pointerup': {
         const down = pointersDown.get(timed.pointerId);
-        if (!down) return;
+        if (!down) {
+          timed.interactionId = menuInteraction;
+          menuInteraction = 0;
+          return;
+        }
         const id = newInteraction();
         timed.interactionId = clickInteraction = id;
         releasePointer(timed.pointerId, id);
@@ -50615,15 +50750,18 @@ export function installDom(
         return;
     }
   };
-  /** A held pointerdown learns its interaction, and is told where its
-   *  rendering update has come. */
+  /** The presses let go of whose rendering update had come, told at the
+   *  next with what let them go: told there and then, a press's entry came
+   *  before the `click` its release makes. */
+  let pointersReleased: EventTimed[] = [];
+  /** A held pointerdown learns its interaction. */
   const releasePointer = (pointerId: number, id: number): void => {
     const down = pointersDown.get(pointerId);
     if (!down) return;
     pointersDown.delete(pointerId);
     down.interactionId = id;
     down.held = false;
-    if (down.paintTime) tellEventTiming(down);
+    if (down.paintTime) pointersReleased.push(down);
   };
   /** At a rendering update: each event timed since the last ends here. */
   const finishEventTimings = (): void => {
@@ -50631,6 +50769,9 @@ export function installDom(
     const at = now();
     const timed = eventsTimed;
     eventsTimed = [];
+    const released = pointersReleased;
+    pointersReleased = [];
+    for (const one of released) tellEventTiming(one);
     for (const one of timed) {
       one.paintTime = at;
       one.duration = Math.max(0, Math.round((at - one.startTime) / 8) * 8);
@@ -66616,6 +66757,7 @@ export function installDom(
    *  (HTML 7.4.6.3, "reactivate a document"): `pageshow` with `persisted`
    *  true and the visibility visible, the document before its frames. */
   const showTree = (doc: Any, target: Any): void => {
+    if (doc === document) navigationId += 1;
     for (const [d, at] of documentTree(doc, target)) {
       if (d._unloaded) continue;
       // a navigation from it later asks it again
@@ -69774,7 +69916,7 @@ export function installDom(
     host: Any,
     inputType: string,
     data: string | null,
-    pasted: { text: string; transfer: Any } | null = null,
+    pasted: { text: string; html: string; transfer: Any } | null = null,
     asked = true,
   ): void => {
     const range = editRange(host);
@@ -69815,7 +69957,7 @@ export function installDom(
     host: Any,
     inputType: string,
     data: string | null,
-    pasted: { text: string; transfer: Any } | null,
+    pasted: { text: string; html: string; transfer: Any } | null,
     range: Any,
   ): boolean => {
     // a key's edit is the command's in a rich host, which carries what
@@ -69829,6 +69971,16 @@ export function installDom(
     const back =
       inputType === 'deleteContentBackward' ||
       inputType === 'deleteWordBackward';
+    // markup goes in as the `insertHTML` command puts it in
+    if (pasted?.html) {
+      pastedMarkup = pasted.html;
+      try {
+        runEditing('inserthtml', pasted.html);
+      } finally {
+        pastedMarkup = '';
+      }
+      return true;
+    }
     const keeps = keepsLines(host);
     if (inputType.startsWith('delete')) {
       if (range.collapsed) {
@@ -70421,10 +70573,17 @@ export function installDom(
         );
       }
     }
+    runEditing(KEY_COMMANDS[inputType], data ?? '');
+  };
+  /** The markup a paste is putting in, which the user agent sanitized: the
+   *  page's Trusted Types vet its own scripts' markup, not the user's. */
+  let pastedMarkup = '';
+  /** A command run for the user, inside an edit already told and recorded. */
+  const runEditing = (name: string, value: string): void => {
     editStylesAt = -1;
     commandsRunning += 1;
     try {
-      EDITING().execCommand(KEY_COMMANDS[inputType], data ?? '', true);
+      EDITING().execCommand(name, value, true);
     } finally {
       commandsRunning -= 1;
     }
@@ -70885,19 +71044,73 @@ export function installDom(
     );
   };
 
+  /** The inline elements a selection inside one is copied with, and the
+   *  lists, tables and headings that make what it holds what it is. */
+  const COPIED_AROUND = new Set(
+    'a,abbr,b,bdi,bdo,big,cite,code,del,dfn,em,font,h1,h2,h3,h4,h5,h6,i,ins,kbd,mark,ol,pre,q,s,samp,small,span,strike,strong,sub,sup,table,tbody,td,tfoot,th,thead,tr,tt,u,ul,var'.split(
+      ',',
+    ),
+  );
+  /** What is selected in the document as markup: what the range holds, in
+   *  the elements around it that say what it is, its links and images whole
+   *  URLs, since it may be pasted into another page. '' for a field's. */
+  const selectedHtmlIn = (at: Any): string => {
+    const own = at?.localName === 'textarea' || at?.localName === 'input';
+    const range = editSelection._range;
+    if (own || !range || range.collapsed) return '';
+    let made: Any = range.cloneContents();
+    let around = range.commonAncestorContainer;
+    if (around.nodeType !== 1) around = around.parentNode;
+    // a table's part or a list's item is one only in its table or its list
+    for (; around?.nodeType === 1; around = around.parentNode) {
+      if (!COPIED_AROUND.has(around.localName)) break;
+      const shell = around.cloneNode(false);
+      shell.append(made);
+      made = shell;
+    }
+    const box = editDocument.createElement('div');
+    box.append(made);
+    for (const el of box.querySelectorAll('script')) el.remove();
+    for (const name of ['href', 'src']) {
+      for (const el of box.querySelectorAll(`[${name}]`)) {
+        const value = el.getAttribute(name);
+        // a fragment of this page is one of no other
+        if (value && !value.startsWith('#') && el[name]) {
+          el.setAttribute(name, str(el[name]));
+        }
+      }
+    }
+    return box.innerHTML;
+  };
+  /** The user agent's own copy of what is selected (Clipboard API 5.3.1):
+   *  its text, and its markup beside it: whether it had any. */
+  const writeSelected = (at: Any): boolean => {
+    const text = selectedTextIn(at);
+    const html = selectedHtmlIn(at);
+    if (!text && !html) return false;
+    CLIP.write([
+      { t: 'text/plain', s: text },
+      ...(html ? [{ t: 'text/html', s: html }] : []),
+    ]);
+    return !!html;
+  };
+
   /** A paste no listener cancelled: into the field that has the focus, or
-   *  at the selection of the host it is in. Text alone, and the structure of
-   *  `text/html` is a listener's to use (5.3.1). */
+   *  at the selection of the host it is in, as the markup on the clipboard
+   *  where there is some and the host is a rich one (5.3.1). */
   const pasteInto = (
     at: Any,
     entries: Any[],
     inputType = 'insertFromPaste',
   ): void => {
     let text = '';
+    let html = '';
     for (const held of entries) {
-      if (held.kind === 'text' && held.type === 'text/plain') text = held.data;
+      if (held.kind !== 'text') continue;
+      if (held.type === 'text/plain') text = held.data;
+      else if (held.type === 'text/html') html = held.data;
     }
-    if (!text) return;
+    if (!text && !html) return;
     const field = editableField(at);
     if (field) {
       let value = text;
@@ -70916,8 +71129,11 @@ export function installDom(
     }
     const host = editingHostOf(at);
     if (host) {
+      const rich = html && !plainHost() ? pastedHtml(html) : '';
+      if (!text && !rich) return;
       edit(host, inputType, null, {
         text,
+        html: rich,
         transfer: TRANSFER.made('read-only', entries),
       });
     }
@@ -70934,7 +71150,7 @@ export function installDom(
     if (!field && (!host || (editRange(host)?.collapsed ?? true))) {
       return false;
     }
-    CLIP.write([{ t: 'text/plain', s: selectedTextIn(at) }]);
+    writeSelected(at);
     if (field) editField(field, 'deleteByCut', null);
     else edit(host, 'deleteByCut', null);
     return true;
@@ -70989,17 +71205,18 @@ export function installDom(
       return false;
     }
     if (own) {
-      const text = selectedTextIn(at);
-      if (text) CLIP.write([{ t: 'text/plain', s: text }]);
+      writeSelected(at);
       return false;
     }
     // core's own copy, and its cut from a field, put what is selected on
     // core's clipboard, and a paste reads the host's where it has one
     // (`offered`): what is selected goes there too, or a copy and a paste
     // in the page moved nothing
+    // and with its markup, which core's, of the text alone and on the same
+    // clipboard, would write over
     if (hasClipboard()) {
-      const text = selectedTextIn(at);
-      if (text) CLIP.write([{ t: 'text/plain', s: text }]);
+      const wrote = writeSelected(at);
+      if (type === 'copy' && wrote) return false;
     }
     return true;
   };
@@ -71099,6 +71316,11 @@ export function installDom(
     return true;
   };
 
+  /** Clipboard markup parsed by the user agent, which no page's Trusted Types
+   *  have a say in. */
+  const clipboardDocument = (html: string): Any =>
+    wrap(Number(call('parseDocument', html)));
+
   /** Markup with what would run, or load, taken out: what a page reads of
    *  `text/html` off the clipboard, which any application may have put
    *  there (7.2.3.1). A second pass takes what the first turned into
@@ -71106,7 +71328,7 @@ export function installDom(
   const sanitizedHtml = (html: string): string => {
     let out = html;
     for (let pass = 0; pass < 3; pass += 1) {
-      const parsed = new DOMParser().parseFromString(out, 'text/html');
+      const parsed = clipboardDocument(out);
       for (const el of parsed.querySelectorAll(
         'script,iframe,object,embed,link,meta,base,noscript,xmp,noembed,noframes,plaintext,template,math,svg',
       )) {
@@ -71116,7 +71338,12 @@ export function installDom(
         for (const name of el.getAttributeNames()) {
           if (
             /^on/i.test(name) ||
-            /^\s*(?:javascript|data|vbscript):/i.test(el.getAttribute(name))
+            // a URL's parser drops tabs and line breaks, and what is no
+            // character before it
+            /^(?:javascript|data|vbscript):/i.test(
+              // eslint-disable-next-line no-control-regex
+              el.getAttribute(name).replace(/[\0- ]+/g, ''),
+            )
           ) {
             el.removeAttribute(name);
           }
@@ -71127,6 +71354,20 @@ export function installDom(
       out = next;
     }
     return out;
+  };
+
+  /** Markup off the clipboard as a paste puts it in: sanitized, without the
+   *  comments an application marks its fragment with. */
+  const pastedHtml = (html: string): string => {
+    const box = clipboardDocument(sanitizedHtml(html)).body;
+    const comments = box.ownerDocument.createNodeIterator(box, 128);
+    const found: Any[] = [];
+    for (let at = comments.nextNode(); at; at = comments.nextNode()) {
+      found.push(at);
+    }
+    for (const at of found) at.remove();
+    for (const el of box.querySelectorAll('style,title')) el.remove();
+    return box.innerHTML.trim();
   };
 
   /** What a key not cancelled does in an editing host: the edit it is, if
@@ -72589,6 +72830,11 @@ export function installDom(
       enumerable: true,
       configurable: true,
     });
+    // every attribute of an interface is enumerable (Web IDL 3.7.6)
+    for (const name of Object.getOwnPropertyNames(Kind.prototype)) {
+      if (name === 'constructor') continue;
+      Object.defineProperty(Kind.prototype, name, { enumerable: true });
+    }
   }
 
   const classes: Record<string, Any> = {
@@ -73844,7 +74090,7 @@ export function installDom(
   // drifting from the monotonic one, and came to a millisecond or so
   // before the host's: a source stamped as a packet came was read as after
   // the `performance.now()` the page read straight after asking for it.
-  const timeOrigin = Number(bridge('timeOrigin'));
+  let timeOrigin = Number(bridge('timeOrigin'));
   /** How the page's document came to be shown, for its navigation entry. */
   const pageArrival = (): string | null =>
     pageSession.session.arrived?.type ?? null;
@@ -73975,12 +74221,18 @@ export function installDom(
   /** `performance`, the one `Performance` there is, and its members. */
   const performanceMembers = {
     now,
-    timeOrigin,
+    get timeOrigin() {
+      return timeOrigin;
+    },
     getEntries: () => pageEntries(),
-    getEntriesByType: (type: Any) =>
-      entryList(pageEntries()).getEntriesByType(type),
-    getEntriesByName: (name: Any, type?: Any) =>
-      entryList(pageEntries()).getEntriesByName(name, type),
+    getEntriesByType(type: Any) {
+      entryArguments(this, 'getEntriesByType', arguments.length);
+      return entryList(pageEntries()).getEntriesByType(type);
+    },
+    getEntriesByName(name: Any, type: Any = undefined) {
+      entryArguments(this, 'getEntriesByName', arguments.length);
+      return entryList(pageEntries()).getEntriesByName(name, type);
+    },
     // the legacy timing, where a page reads how long it took to load
     get timing() {
       return timingObject;
@@ -74010,13 +74262,37 @@ export function installDom(
           };
     },
   };
-  define(
-    'performance',
-    Object.defineProperties(
-      resourceTiming.internals.makePerformance(),
-      Object.getOwnPropertyDescriptors(performanceMembers),
-    ),
-  );
+  // on the interface, where a page patches them for every `performance` and
+  // looks for them, each checking what it is called on
+  const { Performance: PerformanceClass } = resourceTiming.interfaces as Any;
+  for (const [name, d] of Object.entries(
+    Object.getOwnPropertyDescriptors(performanceMembers) as Record<
+      string,
+      PropertyDescriptor
+    >,
+  )) {
+    const checked = (fn: Any, as: string, length: number): Any => {
+      const member = {
+        [as](this: Any): Any {
+          if (!(this instanceof PerformanceClass)) {
+            throw new TypeError('Illegal invocation');
+          }
+          return fn.apply(this, arguments);
+        },
+      }[as];
+      Object.defineProperty(member, 'length', { value: length });
+      Object.defineProperty(member, 'name', { value: as });
+      return member;
+    };
+    Object.defineProperty(PerformanceClass.prototype, name, {
+      ...(d.get
+        ? { get: checked(d.get, `get ${name}`, 0), set: undefined }
+        : { value: checked(d.value, name, d.value.length), writable: true }),
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  define('performance', resourceTiming.internals.makePerformance());
   const screenObject = {
     get width() {
       return viewport().width;
@@ -77496,6 +77772,8 @@ export function installDom(
     parserConstructing = null;
     if (!pending) return 0;
     const queue = reactionStack.pop()!;
+    let made = 0;
+    let put = 0;
     try {
       reactionStack.push(queue);
       let el: Any;
@@ -77518,10 +77796,8 @@ export function installDom(
                 pending.doc,
               );
         const id = nodeStateOf(el)?.id ?? 0;
-        // where its constructor put it somewhere, the parser's insertion
-        // takes it from there first, as an insert does (DOM 4.2.3). A callback
-        // for its attributes may put it somewhere too, where it stays
-        if (call('parent', id)) call('remove', id);
+        made = id;
+        put = Number(call('parent', id)) || 0;
         for (const [key, value] of pending.attrs) {
           try {
             el._setAttr(key, value);
@@ -77530,10 +77806,22 @@ export function installDom(
             call('setAttr', id, key, value);
           }
         }
-        return id;
       } finally {
         invokeReactions(reactionStack.pop()!);
       }
+      // where its constructor put it somewhere, its attributes came to it
+      // there, its collections and observers with them, and the parser's
+      // insertion takes it from there as an insert does (DOM 4.2.3). A
+      // callback for its attributes may put it somewhere too, where it stays
+      if (put && Number(call('parent', made)) === put) {
+        reactionStack.push([]);
+        try {
+          call('remove', made);
+        } finally {
+          invokeReactions(reactionStack.pop()!);
+        }
+      }
+      return made;
     } finally {
       const held = (markupInsertionHeld.get(pending.doc) ?? 1) - 1;
       if (held > 0) markupInsertionHeld.set(pending.doc, held);
@@ -77948,6 +78236,41 @@ export function installDom(
   // whether something here has the finger captured, and a page's asking to
   // capture it where it is not (`DomHost._fingerMoves`)
   entry('__fingerCaptured', () => POINTERS.captured());
+  // a document another realm runs in a frame of this one's went fullscreen
+  // for an element of its own, and the frame with it, or left it
+  entry('__frameFullscreen', () => {
+    const [id, on, locked] = input();
+    const frame = wrap(Number(id));
+    if (!frame) return;
+    if (on) enterFullscreen(frame, true, !!locked);
+    else if (
+      fullscreenForFrame.has(frame) &&
+      fullscreenOf(frame.ownerDocument) === frame
+    ) {
+      leaveFullscreen(frame.ownerDocument);
+    }
+    wantFrame();
+  });
+  // whether documents here have still to hear of a fullscreen change
+  entry('__fullscreenPending', () => fullscreenEvents.length > 0);
+  // the top-level document left fullscreen, and every one in it with it
+  entry('__leaveFullscreen', () => {
+    const docs = new Set(fullscreenStack.map((el) => fullscreenIn.get(el)));
+    for (const doc of docs) {
+      const el = fullscreenOf(doc);
+      if (!el) continue;
+      fullscreenEvents.push(['fullscreenchange', el, doc]);
+      for (const any of fullscreenStack.slice()) {
+        if (fullscreenIn.get(any) === doc) unfullscreen(any);
+      }
+    }
+    if (!fullscreenStack.length) afterFullscreenOp = null;
+    wantFrame();
+  });
+  // Escape, typed in any document of the page
+  entry('__fullyLeaveFullscreen', () =>
+    fullyLeaveFullscreen(document, !!input()[0]),
+  );
   entry('__fingerFree', () => {
     POINTERS.free();
     return true;
@@ -78151,6 +78474,14 @@ export function installDom(
           trusted(new KeyboardEvent(e.type, { ...at, keyCode })),
         );
         if (e.type === 'keyup') return go;
+        // Escape leaves the page's fullscreen, whatever the page did with it,
+        // and closes nothing else (HTML 6.10.1, "process close watchers")
+        if (key === 'Escape') {
+          const at = now();
+          if (!e.repeat) escapeDownAt = at;
+          const held = !!e.repeat && at - escapeDownAt >= ESCAPE_HOLD_MS;
+          if (call('fullscreenEscape', held) === true) return go;
+        }
         // Escape the page let be is a close request, at the close watchers
         // of the window it was typed in (HTML 6.10.1)
         if (go && key === 'Escape') {
@@ -78650,7 +78981,7 @@ export function installDom(
     const at = Number(bridge('timeOrigin')) + threadNow;
     const origin = typeof born === 'number' && born <= at ? born : at;
     clockFrom = threadNow - (at - origin);
-    (G as Any).performance.timeOrigin = origin;
+    timeOrigin = origin;
     // a worker's navigator has no container of the page's
     delete Object.getPrototypeOf(navigator).serviceWorker;
     // and a service worker starts no workers of its own (`Worker` is
@@ -78705,14 +79036,16 @@ export function installDom(
     // alone (`[Exposed=Window] partial interface Performance`)
     const performanceProto = (G as Any).Performance?.prototype;
     if (performanceProto) {
-      for (const name of ['eventCounts', 'interactionCount']) {
+      // nor the legacy timing and navigation (Navigation Timing 2, A,
+      // `[Exposed=Window]`)
+      for (const name of [
+        'eventCounts',
+        'interactionCount',
+        'timing',
+        'navigation',
+      ]) {
         delete performanceProto[name];
       }
-    }
-    // nor the legacy timing and navigation (Navigation Timing 2, A,
-    // `[Exposed=Window]`)
-    for (const name of ['timing', 'navigation']) {
-      delete (G as Any).performance[name];
     }
     // and no `on…` of a window's but its own (`WORKER_HANDLERS`)
     const handlersKept = new Set(WORKER_HANDLERS);
@@ -79476,6 +79809,11 @@ export function installDom(
     return true;
   });
 
+  // the pictures a frame drew of canvases' contents are in, and the rest of
+  // it goes on (`DomHost._awaitPictures`)
+  entry('__canvasPaints', () => {
+    paintCanvases();
+  });
   // a viewport this realm watches moved — the pane, a frame's box — or
   // answers a media query from something else (`DomHost.renderingMoved`):
   // a frame, whose steps tell the page
@@ -80632,6 +80970,7 @@ export function installDom(
     setWindowName(name) {
       windowName = name;
     },
+    openBase,
     encodingParse,
   });
   // made by the windows, after what a frame's window shares was taken

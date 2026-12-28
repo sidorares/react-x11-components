@@ -4134,7 +4134,13 @@ of the viewport over a black `::backdrop`. `document.fullscreenElement`,
 are the spec's. The window itself does not go fullscreen: the host is not
 asked. Like `showModal()`, a request hides the popovers the element is not
 in, and refuses a showing popover or a modal dialog.
-Escape, where the page lets the key be, is a close request at the
+An element of a frame takes each frame around it fullscreen with it, another
+origin's as much as the page's own, so a player in an `<iframe allowfullscreen>`
+is all of the page's viewport.
+Escape leaves all of it, whatever the page does with the key.
+Under `keyboardLock: 'browser'` a tap of Escape is the page's, and Escape held
+for a second and a half leaves.
+Escape otherwise, where the page lets the key be, is a close request at the
 window's close watchers (below): it fires `cancel` at an open dialog and
 closes it unless that is cancelled.
 `close()` and `requestClose()` close one, `toggle` and `close` come in tasks
@@ -5293,9 +5299,13 @@ and a read of the clipboard is not, so it comes a turn after its key. Its
 `clipboardData` is read-only and a `copy`'s is read/write, and each is
 protected once its event is over: a page keeps no `DataTransfer` to read what
 was pasted later. What is not text on the clipboard reaches a paste as a file,
-so a picture is `clipboardData.files[0]`, `image.png`. A paste into a field or
-a host is the text alone, and what `text/html` means for the page is a
-listener's to decide.
+so a picture is `clipboardData.files[0]`, `image.png`.
+What a user copies of the document is on the clipboard as text and as
+`text/html`, in the inline elements, the list, the table or the heading around
+it, its links and images as whole URLs, and a field's is its text.
+A paste into a rich editing host puts the markup in as `insertHTML` does, with
+what would run, or load, taken out; into a field or a `plaintext-only` host it
+is the text.
 The chord with Shift as well, Ctrl+Shift+V (Cmd+Shift+V, or Safari's
 Cmd+Alt+Shift+V, on a Mac), is a paste as plain text: its `clipboardData`
 holds `text/plain` alone, as Chromium and Gecko hand it.
@@ -5320,8 +5330,8 @@ X11's selections, NSPasteboard and the Windows clipboard. It holds in a
 `<Frame>` pane as well, since NSPasteboard asks nothing of the process's
 NSApplication. `memoryClipboard()` is one that reaches no machine, for a test.
 
-Not here: `clipboardchange`, a paste whose `text/html` keeps its structure
-without a listener's help, and `navigator.clipboard` behaving as a detached
+Not here: `clipboardchange`, a picture pasted into an editing host without a
+listener's help, and `navigator.clipboard` behaving as a detached
 frame's own where the frame has no realm of its own.
 
 ### Drag and drop
@@ -7005,7 +7015,11 @@ for `drawElementImage` finds none.
 
 On macOS the event comes in the frame of the change, and a frame later where a
 filter is a `url()`.
-On X11 a surface's pixels are a round trip away, so it comes a frame late or two.
+On X11 a surface's pixels are a round trip away, and the page's timers and next
+frame wait for them, up to 50 ms, so it comes in the frame of the change there too.
+A server slower than that is not waited for, and its pictures come in a later frame.
+What the canvas holds is under no pointer until a script has drawn it, and then
+where it is laid out, not yet where it was drawn.
 
 Not here yet: form controls, frames, videos and an element's own
 `backdrop-filter` in a picture; `updateElementGeometry`, pressing what was drawn;
@@ -7934,6 +7948,9 @@ narrower than its content at its narrowest, so a word or a box wider than the
 column runs out past it, past both sides where it is centred, as in Chrome.
 `min-width: 0` changes nothing there, an automatic minimum being the main
 axis's alone.
+Along a row, a text field or a range with a percentage in its width has none of
+that percentage in its automatic minimum, so a field `width: 100%` beside a
+button takes the room the button leaves.
 An image is its natural width, and one with only a ratio, such as an SVG with
 only a `viewBox`, the column's.
 An item with something in it that takes a percentage of a height is fitted to
@@ -8382,6 +8399,9 @@ It sizes its columns and its rows by the track sizing algorithm: an item
 spanning several tracks grows the ones its content sizes, and the `fr` rows of
 a grid with a height or a `min-height` fill it, which puts a page's footer at
 the bottom.
+A percentage height of an item is of its rows once they are sized, and `auto`
+for what the item gives a row its content sizes, `minmax(min-content, 50px)`
+among them.
 `justify-content` and `align-content` place the tracks, and `place-content`
 sets both — so `place-content: center` centres a page's one column.
 A grid whose `direction` is `rtl` runs its columns from its right: the first
@@ -8585,8 +8605,7 @@ between rows, is not.
 Some properties are held and read back that nothing here lays out or paints by
 yet (`passive-properties.ts`): `accent-color`, `resize`, `scroll-behavior`,
 `hyphens`, the breaks, the `offset-` properties but `offset` itself,
-`transform-box`, `transform-style`, the overscroll behaviours but the root's
-and the rest of the table.
+`transform-box`, `transform-style` and the rest of the table.
 `el.style` takes each only as its grammar does, an inherited one passes to the
 children, and `getComputedStyle` and Typed OM read each at what was set or its
 initial value; what each would draw, a resize handle or a hyphen, is not
@@ -8886,6 +8905,9 @@ context of its own, its first and last children's margins held in, and sets
 what it holds down the height it has (5.1): `space-between` and `stretch` at
 the start and `space-around` and `space-evenly` in the middle, and only an
 `unsafe` alignment past the top where the content overflows.
+A `last baseline` is at the end, as in Firefox and Safari, where Chrome does
+not take one, and a block taller than the column it is in keeps its content at
+its start.
 Neither applies in a vertical writing mode yet, where the block fills its line
 and its content starts at the top as before.
 A block that makes a formatting context of its own — an `overflow` that
@@ -9464,10 +9486,12 @@ the box's writing mode.
 `overscroll-behavior-inline` and `-block` are `overscroll-behavior-x` and
 `-y` the same way, `chain` is a value of each, and `overscroll-behavior` sets
 both axes and reads back as one where they agree.
+A scroll container's `contain` or `none` keeps a scroll it has no room for,
+by the wheel, a finger or a key, from what is around it, on that axis, whether
+or not it has anything to scroll, but not on an axis it clips.
 The root's `overscroll-behavior` is the viewport's: `contain` or `none` on an
 axis keeps a wheel the viewport has no room for on that axis from scrolling
 what is around the document, a frame's page around a frame among them.
-A scroll container's own is not acted on yet: a wheel goes on past it.
 `scroll-axis-lock: none` lets a wheel move a scroll container on both axes at
 once, and the root element's the viewport, where a gesture mostly along one
 axis is kept to it under `auto`, its initial value.
@@ -11226,6 +11250,9 @@ has its header row at the left with the rows under it.
   and mini kin): the family and the size the palette's widgets are set in,
   smaller for the small ones, with every other longhand at its initial value
 - `text-shadow` (any number, blurred or hard)
+- `-webkit-text-stroke` and its width and colour, over the fill or, by
+  `paint-order`, under it (not in the text's shadow, nor on an upright character
+  of a vertical line)
 - `line-height` (`normal` is the first available font's own line at the size
   `font-size-adjust` sets it)
 - `font-variation-settings`, read back as an animation or a transition runs it

@@ -3060,6 +3060,35 @@ test("one window's open and postMessage called on another's are that one's, by t
   );
 });
 
+test('a script whose address is white space alone is at the base URL', async () => {
+  // HTML 4.12.1.1; WPT's fetch-src/whitespace-with-base
+  const { text, logs } = await hostedFrames(
+    '<base href="based.js"><p id="out"></p><script>' +
+      'var s = document.createElement("script"); s.setAttribute("src", " \\n ");' +
+      's.onerror = function () { document.getElementById("out").textContent = "error"; };' +
+      'document.body.append(s);</script>',
+    {},
+    false,
+    {},
+    {},
+    {
+      load: async (url) =>
+        url === new URL('based.js', PAGE).href
+          ? 'document.getElementById("out").textContent = "ran";'
+          : '',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      20_000,
+    ),
+    'ran',
+    logs.join('\n'),
+  );
+});
+
 test("the page's load waits for a script it wrote into a frame, which writes back into the frame", async () => {
   // WPT's document-write/iframe_005
   const { text, logs } = await hostedFrames(
@@ -23001,6 +23030,49 @@ metric(
 );
 
 metric(
+  'a press’s entry is told after the click its release makes, and a press that brings up a menu as the menu comes',
+  async () => {
+    // WPT's event-timing/event-retarget, interactionid-auxclick and
+    // interactionid-aux-pointerdown
+    const doc = await hosted(
+      '<style>body{margin:0}</style><button id="b">go</button><p id="out"></p><script>' +
+        "var b = document.getElementById('b'), out = [], ids = [], clicked = false;" +
+        'var slow = function () { var end = performance.now() + 30; while (performance.now() < end); };' +
+        "['pointerdown', 'pointerup'].forEach(function (t) { b.addEventListener(t, slow); });" +
+        'b.onclick = function () { clicked = true; };' +
+        // the page's own menu, so that the release reaches it
+        'b.oncontextmenu = function (e) { e.preventDefault(); };' +
+        'new PerformanceObserver(function (list) { list.getEntries().forEach(function (e) {' +
+        '  if (e.name === "pointerdown") out.push(clicked + ":" + (e.interactionId > 0));' +
+        '  if (/^pointer(down|up)$/.test(e.name)) ids.push(e.interactionId);' +
+        "  document.getElementById('out').textContent = out.join(' ') + ' ' + ids.length + ' ' + (ids[2] === ids[3]);" +
+        '}); }).observe({ type: "event", durationThreshold: 16 });</script>',
+    );
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId('b'))!;
+    const dx = rect.x + rect.width / 2 - node.abs.width / 2;
+    const dy = rect.y + rect.height / 2 - node.abs.height / 2;
+    await act(async () => {
+      fireEvent.mouseDown(node, { dx, dy });
+      fireEvent.mouseUp(node, { dx, dy });
+    });
+    await settled(doc, 'out', (t) => t.includes(' 2 '));
+    await act(async () => fireEvent.mouseDown(node, { dx, dy, button: 3 }));
+    assert.equal(
+      await settled(doc, 'out', (t) => t.includes(' 3 ')),
+      'true:true true:true 3 false',
+      'told with no release',
+    );
+    await act(async () => fireEvent.mouseUp(node, { dx, dy, button: 3 }));
+    assert.equal(
+      await settled(doc, 'out', (t) => t.includes(' 4 ')),
+      'true:true true:true 4 true',
+      doc.logs.join('\n'),
+    );
+  },
+);
+
+metric(
   'an event timing entry’s target is the shadow host the event is retargeted to',
   async () => {
     // Event Timing 1, 4.3: the target retargeted against the document, so a
@@ -28583,10 +28655,13 @@ test('hidden reflects until-found, and every falsy value takes the attribute off
 test('an animation runs for its timing, then its promise resolves and its finish is told; a cancelled one rejects', async () => {
   // what it animates is not drawn, but a page that waits on it goes on:
   // the stand-in finished nothing, so a menu that hid a panel `onfinish`
-  // kept every panel it had left on screen
+  // kept every panel it had left on screen. The 40ms one and the two that
+  // are over at once are held to an order each: on a slow machine all three
+  // end by one frame, whose update settles `finished` before it tells the
+  // events owed (Web Animations 1, 4.4.19)
   const doc = await hosted(
     '<p id="out"></p><div id="b">b</div><script>' +
-      'var el = document.getElementById("b"), r = [];' +
+      'var el = document.getElementById("b"), r = [], over = [];' +
       'var a = el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 40 });' +
       'r.push(a.playState, typeof a.currentTime, a instanceof Animation,' +
       '  a.effect instanceof KeyframeEffect, a.effect.getComputedTiming().endTime,' +
@@ -28594,14 +28669,14 @@ test('an animation runs for its timing, then its promise resolves and its finish
       'a.finished.then(function (x) { r.push("finished:" + (x === a) + ":" + a.playState); });' +
       'a.onfinish = function (e) {' +
       '  r.push("finish:" + (e instanceof AnimationPlaybackEvent) + ":" + e.currentTime + ":" + el.getAnimations().length);' +
-      '  document.getElementById("out").textContent = r.join("|"); };' +
+      '  document.getElementById("out").textContent = r.concat(over).join("|"); };' +
       'var c = el.animate({ opacity: [0, 1] }, 1000);' +
-      'c.oncancel = function () { r.push("cancel:" + c.playState); };' +
-      'c.finished.catch(function (e) { r.push("rejected:" + e.name); });' +
+      'c.oncancel = function () { over.push("cancel:" + c.playState); };' +
+      'c.finished.catch(function (e) { over.push("rejected:" + e.name); });' +
       'c.cancel();' +
       // one with no duration finishes at once, and is told after the
       // script that made it set its handler
-      'el.animate({ opacity: [0, 1] }).onfinish = function () { r.push("zero"); };' +
+      'el.animate({ opacity: [0, 1] }).onfinish = function () { over.push("zero"); };' +
       '</script>',
   );
   const text = await settled(doc, 'out', (t) => t.includes('finish:'));
@@ -28615,11 +28690,11 @@ test('an animation runs for its timing, then its promise resolves and its finish
       '40',
       '1',
       '1',
+      'finished:true:finished',
+      'finish:true:40:0',
       'rejected:AbortError',
       'cancel:idle',
       'zero',
-      'finished:true:finished',
-      'finish:true:40:0',
     ].join('|'),
     doc.logs.join('\n'),
   );
@@ -32341,6 +32416,54 @@ test('a CSS transition tells the page as it runs, starts, ends and is cut short,
     ],
     doc.logs.join('\n'),
   );
+});
+
+test('a transition past its delay is heard to start at the update after the paint that starts it, however long its value then holds', async () => {
+  // WPT's transition-behavior-events and
+  // unregistered-custom-property-transition: one stepped at its start, and
+  // one that runs discretely, has no frame of its own before its end
+  const doc = await hosted(
+    '<style>p { height: 20px; width: 100px }' +
+      '#a { width: auto; transition: width 100s -1s linear allow-discrete }' +
+      '#b { transition: height 100s step-start }' +
+      '#c { transition: --x 100s step-start allow-discrete; --x: a }' +
+      '#d { transition: --myWidth 100s step-start allow-discrete; --myWidth: a }</style>' +
+      '<p id="a">a</p><p id="b">b</p><p id="c">c</p><p id="d">d</p><p id="out"></p><script>' +
+      'var $ = function (id) { return document.getElementById(id) }, log = [];' +
+      'addEventListener("transitionstart", function (e) { log.push(e.target.id + ":" + e.propertyName) });' +
+      'var frame = function () { return new Promise(requestAnimationFrame) };' +
+      '(async function () { await frame(); await frame();' +
+      '  ["a", "b", "c", "d"].forEach(function (id) { getComputedStyle($(id)).color });' +
+      '  $("a").style.width = "50px"; $("b").style.height = "40px"; $("c").style.setProperty("--x", "unset"); $("d").style.setProperty("--myWidth", "b");' +
+      '  var ready = ["a", "b", "c", "d"].map(function (id) { return $(id).getAnimations()[0] });' +
+      '  await Promise.all(ready.map(function (a) { return a.ready })); await frame();' +
+      '  $("out").textContent = log.sort().join(" ") + " end" })();' +
+      '</script>',
+  );
+  await settled(doc, 'out', (text) => text.endsWith('end'));
+  assert.strictEqual(
+    doc.text('out'),
+    'a:width b:height c:--x d:--myWidth end',
+    doc.logs.join('\n'),
+  );
+});
+
+test("a transition's property is in lower case, and a custom property's in its own, an animation's name is no empty string, and an event's attributes are enumerable", async () => {
+  const doc = await hosted(
+    '<p id="t" style="animation-name: \'a\'; animation-name: \'\'">t</p><p id="out"></p><script>' +
+      'var t = document.getElementById("t"), s = t.style, r = [s.animationName];' +
+      's.transitionProperty = "ALL, INVALID, OPACITY, --myX"; r.push(s.transitionProperty, getComputedStyle(t).transitionProperty);' +
+      's.transition = "--myX 1s"; r.push(s.transition);' +
+      'r.push([AnimationEvent, TransitionEvent].map(function (K) { return Object.keys(K.prototype).sort().join() }).join(" "));' +
+      'document.getElementById("out").textContent = JSON.stringify(r)</script>',
+  );
+  assert.deepEqual(JSON.parse(doc.text('out')), [
+    '"a"',
+    'all, INVALID, opacity, --myX',
+    'all, INVALID, opacity, --myX',
+    '--myX 1s',
+    'animation,animationName,elapsedTime,pseudoElement,pseudoTarget animation,elapsedTime,propertyName,pseudoElement,pseudoTarget',
+  ]);
 });
 
 test('a transition and an animation cut short by taking their elements out say how far they had come, with no frame since they began', async (t) => {

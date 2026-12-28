@@ -6437,6 +6437,26 @@ test('an inherit reads as the parent’s value at any zoom, whatever the propert
   }
 });
 
+test('-webkit-text-stroke is a width and a colour, inherited, and reads as they compute', async () => {
+  const { node } = await render(
+    '<div style="color:#00ff00;-webkit-text-stroke:3px"><b id="a"></b>' +
+      '<b id="b" style="-webkit-text-stroke:green"></b>' +
+      '<b id="c" style="-webkit-text-stroke:red 0.1px"></b>' +
+      '<b id="d" style="zoom:2"></b>' +
+      '<b id="e" style="-webkit-text-stroke:-1px"></b></div>',
+  );
+  const el = view(node);
+  const read = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)?.['-webkit-text-stroke'];
+  assert.deepStrictEqual(['a', 'b', 'c', 'd', 'e'].map(read), [
+    '3px rgb(0, 255, 0)',
+    '0px rgb(0, 128, 0)',
+    '0.1px rgb(255, 0, 0)',
+    '3px rgb(0, 255, 0)',
+    '3px rgb(0, 255, 0)',
+  ]);
+});
+
 test('an animation range an inherit takes from a parent is zoomed as an inherited length is', async () => {
   // WPT's zoom/animation-range: the offsets stayed at the parent's zoom
   const { node } = await render(
@@ -6833,6 +6853,26 @@ test("an auto margin beside a float comes to all there is to its containing bloc
   assert.equal(left, right, 'and no float, no more');
 });
 
+/** What reads otherwise than in Chromium, on purpose: a last baseline for
+ *  `align-content`, which CSS Box Alignment 3 gives it and Firefox and Safari
+ *  take, and Chromium does not. */
+const NOT_CHROMIUMS: Record<string, Record<string, string>> = {
+  'align-content:end;align-content:last baseline': {
+    'align-content': 'last baseline',
+    'place-content': 'last baseline normal',
+  },
+  'align-content:end;justify-content:end;place-content:last baseline': {
+    'place-content': 'last baseline start',
+    'align-content': 'last baseline',
+    'justify-content': 'start',
+  },
+  'align-content:end;justify-content:end;place-content:last baseline center': {
+    'place-content': 'last baseline center',
+    'align-content': 'last baseline',
+    'justify-content': 'center',
+  },
+};
+
 test('the flex, alignment and other longhands read as Chromium reads them, a value a shorthand cannot read being refused whole', async () => {
   const { node } = await render(COMPUTED_READS_DOCUMENT, 800);
   const el = view(node);
@@ -6840,7 +6880,7 @@ test('the flex, alignment and other longhands read as Chromium reads them, a val
     readsApart(
       style,
       el.computedStyle(findById(el.document, `r${i}`)!)!,
-      expected,
+      NOT_CHROMIUMS[style] ?? expected,
     ),
   );
   assert.deepStrictEqual(wrong, []);
@@ -6855,7 +6895,7 @@ metric(
       readsApart(
         style,
         el.computedStyle(findById(el.document, `r${i}`)!)!,
-        expected,
+        NOT_CHROMIUMS[style] ?? expected,
       ),
     );
     assert.deepStrictEqual(wrong, []);
