@@ -729,6 +729,9 @@ export function useForms(options: FormsOptions): Forms {
     void Promise.resolve().then(() => {
       if (blurred.current !== el) return;
       blurred.current = null;
+      // its widget let the focus go to what holds it for the element while
+      // it is owed (`hold`): the element has it still
+      if (owedTo.current === el) return;
       if (holder.current === el) {
         holder.current = null;
         leave(el, null);
@@ -2087,7 +2090,11 @@ class WidgetBoxes {
   /** Focus `el`'s widget: the first node in its box that takes the focus. */
   focus(el: Element): boolean {
     const box = this._boxes.get(el);
-    if (!box) return false;
+    // one its element has no more use for, its `type` made a button's, is
+    // still mounted until the next render: the focus is owed to the stop
+    // that comes, or a key before then goes into the field that was (WPT's
+    // pointerevent_click_is_a_pointerevent)
+    if (!box || isInputButton(el)) return false;
     const stack: DrawnNode[] = [box];
     while (stack.length) {
       const node = stack.shift()!;

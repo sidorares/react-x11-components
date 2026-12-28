@@ -1402,19 +1402,35 @@ test('a press on a customizable drop-down dragged to an option and released ther
   assert.deepEqual(p.log.slice(2), ['change two', 'two false']);
 });
 
-test('an input made a button while its field has the focus takes a key as the button', async () => {
-  // WPT's pointerevent_click_is_a_pointerevent
+test('an input made a button while its field has the focus is clicked by a key at once, and hears no blur', async () => {
+  // WPT's pointerevent_click_is_a_pointerevent: the field is mounted until
+  // the next render, and took the key
   const p = await page(
     '<style>body{margin:0}#i{width:100px;height:30px}</style><input id="i"><script>' +
       'const i = document.getElementById("i");' +
+      'for (const n of ["focus", "blur"]) i.addEventListener(n, () => console.log(n));' +
       'i.addEventListener("click", (e) => { console.log("click " + e.pointerId + " " + i.type);' +
-      '  if (i.type === "text") { i.type = "button"; i.focus(); } });</script>',
+      '  if (i.type === "text") setTimeout(() => { i.type = "button"; i.focus(); console.log("ready"); }, 30); });</script>',
   );
+  // the key comes before the next render, as a test's or a quick user's does
+  const code = p.server.keymap.keycodeForKeysym(0xff0d);
+  const push = p.log.push.bind(p.log);
+  p.log.push = (text) => {
+    if (text === 'ready') {
+      setTimeout(() => {
+        p.server.injectKey(code, true);
+        p.server.injectKey(code, false);
+      }, 0);
+    }
+    return push(text);
+  };
   await p.move(20, 15);
   await p.press();
   await p.release();
+  for (let i = 0; i < 20 && p.log.length < 4; i++) await p.step();
   await p.step();
-  await p.key(0xff0d);
-  for (let i = 0; i < 20 && p.log.length < 2; i++) await p.step();
-  assert.deepEqual(p.log, ['click 1 text', 'click -1 button']);
+  assert.deepEqual(
+    [...p.log],
+    ['focus', 'click 1 text', 'ready', 'click -1 button'],
+  );
 });
