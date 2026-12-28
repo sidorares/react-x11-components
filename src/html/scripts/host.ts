@@ -1758,6 +1758,9 @@ export interface HandleInternals {
   /** What the boxes were laid out and scrolled as, as a key that moves
    *  wherever a measurement of them may (`HtmlViewNode.geometryKey`). */
   geometryKey(): string;
+  /** How large the frame the document is in is now, which its view is laid
+   *  out at for a read (`HtmlViewNode.frameSized`). */
+  frameSized?(size: { width: number; height: number }): void;
   /** The pictures a script may draw of a canvas's content, taken anew,
    *  handed over, and where they stand (`HtmlViewNode.snapshotCanvases`). */
   snapshotCanvases?(): void;
@@ -11095,8 +11098,10 @@ export class DomHost {
     // window draws (`_viewless`) has no widget and no stop, and tells no one,
     // so until the frame's view mounts the page's holds it (WPT's
     // shadow-dom/untriaged/events, which focus in a frame just made)
+    const doc = treeRootOf(node) as Document;
+    if (!FOCUS_OPS.has(op)) this._sizeFrame(doc);
     const view = FOCUS_OPS.has(op)
-      ? (this._s.drawn.get(treeRootOf(node) as Document) ?? null)
+      ? (this._s.drawn.get(doc) ?? null)
       : this._drawing(node);
     return view && view !== this._seams.handle ? view : null;
   }
@@ -22860,6 +22865,37 @@ export class DomHost {
     return list;
   }
 
+  /** What the page around each frame's document was laid out as when the
+   *  frame was last measured (`_sizeFrame`). */
+  private _framesSized = new WeakMap<Document, string>();
+
+  /**
+   * Tell the view that draws a frame's document how large the frame is now,
+   * where the page around it was laid out again since: the view is mounted at
+   * that size only at the host's next render, and a page that sizes a frame
+   * and measures in it reads it laid out there. The page around it may be a
+   * frame's too.
+   */
+  private _sizeFrame(doc: Document): void {
+    const frame = this._frameOf.get(doc);
+    const view = frame && this._s.drawn.get(doc);
+    if (!view) return;
+    const outer = treeRootOf(frame) as Document;
+    const around = this._s.drawn.get(outer);
+    if (!around || around === view) return;
+    this._sizeFrame(outer);
+    // measured by the realm the frame is in, which knows that it is shown,
+    // and what that realm changed is told first
+    const host = (this._s.runs.get(outer) as DomHost | undefined) ?? this;
+    host.flush();
+    const key = () =>
+      (around as Partial<HandleInternals>).geometryKey?.() ?? '';
+    if (this._framesSized.get(doc) === key()) return;
+    const size = host._frameSize(doc);
+    this._framesSized.set(doc, key());
+    (view as Partial<HandleInternals>).frameSized?.(size);
+  }
+
   private _drawing(node: AnyNode): HtmlHandle | null {
     const at = treeRootOf(node);
     if (at === this.document) return this._seams.handle;
@@ -28288,6 +28324,14 @@ export class DomHost {
     // cssom/computed-style-002)
     const view = this._drawing(el);
     const used = view?.computedStyle(el, pseudo);
+    // and a container's size is the view's, which lays it out: what a
+    // container query or a `cqw` decides may be anything
+    if (
+      used &&
+      this._frameStyles.get(top as Document)?.cascade.readsContainers
+    ) {
+      return used;
+    }
     // and what an animation or a transition runs is the view's, which runs
     // them: the cascade here has either at rest
     const moves =
