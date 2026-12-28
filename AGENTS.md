@@ -15146,6 +15146,17 @@ host checks its rule first (`oneRule`) only for the at-rules it names, `@page`
 and the page-margin rules among them: **an at-rule `droppedRule` refuses joins
 that list**, or `insertRule` takes what `cssRules` will not list.
 
+**A style map holds what was set, and its block what that comes to**
+(`StylePropertyMap._held`, CSS Typed OM 1, 4.1.2): a block writes `opacity:
+50%` as `0.5` and `step-start` as `steps(1, start)`, and the map goes on
+answering the percentage and the keyword while the block's text for the
+property is what the set left. What `computedStyleMap()` reads is the computed
+value where `getComputedStyle` has the resolved one: **anything new the two
+differ in goes in `computedOver`**. And a value a calculation takes out of its
+property's range is held in it as it computes, a percentage alone as much as a
+length (`nonNegativeLen`, CSS Values 4, 10.12), so **anything new that parses a
+value with a range asks it, and never drops a calculation for its sign**.
+
 **A rule list is kept, and its rules with it** (`syncRules`, `detachRule`).
 Rules are their texts, made into objects as a page reads them, and a list
 of rules is `[SameObject]`: a sheet's `cssRules` and a group rule's are the
