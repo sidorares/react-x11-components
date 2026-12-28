@@ -35,6 +35,7 @@ import {
   rawTextOf,
   shadowRootOf,
   untoldGeneration,
+  drawableCanvasOf,
 } from './dom.js';
 import type { HtmlChange } from './dom.js';
 import { Cascade, drawingVars } from './css/cascade.js';
@@ -3027,9 +3028,7 @@ export class SvgDrawing {
     // one a `style` in it sets, or has a fallback, and is still read here
     if (!sheets.length) {
       const root = this._root;
-      this._vars ??= drawingVars(root, (id) =>
-        elementById(documentOf(root), id),
-      );
+      this._vars ??= drawingVars(root, (id) => elementById(namesIn(root), id));
       // nor where its root's own style names no filter
       this._rootFiltered ??= /filter/i.test(root.attribs.style ?? '');
       if (!this._vars && !this._rootFiltered) return null;
@@ -3363,7 +3362,7 @@ function drawnFrom(root: Element): DrawnFrom {
   const name = (id: string): void => {
     ids ??= idsUnder(root);
     if (ids.has(id) || root.attribs.id === id) return;
-    const top = documentOf(root);
+    const top = namesIn(root);
     const target = elementById(top, id);
     named.set(id, target);
     if (!target) {
@@ -4211,7 +4210,7 @@ function strokesUnscaled(root: Element): boolean {
       const tag = child as Element;
       if (isUse(tag)) {
         const id = useHref(tag);
-        const target = id === null ? null : elementById(documentOf(root), id);
+        const target = id === null ? null : elementById(namesIn(root), id);
         if (target && holdsNonScaling(target)) return true;
       }
       return walk(tag);
@@ -4495,7 +4494,7 @@ function holdsVisible(root: Element): boolean {
  *  holds an animation of a page's SMIL: a sprite's symbol in an `<svg>`
  *  of its own, which the copy draws with what it sets (`_pageSmil`). */
 function usesAnimated(root: Element): boolean {
-  const doc = documentOf(root);
+  const doc = namesIn(root);
   const stack: Element[] = [root];
   for (let el = stack.pop(); el; el = stack.pop()) {
     if (isUse(el)) {
@@ -5067,6 +5066,13 @@ function moved(end: End): boolean {
   return last?.type === 'text' && last.data.length !== end.text;
 }
 
+/** Where what a drawing names by an id is looked for: its document, or the
+ *  canvas a script may draw it into, whose picture finds nothing outside: a
+ *  gradient there may be in a colour the page may not read. */
+function namesIn(root: Element): ParentNode {
+  return drawableCanvasOf(root) ?? documentOf(root);
+}
+
 /** The first element of a document with an id, in its order. */
 function elementById(top: ParentNode, id: string): Element | null {
   const stack: ChildNode[] = [...top.children].reverse();
@@ -5359,7 +5365,7 @@ function copyTree(
   /** An element of the document by its id, in the root first. */
   const byId = (id: string): Element | null => {
     ids ??= idsUnder(root);
-    return ids.get(id) ?? elementById(documentOf(root), id);
+    return ids.get(id) ?? elementById(namesIn(root), id);
   };
   /**
    * A gradient's attributes as `SvgView` is to read them, and its stops where
@@ -5621,7 +5627,7 @@ function copyTree(
       target = foreign.get(id!)!;
     } else {
       inside = ids.get(id!);
-      target = inside ?? elementById(documentOf(root), id!);
+      target = inside ?? elementById(namesIn(root), id!);
       if (!inside) named.set(id!, target);
     }
     if (!target) return null;
@@ -5889,7 +5895,7 @@ function copyTree(
         if (layer.type) {
           ids ??= idsUnder(root);
           const target =
-            ids.get(ref) ?? elementById(documentOf(root), ref) ?? null;
+            ids.get(ref) ?? elementById(namesIn(root), ref) ?? null;
           if (!target || localName(target.name) !== 'mask') continue;
           const typed = copy(target, resolve, depth + 1, false, styles, size);
           ref = id();
@@ -6104,7 +6110,7 @@ function copyTree(
     if (!there && (ids.has(id) || root.attribs.id === id)) return;
     brought.set(id, null);
     const data = fromData.get(id);
-    const target = data ?? there ?? elementById(documentOf(root), id);
+    const target = data ?? there ?? elementById(namesIn(root), id);
     if (!data && !there) named.set(id, target);
     if (!target) return;
     // a marker's lengths are of the viewport it makes, not the root's
@@ -6238,7 +6244,7 @@ function copyTree(
     ) {
       throughSingular(attribs, (id) => {
         ids ??= idsUnder(root);
-        return ids.get(id) ?? elementById(documentOf(root), id);
+        return ids.get(id) ?? elementById(namesIn(root), id);
       });
     }
     const size = fontSizeOf(attribs, inherited, lengths, (px) => {
@@ -6274,7 +6280,7 @@ function copyTree(
           fromData.get(id) ??
           foreign?.get(id) ??
           ids.get(id) ??
-          elementById(documentOf(root), id)
+          elementById(namesIn(root), id)
         );
       });
     }
@@ -6375,9 +6381,7 @@ function copyTree(
       const found =
         id === null
           ? null
-          : (ids.get(id) ??
-            fromData.get(id) ??
-            elementById(documentOf(root), id));
+          : (ids.get(id) ?? fromData.get(id) ?? elementById(namesIn(root), id));
       if (!found || localName(found.name) !== 'filter') {
         list = null;
         break;
@@ -6446,7 +6450,7 @@ function copyTree(
     ) {
       // the path it is on, where that is outside the root
       const id = useHref(el);
-      if (id) named.set(id, elementById(documentOf(root), id));
+      if (id) named.set(id, elementById(namesIn(root), id));
     }
     ink = outerInk;
     order = outerOrder;
@@ -7880,7 +7884,7 @@ function drawingReach(
     find: (id) => {
       const inside = (ids ??= idsUnder(root)).get(id);
       if (inside) return inside;
-      const found = elementById(documentOf(root), id);
+      const found = elementById(namesIn(root), id);
       named.set(id, found);
       return found;
     },

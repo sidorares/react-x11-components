@@ -28,6 +28,8 @@ interface Secrets {
   image: Color;
   /** Whether its links are visited. */
   visited: boolean;
+  /** What is outside the canvas, by what an id there draws. */
+  outside: string;
   /** The desktop's colours. */
   theme: Record<string, string>;
   /** The URL's text directive. */
@@ -41,6 +43,7 @@ const NOTHING: Color = [0, 0, 0, 0];
 const SECRETS: Secrets = {
   image: RED,
   visited: true,
+  outside: 'rgb(255 0 0)',
   theme: {
     text: '#3b2f4a',
     background: '#fbe7f0',
@@ -58,6 +61,7 @@ const SECRETS: Secrets = {
 const TAKEN_OUT: Secrets = {
   image: NOTHING,
   visited: false,
+  outside: 'rgb(0 0 255 / 0.5)',
   theme: {},
   text: '',
   selected: false,
@@ -200,6 +204,11 @@ const REST: Record<string, string> = {
   'text a link named': '<p>some named text here</p>',
   'a gradient outside, in a link':
     '<svg width="12" height="12"><rect width="12" height="12" fill="url(#outside)"/></svg>',
+  'a gradient outside, in a colour':
+    '<svg width="12" height="12"><rect width="12" height="12" fill="url(#coloured)"/></svg>',
+  'a symbol outside': '<svg width="12" height="12"><use href="#symbol"/></svg>',
+  'a filter outside': '<b style="background:#0f0;filter:url(#flood)"></b>',
+  'a mask outside': '<b style="background:#0f0;mask:url(#cover)"></b>',
   'a frame of another origin':
     '<iframe src="https://other.test/frame" width="12" height="12"></iframe>',
   'a frame in the page':
@@ -241,6 +250,11 @@ function page(origin: string): string {
     '[data-of="colour: unvisited link"] a{color:revert}' +
     '</style>' +
     `<a ${LINK}><svg width="0" height="0"><linearGradient id="outside"><stop stop-color="currentColor"/></linearGradient></svg></a>` +
+    // in a colour the canvas's content may not find
+    '<svg width="0" height="0"><linearGradient id="coloured"><stop stop-color="OUTSIDE"/></linearGradient>' +
+    '<symbol id="symbol"><rect width="12" height="12" fill="OUTSIDE"/></symbol>' +
+    '<filter id="flood"><feFlood flood-color="OUTSIDE"/></filter>' +
+    '<mask id="cover"><rect width="12" height="12" fill="OUTSIDE"/></mask></svg>' +
     '<canvas id="c" width="300" height="300" content="drawable">' +
     cells
       .map(([name, cell]) => `<div drawable data-of="${name}">${cell}</div>`)
@@ -275,7 +289,7 @@ async function pictures(
         ? ({ kind: 'image', url: r.url, bytes: png(color) } as ResourceResult)
         : null;
   };
-  const source = page(origin);
+  const source = page(origin).replaceAll('OUTSIDE', secrets.outside);
   const nestedPicture = pixels(secrets.image);
   function App() {
     const own = useHtmlHandle();
