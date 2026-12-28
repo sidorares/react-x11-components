@@ -5553,6 +5553,13 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       return at(pair) >= 0 ? ranked[next++] : pair;
     });
   }
+  /** Whether the first thing a range holds is an image. */
+  function startsWithImage(range: Any): boolean {
+    var node =
+      getAllEffectivelyContainedNodes(range).filter(isFormattableNode)[0];
+    while (node && node.firstChild) node = node.firstChild;
+    return !!node && isHtmlElement(node, 'img');
+  }
   /** The state commands whose elements the start of `node` is in, the
    *  innermost first. */
   function nestingAt(node: Any): string[] {
@@ -6374,6 +6381,9 @@ export function installEditing(deps: EditingDeps): EditingInternals {
 
     // "Record current states and values, and let overrides be the result."
     var overrides = recordCurrentStatesAndValues();
+    // an image the selection starts with has no style to type in, which is
+    // the caret's then, as the browsers have it (WPT's editing/run/multitest)
+    if (startsWithImage(getActiveRange())) overrides = [];
 
     // "If start node and end node are the same, and start node is an editable
     // Text node:"

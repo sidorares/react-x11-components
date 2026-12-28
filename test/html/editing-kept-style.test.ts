@@ -63,6 +63,8 @@ test('what is typed over a selection is in the elements it was in, nested as the
          edit('<div>abc<b><i>[def]</i></b>ghi</div>', ...typed),
          edit('<div>abc<i><b>[def]</b></i>ghi</div>', ...typed),
          edit('<div>abc<u><i><b>[def]</b></i></u>ghi</div>', ...typed),
+         // an image has no style to go on in
+         edit('<div>abc[<b><img>def</b>]ghi</div>', ...typed),
          // no elements to go by: the reference's order
          edit('<div>abc|</div>', ['bold'], ['italic'], ['insertText', 'd']),
        ];`,
@@ -71,6 +73,7 @@ test('what is typed over a selection is in the elements it was in, nested as the
       '<div>abc<b><i>de</i></b>ghi</div>',
       '<div>abc<i><b>de</b></i>ghi</div>',
       '<div>abc<u><i><b>de</b></i></u>ghi</div>',
+      '<div>abcdeghi</div>',
       '<div>abc<i><b>d</b></i></div>',
     ],
   );
