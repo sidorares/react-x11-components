@@ -23745,34 +23745,6 @@ metric(
   },
 );
 
-test('a scroll a page makes is told once, though its pane says it again as it takes it', async () => {
-  // WPT's css-scroll-anchoring/position-change-heuristic-display-none-to-
-  // abspos-change, four times in ten: told before the pane's next pass, the
-  // scroll was told again after it
-  const doc = await hosted(
-    whole(
-      '.tall { height: 2000px }',
-      '<div class="tall"></div><p id="out"></p><p id="late"></p><script>' +
-        'var seen = [];' +
-        "addEventListener('scroll', function () {" +
-        "  if (!seen.length) setTimeout(function () { late.textContent = 'yes'; }, 100);" +
-        '  seen.push(scrollY);' +
-        "  out.textContent = seen.join(' ');" +
-        '});' +
-        'onload = function () { scrollTo(0, 100); };' +
-        '</script>',
-    ),
-    { pane: 300 },
-  );
-  await settled(doc, 'out', (t) => t !== '');
-  await act(async () => doc.scrolled());
-  await settled(doc, 'late', (t) => t !== '');
-  assert.equal(doc.text('out'), '100');
-  await act(async () => doc.pane!.scrollTo(200));
-  await act(async () => doc.scrolled());
-  assert.equal(await settled(doc, 'out', (t) => t !== '100'), '100 200');
-});
-
 for (const scale of [1, 2]) {
   test(`a box fixed to the viewport is measured where the page's own scroll has it, before the pane is laid out again, at scale ${scale}`, async () => {
     // What Chrome 152 answers of the same page at 400x300: a page's
@@ -24099,6 +24071,34 @@ const OFFSETS =
  *  stands in for a `<body>` the document does not have. */
 const whole = (style: string, body: string) =>
   `<!doctype html><html><head><style>${style}</style></head><body>${body}</body></html>`;
+
+test('a scroll a page makes is told once, though its pane says it again as it takes it', async () => {
+  // WPT's css-scroll-anchoring/position-change-heuristic-display-none-to-
+  // abspos-change, four times in ten: told before the pane's next pass, the
+  // scroll was told again after it
+  const doc = await hosted(
+    whole(
+      '.tall { height: 2000px }',
+      '<div class="tall"></div><p id="out"></p><p id="late"></p><script>' +
+        'var seen = [];' +
+        "addEventListener('scroll', function () {" +
+        "  if (!seen.length) setTimeout(function () { late.textContent = 'yes'; }, 100);" +
+        '  seen.push(scrollY);' +
+        "  out.textContent = seen.join(' ');" +
+        '});' +
+        'onload = function () { scrollTo(0, 100); };' +
+        '</script>',
+    ),
+    { pane: 300 },
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  await act(async () => doc.scrolled());
+  await settled(doc, 'late', (t) => t !== '');
+  assert.equal(doc.text('out'), '100');
+  await act(async () => doc.pane!.scrollTo(200));
+  await act(async () => doc.scrolled());
+  assert.equal(await settled(doc, 'out', (t) => t !== '100'), '100 200');
+});
 
 /** A click on the document's corner, and the turns after it: what a page
  *  that measures on a click measures at, once `<Html>` is laid out at its
