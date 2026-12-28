@@ -3422,6 +3422,13 @@ const SHORTHANDS: Record<string, Composer> = {
       ? all['container-name']
       : `${all['container-name']} / ${all['container-type']}`,
   'text-box': (_, style) => textBoxText(style.textBoxTrim, style.textBoxEdge),
+  // read as the shorthands are too, though two are longhands, for the
+  // record's sake (`fastRecord`)
+  '-webkit-text-stroke-width': (_, style, scale) =>
+    px(style.textStrokeWidth, scale),
+  '-webkit-text-stroke-color': (_, style) => textStrokeColorText(style),
+  '-webkit-text-stroke': (_, style, scale) =>
+    `${px(style.textStrokeWidth, scale)} ${textStrokeColorText(style)}`,
   // its style and its colour, each as it computes (CSS Text Decoration 3,
   // 3.3)
   'text-emphasis': (_, style) => {
@@ -3553,6 +3560,16 @@ function lengthPercentText(length: number, pct: number, scale: number): string {
   if (!length) return percent;
   const tail = px(Math.abs(length), scale);
   return `calc(${percent} ${length < 0 ? '-' : '+'} ${tail})`;
+}
+
+/** A computed `-webkit-text-stroke-color`. */
+function textStrokeColorText(style: ComputedStyle): string {
+  return cssomColor(
+    style.textStrokeColor ?? 'currentColor',
+    null,
+    style.color,
+    style.colorSource,
+  );
 }
 
 /** A computed `alignment-baseline`. */

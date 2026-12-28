@@ -10467,7 +10467,7 @@ function compressedBy(child: Box): boolean {
 
 /** Whether a control a percentage width compresses (`compressedBy`), which
  *  then has no content size, as `sizeReplaced` has a least width of one. */
-function noContentSize(child: Box): boolean {
+export function noContentSize(child: Box): boolean {
   return (
     child.kind === 'replaced' &&
     COMPRESSED.has(child.replaced) &&
@@ -16974,9 +16974,38 @@ export function centreButton(box: Box): void {
   const by = down - content.down;
   if (by === 0 || !Number.isFinite(by)) return;
   content.down = down;
+  contentAligned.any = true;
   // and the static positions kept from its corner with it: a menu under a
   // button's label opens under the label, where the label went
   moveContent(box, by);
+}
+
+/** Whether a box has had its content moved down it (`centreButton`): until
+ *  one has, no columns look for one. */
+const contentAligned = { any: false };
+
+/**
+ * The content of the boxes in columns `height` tall that are taller than one
+ * put back at their starts: a box the columns break has its content where
+ * its flow puts it, as browsers have it, where moved down for its
+ * `align-content` it was cut by its columns from there on (CSS Box
+ * Alignment 3, 5.1.1 leaves it open; WPT's align-content-block-break-*).
+ * Whether any was.
+ */
+export function unalignBroken(box: Box, height: number): boolean {
+  if (!contentAligned.any) return false;
+  let any = false;
+  for (const child of box.children) {
+    if (child.outOfFlow) continue;
+    const content = BUTTON_CONTENT.get(child);
+    if (content?.down && child.height > height && !isButtonBlock(child)) {
+      moveContent(child, -content.down);
+      content.down = 0;
+      any = true;
+    }
+    if (unalignBroken(child, height)) any = true;
+  }
+  return any;
 }
 
 /** Move the static positions a block gave the absolutely positioned boxes

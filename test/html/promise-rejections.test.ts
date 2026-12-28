@@ -183,8 +183,8 @@ test('a rejection is told after what its own task queued before it, whatever was
         'onunhandledrejection = function (e) { e.preventDefault(); console.log(e.reason); };' +
         'Promise.reject("first");' +
         'queue(function () { Promise.reject("second"); queue(function () { console.log("task"); }); });' +
-        // an address of white space is no address, and errs in a task too
-        'var s = document.createElement("script"); s.setAttribute("src", " \\n ");' +
+        // an empty address is no address, and errs in a task too
+        'var s = document.createElement("script"); s.setAttribute("src", "");' +
         's.onerror = function () { console.log("no address"); }; document.body.append(s);' +
         '</script>',
       partial: false,

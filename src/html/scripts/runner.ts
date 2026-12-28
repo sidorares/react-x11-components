@@ -402,6 +402,7 @@ export function frameSeams(
         own
           ? {
               url: own.referrerSourceUrl(),
+              origin: own.origin,
               policy: own.documentReferrerPolicy(),
               host: own,
             }
@@ -1329,7 +1330,8 @@ export class ScriptRunner {
       const own =
         (destination === 'worker' || destination === 'sharedworker') &&
         (request.mode === 'same-origin' || asked === its?.url);
-      const answered = await client.fetch(
+      const held = request;
+      const went = await client.follow(
         {
           ...request,
           mode:
@@ -1341,7 +1343,23 @@ export class ScriptRunner {
         },
         signal,
         own,
+        // each address a redirect names, held to what the first was
+        (url) => {
+          if (!own) return url;
+          const upgraded = this.host.csp.upgrade(url);
+          return this.host.csp.request({ url: held.url, destination }, null, [
+            upgraded,
+          ])
+            ? upgraded
+            : null;
+        },
       );
+      const answered = went.response;
+      // the network has the request where a worker's redirect left it
+      if (!answered && went.urls.length) {
+        const { nextHop } = request;
+        request = { ...went.request, ...(nextHop && { nextHop }) };
+      }
       // another origin's response is no script a worker may run as its own:
       // the request is same-origin (Fetch 4.3, "HTTP fetch", step 5.5)
       if (
@@ -1359,7 +1377,7 @@ export class ScriptRunner {
         const bytes = await wholeBytes(answered);
         return {
           ...answered,
-          url: answered.url || request.url,
+          url: answered.url || went.request.url,
           chunks: undefined,
           bytes,
           body: new TextDecoder().decode(bytes),

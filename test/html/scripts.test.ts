@@ -3060,6 +3060,35 @@ test("one window's open and postMessage called on another's are that one's, by t
   );
 });
 
+test('a script whose address is white space alone is at the base URL', async () => {
+  // HTML 4.12.1.1; WPT's fetch-src/whitespace-with-base
+  const { text, logs } = await hostedFrames(
+    '<base href="based.js"><p id="out"></p><script>' +
+      'var s = document.createElement("script"); s.setAttribute("src", " \\n ");' +
+      's.onerror = function () { document.getElementById("out").textContent = "error"; };' +
+      'document.body.append(s);</script>',
+    {},
+    false,
+    {},
+    {},
+    {
+      load: async (url) =>
+        url === new URL('based.js', PAGE).href
+          ? 'document.getElementById("out").textContent = "ran";'
+          : '',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      20_000,
+    ),
+    'ran',
+    logs.join('\n'),
+  );
+});
+
 test("the page's load waits for a script it wrote into a frame, which writes back into the frame", async () => {
   // WPT's document-write/iframe_005
   const { text, logs } = await hostedFrames(

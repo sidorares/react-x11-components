@@ -14244,7 +14244,10 @@ export class Cascade {
       own &&
       ((el.name.length === 6 && isModal(el)) ||
         isPopoverOpen(el) ||
-        isFullscreen(el))
+        // the root is all of the viewport as it is, and laid out as it was
+        // (WPT's fullscreen-root-block-size): made absolute, it was as wide
+        // as what it held
+        (isFullscreen(el) && !this._isRoot(el)))
     ) {
       style.overlay = 'auto';
       if (style.position !== 'absolute' && style.position !== 'fixed') {

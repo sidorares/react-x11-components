@@ -1551,6 +1551,38 @@ test('the parser constructs a custom element its page defined as it meets the st
   page.result.unmount();
 });
 
+test('a customized built-in its constructor put somewhere has the token’s attributes there, and then goes where the parser is', async () => {
+  // WPT custom-elements/parser/parser-sets-attributes-after-built-in-constructor
+  const page = await scriptedPage(
+    `<div id="box"></div><script>
+     var log = [], seen = document.getElementsByClassName('c');
+     var told = [], watch = new MutationObserver(function (r) { told.push.apply(told, r); });
+     watch.observe(document.getElementById('box'), { subtree: true, attributes: true });
+     customElements.define('d-c', class extends HTMLDivElement {
+       static observedAttributes = ['class'];
+       constructor() {
+         super();
+         document.getElementById('box').append(this);
+         log.push(seen.length);
+       }
+       attributeChangedCallback() {
+         log.push(this.parentNode.id, seen.length, document.anchors.length);
+       }
+     }, { extends: 'div' });
+     </script><p id="to"><a name="n"></a></p><section id="in"><div is="d-c" class="c"></div></section>
+     <script>
+     console.log('out ' + JSON.stringify([log, told.concat(watch.takeRecords()).map((r) => r.attributeName),
+       document.querySelector('.c').parentNode.id]));
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    [0, 'box', 1, 1],
+    ['is', 'class'],
+    'in',
+  ]);
+  page.result.unmount();
+});
+
 test('an input’s list is the datalist its list attribute names first in its tree, where list applies', async () => {
   // HTML 4.10.5.3.9; WPT forms/the-input-element/input-list
   const out = await inPage(
