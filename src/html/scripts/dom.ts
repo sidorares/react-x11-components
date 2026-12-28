@@ -22331,6 +22331,9 @@ export function installDom(
         made.session.transition = null;
         made.session.upcoming?.clear();
         made.owner.doc = doc;
+        // `history` is of a document, whatever window shows it (HTML 7.2.5)
+        retiredHistories.add(made.history);
+        made.history = new History(TOKEN, made.session);
         frameSessions.set(doc, made);
       }
       // a new document on a kept window hears none of the last one's
@@ -22678,7 +22681,8 @@ export function installDom(
     });
     // what opened it, where a window of a name sent it here (HTML 7.2.2.2)
     Object.defineProperty(win, 'opener', {
-      get: () => frameOpeners.get(frame) ?? null,
+      // and nothing once it is discarded
+      get: () => (frame.isConnected ? frameOpeners.get(frame) : null) ?? null,
       set(value: Any) {
         if (value === null) frameOpeners.delete(frame);
         else {
@@ -62355,8 +62359,11 @@ export function installDom(
    *  traversal queue"): a step a `navigate` listener of the one before asks
    *  for is taken once that one's `popstate` and `hashchange` are told. */
   const traversals: (() => void)[] = [];
+  /** Those that step the joint history by a delta, and by how much. */
+  const traversalDeltas = new WeakMap<() => void, number>();
   let traversing = false;
-  const queueTraversal = (job: () => void): void => {
+  const queueTraversal = (job: () => void, delta?: number): void => {
+    if (delta !== undefined) traversalDeltas.set(job, delta);
     traversals.push(job);
     if (!traversing && traversals.length === 1) nextTraversal();
   };
@@ -64733,6 +64740,18 @@ export function installDom(
   /** The step being taken, for the document it takes the page to
    *  (`traverseAway`). */
   let steppingTo: number | null = null;
+  /** Whether a step takes frames alone to other documents: the page stays. */
+  const loadsFrames = (step: number): boolean => {
+    let loads = false;
+    for (const { s, frame } of jointTree()) {
+      if (!s || !s.ctx.active()) continue;
+      const to = entryAtStep(s, step);
+      if (!to || to === currentOf(s) || !ofAnotherDocument(s, to)) continue;
+      if (!frame) return false;
+      loads = true;
+    }
+    return loads;
+  };
   /**
    * HTML 7.4.6.1, "apply the traverse history step": each navigable whose
    * entry at `step` is not the one it shows goes to it. The page's first,
@@ -64950,8 +64969,22 @@ export function installDom(
           steps = steps.filter((step) => step <= askedLast);
           at = askedAt;
         }
-        const index = steps.indexOf(at) + delta;
-        const step = steps[index];
+        let index = steps.indexOf(at) + delta;
+        let step = steps[index];
+        // one that takes a frame to another document has the documents loaded
+        // on the way to where those asked for after it go, which never come
+        // to be shown (HTML 7.4.6.1: each step's tasks are gone once the next
+        // has another document active), so they go there at once: `back()`
+        // and `forward()` load nothing
+        while (step !== undefined && traversals.length && loadsFrames(step)) {
+          const more = traversalDeltas.get(traversals[0]);
+          const next = more === undefined ? undefined : steps[index + more];
+          if (next === undefined) break;
+          traversals.shift();
+          index += more!;
+          step = next;
+        }
+        if (step === at) return;
         if (step !== undefined) {
           applyStep(step, null);
           if (jumped) clearForward(askedLast, null)();
@@ -64962,7 +64995,7 @@ export function installDom(
         if (page.host) return;
         if (index < 0) page.ctx.go(index);
         else page.ctx.go(index - (steps.length - 1));
-      });
+      }, delta);
       return;
     }
     // a frame's in a realm of its own: that many steps of the history above
@@ -65340,6 +65373,8 @@ export function installDom(
 
   /** Each window's `history`, by the session it is of (`History`). */
   const historySessions = new WeakMap<object, Session>();
+  /** Those of a document its frame shows no more. */
+  const retiredHistories = new WeakSet<object>();
   /** The session of the `history` a member of `History` is called on —
    *  never of the window the member was read from. YouTube takes
    *  `replaceState` off a hidden `about:blank` frame's `history`, for one
@@ -65352,7 +65387,7 @@ export function installDom(
     // every member of a `History` whose document is not fully active is a
     // `SecurityError`, before anything else it checks, the rate limit among
     // them (HTML 7.4.3): a removed frame's, held by the page
-    if (!fullyActive(s)) {
+    if (retiredHistories.has(h) || !fullyActive(s)) {
       throw new DOMException(
         'The document is not fully active.',
         'SecurityError',

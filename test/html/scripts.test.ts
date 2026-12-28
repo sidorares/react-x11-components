@@ -39674,3 +39674,63 @@ test('a frame of the page starts a worker from a blob URL the page made', async 
     logs.join('\n'),
   );
 });
+
+test("a frame's history is its document's, its opener goes with it, and its initial about:blank stays the initial one through a fragment its src names", async () => {
+  // WPT's history-associated-with-document, embedded-opener-remove-frame
+  // and iframe-src-204-fragment
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe name="n"></iframe><script>' +
+      'onload = async function () {' +
+      '  var f = document.querySelector("iframe"), w = f.contentWindow, r = [], before = w.history, long = history.length;' +
+      '  var loaded = function () { return new Promise(function (go) { f.onload = go; }); };' +
+      '  f.src = "about:blank#1"; r.push(w.location.href);' +
+      '  var next = loaded(); f.src = "one.html"; await next;' +
+      '  r.push(w.history !== before, history.length - long);' +
+      '  try { before.state; r.push("read"); } catch (e) { r.push(e.name); }' +
+      '  await new Promise(function (go) { setTimeout(go, 20); });' +
+      '  next = loaded(); open("two.html", "n"); await next;' +
+      '  r.push(w.opener === window); f.remove(); r.push(w.opener);' +
+      '  document.getElementById("out").textContent = r.join(" ");' +
+      '};</script>',
+    { 'one.html': '<!doctype html>one', 'two.html': '<!doctype html>two' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'about:blank#1 true 0 SecurityError true ',
+    logs.join('\n'),
+  );
+});
+
+test("steps of a frame's history asked for together load only the document the last one goes to, and none where that is the one it shows", async () => {
+  // WPT's cross-document-traversal-cross-document-traversal
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe src="zero.html"></iframe><script>' +
+      'onload = async function () {' +
+      '  var f = document.querySelector("iframe"), h = f.contentWindow.history, r = [], loads = 0;' +
+      '  var wait = function (ms) { return new Promise(function (go) { setTimeout(go, ms); }); };' +
+      '  await wait(10);' +
+      '  for (var to of ["one.html", "two.html"]) {' +
+      '    var next = new Promise(function (go) { f.onload = go; });' +
+      '    f.contentWindow.location = to; await next; await wait(10);' +
+      '  }' +
+      '  f.onload = function () { loads += 1; };' +
+      '  var at = function () { return f.contentWindow.location.pathname + ":" + loads; };' +
+      '  f.contentWindow.history.back(); f.contentWindow.history.forward(); await wait(150); r.push(at());' +
+      '  f.contentWindow.history.back(); f.contentWindow.history.back(); await wait(150); r.push(at());' +
+      '  document.getElementById("out").textContent = r.join(" ");' +
+      '};</script>',
+    {
+      'zero.html': '<!doctype html>zero',
+      'one.html': '<!doctype html>one',
+      'two.html': '<!doctype html>two',
+    },
+  );
+  const said = await until(
+    () => text('page', 'out'),
+    (t) => t !== '',
+  );
+  assert.match(said, /^\S*\/two\.html:0 \S*\/zero\.html:1$/, logs.join('\n'));
+});

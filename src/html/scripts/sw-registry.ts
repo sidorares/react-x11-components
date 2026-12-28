@@ -1814,6 +1814,14 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       this._keeper.store.delete(job.scope);
     }
     this._resolve(job, true);
+    // a document of its in the back-forward cache is not brought back with a
+    // controller that is gone: it is let go, as Firefox does (WPT's
+    // back-forward-cache/service-worker-unregister)
+    for (const client of [...this._clients.values()]) {
+      if (client.controller?.registration === registration) {
+        this._evicted(client);
+      }
+    }
     this._tryClear(registration);
   }
 
