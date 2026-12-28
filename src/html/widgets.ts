@@ -729,6 +729,9 @@ export function useForms(options: FormsOptions): Forms {
     void Promise.resolve().then(() => {
       if (blurred.current !== el) return;
       blurred.current = null;
+      // its widget let the focus go to what holds it for the element while
+      // it is owed (`hold`): the element has it still
+      if (owedTo.current === el) return;
       if (holder.current === el) {
         holder.current = null;
         leave(el, null);
@@ -1244,9 +1247,17 @@ export function useForms(options: FormsOptions): Forms {
   const pressed = React.useRef<{ at: Pressable; x: number; y: number } | null>(
     null,
   );
+  // The press that dropped a customizable drop-down's picker, which may be
+  // dragged to an option and released there.
+  const dropped = React.useRef<{
+    select: Element;
+    x: number;
+    y: number;
+  } | null>(null);
   const onMouseDown = (ev: X11MouseEvent<DrawnNode>) => {
     pressed.current = null;
     pointed.current = null;
+    dropped.current = null;
     if (ev.button !== 1) return;
     const at = pressableAt(ev);
     // a customizable drop-down's picker goes on a press anywhere but on it
@@ -1264,6 +1275,7 @@ export function useForms(options: FormsOptions): Forms {
     ) {
       const { element } = at;
       if (open && isBaseDropDown(open)) pickerChanged(open, false);
+      dropped.current = { select: element, x: ev.x, y: ev.y };
       void Promise.resolve().then(() => pickerChanged(element, true));
       return;
     }
@@ -1299,6 +1311,28 @@ export function useForms(options: FormsOptions): Forms {
     const noted = released.current?.ev === ev ? released.current : null;
     pressed.current = null;
     released.current = null;
+    const from = dropped.current;
+    if (from && ev.button === 1) {
+      dropped.current = null;
+      // released on an option it was dragged to, the press that dropped the
+      // picker chooses it, as a menu's does (HTML 4.10.7: an option is chosen
+      // as the button comes up). One that never moved is the click that
+      // opened it, whatever option the picker put under it
+      const to =
+        Math.abs(ev.x - from.x) > CLICK_SLOP ||
+        Math.abs(ev.y - from.y) > CLICK_SLOP
+          ? pressableAt(ev)
+          : null;
+      if (
+        to?.kind === 'option' &&
+        to.control === from.select &&
+        isPickerOpen(from.select)
+      ) {
+        pickOption(to.control, to.element, ev);
+        pickerChanged(to.control, false);
+      }
+      return;
+    }
     if (!start || ev.button !== 1) return;
     if (
       Math.abs(ev.x - start.x) > CLICK_SLOP ||
@@ -2056,7 +2090,11 @@ class WidgetBoxes {
   /** Focus `el`'s widget: the first node in its box that takes the focus. */
   focus(el: Element): boolean {
     const box = this._boxes.get(el);
-    if (!box) return false;
+    // one its element has no more use for, its `type` made a button's, is
+    // still mounted until the next render: the focus is owed to the stop
+    // that comes, or a key before then goes into the field that was (WPT's
+    // pointerevent_click_is_a_pointerevent)
+    if (!box || isInputButton(el)) return false;
     const stack: DrawnNode[] = [box];
     while (stack.length) {
       const node = stack.shift()!;

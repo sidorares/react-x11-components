@@ -14362,6 +14362,7 @@ Enter and Space while it has the focus: a box in the top layer anchored to it, b
 at least by `position-area` and its fallbacks, framed, holding its options
 as the page styles them, each with its `::checkmark`.
 A press on an option picks it as the button comes up and shuts the picker;
+so does the press that opened it, dragged to an option and released there;
 a press outside it, a second press on the select, Enter, Space and Escape
 shut it, and its `:open` follows.
 A press on anything else in the picker, text or a button, leaves it open.
