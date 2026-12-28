@@ -100,6 +100,8 @@ test('break-all reads its own letters as ideographs, and nowrap text none', () =
   assert.deepEqual(places(text, rules), [4, 5, 6, 7, 8]);
   const held = [rule(text, { wordBreak: 'break-all', wraps: false })];
   assert.deepEqual(places(text, held), [8], 'nowrap text adds none');
+  // nor any of UAX #14's own, beside text that is broken so
+  assert.deepEqual(places('a b', [rule('a b', { wraps: false })]), [3]);
 });
 
 test('keep-all takes away the places between two letters', () => {
@@ -270,7 +272,7 @@ metric(
     const p = (id: string, text: string) =>
       `<div style="display:flex;width:0"><p id="${id}" style="margin:0;font:20px sans-serif">${text}</p></div>`;
     const { node } = await render(
-      p('marks', '(ab)(ghijkl) x') + p('piece', '(ghijkl) x'),
+      p('marks', 'ab%(ghijkl) x') + p('piece', '(ghijkl) x'),
     );
     const el = view(node);
     assert.ok(
