@@ -429,17 +429,19 @@ scripted(
   'the first paint event finds a picture of each element, one that shows another document or filters an image among them',
   async () => {
     const { out } = await ran(
-      '<!doctype html><canvas id="c" width="60" height="20" content="drawable">' +
+      '<!doctype html><canvas id="c" width="80" height="20" content="drawable">' +
         '<svg id="u" drawable width="20" height="20"><use href="https://page.test/a.svg"/></svg>' +
         '<svg id="f" drawable width="20" height="20"><filter id="fi"><feImage href="https://page.test/i.png"/></filter><rect width="20" height="20" filter="url(#fi)"/></svg>' +
         '<svg id="p" drawable width="20" height="20"><pattern id="pt" patternUnits="userSpaceOnUse" width="20" height="20"><rect width="20" height="20" filter="url(#fi)"/></pattern><rect width="20" height="20" fill="url(#pt)"/></svg>' +
+        '<svg id="x" drawable width="20" height="20"><filter id="fx"><feImage href="https://other.test/i.png"/></filter><rect width="20" height="10" filter="url(#fi)"/><rect y="10" width="20" height="10" fill="#0ff" filter="url(#fx)"/></svg>' +
         `</canvas><p id="out"></p><script>${PIXEL}` +
         'onload = function () { var c = $("c"), g = c.getContext("2d"); c.addEventListener("paint", function () {' +
-        '  var r = ["u", "f", "p"].map(function (id, i) { return thrown(function () { g.drawElementImage($(id), 20 * i, 0) }) });' +
-        '  say(r.concat(at(g, 10, 10), at(g, 30, 10), at(g, 50, 10))) }, { once: true }); c.requestPaint() };' +
+        '  var r = ["u", "f", "p", "x"].map(function (id, i) { return thrown(function () { g.drawElementImage($(id), 20 * i, 0) }) });' +
+        '  say(r.concat(at(g, 10, 10), at(g, 30, 10), at(g, 50, 10), at(g, 70, 5), at(g, 70, 15))) }, { once: true }); c.requestPaint() };' +
         '</script>',
-      (r) =>
-        r.kind !== 'image'
+      (async (r: ResourceRequest) => {
+        await new Promise((go) => setTimeout(go, 60));
+        return r.kind !== 'image'
           ? null
           : r.url.endsWith('.svg')
             ? {
@@ -449,11 +451,12 @@ scripted(
                   '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="#0f0"/></svg>',
                 ),
               }
-            : { kind: 'image', url: r.url, bytes: square([0, 0, 255]) },
+            : { kind: 'image', url: r.url, bytes: square([0, 0, 255]) };
+      }) as never,
     );
     assert.strictEqual(
       out,
-      'none none none 0,255,0,255 0,0,255,255 0,0,255,255',
+      'none none none none 0,255,0,255 0,0,255,255 0,0,255,255 0,0,255,255 0,255,255,255',
     );
   },
 );

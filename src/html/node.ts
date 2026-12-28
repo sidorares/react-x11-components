@@ -31413,8 +31413,12 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     if (!tree || !this._cascade?.canvasContent) return;
     const key = this._picturesKey();
-    if (key === this._elementPicturesOf) return;
+    const draws = `${this.geometryKey()} ${this._pictureClaims}`;
+    this._picturesChanged = draws !== this._picturesDrawn;
+    this._picturesDrawn = draws;
+    if (key === this._elementPicturesOf && !this._pictureOwed()) return;
     this._elementPicturesOf = key;
+    this._picturesUnfiltered = false;
     const shown = new Set<Element>();
     const due: [Box, Box][] = [];
     for (const canvas of tree.embedded) {
@@ -31478,6 +31482,7 @@ export class HtmlViewNode extends Node {
     waiting: boolean;
     moved: boolean;
     first: boolean;
+    changed: boolean;
   } | null {
     const some =
       this._elementPictures.size > 0 ||
@@ -31493,8 +31498,10 @@ export class HtmlViewNode extends Node {
       first: this._elementsDrawable.some(
         (el) => !this._elementPictures.has(el),
       ),
+      changed: this._picturesChanged,
       moved:
         this._stale !== Stale.Nothing ||
+        this._pictureOwed() ||
         this._picturesKey() !== this._elementPicturesOf,
     };
   }
@@ -31504,14 +31511,21 @@ export class HtmlViewNode extends Node {
   /** Moved by every claim for a repaint but a canvas's own, and by what
    *  changes a picture and claims nothing a window shows. */
   private _pictureClaims = 0;
+  /** Moved by what they are drawn with as it comes (`_picturesMoved`). */
+  private _pictureArrivals = 0;
+  /** What the document drew at the last look, and whether that look found
+   *  it drawing otherwise than the one before. */
+  private _picturesDrawn = '';
+  private _picturesChanged = false;
   private _picturesKey(): string {
-    return `${this.geometryKey()} ${this._pictureClaims}`;
+    // and what no window's paint has drawn, which its arrival tells nobody of
+    return `${this.geometryKey()} ${this._pictureClaims} ${this._pictureArrivals} ${this._resources.arrivals}`;
   }
   /** What some element a script may draw is drawn with has come, or moved
    *  on: an image, a frame of one, a filter's pixels. No paint of the
    *  window need follow, so the page is told of it here. */
   private _picturesMoved(): void {
-    this._pictureClaims += 1;
+    this._pictureArrivals += 1;
     if (!this._elementPictures.size && !this._pictureFilters) return;
     if (this._picturesTold) return;
     this._picturesTold = true;
@@ -31524,6 +31538,13 @@ export class HtmlViewNode extends Node {
   /** The filters of these pictures, where they are run over pixels read
    *  back: apart from the window's, whose reads are of other paints. */
   private _pictureFilters: FilterStore | null = null;
+  /** Whether a picture was given up while a filter's pixels were on their
+   *  way. The store tells of pixels only where they are other than it had,
+   *  so the end of the read is looked for rather than heard. */
+  private _picturesUnfiltered = false;
+  private _pictureOwed(): boolean {
+    return this._picturesUnfiltered && !this._pictureFilters?.busy;
+  }
 
   private _pictureFor(
     tree: BoxTree,
@@ -31609,6 +31630,7 @@ export class HtmlViewNode extends Node {
     // a filter of it is run over pixels on their way: it is painted again
     // once they are here, and what it draws without them is no picture
     if (this._pictureFilters?.busy) {
+      this._picturesUnfiltered = true;
       ctx.destroy?.();
       surface.destroy?.();
       return;

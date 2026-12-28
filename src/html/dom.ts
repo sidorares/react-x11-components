@@ -1156,8 +1156,11 @@ export function isSvgImage(el: Element): boolean {
 export function useDocumentUrl(el: Element): string | undefined {
   if (tagOf(el) !== 'use') return undefined;
   const href = svgImageHref(el)?.trim();
-  const hash = href ? href.indexOf('#') : -1;
-  return hash > 0 && hash < href!.length - 1 ? href!.slice(0, hash) : undefined;
+  if (!href) return undefined;
+  const hash = href.indexOf('#');
+  // with no fragment it names the document's root (SVG 2, 5.6)
+  if (hash < 0) return href;
+  return hash > 0 && hash < href.length - 1 ? href.slice(0, hash) : undefined;
 }
 
 /** What an SVG `<image>` shows: its `href`, or SVG 1.1's `xlink:href`
