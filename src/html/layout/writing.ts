@@ -311,7 +311,8 @@ function tableFrameStyle(
   out.float = 'none';
   out.clear = 'none';
   out.zIndex = 'auto';
-  out.verticalAlign = 'baseline';
+  out.alignmentBaseline = 'baseline';
+  out.baselineShift = 0;
   for (const side of FRAME_SIDES) {
     (out as unknown as Record<string, unknown>)[`margin${side}`] = 0;
     (out as unknown as Record<string, unknown>)[side.toLowerCase()] = AUTO;
@@ -331,7 +332,8 @@ function tableRootStyle(
   out.float = own.float;
   out.clear = own.clear;
   out.zIndex = own.zIndex;
-  out.verticalAlign = own.verticalAlign;
+  out.alignmentBaseline = own.alignmentBaseline;
+  out.baselineShift = own.baselineShift;
   out.transform = own.transform;
   out.transformOrigin = own.transformOrigin;
   out.translate = own.translate;

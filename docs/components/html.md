@@ -10498,6 +10498,9 @@ So are its `letter-spacing`, `word-spacing`, `text-transform` and
 Each of those, `text-anchor`, `dominant-baseline` and `alignment-baseline` is
 read from a rule as well as from an attribute or a `style`, and measured so by
 `getBBox`: a chart's `.label { text-anchor: middle }` centres its labels.
+A `<tspan>`'s `baseline-shift` raises it, and `top`, `center` and `bottom` set
+it against the line of the chunk it is in, as tall as its text is before any
+of it is moved.
 A `font` in a `style` sets the text it is on, or in, as one in a rule does.
 A mask in a drawing is drawn on the surfaces the document's own masks are,
 which is what lets it mask on macOS, where the context has no surface of ntk's
@@ -11335,7 +11338,8 @@ has its header row at the left with the rows under it.
   as Chrome breaks `中“中` and `中”中`
 - `direction`
 - `unicode-bidi`
-- `vertical-align`
+- `vertical-align`, a shorthand of `alignment-baseline`, `baseline-shift` and
+  `baseline-source` (CSS Inline 3, 4.2), each its own to set
 - `text-box-trim`
 - `text-box-edge` and `text-box` (CSS Inline 3, 5: a block container's first
   formatted line trimmed at its top, and its last at its bottom, to its root
@@ -11435,8 +11439,19 @@ starts, laid out under the one before it; a paragraph with anything but text
 on its lines still takes the first's.
 `vertical-align` raises and lowers text as well as images and inline blocks:
 the UA sheet's `<sup>` and `<sub>`, a length, a percentage of the line height,
-`text-top`, `text-bottom`, `middle`, and `top` and `bottom` against the line
-box, whose height each raised box adds its own line height to.
+`text-top`, `text-bottom`, `middle`, and `top`, `center` and `bottom` against
+the line box, whose height each raised box adds its own line height to.
+`alignment-baseline` sets any other of a box's baselines on the same one of its
+parent's, `alphabetic`, `ideographic`, `central`, `mathematical` or `hanging`,
+each where the font's BASE table has it; a font that says nothing has them made
+up from its ascent and descent, and an image goes by an edge of its margin box
+or its middle.
+A font whose alphabetic baseline is off its glyphs' origin is lined up by that
+baseline with the text around it.
+`dominant-baseline` names the one every box on a line that names none goes by.
+`vertical-align: middle` keeps CSS 2.1's meaning, a box's own middle on its
+parent's, where `alignment-baseline: middle` sets the two fonts' on each other.
+Chrome reads none of these but in a drawing, and Firefox all of them.
 So does an inline box whose own `line-height` is more than its paragraph gives
 its text: a span of 60px lines in a paragraph of 20px ones makes a 60px line,
 with its text in the middle.
@@ -11496,18 +11511,33 @@ there with it.
   `getComputedStyle` reads back (CSS Ruby 1).
 
 The fix-up pairs what a ruby holds into columns (`fixUpRuby`): the n-th base
-of a segment and the n-th annotation of each level after it, a level of one
-annotation over several bases spanning them, and a `ruby-base-container` or a
-`ruby-text-container` of several being its bases or its annotations.
+of a segment and the n-th annotation of each level after it, and a base with
+no annotation to go with it has none.
+A container's own text, `<rtc>` with no `<rt>` in it, spans the bases of its
+segment, over the columns of any level that pairs with each.
+A `ruby-base-container` is a segment of its own, its bases in the order its
+direction runs them.
 A column is an atomic inline, so a line breaks between columns and never
-inside one, as wide as the widest of what it holds, each part centred in it
-but where `ruby-align: start` says otherwise.
+inside one, as wide as the widest of what it holds, each part set in it by
+`ruby-align`: `space-around`, the initial value, shares the room out between
+its words and between its ideographs, with half a share at either end, and
+centres it where it has neither.
+A `<br>` in a base or an annotation breaks nothing, and a line feed its white
+space keeps is a space there, as in Firefox.
+A float in either is at the side of the block the ruby is in.
+A justified line shares its room out between two rubies as between their
+bases' letters.
+An annotation that says what its base does is hidden, as the kana of a word
+annotated letter by letter are, and so is one of `visibility: collapse`: it
+takes no room, and is still the one its base pairs with (CSS Ruby 1, 2.4).
 A line breaks beside a ruby only where it may beside its base's letters: an
 opening bracket stays with the ruby after it, and a closing one with the ruby
 before it.
 An annotation is set against what its base holds, over it or under it by
 `ruby-position`: its em box on the em box of the base's text, or on a box on
 the base's line, whatever the ruby's own font.
+A second level goes under and a third over again, `alternate` being the
+initial value.
 A line is no taller for one, as in Chrome and Firefox: an annotation reaches
 into the leading of the line beside it, and the two lines are set apart only
 by what that has no room for, so a paragraph spaced for its ruby has every
@@ -11519,22 +11549,22 @@ Past the last line it makes the block taller, by what its bottom padding does
 not hold.
 At an edge `text-box-trim` trims to the text it takes no room.
 Under `ruby-overhang: spaces` an annotation wider than its base hangs over a
-space beside its ruby, a plain, no-break or ideographic one, as far as it
-passes the base on that side and no further than the space is wide, so the
-text beside it closes up.
+spaces beside its ruby, of any width, a tab among them, and the blank side of
+the fullwidth bracket or middle dot past them, as far as it passes the base on
+that side and no further than they are wide, so the text beside it closes up.
 White space between two bases or two segments is a space between their
 columns, and any other is dropped.
+A space a base ends in is the line's too, after its column.
 What a ruby holds is inline-level: a block in one is an inline block, and a
 `block ruby` a ruby.
-An annotation outside a ruby is in an anonymous one over an empty base.
+A base or an annotation outside a ruby is in an anonymous one, with those
+beside it.
 The UA sheet sets an annotation at half its base's size, on a line of
 `line-height: normal`, with `rp` hidden.
-Not here: `ruby-align`'s `space-between` and `space-around`, which centre;
-`ruby-overhang: auto`, which overhangs nothing, so an annotation wider than
-its base widens its column and pushes the text beside it apart; an overhang
-over anything but a space, such as the punctuation a `text-spacing-trim`
-halves; `inter-character` and the `alternate` of a second level, which go
-over; and an annotation's `::first-line` style.
+Not here: `inter-character`, which goes over; a base broken between two lines
+with its annotation; the room a spanning annotation is wider than its bases
+by, which goes around them all and not between them; and an annotation's
+`::first-line` style.
 A tab in a base goes to the stops of the line the ruby is on.
 A column that pairs a base with an annotation after other bases holds the
 annotation before them in the tree, so the tree's text is out of the

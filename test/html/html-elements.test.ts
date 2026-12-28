@@ -1510,7 +1510,6 @@ test("nowrap, a clearing br, an image aligned in its line, and a rule's own attr
   type Styled = LaidBox & {
     lines: unknown[] | null;
     style: {
-      verticalAlign: string;
       borderTopWidth: number;
       color: string;
     };
@@ -1519,7 +1518,10 @@ test("nowrap, a clearing br, an image aligned in its line, and a rule's own attr
   assert.strictEqual(box('n').lines?.length, 1, 'one line, and no wrap');
   const f = box('f');
   assert.ok(box('after').y >= f.y + f.height, 'below the float');
-  assert.strictEqual(box('m').style.verticalAlign, 'middle');
+  assert.strictEqual(
+    el.computedStyle(findById(el.document, 'm')!)?.['vertical-align'],
+    'middle',
+  );
   const h = box('h');
   assert.strictEqual(h.x, 99, 'centred, as a browser centres a rule');
   // a coloured rule's borders are each half its size (HTML 15.3.11), a

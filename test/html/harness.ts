@@ -2073,3 +2073,76 @@ export const withDensity = (
     ...jpeg.subarray(2),
   ]);
 };
+
+/**
+ * A font's bytes with what a test font of WPT's has and the faces here do
+ * not: `USE_TYPO_METRICS` set, with typographic lengths of its own, and a
+ * BASE table of the baselines named by their tags, each in em.
+ */
+export function withFileMetrics(
+  font: Uint8Array,
+  typo: [number, number],
+  base: Readonly<Record<string, number>>,
+): Uint8Array {
+  const view = new DataView(font.buffer, font.byteOffset, font.byteLength);
+  const count = view.getUint16(4);
+  const tables: { tag: string; data: Uint8Array }[] = [];
+  let em = 0;
+  for (let i = 0; i < count; i += 1) {
+    const r = 12 + i * 16;
+    const tag = String.fromCharCode(...font.subarray(r, r + 4));
+    const at = view.getUint32(r + 8);
+    const data = font.slice(at, at + view.getUint32(r + 12));
+    if (tag === 'head') em = new DataView(data.buffer).getUint16(18);
+    if (tag !== 'BASE') tables.push({ tag, data });
+  }
+  const units = (v: number) => Math.round(v * em);
+  const os2 = tables.find((t) => t.tag === 'OS/2')!.data;
+  const o = new DataView(os2.buffer);
+  o.setUint16(62, o.getUint16(62) | 0x80);
+  o.setInt16(68, units(typo[0]));
+  o.setInt16(70, -units(typo[1]));
+  // header, an axis, its tags in order, a script list of one, the script,
+  // its values and a coordinate for each
+  const tags = Object.keys(base).sort();
+  const n = tags.length;
+  const scripts = 14 + n * 4;
+  const values = scripts + 14;
+  const b = new DataView(new ArrayBuffer(values + 4 + n * 6));
+  b.setUint16(0, 1);
+  b.setUint16(4, 8);
+  b.setUint16(8, 4);
+  b.setUint16(10, scripts - 8);
+  b.setUint16(12, n);
+  [...tags.join('')].forEach((c, k) => b.setUint8(14 + k, c.charCodeAt(0)));
+  b.setUint16(scripts, 1);
+  [...'DFLT'].forEach((c, k) => b.setUint8(scripts + 2 + k, c.charCodeAt(0)));
+  b.setUint16(scripts + 6, 8);
+  b.setUint16(scripts + 8, 6);
+  b.setUint16(values + 2, n);
+  tags.forEach((tag, k) => {
+    const at = 4 + n * 2 + k * 4;
+    b.setUint16(values + 4 + k * 2, at);
+    b.setUint16(values + at, 1);
+    b.setInt16(values + at + 2, units(base[tag]));
+  });
+  tables.push({ tag: 'BASE', data: new Uint8Array(b.buffer) });
+  tables.sort((p, q) => (p.tag < q.tag ? -1 : 1));
+  const pad = (n: number) => (n + 3) & ~3;
+  let size = 12 + tables.length * 16;
+  for (const t of tables) size += pad(t.data.length);
+  const out = new Uint8Array(size);
+  const w = new DataView(out.buffer);
+  w.setUint32(0, view.getUint32(0));
+  w.setUint16(4, tables.length);
+  let at = 12 + tables.length * 16;
+  tables.forEach((t, i) => {
+    const r = 12 + i * 16;
+    [...t.tag].forEach((c, k) => w.setUint8(r + k, c.charCodeAt(0)));
+    w.setUint32(r + 8, at);
+    w.setUint32(r + 12, t.data.length);
+    out.set(t.data, at);
+    at += pad(t.data.length);
+  });
+  return out;
+}

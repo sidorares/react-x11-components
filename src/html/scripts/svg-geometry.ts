@@ -1392,10 +1392,13 @@ function placesChars(el: Element): boolean {
 }
 
 /** Whether a `<text>`'s characters are placed one by one (`placedChars`):
- *  `placesChars`, a line that does not run across, or one the bidi
- *  algorithm orders. */
+ *  `placesChars`, a line that does not run across, a `baseline-shift`, or
+ *  one the bidi algorithm orders. */
 const placesText = (text: Element, measure: SvgMeasure): boolean =>
-  placesChars(text) || !!measure.flow?.(text) || turnsAbout(text, measure);
+  placesChars(text) ||
+  !!measure.flow?.(text) ||
+  shiftsBaselines(text, measure) ||
+  turnsAbout(text, measure);
 
 /** What the bidi algorithm may order: a letter of a right-to-left script,
  *  or one of its controls. */
@@ -2413,6 +2416,22 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
     if (shift) for (let i = start; i < end; i += 1) along[i] += shift;
   });
 
+  // and raised or lowered by its `baseline-shift`, or by that of what it is
+  // in, a `<text>` being a block, which none applies to
+  if (shiftsBaselines(root, measure)) {
+    const raises = baselineRaises(
+      chars.map(({ chain }, i) => {
+        const owner = chain[chain.length - 1];
+        return { chain, metrics: sized(owner, texts[i] || ' ') };
+      }),
+      chunks,
+      root,
+      measure,
+    );
+    // over the line is to the right of one that runs down
+    for (let i = 0; i < n; i += 1) across[i] += down ? raises[i] : -raises[i];
+  }
+
   // and each where that is, or that far along its path
   const offsets = new Map<Element, number>();
   const offsetOf = (e: Element, line: TextLine): number => {
@@ -2458,7 +2477,7 @@ export function placedChars(el: Element, measure: SvgMeasure): PlacedChar[] {
     // a glyph on its line's baseline, or about the middle of its line
     const central = flow?.central ?? false;
     const baseline =
-      ownProperty(owner, 'alignment-baseline') ??
+      ownStyled(owner, 'alignment-baseline', measure) ??
       property(owner, 'dominant-baseline');
     const shift = central
       ? (m.ascent - m.descent) / 2
@@ -2541,6 +2560,7 @@ function needsPlacing(text: Element, measure: SvgMeasure): boolean {
     attr(el, 'rotate') !== undefined ||
     attr(el, 'textLength') !== undefined ||
     glyphSpaced(el) ||
+    (el !== text && shiftOf(el, measure) !== null) ||
     (measure.adjust?.(el) ?? 1) !== 1 ||
     kids(el).some(said);
   if (said(text)) return true;
@@ -2909,6 +2929,148 @@ function ownProperty(el: Element, name: string): string | undefined {
     if (m) return m[1].trim();
   }
   return attr(el, name)?.trim();
+}
+
+/** What an element says of a property that does not inherit: by its `style`,
+ *  a rule or its attribute. */
+function ownStyled(
+  el: Element,
+  name: string,
+  measure: SvgMeasure,
+): string | undefined {
+  const style = attr(el, 'style');
+  if (style && new RegExp(`(?:^|;)\\s*${name}\\s*:`, 'i').test(style)) {
+    return ownProperty(el, name);
+  }
+  return measure.shape?.(el)?.[name] ?? attr(el, name)?.trim();
+}
+
+/** An element's `baseline-shift`, or null for none. */
+function shiftOf(el: Element, measure: SvgMeasure): string | null {
+  const shift = ownStyled(el, 'baseline-shift', measure)?.toLowerCase();
+  return !shift || shift === 'baseline' || parseFloat(shift) === 0
+    ? null
+    : shift;
+}
+
+function shiftsBaselines(el: Element, measure: SvgMeasure): boolean {
+  return kids(el).some(
+    (kid) => shiftOf(kid, measure) !== null || shiftsBaselines(kid, measure),
+  );
+}
+
+/** An element's line height by the `style`s and attributes around it, in
+ *  user units, or null where it is its font's own. */
+function lineHeightOf(el: Element, measure: SvgMeasure): number | null {
+  const own = measure.fontSize(el);
+  for (let at: AnyNode | null = el; at instanceof Element; at = at.parent) {
+    const style = attr(at, 'style') ?? '';
+    const said =
+      /(?:^|;)\s*line-height\s*:\s*([^;!]+)/i.exec(style) ??
+      /(?:^|;)\s*font\s*:[^;!/]*\/\s*([^\s;!]+)/i.exec(style);
+    if (said) {
+      const value = said[1].trim().toLowerCase();
+      if (value === 'normal') return null;
+      if (/^[+.\d]+$/.test(value)) return parseFloat(value) * own;
+      const em = measure.fontSize(at);
+      return length(value, em, em, relativeTo(at, measure));
+    }
+    if (isSvg(at)) break;
+  }
+  return null;
+}
+
+/**
+ * How far each character is raised by the `baseline-shift`s of the elements
+ * it is in (CSS Inline 3, 4.2.2): a length, a percentage of the element's
+ * line height, or a part of its parent's size for the two keywords. One set
+ * against the edges or the middle of its line box goes there with all it
+ * holds, the line box of a chunk being as tall as what is on it is before
+ * any goes, since SVG has it stand on the line's own baseline.
+ */
+function baselineRaises(
+  chars: readonly {
+    chain: readonly Element[];
+    metrics: { ascent: number; descent: number };
+  }[],
+  chunks: readonly number[],
+  root: Element,
+  measure: SvgMeasure,
+): number[] {
+  const own = new Map<Element, { raise: number; edge: string | null }>();
+  const shiftIn = (el: Element) => {
+    let known = own.get(el);
+    if (known) return known;
+    known = { raise: 0, edge: null };
+    const shift = shiftOf(el, measure);
+    if (shift === 'top' || shift === 'center' || shift === 'bottom') {
+      known.edge = shift;
+    } else if (shift === 'sub' || shift === 'super') {
+      const size = measure.fontSize(el.parent as Element);
+      known.raise =
+        shift === 'sub' ? -(size / 5 + size / 16) : size / 3 + size / 16;
+    } else if (shift !== null) {
+      const em = measure.fontSize(el);
+      const by = shift.includes('%')
+        ? (lineHeightOf(el, measure) ??
+          measure.text(el, ' ').ascent + measure.text(el, ' ').descent)
+        : 0;
+      known.raise = length(shift, em, by, relativeTo(el, measure)) || 0;
+    }
+    own.set(el, known);
+    return known;
+  };
+  const raises: number[] = [];
+  // the outermost box each is in that goes to an edge
+  const edges: (Element | null)[] = [];
+  const rooms: { over: number; under: number }[] = [];
+  for (const { chain, metrics } of chars) {
+    let raise = 0;
+    let edge: Element | null = null;
+    for (const el of chain) {
+      if (el === root) continue;
+      const shift = shiftIn(el);
+      raise += shift.raise;
+      if (shift.edge) edge ??= el;
+    }
+    raises.push(raise);
+    edges.push(edge);
+    const { ascent, descent } = metrics;
+    const height =
+      lineHeightOf(chain[chain.length - 1], measure) ?? ascent + descent;
+    const lead = (height - ascent - descent) / 2;
+    rooms.push({ over: raise + ascent + lead, under: descent + lead - raise });
+  }
+  chunks.forEach((start, k) => {
+    const end = k + 1 < chunks.length ? chunks[k + 1] : chars.length;
+    const line = { over: -Infinity, under: -Infinity };
+    const held = new Map<Element, { over: number; under: number }>();
+    for (let i = start; i < end; i += 1) {
+      const into = [line];
+      const edge = edges[i];
+      if (edge) {
+        let room = held.get(edge);
+        if (!room) {
+          held.set(edge, (room = { over: -Infinity, under: -Infinity }));
+        }
+        into.push(room);
+      }
+      for (const room of into) {
+        room.over = Math.max(room.over, rooms[i].over);
+        room.under = Math.max(room.under, rooms[i].under);
+      }
+    }
+    for (let i = start; i < end; i += 1) {
+      const edge = edges[i];
+      if (!edge) continue;
+      const room = held.get(edge)!;
+      const to = shiftIn(edge).edge;
+      const up = line.over - room.over;
+      const by = room.under - line.under;
+      raises[i] += to === 'top' ? up : to === 'bottom' ? by : (up + by) / 2;
+    }
+  });
+  return raises;
 }
 
 /** Where a rectangle in an element, from its corner in its user units, is

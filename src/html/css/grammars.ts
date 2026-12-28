@@ -279,6 +279,7 @@ const ALIGNMENT_BASELINES = new Set([
   'middle',
   'central',
   'mathematical',
+  'hanging',
   'text-top',
 ]);
 const SHIFTS = new Set(['sub', 'super', 'top', 'center', 'bottom']);
@@ -310,7 +311,10 @@ function verticalAlign(word: string): string | null {
     if (lower === 'first' || lower === 'last') {
       if (source) return null;
       source = lower;
-    } else if (ALIGNMENT_BASELINES.has(lower)) {
+    } else if (
+      ALIGNMENT_BASELINES.has(lower) ||
+      lower === '-webkit-baseline-middle'
+    ) {
       if (alignment) return null;
       alignment = lower;
     } else {
@@ -728,6 +732,13 @@ export const GRAMMARS: Readonly<
   'text-decoration': textDecoration,
   'text-overflow': textOverflow,
   'vertical-align': verticalAlign,
+  'alignment-baseline': oneOf(...ALIGNMENT_BASELINES),
+  'baseline-shift': (word) =>
+    word.toLowerCase() === 'baseline' || SHIFTS.has(word.toLowerCase())
+      ? word.toLowerCase()
+      : splitValue(word).length === 1
+        ? lengthPercentage(word)
+        : null,
   display,
   opacity,
   'image-orientation': imageOrientation,

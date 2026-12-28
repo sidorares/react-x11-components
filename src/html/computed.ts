@@ -58,6 +58,7 @@ import {
   positionCountsOf,
   shapeAsClip,
   listGradientOf,
+  onBaseline,
   OUTLINE_INSET,
   THICKNESS_FROM_FONT,
   urlOf,
@@ -1760,10 +1761,9 @@ function cssomAt(
       ? px(style.tabSize, scale)
       : num(style.tabSize),
     'unicode-bidi': style.unicodeBidi,
-    'vertical-align':
-      typeof style.verticalAlign === 'string'
-        ? style.verticalAlign
-        : len(style.verticalAlign, scale),
+    'alignment-baseline': alignmentBaselineText(style),
+    'baseline-shift': baselineShiftText(style, scale),
+    'vertical-align': verticalAlignText(style, scale),
     // the longhand, which `font-stretch` is a legacy name of (CSS Fonts 4,
     // 3.3): the alias reads it and is no item of the list
     'font-width': `${num(style.fontStretch)}%`,
@@ -3553,4 +3553,30 @@ function lengthPercentText(length: number, pct: number, scale: number): string {
   if (!length) return percent;
   const tail = px(Math.abs(length), scale);
   return `calc(${percent} ${length < 0 ? '-' : '+'} ${tail})`;
+}
+
+/** A computed `alignment-baseline`. */
+function alignmentBaselineText(style: ComputedStyle): string {
+  const to = style.alignmentBaseline;
+  return to === 'box-middle' ? 'middle' : to;
+}
+
+/** A computed `baseline-shift`. */
+function baselineShiftText(style: ComputedStyle, scale: number): string {
+  const shift = style.baselineShift;
+  return typeof shift === 'string' ? shift : len(shift, scale);
+}
+
+/** `vertical-align`, a shorthand of three longhands, each left out at its
+ *  initial value (CSS Inline 3, 4.2). */
+function verticalAlignText(style: ComputedStyle, scale: number): string {
+  if (onBaseline(style) && !style.passive['baseline-source']) return 'baseline';
+  const source = passiveValue(style.passive, 'baseline-source');
+  const parts: string[] = [];
+  if (source !== 'auto') parts.push(source);
+  if (style.alignmentBaseline !== 'baseline') {
+    parts.push(alignmentBaselineText(style));
+  }
+  if (style.baselineShift !== 0) parts.push(baselineShiftText(style, scale));
+  return parts.join(' ') || 'baseline';
 }
