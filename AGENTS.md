@@ -5678,7 +5678,10 @@ slack `placeBlock` has, which an `auto` margin takes first. A container that
 is asked wherever a height is decided after a box's layout — so **anything
 new that sets a block's height once it is laid out calls `centreButton`**,
 as the rule for buttons already says, or an aligned container keeps its
-content where its old height put it. `establishesBFC` asks every block, so
+content where its old height put it. One taller than the column it is in has
+its content put back at its start before the columns are filled
+(`unalignBroken`): a box a break cuts is not aligned, as in every engine.
+`establishesBFC` asks every block, so
 `contentAlignment` tests the text for `normal` before anything else.
 
 **A passive property that has a computed form keeps that form in its

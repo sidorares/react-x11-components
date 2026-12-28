@@ -8272,8 +8272,9 @@ const CONTENT_DISTRIBUTIONS: ReadonlySet<string> = new Set([
 /**
  * An alignment property's value as `getComputedStyle` reads it, in the
  * words and the order Chrome does, or null for what the property does not
- * take. `justify-content` takes no baseline, and `align-content` no last
- * one, which CSS Box Alignment 3 gives it and no browser takes. An element
+ * take. `justify-content` takes no baseline. `align-content` takes a last
+ * one, as CSS Box Alignment 3 has it and Firefox and Safari, where Chrome
+ * takes the first alone. An element
  * lays out by the keyword `alignKeyword` makes of this, and reads `safe` and
  * `unsafe` from this.
  */
@@ -8289,7 +8290,7 @@ function alignmentText(name: string, value: string): string | null {
   if (v === 'baseline' || v === 'first baseline') {
     return name === 'justify-content' ? null : 'baseline';
   }
-  if (v === 'last baseline') return content ? null : v;
+  if (v === 'last baseline') return name === 'justify-content' ? null : v;
   if (name === 'justify-items') {
     if (v === 'legacy') return v;
     const legacy = /^legacy (left|right|center)$|^(left|right|center) legacy$/;

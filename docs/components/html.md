@@ -7944,6 +7944,9 @@ narrower than its content at its narrowest, so a word or a box wider than the
 column runs out past it, past both sides where it is centred, as in Chrome.
 `min-width: 0` changes nothing there, an automatic minimum being the main
 axis's alone.
+Along a row, a text field or a range with a percentage in its width has none of
+that percentage in its automatic minimum, so a field `width: 100%` beside a
+button takes the room the button leaves.
 An image is its natural width, and one with only a ratio, such as an SVG with
 only a `viewBox`, the column's.
 An item with something in it that takes a percentage of a height is fitted to
@@ -8392,6 +8395,9 @@ It sizes its columns and its rows by the track sizing algorithm: an item
 spanning several tracks grows the ones its content sizes, and the `fr` rows of
 a grid with a height or a `min-height` fill it, which puts a page's footer at
 the bottom.
+A percentage height of an item is of its rows once they are sized, and `auto`
+for what the item gives a row its content sizes, `minmax(min-content, 50px)`
+among them.
 `justify-content` and `align-content` place the tracks, and `place-content`
 sets both — so `place-content: center` centres a page's one column.
 A grid whose `direction` is `rtl` runs its columns from its right: the first
@@ -8895,6 +8901,9 @@ context of its own, its first and last children's margins held in, and sets
 what it holds down the height it has (5.1): `space-between` and `stretch` at
 the start and `space-around` and `space-evenly` in the middle, and only an
 `unsafe` alignment past the top where the content overflows.
+A `last baseline` is at the end, as in Firefox and Safari, where Chrome does
+not take one, and a block taller than the column it is in keeps its content at
+its start.
 Neither applies in a vertical writing mode yet, where the block fills its line
 and its content starts at the top as before.
 A block that makes a formatting context of its own — an `overflow` that

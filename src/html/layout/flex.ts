@@ -80,6 +80,7 @@ import {
   keptPartial,
   partialsMade,
   handedQuirk,
+  noContentSize,
 } from './block.js';
 import { layoutGrid } from './css-grid.js';
 import { layoutGridLanes } from './grid-lanes.js';
@@ -1014,6 +1015,13 @@ export function replacedMinimum(
   const outer = replacedContent(box, contentHeight(box, stretched));
   if (outer === null) return null;
   let content = outer - box.horizontalExtra;
+  // a control a percentage width compresses has the rest of that width for
+  // its content, the percentage of nothing (CSS Sizing 3, 5.2.2): a text
+  // field `width: 100%` beside a button shrinks to the room it leaves,
+  // where it kept its natural width (WPT's flex-item-compressible-001)
+  if (noContentSize(box)) {
+    content = Math.max(0, (resolveOrNull(style.width, 0) ?? 0) - hx);
+  }
   const width = resolveOrNull(style.width, containingWidth);
   if (width !== null) content = Math.min(content, Math.max(0, width - hx));
   if (style.maxWidth !== 'none') {

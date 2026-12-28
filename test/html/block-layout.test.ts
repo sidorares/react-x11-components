@@ -1338,3 +1338,14 @@ test("a quirks document's flex or grid body fills the root element, and one an a
     'a calc-size()',
   );
 });
+
+test('align-content takes a last baseline, which puts the content at the end', async () => {
+  // CSS Box Alignment 3, 4.2 and 5.1.1, as Firefox and Safari have it: it
+  // was refused, as Chromium refuses it (WPT's align-content-block-002)
+  const { node } = await render(
+    '<style>body{margin:0} b{display:block;height:20px}</style>' +
+      '<div style="height:100px;align-content:last baseline"><b id="a"></b></div>',
+    200,
+  );
+  assert.equal(boxOf(view(node), 'a').y, 80);
+});
