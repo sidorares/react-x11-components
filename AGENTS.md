@@ -5400,6 +5400,8 @@ zoomed element leaves as it is, or names with `initial`, is 3px at its zoom
 **Anything new that keeps a length in a field that does not inherit joins
 `zoomedBy`, and one whose initial value is a length joins
 `ZOOMED_INITIALS`**, or `zoom` reaches it only where it is written.
+A length alone in its field joins `INHERIT_LENGTHS`; one in a list or a record,
+a shadow or a track list, is scaled in `zoomInherited`.
 
 **What a `<select>` or a `<details>` holds inherits from the slot of its
 user agent's shadow tree** (`slotStyleAbove`, whatwg/html#3748): a select's
@@ -15920,7 +15922,9 @@ reported, never until it is some way in particular** (`_linkPictured`,
 looks again: asked whether the frame is of another origin and not whether that
 moved, a sandboxed frame under a turn or a `blur()` was reported until the stack
 ran out. So anything new a look asks of a frame is compared with what the last
-report was made from.
+report was made from. A frame mounted with its filter left off for its origin is
+looked at as well (`_unfilteredFrames`): on its way to its first page a frame's
+view has, for a moment, a document of no origin.
 
 **A frame no mount can stand for is drawn the same way, its mount hidden**
 (`unmountedOf` in `media.ts`): one drawn through a turn, a skew or a
