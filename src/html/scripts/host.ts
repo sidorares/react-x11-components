@@ -31392,7 +31392,7 @@ export class DomHost {
    *  The call stack says, by the script's address, and a file both load is
    *  taken for the other's. */
   private _ownCodeRuns(by: DomHost): boolean {
-    const file = runningScriptAt()?.sourceFile.split('#')[0];
+    const file = runningScriptAt()?.sourceFile?.split('#')[0];
     if (!file) return false;
     const holds = (host: DomHost): boolean =>
       host.url.split('#')[0] === file ||
