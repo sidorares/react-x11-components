@@ -13207,6 +13207,9 @@ function ellipsizeLines(
   const cuts = linesCut(over, edge);
   const rtl = style.direction === 'rtl';
   let widest = 0;
+  // scrolled as far as it goes, which is a whole number of pixels, a line
+  // may have a fraction of one left
+  const slack = scrolled ? 1 : CUT_SLACK;
   for (const line of lines) {
     // the end of the line box, which a float beside it moves in from the
     // block's (WPT's `text-overflow-006`): its left in a right-to-left
@@ -13214,9 +13217,7 @@ function ellipsizeLines(
     const band = cuts ? bandAt(options, line.y, line.height) : null;
     const end =
       (band ? (rtl ? band.left : band.right) : rtl ? 0 : edge) + scrolled;
-    const past = rtl
-      ? line.x < end - CUT_SLACK
-      : line.x + line.width > end + CUT_SLACK;
+    const past = rtl ? line.x < end - slack : line.x + line.width > end + slack;
     if (cuts && past) {
       ellipsizeLine(
         line,

@@ -240,6 +240,8 @@ interface HeldScroll {
   oweScrollDown(y: number): void;
   pageScrollX(): number | null;
   pageScrollY(): number | null;
+  scrollOriginX(): number;
+  scrollOriginY(): number;
 }
 
 /** The pane a frame's document scrolls in, read through the members every
@@ -414,6 +416,10 @@ function FrameDocument({
         height: sized.current!.height,
         scrollX: at.x,
         scrollY: at.y,
+        // an `rtl` page's scroll is counted from its right, a `vertical-rl`
+        // one's too (WPT's vertical-rl-viewport-size-change-000)
+        originX: (element()?.scrollOriginX() ?? 0) / drawn,
+        originY: (element()?.scrollOriginY() ?? 0) / drawn,
         zoom,
         dpr: dpr * host.frameZoom(frame),
         left: box.x * zoom,
