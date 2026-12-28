@@ -2387,6 +2387,7 @@ const IMAGE_RENDERINGS = new Set([
 
 export const INHERITED = [
   'color',
+  'webColors',
   'imageRendering',
   'passiveInherited',
   'colorSource',
