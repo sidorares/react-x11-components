@@ -1367,3 +1367,54 @@ test('a popover that is fullscreen cannot be shown as a popover', async () => {
   for (let i = 0; i < 20 && !p.log.length; i++) await p.step();
   assert.deepEqual(p.log, ['InvalidStateError false']);
 });
+
+test('a press on a customizable drop-down dragged to an option and released there chooses it, and one that never moved leaves the picker open', async () => {
+  // HTML 4.10.7 has an option chosen as the button comes up, and every menu
+  // here is used so (WPT's select-click-drag-option): the release chose
+  // nothing, and the picker stayed down
+  const p = await page(
+    '<style>body{margin:0}select,::picker(select){appearance:base-select}' +
+      '#s,option{width:120px;height:40px;box-sizing:border-box;margin:0;padding:0;border:0}' +
+      '#s::picker(select){border:0;padding:0;margin:0;top:anchor(top);left:anchor(left)}</style>' +
+      '<select id="s"><option>one</option><option>two</option></select><script>' +
+      'const s = document.getElementById("s");' +
+      's.addEventListener("change", () => console.log("change " + s.value));' +
+      'addEventListener("mouseup", () => setTimeout(() => console.log(s.value + " " + s.matches(":open")), 50));' +
+      '</script>',
+  );
+  const settled = async (n: number) => {
+    for (let i = 0; i < 40 && p.log.length < n; i++) await p.step();
+  };
+  // the picker opens over its button, its first option under the pointer
+  await p.move(20, 20);
+  await p.press();
+  await p.release();
+  await settled(1);
+  assert.deepEqual(p.log, ['one true']);
+  await p.press();
+  await p.release();
+  await settled(2);
+  assert.deepEqual(p.log.slice(1), ['one false']);
+  await p.press();
+  await p.move(20, 60);
+  await p.release();
+  await settled(4);
+  assert.deepEqual(p.log.slice(2), ['change two', 'two false']);
+});
+
+test('an input made a button while its field has the focus takes a key as the button', async () => {
+  // WPT's pointerevent_click_is_a_pointerevent
+  const p = await page(
+    '<style>body{margin:0}#i{width:100px;height:30px}</style><input id="i"><script>' +
+      'const i = document.getElementById("i");' +
+      'i.addEventListener("click", (e) => { console.log("click " + e.pointerId + " " + i.type);' +
+      '  if (i.type === "text") { i.type = "button"; i.focus(); } });</script>',
+  );
+  await p.move(20, 15);
+  await p.press();
+  await p.release();
+  await p.step();
+  await p.key(0xff0d);
+  for (let i = 0; i < 20 && p.log.length < 2; i++) await p.step();
+  assert.deepEqual(p.log, ['click 1 text', 'click -1 button']);
+});
