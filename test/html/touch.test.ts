@@ -729,3 +729,26 @@ test('a scroll bar’s thumb dragged in a snap container snaps once it is let go
   assert.equal(p.view.scrollStateOf(list)?.y, 80);
   assert.equal(p.view.scrollGestureOwed(list), false);
 });
+
+test('a finger whose pressed element was taken out is over what is there as it lifts', async () => {
+  // WPT's pointerevent_after_target_removed
+  const p = await page(
+    '<style>*{margin:0;touch-action:none}div{width:100px;height:100px}</style>' +
+      '<div id="a"><div id="b"></div></div><script>["over", "enter", "down", "up", "out", "leave"].forEach(function (t) {' +
+      '  [a, b].forEach(function (el) { el.addEventListener("pointer" + t, function (e) {' +
+      '    if (e.eventPhase === 2) console.log(t + "@" + el.id); }); }); });' +
+      'b.addEventListener("pointerdown", function () { b.remove(); });</script>',
+  );
+  await p.swipe([[50, 50]]);
+  await p.step();
+  assert.deepEqual(p.log, [
+    'over@b',
+    'enter@a',
+    'enter@b',
+    'down@b',
+    'over@a',
+    'up@a',
+    'out@a',
+    'leave@a',
+  ]);
+});

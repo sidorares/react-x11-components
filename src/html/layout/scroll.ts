@@ -63,6 +63,7 @@ import {
 import type { Box, BoxTree, LineBox } from './boxes.js';
 import { GUTTERS, NO_GUTTER, gutters } from './gutters.js';
 import type { Gutter } from './gutters.js';
+import { uncutLine } from './inline.js';
 import { clipsOverflow, containingBlockOf, hasRect, holds } from '../paint.js';
 
 /** Where a scroll container is scrolled to, in CSS pixels from the start
@@ -680,7 +681,8 @@ function frameBounds(
     x2 = Math.max(x2, tracks.x2);
     y2 = Math.max(y2, tracks.y2);
   }
-  for (const line of frame.lines ?? []) {
+  for (const drawn of frame.lines ?? []) {
+    const line = uncutLine(drawn);
     x1 = Math.min(x1, line.x);
     y1 = Math.min(y1, line.y);
     x2 = Math.max(x2, line.x + line.width);
@@ -774,7 +776,8 @@ function subtreeBounds(
   let y2 = -Infinity;
   const stack: Box[] = [...boxes];
   const lines = (box: Box) => {
-    for (const line of box.lines ?? []) {
+    for (const drawn of box.lines ?? []) {
+      const line = uncutLine(drawn);
       x1 = Math.min(x1, line.x);
       y1 = Math.min(y1, line.y);
       x2 = Math.max(x2, line.x + line.width);
@@ -1103,7 +1106,11 @@ function reachOf(
     dy: number,
     plain = false,
   ) => {
-    for (const line of lines ?? []) {
+    for (const drawn of lines ?? []) {
+      // `text-overflow` is how a line is drawn, and takes nothing from how
+      // far it reaches (CSS Overflow 3, 5.1): a page asks whether a text was
+      // cut by `scrollWidth > clientWidth`
+      const line = uncutLine(drawn);
       let x1 = line.x;
       let x2 = line.x + line.width;
       for (const text of line.texts) {
@@ -1117,7 +1124,7 @@ function reachOf(
         x1 + dx,
         line.y + dy,
         x2 + dx,
-        line.y + line.height - (END_TRIMMED.get(line) ?? 0) + dy,
+        line.y + line.height - (END_TRIMMED.get(drawn) ?? 0) + dy,
         outOfFlow,
         plain,
       );

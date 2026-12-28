@@ -83,6 +83,8 @@ export interface PointerDeps {
 export interface PointerInternals {
   /** The id of the pointer last pressed: the mouse's, or a finger's. */
   readonly id: number;
+  /** A finger's id. */
+  readonly fingerId: number;
   /** A press or a release of a button; whether its default goes on. */
   press(e: unknown, target: unknown, mods: unknown): boolean;
   /** A move; whether its default goes on. */
@@ -118,6 +120,13 @@ export interface PointerInternals {
   /** A finger's press became a pan, which the page hears no more of
    *  (Pointer Events 3, 5.1.4, "suppressing a pointer event stream"). */
   cancel(e: unknown, target: unknown, mods: unknown): void;
+  /** A finger pressed here was lifted over another document, which another
+   *  realm runs: its touch ends, and nothing is held. */
+  lifted(e: unknown, target: unknown, mods: unknown): void;
+  /** Whether an element has the pointer's capture, or is to have it. */
+  captured(): boolean;
+  /** Let the capture go, whoever asked for it. */
+  free(): void;
   setCapture(el: unknown): void;
   releaseCapture(el: unknown): void;
   hasCapture(el: unknown): boolean;
@@ -163,6 +172,8 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     quiet: boolean;
     /** Where a capture held the release, which the click goes to. */
     clickAt: Any;
+    /** The document the pointer last pressed or moved in. */
+    doc: Any;
     /** Where the pointer was last told to be on the screen. */
     screenX: number | null;
     screenY: number | null;
@@ -201,6 +212,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     target: null,
     quiet: false,
     clickAt: null,
+    doc: null,
     contact: null,
     screenX: null,
     screenY: null,
@@ -270,6 +282,15 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       }
       s.over = cut[0] ?? null;
       s.chain = cut;
+      s.gone = true;
+    }
+    // the host keeps the chain it made last, which is another document's
+    // where the pointer went into a frame and the frame was taken out
+    for (const s of overs) {
+      if (!s.over || s.over.isConnected) continue;
+      const at = s.chain.findIndex((n) => n.isConnected);
+      s.chain = at < 0 ? [] : s.chain.slice(at);
+      s.over = s.chain[0] ?? null;
       s.gone = true;
     }
   };
@@ -570,6 +591,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
 
   const press = (e: Any, target: Any, mods: Any): boolean => {
     inDocumentOf(target);
+    state.doc = target.ownerDocument;
     state.touch = e.pointerType === 'touch';
     state.contact = state.touch ? contactOf(e) : null;
     if (e.type === 'mousedown') {
@@ -684,6 +706,8 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       lightDismiss('pointerdown', to, at.init.clientX, at.init.clientY);
       return go && touchGo;
     }
+    // one that came from another realm's document was pressed there
+    if (e.carried) state.held = 1;
     if (!state.held) {
       // the touch of a pointer that was cancelled ends as the finger lifts
       const at = pointAt({ ...e, buttons: 0 }, mods);
@@ -696,6 +720,9 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     at.finger = true;
     takeCapture(at);
     const hit = stillHere(state.target ?? target);
+    // a release is a move as well: what it pressed was taken out, and it is
+    // over what is there now (WPT's pointerevent_after_target_removed)
+    setOver(POINTER, hit, at);
     const go = tell(hit, atPointer('pointerup', at, undefined));
     if (!touchEvent('touchend', at, false)) {
       state.quiet = state.tapCancelled = true;
@@ -806,7 +833,10 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     // a finger lifted is over nothing, and a finger cancelled is told no
     // more of
     const touch = e.pointerType === 'touch';
+    // one that came from another document of the page's was pressed there
+    if (touch && e.carried) state.held = 1;
     if (touch && !state.held) return true;
+    state.doc = target.ownerDocument;
     state.touch = touch;
     state.contact = touch ? contactOf(e) : null;
     const real = pointAt({ ...e, button: 0 }, mods);
@@ -855,16 +885,36 @@ export function installPointers(deps: PointerDeps): PointerInternals {
   };
 
   const under = (e: Any, target: Any): void => {
-    if (state.target || state.lock) return;
+    const finger = e.pointerType === 'touch';
+    if (!finger && (state.target || state.lock)) return;
     inDocumentOf(target);
+    // a finger that is down moves by its own moves alone: what came to be
+    // under it is nothing it went over (WPT's
+    // pointerevent_boundary_events_cross_origin takes its frame out)
+    if (!finger && state.touch && overs[POINTER].over) return;
+    state.touch = finger;
     const at = pointAt({ ...e, button: 0 }, state.mods);
+    // what let the finger go here hears it lost before a frame's document
+    // hears of it
+    if (finger) takeCapture(at);
     setOver(POINTER, target, at);
-    setOver(MOUSE, target, at);
+    // a finger has no mouse's events but its tap's
+    if (!finger) setOver(MOUSE, target, at);
   };
   const left = (e: Any, target: Any, mods: Any): void => {
-    if (state.lock) return;
+    const finger = e.pointerType === 'touch';
+    if (state.lock && !finger) return;
     inDocumentOf(target);
     const at = pointAt({ ...e, button: 0 }, mods);
+    // a finger gone to another document (`DomHost._fingerMoves`), which what
+    // had it captured hears it lost first
+    if (finger) {
+      state.touch = true;
+      takeCapture(at);
+      setOver(POINTER, null, at);
+      state.held = 0;
+      return;
+    }
     setOver(POINTER, null, at);
     setOver(MOUSE, null, at);
   };
@@ -873,6 +923,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     get id() {
       return state.touch ? TOUCH_ID : MOUSE_ID;
     },
+    fingerId: TOUCH_ID,
     press,
     move,
     under,
@@ -948,8 +999,29 @@ export function installPointers(deps: PointerDeps): PointerInternals {
     // it lets go or the buttons are released. A pointer with no button held
     // is not captured, as Chrome has it, and the capture changes hands
     // before the pointer's next event (`takeCapture`).
-    setCapture: (el) => {
-      if (state.held) capture(el);
+    // An element of another document than the pointer is in takes no
+    // capture, and leaves none (WPT's pointerevent_pointercapture_in_frame).
+    setCapture: (el: Any) => {
+      if (!state.held) return;
+      if (state.doc && el.ownerDocument !== state.doc) state.pending = null;
+      else capture(el);
+    },
+    lifted: (e, target, mods) => {
+      if (!state.touchTarget) return;
+      inDocumentOf(target);
+      state.touch = true;
+      touchEvent(
+        'touchend',
+        pointAt({ ...(e as Any), buttons: 0 }, mods),
+        false,
+      );
+      state.held = 0;
+      state.pending = null;
+      state.quiet = false;
+    },
+    captured: () => pendingStill() !== null,
+    free: () => {
+      state.pending = null;
     },
     releaseCapture: (el) => {
       if (state.pending === el) state.pending = null;

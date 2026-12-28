@@ -4656,3 +4656,127 @@ metric(
     }
   },
 );
+
+metric(
+  'break-all breaks a line of Arabic inside a word, whose letters stay joined there',
+  async () => {
+    // CSS Text 3, 5.2 and 5.6 (WPT's word-break-break-all-004): text that
+    // reads right to left broke at its spaces alone
+    const word = '\u0633\u0633\u0633\u0633';
+    const all = `${word} ${word}`;
+    const p = (id: string, text: string, style: string) =>
+      `<p id="${id}" dir="rtl" style="margin:0;font:40px sans-serif;${style}">${text}</p>`;
+    const whole = await render(p('a', all, 'width:fit-content'), 900);
+    const wide = boxOf(view(whole.node), 'a').width;
+    cleanup();
+    const { node } = await render(
+      p('b', all, `word-break:break-all;width:${wide - 2}px`) +
+        p('c', `${all.slice(0, -1)}\u200d`, 'width:fit-content') +
+        // and not what reads both ways, which a caret's place says nothing of
+        p('d', `${all} abc`, `word-break:break-all;width:${wide - 2}px`),
+      900,
+    );
+    const el = view(node);
+    assert.deepStrictEqual(lineTextsOf(el, 'b'), [all.slice(0, -1), '\u0633']);
+    const [first] = linesOf(el, 'b');
+    assert.ok(Math.abs(first.width - boxOf(el, 'c').width) < 0.5, 'joined');
+    assert.strictEqual(
+      lineTextsOf(el, 'd').join(''),
+      `${all} abc`,
+      'every letter on a line',
+    );
+  },
+);
+
+metric('a justified line shares its room out after its last tab', async () => {
+  // CSS Text 3, 7.3 (WPT's text-align-justify-tabs-*): what is before a
+  // tab was spaced too, and moved what the tab sets to a stop
+  const text = 'a b\tc d\te f';
+  const p = (id: string, body: string, style = '') =>
+    `<p id="${id}" style="margin:0;font:20px monospace;white-space:pre-wrap;width:400px;${style}">${body}</p>`;
+  const { node } = await render(
+    p('plain', text) +
+      p('one', text, 'text-align-last:justify') +
+      // a piece at a time, where an inline box has an edge
+      p(
+        'pieces',
+        text.replace('c d', '<b style="font-weight:400;padding:0 1px">c d</b>'),
+        'text-align-last:justify',
+      ) +
+      p(
+        'same',
+        text.replace('c d', '<b style="font-weight:400;padding:0 1px">c d</b>'),
+      ),
+    600,
+  );
+  const el = view(node);
+  const inkOf = (id: string): number[] => {
+    const start = boxOf(el, id).x;
+    const at: number[] = [];
+    for (const t of linesOf(el, id)[0].texts) {
+      const line = t.layout.lines[t.layoutLine] as unknown as {
+        runs: { start: number; x: number; width: number; text?: string }[];
+      };
+      const { start: from } = t.layout.lines[t.layoutLine] as unknown as {
+        start: number;
+      };
+      for (const run of line.runs) {
+        const piece = el
+          .textContent()
+          .slice(t.textStart, t.textEnd)
+          .slice(run.start - from);
+        if (/^[a-f]/.test(piece)) at.push(t.drawX + run.x - start);
+      }
+    }
+    return at;
+  };
+  for (const [id, as] of [
+    ['one', 'plain'],
+    ['pieces', 'same'],
+  ]) {
+    const got = inkOf(id);
+    const want = inkOf(as);
+    // what starts at a stop is at it still, and the last letter alone moves
+    assert.ok(Math.abs(got[1] - want[1]) < 0.5, `${id}: ${got} for ${want}`);
+    assert.ok(Math.abs(got[2] - want[2]) < 0.5, `${id}: ${got} for ${want}`);
+    const [line] = linesOf(el, id);
+    assert.ok(Math.abs(line.width - 400) < 1, `${id} fills: ${line.width}`);
+  }
+});
+
+metric(
+  'Arabic letters join across the side of an inline box that has no edge between them',
+  async () => {
+    // WPT's css-text/boundary-shaping-009: laid out a piece at a time beside
+    // an edge, each piece took the forms of a word's end and start
+    const [a, b] = [
+      '\u0627\u0644\u0633\u0644\u0627\u0645',
+      '\u0639\u0644\u064a\u0643\u0645',
+    ];
+    const widths: number[] = [];
+    for (const html of [
+      `<p id="x">${a}${b}</p>`,
+      // past the end of the word in a left-to-right box, and its start side
+      `<p id="x">${a}<span style="padding-left:10px">${b}</span></p>`,
+      `<p id="x" dir="rtl">${a}<span style="padding-left:10px">${b}</span></p>`,
+      `<p id="x"><span style="margin-right:10px">${a}</span>${b}</p>`,
+      // between the two words
+      `<p id="x">${a}<span style="padding-right:10px">${b}</span></p>`,
+      `<p id="x">${a}</p>`,
+      `<p id="x">${b}</p>`,
+    ]) {
+      const { node } = await render(
+        `<style>p{font:36px sans-serif}</style>${html}`,
+        600,
+      );
+      widths.push(linesOf(view(node), 'x')[0].width);
+      cleanup();
+    }
+    const [joined, ltr, rtl, start, apart, one, two] = widths;
+    assert.ok(Math.abs(one + two - joined) > 0.5, 'the letters join');
+    for (const w of [ltr, rtl, start]) {
+      assert.ok(Math.abs(w - joined - 10) < 0.5, `${w} for ${joined + 10}`);
+    }
+    assert.ok(Math.abs(apart - one - two - 10) < 0.5, `${apart}`);
+  },
+);

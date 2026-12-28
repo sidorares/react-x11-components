@@ -1878,8 +1878,9 @@ least width. `text-wrap: pretty` reads the places a line may break from it
 decodes its tables as it is imported, which no bundler can drop, so only
 `<Html>`'s layout imports it, and this package's `sideEffects: false` drops
 it with that layout from an app that renders no `<Html>`. `jpeg-js` is the
-seventh: ntk decodes JPEG with it, and a canvas is had as a JPEG with its
-encoder (`encodeJpeg`), required the first time a page asks for one.
+seventh, and since ntk 8.33.1, whose JPEG decoder is its own, this package's
+alone to justify: a canvas is had as a JPEG with its encoder (`encodeJpeg`),
+required the first time a page asks for one.
 
 What is still written out, and why the line falls there: the **CSS parser**
 (postcss is a tooling parser — positions, comments and raws, none of which
@@ -3360,7 +3361,11 @@ word that runs through `<b>` stays whole. Probed, a long ProseMirror
 document at its least width was a line a word, tens of thousands of
 CoreText layouts, and held Speedometer's TipTap task past its time on a Mac.
 **Anything new `widestPiece` takes is a character the `linebreak` package
-breaks as ntk does**: CJK and a dictionary's letters are `word-break.ts`'s
+breaks as ntk does**, and our range of the package moves with ntk's
+(`word-break.test.ts` holds the two to each other over generated text): 2.2
+is Unicode 18's UAX #14, and breaks before a bracket after a closing quote
+where 1.1 did not, so a copy a major behind measured other words than the
+engine set. CJK and a dictionary's letters are `word-break.ts`'s
 and another breaker's, and stay with the probe.
 
 **`break-spaces` is read the same way, off its text as written**
@@ -3452,7 +3457,30 @@ separator, and either side of an ideograph, once between two. ntk says so of
 itself (`justifiesIdeographs`), and `engineShares` keeps a paragraph from an
 engine that would share it out otherwise: one with ideographs under
 `inter-word`, or on an engine that spaces only words, and one with an element
-of `text-justify: none` in it.
+of `text-justify: none` in it, or a preserved tab, after the last of which a
+line's room starts (`afterTabs`, CSS Text 3, 7.3).
+
+**The room `text-autospace` puts in is a space of the engine's own**
+(`autospaced`, `Item.room`): a control item with no text of the document's,
+letter spaced to the room it stands for, so that a line may break at it and
+hangs it, and neither a ligature nor a mark is cut from its word. It is never
+kerned, since Times moves an `A` in to a space. **Anything new that scales or
+restyles a paragraph's text reaches the `room` items**, which a test of
+`control` passes over (`scaleForFit`), or the room is of another size than the
+text. A justified block and `break-spaces` take it as letter spacing, as
+their spaces are not left at a line's end.
+So are the joiners at an inline box's edge (`joinedAtEdges`), which keep
+Arabic letters joined where no edge parts them and a line that turns lays each
+side out apart. A right-to-left mark is on the outside of each: a joiner at
+the end of a left-to-right line is at that line's level without one, and joins
+nothing.
+
+**What `text-overflow` cut is as long as it was to all but its drawing**
+(`uncutLine`): anything new that measures a line — how far a scroll container
+reaches, a fragment's rect — reads the uncut one, or a page's `scrollWidth >
+clientWidth` says nothing was cut. The ellipsis is at the end of what shows
+(CSS Overflow 3, 5.1), so a scroll along a cut line lays its box out again
+(`noteCutScroll`, by the element) with its lines' end as much further on.
 
 **A line made a piece at a time is cut for `text-overflow` after the
 lines are placed** (`ellipsizeLines`, CSS Overflow 3, 5.1). A line with an
@@ -6051,6 +6079,20 @@ a touch that never ends. Chromium goes on telling such a touch's moves,
 uncancelable, and its `touchend`. The window has no `ontouchstart`, as
 Chrome has none on a desktop with no touch screen: pages read that property
 as a touch device.
+
+**A finger let go of goes to whichever document is under it**
+(`DomHost._fingerMoves`, `DomShared.finger`; Pointer Events 3, 10.1). Core
+hands every move of a press to the view it began in, and a mouse's stay that
+document's, as in every engine but over a frame of the page's. A finger's are
+its capture's, and once a page releases that they are told in the document
+under the finger: the documents it left hear it leave, those around the one
+it is over have it over their frame, and the last hears the event itself,
+marked `carried`. Three things are load-bearing. **No document is told of an
+element in another**: each hears a `mouseover` at its own frame, or a
+`mouseleave`. **A release leaves the documents around it only after its own
+event**, since they may share a realm, and one state in `pointers.ts`. And
+**the touch stays the document's that was pressed**, whose realm is told its
+moves and its end apart (`touchmove`, `touchend`).
 
 **An event's path is worked out where the tree is** (`scripts/event-path.ts`,
 DOM 2.9): one op answers the whole of it, every step's shadow-adjusted target
@@ -9550,6 +9592,22 @@ scroll at a document's load does not yet.
   page, whose `navigate` cancels it for the frame; one to another document the
   frame goes to itself and says so (`steppedTo`), and so does a sandbox's,
   whose flags are asked by `stepAllowed`.
+- **A step two frames down is taken by the realm the frame's document is in**
+  (`_nestedSteps`, `_takeNested`). The page's realm keeps the history and knows
+  only its own frames, so each push further down is told up with the frame it is
+  of (`InnerFrame`), and a step across it is handed back to that frame's own
+  session (`frameSessionOf`), or to its realm where it stays in the document it
+  shows (`within`, `__frameGo`). So **anything new that pushes an entry of a
+  frame tells `jointPush` which frame**, or `frameStepped` from the host, or
+  `history.length` does not count it and a step back moves nothing.
+- **An entry of a `srcdoc` document keeps what the attribute said then**
+  (`noteSrcdoc`, `srcdocAgain`), since the attribute may say another by the time
+  a step comes back to it. Its entry's address is its parent's, so **anything
+  that loads an entry again asks `entryAddress`**, or the frame shows the page it
+  is in.
+- **A message within one origin is from the realm whose code posts it too**
+  (`postsAs`): `parent.opener.postMessage()` in a frame runs the opener's proxy
+  in the parent's realm, and is the frame's all the same.
 - **A step back to a document made again puts its frames where they were
   left** (HTML 7.4.1's nested histories, `keepFrames`, `claimNested`,
   `_restoreFrame`): as the document is left, each of its entries keeps what
@@ -15258,6 +15316,17 @@ sticky box is placed again at every scroll, so a held control has no
 report of the controls and a render of every widget. A control a vertical
 flow turns follows nothing of this: its box is across what it is drawn as. The validation message is still `keptWithBox`'s, which places
 it and does not size it.
+
+**What a `position` value holds of the document, it holds weakly**
+(`heldWeakly`, `widgets.ts`). In development core remembers each value its
+layout took, up to 256 `position` objects for the life of the process, so one
+that held its element held the element's document and the realm of its frame:
+Speedometer ran the page's process out of memory in its second iteration, on
+Node and on Bun, and in no run with `NODE_ENV=production`. **Anything new in
+a position's options that reaches the document goes through `heldWeakly`**,
+and the test is `scripts.test.ts`'s frames that are collected, whose page has
+a form control in it. react-x11#1153 has core keep no object. **Measure memory without `NODE_ENV` as well**: what
+development keeps is what an application run from a checkout keeps.
 
 **A sticky box the viewport holds cuts a mount as a fixed box does, and
 refuses none** (`heldSet`, `heldOver`, `cutByFixed`'s `held`). The pane's
