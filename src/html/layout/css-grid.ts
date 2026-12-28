@@ -1024,8 +1024,17 @@ function layoutGridDown(
       style.height === AUTO &&
       style.aspectRatio !== null &&
       style.minHeight === AUTO;
+    // no taller than its greatest height, which content larger than it is
+    // aligned in as in a height of its own (WPT's grid-content-alignment-
+    // overflow-001)
+    const most = own ? null : greatestHeight(box);
     const room =
-      own && !grows ? definite : Math.max(own ? definite : least, height);
+      own && !grows
+        ? definite
+        : Math.max(
+            own ? definite : least,
+            most === null ? height : Math.min(most, height),
+          );
     const tops = starts(
       heights,
       rowGap,
@@ -3280,8 +3289,8 @@ export function leastWidth(
   const margins = own + shim;
   measure(item);
   // a keyword is a size of its content, which `fit-content` is at its least,
-  // as Firefox and WebKit take it (WPT's grid-item-min-contribution-
-  // fit-content-001); Chromium takes that one as `auto`
+  // as the three engines take it (WPT's grid-item-min-contribution-fit-
+  // content-001)
   if (
     (style.width !== AUTO && !isPct(style.width)) ||
     style.widthKeyword === 'min-content' ||

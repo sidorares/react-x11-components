@@ -3137,8 +3137,9 @@ test("a subgrid's edges are its edge tracks' whatever is in them, and no part of
 });
 
 test('what an item gives a column at the least is no less than its edges', async () => {
-  // and `fit-content` is no size yet, as `auto` is; every width is Chromium's,
-  // of a grid in a room 10 wide
+  // and `fit-content` is its content's narrowest, no `auto` (WPT's
+  // grid-item-min-contribution-fit-content-001); every width is
+  // Chromium's, of a grid in a room 10 wide
   const got = await widths(
     [
       '<div style="padding:0 8px;overflow:hidden"></div>',
@@ -3148,7 +3149,7 @@ test('what an item gives a column at the least is no less than its edges', async
     ].map((item) => `<div style="display:grid">${item}</div>`),
     10,
   );
-  assert.deepStrictEqual(got, [16, 2, 10, 10]);
+  assert.deepStrictEqual(got, [16, 2, 32, 17]);
 });
 
 test('an image that arrives takes the height of its row', async () => {
@@ -3959,8 +3960,7 @@ test('a row its content gives a least size takes no part of its greatest for an 
 });
 
 test("a track's least size takes an item of width fit-content at its content's narrowest", async () => {
-  // a keyword is no `auto`, whose minimum a track's greatest size holds, as
-  // Firefox and WebKit have it (WPT's grid-item-min-contribution-fit-
+  // a keyword is no `auto`, whose minimum a track's greatest size holds (WPT's grid-item-min-contribution-fit-
   // content-001)
   const grid = (id: string, width: string) =>
     `<div><div id="${id}" style="display:inline-grid;` +
@@ -3990,7 +3990,7 @@ test('a repeat() a ratio counts from a percentage min-height is counted again as
   const around = findById(el.document, 'around')!;
   const was = around.attribs.style;
   around.attribs.style = 'width:100px;height:100px';
-  el.refresh([
+  el.touchDocument([
     {
       type: 'attributes',
       target: around,
@@ -4002,4 +4002,41 @@ test('a repeat() a ratio counts from a percentage min-height is counted again as
     const { width, height } = boxOf(el, 'g');
     assert.deepEqual([width, height], [100, 100], 'two columns');
   });
+});
+
+test("a grid's rows are aligned in its greatest height where they come to more", async () => {
+  // WPT's grid-content-alignment-overflow-001: they were aligned in their own
+  // height, which left them at its start
+  const grid = (id: string, align: string) =>
+    '<div style="display:grid;max-height:100px;' +
+    `grid-template-rows:80px 80px;align-content:${align}">` +
+    `<div id="${id}"></div><div></div></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      grid('end', 'unsafe end') +
+      grid('mid', 'center') +
+      grid('safe', 'safe end'),
+    400,
+  );
+  const el = view(node);
+  assert.deepEqual(
+    [boxOf(el, 'end').y, boxOf(el, 'mid').y, boxOf(el, 'safe').y],
+    [-60, 100 - 30, 200],
+  );
+});
+
+test('fit-content() rows an item spans grow no further than what they are given', async () => {
+  const { node } = await render(
+    '<div style="display:grid;grid-template-rows:fit-content(40px) ' +
+      'fit-content(40px)"><div style="grid-row:span 2;min-height:0">' +
+      '<div style="height:200px"></div></div>' +
+      '<div id="one" style="grid-row:1"></div>' +
+      '<div id="two" style="grid-row:2"></div></div>',
+    400,
+  );
+  const el = view(node);
+  assert.deepEqual(
+    [boxOf(el, 'one').height, boxOf(el, 'two').height],
+    [40, 40],
+  );
 });

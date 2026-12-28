@@ -16945,8 +16945,10 @@ export class DomHost {
       'documentSize',
       function (op, a, b, c, d) {
         this.flush();
-        const view = a ? this._drawing(this._node(a)) : this._handle;
-        const size = view.documentSize?.();
+        const view = (
+          a ? this._drawing(this._node(a)) : this._handle
+        ) as Partial<HandleInternals> | null;
+        const size = view?.documentSize?.();
         return size ? `${size.width},${size.height}` : '';
       },
     ],

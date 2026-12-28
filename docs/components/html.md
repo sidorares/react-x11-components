@@ -8382,6 +8382,8 @@ counted to fit its `max-width` or `max-height`, or its least size where that is
 more, and with neither to fill its least size (CSS Grid 1, 7.2.3.2); a
 percentage `max-width` counts for nothing at the grid's narrowest or widest,
 which is measured with no width to take it of.
+An item of `width: fit-content` in an `auto` track gives it its content at its
+narrowest, past a greatest size the track has, as the three engines have it.
 A grid with no height of its own is as tall as its rows come to with their
 percentages `auto`, and its percentage rows are then of that height, running
 past the grid or leaving room in it, which stays that tall (CSS Grid 1,
@@ -12664,6 +12666,8 @@ box was laid out in, a track of a grid or the block an absolute box is placed
 in, and an `auto` margin of a block in the flow or of a flex item as the room
 it came to: a flex item's its share of what its line leaves free along the
 line, and what it leaves of its line across it, and none where there is none.
+A margin a box's `margin-trim` takes away reads `0px`, a descendant's that
+reaches the trimmed edge among them.
 One with no box — `display: none` or `contents`, no `content`, under an
 element that has none — reads as its rules compute it, and but for
 `display: contents` its `transform` reads `none`.

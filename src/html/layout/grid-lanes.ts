@@ -668,7 +668,7 @@ export function layoutGridLanes(
         const room = Number.isFinite(contentWidth)
           ? contentWidth
           : trackContributions(child, ctx)[1];
-        layoutItem(item, room, ctx, NaN, true);
+        layoutItem(item, room, ctx, area, true);
       }
     } else {
       item.col = from;
