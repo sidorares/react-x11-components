@@ -8729,6 +8729,8 @@ export class DomHost {
   /** Whether a canvas of this document laid out content for a script to
    *  draw, as of the last frame (`canvasPaints`). */
   private _canvasDrawn = false;
+  /** How many frames running its pictures were kept from the page. */
+  private _canvasHeld = 0;
   /** Whether the page's `ResizeObserver`s watch anything, as their last
    *  frame said (`geometry`). */
   private _resizeWatched = false;
@@ -15889,6 +15891,14 @@ export class DomHost {
         this._canvasDrawn = !!pictures;
         if (!pictures) return '';
         view.snapshotCanvases?.();
+        // where newer pictures are on their way, a round trip off, the page
+        // is not told of older ones, which it would draw as the newest: but
+        // for twice running, or what moves at every frame would never come
+        if (view.canvasPictures?.()?.reading && this._canvasHeld < 2) {
+          this._canvasHeld += 1;
+          return '+[]';
+        }
+        this._canvasHeld = 0;
         const out = (view.takeCanvasPictures?.() ?? []).map(([el, picture]) =>
           picture
             ? [

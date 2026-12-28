@@ -1094,6 +1094,8 @@ function Tab(props: {
       // and every page it shows are the tests' (docs/prd-cross-origin-
       // isolation.md, "The conformance runner may grant it as it is")
       crossOriginIsolation: 'concrete',
+      // off for a page until all of it is here: WPT_HTML_IN_CANVAS=1
+      htmlInCanvas: process.env.WPT_HTML_IN_CANVAS === '1',
       // a browser keeps a screen on, which here is nobody's to keep
       wakeLock: async () => () => {},
       // a Picture-in-Picture window, as a browser wptrunner drives opens

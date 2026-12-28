@@ -259,7 +259,7 @@ function page(origin: string): string {
     `<a ${LINK}><svg width="0" height="0"><linearGradient id="outside"><stop stop-color="currentColor"/></linearGradient></svg></a>` +
     // in a colour the canvas's content may not find
     '<svg width="0" height="0"><linearGradient id="coloured"><stop stop-color="OUTSIDE"/></linearGradient>' +
-    '<symbol id="symbol"><rect width="12" height="12" fill="OUTSIDE"/></symbol>' +
+    '<symbol id="symbol"><rect width="12" height="12" fill="AccentColor"/><a href="https://seen.test/"><rect width="6" height="6" fill="currentColor"/></a><rect y="6" width="6" height="6" fill="url(#coloured)"/></symbol>' +
     '<filter id="flood"><feFlood flood-color="OUTSIDE"/></filter>' +
     '<mask id="cover"><rect width="12" height="12" fill="OUTSIDE"/></mask></svg>' +
     '<canvas id="c" width="300" height="300" content="drawable">' +

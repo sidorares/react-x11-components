@@ -3028,7 +3028,9 @@ export class SvgDrawing {
     // one a `style` in it sets, or has a fallback, and is still read here
     if (!sheets.length) {
       const root = this._root;
-      this._vars ??= drawingVars(root, (id) => elementById(namesIn(root), id));
+      this._vars ??= drawingVars(root, (id) =>
+        elementById(documentOf(root), id),
+      );
       // nor where its root's own style names no filter
       this._rootFiltered ??= /filter/i.test(root.attribs.style ?? '');
       if (!this._vars && !this._rootFiltered) return null;
@@ -3362,7 +3364,7 @@ function drawnFrom(root: Element): DrawnFrom {
   const name = (id: string): void => {
     ids ??= idsUnder(root);
     if (ids.has(id) || root.attribs.id === id) return;
-    const top = namesIn(root);
+    const top = documentOf(root);
     const target = elementById(top, id);
     named.set(id, target);
     if (!target) {
@@ -4210,7 +4212,7 @@ function strokesUnscaled(root: Element): boolean {
       const tag = child as Element;
       if (isUse(tag)) {
         const id = useHref(tag);
-        const target = id === null ? null : elementById(namesIn(root), id);
+        const target = id === null ? null : elementById(documentOf(root), id);
         if (target && holdsNonScaling(target)) return true;
       }
       return walk(tag);
@@ -4494,7 +4496,7 @@ function holdsVisible(root: Element): boolean {
  *  holds an animation of a page's SMIL: a sprite's symbol in an `<svg>`
  *  of its own, which the copy draws with what it sets (`_pageSmil`). */
 function usesAnimated(root: Element): boolean {
-  const doc = namesIn(root);
+  const doc = documentOf(root);
   const stack: Element[] = [root];
   for (let el = stack.pop(); el; el = stack.pop()) {
     if (isUse(el)) {
@@ -5068,7 +5070,9 @@ function moved(end: End): boolean {
 
 /** Where what a drawing names by an id is looked for: its document, or the
  *  canvas a script may draw it into, whose picture finds nothing outside: a
- *  gradient there may be in a colour the page may not read. */
+ *  gradient there may be in a colour the page may not read. A `<use>` is
+ *  another thing: what it copies is drawn as its own, and is found wherever
+ *  it is. */
 function namesIn(root: Element): ParentNode {
   return drawableCanvasOf(root) ?? documentOf(root);
 }
@@ -5627,7 +5631,7 @@ function copyTree(
       target = foreign.get(id!)!;
     } else {
       inside = ids.get(id!);
-      target = inside ?? elementById(namesIn(root), id!);
+      target = inside ?? elementById(documentOf(root), id!);
       if (!inside) named.set(id!, target);
     }
     if (!target) return null;
