@@ -2863,6 +2863,18 @@ nodeTest(
     assert.equal(readable('https://app.test', `${APP}s.svg`), true);
     assert.equal(readable('null', `${APP}s.svg`), false);
     assert.equal(readable(undefined, `${OTHER}s.svg`), false);
+    // where nobody said where the document is, a URL it wrote relative is its
+    // own, and one that names a host is not
+    assert.equal(isOwnAddress('icons.svg', originAt(null)), true);
+    assert.equal(isOwnAddress('icons.svg', 'null'), false);
+    for (const named of [
+      `${OTHER}s.svg`,
+      '//other.test/s.svg',
+      '\\\\o.test/s',
+    ]) {
+      assert.equal(isOwnAddress(named, originAt(null)), false, named);
+    }
+    assert.equal(serializedOrigin(originAt(null)), 'null');
     // an opaque origin is no other's, and a file: page's files are its own
     assert.equal(isOwnAddress('data:,a', 'null'), false);
     assert.equal(isOwnAddress('file:///a.png', 'null'), false);

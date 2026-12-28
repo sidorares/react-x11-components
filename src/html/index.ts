@@ -138,7 +138,7 @@ import {
 } from './scripts/sandbox.js';
 import { linkTarget, navigableFor } from './scripts/target.js';
 import { corsSetting, fontAllowed } from './scripts/script-origin.js';
-import { isOwnAddress, originAt, serializedOrigin } from './url.js';
+import { isOwnAddress, NO_ADDRESS, originAt, serializedOrigin } from './url.js';
 import type { DocumentOrigin } from './url.js';
 import { embedderPolicyOf } from './scripts/coop.js';
 import { trustworthy } from './fetch-metadata.js';
@@ -1541,7 +1541,12 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
   const originSaid = props._documentOrigin;
   const documentOrigin = React.useCallback(
     (): DocumentOrigin =>
-      sandbox & SB_ORIGIN ? 'null' : (originSaid?.() ?? originAt(baseUrl)),
+      sandbox & SB_ORIGIN
+        ? 'null'
+        : // what runs a document nobody gave an address has it at `about:blank`
+          !baseUrl
+          ? NO_ADDRESS
+          : (originSaid?.() ?? originAt(baseUrl)),
     [originSaid, sandbox, baseUrl],
   );
   // what a sandbox loads is asked for as of no origin, and another origin's

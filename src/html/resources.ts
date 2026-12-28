@@ -56,7 +56,13 @@ import {
   headerSize,
 } from './image-header.js';
 import type { ExifResolution } from './image-header.js';
-import { CORS_MARK, corsOfKey, isOwnAddress, serializedOrigin } from './url.js';
+import {
+  CORS_MARK,
+  corsOfKey,
+  isOwnAddress,
+  NO_ADDRESS,
+  serializedOrigin,
+} from './url.js';
 import type { DocumentOrigin } from './url.js';
 import { sriMatches } from './sri.js';
 import type { UrlResolver } from './url.js';
@@ -483,9 +489,9 @@ export class ResourceStore {
     ) => void,
     urls: UrlResolver | null = null,
     /** The document's origin (`HtmlViewProps.documentOrigin`), `null` where
-     *  it is opaque or not known. Never what its URLs resolve against, which
+     *  it is opaque and `''` where nobody said it. Never what its URLs resolve against, which
      *  a page's own `<base>` sets. */
-    origin: () => DocumentOrigin = () => 'null',
+    origin: () => DocumentOrigin = () => NO_ADDRESS,
   ) {
     this._ask = ask;
     this._changed = changed;
