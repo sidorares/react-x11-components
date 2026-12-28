@@ -13162,20 +13162,21 @@ height ran kept the height it started at, after the end too. A frame
 restyles in place up to an eighth of the document, as a viewport restyle
 does (`_makeFrame`): a scroll-driven custom property on a list of 320
 reached every child, and 300 was a rebuild of every box of the page. One
-whose ink is out of the pane and that hands nothing on waits until a
-scroll brings it back. **Out of the pane, not of no area in it**: an empty
-`<div>`'s ink has none, and taken for out, no frame sampled it and its
-transition never told `transitionend`. And **where a page hears CSS events
-nothing is skipped**, as `_drawsNothing` skips nothing there: its events
-come of its frames. **Nor is one whose animation moves its box**
-(`movesItsBox`, `MOVES_INK`: a transform, an inset, a margin, a motion
-path): where its ink is now is where its last sample put it, which the
-next sample may move into view. A box at the top of a scroller a script
-scrolled away was out of view by its ink at progress 0 until its scroll
-timeline, the one thing that brings it back, was sampled again, and only
-a frame of another element's animation that restyled all of the body did
-(WPT's `scroll-animation-initial-offset`, an Interop test). **Anything new
-an animation can move a box by joins `MOVES_INK`.**
+whose ink is out of the pane, that hands nothing on and that changes only
+what is drawn there (`drawsInPlace`) waits until a scroll brings it back.
+**Out of the pane, not of no area in it**: an empty `<div>`'s ink has
+none, and taken for out, no frame sampled it and its transition never told
+`transitionend`. And **where a page hears CSS events nothing is skipped**,
+as `_drawsNothing` skips nothing there: its events come of its frames.
+Three things are load-bearing. **What moves something is never skipped**, and
+a field is taken to move something unless `drawsInPlace` names it: a list of
+the fields that move a box left out `width`, and a toggle's bars below the
+fold were never sampled, so their transitions never ended. **What is skipped
+is due no frame** (`AnimationTimeline.rest`): left at the time it had, the
+next frame was asked for every millisecond. It sleeps until its transition
+ends, its delay does or its iteration does, and is sampled then. And **a
+scroll or a layout wakes what it brings into view** (`_wakeUnsampled`), since
+no frame is coming to find it there.
 
 **An element taken out of the document has no transition and no
 animation left** (`_takenOut`, from the change records a refresh is told,

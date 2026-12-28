@@ -6865,3 +6865,25 @@ test("a text field's line-height below normal is used as normal", async () => {
   assert.strictEqual(h('small'), h('normal'), 'no shorter than normal');
   assert.ok(h('large') > h('normal'), 'and a larger one is its own');
 });
+
+test('a radio button takes a press anywhere in the box the page gives it', async () => {
+  // aurora-feed lays a transparent radio over each label of its toggle,
+  // `height: 100%`: core's circle is 16px high, and a press below it — on
+  // the label's own text — reached nothing
+  const source =
+    '<style>body { margin: 0 } label { position: relative; display: block;' +
+    ' width: 80px; height: 40px }' +
+    'input { position: absolute; inset: 0; width: 100%; height: 100%;' +
+    ' margin: 0; opacity: 0 }</style>' +
+    '<label><input type="radio" name="r" checked>a</label>' +
+    '<label><input type="radio" name="r" id="second">b</label>';
+  const { node } = await render(source);
+  const radios = screen.getAllByRole('radio') as DrawnNode[];
+  assert.strictEqual(radios.length, 2);
+  assert.strictEqual(radios[1].abs.height, 40);
+  // the middle of it, below where the circle is
+  await userEvent.click(radios[1]);
+  await act();
+  const second = findById(view(node).document, 'second')!;
+  assert.strictEqual(second.attribs.checked, '');
+});

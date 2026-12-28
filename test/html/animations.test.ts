@@ -699,6 +699,66 @@ test('a slow fade asks for its next frame a level of opacity on, and not a frame
   assert.strictEqual(doc.wait(), 1000, 'and the next a second on');
 });
 
+test('a transition out of the pane that moves what is laid out, or its own box, runs to its end where no page hears what it tells', async (t) => {
+  // aurora-feed's bars, `transition: width` below the fold: passed over as
+  // out of view, none was ever sampled, so none ended, and a frame was
+  // asked for every millisecond from then on
+  const doc = await running(
+    t,
+    '<style>body { margin: 0 }' +
+      '#a { width: 10px; height: 10px; transition: width 160ms linear }' +
+      '#b { width: 10px; height: 10px; transform: translateY(0);' +
+      ' transition: transform 160ms linear }' +
+      '.on #a { width: 100px } .on #b { transform: translateY(-500px) }' +
+      '#tall { height: 500px }</style>' +
+      '<main id="top"><div id="tall"></div><div id="a"></div>' +
+      '<div id="b"></div></main>',
+    400,
+    inPane,
+  );
+  const top = findById(doc.el.document, 'top')!;
+  top.attribs.class = 'on';
+  doc.el.touchDocument([
+    {
+      type: 'attributes',
+      target: top,
+      attributeName: 'class',
+      oldValue: null,
+    },
+  ]);
+  await act();
+  await doc.at(400);
+  assert.strictEqual(doc.style('a').width, 100);
+  assert.strictEqual(boxOf(doc.el, 'b').y, 10, 'moved up into the pane');
+  assert.strictEqual(doc.clock.pending, false, 'no frame is asked for');
+});
+
+test('a fade out of the pane asks for no frame until its iteration ends, and runs once a scroll brings it into view', async (t) => {
+  const doc = await running(
+    t,
+    '<style>body { margin: 0 }' +
+      '@keyframes f { from { opacity: 0 } to { opacity: 1 } }' +
+      '#p { width: 40px; height: 40px; margin-top: 800px;' +
+      ' animation: f 10s linear infinite }' +
+      '#tall { height: 2000px }</style>' +
+      '<div id="p"></div><div id="tall"></div>',
+    400,
+    inPane,
+  );
+  await doc.at(48);
+  const frames = t.mock.method(
+    doc.el as unknown as { _animationReach(tree: unknown): unknown },
+    '_animationReach',
+  );
+  for (let i = 0; i < 30; i += 1) await doc.clock.frame();
+  assert.strictEqual(frames.mock.callCount(), 0, 'no frame until it is due');
+  await scrollPane(doc, 800);
+  const seen = doc.style('p').opacity;
+  await doc.clock.frame();
+  await act();
+  assert.notStrictEqual(doc.style('p').opacity, seen, 'a frame a frame');
+});
+
 /** An animation that hides its element from end to end, which changes
  *  nothing anyone sees and is paced to the end of its iteration. */
 const HIDING =
