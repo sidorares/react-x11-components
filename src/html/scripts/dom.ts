@@ -7151,7 +7151,13 @@ export function installDom(
     const target = effect._target;
     if (!(target instanceof Element)) return [];
     const raw = str(
-      call('cssKeyframes', target._id, effect._css.pseudo, effect._css.name),
+      call(
+        'cssKeyframes',
+        target._id,
+        effect._css.pseudo,
+        effect._css.name,
+        effect._css.easing,
+      ),
     );
     if (!raw) return [];
     return (JSON.parse(raw) as Any[]).map((frame) => {
@@ -7359,7 +7365,7 @@ export function installDom(
     }
     /** The CSS animation it is of, where it is one's: its name and its
      *  pseudo-element's key, by which the host answers its keyframes. */
-    _css: { name: string; pseudo: string } | null = null;
+    _css: { name: string; pseudo: string; easing?: string } | null = null;
     /** Whether a page set its keyframes (`setKeyframes()`), which stand
      *  over a CSS animation's `@keyframes` from then on. */
     _ownFrames = false;
@@ -10880,6 +10886,9 @@ export function installDom(
    *  object did itself. */
   const SAME_START_MS = 50;
   const applyCssInfo = (a: Any, info: Any): void => {
+    // its timing function, which its frames have still once its style is
+    // gone (`cssKeyframes`)
+    if (a._made?._css) a._made._css.easing = info.easing;
     // an effect the page gave it has a timing of its own
     if (a._effect === a._made) {
       a._effect._timing = cssTimingOf(info, a._effect);

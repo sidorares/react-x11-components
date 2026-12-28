@@ -1471,6 +1471,7 @@ export interface HandleInternals {
     element: Element,
     pseudo: string,
     name: string,
+    lastEasing?: string,
   ):
     | {
         /** A number, or a timeline offset (`cover 0%`). */
@@ -16839,7 +16840,9 @@ export class DomHost {
         this.flush();
         const el = this._element(a);
         const handle = this._drawing(el) as Partial<HandleInternals> | null;
-        const frames = handle?.cssKeyframes?.(el, text(b), text(c)) ?? null;
+        const frames =
+          handle?.cssKeyframes?.(el, text(b), text(c), text(d) || undefined) ??
+          null;
         // an unresolved offset, NaN, which JSON has none of, as `'nan'`
         return frames
           ? JSON.stringify(frames, (k, v) =>

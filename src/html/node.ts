@@ -26666,6 +26666,9 @@ export class HtmlViewNode extends Node {
     element: Element,
     pseudo: string,
     name: string,
+    /** Its `animation-timing-function` as last read, for one no style of
+     *  the tree's says it of: taken away, or skipped. */
+    lastEasing = 'ease',
   ):
     | {
         offset: number | { rangeName: string; pct: number };
@@ -26692,7 +26695,7 @@ export class HtmlViewNode extends Node {
       place,
       progress,
       easing: animationEasing,
-    } = this._timelineOffsetsOf(element, pseudo, name);
+    } = this._timelineOffsetsOf(element, pseudo, name, lastEasing);
     const frames: Frame[] = [];
     const placed: Frame[] = [];
     // placed in the iteration: not nowhere (null), nor unresolved (NaN)
@@ -26866,13 +26869,14 @@ export class HtmlViewNode extends Node {
     element: Element,
     pseudo: string,
     name: string,
+    lastEasing: string,
   ): {
     place: ((range: { name: string; pct: number }) => number) | null;
     /** Whether its timeline is progress-based, active or not. */
     progress: boolean;
     easing: string;
   } {
-    const none = { place: null, progress: false, easing: 'ease' };
+    const none = { place: null, progress: false, easing: lastEasing };
     const tree = this._tree;
     if (!tree) return none;
     const a = this._timeline
