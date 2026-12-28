@@ -174,7 +174,10 @@ import {
   isModal,
   setActiveTransition,
   isDropDown,
+  anyPickerOpen,
+  hasPicker,
   isPickerOpen,
+  setPickerOpen,
   isNavigationSource,
   isPopoverOpen,
   setNavigationSource,
@@ -474,6 +477,14 @@ import {
   optionElements,
   optionLabel,
   radioGroup,
+  setDesignMode,
+  anyRadio,
+  formOwner,
+  rootOf,
+  selectsText,
+  settleTyped,
+  textareaDefault,
+  typedText,
   selectNone,
   selectOf,
   selectedDefault,
@@ -1476,6 +1487,7 @@ export interface HandleInternals {
     element: Element,
     pseudo: string,
     name: string,
+    lastEasing?: string,
   ):
     | {
         /** A number, or a timeline offset (`cover 0%`). */
@@ -1648,7 +1660,7 @@ export interface HandleInternals {
   textFragmentElement?(): Element | null;
   /** The element hidden until found that holds what a text directive not
    *  found yet names (`HtmlViewNode.textFragmentHidden`). */
-  textFragmentHidden?(): Element | null;
+  textFragmentHidden?(): AnyNode | null;
   /** `window.find()`'s search (`HtmlViewNode.findText`). */
   findText?(
     query: string,
@@ -6319,6 +6331,16 @@ export class DomHost {
         return true;
       }
     }
+    // the user chose another option, which a `<selectedcontent>` shows
+    // before anything is told of it (HTML 4.10.7, "send select update
+    // notifications")
+    if (
+      event.type === 'input' &&
+      event.target instanceof Element &&
+      event.target.name === 'select'
+    ) {
+      this._selectedChanged(event.target);
+    }
     // a key is the focused document's (HTML 6.6.2, the focused area of the
     // focused navigable): one a script gave the focus to in a frame under
     // this document, whose view core's focus never went into, hears it in
@@ -10246,12 +10268,57 @@ export class DomHost {
     for (const change of changes) this._tell(change.target, change);
   }
 
+  /** A text area whose value is its content, some of it taken out: its
+   *  selection is held to what was left of it before anything was `added`
+   *  (HTML 4.10.11). */
+  private _textTaken(el: Element, added: readonly AnyNode[]): void {
+    const at = this._handle.controlSelection(el);
+    if (!at) return;
+    let left = textareaDefault(el).length;
+    for (const node of added) {
+      if (node.type === 'text') left -= (node as Text).data.length;
+    }
+    const end = Math.min(at.end, Math.max(0, left));
+    this._handle.setControlSelection(
+      el,
+      Math.min(at.start, end),
+      end,
+      at.direction,
+    );
+  }
+
+  /** Radios a tree change moved to another group, those put in and those
+   *  taken out that named their form by its id, which reaches none from
+   *  another tree (HTML 4.10.5.1.18). */
+  private _radiosMoved(
+    added: readonly AnyNode[],
+    removed: readonly AnyNode[],
+  ): void {
+    const radios = (nodes: readonly AnyNode[], named: boolean) => {
+      if (!nodes.some((node) => node instanceof Element)) return [];
+      return DomUtils.findAll(
+        (el) =>
+          el.name === 'input' &&
+          el.attribs.type !== undefined &&
+          (!named || el.attribs.form !== undefined),
+        nodes as AnyNode[],
+      );
+    };
+    for (const el of radios(removed, true)) this._radioRegrouped(el);
+    // the last of several is the one that stays, each unchecking those that
+    // went in before it
+    for (const el of radios(added, false).reverse()) this._radioRegrouped(el);
+  }
+
   /** A radio whose group changed: where it is checked, the other radios
    *  of the group it is in now are unchecked, as a script's `checked =
    *  false` would leave them, dirty. */
   private _radioRegrouped(el: Element): void {
     if (!/^radio$/i.test((el.attribs.type ?? '').trim())) return;
     if (this._handle.controlValue(el) !== true) return;
+    // radios of no form in no document go in together as they are, in every
+    // engine
+    if (!formOwner(el) && !this._isDocument(shadowIncludingRoot(el))) return;
     for (const other of radioGroup(el)) {
       if (this._handle.controlValue(other) !== true) continue;
       if (!this._checkedDefaults.has(other)) {
@@ -14957,6 +15024,23 @@ export class DomHost {
         return this.idOf(frame);
       },
     ],
+    // a document's design mode, which `:read-write` reads of everything in
+    // it (HTML 6.8.2): told as its root's `contenteditable`
+    [
+      'designMode',
+      function (op, a, b, c, d) {
+        const doc = this._node(a) as Document;
+        const root = doc.children.find((child) => child instanceof Element);
+        if (setDesignMode(doc, b === true) && root) {
+          this._tell(root, {
+            type: 'attributes',
+            target: root,
+            attributeName: 'contenteditable',
+          });
+        }
+        return null;
+      },
+    ],
     // how many navigables a frame has had, each destroyed as it left the
     // document (`_discardNavigable`): a window proxy is of one, and a frame
     // put back has a new one (HTML 7.3.3)
@@ -16528,7 +16612,7 @@ export class DomHost {
         // where what it names is hidden until found, that element, for the
         // page to reveal and ask again: `r` and its id
         const hidden = this._handle.textFragmentHidden?.() ?? null;
-        return hidden && documentHolding(hidden) === this.document
+        return hidden && documentHolding(hidden as Element) === this.document
           ? `r${this.idOf(hidden)}`
           : 0;
       },
@@ -17044,7 +17128,9 @@ export class DomHost {
         this.flush();
         const el = this._element(a);
         const handle = this._drawing(el) as Partial<HandleInternals> | null;
-        const frames = handle?.cssKeyframes?.(el, text(b), text(c)) ?? null;
+        const frames =
+          handle?.cssKeyframes?.(el, text(b), text(c), text(d) || undefined) ??
+          null;
         // an unresolved offset, NaN, which JSON has none of, as `'nan'`
         return frames
           ? JSON.stringify(frames, (k, v) =>
@@ -17629,7 +17715,15 @@ export class DomHost {
       function (op, a, b, c, d) {
         this.flush();
         const el = this._element(a);
-        if (el.name === 'select' && !this._handle.elementRect(el)) {
+        if (
+          el.name === 'select' &&
+          // nor has one `content-visibility: hidden` skips a box
+          (!this._handle.elementRect(el) ||
+            this._handle.checkVisibility?.(el, {
+              opacity: false,
+              visibility: false,
+            }) === false)
+        ) {
           return 'unrendered';
         }
         return this._handle.showPicker(el) ? 'shown' : 'none';
@@ -20693,6 +20787,17 @@ export class DomHost {
       ) {
         this._detailsChanged(target, name, oldValue);
       }
+      // a drop-down made a list box, or an input made one with no picker,
+      // has none open (HTML 16.6.1)
+      if (
+        (name === 'size' || name === 'multiple' || name === 'type') &&
+        anyPickerOpen() &&
+        target instanceof Element &&
+        isPickerOpen(target) &&
+        !hasPicker(target)
+      ) {
+        this._shutPicker(target, target);
+      }
       // a dialog shown, modal or not, hides a control's picker (HTML
       // 4.11.4.1, "hide all popovers until" the document)
       if (
@@ -20715,6 +20820,34 @@ export class DomHost {
         namespaceOf(target) === XHTML_NS
       ) {
         this._radioRegrouped(target);
+        // and what it holds is what its new type leaves of it, with its
+        // caret at the start where the old one had no selection (HTML
+        // 4.10.5, "when an input element's type attribute changes state")
+        if (name === 'type') {
+          settleTyped(target);
+          if (!selectsText(oldValue) && selectsText(target.attribs.type)) {
+            this._handle.setControlSelection(target, 0, 0, 'none');
+          }
+        }
+      }
+      // and so did the group of each that names a form by an id a form
+      // took or gave up
+      if (
+        name === 'id' &&
+        target instanceof Element &&
+        target.name === 'form' &&
+        anyRadio()
+      ) {
+        const now = target.attribs.id;
+        for (const el of DomUtils.findAll(
+          (at) =>
+            at.name === 'input' &&
+            at.attribs.form !== undefined &&
+            (at.attribs.form === now || at.attribs.form === oldValue),
+          [rootOf(target)],
+        )) {
+          this._radioRegrouped(el);
+        }
       }
       // what resets a select's selectedness (HTML 4.10.7, 4.10.10): its
       // `size` or `multiple`, an option's or a group's `disabled`. Where
@@ -20818,6 +20951,16 @@ export class DomHost {
     }
   }
 
+  /** `el`'s picker shut at once, in the view that draws `at`: it was taken
+   *  out, or has no picker any more. */
+  private _shutPicker(el: Element, at: AnyNode): void {
+    const view = this._drawing(at as Element) as
+      (HtmlHandle & { hidePickers?(but?: Element): void }) | null;
+    view?.hidePickers?.();
+    // where no view drew it any more
+    setPickerOpen(el, false);
+  }
+
   /** Shut a control's picker in the view that draws `el`'s document. */
   private _hidePickers(el: Element): void {
     const view = this._drawing(el) as
@@ -20827,7 +20970,10 @@ export class DomHost {
 
   /** The `toggle` each details owes, by the state it started from: one a
    *  task, however many changes came before it ran. */
-  private _detailsToggles = new Map<Element, 'open' | 'closed'>();
+  private _detailsToggles = new Map<
+    Element,
+    { from: 'open' | 'closed'; task: ReturnType<typeof setTimeout> }
+  >();
 
   /**
    * HTML 4.11.1, the details element's attribute changed steps: a details
@@ -20847,6 +20993,8 @@ export class DomHost {
       return;
     }
     if ((oldValue !== null) === open) return;
+    // told here, and not again as it goes into a document
+    this._detailsSeen.add(el);
     this._detailsToggle(el, open ? 'closed' : 'open');
     if (open) {
       for (const other of this._openInGroup(el)) this._closeDetails(other);
@@ -20856,20 +21004,22 @@ export class DomHost {
   /** A details' toggle event, told once a task with the state it went from
    *  (HTML 4.11.1, "queue a details toggle event task"). */
   private _detailsToggle(el: Element, from: 'open' | 'closed'): void {
-    if (!this._detailsToggles.has(el)) {
-      this._detailsToggles.set(el, from);
-      setTimeout(() => {
-        const started = this._detailsToggles.get(el);
-        this._detailsToggles.delete(el);
-        if (this._disposed || !started) return;
-        this.dispatch({
-          type: 'toggle',
-          target: el,
-          oldState: started,
-          newState: el.attribs.open !== undefined ? 'open' : 'closed',
-        } as HtmlDomEvent);
-      }, 0);
-    }
+    // a change ahead of its task takes the task's place at the end of the
+    // queue, with the state that one started from
+    const owed = this._detailsToggles.get(el);
+    if (owed) clearTimeout(owed.task);
+    const oldState = owed?.from ?? from;
+    const task = setTimeout(() => {
+      this._detailsToggles.delete(el);
+      if (this._disposed) return;
+      this.dispatch({
+        type: 'toggle',
+        target: el,
+        oldState,
+        newState: el.attribs.open !== undefined ? 'open' : 'closed',
+      } as HtmlDomEvent);
+    }, 0);
+    this._detailsToggles.set(el, { from: oldState, task });
   }
 
   /** The details that have been put in a document, whose opening from
@@ -21295,6 +21445,21 @@ export class DomHost {
       this._toldSelectedness(selectedTakenOut(parent, removed, previous));
     }
     if (added.length) this._optionsInserted(added);
+    if (
+      removed.length &&
+      parent instanceof Element &&
+      parent.name === 'textarea' &&
+      typedText(parent) === undefined
+    ) {
+      this._textTaken(parent, added);
+    }
+    if (anyRadio() && !this._moving) this._radiosMoved(added, removed);
+    // what is taken out has no picker open, put back or not
+    if (removed.length && !this._moving && anyPickerOpen()) {
+      for (const el of DomUtils.findAll(isPickerOpen, [...removed])) {
+        this._shutPicker(el, parent);
+      }
+    }
     if (anyNoneSelected()) this._optionsListChanged(parent, added, removed);
     if (anySelectedContent()) this._selectedTouched(parent, added, removed);
     // a policy a `<meta>` brings is the document's once the element is in

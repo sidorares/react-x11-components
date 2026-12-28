@@ -12,13 +12,14 @@ import assert from 'node:assert';
 import { existsSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import React from 'react';
-import { act, renderX11, screen } from 'react-x11/test';
+import { act, renderX11, screen, userEvent } from 'react-x11/test';
 import type { RenderX11Options } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 import * as ntk from 'react-x11/ntk';
 import { Html } from '../../src/index.js';
 import { HtmlViewNode } from '../../src/html/index.js';
 import { parseColor } from '../../src/html/css/values.js';
+import { isInputButton } from '../../src/html/dom.js';
 import { mapPoint } from '../../src/html/css/transform.js';
 import { placedMatrix } from '../../src/html/layout/block.js';
 import { drawsForeignObjects } from '../../src/html/svg.js';
@@ -1457,6 +1458,44 @@ export function boxOf(el: HtmlViewNode, id: string): LaidBox {
   const found = find(root);
   assert.ok(found, `#${id} has a box`);
   return found;
+}
+
+/**
+ * Presses a button the document draws, by its id, its value or its place
+ * among them, in whichever `<Html>` of the window has it: one is no widget, so no
+ * query finds it.
+ */
+export async function pressButton(which: string | number = 0): Promise<void> {
+  const buttons: { node: DrawnNode; el: Element }[] = [];
+  for (const node of screen.all((n) => n.kind === 'htmlview') as DrawnNode[]) {
+    const walk = (box: LaidBox): void => {
+      const el = box.el as Element | null;
+      if (
+        el &&
+        (el.name === 'button' || isInputButton(el)) &&
+        !buttons.some((b) => b.el === el)
+      ) {
+        buttons.push({ node, el });
+      }
+      box.children.forEach(walk);
+    };
+    walk((node as unknown as { _tree: { root: LaidBox } })._tree.root);
+  }
+  const found =
+    typeof which === 'number'
+      ? buttons[which]
+      : buttons.find(
+          ({ el }) => el.attribs.id === which || el.attribs.value === which,
+        );
+  assert.ok(found, `a button ${which}`);
+  const { node, el } = found;
+  const rect = (node as unknown as HtmlViewNode).elementRect(el);
+  assert.ok(rect && rect.width > 0, `the button ${which} is laid out`);
+  const [at] = node.getClientRects();
+  await userEvent.click(node, {
+    dx: rect.x + rect.width / 2 - at.width / 2,
+    dy: rect.y + rect.height / 2 - at.height / 2,
+  });
 }
 
 /** The corners of a rect, clockwise from its top left. */

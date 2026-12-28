@@ -60,7 +60,7 @@ import {
 import { XML_DOCUMENTS } from '../dom.js';
 import type { CueNode, ShownCue } from '../dom.js';
 import { MATH_ROLES, holdsMathBoxes, mathRoleOfTag } from './math-boxes.js';
-import { optionShown, selectedOptions } from '../form.js';
+import { optionShown, selectOf, selectedOptions } from '../form.js';
 import {
   SCROLL_BUTTONS,
   ShapeCopies,
@@ -89,6 +89,7 @@ import type {
   Cascade,
   FirstLetterRules,
   KeptStyles,
+  NestedPseudo,
   SelectionStyle,
   ViewportOverflow,
 } from '../css/cascade.js';
@@ -138,6 +139,7 @@ import type {
   GradientImage,
   RubyKind,
 } from '../css/style.js';
+import { transitionsHold } from '../css/timeline.js';
 import type { FilterFunction } from '../css/filter.js';
 import type { GridLines } from './grid-lines.js';
 
@@ -579,10 +581,12 @@ export class Box {
     | 'scroll-marker-group'
     | 'scroll-button'
     | 'details-content'
+    | 'default-summary'
     | 'view-transition'
     | 'checkmark'
     | 'picker-icon'
     | 'picker'
+    | NestedPseudo
     | null = null;
 
   /**
@@ -743,6 +747,8 @@ export type ReplacedKind =
   /** An `<input type=color>`: a well with its colour in it, which the
    *  document draws whether or not the page styles it. */
   | 'color'
+  /** An `<audio controls>`: its bar, which the document draws. */
+  | 'audio'
   /** An `<iframe>`, `<video>`, `<embed>` or `<canvas>`: what it would
    *  show is never loaded or drawn, so it is a box of its size with nothing
    *  in it. */
@@ -1222,6 +1228,16 @@ const SHAPES_PLACED_IN = new WeakMap<Box, readonly [number, number]>();
  *  document's scale and the box's zoom, as it was built. What it paints
  *  past its box is worked out from it (`SvgDrawing.reach`). */
 export const DRAWING_SCALE = new WeakMap<Box, number>();
+
+/** The element that stands for a customizable select's picker where a
+ *  scroll container is known by its element (`scrollElementOf`), by the
+ *  picker's box, and by its select, which it is kept for. Nothing of a
+ *  page's ever sees one. */
+export const PICKER_SCROLLS = new WeakMap<Box, Element>();
+const PICKER_ELEMENTS = new WeakMap<Element, Element>();
+/** The customizable selects whose picker the last build drew in the top
+ *  layer. */
+const PICKERS_ON_TOP = new WeakSet<Element>();
 
 /** The element a pseudo-element's box is generated from, which has no
  *  element of its own (`Box.pseudo`): whose the images its styles name are,
@@ -5452,6 +5468,9 @@ class Builder {
     // 15.5.15; WPT's css-display/select-4-option-optgroup-display-none),
     // but in a customizable select, which shows what it holds
     const rowsOnly = owner !== null && listBoxPart(owner);
+    if (owner !== null && owner === node && tagOf(owner) === 'optgroup') {
+      this._groupLabel(owner, rowsOnly, into, parentStyle);
+    }
     // what a list box holds is in the slot of its user agent's shadow tree,
     // whose style is what an element in it inherits (`selectSlotStyle`)
     const slotted =
@@ -5489,6 +5508,7 @@ class Builder {
         onlyColumns,
       );
     }
+    if (held && !summarised) this._defaultSummary(owner!, into, parentStyle);
     if (held?.length) {
       this._detailsContent(owner!, held, into, parentStyle, inFlex);
     }
@@ -5565,6 +5585,28 @@ class Builder {
     const aroundWord = this._lettered;
     if (flow === 'block') this._endLine();
     if (flow !== 'inline') this._ws = 'start';
+    // a block container with a first line of its own (CSS Pseudo 4, 4.2),
+    // whose first letter is looked for as an element's is (`_elementBody`)
+    const outerLetter = this._firstLetter;
+    const skipped = flow === 'out' || flow === 'atomic' || box.kind === 'flex';
+    if (skipped) this._firstLetter = null;
+    else if (flow === 'block' && outerLetter) giveBack(outerLetter);
+    const letters = hasFirstLetter(style.display)
+      ? cascade.firstLetterRules(details, 'details-content-first-letter')
+      : null;
+    const ownLetter = letters ? { rules: letters, punctuation: [] } : null;
+    if (ownLetter) this._firstLetter = ownLetter;
+    if (box.kind === 'block' && cascade.hasFirstLine) {
+      const line = cascade.firstLineStyle(
+        details,
+        style,
+        'details-content-first-line',
+      );
+      if (line) {
+        FIRST_LINE.set(box, line);
+        this._firstLine = true;
+      }
+    }
     const skips = style.skipsContents && containmentApplies(box, CONTAIN_SIZE);
     if (!skips) {
       const inFlex =
@@ -5572,6 +5614,7 @@ class Builder {
       // what is in it is styled under its style, which no element's key
       // stands for
       const key = cascade.freshShareKey();
+      this._nested(details, 'details-content-before', box, style);
       for (const child of held) {
         if (isText(child)) {
           const start = this._length;
@@ -5581,10 +5624,100 @@ class Builder {
           this._element(child, box, style, inFlex, key);
         }
       }
+      this._nested(details, 'details-content-after', box, style);
     }
+    this._letterAfter(flow, skipped, outerLetter, ownLetter);
     if (flow !== 'inline') this._endLine();
     this._ws = after(flow, this._ws, around, this._length !== aroundAt);
     this._lettered = letteredAfterFlow(flow, this._lettered, aroundWord);
+  }
+
+  /**
+   * An optgroup's `label`, a row before its options in a list box and in a
+   * customizable select's picker (HTML 15.5.15), but where the group has a
+   * `<legend>` for one in the second. A drop-down's are its widget's.
+   */
+  private _groupLabel(
+    group: Element,
+    listed: boolean,
+    into: Box,
+    groupStyle: ComputedStyle,
+  ): void {
+    const label = attr(group, 'label');
+    if (!label?.trim()) return;
+    // one a list box holds in another element is a row of it as well
+    const select = selectOf(group);
+    const row =
+      listed || (!!select && !isDropDown(select) && !BASE_SELECTS.has(select));
+    if (!row) {
+      if (!baseSelectOf(group)) return;
+      if (
+        group.children.some(
+          (child) => isElement(child) && tagOf(child) === 'legend',
+        )
+      ) {
+        return;
+      }
+    }
+    const style = inherit(groupStyle, this._options.cascade.initial);
+    style.display = 'block';
+    const pad = row
+      ? 2 * (this._options.scale ?? 1) * style.effectiveZoom
+      : style.fontSize / 2;
+    style.paddingLeft = pad;
+    style.paddingRight = pad;
+    style.whiteSpace = 'nowrap';
+    const box = new Box('block', null, style);
+    GENERATED_FROM.set(box, group);
+    into.append(box);
+    this._endLine();
+    this._ws = 'start';
+    this._textNode(label, box, style, group);
+    this._endLine();
+    this._ws = 'start';
+  }
+
+  /**
+   * The summary of a `<details>` with none of its own: "Details" after a
+   * disclosure triangle, the user agent's to provide (HTML 4.11.1 and
+   * 15.5.4). It is no element's: a press on it is found by its box
+   * (`pseudoAtPoint`), and a key at its details, which takes the focus for
+   * it (`focusableElement`).
+   */
+  private _defaultSummary(
+    details: Element,
+    into: Box,
+    detailsStyle: ComputedStyle,
+  ): void {
+    const style = inherit(detailsStyle, this._options.cascade.initial);
+    style.display = 'block';
+    const box = new Box('block', null, style);
+    box.pseudo = 'default-summary';
+    GENERATED_FROM.set(box, details);
+    into.append(box);
+    this._endLine();
+    this._ws = 'start';
+    const mark =
+      attr(details, 'open') !== undefined
+        ? '\u25be'
+        : style.direction === 'rtl'
+          ? '\u25c2'
+          : '\u25b8';
+    this._textNode(`${mark} Details`, box, style, details);
+    this._endLine();
+    this._ws = 'start';
+  }
+
+  /** A `::before` or an `::after` in the box of a pseudo-element of `el`'s
+   *  (CSS Pseudo 4, 4.2), where a rule gives it a `content`. */
+  private _nested(
+    el: Element,
+    which: NestedPseudo,
+    into: Box,
+    style: ComputedStyle,
+  ): void {
+    const own = this._options.cascade.nestedPseudoStyleFor(el, which, style);
+    if (own) this._pseudo(el, which, style, into, own);
   }
 
   private _element(
@@ -5827,13 +5960,18 @@ class Builder {
     // Chromium and Gecko draw one, where it was an empty box of no size
     // (WPT's img-empty-alt-replaced). One with no `alt` is a box an icon's
     // size (`_replaced`), and one of `alt=""` represents nothing.
+    // An image button with no image is one too (15.4.2), saying what it is
+    // for — its `alt`, or what it is — in its line where its `display` puts
+    // it there (WPT's input-image-inline-alt).
     const brokenAlt =
-      replaced === 'image' &&
-      tag === 'img' &&
-      !this._options.imageSize(el) &&
-      (this._options.imageBroken?.(el) || namesNoImage(el))
-        ? (attr(el, 'alt') ?? null)
-        : null;
+      replaced === 'button' && isImageButton(el, tag)
+        ? attr(el, 'alt') || attr(el, 'value') || 'Submit'
+        : replaced === 'image' &&
+            tag === 'img' &&
+            !this._options.imageSize(el) &&
+            (this._options.imageBroken?.(el) || namesNoImage(el))
+          ? (attr(el, 'alt') ?? null)
+          : null;
     // and what a document came to has what it will have: listed, it was
     // news at every image after it
     if (
@@ -5949,7 +6087,9 @@ class Builder {
         (kind === 'flex' && style.grid && !subgridsIn(style, into)) ||
         // and a flex box, whose frame is the flex box as a grid's is
         (kind === 'flex' && !style.grid)) &&
-      flowModeAround(into) === 'horizontal-tb'
+      // or in the top layer, which is in the page's axes whatever flow its
+      // element is in (`makeFrame`)
+      (style.overlay === 'auto' || flowModeAround(into) === 'horizontal-tb')
     ) {
       this._orthogonal.push(box);
     } else if (
@@ -6240,6 +6380,15 @@ class Builder {
         this._children(el, box, style, childInFlex, el, key);
       }
       this._pseudo(el, 'after', style, box);
+      // a customizable drop-down's icon is the last of its button's row
+      if (el.name === 'select' && isBaseDropDown(el)) {
+        const icon = this._options.cascade.selectPartStyleFor(
+          el,
+          'picker-icon',
+          style,
+        );
+        if (icon) this._pseudo(el, 'picker-icon', style, box, icon);
+      }
       this._scrollButtons(el, style, box, into);
       this._scrollMarkers(el, style, box, into);
       if (
@@ -6291,7 +6440,7 @@ class Builder {
     box.replaced = replaced;
     into.append(box);
     if (tag === 'video') this._media.push(box);
-    else if (replaced === 'frame' && tag !== 'audio') this._embedded.push(box);
+    else if (replaced === 'frame') this._embedded.push(box);
     if (replaced === 'svg' || focusableElement(el, tag)) {
       this._focusables.push(box);
     }
@@ -6413,6 +6562,17 @@ class Builder {
       }
       return;
     }
+    // an audio's controls are the size of Blink's and WebKit's bar
+    if (replaced === 'audio') {
+      const scale = (this._options.scale ?? 1) * style.effectiveZoom;
+      box.intrinsic = {
+        width: 300 * scale,
+        height: 54 * scale,
+        missing: 0,
+        ratio: 0,
+      };
+      return;
+    }
     if (replaced === 'frame') {
       const scale = (this._options.scale ?? 1) * style.effectiveZoom;
       if (tag === 'canvas') {
@@ -6450,11 +6610,7 @@ class Builder {
       const natural =
         tag === 'iframe'
           ? frameSizingIntrinsic(el, style, scale)
-          : tag === 'audio'
-            ? // its controls, at Chrome's size (HTML 15.4.1 leaves it to the
-              // browser)
-              { width: 300 * scale, height: 54 * scale }
-            : { width: 300 * scale, height: 150 * scale };
+          : { width: 300 * scale, height: 150 * scale };
       box.intrinsic = { ...natural, missing: 0, ratio: 0 };
       return;
     }
@@ -7098,7 +7254,7 @@ class Builder {
    * A customizable drop-down's content (CSS UI 4), as Chromium's shadow
    * tree has it: its first child where that is a `<button>`, which the UA
    * sheet makes `display: contents`, or else the label of its selected
-   * option; its `::picker-icon`; and while its picker is open, its
+   * option, between its `::before` and its `::after`; its `::picker-icon`; and while its picker is open, its
    * `::picker(select)`, a box in the top layer anchored to it and placed
    * by `position-area`, holding the rest of what it holds. A closed one
    * has no picker, and its options no boxes.
@@ -7117,21 +7273,49 @@ class Builder {
       const selected = selectedOptions(el)[0];
       this._textNode(selected ? optionShown(selected) : '', into, style, el);
     }
-    const icon = cascade.selectPartStyleFor(el, 'picker-icon', style);
-    if (icon) this._pseudo(el, 'picker-icon', style, into, icon);
-    if (!isPickerOpen(el)) return;
+    // shut, it is `display: none` unless the page or a transition says
+    // otherwise, and in the flow unless a transition holds its `overlay`
     const picker = cascade.selectPartStyleFor(el, 'picker', style);
+    const open = isPickerOpen(el);
+    const top =
+      open ||
+      (!!picker &&
+        PICKERS_ON_TOP.has(el) &&
+        transitionsHold(picker.transitions, 'overlay'));
+    if (!top) PICKERS_ON_TOP.delete(el);
     if (!picker || picker.display === 'none') return;
+    if (top) PICKERS_ON_TOP.add(el);
     const box = new Box(boxKindFor(picker.display), null, picker);
     box.pseudo = 'picker';
-    box.topLayer = true;
+    box.topLayer = top;
+    let scrolls = PICKER_ELEMENTS.get(el);
+    if (!scrolls) {
+      scrolls = new Element('-rx-picker', {});
+      scrolls.parent = el;
+      PICKER_ELEMENTS.set(el, scrolls);
+    }
+    PICKER_SCROLLS.set(box, scrolls);
     GENERATED_FROM.set(box, el);
     into.append(box);
     placeInFlow(box, picker, into);
     this._anchors = true;
+    this._nested(el, 'picker-before', box, picker);
     for (const child of el.children) {
-      if (child === button || !isElement(child)) continue;
-      this._element(child, box, picker, false, key);
+      if (isText(child)) {
+        const start = this._length;
+        this._textNode(child.data, box, picker, el);
+        this._textSource(child, start);
+      } else if (child !== button && isElement(child)) {
+        this._element(child, box, picker, false, key);
+      }
+    }
+    this._nested(el, 'picker-after', box, picker);
+    if (
+      box.style.writingMode !== 'horizontal-tb' &&
+      (box.kind === 'block' || box.kind === 'flex') &&
+      (top || flowModeAround(into) === 'horizontal-tb')
+    ) {
+      this._orthogonal.push(box);
     }
   }
 
@@ -7142,7 +7326,7 @@ class Builder {
    */
   private _pseudo(
     el: Element,
-    which: 'before' | 'after' | 'checkmark' | 'picker-icon',
+    which: 'before' | 'after' | 'checkmark' | 'picker-icon' | NestedPseudo,
     elementStyle: ComputedStyle,
     into: Box,
     /** Its style, where it is worked out apart (`checkmarkStyleFor`). */
@@ -9317,13 +9501,13 @@ function replacedKind(el: Element, tag: string): ReplacedKind {
       return 'svg';
     case 'iframe':
     case 'video':
-    // with no controls it is not displayed at all
-    case 'audio':
     case 'embed':
     case 'canvas':
       return 'frame';
     case 'textarea':
       return 'textarea';
+    case 'audio':
+      return attr(el, 'controls') === undefined ? 'none' : 'audio';
     case 'meter':
     case 'progress':
       return 'gauge';
@@ -9964,9 +10148,10 @@ function isDroppableWhitespace(box: Box): boolean {
 
 /**
  * Whether a control is drawn by the document, a box like any other, rather
- * than mounted as the palette's widget. An input button the page styles is
- * a `<button>` with its label in it (CSS UI 4, 7.2.1): a black pill with
- * white text was a framed white button half as wide again. A checkbox or a
+ * than mounted as the palette's widget. An input button is a `<button>` with
+ * its label in it (CSS UI 4, 7.2.1), styled or not: a black pill with white
+ * text was a framed white button half as wide again, and one left alone was
+ * of another ground and another size than the `<button>` beside it. A checkbox or a
  * radio button at `appearance: none` has no look of its own at all, in
  * every engine, and is the page's box, its `::before` and `::after` with
  * it: a design system draws its ticks and its switches so. Pressed, keyed
@@ -9975,7 +10160,7 @@ function isDroppableWhitespace(box: Box): boolean {
 export function drawnControl(el: Element, style: ComputedStyle): boolean {
   if (el.name !== 'input' && tagOf(el) !== 'input') return false;
   if (style.appearance === 'none' && isCheckable(el)) return true;
-  return style.styledControl && isInputButton(el);
+  return isInputButton(el);
 }
 
 /** The label an input button shows: its `value`, or what a submit or a

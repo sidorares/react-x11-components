@@ -42,7 +42,12 @@ import {
   mixRegistered,
   mixesRegistered,
 } from './registered-mix.js';
-import { isFirstLegend, isFormAssociated } from '../form.js';
+import {
+  isDisabled,
+  isFirstLegend,
+  isFormAssociated,
+  optionChecked,
+} from '../form.js';
 import {
   NON_RENDERED,
   isForeign,
@@ -71,7 +76,9 @@ import {
   isCheckable,
   hasPicker,
   isDropDown,
+  BASE_PICKERS,
   BASE_SELECTS,
+  baseSelectOf,
   isPickerOpen,
   isPopoverOpen,
   isNavigationSource,
@@ -229,6 +236,7 @@ import {
   settleAlign,
   settleButton,
   settleFieldset,
+  settleLegend,
   settleContainer,
   settleContentVisibility,
   settleDecorationInset,
@@ -441,17 +449,34 @@ const BASE_SELECT_KEPT = new Map<number, Declaration[]>();
 /** A base-select drop-down's own look: Chromium's base values, an inline
  *  flex box of its button and its icon, its colour's border with round
  *  corners, padded a quarter and a half of an em, at least 24px. */
-const BASE_DROPDOWN_DECLARATIONS = parseDeclarations(
-  'font: inherit; text-shadow: inherit; text-transform: initial;' +
-    'letter-spacing: inherit; word-spacing: inherit; text-align: initial;' +
-    'text-indent: initial; white-space: inherit; color: inherit;' +
-    'background-color: transparent; user-select: none;' +
-    'display: inline-flex; align-items: normal; gap: 0.5em;' +
-    'border: 1px solid currentColor; border-radius: 0.5em;' +
-    'padding: 0.25em 0.5em; overflow: visible;' +
-    'min-inline-size: calc-size(auto, max(size, 24px));' +
-    'min-block-size: calc-size(auto, max(size, 24px, 1lh));',
-);
+const BASE_DROPDOWN = (state: string): Declaration[] =>
+  parseDeclarations(
+    'font: inherit; text-shadow: inherit; text-transform: initial;' +
+      'letter-spacing: inherit; word-spacing: inherit; text-align: initial;' +
+      'text-indent: initial; white-space: inherit; color: inherit;' +
+      `background-color: transparent; ${state} user-select: none;` +
+      'display: inline-flex; align-items: normal; gap: 0.5em;' +
+      'border: 1px solid currentColor; border-radius: 0.5em;' +
+      'padding-block: 0.25em; padding-inline: 0.5em; overflow: visible;' +
+      'min-inline-size: calc-size(auto, max(size, 24px));' +
+      'min-block-size: calc-size(auto, max(size, 24px, 1lh));',
+  );
+
+/** That look as the select is: a hover tints it a tenth of its text's
+ *  colour and a press a fifth, and disabled its text is half there. The UA
+ *  sheet's rules for them say what a change of any of them restyles. */
+const BASE_DROPDOWN_DECLARATIONS = {
+  rest: BASE_DROPDOWN(''),
+  hovered: BASE_DROPDOWN(
+    'background-color: color-mix(currentColor 10%, transparent);',
+  ),
+  active: BASE_DROPDOWN(
+    'background-color: color-mix(currentColor 20%, transparent);',
+  ),
+  disabled: BASE_DROPDOWN('color: color-mix(currentColor 50%, transparent);'),
+};
+
+const SHUT_PICKER = parseDeclarations('display: none;');
 
 /** Whether a candidate is the UA sheet's, normal or `!important`. */
 function fromUserAgent(origin: Origin): boolean {
@@ -912,6 +937,13 @@ const POINTER_PSEUDO_ELEMENTS = [
   'first-letter',
   'first-line',
   'marker',
+  'details-content',
+  'details-content-before',
+  'details-content-after',
+  'details-content-first-letter',
+  'details-content-first-line',
+  'picker-before',
+  'picker-after',
 ] as const;
 
 /** What a length in a container's units asks of the containers above
@@ -1279,7 +1311,28 @@ type PseudoElement =
   // a `::marker` of a `::before` or an `::after` that is a list item, by
   // the element they are of (CSS Pseudo 4, 4.2)
   | 'before-marker'
-  | 'after-marker';
+  | 'after-marker'
+  // a `::details-content`'s or a `::picker(select)`'s own, which are what
+  // is generated in that box and its first line (CSS Pseudo 4, 4.2)
+  | NestedPseudo;
+
+/** The pseudo-elements of a pseudo-element's box: filed by the element that
+ *  is of, and styled from that box (`Cascade.nestedPseudoStyleFor`). */
+export type NestedPseudo =
+  | 'details-content-before'
+  | 'details-content-after'
+  | 'details-content-first-letter'
+  | 'details-content-first-line'
+  | 'picker-before'
+  | 'picker-after';
+const NESTED_PSEUDOS: ReadonlySet<string> = new Set<NestedPseudo>([
+  'details-content-before',
+  'details-content-after',
+  'details-content-first-letter',
+  'details-content-first-line',
+  'picker-before',
+  'picker-after',
+]);
 
 /** The pseudo-elements a widget is told of, and not a box of the document's
  *  (`Cascade.partStyle`). */
@@ -1828,6 +1881,21 @@ function splitPseudoElement(rule: StyleRule): {
       .replace(/:future(?![\w-])/gi, '[-rx-future]');
     return { which: 'cue-node', rule: { ...rule, selector } };
   }
+  // the pointer over a `::details-content` is over its details and not over
+  // the summary that is shown in place of the first of it
+  const over = /::details-content:hover$/i.exec(rule.selector);
+  if (over) {
+    const of = rule.selector.slice(0, over.index);
+    return {
+      which: 'details-content',
+      rule: {
+        ...rule,
+        selector:
+          (of && !/[\s>+~]$/.test(of) ? of : `${of}*`) +
+          ':hover:not(:has(> summary:first-of-type:hover))',
+      },
+    };
+  }
   const m = PSEUDO_ELEMENT.exec(rule.selector);
   if (!m) return null;
   const head = rule.selector.slice(0, m.index);
@@ -1920,6 +1988,23 @@ function splitPseudoElement(rule: StyleRule): {
         rule: { ...rule, selector: element.trim() ? element : '*' },
       };
     }
+  }
+  // `::details-content::before` is generated in the box of a pseudo-element
+  // of the element, which the element is matched for
+  const inside = /::(details-content|picker)(?:\(\s*select\s*\))?$/i.exec(
+    selector,
+  );
+  if (inside) {
+    const which = `${inside[1].toLowerCase()}-${name}`;
+    if (!NESTED_PSEUDOS.has(which)) return null;
+    const of = selector.slice(0, inside.index);
+    return {
+      which: which as NestedPseudo,
+      rule: {
+        ...rule,
+        selector: of && !/[\s>+~]$/.test(of) ? of : `${of}*`,
+      },
+    };
   }
   if (name.startsWith('picker(')) {
     return { which: 'picker', rule: { ...rule, selector } };
@@ -4671,6 +4756,12 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   // style says, and so a change of that style restyles what it holds
   '-rx-base-select': [],
   '-rx-base-dropdown': ['a:multiple', 'a:size'],
+  '-rx-base-picker': ['a:multiple', 'a:size'],
+  '-rx-base-option': [],
+  // an option's selectedness, a drop-down's first option's among them, which
+  // no attribute says and a change to another option moves: told of every
+  // option of a customizable select as a change of an attribute nothing has
+  '-rx-option-selected': ['a:selected', 'a:-rx-option'],
   fullscreen: ['a:-rx-fullscreen'],
   // a video in a Picture-in-Picture window, which the script engine tells
   // as a change of this attribute nothing has (`DomHost`'s `pip`)
@@ -6036,6 +6127,12 @@ export class Cascade {
     column: new RuleIndex(true),
     'before-marker': new RuleIndex(true),
     'after-marker': new RuleIndex(true),
+    'details-content-before': new RuleIndex(true),
+    'details-content-after': new RuleIndex(true),
+    'details-content-first-letter': new RuleIndex(true),
+    'details-content-first-line': new RuleIndex(true),
+    'picker-before': new RuleIndex(true),
+    'picker-after': new RuleIndex(true),
   };
   /** The rules for each custom highlight's `::highlight()`, by its name
    *  (CSS Highlight API 1, 3): a document with none asks nothing. */
@@ -6044,13 +6141,15 @@ export class Cascade {
    *  originating element, each part's own (`TRANSITION_PARTS`). */
   private _transitionRules = new RuleIndex(true);
   /** The rules under `@starting-style` (CSS Transitions 2, 3.1), an
-   *  element's own and its `::before`'s and `::after`'s, asked only for a
+   *  element's own, its `::before`'s and `::after`'s, its `::backdrop`'s
+   *  and a customizable select's `::picker(select)`'s, asked only for a
    *  starting style (`_startingStyle`): no other style reads them. */
   private _starting = {
     '': new RuleIndex(),
     before: new RuleIndex(true),
     after: new RuleIndex(true),
     backdrop: new RuleIndex(true),
+    picker: new RuleIndex(true),
   };
   /** The `@keyframes` a view transition under way makes, each group's
    *  from where its element was to where it is (CSS View Transitions 1,
@@ -7407,7 +7506,8 @@ export class Cascade {
         } else if (
           pseudo.which === 'before' ||
           pseudo.which === 'after' ||
-          pseudo.which === 'backdrop'
+          pseudo.which === 'backdrop' ||
+          pseudo.which === 'picker'
         ) {
           this._starting[pseudo.which].add(pseudo.rule, undefined, scope);
           this._restated.push(pseudo.rule, rule);
@@ -7521,6 +7621,7 @@ export class Cascade {
       this._pseudo['first-letter'].hoverSensitive ||
       this._pseudo['first-line'].hoverSensitive ||
       this._pseudo.marker.hoverSensitive ||
+      this._boxPseudosFollow('hoverSensitive') ||
       this.widgetPartsFollow('hoverSensitive')
     );
   }
@@ -7539,6 +7640,7 @@ export class Cascade {
       this._pseudo['first-letter'].focusSensitive ||
       this._pseudo['first-line'].focusSensitive ||
       this._pseudo.marker.focusSensitive ||
+      this._boxPseudosFollow('focusSensitive') ||
       this.widgetPartsFollow('focusSensitive')
     );
   }
@@ -7620,13 +7722,26 @@ export class Cascade {
     return this._pseudoRules('containerSensitive');
   }
 
+  /** Whether a rule of a `::details-content`'s, or of a pseudo-element's in
+   *  such a box, asks: each is styled as the boxes are built. */
+  private _boxPseudosFollow(
+    state: 'hoverSensitive' | 'focusSensitive' | 'containerSensitive',
+  ): boolean {
+    if (this._pseudo['details-content'][state]) return true;
+    for (const which of NESTED_PSEUDOS) {
+      if (this._pseudo[which as NestedPseudo][state]) return true;
+    }
+    return false;
+  }
+
   private _pseudoRules(
     state: 'hoverSensitive' | 'focusSensitive' | 'containerSensitive',
   ): 0 | 1 | 2 {
     if (
       this._pseudo['first-letter'][state] ||
       this._pseudo['first-line'][state] ||
-      this._pseudo.marker[state]
+      this._pseudo.marker[state] ||
+      this._boxPseudosFollow(state)
     ) {
       return HOVER_PSEUDO_OTHER;
     }
@@ -11405,6 +11520,34 @@ export class Cascade {
     );
   }
 
+  /**
+   * The style of a `::before` or an `::after` in the box of a
+   * `::details-content` or a `::picker(select)` (CSS Pseudo 4, 4.2),
+   * inheriting from that box's, `parentStyle`: null where nothing gives it a
+   * `content`, which makes no box. At rest: none of its animations run.
+   */
+  nestedPseudoStyleFor(
+    el: Element,
+    which: NestedPseudo,
+    parentStyle: ComputedStyle,
+  ): ComputedStyle | null {
+    const index = this._pseudo[which];
+    if (index.size === 0 || !index.reaches(el)) return null;
+    const candidates: Candidate[] = [];
+    this._matchInto(index, el, candidates);
+    if (!candidates.some(setsContent)) return null;
+    candidates.sort(byCascade);
+    const style = this._computeStyle(
+      el,
+      parentStyle,
+      holdsItems(parentStyle),
+      candidates,
+    );
+    if (style.content === 'normal' || style.content === 'none') return null;
+    if (style.userSelect === 'auto') style.userSelect = 'none';
+    return style;
+  }
+
   /** Whether any rule styles a `::column`: what a snap container asks
    *  before it looks for columns among its areas. */
   get styledColumns(): boolean {
@@ -11511,12 +11654,23 @@ export class Cascade {
     const style = this._computeStyle(
       el,
       elementStyle,
-      generated && holdsItems(elementStyle),
+      // the page may draw a shut picker in its button's row
+      (generated || !isPickerOpen(el)) && holdsItems(elementStyle),
       candidates,
       false,
       which,
     );
-    if (!generated) return style;
+    if (!generated) {
+      // open, it is in the top layer, and out of the flow as all there is
+      if (
+        isPickerOpen(el) &&
+        style.position !== 'absolute' &&
+        style.position !== 'fixed'
+      ) {
+        style.position = 'absolute';
+      }
+      return style;
+    }
     if (style.content === 'normal' || style.content === 'none') return null;
     return style;
   }
@@ -11533,6 +11687,22 @@ export class Cascade {
     }
     if (this._scoped && this._scopedPseudos.has(which)) {
       this._scopedInto(el, which, candidates);
+    }
+    // a picker that is shut is `display: none`, which a transition of its
+    // `display` holds off as it does a popover's
+    if (which === 'picker' && !isPickerOpen(el)) {
+      pushRule(
+        candidates,
+        {
+          declarations: SHUT_PICKER,
+          layer: null,
+          specificity: BASE_SELECT_SPECIFICITY,
+          order: BASE_SELECT_ORDER,
+        } as unknown as StyleRule,
+        Origin.UserAgent,
+        0,
+        null,
+      );
     }
     return candidates;
   }
@@ -11825,8 +11995,12 @@ export class Cascade {
    * the box its letter turns out to be in — a `<span>` the block opens with,
    * a `::before` — which the builder has not reached yet.
    */
-  firstLetterRules(el: Element): FirstLetterRules | null {
-    const candidates = this._pseudoCandidates(el, 'first-letter');
+  firstLetterRules(
+    el: Element,
+    /** Its `::details-content`'s, for the box that is. */
+    which: 'first-letter' | 'details-content-first-letter' = 'first-letter',
+  ): FirstLetterRules | null {
+    const candidates = this._pseudoCandidates(el, which);
     if (!candidates?.length) return null;
     candidates.sort(byCascade);
     return { el, candidates };
@@ -11837,6 +12011,7 @@ export class Cascade {
   get hasFirstLine(): boolean {
     return (
       this._pseudo['first-line'].size > 0 ||
+      this._pseudo['details-content-first-line'].size > 0 ||
       (this._scoped && this._scopedPseudos.has('first-line'))
     );
   }
@@ -11849,7 +12024,12 @@ export class Cascade {
    */
   private _pseudoCandidates(
     el: Element,
-    which: 'first-line' | 'first-letter' | 'selection',
+    which:
+      | 'first-line'
+      | 'first-letter'
+      | 'selection'
+      | 'details-content-first-line'
+      | 'details-content-first-letter',
   ): Candidate[] | null {
     const index = this._pseudo[which];
     const indexed = index.size > 0 && index.reaches(el);
@@ -11866,6 +12046,7 @@ export class Cascade {
   get hasFirstLetter(): boolean {
     return (
       this._pseudo['first-letter'].size > 0 ||
+      this._pseudo['details-content-first-letter'].size > 0 ||
       (this._scoped && this._scopedPseudos.has('first-letter'))
     );
   }
@@ -12364,8 +12545,13 @@ export class Cascade {
    * An element's `::first-line` style, inheriting from its own, or null
    * when no rule reaches it (CSS 2.1 5.12.1).
    */
-  firstLineStyle(el: Element, style: ComputedStyle): ComputedStyle | null {
-    const candidates = this._pseudoCandidates(el, 'first-line');
+  firstLineStyle(
+    el: Element,
+    style: ComputedStyle,
+    /** Its `::details-content`'s, whose own style `style` is then. */
+    which: 'first-line' | 'details-content-first-line' = 'first-line',
+  ): ComputedStyle | null {
+    const candidates = this._pseudoCandidates(el, which);
     if (!candidates?.length) return null;
     candidates.sort(byCascade);
     const line = this._computeStyle(el, style, false, candidates);
@@ -12869,7 +13055,8 @@ export class Cascade {
       pseudo === '' ||
       pseudo === 'before' ||
       pseudo === 'after' ||
-      pseudo === 'backdrop'
+      pseudo === 'backdrop' ||
+      pseudo === 'picker'
         ? this._starting[pseudo]
         : null;
     if (!index?.size) return null;
@@ -13099,6 +13286,7 @@ export class Cascade {
               blockify(to, true);
               if (from.display === to.display) {
                 starting.display = settled.display;
+                starting.displayAsWritten = settled.displayAsWritten;
               }
             }
             return starting;
@@ -14200,17 +14388,29 @@ export class Cascade {
       style.lineHeightIsLength = false;
     }
     // a button is laid out as one, whatever `display` it was given, and
-    // so is an input button the page draws (`styledControl`)
+    // so is an input button
     if (
       own &&
-      ((el.name.length === 6 && tagOf(el) === 'button') ||
-        (style.styledControl && isInputButton(el)))
+      ((el.name.length === 6 && tagOf(el) === 'button') || isInputButton(el))
     ) {
       settleButton(style);
     }
     // and so is a fieldset, a block container whatever it says
     if (own && el.name.length === 8 && tagOf(el) === 'fieldset') {
       settleFieldset(style);
+    }
+    // and its rendered legend, a block whatever it says (HTML 15.3.13)
+    if (
+      own &&
+      el.name.length === 6 &&
+      style.display !== 'block' &&
+      style.float === 'none' &&
+      style.position !== 'absolute' &&
+      style.position !== 'fixed' &&
+      tagOf(el) === 'legend' &&
+      isFirstLegend(el)
+    ) {
+      settleLegend(style);
     }
     // each `@position-try` rule its fallbacks name, cascaded with the
     // element's own declarations at the position fallback origin (CSS
@@ -15956,10 +16156,11 @@ export class Cascade {
    * through `-internal-auto-base()`: the base values over the UA sheet's
    * own, and under every author's, pushed as the UA's of the greatest
    * specificity. Noted in `BASE_SELECTS` for its options' rules. A
-   * drop-down is one only where its `::picker(select)` is at
-   * `base-select` too, as Chrome asks of both: one whose picker is not is
-   * the palette's widget, where Chrome drops its own menu under the
-   * page's button.
+   * drop-down whose `::picker(select)` is not at `base-select` too has its
+   * button drawn so all the same, as Chrome draws it over a menu of its
+   * own; the picker here is the document's either way, which of the two it
+   * is noted in `BASE_PICKERS`, since a picker shuts as it turns from one
+   * to the other.
    */
   private _baseSelect(
     el: Element,
@@ -15967,20 +16168,28 @@ export class Cascade {
     tree: { depth: number; root: ShadowRoot | null },
   ): void {
     const dropDown = isDropDown(el);
-    if (
-      tagOf(el) !== 'select' ||
-      !authorBaseSelect(out) ||
-      (dropDown && !authorBaseSelect(this._partCandidates(el, 'picker')))
-    ) {
+    if (tagOf(el) !== 'select' || !authorBaseSelect(out)) {
       BASE_SELECTS.delete(el);
+      BASE_PICKERS.delete(el);
       return;
     }
     BASE_SELECTS.add(el);
+    if (dropDown && authorBaseSelect(this._partCandidates(el, 'picker'))) {
+      BASE_PICKERS.add(el);
+    } else BASE_PICKERS.delete(el);
     pushRule(
       out,
       {
         declarations: dropDown
-          ? BASE_DROPDOWN_DECLARATIONS
+          ? BASE_DROPDOWN_DECLARATIONS[
+              isDisabled(el)
+                ? 'disabled'
+                : this._pointer.active.has(el)
+                  ? 'active'
+                  : this._pointer.hovered.has(el)
+                    ? 'hovered'
+                    : 'rest'
+            ]
           : baseSelectDeclarations(el),
         layer: null,
         specificity: BASE_SELECT_SPECIFICITY,
@@ -16839,6 +17048,11 @@ const PSEUDOS = {
   '-rx-base-select': (el: Element) => BASE_SELECTS.has(el),
   // and a drop-down one, a button and a picker
   '-rx-base-dropdown': (el: Element) => BASE_SELECTS.has(el) && isDropDown(el),
+  '-rx-base-picker': (el: Element) => BASE_PICKERS.has(el),
+  // an option or an optgroup of a customizable select, and not of a select
+  // in one
+  '-rx-base-option': (el: Element) => baseSelectOf(el) !== null,
+  '-rx-option-selected': (el: Element) => optionChecked(el),
   // a popover a page's scripts showed (`isPopoverOpen`)
   'popover-open': (el: Element) => isPopoverOpen(el),
   // what started the navigation going on (CSS Navigation 1,
@@ -18268,6 +18482,8 @@ function presentationHints(
       // rendering, "align descendants"): the table a `<td align="center">`
       // or a `<div align="center">` holds is centred in it
       push('text-align', `-webkit-${side}`);
+    } else if (tag === 'legend') {
+      // which its rules place (`justify-self`), and its text as it was
     } else if (side === 'center') push('text-align', 'center');
     else if (v === 'left' || v === 'right' || v === 'justify')
       push('text-align', v);
@@ -18392,7 +18608,9 @@ function presentationHints(
       // and, both numbers, an image's the ratio it has before it loads, or
       // where it has none of its own (HTML 15.4.3, "map to the
       // aspect-ratio property")
-      if (RATIO_SIZED.has(tag)) ratioHint(width, height, push);
+      if (RATIO_SIZED.has(tag) || tag === 'input') {
+        ratioHint(width, height, push);
+      }
     } else {
       // The source's in place of the image's own, which stay where the
       // source's are there and do not parse — a `width="abc"` leaves the
@@ -18645,10 +18863,11 @@ function presentationHints(
 const IMAGE_ALIGN: Record<string, string> = {
   top: 'top',
   texttop: 'text-top',
-  middle: 'middle',
+  // its middle on its parent's baseline (HTML 15.4.3)
+  middle: '-webkit-baseline-middle',
+  center: '-webkit-baseline-middle',
   absmiddle: 'middle',
   abscenter: 'middle',
-  center: 'middle',
   bottom: 'baseline',
   baseline: 'baseline',
   absbottom: 'bottom',
@@ -18702,7 +18921,9 @@ function ratioHint(
   if (!width || !height) return;
   const w = parseFloat(width);
   const h = parseFloat(height);
-  if (w > 0 && h > 0 && !/%/.test(width + height)) {
+  // a zero of either is a degenerate ratio, which lays nothing out and
+  // which a page reads
+  if (w >= 0 && h >= 0 && !/%/.test(width + height)) {
     push('aspect-ratio', `auto ${w} / ${h}`);
   }
 }
@@ -18877,9 +19098,14 @@ function cellBorders(
   push: (prop: string, value: string) => void,
 ): void {
   const width = tableBorderWidth(table);
+  // the table's `bordercolor` is its cells' too, and a CSS colour of its
+  // own is not (WPT's table-border-color-not-inherited)
+  const color = attr(table, 'bordercolor');
+  const ink = color === undefined ? null : legacyColor(color);
   if (width && width !== '0px') {
     push('border-width', '1px');
     push('border-style', 'inset');
+    if (ink) push('border-color', ink);
   }
   const rules = tableRules(table);
   if (!rules) return;

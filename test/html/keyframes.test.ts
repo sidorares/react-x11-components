@@ -841,3 +841,58 @@ drawn(
     assert.equal(await page.until('out'), 't,o,o,t');
   },
 );
+
+test("an animation its style took away runs as a script's own once the page plays it", async () => {
+  // CSS Animations 2, 4.1: with no owning element it is a script's, drawn
+  // by the keyframes it had, and told its end. WPT's content-visibility-
+  // animation-in-auto-subtree and animation-display-lock
+  const page = await scriptedPage(
+    `<style>@keyframes w { from { opacity: 0.25 } to { opacity: 0.75 } }
+     .run { animation: w 20s linear }</style><div id="t" class="run">x</div><script>
+     onload = async function () {
+       var a = t.getAnimations()[0], css = 0;
+       t.addEventListener('animationend', function () { css += 1; });
+       t.className = '';
+       var gone = a.finished; // taken before anything tells it of the change
+       var out = [t.getAnimations().length, a.playState];
+       a.play();
+       out.push(t.getAnimations()[0] === a, a.effect.getKeyframes().length);
+       a.currentTime = 10000;
+       out.push(getComputedStyle(t).opacity);
+       a.currentTime = 19999;
+       await gone;
+       out.push(a.playState, css);
+       console.log('out ' + out);
+     };
+     </script>`,
+  );
+  assert.equal(await page.until('out'), '0,idle,true,2,0.5,finished,0');
+});
+
+test('a transition goes on in what content-visibility hides, and finishes once shown', async () => {
+  // CSS Containment 2, 4.1; WPT's animation-display-lock. It was listed by
+  // no one there, which cancelled it as the page asked its state
+  const page = await scriptedPage(
+    `<style>#t { transition: opacity 10s linear }</style>
+     <div id="c"><div id="t">x</div></div><script>
+     onload = async function () {
+       var frame = function () { return new Promise(function (r) { requestAnimationFrame(r); }); };
+       await frame(); await frame();
+       t.style.opacity = 0;
+       var a = t.getAnimations()[0], done = 0;
+       await a.ready;
+       a.finished.then(function () { done = 1; });
+       c.style.contentVisibility = 'hidden';
+       a.currentTime = 9999;
+       var out = [a.playState, t.getAnimations().length];
+       await frame(); await frame(); await frame();
+       out.push(done);
+       c.style.contentVisibility = 'visible';
+       await a.finished;
+       out.push(a.playState);
+       console.log('out ' + out);
+     };
+     </script>`,
+  );
+  assert.equal(await page.until('out'), 'running,1,0,finished');
+});

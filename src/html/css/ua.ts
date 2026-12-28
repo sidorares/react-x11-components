@@ -194,6 +194,14 @@ h3 { font-size: 1.17em; font-weight: bold; margin-block: 1em; }
 h4 { font-size: 1em;    font-weight: bold; margin-block: 1.33em; }
 h5 { font-size: 0.83em; font-weight: bold; margin-block: 1.67em; }
 h6 { font-size: 0.67em; font-weight: bold; margin-block: 2.33em; }
+/* and one a \`headingoffset\` moves is drawn as its level is (15.3.7), each
+   filed by its tag */
+h1:heading(2) { font-size: 1.5em; margin-block: 0.83em; }
+h1:heading(3), h2:heading(3) { font-size: 1.17em; margin-block: 1em; }
+h1:heading(4), h2:heading(4), h3:heading(4) { font-size: 1em; margin-block: 1.33em; }
+h1:heading(5), h2:heading(5), h3:heading(5), h4:heading(5) { font-size: 0.83em; margin-block: 1.67em; }
+h1:heading(6, 7, 8, 9), h2:heading(6, 7, 8, 9), h3:heading(6, 7, 8, 9),
+h4:heading(6, 7, 8, 9), h5:heading(6, 7, 8, 9) { font-size: 0.67em; margin-block: 2.33em; }
 
 /* HTML's lists (15.3.7), a dir and a menu as a ul: an ol, a ul and a menu
    count their items, and a dir none, so what is in a dir counts in the list
@@ -384,11 +392,12 @@ textarea { font-family: ${mono}; white-space: pre-wrap; overflow-wrap: break-wor
    spacing, the line height, the case or the indent of the text around it.
    A button in a paragraph of 'line-height: 1.5' is its own font's line
    tall, as it is in a browser. */
-input, button, textarea, ::scroll-button(*) {
+input, select, button, textarea, ::scroll-button(*) {
   letter-spacing: initial;
   word-spacing: initial;
   line-height: initial;
 }
+input, select, textarea { text-align: initial; }
 input, select, button, textarea, ::scroll-button(*) {
   text-transform: initial;
   text-indent: initial;
@@ -446,6 +455,13 @@ input[type=image] {
   border: initial;
   background-color: initial;
 }
+/* and an input draws nothing past its padding box (HTML 15.5.1), an image
+   button's picture past its content box */
+input:not([type=range i], [type=checkbox i], [type=radio i]) {
+  overflow: clip !important;
+  overflow-clip-margin: 0 !important;
+}
+input[type=image i] { overflow-clip-margin: content-box !important; border-radius: 0; }
 input[type=color] {
   box-sizing: border-box;
   inline-size: 50px;
@@ -495,26 +511,26 @@ select:not(:-rx-base-select):focus option:checked {
    tall, a checkmark before what it holds, shown on the checked ones; the
    checked one no colour of its own, a hover a tenth of the text's colour
    over it. */
-select:-rx-base-select option {
+option:-rx-base-option {
   display: flex; align-items: center; gap: 0.5em;
-  padding: 0 0.5em; min-inline-size: 24px; min-block-size: max(24px, 1lh);
+  padding-block: 0; padding-inline: 0.5em; min-inline-size: 24px;
+  min-block-size: max(24px, 1lh);
   font-weight: inherit;
 }
-select:-rx-base-select optgroup option { padding-inline-start: 0.5em; font-weight: normal; }
-select:-rx-base-select option:checked,
-select:-rx-base-select:focus option:checked {
+optgroup option:-rx-base-option { padding-inline-start: 0.5em; font-weight: normal; }
+option:-rx-base-option:checked {
   background-color: transparent; color: inherit;
 }
-select:-rx-base-select option:enabled:hover {
+option:-rx-base-option:enabled:hover {
   background-color: color-mix(currentColor 10%, transparent);
 }
-select:-rx-base-select option:enabled:active {
+option:-rx-base-option:enabled:active {
   background-color: color-mix(currentColor 20%, transparent);
 }
-select:-rx-base-select option:disabled {
+option:-rx-base-option:disabled {
   color: color-mix(currentColor 50%, transparent);
 }
-select:-rx-base-select option::checkmark { content: '\\2713' / ''; }
+option:-rx-base-option::checkmark { content: '\\2713' / ''; }
 /* A customizable drop-down: its own \`<button>\`, where it starts with one,
    is its button's content and nothing of a button's own; its icon is a
    disclosure triangle at the end of its row; its picker is a framed box of
@@ -538,7 +554,7 @@ select:-rx-base-dropdown::picker(select) {
   position: fixed; display: block; box-sizing: border-box;
   width: fit-content; height: fit-content;
   border: 1px solid currentColor; border-radius: 0; padding: 0; margin: 0;
-  color: CanvasText; background-color: Canvas; white-space: normal;
+  background-color: Canvas; white-space: normal;
   inset: auto; min-inline-size: anchor-size(self-inline); min-block-size: 1lh;
   max-block-size: stretch; overflow: auto;
   position-area: self-block-end span-self-inline-end;
@@ -547,10 +563,16 @@ select:-rx-base-dropdown::picker(select) {
     self-block-end span-self-inline-start,
     self-block-start span-self-inline-start;
 }
-/* by the \`selected\` attribute, which is an option's selectedness here
-   (\`setSelectedness\`): a pseudo-element's rule that tests \`:checked\`
-   builds the boxes again at every tick of a radio in the document */
-select:-rx-base-select option:not([selected])::checkmark { visibility: hidden; }
+/* and one whose \`::picker(select)\` is at its base look is in the text
+   colour of what it stands on, where any other has its select's */
+select:-rx-base-picker::picker(select) { color: CanvasText; }
+/* by a pseudo-class of its own, an option's selectedness: a
+   pseudo-element's rule that tests \`:checked\` builds the boxes again at
+   every tick of a radio in the document */
+option:-rx-base-option:not(:-rx-option-selected)::checkmark { visibility: hidden; }
+optgroup:-rx-base-option legend {
+  padding-inline: 0.5em; min-block-size: 1lh; font-weight: bolder;
+}
 /* A <button> is drawn rather than mounted: its content is the document's —
    an icon, a label in spans, a pill of the page's own design, which is what
    most buttons on the web are — and the page restyles it as it restyles
@@ -559,8 +581,7 @@ select:-rx-base-select option:not([selected])::checkmark { visibility: hidden; }
    and a 32px min-height, and leaves the 1px above and below the label, and
    the border box the minimum holds, to the browser. One the page left alone
    is the palette's control instead, below the rest of this sheet. An input
-   button the page styles is drawn as one, its label in its box; one left
-   alone is the palette's button widget. */
+   button is drawn as one, its label in its box. */
 button, input[type=button], input[type=submit], input[type=reset],
 ::scroll-button(*) {
   vertical-align: baseline;
@@ -586,6 +607,7 @@ fieldset {
   min-inline-size: min-content;
 }
 legend { display: block; padding-inline: 2px; }
+hr, legend, search { unicode-bidi: isolate; }
 legend[align=left i] { justify-self: left; }
 legend[align=center i] { justify-self: center; }
 legend[align=right i] { justify-self: right; }
@@ -810,17 +832,21 @@ img[align=right i]:where(:-rx-quirks) { margin-left: 3px; }
  */
 function chromeText(look: RootLook): string {
   return `
-button, ::scroll-button(*) {
-  padding-block: ${look.controlPadY}px;
-  padding-inline: 0.75em;
-  border: ${look.controlBorder}px solid ButtonBorder;
-  border-radius: ${look.controlRadius}px;
-}
 input, input[type], textarea, select {
   padding: 0;
   border: 0;
   background-color: transparent;
 }
 input, textarea { border-radius: ${look.controlRadius}px; }
+button, input[type=button], input[type=submit], input[type=reset],
+::scroll-button(*) {
+  padding-block: ${look.controlPadY}px;
+  padding-inline: 0.75em;
+  border: ${look.controlBorder}px solid ButtonBorder;
+  border-radius: ${look.controlRadius}px;
+}
+input[type=button], input[type=submit], input[type=reset] {
+  background-color: ButtonFace;
+}
 `;
 }

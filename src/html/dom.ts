@@ -2247,7 +2247,15 @@ export function setPickerOpen(el: Element, open: boolean): boolean {
   if (PICKER_OPEN.has(el) === open) return false;
   if (open) PICKER_OPEN.add(el);
   else PICKER_OPEN.delete(el);
+  pickersOpen += open ? 1 : -1;
   return true;
+}
+let pickersOpen = 0;
+
+/** Whether any control's picker is open: what a change of the tree asks
+ *  before it looks for one it took out. */
+export function anyPickerOpen(): boolean {
+  return pickersOpen > 0;
 }
 
 /** Whether a control's picker is open (HTML's `:open`, 16.6.1): a
@@ -2288,14 +2296,32 @@ export function hasPicker(el: Element): boolean {
  */
 export const BASE_SELECTS = new WeakSet<Element>();
 
-/** The select an option or an optgroup is in, through an optgroup, where
+/** Those of them that are drop-downs whose `::picker(select)` is at
+ *  `base-select` as well (`Cascade._baseSelect`). */
+export const BASE_PICKERS = new WeakSet<Element>();
+
+/** The select an option or an optgroup is in, whatever else is between
+ *  them, as HTML finds an option's nearest ancestor select (4.10.10), where
  *  that select is a base-select one (`BASE_SELECTS`); null otherwise. */
 export function baseSelectOf(el: Element): Element | null {
-  let at = el.parent as Element | null;
-  for (let i = 0; i < 2 && at && at.type === 'tag'; i += 1) {
-    if (at.name === 'select') return BASE_SELECTS.has(at) ? at : null;
-    if (at.name !== 'optgroup') return null;
-    at = at.parent as Element | null;
+  let grouped = false;
+  for (
+    let at = el.parent as Element | null;
+    at && at.type === 'tag';
+    at = at.parent as Element | null
+  ) {
+    switch (at.name) {
+      case 'select':
+        return BASE_SELECTS.has(at) ? at : null;
+      case 'optgroup':
+        if (grouped) return null;
+        grouped = true;
+        break;
+      case 'datalist':
+      case 'option':
+      case 'hr':
+        return null;
+    }
   }
   return null;
 }
@@ -2304,6 +2330,19 @@ export function baseSelectOf(el: Element): Element | null {
  *  is a drop-down (`BASE_SELECTS`), drawn as its button and its picker. */
 export function isBaseDropDown(el: Element): boolean {
   return BASE_SELECTS.has(el) && isDropDown(el);
+}
+
+/** Whether an element a customizable drop-down holds is in its picker: any
+ *  but its button, `select > button:first-child`, and what is in that. */
+export function inPicker(select: Element, el: Element | null): boolean {
+  for (let at = el; at; at = at.parent as Element | null) {
+    if (at.parent !== select) continue;
+    return !(
+      tagOf(at) === 'button' &&
+      select.children.find((child) => child instanceof Element) === at
+    );
+  }
+  return false;
 }
 
 export function isDropDown(el: Element): boolean {
@@ -2393,9 +2432,19 @@ export function inTopLayer(el: Element): boolean {
  *  they match: its parent in the flat tree, but for an element in the top
  *  layer, which passes them on to nothing around it, as Chrome and WebKit
  *  match them (WPT's hover-toplayer, active-toplayer and
- *  focus-within-toplayer tests). */
+ *  focus-within-toplayer tests). What an open picker of a customizable
+ *  drop-down holds is in the top layer with it, so an option passes none
+ *  on to its select. */
 export function userActionParentOf(el: Element): Element | null {
-  return IN_TOP_LAYER.has(el) ? null : flatParentOf(el);
+  if (IN_TOP_LAYER.has(el)) return null;
+  const up = flatParentOf(el);
+  return up &&
+    pickersOpen > 0 &&
+    PICKER_OPEN.has(up) &&
+    isBaseDropDown(up) &&
+    inPicker(up, el)
+    ? null
+    : up;
 }
 
 /** Where an element went into its document's top layer: a later one is
@@ -8928,4 +8977,19 @@ function fitsIn(parent: ParentNode, node: ChildNode): boolean {
     return !parent.children.some((kid) => kid instanceof Element);
   }
   return true;
+}
+
+/** The `<audio>`s playing, whose controls show that a press pauses them
+ *  (`HtmlViewNode.setMediaState`). */
+export const PLAYING_AUDIO = new WeakSet<Element>();
+
+/** Whether an element is a media element that shows its controls, which a
+ *  press plays and pauses. */
+export function showsMediaControls(
+  el: Element,
+  tag: string = tagOf(el),
+): boolean {
+  return (
+    (tag === 'audio' || tag === 'video') && attr(el, 'controls') !== undefined
+  );
 }
