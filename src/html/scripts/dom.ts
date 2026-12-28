@@ -43292,6 +43292,9 @@ export function installDom(
    *  element, and the documents' stacks are kept apart by each element's
    *  document (`fullscreenOf`). */
   const fullscreenStack: Any[] = [];
+  /** The document each of them went fullscreen in, which one moved into
+   *  another is no longer in. */
+  const fullscreenIn = new WeakMap<Any, Any>();
   /** The frame elements that went fullscreen for a request in the document
    *  they hold, and not for one of their own: their iframe fullscreen flag
    *  (Fullscreen 2), which "collect documents to unfullscreen" goes up
@@ -43368,10 +43371,13 @@ export function installDom(
   const fullscreenGone = (): void => {
     // each document's fullscreen element, before what went is taken out
     const tops = new Map<Any, Any>();
-    for (const el of fullscreenStack) tops.set(el.ownerDocument, el);
+    // moved into another document it is taken out of its own all the same
+    // (WPT's fullscreen/model/move-to-iframe)
+    const gone = (el: Any): boolean =>
+      !el.isConnected || el.ownerDocument !== fullscreenIn.get(el);
+    for (const el of fullscreenStack) tops.set(fullscreenIn.get(el), el);
     for (let i = fullscreenStack.length - 1; i >= 0; i -= 1) {
-      const el = fullscreenStack[i];
-      if (!el.isConnected) fullscreenStack.splice(i, 1);
+      if (gone(fullscreenStack[i])) fullscreenStack.splice(i, 1);
     }
     if (!fullscreenStack.length) afterFullscreenOp = null;
     // the fullscreen element taken out exits its document's fullscreen:
@@ -43379,7 +43385,7 @@ export function installDom(
     // fullscreen" has it, and its event told there, at the document since
     // the element is gone (Fullscreen 2, the removing steps)
     for (const [doc, top] of tops) {
-      if (top.isConnected) continue;
+      if (!gone(top)) continue;
       atFullscreenFrame(() => {
         for (let i = fullscreenStack.length - 1; i >= 0; i -= 1) {
           const el = fullscreenStack[i];
@@ -43419,7 +43425,9 @@ export function installDom(
       if (!documentFullyActive(doc)) continue;
       const ev = new Event(type, { bubbles: true, composed: true });
       ev.isTrusted = true;
-      dispatch(el.isConnected && el.ownerDocument === doc ? el : doc, ev);
+      // a callback's microtasks run as it returns, the event still the
+      // window's (WPT's element-request-fullscreen reads `event` there)
+      dispatchTask(el.isConnected && el.ownerDocument === doc ? el : doc, ev);
     }
     for (const task of fullscreenTasks.splice(0)) {
       try {
@@ -43428,6 +43436,106 @@ export function installDom(
         report(error);
       }
     }
+  };
+  /** The element and each frame up from it made fullscreen, the outermost
+   *  first, so a document's event is told before the one of the document it
+   *  holds; one already its document's fullscreen element is told nothing of
+   *  it again (Fullscreen 2, step 9's fullscreenElements). `held` says it is
+   *  a frame, for an element of the document another realm runs in it. */
+  const enterFullscreen = (el: Any, held: boolean): void => {
+    const chain = [el];
+    for (let depth = 0; depth < 64; depth++) {
+      const frame = fullscreenContainer(chain[chain.length - 1].ownerDocument);
+      if (!frame) break;
+      chain.push(frame);
+    }
+    // and up from this realm's own document, in the realm that holds its
+    // frame, whose window hears first (`__frameFullscreen`)
+    if (chain[chain.length - 1].ownerDocument === document) {
+      call('fullscreenAbove', true);
+    }
+    for (const at of chain.reverse()) {
+      const doc = at.ownerDocument;
+      if (fullscreenOf(doc) === at) continue;
+      call('fullscreen', at._id, true);
+      const was = fullscreenStack.indexOf(at);
+      if (was >= 0) fullscreenStack.splice(was, 1);
+      fullscreenStack.push(at);
+      fullscreenIn.set(at, doc);
+      if (at === el && !held) fullscreenForFrame.delete(at);
+      else fullscreenForFrame.add(at);
+      afterFullscreenOp = fullscreenGone;
+      fullscreenEvents.push(['fullscreenchange', at, doc]);
+    }
+  };
+  /** A document's fullscreen element out of it, at a rendering update
+   *  (Fullscreen 2, "exit fullscreen"). */
+  const leaveFullscreen = (doc: Any): void => {
+    // up through the frames that went fullscreen for it alone, and
+    // all of the top-level document's fullscreen where that is
+    // reached and simple (Fullscreen 2, "exit fullscreen")
+    let from = doc;
+    let resize = false;
+    const docs = collectToUnfullscreen(doc);
+    const top = docs[docs.length - 1];
+    // a document in a frame another realm holds goes on up there, whose
+    // windows hear first (`__frameFullscreen`)
+    const above =
+      top === document &&
+      simpleFullscreen(top) &&
+      call('fullscreenAbove', false) === true;
+    if (!above && !fullscreenContainer(top) && simpleFullscreen(top)) {
+      from = top;
+      resize = true;
+    }
+    const exitDocs = collectToUnfullscreen(from);
+    // the documents below it with a fullscreen element exit all of
+    // it
+    const below = new Set<Any>();
+    for (const el of fullscreenStack) {
+      const d = el.ownerDocument;
+      for (let at = d, depth = 0; at && depth < 64; depth++) {
+        const frame = fullscreenContainer(at);
+        if (!frame) break;
+        at = frame.ownerDocument;
+        if (at === from) {
+          below.add(d);
+          break;
+        }
+      }
+    }
+    for (const exitDoc of exitDocs) {
+      const el = fullscreenOf(exitDoc);
+      if (!el) continue;
+      fullscreenEvents.push(['fullscreenchange', el, exitDoc]);
+      if (!resize) unfullscreen(el);
+      else
+        for (const any of fullscreenStack.slice())
+          if (any.ownerDocument === exitDoc) unfullscreen(any);
+    }
+    for (const d of below) {
+      const el = fullscreenOf(d);
+      if (!el) continue;
+      fullscreenEvents.push(['fullscreenchange', el, d]);
+      for (const any of fullscreenStack.slice())
+        if (any.ownerDocument === d) unfullscreen(any);
+    }
+    if (resize) call('fullscreenBelow', from._id);
+    if (!fullscreenStack.length) afterFullscreenOp = null;
+  };
+  /** All of a document's fullscreen left at the next update ("fully exit
+   *  fullscreen"), which is Escape's: false where it has none. */
+  const fullyLeaveFullscreen = (doc: Any): boolean => {
+    if (!fullscreenOf(doc)) return false;
+    atFullscreenFrame(() => {
+      const top = fullscreenOf(doc);
+      if (!top) return;
+      for (const el of fullscreenStack.slice()) {
+        if (el !== top && el.ownerDocument === doc) unfullscreen(el);
+      }
+      leaveFullscreen(doc);
+    });
+    return true;
   };
   /** The fullscreen element ready check's half that is the element's own
    *  (Fullscreen 2, 4): an HTML element, an `<svg>` or a `<math>`, in the
@@ -43505,30 +43613,7 @@ export function installDom(
             reject(new TypeError('Fullscreen request denied.'));
             return;
           }
-          // the element and each frame up from it, the outermost first, so
-          // a document's event is told before the one of the document it
-          // holds; one already its document's fullscreen element is told
-          // nothing of it again (Fullscreen 2, step 9's fullscreenElements)
-          const chain = [el];
-          for (let depth = 0; depth < 64; depth++) {
-            const frame = fullscreenContainer(
-              chain[chain.length - 1].ownerDocument,
-            );
-            if (!frame) break;
-            chain.push(frame);
-          }
-          for (const at of chain.reverse()) {
-            const doc = at.ownerDocument;
-            if (fullscreenOf(doc) === at) continue;
-            call('fullscreen', at._id, true);
-            const was = fullscreenStack.indexOf(at);
-            if (was >= 0) fullscreenStack.splice(was, 1);
-            fullscreenStack.push(at);
-            if (at === el) fullscreenForFrame.delete(at);
-            else fullscreenForFrame.add(at);
-            afterFullscreenOp = fullscreenGone;
-            fullscreenEvents.push(['fullscreenchange', at, doc]);
-          }
+          enterFullscreen(el, false);
           resolve(undefined);
         });
       });
@@ -43598,50 +43683,7 @@ export function installDom(
               resolve(undefined);
               return;
             }
-            // up through the frames that went fullscreen for it alone, and
-            // all of the top-level document's fullscreen where that is
-            // reached and simple (Fullscreen 2, "exit fullscreen")
-            let from = doc;
-            let resize = false;
-            const docs = collectToUnfullscreen(doc);
-            const top = docs[docs.length - 1];
-            if (!fullscreenContainer(top) && simpleFullscreen(top)) {
-              from = top;
-              resize = true;
-            }
-            const exitDocs = collectToUnfullscreen(from);
-            // the documents below it with a fullscreen element exit all of
-            // it
-            const below = new Set<Any>();
-            for (const el of fullscreenStack) {
-              const d = el.ownerDocument;
-              for (let at = d, depth = 0; at && depth < 64; depth++) {
-                const frame = fullscreenContainer(at);
-                if (!frame) break;
-                at = frame.ownerDocument;
-                if (at === from) {
-                  below.add(d);
-                  break;
-                }
-              }
-            }
-            for (const exitDoc of exitDocs) {
-              const el = fullscreenOf(exitDoc);
-              if (!el) continue;
-              fullscreenEvents.push(['fullscreenchange', el, exitDoc]);
-              if (!resize) unfullscreen(el);
-              else
-                for (const any of fullscreenStack.slice())
-                  if (any.ownerDocument === exitDoc) unfullscreen(any);
-            }
-            for (const d of below) {
-              const el = fullscreenOf(d);
-              if (!el) continue;
-              fullscreenEvents.push(['fullscreenchange', el, d]);
-              for (const any of fullscreenStack.slice())
-                if (any.ownerDocument === d) unfullscreen(any);
-            }
-            if (!fullscreenStack.length) afterFullscreenOp = null;
+            leaveFullscreen(doc);
             resolve(undefined);
           });
         });
@@ -77943,6 +77985,37 @@ export function installDom(
   // whether something here has the finger captured, and a page's asking to
   // capture it where it is not (`DomHost._fingerMoves`)
   entry('__fingerCaptured', () => POINTERS.captured());
+  // a document another realm runs in a frame of this one's went fullscreen
+  // for an element of its own, and the frame with it, or left it
+  entry('__frameFullscreen', () => {
+    const [id, on] = input();
+    const frame = wrap(Number(id));
+    if (!frame) return;
+    if (on) enterFullscreen(frame, true);
+    else if (
+      fullscreenForFrame.has(frame) &&
+      fullscreenOf(frame.ownerDocument) === frame
+    ) {
+      leaveFullscreen(frame.ownerDocument);
+    }
+    wantFrame();
+  });
+  // the top-level document left fullscreen, and every one in it with it
+  entry('__leaveFullscreen', () => {
+    const docs = new Set(fullscreenStack.map((el) => fullscreenIn.get(el)));
+    for (const doc of docs) {
+      const el = fullscreenOf(doc);
+      if (!el) continue;
+      fullscreenEvents.push(['fullscreenchange', el, doc]);
+      for (const any of fullscreenStack.slice()) {
+        if (fullscreenIn.get(any) === doc) unfullscreen(any);
+      }
+    }
+    if (!fullscreenStack.length) afterFullscreenOp = null;
+    wantFrame();
+  });
+  // Escape, typed in any document of the page
+  entry('__fullyLeaveFullscreen', () => fullyLeaveFullscreen(document));
   entry('__fingerFree', () => {
     POINTERS.free();
     return true;
@@ -78146,6 +78219,9 @@ export function installDom(
           trusted(new KeyboardEvent(e.type, { ...at, keyCode })),
         );
         if (e.type === 'keyup') return go;
+        // Escape leaves the page's fullscreen, whatever the page did with it,
+        // and closes nothing else (HTML 6.10.1, "process close watchers")
+        if (key === 'Escape' && call('fullscreenEscape') === true) return go;
         // Escape the page let be is a close request, at the close watchers
         // of the window it was typed in (HTML 6.10.1)
         if (go && key === 'Escape') {

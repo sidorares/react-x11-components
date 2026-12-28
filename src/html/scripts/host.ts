@@ -13025,6 +13025,63 @@ export class DomHost {
         return isFullscreen(el);
       },
     ],
+    // this realm's document went fullscreen, or left it, in a frame another
+    // realm holds, whose frame goes with it: whether there is one
+    [
+      'fullscreenAbove',
+      function (op, a, b, c, d) {
+        const frame = this._s.frameOf.get(this.document);
+        const there = frame && this._realmOf(this._ownerOf(frame));
+        if (!there || there === this) return false;
+        there.entries?.call('__frameFullscreen', [
+          there.idOf(frame),
+          a === true,
+        ]);
+        return true;
+      },
+    ],
+    // a document left all of its fullscreen, and what other realms run in
+    // its frames, however deep, leave theirs
+    [
+      'fullscreenBelow',
+      function (op, a, b, c, d) {
+        const from = this._node(a);
+        const told = new Set<DomHost>([this]);
+        for (const frame of [...this._s.frameList]) {
+          const shown = this._s.frames.get(frame);
+          const host = shown && this._realmOf(shown);
+          if (!host || told.has(host)) continue;
+          let at: Document | null | undefined = shown;
+          for (let depth = 0; at && depth < MAX_FRAME_DEPTH; depth += 1) {
+            const holder: Element | undefined = this._s.frameOf.get(at);
+            at = holder && this._ownerOf(holder);
+            if (at === from) break;
+          }
+          if (at !== from) continue;
+          told.add(host);
+          host.entries?.call('__leaveFullscreen', []);
+        }
+        return null;
+      },
+    ],
+    // Escape: whether the page was fullscreen, which it leaves
+    [
+      'fullscreenEscape',
+      function (op, a, b, c, d) {
+        let top: Document = this.document;
+        for (let depth = 0; depth < MAX_FRAME_DEPTH; depth += 1) {
+          const frame = this._s.frameOf.get(top);
+          if (!frame) break;
+          top = this._ownerOf(frame);
+        }
+        return (
+          (this._realmOf(top) ?? this).entries?.call(
+            '__fullyLeaveFullscreen',
+            [],
+          ) === true
+        );
+      },
+    ],
     // a popover shown or hidden (HTML 6.12), told as a change of an
     // attribute nothing has, which only `:popover-open` reads; given no
     // `b`, whether it is showing — taken out of the document, it is not.
