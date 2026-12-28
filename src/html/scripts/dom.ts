@@ -1792,10 +1792,13 @@ export function installDom(
     }
   }
   class CustomEvent extends Event {
-    readonly detail: Any;
+    declare _detail: Any;
     constructor(type: string, init: Any = {}) {
       super(type, init);
-      this.detail = init.detail ?? null;
+      keptBy(this, '_detail', init.detail ?? null);
+    }
+    get detail(): Any {
+      return this._detail;
     }
     initCustomEvent(
       type: string,
@@ -1810,7 +1813,7 @@ export function installDom(
       }
       if (this._phase !== NONE) return;
       this.initEvent(type, b, c);
-      (this as Any).detail = detail;
+      this._detail = detail;
     }
   }
   class ErrorEvent extends Event {
@@ -2528,10 +2531,16 @@ export function installDom(
       signal: signal ?? null,
     };
   };
+  const tooFew = (name: string, given: number): never => {
+    throw new TypeError(
+      `Failed to execute '${name}' on 'EventTarget': 2 arguments required, but only ${given} present.`,
+    );
+  };
   class EventTarget {
     _listeners: Record<string, Listener[]> = Object.create(null);
     _handlers: Record<string, Any> = Object.create(null);
     addEventListener(type: string, fn: Any, options: Any = {}): void {
+      if (arguments.length < 2) tooFew('addEventListener', arguments.length);
       const win = windowCalled(this);
       if (win) return win.addEventListener(type, fn, options);
       // the options are read before anything else, a null callback's too
@@ -2563,6 +2572,7 @@ export function installDom(
       );
     }
     removeEventListener(type: string, fn: Any, options: Any = {}): void {
+      if (arguments.length < 2) tooFew('removeEventListener', arguments.length);
       const win = windowCalled(this);
       if (win) return win.removeEventListener(type, fn, options);
       const { capture } = listenerOptions(options, false);
@@ -8395,15 +8405,20 @@ export function installDom(
     Interface: Any,
     required: Record<string, number> = {},
     promised: readonly string[] = [],
+    /** The ones shaped, where not all are: `Node`'s, whose every other call
+     *  asks the host of its node and is made by the thousand. */
+    only: readonly string[] | null = null,
   ): void => {
     const proto = Interface.prototype;
+    const counts = new Map(Object.entries(required));
     for (const key of Object.getOwnPropertyNames(proto)) {
       if (key === 'constructor' || key.startsWith('_')) continue;
       const d = Object.getOwnPropertyDescriptor(proto, key);
       if (!d || typeof d.value !== 'function') continue;
+      if (only && !only.includes(key)) continue;
       const own = d.value;
       // by its own name: `toString` is every object's
-      const n = hasOwn.call(required, key) ? required[key] : 0;
+      const n = counts.get(key) ?? 0;
       const named = Interface.name;
       // what it is called on is held to the interface first, then what it
       // is called with to its arguments (Web IDL 3.7.6)
@@ -8436,7 +8451,7 @@ export function installDom(
             },
           }[key];
       Object.defineProperty(value, 'length', {
-        value: hasOwn.call(required, key) ? required[key] : own.length,
+        value: counts.get(key) ?? own.length,
       });
       Object.defineProperty(proto, key, { ...d, value, enumerable: true });
     }
@@ -8461,6 +8476,9 @@ export function installDom(
   idlAttributes(ScrollTimeline);
   idlAttributes(ViewTimeline);
   idlAttributes(Event);
+  idlOperations(Event, { initEvent: 1 });
+  idlAttributes(CustomEvent);
+  idlOperations(CustomEvent, { initCustomEvent: 1 });
   UI_EVENTS.shape(idlAttributes);
   /** A view timeline's insets, from a string of one or two
    *  `<length-percentage>` or `auto`, or a list of one or two values
@@ -12733,6 +12751,27 @@ export function installDom(
       return this.lookupNamespaceURI(null) === (uri === null ? null : str(uri));
     }
   }
+  idlOperations(
+    Node,
+    {
+      isEqualNode: 1,
+      isSameNode: 1,
+      lookupPrefix: 1,
+      lookupNamespaceURI: 1,
+      isDefaultNamespace: 1,
+      getRootNode: 0,
+    },
+    [],
+    [
+      'isEqualNode',
+      'isSameNode',
+      'lookupPrefix',
+      'lookupNamespaceURI',
+      'isDefaultNamespace',
+      'getRootNode',
+      'normalize',
+    ],
+  );
   // the constants on every node too, as WebIDL puts them on the prototype
   for (const name of Object.getOwnPropertyNames(Node)) {
     if (!/^[A-Z_]+$/.test(name)) continue;
@@ -13157,6 +13196,8 @@ export function installDom(
       call('remove', this._id);
     }
   }
+  idlAttributes(DocumentType);
+  idlOperations(DocumentType);
   Object.defineProperty(DocumentType.prototype, 'nodeType', nodeTypeOf(10));
 
   /** The first element under a node with an ID (DOM 4.2.4), which no element
@@ -14422,7 +14463,7 @@ export function installDom(
         return;
       }
       const ns = this._namespace();
-      const checked = this._el._trustedAttrValue(this.localName, ns, v);
+      const checked = this._el._trustedAttrValue(this.localName, ns, str(v));
       this._value = str(checked);
       const el = this._el;
       if (!el) return;
@@ -14437,14 +14478,15 @@ export function installDom(
     get nodeValue(): string {
       return this.value;
     }
+    // each a `DOMString?`, and no value null
     set nodeValue(v: Any) {
-      this.value = v;
+      this.value = v ?? '';
     }
     get textContent(): string {
       return this.value;
     }
     set textContent(v: Any) {
-      this.value = v;
+      this.value = v ?? '';
     }
     cloneNode(): Any {
       const copy = new Attr(this._name, null, this.value);
@@ -14669,6 +14711,16 @@ export function installDom(
         [Symbol.iterator]();
     }
   }
+  idlAttributes(NamedNodeMap);
+  idlOperations(NamedNodeMap, {
+    item: 1,
+    getNamedItem: 1,
+    getNamedItemNS: 2,
+    setNamedItem: 1,
+    setNamedItemNS: 1,
+    removeNamedItem: 1,
+    removeNamedItemNS: 2,
+  });
   /** An element's `attributes`: one map for the element, indexed live. */
   const attributeMaps = new WeakMap<object, Any>();
   const INDEX = /^(?:0|[1-9]\d*)$/;
@@ -38993,7 +39045,9 @@ export function installDom(
       );
     }
     get doctype(): Any {
-      for (const kid of this.childNodes) if (kid.nodeType === 10) return kid;
+      for (let kid = this.firstChild; kid; kid = kid.nextSibling) {
+        if (kid instanceof DocumentType) return kid;
+      }
       return null;
     }
     get implementation(): Any {
@@ -40708,6 +40762,7 @@ export function installDom(
       return a === c && b === d;
     }
   }
+  idlAttributes(AbstractRange);
   class Range extends AbstractRange {
     static readonly START_TO_START = 0;
     static readonly START_TO_END = 1;
@@ -41085,6 +41140,24 @@ export function installDom(
       return fragment;
     }
   }
+  idlAttributes(Range);
+  idlOperations(Range, {
+    setStart: 2,
+    setEnd: 2,
+    setStartBefore: 1,
+    setStartAfter: 1,
+    setEndBefore: 1,
+    setEndAfter: 1,
+    selectNode: 1,
+    selectNodeContents: 1,
+    compareBoundaryPoints: 2,
+    insertNode: 1,
+    surroundContents: 1,
+    isPointInRange: 2,
+    comparePoint: 2,
+    intersectsNode: 1,
+    createContextualFragment: 1,
+  });
 
   /** The input types an `OpaqueRange` is made in (`createValueRange`). */
   const VALUE_RANGE_TYPES = new Set([
@@ -49578,6 +49651,7 @@ export function installDom(
       }
     }
   }
+  idlAttributes(Traversal);
 
   class TreeWalker extends Traversal {
     _currentNode: Any;
@@ -49704,6 +49778,8 @@ export function installDom(
       }
     }
   }
+  idlAttributes(TreeWalker);
+  idlOperations(TreeWalker);
 
   const iteratorsHeld = RealFinalizationRegistry
     ? new RealFinalizationRegistry((id: number) => {
@@ -49751,6 +49827,8 @@ export function installDom(
     }
     detach(): void {}
   }
+  idlAttributes(NodeIterator);
+  idlOperations(NodeIterator);
 
   /** `DOMParser`: markup made a document of its own, as
    *  `createHTMLDocument` makes one — HTML only, and its scripts never run. */
@@ -49880,6 +49958,7 @@ export function installDom(
       return this._nodes[Number(index) >>> 0] ?? null;
     }
   }
+  idlOperations(XPathResult, { snapshotItem: 1 });
   idlAttributes(XPathResult);
   for (const name of Object.getOwnPropertyNames(XPathResult)) {
     if (!/^[A-Z_]+$/.test(name)) continue;
@@ -53645,6 +53724,21 @@ export function installDom(
   /** What a page's window has that a worker's global does not
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
+    // the DOM's nodes and what is made of them, and what HTML has of a
+    // document, a media element, a form and a history: a script tells a
+    // worker by asking for one
+    ...(
+      'AbstractRange Attr AudioTrack AudioTrackList CDATASection CommandEvent ' +
+      'CustomElementRegistry CustomStateSet DOMStringMap DOMTokenList Document ' +
+      'ElementInternals History MediaError MimeTypeArray MutationObserver ' +
+      'MutationRecord NamedNodeMap NavigateEvent Navigation NavigationActivation ' +
+      'NavigationCurrentEntryChangeEvent NavigationDestination ' +
+      'NavigationHistoryEntry NavigationPrecommitController NavigationTransition ' +
+      'NodeFilter NodeIterator NodeList PageRevealEvent PageSwapEvent PluginArray ' +
+      'ProcessingInstruction Range StaticRange Storage StorageEvent SubmitEvent ' +
+      'TextTrackList ToggleEvent TreeWalker UserActivation ValidityState ' +
+      'VideoTrack VideoTrackList XMLDocument'
+    ).split(' '),
     // HTML's legacy `find()`, a window's alone
     'find',
     // what a worker's `buffered` answers is one, whose interface HTML exposes
@@ -58636,6 +58730,11 @@ export function installDom(
     }
   }
   idlAttributes(AbortController);
+  idlOperations(AbortController, { abort: 0 });
+  idlOperations(AbortSignal);
+  for (const name of ['abort', 'timeout', 'any']) {
+    Object.defineProperty(AbortSignal, name, { enumerable: true });
+  }
 
   // --- prioritized task scheduling (WICG Scheduling APIs) --------------------
 
@@ -60476,27 +60575,49 @@ export function installDom(
   idlOperations(ResizeObserver, { observe: 1, unobserve: 1 });
   /** What a `MutationObserver` is handed (DOM 4.3.4). */
   class MutationRecord {
-    readonly type: string;
-    readonly target: Any;
-    readonly addedNodes: Any;
-    readonly removedNodes: Any;
-    readonly previousSibling: Any;
-    readonly nextSibling: Any;
-    readonly attributeName: string | null;
-    readonly attributeNamespace: string | null;
-    readonly oldValue: string | null;
+    _of: Record<string, Any>;
     constructor(raw: Any[]) {
-      this.type = raw[0];
-      this.target = wrap(raw[1]);
-      this.addedNodes = list(raw[2].map(wrap));
-      this.removedNodes = list(raw[3].map(wrap));
-      this.previousSibling = wrap(raw[4]);
-      this.nextSibling = wrap(raw[5]);
-      this.attributeName = raw[6];
-      this.oldValue = raw[7];
-      this.attributeNamespace = raw[8] ?? null;
+      this._of = {
+        type: raw[0],
+        target: wrap(raw[1]),
+        addedNodes: list(raw[2].map(wrap)),
+        removedNodes: list(raw[3].map(wrap)),
+        previousSibling: wrap(raw[4]),
+        nextSibling: wrap(raw[5]),
+        attributeName: raw[6],
+        attributeNamespace: raw[8] ?? null,
+        oldValue: raw[7],
+      };
+    }
+    get type(): Any {
+      return this._of.type;
+    }
+    get target(): Any {
+      return this._of.target;
+    }
+    get addedNodes(): Any {
+      return this._of.addedNodes;
+    }
+    get removedNodes(): Any {
+      return this._of.removedNodes;
+    }
+    get previousSibling(): Any {
+      return this._of.previousSibling;
+    }
+    get nextSibling(): Any {
+      return this._of.nextSibling;
+    }
+    get attributeName(): Any {
+      return this._of.attributeName;
+    }
+    get attributeNamespace(): Any {
+      return this._of.attributeNamespace;
+    }
+    get oldValue(): Any {
+      return this._of.oldValue;
     }
   }
+  idlAttributes(MutationRecord);
 
   /** The observers observing, by id, which the host queues records for as
    *  the tree changes (`host.ts`, `_queue`). */
@@ -60632,6 +60753,7 @@ export function installDom(
       return raw.map((r: Any[]) => new MutationRecord(r));
     }
   }
+  idlOperations(MutationObserver, { observe: 1 });
 
   const [userAgent, language, privacy] = String(call('navigator')).split(
     '\u0000',

@@ -2492,3 +2492,33 @@ test('a page’s selector is held to its identifiers, its escapes and its words,
     true,
   ]);
 });
+
+test('the DOM’s interfaces are Web IDL’s: members enumerable, held to what they are called on and with how much', async () => {
+  // WPT dom/idlharness
+  const out = await inPage(`
+    const threw = (f) => { try { f(); return 'no'; } catch (e) { return e.name; } };
+    const shown = (K, k) => Object.getOwnPropertyDescriptor(K.prototype, k).enumerable;
+    const event = new CustomEvent('x', { detail: 1 });
+    event.initCustomEvent('y', false, false, 2);
+    return [[[Event, 'preventDefault'], [Range, 'setStart'], [TreeWalker, 'nextNode'],
+        [MutationRecord, 'target'], [AbortController, 'abort'], [DocumentType, 'name'],
+        [CustomEvent, 'detail'], [NamedNodeMap, 'item']].every(([K, k]) => shown(K, k)),
+      event.detail, Object.keys(event).join(),
+      threw(() => document.createRange().setStart(document.body)),
+      threw(() => AbstractRange.prototype.startContainer),
+      threw(() => Node.prototype.isSameNode.call({}, null)),
+      threw(() => document.isEqualNode()), threw(() => document.addEventListener('x')),
+      document.doctype.name];
+  `);
+  assert.deepEqual(out, [
+    true,
+    2,
+    'isTrusted',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'html',
+  ]);
+});

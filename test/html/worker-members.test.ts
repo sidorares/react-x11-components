@@ -91,3 +91,19 @@ test("a dedicated worker's global has no TimeRanges, a window's alone, though it
     'function|false|true',
   );
 });
+
+test("a worker's global has none of the DOM's interfaces, nor those HTML has of a document alone", async () => {
+  // WPT's dom/idlharness.any.worker and html/dom/idlharness.any.worker
+  assert.equal(
+    await said(`
+      const w = new Worker(from(\`
+        postMessage(['Node', 'NodeList', 'MutationObserver', 'Attr', 'Range',
+          'Storage', 'CustomElementRegistry', 'History', 'ToggleEvent',
+          'EventTarget', 'AbortController', 'CustomEvent', 'TextMetrics']
+          .filter((name) => name in self).join());
+      \`));
+      w.onmessage = (e) => console.log('out ' + e.data);
+    `),
+    'EventTarget,AbortController,CustomEvent,TextMetrics',
+  );
+});
