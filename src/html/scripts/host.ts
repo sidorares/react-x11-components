@@ -27685,7 +27685,9 @@ export class DomHost {
       origin: () => (local ? this._cspSelf() : originOf(url) || 'null'),
       referrer: () => this.url,
       status: () => (/^https?:/i.test(url) ? 200 : 0),
-      tell: (v, target) => this._tellViolation(v, target),
+      // at the document where no element of it is what was refused
+      tell: (v, target) =>
+        this._tellViolation(v, target ?? (doc as unknown as Element)),
       send: (to, body, type) => this._sendReport(to, body, type),
       headers: this.responseHeadersOf(doc),
       inherited: local ? (this._s.policyContainers.get(doc) ?? this.csp) : null,
