@@ -891,6 +891,18 @@ test('an attribute selector folds its name for an HTML element, and matches it a
   ]);
 });
 
+test("an attribute selector's i folds ASCII's letters and no other's", async () => {
+  const out = await inPage(`
+    var div = document.createElement('div');
+    div.setAttribute('foo', '\\u00c4B');
+    return ["[foo='\\u00e4b' i]", "[foo='\\u00c4b' i]", '[foo^="\\u00c4" i]',
+      "[foo$='\\u00e4B' i]", "[foo*='b' i]"].map(function (selector) {
+        return div.matches(selector);
+      }).join();
+  `);
+  assert.strictEqual(out, 'false,true,true,false,true');
+});
+
 test('a query takes what a sheet takes: :host() and ::part() states match nothing, and :has(123) is no selector', async () => {
   // Selectors 4, 4.3 and 4.5 (`:has()` and `:not()` forgive nothing), CSS
   // Scoping 1, 3.2.1, CSS Shadow Parts 1, 4.2; WPT's parse-has, parse-not,

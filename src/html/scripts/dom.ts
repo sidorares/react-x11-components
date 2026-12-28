@@ -34390,6 +34390,12 @@ export function installDom(
   }
   class CSSSupportsRule extends CSSConditionRule {
     override _type = 12;
+    override get conditionText(): string {
+      return super.conditionText.replace(
+        /(?<![\w-])at-rule\(\s*(@[\w-]+)\s*\)/gi,
+        'at-rule($1)',
+      );
+    }
     override _prelude(): string {
       return `@supports ${this.conditionText}`;
     }
