@@ -8,6 +8,7 @@ import React from 'react';
 import type { Element } from 'domhandler';
 import { PNG } from 'pngjs';
 import { ThemeProvider } from 'react-x11';
+import { Image } from 'react-x11/ntk';
 import { act, cleanup, renderX11, waitFor } from 'react-x11/test';
 import { Html, useHtmlHandle } from '../../src/index.js';
 import type { HtmlHandle } from '../../src/index.js';
@@ -63,11 +64,12 @@ const TAKEN_OUT: Secrets = {
 };
 
 /** What a page's scripts drew on a canvas. */
-const pixels = (color: Color) => ({
-  width: 12,
-  height: 12,
-  data: new Uint8ClampedArray(Array(144).fill(color).flat()),
-});
+const pixels = (color: Color) =>
+  new Image({
+    width: 12,
+    height: 12,
+    data: new Uint8Array(Array(144).fill(color).flat()),
+  });
 
 function png([r, g, b, a]: Color): Uint8Array {
   const image = new PNG({ width: 12, height: 12 });
@@ -274,6 +276,7 @@ async function pictures(
         : null;
   };
   const source = page(origin);
+  const nestedPicture = pixels(secrets.image);
   function App() {
     const own = useHtmlHandle();
     handle = own;
@@ -288,7 +291,7 @@ async function pictures(
         onResource,
         visitedLinks: () => secrets.visited,
         canvasImage: (el: Element) =>
-          el.attribs.id === 'nested' ? pixels(secrets.image) : null,
+          el.attribs.id === 'nested' ? nestedPicture : null,
         _canvasContent: true,
         ref: own.ref,
       } as never),
