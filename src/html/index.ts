@@ -2369,6 +2369,7 @@ export function makeHtmlHandle(
     setRegisteredProperties: (rules) =>
       nodeRef.current?.setRegisteredProperties(rules),
     viewportScroll: () => nodeRef.current?.viewportScroll() ?? { x: 0, y: 0 },
+    viewportOrigin: () => nodeRef.current?.viewportOrigin() ?? { x: 0, y: 0 },
     scrollViewport: (
       x: number,
       y: number,

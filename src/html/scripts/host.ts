@@ -1824,6 +1824,8 @@ export interface HandleInternals {
    *  where it snaps: what a frame's document with no realm of its own has
    *  its window's scroll from (`HtmlViewNode.viewportScroll`). */
   viewportScroll?(): { x: number; y: number };
+  /** And where a page counts it from (`HtmlViewNode.viewportOrigin`). */
+  viewportOrigin?(): { x: number; y: number };
   scrollViewport?(
     x: number,
     y: number,
@@ -17328,10 +17330,12 @@ export class DomHost {
       function (op, a, b, c, d) {
         this.flush();
         const at = this._handle.viewportScroll?.() ?? { x: 0, y: 0 };
-        return `${at.x},${at.y}`;
+        const from = this._handle.viewportOrigin?.() ?? { x: 0, y: 0 };
+        return `${at.x},${at.y},${from.x},${from.y}`;
       },
     ],
     [
+      // to a place counted from its scroll origin, as its page counts
       'viewScrollTo',
       function (op, a, b, c, d) {
         this.flush();
@@ -17340,9 +17344,10 @@ export class DomHost {
           typeof d === 'number' ? this._element(Math.abs(d)) : null;
         this._fragmentOwed.delete(this._ownerOf(this._node(a)));
         const [x, y, relative] = text(b).split(',');
+        const from = this._handle.viewportOrigin?.() ?? { x: 0, y: 0 };
         this._handle.scrollViewport?.(
-          Number(x) || 0,
-          Number(y) || 0,
+          (Number(x) || 0) + from.x,
+          (Number(y) || 0) + from.y,
           target,
           relative === '1' || (relative === '2' && 'step'),
           typeof d === 'number' && d < 0,
