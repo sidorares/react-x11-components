@@ -944,7 +944,7 @@ import {
   resolveUrl,
   UrlResolver,
   isOwnAddress,
-  originAt,
+  NO_ADDRESS,
   serializedOrigin,
 } from './url.js';
 import {
@@ -2744,7 +2744,7 @@ export class HtmlViewNode extends Node {
    * asked for another site's image in that site's name, and read it.
    */
   private _documentOrigin(): DocumentOrigin {
-    return this._props().documentOrigin?.() ?? 'null';
+    return this._props().documentOrigin?.() ?? NO_ADDRESS;
   }
   /** Whether an address is of the document's origin. */
   private _ownAddress(url: string): boolean {
@@ -11274,7 +11274,7 @@ export class HtmlViewNode extends Node {
     } else if (el.attribs?.srcdoc === undefined && el.attribs?.src) {
       url = resolveUrl(el.attribs.src, this._props().baseUrl ?? null);
     }
-    if (url !== null && !/^about:/i.test(url) && originAt(url) !== own) {
+    if (url !== null && !/^about:/i.test(url) && !isOwnAddress(url, own)) {
       return true;
     }
     if (!view || depth > 8) return false;
