@@ -27280,7 +27280,7 @@ export class HtmlViewNode extends Node {
   /** Where the viewport's scroll origin is, in CSS pixels from the left and
    *  the top of what the pane scrolls: what a page counts its scroll from
    *  (`scrollOriginX`). */
-  viewportOrigin(): { x: number; y: number } {
+  scrollOrigin(): { x: number; y: number } {
     const s = this._scale;
     return { x: this._originX / s, y: this._originY / s };
   }
