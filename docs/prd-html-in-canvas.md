@@ -106,8 +106,8 @@ Four things the proposal does not have, or that are ours:
    `getComputedStyle` answers `Highlight` and `AccentColor` with the palette's.
    Drawing them would therefore reveal little that is new, but the picture is
    the wrong place to widen it. A drawable canvas's content is styled with the
-   fixed colours a page's other-scheme controls have now. `getComputedStyle`
-   is closed as well, in a change of its own.
+   fixed colours a page's other-scheme controls have now. Whether
+   `getComputedStyle` should answer with them too is put off.
 2. **When the `paint` event comes is a leak too.** Told whenever anything in the
    element repaints, it would say when a frame of another origin changed. So
    what is left out may not cause the event: it is decided by comparing
@@ -284,5 +284,5 @@ tests short of the whole, 0.35% of the suite.
 2. **On wherever scripts are**, with a prop that turns it off.
 3. **Stricter than Chrome** in two places: find-in-page marks and the text a link
    named are left out of the picture.
-4. **`getComputedStyle` stops telling a page the desktop's colours**, as a change
-   of its own.
+4. **Put off: whether `getComputedStyle` goes on telling a page the desktop's
+   colours.** It does for now, and the fixed colours are the pictures' alone.
