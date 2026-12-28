@@ -1878,8 +1878,9 @@ least width. `text-wrap: pretty` reads the places a line may break from it
 decodes its tables as it is imported, which no bundler can drop, so only
 `<Html>`'s layout imports it, and this package's `sideEffects: false` drops
 it with that layout from an app that renders no `<Html>`. `jpeg-js` is the
-seventh: ntk decodes JPEG with it, and a canvas is had as a JPEG with its
-encoder (`encodeJpeg`), required the first time a page asks for one.
+seventh, and since ntk 8.33.1, whose JPEG decoder is its own, this package's
+alone to justify: a canvas is had as a JPEG with its encoder (`encodeJpeg`),
+required the first time a page asks for one.
 
 What is still written out, and why the line falls there: the **CSS parser**
 (postcss is a tooling parser — positions, comments and raws, none of which
@@ -3360,7 +3361,11 @@ word that runs through `<b>` stays whole. Probed, a long ProseMirror
 document at its least width was a line a word, tens of thousands of
 CoreText layouts, and held Speedometer's TipTap task past its time on a Mac.
 **Anything new `widestPiece` takes is a character the `linebreak` package
-breaks as ntk does**: CJK and a dictionary's letters are `word-break.ts`'s
+breaks as ntk does**, and our range of the package moves with ntk's
+(`word-break.test.ts` holds the two to each other over generated text): 2.2
+is Unicode 18's UAX #14, and breaks before a bracket after a closing quote
+where 1.1 did not, so a copy a major behind measured other words than the
+engine set. CJK and a dictionary's letters are `word-break.ts`'s
 and another breaker's, and stay with the probe.
 
 **`break-spaces` is read the same way, off its text as written**
