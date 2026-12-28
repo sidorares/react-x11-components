@@ -4329,6 +4329,43 @@ metric(
 );
 
 metric(
+  'the places of spaces are asked of a line that is ruled, and once a stretch',
+  async () => {
+    // a caret's place is a call to the engine each. A line padded with a few
+    // thousand spaces and ruled by nothing asked two for each of them, at
+    // every paint of it, which was seconds of a scroll (moonotype.jross.dev)
+    const pad = ' '.repeat(200);
+    const { node } = await render(
+      '<style>body{margin:0;font:20px serif}div{white-space:pre}' +
+        '#u{text-decoration:underline}</style>' +
+        `<p style="height:2000px"></p><div id="d">${pad}AB${pad}</div>` +
+        `<div id="u">${pad}AB${pad}</div>`,
+      300,
+    );
+    const el = view(node);
+    await act();
+    const asked = { d: 0, u: 0 };
+    for (const id of ['d', 'u'] as const) {
+      for (const line of linesOf(el, id)) {
+        for (const text of line.texts) {
+          const layout = text.layout as unknown as {
+            caretPosition: (index: number) => { x: number };
+          };
+          const was = layout.caretPosition;
+          layout.caretPosition = (index: number) => {
+            asked[id] += 1;
+            return was.call(layout, index);
+          };
+        }
+      }
+    }
+    await fillsOf(el);
+    assert.strictEqual(asked.d, 0, 'none where no line is ruled');
+    assert.ok(asked.u > 0 && asked.u <= 8, `its two stretches: ${asked.u}`);
+  },
+);
+
+metric(
   'text-decoration-skip-ink leaves the glyphs an underline crosses out of it',
   async () => {
     // CSS Text Decoration 4: `auto`, the initial value, breaks an underline

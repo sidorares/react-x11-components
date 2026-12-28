@@ -27672,6 +27672,14 @@ const COLLAPSIBLE = /[ \t\n\r]/;
 /** A white space character, of any of Unicode's kinds. */
 const SKIPPED_SPACE = /\s/u;
 
+/** A letter of a script written from the right, or a mark that turns text. */
+const RIGHT_TO_LEFT =
+  /[\u0590-\u08ff\u200f\u202b\u202e\u2067\ufb1d-\ufdff\ufe70-\ufefc\ud802\ud803\ud83a\ud83b]/;
+
+/** Whether a run has a line drawn under, over or through it. */
+const hasRuleLine = (run: { span?: TextRun | null }): boolean =>
+  !!(run.span?.underline || run.span?.overline || run.span?.strike);
+
 /**
  * A line's runs as `text-decoration-skip-spaces` leaves them to be ruled
  * (CSS Text Decoration 4, 2.4): cut to the stretches between the spaces it
@@ -27692,6 +27700,9 @@ function skippingSpaces(
 ): LineText['layout']['lines'][number] {
   if (skip === 'none') return line;
   if (skip !== 'all' && !ends[0] && !ends[1]) return line;
+  // nothing is ruled, so there is nothing to cut: the places of the spaces
+  // are the engine's to answer, a call each
+  if (!line.runs.some(hasRuleLine)) return line;
   const all = layoutTextOf(text.layout);
   if (all === null) return line;
   // a space, a tab or a line feed white space collapses is the line
@@ -27732,15 +27743,28 @@ function skippingSpaces(
   if (!skipped.length) return line;
   // where each is across the line, from the layout's origin: between the
   // caret's place before it and after it, which the engine asks in code
-  // points — one space at a time, since in text of both directions the
-  // ends of a stretch of them are no ends of the line's
-  const point = (unit: number): number => Array.from(all.slice(0, unit)).length;
-  const holes = skipped.map((unit) => {
+  // points. Spaces side by side are one stretch, but in text of both
+  // directions, where the ends of a stretch of them are no ends of the line's
+  skipped.sort((a, b) => a - b);
+  const mixed = RIGHT_TO_LEFT.test(all);
+  let counted = 0;
+  let points = 0;
+  const point = (unit: number): number => {
+    for (; counted < unit; counted += 1) {
+      const code = all.charCodeAt(counted);
+      if (code < 0xdc00 || code > 0xdfff) points += 1;
+    }
+    return points;
+  };
+  const holes: (readonly [number, number])[] = [];
+  for (let k = 0; k < skipped.length; k += 1) {
+    const first = skipped[k];
+    while (!mixed && skipped[k + 1] === skipped[k] + 1) k += 1;
     // a caret's place is the layout's, and a run's the line's
-    const x1 = text.layout.caretPosition(point(unit)).x - line.x;
-    const x2 = text.layout.caretPosition(point(unit + 1)).x - line.x;
-    return [Math.min(x1, x2), Math.max(x1, x2)] as const;
-  });
+    const x1 = text.layout.caretPosition(point(first)).x - line.x;
+    const x2 = text.layout.caretPosition(point(skipped[k] + 1)).x - line.x;
+    holes.push([Math.min(x1, x2), Math.max(x1, x2)]);
+  }
   let runs: (typeof line.runs)[number][] = line.runs.slice();
   for (const [x1, x2] of holes) {
     if (!(x2 > x1)) continue;
