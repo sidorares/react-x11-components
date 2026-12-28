@@ -328,3 +328,16 @@ test('a video is the size its metadata says where no player says it, and its def
   );
   assert.deepEqual(sizes, ['300x150', '320x240', '300x150']);
 });
+
+test('a video’s first frame is the document’s first contentful paint, its size known by its metadata', async () => {
+  // WPT's paint-timing/fcp-only/fcp-video-frame
+  const named = await page(
+    `<script>${OUT}</script><video id="v"></video>` +
+      `<script>function names() { return performance.getEntriesByType('paint').map(function (e) { return e.name; }).join(); }
+       function frames(n, then) { n ? requestAnimationFrame(function () { frames(n - 1, then); }) : then(); }
+       onload = function () { frames(3, function () { var before = names();
+         v.oncanplay = function () { frames(4, function () { out([before, names()]); }); };
+         v.src = 'clip.mp4'; }); };</script>`,
+  );
+  assert.deepEqual(named, ['first-paint', 'first-paint,first-contentful-paint']);
+});
