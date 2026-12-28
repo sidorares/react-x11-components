@@ -144,7 +144,7 @@ import {
   classOf,
   drawableCanvasOf,
 } from '../dom.js';
-import { TAINTED_CANVAS } from '../canvas-content.js';
+import { DRAWN_ELEMENT, TAINTED_CANVAS } from '../canvas-content.js';
 import type { CanvasPicture } from '../canvas-content.js';
 import type { AdoptedSheet, ParsedReplace, ParserCustom } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
@@ -1764,6 +1764,7 @@ export interface HandleInternals {
   takeCanvasPictures?(): [Element, CanvasPicture | null][];
   canvasPictures?(): {
     reading: boolean;
+    pixels: boolean;
     waiting: boolean;
     moved: boolean;
     first: boolean;
@@ -5354,6 +5355,9 @@ interface DueTask {
   page: boolean;
 }
 
+/** How long a frame waits for the pixels of its canvas pictures. */
+const PICTURES_MS = 50;
+
 /** How many of the scheduler's urgent tasks go ahead of the timers in one
  *  turn of the clock (`_runUrgent`). */
 const URGENT_RUNS = 64;
@@ -8862,6 +8866,55 @@ export class DomHost {
   /** Whether a canvas of this document laid out content for a script to
    *  draw, as of the last frame (`canvasPaints`). */
   private _canvasDrawn = false;
+  /**
+   * The timers of the page's that came due while a frame's pictures were on
+   * their way, null where none are waited for. A picture's pixels are read
+   * back from the server on X11, a round trip after the frame that drew
+   * them, and the frame is not over until the page has heard `paint`: so no
+   * task of its clock's, the next frame among them, runs before that, or the
+   * event of a change came after what the page set to run after its frame.
+   */
+  private _pictureTasks: number[] | null = null;
+  private _awaitPictures(): void {
+    if (this._pictureTasks || this._paused || this._disposed) return;
+    if (this._picturesLate) return;
+    this._pictureTasks = [];
+    // one wait a frame, however many reads what is filtered takes
+    const until = this._picturesUntil || performance.now() + PICTURES_MS;
+    const look = (): void => {
+      if (!this._pictureTasks) return;
+      if (this._disposed || this._paused) {
+        this._pictureTasks = null;
+        return;
+      }
+      const late = performance.now() >= until;
+      if (!late && this._handle.canvasPictures?.()?.pixels) {
+        setTimeout(look, 1);
+        return;
+      }
+      // a server too slow to wait for is waited for once, and its pictures
+      // are told in a later frame, until they come in time again
+      this._picturesLate = late;
+      const held = this._pictureTasks;
+      this._pictureTasks = null;
+      if (!late) {
+        this._picturesUntil = until;
+        this.entries?.call('__canvasPaints', null);
+        this._picturesUntil = 0;
+      }
+      if (this._pictureTasks) {
+        // a filter's pixels, of what was read first
+        (this._pictureTasks as number[]).push(...held);
+        return;
+      }
+      for (const id of held) this._runDue(id);
+    };
+    setTimeout(look, 0);
+  }
+  /** When the wait under way ends, while its pictures are asked for. */
+  private _picturesUntil = 0;
+  /** Whether the last pictures waited for came too late to wait for. */
+  private _picturesLate = false;
   /** How many frames running its pictures were kept from the page. */
   private _canvasHeld = 0;
   /** In how many of those the document had changed since the one before. */
@@ -9566,6 +9619,10 @@ export class DomHost {
   private _runDue(id: number): void {
     const own = this._due.get(id);
     if (!own) return;
+    if (this._pictureTasks) {
+      this._pictureTasks.push(id);
+      return;
+    }
     const ready = [...this._due]
       .filter(([, due]) => due.at <= own.at)
       .sort(([, a], [, b]) => a.at - b.at || a.seq - b.seq);
@@ -9590,6 +9647,12 @@ export class DomHost {
         this._runUrgent(urgent, fire, due.page);
         // what an earlier one cleared, or re-armed, is not this one any more
         if (this._due.get(other) !== due) continue;
+        // a frame whose pictures are on their way holds what is after it:
+        // the clock of each other one still runs, and brings it here again
+        if (this._pictureTasks) {
+          if (other === id) this._pictureTasks.push(id);
+          continue;
+        }
         fire(other, due);
       }
       this._runUrgent(urgent, fire);
@@ -9617,7 +9680,7 @@ export class DomHost {
     beforePage = true,
   ): void {
     // a frozen document's wait for its thaw (`pauseTimers`)
-    while (!this._paused && urgent.left > 0) {
+    while (!this._paused && !this._pictureTasks && urgent.left > 0) {
       const now = timerClock.now();
       let next: [number, DueTask] | null = null;
       for (const entry of this._due) {
@@ -9657,6 +9720,8 @@ export class DomHost {
   pauseTimers(): void {
     if (this._paused) return;
     const now = timerClock.now();
+    // what waits for a frame's pictures is still armed as far as this knows
+    this._pictureTasks = null;
     this._paused = new Map();
     for (const [id, handle] of this._timers) {
       timerClock.disarm(handle);
@@ -16280,10 +16345,12 @@ export class DomHost {
             (now.first && (now.reading || now.moved)))
         ) {
           this._canvasHeld += 1;
+          if (now.pixels) this._awaitPictures();
           return '+[]';
         }
         this._canvasHeld = 0;
         this._canvasChanges = 0;
+        if (!now?.pixels) this._picturesLate = false;
         const out = (view.takeCanvasPictures?.() ?? []).map(([el, picture]) =>
           picture
             ? [
@@ -16339,6 +16406,15 @@ export class DomHost {
       function (op, a, b, c, d) {
         const el = this._element(a) as { [TAINTED_CANVAS]?: boolean };
         el[TAINTED_CANVAS] = true;
+        return null;
+      },
+    ],
+    // an element a script drew into the canvas it is in, the first time
+    [
+      'elementDrawn',
+      function (op, a, b, c, d) {
+        const el = this._element(a) as { [DRAWN_ELEMENT]?: boolean };
+        el[DRAWN_ELEMENT] = true;
         return null;
       },
     ],

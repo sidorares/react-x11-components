@@ -669,6 +669,7 @@ export function installDom(
     'canvasPaints',
     'canvasDensity',
     'canvasTainted',
+    'elementDrawn',
     'drawableIn',
     'contentVisibility',
     'rememberSizes',
@@ -26933,6 +26934,10 @@ export function installDom(
       }
       const n = args.map(Number);
       const picture = pictureOf(this._canvas, element, where);
+      if (!elementsDrawn.has(element)) {
+        elementsDrawn.add(element);
+        call('elementDrawn', idOf(element));
+      }
       if (!n.every(Number.isFinite) || !picture.bitmap) return;
       const [kx, ky] = canvasDensity(this._canvas);
       // the part drawn, in CSS pixels from the border box's corner: that box
@@ -29739,6 +29744,8 @@ export function installDom(
     ).split(' ');
     return [Number(kx), Number(ky)];
   };
+  /** The elements a script has drawn into the canvas they are in. */
+  const elementsDrawn = new WeakSet<Any>();
   /** The picture a script may draw of an element into a canvas, or the
    *  error it is told. */
   const pictureOf = (
@@ -29797,7 +29804,18 @@ export function installDom(
       const element = wrap(one[0]);
       if (!element) continue;
       if (one.length === 1) {
+        // one gone from its canvas changes what the canvas draws, and is no
+        // changed element itself
+        const was = elementPictures.get(element)?.canvas;
         elementPictures.delete(element);
+        if (
+          was?.isConnected &&
+          str(call('attr', idOf(was), 'content')).toLowerCase() ===
+            'drawable' &&
+          !changed.has(was)
+        ) {
+          changed.set(was, []);
+        }
         continue;
       }
       const canvas = wrap(one[1]);
@@ -79719,6 +79737,11 @@ export function installDom(
     return true;
   });
 
+  // the pictures a frame drew of canvases' contents are in, and the rest of
+  // it goes on (`DomHost._awaitPictures`)
+  entry('__canvasPaints', () => {
+    paintCanvases();
+  });
   // a viewport this realm watches moved — the pane, a frame's box — or
   // answers a media query from something else (`DomHost.renderingMoved`):
   // a frame, whose steps tell the page

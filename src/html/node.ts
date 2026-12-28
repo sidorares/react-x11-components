@@ -60,11 +60,13 @@ import {
   classOf,
   drawableCanvasOf,
   isDrawable,
+  isDrawableCanvas,
   BASE_SELECTS,
   isBaseDropDown,
   isPickerOpen,
 } from './dom.js';
 import {
+  DRAWN_ELEMENT,
   readableOptions,
   samePicture,
   TAINTED_CANVAS,
@@ -2000,6 +2002,16 @@ interface FrameClock {
   indexAt(now: number): number;
   /** When to look again, or null once it shows what it will for good. */
   nextChange(now: number): number | null;
+}
+
+/** Whether an element a canvas holds for a script to draw is shown nowhere:
+ *  no script has drawn it, or the `drawable` element it is in. */
+function undrawnContent(el: Element): boolean {
+  for (let at: Element | null = el; at; at = flatParentOf(at)) {
+    if (at.name === 'canvas') return isDrawableCanvas(at);
+    if (at.attribs.drawable !== undefined && DRAWN_ELEMENT in at) return false;
+  }
+  return false;
 }
 
 /** Whether a box is in what a canvas holds for a script to draw. */
@@ -31628,6 +31640,13 @@ export class HtmlViewNode extends Node {
     const key = this._picturesKey();
     const draws = `${this.geometryKey()} ${this._pictureClaims}`;
     const came = this._pictureArrivals + this._resources.ownArrivals;
+    // what a filter was run over is not what its element draws any more,
+    // but for a move that is its own pixels' arrival
+    const under = `${draws} ${came - this._pictureFiltersLanded}`;
+    if (under !== this._picturesFilteredOf) {
+      this._picturesFilteredOf = under;
+      this._pictureFilters?.staleAll();
+    }
     // an image that came changes the document too, and settles
     this._picturesChanged =
       draws !== this._picturesDrawn && came === this._picturesCame;
@@ -31696,6 +31715,9 @@ export class HtmlViewNode extends Node {
    *  canvas has content to draw. */
   canvasPictures(): {
     reading: boolean;
+    /** Whether what is on its way is pixels, a round trip off, and not an
+     *  image that may be as long as a network is. */
+    pixels: boolean;
     waiting: boolean;
     moved: boolean;
     first: boolean;
@@ -31709,11 +31731,10 @@ export class HtmlViewNode extends Node {
           canvas.children.some((box) => CANVAS_AREAS.has(box)),
         ));
     if (!some) return null;
+    const pixels = this._canvasReads.size > 0 || !!this._pictureFilters?.busy;
     return {
-      reading:
-        this._canvasReads.size > 0 ||
-        !!this._pictureFilters?.busy ||
-        this._pictureImagesDue(),
+      reading: pixels || this._pictureImagesDue(),
+      pixels,
       waiting: this._elementPicturesNew.size > 0,
       first: this._elementsDrawable.some(
         (el) => !this._elementPictures.has(el),
@@ -31761,6 +31782,10 @@ export class HtmlViewNode extends Node {
   /** The filters of these pictures, where they are run over pixels read
    *  back: apart from the window's, whose reads are of other paints. */
   private _pictureFilters: FilterStore | null = null;
+  /** How many times its pixels came, and what the document drew when what
+   *  it keeps was last made stale. */
+  private _pictureFiltersLanded = 0;
+  private _picturesFilteredOf = '';
   /** Whether a picture was given up while a filter's pixels were on their
    *  way. The store tells of pixels only where they are other than it had,
    *  so the end of the read is looked for rather than heard. */
@@ -31962,7 +31987,10 @@ export class HtmlViewNode extends Node {
       highlights: this._litRanges(true),
       filters: (this._pictureFilters ??= new FilterStore(
         this.app,
-        () => this._picturesMoved(),
+        () => {
+          this._pictureFiltersLanded += 1;
+          this._picturesMoved();
+        },
         undefined,
         undefined,
         animationClock,
@@ -35720,6 +35748,7 @@ function deepestAt(
       return;
     }
     if (inert(el)) return;
+    if (inCanvas && undrawnContent(el)) return;
     // a table's rows, row groups and columns are no target of their own: a
     // point in a row is its cell's, and one between cells the table's, as
     // every browser finds it
@@ -35786,6 +35815,16 @@ function deepestAt(
     stack: readonly number[],
     clipped: readonly Box[],
   ): void => {
+    if (CANVAS_AREAS.has(child)) {
+      const was = inCanvas;
+      inCanvas = true;
+      try {
+        enterLive(child, context, stack, clipped);
+      } finally {
+        inCanvas = was;
+      }
+      return;
+    }
     if (skip?.has(child)) {
       // nothing of a captured element is under the point, but for its own
       // transition's tree where it is a scope (CSS View Transitions 2, 4),
@@ -35811,6 +35850,9 @@ function deepestAt(
     }
     enterLive(child, context, stack, clipped);
   };
+  /** Whether the walk is in what a canvas holds for a script to draw, of
+   *  which only what one has drawn is taken (`undrawnContent`). */
+  let inCanvas = false;
   /** How many captured boxes the walk is inside, which nothing in is
    *  taken (`skip`). */
   let dead = 0;
