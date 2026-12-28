@@ -11783,8 +11783,9 @@ export class HtmlViewNode extends Node {
       }
     }
     // a `::marker`'s is drawn in its item's box, which no frame restyles
-    // in place: built again, as a frame of it is (`_animationReach`)
-    if (touched.includes('marker')) {
+    // in place: built again, as a frame of it is (`_animationReach`), and so
+    // is a part of a customizable select
+    if (touched.some(builtWithItsElement)) {
       this._invalidate(
         Stale.Boxes,
         new Set([element]),
@@ -21740,7 +21741,7 @@ export class HtmlViewNode extends Node {
         continue;
       }
       if (!notDue && !this._timeline.due(element)) continue;
-      if (targets.includes('marker')) markers.add(element);
+      if (targets.some(builtWithItsElement)) markers.add(element);
       // one whose ink is out of the viewport and that hands nothing on
       // changes nothing anyone sees: a hero scrolled past is restyled
       // again when a scroll brings it back (`restyleScrolled`). Out, and
@@ -39711,6 +39712,18 @@ function svgInterpolates(
     colorText,
   );
   return mid !== from && mid !== to;
+}
+
+/** Whether a pseudo-element's animations are drawn by building its element
+ *  again: a `::marker`, which is no box, and a customizable select's parts,
+ *  whose styles no restyle in place works out. */
+function builtWithItsElement(pseudo: string): boolean {
+  return (
+    pseudo === 'marker' ||
+    pseudo === 'checkmark' ||
+    pseudo === 'picker-icon' ||
+    pseudo === 'picker'
+  );
 }
 
 /**

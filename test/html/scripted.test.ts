@@ -1381,7 +1381,11 @@ test('a select shows its picker as the class that makes it customizable goes on,
     });
     await act();
     assert.equal(says('s.matches(":open")'), 'true', mode);
-    type Drawn = { pseudo?: string; children: Drawn[] };
+    type Drawn = {
+      pseudo?: string;
+      children: Drawn[];
+      style: { color: string };
+    };
     const parts = (box: Drawn): string[] => [
       ...(box.pseudo ? [box.pseudo] : []),
       ...box.children.flatMap(parts),
@@ -1401,7 +1405,36 @@ test('a select shows its picker as the class that makes it customizable goes on,
       mode !== 'horizontal-tb',
       `${mode} ${rect.width} by ${rect.height}`,
     );
+    // an animation of a script's on one of its parts is drawn, with nothing
+    // else under way
+    says(
+      'o.animate({ color: ["green", "green"] }, ' +
+        '{ pseudoElement: "::checkmark", duration: Infinity })',
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    await act();
+    const boxes = (box: Drawn): Drawn[] => [
+      box,
+      ...box.children.flatMap(boxes),
+    ];
+    const mark = boxes(el._tree.root).find((b) => b.pseudo === 'checkmark')!;
+    assert.match(mark.style.color, /^(#008000|rgb\(0, 128, 0\)|green)$/, mode);
     await act(async () => void interactive.hidePickers());
+    // shut, it is an item of the button's row where the page draws it
+    await act(
+      async () =>
+        void says(
+          'var r = document.createElement("style"); r.textContent = ' +
+            '"#s::picker(select){display:inline-block;position:static}";' +
+            'document.head.append(r)',
+        ),
+    );
+    await act();
+    assert.equal(
+      says('getComputedStyle(s, "::picker(select)").display'),
+      '"block"',
+      mode,
+    );
     cleanup();
   }
 });
@@ -1431,20 +1464,6 @@ test("a customizable select's picker transitions as it opens from its starting s
   await act(async () => void interactive.showPicker(s));
   await act();
   assert.equal(says('getComputedStyle(o).color'), '"rgb(128, 128, 128)"');
-  // and an animation of a script's on one of its parts is drawn
-  says(
-    'o.animate({ color: ["green", "green"] }, ' +
-      '{ pseudoElement: "::checkmark", duration: Infinity })',
-  );
-  await new Promise((r) => setTimeout(r, 0));
-  await act();
-  type Drawn = { pseudo?: string; children: Drawn[]; style: { color: string } };
-  const parts = (box: Drawn): Drawn[] => [box, ...box.children.flatMap(parts)];
-  const el = screen.all((n) => n.kind === 'htmlview')[0] as unknown as {
-    _tree: { root: Drawn };
-  };
-  const mark = parts(el._tree.root).find((b) => b.pseudo === 'checkmark')!;
-  assert.match(mark.style.color, /^(#008000|rgb\(0, 128, 0\)|green)$/);
   await act(async () => void interactive.hidePickers());
   await act();
   assert.equal(says('s.matches(":open")'), 'false');

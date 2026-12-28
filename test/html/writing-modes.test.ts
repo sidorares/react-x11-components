@@ -3986,7 +3986,7 @@ test('a vertical modal dialog in a vertical page is drawn, with its lines down i
   const shots: string[] = [];
   for (const page of ['vertical-rl', 'horizontal-tb']) {
     const { node, result } = await render(
-      `<html style="writing-mode:${page}"><body style="margin:0">` +
+      `<html style="writing-mode:${page}"><body style="margin:0;height:200px">` +
         '<dialog id="d" style="writing-mode:vertical-rl;outline:none;' +
         'margin:0;inset:10px auto auto 20px;border:2px solid #00f;' +
         'padding:0;color:#f00">' +
@@ -4082,4 +4082,25 @@ test("a vertical box's min-height: min-content is what its frame holds at its na
       'console.log("R " + h("f") + " " + h("d"));</script>',
   );
   assert.strictEqual(await p.until('R'), '100px 100px');
+});
+
+test("a popover's position-area in a vertical page is read in the page's writing mode: its block end is beside its button", async () => {
+  // the viewport is in the principal writing mode (CSS Writing Modes 4, 8;
+  // WPT's select-appearance-writing-mode-vertical-rl)
+  for (const [mode, left] of [
+    ['vertical-rl', 130],
+    ['vertical-lr', 30],
+  ] as const) {
+    const p = await scriptedPage(
+      `<style>html{writing-mode:${mode}}#b{width:30px;height:60px;` +
+        'padding:0;border:0}#q{border:0;margin:0;padding:0;width:40px;' +
+        'height:20px;inset:auto;position-area:block-end span-inline-end}' +
+        '</style><button id=b></button><div id=q popover=auto></div><script>' +
+        'q.showPopover({source: b});requestAnimationFrame(() => {' +
+        'const r = q.getBoundingClientRect();' +
+        'console.log("R " + [r.x, r.y].join(" ")); });</script>',
+    );
+    assert.strictEqual(await p.until('R'), `${left} 0`, mode);
+    p.result.unmount();
+  }
 });

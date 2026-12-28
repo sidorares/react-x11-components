@@ -11600,7 +11600,8 @@ export class Cascade {
     const style = this._computeStyle(
       el,
       elementStyle,
-      generated && holdsItems(elementStyle),
+      // the page may draw a shut picker in its button's row
+      (generated || !isPickerOpen(el)) && holdsItems(elementStyle),
       candidates,
       false,
       which,
