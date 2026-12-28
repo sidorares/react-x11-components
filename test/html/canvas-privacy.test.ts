@@ -12,8 +12,9 @@ import { act, cleanup, renderX11, waitFor } from 'react-x11/test';
 import { Html, useHtmlHandle } from '../../src/index.js';
 import type { HtmlHandle } from '../../src/index.js';
 import type { ResourceRequest, ResourceResult } from '../../src/html/index.js';
+import { TAINTED_CANVAS } from '../../src/html/canvas-content.js';
 import type { CanvasPicture } from '../../src/html/canvas-content.js';
-import { FONTS } from './harness.js';
+import { FONTS, findById } from './harness.js';
 
 const h = React.createElement;
 afterEach(cleanup);
@@ -60,6 +61,13 @@ const TAKEN_OUT: Secrets = {
   text: '',
   selected: false,
 };
+
+/** What a page's scripts drew on a canvas. */
+const pixels = (color: Color) => ({
+  width: 12,
+  height: 12,
+  data: new Uint8ClampedArray(Array(144).fill(color).flat()),
+});
 
 function png([r, g, b, a]: Color): Uint8Array {
   const image = new PNG({ width: 12, height: 12 });
@@ -194,6 +202,7 @@ const REST: Record<string, string> = {
     '<iframe src="https://other.test/frame" width="12" height="12"></iframe>',
   'a frame in the page':
     '<iframe srcdoc="<body style=background:red>" width="12" height="12"></iframe>',
+  'a tainted canvas': '<canvas id="nested" width="12" height="12"></canvas>',
   'a field': '<input value="typed">',
   'a video of another origin':
     '<video src="https://other.test/film" controls width="12" height="12"></video>',
@@ -278,8 +287,11 @@ async function pictures(
         baseUrl: `https://page.test/${secrets.text}`,
         onResource,
         visitedLinks: () => secrets.visited,
+        canvasImage: (el: Element) =>
+          el.attribs.id === 'nested' ? pixels(secrets.image) : null,
+        _canvasContent: true,
         ref: own.ref,
-      }),
+      } as never),
     );
   }
   const shown = await renderX11(
@@ -292,6 +304,10 @@ async function pictures(
   );
   await act();
   const doc = handle as unknown as HtmlHandle & Pictures;
+  // drawn on with what its page may not read, but where it is all the page's
+  const nested = findById(doc.document, 'nested') as Element;
+  if (origin !== 'https://page.test')
+    Object.assign(nested, { [TAINTED_CANVAS]: true });
   if (secrets.selected) {
     await act(() =>
       view(
@@ -383,7 +399,7 @@ test(
     // and each way to an image and a drawing does draw the page's own
     const own = await pictures(SECRETS, 'https://page.test');
     const blind = [...own]
-      .filter(([name]) => /^(?:image|drawing): /.test(name))
+      .filter(([name]) => /^(?:image|drawing): |^a tainted/.test(name))
       .filter(([name, picture]) => !difference(picture, plain.get(name)!))
       .map(([name]) => name);
     assert.deepStrictEqual(blind, []);
