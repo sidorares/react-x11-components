@@ -18881,7 +18881,10 @@ export class DomHost {
         // the incumbent global object's)
         const running = d ? incumbentEntries() : null;
         const by = running && ENTRY_HOSTS.get(running);
-        this.navigatedBy = by && !by._disposed ? by : this;
+        this.navigatedBy =
+          by && by !== this && !by._disposed && !this._ownCodeRuns(by)
+            ? by
+            : this;
         try {
           this._seams.navigate(
             text(a),
@@ -31383,6 +31386,22 @@ export class DomHost {
    *  `navigate` seam is asked: this one's but where another's code set its
    *  `location`. */
   navigatedBy: DomHost = this;
+
+  /** Whether the code running is this document's own, though it was `by`'s
+   *  realm that was entered: a function of its scripts that the other called.
+   *  The call stack says, by the script's address, and a file both load is
+   *  taken for the other's. */
+  private _ownCodeRuns(by: DomHost): boolean {
+    const file = runningScriptAt()?.sourceFile.split('#')[0];
+    if (!file) return false;
+    const holds = (host: DomHost): boolean =>
+      host.url.split('#')[0] === file ||
+      DomUtils.getElementsByTagName('script', host.document).some((el) => {
+        const src = scriptUrlOf(el);
+        return !!src && host._resolve(src) === file;
+      });
+    return holds(this) && !holds(by);
+  }
 
   /** Whose policies a frame sent to `url` takes them of, where the document
    *  that brings has no response of its own: `source`, or the document of the

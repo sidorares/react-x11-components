@@ -3297,6 +3297,21 @@ test("a frame is referred from the document whose code set its location, the pag
   assert.equal(from('by-itself'), `${APP}goes`);
 });
 
+test('a frame whose own function sets its location is referred from itself, though its page called it', async () => {
+  const page = await scene(
+    `<iframe id="f" src="${APP}goes"></iframe>` +
+      script(`addEventListener('load', () => {
+        document.getElementById('f').contentWindow.go();
+      });`),
+    { [`${APP}goes`]: script(`function go() { location = '${APP}next'; }`) },
+    {},
+    `${APP}page`,
+  );
+  const next = () => page.asked.find((r) => r.url === `${APP}next`);
+  for (let i = 0; !next() && i < 400; i += 1) await settle(10);
+  assert.equal(next()?.referrer, `${APP}goes`);
+});
+
 /** Waits, up to ten seconds, until a page logged `count` lines. */
 async function logged(page: Scene, count: number): Promise<string[]> {
   for (let i = 0; page.logs.length < count && i < 1000; i += 1) {
