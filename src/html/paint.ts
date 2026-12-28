@@ -20090,6 +20090,19 @@ function imageId(image: object): number {
   return id;
 }
 
+/**
+ * Whether a picture is a surface, whose pixels change where it stands: a
+ * page's canvas on the native context, a WebGL stage's frames, a video's.
+ * What is kept of an image is kept by the object, which for a surface names
+ * whatever was in it when the copy was made.
+ */
+function changesInPlace(picture: unknown): boolean {
+  return (
+    typeof (picture as { getContext?: unknown } | null)?.getContext ===
+    'function'
+  );
+}
+
 /** Whether a background's tiles repeat along an axis, by its mode, which
  *  keeps a block's key the same however much of a box a paint reaches: all
  *  but `no-repeat`, and `space` with room for no more than one. */
@@ -25304,6 +25317,7 @@ function drawRaster(
     typeof own.height === 'number' &&
     !options.matrix &&
     options.drawingKept &&
+    !changesInPlace(image) &&
     Number.isInteger(x) &&
     Number.isInteger(y)
   ) {
@@ -25350,6 +25364,7 @@ function drawRaster(
     !nearest &&
     options.matrix &&
     options.drawingKept &&
+    !changesInPlace(image) &&
     typeof own.width === 'number' &&
     typeof own.height === 'number' &&
     drawnThroughScale(ctx, image, own.width, own.height, x, y, w, h, options)

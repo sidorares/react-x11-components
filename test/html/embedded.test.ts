@@ -20,7 +20,7 @@ import {
 import type { DrawnNode, KeyboardEvent } from 'react-x11';
 import { XK_BACKSPACE, XK_LEFT } from 'react-x11/keysyms';
 import { parseDocument } from 'htmlparser2';
-import { Image } from 'react-x11/ntk';
+import { Image, Surface } from 'react-x11/ntk';
 import { Html, HtmlViewNode, useHtmlHandle } from '../../src/html/index.js';
 import type { Element } from '../../src/html/index.js';
 import type {
@@ -738,6 +738,52 @@ metric(
     });
   },
 );
+
+// A surface is one object whose pixels change in place, so nothing kept of it
+// by the object may stand for it at a later paint. A box a pixel or so off the
+// surface's size had it resized into a kept raster, which was copied for good:
+// a canvas of `aspect-ratio: 1 / 0.58`, 742.4 device pixels tall over a bitmap
+// of 742, showed one frame of its animation on macOS, where a page's canvas is
+// such a surface.
+test('a surface a canvas is drawn from is read at each paint, at another size', async () => {
+  let surface: Surface | null = null;
+  const result = await renderX11(
+    h(
+      'box',
+      { style: { width: 200, height: 100 } },
+      h(Html, {
+        source:
+          '<style>body{margin:0}canvas{display:block;width:40px;height:21px}</style>' +
+          '<canvas id="c" width="40" height="20"></canvas>',
+        partial: false,
+        'data-testname': 'doc',
+        canvasImage: () => surface,
+      }),
+    ),
+    { width: 240, height: 140, ...(FONTS && { fonts: FONTS }) },
+  );
+  await act();
+  surface = new Surface(result.app, { width: 40, height: 20 });
+  const fill = (color: string) => {
+    const ctx = surface!.getContext('2d') as {
+      fillStyle: string;
+      fillRect(x: number, y: number, w: number, h: number): void;
+    };
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, 40, 20);
+  };
+  const view = (
+    screen.getByTestName('doc') as unknown as { children: HtmlViewNode[] }
+  ).children[0];
+  const canvas = byId(view.document as unknown as Element, 'c');
+  // a resized raster is made the second time a size is drawn
+  for (const color of ['#ff0000', '#00ff00', '#0000ff', '#ffff00']) {
+    fill(color);
+    await act(async () => view.canvasChanged(canvas));
+    await expectPixel(result.ctx, 10, 10, color, { message: color });
+  }
+  surface.destroy();
+});
 
 /** A document whose host mounts a document of its own in its frame: a
  *  black square at its corner, on nothing. What it was asked, and the
