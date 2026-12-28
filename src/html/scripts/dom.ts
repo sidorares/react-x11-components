@@ -22536,9 +22536,11 @@ export function installDom(
         frameSessions.set(doc, made);
       }
       // a new document on a kept window hears none of the last one's
-      // listeners (HTML 7.4.1): `onbeforeunload` and the rest go with it
+      // listeners (HTML 7.4.1): `onbeforeunload` and the rest go with it.
+      // The first document's window is the initial `about:blank`'s own, which
+      // hears what a page listened for on it before the document came
       const target = frameTargets.get(previous);
-      if (target) {
+      if (target && !wasInitial) {
         target._handlers = Object.create(null);
         target._listeners = Object.create(null);
       }
@@ -80644,11 +80646,16 @@ export function installDom(
     let target = frameTargets.get(doc);
     if (!target) {
       const body = doc.body;
+      // what a page listened for on the window the frame's first
+      // `about:blank` had is this document's to hear, whose window it is
+      // (`frameWindowOf`), though nothing has asked for it since
       if (
+        !keptFrameWindows.has(frame) &&
         !(
-          body instanceof HTMLBodyElement || body instanceof HTMLFrameSetElement
-        ) ||
-        !body.hasAttribute('onload')
+          (body instanceof HTMLBodyElement ||
+            body instanceof HTMLFrameSetElement) &&
+          body.hasAttribute('onload')
+        )
       ) {
         return false;
       }

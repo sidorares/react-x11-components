@@ -2389,6 +2389,15 @@ whatever its parent's style came to, so everything under it is styled again
 (`sameContainer`, `_newContainers`). Anything new a query finds a container by
 joins `sameContainer`.
 
+**A frame's document is read at the size its frame has now, which its view is
+mounted at only a render later** (`DomHost._sizeFrame`, `frameSized`,
+`_frameMoved`). A page that sizes a frame and measures in it, in one task, is
+answered from the new size, as a browser lays the frame out for the read. The
+page around is flushed and measured only where its `geometryKey` moved, and
+its own frame first. **Anything new that lays a frame's document out for a read
+takes its width from `_width`**, never `abs.width`, which core moves after
+React has drawn.
+
 **A page's read of a style answers for an animation it sought around the
 element** (`_settleSoughtAround`). A seek, and a script's animation, is
 worked out at once for the element itself (`_styledNow`), and the frame it

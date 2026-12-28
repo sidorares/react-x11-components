@@ -6969,6 +6969,10 @@ A `<link>`ed sheet styles it as the view that draws the frame loaded it, and
 one no view has loaded yet styles nothing.
 Its `device-width` and `device-height` are the screen's, the page's, as its
 `screen.width` is.
+A page that sizes a frame and measures what is in it, in the same task, reads
+it laid out at the new size.
+What a page listens for on a frame's window before its first document came in,
+its `load` among them, that document's window hears.
 A page that lays the frame's box out again is the frame's `resize`, and a
 `change` at each of its media query lists whose answer moved; a frame with
 no realm of its own has animation frame callbacks of its own, which run
