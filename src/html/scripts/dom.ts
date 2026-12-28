@@ -80277,7 +80277,7 @@ export function installDom(
   // and the type of one, which a frame sent to it reads as a response's
   entry('__blobType', () => {
     const [url] = input();
-    const blob = blobUrls.get(str(url));
+    const blob = blobAt(str(url));
     return blob instanceof Blob ? str(blob.type) : null;
   });
 
