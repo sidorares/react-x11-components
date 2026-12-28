@@ -17,6 +17,7 @@
 // built by a second traversal can disagree with the boxes, and a selection
 // that disagrees with the glyphs is worse than no selection.
 import type { PlacedMark } from './inline.js';
+import { initialLetterOf } from '../css/initial-letter.js';
 import { frameSizingIntrinsic } from '../frame-sizing.js';
 import { VISITED_PAINT, visitedSeen } from '../css/visited.js';
 import type { ChildNode, ParentNode, Text } from 'domhandler';
@@ -282,6 +283,9 @@ export interface LineBox {
   /** A `::first-line` style with a background, painted behind the line's
    *  content over its face's height, as an inline box's is. */
   background?: { style: ComputedStyle } & InlineDecoration;
+  /** A right-to-left line's `text-indent`, at its right, which `width` leaves
+   *  out and a left-to-right line's has in it. */
+  indent?: number;
   /** How wide the floats placed at this line's top are, side by side: what
    *  stands beside its content, and so what its content is measured with
    *  where a box is as wide as its content (`intrinsicWidth`). */
@@ -8034,7 +8038,13 @@ class Builder {
     owner: Element | null,
   ): { box: Box; text: Box; style: ComputedStyle } {
     const cascade = this._options.cascade;
-    const letterStyle = cascade.firstLetterStyle(search.rules, style);
+    let letterStyle = cascade.firstLetterStyle(search.rules, style);
+    // an initial letter is in no line's text, whose runs take what the
+    // block's `::first-line` hands down
+    const first = this._firstLine ? FIRST_LINE.get(into) : undefined;
+    if (first && initialLetterOf(letterStyle)) {
+      letterStyle = cascade.firstLetterStyle(search.rules, first);
+    }
     const box = new Box(boxKindFor(letterStyle.display), null, letterStyle);
     box.pseudo = 'first-letter';
     if (owner) {

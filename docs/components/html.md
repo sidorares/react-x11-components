@@ -11354,8 +11354,8 @@ has its header row at the left with the rows under it.
   of one level; a `<br>` that clears floats after the last line is passed over
   for it, and the box ends no higher than the floats it cleared; a face that
   says no capital or x height has one of 0.7em or 0.5em; the ideographic edges
-  are an em box centred on the text, as no face here says where its
-  ideographic baselines are; an inline box's trims its content area, which is
+  and the alphabetic one are where the font's BASE table has them, and without
+  one the ideographic edges are an em box centred on the text; an inline box's trims its content area, which is
   what it draws and measures; a multicol container trims the lines each
   column starts and ends with, and one a spanner breaks into rows its first
   line and its last)
@@ -11729,6 +11729,16 @@ letter's style too.
 A list item's marker is no part of it: the letter is the first after the
 marker, an inside marker written as a string included.
 In Dutch, by the language the text is in, `ij` and `IJ` are one letter.
+`initial-letter` makes it as tall as several lines: `initial-letter: 3` is a
+drop cap three lines tall, whose capitals run from the first line's cap height
+down to the third line's baseline.
+`3 raise` stands it on the first line instead, and `3 2` sinks it two lines,
+with the block's lines starting lower by what is over them.
+Its own `font-size` and `line-height` go for nothing, its margins and padding
+add to it, and the lines beside it go around it, those of the next block too
+where its own is shorter.
+Only `::first-letter` takes one, not an inline box at a block's start; Chrome
+is the one browser that lays it out, and is the same there.
 
 **First lines:** `::first-line` (and `:first-line`) gives the first formatted
 line of a block its colour and background.

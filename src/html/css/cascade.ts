@@ -16,6 +16,7 @@
 // could possibly match it. That is the same index a browser keeps, and it is
 // the difference between a 3 ms and a 300 ms first paint on a document with
 // a framework stylesheet attached.
+import { initialLetterOf, initialLetters } from './initial-letter.js';
 import { forgivenSelector } from './forgiving.js';
 import { SVG_PROPERTIES, noteSvgSteps } from './svg-properties.js';
 import type { SvgStep } from './svg-properties.js';
@@ -12513,11 +12514,15 @@ export class Cascade {
   /**
    * The style of a `::first-letter` inside a box of `parentStyle`. It is an
    * inline box, or a float where it floats, whatever the rules say of its
-   * `display` or its `position` (CSS 2.1 5.12.2).
+   * `display` or its `position` (CSS 2.1 5.12.2). One with an
+   * `initial-letter` is laid out as a float at the line's start in a font of
+   * the size that takes (`sizeInitialLetter`), but where it is `asRead` by a
+   * page, which reads what it computes to.
    */
   firstLetterStyle(
     rules: FirstLetterRules,
     parentStyle: ComputedStyle,
+    asRead = false,
   ): ComputedStyle {
     const style = this._computeStyle(
       rules.el,
@@ -12525,9 +12530,37 @@ export class Cascade {
       false,
       rules.candidates as Candidate[],
     );
+    if (!asRead) this._sizeInitialLetter(style, parentStyle);
     style.display = style.float === 'none' ? 'inline' : 'block';
     style.position = 'static';
     return style;
+  }
+
+  /** Make a letter with an `initial-letter` a float whose capitals are as
+   *  tall as from the first line's cap height down to the baseline of the
+   *  line its size says (CSS Inline 3, 7.3): what its own `font-size` and
+   *  `line-height` say goes for nothing. One that floats already has none
+   *  (7.1). `initialIn` in layout/block.ts places it. */
+  private _sizeInitialLetter(
+    style: ComputedStyle,
+    parent: ComputedStyle,
+  ): void {
+    const letter = initialLetterOf(style);
+    if (!letter) return;
+    if (style.float !== 'none') {
+      const { 'initial-letter': _, ...passive } = style.passive;
+      style.passive = passive;
+      return;
+    }
+    const cap = this._capOf(style) / style.fontSize;
+    const tall =
+      (letter.size - 1) * this._lineHeightOf(parent) + this._capOf(parent);
+    if (cap > 0 && tall > 0) style.fontSize = tall / cap;
+    style.textSize = style.fontSize;
+    style.lineHeight = 'normal';
+    style.lineHeightIsLength = false;
+    style.float = parent.direction === 'rtl' ? 'right' : 'left';
+    initialLetters.any = true;
   }
 
   /** Faces came or changed: what was read of one is read again, the list
