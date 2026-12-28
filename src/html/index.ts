@@ -1927,6 +1927,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     canvasLayer: props.canvasLayer,
     framed: props._framed,
     canvasFallback: !!(sandbox & SB_SCRIPTS),
+    canvasContent: props._canvasContent,
     domRevision,
     animate,
     reducedMotion,

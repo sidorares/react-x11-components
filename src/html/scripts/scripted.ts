@@ -1071,6 +1071,9 @@ export interface InternalHtmlProps extends HtmlProps {
    *  link opens, a download, `autofocus` — and that what it loads is asked for
    *  as of no origin. */
   _sandbox?: number;
+  /** Whether a canvas's content is laid out for a script to draw (HTML in
+   *  canvas). Off until a script has all of it to draw with. */
+  _canvasContent?: boolean;
   /** No engine has the document's links, scripts off: where they would open
    *  a window or save a file, `<Html>` holds them to `_sandbox` itself. */
   _linksAlone?: boolean;

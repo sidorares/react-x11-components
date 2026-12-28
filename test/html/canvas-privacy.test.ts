@@ -30,6 +30,8 @@ interface Secrets {
   theme: Record<string, string>;
   /** The URL's text directive. */
   text: string;
+  /** Whether all of it is selected, which a page can read. */
+  selected: boolean;
 }
 
 const RED: Color = [255, 0, 0, 255];
@@ -48,6 +50,7 @@ const SECRETS: Secrets = {
     focusRing: '#a000a0',
   },
   text: '#:~:text=named%20text',
+  selected: false,
 };
 /** And with each of them taken out: the images hold nothing. */
 const TAKEN_OUT: Secrets = {
@@ -55,6 +58,7 @@ const TAKEN_OUT: Secrets = {
   visited: false,
   theme: {},
   text: '',
+  selected: false,
 };
 
 function png([r, g, b, a]: Color): Uint8Array {
@@ -288,7 +292,13 @@ async function pictures(
   );
   await act();
   const doc = handle as unknown as HtmlHandle & Pictures;
-  view((shown as unknown as { windowNode: unknown }).windowNode).selectAll();
+  if (secrets.selected) {
+    await act(() =>
+      view(
+        (shown as unknown as { windowNode: unknown }).windowNode,
+      ).selectAll(),
+    );
+  }
   const out = new Map<string, CanvasPicture>();
   // each look paints what moved since the last, and a picture of it is a
   // round trip away: they are all in once a look finds nothing to wait for
@@ -312,10 +322,13 @@ async function pictures(
   return out;
 }
 
-/** The document's own node, which has the selection. */
+/** The node that holds the document's selection. */
 function view(root: unknown): { selectAll(): void } {
-  const at = root as { kind?: string; children?: unknown[] };
-  if (at.kind === 'htmlview') return at as never;
+  const at = root as {
+    props?: { selectable?: boolean };
+    children?: unknown[];
+  };
+  if (at.props?.selectable) return at as never;
   for (const child of at.children ?? []) {
     const found = view(child);
     if (found) return found;
@@ -342,22 +355,36 @@ test(
   'a picture of an element holds nothing its page could not read: it is the same with every secret in the page as with each taken out',
   { skip: !FONTS },
   async () => {
-    const secret = await pictures(SECRETS);
-    const without = await pictures(TAKEN_OUT);
-    assert.ok(secret.size > 60, `${secret.size} rows`);
-    assert.deepStrictEqual(
-      [...secret.keys()].sort(),
-      [...without.keys()].sort(),
-    );
-    const leaks = [...secret]
-      .map(([name, picture]) => [name, difference(picture, without.get(name)!)])
-      .filter(([, how]) => how !== null);
-    assert.deepStrictEqual(leaks, []);
+    // a selection lies over what is under its text, so it is looked at with
+    // one and without
+    const drawn: Map<string, CanvasPicture>[] = [];
+    for (const selected of [false, true]) {
+      const secret = await pictures({ ...SECRETS, selected });
+      const without = await pictures({ ...TAKEN_OUT, selected });
+      assert.ok(secret.size > 60, `${secret.size} rows`);
+      assert.deepStrictEqual(
+        [...secret.keys()].sort(),
+        [...without.keys()].sort(),
+      );
+      const leaks = [...secret]
+        .map(([name, picture]) => [
+          name,
+          difference(picture, without.get(name)!),
+        ])
+        .filter(([, how]) => how !== null);
+      assert.deepStrictEqual(leaks, [], selected ? 'selected' : '');
+      drawn.push(secret);
+    }
+    const [plain, lit] = drawn;
+    // the selection is in the picture, since a page can read it
+    for (const name of ['selected', 'selected image']) {
+      assert.ok(difference(plain.get(name)!, lit.get(name)!), name);
+    }
     // and each way to an image and a drawing does draw the page's own
     const own = await pictures(SECRETS, 'https://page.test');
     const blind = [...own]
       .filter(([name]) => /^(?:image|drawing): /.test(name))
-      .filter(([name, picture]) => !difference(picture, secret.get(name)!))
+      .filter(([name, picture]) => !difference(picture, plain.get(name)!))
       .map(([name]) => name);
     assert.deepStrictEqual(blind, []);
   },

@@ -1144,6 +1144,9 @@ export interface HtmlViewProps {
   ) => { readonly live: boolean; readonly root: Element | null } | null;
   /** Whether a `<canvas>` is its fallback content (`BuildOptions`). */
   canvasFallback?: boolean;
+  /** Whether a `<canvas content="drawable">` lays its children out for a
+   *  script to draw (`snapshotCanvases`), where scripts run. */
+  canvasContent?: boolean;
   /** The parsed document, once per parse — the DOM handle. */
   onDocument?: (document: Document) => void;
   /** Bumped by the component to force a re-read of a mutated DOM. */
@@ -6938,7 +6941,7 @@ export class HtmlViewNode extends Node {
     this._cascade.displaySource = props.foldingScreen ?? null;
     const scripting = props.scripting ?? false;
     this._cascade.scripting = scripting;
-    this._cascade.canvasContent = scripting;
+    this._cascade.canvasContent = scripting && !!props.canvasContent;
     this._cascade.styleGate = scripting
       ? styleGateOf(this._source.document)
       : null;
