@@ -198,8 +198,9 @@ export interface WindowOps {
   /** Who a message this realm's window posts to a realm of its origin-domain,
    *  by what it calls that one, is from (HTML 9.3.3, the incumbent settings
    *  object), where that is another realm's code: the origin, and what the
-   *  receiver calls it. Null for this realm's own. */
-  postsAs(name: number): { origin: string; from: number } | null;
+   *  receiver calls it. Null for this realm's own. With no name, of one it
+   *  posts to itself. */
+  postsAs(name: number | null): { origin: string; from: number } | null;
   /** A port's message to another realm. */
   wire(name: number, text: string): void;
   /**
@@ -1499,8 +1500,9 @@ export function windowOps(
     },
     postsAs(name) {
       const there = incumbentRunner(runner);
-      const to = there && realmAt(name);
-      const from = to && nameFor(to.runner, there);
+      const to =
+        there && (name === null ? runner : (realmAt(name)?.runner ?? null));
+      const from = to && nameFor(to, there);
       return from === null ? null : { origin: there!.host.origin, from };
     },
     wire(name, text) {

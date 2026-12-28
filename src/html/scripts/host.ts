@@ -4893,6 +4893,9 @@ export interface Entries {
   /** Run the realm's microtasks now, where the page's code has returned to
    *  the one entry under way (`ScriptEngine.checkpoint`). */
   checkpoint?(): void;
+  /** The realm that adds a listener, by number, and that realm made the
+   *  incumbent as it runs (`ScriptEngine.incumbentRealm`). */
+  incumbentRealm?(number?: number): number;
   /** Whether this realm's code is running (`ScriptEngine.running`): where
    *  it is not, what calls into it is another realm's. */
   readonly running?: boolean;
@@ -19495,8 +19498,15 @@ export class DomHost {
     [
       'postsAs',
       function (op, a, b, c, d) {
-        const as = this.windows?.postsAs(Number(a));
+        const as = this.windows?.postsAs(a === 'self' ? null : Number(a));
         return as ? `${as.from} ${as.origin}` : null;
+      },
+    ],
+    [
+      'incumbentRealm',
+      function (op, a, b, c, d) {
+        const number = a === undefined || a === null ? undefined : Number(a);
+        return this.entries?.incumbentRealm?.(number) ?? 0;
       },
     ],
     [
