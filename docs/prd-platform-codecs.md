@@ -416,6 +416,11 @@ on every platform, beside VP8 and VP9, with VideoToolbox's decoder in front
 where there is one. The two tests ask for sending, so a decoder alone takes
 neither.
 
+Measured for a page's WebCodecs, which has it now
+(`@libav.js/variant-av1-opus` 6.11.9, libaom both ways, no dav1d): some 20 ms
+a frame to encode at 640×360 on an M1 Pro, 80 to 115 at 1280×720, and 3 and
+10 to 22 to decode. So it keeps up with a call at 640×360 and not at 720p.
+
 ## Testing it
 
 CI has no VideoToolbox and no OpenH264, so most of this is tested against a

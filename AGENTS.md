@@ -1262,6 +1262,19 @@ layers go onto its DTLS transport through `sendRtp` with SSRCs of their own
 transceiver's `options.simulcast`. **Anything new a layer sends goes through
 `_sendVideo`**, which writes its MID and rid where werift would.
 
+`src/html/media-codecs.ts` loads two builds of libav.js, each an **optional
+peer** and a devDependency: `@libav.js/variant-webm-vp9` for VP8, VP9 and
+Opus, and `@libav.js/variant-av1-opus`, 32 MB, for a page's WebCodecs of AV1
+alone. Each is loaded on the codecs' thread the first time one of its codecs
+is opened (`buildOf`, `CodecThread.load`), so an app may have either.
+**Whether a codec is supported is asked with `libavAvailable`**, which imports
+a build's 28 KB of wrapper and none of its WebAssembly; `loadLibAV` on the
+page's thread makes an instance of some 10 to 20 MB there. **Anything new that
+opens a codec says its build through `buildOf`**, or an app without that build
+has it answered by the other, which has no such codec. libav.js drops the
+colours of a decoded picture, so AV1's are read off its sequence header
+(`av1.ts`).
+
 `src/html/jxl.ts` is a JPEG XL's shape of it: `jxl-oxide-wasm`, a decoder
 in Rust compiled to WebAssembly, is an **optional peer** and a
 devDependency, loaded the first time a JPEG XL arrives, its types written
@@ -7322,6 +7335,15 @@ closes a way out a DOM binding opens by accident:
   runs nothing there either (`importStaysInPage`). **An escape test reads
   what a refusal hands the page**, and what `import()` hands it, not only
   that it was refused.
+- **An interface's members are made Web IDL's in one pass at the install's
+  end** (before the native-code walk): a table names the attributes and
+  operations that ask the host nothing of what they are called on, which are
+  checked there, with the fewest arguments each operation takes, and every
+  listed interface's members are made enumerable. A member that reads
+  `this._id` checks itself, since what is no node has none and throws. So **a
+  new interface's name joins the second list, and a member of an existing one
+  that reads no `_id` joins the table**, or a page's `for…in` misses it and
+  its getter answers for the prototype.
 - **A form and a select are proxies too, by index alone** (`indexedProxy`,
   HTML 4.10.3 and 4.10.7): `form[i]` is its `elements[i]` and `select[i]` its
   `options[i]`, which takes an option set at an index. `wrap` hands out the
@@ -13162,20 +13184,21 @@ height ran kept the height it started at, after the end too. A frame
 restyles in place up to an eighth of the document, as a viewport restyle
 does (`_makeFrame`): a scroll-driven custom property on a list of 320
 reached every child, and 300 was a rebuild of every box of the page. One
-whose ink is out of the pane and that hands nothing on waits until a
-scroll brings it back. **Out of the pane, not of no area in it**: an empty
-`<div>`'s ink has none, and taken for out, no frame sampled it and its
-transition never told `transitionend`. And **where a page hears CSS events
-nothing is skipped**, as `_drawsNothing` skips nothing there: its events
-come of its frames. **Nor is one whose animation moves its box**
-(`movesItsBox`, `MOVES_INK`: a transform, an inset, a margin, a motion
-path): where its ink is now is where its last sample put it, which the
-next sample may move into view. A box at the top of a scroller a script
-scrolled away was out of view by its ink at progress 0 until its scroll
-timeline, the one thing that brings it back, was sampled again, and only
-a frame of another element's animation that restyled all of the body did
-(WPT's `scroll-animation-initial-offset`, an Interop test). **Anything new
-an animation can move a box by joins `MOVES_INK`.**
+whose ink is out of the pane, that hands nothing on and that changes only
+what is drawn there (`drawsInPlace`) waits until a scroll brings it back.
+**Out of the pane, not of no area in it**: an empty `<div>`'s ink has
+none, and taken for out, no frame sampled it and its transition never told
+`transitionend`. And **where a page hears CSS events nothing is skipped**,
+as `_drawsNothing` skips nothing there: its events come of its frames.
+Three things are load-bearing. **What moves something is never skipped**, and
+a field is taken to move something unless `drawsInPlace` names it: a list of
+the fields that move a box left out `width`, and a toggle's bars below the
+fold were never sampled, so their transitions never ended. **What is skipped
+is due no frame** (`AnimationTimeline.rest`): left at the time it had, the
+next frame was asked for every millisecond. It sleeps until its transition
+ends, its delay does or its iteration does, and is sampled then. And **a
+scroll or a layout wakes what it brings into view** (`_wakeUnsampled`), since
+no frame is coming to find it there.
 
 **An element taken out of the document has no transition and no
 animation left** (`_takenOut`, from the change records a refresh is told,

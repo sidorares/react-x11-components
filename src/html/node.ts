@@ -12124,7 +12124,7 @@ export class HtmlViewNode extends Node {
    *  (`_animationReach`) since a frame last styled them: their style in the
    *  tree is from before, so a page's read styles one at the moment it
    *  reads, with its timelines where they are now (`_atNow`). */
-  private readonly _unsampled = new WeakSet<Element>();
+  private readonly _unsampled = new Set<Element>();
 
   /** What `style` works out with the cascade on a fork of the timeline at
    *  this moment, where a script animates `element` or a transition runs
@@ -21918,6 +21918,7 @@ export class HtmlViewNode extends Node {
    *  timelines are somewhere else now are styled again at the next frame. */
   private _restyleScrolled(): void {
     if (!this._animating()) return;
+    this._wakeUnsampled();
     this._timeline.scrollProgress = this._timelineProgress;
     if (this._timeline.restyleScrolled()) this._scheduleFrame();
   }
@@ -21934,6 +21935,55 @@ export class HtmlViewNode extends Node {
    * item's, which a restyle in place leaves as it was built, so a frame
    * builds the item again.
    */
+  /** The elements a frame passed over that are in view now, due a frame
+   *  again (`AnimationTimeline.wake`). */
+  private _wakeUnsampled(): void {
+    const tree = this._tree;
+    if (!tree || !this._unsampled.size) return;
+    const shown = this._viewportInDocument();
+    const first = this._firstBoxesOf(tree);
+    let any = false;
+    for (const element of this._unsampled) {
+      // one taken out, or under `display: none` now
+      if (!tree.styles.has(element)) this._unsampled.delete(element);
+      else if (!shown || !outOfView(first.get(element), shown)) {
+        this._unsampled.delete(element);
+        this._timeline.wake(element);
+        any = true;
+      }
+    }
+    if (any) this._scheduleFrame();
+  }
+
+  /** Whether everything that runs on `element`, or on a pseudo-element of
+   *  it, changes only what is drawn where its box is (`drawsInPlace`): an
+   *  animation of a width, a margin or a transform may move it, or what is
+   *  around it, into view. */
+  private _animatesInPlace(
+    tree: BoxTree,
+    element: Element,
+    pseudos: readonly string[],
+  ): boolean {
+    for (const pseudo of pseudos) {
+      // a `::backdrop` or a marker is not found by its element's ink
+      const style =
+        pseudo === ''
+          ? tree.styles.get(element)?.style
+          : pseudo === 'before' || pseudo === 'after'
+            ? generatedStyle(this._pseudoBoxOf(tree, element, pseudo))
+            : null;
+      if (!style) return false;
+      for (const field of animatedFieldsOf(style) ?? []) {
+        if (!drawsInPlace(field)) return false;
+      }
+      const transits = this._timeline.transitsOf(element, pseudo);
+      for (const field of transits?.keys() ?? []) {
+        if (!drawsInPlace(field)) return false;
+      }
+    }
+    return true;
+  }
+
   private _animationReach(
     tree: BoxTree,
     /** Whether an element none of whose animations is due (`due`) is
@@ -21964,6 +22014,7 @@ export class HtmlViewNode extends Node {
         ? null
         : this._viewportInDocument();
     const first = shown ? this._firstBoxesOf(tree) : null;
+    const now = animationClock.now();
     for (const {
       el,
       inherits,
@@ -21990,26 +22041,20 @@ export class HtmlViewNode extends Node {
       }
       if (!notDue && !this._timeline.due(element)) continue;
       if (targets.some(builtWithItsElement)) markers.add(element);
-      // one whose ink is out of the viewport and that hands nothing on
-      // changes nothing anyone sees: a hero scrolled past is restyled
-      // again when a scroll brings it back (`restyleScrolled`). Out, and
-      // not only sharing no area with it: a box of no height in view,
-      // an empty `<div>`, has ink of no area, and taken for one out of
-      // it, no frame sampled it and a transition it ran never ended
-      if (shown && !inherits && first && !movesItsBox(tree, element)) {
-        const box = first.get(element);
-        if (
-          box &&
-          box.boundsX !== Infinity &&
-          !drawnAtViewport(box) &&
-          (box.boundsX > shown.x + shown.width ||
-            box.boundsX + box.boundsWidth < shown.x ||
-            box.boundsY > shown.y + shown.height ||
-            box.boundsY + box.boundsHeight < shown.y)
-        ) {
-          this._unsampled.add(element);
-          continue;
-        }
+      // one whose ink is out of the viewport, that hands nothing on and
+      // that changes nothing but what is drawn there, changes nothing
+      // anyone sees: a hero scrolled past is restyled again when a scroll
+      // brings it back (`_wakeUnsampled`)
+      if (
+        shown &&
+        !inherits &&
+        first &&
+        outOfView(first.get(element), shown) &&
+        this._animatesInPlace(tree, element, targets) &&
+        this._timeline.rest(element, now)
+      ) {
+        this._unsampled.add(element);
+        continue;
       }
       this._unsampled.delete(element);
       generated ||= pseudo;
@@ -37228,36 +37273,28 @@ function addFlatSubtree(el: Element, into: Set<Element>): void {
  *  what is in them in the tree and in the flat tree both, since what
  *  inherits from a host is its shadow tree, and from a slot what is
  *  assigned to it. */
-/**
- * The fields an animation can move a box's ink by: where it is now says
- * nothing of where the next sample puts it, so one that sets them is never
- * out of view (`HtmlViewNode._animationReach`).
- */
-const MOVES_INK = [
-  'transform',
-  'translate',
-  'rotate',
-  'scale',
-  'motion',
-  'passive',
-  'top',
-  'right',
-  'bottom',
-  'left',
-  'marginTop',
-  'marginRight',
-  'marginBottom',
-  'marginLeft',
-];
+/** Whether an animation of `field` changes only what is drawn inside the
+ *  box it is of: what a frame may leave as it is where that box is out of
+ *  the viewport (`HtmlViewNode._animationReach`). A field not named here is
+ *  taken to move something. */
+function drawsInPlace(field: string): boolean {
+  return field === 'opacity' || field === 'visibility' || PAINT_ONLY.has(field);
+}
 
-/** Whether `el`'s animations, at its last sample, set a field that moves
- *  its box (`MOVES_INK`). */
-function movesItsBox(tree: BoxTree, el: Element): boolean {
-  const style = tree.styles.get(el)?.style;
-  const fields = style ? animatedFieldsOf(style) : null;
-  if (!fields) return false;
-  for (const f of MOVES_INK) if (fields.has(f)) return true;
-  return false;
+/** Whether nothing of `box`'s ink is in `shown`. Out, and not only sharing
+ *  no area with it: a box of no height in view, an empty `<div>`, has ink
+ *  of no area, and taken for one out of it, no frame sampled it and a
+ *  transition it ran never ended. */
+function outOfView(box: Box | undefined, shown: Rect): boolean {
+  return (
+    !!box &&
+    box.boundsX !== Infinity &&
+    !drawnAtViewport(box) &&
+    (box.boundsX > shown.x + shown.width ||
+      box.boundsX + box.boundsWidth < shown.x ||
+      box.boundsY > shown.y + shown.height ||
+      box.boundsY + box.boundsHeight < shown.y)
+  );
 }
 
 /**

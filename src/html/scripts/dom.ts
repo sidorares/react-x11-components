@@ -458,7 +458,9 @@ export function installDom(
       const parts = r.split('\u0001');
       throw parts[1] === 'QuotaExceededError'
         ? new QuotaExceededError(parts[2] ?? '')
-        : new DOMException(parts[2] ?? '', parts[1] || 'Error');
+        : parts[1] === 'TypeError'
+          ? new TypeError(parts[2] ?? '')
+          : new DOMException(parts[2] ?? '', parts[1] || 'Error');
     }
     afterMedia?.();
     if (mutatesHas.call(MUTATES, op)) {
@@ -1901,7 +1903,7 @@ export function installDom(
       this._key = nullable(init?.key);
       this._oldValue = nullable(init?.oldValue);
       this._newValue = nullable(init?.newValue);
-      this._url = init?.url === undefined ? '' : str(init.url);
+      this._url = init?.url === undefined ? '' : usv(init.url);
       this._storageArea = init?.storageArea ?? null;
     }
     get key(): Any {
@@ -12489,8 +12491,12 @@ export function installDom(
     static readonly DOCUMENT_POSITION_CONTAINS = 8;
     static readonly DOCUMENT_POSITION_CONTAINED_BY = 16;
     static readonly DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC = 32;
+    // what is no node, an interface's own prototype among them, has none, so
+    // each member that asks the host of its node throws for it (Web IDL 3.7.6)
     get _id(): number {
-      return nodeStateOf(this)?.id as number;
+      const state = nodeStateOf(this);
+      if (!state) throw new TypeError('Illegal invocation');
+      return state.id;
     }
     get _name(): string {
       return nodeStateOf(this)?.name as string;
@@ -12723,6 +12729,8 @@ export function installDom(
     get(): number {
       return n;
     },
+    enumerable: true,
+    configurable: true,
   });
 
   /** Whether a value is a node, one another realm of this group made among
@@ -22402,6 +22410,7 @@ export function installDom(
     const owner: TimerOwner = {
       self: proxy,
       live: () => activeToTheTop(current),
+      run: (code) => runInFrame(current, code),
     };
     const frameTimer = (
       fn: Any,
@@ -32893,6 +32902,35 @@ export function installDom(
       Object.getOwnPropertyDescriptor(FormControl.prototype, name)!,
     );
   }
+  // and each control's own (HTML 4.10): no page finds an interface between
+  // it and `HTMLElement`, and a script that takes `form`'s descriptor off
+  // `HTMLInputElement.prototype` finds one
+  for (const Control of [
+    HTMLInputElement,
+    HTMLTextAreaElement,
+    HTMLSelectElement,
+    HTMLButtonElement,
+    HTMLFieldSetElement,
+    HTMLOutputElement,
+  ]) {
+    for (const name of Object.getOwnPropertyNames(FormControl.prototype)) {
+      if (
+        name === 'constructor' ||
+        Object.hasOwn(Control.prototype, name) ||
+        // a fieldset is no labelable element
+        (name === 'labels' && (Control as Any) === HTMLFieldSetElement)
+      ) {
+        continue;
+      }
+      Object.defineProperty(
+        Control.prototype,
+        name,
+        Object.getOwnPropertyDescriptor(FormControl.prototype, name)!,
+      );
+    }
+    Object.setPrototypeOf(Control.prototype, HTMLElement.prototype);
+    Object.setPrototypeOf(Control, HTMLElement);
+  }
   class HTMLEmbedElement extends HTMLElement {
     /** The only way in to what an `<embed>` holds, which has no
      *  `contentDocument`: a drawing, and nothing else (HTML 2.1.10). */
@@ -39910,7 +39948,7 @@ export function installDom(
       {
         alt: TEXT,
         src: ADDRESS,
-        srcset: TEXT,
+        srcset: USV_TEXT,
         sizes: TEXT,
         // what decides whether a canvas it is drawn on stays the page's to read
         crossOrigin: CORS,
@@ -39983,6 +40021,8 @@ export function installDom(
         width: TEXT,
         height: TEXT,
         align: TEXT,
+        hspace: unsigned(0),
+        vspace: unsigned(0),
         name: TEXT,
       },
     ],
@@ -40049,7 +40089,7 @@ export function installDom(
       {
         src: ADDRESS,
         type: TEXT,
-        srcset: TEXT,
+        srcset: USV_TEXT,
         sizes: TEXT,
         media: TEXT,
         width: unsigned(0),
@@ -40102,6 +40142,8 @@ export function installDom(
       HTMLInputElement,
       {
         accept: TEXT,
+        hspace: unsigned(0),
+        vspace: unsigned(0),
         alt: TEXT,
         autocomplete: AUTOFILL,
         defaultChecked: named('checked', FLAG),
@@ -42045,6 +42087,12 @@ export function installDom(
     const height = Number(view.innerHeight);
     // a window not laid out yet, a popup before its first frame, has no
     // size to hold the transition to
+    // and in one as tall as the document, with no pane around it, the
+    // height is the document's: an update that makes the page taller is no
+    // resize, whenever the window comes to lay it out
+    if (vt._doc === document && viewport().fits) {
+      return width > 0 ? `${width}` : null;
+    }
     if (!(width > 0 && height > 0)) return null;
     return `${width}x${height}`;
   };
@@ -42917,6 +42965,8 @@ export function installDom(
   };
   Object.defineProperty(Document.prototype, 'nodeName', {
     get: () => '#document',
+    enumerable: true,
+    configurable: true,
   });
   /** `new Document()` (DOM 4.5): an XML document no browsing context has,
    *  of type `application/xml`. It, `Text`, `Comment` and
@@ -44198,12 +44248,10 @@ export function installDom(
     dpr: number;
     originX: number;
     originY: number;
+    fits: boolean;
   } => {
-    const [width, height, scrollX, scrollY, dpr, originX, originY] = String(
-      call('viewport', scrolled),
-    )
-      .split(',')
-      .map(Number);
+    const [width, height, scrollX, scrollY, dpr, originX, originY, fits] =
+      String(call('viewport', scrolled)).split(',').map(Number);
     return {
       width,
       height,
@@ -44212,6 +44260,7 @@ export function installDom(
       dpr,
       originX: originX || 0,
       originY: originY || 0,
+      fits: fits === 1,
     };
   };
   /** The viewport of a frame's document of this realm's, which has no realm
@@ -44681,6 +44730,8 @@ export function installDom(
   interface TimerOwner {
     self: Any;
     live: () => boolean;
+    /** A string of its, run with its window's names. */
+    run?: (code: string) => Any;
   }
   const timers = new Map<
     number,
@@ -53517,6 +53568,7 @@ export function installDom(
     // what a worker's `buffered` answers is one, whose interface HTML exposes
     // to a window alone
     'TimeRanges',
+    'RadioNodeList',
     // a dedicated worker has these again (`MSE.worker`), and no other
     'ManagedMediaSource',
     'ManagedSourceBuffer',
@@ -65418,6 +65470,15 @@ export function installDom(
           `Failed to execute '${method}' on 'History': A history state object with URL '${str(url)}' cannot be created.`,
           'SecurityError',
         );
+      }
+      // a `srcdoc` document with a realm of its own is kept at its container's
+      // address, and shows `about:srcdoc`, which it may have a fragment of
+      if (
+        /^about:srcdoc(?=#|$)/.test(to) &&
+        s.ctx.owner() === document &&
+        String(call('shownLocation')).startsWith('about:srcdoc')
+      ) {
+        to = from.url.split('#')[0] + to.slice('about:srcdoc'.length);
       }
       if (!rewritable(from.url, to)) {
         throw new DOMException(
@@ -78385,7 +78446,8 @@ export function installDom(
       try {
         // as the script that set it, whose base URL and nonce an `import()`
         // in it has (HTML 8.6, step 9.7)
-        if (!timer.from) NativeEval(str(timer.fn));
+        if (timer.owner?.run) timer.owner.run(str(timer.fn));
+        else if (!timer.from) NativeEval(str(timer.fn));
         else if (call('runString', str(timer.fn), timer.from) === 'threw') {
           const thrown = G.__thrown;
           G.__thrown = undefined;
@@ -79616,6 +79678,22 @@ export function installDom(
   // the `about:blank` the window opened with, sent to `about:blank` before
   // anything else was loaded (`ScriptRunner.blankLoaded`): loaded and shown
   // again, and on its way nowhere
+  entry('__blankLeft', () => {
+    if (!document._pageShowing) return false;
+    document._pageShowing = false;
+    dispatchOverridden(
+      windowTarget,
+      document,
+      asTrusted(
+        new PageTransitionEvent('pagehide', {
+          persisted: false,
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+    return true;
+  });
   entry('__blankLoaded', () => {
     const s = pageSession.session;
     s.leaving = false;
@@ -81597,6 +81675,298 @@ export function installDom(
         }
         if (changed) Object.defineProperty(proto, name, own);
       }
+    }
+  }
+
+  // The attributes and operations that ask the host nothing of what they are
+  // called on, and answered for what is no instance of their interface, its
+  // own prototype among them, where Web IDL has them throw (3.7.6, 3.7.7);
+  // an operation with the fewest arguments it takes, which is its length.
+  for (const [name, keys, operations] of [
+    [
+      'HTMLElement',
+      'translate outerText popover isContentEditable dataset contentEditable',
+      'attachInternals:0 showPopover:0 togglePopover:0 focus:0',
+    ],
+    ['HTMLLinkElement', 'relList sizes blocking', ''],
+    ['HTMLStyleElement', 'disabled blocking', ''],
+    [
+      'HTMLIFrameElement',
+      'sandbox contentDocument contentWindow',
+      'getSVGDocument:0',
+    ],
+    [
+      'HTMLObjectElement',
+      'validity validationMessage',
+      'getSVGDocument:0 checkValidity:0 setCustomValidity:1',
+    ],
+    ['HTMLVideoElement', 'videoWidth videoHeight', ''],
+    ['HTMLTrackElement', 'readyState track', ''],
+    ['HTMLMapElement', 'areas', ''],
+    [
+      'HTMLTableElement',
+      'tBodies rows',
+      'deleteCaption:0 deleteTHead:0 deleteTFoot:0 insertRow:0 deleteRow:1',
+    ],
+    ['HTMLTableSectionElement', 'rows', 'insertRow:0 deleteRow:1'],
+    [
+      'HTMLTableRowElement',
+      'rowIndex sectionRowIndex cells',
+      'insertCell:0 deleteCell:1',
+    ],
+    ['HTMLTableCellElement', 'cellIndex', ''],
+    ['HTMLFormElement', 'relList elements', 'submit:0 requestSubmit:0'],
+    ['HTMLLabelElement', 'form', ''],
+    [
+      'HTMLButtonElement',
+      'validity labels',
+      'checkValidity:0 setCustomValidity:1',
+    ],
+    [
+      'HTMLSelectElement',
+      'options selectedOptions validity labels',
+      'add:1 remove:0 checkValidity:0 showPicker:0 item:1 namedItem:1 setCustomValidity:1',
+    ],
+    ['HTMLDataListElement', 'options', ''],
+    ['HTMLOptionElement', 'form text', ''],
+    [
+      'HTMLTextAreaElement',
+      'type defaultValue validity labels',
+      'checkValidity:0 setRangeText:1 setSelectionRange:2 setCustomValidity:1',
+    ],
+    [
+      'HTMLOutputElement',
+      'htmlFor type defaultValue value validity labels',
+      'checkValidity:0 setCustomValidity:1',
+    ],
+    ['HTMLProgressElement', 'labels', ''],
+    ['HTMLMeterElement', 'labels', ''],
+    ['HTMLFieldSetElement', 'type elements validity', 'checkValidity:0'],
+    ['HTMLLegendElement', 'form', ''],
+    ['HTMLDialogElement', 'returnValue', 'close:0 requestClose:0'],
+    ['HTMLScriptElement', 'blocking', ''],
+    ['HTMLFrameElement', 'contentDocument contentWindow', ''],
+    ['TextMetrics', 'width', ''],
+    ['ImageBitmapRenderingContext', 'canvas', ''],
+    [
+      'OffscreenCanvas',
+      'width height oncontextlost oncontextrestored',
+      'transferToImageBitmap:0',
+    ],
+    ['MessagePort', 'onmessageerror', 'postMessage:1 close:0'],
+    ['Worker', 'onerror onmessage onmessageerror', 'terminate:0 postMessage:1'],
+    ['MediaError', 'code message', ''],
+    ['AudioTrackList', 'length', ''],
+    ['VideoTrackList', 'length selectedIndex', ''],
+    ['TextTrackList', 'onchange onaddtrack onremovetrack', 'getTrackById:1'],
+    ['TextTrack', 'inBandMetadataTrackDispatchType oncuechange mode', ''],
+    ['TextTrackCue', 'onenter onexit', ''],
+    ['ElementInternals', 'states', 'setValidity:0'],
+    ['UserActivation', 'hasBeenActive isActive', ''],
+    ['ToggleEvent', 'oldState newState source', ''],
+    ['CommandEvent', 'source command', ''],
+    ['BarProp', 'visible', ''],
+    ['NavigationDestination', 'key id', 'getState:0'],
+    ['PopStateEvent', 'state hasUAVisualTransition', ''],
+    ['PageSwapEvent', 'activation viewTransition', ''],
+    ['PageRevealEvent', 'viewTransition', ''],
+    ['PageTransitionEvent', 'persisted', ''],
+    ['BeforeUnloadEvent', 'returnValue', ''],
+    ['Navigator', 'cookieEnabled', ''],
+    ['PluginArray', 'length', 'refresh:0 item:1 namedItem:1'],
+    ['MimeTypeArray', 'length', ''],
+    ['SharedWorker', 'port onerror', ''],
+    [
+      'StorageEvent',
+      'key oldValue newValue url storageArea',
+      'initStorageEvent:1',
+    ],
+    ['MathMLElement', 'dataset', 'focus:0'],
+    ['ShadowRoot', 'activeElement', 'getHTML:0'],
+    [
+      'Document',
+      'referrer lastModified readyState title dir body head images embeds plugins links forms scripts currentScript designMode hidden visibilityState',
+      'getElementsByName:1 close:0 hasFocus:0 execCommand:1 queryCommandEnabled:1 queryCommandIndeterm:1 queryCommandState:1 queryCommandSupported:1 queryCommandValue:1 parseHTMLUnsafe:1 parseHTML:1',
+    ],
+    [
+      'HTMLBodyElement',
+      'onafterprint onbeforeprint onbeforeunload onhashchange onlanguagechange onmessage onmessageerror onoffline ononline onpagehide onpagereveal onpageshow onpageswap onpopstate onrejectionhandled onstorage onunhandledrejection onunload',
+      '',
+    ],
+    [
+      'HTMLAnchorElement',
+      'relList text origin protocol username password host hostname port pathname search hash',
+      '',
+    ],
+    [
+      'HTMLMediaElement',
+      'error srcObject currentSrc networkState buffered readyState seeking currentTime duration paused defaultPlaybackRate playbackRate preservesPitch played seekable ended volume audioTracks videoTracks',
+      'canPlayType:1 addTextTrack:1',
+    ],
+    [
+      'HTMLAreaElement',
+      'relList origin protocol username password host hostname port pathname search hash',
+      '',
+    ],
+    [
+      'HTMLInputElement',
+      'files height valueAsDate valueAsNumber width validity labels selectionStart selectionEnd selectionDirection checked',
+      'stepUp:0 stepDown:0 checkValidity:0 select:0 setRangeText:1 setSelectionRange:2 showPicker:0 setCustomValidity:1',
+    ],
+    [
+      'HTMLFrameSetElement',
+      'onafterprint onbeforeprint onbeforeunload onhashchange onlanguagechange onmessage onmessageerror onoffline ononline onpagehide onpagereveal onpageshow onpageswap onpopstate onrejectionhandled onstorage onunhandledrejection onunload',
+      '',
+    ],
+    [
+      'SVGAElement',
+      'origin protocol username password host hostname port pathname search hash',
+      '',
+    ],
+    ['HTMLTitleElement', 'text', ''],
+    [
+      'Element',
+      'outerHTML',
+      'setHTML:1 setHTMLUnsafe:1 insertAdjacentHTML:2 getHTML:0',
+    ],
+    ['HTMLOptionsCollection', '', 'remove:1'],
+    ['HTMLSlotElement', '', 'assignedNodes:0 assignedElements:0'],
+    ['HTMLCanvasElement', '', 'getContext:1'],
+    ['HTMLMarqueeElement', '', 'start:0 stop:0'],
+    ['DOMStringList', '', 'item:1 contains:1'],
+    ['CanvasPattern', '', 'setTransform:0'],
+    ['Path2D', '', 'addPath:1'],
+    [
+      'OffscreenCanvasRenderingContext2D',
+      '',
+      'createLinearGradient:4 createRadialGradient:6 createConicGradient:3 createPattern:2 setLineDash:1',
+    ],
+    ['MessageEvent', '', 'initMessageEvent:1'],
+    ['EventSource', '', 'close:0'],
+    ['BroadcastChannel', '', 'postMessage:1 close:0'],
+    ['TextTrackCueList', '', 'getCueById:1'],
+    [
+      'CanvasRenderingContext2D',
+      '',
+      'createLinearGradient:4 createRadialGradient:6 createConicGradient:3 createPattern:2 setLineDash:1',
+    ],
+    ['CustomElementRegistry', '', 'define:2 upgrade:1'],
+    ['DataTransfer', '', 'clearData:0'],
+    ['DataTransferItemList', '', 'add:1'],
+    ['DataTransferItem', '', 'getAsString:1'],
+    ['NavigateEvent', '', 'intercept:0 scroll:0'],
+    ['XMLSerializer', '', 'serializeToString:1'],
+    ['Sanitizer', '', 'setComments:1 setDataAttributes:1 setJavascriptURLs:1'],
+    ['SVGElement', '', 'focus:0'],
+  ] as const) {
+    const Kind = G[name];
+    if (typeof Kind !== 'function') continue;
+    const held = (self: Any): void => {
+      if (!(self instanceof Kind)) throw new TypeError('Illegal invocation');
+    };
+    for (const key of keys.split(' ')) {
+      const own = Object.getOwnPropertyDescriptor(Kind.prototype, key);
+      if (!own?.get || !own.configurable) continue;
+      const getOwn: Any = own.get;
+      const setOwn: Any = own.set;
+      own.get = function (this: Any): Any {
+        held(this);
+        return reflectApply(getOwn, this, []);
+      };
+      Object.defineProperty(own.get, 'name', { value: `get ${key}` });
+      if (setOwn) {
+        own.set = function (this: Any, v: Any): void {
+          held(this);
+          reflectApply(setOwn, this, [v]);
+        };
+        Object.defineProperty(own.set, 'name', { value: `set ${key}` });
+      }
+      Object.defineProperty(Kind.prototype, key, own);
+    }
+    for (const operation of operations.split(' ')) {
+      const [key, count] = operation.split(':');
+      const own = Object.getOwnPropertyDescriptor(Kind.prototype, key);
+      if (typeof own?.value !== 'function' || !own.configurable) continue;
+      const fn = own.value;
+      const least = Number(count);
+      own.value = {
+        [key](this: Any, ...args: Any[]): Any {
+          held(this);
+          if (args.length < least) {
+            throw new TypeError(
+              `Failed to execute '${key}' on '${name}': ${least} argument${least > 1 ? 's' : ''} required, but only ${args.length} present.`,
+            );
+          }
+          return reflectApply(fn, this, args);
+        },
+      }[key];
+      Object.defineProperty(own.value, 'length', {
+        value: least,
+        configurable: true,
+      });
+      Object.defineProperty(Kind.prototype, key, own);
+    }
+  }
+
+  // An interface's attributes and operations are enumerable (Web IDL 3.7.6 and
+  // 3.7.7), where a class's members are not: `for (const k in document.forms)`
+  // reads `item`, `length` and `namedItem`.
+  for (const name of Object.getOwnPropertyNames(G)) {
+    if (
+      !/^(?:HTML\w+|Document|XMLDocument|DocumentFragment|ShadowRoot|Node|NodeList|RadioNodeList|Element|Attr|CharacterData|Range|MathMLElement|DOMStringList|DOMStringMap|DOMTokenList|DOMParser|XMLSerializer|CanvasGradient|CanvasPattern|TextMetrics|Path2D|ImageBitmap|ImageBitmapRenderingContext|OffscreenCanvas|MessageEvent|MessageChannel|MessagePort|BroadcastChannel|EventSource|Worker|SharedWorker|TextTrack\w*|TimeRanges|TrackEvent|ValidityState|CustomElementRegistry|ElementInternals|DataTransfer\w*|History|Navigat(?:ion|eEvent|ionHistoryEntry|ionDestination|ionPrecommitController)|PluginArray|MimeTypeArray|Worklet|Storage|StorageEvent|MediaError|VideoTrackList|AudioTrackList|UserActivation|ToggleEvent|CommandEvent|BarProp|PopStateEvent|Page\w+Event|BeforeUnloadEvent)$/.test(
+        name,
+      )
+    ) {
+      continue;
+    }
+    const proto = Object.getOwnPropertyDescriptor(G, name)?.value?.prototype;
+    if (!proto) continue;
+    for (const key of Object.getOwnPropertyNames(proto)) {
+      if (key === 'constructor' || key.startsWith('_')) continue;
+      const own = Object.getOwnPropertyDescriptor(proto, key)!;
+      // a getter and a setter go by their attribute's name (Web IDL 3.7.6)
+      for (const part of ['get', 'set'] as const) {
+        if (own[part]?.name === '') {
+          Object.defineProperty(own[part], 'name', { value: `${part} ${key}` });
+        }
+      }
+      if (own.enumerable || !own.configurable) continue;
+      own.enumerable = true;
+      Object.defineProperty(proto, key, own);
+    }
+  }
+  // `[LegacyLenientThis]`: undefined for what is no instance, and no error
+  for (const [name, key] of [
+    ['Document', 'onreadystatechange'],
+    ['HTMLElement', 'onmouseenter'],
+    ['HTMLElement', 'onmouseleave'],
+    ['SVGElement', 'onmouseenter'],
+    ['SVGElement', 'onmouseleave'],
+    ['MathMLElement', 'onmouseenter'],
+    ['MathMLElement', 'onmouseleave'],
+  ] as const) {
+    const Kind = G[name];
+    const own = Kind && Object.getOwnPropertyDescriptor(Kind.prototype, key);
+    if (!own?.get || !own.set) continue;
+    const { get, set } = own;
+    own.get = function (this: Any): Any {
+      return this instanceof Kind ? reflectApply(get, this, []) : undefined;
+    };
+    own.set = function (this: Any, v: Any): void {
+      if (this instanceof Kind) reflectApply(set, this, [v]);
+    };
+    Object.defineProperty(own.get, 'name', { value: `get ${key}` });
+    Object.defineProperty(own.set, 'name', { value: `set ${key}` });
+    Object.defineProperty(Kind.prototype, key, own);
+  }
+  // all optional, which a function's own length does not say
+  for (const Kind of [
+    G.CanvasRenderingContext2D,
+    G.OffscreenCanvasRenderingContext2D,
+  ]) {
+    for (const key of ['fill', 'stroke', 'clip']) {
+      const fn = Kind?.prototype[key];
+      if (fn) Object.defineProperty(fn, 'length', { value: 0 });
     }
   }
 

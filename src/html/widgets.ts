@@ -2303,13 +2303,24 @@ function renderControl(
           value: attr(el, 'checked') !== undefined ? value : undefined,
           onChange: () => ctx.checkRadio(el),
         },
-        h(Radio, {
-          key: 'r',
-          value,
-          disabled,
-          onFocus: () => ctx.focused(el, true),
-          onBlur: () => ctx.focused(el, false),
-        }),
+        h(
+          Radio,
+          {
+            key: 'r',
+            value,
+            disabled,
+            onFocus: () => ctx.focused(el, true),
+            onBlur: () => ctx.focused(el, false),
+          },
+          // The element's whole box takes the press, as it does in a
+          // browser: a page lays a transparent one over its label. Core's
+          // `<Radio>` takes no style, so a box as tall as the element's is
+          // its label, which its row is then as tall as; the row is as wide
+          // as the widget's frame already.
+          height > RADIO_WELL
+            ? h('box', { style: { width: 0, height } })
+            : null,
+        ),
       );
       break;
     }
@@ -3015,6 +3026,10 @@ function ariaHidden(el: Element): boolean {
   }
   return false;
 }
+
+/** The height of the circle core's `<Radio>` draws, which its row is where
+ *  it has no label. */
+const RADIO_WELL = 16;
 
 /** How far past its box a widget's focus ring is drawn, and then some. */
 const RING_REACH = 8;

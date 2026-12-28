@@ -1988,6 +1988,7 @@ export interface HostSeams {
     originX?: number;
     /** Where `scrollY` counts from (`ScriptViewport.originY`). */
     originY?: number;
+    fits?: boolean;
     zoom: number;
     dpr: number;
     left: number;
@@ -9813,7 +9814,12 @@ export class DomHost {
 
   private _node(id: Primitive): AnyNode {
     const node = typeof id === 'number' ? this._nodes.get(id) : undefined;
-    if (!node) throw new DomError('NotFoundError', 'No such node.');
+    if (!node) {
+      // what is no node of a page's has no number (Web IDL 3.7.6)
+      throw typeof id === 'number'
+        ? new DomError('NotFoundError', 'No such node.')
+        : new DomError('TypeError', 'Illegal invocation');
+    }
     return node;
   }
   /** Whether a page's `CSS.supports()` takes a declaration: a custom
@@ -16599,7 +16605,7 @@ export class DomHost {
           this._handle.layoutNow?.();
         }
         const v = this._seams.viewport();
-        return `${v.width},${v.height},${v.scrollX},${v.scrollY},${v.dpr},${v.originX ?? 0},${v.originY ?? 0}`;
+        return `${v.width},${v.height},${v.scrollX},${v.scrollY},${v.dpr},${v.originX ?? 0},${v.originY ?? 0},${v.fits ? 1 : 0}`;
       },
     ],
     // how far the viewport's scrollable overflow reaches: the root's

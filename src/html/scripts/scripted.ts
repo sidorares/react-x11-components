@@ -491,6 +491,7 @@ type OpenedWindow = HtmlPopup &
   ViewLink['parent'] & {
     initialDocument: Document | null;
     creator: string;
+    creatorBase: string | null;
     sandbox: number;
     refuses(
       url: string,
@@ -521,6 +522,10 @@ export interface ScriptViewport {
   /** Where `scrollY` counts from, the same way: past 0 where the origin is
    *  at the bottom of a document that spills past its top. */
   originY?: number;
+  /** Whether `height` is the document's own, as it is where no scroll pane
+   *  is around the element: a change of it is the document's, and no
+   *  resize of a window (`snapshotSize`). */
+  fits?: boolean;
   zoom: number;
   dpr: number;
   left: number;
@@ -1143,6 +1148,7 @@ function viewportOf(node: PaneNode | null): ScriptViewport {
     scrollY: (node?.pageScrollY?.() ?? pane?.scrollY ?? 0) / dpr,
     originX: (node?.scrollOriginX?.() ?? 0) / dpr,
     originY: (node?.scrollOriginY?.() ?? 0) / dpr,
+    fits: !pane,
     zoom,
     dpr,
     left: box?.x ?? 0,
@@ -1380,7 +1386,10 @@ export function useScriptedHtml(
   const popup = config.popup as OpenedWindow | undefined;
   const opening =
     url === 'about:blank' && popup?.initialDocument
-      ? { document: popup.initialDocument, base: popup.creator }
+      ? {
+          document: popup.initialDocument,
+          base: popup.creatorBase ?? popup.creator,
+        }
       : null;
   const headers = config.headers ?? props.headers ?? NO_HEADERS;
   const redirects = config.redirects ?? NO_HOPS;
