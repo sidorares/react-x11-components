@@ -147,7 +147,17 @@ export function installWebCodecsCodecs(
 
   /** An interface's members as Web IDL has them: enumerable, and its name
    *  its `toStringTag`. */
+  /** How many arguments an interface's operations and constructor require,
+   *  where their methods here say fewer. */
+  const REQUIRED: Record<string, number> = {
+    configure: 1,
+    isConfigSupported: 1,
+    isTypeSupported: 1,
+  };
   const webIdl = (Kind: Any, name: string): void => {
+    if (name !== 'ImageTrack' && name !== 'ImageTrackList') {
+      Object.defineProperty(Kind, 'length', { value: 1 });
+    }
     for (const on of [Kind.prototype, Kind]) {
       for (const key of Object.getOwnPropertyNames(on)) {
         if (['constructor', 'prototype', 'length', 'name'].includes(key)) {
@@ -155,6 +165,16 @@ export function installWebCodecsCodecs(
         }
         const d = Object.getOwnPropertyDescriptor(on, key)!;
         if (!d.get && typeof d.value !== 'function') continue;
+        // an attribute's functions are named for it (Web IDL 3.7.6), and an
+        // operation's length counts what it requires (3.7.7), where an
+        // argument with a default here is one its method checks for itself
+        if (d.get)
+          Object.defineProperty(d.get, 'name', { value: `get ${key}` });
+        if (d.set)
+          Object.defineProperty(d.set, 'name', { value: `set ${key}` });
+        if (d.value && REQUIRED[key] !== undefined) {
+          Object.defineProperty(d.value, 'length', { value: REQUIRED[key] });
+        }
         Object.defineProperty(on, key, { ...d, enumerable: true });
       }
     }
@@ -1513,7 +1533,9 @@ export function installWebCodecsCodecs(
         c.height > LARGEST ||
         c.width * c.height > LARGEST_AREA ||
         c.alpha === 'keep' ||
-        c.bitrateMode === 'quantizer' ||
+        // a quantizer a frame is VP9's alone, and its layers' rates are none
+        (c.bitrateMode === 'quantizer' &&
+          (codec !== 'vp9' || (SCALABILITY[c.scalabilityMode] ?? 1) > 1)) ||
         (c.scalabilityMode !== undefined && !SCALABILITY[c.scalabilityMode]) ||
         (c.framerate !== undefined && !(c.framerate > 0))
       ) {
@@ -1550,6 +1572,7 @@ export function installWebCodecsCodecs(
               bitrate,
               framerate,
               layers: SCALABILITY[c.scalabilityMode] ?? 1,
+              quantizer: c.bitrateMode === 'quantizer',
             },
         (said: Any, run: Any) => {
           const index = Number(said.index);
@@ -1605,6 +1628,7 @@ export function installWebCodecsCodecs(
               layout: p.layout,
               visible: p.visible,
               key: item.key,
+              quantizer: item.quantizer,
               index,
               colour: theirs ? codedSpace(p) : undefined,
               data: base64OfBytes(p.data),
@@ -1631,6 +1655,16 @@ export function installWebCodecsCodecs(
       }
       const opts = dictionary(options, where, 'VideoEncoderEncodeOptions');
       const keyFrame = !!opts.keyFrame;
+      // the VP9 registration's own options, 2.3: read whatever the codec
+      const vp9 = dictionary(
+        opts.vp9,
+        where,
+        'VideoEncoderEncodeOptionsForVp9',
+      );
+      const quantizer =
+        vp9.quantizer === undefined || vp9.quantizer === null
+          ? undefined
+          : enforced(vp9.quantizer, where, 'quantizer');
       let parts: Any;
       try {
         parts = data.partsOf(frame);
@@ -1665,7 +1699,7 @@ export function installWebCodecsCodecs(
         scheduleDequeue(s);
         const ran = (async () => {
           if (!s.impl) return;
-          await s.impl.run({ parts, key: keyFrame }, (out: Any) =>
+          await s.impl.run({ parts, key: keyFrame, quantizer }, (out: Any) =>
             tellOutput(s, epoch, out),
           );
         })();

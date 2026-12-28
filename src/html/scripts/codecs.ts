@@ -85,7 +85,12 @@ interface HostCodec {
 
 /** A video encoder and an audio encoder, as the host hands them input. */
 interface HostVideoEncoder extends HostCodec {
-  encode(picture: Uint8Array, key: boolean, index: number): Promise<unknown[]>;
+  encode(
+    picture: Uint8Array,
+    key: boolean,
+    index: number,
+    quantizer?: number,
+  ): Promise<unknown[]>;
 }
 interface HostAudioEncoder extends HostCodec {
   encode(samples: Float32Array, frames: number): Promise<unknown[]>;
@@ -220,7 +225,15 @@ function configOf(text: string): Opened | null {
     }
     return {
       kind: 'video-encoder',
-      config: { codec: c.codec, width, height, bitrate, framerate, layers },
+      config: {
+        codec: c.codec,
+        width,
+        height,
+        bitrate,
+        framerate,
+        layers,
+        quantizer: c.quantizer === true && c.codec === 'vp9' && layers === 1,
+      },
     };
   }
   if (c.kind === 'audio-encoder') {
@@ -616,6 +629,7 @@ export class PageCodecs {
       picture,
       said.key === true,
       Number(said.index) || 0,
+      whole(said.quantizer, 0, 63) ?? undefined,
     );
   }
 

@@ -29296,6 +29296,8 @@ export function installDom(
     let from: { data: Uint8ClampedArray; width: number; height: number };
     let opaque = false;
     let timestamp: number | undefined;
+    // a CSS image says nothing of where it is from, so none is origin-clean
+    if (source instanceof CSSImageValue) throw insecure();
     // a bitmap is known by its slot, which no page can make, and not by
     // `instanceof`, which it can
     const bitmap =
