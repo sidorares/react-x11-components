@@ -1208,6 +1208,18 @@ test('style containment keeps counters and quotes in its subtree', async () => {
       '<div><span></span> <span></span></div>',
   );
   assert.ok(counters.includes('1 2'), JSON.stringify(counters));
+  // and one contained in another counts apart from it as well (WPT's
+  // counter-scoping-004)
+  const items = await documentText(
+    '<style>p{margin:0;contain:style;counter-increment:n}' +
+      'p::before{content:counter(n)}i{display:block;contain:style;' +
+      'counter-increment:n}i::before{content:counter(n)}</style>' +
+      '<p>a<i>b</i><i>c</i></p><p>d</p><p>e</p>',
+  );
+  assert.ok(
+    /1a\s*1b\s*2c\s*2d\s*3e/.test(items),
+    `${JSON.stringify(items)}: what is in an item counts apart`,
+  );
   const quotes = await documentText(
     '<style>div{quotes:"A" "Z" "1" "9"}div::before,span::before' +
       '{content:open-quote}div::after{content:close-quote}' +

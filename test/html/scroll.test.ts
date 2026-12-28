@@ -35,6 +35,7 @@ import {
   fillsOf,
   findById,
   h,
+  linesOf,
   metric,
   render,
   renderScrolled,
@@ -777,6 +778,67 @@ test('a vertical-rl document keeps its anchor node where it is in the viewport, 
   assert.equal(node.viewportScroll().x, 480, 'a kept where it was');
   assert.equal(inView(), was);
 });
+
+test('a vertical-rl document whose viewport comes to under half as wide stays as far from its scroll origin, at its right, as it was', async () => {
+  // WPT's css-scroll-anchoring/vertical-rl-viewport-size-change-000: a width
+  // that small was laid out first as core's question about the document's
+  // size, and the pane was left where it was from the left
+  const page =
+    '<!DOCTYPE html><style>html{writing-mode:vertical-rl}body{margin:0}' +
+    'div{height:50px}</style><div style="width:100px"></div>' +
+    '<div id="a" style="width:100px"></div><div style="width:1000px"></div>';
+  const { el: node, resize } = await renderScrolled(page, 100, 300);
+  await act();
+  assert.equal(node.viewportScroll().x, 900);
+  node.scrollViewport(800, 0);
+  await act();
+  await resize(100, 100);
+  await act();
+  assert.equal(node.viewportScroll().x, 1000);
+});
+
+metric(
+  'a line text-overflow cut scrolls as far as its text goes, its ellipsis at the end of what shows',
+  async () => {
+    // WPT's css-overflow/text-overflow-scroll-001 and text-overflow-021; and
+    // what a page asks to know whether a text was cut
+    const text = 'a long line of text that goes on';
+    const { node } = await render(
+      '<style>body{margin:0}.t{width:100px;font:16px sans-serif;' +
+        'white-space:nowrap;text-overflow:ellipsis}#a,#c{overflow:hidden}' +
+        '#b{overflow:visible;width:max-content}</style>' +
+        `<div class="t" id="a">${text}</div><div class="t" id="b">${text}</div>` +
+        `<div class="t" id="c" dir="rtl">${text}</div>`,
+    );
+    const v = view(node);
+    const whole = boxOf(v, 'b')!.width;
+    const texts = (id: string) =>
+      linesOf(v, id)[0].texts.map((t) => t.layout.lines[t.layoutLine].width);
+    const drawn = (id: string) => texts(id).reduce((a, b) => a + b, 0);
+    for (const id of ['a', 'c']) {
+      const state = v.scrollStateOf(el(v, id))!;
+      const width = (state as unknown as { width: number }).width;
+      assert.ok(Math.abs(width - whole) <= 1, `${id}: ${width}, not ${whole}`);
+      // a line that turns is cut where it is drawn, its layout whole
+      if (id === 'c') continue;
+      const cut = drawn(id);
+      assert.ok(cut <= 100.5, `${id}: ${cut}`);
+      // part of the way the ellipsis is further on, and at the end there is
+      // none
+      v.scrollElementTo(el(v, id), { x: 40 });
+      v.settle();
+      const part = drawn(id);
+      assert.ok(part > cut + 15 && part <= 140.5, `${id}: ${part}`);
+      v.scrollElementTo(el(v, id), { x: 1000 });
+      v.settle();
+      const all = drawn(id);
+      assert.ok(Math.abs(all - whole) <= 1, `${id}: ${all}, not ${whole}`);
+      v.scrollElementTo(el(v, id), { x: 0 });
+      v.settle();
+      assert.ok(Math.abs(drawn(id) - cut) < 0.1, `${id}: back at the start`);
+    }
+  },
+);
 
 test('a snap container comes to rest where an area lines up, and follows it through a layout', async () => {
   // CSS Scroll Snap 1, 5.2 and 5.4: `mandatory` snaps to the nearest place

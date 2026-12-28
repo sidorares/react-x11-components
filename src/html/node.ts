@@ -682,12 +682,14 @@ import {
   fadeRun,
   inlineDecoration,
   isButton,
+  blockIndents,
   lineHeightOf,
   runFor,
   fontOf,
   strutOf,
   TURNS_RTL,
   uncutLine,
+  noteCutScroll,
   caretBlocks,
 } from './layout/inline.js';
 import type { DocumentRun, FontsLike } from './layout/inline.js';
@@ -8413,12 +8415,21 @@ export class HtmlViewNode extends Node {
     const viewport = this._viewportHeight();
     const viewportMoved =
       viewport !== this._laidOutUnder && this._readsViewportHeight();
+    // Laid out at this width as a question, before the element had it: a
+    // frame under half as wide as it was (WPT's
+    // vertical-rl-viewport-size-change-000). What keeps the pane where it is
+    // in the document passes a question over, so it is laid out as drawn
+    const answered =
+      this._questioned &&
+      this._laidOutWidth === target &&
+      target === Math.max(1, Math.floor(this.abs.width));
     // the sizes other widths came to were read from what just changed
     if (this._stale !== Stale.Nothing || viewportMoved) this._sizes.clear();
     if (
       this._stale === Stale.Nothing &&
       this._laidOutWidth === target &&
-      !viewportMoved
+      !viewportMoved &&
+      !answered
     ) {
       // a document no layout of which reads the viewport's height is not
       // laid out again as it grows taller, and a custom highlight's style,
@@ -8963,7 +8974,8 @@ export class HtmlViewNode extends Node {
         !!this._tree &&
         (this._laidOutWidth !== target ||
           viewportMoved ||
-          this._stale >= Stale.Layout);
+          this._stale >= Stale.Layout ||
+          answered);
       // A read that asks only what is styled and built — whether an element
       // is being rendered, for a `focus()` — leaves the layout owed, as a
       // browser updates its style and layout tree for one and lays out
@@ -12235,7 +12247,11 @@ export class HtmlViewNode extends Node {
     this._originX = origin;
     const pane = this._pane();
     if (!pane) return;
-    const from = pane.scrollX - was;
+    // from where it is about to be, where a layout before this one of the
+    // same pass moved the origin and the pane has yet to follow
+    const held = this.heldScrollX() === null ? null : this._heldScrollX;
+    const at = held === null ? pane.scrollX : held * (pane.scale || 1);
+    const from = at - was;
     this._heldScrollX = (from + origin) / (pane.scale || 1);
     this._heldFrom = pane.scrollX;
     this.invalidate(false, this, 'scroll');
@@ -13879,14 +13895,18 @@ export class HtmlViewNode extends Node {
       const right = block.x + block.width - block.borderRight - block.padRight;
       const align = bs.textAlign;
       const rtl = bs.direction === 'rtl';
+      // past the first line's indent, which text put there starts after
+      // (WPT's text-indent-caret-001)
+      const { first } = blockIndents(block, block.contentWidth);
+      const indent = rtl ? -first : first;
       const x =
         align === 'center'
-          ? (left + right) / 2
+          ? (left + right + indent) / 2
           : align === 'right' ||
               (align === 'end' && !rtl) ||
               ((align === 'start' || align === 'justify') && rtl)
-            ? right
-            : left;
+            ? right + (rtl ? indent : 0)
+            : left + (rtl ? 0 : indent);
       // at the right edge, inside it, as Blink keeps an empty block's
       // caret within its content box (WPT's
       // css-ui/caret-shape-underscore-empty-001, `direction: rtl`)
@@ -26651,6 +26671,9 @@ export class HtmlViewNode extends Node {
     element: Element,
     pseudo: string,
     name: string,
+    /** Its `animation-timing-function` as last read, for one no style of
+     *  the tree's says it of: taken away, or skipped. */
+    lastEasing = 'ease',
   ):
     | {
         offset: number | { rangeName: string; pct: number };
@@ -26677,7 +26700,7 @@ export class HtmlViewNode extends Node {
       place,
       progress,
       easing: animationEasing,
-    } = this._timelineOffsetsOf(element, pseudo, name);
+    } = this._timelineOffsetsOf(element, pseudo, name, lastEasing);
     const frames: Frame[] = [];
     const placed: Frame[] = [];
     // placed in the iteration: not nowhere (null), nor unresolved (NaN)
@@ -26851,13 +26874,14 @@ export class HtmlViewNode extends Node {
     element: Element,
     pseudo: string,
     name: string,
+    lastEasing: string,
   ): {
     place: ((range: { name: string; pct: number }) => number) | null;
     /** Whether its timeline is progress-based, active or not. */
     progress: boolean;
     easing: string;
   } {
-    const none = { place: null, progress: false, easing: 'ease' };
+    const none = { place: null, progress: false, easing: lastEasing };
     const tree = this._tree;
     if (!tree) return none;
     const a = this._timeline
@@ -27306,6 +27330,15 @@ export class HtmlViewNode extends Node {
     if (!tree) return [];
     const order = new Map<object, number>();
     for (const el of tree.styles.keys()) order.set(el, order.size);
+    // what `content-visibility` skips has no style of the tree's, and its
+    // transitions go on (CSS Containment 2, 4.1): after what skips it
+    const placeOf = (el: Element): number | undefined => {
+      const at = order.get(el);
+      if (at !== undefined || !inSkipped(tree, el)) return at;
+      let up = flatParentOf(el);
+      while (up && !order.has(up)) up = flatParentOf(up as Element);
+      return up ? order.get(up)! + 0.5 : undefined;
+    };
     const PSEUDO_ORDER = ['', 'marker', 'before', 'backdrop', 'after'];
     const within = (el: Element): boolean => {
       if (!element || el === element) return true;
@@ -27322,13 +27355,13 @@ export class HtmlViewNode extends Node {
       .cssTransitions()
       .filter(
         (t) =>
-          order.has(t.el) &&
+          placeOf(t.el as Element) !== undefined &&
           PSEUDO_ORDER.includes(t.pseudo) &&
           within(t.el as Element),
       )
       .sort(
         (x, y) =>
-          order.get(x.el)! - order.get(y.el)! ||
+          placeOf(x.el as Element)! - placeOf(y.el as Element)! ||
           PSEUDO_ORDER.indexOf(x.pseudo) - PSEUDO_ORDER.indexOf(y.pseudo) ||
           x.run.generation - y.run.generation ||
           (x.run.property < y.run.property ? -1 : 1),
@@ -27407,6 +27440,14 @@ export class HtmlViewNode extends Node {
       x: (this.heldScrollX() ?? pane.scrollX) / s,
       y: (this._heldDown() ?? pane.scrollY) / s,
     };
+  }
+
+  /** Where the viewport's scroll origin is, in CSS pixels from the left and
+   *  the top of what the pane scrolls: what a page counts its scroll from
+   *  (`scrollOriginX`). */
+  scrollOrigin(): { x: number; y: number } {
+    const s = this._scale;
+    return { x: this._originX / s, y: this._originY / s };
   }
 
   /**
@@ -28885,6 +28926,11 @@ export class HtmlViewNode extends Node {
     if (offset.x || offset.y) this._scrollOffsets.set(el, offset);
     else this._scrollOffsets.delete(el);
     if (to.x === was.x && to.y === was.y) return offset;
+    // a line `text-overflow` cut ends where what is shown ends now
+    if (noteCutScroll(box, to.x - was.originX, to.y - was.originY)) {
+      forgetSizesIn(box, new Set());
+      this._invalidate(Stale.Layout);
+    }
     // what a layout that stopped set aside in a scroll container may be
     // what it is scrolled to now: the document is laid out whole
     if (this._partial) this._invalidate(Stale.Layout);

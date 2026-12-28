@@ -275,6 +275,84 @@ for (const by of ['itself', 'the page']) {
   });
 }
 
+for (const origin of ['https://example.test', 'https://other.test']) {
+  test(`a step back takes a frame in a frame of ${origin} back to the blank the page sent it to, with the state and the origin it had`, async () => {
+    // WPT's about-blank-iframe-navigated-by-ancestor, "again after
+    // traversal", and about-blank-history-state-after-traversal: the page's
+    // history counted the step and knew no frame it was of
+    const pages: Record<string, string> = {
+      'middle.html':
+        '<!doctype html><body><script>' +
+        'var f = document.createElement("iframe"); f.src = "plain.html?first";' +
+        'f.onload = function () { parent.postMessage("load", "*"); };' +
+        'onmessage = function (e) { var x; try { x = String(eval(e.data)); } catch (y) { x = y.name; }' +
+        '  parent.postMessage("did " + x, "*"); };' +
+        'document.body.append(f);</script>',
+      'plain.html': '<!doctype html><p>plain',
+    };
+    const logs: string[] = [];
+    await renderX11(
+      React.createElement(Html, {
+        source:
+          '<!doctype html><html><body><script>' +
+          'var wait = [], got = [];' +
+          'onmessage = function (e) { got.push(e.data); wait.splice(0).forEach(function (r) { r(); }); };' +
+          'async function heard(what) { for (;;) { var i = got.findIndex(function (g) { return g.startsWith(what); });' +
+          '  if (i >= 0) return got.splice(i, 1)[0]; await new Promise(function (r) { wait.push(r); }); } }' +
+          'async function middle(code) { frames[0].postMessage(code, "*"); return (await heard("did ")).slice(4); }' +
+          'function reach(read) { try { return read(frames[0][0]); } catch (x) { return x.name; } }' +
+          '(async function () {' +
+          '  var m = document.createElement("iframe"); m.src = "' +
+          origin +
+          '/middle.html"; document.body.append(m);' +
+          '  await heard("load"); await new Promise(function (r) { setTimeout(r, 50); });' +
+          '  frames[0][0].location.href = "about:blank"; await heard("load");' +
+          '  console.log("blank " + reach(function (w) { return w.document.URL; }) + " " + history.length);' +
+          '  reach(function (w) { w.history.pushState({ s: "kept" }, ""); });' +
+          // of a realm this one is not linked to, told a task later
+          '  while (history.length < 3) await new Promise(function (r) { setTimeout(r, 0); });' +
+          '  console.log("pushed " + history.length);' +
+          '  await middle("frames[0].location.href = location.origin + \'/plain.html?next\'"); await heard("load");' +
+          '  console.log("next " + await middle("frames[0].location.search") + " " + history.length);' +
+          '  history.back(); await heard("load");' +
+          '  console.log("back " + reach(function (w) { return w.document.URL + " " + w.history.state.s; }) + " " +' +
+          '    await middle("frames[0].history.state") + " " + history.length);' +
+          '  history.forward(); await heard("load");' +
+          '  console.log("forward " + await middle("frames[0].location.search"));' +
+          '})();' +
+          '</script></body></html>',
+        partial: false,
+        baseUrl: 'https://example.test/page.html',
+        scripts: {
+          log: (level: string, text: string) =>
+            void (level === 'log' && logs.push(text)),
+          fetch: async (request: FetchRequest): Promise<FetchResponse> => ({
+            url: request.url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [['content-type', 'text/html']],
+            body:
+              pages[request.url.split('/').pop()!.replace(/\?.*/, '')] ?? '',
+          }),
+        },
+      }),
+      { backend: 'mock' },
+    );
+    const end = Date.now() + 5000;
+    while (logs.length < 5 && Date.now() < end) {
+      await act(() => new Promise((r) => setTimeout(r, 10)));
+    }
+    assert.deepEqual(logs, [
+      'blank about:blank 2',
+      'pushed 3',
+      'next ?next 4',
+      `back about:blank kept ${origin.includes('other') ? 'SecurityError' : '[object Object]'} 4`,
+      'forward ?next',
+    ]);
+  });
+}
+
 for (const [name, origin] of [
   ['its own origin', 'https://example.test'],
   ['its site', 'https://sub.example.test'],

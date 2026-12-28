@@ -28101,6 +28101,20 @@ for (const scale of [1, 2]) {
         drawn.left >= at - 1 && drawn.right <= at + 2 * scale,
         `inside the padding, at ${at}: ${drawn.left}..${drawn.right}`,
       );
+      // and past an indent, which what is typed there starts after (WPT's
+      // text-indent-caret-001)
+      doc.run('ed.style.textIndent = "50px"');
+      await settle();
+      const indented = await pixelsOfColour(doc, region, [0, 0, 255]);
+      assert.ok(
+        Math.abs(indented.left - drawn.left - 50 * scale) <= 1,
+        `indented: ${drawn.left} to ${indented.left}`,
+      );
+      // but by one that hangs, which the first line is out of
+      doc.run('ed.style.textIndent = "50px hanging"');
+      await settle();
+      const hung = await pixelsOfColour(doc, region, [0, 0, 255]);
+      assert.equal(hung.left, drawn.left);
     },
   );
 }
@@ -39580,4 +39594,97 @@ test('a dialog form closes with its submitter’s optional value: none without a
   );
   const text = await settled(doc, 'out', (t) => t !== '');
   assert.equal(text, 'false:initial|sushi|false:[]|0,0');
+});
+
+test("a document's URL is rewritten to one of its scheme, credentials, host and port, and to another path only over HTTP", async () => {
+  // HTML 7.4.4, "can have its URL rewritten" (WPT's
+  // history_pushstate_url_rewriting)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="one.html"></iframe><iframe id="b"></iframe><script>' +
+      'onload = function () {' +
+      '  var r = [];' +
+      '  function to(id, url) {' +
+      '    try { document.getElementById(id).contentWindow.history.pushState(null, "", url); r.push("yes"); }' +
+      '    catch (x) { r.push(x.name); }' +
+      '  }' +
+      '  var at = new URL("one.html", location.href);' +
+      '  to("f", "/two?x"); at.username = "me"; to("f", at.href);' +
+      '  to("f", URL.createObjectURL(new Blob(["x"])));' +
+      '  to("b", "about:blank#x"); to("b", "about:blank?x");' +
+      '  document.getElementById("out").textContent = r.join(" ");' +
+      '};</script>',
+    { 'one.html': '<!doctype html>one' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'yes SecurityError SecurityError yes SecurityError',
+    logs.join('\n'),
+  );
+});
+
+test('a beforeunload handler that answers false cancels no event a page made of that name', async () => {
+  // HTML 8.1.8.1: its return type is a string (WPT's beforeunload-canceling)
+  const doc = await hosted(
+    '<!doctype html><p id="out"></p><script>' +
+      'onbeforeunload = onpagehide = function () { return false; };' +
+      'document.getElementById("out").textContent = ["beforeunload", "pagehide"].map(function (type) {' +
+      '  var e = new CustomEvent(type, { cancelable: true }); dispatchEvent(e); return e.defaultPrevented; }).join(" ");' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'false true');
+});
+
+test("a frame with nothing of the page's origin above it but the page navigates no document between them, and one the page's origin is in does", async () => {
+  // as Chromium, Gecko and WebKit refuse (WPT's
+  // child-navigates-parent-cross-origin)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>var r = [];' +
+      'onmessage = function (e) { r.push(e.data); if (r.length === 2) document.getElementById("out").textContent = r.sort().join("|"); };' +
+      '["https://other.test/up.html?other", "https://example.test/up.html?own"].forEach(function (src) {' +
+      '  var mid = document.createElement("iframe"); document.body.append(mid);' +
+      '  var f = mid.contentDocument.createElement("iframe"); f.src = src;' +
+      '  mid.contentDocument.body.append(f); });' +
+      '</script>',
+    {
+      'up.html':
+        '<!doctype html><script>var said; try { parent.location = "about:blank#x"; said = "went"; } catch (x) { said = x.name; }' +
+        'top.postMessage(location.search + " " + said, "*");</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    '?other SecurityError|?own went',
+    logs.join('\n'),
+  );
+});
+
+test('a frame of the page starts a worker from a blob URL the page made', async () => {
+  // File API 8.3: the blob URL store is the agent's (WPT's COEP
+  // dedicated-worker and shared-workers)
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><iframe id="f" src="own.html"></iframe><script>' +
+      'onload = function () {' +
+      '  var url = URL.createObjectURL(new Blob(["postMessage(self.origin)"], { type: "text/javascript" }));' +
+      '  var w = new (document.getElementById("f").contentWindow.Worker)(url);' +
+      '  var out = document.getElementById("out");' +
+      '  w.onmessage = function (e) { out.textContent = e.data; };' +
+      '  w.onerror = function () { out.textContent = "error"; };' +
+      '};</script>',
+    { 'own.html': '<!doctype html><script>var a = 1;</script>' },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      10000,
+    ),
+    'https://example.test',
+    logs.join('\n'),
+  );
 });

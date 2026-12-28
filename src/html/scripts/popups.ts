@@ -195,6 +195,11 @@ export interface WindowOps {
    *  Who it is from is the host's to say, and it goes only where the origin
    *  it is meant for is that realm's. */
   post(name: number, text: string, targetOrigin: string): void;
+  /** Who a message this realm's window posts to a realm of its origin-domain,
+   *  by what it calls that one, is from (HTML 9.3.3, the incumbent settings
+   *  object), where that is another realm's code: the origin, and what the
+   *  receiver calls it. Null for this realm's own. */
+  postsAs(name: number): { origin: string; from: number } | null;
   /** A port's message to another realm. */
   wire(name: number, text: string): void;
   /**
@@ -1462,6 +1467,12 @@ export function windowOps(
         from,
         by.host.opaqueKey ?? '',
       ]);
+    },
+    postsAs(name) {
+      const there = incumbentRunner(runner);
+      const to = there && realmAt(name);
+      const from = to && nameFor(to.runner, there);
+      return from === null ? null : { origin: there!.host.origin, from };
     },
     wire(name, text) {
       const to = realmAt(name);

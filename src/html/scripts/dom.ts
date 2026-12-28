@@ -3044,7 +3044,14 @@ export function installDom(
               event._returnValue = String(result);
             }
           }
-        } else if (result === false) event.preventDefault();
+        } else if (
+          // a `beforeunload` handler answers a string or null, whatever the
+          // event is: `false` is "false" (HTML 8.1.8.1)
+          result === false &&
+          event._type !== 'beforeunload'
+        ) {
+          event.preventDefault();
+        }
       }
     } catch (error) {
       event._threw = true;
@@ -7151,7 +7158,13 @@ export function installDom(
     const target = effect._target;
     if (!(target instanceof Element)) return [];
     const raw = str(
-      call('cssKeyframes', target._id, effect._css.pseudo, effect._css.name),
+      call(
+        'cssKeyframes',
+        target._id,
+        effect._css.pseudo,
+        effect._css.name,
+        effect._css.easing,
+      ),
     );
     if (!raw) return [];
     return (JSON.parse(raw) as Any[]).map((frame) => {
@@ -7359,7 +7372,7 @@ export function installDom(
     }
     /** The CSS animation it is of, where it is one's: its name and its
      *  pseudo-element's key, by which the host answers its keyframes. */
-    _css: { name: string; pseudo: string } | null = null;
+    _css: { name: string; pseudo: string; easing?: string } | null = null;
     /** Whether a page set its keyframes (`setKeyframes()`), which stand
      *  over a CSS animation's `@keyframes` from then on. */
     _ownFrames = false;
@@ -10324,6 +10337,19 @@ export function installDom(
     /** Whether the page replaced its timeline, which the cascade's run
      *  cannot follow, so neither does it the cascade. */
     _detached = false;
+    /** Whether the cascade runs it no more, its style having taken it away:
+     *  an animation as a script's own from then on, which the page may play
+     *  again (CSS Animations 2, 4.1, one with no owning element). */
+    _disowned = false;
+    /** Its keyframes its own as it is first played with none of the
+     *  cascade's run left to draw them. */
+    _keepFrames(): void {
+      const effect = this._made;
+      if (!effect?._css) return;
+      const frames = effect._ownFrames ? null : effect.getKeyframes();
+      effect._css = null;
+      if (frames) effect.setKeyframes(frames);
+    }
     /** The element and the pseudo-element whose style runs it, and the
      *  effect it was made with, whose timing is the style's: a page may
      *  give it another effect, or another's. */
@@ -10533,6 +10559,12 @@ export function installDom(
       followStyle(this);
       return super.ready;
     }
+    override get finished(): Any {
+      // one its style took away is cancelled before the page takes hold of
+      // it, and not as it is played again
+      followStyle(this);
+      return super.finished;
+    }
     override _rangeSet(end: boolean): void {
       // what the cascade reports of its range next is the page's own, which
       // it is aligned to already (`refreshCss`)
@@ -10603,6 +10635,11 @@ export function installDom(
      *  and the events it tells follow it. It is in no list of a script's
      *  animations: `getAnimations()` finds it through the cascade. */
     override _changed(): void {
+      if (this._disowned) {
+        this._keepFrames();
+        super._changed();
+        return;
+      }
       this._reschedule();
       this._tellEffect();
       this._report();
@@ -10690,7 +10727,11 @@ export function installDom(
     // `finished` settles at its end, by the timer every animation keeps —
     // but for an effect of another element the page gave it, which is drawn
     // there as any effect of a script's is
-    override _report(): void {
+    override _report(committing = false): void {
+      if (this._disowned) {
+        super._report(committing);
+        return;
+      }
       const effect = this._effect;
       if (this._made && effect?.target && !this._ownTarget(effect)) {
         super._report();
@@ -10701,7 +10742,9 @@ export function installDom(
       this._toldTo = null;
       this._told = '';
     }
-    override _watch(): void {}
+    override _watch(): void {
+      if (this._disowned) super._watch();
+    }
   }
   /** What of an effect's timing a page's `updateTiming()` may set over a
    *  CSS animation's longhands (`CSSAnimation._timingSet`). */
@@ -10813,7 +10856,8 @@ export function installDom(
    *  again as the cascade has them, and a start time its range aligns
    *  aligned again (`CSSAnimation.startTime`). */
   const refreshCss = (a: Any): void => {
-    if (!a._effect || a._following || a._detached || !a._finite()) return;
+    if (!a._effect || a._following || a._detached || a._disowned) return;
+    if (!a._finite()) return;
     const was = a._cssSeen;
     refreshCssTiming(a._effect);
     // where a style moved what it is aligned to: aligned again, and its
@@ -10849,6 +10893,9 @@ export function installDom(
    *  object did itself. */
   const SAME_START_MS = 50;
   const applyCssInfo = (a: Any, info: Any): void => {
+    // its timing function, which its frames have still once its style is
+    // gone (`cssKeyframes`)
+    if (a._made?._css) a._made._css.easing = info.easing;
     // an effect the page gave it has a timing of its own
     if (a._effect === a._made) {
       a._effect._timing = cssTimingOf(info, a._effect);
@@ -10998,7 +11045,7 @@ export function installDom(
    */
   const followStyle = (a: Any): void => {
     const target = a._on;
-    if (!target?._id || a._following || a._detached) return;
+    if (!target?._id || a._following || a._detached || a._disowned) return;
     // once for as long as nothing has changed since: the methods ask their
     // own play state as they go
     if (a._followedAt === opEpoch && a._followedIn === taskEpoch) return;
@@ -11016,6 +11063,12 @@ export function installDom(
           } finally {
             a._quiet = false;
           }
+        }
+        a._disowned = true;
+        // no animation of a rule's, which a subtree that is skipped holds
+        // back (`skippedNow`)
+        if (cssAnimationObjects.get(a._key) === a) {
+          cssAnimationObjects.delete(a._key);
         }
         return;
       }
@@ -15464,7 +15517,7 @@ export function installDom(
         call(
           'viewScrollTo',
           this.ownerDocument._id,
-          `${ok(x) ? x : v.scrollX},${ok(y) ? y : v.scrollY},${relative === 'step' ? 2 : relative ? 1 : 0}`,
+          `${ok(x) ? x : pageScrollX(v)},${ok(y) ? y : pageScrollY(v)},${relative === 'step' ? 2 : relative ? 1 : 0}`,
         );
         return;
       }
@@ -15866,8 +15919,8 @@ export function installDom(
       if (!moves.includes('y')) byY = 0;
       if (quiet && !byX && !byY) return onward(v.scrollX, v.scrollY);
       const page = own.documentElement;
-      const pageX = own === document ? pageScrollX(v) : v.scrollX;
-      const pageY = own === document ? pageScrollY(v) : v.scrollY;
+      const pageX = pageScrollX(v);
+      const pageY = pageScrollY(v);
       if (page && scrollsSmoothly(page, behavior) && (byX || byY)) {
         page._scrollTo(pageX + byX, pageY + byY, false, behavior);
         // lined up where the glide is going
@@ -15878,7 +15931,7 @@ export function installDom(
         call(
           'viewScrollTo',
           own._id,
-          `${v.scrollX + byX},${v.scrollY + byY},0`,
+          `${pageX + byX},${pageY + byY},0`,
           undefined,
           lined,
         );
@@ -21797,7 +21850,7 @@ export function installDom(
           const now = frameDocumentOf(frame);
           if (!now) return [0, 0];
           const v = frameViewport(now);
-          return [v.scrollX, v.scrollY];
+          return [pageScrollX(v), pageScrollY(v)];
         },
         scrollTo: (x, y) => {
           const now = frameDocumentOf(frame);
@@ -21821,6 +21874,7 @@ export function installDom(
         ran: () => void call('javascriptRan', frame._id),
       });
       slot.session = made.session;
+      sessionFrames.set(made.session, frame);
       // the first document of this origin's after one of another's, which
       // this realm sent there: a replace or a push from no entry it can see
       const arrival = frameArrivals.get(frame);
@@ -21861,7 +21915,7 @@ export function installDom(
           ? unseen[unseen.length - 1]
           : childStartStep(frame);
       } else if (arrival === 'push' || (!arrival && unseen?.length)) {
-        jointPush(null, first, true);
+        jointPush(null, first, true, frame);
       } else {
         first.step = unseen?.length
           ? unseen[unseen.length - 1]
@@ -22148,7 +22202,8 @@ export function installDom(
             from: null,
           };
           made.session.activation = null;
-          if (sent === 'push') jointPush(null, made.session.entries[0], true);
+          if (sent === 'push')
+            jointPush(null, made.session.entries[0], true, frame);
           else {
             made.session.entries[0].step = initialStep ?? childStartStep(frame);
           }
@@ -22238,7 +22293,7 @@ export function installDom(
             made.session.activation = null;
             // the step after the current one, which clears what the tree
             // had past it
-            jointPush(made.session, entry, true);
+            jointPush(made.session, entry, true, frame);
           } else if (pending === 'replace') {
             if (from) from.scroll = made.session.ctx.scroll();
             // a replace across documents is still another document's entry
@@ -22512,10 +22567,10 @@ export function installDom(
       innerHeight: () => size()[1],
       outerWidth: () => size()[0],
       outerHeight: () => size()[1],
-      scrollX: () => frameViewport(current).scrollX,
-      scrollY: () => frameViewport(current).scrollY,
-      pageXOffset: () => frameViewport(current).scrollX,
-      pageYOffset: () => frameViewport(current).scrollY,
+      scrollX: () => pageScrollX(frameViewport(current)),
+      scrollY: () => pageScrollY(frameViewport(current)),
+      pageXOffset: () => pageScrollX(frameViewport(current)),
+      pageYOffset: () => pageScrollY(frameViewport(current)),
       devicePixelRatio: () => dprOf(view),
       visualViewport: () => visualOf(view),
       // a frame's document is told nothing of the display's segments
@@ -22554,7 +22609,8 @@ export function installDom(
     // `scrollBy` ask (CSSOM View 4): an axis left out stays where it is
     const scroller = (relative: boolean) =>
       function (a?: Any, b?: Any): void {
-        const at = frameViewport(current);
+        const v = frameViewport(current);
+        const at = { scrollX: pageScrollX(v), scrollY: pageScrollY(v) };
         const given =
           a && typeof a === 'object'
             ? { x: a.left, y: a.top }
@@ -22998,12 +23054,17 @@ export function installDom(
       const streamWires = streamOuts.map((out) =>
         out.ports.map(() => `${WIRE_REALM}.${++wireSeq}`),
       );
+      // from the realm whose code posts it, where that reached this window
+      // for the one it posts to (`parent.opener.postMessage()`)
+      const as = call('postsAs', name);
+      const [by, at] =
+        typeof as === 'string' ? as.split(' ') : [undefined, undefined];
       try {
         global.__message(
           message,
           // the document's, which an `about:blank` window's address and a
           // sandbox's do not say
-          documentOrigin(),
+          at ?? documentOrigin(),
           from,
           moving,
           named,
@@ -23025,6 +23086,7 @@ export function installDom(
               return null;
             }
           },
+          by,
         );
       } catch (error) {
         for (const out of outs) out.abort();
@@ -23203,8 +23265,7 @@ export function installDom(
       // may be one of its own frames' windows, by index or by name (HTML
       // 7.2.3.3 and 7.2.3.4)
       seen: (key, value, win) =>
-        value === win &&
-        (key === 'self' || key === 'window' || key === 'frames')
+        value === win && SELF_REFERENCES.has(key)
           ? proxy
           : key === 'location' && value && linkedFrames.get(frame._id) === win
             ? linkedLocationOf(frame, win, value)
@@ -23288,6 +23349,13 @@ export function installDom(
         held(t, key) ? false : traps.deleteProperty!(t, key),
     };
   };
+  /** What a window calls itself: a proxy of it answers itself for each. */
+  const SELF_REFERENCES = new Set<Any>([
+    'self',
+    'window',
+    'frames',
+    'globalThis',
+  ]);
   /**
    * A WindowProxy (HTML 7.2.3): the window `current` answers, where one of
    * this origin's is there, and else what `across` says may be reached across
@@ -38872,7 +38940,22 @@ export function installDom(
         const n = Math.trunc(Number(v ?? 0));
         return Number.isFinite(n) ? n : 0;
       };
-      const at = caretPointIn(this, long(x), long(y), true);
+      let at = caretPointIn(this, long(x), long(y), true);
+      // in the viewport of a document that draws nothing there, its root's
+      // start (WPT's content-visibility-080, a root whose contents are
+      // hidden)
+      const root = this.documentElement;
+      if (
+        !at &&
+        this === document &&
+        root &&
+        long(x) >= 0 &&
+        long(y) >= 0 &&
+        long(x) < G.innerWidth &&
+        long(y) < G.innerHeight
+      ) {
+        at = [root, 0];
+      }
       if (!at) return null;
       const range = this.createRange();
       range.setStart(at[0], at[1]);
@@ -43741,7 +43824,9 @@ export function installDom(
     const [width, height] = String(call('frameSize', doc._id))
       .split(' ')
       .map(Number);
-    const [scrollX, scrollY] = String(call('viewScroll', doc._id))
+    const [scrollX, scrollY, originX, originY] = String(
+      call('viewScroll', doc._id),
+    )
       .split(',')
       .map(Number);
     return {
@@ -43749,8 +43834,8 @@ export function installDom(
       height: height || 0,
       scrollX: scrollX || 0,
       scrollY: scrollY || 0,
-      originX: 0,
-      originY: 0,
+      originX: originX || 0,
+      originY: originY || 0,
     };
   };
   /** The viewport a mouse's event at `target` is told in: its document's,
@@ -53254,13 +53339,13 @@ export function installDom(
    *  name: what a worker is started from where a library bundles one, as
    *  Parcel does, and what `fetch` reads. */
   const blobUrls = new Map<string, Any>();
-  /** A blob URL this realm made, or, in a worker's realm, one its page made
-   *  (File API 8.3: the store is the agent's, and a worker's page is of its
-   *  origin), asked of the page process (`ownerBlob`), which answers for the
+  /** A blob URL this realm made, or another realm of its origin and its page
+   *  did (File API 8.3: the store is the agent's), asked of the host
+   *  (`ownerBlob`): a worker's of its page process, which answers for the
    *  worker's own origin alone. Undefined for none, or one revoked. */
   const blobAt = (url: string): Any => {
     const own = blobUrls.get(url);
-    if (own || !workerLocation) return own;
+    if (own) return own;
     const got = call('ownerBlob', url);
     if (typeof got !== 'string') return undefined;
     const cut = got.indexOf('\u0000');
@@ -62161,10 +62246,14 @@ export function installDom(
   let comingTask = -1;
   const stepsComing = (): number =>
     comingTask === taskEpoch ? comingSteps : 0;
+  /** The frame each session of a frame's that this realm keeps is of. */
+  const sessionFrames = new WeakMap<object, Any>();
   const jointPush = (
     s: Session | null,
     entry: SessionEntry | null,
     later = false,
+    /** The frame it is a push of, to another document. */
+    of: Any = null,
   ): (() => void) => {
     // a frame's realm keeps none: a push of its own document's is a step of
     // its traversable's, which the realm above it counts as this frame's
@@ -62175,6 +62264,13 @@ export function installDom(
         // once, as the page reads `history.length` straight after
         parentLink?.global?.__frameStepComing?.();
         call('frameStepped', 'state', entry.url);
+      }
+      // or of a frame's in this document, which that history steps too
+      // (`nestedSteps`)
+      const frame = of ?? (s && sessionFrames.get(s));
+      if (frame && entry) {
+        parentLink?.global?.__frameStepComing?.();
+        call('nestedStep', frame._id, entry.url, !of);
       }
       return () => {};
     }
@@ -62258,8 +62354,9 @@ export function installDom(
     return at < 0 ? '' : url.slice(at);
   };
   /** Whether the document's URL may become `to` without a navigation
-   *  (HTML 7.4.4, "can have its URL rewritten"): the same origin, and for
-   *  a URL with no origin the same but for its query and fragment. */
+   *  (HTML 7.4.4, "can have its URL rewritten"): one of the same scheme,
+   *  credentials, host and port, and but for HTTP(S) of the same path, and
+   *  but for a `file:` of the same query too. */
   const rewritable = (from: string, to: string): boolean => {
     let a: Any;
     let b: Any;
@@ -62269,9 +62366,14 @@ export function installDom(
     } catch {
       return false;
     }
-    if (a.origin !== b.origin) return false;
-    if (a.origin !== 'null') return true;
-    return from.split(/[?#]/)[0] === to.split(/[?#]/)[0];
+    for (const part of ['protocol', 'username', 'password', 'host']) {
+      if (a[part] !== b[part]) return false;
+    }
+    if (/^https?:$/.test(b.protocol)) return true;
+    return (
+      a.pathname === b.pathname &&
+      (b.protocol === 'file:' || a.search === b.search)
+    );
   };
 
   /** What a navigation API method is refused with where its document is
@@ -63436,13 +63538,15 @@ export function installDom(
     return entry.read.value;
   };
   /** Where a navigation goes: replaced where it is to the URL the document
-   *  is at (HTML 7.4.2.2, "auto"). */
+   *  is at (HTML 7.4.2.2, "auto"), and from the initial `about:blank`. */
   const pushOrReplace = (
     s: Session,
     url: string,
     replace: boolean,
   ): 'push' | 'replace' =>
-    replace || url === currentOf(s).url ? 'replace' : 'push';
+    replace || url === currentOf(s).url || s.ctx.initial?.()
+      ? 'replace'
+      : 'push';
 
   /**
    * HTML, "parse a refresh directive": the seconds before it, and
@@ -63711,6 +63815,15 @@ export function installDom(
       return 'same';
     }
     const from = currentOf(s).url;
+    // a fragment of a `srcdoc` document, whose realm has it at its parent's
+    // address (`shownLocation`)
+    if (
+      s === pageSession.session &&
+      /^about:srcdoc#/i.test(url) &&
+      String(call('shownLocation')).startsWith('about:srcdoc')
+    ) {
+      url = from.replace(/#.*$/, '') + url.slice('about:srcdoc'.length);
+    }
     // a GET form's submission has no body, and to the document's URL but for
     // a fragment is a fragment navigation as a link's is (HTML 7.4.2.2,
     // "navigate": no document resource); a POST is another document
@@ -64604,6 +64717,10 @@ export function installDom(
     let skipBelow = Number.POSITIVE_INFINITY;
     const frames: Any[] = [];
     const apartSteps: [Any, SessionEntry][] = [];
+    // the steps it takes that are frames' further down, by the frame here
+    // they are in
+    const nested = new Map<Any, number[]>();
+    const back = step < jointStep;
     for (const { s, depth, frame, doc } of jointTree()) {
       if (depth > skipBelow) continue;
       skipBelow = Number.POSITIVE_INFINITY;
@@ -64616,8 +64733,17 @@ export function installDom(
           let to: SessionEntry | null = null;
           let now: SessionEntry | null = null;
           for (const e of kept) {
-            if ((e.step ?? 0) <= step) to = e;
-            if ((e.step ?? 0) <= jointStep) now = e;
+            const at = e.step ?? 0;
+            if (e.nested) {
+              if (
+                at > Math.min(step, jointStep) &&
+                at <= Math.max(step, jointStep)
+              )
+                nested.set(frame, [...(nested.get(frame) ?? []), at]);
+              continue;
+            }
+            if (at <= step) to = e;
+            if (at <= jointStep) now = e;
           }
           if (to && (to !== now || frame === askedBy) && to.url) {
             apartSteps.push([frame, to]);
@@ -64660,10 +64786,16 @@ export function installDom(
       // is of another
       const went = call('frameStep', frame._id, fromLast(frame, to));
       if (went === 'same') continue;
+      nested.delete(frame);
       apartTraversals.set(frame, to);
       if (went !== 'other') {
         call('frameNavigate', frame._id, to.url, '', 'traverse');
       }
+    }
+    // what a frame's document holds goes there itself, where that document
+    // stays (`_takeNested`)
+    for (const steps of nested.values()) {
+      call('nestedSteps', steps.join(' '), back);
     }
     return true;
   };
@@ -79417,6 +79549,9 @@ export function installDom(
         };
       }
       forgottenEntries.set(frame, left);
+    } else if (made && (made.slot?.pending ?? 'push') === 'push') {
+      // a push the history above is told of
+      call('nestedStep', frame._id, went);
     }
     frameWindows.delete(last.doc);
     frameSessions.delete(last.doc);
@@ -79444,6 +79579,8 @@ export function installDom(
     // where it was already and moved nothing
     if (jointOn && !last && frameArrivals.get(frame) === 'push') {
       frameGone(frame, str(went ?? ''), str(from ?? ''), false);
+    } else if (!jointOn && !last && frameArrivals.get(frame) === 'push') {
+      call('nestedStep', frame._id, str(went ?? ''));
     }
     frameArrivals.delete(frame);
     return true;
@@ -79527,7 +79664,31 @@ export function installDom(
       return true;
     }
     frameGone(frame, str(url), str(from), !!nested);
-    if (kind === 'away') selfArrivals.set(frame, 'push');
+    if (kind === 'away' && !nested) selfArrivals.set(frame, 'push');
+    return jointStep;
+  });
+  // a step of the history above takes a frame of this realm's to another
+  // document, so far among the entries its session here has, where it has it
+  entry('__frameTraversed', () => {
+    const [id, delta] = input();
+    const frame = wrap(id);
+    const made = frame && frameSessions.get(frameDocumentOf(frame));
+    if (made?.slot) {
+      const s: Session = made.session;
+      made.slot.pending = 'traverse';
+      made.slot.to = s.entries[s.index + Number(delta)];
+    }
+    return true;
+  });
+  // a step of the history above takes a frame of this realm's so far among
+  // the entries of the document it shows, whose session is this realm's
+  entry('__frameGo', () => {
+    const [id, delta] = input();
+    const frame = wrap(id);
+    const s: Session | undefined =
+      frame && frameSessions.get(frameDocumentOf(frame))?.session;
+    const target = s?.entries[s.index + Number(delta)];
+    if (s && target) queueTraversal(() => void stepNavigable(s, target, null));
     return true;
   });
   // A frame whose documents this realm ran goes on to one of its origin's
@@ -79975,10 +80136,7 @@ export function installDom(
       closed: () => false,
       // its window read back is this proxy, which is the window here
       seen: (key, value, win) =>
-        value === win &&
-        (key === 'self' || key === 'window' || key === 'frames')
-          ? proxy
-          : value,
+        value === win && SELF_REFERENCES.has(key) ? proxy : value,
       quiet: () => false,
       frames,
     });
@@ -80244,6 +80402,9 @@ export function installDom(
       streamKinds?: Any,
       streamWires?: Any,
       clonedOf?: Any,
+      /** What this realm calls the window it is from, where that is not
+       *  the one that hands it over. */
+      by?: Any,
     ) => {
       const across = realmAcross(Number(from));
       const seen = new Map<Any, Any>();
@@ -80305,7 +80466,12 @@ export function installDom(
         foreignCodecs = beforeCodecs;
         foreignCloned = beforeCloned;
       }
-      tellMessage(data, str(origin), from, ports);
+      tellMessage(
+        data,
+        str(origin),
+        by === undefined ? from : Number(by),
+        ports,
+      );
     },
     writable: false,
     configurable: false,
