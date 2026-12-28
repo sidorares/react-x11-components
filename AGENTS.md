@@ -9111,8 +9111,9 @@ closes a way out a DOM binding opens by accident:
   (`HtmlViewNode._documentOrigin`, from `HtmlViewProps.documentOrigin`;
   `DomHost.viewOriginOf`). What a view asks in the name of, holds `'self'` to
   and lets a page read goes by the origin of the document's address, of what
-  made an `about:blank`, or `null` for a sandbox and for one nobody said, and
-  `null` is no other's and no address's (`isOwnAddress`). `_urls.base` is
+  made an `about:blank`, or `null` for a sandbox, and `null` is no other's
+  and no address's (`isOwnAddress`). One nobody said is `''` (`NO_ADDRESS`),
+  whose own is only what stays relative. `_urls.base` is
   where URLs resolve and is a page's to set to any site: taken for the origin,
   a page asked for another site's image in that site's name and read it. So
   **anything new in the view that needs an origin asks `_documentOrigin()`**,
