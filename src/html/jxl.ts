@@ -6,9 +6,8 @@
 // the first time one arrives. Absent, a JPEG XL is an image no decoder here
 // reads, which is a failed one, as it is in a browser with no JPEG XL.
 //
-// jxl-oxide hands over a frame as a PNG it encodes (`encodeToPng`), with
-// its colours in sRGB where it is asked (`forceSrgb`), and that PNG goes on
-// to the ladder as any PNG does. An encode and a decode more than a frame's
+// jxl-oxide hands over a frame as a PNG it encodes (`encodeToPng`), which
+// is made pixels in `jxl-image.ts`. An encode and a decode more than a frame's
 // pixels would cost, and the one way out of the module that every runtime
 // it runs on agrees about.
 
@@ -23,9 +22,15 @@ interface JxlImageLike {
   render(keyframe?: number | null): JxlRenderLike;
   forceSrgb: boolean;
   readonly loaded: boolean;
+  readonly numLoadedKeyframes: number;
+  readonly numLoops: number | undefined;
   free(): void;
 }
 interface JxlRenderLike {
+  readonly durationNumerator: number;
+  readonly durationDenominator: number;
+  readonly iccProfile: Uint8Array;
+  free(): void;
   encodeToPng(): Uint8Array;
 }
 interface JxlModule {
@@ -99,9 +104,28 @@ export function loadJxl(): Promise<JxlModule | null> {
   return loading;
 }
 
-/** A JPEG XL's first frame as a PNG in sRGB; rejects where the decoder is
- *  not installed or the bytes are no image it reads. */
-export async function jxlToPng(bytes: Uint8Array): Promise<Uint8Array> {
+/** A frame as jxl-oxide draws it: a PNG, and the ICC profile its samples
+ *  are in where they are in no space with a name. */
+export interface JxlFrame {
+  png: Uint8Array;
+  icc: Uint8Array;
+}
+
+/** A JPEG XL opened. */
+export interface JxlFile {
+  /** How many frames it shows: 1 for a still image, or one cut short. */
+  frames: number;
+  /** How many times an animation plays, 0 for for ever. */
+  loops: number;
+  /** A frame's length as jxl-oxide says it (`jxlAnimation`). */
+  length(index: number): number;
+  frame(index: number): JxlFrame;
+  close(): void;
+}
+
+/** Open a JPEG XL; rejects where the decoder is not installed or the bytes
+ *  are no image it reads. */
+export async function openJxl(bytes: Uint8Array): Promise<JxlFile> {
   const jxl = await loadJxl();
   if (!jxl) throw new Error('no JPEG XL decoder (jxl-oxide-wasm) is installed');
   const image = new jxl.JxlImage();
@@ -109,9 +133,27 @@ export async function jxlToPng(bytes: Uint8Array): Promise<Uint8Array> {
     image.forceSrgb = true;
     image.feedBytes(bytes);
     if (!image.tryInit()) throw new Error('a JPEG XL cut short');
-    // the encode takes the frame, which is freed with it
-    return image.render(0).encodeToPng();
-  } finally {
+  } catch (error) {
     image.free();
+    throw error;
   }
+  return {
+    frames: Math.max(1, image.numLoadedKeyframes),
+    loops: image.numLoops ?? 1,
+    length(index) {
+      const drawn = image.render(index);
+      try {
+        return drawn.durationNumerator / drawn.durationDenominator;
+      } finally {
+        drawn.free();
+      }
+    },
+    frame(index) {
+      const drawn = image.render(index);
+      // before the encode, which takes the frame and frees it
+      const icc = drawn.iccProfile;
+      return { png: drawn.encodeToPng(), icc };
+    },
+    close: () => image.free(),
+  };
 }

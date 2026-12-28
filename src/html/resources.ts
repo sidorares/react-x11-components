@@ -29,7 +29,9 @@ import {
   webpAnimation,
 } from './animated.js';
 import { readApng } from './apng.js';
-import { isJxl, jxlToPng } from './jxl.js';
+import { isJxl } from './jxl.js';
+import { decodeJxl, jxlAnimation } from './jxl-image.js';
+import { readJxlHeader } from './jxl-header.js';
 import { readAnimatedWebP } from './webp.js';
 import {
   crcsMended,
@@ -38,7 +40,13 @@ import {
   keyMasked,
 } from './png-partial.js';
 import type { PartialInflate } from './png-partial.js';
-import { p3ToSrgb, pngColourSpace, pngProfile, toSrgb } from './png-colour.js';
+import {
+  p3ToSrgb,
+  pngColourSpace,
+  pngGamma,
+  pngProfile,
+  toSrgb,
+} from './png-colour.js';
 import { pngStills, webpStills } from './image-stills.js';
 import { jpegProfile, profileTransform } from './icc.js';
 import type { ColourTransform } from './icc.js';
@@ -1298,10 +1306,10 @@ const makeImage = (rgba: {
   new (ntk.Image as unknown as new (rgba: unknown) => ImageLike)(rgba);
 
 /**
- * A GIF of more than one frame, an animated WebP or an animated PNG, played
- * as `animated.ts` plays one; null for anything else, which `decodeImage`
- * reads. A WebP or a PNG is a promise, since its frames are decoded by
- * image-in-browser, which is loaded the first time one arrives — as core
+ * A GIF of more than one frame, an animated WebP, an animated PNG or an
+ * animated JPEG XL, played as `animated.ts` plays one; null for anything
+ * else, which `decodeImage` reads. All but the GIF are a promise, since
+ * their frames are decoded by image-in-browser, which is loaded the first time one arrives — as core
  * loads it for a still WebP, and for the same reason: evaluating it takes
  * some 140 ms that a document with none should not pay.
  */
@@ -1319,6 +1327,12 @@ function animatedImage(
     if (apng) {
       return pngStills().then(
         (decode) => new AnimatedImage(apngAnimation(apng, decode), makeImage),
+      );
+    }
+    if (isJxl(bytes)) {
+      if (!readJxlHeader(bytes)?.ticks) return null;
+      return jxlAnimation(bytes).then(
+        (source) => new AnimatedImage(source, makeImage),
       );
     }
     const webp = readAnimatedWebP(bytes);
@@ -1363,11 +1377,11 @@ function decodeImage(bytes: Uint8Array): ImageLike | Promise<ImageLike> | null {
         data: canvas.at(0),
       });
     }
-    // a JPEG XL, as the PNG its decoder makes of it (`jxl.ts`)
+    // a JPEG XL, its colours made sRGB's as it is read (`jxl-image.ts`)
     if (isJxl(bytes)) {
-      return jxlToPng(bytes).then((png) => {
-        const image = decodeImage(png);
-        if (!image) throw new Error('a JPEG XL no decoder here reads');
+      return decodeJxl(bytes).then((pixels) => {
+        const image = makeImage(pixels);
+        if (pixels.wide) setWide(image, pixels.wide);
         return image;
       });
     }
@@ -1634,7 +1648,13 @@ function profiled(
       : apply(decoded, t);
   }
   const compressed = pngProfile(bytes);
-  if (!compressed) return decoded;
+  if (!compressed) {
+    const t = pngGamma(bytes);
+    if (!t) return decoded;
+    return isPromise(decoded)
+      ? decoded.then((i) => apply(i, t))
+      : apply(decoded, t);
+  }
   return (async () => {
     const image = await decoded;
     const inflate = await partialInflate();

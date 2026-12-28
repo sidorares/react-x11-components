@@ -154,10 +154,16 @@ fields and its rows either way up, and RLE is none (`src/html/bmp.ts`).
 A Windows icon is read here too, as the largest image it holds
 (`src/html/ico.ts`).
 A JPEG XL is read where `jxl-oxide-wasm`, an optional peer, is installed
-(`src/html/jxl.ts`): its first frame, in sRGB, goes on as a PNG to the same
-decoder, and `image/jxl` is a `<source type>` that decodes only then. Without
-it a JPEG XL is drawn as a declined image, as in a browser with no JPEG XL.
-Progressive decoding and an animated JPEG XL's frames are not there yet.
+(`src/html/jxl.ts`), and `image/jxl` is a `<source type>` that decodes only
+then.
+Its colours are made sRGB's and its animation is played, and `ImageDecoder` and
+`createImageBitmap` read one too. Without the package a JPEG XL is drawn as a
+declined image, as in a browser with no JPEG XL.
+One in CMYK is a declined image as well, which jxl-oxide draws no pixels of, and
+one cut short is drawn as far as jxl-oxide has it, which is coarser than a
+browser's.
+A PNG's `gAMA` and `cHRM` are read where it has both and no chunk that wins
+over them, as Chrome and Firefox read them.
 Everything but GIF, BMP, an icon's bitmaps and SVG is decoded by the
 decoder core's `<image>` uses (react-x11's `decodeImageBytes`), so an
 image shows in a document exactly where it would show in an `<image>`: a

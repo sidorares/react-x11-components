@@ -4862,7 +4862,7 @@ export class HtmlViewNode extends Node {
       // the markup's own, the first time it is seen: what a page's script
       // changes after that it says (`askImage`)
       if (
-        (tag === 'img' || tag === 'use' || isSvgImage(el)) &&
+        (tag === 'img' || tag === 'input' || tag === 'use' || isSvgImage(el)) &&
         props.onImage &&
         !this._imageKeys.has(el)
       ) {

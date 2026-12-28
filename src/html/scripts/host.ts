@@ -663,6 +663,9 @@ import {
   keepAuthEntry,
 } from '../auth-entries.js';
 import { encodeJpeg, encodePng, taggedColours } from './png.js';
+import { isJxl } from '../jxl.js';
+import { decodeJxl } from '../jxl-image.js';
+import type { JxlPixels } from '../jxl-image.js';
 import type {
   AbortControllerClass,
   AbortSignalLike,
@@ -13925,15 +13928,18 @@ export class DomHost {
         void Promise.resolve()
           .then(
             () =>
-              decodeGif(bytes) ??
+              (isJxl(bytes) ? decodeJxl(bytes) : decodeGif(bytes)) ??
               ntk.decodeImageBytes(bytes, { offThread: true }),
           )
           .then(
             (image) => {
               // in the colour space its file tags it with, as a document's
-              // images are, with its colours past sRGB beside it
+              // images are, with its colours past sRGB beside it, which a
+              // JPEG XL's are as it is read
               const data = new Uint8Array(image.data);
-              const wide = taggedColours(data, bytes);
+              const wide = isJxl(bytes)
+                ? (image as JxlPixels).wide
+                : taggedColours(data, bytes);
               tell(
                 `${image.width},${image.height}`,
                 base64(data),

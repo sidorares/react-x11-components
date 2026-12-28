@@ -2234,6 +2234,12 @@ export function installWebCodecsCodecs(
     } catch {
       info = { status: 'error' };
     }
+    if (info.status === 'waiting') {
+      const ask = ++imageAsks;
+      imageWaiting.set(ask, (_kind: string, said: Any) => told(d, said));
+      call('imageDecoder', 'track', d.id, ask);
+      return;
+    }
     told(d, info);
   };
 
