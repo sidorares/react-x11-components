@@ -111,7 +111,10 @@ Four things the proposal does not have, or that are ours:
 2. **When the `paint` event comes is a leak too.** Told whenever anything in the
    element repaints, it would say when a frame of another origin changed. So
    what is left out may not cause the event: it is decided by comparing
-   pictures already without it.
+   pictures already without it. Nor may it hold the event up: an image at
+   another origin's address is waited for by no picture, and its arrival takes
+   none again. A redirect from the page's own address through another origin is
+   still waited for, since nothing says so until it lands.
 3. **What the host draws over a page** — a developer's highlighted element, a
    lifted layer's hole, a view transition's pictures — is left out.
 4. **Fail closed.** The two tests to build on do not: `_frameForeign`, which

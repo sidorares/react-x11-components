@@ -14490,7 +14490,11 @@ page hears `paint` is `canvasPaints`' to say (`scripts/host.ts`): not while a
 picture's pixels, a filter's or an image only its paint asked for are on their
 way (`canvasPictures`' `reading`), so **anything new a picture waits for joins
 `reading`**, and what gives a picture up says so (`_picturesUnfiltered`), since
-the filter store tells nobody of pixels that came the same. It waits for a
+the filter store tells nobody of pixels that came the same. But nothing a page may
+not read holds one up or moves one, or how long `paint` took would say when it
+came: an image is told of with whether it is the page's (`_pagesOwn`), so
+**anything new that calls `_picturesMoved` or claims for an image says whose it is**
+(`_claimsNoPicture`). It waits for a
 document that changed twice meanwhile, and no longer, or what moves at every
 frame would never be told. It is
 on wherever scripts run, `HtmlScripts.htmlInCanvas: false` aside.

@@ -157,7 +157,7 @@ const VISITED: Record<string, string> = {
   'link selection': `<a class="ls" ${LINK}>selected</a>`,
   'link highlight': `<a class="lh" ${LINK}>marked</a>`,
   'link foreignObject': `<svg width="40" height="20"><foreignObject width="40" height="20"><a ${LINK}><b style="background:currentColor"></b></a></foreignObject></svg>`,
-  'svg link': `<svg width="12" height="12"><a ${LINK}><rect width="12" height="12"/></a></svg>`,
+  'svg link': `<svg width="12" height="12"><a ${LINK}><rect width="12" height="12" fill="currentColor"/></a></svg>`,
 };
 
 /** What the desktop's colours reach. */
