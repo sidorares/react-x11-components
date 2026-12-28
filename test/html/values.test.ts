@@ -6394,6 +6394,49 @@ test('what only an inherit takes from a parent is zoomed as an inherited length 
   assert.deepStrictEqual([circle.r, ...circle.at], [40, 20, 20]);
 });
 
+test('an inherit reads as the parent’s value at any zoom, whatever the property holds its lengths in', async () => {
+  // WPT's zoom/explicit-inherit/all-length-properties: a third of each at
+  // `zoom: 3`, and laid out at a third
+  const lengths: [string, string][] = [
+    ['baseline-shift', '10px'],
+    ['box-shadow', 'rgb(0, 0, 0) 10px 20px 0px 0px'],
+    ['clip', 'rect(10px, 20px, 30px, 40px)'],
+    ['clip-path', 'inset(10px)'],
+    ['column-gap', '10px'],
+    ['row-gap', '10px'],
+    ['column-width', '10px'],
+    ['contain-intrinsic-width', '10px'],
+    ['contain-intrinsic-height', '10px'],
+    ['flex-basis', '10px'],
+    ['grid-template-columns', '10px minmax(20px, 1fr) fit-content(30px)'],
+    ['grid-template-rows', 'repeat(2, 10px)'],
+    ['grid-auto-rows', '10px'],
+    ['object-position', '10px 50%'],
+    ['object-view-box', 'inset(10px)'],
+    ['overflow-clip-margin', '10px'],
+    ['view-timeline-inset', '10px'],
+    ['timeline-trigger-activation-range-start', '10px'],
+    ['mask-position', '10px 20px'],
+    ['mask-size', '10px 20px'],
+    ['background-position', '10px 20px'],
+    ['background-size', '10px 20px'],
+    ['filter', 'blur(10px)'],
+  ];
+  const { node } = await render(
+    lengths
+      .map(
+        ([name, value], i) =>
+          `<div style="${name}:${value}"><div id="z${i}" style="zoom:3;${name}:inherit"></div></div>`,
+      )
+      .join(''),
+  );
+  const el = view(node);
+  for (const [i, [name, value]] of lengths.entries()) {
+    const at = findById(el.document, `z${i}`)!;
+    assert.strictEqual(el.computedStyle(at)?.[name], value, name);
+  }
+});
+
 test('an animation range an inherit takes from a parent is zoomed as an inherited length is', async () => {
   // WPT's zoom/animation-range: the offsets stayed at the parent's zoom
   const { node } = await render(

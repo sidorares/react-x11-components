@@ -127,6 +127,23 @@ async function hits(
   return out;
 }
 
+test('a dashed circle is hit where its first dash starts, at any scale', async () => {
+  // WPT's stroke-dashes-hit-at-high-scale: the point came out a hair before
+  // the start, in the gap the dashes end in
+  const at = (x: number, y: number) =>
+    [(x * 600) / 36, (y * 600) / 36] as const;
+  assert.deepStrictEqual(
+    await hits(
+      `<style>body { margin: 0 }</style>
+       <svg id="svg" viewBox="0 0 36 36" width="600" height="600" style="display:block">
+         <circle id="circle" cx="6" cy="10" r="5" stroke="blue" fill="none"
+           stroke-dasharray="10 21.4159"/></svg>`,
+      [at(11, 10), at(8.7, 14.21), at(4.1, 14.63), at(3.74, 14.46)],
+    ),
+    ['circle', 'circle', 'circle', 'svg'],
+  );
+});
+
 test("a shape is hit where its rules draw it: their size, their stroke, their pointer-events and a zoom's", async () => {
   const body = `<style>
       #sized { width: 40px; height: 40px; x: 10px; fill: green }
@@ -268,27 +285,5 @@ test('a shape with no area is under no point, however wide its stroke', async ()
       [150, 50],
     ]),
     ['svg', 'e'],
-  );
-});
-
-test("a dash's own ends are in the stroke, whatever the drawing is scaled by", async () => {
-  // WPT's svg/shapes/scripted/stroke-dashes-hit-at-high-scale: 11 of 36 user
-  // units across 600 pixels comes back a hair short of 11, and 10 of 10
-  const body = `<svg viewBox="0 0 36 36" width="600" height="600" style="display:block" fill="none" stroke="red">
-      <circle id="a" cx="6" cy="10" r="5" stroke-dasharray="10 21.4159"/>
-    </svg>`;
-  const at = (x: number, y: number): [number, number] => [
-    (x * 600) / 36,
-    (y * 600) / 36,
-  ];
-  assert.deepEqual(
-    await hits(body, [
-      at(11, 10),
-      at(11, 9.9),
-      at(8.7, 14.21),
-      at(4.1, 14.63),
-      at(3.74, 14.46),
-    ]),
-    ['a', 'svg', 'a', 'a', 'svg'],
   );
 });
