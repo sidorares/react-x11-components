@@ -1105,7 +1105,8 @@ export function discreteField(
         ? 'none'
         : undefined;
   if (off !== undefined && (a === off) !== (b === off)) {
-    return q >= 1 ? b : a === off ? b : a;
+    // before its start, where an easing takes it, it is the start
+    return q >= 1 ? b : q < 0 || a !== off ? a : b;
   }
   return discrete(a, b, q);
 }

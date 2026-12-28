@@ -166,7 +166,7 @@ export const CJK_HYPHENS = /[\u301C\u30A0]/;
  * css-text-line-break-de-pr-loose).
  */
 const LOOSE =
-  /[\u3005\u303B\u309D\u309E\u30FD\u30FE\u2024-\u2026\u00A5\u20AC\u2116\uFF04\uFFE1\uFFE5]/;
+  /[\u3005\u303B\u309D\u309E\u30FD\u30FE\u2024-\u2026\u22EF\uFE19\u00A5\u20AC\u2116\uFF04\uFFE1\uFFE5]/;
 
 /**
  * …and what it breaks before only where the text is Chinese or Japanese
