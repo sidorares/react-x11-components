@@ -1278,6 +1278,9 @@ export function installDom(
     /** The place of the target's `on<type>` handler, which runs where it
      *  is in the list (`activateHandler`). */
     handler?: true;
+    /** The realm that added it, by the host's number, where that is another
+     *  one and nothing of the callback's own is a script (`boundNative`). */
+    by?: number;
   }
   const NO_LISTENERS: readonly Listener[] = [];
 
@@ -2528,6 +2531,16 @@ export function installDom(
       signal: signal ?? null,
     };
   };
+  /** Whether a callback is a function bound over another, which may be a
+   *  method of the platform's: with no script of its own in it, the incumbent
+   *  as it runs is the realm that added it (Web IDL 3.11, "prepare to run a
+   *  callback"; HTML's backup incumbent settings object). */
+  let addedBy = 0;
+  const boundNative = (fn: Any): boolean =>
+    typeof fn === 'function' &&
+    !Object.hasOwn(fn, 'prototype') &&
+    typeof fn.name === 'string' &&
+    fn.name.startsWith('bound ');
   class EventTarget {
     _listeners: Record<string, Listener[]> = Object.create(null);
     _handlers: Record<string, Any> = Object.create(null);
@@ -2557,6 +2570,10 @@ export function installDom(
         passive: opts.passive ?? defaultPassive(this, String(type)),
         signal,
       };
+      if (boundNative(fn)) {
+        const by = Number(call('incumbentRealm'));
+        if (by) listener.by = by;
+      }
       list.push(listener);
       signal?.addEventListener?.('abort', () =>
         this.removeEventListener(type, fn, { capture }),
@@ -3181,6 +3198,7 @@ export function installDom(
       } else {
         if (l.once) list!.splice(list!.indexOf(l), 1);
         event._passive = l.passive;
+        if (l.by) call('incumbentRealm', (addedBy = l.by));
         try {
           if (typeof l.fn === 'function') l.fn.call(self, event);
           else {
@@ -3198,6 +3216,8 @@ export function installDom(
           // transaction on (`fireAtRequest`)
           event._threw = true;
           reportFor(l.fn, error);
+        } finally {
+          if (l.by) call('incumbentRealm', (addedBy = 0));
         }
       }
       // the callback's own, so `window.event` is still the event in it
@@ -74832,9 +74852,17 @@ export function installDom(
     const { data, ports } = cloneMoving(message, list);
     giveUp(list);
     if (!allowed) return;
-    const source = incumbentWindow ?? G;
+    let source = incumbentWindow ?? G;
     // the document's own (`deliverInto`)
-    const origin = documentOrigin();
+    let origin = documentOrigin();
+    // but of the realm that added the listener this is, where a method of
+    // the platform's is all there is of it (`boundNative`)
+    const as = addedBy ? call('postsAs', 'self') : null;
+    if (typeof as === 'string') {
+      const [by, at] = as.split(' ');
+      source = windowByName(Number(by)) ?? source;
+      origin = at;
+    }
     setTimer(
       () => {
         const ev = deliveredMessage('message', {

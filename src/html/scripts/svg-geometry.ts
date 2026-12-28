@@ -1073,6 +1073,10 @@ export function pointInStroke(
     const pos = d1 > 1e-9 || d2 > 1e-9 || d3 > 1e-9;
     return !(neg && pos);
   };
+  // what a point's numbers are out by once they are through the matrices: a
+  // point where a line starts was a hair before it, in the gap its dashes
+  // end in (WPT's stroke-dashes-hit-at-high-scale)
+  const hair = 1e-9 * Math.max(1, Math.abs(x), Math.abs(y));
   for (const line of lines) {
     const n = line.length;
     if (n < 4) continue;
@@ -1126,8 +1130,8 @@ export function pointInStroke(
       const along = (x - s.x0) * s.ux + (y - s.y0) * s.uy;
       const across = Math.abs(-(x - s.x0) * s.uy + (y - s.y0) * s.ux);
       if (across > half) continue;
-      if (along >= 0 && along <= s.len) {
-        const at = s.at + along;
+      if (along >= -hair && along <= s.len + hair) {
+        const at = s.at + Math.min(s.len, Math.max(0, along));
         // what a dash's cap reaches past its end, along the line
         const reach =
           cap === 'square'
