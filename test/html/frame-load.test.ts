@@ -6,6 +6,7 @@
 import { afterEach, test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
+import type { DrawnNode } from 'react-x11';
 import { act, cleanup, renderX11 } from 'react-x11/test';
 
 import { Html } from '../../src/html/index.js';
@@ -85,13 +86,14 @@ async function framed(body: string, frame: string, holds = false) {
   assert.deepEqual(logs, ['ready']);
   logs.length = 0;
   /** Answers the page's `frames` frames once it has laid their boxes out, as
-   *  a network does, in a window that draws `ms` after it is asked and is
-   *  drawn by nothing else, as `act` draws it. Then waits until `done`, and
-   *  until the window has no more to draw. */
+   *  a network does, in a window that draws `ms` after it is asked, once
+   *  `from` holds, and is drawn by nothing else, as `act` draws it. Then
+   *  waits until `done`, and until the window has no more to draw. */
   const answered = async (
     frames: number,
     ms: number,
     done: () => boolean,
+    from: () => boolean = () => true,
   ): Promise<void> => {
     await until(() => held.length >= frames);
     for (let i = 0; i < 3; i += 1) {
@@ -101,10 +103,12 @@ async function framed(body: string, frame: string, holds = false) {
     let owed = 0;
     window!.requestAnimationFrame = (run) => {
       owed += 1;
-      return setTimeout(() => {
+      const draw = (): void => {
+        if (!from()) return void setTimeout(draw, ms);
         owed -= 1;
         run();
-      }, ms);
+      };
+      return setTimeout(draw, ms);
     };
     for (const go of held.splice(0)) go();
     let still = 0;
@@ -116,7 +120,14 @@ async function framed(body: string, frame: string, holds = false) {
       () => new Promise((r) => setTimeout(r, 10)),
     );
   };
-  return { logs, until, answered, held };
+  /** How many documents' views the window has: the page's, and its frames'. */
+  const views = (): number => {
+    const count = (node: DrawnNode): number =>
+      (node instanceof HtmlViewNode ? 1 : 0) +
+      node.children.reduce((sum, kid) => sum + count(kid as DrawnNode), 0);
+    return count((result as unknown as { windowNode: DrawnNode }).windowNode);
+  };
+  return { logs, until, answered, held, views };
 }
 
 /** A frame's document that posts `said` in the first task it can, once its
@@ -197,14 +208,23 @@ for (const [name, markup] of [
 }
 
 test("the layout a frame's load is told from is the one it is drawn with", async (t) => {
-  // each frame's script leaves its document to be laid out again
+  // each frame's script leaves its document to be laid out again. The window
+  // draws once each frame has one view: the one that runs a frame before it
+  // is drawn is there for a moment beside the one that draws it, and a window
+  // that drew in that moment laid each document out in both, whichever way
+  // its `load` was told
   const body =
     `<!doctype html><body>${'<p>some text to lay out'.repeat(20)}<script>` +
     'document.body.appendChild(document.createElement("p")).textContent = "more";</script>';
   const cost = async (): Promise<number> => {
     const page = await framed('for (var n = 0; n < 4; n++) add();', body, true);
     const before = boxLayoutsMade();
-    await page.answered(4, 16, () => page.logs.length > 3);
+    await page.answered(
+      4,
+      16,
+      () => page.logs.length > 3,
+      () => page.views() === 5,
+    );
     assert.deepEqual(page.logs, ['load', 'load', 'load', 'load']);
     const made = boxLayoutsMade() - before;
     await cleanup();

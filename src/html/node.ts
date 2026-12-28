@@ -31455,9 +31455,18 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     if (!tree || !this._cascade?.canvasContent) return;
     const key = this._picturesKey();
-    if (key === this._elementPicturesOf) return;
+    const draws = `${this.geometryKey()} ${this._pictureClaims}`;
+    const came = this._pictureArrivals + this._resources.arrivals;
+    // an image that came changes the document too, and settles
+    this._picturesChanged =
+      draws !== this._picturesDrawn && came === this._picturesCame;
+    this._picturesDrawn = draws;
+    this._picturesCame = came;
+    if (key === this._elementPicturesOf && !this._pictureOwed()) return;
     this._elementPicturesOf = key;
+    this._picturesUnfiltered = false;
     const shown = new Set<Element>();
+    const due: [Box, Box][] = [];
     for (const canvas of tree.embedded) {
       const area = canvas.children.find((b) => CANVAS_AREAS.has(b));
       if (!area || !canvas.el) continue;
@@ -31475,13 +31484,21 @@ export class HtmlViewNode extends Node {
             isDrawable(el)
           ) {
             shown.add(el);
-            this._pictureFor(tree, canvas, child);
+            due.push([canvas, child]);
           }
           walk(child);
         }
       };
       walk(area);
     }
+    // one in another's content is in its own picture, and not in the other's
+    const drawn = new Set(due.map(([, box]) => box));
+    for (const [canvas, box] of due) {
+      drawn.delete(box);
+      this._pictureFor(tree, canvas, box, drawn);
+      drawn.add(box);
+    }
+    this._elementsDrawable = due.map(([, box]) => box.el!);
     for (const el of [...this._elementPictures.keys()]) {
       if (shown.has(el)) continue;
       this._elementPictures.delete(el);
@@ -31510,6 +31527,8 @@ export class HtmlViewNode extends Node {
     reading: boolean;
     waiting: boolean;
     moved: boolean;
+    first: boolean;
+    changed: boolean;
   } | null {
     const some =
       this._elementPictures.size > 0 ||
@@ -31520,25 +31539,43 @@ export class HtmlViewNode extends Node {
         ));
     if (!some) return null;
     return {
-      reading: this._canvasReads.size > 0 || !!this._pictureFilters?.busy,
+      reading:
+        this._canvasReads.size > 0 ||
+        !!this._pictureFilters?.busy ||
+        this._pictureImagesDue(),
       waiting: this._elementPicturesNew.size > 0,
+      first: this._elementsDrawable.some(
+        (el) => !this._elementPictures.has(el),
+      ),
+      changed: this._picturesChanged,
       moved:
         this._stale !== Stale.Nothing ||
+        this._pictureOwed() ||
         this._picturesKey() !== this._elementPicturesOf,
     };
   }
 
+  /** The elements a script may draw, as the last look found them. */
+  private _elementsDrawable: Element[] = [];
   /** Moved by every claim for a repaint but a canvas's own, and by what
    *  changes a picture and claims nothing a window shows. */
   private _pictureClaims = 0;
+  /** Moved by what they are drawn with as it comes (`_picturesMoved`). */
+  private _pictureArrivals = 0;
+  /** What the document drew at the last look, and whether that look found
+   *  it drawing otherwise than the one before. */
+  private _picturesDrawn = '';
+  private _picturesCame = 0;
+  private _picturesChanged = false;
   private _picturesKey(): string {
-    return `${this.geometryKey()} ${this._pictureClaims}`;
+    // and what no window's paint has drawn, which its arrival tells nobody of
+    return `${this.geometryKey()} ${this._pictureClaims} ${this._pictureArrivals} ${this._resources.arrivals}`;
   }
   /** What some element a script may draw is drawn with has come, or moved
    *  on: an image, a frame of one, a filter's pixels. No paint of the
    *  window need follow, so the page is told of it here. */
   private _picturesMoved(): void {
-    this._pictureClaims += 1;
+    this._pictureArrivals += 1;
     if (!this._elementPictures.size && !this._pictureFilters) return;
     if (this._picturesTold) return;
     this._picturesTold = true;
@@ -31551,10 +31588,39 @@ export class HtmlViewNode extends Node {
   /** The filters of these pictures, where they are run over pixels read
    *  back: apart from the window's, whose reads are of other paints. */
   private _pictureFilters: FilterStore | null = null;
+  /** Whether a picture was given up while a filter's pixels were on their
+   *  way. The store tells of pixels only where they are other than it had,
+   *  so the end of the read is looked for rather than heard. */
+  private _picturesUnfiltered = false;
+  private _pictureOwed(): boolean {
+    return this._picturesUnfiltered && !this._pictureFilters?.busy;
+  }
 
-  private _pictureFor(tree: BoxTree, canvas: Box, box: Box): void {
+  /** The images only the paint of a picture asked for, a rule's mask of a
+   *  drawing's element among them: one still to come is a picture still to
+   *  come. */
+  private readonly _pictureImages = new Set<string>();
+  private _pictureImagesDue(): boolean {
+    for (const url of this._pictureImages) {
+      const state = this._resources.state(url);
+      if (state === 'ready' || state === 'failed') {
+        this._pictureImages.delete(url);
+      }
+    }
+    return this._pictureImages.size > 0;
+  }
+
+  private _pictureFor(
+    tree: BoxTree,
+    canvas: Box,
+    box: Box,
+    captured: ReadonlySet<Box>,
+  ): void {
     const el = box.el!;
-    const own = this._borderRect(box);
+    // from where it would be with no transform, which is in what it draws
+    const at = this._borderRect(box);
+    const [tx, ty] = box.kind === 'inline' ? [0, 0] : translationOf(box);
+    const own = { ...at, x: at.x - tx, y: at.y - ty };
     const inline = box.kind === 'inline';
     const x0 = Math.floor(inline ? own.x : Math.min(box.boundsX, own.x));
     const y0 = Math.floor(inline ? own.y : Math.min(box.boundsY, own.y));
@@ -31571,14 +31637,17 @@ export class HtmlViewNode extends Node {
     const w = x1 - x0;
     const height = y1 - y0;
     const serial = (this._canvasReadSerial += 1);
+    // in the canvas's own CSS pixels, its `zoom` as well as the display's
+    const density = this._scale * canvas.style.effectiveZoom;
     const of = {
       canvas: canvas.el!,
       element: el,
-      width: own.width / this._scale,
-      height: own.height / this._scale,
-      left: (x0 - own.x) / this._scale,
-      top: (y0 - own.y) / this._scale,
-      density: this._scale,
+      width: own.width / density,
+      height: own.height / density,
+      left: (x0 - own.x) / density,
+      top: (y0 - own.y) / density,
+      density,
+      blend: box.style.mixBlendMode,
     };
     const land = (data: Uint8ClampedArray | Uint8Array | null): void => {
       const later = this._canvasReads.get(el) === serial;
@@ -31615,10 +31684,17 @@ export class HtmlViewNode extends Node {
       | null
       | undefined;
     if (!surface || !ctx) return;
-    paintCapture(ctx, tree, box, this._readableFor(-x0, -y0, w, height));
+    paintCapture(
+      ctx,
+      tree,
+      box,
+      { ...this._readableFor(-x0, -y0, w, height), captured },
+      true,
+    );
     // a filter of it is run over pixels on their way: it is painted again
     // once they are here, and what it draws without them is no picture
     if (this._pictureFilters?.busy) {
+      this._picturesUnfiltered = true;
       ctx.destroy?.();
       surface.destroy?.();
       return;
@@ -31681,9 +31757,23 @@ export class HtmlViewNode extends Node {
     const lit = this._replacedLit;
     const litReplaced = this._litReplaced(selectionColor);
     this._replacedLit = lit;
+    const { askImage } = options;
     return readableOptions(options, {
+      captured: undefined,
+      ...(askImage && {
+        askImage: (url: string, box: Box, markup?: boolean) => {
+          if (!this._resources.image(url)) this._pictureImages.add(url);
+          askImage(url, box, markup);
+        },
+      }),
       selectionColor,
       litReplaced,
+      // one a page may not read masks nothing, as one that never came
+      imageFailed: (url) =>
+        !!options.imageFailed?.(url) ||
+        (this._resources.response(url) !== null && !readable(url)),
+      imageRefused: (url) =>
+        this._resources.response(url) !== null && !readable(url),
       originX,
       originY,
       damage: { x: 0, y: 0, width, height },
