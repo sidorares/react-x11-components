@@ -980,7 +980,7 @@ export class ResourceStore {
    *  and the page's own, a `data:` and a `blob:`. */
   pagesAddress(url: string): boolean {
     const at = corsOfKey(this._key(url)).url;
-    return /^(?:data|blob):/i.test(at) || originOf(at) === this._origin();
+    return /^(?:data|blob):/i.test(at) || this._own(at);
   }
 
   /**
