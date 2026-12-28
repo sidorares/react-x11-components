@@ -4783,9 +4783,13 @@ class Handler extends TreeHandler {
       if (this.endingScript) {
         this.endingScript = false;
         this.closedScript = closing;
-        const made = parserDocumentOf(closing);
-        const at = made && documentAround(closing);
-        if (at && at !== made) UNENDED_SCRIPTS.add(closing);
+        // against where the parse's root is now: what a script writes into a
+        // frame is parsed in a tree of its own and moved (`_frameParsed`)
+        const at = documentAround(closing);
+        const root = this.tagStack[1] ?? closing;
+        if (at && at !== documentAround(root as Element)) {
+          UNENDED_SCRIPTS.add(closing);
+        }
       } else {
         UNENDED_SCRIPTS.add(closing);
       }
