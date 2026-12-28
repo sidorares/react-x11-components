@@ -711,9 +711,12 @@ function layoutGridDown(
   // that size, and any other has none (CSS Grid 1, 12.1): what an item's
   // height is then, where it is one — which a ratio makes a width of
   const fixedRows: (number | null)[] = [];
+  /** The rows whose least size is their content's. */
+  const contentRows: boolean[] = [];
   for (let r = 0; r < rowCount; r += 1) {
-    const { max } = sizing(rowDefs[r], definite);
+    const { min, max } = sizing(rowDefs[r], definite);
     fixedRows.push(typeof max === 'number' ? max : null);
+    contentRows.push(typeof min !== 'number');
   }
   // and once they are sized, what they came to
   let sizedRows: { heights: number[]; tops: number[] } | null = null;
@@ -837,9 +840,16 @@ function layoutGridDown(
     for (const item of items) {
       if (item.row < from || item.row >= to) continue;
       let rows = spanBefore(item);
-      if (again && percentOwn(item.box)) {
-        rows = fixedSpan(item);
-        item.box.percentHeightBase = rows;
+      if (percentOwn(item.box)) {
+        if (again) rows = fixedSpan(item);
+        // and of a row its content gives a least size, whatever its
+        // greatest, they are `auto` for what it makes of the row (11.5):
+        // `minmax(min-content, 50px)` was 50px at its least, for an item
+        // `height: 100%` (WPT's flex-content-resolution-rows-002)
+        for (let r = item.row; r < item.row + item.rows; r += 1) {
+          if (contentRows[r]) rows = NaN;
+        }
+        if (again || Number.isNaN(rows)) item.box.percentHeightBase = rows;
       }
       layoutItem(item, extent(widths, lefts, item.col, item.cols), ctx, rows);
     }

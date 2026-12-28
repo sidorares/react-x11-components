@@ -3731,6 +3731,14 @@ a dedicated one's and a shared one's, went with the page's address as it
 was loaded and the default policy, whatever a `<meta>`, a header or
 `replaceState` said since.
 
+**A frame's navigation is asked for as the document that sent the frame there**
+(`_frameReferral`'s `asker`, Fetch 2.2.5): its `Origin`, its `Sec-Fetch-Site`
+and its `SameSite` cookies go by that document, another site's in the frame as
+much as the page around it, and are cross-site under any document of another
+site (`sameSiteCookies`). Asked for as the page, another site's form in a frame
+was the page's own to the page's server. So **anything new that sends a frame
+somewhere hands `navigateFrame` its `FrameSource`, with its `origin`**.
+
 **A URL's credentials go beside the request, never in its URL**
 (`PageRequest.userinfo`, which `XMLHttpRequest` hands over from what
 `open()` was given): no `Request` takes a URL that has them, and no network
@@ -4126,6 +4134,13 @@ names where they differ. Eight things are load-bearing.
   escape is a read: a scroll-spy that reads `offsetTop` on a timer settles what
   is owed, as any read does, which is what is left of the cost on the longest
   articles at 4,000 pixels a second.
+
+**A scroll container that contains a scroll is where the walk ends**
+(`_scrollerAt`'s `_contained`, `containsScroll`, CSS Overscroll Behavior 1):
+one with no room and `overscroll-behavior: contain` or `none` keeps the wheel,
+a finger and the scroll keys, whether or not it scrolls at all. **Anything new
+that hands a user's scroll on from a container to what is around it asks
+`_contained`**, or a page scrolls behind a panel at its end.
 
 **A lazy `<iframe>`'s navigation waits in the realm that loads it, and the
 view says when it is near** (`DomHost._waitsLazily`, `lazyFramesPainted`,
@@ -5671,7 +5686,10 @@ slack `placeBlock` has, which an `auto` margin takes first. A container that
 is asked wherever a height is decided after a box's layout — so **anything
 new that sets a block's height once it is laid out calls `centreButton`**,
 as the rule for buttons already says, or an aligned container keeps its
-content where its old height put it. `establishesBFC` asks every block, so
+content where its old height put it. One taller than the column it is in has
+its content put back at its start before the columns are filled
+(`unalignBroken`): a box a break cuts is not aligned, as in every engine.
+`establishesBFC` asks every block, so
 `contentAlignment` tests the text for `normal` before anything else.
 
 **A passive property that has a computed form keeps that form in its
@@ -6037,7 +6055,18 @@ document has one fullscreen element (`collectToUnfullscreen`), and where that
 reaches the top-level document, all of the fullscreen goes, the documents
 below included. **Anything new that makes an element fullscreen goes through
 that chain**, or a frame's fullscreen leaves the page beside it.
-A frame's document in another realm makes nothing fullscreen above it yet.
+A frame's document in another realm goes up through the host
+(`fullscreenAbove`, the `__frameFullscreen` entry), whose realm hears first,
+and a page that leaves all of its fullscreen tells the realms under it
+(`fullscreenBelow`, `__leaveFullscreen`). Each realm tells its events at an
+update of its own, so one waits while a document above has any to tell
+(`fullscreenPendingAbove`), or which hears first is chance. So **anything new that enters or
+leaves fullscreen goes through `enterFullscreen` or `leaveFullscreen`**. Escape
+leaves the top document's (`fullscreenEscape`) before it is a close request,
+whether or not the page cancelled the key; under `keyboardLock: 'browser'`
+(`fullscreenLocked`, told up the frames) only one held does. The document an element went
+fullscreen in is kept (`fullscreenIn`): moved into another, it is connected
+there and has left its own all the same.
 Their members are Web IDL's: an attribute or an operation called on what
 is not a `Document`, a `ShadowRoot` or an `Element` throws, or rejects
 where it returns a promise, and `onfullscreenchange` and
@@ -6901,6 +6930,7 @@ insertion counter is up through both** (`markupInsertionHeld`), so
 neither the constructor nor a reaction writes into the input the parser
 is reading. And **what the constructor put somewhere is taken from there
 before the parser inserts it**, as an insert takes a node (DOM 4.2.3),
+and after the token's attributes have come to it where it was put,
 and where it took its intended parent into itself the parser opens it
 and puts it nowhere (`onopentag`): inserted, it would hold a node that
 holds it, and every walk of the tree would go round for good. One a callback
@@ -7053,6 +7083,15 @@ the reach is never short of the paint's (`ruleInsets`). The rule is past
 the block's border box where the text starts at it, and with ink no wider
 than the box a class taken off left a stub of the rule. **Anything new a
 text draws past its glyphs across the line is reached for there too.**
+
+**A text's stroke is drawn from its glyphs' outlines, and is no glyph**
+(`paintTextStrokes`, `-webkit-text-stroke`). It is a pass over the lines beside
+the glyphs', before them where `paint-order` says so, each run's by its own
+box, and what a highlight lights has none. ntk hands its glyphs over; CoreText
+and DirectWrite do not, so there it is a band along the layout's coverage
+(`strokeOf`, a canvas's `strokeText` too), kept by the layout. Its reach past the
+text is `textShadowReach`'s (`STROKED_TEXT`), so **anything new that asks how far
+a block's text draws asks that**, or a repaint cuts the outline.
 
 **A text's shadow is its glyphs and its decorations together, one shadow
 at a time** (`castShadows`, `ruleCasters`, CSS Text Decoration 3, 4). Each
@@ -9891,6 +9930,15 @@ scroll at a document's load does not yet.
   does not yet. A worker's own requests and scripts go straight to the
   network (`_network`), or a worker hears itself. A media element's is the
   worker's too (`_mediaFromWorker`), with its `Range`.
+  **A redirect a worker answers with is followed by the client**
+  (`ServiceClient.follow`), for a page's request, a subresource and a worker's
+  own script alike: where it goes is a worker's to hear again, at each hop held
+  to the policies, until one answers it or lets it go to the network, which has
+  it from there. So anything new that asks a client calls `follow`, and where
+  that answers nothing goes on from the request it hands back, never from the
+  one it was asked. A frame's navigation follows its own (`_navigationFetch`),
+  and is one client to every worker of an origin on its way
+  (`HtmlServiceWorkerRequest.resultingId`).
 - **A `Range` the user agent set goes where its request goes, and what it
   brought back says so.** A media element's `no-cors` request carries a
   privileged `Range`: `new Request(r)` and `fetch(r)` with nothing in the init
@@ -10730,6 +10778,10 @@ connection meets that first.
   same read, and the page handed `text/plain` alone, so **anything new a
   paste is told with goes through the filter in `clipboardKey`**, or a plain
   paste hands a page the markup it was asked not to.
+  What the user copies of the document goes out with its markup
+  (`writeSelected`), and core's own copy is stopped there, since it writes the
+  text alone on the same clipboard after it. A paste puts markup into a rich
+  host only through `pastedHtml`: any application may have written it.
 - **What a page reads or writes of the clipboard crosses as text**
   (`clipboard.ts`, the `clipboard` op and `__clipboard`): JSON of `{ t, s }`
   and `{ t, b }`, bytes as base64, and `__clipboard` is no `HELD_ONCE`, since it

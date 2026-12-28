@@ -82,6 +82,8 @@ export interface WindowDeps {
   /** The window's name, as `window.name` reads it. */
   windowName(): string;
   setWindowName(name: string): void;
+  /** What `open()` reads its URL against: the entry document's base. */
+  openBase(): string;
   /** HTML's "encoding-parse a URL", the facade's: a query in the
    *  document's encoding. */
   encodingParse(input: string, base?: string): string;
@@ -448,7 +450,7 @@ export function installWindows(deps: WindowDeps): WindowInternals {
     const written = url === undefined || url === null ? '' : str(url);
     let href: string | null = null;
     if (written !== '') {
-      const base = str(call('windowBase'));
+      const base = deps.openBase();
       try {
         href = deps.encodingParse(written, base);
       } catch {

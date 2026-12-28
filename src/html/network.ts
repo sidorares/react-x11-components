@@ -1887,6 +1887,18 @@ export class HtmlNetwork {
     return [...before, url].some((at) => this._siteOf(at) !== top);
   }
 
+  /** Whether a frame's navigation was started by another site's document
+   *  than the one it goes to, or one of no origin. */
+  private _otherSites(
+    request: { url: string; opaqueOrigin?: boolean },
+    client: string,
+  ): boolean {
+    if (!this._cookies) return false;
+    return (
+      !!request.opaqueOrigin || !this._cookies.sameSite(request.url, client)
+    );
+  }
+
   /** Whether a request to `url` is same-site for its cookies (6265bis
    *  5.2): with its top-level document, or for a navigation with the
    *  document that started it, every URL on its way included. */
@@ -3571,7 +3583,11 @@ export class HtmlNetwork {
             site: request.opaqueOrigin ? null : (request.site ?? page),
             topLevel: false,
             initiator: null,
-            ...(request.sameSiteCookies === 'none' && { crossSite: true }),
+            // a frame's navigation is same-site only where what started it is
+            // too (6265bis 5.2.1, HTML's "initiator")
+            ...((request.sameSiteCookies === 'none' ||
+              (request.mode === 'navigate' &&
+                this._otherSites(request, client))) && { crossSite: true }),
             ...(request.storageAccess && !request.opaqueOrigin
               ? {
                   storageAccess:

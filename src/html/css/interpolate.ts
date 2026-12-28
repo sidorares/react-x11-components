@@ -210,6 +210,11 @@ export function interpolateField(
       return typeof a === 'number' && typeof b === 'number'
         ? a + (b - a) * q
         : undefined;
+    // a pen is no thinner than nothing
+    case 'textStrokeWidth':
+      return typeof a === 'number' && typeof b === 'number'
+        ? Math.max(0, a + (b - a) * q)
+        : undefined;
     case 'opacity':
       return typeof a === 'number' && typeof b === 'number'
         ? clamp(a + (b - a) * q, 0, 1)

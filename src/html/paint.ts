@@ -235,6 +235,7 @@ import {
   paintsApart,
   MOVED_OFF_LINES,
   SHADOWED_TEXT,
+  STROKED_TEXT,
   SHAPE_STYLES,
   SHIFTED_LINES,
   STICKY_SIZES,
@@ -348,6 +349,7 @@ import type { ColourFilter, FilterFunction, FilterStep } from './css/filter.js';
 import { MATH_GLYPH_DRAWN, MATH_MARKS, mathml } from './layout/math-boxes.js';
 import type { FilterStore, Filtered } from './filters.js';
 import { runsGraph } from './filters.js';
+import { strokeOf } from './text-stroke.js';
 import {
   compileFilter,
   feImagePixels,
@@ -1832,17 +1834,20 @@ const LINE_CASTS = new WeakMap<LineBox, { top: number; bottom: number }>();
 const CAST_LINES = new WeakSet<readonly LineBox[]>();
 
 /** How far past a block's text the shadows it casts fall on each side, at
- *  most (`SHADOWED_TEXT`); null where its text casts none. */
+ *  most (`SHADOWED_TEXT`), and its stroke reaches (`STROKED_TEXT`); null
+ *  where its text has neither. */
 function textShadowReach(
   box: Box,
 ): { left: number; top: number; right: number; bottom: number } | null {
   const casts = SHADOWED_TEXT.get(box);
-  if (!casts) return null;
-  let left = 0;
-  let top = 0;
-  let right = 0;
-  let bottom = 0;
-  for (const shadows of casts) {
+  // a miter goes out past half the pen, as far as its limit
+  const pen = ((STROKED_TEXT.get(box) ?? 0) / 2) * STROKE_MITER;
+  if (!casts && !pen) return null;
+  let left = pen;
+  let top = pen;
+  let right = pen;
+  let bottom = pen;
+  for (const shadows of casts ?? []) {
     for (const s of shadows) {
       const reach = shadowReach(s.blur);
       left = Math.max(left, reach - s.x);
@@ -25811,6 +25816,8 @@ function paintLinePartUnder(
   // (WPT's `text-overflow-013`), where a paragraph's lines, which share
   // one layout, are drawn once whole
   const drawn = new Map<unknown, number[]>();
+  const stroked = STROKED_TEXT.has(box);
+  if (stroked) paintTextStrokes(ctx, visible, options, true, skip);
   // text a `::highlight()` or a `::selection` colours is drawn in that
   // colour where it is lit, the selection's over the highlights'
   const lit = highlightOptions(options);
@@ -25875,6 +25882,7 @@ function paintLinePartUnder(
     }
   }
 
+  if (stroked) paintTextStrokes(ctx, visible, options, false, skip);
   paintRules(ctx, box, visible, dx, dy, options.scale ?? 1, 'over', skip);
   paintHighlightRules(ctx, visible, options, dx, dy, 'over', skip);
   paintEmphasis(ctx, visible, dx, dy, skip);
@@ -27654,6 +27662,194 @@ function glyphInk(
   const ink = joined(spans) ?? [];
   kept.set(key, ink);
   return ink;
+}
+
+/** How far past the pen's half a stroke's corner may go, over that half: the
+ *  browsers' limit. */
+const STROKE_MITER = 4;
+
+/** The size past which ntk draws a glyph's outline where it falls, and not a
+ *  bitmap of it on a whole pixel. */
+const OUTLINE_SIZE = 128;
+
+/**
+ * The strokes of the text of some lines (`-webkit-text-stroke`, Compat 4.2):
+ * those `paint-order` puts under the fill, or the rest, over it. Each glyph's
+ * outline, where the engine hands its glyphs over, as ntk's does, placed
+ * where the glyph is drawn; else a band along the edges of the layout's
+ * coverage, cut to the runs in this stroke. An upright character of a
+ * vertical line, which is drawn over its frame, has none, nor has what a
+ * `::highlight()` lights: the pen is not one of the properties a highlight
+ * takes, and is its initial nothing there, as every browser draws it (WPT's
+ * custom-highlight-painting-021).
+ */
+function paintTextStrokes(
+  ctx: PaintContext,
+  lines: LineBox[],
+  options: PaintOptions,
+  first: boolean,
+  skip?: ReadonlySet<unknown>,
+): void {
+  const highlights = highlightOptions(options);
+  for (const line of lines) {
+    const lit = highlights.flatMap((h) =>
+      selectedBands(line, h, skip).filter((band) => band.style),
+    );
+    for (const text of line.texts) {
+      if (skip?.has(text)) continue;
+      const natural = text.layout.lines[text.layoutLine];
+      if (!natural || uprightCells(text.layout)) continue;
+      const bands = lit.filter((band) => band.layout === text.layout);
+      const left = text.drawX + options.originX + natural.x;
+      const baseline = text.drawY + options.originY + natural.baseline;
+      for (const run of natural.runs) {
+        const box = text.spans.boxAt?.(run.start) ?? null;
+        const pen = box?.style.textStrokeWidth ?? 0;
+        if (!box || !(pen > 0) || box.style.textStrokeFirst !== first) continue;
+        const { textStrokeColor, color } = box.style;
+        const ink = fadeColor(
+          inkColor(textStrokeColor ?? 'currentColor', color),
+          textFade(box),
+        );
+        if (isTransparent(ink)) continue;
+        const pieces = bands.length
+          ? cutRun(run, (at) => lastOver(bands, at)).filter((p) => !p.key)
+          : [{ run }];
+        for (const { run: piece } of pieces) {
+          const glyphs = glyphRunOf(piece.run);
+          if (glyphs) {
+            strokeGlyphs(ctx, glyphs, left + piece.x, baseline, pen, ink);
+          } else strokeCoverage(ctx, options, text, piece, pen, ink);
+        }
+      }
+    }
+  }
+}
+
+/** What a context strokes a path with. */
+interface StrokingContext {
+  strokeStyle: string;
+  lineWidth: number;
+  lineJoin: string;
+  miterLimit: number;
+  stroke?(): void;
+}
+
+/** A run's outlines stroked from its pen's start on the baseline. */
+function strokeGlyphs(
+  ctx: PaintContext,
+  run: GlyphRun,
+  x: number,
+  baseline: number,
+  pen: number,
+  color: string,
+): void {
+  const on = ctx as PaintContext & StrokingContext;
+  if (!on.beginPath || !on.moveTo || !on.lineTo || !on.stroke) return;
+  const at = run.size > OUTLINE_SIZE ? (v: number) => v : Math.round;
+  ctx.save?.();
+  on.beginPath();
+  let along = x;
+  for (const g of run.glyphs) {
+    const gx = at(along + g.dx);
+    const gy = at(baseline - g.dy);
+    along += g.ax;
+    for (const poly of run.font.outline(g.id, run.size)) {
+      for (let i = 0; i + 1 < poly.length; i += 2) {
+        if (i) on.lineTo(gx + poly[i], gy + poly[i + 1]);
+        else on.moveTo(gx + poly[0], gy + poly[1]);
+      }
+      ctx.closePath?.();
+    }
+  }
+  on.strokeStyle = color;
+  on.lineWidth = pen;
+  on.lineJoin = 'miter';
+  on.miterLimit = STROKE_MITER;
+  on.stroke();
+  ctx.restore?.();
+}
+
+/** The bands drawn along each layout's coverage, by pen and colour. */
+const STROKE_BANDS = new WeakMap<
+  object,
+  Map<string, { surface: unknown; pad: number } | null>
+>();
+
+/** A run stroked from its layout's coverage (`strokeOf`). */
+function strokeCoverage(
+  ctx: PaintContext,
+  options: PaintOptions,
+  text: LineText,
+  run: LaidOutRun,
+  pen: number,
+  color: string,
+): void {
+  if (!ctx.drawImage || !ctx.beginPath || !ctx.rect || !ctx.clip) return;
+  let bands = STROKE_BANDS.get(text.layout);
+  if (!bands) STROKE_BANDS.set(text.layout, (bands = new Map()));
+  const key = `${pen} ${color}`;
+  let band = bands.get(key);
+  if (band === undefined) {
+    band = strokeBand(options, text.layout, pen, color);
+    bands.set(key, band);
+  }
+  if (!band) return;
+  const natural = text.layout.lines[text.layoutLine];
+  const x = text.drawX + options.originX;
+  const y = text.drawY + options.originY;
+  // from halfway to the run beside it to halfway to the next, and past the
+  // line's ends as far as its ink may go
+  const reach = natural.height + pen;
+  const runs = natural.runs;
+  const from = x + natural.x + run.x;
+  const first = runs.every((r) => r.x >= run.x);
+  const last = runs.every((r) => r.x <= run.x);
+  const x0 = first ? from - reach : from;
+  const x1 = from + run.width + (last ? reach : 0);
+  ctx.save?.();
+  ctx.beginPath();
+  ctx.rect(x0, y + natural.y - pen, x1 - x0, natural.height + 2 * pen);
+  ctx.clip();
+  ctx.drawImage(band.surface, x - band.pad, y - band.pad);
+  ctx.restore?.();
+}
+
+/** A layout's stroke on a surface of its own, or null where its engine
+ *  answers no coverage or it is too large for one. */
+function strokeBand(
+  options: PaintOptions,
+  layout: LineText['layout'],
+  pen: number,
+  color: string,
+): { surface: unknown; pad: number } | null {
+  const pad = Math.ceil(pen / 2) + 2;
+  const covered = (
+    layout as {
+      coverage?(options: {
+        pad: number;
+      }): { width: number; height: number; data: Uint8Array } | null;
+    }
+  ).coverage?.({ pad });
+  const ink = rgbaOf(color);
+  if (!covered || !ink || !options.surface) return null;
+  const { width, height, data } = covered;
+  if (width > RASTER_SIDE || height > RASTER_SIDE) return null;
+  if (width * height > RASTER_LIMIT) return null;
+  const surface = options.surface(width, height);
+  const on = surface?.getContext('2d') as
+    { putImageData?(data: unknown, x: number, y: number): void } | undefined;
+  if (!on?.putImageData) return null;
+  const alpha = strokeOf(data, width, height, pen);
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0, p = 0; i < alpha.length; i += 1, p += 4) {
+    pixels[p] = ink[0] * 255;
+    pixels[p + 1] = ink[1] * 255;
+    pixels[p + 2] = ink[2] * 255;
+    pixels[p + 3] = alpha[i] * ink[3];
+  }
+  on.putImageData({ width, height, data: pixels }, 0, 0);
+  return { surface, pad };
 }
 
 /** Whether a text is at its line's start, and at its end, by where in the
