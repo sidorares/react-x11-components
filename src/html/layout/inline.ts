@@ -2092,7 +2092,10 @@ function layLinesOf(
   const blockStyle = wrapsWithin(block.style, items)
     ? wrappingStyle(block.style)
     : block.style;
-  if (wraps(blockStyle)) holdNoWrap(items, block);
+  // A block that does not wrap holds all its text so too: the engine shapes
+  // apart what a line may break between, and a `pre`'s line breaks nowhere,
+  // so a font's rules see it whole, as in a browser
+  holdNoWrap(items, block);
   // one walk for what few paragraphs have: text that casts a shadow, and a
   // tab, which only a `white-space` that keeps it leaves — so no text is
   // searched for one where it cannot be

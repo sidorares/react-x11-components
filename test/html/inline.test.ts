@@ -66,6 +66,53 @@ function lineCount(node: DrawnNode): number {
 }
 
 metric(
+  'the text of a block that does not wrap is handed over to be shaped whole',
+  async () => {
+    // a font's rules see all of a `pre`'s line, not what lies between two
+    // places a line that wraps could break at, as moonotype.jross.dev's does
+    const { node } = await render(
+      '<pre>for(a-b)/c <b>d</b>-e</pre><div style="white-space:nowrap">f-g/h</div>',
+    );
+    const el = view(node) as unknown as {
+      app: { fonts: FontsLike };
+      _source: { document: unknown };
+      _cascade: unknown;
+    };
+    const engine = el.app.fonts;
+    const groups: unknown[][] = [];
+    const spy: FontsLike = {
+      layout: (content, style, options) => {
+        if (Array.isArray(content)) {
+          groups.push(
+            content.map((run) => (run as { nowrap?: unknown }).nowrap),
+          );
+        }
+        return engine.layout(content, style, options);
+      },
+      match: (family, style) => engine.match(family, style),
+    };
+    const { buildBoxes } = await import('../../src/html/layout/boxes.js');
+    const { layoutDocument } = await import('../../src/html/layout/block.js');
+    const tree = buildBoxes(el._source.document as never, {
+      cascade: el._cascade as never,
+      scale: 1,
+      imageSize: () => null,
+      urlSize: () => null,
+      controlSize: () => ({ width: 0, height: 0 }) as never,
+    });
+    layoutDocument(tree, spy, 400, 600);
+    assert.ok(groups.length >= 2, `both blocks laid out: ${groups.length}`);
+    for (const group of groups) {
+      assert.ok(group[0], 'held together');
+      assert.ok(
+        group.every((held) => held === group[0]),
+        'as one group',
+      );
+    }
+  },
+);
+
+metric(
   'an inline box laid out again reaches no further than its text',
   async () => {
     // A flex item's subtree is laid out and then moved into place, and the
