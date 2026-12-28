@@ -14,7 +14,6 @@ import {
   fakeMediaDevices as coreFakes,
   renderX11,
   screen,
-  userEvent,
 } from 'react-x11/test';
 import { useApp } from 'react-x11';
 import type { DrawnNode, NtkApp } from 'react-x11';
@@ -33,7 +32,7 @@ import type {
 } from '../../src/html/index.js';
 import { PageSources } from '../../src/html/scripts/media-sources.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { FONTS, h, pixelsIn } from './harness.js';
+import { FONTS, h, pixelsIn, pressButton } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -94,7 +93,7 @@ async function run(
   while (!logs.includes('done') && Date.now() < end) {
     if (options.press && !pressed && logs.includes('press')) {
       pressed = true;
-      await userEvent.click(screen.getByRole('button') as DrawnNode);
+      await pressButton();
     }
     await act(() => new Promise((r) => setTimeout(r, 10)));
   }
@@ -128,6 +127,9 @@ test('a stream in a <video> loads as Media Capture has it: every event once, in 
     await wait(100);
     log('events', seen.join(','));
     log('ready', v.readyState, v.networkState, v.duration, v.videoWidth, v.videoHeight, v.buffered.length, v.seekable.length, v.preload);
+    v.style.height = 'auto';
+    v.style.width = '320px';
+    log('box', v.clientWidth, v.clientHeight);
     v.srcObject = null;
     log('after', v.preload, v.srcObject);
     stream.getTracks().forEach(function (t) { t.stop(); });
@@ -138,6 +140,7 @@ test('a stream in a <video> loads as Media Capture has it: every event once, in 
     'events|loadstart,durationchange,resize,loadedmetadata,loadeddata,canplay,canplaythrough',
   );
   has(logs, 'ready|4|2|Infinity|640|480|0|0|none');
+  has(logs, 'box|320|240');
   has(logs, 'after|metadata|');
 });
 

@@ -492,6 +492,7 @@ function Run(props: {
       name?: string;
       source?: HtmlNavigationSource;
       driver?: boolean;
+      post?: Posted | null;
     }[]
   >([]);
   /** A popup's content size after `resizeTo`, keyed by the tab id. */
@@ -531,15 +532,24 @@ function Run(props: {
     source?: HtmlNavigationSource,
     /** Whether WebDriver made it, and no page. */
     driver = false,
+    post?: Posted | null,
   ) => {
     count.current += 1;
     const id = count.current;
-    setOpened((all) => [...all, { id, url, popup, name, source, driver }]);
+    setOpened((all) => [
+      ...all,
+      { id, url, popup, name, source, driver, post },
+    ]);
     return id;
   };
-  const open = (url: string, name?: string, source?: HtmlNavigationSource) => {
+  const open = (
+    url: string,
+    name?: string,
+    source?: HtmlNavigationSource,
+    post?: Posted | null,
+  ) => {
     if (props.page !== current) return;
-    add(url, undefined, name, source);
+    add(url, undefined, name, source, false, post);
   };
   /** How each window loads an address as its user would: the test's under
    *  0, each it opened under its tab id. */
@@ -608,6 +618,7 @@ function Run(props: {
     id?: number,
     source?: HtmlNavigationSource,
     driver = false,
+    post?: Posted | null,
   ) =>
     h(Tab, {
       onSession:
@@ -627,6 +638,7 @@ function Run(props: {
       close,
       name,
       source,
+      post,
       driver,
     });
   return h(
@@ -652,7 +664,7 @@ function Run(props: {
     ),
     // beside the test's window, where nothing is drawn: a window of its
     // own size, which its documents are laid out in
-    ...opened.map(({ id, url, popup, name, source, driver }) =>
+    ...opened.map(({ id, url, popup, name, source, driver, post }) =>
       h(
         'box',
         {
@@ -672,7 +684,17 @@ function Run(props: {
         h(
           'box',
           { style: { flexDirection: 'column', flexGrow: 1 } },
-          tab(false, url, popup, () => closed(id), name, id, source, driver),
+          tab(
+            false,
+            url,
+            popup,
+            () => closed(id),
+            name,
+            id,
+            source,
+            driver,
+            post,
+          ),
         ),
       ),
     ),
@@ -745,6 +767,12 @@ function follow(
     : { docs: same ? win.docs : docs, shown: showing };
 }
 
+/** What a form sent a window to its address with. */
+interface Posted {
+  body: string | Uint8Array;
+  contentType: string;
+}
+
 /**
  * A top-level window, as a browser's tab is: shows its first document — the
  * test's, or the address a window was opened at — and then whatever its
@@ -762,7 +790,12 @@ function Tab(props: {
   network: HtmlNetwork;
   page: Current;
   main: boolean;
-  open: (url: string, name?: string, source?: HtmlNavigationSource) => void;
+  open: (
+    url: string,
+    name?: string,
+    source?: HtmlNavigationSource,
+    post?: Posted | null,
+  ) => void;
   popups: HtmlPopups;
   /** The window a page opened this is, with an opener. */
   popup?: HtmlPopup;
@@ -774,6 +807,8 @@ function Tab(props: {
   source?: HtmlNavigationSource;
   /** Whether WebDriver made the window. */
   driver?: boolean;
+  /** What a form opened it with. */
+  post?: Posted | null;
   /** Hears the window's session, as it is made. */
   onSession?: (session: HtmlSessionHistory) => void;
   /** Hears how the window loads an address as its user would. */
@@ -949,7 +984,12 @@ function Tab(props: {
     // `about:blank` with a query or a fragment is the document it opened with
     // as much: nothing loads it, and an error page took its place
     if (to && !/^about:blank(?:[?#]|$)/i.test(to)) {
-      load(to, undefined, popup?.post, popup?.source ?? props.source);
+      load(
+        to,
+        undefined,
+        popup?.post ?? props.post,
+        popup?.source ?? props.source,
+      );
     }
     opening.current = null;
     // a user's navigation, which WebDriver's Navigate To is: what it reads
@@ -1289,19 +1329,17 @@ function Tab(props: {
       // there as its links do: a popup's form submitted in its `onload` went
       // nowhere (WPT's navigation-in-onload)
       onSubmit: (submission) => {
+        const post =
+          submission.body === null
+            ? null
+            : {
+                body: submission.body,
+                contentType: submission.contentType ?? '',
+              };
         if (/^_blank$/i.test(submission.target)) {
-          props.open(submission.url, undefined, submission.source);
+          props.open(submission.url, undefined, submission.source, post);
         } else if (!main && /^(_self)?$/i.test(submission.target)) {
-          load(
-            submission.url,
-            undefined,
-            submission.body === null
-              ? null
-              : {
-                  body: submission.body,
-                  contentType: submission.contentType ?? '',
-                },
-          );
+          load(submission.url, undefined, post);
         }
       },
       // a link activated in a window the test opened goes where it says, as
@@ -2087,6 +2125,15 @@ function releaseActions(): void {
   for (const key of keysDown) server.injectKey(key, false);
   buttonsDown.clear();
   keysDown.clear();
+  // and the pointer is taken off the page, which hovers nothing until a
+  // sequence of its own moves it, as a browser hovers nothing in a page it
+  // was given no move in: the option a press left it over was drawn hovered
+  // in the next test's list
+  if (pointerX !== 0 || pointerY !== 0) {
+    server.injectPointerMove(WIDTH + 50, HEIGHT + 50);
+    pointerX = 0;
+    pointerY = 0;
+  }
 }
 /** Where the pointer was left: a sequence relative to it goes on from there. */
 let pointerX = 0;

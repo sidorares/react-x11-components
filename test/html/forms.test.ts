@@ -498,7 +498,7 @@ test("a control in the scheme the palette is not is Chrome's control in that sch
     '<style>body{color:#828282} .own{border-radius:4px}</style>' +
     '<form><textarea placeholder="area"></textarea>' +
     '<input placeholder="plain"><input class="own" placeholder="own">' +
-    '<input type="submit" value="add comment">' +
+    '<input id="add" type="submit" value="add comment">' +
     '<button id="drawn" style="border-radius:0">b</button></form>' +
     '<p style="color-scheme:dark"><textarea placeholder="dark">' +
     '</textarea></p>';
@@ -535,19 +535,6 @@ test("a control in the scheme the palette is not is Chrome's control in that sch
     const style = styleOf(screen.getByPlaceholder(placeholder));
     return [style.backgroundColor, style.color, style.borderColor];
   };
-  const button = () => {
-    const label = screen.getByText('add comment', {
-      selector: 'text',
-      exact: true,
-    }) as unknown as { parent: (Styled & { parent: unknown }) | null };
-    let at = label.parent;
-    while (at && (at.props as { role?: string }).role !== 'button') {
-      at = at.parent as typeof at;
-    }
-    assert.ok(at, 'the submit button is a widget');
-    const style = styleOf(at);
-    return [style.backgroundColor, style.color, style.borderColor];
-  };
   await waitFor(() => screen.getByPlaceholder('area'));
   const el = view(screen.getByTestName('doc') as DrawnNode);
   const schemes = (
@@ -555,7 +542,7 @@ test("a control in the scheme the palette is not is Chrome's control in that sch
   )._controls.map((r) => r.colorScheme);
   assert.deepStrictEqual(
     schemes,
-    ['light', 'light', 'light', 'light', 'dark'],
+    ['light', 'light', 'light', 'dark'],
     "each control's rect says the scheme its element is in",
   );
   assert.deepStrictEqual(
@@ -564,27 +551,20 @@ test("a control in the scheme the palette is not is Chrome's control in that sch
     'Field, FieldText and the edge Blink gives a text area',
   );
   assert.deepStrictEqual(field('plain'), field('area'), 'and a field');
-  assert.deepStrictEqual(
-    button(),
-    ['#efefef', '#000000', '#767676'],
-    'ButtonFace, ButtonText and ButtonBorder',
-  );
   // A field the page drew is the page's, with FieldText for its text
   // where the page set none, as Blink's sheet has it — not the grey the
   // page sets its prose in.
   assert.strictEqual(styleOf(screen.getByPlaceholder('own')).color, '#000000');
-  const drawn = boxOf(el, 'drawn') as unknown as {
-    style: Record<string, string>;
-  };
-  assert.deepStrictEqual(
-    [
-      drawn.style.backgroundColor,
-      drawn.style.color,
-      drawn.style.borderTopColor,
-    ],
-    ['#efefef', '#000000', '#767676'],
-    'a <button> the document draws is in the system colours too',
-  );
+  for (const id of ['drawn', 'add']) {
+    const { style } = boxOf(el, id) as unknown as {
+      style: Record<string, string>;
+    };
+    assert.deepStrictEqual(
+      [style.backgroundColor, style.color, style.borderTopColor],
+      ['#efefef', '#000000', '#767676'],
+      'a button, which the document draws, is in the system colours too',
+    );
+  }
   // in the palette's own scheme a control is the palette's widget
   const palette = field('dark');
   assert.notDeepStrictEqual(palette, field('area'));
@@ -601,6 +581,61 @@ test("a control in the scheme the palette is not is Chrome's control in that sch
     styleOf(screen.getByPlaceholder('own')).color,
     // DarkTheme's text
     '#e6e9ed',
+  );
+});
+
+test("a page's padding on a field it left its look keeps its text clear of the frame", async () => {
+  // padding takes no control's look off (CSS UI 4, 7.2), and moves what is
+  // in it in every engine: the frame grew and the text stayed at its edge,
+  // under the icon the padding was for (WPT's
+  // textarea-padding-istart-moves-content-001)
+  await render(
+    '<input placeholder="plain">' +
+      '<input placeholder="icon" style="padding-left:30px">' +
+      '<textarea placeholder="area" style="padding:10px 0 20px 5px"></textarea>',
+  );
+  const pads = (placeholder: string) => {
+    const { props } = screen.getByPlaceholder(placeholder) as unknown as {
+      props: { style?: unknown };
+    };
+    const style = Object.assign({}, ...[props.style].flat(Infinity)) as Record<
+      string,
+      number
+    >;
+    return [
+      style.paddingTop,
+      style.paddingRight,
+      style.paddingBottom,
+      style.paddingLeft,
+    ];
+  };
+  const [, right, , left] = pads('plain');
+  assert.deepStrictEqual(pads('icon'), [0, right, 0, left + 30]);
+  // but a text area's end, which its text runs on into
+  assert.deepStrictEqual(pads('area'), [10, right, 0, left + 5]);
+});
+
+test('an image button with no image is its alt text, in its line where its display puts it', async () => {
+  // HTML 15.4.2 (WPT's input-image-inline-alt): it was the palette's
+  // button widget with the text in it, whatever its `display`
+  const { node } = await render(
+    '<div style="width:200px"><input id="i" type="image" ' +
+      'style="display:inline;font:inherit" alt="what it is for">' +
+      ' and more</div><input id="n" type="image">',
+  );
+  const el = view(node);
+  const tree = (el as unknown as { _tree: { controls: unknown[] } })._tree;
+  assert.strictEqual(tree.controls.length, 0, 'no widget');
+  assert.strictEqual(
+    (boxOf(el, 'i') as unknown as { kind: string }).kind,
+    'inline',
+  );
+  assert.match(el.textContent(), /what it is for and more\s*Submit/);
+  // nor has it a field's rounded corners to cut its picture by
+  assert.strictEqual(
+    (boxOf(el, 'n') as unknown as { style: { borderRadius: number[] } }).style
+      .borderRadius[0],
+    0,
   );
 });
 
@@ -773,12 +808,14 @@ metric(
 );
 
 metric(
-  'an input button the page styled is drawn as the page has it, and pressed as a <button> is',
+  'an input button is drawn as a <button> is, styled or not, and pressed as one',
   async () => {
     // A submit button styled as a black pill, `<input type=submit>`, was
     // the palette's widget whatever the page did: white, framed, and half
-    // as wide again as its label and padding. Styled, it is drawn as a
-    // `<button>` is, its label in its box; left alone it is the widget.
+    // as wide again as its label and padding. It is drawn as a `<button>`
+    // is, its label in its box, and one left alone as well: as the widget,
+    // it was of another ground and size than the `<button>` beside it
+    // (WPT's button-layout/centering-002 and input-type-button-clip).
     const pressed: [string | undefined, unknown][] = [];
     const result = await renderX11(
       h(
@@ -790,7 +827,8 @@ metric(
             'color:#ffffff;border:0;padding:6px 20px;border-radius:14px}' +
             '</style><input id="go" class="go" type="submit" value="Go">' +
             '<input id="off" class="go" type="submit" value="Off" disabled>' +
-            '<input id="plain" type="submit" value="Plain">',
+            '<input id="plain" type="submit" value="Plain">' +
+            '<button id="same">Plain</button>',
           partial: false,
           onControlChange: (
             el: { attribs: Record<string, string> },
@@ -807,11 +845,16 @@ metric(
         _tree: { controls: { el: { attribs: Record<string, string> } }[] };
       }
     )._tree;
-    assert.deepStrictEqual(
-      tree.controls.map((b) => b.el.attribs.id),
-      ['plain'],
-      'a widget for the one the page left alone',
-    );
+    assert.strictEqual(tree.controls.length, 0, 'none is a widget');
+    const looks = (id: string) => {
+      const { width, height, style } = boxOf(el, id) as unknown as {
+        width: number;
+        height: number;
+        style: Record<string, unknown>;
+      };
+      return [width, height, style.backgroundColor, style.borderTopColor];
+    };
+    assert.deepStrictEqual(looks('plain'), looks('same'), 'as a <button>');
     assert.ok(el.textContent().includes('Go'), "its label is the document's");
     const go = boxOf(el, 'go');
     assert.ok(go.width < 90, `its label and padding wide: ${go.width}`);
@@ -4791,7 +4834,7 @@ test("a control's text is the palette's face, not the page's", async () => {
           .fontFamily,
     );
     // what the mounted widgets draw in: the field and the area their own
-    // style, the button and the select caption what they inherit
+    // style, the select caption what it inherits
     const drawn = (node: DrawnNode) => {
       const text = (
         node as unknown as {
@@ -4803,7 +4846,6 @@ test("a control's text is the palette's face, not the page's", async () => {
     const widgets = [
       await screen.findByPlaceholder('field'),
       screen.all((n) => n.kind === 'textarea')[0],
-      screen.getByText('Send', { selector: 'text', exact: true }),
       screen.getByText('Opt', { selector: 'text', exact: true }),
     ].map(drawn);
     await result.unmount();
@@ -4827,7 +4869,7 @@ test("a control's text is the palette's face, not the page's", async () => {
   );
   assert.deepStrictEqual(
     widgets,
-    ['Palette Face 12', 'Code Face 12', 'Palette Face 12', 'Palette Face 12'],
+    ['Palette Face 12', 'Code Face 12', 'Palette Face 12'],
     'each widget draws in the face and at the size its box was measured for',
   );
   assert.deepStrictEqual(await families(2), [boxes, widgets], 'the same at 2x');
@@ -4891,7 +4933,7 @@ test('a control the page set in its own font draws in it', async () => {
       return `${style.fontFamily} ${style.fontSize / scale}`;
     });
     // what the widgets draw in: a field's and an area's own text, and the
-    // text of a button's label and a select's caption
+    // text of a select's caption
     const drawn = (node: DrawnNode) => {
       const text = (
         node as unknown as {
@@ -4903,7 +4945,6 @@ test('a control the page set in its own font draws in it', async () => {
     const widgets = [
       await screen.findByPlaceholder('field'),
       screen.all((n) => n.kind === 'textarea')[0],
-      screen.getByText('Send', { selector: 'text', exact: true }),
       screen.getByText('Opt', { selector: 'text', exact: true }),
     ].map(drawn);
     await result.unmount();
@@ -4917,7 +4958,7 @@ test('a control the page set in its own font draws in it', async () => {
   );
   assert.deepStrictEqual(
     widgets,
-    boxes,
+    boxes.slice(1),
     'each widget draws in the face and at the size its box was measured in',
   );
   assert.deepStrictEqual(await fonts(2), [boxes, widgets], 'the same at 2x');
@@ -6531,9 +6572,10 @@ metric(
       }
     )._tree;
     const widgets = () => tree.controls.map((b) => b.el.attribs.id);
-    // drawn by the document, where one whose picker is not at base-select
-    // is the palette's widget, as Chrome drops its own menu for it
-    assert.deepStrictEqual(widgets(), ['half']);
+    // drawn by the document, one whose picker is not at base-select among
+    // them, as Chrome draws its button over a menu of its own (WPT's
+    // select-single-base-appearance-rendering)
+    assert.deepStrictEqual(widgets(), []);
     const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
     assert.strictEqual(style('d').display, 'inline-flex');
     assert.strictEqual(style('d')['border-top-left-radius'], '8px');

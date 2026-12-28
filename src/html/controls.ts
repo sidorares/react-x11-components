@@ -272,6 +272,13 @@ export interface ControlRect {
    */
   placeholderColor?: string;
   /**
+   * What a page's padding, on a field whose widget is the palette's, keeps
+   * clear inside the frame the widget draws, a side each: its look takes no
+   * padding away (CSS UI 4, 7.2), so its text starts that much further in,
+   * as every engine sets it. Absent where there is none.
+   */
+  inset?: { top: number; right: number; bottom: number; left: number };
+  /**
    * A drop-down `<select>`'s `color`, where its widget is the palette's:
    * the colour its caption is drawn in where the page set one other than
    * its field's text (`renderControl`), as a browser draws a select's text
@@ -611,6 +618,33 @@ export function controlRectsOf(
       };
     }
     if (box.replaced === 'select' && !rect.bare) rect.ink = box.style.color;
+    if (
+      !rect.bare &&
+      (box.replaced === 'input' || box.replaced === 'textarea') &&
+      (box.horizontalExtra || box.verticalExtra)
+    ) {
+      const { x, y, width, height } = onPage(box, {
+        x: box.contentX,
+        y: box.contentY,
+        width: box.contentWidth,
+        height: box.contentHeight,
+      });
+      rect.inset = {
+        top: y - rect.y,
+        right: rect.x + rect.width - x - width,
+        bottom: rect.y + rect.height - y - height,
+        left: x - rect.x,
+      };
+      // a text area scrolls, and its text runs on into the padding at its
+      // end (WPT's textarea-padding-bend-overlaps-content)
+      if (box.replaced === 'textarea') {
+        const mode = box.style.writingMode;
+        if (mode === 'horizontal-tb') rect.inset.bottom = 0;
+        else if (mode === 'vertical-rl' || mode === 'sideways-rl') {
+          rect.inset.left = 0;
+        } else rect.inset.right = 0;
+      }
+    }
     if (
       placeholderOf &&
       (box.replaced === 'input' || box.replaced === 'textarea') &&
@@ -1213,16 +1247,6 @@ export function measureControl(
       }
       return { width: box, height: box };
     }
-    case 'button': {
-      const label = buttonLabel(el);
-      return {
-        width: Math.max(
-          Math.round(ch * label.length + padding * 2 + chrome),
-          Math.round(em * 3),
-        ),
-        height: lineHeight + chrome,
-      };
-    }
     // Blink's, in CSS pixels whatever its font, and the same way round
     // whichever way it runs: `Builder._replaced` turns one that runs down
     // the page
@@ -1605,6 +1629,37 @@ function entryLine(style: ComputedStyle, fonts: FontsLike | null): number {
   return Math.max(own, normal);
 }
 
+/** The line height a single-line text field is set at, where that is more
+ *  than its own, and null where it is its own or the element is none. */
+export function usedEntryLine(
+  el: Element,
+  style: ComputedStyle,
+  fonts: FontsLike | null,
+): number | null {
+  if (tagOf(el) !== 'input') return null;
+  const type = (attr(el, 'type') ?? 'text').trim().toLowerCase();
+  if (NOT_TEXT_ENTRY.has(type)) return null;
+  const line = entryLine(style, fonts);
+  return line > fieldLine(style, fonts) ? line : null;
+}
+const NOT_TEXT_ENTRY = new Set([
+  'hidden',
+  'date',
+  'month',
+  'week',
+  'time',
+  'datetime-local',
+  'range',
+  'color',
+  'checkbox',
+  'radio',
+  'file',
+  'submit',
+  'image',
+  'reset',
+  'button',
+]);
+
 /** The text fields `field-sizing: content` sizes by what they hold: those
  *  a user types a line in (HTML 4.10.5.1), a date's and a time's being a
  *  row of segments of their own (`date-fields.ts`). */
@@ -1768,26 +1823,6 @@ function runOf(style: ComputedStyle) {
     style: style.fontStyle === 'normal' ? 'normal' : 'italic',
     stretch: style.fontStretch,
   } as const;
-}
-
-/** The label a `<button>` or an `<input type=submit>` shows. */
-export function buttonLabel(el: Element): string {
-  if (tagOf(el) === 'button') {
-    let text = '';
-    for (const child of el.children) {
-      if (child.type === 'text') text += child.data;
-    }
-    const trimmed = text.trim();
-    if (trimmed) return trimmed;
-  }
-  const type = (attr(el, 'type') ?? '').trim().toLowerCase();
-  // an image button with no image yet says what the image would have
-  if (type === 'image') return attr(el, 'alt') || attr(el, 'value') || 'Submit';
-  const value = attr(el, 'value');
-  if (value) return value;
-  if (type === 'submit') return 'Submit';
-  if (type === 'reset') return 'Reset';
-  return attr(el, 'alt') ?? 'Button';
 }
 
 /** A `<select>`'s options, as the widget's item list. */

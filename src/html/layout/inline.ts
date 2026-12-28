@@ -7029,6 +7029,8 @@ function alignmentRaise(
       return faceExtent(fonts, parent).ascent - b;
     case 'text-bottom':
       return h - b - faceExtent(fonts, parent).descent;
+    case '-webkit-baseline-middle':
+      return h / 2 - b;
     case 'box-middle': {
       // half the parent's x-height above its dominant baseline, which in a
       // vertical line set upright or mixed is the central one (CSS Writing
@@ -15821,6 +15823,10 @@ class Lifts {
           strutOf(this.fonts, style).descent -
           faceExtent(this.fonts, parent).descent
         );
+      case '-webkit-baseline-middle': {
+        const own = strutOf(this.fonts, style);
+        return -(own.ascent - own.descent) / 2;
+      }
       case 'box-middle': {
         // half the parent's x-height above its dominant baseline, the
         // central one in a vertical line with one (`atomicRaise`)
