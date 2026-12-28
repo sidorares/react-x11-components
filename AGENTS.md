@@ -7072,6 +7072,15 @@ the block's border box where the text starts at it, and with ink no wider
 than the box a class taken off left a stub of the rule. **Anything new a
 text draws past its glyphs across the line is reached for there too.**
 
+**A text's stroke is drawn from its glyphs' outlines, and is no glyph**
+(`paintTextStrokes`, `-webkit-text-stroke`). It is a pass over the lines beside
+the glyphs', before them where `paint-order` says so, each run's by its own
+box, and what a highlight lights has none. ntk hands its glyphs over; CoreText
+and DirectWrite do not, so there it is a band along the layout's coverage
+(`strokeOf`, a canvas's `strokeText` too), kept by the layout. Its reach past the
+text is `textShadowReach`'s (`STROKED_TEXT`), so **anything new that asks how far
+a block's text draws asks that**, or a repaint cuts the outline.
+
 **A text's shadow is its glyphs and its decorations together, one shadow
 at a time** (`castShadows`, `ruleCasters`, CSS Text Decoration 3, 4). Each
 shadow draws the layout and then its underlines and lines through
