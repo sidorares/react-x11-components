@@ -711,3 +711,22 @@ metric(
     }
   },
 );
+
+metric(
+  'a right-to-left float shrunk to its text has its text-indent in its width',
+  async () => {
+    const { node } = await render(
+      ['ltr', 'rtl']
+        .map(
+          (dir) =>
+            `<p id=${dir} dir=${dir} style="float:left;text-indent:30px">abc</p>`,
+        )
+        .join(''),
+    );
+    const wide = (id: string) => boxOf(view(node), id)!.width;
+    assert.ok(
+      Math.abs(wide('rtl') - wide('ltr')) < 0.1,
+      `${wide('rtl')} ${wide('ltr')}`,
+    );
+  },
+);
