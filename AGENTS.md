@@ -7322,6 +7322,15 @@ closes a way out a DOM binding opens by accident:
   runs nothing there either (`importStaysInPage`). **An escape test reads
   what a refusal hands the page**, and what `import()` hands it, not only
   that it was refused.
+- **An interface's members are made Web IDL's in one pass at the install's
+  end** (before the native-code walk): a table names the attributes and
+  operations that ask the host nothing of what they are called on, which are
+  checked there, with the fewest arguments each operation takes, and every
+  listed interface's members are made enumerable. A member that reads
+  `this._id` checks itself, since what is no node has none and throws. So **a
+  new interface's name joins the second list, and a member of an existing one
+  that reads no `_id` joins the table**, or a page's `for…in` misses it and
+  its getter answers for the prototype.
 - **A form and a select are proxies too, by index alone** (`indexedProxy`,
   HTML 4.10.3 and 4.10.7): `form[i]` is its `elements[i]` and `select[i]` its
   `options[i]`, which takes an option set at an index. `wrap` hands out the
