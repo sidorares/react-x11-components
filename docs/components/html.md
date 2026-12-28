@@ -1161,6 +1161,16 @@ application's is the font manager's fallback chain: a registered face can
 supply a glyph that no other face has to text anywhere in the app, and
 nothing is ever unregistered, which react-x11's `loadFont` documents.
 
+**Chinese, Japanese and Korean fall back to a font of their own language.**
+They share the Han letters and draw many of them differently, so where no
+family of the page's list has a letter, the element's `lang` picks the font:
+simplified Chinese, Taiwan, Hong Kong, Japanese or Korean.
+A tag's script comes before its region, so `zh-Hans-HK` is simplified.
+A document that says no language is set in the first font that has the letter,
+which is often a Japanese one.
+This is ntk's, from 8.33.4; text in a drawing and in a form field asks for no
+language yet.
+
 **A page's `document.fonts` is these faces** (CSS Font Loading 3), where
 `scripts` runs its scripts: each `@font-face` the document's sheets declare
 is a face in the set, one object a face for as long as the sheets declare

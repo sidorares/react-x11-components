@@ -11712,6 +11712,7 @@ And the value holds every face the text is set in, not the first alone, as all t
 A face is measured as `match` measures one, its rule's `size-adjust` in it, so the descriptor is undone where the property is said (CSS Fonts 5, 4.11).
 So **anything new that makes a run of the document's text outside `runFor` carries `adjustBy` too**, or its fallback characters come out at the first face's aspect.
 A run is shaped in an OpenType language system too (`DocumentRun.language`, CSS Fonts 4, 6.13): the one `font-language-override` names, else that of the element's language (`openTypeLanguage`, HarfBuzz's table, which a canvas's text asks as well), and ntk hands it to fontkit, whose `locl` forms go by it: Turkish keeps its dotted i out of an `fi` ligature.
+ntk picks the font Chinese, Japanese and Korean fall back to by it as well, from 8.33.4, so a wrong one is another country's letters and not a missing ligature: Chinese goes by its script first, `zh-Hans-HK` being simplified.
 A `lang` changed builds the boxes (`STYLE_ONLY_ATTRIBUTE` leaves it out), so a run is made again in its new language; **anything new that makes a run outside `runFor` carries `language` as well.**
 
 **Whether a face has a feature is what its file lists, not what the engine set** (`hasSmallCaps`, `gsubLists`).
