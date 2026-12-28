@@ -9,17 +9,22 @@
  * `locl` forms go by — Turkish keeps its dotted i out of an `fi` ligature —
  * or null for a language no font is likely to have a system of its own
  * for, which is set as the script's default. The common ones of
- * HarfBuzz's table (`hb-ot-tag-table.hh`), by the tag's language subtag,
- * and Chinese by its script or region too.
+ * HarfBuzz's table (`hb-ot-tag-table.hh`), by the tag's language subtag.
+ *
+ * Chinese goes by its script first and by its region where it names none:
+ * `zh-Hans-HK` is simplified, and `zh-Hant-HK` Hong Kong's. ntk picks the
+ * font Chinese falls back to by this as well, so a region read first set
+ * simplified text in a traditional font.
  */
 export function openTypeLanguage(tag: string | undefined): string | null {
   if (!tag) return null;
   const parts = tag.toLowerCase().split(/[-_]/);
   const lang = parts[0];
-  if (lang === 'zh') {
-    if (parts.includes('hant') || parts.includes('tw')) return 'ZHT ';
+  if (lang === 'zh' || lang === 'cmn' || lang === 'yue') {
+    if (parts.includes('hans')) return 'ZHS ';
     if (parts.includes('hk') || parts.includes('mo')) return 'ZHH ';
-    return 'ZHS ';
+    if (parts.includes('hant') || parts.includes('tw')) return 'ZHT ';
+    return lang === 'yue' ? 'ZHH ' : 'ZHS ';
   }
   return OPENTYPE_LANGUAGES[lang] ?? null;
 }

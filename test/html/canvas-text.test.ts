@@ -797,6 +797,12 @@ nodeTest(
     assert.strictEqual(openTypeLanguage('zh-Hant'), 'ZHT ');
     assert.strictEqual(openTypeLanguage('zh-HK'), 'ZHH ');
     assert.strictEqual(openTypeLanguage('zh'), 'ZHS ');
+    // the script says more than the region
+    assert.strictEqual(openTypeLanguage('zh-Hans-HK'), 'ZHS ');
+    assert.strictEqual(openTypeLanguage('zh-Hant-HK'), 'ZHH ');
+    assert.strictEqual(openTypeLanguage('zh-Hant-TW'), 'ZHT ');
+    assert.strictEqual(openTypeLanguage('yue'), 'ZHH ');
+    assert.strictEqual(openTypeLanguage('cmn-Hans'), 'ZHS ');
     assert.strictEqual(openTypeLanguage('x-klingon'), null);
     assert.strictEqual(openTypeLanguage(''), null);
     const { text, runs } = languageRuns();
