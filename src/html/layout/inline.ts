@@ -15499,7 +15499,7 @@ class Lifts {
           faceExtent(this.fonts, parent).descent
         );
       case '-webkit-baseline-middle': {
-        const own = strutOf(this.fonts, this.styleOf(box));
+        const own = strutOf(this.fonts, style);
         return -(own.ascent - own.descent) / 2;
       }
       case 'box-middle': {
