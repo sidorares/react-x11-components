@@ -22751,12 +22751,15 @@ test("an interface's members are enumerable, and an attribute of an element read
       'var html = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "title").get;' +
       'document.getElementById("out").textContent = [forms.sort(), hidden.length + hidden.join(),' +
       '  kind(function () { HTMLAnchorElement.prototype.href; }), kind(function () { html.call(HTMLElement.prototype); }),' +
-      '  kind(function () { document.body.title; })].join("|");</script>',
+      '  kind(function () { document.body.title; }), kind(function () { html.call({}); }),' +
+      '  kind(function () { HTMLInputElement.prototype.validity; }),' +
+      '  Object.getPrototypeOf(HTMLInputElement) === HTMLElement, "labels" in HTMLFieldSetElement.prototype,' +
+      '  Object.hasOwn(HTMLSelectElement.prototype, "form"), document.createElement("input").form].join("|");</script>',
   );
   await settled(doc, 'out', (t) => t !== '');
   assert.equal(
     doc.text('out'),
-    'item,length,namedItem|0|true|true|none',
+    'item,length,namedItem|0|true|true|none|true|true|true|false|true|',
     doc.logs.join('\n'),
   );
 });
