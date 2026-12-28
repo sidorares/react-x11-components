@@ -214,7 +214,9 @@ const isSpace = (code: number): boolean => code === 0x20 || code === 0x09;
  */
 export function engineBreaks(
   text: string,
-  breaker: LineBreaker = new LineBreaker(text),
+  breaker: {
+    nextBreak(): { position: number; required: boolean } | null;
+  } = new LineBreaker(text),
 ): BreakAt[] {
   const out: BreakAt[] = [];
   let next = 1;
