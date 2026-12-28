@@ -33010,7 +33010,7 @@ export class DomHost {
       // timed from here as the worker's, and to the end of its answer
       const asked = performance.now();
       if (clock) clock.worker = asked;
-      made ??= { id: globalThis.crypto.randomUUID(), origin };
+      made ??= { id: crypto.randomUUID(), origin };
       const answered = await keeper.navigation(
         {
           ...data,
