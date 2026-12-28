@@ -4134,7 +4134,13 @@ of the viewport over a black `::backdrop`. `document.fullscreenElement`,
 are the spec's. The window itself does not go fullscreen: the host is not
 asked. Like `showModal()`, a request hides the popovers the element is not
 in, and refuses a showing popover or a modal dialog.
-Escape, where the page lets the key be, is a close request at the
+An element of a frame takes each frame around it fullscreen with it, another
+origin's as much as the page's own, so a player in an `<iframe allowfullscreen>`
+is all of the page's viewport.
+Escape leaves all of it, whatever the page does with the key.
+Under `keyboardLock: 'browser'` a tap of Escape is the page's, and Escape held
+for a second and a half leaves.
+Escape otherwise, where the page lets the key be, is a close request at the
 window's close watchers (below): it fires `cancel` at an open dialog and
 closes it unless that is cancelled.
 `close()` and `requestClose()` close one, `toggle` and `close` come in tasks
@@ -5293,9 +5299,13 @@ and a read of the clipboard is not, so it comes a turn after its key. Its
 `clipboardData` is read-only and a `copy`'s is read/write, and each is
 protected once its event is over: a page keeps no `DataTransfer` to read what
 was pasted later. What is not text on the clipboard reaches a paste as a file,
-so a picture is `clipboardData.files[0]`, `image.png`. A paste into a field or
-a host is the text alone, and what `text/html` means for the page is a
-listener's to decide.
+so a picture is `clipboardData.files[0]`, `image.png`.
+What a user copies of the document is on the clipboard as text and as
+`text/html`, in the inline elements, the list, the table or the heading around
+it, its links and images as whole URLs, and a field's is its text.
+A paste into a rich editing host puts the markup in as `insertHTML` does, with
+what would run, or load, taken out; into a field or a `plaintext-only` host it
+is the text.
 The chord with Shift as well, Ctrl+Shift+V (Cmd+Shift+V, or Safari's
 Cmd+Alt+Shift+V, on a Mac), is a paste as plain text: its `clipboardData`
 holds `text/plain` alone, as Chromium and Gecko hand it.
@@ -5320,8 +5330,8 @@ X11's selections, NSPasteboard and the Windows clipboard. It holds in a
 `<Frame>` pane as well, since NSPasteboard asks nothing of the process's
 NSApplication. `memoryClipboard()` is one that reaches no machine, for a test.
 
-Not here: `clipboardchange`, a paste whose `text/html` keeps its structure
-without a listener's help, and `navigator.clipboard` behaving as a detached
+Not here: `clipboardchange`, a picture pasted into an editing host without a
+listener's help, and `navigator.clipboard` behaving as a detached
 frame's own where the frame has no realm of its own.
 
 ### Drag and drop
@@ -8585,8 +8595,7 @@ between rows, is not.
 Some properties are held and read back that nothing here lays out or paints by
 yet (`passive-properties.ts`): `accent-color`, `resize`, `scroll-behavior`,
 `hyphens`, the breaks, the `offset-` properties but `offset` itself,
-`transform-box`, `transform-style`, the overscroll behaviours but the root's
-and the rest of the table.
+`transform-box`, `transform-style` and the rest of the table.
 `el.style` takes each only as its grammar does, an inherited one passes to the
 children, and `getComputedStyle` and Typed OM read each at what was set or its
 initial value; what each would draw, a resize handle or a hyphen, is not
@@ -9464,10 +9473,12 @@ the box's writing mode.
 `overscroll-behavior-inline` and `-block` are `overscroll-behavior-x` and
 `-y` the same way, `chain` is a value of each, and `overscroll-behavior` sets
 both axes and reads back as one where they agree.
+A scroll container's `contain` or `none` keeps a scroll it has no room for,
+by the wheel, a finger or a key, from what is around it, on that axis, whether
+or not it has anything to scroll, but not on an axis it clips.
 The root's `overscroll-behavior` is the viewport's: `contain` or `none` on an
 axis keeps a wheel the viewport has no room for on that axis from scrolling
 what is around the document, a frame's page around a frame among them.
-A scroll container's own is not acted on yet: a wheel goes on past it.
 `scroll-axis-lock: none` lets a wheel move a scroll container on both axes at
 once, and the root element's the viewport, where a gesture mostly along one
 axis is kept to it under `auto`, its initial value.

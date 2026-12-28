@@ -28355,6 +28355,7 @@ export class HtmlViewNode extends Node {
   canScroll(dx: number, dy: number): boolean {
     return (
       this._wheelScroller(dx, dy) !== null ||
+      this._contained ||
       this._viewportWheel(dx, dy) ||
       this._viewportContains(dx, dy)
     );
@@ -28445,6 +28446,8 @@ export class HtmlViewNode extends Node {
   scrollBy(by: { x?: number; y?: number }): void {
     const box = this._wheelScroller(by.x ?? 0, by.y ?? 0);
     if (!box) {
+      // nor does one a scroll container kept from it
+      if (this._contained) return;
       // a viewport whose root contains the wheel takes it and moves nothing
       if (!this._viewportWheel(by.x ?? 0, by.y ?? 0)) return;
       this._wheelViewport(by);
@@ -28740,7 +28743,7 @@ export class HtmlViewNode extends Node {
       key = box.el;
       const state = scrollStateOf(box);
       from = { x: state.x, y: state.y };
-    } else if (this._paneRoom(dx, dy)) {
+    } else if (!this._contained && this._paneRoom(dx, dy)) {
       const pane = this._pane()!;
       key = this._source.document;
       from = { x: pane.scrollX, y: pane.scrollY };
@@ -28959,7 +28962,8 @@ export class HtmlViewNode extends Node {
    * on the axis and that can move that way, and on out to the pane around
    * the document, as a browser chains the keys. A line is 40 CSS pixels
    * and a page seven eighths of the scrollport, as Chrome has them, and
-   * `end` goes to the end. Answers whether anything scrolled. The pane is
+   * `end` goes to the end. Answers whether anything scrolled, or a container
+   * kept the key from what is around it (`containsScroll`). The pane is
    * left alone where the document's root gave the viewport `overflow:
    * hidden` on the axis.
    *
@@ -28987,7 +28991,11 @@ export class HtmlViewNode extends Node {
       how === 'end' ? {} : { from: { x, y }, page: how === 'page' };
     for (let el = from ?? this._pressed; el; el = flatParentOf(el)) {
       const box = this._scrollerOf(el);
-      if (!box || !wheelScrolls(box, axis)) continue;
+      if (!box) continue;
+      if (!wheelScrolls(box, axis)) {
+        if (containsScroll(box, axis)) return true;
+        continue;
+      }
       // from where a key's glide under way is going, or where it is
       const state = { ...scrollStateOf(box), ...this._keyGoing(el) };
       const x = state.x / s;
@@ -28998,7 +29006,10 @@ export class HtmlViewNode extends Node {
       const client =
         (axis === 'x' ? state.clientWidth : state.clientHeight) / s;
       const to = step(at, max, client);
-      if (Math.abs(to - at) < 0.5) continue;
+      if (Math.abs(to - at) < 0.5) {
+        if (containsScroll(box, axis)) return true;
+        continue;
+      }
       // a snap container rests at the next snap point the key's way
       if (box.style.scrollSnapType && box.el) {
         const snapped = this._snapScroll(
@@ -29086,14 +29097,21 @@ export class HtmlViewNode extends Node {
     return this._scrollerAt(this._wheelAt, dx, dy);
   }
 
+  /** Whether the last scroll `_scrollerAt` looked for goes no further out
+   *  than a scroll container with no room for it, whose `overscroll-behavior`
+   *  keeps it from what is around it (CSS Overscroll Behavior 1, 3). */
+  private _contained = false;
+
   /** The innermost scroll container under a logical window point that the
-   *  user may scroll and that has room to move the way a delta goes. */
+   *  user may scroll and that has room to move the way a delta goes, short of
+   *  one that contains it (`_contained`). */
   private _scrollerAt(
     at: { x: number; y: number } | null,
     dx: number,
     dy: number,
   ): Box | null {
     const tree = this._tree;
+    this._contained = false;
     if (!at || !tree || (!dx && !dy)) return null;
     const local = this._toDocument(at.x, at.y);
     for (let el = this._drawnAt(at.x, at.y); el; el = flatParentOf(el)) {
@@ -29119,6 +29137,13 @@ export class HtmlViewNode extends Node {
         (wheelScrolls(box, 'y') && room(state.y, maxScroll(state, 'y'), dy))
       ) {
         return box;
+      }
+      // an axis it contains goes no further, whether or not it scrolls on it
+      if (dx && containsScroll(box, 'x')) dx = 0;
+      if (dy && containsScroll(box, 'y')) dy = 0;
+      if (!dx && !dy) {
+        this._contained = true;
+        return null;
       }
     }
     return null;
@@ -37777,6 +37802,15 @@ const READS_FACE_AS_BUILT: ReadonlySet<string> = new Set([
   'file',
   'svg',
 ]);
+
+/** Whether a scroll container keeps a scroll it has no room for from what is
+ *  around it, on an axis (CSS Overscroll Behavior 1, 3). */
+function containsScroll(box: Box, axis: 'x' | 'y'): boolean {
+  const value = box.style.passive?.[`overscroll-behavior-${axis}`];
+  if (value !== 'contain' && value !== 'none') return false;
+  // one clipped on the axis is no scroll container there
+  return scrollsAlong(box.style, axis);
+}
 
 /** Whether a box made from a face as it is built has anything set in one:
  *  a widget, or a drawing with text in it, of the icons a page is full of. */
