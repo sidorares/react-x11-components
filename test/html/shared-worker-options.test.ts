@@ -113,7 +113,9 @@ for (const extended of [true, false]) {
               </script>`,
             },
     );
-    assert.equal(out, extended ? 'frame|blob' : 'nothing|SecurityError');
+    // a blob that went with its frame is a script that fails to be fetched
+    // (HTML 10.2.4), told as `error`
+    assert.equal(out, extended ? 'frame|blob' : 'nothing|error');
   });
 }
 

@@ -13890,7 +13890,7 @@ export class DomHost {
       function (op, a, b) {
         // of the document's own origin, as one it starts is
         return (
-          this._workerAllowed(text(a), false) &&
+          this._workerAllowed(text(a), true) &&
           !!this.workers?.sharedRuns?.(this.storageKey(), text(a), text(b))
         );
       },
@@ -13916,7 +13916,18 @@ export class DomHost {
         // "run a worker"): the worker's plain `error`, a task later, and no
         // thread. Asked here and not of the facade, whose answer is a
         // page's to change
-        if (!this._workerAllowed(String(init.url), typeof b === 'string')) {
+        // a shared worker that runs is found by its URL, whose blob may have
+        // gone since
+        const runs =
+          !!init.shared &&
+          !!this.workers.sharedRuns?.(
+            this.storageKey(),
+            String(init.url),
+            init.name ?? '',
+          );
+        if (
+          !this._workerAllowed(String(init.url), typeof b === 'string' || runs)
+        ) {
           // a script handed over with its source is a blob URL's, which only
           // a page that forged what it reads of itself gets here with
           if (typeof b === 'string') {
