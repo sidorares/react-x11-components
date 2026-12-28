@@ -4138,6 +4138,8 @@ An element of a frame takes each frame around it fullscreen with it, another
 origin's as much as the page's own, so a player in an `<iframe allowfullscreen>`
 is all of the page's viewport.
 Escape leaves all of it, whatever the page does with the key.
+Under `keyboardLock: 'browser'` a tap of Escape is the page's, and Escape held
+for a second and a half leaves.
 Escape otherwise, where the page lets the key be, is a close request at the
 window's close watchers (below): it fires `cancel` at an open dialog and
 closes it unless that is cancelled.
@@ -9473,7 +9475,7 @@ the box's writing mode.
 both axes and reads back as one where they agree.
 A scroll container's `contain` or `none` keeps a scroll it has no room for,
 by the wheel, a finger or a key, from what is around it, on that axis, whether
-or not it has anything to scroll.
+or not it has anything to scroll, but not on an axis it clips.
 The root's `overscroll-behavior` is the viewport's: `contain` or `none` on an
 axis keeps a wheel the viewport has no room for on that axis from scrolling
 what is around the document, a frame's page around a frame among them.

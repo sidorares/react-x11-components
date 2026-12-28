@@ -6045,10 +6045,13 @@ that chain**, or a frame's fullscreen leaves the page beside it.
 A frame's document in another realm goes up through the host
 (`fullscreenAbove`, the `__frameFullscreen` entry), whose realm hears first,
 and a page that leaves all of its fullscreen tells the realms under it
-(`fullscreenBelow`, `__leaveFullscreen`). So **anything new that enters or
+(`fullscreenBelow`, `__leaveFullscreen`). Each realm tells its events at an
+update of its own, so one waits while a document above has any to tell
+(`fullscreenPendingAbove`), or which hears first is chance. So **anything new that enters or
 leaves fullscreen goes through `enterFullscreen` or `leaveFullscreen`**. Escape
 leaves the top document's (`fullscreenEscape`) before it is a close request,
-whether or not the page cancelled the key. The document an element went
+whether or not the page cancelled the key; under `keyboardLock: 'browser'`
+(`fullscreenLocked`, told up the frames) only one held does. The document an element went
 fullscreen in is kept (`fullscreenIn`): moved into another, it is connected
 there and has left its own all the same.
 Their members are Web IDL's: an attribute or an operation called on what

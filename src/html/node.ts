@@ -37775,7 +37775,9 @@ const READS_FACE_AS_BUILT: ReadonlySet<string> = new Set([
  *  around it, on an axis (CSS Overscroll Behavior 1, 3). */
 function containsScroll(box: Box, axis: 'x' | 'y'): boolean {
   const value = box.style.passive?.[`overscroll-behavior-${axis}`];
-  return value === 'contain' || value === 'none';
+  if (value !== 'contain' && value !== 'none') return false;
+  // one clipped on the axis is no scroll container there
+  return scrollsAlong(box.style, axis);
 }
 
 /** Whether a box made from a face as it is built has anything set in one:

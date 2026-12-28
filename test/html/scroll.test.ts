@@ -198,6 +198,11 @@ test("a scroll container's overscroll-behavior keeps the wheel, a finger and the
   }
   const hidden = 'overflow:hidden;overscroll-behavior:contain';
   assert.equal(await moved(hidden, 'wheel'), false, 'and one no user scrolls');
+  // clipped on the axis, it is no scroll container there (WPT's
+  // overscroll-behavior-single-axis)
+  const clipped =
+    'overflow-x:scroll;overflow-y:clip;overscroll-behavior-y:contain';
+  assert.equal(await moved(clipped, 'wheel'), true, 'an axis it clips');
 });
 
 test('scroll-axis-lock: none scrolls a container, or the viewport where the root says it, on both axes under a wheel mostly along one', async () => {

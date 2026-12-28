@@ -13036,8 +13036,31 @@ export class DomHost {
         there.entries?.call('__frameFullscreen', [
           there.idOf(frame),
           a === true,
+          b === true,
         ]);
         return true;
+      },
+    ],
+    // whether a document above this realm's, which another realm runs, has
+    // still to hear of a fullscreen change
+    [
+      'fullscreenPendingAbove',
+      function (op, a, b, c, d) {
+        let at: Document = this.document;
+        for (let depth = 0; depth < MAX_FRAME_DEPTH; depth += 1) {
+          const frame = this._s.frameOf.get(at);
+          if (!frame) return false;
+          at = this._ownerOf(frame);
+          const there = this._realmOf(at);
+          if (
+            there &&
+            there !== this &&
+            there.entries?.call('__fullscreenPending', []) === true
+          ) {
+            return true;
+          }
+        }
+        return false;
       },
     ],
     // a document left all of its fullscreen, and what other realms run in
@@ -13075,10 +13098,9 @@ export class DomHost {
           top = this._ownerOf(frame);
         }
         return (
-          (this._realmOf(top) ?? this).entries?.call(
-            '__fullyLeaveFullscreen',
-            [],
-          ) === true
+          (this._realmOf(top) ?? this).entries?.call('__fullyLeaveFullscreen', [
+            a === true,
+          ]) === true
         );
       },
     ],

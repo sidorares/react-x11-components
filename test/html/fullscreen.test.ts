@@ -67,6 +67,18 @@ async function page(source: string) {
       server.injectKey(code, false);
       await step();
     },
+    /** A key held, and repeating, until the page has said a line. */
+    hold: async (sym: number, line: string) => {
+      const code = server.keymap.keycodeForKeysym(sym);
+      const end = Date.now() + 10_000;
+      while (!log.includes(line) && Date.now() < end) {
+        server.injectKey(code, true);
+        await step();
+      }
+      server.injectKey(code, false);
+      await step();
+      return log.splice(0);
+    },
   };
 }
 const ESCAPE = 0xff1b;
@@ -182,4 +194,23 @@ test('the root element fullscreen is as wide as the viewport, and event is still
   );
   await p.click(20, 20);
   assert.deepEqual(await p.said(1), ['fullscreenchange 400 static']);
+});
+
+test('under keyboardLock a tap of Escape is the page’s, and one held leaves fullscreen', async () => {
+  // WPT's document-fullscreen-keyboard-lock-escape
+  const p = await page(
+    '<div id="a"><button id="b" style="display:block;width:100px;height:40px">go</button></div><script>' +
+      'document.onfullscreenchange = () => console.log("change " + (document.fullscreenElement && document.fullscreenElement.id));' +
+      'onkeydown = (e) => { if (!e.repeat) console.log("key " + e.key); };' +
+      'b.onclick = () => a.requestFullscreen({ keyboardLock: "browser" });' +
+      '</script>',
+  );
+  await p.click(20, 20);
+  assert.deepEqual(await p.said(1), ['change a']);
+  await p.key(ESCAPE);
+  assert.deepEqual(await p.said(1), ['key Escape']);
+  assert.deepEqual(await p.hold(ESCAPE, 'change null'), [
+    'key Escape',
+    'change null',
+  ]);
 });

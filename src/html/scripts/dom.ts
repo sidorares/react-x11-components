@@ -40952,11 +40952,13 @@ export function installDom(
           "Failed to execute 'createContextualFragment' on 'Range': 1 argument required, but only 0 present.",
         );
       }
-      html = trustedString(
-        html,
-        'TrustedHTML',
-        'Range createContextualFragment',
-      );
+      if (!pastedMarkup || html !== pastedMarkup) {
+        html = trustedString(
+          html,
+          'TrustedHTML',
+          'Range createContextualFragment',
+        );
+      }
       const start = this.startContainer;
       let context = start;
       while (context && !(context instanceof Element)) {
@@ -43300,6 +43302,13 @@ export function installDom(
    *  (Fullscreen 2), which "collect documents to unfullscreen" goes up
    *  through. */
   const fullscreenForFrame = new WeakSet<Any>();
+  /** The elements last made fullscreen with `keyboardLock: 'browser'`, and
+   *  the frames around them: a tap of Escape is the page's there, and one
+   *  held for `ESCAPE_HOLD_MS` leaves it, as Chromium has it. */
+  const fullscreenLocked = new WeakSet<Any>();
+  const ESCAPE_HOLD_MS = 1500;
+  /** When the Escape that is down went down. */
+  let escapeDownAt = 0;
   /** A document's frame element, where the page's realm holds it. */
   const fullscreenContainer = (doc: Any): Any =>
     doc === document ? null : wrap(Number(call('frameElement', doc._id)));
@@ -43419,7 +43428,12 @@ export function installDom(
     // one's make is told at the next: a request's promise settles before its
     // event, so a page that awaits the request and then listens hears it,
     // as Blink tells it
-    for (const [type, el, doc] of fullscreenEvents.splice(0)) {
+    // and after those of a document above that another realm runs, whose
+    // updates are its own: a document hears before the ones in its frames
+    const waits =
+      fullscreenEvents.length > 0 && call('fullscreenPendingAbove') === true;
+    if (waits) wantFrame();
+    for (const [type, el, doc] of waits ? [] : fullscreenEvents.splice(0)) {
       // a document no longer fully active runs no rendering update, so its
       // list of pending events is never fired (Fullscreen 2)
       if (!documentFullyActive(doc)) continue;
@@ -43442,7 +43456,7 @@ export function installDom(
    *  holds; one already its document's fullscreen element is told nothing of
    *  it again (Fullscreen 2, step 9's fullscreenElements). `held` says it is
    *  a frame, for an element of the document another realm runs in it. */
-  const enterFullscreen = (el: Any, held: boolean): void => {
+  const enterFullscreen = (el: Any, held: boolean, locked: boolean): void => {
     const chain = [el];
     for (let depth = 0; depth < 64; depth++) {
       const frame = fullscreenContainer(chain[chain.length - 1].ownerDocument);
@@ -43452,10 +43466,13 @@ export function installDom(
     // and up from this realm's own document, in the realm that holds its
     // frame, whose window hears first (`__frameFullscreen`)
     if (chain[chain.length - 1].ownerDocument === document) {
-      call('fullscreenAbove', true);
+      call('fullscreenAbove', true, locked);
     }
     for (const at of chain.reverse()) {
       const doc = at.ownerDocument;
+      // asked again of one that is fullscreen, it is the last request's
+      if (locked) fullscreenLocked.add(at);
+      else fullscreenLocked.delete(at);
       if (fullscreenOf(doc) === at) continue;
       call('fullscreen', at._id, true);
       const was = fullscreenStack.indexOf(at);
@@ -43524,9 +43541,11 @@ export function installDom(
     if (!fullscreenStack.length) afterFullscreenOp = null;
   };
   /** All of a document's fullscreen left at the next update ("fully exit
-   *  fullscreen"), which is Escape's: false where it has none. */
-  const fullyLeaveFullscreen = (doc: Any): boolean => {
-    if (!fullscreenOf(doc)) return false;
+   *  fullscreen"), which is Escape's, `held` long enough or not: false where
+   *  it has none, or a lock keeps the key for the page. */
+  const fullyLeaveFullscreen = (doc: Any, held: boolean): boolean => {
+    const shown = fullscreenOf(doc);
+    if (!shown || (fullscreenLocked.has(shown) && !held)) return false;
     atFullscreenFrame(() => {
       const top = fullscreenOf(doc);
       if (!top) return;
@@ -43585,6 +43604,15 @@ export function installDom(
           );
         }
       }
+      const lock = options?.keyboardLock;
+      if (lock !== undefined && !['none', 'browser'].includes(str(lock))) {
+        return Promise.reject(
+          new TypeError(
+            `Failed to execute 'requestFullscreen' on 'Element': Failed to read the 'keyboardLock' property from 'FullscreenOptions': The provided value '${str(lock)}' is not a valid enum value of type FullscreenKeyboardLock.`,
+          ),
+        );
+      }
+      const locked = lock !== undefined && str(lock) === 'browser';
       const pending = el.ownerDocument;
       return new Promise<void>((resolve, reject) => {
         let error =
@@ -43613,7 +43641,7 @@ export function installDom(
             reject(new TypeError('Fullscreen request denied.'));
             return;
           }
-          enterFullscreen(el, false);
+          enterFullscreen(el, false, locked);
           resolve(undefined);
         });
       });
@@ -69868,7 +69896,12 @@ export function installDom(
       inputType === 'deleteWordBackward';
     // markup goes in as the `insertHTML` command puts it in
     if (pasted?.html) {
-      runEditing('inserthtml', pasted.html);
+      pastedMarkup = pasted.html;
+      try {
+        runEditing('inserthtml', pasted.html);
+      } finally {
+        pastedMarkup = '';
+      }
       return true;
     }
     const keeps = keepsLines(host);
@@ -70465,6 +70498,9 @@ export function installDom(
     }
     runEditing(KEY_COMMANDS[inputType], data ?? '');
   };
+  /** The markup a paste is putting in, which the user agent sanitized: the
+   *  page's Trusted Types vet its own scripts' markup, not the user's. */
+  let pastedMarkup = '';
   /** A command run for the user, inside an edit already told and recorded. */
   const runEditing = (name: string, value: string): void => {
     editStylesAt = -1;
@@ -71203,6 +71239,11 @@ export function installDom(
     return true;
   };
 
+  /** Clipboard markup parsed by the user agent, which no page's Trusted Types
+   *  have a say in. */
+  const clipboardDocument = (html: string): Any =>
+    wrap(Number(call('parseDocument', html)));
+
   /** Markup with what would run, or load, taken out: what a page reads of
    *  `text/html` off the clipboard, which any application may have put
    *  there (7.2.3.1). A second pass takes what the first turned into
@@ -71210,7 +71251,7 @@ export function installDom(
   const sanitizedHtml = (html: string): string => {
     let out = html;
     for (let pass = 0; pass < 3; pass += 1) {
-      const parsed = new DOMParser().parseFromString(out, 'text/html');
+      const parsed = clipboardDocument(out);
       for (const el of parsed.querySelectorAll(
         'script,iframe,object,embed,link,meta,base,noscript,xmp,noembed,noframes,plaintext,template,math,svg',
       )) {
@@ -71220,7 +71261,12 @@ export function installDom(
         for (const name of el.getAttributeNames()) {
           if (
             /^on/i.test(name) ||
-            /^\s*(?:javascript|data|vbscript):/i.test(el.getAttribute(name))
+            // a URL's parser drops tabs and line breaks, and what is no
+            // character before it
+            /^(?:javascript|data|vbscript):/i.test(
+              // eslint-disable-next-line no-control-regex
+              el.getAttribute(name).replace(/[\0- ]+/g, ''),
+            )
           ) {
             el.removeAttribute(name);
           }
@@ -71236,10 +71282,7 @@ export function installDom(
   /** Markup off the clipboard as a paste puts it in: sanitized, without the
    *  comments an application marks its fragment with. */
   const pastedHtml = (html: string): string => {
-    const box = new DOMParser().parseFromString(
-      sanitizedHtml(html),
-      'text/html',
-    ).body;
+    const box = clipboardDocument(sanitizedHtml(html)).body;
     const comments = box.ownerDocument.createNodeIterator(box, 128);
     const found: Any[] = [];
     for (let at = comments.nextNode(); at; at = comments.nextNode()) {
@@ -78072,10 +78115,10 @@ export function installDom(
   // a document another realm runs in a frame of this one's went fullscreen
   // for an element of its own, and the frame with it, or left it
   entry('__frameFullscreen', () => {
-    const [id, on] = input();
+    const [id, on, locked] = input();
     const frame = wrap(Number(id));
     if (!frame) return;
-    if (on) enterFullscreen(frame, true);
+    if (on) enterFullscreen(frame, true, !!locked);
     else if (
       fullscreenForFrame.has(frame) &&
       fullscreenOf(frame.ownerDocument) === frame
@@ -78084,6 +78127,8 @@ export function installDom(
     }
     wantFrame();
   });
+  // whether documents here have still to hear of a fullscreen change
+  entry('__fullscreenPending', () => fullscreenEvents.length > 0);
   // the top-level document left fullscreen, and every one in it with it
   entry('__leaveFullscreen', () => {
     const docs = new Set(fullscreenStack.map((el) => fullscreenIn.get(el)));
@@ -78099,7 +78144,9 @@ export function installDom(
     wantFrame();
   });
   // Escape, typed in any document of the page
-  entry('__fullyLeaveFullscreen', () => fullyLeaveFullscreen(document));
+  entry('__fullyLeaveFullscreen', () =>
+    fullyLeaveFullscreen(document, !!input()[0]),
+  );
   entry('__fingerFree', () => {
     POINTERS.free();
     return true;
@@ -78305,7 +78352,12 @@ export function installDom(
         if (e.type === 'keyup') return go;
         // Escape leaves the page's fullscreen, whatever the page did with it,
         // and closes nothing else (HTML 6.10.1, "process close watchers")
-        if (key === 'Escape' && call('fullscreenEscape') === true) return go;
+        if (key === 'Escape') {
+          const at = performance.now();
+          if (!e.repeat) escapeDownAt = at;
+          const held = !!e.repeat && at - escapeDownAt >= ESCAPE_HOLD_MS;
+          if (call('fullscreenEscape', held) === true) return go;
+        }
         // Escape the page let be is a close request, at the close watchers
         // of the window it was typed in (HTML 6.10.1)
         if (go && key === 'Escape') {

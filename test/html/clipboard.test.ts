@@ -417,10 +417,12 @@ test('markup another application put on the clipboard is pasted without what wou
     'text/plain': 'one two',
     'text/html':
       '<html><head><style>p{color:red}</style></head><body><!--StartFragment--><p onclick="hit()">one <i>two</i></p>' +
-      '<script>hit()</script><iframe src="https://x.test/"></iframe><a href="javascript:hit()">x</a><!--EndFragment--></body></html>',
+      '<script>hit()</script><iframe src="https://x.test/"></iframe><a href="javascript:hit()">x</a><a href=" &#1;java&#9;script:hit()">y</a><!--EndFragment--></body></html>',
   });
+  // a page that takes no markup but its own policies' is no judge of the
+  // user's paste
   const shown = await page(
-    `<div id=e contenteditable></div><script>
+    `<meta http-equiv=Content-Security-Policy content="require-trusted-types-for 'script'"><div id=e contenteditable></div><script>
       e.focus();
       e.addEventListener('input', () => console.log('html', e.innerHTML));
     </script>`,
@@ -428,7 +430,10 @@ test('markup another application put on the clipboard is pasted without what wou
   );
   await shown.settle();
   await shown.chord('v');
-  assert.equal(await shown.until('html'), '<p>one <i>two</i></p><a>x</a>');
+  assert.equal(
+    await shown.until('html'),
+    '<p>one <i>two</i></p><a>x</a><a>y</a>',
+  );
 });
 
 test('a paste as plain text, the chord with Shift, hands a page the text alone, where the chord alone hands it all', async () => {
