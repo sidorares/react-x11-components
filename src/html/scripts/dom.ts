@@ -79163,6 +79163,22 @@ export function installDom(
   // the `about:blank` the window opened with, sent to `about:blank` before
   // anything else was loaded (`ScriptRunner.blankLoaded`): loaded and shown
   // again, and on its way nowhere
+  entry('__blankLeft', () => {
+    if (!document._pageShowing) return false;
+    document._pageShowing = false;
+    dispatchOverridden(
+      windowTarget,
+      document,
+      asTrusted(
+        new PageTransitionEvent('pagehide', {
+          persisted: false,
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+    return true;
+  });
   entry('__blankLoaded', () => {
     const s = pageSession.session;
     s.leaving = false;

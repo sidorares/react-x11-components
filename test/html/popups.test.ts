@@ -3012,6 +3012,35 @@ test("a javascript: address set on another origin's window goes to no host", asy
   );
 });
 
+test("a window's about:blank has the base of the document whose code opened it or sent it there, a frame's as much as its opener's", async () => {
+  // WPT's initial-about-blank-baseURI and
+  // document-base-url-window-initiator-is-not-opener
+  const srcdoc = (code: string): string =>
+    `<base href="https://base.test/"><script>${code}</script>`;
+  const s = await scene(
+    pressed(`
+      const add = (html) => { const f = document.createElement('iframe'); f.srcdoc = html; document.body.append(f); };
+      window.opened = (w) => {
+        console.log('opened', w.document.baseURI);
+        // the page's own entry, and not the frame's, whose code called it
+        setTimeout(() => {
+          window.mine = open();
+          console.log('mine', mine.document.baseURI === document.baseURI);
+          mine.onpagehide = () => setTimeout(() => console.log('sent', mine.document.baseURI), 50);
+          add(${JSON.stringify(srcdoc("top.mine.location.href = 'about:blank';")).replaceAll('</', '<\\/')});
+        }, 0);
+      };
+      add(${JSON.stringify(srcdoc('top.opened(top.open());')).replaceAll('</', '<\\/')});
+    `),
+    {},
+    { popups: { unblocked: true }, frames: true },
+  );
+  await s.press();
+  assert.equal(await s.until('opened '), 'https://base.test/');
+  assert.equal(await s.until('mine '), 'true');
+  assert.equal(await s.until('sent '), 'https://base.test/');
+});
+
 test("a popup another window sends to about:blank is that window's origin and base: its opener of another origin gets nothing of it, whatever it replaces, where the window that sent it there scripts it", async () => {
   const s = await scene(
     pressed(`

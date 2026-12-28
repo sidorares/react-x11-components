@@ -474,14 +474,15 @@ export class WindowSlot {
       // HTML's "initialize the document object": the document that takes
       // the place of the one it was opened at, where it was opened at an
       // address, is that window. One opened at `about:blank` has finished
-      // opening, and whatever it goes to next is another window.
-      if (
-        !/^about:blank(?:[?#]|$)/i.test(this.popup?.openedAt ?? '') &&
-        sameOrigin(was, runner)
-      ) {
+      // opening, and whatever it goes to next is
+      // another window, whose page hears it go.
+      const finished = /^about:blank(?:[?#]|$)/i.test(
+        this.popup?.openedAt ?? '',
+      );
+      if (!finished && sameOrigin(was, runner)) {
         runner.engine.reuseWindow(was.engine);
       }
-      was.dispose(null, true);
+      was.dispose(null, !finished);
     }
   }
 
@@ -980,6 +981,10 @@ export class Popup implements HtmlPopup {
   /** The document that made it, which its `about:blank` shares an origin
    *  with, `document.domain` and all (`DomHost.creatorDocument`). */
   creatorDocument: Document | null = null;
+  /** The base URL of the document whose code opened it, which its
+   *  `about:blank` has for its own (HTML 7.3.1.2, "about base URL"), where
+   *  that need not be its opener's. */
+  creatorBase: string | null = null;
   /** The policies of the document that made it, which its first
    *  `about:blank` has (CSP 3, 4.2.1). */
   creatorCsp: PageCsp<unknown> | null = null;
@@ -1082,15 +1087,33 @@ export class Popup implements HtmlPopup {
     };
     // what the document asks before a view is mounted waits for the host,
     // which reads where to go from `url` as it mounts one
+    /** The base of the document whose code sent it to `about:blank`, where
+     *  that is of its origin. */
+    const senderBase = (): string | null => {
+      const by = this.initial && incumbentRunner(this.initial);
+      return by && by.host.origin === this.initial!.host.origin
+        ? by.host.documentBaseUrl()
+        : null;
+    };
     const navigate: RunnerSeams['navigate'] = (to, how, post, name, source) => {
       if (this._views.length || how === 'tab') {
+        // opened at `about:blank` and sent to it again: another document,
+        // which a host mounts as it does any, and not the first one again
+        if (
+          how !== 'tab' &&
+          ABOUT_BLANK.test(to) &&
+          ABOUT_BLANK.test(this.openedAt || 'about:blank')
+        ) {
+          this.creatorBase = senderBase() ?? this.creatorBase;
+          this.initial = null;
+        }
         current().navigate(to, how, post, name, source);
       } else {
         this._url = to;
         if (source) this._source = source;
         // to `about:blank`, which no host loads where the window shows it
         if (ABOUT_BLANK.test(to)) {
-          this.initial?.blankLoaded(() => this._url === to);
+          this.initial?.blankLoaded(() => this._url === to, senderBase());
         }
       }
     };
@@ -1347,6 +1370,9 @@ export function windowOps(
     const popup = new Popup(ask, runner.host.url, from.group.number(), runner);
     popup.creatorOrigin = runner.host.opaqueOrigin;
     popup.creatorDocument = runner.host.document;
+    popup.creatorBase = (
+      incumbentRunner(runner) ?? runner
+    ).host.documentBaseUrl();
     popup.creatorCsp = runner.host.csp as PageCsp<unknown>;
     popup.creatorEmbedder = runner.host.embedderPolicy;
     popup.creatorReferrerPolicy = runner.host.documentReferrerPolicy();
