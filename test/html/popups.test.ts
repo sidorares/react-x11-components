@@ -4997,3 +4997,66 @@ test("a location.replace() of a frame of another origin, by the page or by a fra
   assert.equal(await s.until('heard2'), 'c replace 1');
   assert.equal(await s.until('heard3'), 'd replace 1');
 });
+
+test('a frame steps back to what its srcdoc said then, in a window a page opened, and its messages are from the frame', async () => {
+  // WPT's consecutive-srcdoc and srcdoc-history-entries: a step back loaded
+  // what the attribute says now, a fragment of `about:srcdoc` went nowhere,
+  // and `parent.opener.postMessage()` was from the window the frame is in,
+  // whose method it is
+  const s = await scene(
+    pressed(`(async () => {
+      const w = window.open('${APP}one');
+      await new Promise((go) => (w.onload = go));
+      const f = w.document.createElement('iframe');
+      const heard = () => new Promise((go) => {
+        onmessage = (e) => go(e.data + ' ' + (e.source === f.contentWindow));
+      });
+      const saying = (what) =>
+        '<p>' + what + '</p><script>onload = () => parent.opener.postMessage("' + what + '", "*")</scr' + 'ipt>';
+      const now = () => [f.contentWindow.location.href, w.history.length, f.contentDocument.querySelector('p').textContent].join(' ');
+      f.src = '${APP}two';
+      const loaded = new Promise((go) => (f.onload = go));
+      w.document.body.append(f);
+      await loaded;
+      await new Promise((go) => setTimeout(go, 20));
+      let next = heard();
+      f.srcdoc = saying('first');
+      console.log('a', await next, now());
+      f.contentWindow.location.href = 'about:srcdoc#yo';
+      console.log('b', now());
+      next = heard();
+      f.srcdoc = saying('second');
+      console.log('c', await next, now());
+      next = heard();
+      w.history.back();
+      console.log('d', await next, now());
+    })()`),
+    { [`${APP}one`]: page(''), [`${APP}two`]: '<!doctype html>two' },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  assert.equal(await s.until('a '), 'first true about:srcdoc 2 first');
+  assert.equal(await s.until('b '), 'about:srcdoc#yo 3 first');
+  assert.equal(await s.until('c '), 'second true about:srcdoc 4 second');
+  assert.equal(await s.until('d '), 'first true about:srcdoc#yo 4 first');
+});
+
+test('a window a page opened, and a frame that runs scripts of its own, is its own globalThis', async () => {
+  // WPT's self-et-al.window
+  const s = await scene(
+    pressed(`(async () => {
+      const w = window.open('${APP}one');
+      await new Promise((go) => (w.onload = go));
+      const f = document.createElement('iframe');
+      f.src = '${APP}one';
+      document.body.append(f);
+      await new Promise((go) => (f.onload = go));
+      const c = f.contentWindow;
+      console.log('same', w.globalThis === w, w.self === w, c.globalThis === c, c.self === c);
+    })()`),
+    { [`${APP}one`]: page('window.x = 1') },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  assert.equal(await s.until('same'), 'true true true true');
+});

@@ -9515,6 +9515,22 @@ scroll at a document's load does not yet.
   page, whose `navigate` cancels it for the frame; one to another document the
   frame goes to itself and says so (`steppedTo`), and so does a sandbox's,
   whose flags are asked by `stepAllowed`.
+- **A step two frames down is taken by the realm the frame's document is in**
+  (`_nestedSteps`, `_takeNested`). The page's realm keeps the history and knows
+  only its own frames, so each push further down is told up with the frame it is
+  of (`InnerFrame`), and a step across it is handed back to that frame's own
+  session (`frameSessionOf`), or to its realm where it stays in the document it
+  shows (`within`, `__frameGo`). So **anything new that pushes an entry of a
+  frame tells `jointPush` which frame**, or `frameStepped` from the host, or
+  `history.length` does not count it and a step back moves nothing.
+- **An entry of a `srcdoc` document keeps what the attribute said then**
+  (`noteSrcdoc`, `srcdocAgain`), since the attribute may say another by the time
+  a step comes back to it. Its entry's address is its parent's, so **anything
+  that loads an entry again asks `entryAddress`**, or the frame shows the page it
+  is in.
+- **A message within one origin is from the realm whose code posts it too**
+  (`postsAs`): `parent.opener.postMessage()` in a frame runs the opener's proxy
+  in the parent's realm, and is the frame's all the same.
 - **A step back to a document made again puts its frames where they were
   left** (HTML 7.4.1's nested histories, `keepFrames`, `claimNested`,
   `_restoreFrame`): as the document is left, each of its entries keeps what

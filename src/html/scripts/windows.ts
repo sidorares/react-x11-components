@@ -136,7 +136,15 @@ export function installWindows(deps: WindowDeps): WindowInternals {
   type Any = any;
   const { G, call, entry, input, handed, str, DOMException } = deps;
   /** The properties that read as a window. */
-  const SELF_NAMED = ['opener', 'parent', 'top', 'window', 'self', 'frames'];
+  const SELF_NAMED = [
+    'opener',
+    'parent',
+    'top',
+    'window',
+    'self',
+    'frames',
+    'globalThis',
+  ];
 
   /** This window's number, once it has one (`__windowSelf`). A window that
    *  never opened one and was opened by none is in no group, and has none. */
