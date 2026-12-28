@@ -80,7 +80,9 @@ metric(
         '<p style="text-autospace:ideograph-numeric">国<span id="num">1</span></p>' +
         '<p style="text-autospace-size:0.5">国<span id="half">X</span></p>' +
         '<p>。<span id="punct">X</span></p>' +
-        '<p style="text-autospace:no-autospace">。<span id="punct-off">X</span></p>',
+        '<p style="text-autospace:no-autospace">。<span id="punct-off">X</span></p>' +
+        '<p>国<span id="voiced">\uff9e</span></p>' +
+        '<p>国<span id="long">\uff70</span></p>',
     );
     const el = view(node);
     await act();
@@ -96,6 +98,10 @@ metric(
     assert.ok(near(x('half') - x('off'), 20), `${x('half')}`);
     // punctuation is no ideograph
     assert.ok(near(x('punct'), x('punct-off')), `${x('punct')}`);
+    // the half-width sound marks are kana, of no one script: a line broke at
+    // the room before one (WPT's css3-text-line-break-opclns-225)
+    assert.ok(near(x('voiced'), x('off')), `${x('voiced')}`);
+    assert.ok(near(x('long'), x('off')), `${x('long')}`);
   },
 );
 

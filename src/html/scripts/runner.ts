@@ -596,7 +596,7 @@ export class ScriptRunner {
     // a frame after the page's first rendering updates, inside what the
     // page does next (WPT's scrollend-event-fired-for-scrollIntoView)
     this.host.onViewportScrolled = () => {
-      if (this._loaded) this.scrolled();
+      if (this._loaded) this.scrolled(true);
     };
     // a planned navigation holds `load` as a script on its way does
     // a classic script of a frame's document a script opened, asked for as
@@ -2320,7 +2320,17 @@ export class ScriptRunner {
   }
 
   /** The pane the document is shown in scrolled. */
-  scrolled(): void {
+  scrolled(byPage = false): void {
+    // the pane says a page's scroll once more as its next pass takes it,
+    // which may be after the page was told: once, and where it was told the
+    // viewport is, no scroll of its own
+    if (byPage) this._byPage = true;
+    else {
+      const told = this._toldAt;
+      this._byPage = false;
+      this._toldAt = null;
+      if (!this._scrollOwed && told === this._viewportAt()) return;
+    }
     this._scrolledAt = Date.now();
     // a scroll again puts off the end of it
     if (this._scrollEndOwed) {
@@ -2336,6 +2346,8 @@ export class ScriptRunner {
       this._scrollOwed = null;
       if (this._disposed) return;
       this._scrollToldAt = Date.now();
+      this._toldAt = this._byPage ? this._viewportAt() : null;
+      this._byPage = false;
       this.host.snapEvent(null, 'changing');
       this.engine.call('__scrolled', null);
       // and `scrollend` a frame on, where no scroll came since and the
@@ -2354,6 +2366,14 @@ export class ScriptRunner {
     }, wait);
   }
   private _scrollToldAt = -1e9;
+  /** Whether the `scroll` owed is a page's own scroll's that the pane has
+   *  not said yet, and where the viewport was as one such was told. */
+  private _byPage = false;
+  private _toldAt: string | null = null;
+  private _viewportAt(): string {
+    const { scrollX, scrollY } = this.seams.viewport();
+    return `${scrollX},${scrollY}`;
+  }
   private _scrollEndOwed: ReturnType<typeof setTimeout> | null = null;
 
   /** `<Html>` painted: what the page's windows measure may have moved, which

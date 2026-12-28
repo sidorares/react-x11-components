@@ -196,8 +196,12 @@ test('an audio element with controls is a box the size of its controls, and one 
   // HTML 15.3.12 and Chrome's size of them; WPT's
   // audio-loading-lazy-autoplay-when-visible scrolls to it
   const doc = await mount(
-    '<audio id="a" controls></audio><audio id="b"></audio>',
+    '<audio id="a" controls></audio><audio id="b"></audio>' +
+      '<audio id="c" controls style="aspect-ratio: 1/1; width: 100px"></audio>',
   );
+  // which no ratio changes (WPT's replaced-element-035)
+  const ratio = doc.handle.elementRect(doc.byId('c'));
+  assert.deepEqual([ratio?.width, ratio?.height], [100, 54]);
   const rect = doc.handle.elementRect(doc.byId('a'));
   assert.deepEqual([rect?.width, rect?.height], [300, 54]);
   assert.equal(doc.handle.elementRect(doc.byId('b')), null);

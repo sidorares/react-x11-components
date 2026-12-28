@@ -31,10 +31,10 @@ const hasHref = (el: Element): boolean =>
     tagOf(el) === 'a' &&
     namespaceOf(el) === SVG_NS);
 
-/** What reads what an element holds, as browsers do. `:empty` is an element
- *  with no element and no text in it, white space among it: css-select
- *  takes white space for nothing, as Selectors 4 would have it and no
- *  browser does. */
+/** What reads what an element holds. `:empty` has no child but a comment,
+ *  as every engine has it: css-select takes an element of white space for an
+ *  empty one, the Selectors 4 draft's reading, which none ships, and Acid3's
+ *  test 38 asks the difference. */
 export const TREE_PSEUDOS = {
   empty: (el: Element): boolean =>
     el.children.every(

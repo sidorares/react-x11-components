@@ -3,7 +3,7 @@
 // content box, beside the document, held to the rules a video's player is.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
   act,
   cleanup,
@@ -955,6 +955,49 @@ test('a filter naming an SVG filter is left off a frame sandboxed into an origin
   assert.ok(rect, 'the frame was asked about');
   assert.strictEqual(rect.veiled, undefined);
   assert.ok(isNear(await at(5, 5), [0, 0, 0], 8), 'the square, as it is');
+});
+
+test("a filter naming an SVG filter goes back on a frame once its document is of the page's origin", async () => {
+  // a frame on its way to its first page had, for a moment, a document of no
+  // origin, and its filter stayed off once the page was in (WPT's
+  // svg-filter-render-same-origin-frame)
+  const asked: EmbeddedRect[] = [];
+  const frame = { arrive: () => {} };
+  function Framed() {
+    const [own, setOwn] = useState(false);
+    frame.arrive = () => setOwn(true);
+    return h(Html, {
+      key: String(own),
+      source: '<p>A page</p>',
+      partial: false,
+      baseUrl: own ? 'https://example.test/in.html' : 'https://other.test/',
+    });
+  }
+  await renderX11(
+    h(
+      'box',
+      { style: { width: 300, height: 200 } },
+      h(Html, {
+        source:
+          '<svg width="0" height="0"><filter id="b"><feGaussianBlur ' +
+          'stdDeviation="2"/></filter></svg>' +
+          '<iframe style="filter:url(#b)" width="100" height="100"></iframe>',
+        partial: false,
+        baseUrl: 'https://example.test/page.html',
+        renderEmbedded: (rect: EmbeddedRect) => {
+          asked.push(rect);
+          return h(Framed);
+        },
+      }),
+    ),
+    { width: 320, height: 220 },
+  );
+  await waitFor(() => {
+    assert.ok(asked.length > 1, 'asked again, of the other origin');
+    assert.strictEqual(asked.at(-1)?.veiled, undefined, 'left off');
+  });
+  await act(async () => frame.arrive());
+  await waitFor(() => assert.ok(asked.at(-1)?.veiled, 'drawn filtered'));
 });
 
 test('a frameborder that says none takes away the border every frame has, and a style wins over it', async () => {

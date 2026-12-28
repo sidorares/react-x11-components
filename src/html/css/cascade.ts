@@ -17047,16 +17047,6 @@ const PSEUDOS = {
       .join('');
     return value.split(CLASS_SPACE).includes(name);
   },
-  // no child but a comment, as every engine has it: css-select 7 takes an
-  // element of white space for an empty one, the Selectors 4 draft's
-  // reading, which none ships, and Acid3's test 38 asks the difference
-  empty: (el: Element) =>
-    el.children.every(
-      (k) =>
-        k.type === 'comment' ||
-        k.type === 'directive' ||
-        (k.type === 'text' && (k as unknown as { data: string }).data === ''),
-    ),
   // a custom element's to be that no definition has made one yet: a
   // page's scripts upgrade it (`isDefinedElement`)
   defined: (el: Element) => isDefinedElement(el),
