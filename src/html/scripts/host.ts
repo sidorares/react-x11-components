@@ -4933,6 +4933,11 @@ export interface Entries {
   /** Run now what a task owed the realms it reached, before the next task
    *  (`ScriptEngine.drainOwed`). */
   drainOwed?(): void;
+  /** How many promises rejected with no handler it has been told of. */
+  rejections?(): number;
+  /** The page told now of those among the first `upTo` it has yet to hear
+   *  of, and whether there were any (`ScriptEngine.tellRejections`). */
+  tellRejections?(upTo: number): boolean;
   /** Whether the realm is in the back-forward cache (`ScriptEngine.frozen`). */
   readonly frozen?: boolean;
   /** A module preload's module, fetched into the realm's module map
@@ -5383,6 +5388,8 @@ const LONGEST_WAIT = 2 ** 31 - 1;
  *  alone, as the rest of an animation frame does (`_runUrgent`). */
 type Urgency = boolean | 'page';
 interface DueTask {
+  /** How many rejections the page's engine knew of as it was armed. */
+  rejections: number;
   at: number;
   fire: () => void;
   seq: number;
@@ -9614,13 +9621,21 @@ export class DomHost {
     if (this._paused) {
       // armed while frozen, by a task under way as the document went
       this._paused.set(id, ms);
-      this._due.set(id, { at: 0, fire, seq: ++this._dueSeq, urgent, page });
+      this._due.set(id, {
+        at: 0,
+        fire,
+        seq: ++this._dueSeq,
+        rejections: this.entries?.rejections?.() ?? 0,
+        urgent,
+        page,
+      });
       return;
     }
     this._due.set(id, {
       at: timerClock.now() + ms,
       fire,
       seq: ++this._dueSeq,
+      rejections: this.entries?.rejections?.() ?? 0,
       urgent,
       page,
     });
@@ -9673,7 +9688,7 @@ export class DomHost {
     // watchdog stops leaves the ones after it armed for their own turns
     const run = (): void => {
       let ran = false;
-      const fire = (other: number, due: { fire: () => void }): void => {
+      const fire = (other: number, due: DueTask): void => {
         if (other !== id) {
           const handle = this._timers.get(other);
           if (handle !== undefined) timerClock.disarm(handle);
@@ -9681,6 +9696,15 @@ export class DomHost {
         // each a task of its own: what the one before owed the realms it
         // reached runs first, as a microtask checkpoint does
         if (ran) this.entries?.drainOwed?.();
+        // and a promise rejected before it was armed is told of before it:
+        // a timer that came a moment early brought this one along ahead of
+        // the clock the report waits on, and it handled the promise, so
+        // the page never heard `unhandledrejection` (HTML 8.1.6.3)
+        if (this.entries?.tellRejections?.(due.rejections)) {
+          this.entries.drainOwed?.();
+          // what heard of it may have cleared this one
+          if (this._due.get(other) !== due) return;
+        }
         due.fire();
         ran = true;
       };
@@ -9718,7 +9742,7 @@ export class DomHost {
    */
   private _runUrgent(
     urgent: { left: number },
-    fire: (other: number, due: { fire: () => void }) => void,
+    fire: (other: number, due: DueTask) => void,
     beforePage = true,
   ): void {
     // a frozen document's wait for its thaw (`pauseTimers`)

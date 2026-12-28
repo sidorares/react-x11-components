@@ -3104,7 +3104,11 @@ export class ScriptEngine {
     // of nothing (HTML 8.1.6.3, "notify about rejected promises")
     // Each in one of its own: told with those of an earlier checkpoint still
     // waiting, one went ahead of what its own task had queued before it
-    const told: [unknown, unknown] = [promise, reason];
+    const told: [unknown, unknown, number] = [
+      promise,
+      reason,
+      ++this._rejectionCount,
+    ];
     this._rejections.push(told);
     setTimeout(() => {
       const at = this._rejections.indexOf(told);
@@ -3112,6 +3116,26 @@ export class ScriptEngine {
       this._rejections.splice(at, 1);
       this._tellRejected(reason, promise);
     }, 0);
+  }
+
+  /** How many rejections there have been, which a timer notes as it is
+   *  armed (`tellRejections`). */
+  rejections(): number {
+    return this._rejectionCount;
+  }
+
+  private _rejectionCount = 0;
+
+  /** The page told now of the rejections among the first `upTo` that wait
+   *  to be told, ahead of a task queued after them; false where none do. */
+  tellRejections(upTo: number): boolean {
+    let any = false;
+    while (this._rejections.length && this._rejections[0][2] <= upTo) {
+      const [promise, reason] = this._rejections.shift()!;
+      any = true;
+      this._tellRejected(reason, promise);
+    }
+    return any;
   }
 
   /** Whether `then` waits for the rejections already queued to be told: a
@@ -3124,7 +3148,11 @@ export class ScriptEngine {
 
   /** The promises rejected with no handler that the page has yet to hear of,
    *  with their reasons. */
-  private readonly _rejections: [promise: unknown, reason: unknown][] = [];
+  private readonly _rejections: [
+    promise: unknown,
+    reason: unknown,
+    count: number,
+  ][] = [];
 
   private _tellRejected(reason: unknown, promise: unknown): void {
     if (this._broken || this._disposed) return;
