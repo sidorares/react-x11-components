@@ -16966,6 +16966,22 @@ export class HtmlViewNode extends Node {
     return this._drawnAt(x, y, this._scrolledOrigin(), on);
   }
 
+  /** What a logical window point is on here, and where that point is in the
+   *  document, as an event told of it says it (`documentPoint`): for a
+   *  finger that came from another of the page's documents. */
+  atWindow(
+    x: number,
+    y: number,
+  ): { element: Element | null; x: number; y: number } | null {
+    const rect = this.getClientRects()[0];
+    if (!rect) return null;
+    return {
+      element: this.elementAtPoint(x, y),
+      x: x - rect.x,
+      y: y - rect.y,
+    };
+  }
+
   /**
    * Every element whose box a logical window point is on, the topmost
    * first, as `elementsFromPoint` answers (CSSOM View 6): what is painted
