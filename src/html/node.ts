@@ -235,7 +235,12 @@ import type { FieldSelection, SubmittedEntry } from './form.js';
 import type { HtmlDownloadRequest } from './download.js';
 import type { HtmlDrop } from './drag.js';
 import type { HtmlFile } from './files.js';
-import { browserSystemColor, fadeColor, rgbaOf } from './css/color.js';
+import {
+  browserSystemColor,
+  fadeColor,
+  litHighlight,
+  rgbaOf,
+} from './css/color.js';
 import {
   alphaOf,
   colorFieldsOf,
@@ -784,6 +789,7 @@ import {
   recolouredRuns,
   imageObjectPainter,
   paintDocument,
+  rootScheme,
   paintLiftedBox,
   paintOrderOf,
   releaseRetained,
@@ -14221,6 +14227,27 @@ export class HtmlViewNode extends Node {
     return out.length ? out : undefined;
   }
 
+  /**
+   * The selection's colour as this page is lit in it. A surface that names no
+   * colour is lit in its theme's, as core lights any text: here that is drawn
+   * as the palette's `Highlight` is (`look.selection`), and on a page in the
+   * other scheme than the palette's — a light page in a dark application — as
+   * a browser's for the page's. A colour the host named, or a surface around
+   * the document has of its own, stands.
+   */
+  private _lit(colour: string | null): string | null {
+    const look = this._props().look;
+    if (!colour || !this._tree || !look?.selection || look.selectionGiven) {
+      return colour;
+    }
+    const theme = (this as unknown as { theme: { selection?: string } }).theme;
+    if (colour !== look.selection && colour !== theme.selection) return colour;
+    const scheme = rootScheme(this._tree);
+    return scheme === look.colorScheme
+      ? look.selection
+      : litHighlight(browserSystemColor('highlight', scheme), scheme);
+  }
+
   /** What `_litReplaced` worked out last, for the highlights and the
    *  tree it was worked out for. */
   private _replacedLit: {
@@ -14250,7 +14277,7 @@ export class HtmlViewNode extends Node {
    */
   private _litReplaced(
     /** What the selection is lit in where no rule says. */
-    colour = this.selectionColor ?? this._surfaceColor,
+    colour = this._lit(this.selectionColor ?? this._surfaceColor),
   ): ReadonlyMap<Box, readonly string[]> | undefined {
     const tree = this._tree;
     const styler = tree?.highlightStyler;
@@ -32063,7 +32090,7 @@ export class HtmlViewNode extends Node {
             skip: this._tree ? this._selectionSkip(this._tree) : undefined,
           }
         : null,
-      selectionColor: this.selectionColor,
+      selectionColor: this._lit(this.selectionColor),
       svgSelection: this._pageRange ? this._svgSelected : null,
       drawingText: this._drawingText,
       recolour: this._recolour,

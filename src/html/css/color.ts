@@ -2159,6 +2159,29 @@ export function browserSystemColor(
 }
 
 /**
+ * A highlight as a selection is lit in it. A platform names an opaque colour,
+ * and a browser draws it translucent, so that what is under the text shows
+ * through: in light, the colour that comes to the same over white, as Blink's
+ * `Color::BlendWithWhite` finds it, at the least of four alphas whose
+ * channels are all colours; in dark, the colour at 80%, as Blink has a Mac's.
+ * One with an alpha of its own, or that is not read, is as it came.
+ */
+export function litHighlight(value: string, scheme: 'light' | 'dark'): string {
+  const read = rgbaOf(value);
+  if (!read || read[3] < 1) return value;
+  const rgb = [read[0], read[1], read[2]].map((c) => Math.round(c * 255));
+  if (scheme === 'dark') return `rgba(${rgb.join(', ')}, 0.8)`;
+  let alpha = 153;
+  let over = rgb;
+  for (; ; alpha += 17) {
+    over = rgb.map((c) => Math.trunc((c - (255 - alpha)) / (alpha / 255)));
+    if (alpha >= 204 || over.every((c) => c >= 0)) break;
+  }
+  const channels = over.map((c) => Math.max(0, c));
+  return `rgba(${channels.join(', ')}, ${+(alpha / 255).toFixed(3)})`;
+}
+
+/**
  * A browser's own colours as a palette's (`RootLook`), in a scheme: what a
  * document whose scripts run is drawn in, whatever the application's palette
  * is. A page reads what it is drawn in — `Highlight`, `AccentColor`, a link's

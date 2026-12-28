@@ -2359,7 +2359,7 @@ function groundScheme(
 
 /** The used colour scheme of the document's root element: the `<html>`'s,
  *  or that of whichever box stands in for it (`canvasBackground`). */
-function rootScheme(tree: BoxTree): 'light' | 'dark' {
+export function rootScheme(tree: BoxTree): 'light' | 'dark' {
   if (tree.impliedHtml) return tree.impliedHtml.colorScheme;
   return topBox(tree.root).style.colorScheme;
 }
