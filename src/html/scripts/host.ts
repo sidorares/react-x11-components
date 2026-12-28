@@ -32578,6 +32578,7 @@ export class DomHost {
     clock: ResourceClock | null = null,
   ): Promise<FetchResponse> {
     this._checkRequest(request);
+    let gone: { request: FetchRequest; urls: string[] } | null = null;
     const preloaded = this._takePreload(request);
     if (preloaded) {
       try {
@@ -32592,13 +32593,30 @@ export class DomHost {
     // anything of it (Fetch 4.3, "HTTP fetch")
     if (this.serviceClient?.controlled && /^https?:/i.test(request.url)) {
       if (clock) clock.worker = performance.now();
-      const answered = await this.serviceClient.fetch(
+      // held to the document's policies before a worker hears of it, as at
+      // each hop after (Fetch 4.1, "main fetch", step 7)
+      request = { ...request, url: this._allowed(request, []) };
+      const went = await this.serviceClient.follow(
         this._forWorker(request),
         signal,
+        false,
+        (url) => this._allowed(request, [url]),
       );
-      if (answered) return this._fromWorker(answered, request);
+      const { response, urls } = went;
+      if (response) {
+        const answer = this._fromWorker(response, {
+          ...request,
+          url: went.request.url,
+        });
+        const from = response.url || response.corp?.url;
+        if (from && from !== went.request.url) this._allowed(request, [from]);
+        return urls.length && answer.type?.startsWith('opaque') === false
+          ? { ...answer, redirected: true }
+          : answer;
+      }
+      gone = { request: went.request, urls };
     }
-    const hops = this._hops(request);
+    const hops = this._hops(request, gone);
     let step = hops.next();
     while (!step.done) {
       const sent = performance.now();
@@ -32628,6 +32646,33 @@ export class DomHost {
     return made;
   }
 
+  /**
+   * Where a page's request goes at a hop, by way of `through` (none is the
+   * request itself), under the document's policies, which throw where they
+   * refuse it.
+   */
+  private _allowed(request: PageRequest, through: string[]): string {
+    this.cspScan();
+    const said = through[through.length - 1] ?? request.url;
+    // sent securely where the document's policies upgrade its insecure
+    // requests, at each hop (Fetch 4.1, "main fetch", step 4)
+    const url = this.csp.upgrades ? this.csp.upgrade(said) : said;
+    // held to the document's policies at each hop, and reported by the URL
+    // it was first asked for (CSP 3, 4.1.2; Fetch 4.4, step 15)
+    if (
+      !this.csp.request(
+        { url: request.url, destination: request.destination ?? '' },
+        request.element ?? null,
+        url === request.url ? [] : [url],
+      )
+    ) {
+      throw new PolicyRefusal(
+        `${url} is refused by the document's Content Security Policy.`,
+      );
+    }
+    return url;
+  }
+
   /** What no page's request may be, whichever way it is waited for. */
   private _checkRequest(request: PageRequest): void {
     try {
@@ -32649,18 +32694,29 @@ export class DomHost {
    */
   private *_hops(
     request: PageRequest,
+    /** Where the redirects the document's workers answered with have left it,
+     *  by way of `urls`, its policies asked of each. */
+    gone: { request: FetchRequest; urls: string[] } | null = null,
   ): Generator<FetchRequest, FetchResponse, FetchResponse> {
     const page = this._origin();
-    const urls: string[] = [];
+    const urls: string[] = gone ? [...gone.urls] : [];
+    const at = gone?.request ?? request;
     let hop: Hop = {
-      url: request.url,
-      method: request.method,
-      headers: request.headers,
-      body: request.body,
-      ...(request.bytes ? { bytes: request.bytes } : {}),
-      ...(request.streamedBody ? { streamedBody: true } : {}),
+      url: at.url,
+      method: at.method,
+      headers: at.headers,
+      body: at.body,
+      ...(at.bytes ? { bytes: at.bytes } : {}),
+      ...(at.streamedBody ? { streamedBody: true } : {}),
     };
-    let tainting: 'basic' | 'cors' | 'opaque' | null = null;
+    let heard = !!gone;
+    let tainting: 'basic' | 'cors' | 'opaque' | null = !urls.length
+      ? null
+      : urls.every((url) => page !== 'null' && originOf(url) === page)
+        ? 'basic'
+        : request.mode === 'no-cors'
+          ? 'opaque'
+          : 'cors';
     // the request's referrer, which each hop works out again from what the
     // one before came to, and its policy, which a redirect may change
     // (Fetch 4.1, "main fetch", step 8; 4.4, "HTTP-redirect fetch")
@@ -32669,28 +32725,21 @@ export class DomHost {
       referrerPolicyOf(request.referrerPolicy) || this.documentReferrerPolicy();
     this.cspScan();
     for (;;) {
-      // sent securely where the document's policies upgrade its insecure
-      // requests, at each hop (Fetch 4.1, "main fetch", step 4)
-      if (this.csp.upgrades) hop = { ...hop, url: this.csp.upgrade(hop.url) };
+      if (!heard) {
+        const url = this._allowed(
+          request,
+          hop.url === request.url ? [] : [hop.url],
+        );
+        if (url !== hop.url) hop = { ...hop, url };
+      }
+      heard = false;
       // an insecure URL a secure document may not ask for, at any hop
       // (Mixed Content, 4.3, "Should fetching request be blocked as mixed
-      // content?": a page's `fetch` and `XMLHttpRequest` are blockable)
+      // content?": a page's `fetch` and `XMLHttpRequest` are blockable): asked
+      // of what goes to the network, as a worker may answer one, as in Chrome
       if (this.prohibitsMixedContent() && insecureUrl(hop.url)) {
         throw new PolicyRefusal(
           `Mixed Content: The page at '${this.url}' was loaded over HTTPS, but requested an insecure resource '${hop.url}'. This request has been blocked; the content must be served over HTTPS.`,
-        );
-      }
-      // held to the document's policies at each hop, and reported by the URL
-      // it was first asked for (CSP 3, 4.1.2; Fetch 4.4, step 15)
-      if (
-        !this.csp.request(
-          { url: request.url, destination: request.destination ?? '' },
-          request.element ?? null,
-          hop.url === request.url ? [] : [hop.url],
-        )
-      ) {
-        throw new PolicyRefusal(
-          `${hop.url} is refused by the document's Content Security Policy.`,
         );
       }
       const own = page !== 'null' && originOf(hop.url) === page;
@@ -32931,8 +32980,13 @@ export class DomHost {
      *  document makes of it: each hop the network follows, stamped as it
      *  goes on to the next, and the last as it is answered. */
     clock: ResourceClock | null = null,
+    /** The client a worker on its way was told it makes, by its origin (HTML
+     *  7.4.5, the reserved environment, one for each origin in turn). */
+    made: { id: string; origin: string } | null = null,
   ): Promise<FetchResponse> {
     const keeper = this._seams.serviceWorkers;
+    const origin = originOf(request.url);
+    if (made && made.origin !== origin) made = null;
     // the registrations of the key the frame's document will have, a third
     // party's apart from its first party's
     const storageKey = this.storageKeyOfFrame(request.url);
@@ -32946,6 +33000,7 @@ export class DomHost {
       // timed from here as the worker's, and to the end of its answer
       const asked = performance.now();
       if (clock) clock.worker = asked;
+      made ??= { id: globalThis.crypto.randomUUID(), origin };
       const answered = await keeper.navigation(
         {
           ...data,
@@ -32960,6 +33015,7 @@ export class DomHost {
               ? this.url
               : (request.referrer ?? ''),
           clientId: this.serviceClient?.id,
+          resultingId: made.id,
           storageKey,
         },
         signal,
@@ -33019,6 +33075,7 @@ export class DomHost {
             sandbox,
             hops + 1,
             clock,
+            made,
           );
           return landed.referred === undefined
             ? { ...landed, referred: sent.referrer }
@@ -33110,6 +33167,7 @@ export class DomHost {
         sandbox,
         hops + 1,
         clock,
+        made,
       );
     }
     if (hop) {
@@ -33134,6 +33192,10 @@ export class DomHost {
           body: new TextDecoder().decode(bytes),
         };
       }
+    }
+    if (made) {
+      const landed = fetched.url || request.url;
+      if (originOf(landed) === made.origin) keeper!.reserve(landed, made.id);
     }
     // the document is at the fragment it was asked for, which a response's
     // address drops
