@@ -14634,9 +14634,10 @@ function justifiedRuns(
     )
       end -= 1;
     const spaces: number[] = [];
+    const tabEnd = afterTabs(runs, line.start, end);
     const at = sharesIn(
       text,
-      Math.max(line.start, afterTabs(runs, line.start, end)),
+      Math.max(line.start, tabEnd),
       end,
       { shared: true, owed: false },
       between,
@@ -14650,7 +14651,7 @@ function justifiedRuns(
     // a hair short, so that the engine breaks where it did
     const slack = width - line.width - 0.01;
     if (!spaces.length || !(slack > 0)) continue;
-    const count = spaces.length + (around ? 1 : 0);
+    const count = spaces.length + (around && tabEnd < 0 ? 1 : 0);
     for (const at of spaces) {
       extra.set(at, (extra.get(at) ?? 0) + slack / count);
     }
@@ -14924,7 +14925,8 @@ function justifyLine(open: OpenLine, free: number, how: LineJustify): number {
     plans.set(text, { runs, before, inside, after });
   }
   if (!count) return 0;
-  const share = free / (count + (how.around ? 1 : 0));
+  // and none at a tabbed line's ends, which would move what is at a stop
+  const share = free / (count + (how.around && tabbed < 0 ? 1 : 0));
   let moved = 0;
   for (let i = 0; i < order.length; i += 1) {
     const placed = order[i];
