@@ -8724,6 +8724,9 @@ container's own width is from its items each on one line, so one that wraps in
 a short lane runs past it.
 A row lane its items size takes from such an item how long its lines are, at
 their shortest and at their longest, as a grid's row does.
+An item of a row lane with a percentage height takes it of its lane, and its
+ratio makes that its width along the lane: an image `height: 100%` is as tall as
+its lane.
 `grid-lanes-pack: dense` puts an item in a hole a spanning item left above,
 where the lanes there come to the width it was laid out at.
 `track-reverse` fills the lanes from the last, and `fill-reverse` stacks from
@@ -13659,6 +13662,7 @@ nowhere across, and a last child a negative margin draws up scrolls
 nothing below it.
 In a vertical writing mode its children's margin boxes are its own block and inline sides', so a block-end or an inline-end margin past its end scrolls.
 An empty child whose margins collapse through it reaches where they, collapsed with those before it, end, as Chromium and Firefox count it: it sits past the margin before it, and its own margin box reached a margin past the end of the content (WebKit ends it where the flow does, so a negative margin after it takes it back).
+A frame's document answers a page the same way: `contentDocument.scrollingElement.scrollHeight` is how far what it holds reaches, whether the page's realm runs it or its own.
 A box that does not scroll, `overflow: visible` or `clip`, has no in-flow bounds: its `scrollWidth` and `scrollHeight` are of its children's border boxes and what they hold, with no margin, no end padding and no grid track past them, as Chromium and WebKit have it, where Firefox adds its end padding.
 A child with no area counts by its margin box as one with an area does, as the three engines count it: an empty `overflow: hidden` block with margins scrolls its container as far as they reach.
 What each child overflows with, its border box and all it holds, counts only where it reaches past the side of the scroll origin, on both axes, as Chromium and WebKit have it, where Firefox counts all of it: an absolute box wholly above the top of a container whose origin is at its top widens it no more than it deepens it.

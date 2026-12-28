@@ -3957,3 +3957,49 @@ test('a row its content gives a least size takes no part of its greatest for an 
   assert.deepEqual([tall('ga'), tall('gb')], [50, 50], 'to its greatest');
   assert.deepEqual([tall('ha'), tall('hb')], [20, 50], 'with no height');
 });
+
+test("a track's least size takes an item of width fit-content at its content's narrowest", async () => {
+  // a keyword is no `auto`, whose minimum a track's greatest size holds, as
+  // Firefox and WebKit have it (WPT's grid-item-min-contribution-fit-
+  // content-001)
+  const grid = (id: string, width: string) =>
+    `<div><div id="${id}" style="display:inline-grid;` +
+    'grid-template-columns:minmax(auto,50px)">' +
+    `<div style="width:${width}"><div style="width:100px;height:5px"></div>` +
+    '</div></div></div>';
+  const { node } = await render(
+    grid('fit', 'fit-content') + grid('auto', 'auto'),
+    400,
+  );
+  const el = view(node);
+  assert.equal(boxOf(el, 'fit').width, 100);
+  assert.equal(boxOf(el, 'auto').width, 50);
+});
+
+test('a repeat() a ratio counts from a percentage min-height is counted again as the height around it changes', async () => {
+  // its width was kept from the height there was before (WPT's
+  // grid-auto-repeat-dynamic-003)
+  const source = (height: string) =>
+    `<div id="around" style="width:100px;height:${height}">` +
+    '<div id="g" style="display:inline-grid;min-height:60%;' +
+    'grid-template-columns:repeat(auto-fill,50px);' +
+    'grid-template-rows:100px;aspect-ratio:1/1"></div></div>';
+  const { node } = await render(source('0px'), 400);
+  const el = view(node);
+  assert.equal(boxOf(el, 'g').width, 50);
+  const around = findById(el.document, 'around')!;
+  const was = around.attribs.style;
+  around.attribs.style = 'width:100px;height:100px';
+  el.refresh([
+    {
+      type: 'attributes',
+      target: around,
+      attributeName: 'style',
+      oldValue: was,
+    },
+  ]);
+  await waitFor(() => {
+    const { width, height } = boxOf(el, 'g');
+    assert.deepEqual([width, height], [100, 100], 'two columns');
+  });
+});

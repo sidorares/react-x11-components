@@ -14392,8 +14392,10 @@ export function installDom(
     const [width, height] = String(r).split(',').map(Number);
     return [width, height];
   };
-  const documentSize = (): number[] | null => {
-    const r = call('documentSize');
+  /** How far a document's viewport reaches, a frame's document's by the view
+   *  that draws it. */
+  const documentSize = (doc: Any): number[] | null => {
+    const r = call('documentSize', doc === document ? '' : doc._id);
     return typeof r === 'string' && r ? r.split(',').map(Number) : null;
   };
   const scrollStateOf = (el: Any): number[] | null => {
@@ -15582,7 +15584,7 @@ export function installDom(
       if (s) return Math.round(s[2]);
       if (this._viewport()) {
         // the viewport's scrollable overflow, where the host can say it
-        const d = this.ownerDocument === document ? documentSize() : null;
+        const d = documentSize(this.ownerDocument);
         return Math.max(
           this.clientWidth,
           Math.round(d ? d[0] : (docRect(this)?.[2] ?? 0)),
@@ -15601,7 +15603,7 @@ export function installDom(
       if (this._viewport()) {
         // as far down as the viewport's scrollable overflow reaches, what
         // is positioned out of the flow below the root included
-        const d = this.ownerDocument === document ? documentSize() : null;
+        const d = documentSize(this.ownerDocument);
         return Math.max(
           this.clientHeight,
           Math.round(d ? d[1] : (docRect(this)?.[3] ?? 0)),

@@ -11399,10 +11399,12 @@ function controlsAlone(run: { span?: unknown }): boolean {
 /** Whether a run is the ellipsis a clamp ends its last line in
  *  (`ellipsized`). */
 function clampEllipsis(run: { span?: unknown }): boolean {
-  return CLAMP_ELLIPSES.has(run.span as object);
+  const mark = (run.span as { nowrap?: unknown } | undefined)?.nowrap;
+  return !!mark && CLAMP_ELLIPSES.has(mark as object);
 }
 
-/** The runs `ellipsized` ends a clamp's last line with. */
+/** What each run `ellipsized` ends a clamp's last line with is held
+ *  together by, which a copy of the run keeps. */
 const CLAMP_ELLIPSES = new WeakSet<object>();
 
 /** What says how tall a text's boxes are on a line: the fonts, and a box's
@@ -13396,7 +13398,7 @@ function ellipsized(
   };
   const ending = displaced ? { ...whole, text: '\n' + whole.text } : whole;
   spans.add(at, ending.text.length, null);
-  CLAMP_ELLIPSES.add(ending);
+  CLAMP_ELLIPSES.add(mark);
   kept.push(ending);
   // the ellipsis takes the room its advance leaves, which is what the line
   // was cut to: where the line is fitted as a browser fits it, in items

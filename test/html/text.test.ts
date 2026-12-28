@@ -4111,6 +4111,26 @@ metric(
 );
 
 metric(
+  "a clamp's last line is no taller for a letter in a fallback face, its ellipsis no box's text",
+  async () => {
+    // the ellipsis is in no box of the document's, which was read as a line
+    // whose boxes could not be told, so its fallback face made it taller
+    // and moved its baseline down (WPT's webkit-line-clamp-008)
+    const { node } = await render(
+      '<style>body{margin:0} div{font:14px/21px sans-serif;white-space:pre}' +
+        '</style>' +
+        '<div id="plain">one\n\u2023 two</div>' +
+        '<div id="clamp" style="display:-webkit-box;-webkit-line-clamp:2;' +
+        '-webkit-box-orient:vertical;overflow:hidden">' +
+        'one\n\u2023 two\nthree</div>',
+    );
+    const el = view(node);
+    assert.strictEqual(boxOf(el, 'plain').height, 42);
+    assert.strictEqual(boxOf(el, 'clamp').height, 42);
+  },
+);
+
+metric(
   "an anonymous block's lines are cut by its container's text-overflow",
   async () => {
     // `text-overflow` does not inherit, and the lines it is for are an

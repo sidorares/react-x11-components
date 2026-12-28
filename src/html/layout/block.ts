@@ -18420,11 +18420,16 @@ const GRID_AREA_IN = new WeakMap<Box, CbRect>();
  */
 export function usedMargins(box: Box): [number, number, number, number] {
   const used = untrimmedMargins(box);
-  if (marginsTrimmed.any && !framed.any) {
-    if (used[0] && trimmedAt(box, 1)) used[0] = 0;
-    if (used[2] && trimmedAt(box, 2)) used[2] = 0;
-  }
+  if (used[0] && marginTrimmed(box, 0)) used[0] = 0;
+  if (used[2] && marginTrimmed(box, 2)) used[2] = 0;
   return used;
+}
+
+/** Whether a margin of a box, by its side from the top round, is one a box
+ *  around it trims away (`trimmedAt`). */
+export function marginTrimmed(box: Box, side: number): boolean {
+  if (!marginsTrimmed.any || framed.any) return false;
+  return side === 0 ? trimmedAt(box, 1) : side === 2 && trimmedAt(box, 2);
 }
 
 /** Whether a layout has trimmed a margin (`margin-trim`): until one has, no

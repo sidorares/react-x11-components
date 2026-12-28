@@ -16938,13 +16938,15 @@ export class DomHost {
         return `${v.width},${v.height},${v.scrollX},${v.scrollY},${v.dpr},${v.originX ?? 0},${v.originY ?? 0},${v.fits ? 1 : 0}`;
       },
     ],
-    // how far the viewport's scrollable overflow reaches: the root's
-    // `scrollWidth` and `scrollHeight`, or '' where nothing answers
+    // how far a viewport's scrollable overflow reaches, the page's or that
+    // of a frame's document of this realm's: the root's `scrollWidth` and
+    // `scrollHeight`, or '' where nothing answers
     [
       'documentSize',
       function (op, a, b, c, d) {
         this.flush();
-        const size = this._handle.documentSize?.();
+        const view = a ? this._drawing(this._node(a)) : this._handle;
+        const size = view.documentSize?.();
         return size ? `${size.width},${size.height}` : '';
       },
     ],
