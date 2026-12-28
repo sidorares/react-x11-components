@@ -5886,7 +5886,8 @@ export function installDom(
       const text =
         values?.[name] ?? getComputedStyle(this._el).getPropertyValue(name);
       // an element in no document has no computed style
-      return text === '' ? undefined : reifyComputedOf(name, text);
+      if (!values && text === '') return undefined;
+      return reifyComputedOf(name, text);
     }
     getAll(property: Any): Any[] {
       return this._values(this._name(property, 'getAll')) ?? [];
@@ -6109,6 +6110,15 @@ export function installDom(
     }
     return [ofProperty(name, reifyValue(name, v))];
   };
+  /** A sum of plain numbers as it was made, its terms its own, which its
+   *  text parses to the total of. Null for any other value. */
+  const sumOf = (v: Any): Any =>
+    v instanceof CSSMathSum &&
+    v._items.every(
+      (n: Any) => n instanceof CSSUnitValue && n._unitName === 'number',
+    )
+      ? new CSSMathSum(...v._items.map((n: Any) => n._value))
+      : null;
   /** A style map over a declaration block (4.1): an element's `style`,
    *  which its `attributeStyleMap` is, or a rule's, its `styleMap`. Every
    *  change goes through the block, so what a page reads of either is the
@@ -6120,7 +6130,7 @@ export function installDom(
      *  and `step-start` as `steps(1, start)`, and the map goes on holding
      *  the percentage and the keyword (4.1.2), until the block says another
      *  value. */
-    _held = new Map<string, { kept: string; texts: string[] }>();
+    _held = new Map<string, { kept: string; texts: string[]; sums: Any[] }>();
     constructor(...args: Any[]) {
       if (args[0] !== MADE) throw new TypeError('Illegal constructor');
       super(MADE, null);
@@ -6132,7 +6142,10 @@ export function installDom(
       if (text === '') return [];
       const held = this._held.get(name);
       if (held?.kept === text) {
-        return held.texts.map((t) => ofProperty(name, reifyValue(name, t)));
+        return held.texts.map(
+          (t, i) =>
+            sumOf(held.sums[i]) ?? ofProperty(name, reifyValue(name, t)),
+        );
       }
       return reifyDeclared(name, text);
     }
@@ -6303,7 +6316,9 @@ export function installDom(
         )
       ) {
         const kept = str(this._decl.getPropertyValue(name));
-        if (kept !== texts.join(', ')) this._held.set(name, { kept, texts });
+        if (kept !== texts.join(', ')) {
+          this._held.set(name, { kept, texts, sums: values.map(sumOf) });
+        }
       }
     }
     append(property: Any, ...values: Any[]): void {

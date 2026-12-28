@@ -61,7 +61,6 @@ import {
   onBaseline,
   OUTLINE_INSET,
   THICKNESS_FROM_FONT,
-  isNoughtPercent,
   urlOf,
   variationSettingsText,
 } from './css/style.js';
@@ -203,7 +202,7 @@ function spacingText(
   scale: number,
 ): string {
   // a length alone is the length it came to, which a transition runs on
-  if (!pct) return isNoughtPercent(pct) && !used ? '0%' : px(used, scale);
+  if (!pct) return px(used, scale);
   // and a percentage alone the share of the font its length is, where a
   // transition has moved the length from what the percentage comes to
   if (!fixed && fontSize > 0 && Math.abs(used - pct * fontSize) > 1e-6) {
@@ -1633,6 +1632,7 @@ export function computedOver(
   out['border-right-width'] = px(style.borderRightWidth, at);
   out['border-bottom-width'] = px(style.borderBottomWidth, at);
   out['border-left-width'] = px(style.borderLeftWidth, at);
+  logicalProperties(out, style);
   out['animation-duration'] = style.animations.durations
     .map((d) => (d === 'auto' ? 'auto' : secondsText(d)))
     .join(', ');
@@ -1828,9 +1828,7 @@ function cssomAt(
               // selection's bands from it
               px(style.lineHeight * style.fontSize, scale),
     'letter-spacing':
-      style.letterSpacing ||
-      style.letterSpacingPct ||
-      isNoughtPercent(style.letterSpacingPct)
+      style.letterSpacing || style.letterSpacingPct
         ? spacingText(
             style.letterSpacingPct,
             style.letterSpacingFixed,
@@ -3585,7 +3583,7 @@ function containText(bits: number): string {
  *  (CSS Values 4, 10.12): the length alone, the percentage alone where the
  *  length is nothing, else a `calc()` of the percentage first. */
 function lengthPercentText(length: number, pct: number, scale: number): string {
-  if (!pct) return isNoughtPercent(pct) && !length ? '0%' : px(length, scale);
+  if (!pct) return px(length, scale);
   const percent = `${Number(pct.toFixed(6))}%`;
   if (!length) return percent;
   const tail = px(Math.abs(length), scale);

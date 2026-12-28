@@ -376,6 +376,7 @@ test('a style map holds what was set, whatever the block writes, until the block
     "(e.style.counterReset = 'none', e.attributeStyleMap.get('counter-reset').constructor.name)",
     "document.createElement('i').computedStyleMap().get('width')",
     "new CSSKeywordValue(' a b')",
+    "(e.attributeStyleMap.set('orphans', new CSSMathSum(2, 3)), e.attributeStyleMap.get('orphans').values.length)",
   );
   assert.deepEqual(out, [
     '0.5,50%',
@@ -388,6 +389,7 @@ test('a style map holds what was set, whatever the block writes, until the block
     'CSSKeywordValue',
     'undefined',
     '\\ a\\ b',
+    '2',
   ]);
 });
 
@@ -409,6 +411,8 @@ test('a computed style map reads the computed value: a number of lines, a border
     at('letter-spacing:0', 'letter-spacing'),
     at('text-underline-offset:0%', 'text-underline-offset'),
     at('animation-delay:-3.14ms', 'animation-delay'),
+    at('animation-duration:calc(-3s)', 'animation-duration'),
+    at('border-inline-start-width:thick', 'border-inline-start-width'),
     at('clip-path:view-box', 'clip-path'),
     at('text-autospace:insert', 'text-autospace'),
   );
@@ -427,6 +431,8 @@ test('a computed style map reads the computed value: a number of lines, a border
     'normal',
     '0%',
     '-0.00314s',
+    '0s',
+    '5px',
     'view-box',
     'insert',
   ]);

@@ -530,7 +530,9 @@ const TIME = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(s|ms)$/;
 /** A duration: a time that is not negative. */
 function duration(value: string): number | null {
   const t = parseTime(value);
-  return t !== null && t >= 0 ? t : null;
+  if (t === null) return null;
+  // a calculation below nought is nought (CSS Values 4, 10.12)
+  return t >= 0 ? t : value.trim().endsWith(')') ? 0 : null;
 }
 
 /** `infinite`, or a number that is not negative. */

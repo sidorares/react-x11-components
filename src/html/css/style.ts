@@ -6554,7 +6554,7 @@ export function applyDeclaration(
           pct = resolve(len, 1) - fixed || NOUGHT_PERCENT;
         } else return;
       }
-      const used = fixed + pct * ctx.em;
+      const used = spacingIn(fixed, pct, ctx.em);
       if (letter) {
         style.letterSpacing = used;
         style.letterSpacingPct = pct;
@@ -8187,13 +8187,25 @@ export function settleAlign(
  *  by a tenth of its own size, not of its parent's. */
 export function settleSpacing(style: ComputedStyle): void {
   if (style.letterSpacingPct) {
-    style.letterSpacing =
-      style.letterSpacingFixed + style.letterSpacingPct * style.fontSize;
+    style.letterSpacing = spacingIn(
+      style.letterSpacingFixed,
+      style.letterSpacingPct,
+      style.fontSize,
+    );
   }
   if (style.wordSpacingPct) {
-    style.wordSpacing =
-      style.wordSpacingFixed + style.wordSpacingPct * style.fontSize;
+    style.wordSpacing = spacingIn(
+      style.wordSpacingFixed,
+      style.wordSpacingPct,
+      style.fontSize,
+    );
   }
+}
+
+/** A spacing of a length and a share of the font: nothing at all of `0%`,
+ *  since a spacing that is not 0 takes a text's ligatures. */
+function spacingIn(fixed: number, pct: number, em: number): number {
+  return pct === NOUGHT_PERCENT ? fixed : fixed + pct * em;
 }
 
 export function settleOverflow(style: ComputedStyle): void {
@@ -15579,13 +15591,10 @@ function decorationLength(
 }
 
 /** A percentage of nought beside a length, where a style holds the two apart
- *  and one of 0 is no percentage: `word-spacing: 0%` computes to `0%`, and
- *  is told from `0px` by its sign, which nothing but its reading back
- *  (`isNoughtPercent`) can see. */
-const NOUGHT_PERCENT = -0;
-export function isNoughtPercent(pct: number): boolean {
-  return Object.is(pct, NOUGHT_PERCENT);
-}
+ *  and one of 0 is no percentage: `word-spacing: 0%` computes to `0%`. The
+ *  least number there is, so that it is another value than 0 to whatever
+ *  compares two styles, and comes to nothing of any font size. */
+const NOUGHT_PERCENT = Number.MIN_VALUE;
 
 /** Whether a box takes no decoration from the elements around it: a float,
  *  one out of the flow, an atomic inline and a ruby's annotation
