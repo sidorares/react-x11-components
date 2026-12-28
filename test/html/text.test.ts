@@ -4348,7 +4348,9 @@ metric(
     for (const id of ['d', 'u'] as const) {
       for (const line of linesOf(el, id)) {
         for (const text of line.texts) {
-          const layout = text.layout;
+          const layout = text.layout as unknown as {
+            caretPosition: (index: number) => { x: number };
+          };
           const was = layout.caretPosition;
           layout.caretPosition = (index: number) => {
             asked[id] += 1;
