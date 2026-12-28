@@ -248,6 +248,30 @@ test('a stream that yields reads no `</script>` across two of its chunks', () =>
   assert.ok(source.complete);
 });
 
+test("a source that yields waits at a drawing's self-closed script as at one with an end tag", () => {
+  // WPT's unclosed-svg-script: it blocks the parser as any script with a
+  // source does (HTML 13.2.6.5), and has no `</script` to stop after
+  const whole = '<svg><script href="a.js" id="s"/></svg><p id="b"></p>';
+  for (const cut of [whole.length, 12, 20, 32]) {
+    const source = new HtmlSource();
+    source.setScripting(true);
+    source.setYields(true);
+    const held = (): Element | null => source.held;
+    source.setSource(whole.slice(0, cut), false);
+    source.setSource(whole, false);
+    assert.strictEqual(held()?.attribs.id, 's', `cut at ${cut}`);
+    assert.strictEqual(findById(source.document, 'b'), null);
+    source.resume(held()!);
+    assert.ok(findById(source.document, 'b'));
+  }
+  // in HTML it is a start tag as any other, and what follows its text
+  const html = new HtmlSource();
+  html.setScripting(true);
+  html.setYields(true);
+  html.setSource('<script src="a.js"/><p id="b"></p></script>', true);
+  assert.strictEqual(rawTextOf(html.held!), '<p id="b"></p>');
+});
+
 test('turned off while it waits, a source that yields reads on to the end', () => {
   const source = new HtmlSource();
   source.setScripting(true);

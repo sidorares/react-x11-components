@@ -199,6 +199,37 @@ export interface SessionArrival {
    *  that asked for it, or for a step back to the entry or a reload of it,
    *  the one that first did (`SessionInitiator`). */
   initiator?: SessionInitiator;
+  /** What the document that goes hands this one of its sticky activation,
+   *  where the entry lets it (`carriesActivation`): whose the document and
+   *  the entry's initiator are, which the runner holds its own origin to. */
+  activation?: ActivationSent;
+}
+
+/** What a document that goes had, and how its successor came, by which its
+ *  sticky activation goes over (HTML 7.4.6.1, "apply the history step").
+ *  Each origin serialized, `null` for an opaque one or for none. */
+export interface ActivationSent {
+  /** The origin of the document that goes, which has sticky activation. */
+  left: string;
+  reload: boolean;
+  /** Whether a redirect took the next document's response across origins. */
+  redirected: boolean;
+  /** What first sent the navigable to the entry, and whether a redirect
+   *  took it across origins then or at any fetch of it since: the entry's
+   *  document state's, which nothing clears. */
+  initiator: string;
+  latched: boolean;
+}
+
+/** Whether a document of the origin `next` takes over the sticky activation
+ *  of the one it is shown in place of (HTML 7.4.6.1). Two opaque origins are
+ *  never one. */
+export function carriesActivation(
+  sent: ActivationSent & { next: string },
+): boolean {
+  const { next } = sent;
+  if (next === 'null' || sent.left !== next || sent.redirected) return false;
+  return sent.reload || (sent.initiator === next && !sent.latched);
 }
 
 /** The entries of a session as the page's realm reads them: each with
@@ -239,6 +270,11 @@ export interface LiveHandlers {
    *  keeps of itself into its entries, its controls' state (HTML 7.4.1,
    *  "persisted user state"), which a step back to it puts back. */
   leaving?(): void;
+  /** The document's origin, serialized, where its window has sticky
+   *  activation, and null where it has none. */
+  activation?(): string | null;
+  /** What the document it is shown again in place of hands it. */
+  carry?(sent: ActivationSent): void;
   /** Shown again from the cache: the session as it is now
    *  (`sessionView`), as JSON. */
   reactivate?(view: string): void;
@@ -294,6 +330,9 @@ interface SessionState {
   /** The document that sent the window to each document, by its number
    *  (`HtmlSessionEntry.source`), beside the entries for the same reason. */
   sources: Map<number, HtmlNavigationSource>;
+  /** Who sent the window to each document and whether it came across
+   *  origins (`ActivationSent`), by its number. */
+  opened: Map<number, { initiator: string; latched: boolean }>;
 }
 
 const STATES = new WeakMap<HtmlSessionHistory, SessionState>();
@@ -316,6 +355,7 @@ function stateOf(session: HtmlSessionHistory): SessionState {
       inbound: null,
       initiators: new Map(),
       sources: new Map(),
+      opened: new Map(),
     };
     STATES.set(session, state);
   }
@@ -707,6 +747,23 @@ export function arriveAt(
     }
   }
   leave(state, left, from, entry);
+  const crossed = crossedOrigins(redirects, address);
+  const opened = state.opened.get(entry.doc);
+  if (opened) opened.latched ||= crossed;
+  else {
+    const by = plan?.initiator;
+    state.opened.set(entry.doc, {
+      initiator: by
+        ? by.creatorOrigin
+          ? 'null'
+          : originOf(by.creator)
+        : type === 'push' || type === 'replace'
+          ? (sentBy?.origin ?? 'null')
+          : 'null',
+      latched: crossed,
+    });
+  }
+  const activation = activationSent(state, entry, type, crossed);
   const initiator = state.initiators.get(entry.doc);
   const again =
     type === 'traverse' || type === 'reload'
@@ -722,6 +779,7 @@ export function arriveAt(
     ...(plan?.textDirective && { textDirective: plan.textDirective }),
     ...(initiator && { initiator }),
     ...(again && { sentBy: again }),
+    ...(activation && { activation }),
   };
   state.shown = arrival;
   // a document kept under the number this one takes — a host that loaded
@@ -733,9 +791,24 @@ export function arriveAt(
   }
   const leaving = state.live;
   state.live = null;
-  swapOut(state, leaving, entry, type, crossedOrigins(redirects, address));
+  swapOut(state, leaving, entry, type, crossed);
   changed(state);
   return arrival;
+}
+
+/** What the document shown now hands the one of `entry`, read before it
+ *  goes. */
+function activationSent(
+  state: SessionState,
+  entry: SessionRecord,
+  type: HtmlNavigationType,
+  redirected = false,
+): ActivationSent | null {
+  const left = state.live?.activation?.();
+  const opened = state.opened.get(entry.doc);
+  return left && opened
+    ? { left, reload: type === 'reload', redirected, ...opened }
+    : null;
 }
 
 /**
@@ -867,9 +940,11 @@ function reactivate(session: HtmlSessionHistory, key: string): void {
   arrival.entry = entry;
   arrival.from = from;
   state.shown = arrival;
+  const sent = activationSent(state, entry, 'traverse');
   const leaving = state.live;
   state.live = live;
   swapOut(state, leaving, entry, 'traverse');
+  if (sent) live.carry?.(sent);
   live.reactivate?.(JSON.stringify(sessionView(arrival)));
   changed(state);
 }

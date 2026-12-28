@@ -557,6 +557,7 @@ import {
 } from './sandbox.js';
 import { framingRefused } from './framing.js';
 import {
+  carriesActivation,
   entryAddress,
   frameSessionOf,
   srcdocAgain,
@@ -4945,6 +4946,19 @@ function iframePolicyOf(frame: Element): string {
     : '';
 }
 
+/** A navigation bringing a frame its next document: how it was asked for,
+ *  the origin of who asked, where, and whether a redirect has taken it
+ *  across origins since. */
+interface FrameArrival {
+  how: '' | 'reload' | 'traverse';
+  origin: string;
+  src: string;
+  crossed: boolean;
+  /** The origin of the hop it is at, and how many it was told of. */
+  last: string;
+  hops: number;
+}
+
 /** What a frame's `about:blank` takes of the document that navigated it
  *  there (`DomShared.blankInitiators`): that document's origin and base URL
  *  as they were, and the document its origin is had from (`_originRoot`),
@@ -5156,6 +5170,10 @@ export class DomShared {
    *  document had storage access, and was sent on to its own origin by
    *  itself or a document of its site. */
   readonly storageAccessCarried = new WeakMap<Element, string>();
+  /** The documents whose windows have sticky activation (HTML 6.4.1): a
+   *  user pressed or typed in each, or it took it over from the document
+   *  before it (`carriesActivation`). */
+  readonly activated = new WeakSet<Document>();
   readonly frameStyles = new WeakMap<
     Document,
     { key: string; cascade: Cascade; timeline: AnimationTimeline }
@@ -5258,6 +5276,12 @@ export class DomShared {
    *  it, and `hasFocus()` holds of it and of the documents around it. Null
    *  until then, which is each top-level document's own. */
   focused: Document | null = null;
+  /** The realms of the group with a document being unloaded (`terminating`),
+   *  each with the timer that lets go of one a script was cut in. */
+  readonly terminating = new Map<
+    DomHost,
+    ReturnType<typeof setTimeout> | undefined
+  >();
   /** The document each top-level document had the focus in last, which a
    *  window that closes gives it back to (`windowGoes`). */
   readonly lastIn = new WeakMap<Document, Document>();
@@ -5597,6 +5621,12 @@ export class DomHost {
    *  from a file, or a module's graph, runs, when a `document.write` with
    *  no insertion point does nothing rather than open the document. */
   ignoreWrites = 0;
+
+  /** Whether the page's observers are hearing of a script the parser met and
+   *  has yet to prepare (HTML 13.2.6.4.8, the microtask checkpoint of a
+   *  `</script>`): the parser has no insertion point there, so what one
+   *  writes opens the document again, and the script never runs. */
+  parserTelling = false;
   /** The boxes whose checkedness a script set (HTML's "dirty checkedness"),
    *  each with the `checked` attribute the page has given it since: its
    *  default, which is what a reset puts back and what the page reads as
@@ -6796,11 +6826,17 @@ export class DomHost {
     return this._origin() === 'null' && !/^file:/i.test(this.url);
   }
 
+  /** Whether a callback of the window's around this one is running as a task
+   *  of this realm's (`entryAround`). */
+  private _entryAround = false;
+
   /** Whose code is opening a document of this realm's (HTML 8.4.2, the
    *  entry document): the window around this one while another realm's code
    *  reaches in, whichever realm's code is running for a window with none
    *  around it, which its opener writes into, and else this one. */
   private _openedFrom(): DomHost {
+    const around = this._entryAround ? this.frameParent : null;
+    if (around && around._origin() === this._origin()) return around;
     if (this.entries?.running !== false) return this;
     if (this.frameParent) return this.frameParent;
     const running = incumbentEntries();
@@ -9985,7 +10021,10 @@ export class DomHost {
       at = at.parent ?? (at instanceof ShadowRoot ? at.host : null)
     ) {
       if (this._isDocument(at)) return at as Document;
-      const owner = this._owners.get(at);
+      // what holds it says, and only what nothing holds says for itself: the
+      // parser moves a node back from a document a script moved it to
+      // (HTML 13.2.6.4.7, the adoption agency), and tells nobody
+      const owner = at.parent ? undefined : this._owners.get(at);
       if (owner) return owner;
     }
     return this.document;
@@ -10749,6 +10788,7 @@ export class DomHost {
     }
     const told = new Map<DomHost, number[]>([[this, []]]);
     for (const at of docs) {
+      (this._realmOf(at) ?? this)._s.activated.add(at);
       const host = this._realmOf(at);
       if (!host?.entries) continue;
       const ids = told.get(host) ?? [];
@@ -13012,6 +13052,9 @@ export class DomHost {
         }
         // no insertion point: the facade opens the document, where nothing
         // running holds the counter (HTML 8.4.3, "document write steps")
+        if (!script && this.parserTelling && parseOf(this.document)) {
+          return 'between';
+        }
         if (!script?.parent) return this.ignoreWrites > 0 ? false : 'open';
         // a document parsed whole before its scripts ran — a frame's, which
         // the page's realm made — takes it as a fragment after the script
@@ -15179,6 +15222,32 @@ export class DomHost {
         return origin !== 'null' && origin === entry._origin();
       },
     ],
+    // this realm starts unloading a document, or asking one whether it may
+    // be, and is done: and whether any realm of the group is at it, while
+    // which no window of the group opens another (HTML 7.2.2.1, "window open
+    // steps", the event loop's termination nesting level). Another realm's
+    // code may have started it, so no realm's entries say it is under way;
+    // but all of it is one turn's, so a script cut in the middle, which
+    // never said it was done, is done by the next
+    [
+      'terminating',
+      function (op, a, b, c, d) {
+        const all = this._s.terminating;
+        clearTimeout(all.get(this));
+        if (a !== true) all.delete(this);
+        else
+          all.set(
+            this,
+            setTimeout(() => all.delete(this), 0),
+          );
+      },
+    ],
+    [
+      'groupTerminating',
+      function (op, a, b, c, d) {
+        return this._s.terminating.size > 0;
+      },
+    ],
     // whether the realm whose code is running may not send this window
     // somewhere (HTML 7.4.2.1, "allowed by sandboxing to navigate"): one
     // with the sandboxed navigation flag may navigate itself, what is in it,
@@ -15232,6 +15301,29 @@ export class DomHost {
       function (op, a, b, c, d) {
         const doc = this._node(a);
         return doc instanceof Document ? this._effectiveDomain(doc) : '';
+      },
+    ],
+    [
+      'closeWritten',
+      function () {
+        const around = this._writtenAround ? this.frameParent : null;
+        return around?._frameClose(this.document) ?? false;
+      },
+    ],
+    [
+      'entryAround',
+      function (op, a, b, c, d) {
+        this._entryAround = a === true;
+        return null;
+      },
+    ],
+    // what this document's own parser has yet to read is read by nobody
+    // (HTML 8.4.2, step 9, "abort a parser")
+    [
+      'abortParse',
+      function () {
+        parseOf(this.document)?.stop();
+        return null;
       },
     ],
     // whether a `javascript:` URL may run in a document of this realm's
@@ -18592,7 +18684,14 @@ export class DomHost {
     [
       'windowBase',
       function (op, a, b, c, d) {
-        return this._addressBase();
+        // the entry document's (HTML 7.2.2.1, "window open steps"): one
+        // window's `open` called from another's code reads its URL against
+        // that one's document
+        const running = incumbentEntries();
+        const by = running && ENTRY_HOSTS.get(running);
+        return by && by !== this && !by._disposed && this._sameOrigin(by.url)
+          ? by._addressBase()
+          : this._addressBase();
       },
     ],
     [
@@ -23243,6 +23342,19 @@ export class DomHost {
     } else if (source) this._frameSources.set(frame, source);
     else this._frameSources.delete(frame);
     this._carryStorageAccess(frame, url, source, how === 'reload');
+    this._frameAsked.set(frame, {
+      how,
+      origin:
+        source instanceof Document
+          ? this._originOfDocument(source)
+          : source?.host
+            ? source.host._originOfDocument(
+                source.document ?? source.host.document,
+              )
+            : source?.url
+              ? originOf(source.url)
+              : (asked ?? runningHost() ?? this)._origin(),
+    });
     this._frameDocument(frame);
     // `about:srcdoc` is its `srcdoc`, as it loads (HTML 4.8.5, "process the
     // iframe attributes", and a step back to an entry of it): never an
@@ -23963,6 +24075,14 @@ export class DomHost {
 
   /** Whether an address is the page's own origin's: `about:blank` is the
    *  origin of the document that made it (HTML 7.1.1). */
+  /** Whether a document around this realm's, past the one its frame is in,
+   *  is of an address's origin. */
+  private _originAbove(url: string): boolean {
+    for (let at = this.frameParent; at; at = at.frameParent) {
+      if (at._sameOrigin(url)) return true;
+    }
+    return false;
+  }
   private _sameOrigin(url: string): boolean {
     // with a query or a fragment as much as without: a fragment a frame's
     // `location.hash` or `pushState` gave its blank is still that blank
@@ -24161,6 +24281,7 @@ export class DomHost {
     const serial = (this._frameLoads.get(frame) ?? 0) + 1;
     this._frameLoads.set(frame, serial);
     this._framesLoading.add(frame);
+    const arriving = this._frameArrival(frame, reload);
     const loaded = (): void => {
       if (this._disposed || !this.entries) return;
       if (this._frameLoads.get(frame) !== serial) return;
@@ -24447,6 +24568,12 @@ export class DomHost {
       // task of its own once that one is unloaded, as one fetched does
       setTimeout(() => {
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
+        const carried = this._frameCarries(
+          frame,
+          blankAt ?? src ?? 'about:blank',
+          this._blankInitiators.get(frame)?.origin ??
+            this._originOfDocument(documentHolding(frame) ?? this.document),
+        );
         this._unloadFrameDocument(frame);
         this._tellFrameSteps();
         if (src) this._frameAt.set(frame, src);
@@ -24456,6 +24583,7 @@ export class DomHost {
           const referrer = this._frameReferrer(frame, 'about:blank');
           const blank = this._blankFrame(frame);
           this._s.referrers.set(blank, referrer ?? '');
+          if (carried) this._s.activated.add(blank);
           const initiator = this._blankInitiators.get(frame);
           this._blankInitiators.delete(frame);
           if (initiator) this._s.blankInitiators.set(blank, initiator);
@@ -24488,6 +24616,7 @@ export class DomHost {
         // push onto the frame's history where one was already showing
         if (!src && this.entries && this._loadsFrame(frame)) {
           this.entries.call('__ensureFrameSession', [this.idOf(frame)]);
+          this._tellCarried(this._frames.get(frame));
         }
         // a blank one's `load` waits for the view that draws it, as a
         // fetched one's does (`_frameLoaded`): told first, a page that
@@ -24567,6 +24696,9 @@ export class DomHost {
               ...((this.csp.policies.length || mixed || coep) && {
                 nextHop: (to: string, from?: RedirectHop) => {
                   if (from) redirects.push(from);
+                  arriving.crossed ||= originOf(to) !== arriving.last;
+                  arriving.last = originOf(to);
+                  arriving.hops += 1;
                   const upgraded = this.csp.upgrade(to);
                   if (mixed && insecureUrl(upgraded)) return null;
                   return this.csp.request({ url: src!, destination }, frame, [
@@ -24626,6 +24758,9 @@ export class DomHost {
             mode: 'navigate',
           });
         }
+        // a network that followed redirects and named none may have gone by
+        // any origin
+        if (response.redirected && !arriving.hops) arriving.crossed = true;
         // where redirects took it is held to the policies too
         if (
           response.url &&
@@ -24811,7 +24946,9 @@ export class DomHost {
           type,
           scripts,
           loaded,
-          sandbox,
+          // a PDF is shown by a viewer and has no DOM: the document that
+          // stands for it is of an opaque origin (HTML 7.5.7)
+          type === 'application/pdf' ? sandbox | SB_ORIGIN : sandbox,
         );
       })
       .catch((error: unknown) => {
@@ -25326,6 +25463,9 @@ export class DomHost {
     // loads none of (`_holdsFrames`): a scriptless page of another origin
     // showed each frame in it blank (WPT's
     // svg-filter-render-cross-origin-frame-in-cross-origin-frame)
+    // — and where it is another origin's and of one further up, whose page
+    // reaches it past this one (HTML 7.2.3.3; WPT's cross-origin-video): only
+    // a realm of its own can be handed to that page's
     this._s.sandboxes.set(doc, sandbox);
     const read = this._frameMarkup.get(doc);
     this._frameMarkup.delete(doc);
@@ -25343,7 +25483,7 @@ export class DomHost {
         (!(sandbox & SB_ORIGIN) &&
           address !== 'about:srcdoc' &&
           !this._sameOrigin(address) &&
-          hasFrames(doc)));
+          (hasFrames(doc) || this._originAbove(address))));
     if (realm) this._s.realms.add(doc);
     // its scripts run as its parser meets them, seeing what came before
     // them and no more (HTML 13.2.6.4.8), so its markup is read by the view
@@ -25352,6 +25492,21 @@ export class DomHost {
     if (realm && scripted && read && type === 'text/html') {
       for (const kid of doc.children.slice()) DomUtils.removeElement(kid);
       parseInto(doc, read.markup, read.srcdoc);
+    }
+    // read before it unloads, and as it does: a press while the navigation
+    // was under way counts
+    const holder = documentHolding(frame) ?? this.document;
+    const origin =
+      sandbox & SB_ORIGIN
+        ? 'null'
+        : /^about:blank(?:[?#]|$)/i.test(address)
+          ? (this._s.blankInitiators.get(doc)?.origin ??
+            this._originOfDocument(holder))
+          : address === 'about:srcdoc'
+            ? this._originOfDocument(holder)
+            : originOf(address);
+    if (this._frameCarries(frame, address, origin)) {
+      this._s.activated.add(doc);
     }
     // the one it shows unloads first, while it is still the frame's
     this._unloadFrameDocument(frame, { next: address });
@@ -25424,6 +25579,7 @@ export class DomHost {
     // a parent setting `src` next still pushes onto this document's history
     if (this.entries && this._loadsFrame(frame)) {
       this.entries.call('__ensureFrameSession', [this.idOf(frame)]);
+      this._tellCarried(doc);
     }
     if (this._loadsFrame(frame)) this._framesShown.add(frame);
     if (scripts) {
@@ -25908,6 +26064,14 @@ export class DomHost {
    *  end (`ownWritten`): what a view tells of the same document waits. */
   get writingOwn(): boolean {
     return this._openParsers.has(this.document);
+  }
+
+  /** Whether another realm's code is running, and is writing this document
+   *  (`_writtenRealm`). */
+  private get _writtenAround(): boolean {
+    if (!this.writingOwn) return false;
+    const running = incumbentEntries();
+    return !!running && ENTRY_HOSTS.get(running) !== this;
   }
 
   /** Whether a script is one a parser of a written document made, which
@@ -27517,6 +27681,11 @@ export class DomHost {
     return shadowIncludingRoot(node) === this.document;
   }
 
+  /** Whether a node is in this realm's document, as `_inDocument`. */
+  holds(node: AnyNode): boolean {
+    return this._inDocument(node);
+  }
+
   /**
    * Whether a node is in a document this realm shows: its own, or that of a
    * frame it loads (`_loadsFrame`) whose document has no realm of its own,
@@ -27935,9 +28104,14 @@ export class DomHost {
     }
     const name =
       context instanceof Element && !isForeign(context) ? context.name : '';
-    if (RAW_TEXT.has(name)) return markup ? [new Text(markup)] : [];
+    // the tokenizer starts in the element's own state, with no start tag of
+    // it for an end tag to match, and a NULL in it is U+FFFD (HTML 13.4)
+    if (RAW_TEXT.has(name)) {
+      return markup ? [new Text(markup.replace(/\0/g, '\ufffd'))] : [];
+    }
     if (name === 'textarea' || name === 'title') {
-      const held = parseFragment(`<${name}>${markup}</${name}>`).find(
+      const text = markup.replace(/<(?=\/)/g, '&lt;');
+      const held = parseFragment(`<${name}>${text}</${name}>`).find(
         (k) => k instanceof Element && k.name === name,
       );
       const data = held ? DomUtils.textContent(held) : '';
@@ -29741,6 +29915,101 @@ export class DomHost {
           : 'null';
     if (from === 'null' || originSite(from) !== originSite(origin)) return;
     this._s.storageAccessCarried.set(frame, origin);
+  }
+
+  /** Who sent a frame where it is going, as `navigateFrame` was asked. */
+  private readonly _frameAsked = new WeakMap<
+    Element,
+    { how: '' | 'reload' | 'traverse'; origin: string }
+  >();
+  /** The navigation that is bringing a frame its next document. */
+  private readonly _frameArriving = new WeakMap<Element, FrameArrival>();
+  /** Of each address a frame was sent to, who sent it there and whether a
+   *  redirect took it across origins, which its entry's document state keeps
+   *  for good (HTML 7.4.1.2). By the address, since a frame's entries are
+   *  its session's: two entries of one address are told by the stricter. */
+  private readonly _frameEntries = new WeakMap<
+    Element,
+    Map<string, { origin: string; crossed: boolean }>
+  >();
+  private _frameArrival(frame: Element, reload: boolean): FrameArrival {
+    const asked = this._frameAsked.get(frame);
+    this._frameAsked.delete(frame);
+    const holder = documentHolding(frame);
+    const src = this._frameSrc(frame) ?? 'about:blank';
+    const arriving: FrameArrival = {
+      how: reload ? 'reload' : (asked?.how ?? ''),
+      origin:
+        asked?.origin ?? (holder ? this._originOfDocument(holder) : 'null'),
+      src,
+      crossed: false,
+      last: originOf(src),
+      hops: 0,
+    };
+    this._frameArriving.set(frame, arriving);
+    return arriving;
+  }
+
+  /**
+   * Whether a frame's next document takes over the sticky activation of the
+   * one it shows (HTML 7.4.6.1, "apply the history step",
+   * stickyActivationToCarryOver): `next` is that document's origin.
+   */
+  private _frameCarries(
+    frame: Element,
+    address: string,
+    next: string,
+  ): boolean {
+    const arriving = this._frameArriving.get(frame);
+    this._frameArriving.delete(frame);
+    if (!arriving) return false;
+    const entries = this._frameEntries.get(frame) ?? new Map();
+    this._frameEntries.set(frame, entries);
+    const known = entries.get(arriving.src) ?? entries.get(address);
+    const entry =
+      arriving.how && known
+        ? { ...known, crossed: known.crossed || arriving.crossed }
+        : {
+            // a step to an address nothing here sent the frame to
+            origin: arriving.how === 'traverse' ? 'null' : arriving.origin,
+            crossed: arriving.crossed,
+          };
+    const kept =
+      known && known.origin !== entry.origin
+        ? { origin: 'null', crossed: entry.crossed }
+        : entry;
+    entries.set(arriving.src, kept);
+    entries.set(address, kept);
+    const was = this._frames.get(frame);
+    if (!was || !this._s.activated.has(was)) return false;
+    const left = this._s.runs.get(was);
+    return carriesActivation({
+      left: left ? left._origin() : this._originOfDocument(was),
+      next,
+      reload: arriving.how === 'reload',
+      redirected: arriving.crossed,
+      initiator: entry.origin,
+      latched: entry.crossed,
+    });
+  }
+
+  /** Whether the document's window has sticky activation. */
+  get activated(): boolean {
+    return this._s.activated.has(this.document);
+  }
+
+  /** The document's window takes over the sticky activation of the one shown
+   *  before it: its realm is told before any of its scripts runs, or, shown
+   *  again from the back-forward cache, before its `pageshow`. */
+  carryActivation(): void {
+    this._s.activated.add(this.document);
+  }
+
+  /** Tells this realm that a frame's document it runs took it over. */
+  private _tellCarried(doc: Document | undefined): void {
+    if (doc && this._s.activated.has(doc)) {
+      this.entries?.call('__carriedActivation', [this.idOf(doc)]);
+    }
   }
 
   /**

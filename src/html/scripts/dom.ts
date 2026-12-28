@@ -1201,6 +1201,10 @@ export function installDom(
    *  now (`__frameScript`, `runInFrame`): the entry settings object's
    *  document, which a URL a script hands a `Location` resolves against. */
   let entryFrameDocument: Any = null;
+  /** Whether what is written now is written by an observer of the page's that
+   *  hears of a script the parser has yet to prepare: `write` opens the
+   *  document again, though its parse is not over. */
+  let betweenScripts = false;
   /** The document of the entry settings object (HTML 8.1.3.4): this
    *  realm's, but where a frame's script or handler runs here. */
   const entryDocument = (): Any =>
@@ -1318,6 +1322,16 @@ export function installDom(
     if (foreignRealms.has(where)) return where.__eventHere(event);
     const was = FRAME_EVENTS.get(where);
     FRAME_EVENTS.set(where, event);
+    return was;
+  };
+  /** The other realm whose callback this one is running, a listener an
+   *  opener set on a popup's window say: the entry settings object while it
+   *  runs (Web IDL 3.11, HTML 8.1.4.4), where what it calls here resolves a
+   *  URL (`locationUrl`). */
+  let callbackGlobal: Any = null;
+  const enteredBy = (where: Any): Any => {
+    const was = callbackGlobal;
+    callbackGlobal = where && foreignRealms.has(where) ? where : null;
     return was;
   };
   /** The window a callback is of, as `handles` takes it. */
@@ -3133,7 +3147,9 @@ export function installDom(
         ? undefined
         : callbackWindow(handlerOf(target, event._type));
       const was = where === undefined ? undefined : handles(where, event);
+      const by = enteredBy(where);
       if (runHandler(target, self, event) && top) call('microtaskCheckpoint');
+      callbackGlobal = by;
       if (where !== undefined) handles(where, was);
       if (event._stopNow) {
         event._type = modern;
@@ -3153,8 +3169,10 @@ export function installDom(
         ? undefined
         : callbackWindow(l.handler ? handlerOf(target, event._type) : l.fn);
       const was = where === undefined ? undefined : handles(where, event);
+      const by = enteredBy(where);
       if (l.handler) {
         if (!runHandler(target, self, event)) {
+          callbackGlobal = by;
           if (where !== undefined) handles(where, was);
           continue;
         }
@@ -3182,6 +3200,7 @@ export function installDom(
       }
       // the callback's own, so `window.event` is still the event in it
       if (top) call('microtaskCheckpoint');
+      callbackGlobal = by;
       if (where !== undefined) handles(where, was);
       event._passive = false;
       if (event._stopNow) break;
@@ -14104,7 +14123,12 @@ export function installDom(
       },
       set(_t, key, value) {
         if (typeof key !== 'string') return false;
-        el.setAttribute(datasetAttr(key), str(value));
+        const attr = datasetAttr(key);
+        // the attribute in no namespace, past one of its name in another
+        // (HTML 3.2.6.6, "set an attribute value")
+        if (el.getAttributeNode(attr)?.namespaceURI) {
+          el.setAttributeNS(null, attr, str(value));
+        } else el.setAttribute(attr, str(value));
         return true;
       },
       deleteProperty(_t, key) {
@@ -21565,6 +21589,9 @@ export function installDom(
     let made = frameNavigators.get(win);
     if (!made) {
       made = Object.create(Object.getPrototypeOf(navigator), navigatorOwn);
+      const activation = new UserActivation(ACTIVATION_KEY);
+      ACTIVATION_DOCS.set(activation, doc);
+      FRAME_ACTIVATIONS.set(made, activation);
       NAVIGATOR_DOCS.set(made, doc);
       frameNavigators.set(win, made);
     }
@@ -22814,9 +22841,12 @@ export function installDom(
         event.isTrusted = false;
         return dispatch(target, event);
       },
-      postMessage(message: Any, options?: Any, transfer?: Any) {
+      postMessage(this: Any, message: Any, options?: Any, transfer?: Any) {
         messageRequired(arguments.length, 'Window');
-        postTo(target, message, options, transfer);
+        const other = otherWindow(this, proxy);
+        if (other) {
+          reflectApply(other.postMessage, other, Array.from(arguments));
+        } else postTo(target, message, options, transfer);
       },
       // stop document loading (HTML 7.3.1): the frame's ongoing navigation
       // goes no further (HTML 7.2.6.10), which the page's `stop` would leave
@@ -23590,6 +23620,16 @@ export function installDom(
    *  send it elsewhere, which the page may do of any frame (HTML 7.10.1) —
    *  only reading it is its origin's. */
   const frameLocations = new WeakMap<object, Any>();
+  /** What lets go of each: its frame's document went, for one of another
+   *  origin's or one a realm of its own runs, and the `Location` a page
+   *  kept is of a window whose document is not fully active (HTML 7.2.4: its
+   *  relevant `Document` is null). */
+  const locationsLeave = new WeakMap<object, () => void>();
+  const leaveLocation = (frame: Any): void => {
+    locationsLeave.get(frame)?.();
+    locationsLeave.delete(frame);
+    frameLocations.delete(frame);
+  };
   /** The keys a `Location` of another origin answers undefined to, rather
    *  than throwing (HTML 7.2.3.3, "CrossOriginPropertyFallback"). */
   const SILENT_ACROSS: PropertyKey[] = [
@@ -23810,7 +23850,10 @@ export function installDom(
   const frameLocationOf = (frame: Any): Any => {
     let loc = frameLocations.get(frame);
     if (loc) return loc;
+    // whether its document is gone, and it was one this realm could read
+    let left = false;
     const at = (): string => {
+      if (left) return 'about:blank';
       if (!frameDocumentOf(frame)) throw crossOrigin();
       return String(call('frameLocation', frame._id));
     };
@@ -23819,6 +23862,8 @@ export function installDom(
       if (typeof url === 'symbol') {
         throw new TypeError('Cannot convert a Symbol value to a string');
       }
+      // one whose document is gone sends nothing anywhere
+      if (left) return;
       // relative to the entry settings object, the document whose script
       // sets it, and encoding-parsed in its encoding (HTML 7.2.4): against
       // the frame's own address, `resources/redirect.py` from a frame at
@@ -23894,6 +23939,7 @@ export function installDom(
         // "reload" and no formData (WPT navigate-form-reload)
         value() {
           at();
+          if (left) return;
           const doc = frameDocumentOf(frame);
           const made = doc && frameSessions.get(doc);
           // where its entries and events are disabled — an initial
@@ -23941,7 +23987,7 @@ export function installDom(
       get(): Any {
         ancestorsKept = ancestorOriginsList(
           ancestorsKept,
-          str(call('ancestorOrigins', frame._id)),
+          left ? '[]' : str(call('ancestorOrigins', frame._id)),
         );
         return ancestorsKept.list;
       },
@@ -23952,9 +23998,14 @@ export function installDom(
     // of another origin-domain as its window is (`crossLinked`)
     loc = locationAcross(
       loc,
-      () => !crossLinked.has(frame._id) && !!frameDocumentOf(frame),
+      () => left || (!crossLinked.has(frame._id) && !!frameDocumentOf(frame)),
     );
     frameLocations.set(frame, loc);
+    if (frameDocumentOf(frame)) {
+      locationsLeave.set(frame, () => {
+        left = true;
+      });
+    }
     return loc;
   };
   class HTMLIFrameElement extends HTMLElement {
@@ -39369,8 +39420,13 @@ export function installDom(
       // inserted into the input stream the open made, which its parser
       // reads there and then (HTML 8.4.3): a script in it runs before
       // `write` returns, whether or not anything ever calls `close`
-      if (wrote === 'open' && this._ready !== 'loading') {
+      if (wrote === 'between') betweenScripts = true;
+      if (
+        wrote === 'between' ||
+        (wrote === 'open' && this._ready !== 'loading')
+      ) {
         this.open();
+        betweenScripts = false;
         // `open` did nothing where `window.stop()` aborted the parser
         // (`open` set it, which the narrowing above does not see)
         const opened: Any = this;
@@ -39463,9 +39519,10 @@ export function installDom(
       } else if (
         this === document &&
         this._written == null &&
-        this._ready !== 'loading' &&
+        (this._ready !== 'loading' || betweenScripts) &&
         !this._parserAborted
       ) {
+        if (betweenScripts) call('abortParse');
         // the realm's own document, its parse over: emptied and its
         // listeners erased, its markup what is written until `close`
         // (HTML 8.4.2). One still being parsed is left to its parser, as
@@ -39488,6 +39545,10 @@ export function installDom(
       notXml(this, 'close');
       refuseMarkupInsertion(this, 'close');
       if (this._written == null) return;
+      // one the window around it is writing, whose code reaches this realm's
+      // document once the first script it wrote made it one: that window's to
+      // close, whose `load` waits for it, and its scripts write on in it
+      if (this === document && call('closeWritten') === true) return;
       if (this === document) {
         const markup = this._written;
         const parsing = this._parsing;
@@ -44933,7 +44994,13 @@ export function installDom(
    *  `location`; one that does not parse is a `SyntaxError`. */
   const locationUrl = (value: Any, failed: string): string => {
     const raw = str(value);
-    const url = String(call('resolve', raw, 0, true, true));
+    let url = '';
+    try {
+      const entry = callbackGlobal?.document;
+      url = entry
+        ? new URL(raw, str(entry.baseURI)).href
+        : String(call('resolve', raw, 0, true, true));
+    } catch {}
     if (!url) {
       throw new DOMException(
         `${failed} on 'Location': '${raw}' is not a valid URL.`,
@@ -53021,15 +53088,25 @@ export function installDom(
    *  used, and whether a press or a key of the user's is recent enough to
    *  be behind what a script does now (`hasTransientActivation`). */
   const ACTIVATION_KEY = Symbol('userActivation');
+  /** The document each frame's `navigator.userActivation` of this realm's is
+   *  for: the page's is for none, and reads the realm's own. */
+  const FRAME_ACTIVATIONS = new WeakMap<object, UserActivation>();
+  const ACTIVATION_DOCS = new WeakMap<object, () => Any>();
   class UserActivation {
     constructor(key?: Any) {
       if (key !== ACTIVATION_KEY) throw new TypeError('Illegal constructor');
     }
     get hasBeenActive(): boolean {
-      return stickyActivation;
+      const doc = ACTIVATION_DOCS.get(this)?.();
+      return doc ? documentActivations.has(doc) : stickyActivation;
     }
     get isActive(): boolean {
-      return hasTransientActivation();
+      const doc = ACTIVATION_DOCS.get(this)?.();
+      if (!doc) return hasTransientActivation();
+      const at = documentActivations.get(doc);
+      return (
+        hasTransientActivation() && at !== undefined && at >= activationSpent
+      );
     }
   }
 
@@ -64119,7 +64196,10 @@ export function installDom(
         for (const [d] of documentTree(owner, s.ctx.target)) {
           d._leaveChecked = true;
         }
-        s.ctx.replaceWith(value);
+        // the document's markup is its response's body, so UTF-8: a lone
+        // surrogate is U+FFFD (HTML 7.4.2.3.2, "evaluate a javascript:
+        // URL", which UTF-8 encodes the string)
+        s.ctx.replaceWith(usv(value));
       }
     };
   };
@@ -66049,6 +66129,10 @@ export function installDom(
         // timers, and the old document's loop took the messages meant for
         // the new one's (cross-origin-opener-policy/javascript-url)
         dropDocumentTasks();
+        // and its transient activation, where a new document's window has the
+        // sticky one alone (HTML 7.4.6.2)
+        lastActivation = -Infinity;
+        activationSpent = activations;
         ownOpen.call(document);
         ownWrite.call(document, html);
         ownClose.call(document);
@@ -66151,11 +66235,19 @@ export function installDom(
    *  page's frames (HTML 6.4.2, "consume user activation"), which the host
    *  tells the other realms of (`activationConsumed`). */
   let lastActivation = -Infinity;
+  /** The frames' documents of this realm's whose windows have sticky
+   *  activation, each with the number of the user's press or key that last
+   *  activated it, -1 for one that took it over from the document before it;
+   *  the number of the last, and of the first none has spent. */
+  const documentActivations = new WeakMap<object, number>();
+  let activations = 0;
+  let activationSpent = 0;
   const TRANSIENT_ACTIVATION_MS = 5000;
   const hasTransientActivation = (): boolean =>
     now() - lastActivation < TRANSIENT_ACTIVATION_MS;
   const consumeActivation = (): void => {
     lastActivation = -Infinity;
+    activationSpent = activations;
     call('activationConsumed');
   };
 
@@ -66226,7 +66318,26 @@ export function installDom(
    * go on. `mayStay` false tells them and keeps none: a document going that
    * nothing asked as its navigation started. True where it goes on.
    */
-  const unloadAllowed = (doc: Any, target: Any, mayStay = true): boolean => {
+  /** How many documents of this realm's are being unloaded or asked, in the
+   *  task it is of: the realm's part of HTML's termination nesting level,
+   *  which `window.open` in any window of the group asks (7.2.2.1). By the
+   *  task, since a script cut in the middle of one takes nothing back. */
+  let terminating = { task: -1, depth: 0 };
+  const terminates = <T>(run: () => T): T => {
+    if (terminating.task !== taskEpoch) {
+      terminating = { task: taskEpoch, depth: 0 };
+    }
+    const at = terminating;
+    if (at.depth++ === 0) call('terminating', true);
+    try {
+      return run();
+    } finally {
+      if (--at.depth === 0) call('terminating', false);
+    }
+  };
+  const unloadAllowed = (doc: Any, target: Any, mayStay = true): boolean =>
+    terminates(() => askedToUnload(doc, target, mayStay));
+  const askedToUnload = (doc: Any, target: Any, mayStay: boolean): boolean => {
     // one already unloading, or gone, goes nowhere
     if (doc._unloadCounter > 0 || doc._unloaded) return false;
     const tree = documentTree(doc, target);
@@ -66264,7 +66375,9 @@ export function installDom(
 
   /** HTML 7.4.2.4, "unload a document": `pagehide` where it was shown,
    *  the visibility hidden, then `unload`, and it is gone. */
-  const unloadOne = (doc: Any, target: Any): void => {
+  const unloadOne = (doc: Any, target: Any): void =>
+    terminates(() => unloadNow(doc, target));
+  const unloadNow = (doc: Any, target: Any): void => {
     // nor one in the middle of it: what a listener does as it hears `unload`
     // may take its frame out, an `open()` of the document around it among it
     if (doc._unloaded || doc._unloading) return;
@@ -73911,6 +74024,9 @@ export function installDom(
         if (!NAVIGATOR_DOCS.has(this)) {
           throw new TypeError('Illegal invocation');
         }
+        // each window's own, its document's
+        if (key === 'userActivation')
+          return FRAME_ACTIVATIONS.get(this) ?? value;
         return value;
       };
       Object.defineProperty(get, 'name', { value: `get ${key}` });
@@ -74626,6 +74742,20 @@ export function installDom(
   // a message to a window, this one's or a frame's: a task of its own,
   // after this one, where the origin it is meant for is this one's (HTML
   // 9.4.3), from the page, whose code is all that runs here
+  /** The window a method of `own`'s was called on, where that is another:
+   *  one window's `postMessage` called on a second posts to the second (Web
+   *  IDL 3.7.7, an operation's `this`), and from whose code called it. */
+  const otherWindow = (self: Any, own: Any): Any => {
+    if (self === null || typeof self !== 'object') return null;
+    if (self === own || self === G) return null;
+    const known = windowMethods.get(self);
+    if (known !== undefined && known === windowMethods.get(own)) return null;
+    try {
+      return self.window === self ? self : null;
+    } catch {
+      return null;
+    }
+  };
   const postTo = (
     to: Any,
     message: Any,
@@ -74660,9 +74790,17 @@ export function installDom(
   };
   define(
     'postMessage',
-    function postMessage(message: Any, options?: Any, transfer?: Any) {
+    function postMessage(
+      this: Any,
+      message: Any,
+      options?: Any,
+      transfer?: Any,
+    ) {
       messageRequired(arguments.length, 'Window');
-      postTo(windowTarget, message, options, transfer);
+      const other = otherWindow(this, G);
+      if (other) {
+        reflectApply(other.postMessage, other, Array.from(arguments));
+      } else postTo(windowTarget, message, options, transfer);
     },
   );
   Object.defineProperty(G, Symbol.toStringTag, {
@@ -74843,8 +74981,9 @@ export function installDom(
       // nothing, the frames after it shadowed (HTML 7.2.3.3, "document-tree
       // child navigable target name property set")
       const frames = framesOf();
+      let names: [string, boolean][] = [];
       if (frames.length) {
-        const names = childTargetNames(frames);
+        names = childTargetNames(frames);
         for (let i = 0; i < frames.length; i++) {
           const [name, hidden] = names[i] ?? ['', false];
           if (name !== key) continue;
@@ -74862,6 +75001,11 @@ export function installDom(
       for (const el of found) {
         if (el.getAttribute('name') !== key) continue;
         const tag = el.localName;
+        // one whose document's script named its window otherwise is no
+        // longer the name its attribute gave it (WPT's window-named-
+        // properties, "Ghost name")
+        const at = names.length ? frames.indexOf(el) : -1;
+        if (at >= 0 && names[at] && names[at][0] !== key) continue;
         if (tag === 'iframe' || tag === 'frame') {
           const frame = holdsNavigable(el) ? el.contentWindow : null;
           if (frame) return frame;
@@ -77278,6 +77422,10 @@ export function installDom(
                 pending.doc,
               );
         const id = nodeStateOf(el)?.id ?? 0;
+        // where its constructor put it somewhere, the parser's insertion
+        // takes it from there first, as an insert does (DOM 4.2.3). A callback
+        // for its attributes may put it somewhere too, where it stays
+        if (call('parent', id)) call('remove', id);
         for (const [key, value] of pending.attrs) {
           try {
             el._setAttr(key, value);
@@ -77286,9 +77434,6 @@ export function installDom(
             call('setAttr', id, key, value);
           }
         }
-        // where its constructor put it somewhere, the parser's insertion
-        // takes it from there first, as an insert does (DOM 4.2.3)
-        if (call('parent', id)) call('remove', id);
         return id;
       } finally {
         invokeReactions(reactionStack.pop()!);
@@ -77694,8 +77839,11 @@ export function installDom(
     stickyActivation = true;
     lastActivation = now();
     historyActionActivation = true;
+    const nth = activations;
+    activations += 1;
     for (const id of ids) {
       const doc = id ? wrap(id) : document;
+      if (id && doc) documentActivations.set(doc, nth);
       if (doc) notifyCloseWatcherManager(doc);
     }
   };
@@ -78210,6 +78358,23 @@ export function installDom(
           reflectApply(timer.fn, timer.owner?.self ?? G, timer.args);
         } catch (error) {
           reportFor(timer.fn, error);
+        }
+      } else if (timer.page && !(timer.fn instanceof Function)) {
+        // a function of another realm's is run with that realm's settings the
+        // entry ones (Web IDL 3.11, "invoke a callback function"), which a
+        // document it opens takes its address from: the page around's is the
+        // one a frame is handed
+        let theirs = false;
+        try {
+          theirs = timer.fn instanceof G.parent.Function;
+        } catch {
+          // a window of another origin's
+        }
+        if (theirs) call('entryAround', true);
+        try {
+          reflectApply(timer.fn, timer.owner?.self ?? G, timer.args);
+        } finally {
+          if (theirs) call('entryAround', false);
         }
       } else reflectApply(timer.fn, timer.owner?.self ?? G, timer.args);
     }
@@ -79704,6 +79869,19 @@ export function installDom(
   entry('__activated', () => {
     activatedWindows(input() ?? []);
   });
+  // a document is shown in place of one of its origin that was used, and
+  // has its sticky activation and nothing of its transient one (HTML
+  // 7.4.6.2): 0 for the page's own
+  entry('__carriedActivation', () => {
+    const [id] = input();
+    if (!id) stickyActivation = true;
+    else {
+      const doc = wrap(id);
+      if (doc && !documentActivations.has(doc)) {
+        documentActivations.set(doc, -1);
+      }
+    }
+  });
   // a close request was cancelled in another window of the page, which
   // spends the user's activation it stood on in every one of them (HTML
   // 6.4.2, "consume history-action user activation")
@@ -79714,6 +79892,7 @@ export function installDom(
   // spends it in every one of them (HTML 6.4.2, "consume user activation")
   entry('__activationConsumed', () => {
     lastActivation = -Infinity;
+    activationSpent = activations;
   });
   entry('__windowFocus', () => {
     const [id, focused, elementId] = input();
@@ -79957,7 +80136,7 @@ export function installDom(
     const frame = wrap(id);
     if (!frame) return false;
     const last = frameApart(frame, str(went ?? ''), true);
-    frameLocations.delete(frame);
+    leaveLocation(frame);
     // gone on to another origin since what this realm asked: where that was
     // a push, its step is one the tree has and no session here does
     // — with the entry it is of, or a step back from there found the frame
@@ -80315,6 +80494,7 @@ export function installDom(
       cspOf?.queueReport(type, url, body),
     openInFrame,
     openHere,
+    noteForeign: (global: Any) => noteForeign(global),
     // a window has no size until it is shown, so its first rendering update
     // finds a viewport of another and tells its `resize` (CSSOM View 13.1),
     // as every engine tells a window a page opens
@@ -80323,7 +80503,10 @@ export function installDom(
       renderingOwed = true;
       wantFrame();
     },
-    unloading: () => !!document._unloaded || document._unloadCounter > 0,
+    unloading: () =>
+      !!document._unloaded ||
+      document._unloadCounter > 0 ||
+      call('groupTerminating') === true,
     windowTarget,
     windowName: () => windowName,
     setWindowName(name) {
@@ -80335,6 +80518,17 @@ export function installDom(
   realmGlobals.push(['BarProp', G.BarProp]);
   // a frame of this page's runs in its own realm: its window here is that
   // realm's global from now on
+  /** A realm of this one's origin-domain it was handed: its functions',
+   *  which a listener's callback is asked about (`callbackRuns`), known by
+   *  its `Function` as it was handed over. */
+  const noteForeign = (global: Any): void => {
+    try {
+      const F = global?.Function;
+      if (typeof F !== 'function') return;
+      FOREIGN_GLOBALS.set(F, global);
+      if (typeof global.__eventHere === 'function') foreignRealms.add(global);
+    } catch {}
+  };
   entry('__linkFrame', () => {
     const [id, cross, again] = input();
     if (cross) {
@@ -80349,21 +80543,11 @@ export function installDom(
       const last = !again && frame && keptFrameWindows.get(frame);
       if (last && !last.initial) {
         frameApart(frame, String(call('frameLocation', frame._id)), false);
-        frameLocations.delete(frame);
+        leaveLocation(frame);
       }
       const global = handed();
       linkedFrames.set(Number(id), global);
-      // its functions' realm, which a listener's callback is asked about
-      // (`callbackRuns`), known by its `Function` as it was handed over
-      try {
-        const F = global?.Function;
-        if (typeof F === 'function') {
-          FOREIGN_GLOBALS.set(F, global);
-          if (typeof global.__eventHere === 'function') {
-            foreignRealms.add(global);
-          }
-        }
-      } catch {}
+      noteForeign(global);
       crossLinked.delete(Number(id));
     }
     return true;
@@ -80616,6 +80800,7 @@ export function installDom(
     );
     proxiedFrames.set(window, null);
     parentLink = { global, window, frame };
+    noteForeign(global);
     const top = Reflect.get(global, 'top', global);
     // the window of the document its element is in, which is not the parent
     // realm's own where it is a frame's that runs no realm of its own

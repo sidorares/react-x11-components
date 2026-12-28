@@ -692,7 +692,9 @@ export function namespaceIn(parent: AnyNode | null): string | undefined {
   let mathPoint = false;
   for (let at = parent; at; at = at.parent) {
     if (!isElement(at)) continue;
-    const name = at.name.toLowerCase();
+    let name = at.name.toLowerCase();
+    // by its local name: `createElementNS(MATHML_NS, 'math:mi')` is an `mi`
+    if (at.namespace !== undefined) name = name.slice(name.indexOf(':') + 1);
     svgPoint ||= SVG_POINTS.has(name);
     mathPoint ||=
       MATHML_POINTS.has(name) ||
@@ -712,6 +714,16 @@ export function namespaceIn(parent: AnyNode | null): string | undefined {
     if (BREAKS_OUT.has(name)) return undefined;
   }
   return undefined;
+}
+
+/** Whether an element is straight in a MathML text integration point, the
+ *  context a fragment is read in among them (`root`, the fragment's). */
+function inMathMLPoint(el: Element, root: ParentNode): boolean {
+  const parent = el.parent === root ? (root.parent ?? null) : el.parent;
+  if (!parent || !isElement(parent)) return false;
+  const name = parent.name.toLowerCase();
+  if (!MATHML_POINTS.has(name.slice(name.indexOf(':') + 1))) return false;
+  return (parent.namespace ?? namespaceIn(parent.parent)) === MATHML_NS;
 }
 
 /** What a page's `createElement` made, and each copy of it: HTML's, wherever
@@ -4156,13 +4168,20 @@ const NO_NODES: readonly ChildNode[] = [];
 
 /** A `</script`, wherever it is: the end tags a parse that yields cuts
  *  the input after (`pieceEnd`). */
-const SCRIPT_END = /<\/script/gi;
+/** A script's end tag, or a self-closed start tag, which ends a drawing's `<script/>`
+ *  there and then (HTML 13.2.6.5) and is any start tag in HTML. */
+const SCRIPT_CLOSE =
+  /<(?:\/script|script(?=[\s/])(?:"[^"]*"|'[^']*'|[^'">])*\/>)/gi;
+/** A script's start tag the input so far ends in the middle of. */
+const SCRIPT_CUT =
+  /<script(?=[\s/]|$)(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^'">])*$/i;
 const SCRIPT_END_TEXT = '</script';
 
 /**
  * Where the piece of `text` from `from` ends that the parser is handed
  * next where the parse yields (`HtmlSource._feed`): right after the `>`
- * of the first `</script` in it, or at `to`. A script's end tag is the
+ * of the first `</script` in it, or of a self-closed `<script/>`, a
+ * drawing's own end, or at `to`. A script's end is the
  * only place the parser stops at, and it closes the script at that `>`,
  * so a script that a piece closed was closed at its end, and nothing of
  * the input after it has been read. Where the input goes on past `to`
@@ -4171,14 +4190,21 @@ const SCRIPT_END_TEXT = '</script';
  * across two pieces.
  */
 function pieceEnd(text: string, from: number, to: number, more: boolean) {
-  SCRIPT_END.lastIndex = from;
-  const found = SCRIPT_END.exec(text);
+  SCRIPT_CLOSE.lastIndex = from;
+  const found = SCRIPT_CLOSE.exec(text);
   if (found && found.index < to) {
+    if (found[0].endsWith('>')) {
+      const end = found.index + found[0].length;
+      if (end <= to) return end;
+      return more ? found.index : to;
+    }
     const close = text.indexOf('>', found.index + SCRIPT_END_TEXT.length);
     if (close >= 0 && close < to) return close + 1;
     return more ? found.index : to;
   }
   if (more) {
+    const cut = text.lastIndexOf('<', to - 1);
+    if (cut >= from && SCRIPT_CUT.test(text.slice(cut, to))) return cut;
     for (let k = Math.min(SCRIPT_END_TEXT.length - 1, to - from); k > 0; k--) {
       if (SCRIPT_END_TEXT.startsWith(text.slice(to - k, to).toLowerCase())) {
         return to - k;
@@ -4452,11 +4478,13 @@ class Handler extends TreeHandler {
       // "insert an element at the adjusted insertion location")
       const stack = this.tagStack;
       const parent = this.place?.parent ?? stack[stack.length - 1];
-      let inside = false;
-      for (let at: AnyNode | null = parent; at; at = at.parent) {
-        if (at === made) inside = true;
-      }
-      if (!inside) this.addNode(made);
+      // nor is it inserted where a callback for its attributes gave it a
+      // parent, whose own insertion was the last (WPT's
+      // custom-element-reparenting)
+      if (made.parent) {
+        this.lastNode = null;
+        if (this.recording) this.recording.unknown = true;
+      } else if (!isInside(parent, made)) this.addNode(made);
       stack.push(made);
     } else super.onopentag(name, attribs);
     const opened = this.tagStack[this.tagStack.length - 1] as Element;
@@ -4468,10 +4496,7 @@ class Handler extends TreeHandler {
     }
     if (
       (name === 'mglyph' || name === 'malignmark') &&
-      opened.parent &&
-      isElement(opened.parent) &&
-      MATHML_POINTS.has(opened.parent.name.toLowerCase()) &&
-      namespaceIn(opened.parent.parent) === MATHML_NS
+      inMathMLPoint(opened, this.root)
     ) {
       // a MathML text integration point takes these two as MathML's (HTML
       // 13.2.6, the tree construction dispatcher), which no walk up says
@@ -5969,15 +5994,23 @@ function moveNode(
   /** Whether a document is one, and no fragment's root. */
   inDocument: boolean,
 ): void {
-  let fits = !inDocument || fitsIn(parent, node);
-  for (let at: AnyNode | null = parent; at && fits;) {
-    if (at === node) fits = false;
+  const fits = (!inDocument || fitsIn(parent, node)) && !isInside(parent, node);
+  if (fits) putNode(parent, node, before);
+  else takeNode(node);
+}
+
+/** Whether `node` is `parent` or anywhere around it, across a shadow root or
+ *  a template's contents too (DOM 4.2.3, "host-including inclusive
+ *  ancestor"): put in there, it would hold itself, and a walk of the tree
+ *  would never end. */
+function isInside(parent: AnyNode, node: AnyNode): boolean {
+  for (let at: AnyNode | null = parent; at;) {
+    if (at === node) return true;
     at =
       at.parent ??
       (at instanceof ShadowRoot ? at.host : (CONTENT_HOSTS.get(at) ?? null));
   }
-  if (fits) putNode(parent, node, before);
-  else takeNode(node);
+  return false;
 }
 
 /** A node taken out of its parent, if it has one. */
@@ -6598,10 +6631,10 @@ class DocumentParser extends Parser {
   }
 
   override oncdata(start: number, endIndex: number, offset: number): void {
-    // in HTML it is a comment, and in SVG or MathML text; and where the
-    // adjusted current node is an integration point, whose content is HTML,
-    // text as well, which the tree builder takes as its characters
-    if (this._cdataAllowed() && !this.isInForeignContext()) {
+    // in HTML it is a comment, and in SVG or MathML text, their integration
+    // points included, which the tree builder takes as its characters: a
+    // NULL among them is U+FFFD, and none in an integration point
+    if (this._cdataAllowed()) {
       const self = this as unknown as ParserInternals & {
         getSlice(start: number, end: number): string;
       };
@@ -6609,8 +6642,7 @@ class DocumentParser extends Parser {
       self.endIndex = endIndex;
       if (data) this._characters(data);
       self.startIndex = endIndex + 1;
-    } else if (this._cdataAllowed()) super.oncdata(start, endIndex, offset);
-    else this._comment(() => super.oncdata(start, endIndex, offset));
+    } else this._comment(() => super.oncdata(start, endIndex, offset));
   }
 
   override onprocessinginstruction(start: number, endIndex: number): void {
