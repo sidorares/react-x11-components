@@ -636,3 +636,32 @@ scripted(
     assert.strictEqual(out, '0,0,255,255 0,255,0,255');
   },
 );
+
+scripted(
+  "a frame's realm has it as its page has, and none of it where the application turned it off",
+  async () => {
+    const inside =
+      '<!doctype html><canvas id=c width=20 height=20 content=drawable><div id=d drawable style=width:20px;height:20px;background:#0f0></div></canvas><script>' +
+      PIXEL.replace(/var say = .*?;/, '') +
+      "var c = $('c'), g = c.getContext('2d'), has = ['drawElementImage' in g, 'requestPaint' in c, 'drawable' in $('d'), typeof CanvasPaintEvent];" +
+      "var tell = function (x) { parent.postMessage(has.concat(x).join(' '), '*') };" +
+      "if (!has[1]) tell($('d').getBoundingClientRect().width);" +
+      "else { c.onpaint = function () { c.onpaint = null; g.drawElementImage($('d'), 0, 0); tell(at(g, 5, 5)) }; c.requestPaint() }" +
+      '</script>';
+    for (const on of [undefined, false]) {
+      const { out } = await ran(
+        `<!doctype html><p id="out"></p><script>${PIXEL}` +
+          'addEventListener("message", function (e) { say([e.data]) })</script>' +
+          `<iframe width="100" height="60" srcdoc="${inside.replaceAll('"', '&quot;')}"></iframe>`,
+        undefined,
+        { scripts: { htmlInCanvas: on } },
+      );
+      assert.strictEqual(
+        out,
+        on === false
+          ? 'false false false undefined 0'
+          : 'true true true function 0,255,0,255',
+      );
+    }
+  },
+);

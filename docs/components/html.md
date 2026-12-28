@@ -6979,6 +6979,10 @@ link's colour, no text a `#:~:text=` named, and a browser's fixed system colours
 where the document around it has the palette's.
 An image whose response the host says nothing of is left out where its address
 is of another origin.
+Two things about such an image a page can still tell, as it can without any of
+this: that it came, where its size moves the layout, and roughly when, where it
+is at an address of the page's own that redirects through another origin and
+masks an element of an inline `<svg>`, since `paint` waits for it.
 
 `scripts={{ htmlInCanvas: false }}` leaves all of it out, and a page that looks
 for `drawElementImage` finds none.
