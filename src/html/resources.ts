@@ -56,7 +56,14 @@ import {
   headerSize,
 } from './image-header.js';
 import type { ExifResolution } from './image-header.js';
-import { CORS_MARK, corsOfKey } from './url.js';
+import {
+  CORS_MARK,
+  corsOfKey,
+  isOwnAddress,
+  NO_ADDRESS,
+  serializedOrigin,
+} from './url.js';
+import type { DocumentOrigin } from './url.js';
 import { sriMatches } from './sri.js';
 import type { UrlResolver } from './url.js';
 import type { ResourceClock } from './resource-timing.js';
@@ -111,6 +118,10 @@ export interface ResourceRequest {
   /** The address of the document that asked, where that is a frame's
    *  rather than the one the host was handed: what its `Referer` says. */
   client?: string;
+  /** The origin of the document that asked, where its address does not say
+   *  it: an `about:blank`'s or an `about:srcdoc`'s, which is of what made
+   *  it. `HtmlNetwork` holds a CORS request's `origin` to it. */
+  clientOrigin?: string;
   /** The address its `Referer` is made from, where that is not its
    *  client's: a module's import is referred to by the module that imports
    *  it, by that module's URL (HTML's "fetch a single module script"). */
@@ -187,6 +198,7 @@ export interface ResourceRequest {
 export type ResourceAsker = Pick<
   ResourceRequest,
   | 'client'
+  | 'clientOrigin'
   | 'referrer'
   | 'opaqueOrigin'
   | 'credentialless'
@@ -476,10 +488,15 @@ export class ResourceStore {
       painters?: ReadonlySet<Element> | null,
     ) => void,
     urls: UrlResolver | null = null,
+    /** The document's origin (`HtmlViewProps.documentOrigin`), `null` where
+     *  it is opaque and `''` where nobody said it. Never what its URLs resolve against, which
+     *  a page's own `<base>` sets. */
+    origin: () => DocumentOrigin = () => NO_ADDRESS,
   ) {
     this._ask = ask;
     this._changed = changed;
     this._urls = urls;
+    this._origin = origin;
   }
 
   /** What lays out the HTML an SVG image's `<foreignObject>`s hold
@@ -544,11 +561,13 @@ export class ResourceStore {
       : this._urls.resolve(url.slice(0, at)) + url.slice(at);
   }
 
-  /** The origin the document asks in, by its base: what a CORS request
-   *  says it is from. */
-  private _origin(): string {
-    const base = this._urls?.base;
-    return base ? originOf(base) : 'null';
+  /** The document's origin, which a CORS request is made in the name of and
+   *  what is the document's own to read is told by. */
+  private readonly _origin: () => DocumentOrigin;
+
+  /** Whether an address is of the document's origin. */
+  private _own(url: string): boolean {
+    return isOwnAddress(url, this._origin());
   }
 
   /** Ask for a resource, once per URL: for what only paints it where
@@ -609,7 +628,9 @@ export class ResourceStore {
     // the host is asked for the URL, by CORS where the key says so, and
     // under the referrer policy a `url()` said (`requestKeyed`)
     const { url: asked, mode, referrerPolicy, integrity } = corsOfKey(url);
-    if (mode) entry.cors = { origin: this._origin(), mode };
+    if (mode) {
+      entry.cors = { origin: serializedOrigin(this._origin()), mode };
+    }
     if (integrity) entry.integrity = integrity;
     let answer: Promise<ResourceResult | null> | ResourceResult | null;
     try {
@@ -742,9 +763,7 @@ export class ResourceStore {
       const eligible =
         response.type === 'basic' ||
         response.type === 'cors' ||
-        (!response.type &&
-          !response.through &&
-          originOf(response.url) === this._origin());
+        (!response.type && !response.through && this._own(response.url));
       sriMatches(metadata, 'bytes' in result ? result.bytes : null, eligible)
         .catch(() => false)
         .then((holds) => {
@@ -1077,9 +1096,8 @@ export class ResourceStore {
     const response = entry.response;
     if (!response) return false;
     if (response.type) return response.type === 'opaque';
-    const origin = this._origin();
     return ![...(response.through ?? []), response.url].every(
-      (url) => /^(?:data|blob):/i.test(url) || originOf(url) === origin,
+      (url) => /^(?:data|blob):/i.test(url) || this._own(url),
     );
   }
 
@@ -1768,7 +1786,10 @@ function responseOf(
       ? { url, through: result.redirects }
       : { url };
   }
-  if (/^(?:data|blob):/i.test(url) || originOf(url) === cors.origin) {
+  if (
+    /^(?:data|blob):/i.test(url) ||
+    (cors.origin !== 'null' && originOf(url) === cors.origin)
+  ) {
     return { url, type: 'basic' };
   }
   if (!result.headers) return { url, type: 'opaque' };

@@ -41,11 +41,12 @@ import type {
   ResourceResult,
   ScriptRequest,
 } from '../index.js';
+import { isOwnAddress, originAt, serializedOrigin } from '../url.js';
+import type { DocumentOrigin } from '../url.js';
 import type { ResourceAsker, ResourceCors } from '../resources.js';
 import type { ValueModule } from './script-origin.js';
 import { decodeInEncoding, readyFor } from '../encoding.js';
 import { answeredBytes, sriMatches } from '../sri.js';
-import { originOf } from './fetch-hops.js';
 import { fireDomEvent } from '../dom-events.js';
 import { preloadCors, scriptTypeOf, tagOf } from '../dom.js';
 import type { ParserCustom } from '../dom.js';
@@ -62,6 +63,7 @@ import type { HtmlWebRTC } from '../rtc.js';
 import { NO_WEBTRANSPORT } from '../transport.js';
 import type { LoadedScript } from './script-origin.js';
 import {
+  SB_ORIGIN,
   SB_FORMS,
   SB_POPUPS,
   SB_PROPAGATES,
@@ -180,11 +182,6 @@ function preloadKeyOf(request: ResourceRequest): string | null {
   return `${kind} ${request.url.split('#')[0]} ${mode}`;
 }
 
-/** Whether a URL is of the same origin as a base. */
-function sameOrigin(url: string, base: string | null | undefined): boolean {
-  return !base || originOf(url) === originOf(base);
-}
-
 /** The integrity metadata a request is to be held to: its element's
  *  `integrity`, a preload's link's or a script's; none for a font. */
 function integrityOf(request: ResourceRequest): string {
@@ -289,7 +286,8 @@ export interface DocumentFetchSeams {
   /** Its realm's host, null until its engine is up, or what tells the page's
    *  realm, which runs a document with none of its own. */
   host(): Pick<DomHost, 'resourceTimed' | 'rendersBlockedBy'> | null;
-  baseUrl(): string | undefined;
+  /** The document's origin, `null` where it is opaque or not known. */
+  origin(): DocumentOrigin;
   /** What a blob URL a realm of the page made holds. */
   blobBytes(url: string): Uint8Array | null;
 }
@@ -460,7 +458,7 @@ export class DocumentFetches {
       ? fetch().then(async (result) => {
           const own =
             !!preloadCors(request.element!) ||
-            sameOrigin(request.url, this.seams.baseUrl());
+            isOwnAddress(request.url, this.seams.origin());
           return result &&
             (await sriMatches(integrity, answeredBytes(result), own))
             ? result
@@ -1031,6 +1029,8 @@ export interface InternalHtmlProps extends HtmlProps {
    *  `<meta name=responsive-embedded-sizing>` names to give it its size
    *  (`HtmlViewProps.embedderOrigin`). */
   _embedderOrigin?: string;
+  /** The document's origin, as what runs it says (`HtmlViewProps`). */
+  _documentOrigin?: () => DocumentOrigin;
   /** The document owes CSS events (`HtmlViewProps.onCssEventsOwed`). */
   _onCssEventsOwed?: () => void;
   /** Whether the page hears CSS events (`HtmlViewProps.cssEventsHeard`). */
@@ -1231,11 +1231,19 @@ export function useScriptedHtml(
     (handle.ref as React.RefObject<PaneNode | null>).current;
 
   const frames = config.frames ?? true;
+  // the realm's once it is up, and until then its address's: the host's prop,
+  // and never what a window's `about:blank` resolves against
+  const documentOrigin = useCallback((): DocumentOrigin => {
+    const host = scripts.runner?.()?.host;
+    if (host) return host.viewOriginOf();
+    const { props: now, sandbox: flags } = latest.current;
+    return flags & SB_ORIGIN ? 'null' : originAt(now.baseUrl);
+  }, []);
   const fetches = useRef<DocumentFetches | null>(null);
   const seamsOf: DocumentFetchSeams = {
     document: () => handle.document,
     host: () => scripts.runner?.()?.host ?? null,
-    baseUrl: () => latest.current.props.baseUrl ?? undefined,
+    origin: () => documentOrigin(),
     blobBytes: (url) => scripts.runner?.()?.blobBytes(url) ?? null,
   };
   if (fetches.current) fetches.current.seams = seamsOf;
@@ -1612,7 +1620,14 @@ export function useScriptedHtml(
           null) as Promise<ResourceResult | null> | null;
       }
       return documentFetches.resource(request, (timed) =>
-        throughWorker(scripts, timed, latest.current.props.onResource),
+        throughWorker(
+          scripts,
+          // a window's `about:blank` is of what made it
+          /^about:/i.test(latest.current.props.baseUrl ?? '')
+            ? { ...timed, clientOrigin: serializedOrigin(documentOrigin()) }
+            : timed,
+          latest.current.props.onResource,
+        ),
       );
     },
     [
@@ -1733,6 +1748,7 @@ export function useScriptedHtml(
     _onPaint: scripts.painted,
     _onCssEventsOwed: scripts.cssEventsOwed,
     _cssEventsHeard: scripts.cssEventsHeard,
+    _documentOrigin: documentOrigin,
     _onSnapsOwed: scripts.snapsOwed,
     ...(scripts.imageSettled && { _onImage: onImage }),
     _onHeaderLink: scripts.headerLink,

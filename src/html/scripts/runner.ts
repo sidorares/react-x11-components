@@ -2991,6 +2991,7 @@ export class ScriptRunner {
     // a frame's is the frame's and not the page's
     const asker = {
       client: this.host.url,
+      ...(/^about:/i.test(this.host.url) && { clientOrigin: origin }),
       ...(this.host.sandbox & SB_ORIGIN && { opaqueOrigin: true }),
       // a worklet's module is no `script` to the server (`Sec-Fetch-Dest`)
       ...(worklet && { destination: worklet.destination }),

@@ -54,7 +54,12 @@ import { gifBytes } from './gif-fixture.js';
 import { fontAxes } from '../src/html/layout/axes.js';
 import type { FontsLike } from '../src/html/layout/inline.js';
 import { isWoff2, readWoff2, woff2ToSfnt } from '../src/html/woff2.js';
-import { UrlResolver, requestKeyed, resolveUrl } from '../src/html/url.js';
+import {
+  UrlResolver,
+  originAt,
+  requestKeyed,
+  resolveUrl,
+} from '../src/html/url.js';
 import { withDensity } from './html/harness.js';
 
 const h = React.createElement;
@@ -455,6 +460,8 @@ test("an image a url()'s integrity() holds to is in only where its bytes are wha
     },
     () => {},
     urls,
+    // the document's origin is said, and never its base's
+    () => originAt('https://a.example/page'),
   );
   const settled: string[] = [];
   store.settled = (key) => void settled.push(key);
