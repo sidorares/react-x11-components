@@ -543,7 +543,9 @@ import {
 } from './sandbox.js';
 import { framingRefused } from './framing.js';
 import {
+  entryAddress,
   frameSessionOf,
+  srcdocAgain,
   inboundParams,
   outboundParams,
   planSession,
@@ -4969,6 +4971,18 @@ function registrableSuffix(value: string, host: string): string | null {
   return parsed;
 }
 
+/** A frame in a document of `host`'s, further down than the realm that keeps
+ *  the history it is a part of: `within` where its session is `host`'s
+ *  realm's to step, of the document it shows. */
+interface InnerFrame {
+  frame: Element;
+  host: DomHost;
+  within?: boolean;
+}
+
+/** What a frame's `srcdoc` said as each document of one was made. */
+const SRCDOC_TEXTS = new WeakMap<Document, string>();
+
 /** What a frame's navigation is referred from, where the frame's own
  *  document sent it there (`navigateFrame`): that document's address — null
  *  for one of an opaque origin — and its referrer policy. */
@@ -8001,16 +8015,77 @@ export class DomHost {
     kind: 'state' | 'away' | 'replace',
     url: string,
     from = '',
-    /** A push of a frame in that document's, told on up. */
-    nested = false,
+    /** A push of a frame in that document's, told on up: which frame, and
+     *  the realm that document is in. */
+    inner: InnerFrame | null = null,
   ): void {
-    this._frameSteps.push([this.idOf(frame), kind, url, from, nested]);
+    this._frameSteps.push({
+      step: [this.idOf(frame), kind, url, from, !!inner],
+      inner: inner ?? { frame, host: this },
+    });
     setTimeout(() => this._tellFrameSteps(), 0);
   }
 
   /** The steps of this document's frames their own realms took that its
    *  realm is not told of yet (`frameStepped`), in the order taken. */
-  private _frameSteps: [number, string, string, string, boolean][] = [];
+  private _frameSteps: {
+    step: [number, string, string, string, boolean];
+    inner: InnerFrame;
+  }[] = [];
+  /** The frame whose step the realm is being told of, for where it tells it
+   *  on up (`frameStepped`'s op). */
+  private _tellingStep: InnerFrame | null = null;
+  /** The frames further down that the steps of the history this realm keeps
+   *  were pushes of (`__frameStepped`, nested), and whether of the document
+   *  the frame showed, in a session its realm keeps: what a step across one
+   *  moves (`nestedSteps`). */
+  private _nestedSteps = new Map<number, InnerFrame>();
+  /** A frame of this realm's that no session of the history above knows was
+   *  pushed on: told up as a step of this document's frame's. */
+  private _nestedStep(frame: Element, url: string, within = false): void {
+    const own = this.frameParent && this._frameOf.get(this.document);
+    if (!own) return;
+    this.frameParent!.frameStepped(own, 'away', url, this.url, {
+      frame,
+      host: this,
+      within,
+    });
+  }
+  /** A step of the history across pushes of frames further down: each frame
+   *  goes to the entry its session has as many back or forward, its document
+   *  loaded where that is another's, or its realm goes there itself. */
+  private _takeNested(steps: number[], back: boolean): void {
+    const by = new Map<Element, { inner: InnerFrame; far: number }>();
+    for (const step of steps) {
+      const inner = this._nestedSteps.get(step);
+      if (!inner) continue;
+      const at = by.get(inner.frame) ?? { inner, far: 0 };
+      if (!inner.within) at.inner = inner;
+      at.far += 1;
+      by.set(inner.frame, at);
+    }
+    for (const [frame, { inner, far }] of by) {
+      const { host } = inner;
+      const delta = back ? -far : far;
+      if (host._disposed || !host._loadsFrame(frame)) continue;
+      if (inner.within) {
+        host.entries?.call('__frameGo', [host.idOf(frame), delta]);
+        continue;
+      }
+      const session = frameSessionOf(frame);
+      const to = session.go(delta);
+      if (!to) continue;
+      // what its realm keeps of the document it leaves is left by no push
+      host.entries?.call('__frameTraversed', [host.idOf(frame), delta]);
+      host.navigateFrame(
+        frame,
+        entryAddress(session, to),
+        null,
+        '',
+        'traverse',
+      );
+    }
+  }
 
   /**
    * Tells the page's realm the steps its frames took, before a frame's next
@@ -8022,9 +8097,21 @@ export class DomHost {
     const steps = this._frameSteps;
     if (!steps.length) return;
     this._frameSteps = [];
-    for (const step of steps) {
+    for (const { step, inner } of steps) {
       if (this._disposed) return;
-      this.entries?.call('__frameStepped', step);
+      this._tellingStep = inner;
+      try {
+        const at = this.entries?.call('__frameStepped', step);
+        if (typeof at === 'number') {
+          // what was ahead is no step any more
+          for (const n of this._nestedSteps.keys()) {
+            if (n >= at) this._nestedSteps.delete(n);
+          }
+          if (step[4]) this._nestedSteps.set(at, inner);
+        }
+      } finally {
+        this._tellingStep = null;
+      }
     }
   }
 
@@ -18113,7 +18200,14 @@ export class DomHost {
         const frame = parent._frameOf.get(this.document);
         const around = frame && parent._frameOf.get(parent._ownerOf(frame));
         if (!around) return null;
-        if (this.sandbox & SB_NAVIGATION) {
+        // nor one it is of the origin of nothing in: neither that document's
+        // nor any's around it, as Chromium, Gecko and WebKit refuse
+        const own = this.origin;
+        if (
+          this.sandbox & SB_NAVIGATION ||
+          own === 'null' ||
+          !parent._ancestorOrigins(frame).includes(own)
+        ) {
           throw new DomError(
             'SecurityError',
             `Blocked a frame from navigating its parent to '${to}'.`,
@@ -18529,7 +18623,9 @@ export class DomHost {
         if (!frame || !owner || /^javascript:/i.test(text(b))) return null;
         if (this.sandbox & SB_NAVIGATION && !this._holds(frame)) return null;
         if (c === true) owner.replacesFrame(frame);
-        owner.navigateFrameFrom(frame, this._resolve(text(b)), null);
+        const to = this._resolve(text(b));
+        if (c !== true) owner._windowStep(frame, to);
+        owner.navigateFrameFrom(frame, to, null);
         return null;
       },
     ],
@@ -18556,6 +18652,23 @@ export class DomHost {
         return null;
       },
     ],
+    // and a frame of its, whose realm this is, pushed one, or was sent on by
+    // one: of the document the frame shows, `c`
+    [
+      'nestedStep',
+      function (op, a, b, c, d) {
+        this._nestedStep(this._element(a), text(b), c === true);
+        return null;
+      },
+    ],
+    // a step of the history this realm keeps across those (`_takeNested`)
+    [
+      'nestedSteps',
+      function (op, a, b, c, d) {
+        this._takeNested(text(a).split(' ').map(Number), b === true);
+        return null;
+      },
+    ],
     // this document's realm pushed an entry, and it is a frame's: a step
     // of the history above it (`frameStepped`)
     [
@@ -18569,7 +18682,7 @@ export class DomHost {
             kind === 'away' || kind === 'replace' ? kind : 'state',
             text(b),
             this.url,
-            c === true,
+            c === true ? this._tellingStep : null,
           );
         }
         return null;
@@ -18643,7 +18756,13 @@ export class DomHost {
         if (at === session.index) return 'same';
         const to = session.go(at - session.index);
         if (!to) return 'same';
-        this.navigateFrame(frame, to.url, null, '', 'traverse');
+        this.navigateFrame(
+          frame,
+          entryAddress(session, to),
+          null,
+          '',
+          'traverse',
+        );
         return 'other';
       },
     ],
@@ -18851,6 +18970,13 @@ export class DomHost {
       function (op, a, b, c, d) {
         this.windows?.post(Number(a), text(b), text(c));
         return null;
+      },
+    ],
+    [
+      'postsAs',
+      function (op, a, b, c, d) {
+        const as = this.windows?.postsAs(Number(a));
+        return as ? `${as.from} ${as.origin}` : null;
       },
     ],
     [
@@ -19070,8 +19196,18 @@ export class DomHost {
     [
       'ownerBlob',
       function (op, a, b, c, d) {
-        const blob = this._seams.ownerBlob?.(text(a)) ?? null;
-        return blob ? `${blob.type}\u0000${blob.base64}` : null;
+        const url = text(a);
+        if (this._seams.ownerBlob) {
+          const blob = this._seams.ownerBlob(url);
+          return blob ? `${blob.type}\u0000${blob.base64}` : null;
+        }
+        // a window's: one another realm of the page made, of this
+        // document's own origin
+        if (!this._sameOrigin(url)) return null;
+        const made = this._blobResponse(url, true);
+        return made?.bytes
+          ? `${made.headers[0][1]}\u0000${Buffer.from(new Uint8Array(made.bytes).buffer).toString('base64')}`
+          : null;
       },
     ],
     [
@@ -22748,10 +22884,15 @@ export class DomHost {
     if (
       url === 'about:srcdoc' &&
       (how === 'traverse' || how === 'reload') &&
-      frame.name === 'iframe' &&
-      'srcdoc' in frame.attribs
+      frame.name === 'iframe'
     ) {
-      this._frameSent.delete(frame);
+      // of what the attribute said for that document, which may say another
+      // since
+      const again = srcdocAgain(frameSessionOf(frame));
+      if (again !== undefined) this._srcdocs.set(frame, again);
+      if (again !== undefined || 'srcdoc' in frame.attribs) {
+        this._frameSent.delete(frame);
+      } else this._frameSent.set(frame, url);
     } else this._frameSent.set(frame, url === 'about:blank' ? null : url);
     if (policies) this._policySources.set(frame, { url, policies });
     else if (!how) this._policySources.delete(frame);
@@ -23161,9 +23302,22 @@ export class DomHost {
         : raw
           ? this._resolve(raw)
           : 'about:blank';
-    const at = this._frameAt.get(frame) ?? '';
+    // where its realm has it since: at a fragment it went to
+    const now = this._s.runs.get(doc)?.url ?? '';
+    const at =
+      (this._frameAt.get(frame) ?? '').replace(/#.*$/, '') +
+      (now.includes('#') ? now.slice(now.indexOf('#')) : '');
     if (to === at && this._sameOrigin(to)) return;
     this.frameStepped(frame, 'away', to, at);
+  }
+  /** And one sent on by a window of another origin than its (`windowGo`),
+   *  whose realm hears nothing of it: a push the same way. */
+  private _windowStep(frame: Element, to: string): void {
+    const doc = this._frames.get(frame);
+    if (!doc || this._initialBlank.has(doc) || this._s.realms.has(doc)) return;
+    if (this._framesLoading.has(frame) || /^javascript:/i.test(to)) return;
+    const at = this._frameAt.get(frame) ?? '';
+    if (to !== at) this.frameStepped(frame, 'away', to, at);
   }
 
   private _attributeNavigation(frame: Element): string | null {
@@ -23583,6 +23737,14 @@ export class DomHost {
     if (!lazyFrame(frame)) this._lazyFrames.get(frame)?.();
   }
 
+  /** What a frame's next `srcdoc` document is of, where a step or a reload
+   *  goes to one and the attribute may say another now (`srcdocAgain`). */
+  private _srcdocs = new WeakMap<Element, string>();
+  /** What the attribute said for a `srcdoc` document. */
+  srcdocOf(doc: Document): string {
+    return SRCDOC_TEXTS.get(doc) ?? '';
+  }
+
   /**
    * A frame navigated to what its `src` names: fetched, made a document of
    * its own — HTML parsed, XML parsed as XML (an SVG drawing, XHTML), an
@@ -23721,23 +23883,27 @@ export class DomHost {
     }
     // an `<iframe srcdoc>` shows the document its attribute holds, before
     // any `src` (HTML 4.8.5), until something sends it elsewhere
+    const again = this._srcdocs.get(frame);
+    this._srcdocs.delete(frame);
     const srcdoc =
       frame.name === 'iframe' && !this._frameSent.has(frame)
-        ? frame.attribs.srcdoc
+        ? (again ?? frame.attribs.srcdoc)
         : undefined;
     if (srcdoc !== undefined) {
       setTimeout(() => {
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
         const sandbox = sandboxed;
+        const doc = this._documentOf(
+          srcdoc,
+          true,
+          !!this._seams.drawsFrames,
+          true,
+          !(sandbox & SB_SCRIPTS),
+        );
+        SRCDOC_TEXTS.set(doc, srcdoc);
         this._frameLoaded(
           frame,
-          this._documentOf(
-            srcdoc,
-            true,
-            !!this._seams.drawsFrames,
-            true,
-            !(sandbox & SB_SCRIPTS),
-          ),
+          doc,
           'about:srcdoc',
           'text/html',
           !(sandbox & (SB_SCRIPTS | SB_ORIGIN)),
@@ -24337,9 +24503,10 @@ export class DomHost {
    * or one of its own origin around this one, since no network has one: every
    * preview written to a blob came out an empty document, with its `load`.
    * Null for one none of them holds, which is a failed load, and a blob of
-   * another origin is none of this document's to read.
+   * another origin is none of this document's to read. `others` passes over
+   * this realm, which has looked.
    */
-  private _blobResponse(src: string): FetchResponse | null {
+  private _blobResponse(src: string, others = false): FetchResponse | null {
     const url = src.split('#')[0];
     const found = (host: DomHost): FetchResponse | null => {
       const bytes = host.entries?.call('__blobBytes', [url]);
@@ -24357,7 +24524,11 @@ export class DomHost {
       BLOB_POLICIES.set(answer, host.policyContainerOf(host.document));
       return answer;
     };
-    for (let host: DomHost | null = this; host; host = host.frameParent) {
+    for (
+      let host: DomHost | null = others ? this.frameParent : this;
+      host;
+      host = host.frameParent
+    ) {
       if (host !== this && !this._sameOrigin(src)) break;
       const answer = found(host);
       if (answer) return answer;
@@ -24374,16 +24545,16 @@ export class DomHost {
       return null;
     }
     if (origin === 'null') return null;
-    const others = new Set<DomHost>();
+    const realms = new Set<DomHost>();
     for (const slot of this._s.windows?.slots ?? []) {
-      if (slot.runner?.host) others.add(slot.runner.host);
+      if (slot.runner?.host) realms.add(slot.runner.host);
     }
     for (const frame of this._s.frameList) {
       const shown = this._s.frames.get(frame);
       const host = shown && this._realmOf(shown);
-      if (host) others.add(host);
+      if (host) realms.add(host);
     }
-    for (const host of others) {
+    for (const host of realms) {
       if (host === this || host.origin !== origin) continue;
       const answer = found(host);
       if (answer) return answer;
@@ -27796,31 +27967,18 @@ export class DomHost {
   private _charset: [string | undefined, string] = [undefined, 'UTF-8'];
 
   /** A document's encoding (DOM's, by its name): what its bytes were decoded
-   *  with, what the host says of the one it handed over, and for a frame's
-   *  first `about:blank` what made it. UTF-8 for anything else, a page's
-   *  own `createHTMLDocument` among them. */
+   *  with, or what the host says of the one it handed over. UTF-8 for
+   *  anything else, a page's own `createHTMLDocument` and a frame's first
+   *  `about:blank` among them. */
   private _encodingOf(doc: Document): string {
-    // up through the frames whose first `about:blank` each is, and never
-    // round: a frame a page moved into the document it shows is in that
-    // document until the end of the task takes its navigable
-    // (`_framesLeft`), and asked of it, the walk came back to where it began
-    for (let at: Document | null = doc, depth = 0; at; depth += 1) {
-      const known = this._s.encodings.get(at);
-      if (known) return known;
-      if (at === this.document) {
-        const label = this._seams.charset;
-        if (this._charset[0] !== label) {
-          this._charset = [label, (label && encodingOf(label)) || 'UTF-8'];
-        }
-        return this._charset[1];
-      }
-      const frame: Element | null | undefined =
-        depth < MAX_FRAME_DEPTH && this._initialBlank.has(at)
-          ? this._frameOf.get(at)
-          : null;
-      at = frame ? documentHolding(frame) : null;
+    const known = this._s.encodings.get(doc);
+    if (known) return known;
+    if (doc !== this.document) return 'UTF-8';
+    const label = this._seams.charset;
+    if (this._charset[0] !== label) {
+      this._charset = [label, (label && encodingOf(label)) || 'UTF-8'];
     }
-    return 'UTF-8';
+    return this._charset[1];
   }
 
   /** A `TextDecoder`'s bytes, in any encoding but UTF-8, which the realm
