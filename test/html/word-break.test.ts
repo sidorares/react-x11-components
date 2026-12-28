@@ -272,7 +272,7 @@ metric(
     const p = (id: string, text: string) =>
       `<div style="display:flex;width:0"><p id="${id}" style="margin:0;font:20px sans-serif">${text}</p></div>`;
     const { node } = await render(
-      p('marks', 'ab%(ghijkl) x') + p('piece', '(ghijkl) x'),
+      p('marks', '(ab)(ghijkl) x') + p('piece', '(ghijkl) x'),
     );
     const el = view(node);
     assert.ok(
