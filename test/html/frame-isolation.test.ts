@@ -860,6 +860,31 @@ test('a sandbox opens no window, unless it may, and what it opens is sandboxed t
   assert.equal(opened.get(`${APP}c1`)!.downloads, true);
 });
 
+test('a link a page clicks in a sandbox that runs no script opens a window with the sandbox’s flags', async () => {
+  // WPT's iframe_sandbox_anchor_download_block_downloads: it was a tab, with
+  // none, which saved what the sandbox may not
+  const frame = (id: string, sandbox: string): string =>
+    `<iframe id="${id}" sandbox="allow-same-origin ${sandbox}" srcdoc="<a target=_blank href='${APP}${id}1'>x</a>"></iframe>`;
+  const s = await scene(
+    frame('a', '') +
+      frame('b', 'allow-popups') +
+      frame('c', 'allow-popups allow-popups-to-escape-sandbox') +
+      script(`onload = () => {
+        for (const id of ['a', 'b', 'c']) {
+          document.getElementById(id).contentDocument.querySelector('a').click();
+        }
+        console.log('clicked', 'all');
+      };`),
+  );
+  assert.equal(await until(s, 'clicked'), 'all');
+  await settle();
+  const b = s.opened.find((p) => p.url === `${APP}b1`);
+  assert.equal(b?.downloads, false);
+  const all = [...s.opened.map((p) => p.url), ...s.tabs.map(String)].join(' ');
+  assert.ok(!all.includes(`${APP}a1`), all);
+  assert.ok(all.includes(`${APP}c1`) || JSON.stringify(s.tabs).includes('c1'));
+});
+
 test('a window a sandbox lets out is of the opaque origin that opened it, and no real one', async () => {
   const s = await scene(
     `${script(`window.secret = 'page-secret';`)}

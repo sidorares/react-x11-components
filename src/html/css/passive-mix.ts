@@ -17,9 +17,6 @@ export const MIXED_PASSIVE: ReadonlySet<string> = new Set([
   'offset-anchor',
   'offset-position',
   'offset-path',
-  // a length-percentage as `offset-distance` is, a keyword going over
-  // whole (CSS Inline 3, 4.4)
-  'baseline-shift',
   // a time, `normal` going over whole (HTML's interest invokers)
   'interest-delay-start',
   'interest-delay-end',
@@ -267,8 +264,7 @@ function mixEntry(
     }
     case 'offset-path':
       return mixOffsetPath(a, b, q, shapes);
-    case 'offset-distance':
-    case 'baseline-shift': {
+    case 'offset-distance': {
       const x = lengthPct(a);
       const y = lengthPct(b);
       return x && y ? lengthPctText(mixLength(x, y, q)) : undefined;
@@ -302,8 +298,7 @@ function addEntry(
   switch (name) {
     case 'hyphenate-limit-chars':
       return limitCountsWith(under, value, (x, y) => x + y);
-    case 'offset-distance':
-    case 'baseline-shift': {
+    case 'offset-distance': {
       const x = lengthPct(under);
       const y = lengthPct(value);
       return x && y ? lengthPctText(addLength(x, y)) : undefined;
@@ -515,7 +510,6 @@ const INITIAL: Record_ = {
   'offset-anchor': 'auto',
   'offset-position': 'normal',
   'offset-path': 'none',
-  'baseline-shift': '0px',
   'interest-delay-start': 'normal',
   'interest-delay-end': 'normal',
   'hyphenate-limit-chars': 'auto',

@@ -3,11 +3,15 @@
 // text, a capital or an x, or the baseline. WPT's
 // `css/css-inline/text-box-trim/` holds the rest.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { afterEach, test } from 'node:test';
-import { act, cleanup } from 'react-x11/test';
+import { act, cleanup, waitFor } from 'react-x11/test';
 
 import {
+  FONTS,
   baselinesOf,
+  boxOf,
+  withFileMetrics,
   fillsOf,
   findById,
   metric,
@@ -276,6 +280,27 @@ metric(
 );
 
 metric(
+  'a float after the last line is put at its foot as it is trimmed',
+  async () => {
+    // WPT's css-inline/text-box-trim/out-of-flow-002
+    const { node } = await render(
+      '<style>body{margin:0} i{float:right;width:10px;height:10px}</style>' +
+        '<div id="a" style="text-box-trim:trim-end;font:20px/80px monospace">' +
+        'x<br>x<br><i id="f"></i></div>',
+    );
+    const el = view(node);
+    await act();
+    const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+    const { y, height } = rect('a');
+    assert.ok(height < 150, `trimmed: ${height}`);
+    assert.ok(
+      Math.abs(rect('f').y - y - height) < 0.01,
+      `${rect('f').y} at ${y + height}`,
+    );
+  },
+);
+
+metric(
   "an inline box's background is trimmed to the edges it names, on every line, and its line is not",
   async () => {
     // CSS Inline 3, 5.1: `text-box-trim` on an inline box trims its content
@@ -467,6 +492,62 @@ metric(
     assert.ok(
       Math.abs(state.height - (120 - (40 - plain.height))) < 0.01,
       `${state.height} of ${plain.height}`,
+    );
+  },
+);
+
+metric(
+  "the ideographic edges and the alphabetic one are where the font's file has them",
+  async () => {
+    // WPT's text-box-trim-start-001 and -end-002
+    const at = { icfb: 0.02, icft: 0.68, ideo: -0.05, idtp: 0.75, romn: 0.05 };
+    const bytes = withFileMetrics(
+      new Uint8Array(readFileSync(FONTS!['sans-serif'])),
+      [0.8, 0.2],
+      at,
+    );
+    const cases: [string, number][] = [
+      ['ideographic', at.idtp - at.ideo],
+      ['ideographic-ink', at.icft - at.icfb],
+      ['text alphabetic', 0.8 - at.romn],
+    ];
+    const { node } = await render(
+      '<style>@font-face{font-family:Based;src:url(based.ttf)}' +
+        'p{margin:0;font:100px/2 Based}</style>' +
+        cases
+          .map(([edge], i) => `<p id="p${i}" style="text-box:${edge}">x</p>`)
+          .join(''),
+      600,
+      {
+        baseUrl: 'https://example.test/',
+        onResource: ({ kind }: { kind: string }) =>
+          kind === 'font' ? { kind: 'font', bytes } : null,
+      },
+    );
+    await waitFor(() => {
+      cases.forEach(([edge, em], i) => {
+        const { height } = boxOf(view(node), `p${i}`)!;
+        assert.ok(Math.abs(height - em * 100) < 0.6, `${edge}: ${height}`);
+      });
+    });
+  },
+);
+
+metric(
+  'the last line trimmed is the last a line-clamp leaves, in a block or out of one',
+  async () => {
+    // WPT's text-box-trim-line-clamp-002
+    const { node } = await render(
+      '<style>p,div{margin:0}.t{font:20px/40px sans-serif;line-clamp:3;' +
+        'text-box:trim-end text alphabetic}</style>' +
+        '<div class="t" id="in">A<br>B<div>C<br>D</div>E</div>' +
+        '<div class="t" id="out">A<br>B<br>C<br>D</div>',
+    );
+    const tall = (id: string) => boxOf(view(node), id)!.height;
+    assert.ok(tall('out') < 112, `${tall('out')}`);
+    assert.ok(
+      Math.abs(tall('in') - tall('out')) < 0.05,
+      `${tall('in')} ${tall('out')}`,
     );
   },
 );

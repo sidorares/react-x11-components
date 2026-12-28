@@ -151,12 +151,14 @@ Image bytes may be PNG, JPEG, WebP, GIF, BMP or SVG, and under Bun whatever
 else `Bun.Image` reads; nothing names the type, so each is told apart by
 its bytes. A BMP is read here, 1 to 32 bits a pixel with a palette or bit
 fields and its rows either way up, and RLE is none (`src/html/bmp.ts`).
+A Windows icon is read here too, as the largest image it holds
+(`src/html/ico.ts`).
 A JPEG XL is read where `jxl-oxide-wasm`, an optional peer, is installed
 (`src/html/jxl.ts`): its first frame, in sRGB, goes on as a PNG to the same
 decoder, and `image/jxl` is a `<source type>` that decodes only then. Without
 it a JPEG XL is drawn as a declined image, as in a browser with no JPEG XL.
 Progressive decoding and an animated JPEG XL's frames are not there yet.
-Everything but GIF, BMP and SVG is decoded by the
+Everything but GIF, BMP, an icon's bitmaps and SVG is decoded by the
 decoder core's `<image>` uses (react-x11's `decodeImageBytes`), so an
 image shows in a document exactly where it would show in an `<image>`: a
 WebP lands a moment after the first frame under Node, where its decoder is
@@ -603,8 +605,8 @@ for the 640 at 1x and the 1920 at 2x, never its `src`, and a
 `<picture>`'s WebP source is asked for ahead of the PNG in its `<img>`.
 
 A `type` is a source this takes where its bytes decode here: PNG, JPEG,
-WebP, GIF and SVG everywhere, BMP under Bun, and AVIF, HEIC and TIFF under
-Bun on macOS, the parameters and the case of the type aside. A `<picture>`
+WebP, GIF, BMP, Windows icons and SVG everywhere, and AVIF, HEIC and TIFF
+under Bun on macOS, the parameters and the case of the type aside. A `<picture>`
 whose AVIF this cannot decode goes on to its WebP or its JPEG, as a
 browser without AVIF does, where taking it would have left the image
 declined.
@@ -6509,7 +6511,12 @@ things about it are decisions:
   (`NETWORK_IDLE`, `suspend`), until it is played, and `loading="lazy"`
   holds the whole selection, and no `load`, until the element comes within
   1250px of the viewport, is played, or is made eager: one with no box, or
-  in no document, never loads. A seek before the metadata, or a `#t=` in
+  in no document, never loads.
+  A lazy video's poster waits with it.
+  Its `videoTracks` and `audioTracks` list the track of each kind its
+  container holds, once its metadata is in, and turning the audio one's
+  `enabled` off silences it.
+  A seek before the metadata, or a `#t=` in
   the URL (Media Fragments, in Normal Play Time), is where it starts:
   `currentTime` reads it at once, and it seeks there once its metadata is
   in. Taken out of the document, it pauses at the next stable state.
@@ -6694,7 +6701,8 @@ AVFoundation on macOS, and a `<Frame>` pane's host for a pane. One is
 mounted for each audio element a page's script plays, in the document or
 made with `new Audio()` and never put in it, as a child of `<Html>` that
 takes no room. HTML's `<audio>` without `controls` is `display: none`, and
-there is no bar drawn for one with them.
+there is no bar drawn for one with them: it is an empty box of 300 by 54,
+the room Chrome's controls take.
 
 **Nothing is asked for until it is played.** An `<audio>` is asked for as
 `kind: 'audio'` the first time the handle's `setMediaState` is told it plays
@@ -10489,6 +10497,9 @@ So are its `letter-spacing`, `word-spacing`, `text-transform` and
 Each of those, `text-anchor`, `dominant-baseline` and `alignment-baseline` is
 read from a rule as well as from an attribute or a `style`, and measured so by
 `getBBox`: a chart's `.label { text-anchor: middle }` centres its labels.
+A `<tspan>`'s `baseline-shift` raises it, and `top`, `center` and `bottom` set
+it against the line of the chunk it is in, as tall as its text is before any
+of it is moved.
 A `font` in a `style` sets the text it is on, or in, as one in a rule does.
 A mask in a drawing is drawn on the surfaces the document's own masks are,
 which is what lets it mask on macOS, where the context has no surface of ntk's
@@ -11326,7 +11337,8 @@ has its header row at the left with the rows under it.
   as Chrome breaks `中“中` and `中”中`
 - `direction`
 - `unicode-bidi`
-- `vertical-align`
+- `vertical-align`, a shorthand of `alignment-baseline`, `baseline-shift` and
+  `baseline-source` (CSS Inline 3, 4.2), each its own to set
 - `text-box-trim`
 - `text-box-edge` and `text-box` (CSS Inline 3, 5: a block container's first
   formatted line trimmed at its top, and its last at its bottom, to its root
@@ -11341,8 +11353,8 @@ has its header row at the left with the rows under it.
   of one level; a `<br>` that clears floats after the last line is passed over
   for it, and the box ends no higher than the floats it cleared; a face that
   says no capital or x height has one of 0.7em or 0.5em; the ideographic edges
-  are an em box centred on the text, as no face here says where its
-  ideographic baselines are; an inline box's trims its content area, which is
+  and the alphabetic one are where the font's BASE table has them, and without
+  one the ideographic edges are an em box centred on the text; an inline box's trims its content area, which is
   what it draws and measures; a multicol container trims the lines each
   column starts and ends with, and one a spanner breaks into rows its first
   line and its last)
@@ -11426,8 +11438,19 @@ starts, laid out under the one before it; a paragraph with anything but text
 on its lines still takes the first's.
 `vertical-align` raises and lowers text as well as images and inline blocks:
 the UA sheet's `<sup>` and `<sub>`, a length, a percentage of the line height,
-`text-top`, `text-bottom`, `middle`, and `top` and `bottom` against the line
-box, whose height each raised box adds its own line height to.
+`text-top`, `text-bottom`, `middle`, and `top`, `center` and `bottom` against
+the line box, whose height each raised box adds its own line height to.
+`alignment-baseline` sets any other of a box's baselines on the same one of its
+parent's, `alphabetic`, `ideographic`, `central`, `mathematical` or `hanging`,
+each where the font's BASE table has it; a font that says nothing has them made
+up from its ascent and descent, and an image goes by an edge of its margin box
+or its middle.
+A font whose alphabetic baseline is off its glyphs' origin is lined up by that
+baseline with the text around it.
+`dominant-baseline` names the one every box on a line that names none goes by.
+`vertical-align: middle` keeps CSS 2.1's meaning, a box's own middle on its
+parent's, where `alignment-baseline: middle` sets the two fonts' on each other.
+Chrome reads none of these but in a drawing, and Firefox all of them.
 So does an inline box whose own `line-height` is more than its paragraph gives
 its text: a span of 60px lines in a paragraph of 20px ones makes a 60px line,
 with its text in the middle.
@@ -11487,18 +11510,33 @@ there with it.
   `getComputedStyle` reads back (CSS Ruby 1).
 
 The fix-up pairs what a ruby holds into columns (`fixUpRuby`): the n-th base
-of a segment and the n-th annotation of each level after it, a level of one
-annotation over several bases spanning them, and a `ruby-base-container` or a
-`ruby-text-container` of several being its bases or its annotations.
+of a segment and the n-th annotation of each level after it, and a base with
+no annotation to go with it has none.
+A container's own text, `<rtc>` with no `<rt>` in it, spans the bases of its
+segment, over the columns of any level that pairs with each.
+A `ruby-base-container` is a segment of its own, its bases in the order its
+direction runs them.
 A column is an atomic inline, so a line breaks between columns and never
-inside one, as wide as the widest of what it holds, each part centred in it
-but where `ruby-align: start` says otherwise.
+inside one, as wide as the widest of what it holds, each part set in it by
+`ruby-align`: `space-around`, the initial value, shares the room out between
+its words and between its ideographs, with half a share at either end, and
+centres it where it has neither.
+A `<br>` in a base or an annotation breaks nothing, and a line feed its white
+space keeps is a space there, as in Firefox.
+A float in either is at the side of the block the ruby is in.
+A justified line shares its room out between two rubies as between their
+bases' letters.
+An annotation that says what its base does is hidden, as the kana of a word
+annotated letter by letter are, and so is one of `visibility: collapse`: it
+takes no room, and is still the one its base pairs with (CSS Ruby 1, 2.4).
 A line breaks beside a ruby only where it may beside its base's letters: an
 opening bracket stays with the ruby after it, and a closing one with the ruby
 before it.
 An annotation is set against what its base holds, over it or under it by
 `ruby-position`: its em box on the em box of the base's text, or on a box on
 the base's line, whatever the ruby's own font.
+A second level goes under and a third over again, `alternate` being the
+initial value.
 A line is no taller for one, as in Chrome and Firefox: an annotation reaches
 into the leading of the line beside it, and the two lines are set apart only
 by what that has no room for, so a paragraph spaced for its ruby has every
@@ -11510,22 +11548,22 @@ Past the last line it makes the block taller, by what its bottom padding does
 not hold.
 At an edge `text-box-trim` trims to the text it takes no room.
 Under `ruby-overhang: spaces` an annotation wider than its base hangs over a
-space beside its ruby, a plain, no-break or ideographic one, as far as it
-passes the base on that side and no further than the space is wide, so the
-text beside it closes up.
+spaces beside its ruby, of any width, a tab among them, and the blank side of
+the fullwidth bracket or middle dot past them, as far as it passes the base on
+that side and no further than they are wide, so the text beside it closes up.
 White space between two bases or two segments is a space between their
 columns, and any other is dropped.
+A space a base ends in is the line's too, after its column.
 What a ruby holds is inline-level: a block in one is an inline block, and a
 `block ruby` a ruby.
-An annotation outside a ruby is in an anonymous one over an empty base.
+A base or an annotation outside a ruby is in an anonymous one, with those
+beside it.
 The UA sheet sets an annotation at half its base's size, on a line of
 `line-height: normal`, with `rp` hidden.
-Not here: `ruby-align`'s `space-between` and `space-around`, which centre;
-`ruby-overhang: auto`, which overhangs nothing, so an annotation wider than
-its base widens its column and pushes the text beside it apart; an overhang
-over anything but a space, such as the punctuation a `text-spacing-trim`
-halves; `inter-character` and the `alternate` of a second level, which go
-over; and an annotation's `::first-line` style.
+Not here: `inter-character`, which goes over; a base broken between two lines
+with its annotation; the room a spanning annotation is wider than its bases
+by, which goes around them all and not between them; and an annotation's
+`::first-line` style.
 A tab in a base goes to the stops of the line the ruby is on.
 A column that pairs a base with an annotation after other bases holds the
 annotation before them in the tree, so the tree's text is out of the
@@ -11690,6 +11728,16 @@ letter's style too.
 A list item's marker is no part of it: the letter is the first after the
 marker, an inside marker written as a string included.
 In Dutch, by the language the text is in, `ij` and `IJ` are one letter.
+`initial-letter` makes it as tall as several lines: `initial-letter: 3` is a
+drop cap three lines tall, whose capitals run from the first line's cap height
+down to the third line's baseline.
+`3 raise` stands it on the first line instead, and `3 2` sinks it two lines,
+with the block's lines starting lower by what is over them.
+Its own `font-size` and `line-height` go for nothing, its margins and padding
+add to it, and the lines beside it go around it, those of the next block too
+where its own is shorter.
+Only `::first-letter` takes one, not an inline box at a block's start; Chrome
+is the one browser that lays it out, and is the same there.
 
 **First lines:** `::first-line` (and `:first-line`) gives the first formatted
 line of a block its colour and background.

@@ -7,7 +7,7 @@
 // `useScripts` keeps for the page.
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { act, cleanup, renderX11, screen } from 'react-x11/test';
+import { act, cleanup, renderX11, screen, waitFor } from 'react-x11/test';
 
 import { owedClock } from '../../src/html/node.js';
 import { holdClock } from '../held-clock.js';
@@ -821,6 +821,25 @@ test("an image in no document chooses again as its document's viewport changes",
   assert.deepEqual(await logged(page, 3), ['data:,a', 'data:,b', 'data:,c']);
 });
 
+test('an image that goes on to another source as the viewport changes hears no error where that one fails', async () => {
+  // HTML 4.8.4.3.12, "reacting to environment changes"; WPT's
+  // environment-changes/viewport-change
+  const inner =
+    '<picture><source media="(max-width: 300px)" srcset="broken.png"><img src="ok.png"></picture>' +
+    '<img id="last" srcset="ok.png 1x"><script>var i = document.images[0];' +
+    'i.onload = function () { parent.log("load"); i.onload = null; parent.go(); };' +
+    'i.onerror = function () { parent.log("error"); };' +
+    'matchMedia("(max-width: 300px)").onchange = function () { setTimeout(function () {' +
+    '  parent.log("narrow"); i.srcset = "gone.png"; i.parentNode.firstChild.remove(); }, 100); };</script>';
+  const page = await show(
+    '<script>function go() { setTimeout(function () { f.width = 250; }, 30); }</script>' +
+      `<iframe id="f" width="350" height="100" srcdoc="${inner.replace(/"/g, '&quot;')}"></iframe>`,
+    { 'ok.png': RED_PNG },
+  );
+  assert.deepEqual(await logged(page, 3), ['load', 'narrow', 'error']);
+  assert.ok(page.asked.includes('broken.png'));
+});
+
 test('decode() rejects where a <picture> takes the image over, and where there is no image to choose', async () => {
   // WPT's decode/image-decode-with-quick-attach and image-decode-picture
   const page = await show(
@@ -1544,6 +1563,37 @@ test('an unrendered sizes="auto" chooses by the width it last had in the documen
     'let go l.png?b2 true',
     'eager l.png?c2 true',
   ]);
+});
+
+test('a sizes="auto" image under display: none that was never laid out chooses by the size its sizes goes on to', async () => {
+  // WPT's sizes/sizes-auto-unrendered: nothing was laid out for its change,
+  // so nothing chose for it, and it was never asked for
+  const page = await show(
+    '<div id="box" style="display:none"></div><script>' +
+      'var i = document.createElement("img"); i.loading = "lazy"; i.sizes = "auto, 500px"; box.append(i);' +
+      'i.onload = function () { log("load", i.currentSrc.split("/").pop()); };' +
+      'setTimeout(function () { i.srcset = "s.png 50w, l.png 500w, x.png 1200w";' +
+      '  setTimeout(function () { i.loading = "eager"; }, 0); }, 50);</script>',
+    { 's.png': RED_PNG, 'l.png': RED_PNG, 'x.png': RED_PNG },
+  );
+  assert.deepEqual(await logged(page, 1), ['load l.png']);
+  assert.deepEqual(page.asked, ['l.png']);
+});
+
+test('a lazy video asks for its poster once it is near, or as it turns eager', async () => {
+  // HTML's "poster lazy load resumption steps"; WPT's
+  // video-loading-lazy-poster-when-visible
+  const page = await show(
+    '<div style="height:6000px"></div>' +
+      '<video id="a" loading="lazy" poster="s.png"></video>' +
+      '<video id="b" loading="lazy" poster="l.png"></video><script>' +
+      'setTimeout(function () { log("eager"); b.loading = "eager"; }, 200);</script>',
+    { 's.png': RED_PNG, 'l.png': RED_PNG },
+  );
+  await logged(page, 1);
+  await waitFor(() => assert.deepEqual(page.asked, ['l.png']));
+  await page.scroll(6000);
+  await waitFor(() => assert.deepEqual(page.asked, ['l.png', 's.png']));
 });
 
 test('a lazy sizes="auto" asks for what its laid-out width picks, once it is near', async () => {

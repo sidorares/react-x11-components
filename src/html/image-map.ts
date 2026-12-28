@@ -79,8 +79,11 @@ export function areaAt(
   y: number,
 ): Element | null | undefined {
   const use = attr(img, 'usemap');
-  if (!use?.startsWith('#') || !doc) return undefined;
-  const map = mapNamed(doc, use.slice(1));
+  // its name is what comes after the first `#`, whatever comes before it,
+  // and there is none where nothing does
+  const hash = use?.indexOf('#') ?? -1;
+  if (!use || hash < 0 || hash === use.length - 1 || !doc) return undefined;
+  const map = mapNamed(doc, use.slice(hash + 1));
   if (!map) return undefined;
   const stack: AnyNode[] = [...map.children].reverse();
   while (stack.length) {

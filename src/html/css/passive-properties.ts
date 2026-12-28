@@ -691,17 +691,6 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // which baseline an inline-level box sits on (CSS Inline 3, 4.1):
     // read by an atomic's own baseline (`ownBaseline` in layout/inline.ts)
     'baseline-source': own('auto', keyword('auto', 'first', 'last')),
-    'baseline-shift': {
-      ...own('0px', (v) => {
-        const w = v.trim().toLowerCase();
-        if (/^(?:sub|super|baseline|top|center|bottom)$/.test(w)) return w;
-        return lengthOf(w, true);
-      }),
-      computed: (v: string, ctx: UnitContext) =>
-        /^(?:sub|super|baseline|top|center|bottom)$/.test(v)
-          ? v
-          : lengthComputed(v, ctx),
-    },
     // read by the columns as well, for a forced break (`forces` in
     // layout/multicol.ts): a change of one is a change of the style, which
     // lays the columns out again as any other does
@@ -788,8 +777,8 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // is the image as its file stores it, with no EXIF turn (CSS Images
     // 3, 5.3)
     'image-orientation': inherited('from-image', keyword('from-image', 'none')),
-    // nothing lays a letter out by it yet, and a page reads it as it computes
-    // (CSS Inline 3, 7.2; WPT's various-values-important)
+    // a `::first-letter`'s is read by the cascade (`_sizeInitialLetter`) and
+    // where its block's lines are laid out (CSS Inline 3, 7)
     'initial-letter': {
       ...own('normal', (v) => GRAMMARS['initial-letter'](v.trim()) ?? null),
       computed: initialLetterComputed,
@@ -953,6 +942,22 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     'text-decoration-skip-ink': inherited(
       'auto',
       keyword('auto', 'none', 'all'),
+    ),
+    // which baseline a line sets its boxes by (CSS Inline 3, 4.1): read by
+    // each box's own (`alignmentOf` in layout/inline.ts)
+    'dominant-baseline': inherited(
+      'auto',
+      keyword(
+        'auto',
+        'text-bottom',
+        'alphabetic',
+        'ideographic',
+        'middle',
+        'central',
+        'mathematical',
+        'hanging',
+        'text-top',
+      ),
     ),
     'text-emphasis-color': inherited('currentcolor', colorOf),
     // the marks `paintEmphasis` draws: `none`, a fill and a shape, either
