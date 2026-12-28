@@ -1382,6 +1382,9 @@ export function installDom(
     enumerable: true,
     configurable: false,
   };
+  Object.defineProperty(TRUSTED_ACCESSOR.get, 'name', {
+    value: 'get isTrusted',
+  });
   /** Whether `event` is an `Event` of a linked same-origin realm, a
    *  frame's that runs scripts of its own: no `instanceof` of this realm's
    *  says so, and a frame's script dispatches its `CustomEvent` at its
