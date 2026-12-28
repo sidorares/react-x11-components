@@ -66,7 +66,8 @@ import { compileFilter } from '../css/svg-filter.js';
 import { DOCUMENT_ACCEPT, trustworthy } from '../fetch-metadata.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import type { SubmittedEntry } from '../form.js';
-import { inEncoding } from '../url.js';
+import { inEncoding, isOwnAddress, originAt } from '../url.js';
+import type { DocumentOrigin } from '../url.js';
 import {
   determineReferrer,
   linkReferrerPolicy,
@@ -1763,6 +1764,8 @@ export interface HandleInternals {
     reading: boolean;
     waiting: boolean;
     moved: boolean;
+    first: boolean;
+    changed: boolean;
   } | null;
   /** Whether a change waits to be laid out, asked with nothing moved,
    *  where `geometryKey` would make the key new (`renderingMoved`). */
@@ -1823,6 +1826,8 @@ export interface HandleInternals {
     charset: string | undefined,
     frame: Element,
     canvasFallback: boolean,
+    /** Its origin (`viewOriginOf`). */
+    documentOrigin: () => DocumentOrigin,
   ): HtmlHandle | null;
   /** The view itself, for `startsFrom`. */
   viewNode?(): HtmlViewNode | null;
@@ -5274,6 +5279,12 @@ export class DomShared {
    *  it, and `hasFocus()` holds of it and of the documents around it. Null
    *  until then, which is each top-level document's own. */
   focused: Document | null = null;
+  /** The realms of the group with a document being unloaded (`terminating`),
+   *  each with the timer that lets go of one a script was cut in. */
+  readonly terminating = new Map<
+    DomHost,
+    ReturnType<typeof setTimeout> | undefined
+  >();
   /** The document each top-level document had the focus in last, which a
    *  window that closes gives it back to (`windowGoes`). */
   readonly lastIn = new WeakMap<Document, Document>();
@@ -8803,6 +8814,8 @@ export class DomHost {
   private _canvasDrawn = false;
   /** How many frames running its pictures were kept from the page. */
   private _canvasHeld = 0;
+  /** In how many of those the document had changed since the one before. */
+  private _canvasChanges = 0;
   /** Whether the page's `ResizeObserver`s watch anything, as their last
    *  frame said (`geometry`). */
   private _resizeWatched = false;
@@ -15217,6 +15230,32 @@ export class DomHost {
         return origin !== 'null' && origin === entry._origin();
       },
     ],
+    // this realm starts unloading a document, or asking one whether it may
+    // be, and is done: and whether any realm of the group is at it, while
+    // which no window of the group opens another (HTML 7.2.2.1, "window open
+    // steps", the event loop's termination nesting level). Another realm's
+    // code may have started it, so no realm's entries say it is under way;
+    // but all of it is one turn's, so a script cut in the middle, which
+    // never said it was done, is done by the next
+    [
+      'terminating',
+      function (op, a, b, c, d) {
+        const all = this._s.terminating;
+        clearTimeout(all.get(this));
+        if (a !== true) all.delete(this);
+        else
+          all.set(
+            this,
+            setTimeout(() => all.delete(this), 0),
+          );
+      },
+    ],
+    [
+      'groupTerminating',
+      function (op, a, b, c, d) {
+        return this._s.terminating.size > 0;
+      },
+    ],
     // whether the realm whose code is running may not send this window
     // somewhere (HTML 7.4.2.1, "allowed by sandboxing to navigate"): one
     // with the sandboxed navigation flag may navigate itself, what is in it,
@@ -16073,14 +16112,25 @@ export class DomHost {
         this._canvasDrawn = !!pictures;
         if (!pictures) return '';
         view.snapshotCanvases?.();
-        // where newer pictures are on their way, a round trip off, the page
-        // is not told of older ones, which it would draw as the newest: but
-        // for twice running, or what moves at every frame would never come
-        if (view.canvasPictures?.()?.reading && this._canvasHeld < 2) {
+        // where newer pictures are on their way, a round trip off, or two
+        // of what is filtered, the page is not told of older ones, which it
+        // would draw as the newest; nor of any before each element has had
+        // one. But where the document has changed twice meanwhile it is, or
+        // what moves at every frame would never come; and after a second or
+        // so, of what never settles
+        const now = view.canvasPictures?.();
+        if (now?.changed) this._canvasChanges += 1;
+        if (
+          now &&
+          this._canvasHeld < 60 &&
+          ((now.reading && this._canvasChanges < 3) ||
+            (now.first && (now.reading || now.moved)))
+        ) {
           this._canvasHeld += 1;
           return '+[]';
         }
         this._canvasHeld = 0;
+        this._canvasChanges = 0;
         const out = (view.takeCanvasPictures?.() ?? []).map(([el, picture]) =>
           picture
             ? [
@@ -16091,6 +16141,7 @@ export class DomHost {
                 picture.left,
                 picture.top,
                 picture.density,
+                picture.blend,
                 picture.pixelWidth,
                 picture.pixelHeight,
                 Buffer.from(
@@ -22477,6 +22528,7 @@ export class DomHost {
         this.encodingOfDocument(at),
         frame,
         !!((this._s.sandboxes.get(at) ?? 0) & SB_SCRIPTS),
+        () => this.viewOriginOf(at),
       ) ?? null;
     if (view) this._viewlessViews.set(at, { view, ...size });
     else this._viewlessViews.delete(at);
@@ -23481,6 +23533,23 @@ export class DomHost {
 
   /** The origin of a document of this realm's: its own, or where the frame
    *  that shows it loaded it from, which is its own for one no frame shows. */
+  /** The origin of a document this realm runs, as the view that draws it
+   *  holds it: what it asks in the name of, and may read. */
+  viewOriginOf(doc: Document = this.document): DocumentOrigin {
+    const origin = this._originOfDocument(doc);
+    if (origin !== 'null') return origin;
+    // a `file:` page's files are its own, but in no sandbox
+    const { root, initiated } = this._originWalk(doc);
+    if (initiated) return 'null';
+    if (root === this.document || !this._frameOf.get(root)) {
+      return this.originless || this.creatorOrigin
+        ? 'null'
+        : originAt(this.url);
+    }
+    return (this._s.sandboxes.get(root) ?? 0) & SB_ORIGIN
+      ? 'null'
+      : originAt(this._documentUrl(root));
+  }
   private _originOfDocument(doc: Document): string {
     const { root, initiated } = this._originWalk(doc);
     if (initiated) return initiated.origin;
@@ -24032,6 +24101,14 @@ export class DomHost {
 
   /** Whether an address is the page's own origin's: `about:blank` is the
    *  origin of the document that made it (HTML 7.1.1). */
+  /** Whether a document around this realm's, past the one its frame is in,
+   *  is of an address's origin. */
+  private _originAbove(url: string): boolean {
+    for (let at = this.frameParent; at; at = at.frameParent) {
+      if (at._sameOrigin(url)) return true;
+    }
+    return false;
+  }
   private _sameOrigin(url: string): boolean {
     // with a query or a fragment as much as without: a fragment a frame's
     // `location.hash` or `pushState` gave its blank is still that blank
@@ -24895,7 +24972,9 @@ export class DomHost {
           type,
           scripts,
           loaded,
-          sandbox,
+          // a PDF is shown by a viewer and has no DOM: the document that
+          // stands for it is of an opaque origin (HTML 7.5.7)
+          type === 'application/pdf' ? sandbox | SB_ORIGIN : sandbox,
         );
       })
       .catch((error: unknown) => {
@@ -25410,6 +25489,9 @@ export class DomHost {
     // loads none of (`_holdsFrames`): a scriptless page of another origin
     // showed each frame in it blank (WPT's
     // svg-filter-render-cross-origin-frame-in-cross-origin-frame)
+    // — and where it is another origin's and of one further up, whose page
+    // reaches it past this one (HTML 7.2.3.3; WPT's cross-origin-video): only
+    // a realm of its own can be handed to that page's
     this._s.sandboxes.set(doc, sandbox);
     const read = this._frameMarkup.get(doc);
     this._frameMarkup.delete(doc);
@@ -25427,7 +25509,7 @@ export class DomHost {
         (!(sandbox & SB_ORIGIN) &&
           address !== 'about:srcdoc' &&
           !this._sameOrigin(address) &&
-          hasFrames(doc)));
+          (hasFrames(doc) || this._originAbove(address))));
     if (realm) this._s.realms.add(doc);
     // its scripts run as its parser meets them, seeing what came before
     // them and no more (HTML 13.2.6.4.8), so its markup is read by the view
@@ -31294,7 +31376,7 @@ export class DomHost {
    *  origin's, or what no network answered. */
   private _ownImage(url: string): boolean {
     if (!url || /^(?:data|blob):/i.test(url)) return true;
-    return originOf(url) === this._origin();
+    return isOwnAddress(url, this.viewOriginOf());
   }
 
   /**

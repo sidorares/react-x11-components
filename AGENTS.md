@@ -8814,6 +8814,26 @@ closes a way out a DOM binding opens by accident:
   `runInFrame`, a handler of one of its elements): **anything new that runs
   a frame's script here sets `entryFrameDocument` around it**, or a
   `location.href = '#a'` in it goes to the page's address.
+- **A callback another realm made is entered as that realm's** (`enteredBy`,
+  Web IDL 3.11): a listener an opener sets on its popup runs from the popup's
+  dispatch, and a `location` it sets there resolves against the opener
+  (`locationUrl`), where the realm the host entered last is the popup's. So
+  **a realm handed another's global notes it** (`noteForeign`), as a frame, a
+  parent and a window are, or its callbacks are taken for this realm's own.
+- **No window of a group opens another while a document of any of them is
+  being unloaded, or asked** (`terminates`, `DomShared.terminating`, HTML's
+  termination nesting level). It is asked of the group and never of whose
+  code is running, since a page unloads its popup's frame with no entry into
+  the popup's realm; and a timer lets go of one a script was cut in, which
+  says nothing of being done.
+- **A frame of an origin a document further up has takes a realm of its own**
+  (`_originAbove`), script or none, where the document it is in is another
+  origin's: that page reaches it past the one between, and only a realm can be
+  handed to it.
+- **A `Location` a page kept of a frame's document that is gone says nothing**
+  (`leaveLocation`): `about:blank`, no ancestors, and a set that goes nowhere,
+  where the frame went to another origin or to a document with a realm of its
+  own.
 - **What scripts reach of a frame's document goes by origin-domain, and what
   navigates it by origin** (`_scriptable` beside `_reaches`): a page that set
   `document.domain` reaches no frame of its origin that did not, which
@@ -9096,6 +9116,20 @@ closes a way out a DOM binding opens by accident:
   background of the same URL is another entry. **Anything new CSS fetches by
   CORS keys its URL where it is parsed**, or a paint looks for an answer that
   was asked for under another name.
+- **A document's origin is one answer, and never its base's**
+  (`HtmlViewNode._documentOrigin`, from `HtmlViewProps.documentOrigin`;
+  `DomHost.viewOriginOf`). What a view asks in the name of, holds `'self'` to
+  and lets a page read goes by the origin of the document's address, of what
+  made an `about:blank`, or `null` for a sandbox, and `null` is no other's
+  and no address's (`isOwnAddress`). One nobody said is `''` (`NO_ADDRESS`),
+  whose own is only what stays relative. `_urls.base` is
+  where URLs resolve and is a page's to set to any site: taken for the origin,
+  a page asked for another site's image in that site's name and read it. So
+  **anything new in the view that needs an origin asks `_documentOrigin()`**,
+  a frame's or a window's `baseUrl` being no better, since a blank's is its
+  creator's base. And `HtmlNetwork` refuses a CORS request in another's name
+  than its client's (`clientOriginOf`): a caller whose client's address does
+  not say its origin says it in `clientOrigin`, and never a guess.
 - **An image taints a canvas by the response it came in, never by its
   address** (`responseOf` in `resources.ts`, `_imageClean`). The store keeps
   what each image's response was as it lands: the type a service worker's
@@ -12404,7 +12438,9 @@ symbol that `<use>`s another file's draws without it.
 **And a `<use>` is an image element to what asks and tells**
 (`useDocumentUrl`, through `imageUrlOf`): the scan asks for its document as it
 goes in (`_askUse`) and `_watchImage` tells its `load` or `error`, which are the
-document's a page may read and not any image's (`_imageOutcome`).
+document's a page may read and not any image's (`_imageOutcome`). One with no
+fragment names the whole document, so `useDocumentUrl` and `externalHref` have
+to agree on what names another: asked for by a paint alone, it held no `load`.
 
 **A `url()` of another document's element in a `fill`, a `stroke`, a
 `clip-path`, a `filter`, a `marker` or a `mask` is a `<use>`'s sprite again**
@@ -14511,7 +14547,14 @@ anything new the cascade reads of the palette asks `_lookFor` or `_colorsFor`
 with the style, and anything kept by a style's values keys on `webColors`, as
 `_computedCustom` does. And **a new thing the document can draw that a page may
 not know gets a row in `test/html/canvas-privacy.test.ts`**, which draws one page
-with every secret in it and with each taken out and wants the same bytes. It is
+with every secret in it and with each taken out and wants the same bytes. When a
+page hears `paint` is `canvasPaints`' to say (`scripts/host.ts`): not while a
+picture's pixels, a filter's or an image only its paint asked for are on their
+way (`canvasPictures`' `reading`), so **anything new a picture waits for joins
+`reading`**, and what gives a picture up says so (`_picturesUnfiltered`), since
+the filter store tells nobody of pixels that came the same. It waits for a
+document that changed twice meanwhile, and no longer, or what moves at every
+frame would never be told. It is
 off (`_canvasContent`) until a page has all of it.
 
 **`:visited` is painted, and nothing a page can read knows of it**

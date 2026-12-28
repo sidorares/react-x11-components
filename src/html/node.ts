@@ -943,6 +943,9 @@ import {
   corsOfKey,
   resolveUrl,
   UrlResolver,
+  isOwnAddress,
+  NO_ADDRESS,
+  serializedOrigin,
 } from './url.js';
 import {
   EARLY_HINT_LINKS,
@@ -952,8 +955,7 @@ import {
 import { trustworthy } from './fetch-metadata.js';
 import { embedderPolicyOf } from './scripts/coop.js';
 import { policiesOfHeaders } from './csp.js';
-import type { CorsMode } from './url.js';
-import { originOf } from './scripts/fetch-hops.js';
+import type { CorsMode, DocumentOrigin } from './url.js';
 import { FRAME_VIEWPORTS } from './frame-viewport.js';
 
 /** The element name — registration key, `node.kind` and JSX tag alike. */
@@ -1134,6 +1136,10 @@ export interface HtmlViewProps {
   /** The colour scheme of what it is embedded in, for a frame's document,
    *  which a root in another is drawn on an opaque canvas against. */
   embedderScheme?: EmbedderScheme;
+  /** The document's origin, by its address, what made it and its sandbox,
+   *  and `null` where it is opaque: asked each time, and never read off
+   *  `baseUrl` once a `<base>` has had its say. Absent, it is nobody's. */
+  documentOrigin?: () => DocumentOrigin;
   /** The frame this document is shown in (`Cascade.frameElement`). */
   frameElement?: Element;
   /** The origin of the document that frame is in, which the document's
@@ -1451,6 +1457,7 @@ export function registerHtmlView(): void {
       'onPaint',
       'onCssEventsOwed',
       'cssEventsHeard',
+      'documentOrigin',
       'onSnapsOwed',
       'onImage',
       // what the caret is drawn by, which repaints the caret alone
@@ -2729,15 +2736,35 @@ export class HtmlViewNode extends Node {
     { sheet: string; policy: ReferrerPolicy; opaque: boolean }
   >();
 
+  /**
+   * The document's origin (HTML 7.1.1), and `null` where it is opaque or the
+   * host says nothing of it: the one answer for whatever the view asks, holds
+   * or lets a page read by an origin. **Never `_urls.base`'s**, which a
+   * page's `<base href>` sets to any address at all: read from there, a page
+   * asked for another site's image in that site's name, and read it.
+   */
+  private _documentOrigin(): DocumentOrigin {
+    return this._props().documentOrigin?.() ?? NO_ADDRESS;
+  }
+  /** Whether an address is of the document's origin. */
+  private _ownAddress(url: string): boolean {
+    return isOwnAddress(url, this._documentOrigin());
+  }
+  /** What `'self'` names in the document's policies: nothing, for an opaque
+   *  origin. */
+  private _selfOrigin(): string {
+    const origin = serializedOrigin(this._documentOrigin());
+    return origin === 'null' ? '' : origin;
+  }
+
   /** A sheet read from `base`, fetched as `url`: the URLs its rules name
    *  are noted as named by it. */
   private _noteSheet(text: string, base: string | null, url: string): void {
     if (!base) return;
-    const own = this._urls.base;
     const named = {
       sheet: base,
       policy: this._resources.sheetReferrerPolicy(url),
-      opaque: !!own && originOf(base) !== originOf(own),
+      opaque: !this._ownAddress(base),
     };
     for (const m of text.matchAll(
       /(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))|@import\s+(?:"([^"]*)"|'([^']*)'))/gi,
@@ -2825,6 +2852,7 @@ export class HtmlViewNode extends Node {
         }
       },
       this._urls,
+      () => this._documentOrigin(),
     );
     // a request that came to nothing changes nothing the layout reads, and
     // still counts to the document's `load`
@@ -2882,7 +2910,7 @@ export class HtmlViewNode extends Node {
             integrity: '',
             parserInserted: false,
           },
-          this._urls.base ? originOf(this._urls.base) : '',
+          this._selfOrigin(),
         )
       );
     };
@@ -2964,6 +2992,8 @@ export class HtmlViewNode extends Node {
     /** The element the document is shown in. */
     frameElement: Element | undefined,
     canvasFallback: boolean,
+    /** Its origin (`HtmlViewProps.documentOrigin`). */
+    documentOrigin: () => DocumentOrigin,
   ): HtmlViewNode {
     HtmlViewNode.viewlessMade += 1;
     return this._detached(
@@ -2974,6 +3004,7 @@ export class HtmlViewNode extends Node {
         charset,
         frameElement,
         canvasFallback,
+        documentOrigin,
       },
       this._props().onResource,
       size,
@@ -3060,6 +3091,7 @@ export class HtmlViewNode extends Node {
       | 'charset'
       | 'frameElement'
       | 'canvasFallback'
+      | 'documentOrigin'
     >,
     onResource: HtmlViewProps['onResource'],
     size: { width: number; height: number },
@@ -4240,8 +4272,9 @@ export class HtmlViewNode extends Node {
         destination = 'image';
       } else if (preload === 'script' || preload === 'font') {
         const mode = preloadCors(el);
-        const base = this._urls.base;
-        if (mode) cors = { origin: base ? originOf(base) : 'null', mode };
+        if (mode) {
+          cors = { origin: serializedOrigin(this._documentOrigin()), mode };
+        }
         kind = preload;
         destination = preload;
       } else {
@@ -4270,8 +4303,9 @@ export class HtmlViewNode extends Node {
             ? 'use-credentials'
             : 'anonymous';
       const mode = module ? (set ?? 'anonymous') : set;
-      const base = this._urls.base;
-      if (mode) cors = { origin: base ? originOf(base) : 'null', mode };
+      if (mode) {
+        cors = { origin: serializedOrigin(this._documentOrigin()), mode };
+      }
       kind = 'script';
       destination = 'script';
     } else return;
@@ -4284,7 +4318,7 @@ export class HtmlViewNode extends Node {
     const absolute = base
       ? resolveUrl(written, base, this._urls.encoding)
       : written;
-    const self = this._urls.base ? originOf(this._urls.base) : '';
+    const self = this._selfOrigin();
     const csp = {
       url: absolute,
       destination,
@@ -4953,7 +4987,7 @@ export class HtmlViewNode extends Node {
     const links: Element[] = [];
     const theirs: Element[] = [];
     const base = props.baseUrl;
-    const self = base ? originOf(base) : '';
+    const self = this._selfOrigin();
     const hinted = new Set<string>();
     const sameAs = (link: Element) =>
       [
@@ -5138,13 +5172,15 @@ export class HtmlViewNode extends Node {
     };
     this._preloadsAsked.set(el, entry);
     const cors = preloadCors(el);
-    const base = this._urls.base;
     const request: ResourceRequest = {
       url: this._urls.resolve(url),
       kind,
       element: el,
       ...(cors && {
-        cors: { origin: base ? originOf(base) : 'null', mode: cors },
+        cors: {
+          origin: serializedOrigin(this._documentOrigin()),
+          mode: cors,
+        },
       }),
     };
     const settle = (ok: boolean) => {
@@ -5162,8 +5198,7 @@ export class HtmlViewNode extends Node {
     // error (SRI 3.3.5), as an opaque one is wherever it names a hash: a
     // link of another origin with no `crossorigin` is `no-cors`
     const integrity = attr(el, 'integrity') ?? '';
-    const eligible =
-      !!cors || !base || originOf(request.url) === originOf(base);
+    const eligible = !!cors || this._ownAddress(request.url);
     Promise.resolve(answer)
       .then((result) =>
         result && integrity
@@ -7994,6 +8029,8 @@ export class HtmlViewNode extends Node {
    *  embedded in, whose origin its address does not say. */
   private _ownOrigin(): string {
     const props = this._props();
+    const origin = serializedOrigin(this._documentOrigin());
+    if (origin !== 'null') return origin;
     const url = props.baseUrl ?? '';
     if (/^about:/i.test(url) && props.embedderOrigin) {
       return props.embedderOrigin;
@@ -11225,15 +11262,19 @@ export class HtmlViewNode extends Node {
     ) {
       return true;
     }
-    const own = originOfUrl(this._props().baseUrl ?? null);
+    const own = this._documentOrigin();
     const view = this._props().embeddedView?.(el) as HtmlViewNode | undefined;
     let url: string | null = null;
     if (view && (view as unknown) !== this && !view.destroyed) {
       url = view._props().baseUrl ?? null;
+      if (url !== null && !/^about:/i.test(url)) {
+        if (view._documentOrigin() !== own) return true;
+        url = null;
+      }
     } else if (el.attribs?.srcdoc === undefined && el.attribs?.src) {
       url = resolveUrl(el.attribs.src, this._props().baseUrl ?? null);
     }
-    if (url !== null && !/^about:/i.test(url) && originOfUrl(url) !== own) {
+    if (url !== null && !/^about:/i.test(url) && !isOwnAddress(url, own)) {
       return true;
     }
     if (!view || depth > 8) return false;
@@ -31413,9 +31454,18 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     if (!tree || !this._cascade?.canvasContent) return;
     const key = this._picturesKey();
-    if (key === this._elementPicturesOf) return;
+    const draws = `${this.geometryKey()} ${this._pictureClaims}`;
+    const came = this._pictureArrivals + this._resources.arrivals;
+    // an image that came changes the document too, and settles
+    this._picturesChanged =
+      draws !== this._picturesDrawn && came === this._picturesCame;
+    this._picturesDrawn = draws;
+    this._picturesCame = came;
+    if (key === this._elementPicturesOf && !this._pictureOwed()) return;
     this._elementPicturesOf = key;
+    this._picturesUnfiltered = false;
     const shown = new Set<Element>();
+    const due: [Box, Box][] = [];
     for (const canvas of tree.embedded) {
       const area = canvas.children.find((b) => CANVAS_AREAS.has(b));
       if (!area || !canvas.el) continue;
@@ -31433,13 +31483,21 @@ export class HtmlViewNode extends Node {
             isDrawable(el)
           ) {
             shown.add(el);
-            this._pictureFor(tree, canvas, child);
+            due.push([canvas, child]);
           }
           walk(child);
         }
       };
       walk(area);
     }
+    // one in another's content is in its own picture, and not in the other's
+    const drawn = new Set(due.map(([, box]) => box));
+    for (const [canvas, box] of due) {
+      drawn.delete(box);
+      this._pictureFor(tree, canvas, box, drawn);
+      drawn.add(box);
+    }
+    this._elementsDrawable = due.map(([, box]) => box.el!);
     for (const el of [...this._elementPictures.keys()]) {
       if (shown.has(el)) continue;
       this._elementPictures.delete(el);
@@ -31468,6 +31526,8 @@ export class HtmlViewNode extends Node {
     reading: boolean;
     waiting: boolean;
     moved: boolean;
+    first: boolean;
+    changed: boolean;
   } | null {
     const some =
       this._elementPictures.size > 0 ||
@@ -31478,25 +31538,43 @@ export class HtmlViewNode extends Node {
         ));
     if (!some) return null;
     return {
-      reading: this._canvasReads.size > 0 || !!this._pictureFilters?.busy,
+      reading:
+        this._canvasReads.size > 0 ||
+        !!this._pictureFilters?.busy ||
+        this._pictureImagesDue(),
       waiting: this._elementPicturesNew.size > 0,
+      first: this._elementsDrawable.some(
+        (el) => !this._elementPictures.has(el),
+      ),
+      changed: this._picturesChanged,
       moved:
         this._stale !== Stale.Nothing ||
+        this._pictureOwed() ||
         this._picturesKey() !== this._elementPicturesOf,
     };
   }
 
+  /** The elements a script may draw, as the last look found them. */
+  private _elementsDrawable: Element[] = [];
   /** Moved by every claim for a repaint but a canvas's own, and by what
    *  changes a picture and claims nothing a window shows. */
   private _pictureClaims = 0;
+  /** Moved by what they are drawn with as it comes (`_picturesMoved`). */
+  private _pictureArrivals = 0;
+  /** What the document drew at the last look, and whether that look found
+   *  it drawing otherwise than the one before. */
+  private _picturesDrawn = '';
+  private _picturesCame = 0;
+  private _picturesChanged = false;
   private _picturesKey(): string {
-    return `${this.geometryKey()} ${this._pictureClaims}`;
+    // and what no window's paint has drawn, which its arrival tells nobody of
+    return `${this.geometryKey()} ${this._pictureClaims} ${this._pictureArrivals} ${this._resources.arrivals}`;
   }
   /** What some element a script may draw is drawn with has come, or moved
    *  on: an image, a frame of one, a filter's pixels. No paint of the
    *  window need follow, so the page is told of it here. */
   private _picturesMoved(): void {
-    this._pictureClaims += 1;
+    this._pictureArrivals += 1;
     if (!this._elementPictures.size && !this._pictureFilters) return;
     if (this._picturesTold) return;
     this._picturesTold = true;
@@ -31509,10 +31587,39 @@ export class HtmlViewNode extends Node {
   /** The filters of these pictures, where they are run over pixels read
    *  back: apart from the window's, whose reads are of other paints. */
   private _pictureFilters: FilterStore | null = null;
+  /** Whether a picture was given up while a filter's pixels were on their
+   *  way. The store tells of pixels only where they are other than it had,
+   *  so the end of the read is looked for rather than heard. */
+  private _picturesUnfiltered = false;
+  private _pictureOwed(): boolean {
+    return this._picturesUnfiltered && !this._pictureFilters?.busy;
+  }
 
-  private _pictureFor(tree: BoxTree, canvas: Box, box: Box): void {
+  /** The images only the paint of a picture asked for, a rule's mask of a
+   *  drawing's element among them: one still to come is a picture still to
+   *  come. */
+  private readonly _pictureImages = new Set<string>();
+  private _pictureImagesDue(): boolean {
+    for (const url of this._pictureImages) {
+      const state = this._resources.state(url);
+      if (state === 'ready' || state === 'failed') {
+        this._pictureImages.delete(url);
+      }
+    }
+    return this._pictureImages.size > 0;
+  }
+
+  private _pictureFor(
+    tree: BoxTree,
+    canvas: Box,
+    box: Box,
+    captured: ReadonlySet<Box>,
+  ): void {
     const el = box.el!;
-    const own = this._borderRect(box);
+    // from where it would be with no transform, which is in what it draws
+    const at = this._borderRect(box);
+    const [tx, ty] = box.kind === 'inline' ? [0, 0] : translationOf(box);
+    const own = { ...at, x: at.x - tx, y: at.y - ty };
     const inline = box.kind === 'inline';
     const x0 = Math.floor(inline ? own.x : Math.min(box.boundsX, own.x));
     const y0 = Math.floor(inline ? own.y : Math.min(box.boundsY, own.y));
@@ -31529,14 +31636,17 @@ export class HtmlViewNode extends Node {
     const w = x1 - x0;
     const height = y1 - y0;
     const serial = (this._canvasReadSerial += 1);
+    // in the canvas's own CSS pixels, its `zoom` as well as the display's
+    const density = this._scale * canvas.style.effectiveZoom;
     const of = {
       canvas: canvas.el!,
       element: el,
-      width: own.width / this._scale,
-      height: own.height / this._scale,
-      left: (x0 - own.x) / this._scale,
-      top: (y0 - own.y) / this._scale,
-      density: this._scale,
+      width: own.width / density,
+      height: own.height / density,
+      left: (x0 - own.x) / density,
+      top: (y0 - own.y) / density,
+      density,
+      blend: box.style.mixBlendMode,
     };
     const land = (data: Uint8ClampedArray | Uint8Array | null): void => {
       const later = this._canvasReads.get(el) === serial;
@@ -31573,10 +31683,17 @@ export class HtmlViewNode extends Node {
       | null
       | undefined;
     if (!surface || !ctx) return;
-    paintCapture(ctx, tree, box, this._readableFor(-x0, -y0, w, height));
+    paintCapture(
+      ctx,
+      tree,
+      box,
+      { ...this._readableFor(-x0, -y0, w, height), captured },
+      true,
+    );
     // a filter of it is run over pixels on their way: it is painted again
     // once they are here, and what it draws without them is no picture
     if (this._pictureFilters?.busy) {
+      this._picturesUnfiltered = true;
       ctx.destroy?.();
       surface.destroy?.();
       return;
@@ -31639,9 +31756,23 @@ export class HtmlViewNode extends Node {
     const lit = this._replacedLit;
     const litReplaced = this._litReplaced(selectionColor);
     this._replacedLit = lit;
+    const { askImage } = options;
     return readableOptions(options, {
+      captured: undefined,
+      ...(askImage && {
+        askImage: (url: string, box: Box, markup?: boolean) => {
+          if (!this._resources.image(url)) this._pictureImages.add(url);
+          askImage(url, box, markup);
+        },
+      }),
       selectionColor,
       litReplaced,
+      // one a page may not read masks nothing, as one that never came
+      imageFailed: (url) =>
+        !!options.imageFailed?.(url) ||
+        (this._resources.response(url) !== null && !readable(url)),
+      imageRefused: (url) =>
+        this._resources.response(url) !== null && !readable(url),
       originX,
       originY,
       damage: { x: 0, y: 0, width, height },
@@ -40081,21 +40212,6 @@ function defaultSized(
   if (width === null) width = ratio ? height! * ratio : 300;
   if (height === null) height = ratio ? width / ratio : 150;
   return { width, height };
-}
-
-/** The origin of a URL as it is serialized, `'null'` for none or an
- *  opaque one (`HtmlViewNode._frameForeign`). Through `globalThis`, since
- *  `src/` compiles with `types: []`. */
-function originOfUrl(url: string | null): string {
-  const URLClass = (
-    globalThis as { URL?: new (url: string) => { origin: string } }
-  ).URL;
-  if (!url || !URLClass) return 'null';
-  try {
-    return new URLClass(url).origin;
-  } catch {
-    return 'null';
-  }
 }
 
 /** DOM 5.2's position of one boundary point relative to another: -1

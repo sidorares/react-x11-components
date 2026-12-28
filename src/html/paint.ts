@@ -669,6 +669,9 @@ export interface PaintOptions {
   /** Whether an image a paint asked for came to nothing: a drawing's mask
    *  layer of it is left out (`MaskImagePainter.failed`). */
   imageFailed?(url: string): boolean;
+  /** In a picture a page can read (`canvas-content.ts`): whether an image is
+   *  in and is not the page's, which has a filter that shows it dropped. */
+  imageRefused?(url: string): boolean;
   /** Whether a loaded image is the document's to read (`ResourceStore.
    *  readable`): an SVG document a drawing names an element of by a `url()`
    *  is drawn from only where it is. Absent, none is. */
@@ -2084,6 +2087,8 @@ export function paintCapture(
   tree: BoxTree,
   box: Box,
   options: PaintOptions,
+  /** Whether its own transform is in it, as in a picture for a canvas. */
+  through = false,
 ): void {
   if (!canFill(ctx)) return;
   framed.any = tree.vertical;
@@ -2114,7 +2119,8 @@ export function paintCapture(
   const outer = bars;
   bars = null;
   try {
-    paintBox(ctx, box, painted);
+    if (through) paintPositioned(ctx, box, painted);
+    else paintBox(ctx, box, painted);
     // an inline box broken around blocks is all its pieces and the blocks
     // that broke it, which stand beside its first piece in the tree
     // (`breakAround`): a capture of it is of all of them, in the order
@@ -5836,6 +5842,7 @@ function graphStepsFor(
     const made = compileFor(box, step.url, step.scale, ex, ey);
     if (made === null) return null;
     if (made === 'none') return 'none';
+    if (showsRefused(made, options)) return null;
     const version = filterVersion(box, filterElementOf(box, step.url)!);
     const named = namedImages(made, box, options);
     const drawn = drawnImages(made, box, step.scale, options);
@@ -5864,6 +5871,18 @@ function graphStepsFor(
     });
   }
   return out;
+}
+
+/** Whether a filter shows an image a page that reads the picture may not. */
+function showsRefused(filter: CompiledFilter, options: PaintOptions): boolean {
+  return (
+    !!options.imageRefused &&
+    filter.primitives.some(
+      (prim) =>
+        prim.kind === 'feimage' &&
+        options.imageRefused!(String(prim.params.href ?? '')),
+    )
+  );
 }
 
 /**
@@ -24001,6 +24020,10 @@ function drawingFilterPainter(
       y1 = Math.max(y1, r.y + r.height);
     };
     const graphs = new Map<string, CompiledFilter>();
+    // the images they name by a URL, and the drawings among them, which are
+    // drawn below the source as what `imageIds` names is
+    let imageKey = '';
+    const drawings = new Map<string, SvgDrawing>();
     for (const f of job.list) {
       if (f.fn !== 'url') continue;
       const el = job.filters.get(f.url);
@@ -24015,7 +24038,25 @@ function drawingFilterPainter(
         source(on);
         return;
       }
-      graphs.set(f.url, compiled);
+      if (showsRefused(compiled, options)) {
+        source(on);
+        return;
+      }
+      const named = ownDocument ? null : namedImages(compiled, box, options);
+      if (named) {
+        imageKey += named.key;
+        for (const prim of compiled.primitives) {
+          const href = String(prim.params.href ?? '');
+          if (prim.kind !== 'feimage' || !href || href.startsWith('#'))
+            continue;
+          const image = options.backgroundImageFor?.(href, box)?.image;
+          if (image instanceof SvgDrawing) drawings.set(href, image);
+        }
+      }
+      graphs.set(
+        f.url,
+        named ? { ...compiled, images: named.images } : compiled,
+      );
       take(compiled.region);
     }
     // one `url()` and nothing else, which a context runs on the GPU and
@@ -24027,6 +24068,7 @@ function drawingFilterPainter(
       !job.blend &&
       !job.luminance &&
       !job.imageIds.length &&
+      !imageKey &&
       drawGraphed(
         ctx,
         box,
@@ -24071,7 +24113,7 @@ function drawingFilterPainter(
     };
     // what each `feImage` names is drawn below the source, a region's
     // height apart, and read with it
-    const stacked = job.imageIds;
+    const stacked = [...job.imageIds, ...drawings.keys()];
     const tall = r.height * (1 + stacked.length);
     if (
       r.width > RASTER_SIDE ||
@@ -24101,12 +24143,12 @@ function drawingFilterPainter(
       return {
         kind: 'graph',
         filter: { ...shiftedFilter(compiled, -r.x, -r.y), stacked },
-        key: step.url,
+        key: step.url + imageKey,
       };
     });
     const key =
       `drawing ${JSON.stringify(job.list)} ${r.x},${r.y},${r.width},${r.height} ` +
-      `${matrix.join(',')} ${treeGeneration()} ${color}`;
+      `${matrix.join(',')} ${treeGeneration()} ${color}${imageKey}`;
     // the element drawn and read, and `run` over it
     const made = (as: string, run: FilterStep[]) => {
       const kept = store.at(
@@ -24145,7 +24187,7 @@ function drawingFilterPainter(
           sctx.setTransform?.(1, 0, 0, 1, 0, 0);
           sctx.rect?.(0, (i + 1) * r.height, r.width, r.height);
           sctx.clip?.();
-          const drawing = job.dataImages.get(id);
+          const drawing = drawings.get(id) ?? job.dataImages.get(id);
           if (drawing !== undefined) {
             // an image of a drawing fills its subregion, fitted as the
             // `feImage` says

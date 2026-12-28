@@ -22,6 +22,7 @@ import { loadedEncodings, outputEncoding } from './encoding.js';
 
 interface UrlLike {
   readonly href: string;
+  readonly origin: string;
 }
 
 type UrlConstructor = new (url: string, base?: string) => UrlLike;
@@ -127,6 +128,52 @@ export class UrlResolver {
     }
     return out;
   }
+}
+
+/**
+ * A document's origin as its view holds it: `scheme://host:port`; `null`, an
+ * opaque one, which is no other's and no address's; `file:`, a `file:` page's
+ * that no sandbox took it from, whose files are its own to read here where a
+ * browser has them opaque; or `''`, where nobody said where the document is,
+ * which is no address's either, and whose URLs stay as it wrote them: a
+ * relative one can only be its own.
+ */
+export type DocumentOrigin = string;
+const FILES: DocumentOrigin = 'file:';
+/** The origin of a document nobody gave an address. */
+export const NO_ADDRESS: DocumentOrigin = '';
+
+/** An address's origin, `null` for an opaque one's; undefined for what is no
+ *  absolute address. */
+function parsedOrigin(url: string): string | undefined {
+  if (/^file:/i.test(url)) return FILES;
+  const URLClass = (globalThis as { URL?: UrlConstructor }).URL;
+  if (!URLClass) return 'null';
+  try {
+    return new URLClass(url).origin;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The origin a document at `url` has by its address alone. */
+export function originAt(url: string | null | undefined): DocumentOrigin {
+  return url ? (parsedOrigin(url) ?? 'null') : NO_ADDRESS;
+}
+
+/** Whether an address is of a document's origin. */
+export function isOwnAddress(url: string, origin: DocumentOrigin): boolean {
+  if (origin === 'null') return false;
+  const at = parsedOrigin(url);
+  if (origin !== NO_ADDRESS) return at === origin;
+  // a page's `<base>` makes its URLs absolute, and `//host` names a host
+  return at === undefined && !/^[\s\u0000-\u001f]*[\\/]{2}/.test(url);
+}
+
+/** An origin as a request says it (HTML 7.1.1, "ASCII serialization of an
+ *  origin"): `null` for whatever is opaque to a server. */
+export function serializedOrigin(origin: DocumentOrigin): string {
+  return origin === FILES || origin === NO_ADDRESS ? 'null' : origin;
 }
 
 /** A CORS settings attribute's mode (HTML 2.5.4). */
