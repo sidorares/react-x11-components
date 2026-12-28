@@ -15451,6 +15451,16 @@ two seconds is stopped and the page goes on, and the bubble says so. A tab
 keeps the last six pages it left whose scripts ran, frozen, and Back and
 Forward show one again as it was left, what was typed into it included.
 
+The address bar offers what the history matches as it is typed into: every
+word found in a page's title or address, what matched in bold, the pages
+visited more and more lately first, and any other open tab that matches.
+The highlighted row is what Enter does, the arrow keys move it, and
+Shift+Delete forgets it.
+`about:history` (⌘Y on macOS, Ctrl+H elsewhere) lists the visits by day, with
+a search.
+The history is kept in the profile (`history.sqlite`) for a year, by the
+browser's process alone.
+
 ```bash
 npm run examples:browser:app -- [url]
 ```
