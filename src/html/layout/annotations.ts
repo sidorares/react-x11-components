@@ -297,6 +297,8 @@ export function spaceAnnotated(
   /** Whether what is after the block takes what hangs past its last line
    *  (`pastBreak`). */
   hangs = false,
+  /** What an initial letter left over the first line. */
+  lead = 0,
 ): number {
   ABOVE.delete(box);
   // a ruby's own parts reach past themselves, and its line makes the room
@@ -327,7 +329,7 @@ export function spaceAnnotated(
             ? roomAfter(lines[i - 1], box, fonts)
             : trimmed(box, false)
               ? Infinity
-              : roomAbove(box, fonts, bounds);
+              : roomAbove(box, fonts, bounds) + lead;
       by += Math.max(0, start - room);
     } else if (past > 0) by -= Math.min(past, Math.max(0, -start));
     // to the 64th of a pixel, or the sums of ems leave a line a hair off

@@ -19,6 +19,7 @@
 // asserted with no display.
 
 import { bmpSize } from './bmp.js';
+import { icoSize } from './ico.js';
 
 /** A raster's size, in its pixels. */
 export interface HeaderSize {
@@ -47,7 +48,8 @@ export function headerSize(
     jpegSize(bytes, orientation) ??
     webpSize(bytes) ??
     gifSize(bytes) ??
-    bmpSize(bytes);
+    bmpSize(bytes) ??
+    icoSize(bytes);
   return size && size.width > 0 && size.height > 0 ? size : null;
 }
 

@@ -5913,6 +5913,7 @@ function finishLine(
     textEnd,
     atomics: open.atomics,
     ...(open.edges.length ? { edges: open.edges } : null),
+    ...(indent ? { indent } : null),
   };
   for (const placed of open.atomics) placed.y = y + alignAtomic(placed, line);
   // each atomic's place among the texts, which levelPieces may have split
@@ -10139,9 +10140,9 @@ function exactExtent(fonts: FontsLike, style: ComputedStyle): InlineDecoration {
  * How far above the baseline an inline box's over edge is that
  * `text-box-edge` names, or below it its under edge: the face's ascent or
  * descent for `text`, the height of a capital or an x for `cap` and `ex`,
- * nothing for `alphabetic`, and an em box centred between the ascent and
- * the descent for the ideographic edges (CSS Inline 3, 3.3), which no face
- * here says. A face that gives no capital or x height has one synthesized
+ * the alphabetic baseline for `alphabetic`, and the ideographic edges the
+ * face's file names (`fileBaselines`), or an em box centred between the
+ * ascent and the descent where it names none (CSS Inline 3, 3.3). A face that gives no capital or x height has one synthesized
  * from its size.
  */
 export function edgeMetric(
@@ -10157,7 +10158,7 @@ export function edgeMetric(
     case 'text':
       return over ? face.ascent : face.descent;
     case 'alphabetic':
-      return 0;
+      return -(fileBaselinesOf(fonts, style).alphabetic ?? 0) * style.textSize;
     case 'cap':
     case 'ex': {
       const size = style.fontSize;
@@ -10179,6 +10180,15 @@ export function edgeMetric(
         : size * (kind === 'cap' ? 0.7 : 0.5);
     }
     default: {
+      const file = fileBaselinesOf(fonts, style);
+      // the ink's edge is the em box's where the file names only that
+      const at =
+        (kind === 'ideographic-ink'
+          ? over
+            ? file.ideographicInkOver
+            : file.ideographicInk
+          : undefined) ?? (over ? file.ideographicOver : file.ideographic);
+      if (at !== undefined) return (over ? at : -at) * style.textSize;
       const centre = (face.ascent - face.descent) / 2;
       const half = style.fontSize / 2;
       return over ? centre + half : half - centre;
@@ -15299,6 +15309,12 @@ export function blockIndents(
   const style = block.style;
   const raw = indentOf(style, width);
   if (!raw) return NO_INDENTS;
+  if (LETTER_INDENTED.has(block)) {
+    LETTER_INDENTED.delete(block);
+    const rest = blockIndents(block, width);
+    LETTER_INDENTED.add(block);
+    return { ...rest, first: 0 };
+  }
   const each = style.textIndentEachLine;
   const hanging = style.textIndentHanging;
   // an anonymous flex or grid item is a block container of its own, whose
@@ -15312,6 +15328,9 @@ export function blockIndents(
   const pick = (would: boolean): number => (would !== hanging ? raw : 0);
   return { first: pick(opens || each), forced: pick(each), soft: pick(false) };
 }
+
+/** The blocks whose first line's indent is taken by an initial letter. */
+export const LETTER_INDENTED = new WeakSet<Box>();
 
 const NO_INDENTS = { first: 0, forced: 0, soft: 0 };
 

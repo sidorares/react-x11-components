@@ -317,3 +317,14 @@ test('a seek before there is a source is where the media starts, over the start 
   );
   assert.deepEqual(seeks, [1.5, 0]);
 });
+
+test('a video is the size its metadata says where no player says it, and its default size once it loads nothing', async () => {
+  // HTML 4.8.8; WPT's the-video-element/intrinsic_sizes
+  const sizes = await page(
+    `<script>${OUT}</script><video id="v" src="clip.mp4"></video>` +
+      `<script>var r = []; function size() { r.push(v.offsetWidth + 'x' + v.offsetHeight); }
+       size(); v.onloadedmetadata = function () { size(); v.removeAttribute('src'); v.load();
+         requestAnimationFrame(function () { size(); out(r); }); };</script>`,
+  );
+  assert.deepEqual(sizes, ['300x150', '320x240', '300x150']);
+});
