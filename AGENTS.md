@@ -15245,6 +15245,17 @@ report of the controls and a render of every widget. A control a vertical
 flow turns follows nothing of this: its box is across what it is drawn as. The validation message is still `keptWithBox`'s, which places
 it and does not size it.
 
+**What a `position` value holds of the document, it holds weakly**
+(`heldWeakly`, `widgets.ts`). In development core remembers each value its
+layout took, up to 256 `position` objects for the life of the process, so one
+that held its element held the element's document and the realm of its frame:
+Speedometer ran the page's process out of memory in its second iteration, on
+Node and on Bun, and in no run with `NODE_ENV=production`. **Anything new in
+a position's options that reaches the document goes through `heldWeakly`**,
+and the test is `scripts.test.ts`'s frames that are collected, whose page has
+a form control in it. react-x11#1153 has core keep no object. **Measure memory without `NODE_ENV` as well**: what
+development keeps is what an application run from a checkout keeps.
+
 **A sticky box the viewport holds cuts a mount as a fixed box does, and
 refuses none** (`heldSet`, `heldOver`, `cutByFixed`'s `held`). The pane's
 scroll moves it over the document without a layout, so `placementOf` passes
