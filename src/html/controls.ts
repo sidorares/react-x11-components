@@ -195,7 +195,7 @@ export interface ControlRect {
    * `<textarea>` read as their own `textAlign`. A field the page aligned
    * right or centred had its text at the start.
    */
-  textAlign?: 'left' | 'right' | 'center' | 'end';
+  textAlign?: 'left' | 'right' | 'center' | 'end' | 'justify';
   /** A text field's or a text area's `direction`, which its widget sets its
    *  text in and resolves `start` and `end` against, as the page's: inherited
    *  from the window it would be the application's. */
@@ -214,10 +214,18 @@ export interface ControlRect {
   textTransform?: ComputedStyle['textTransform'];
   /** A text area's whose lines do not wrap: core's `textWrap: 'nowrap'`. */
   noWrap?: boolean;
-  /** A text area's that draws no scrollbar: one whose `overflow-y` is
-   *  `hidden` or `clip`, or whose `scrollbar-width` is `none`. Core's
-   *  `<textarea>` draws its thumb wherever its text is taller than it is. */
-  noScrollbar?: true;
+  /** A text area's whose every space takes room and may end a line
+   *  (`white-space: break-spaces`): core's `whiteSpaceCollapse`. */
+  breakSpaces?: true;
+  /** A text area's that keeps a word longer than its line whole
+   *  (`overflow-wrap: normal`, where its sheet has `break-word`): core's
+   *  `overflowWrap`. */
+  keepsWords?: true;
+  /** A text area's that draws less than both its scrollbars: the axis whose
+   *  `overflow` lets it, where the other's is `hidden` or `clip`, or false
+   *  for neither, as under `scrollbar-width: none`. Core's `<textarea>`
+   *  draws a thumb wherever its text overflows. */
+  scrollbar?: false | 'x' | 'y';
   /** A file input's: its `::file-selector-button`'s, over the button. */
   buttonCursor?: string;
   /** A file input's: what its `::file-selector-button` gives its button
@@ -478,8 +486,8 @@ export function controlRectsOf(
       cursor: shownCursor(box.style.cursor, box.replaced),
       ...(passedOver(box, inert) && { passedOver: true as const }),
       ...((box.replaced === 'input' || box.replaced === 'textarea') &&
-        fieldAlign(box.style.textAlign) && {
-          textAlign: fieldAlign(box.style.textAlign)!,
+        fieldAlign(box.style.textAlign, box.replaced) && {
+          textAlign: fieldAlign(box.style.textAlign, box.replaced)!,
         }),
       // but a text area whose lines are each their own paragraph's
       // (`unicode-bidi: plaintext`, `dir=auto`'s), which the widget sets
@@ -504,9 +512,13 @@ export function controlRectsOf(
         (box.style.whiteSpace === 'pre' ||
           box.style.whiteSpace === 'nowrap') && { noWrap: true }),
       ...(box.replaced === 'textarea' &&
-        (box.style.overflowY === 'hidden' ||
-          box.style.overflowY === 'clip' ||
-          box.style.scrollbarWidth === 'none') && { noScrollbar: true }),
+        box.style.breakSpaces &&
+        box.style.whiteSpace === 'pre-wrap' && {
+          breakSpaces: true as const,
+        }),
+      ...(box.replaced === 'textarea' &&
+        box.style.overflowWrap === 'normal' && { keepsWords: true as const }),
+      ...(box.replaced === 'textarea' && shownBars(box.style)),
       ...(box.replaced === 'select' &&
         box.style.textTransform !== 'none' && {
           textTransform: box.style.textTransform,
@@ -1814,10 +1826,13 @@ function wrappedLines(
   if (!text || textWidth(text, style, fonts, ch) <= room) return 1;
   if (!fonts) return Math.ceil((ch * [...text].length) / Math.max(room, ch));
   const run = runOf(style);
+  // each space as wide as it is and a place to break after it, as the widget
+  // lays `break-spaces` out: the spaces a line ends on hang otherwise
+  const kept = style.breakSpaces ? text.replace(/ /g, '\u00a0\u200b') : text;
   try {
-    const layout = fonts.layout([{ text, ...run }], run, {
+    const layout = fonts.layout([{ text: kept, ...run }], run, {
       maxWidth: room,
-      overflowWrap: 'break-word',
+      overflowWrap: style.overflowWrap === 'normal' ? 'normal' : 'break-word',
     });
     return Math.max(1, layout.lines.length);
   } catch {
@@ -1982,12 +1997,24 @@ function charWidth(style: ComputedStyle, fonts: FontsLike | null): number {
   }
 }
 
-/** A field's `text-align` as its widget takes it: `start`, and `justify`,
- *  which no field's one line or its last fills, are the widget's own. */
+/** A field's `text-align` as its widget takes it: `start` is the widget's
+ *  own, and so is a text field's `justify`, whose one line fills nothing. */
 function fieldAlign(
   align: ComputedStyle['textAlign'],
+  kind: ReplacedKind,
 ): ControlRect['textAlign'] {
-  return align === 'start' || align === 'justify' ? undefined : align;
+  if (align === 'justify') return kind === 'textarea' ? align : undefined;
+  return align === 'start' ? undefined : align;
+}
+
+/** Which of its scrollbars a text area's widget draws, where not both. */
+function shownBars(style: ComputedStyle): Pick<ControlRect, 'scrollbar'> {
+  const hides = (overflow: string): boolean =>
+    overflow === 'hidden' || overflow === 'clip';
+  if (style.scrollbarWidth === 'none') return { scrollbar: false };
+  const x = !hides(style.overflowX);
+  const y = !hides(style.overflowY);
+  return x && y ? {} : { scrollbar: x ? 'x' : y ? 'y' : false };
 }
 
 /**

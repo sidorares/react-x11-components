@@ -2488,6 +2488,13 @@ pointer is found from the root's capture** — `controlOf`, `elementOf`, or
 what the document draws at the point — or `input:hover`, and the card around
 the field, go off over it.
 
+**A text area's lines are its widget's to set, and how is handed over**
+(`ControlRect`'s `noWrap`, `breakSpaces`, `keepsWords`, `textAlign` and `scrollbar`):
+anything new that changes where a text area's lines break or stand joins it,
+`sameRects`, and `wrappedLines`, which counts the same lines for `scrollHeight`
+and `field-sizing`. What it scrolls comes back by `onScroll`, told once a
+script's two-step move is over (`ctx.textScrolled`).
+
 **A text area's scroll is its widget's**: a page's `scrollLeft` and
 `scrollTop` on one reach core's `<textarea>` through the host's
 `scrollElement` (`scrollControl`, `Forms.scrollField`), since its box
