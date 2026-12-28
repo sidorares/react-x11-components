@@ -16026,6 +16026,7 @@ export class DomHost {
                 picture.left,
                 picture.top,
                 picture.density,
+                picture.blend,
                 picture.pixelWidth,
                 picture.pixelHeight,
                 Buffer.from(

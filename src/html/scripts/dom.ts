@@ -26830,14 +26830,11 @@ export function installDom(
       const picture = pictureOf(this._canvas, element, where);
       if (!n.every(Number.isFinite) || !picture.bitmap) return;
       const [kx, ky] = canvasDensity(this._canvas);
-      // the part drawn, in CSS pixels from the border box's corner: all it
-      // draws, its shadow and overflow with it, where none is given
-      let [sx, sy, sw, sh] = [
-        picture.left,
-        picture.top,
-        picture.pixelWidth / picture.density,
-        picture.pixelHeight / picture.density,
-      ];
+      // the part drawn, in CSS pixels from the border box's corner: that box
+      // where none is given, and what it draws past it only in one that is
+      let [sx, sy] = [picture.left, picture.top];
+      let sw = picture.pixelWidth / picture.density;
+      let sh = picture.pixelHeight / picture.density;
       let [dx, dy] = n;
       // how much larger than the element it is drawn
       let [mx, my] = [kx, ky];
@@ -26845,7 +26842,15 @@ export function installDom(
         if (!picture.width || !picture.height) return;
         [mx, my] = [n[2] / picture.width, n[3] / picture.height];
       }
-      if (n.length >= 6) {
+      if (n.length < 6) {
+        const x1 = Math.min(sx + sw, picture.width);
+        const y1 = Math.min(sy + sh, picture.height);
+        sx = Math.max(sx, 0);
+        sy = Math.max(sy, 0);
+        sw = x1 - sx;
+        sh = y1 - sy;
+        if (!(sw > 0 && sh > 0)) return;
+      } else {
         // a rectangle of the canvas's pixels, of the element at its own size
         const part = [n[0] / kx, n[1] / ky, n[2] / kx, n[3] / ky];
         if (part[2] < 0) [part[0], part[2]] = [part[0] + part[2], -part[2]];
@@ -26865,6 +26870,16 @@ export function installDom(
       }
       if (!mx || !my) return;
       const d = picture.density;
+      // it blends with what the canvas holds as its style says, where the
+      // context says nothing of its own
+      const operator = this._state.globalCompositeOperation;
+      const blend =
+        operator === 'source-over' && picture.blend !== 'normal'
+          ? picture.blend === 'plus-lighter'
+            ? 'lighter'
+            : picture.blend
+          : operator;
+      this._state.globalCompositeOperation = blend;
       reflectApply(drawImageOf, this, [
         picture.bitmap,
         (sx - picture.left) * d,
@@ -26876,6 +26891,7 @@ export function installDom(
         sw * mx,
         sh * my,
       ]);
+      this._state.globalCompositeOperation = operator;
     }
     // the current path, its points mapped by the transform as they are added
     beginPath(): void {
@@ -29603,6 +29619,7 @@ export function installDom(
     left: number;
     top: number;
     density: number;
+    blend: string;
     pixelWidth: number;
     pixelHeight: number;
     /** An `ImageBitmap` of its pixels, null for one of no area. */
@@ -29662,6 +29679,8 @@ export function installDom(
   }
   paintCanvases = () => {
     if (!HTML_IN_CANVAS) return;
+    // what was drawn on a canvas in another's content is in its picture
+    if (canvasFlush) flushCanvases();
     const said = String(call('canvasPaints'));
     if (!said) {
       if (!paintsRequested.size) return;
@@ -29677,7 +29696,7 @@ export function installDom(
         continue;
       }
       const canvas = wrap(one[1]);
-      const [, , width, height, left, top, density, pw, ph, data] = one;
+      const [, , width, height, left, top, density, blend, pw, ph, data] = one;
       let bitmap: Any = null;
       if (pw > 0 && ph > 0) {
         const bytes = bytesOfBase64(data);
@@ -29694,6 +29713,7 @@ export function installDom(
         left,
         top,
         density,
+        blend,
         pixelWidth: pw,
         pixelHeight: ph,
         bitmap,

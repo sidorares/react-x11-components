@@ -356,3 +356,45 @@ scripted(
     assert.strictEqual(out, '255,0,0,255 0,255,0,255 0,255,0,255 none');
   },
 );
+
+scripted(
+  'an element is drawn as far as its border box, with its own blend, in the pixels its zoom makes, and a filter of an image the page may not read is none',
+  async () => {
+    const { out } = await ran(
+      '<!doctype html><style>[drawable]{width:10px;height:10px;background:#0f0}#s{box-shadow:5px 5px #f00}#m{mix-blend-mode:difference}#z{zoom:2}' +
+        '#f{filter:url(#fi)}#o{filter:url(#fo)}</style><a href="" style="text-decoration:underline">x<canvas id="c" width="100" height="100" content="drawable">' +
+        '<svg width="0" height="0"><filter id="fi" x="0" y="0" width="1" height="1"><feImage href="https://other.test/i.png"/></filter><filter id="fo" x="0" y="0" width="1" height="1"><feImage href="https://page.test/i.png"/></filter></svg>' +
+        '<div id="s" drawable></div><div id="m" drawable></div><div id="f" drawable></div><div id="o" drawable></div>' +
+        '<svg id="v" drawable><rect width="5" height="10" fill="#0f0" filter="url(#fo)"/><rect x="5" width="5" height="10" fill="#0ff" filter="url(#fi)"/></svg></canvas></a>' +
+        '<div style="zoom:2"><canvas id="e" width="200" height="200" style="width:50px;height:50px" content="drawable"><div id="zoomed" drawable></div></canvas></div>' +
+        `<p id="out"></p><script>${PIXEL}` +
+        'onload = function () { var c = $("c"), g = c.getContext("2d"), e = $("e").getContext("2d"), n = 0;' +
+        '  var both = function () { n += 1; if (n < 2) return; var size = $("e").getElementImageDefaultSize($("zoomed"));' +
+        '    e.drawElementImage($("zoomed"), 0, 0); g.fillStyle = "#fff"; g.fillRect(0, 0, 100, 100);' +
+        '    ["s", "m", "f", "o", "v"].forEach(function (id, i) { g.drawElementImage($(id), 20 * i, 0) });' +
+        '    say([at(g, 5, 5), at(g, 12, 12), at(g, 25, 5), at(g, 45, 5), at(g, 65, 5), at(g, 82, 5), at(g, 87, 5), size.width, at(e, 39, 39), at(e, 41, 41)]) };' +
+        '  c.addEventListener("paint", both, { once: true }); $("e").addEventListener("paint", both, { once: true }); c.requestPaint(); $("e").requestPaint() };' +
+        '</script>',
+      (r) =>
+        r.kind === 'image'
+          ? {
+              kind: 'image',
+              url: r.url,
+              bytes: square([255, 0, 0]),
+            }
+          : null,
+    );
+    assert.deepStrictEqual(out.split(' '), [
+      '0,255,0,255',
+      '255,255,255,255',
+      '255,0,255,255',
+      '0,255,0,255',
+      '255,0,0,255',
+      '255,0,0,255',
+      '0,255,255,255',
+      '40',
+      '0,255,0,255',
+      '0,0,0,0',
+    ]);
+  },
+);

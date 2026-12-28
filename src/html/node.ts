@@ -31529,14 +31529,17 @@ export class HtmlViewNode extends Node {
     const w = x1 - x0;
     const height = y1 - y0;
     const serial = (this._canvasReadSerial += 1);
+    // in the canvas's own CSS pixels, its `zoom` as well as the display's
+    const density = this._scale * canvas.style.effectiveZoom;
     const of = {
       canvas: canvas.el!,
       element: el,
-      width: own.width / this._scale,
-      height: own.height / this._scale,
-      left: (x0 - own.x) / this._scale,
-      top: (y0 - own.y) / this._scale,
-      density: this._scale,
+      width: own.width / density,
+      height: own.height / density,
+      left: (x0 - own.x) / density,
+      top: (y0 - own.y) / density,
+      density,
+      blend: box.style.mixBlendMode,
     };
     const land = (data: Uint8ClampedArray | Uint8Array | null): void => {
       const later = this._canvasReads.get(el) === serial;
@@ -31642,6 +31645,12 @@ export class HtmlViewNode extends Node {
     return readableOptions(options, {
       selectionColor,
       litReplaced,
+      // one a page may not read masks nothing, as one that never came
+      imageFailed: (url) =>
+        !!options.imageFailed?.(url) ||
+        (this._resources.response(url) !== null && !readable(url)),
+      imageRefused: (url) =>
+        this._resources.response(url) !== null && !readable(url),
       originX,
       originY,
       damage: { x: 0, y: 0, width, height },
