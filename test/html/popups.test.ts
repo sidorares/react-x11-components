@@ -5348,3 +5348,55 @@ test("a frame whose script named its window is no name its attribute gave it, an
   );
   assert.equal(await s.until('names'), 'false true true true');
 });
+
+test("a frame's button the page clicks opens a window against the frame's own document", async () => {
+  // WPT's compile-event-handler-settings-objects: the handler is the frame's,
+  // whichever window's code made the click
+  const s = await scene(
+    page(`
+      addEventListener('mousedown', () => {
+        document.querySelector('iframe').contentDocument
+          .querySelector('button').click();
+      });
+      const f = document.createElement('iframe');
+      f.src = '${APP}deep/in';
+      f.onload = () => console.log('ready', '');
+      document.body.append(f);
+    `),
+    {
+      [`${APP}deep/in`]:
+        '<!doctype html><button onclick="window.open(\'to\')">Go</button><script></script>',
+      [`${APP}deep/to`]: '<!doctype html><p>to</p>',
+    },
+    { frames: true },
+  );
+  await s.until('ready');
+  await s.press();
+  await s.when(() => s.popups.length > 0, 'a window');
+  assert.equal(s.popups[0].url, `${APP}deep/to`);
+});
+
+test('a press on the page activates the frames of its document Picture-in-Picture window', async () => {
+  // WPT's document-picture-in-picture/propagate-user-activation-from-opener
+  const s = await scene(
+    page(`
+      let pip, own;
+      addEventListener('mousedown', async () => {
+        if (pip) {
+          console.log('active', [pip, own.contentWindow]
+            .map((w) => w.navigator.userActivation.isActive).join(' '));
+          return;
+        }
+        pip = await documentPictureInPicture.requestWindow();
+        own = pip.document.createElement('iframe');
+        pip.document.body.append(own);
+        console.log('made', own.contentWindow.navigator.userActivation.isActive);
+      });
+    `),
+    {},
+  );
+  await s.press();
+  assert.equal(await s.until('made'), 'false');
+  await s.press();
+  assert.equal(await s.until('active'), 'true true');
+});

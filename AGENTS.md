@@ -6889,7 +6889,8 @@ element queue the first pushed. **The document's throw-on-dynamic-markup-
 insertion counter is up through both** (`markupInsertionHeld`), so
 neither the constructor nor a reaction writes into the input the parser
 is reading. And **what the constructor put somewhere is taken from there
-before the parser inserts it**, as an insert takes a node (DOM 4.2.3),
+  before the parser inserts it**, as an insert takes a node (DOM 4.2.3),
+  and after the token's attributes have come to it where it was put,
 and where it took its intended parent into itself the parser opens it
 and puts it nowhere (`onopentag`): inserted, it would hold a node that
 holds it, and every walk of the tree would go round for good. One a callback

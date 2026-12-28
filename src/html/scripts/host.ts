@@ -10812,15 +10812,17 @@ export class DomHost {
       docs.push(at);
     }
     const origin = this._realmOf(doc)?._originOfDocument(doc) ?? 'null';
-    if (origin !== 'null') {
+    const withFramesIn = (above: Document): void => {
+      if (origin === 'null') return;
       for (const frame of this._s.frameList) {
         const shown = this._s.frames.get(frame);
-        if (!shown || shown === doc || !this._isAbove(doc, shown)) continue;
+        if (!shown || shown === above || !this._isAbove(above, shown)) continue;
         if (this._realmOf(shown)?._originOfDocument(shown) === origin) {
           docs.push(shown);
         }
       }
-    }
+    };
+    withFramesIn(doc);
     // a document Picture-in-Picture window and its opener share their
     // activation, either way (Document Picture-in-Picture, 2.5)
     const group = this._s.windows;
@@ -10836,6 +10838,8 @@ export class DomHost {
         const shown = slot.runner?.host.document;
         if (shown && (pipOf(slot, mine) || pipOf(mine, slot))) {
           docs.push(shown);
+          // and its frames of the origin of the document used
+          withFramesIn(shown);
         }
       }
     }
@@ -18759,8 +18763,8 @@ export class DomHost {
       function (op, a, b, c, d) {
         // the entry document's (HTML 7.2.2.1, "window open steps"): one
         // window's `open` called from another's code reads its URL against
-        // that one's document
-        const running = incumbentEntries();
+        // that one's document. Not in a callback of this realm's (`a`)
+        const running = a === true ? null : incumbentEntries();
         const by = running && ENTRY_HOSTS.get(running);
         return by && by !== this && !by._disposed && this._sameOrigin(by.url)
           ? by._addressBase()
