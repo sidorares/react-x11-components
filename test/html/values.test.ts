@@ -6790,6 +6790,26 @@ test("an auto margin beside a float comes to all there is to its containing bloc
   assert.equal(left, right, 'and no float, no more');
 });
 
+/** What reads otherwise than in Chromium, on purpose: a last baseline for
+ *  `align-content`, which CSS Box Alignment 3 gives it and Firefox and Safari
+ *  take, and Chromium does not. */
+const NOT_CHROMIUMS: Record<string, Record<string, string>> = {
+  'align-content:end;align-content:last baseline': {
+    'align-content': 'last baseline',
+    'place-content': 'last baseline normal',
+  },
+  'align-content:end;justify-content:end;place-content:last baseline': {
+    'place-content': 'last baseline start',
+    'align-content': 'last baseline',
+    'justify-content': 'start',
+  },
+  'align-content:end;justify-content:end;place-content:last baseline center': {
+    'place-content': 'last baseline center',
+    'align-content': 'last baseline',
+    'justify-content': 'center',
+  },
+};
+
 test('the flex, alignment and other longhands read as Chromium reads them, a value a shorthand cannot read being refused whole', async () => {
   const { node } = await render(COMPUTED_READS_DOCUMENT, 800);
   const el = view(node);
@@ -6797,7 +6817,7 @@ test('the flex, alignment and other longhands read as Chromium reads them, a val
     readsApart(
       style,
       el.computedStyle(findById(el.document, `r${i}`)!)!,
-      expected,
+      NOT_CHROMIUMS[style] ?? expected,
     ),
   );
   assert.deepStrictEqual(wrong, []);
@@ -6812,7 +6832,7 @@ metric(
       readsApart(
         style,
         el.computedStyle(findById(el.document, `r${i}`)!)!,
-        expected,
+        NOT_CHROMIUMS[style] ?? expected,
       ),
     );
     assert.deepStrictEqual(wrong, []);
