@@ -1985,6 +1985,7 @@ export interface HostSeams {
     originX?: number;
     /** Where `scrollY` counts from (`ScriptViewport.originY`). */
     originY?: number;
+    fits?: boolean;
     zoom: number;
     dpr: number;
     left: number;
@@ -16596,7 +16597,7 @@ export class DomHost {
           this._handle.layoutNow?.();
         }
         const v = this._seams.viewport();
-        return `${v.width},${v.height},${v.scrollX},${v.scrollY},${v.dpr},${v.originX ?? 0},${v.originY ?? 0}`;
+        return `${v.width},${v.height},${v.scrollX},${v.scrollY},${v.dpr},${v.originX ?? 0},${v.originY ?? 0},${v.fits ? 1 : 0}`;
       },
     ],
     // how far the viewport's scrollable overflow reaches: the root's
