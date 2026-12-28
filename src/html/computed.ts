@@ -61,6 +61,7 @@ import {
   onBaseline,
   OUTLINE_INSET,
   THICKNESS_FROM_FONT,
+  isNoughtPercent,
   urlOf,
   variationSettingsText,
 } from './css/style.js';
@@ -202,7 +203,7 @@ function spacingText(
   scale: number,
 ): string {
   // a length alone is the length it came to, which a transition runs on
-  if (!pct) return px(used, scale);
+  if (!pct) return isNoughtPercent(pct) && !used ? '0%' : px(used, scale);
   // and a percentage alone the share of the font its length is, where a
   // transition has moved the length from what the percentage comes to
   if (!fixed && fontSize > 0 && Math.abs(used - pct * fontSize) > 1e-6) {
@@ -1198,8 +1199,9 @@ export function clipPathText(path: ClipPath | null, scale: number): string {
   } else if (path.shape) {
     shape = `${path.shape}(${path.lengths.map(L).join(' ')})`;
   }
-  if (!shape) return path.box;
-  return path.box === 'border-box' ? shape : `${shape} ${path.box}`;
+  const box = path.named ?? path.box;
+  if (!shape) return box;
+  return box === 'border-box' ? shape : `${shape} ${box}`;
 }
 
 /** A computed `border-shape` (CSS Borders 4, 7): `none`, or each shape with
@@ -1611,6 +1613,32 @@ export function cssomStyle(
   );
 }
 
+/**
+ * Computed values where `getComputedStyle` answers others, over what
+ * `cssomStyle` came to for an element with no box handed in: what Typed OM
+ * reads (`computedStyleMap()`, CSS Typed OM 1, 4.1). A number's line height
+ * stays the number, a border's width is what it says whatever its style, and
+ * a duration of `auto` is `auto` on the document's clock too.
+ */
+export function computedOver(
+  out: Record<string, string>,
+  style: ComputedStyle,
+  scale: number,
+): Record<string, string> {
+  if (style.lineHeight !== 'normal' && !style.lineHeightIsLength) {
+    out['line-height'] = num(style.lineHeight);
+  }
+  const at = scale * style.effectiveZoom;
+  out['border-top-width'] = px(style.borderTopWidth, at);
+  out['border-right-width'] = px(style.borderRightWidth, at);
+  out['border-bottom-width'] = px(style.borderBottomWidth, at);
+  out['border-left-width'] = px(style.borderLeftWidth, at);
+  out['animation-duration'] = style.animations.durations
+    .map((d) => (d === 'auto' ? 'auto' : secondsText(d)))
+    .join(', ');
+  return out;
+}
+
 /** A reference box's size: a drawing's element's, in CSS pixels to
  *  `cssomStyle` and device ones past it. */
 interface Size {
@@ -1800,7 +1828,9 @@ function cssomAt(
               // selection's bands from it
               px(style.lineHeight * style.fontSize, scale),
     'letter-spacing':
-      style.letterSpacing || style.letterSpacingPct
+      style.letterSpacing ||
+      style.letterSpacingPct ||
+      isNoughtPercent(style.letterSpacingPct)
         ? spacingText(
             style.letterSpacingPct,
             style.letterSpacingFixed,
@@ -3555,7 +3585,7 @@ function containText(bits: number): string {
  *  (CSS Values 4, 10.12): the length alone, the percentage alone where the
  *  length is nothing, else a `calc()` of the percentage first. */
 function lengthPercentText(length: number, pct: number, scale: number): string {
-  if (!pct) return px(length, scale);
+  if (!pct) return isNoughtPercent(pct) && !length ? '0%' : px(length, scale);
   const percent = `${Number(pct.toFixed(6))}%`;
   if (!length) return percent;
   const tail = px(Math.abs(length), scale);

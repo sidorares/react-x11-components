@@ -362,3 +362,72 @@ test("CSSStyleValue.parse() reads a custom property's value as an unparsed value
   );
   assert.deepEqual(out, ['CSSUnparsedValue', 'foo  bar']);
 });
+
+test('a style map holds what was set, whatever the block writes, until the block says otherwise', async () => {
+  // WPT's css-typed-om/the-stylepropertymap/properties
+  const out = await inPage(
+    "(e.attributeStyleMap.set('opacity', CSS.percent(50)), [e.style.opacity, e.attributeStyleMap.get('opacity')].join())",
+    "(e.style.opacity = '0.2', e.attributeStyleMap.get('opacity'))",
+    "(e.attributeStyleMap.set('background-size', CSS.px(5)), [e.attributeStyleMap.get('background-size').constructor.name, e.computedStyleMap().get('background-size').constructor.name].join())",
+    "(e.attributeStyleMap.set('transition-timing-function', new CSSKeywordValue('step-start')), e.attributeStyleMap.get('transition-timing-function'))",
+    "(e.style.margin = '10px', e.attributeStyleMap.set('padding', e.attributeStyleMap.get('margin')))",
+    "e.attributeStyleMap.set('grid-auto-rows', new CSSUnitValue(-1, 'fr'))",
+    "(e.style.textShadow = '0 0 1px red, 0 0 2px red', e.attributeStyleMap.getAll('text-shadow').length)",
+    "(e.style.counterReset = 'none', e.attributeStyleMap.get('counter-reset').constructor.name)",
+    "document.createElement('i').computedStyleMap().get('width')",
+    "new CSSKeywordValue(' a b')",
+  );
+  assert.deepEqual(out, [
+    '0.5,50%',
+    '0.2',
+    'CSSUnitValue,CSSUnitValue',
+    'step-start',
+    '!TypeError',
+    '!TypeError',
+    '1',
+    'CSSKeywordValue',
+    'undefined',
+    '\\ a\\ b',
+  ]);
+});
+
+test('a computed style map reads the computed value: a number of lines, a border of no style, an auto duration, and what a calc() below its range comes to', async () => {
+  const at = (css: string, name: string) =>
+    `(e.style.cssText = ${JSON.stringify(css)}, e.computedStyleMap().get('${name}'))`;
+  const out = await inPage(
+    at('line-height:1.5', 'line-height'),
+    at('border-top-width:thick', 'border-top-width'),
+    at('', 'animation-duration'),
+    at('padding-top:calc(-3%)', 'padding-top'),
+    at('column-gap:calc(-3%)', 'column-gap'),
+    at('column-count:calc(-3)', 'column-count'),
+    at('orphans:calc(0)', 'orphans'),
+    at('animation-iteration-count:calc(-3)', 'animation-iteration-count'),
+    at('border-image-slice:calc(-3)', 'border-image-slice'),
+    at('word-spacing:0%', 'word-spacing'),
+    at('word-spacing:0', 'word-spacing'),
+    at('letter-spacing:0', 'letter-spacing'),
+    at('text-underline-offset:0%', 'text-underline-offset'),
+    at('animation-delay:-3.14ms', 'animation-delay'),
+    at('clip-path:view-box', 'clip-path'),
+    at('text-autospace:insert', 'text-autospace'),
+  );
+  assert.deepEqual(out, [
+    '1.5',
+    '5px',
+    'auto',
+    '0%',
+    '0%',
+    '1',
+    '1',
+    '0',
+    '0',
+    '0%',
+    '0px',
+    'normal',
+    '0%',
+    '-0.00314s',
+    'view-box',
+    'insert',
+  ]);
+});

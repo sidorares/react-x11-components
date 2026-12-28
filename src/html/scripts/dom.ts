@@ -4588,8 +4588,11 @@ export function installDom(
       }
       this._value = s;
     }
+    /** An identifier as CSS writes it, escapes and all (CSS Typed OM 1,
+     *  6.2). */
     override toString(): string {
-      return this._value;
+      const v = this._value;
+      return /^-?[a-z_][\w-]*$/i.test(v) ? v : cssEscape(v);
     }
   }
 
@@ -5612,7 +5615,7 @@ export function installDom(
   };
   /** The properties a bare `0` is a length of. */
   const ZERO_IS_LENGTH =
-    /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|margin(?:-.+)?|padding(?:-.+)?|top|right|bottom|left|inset(?:-.+)?|border(?:-.+)?-width|(?:row-|column-)?gap|font-size|letter-spacing|word-spacing|outline-(?:width|offset)|text-indent|flex-basis|perspective|border(?:-.+)?-radius)$/;
+    /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|margin(?:-.+)?|padding(?:-.+)?|top|right|bottom|left|inset(?:-.+)?|border(?!-image)(?:-.+)?-width|(?:row-|column-)?gap|font-size|letter-spacing|word-spacing|outline-(?:width|offset)|text-indent|flex-basis|perspective|border(?:-.+)?-radius)$/;
   /** A dimension of another kind of quantity than a length. */
   const OTHER_DIMENSION =
     /(?:^|[\s(,])[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn|s|ms|hz|khz|dpi|dpcm|dppx|x|fr)(?![\w-])/i;
@@ -5634,7 +5637,9 @@ export function installDom(
    *  transform list its components, and anything else a value as
    *  written. */
   const reifyValue = (name: string, text: string): Any => {
-    const v = text.trim();
+    const v = SIZED.test(name)
+      ? text.trim().replace(/^(\S.*\S|\S)\s+auto$/i, '$1')
+      : text.trim();
     if (/var\(/i.test(v)) {
       try {
         return unparsedOf(v);
@@ -5676,11 +5681,28 @@ export function installDom(
     }
     return styleValueOf(v);
   };
+  /** The properties whose second value, where it is `auto`, is the one a
+   *  single value leaves out, and is written in all the same. */
+  const SIZED = /^(?:background|mask)-size$/;
   /** The properties Typed OM 1 reifies no value of but as a base
    *  `CSSStyleValue` (5.5): their lists and lines and numbers are no
    *  class's, nor are a family's names. */
   const UNREIFIED =
-    /^(?:font-family|transition-property|counter-(?:increment|reset|set)|grid-(?:row|column)-(?:start|end)|vertical-align|column-rule-width)$/;
+    /^(?:font-family|transition-property|counter-(?:increment|reset|set)|grid-(?:row|column)-(?:start|end)|vertical-align|column-rule-width|will-change)$/;
+  /** Of those, the ones whose one keyword is a keyword all the same. */
+  const LONE_KEYWORD: Record<string, string> = {
+    'counter-increment': 'none',
+    'counter-reset': 'none',
+    'counter-set': 'none',
+    'grid-row-start': 'auto',
+    'grid-row-end': 'auto',
+    'grid-column-start': 'auto',
+    'grid-column-end': 'auto',
+    'will-change': 'auto',
+  };
+  /** The properties whose computed value is a value a side, or an axis,
+   *  however few it is written with, which Typed OM 1 has no class for. */
+  const COMPUTED_SIDES = /^border-image-(?:outset|repeat|slice|width)$/;
   /** A value's top-level comma-separated parts. */
   const commaParts = (text: string): string[] => {
     const out: string[] = [];
@@ -5701,7 +5723,14 @@ export function installDom(
   /** The properties whose value is a list of values (CSS Typed OM 1,
    *  5.1, "list-valued property"). */
   const LIST_VALUED =
-    /^(?:transition|animation)-(?!composition$)[a-z-]+$|^(?:background|mask)-(?:image|position(?:-[xy])?|size|repeat|origin|clip|attachment|blend-mode)$|^(?:box|text)-shadow$|^will-change$|^font-feature-settings$|^font-variation-settings$|^scroll-timeline-(?:name|axis)$|^view-timeline-(?:name|axis|inset)$/;
+    /^(?:transition|animation)-(?!composition$)[a-z-]+$|^(?:background|mask)-(?:image|position(?:-[xy])?|size|repeat|origin|clip|attachment|blend-mode)$|^box-shadow$|^font-feature-settings$|^font-variation-settings$|^scroll-timeline-(?:name|axis)$|^view-timeline-(?:name|axis|inset)$/;
+  /** The property a base `CSSStyleValue` was read of, which is the only one
+   *  it can be set on (CSS Typed OM 1, 3.1, [[associatedProperty]]). */
+  const PROPERTY_OF = new WeakMap<object, string>();
+  const ofProperty = (name: string, value: Any): Any => {
+    if (value.constructor === CSSStyleValue) PROPERTY_OF.set(value, name);
+    return value;
+  };
   /** What `CSSStyleValue.parse()` and `parseAll()` answer (5.2). */
   const parseStyle = (
     op: string,
@@ -5734,9 +5763,11 @@ export function installDom(
       fail('The value provided does not parse for the given property.');
     }
     if (all && LIST_VALUED.test(name)) {
-      return commaParts(text).map((part) => reifyValue(name, part));
+      return commaParts(text).map((part) =>
+        ofProperty(name, reifyValue(name, part)),
+      );
     }
-    return [reifyValue(name, text)];
+    return [ofProperty(name, reifyValue(name, text))];
   };
   /** `CSS.px(10)` and its kin, a factory a unit (CSS Typed OM 1, 5.3). */
   const unitFactories: Record<string, (v: Any) => Any> = {};
@@ -5766,6 +5797,8 @@ export function installDom(
    *  list-valued property's each item, and one value as it is declared,
    *  where that is a number or a name, or one Typed OM has a class for. */
   const reifyComputedOf = (name: string, text: string): Any[] => {
+    if (COMPUTED_SIDES.test(name))
+      return [ofProperty(name, styleValueOf(text))];
     if (
       SHORTHAND.test(name) ||
       LIST_VALUED.test(name) ||
@@ -5775,7 +5808,7 @@ export function installDom(
     ) {
       return reifyDeclared(name, text);
     }
-    return [reifyComputed(text)];
+    return [ofProperty(name, reifyComputed(text))];
   };
   /** An element's computed values from the host, by kebab-case name, or
    *  null where it answers none — an element in no document. */
@@ -5852,7 +5885,8 @@ export function installDom(
       const values = computedValuesOf(this._el);
       const text =
         values?.[name] ?? getComputedStyle(this._el).getPropertyValue(name);
-      return reifyComputedOf(name, text);
+      // an element in no document has no computed style
+      return text === '' ? undefined : reifyComputedOf(name, text);
     }
     getAll(property: Any): Any[] {
       return this._values(this._name(property, 'getAll')) ?? [];
@@ -6057,14 +6091,23 @@ export function installDom(
       return [new CSSKeywordValue(v.toLowerCase())];
     }
     // what Typed OM 1 has no class for, every value a base CSSStyleValue
-    if (UNREIFIED.test(name) && !/var\(/i.test(v)) return [styleValueOf(v)];
+    if (UNREIFIED.test(name) && !/var\(/i.test(v)) {
+      if (v.toLowerCase() === LONE_KEYWORD[name]) {
+        return [new CSSKeywordValue(v.toLowerCase())];
+      }
+      return [ofProperty(name, styleValueOf(v))];
+    }
     if (SHORTHAND.test(name)) {
-      return [/var\(/i.test(v) ? unparsedOf(v) : styleValueOf(v)];
+      return [
+        /var\(/i.test(v) ? unparsedOf(v) : ofProperty(name, styleValueOf(v)),
+      ];
     }
     if (LIST_VALUED.test(name) && !/var\(/i.test(v)) {
-      return commaParts(v).map((part) => reifyValue(name, part));
+      return commaParts(v).map((part) =>
+        ofProperty(name, reifyValue(name, part)),
+      );
     }
-    return [reifyValue(name, v)];
+    return [ofProperty(name, reifyValue(name, v))];
   };
   /** A style map over a declaration block (4.1): an element's `style`,
    *  which its `attributeStyleMap` is, or a rule's, its `styleMap`. Every
@@ -6072,10 +6115,26 @@ export function installDom(
    *  other. */
   class StylePropertyMap extends StylePropertyMapReadOnly {
     _decl: Any;
+    /** What each property was last set to here, as the values' own text, and
+     *  what the block made of that: a block writes `opacity: 50%` as `0.5`
+     *  and `step-start` as `steps(1, start)`, and the map goes on holding
+     *  the percentage and the keyword (4.1.2), until the block says another
+     *  value. */
+    _held = new Map<string, { kept: string; texts: string[] }>();
     constructor(...args: Any[]) {
       if (args[0] !== MADE) throw new TypeError('Illegal constructor');
       super(MADE, null);
       this._decl = args[1];
+    }
+    /** A property's values, from the block or as they were set. */
+    _reified(name: string): Any[] {
+      const text = str(this._decl.getPropertyValue(name));
+      if (text === '') return [];
+      const held = this._held.get(name);
+      if (held?.kept === text) {
+        return held.texts.map((t) => ofProperty(name, reifyValue(name, t)));
+      }
+      return reifyDeclared(name, text);
     }
     override _name(property: Any, op = 'get'): string {
       const raw = String(property);
@@ -6088,14 +6147,10 @@ export function installDom(
       return name;
     }
     override get(property: Any): Any {
-      const name = this._name(property);
-      const text = str(this._decl.getPropertyValue(name));
-      return text === '' ? undefined : reifyDeclared(name, text)[0];
+      return this._reified(this._name(property))[0];
     }
     override getAll(property: Any): Any[] {
-      const name = this._name(property, 'getAll');
-      const text = str(this._decl.getPropertyValue(name));
-      return text === '' ? [] : reifyDeclared(name, text);
+      return this._reified(this._name(property, 'getAll'));
     }
     override has(property: Any): boolean {
       const name = this._name(property, 'has');
@@ -6110,10 +6165,7 @@ export function installDom(
         names.push(this._decl.item(i));
       }
       for (const name of names) {
-        yield [
-          name,
-          reifyDeclared(name, str(this._decl.getPropertyValue(name))),
-        ];
+        yield [name, this._reified(name)];
       }
     }
     override *keys(): IterableIterator<string> {
@@ -6168,6 +6220,10 @@ export function installDom(
           const text = String(v);
           if (!text.trim()) fail('An empty value is no value.');
           return text;
+        }
+        const of = PROPERTY_OF.get(v);
+        if (of !== undefined && of !== name) {
+          fail(`The value is one of ${of}, and not of ${name}.`);
         }
         if (v instanceof CSSTransformValue && name !== 'transform') {
           fail(`The property ${name} takes no transform.`);
@@ -6239,6 +6295,16 @@ export function installDom(
       }
       const texts = this._texts('set', name, values);
       this._decl.setProperty(name, texts.join(', '));
+      this._held.delete(name);
+      // a number or a keyword, which is itself whatever the block writes
+      if (
+        values.every(
+          (v) => v instanceof CSSNumericValue || v instanceof CSSKeywordValue,
+        )
+      ) {
+        const kept = str(this._decl.getPropertyValue(name));
+        if (kept !== texts.join(', ')) this._held.set(name, { kept, texts });
+      }
     }
     append(property: Any, ...values: Any[]): void {
       const name = this._name(property, 'append');

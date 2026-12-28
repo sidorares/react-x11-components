@@ -538,7 +538,9 @@ function iterationCount(value: string): number | null {
   const v = value.trim().toLowerCase();
   if (v === 'infinite') return Infinity;
   const n = parseNumber(v);
-  return n !== null && n >= 0 ? n : null;
+  if (n === null) return null;
+  // a calculation below nought is nought (CSS Values 4, 10.12)
+  return n >= 0 ? n : v.endsWith(')') ? 0 : null;
 }
 
 function keyword(value: string, set: ReadonlySet<string>): string | null {
@@ -986,7 +988,7 @@ export function transitionLonghandsOf(
 
 /** A time as CSSOM writes it, in seconds. */
 export function secondsText(ms: number): string {
-  const r = Math.round(ms) / 1000;
+  const r = Number((ms / 1000).toFixed(6));
   return `${Object.is(r, -0) ? 0 : r}s`;
 }
 

@@ -607,7 +607,15 @@ export function shapeMarginComputed(
   ctx: UnitContext,
 ): Len | undefined {
   if (lpSpecified(value.trim(), true) === null) return undefined;
-  return lpOf(value, ctx) ?? undefined;
+  const margin = lpOf(value, ctx) ?? undefined;
+  // a percentage alone below nought, which only a calculation is, is nought
+  // as it computes (CSS Values 4, 10.12)
+  return typeof margin === 'object' &&
+    !margin.of &&
+    !margin.px &&
+    margin.pct < 0
+    ? { pct: 0 }
+    : margin;
 }
 
 /** `shape-image-threshold`: a number, or a percentage that is one. */

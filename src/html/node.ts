@@ -254,6 +254,7 @@ import {
 import type { Len } from './css/values.js';
 import {
   cssomColor,
+  computedOver,
   cssomStyle,
   px as cssomPx,
   cssomTransform,
@@ -15886,7 +15887,13 @@ export class HtmlViewNode extends Node {
     // its computed values, which Typed OM reifies: no box, so its insets,
     // sizes and margins read as they compute, a percentage as one, and an
     // `anchor()` as the length its placed style came to
-    if (computed) return cssomStyle(read, this._scale, null, true);
+    if (computed) {
+      return computedOver(
+        cssomStyle(read, this._scale, null, true),
+        read,
+        this._scale,
+      );
+    }
     const used = this._usedBox(box, own);
     if (read !== own || inCollapsingTable(box)) edgesAsRead(used, read);
     return cssomStyle(read, this._scale, used, isItem(box));
