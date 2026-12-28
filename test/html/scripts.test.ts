@@ -32315,6 +32315,54 @@ test('a CSS transition tells the page as it runs, starts, ends and is cut short,
   );
 });
 
+test('a transition past its delay is heard to start at the update after the paint that starts it, however long its value then holds', async () => {
+  // WPT's transition-behavior-events and
+  // unregistered-custom-property-transition: one stepped at its start, and
+  // one that runs discretely, has no frame of its own before its end
+  const doc = await hosted(
+    '<style>p { height: 20px; width: 100px }' +
+      '#a { width: auto; transition: width 100s -1s linear allow-discrete }' +
+      '#b { transition: height 100s step-start }' +
+      '#c { transition: --x 100s step-start allow-discrete; --x: a }' +
+      '#d { transition: --myWidth 100s step-start allow-discrete; --myWidth: a }</style>' +
+      '<p id="a">a</p><p id="b">b</p><p id="c">c</p><p id="d">d</p><p id="out"></p><script>' +
+      'var $ = function (id) { return document.getElementById(id) }, log = [];' +
+      'addEventListener("transitionstart", function (e) { log.push(e.target.id + ":" + e.propertyName) });' +
+      'var frame = function () { return new Promise(requestAnimationFrame) };' +
+      '(async function () { await frame(); await frame();' +
+      '  ["a", "b", "c", "d"].forEach(function (id) { getComputedStyle($(id)).color });' +
+      '  $("a").style.width = "50px"; $("b").style.height = "40px"; $("c").style.setProperty("--x", "unset"); $("d").style.setProperty("--myWidth", "b");' +
+      '  var ready = ["a", "b", "c", "d"].map(function (id) { return $(id).getAnimations()[0] });' +
+      '  await Promise.all(ready.map(function (a) { return a.ready })); await frame();' +
+      '  $("out").textContent = log.sort().join(" ") + " end" })();' +
+      '</script>',
+  );
+  await settled(doc, 'out', (text) => text.endsWith('end'));
+  assert.strictEqual(
+    doc.text('out'),
+    'a:width b:height c:--x d:--myWidth end',
+    doc.logs.join('\n'),
+  );
+});
+
+test("a transition's property is in lower case, and a custom property's in its own, an animation's name is no empty string, and an event's attributes are enumerable", async () => {
+  const doc = await hosted(
+    '<p id="t" style="animation-name: \'a\'; animation-name: \'\'">t</p><p id="out"></p><script>' +
+      'var t = document.getElementById("t"), s = t.style, r = [s.animationName];' +
+      's.transitionProperty = "ALL, INVALID, OPACITY, --myX"; r.push(s.transitionProperty, getComputedStyle(t).transitionProperty);' +
+      's.transition = "--myX 1s"; r.push(s.transition);' +
+      'r.push([AnimationEvent, TransitionEvent].map(function (K) { return Object.keys(K.prototype).sort().join() }).join(" "));' +
+      'document.getElementById("out").textContent = JSON.stringify(r)</script>',
+  );
+  assert.deepEqual(JSON.parse(doc.text('out')), [
+    '"a"',
+    'all, INVALID, opacity, --myX',
+    'all, INVALID, opacity, --myX',
+    '--myX 1s',
+    'animation,animationName,elapsedTime,pseudoElement,pseudoTarget animation,elapsedTime,propertyName,pseudoElement,pseudoTarget',
+  ]);
+});
+
 test('a transition and an animation cut short by taking their elements out say how far they had come, with no frame since they began', async (t) => {
   // a slow runner took one out before the document's next frame, and heard
   // of a transition cancelled at 0

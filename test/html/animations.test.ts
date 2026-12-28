@@ -7043,6 +7043,27 @@ metric(
 );
 
 metric(
+  "a frame of a drawing's animation reads the custom properties a rule sets on its element, and on what is around it",
+  async (t) => {
+    // WPT's svg-use-transform-keyframes-custom-property-override: nothing
+    // else in the drawing reads one, so its rules' were asked of nothing in it
+    const doc = await running(
+      t,
+      '<style>body { margin: 0; background: #fff } svg { --x: 0px }' +
+        '@keyframes s { from { transform: translateX(var(--x)) } to { transform: translateX(var(--x)) } }' +
+        '.a { animation: s 1s paused } #b { --x: 50px } #g { --x: 80px }</style>' +
+        '<svg width="100" height="100" viewBox="0 0 100 100" style="display: block"><defs><rect id="r" width="10" height="10" fill="#ff0000"/></defs>' +
+        '<use class="a" href="#r"/><use class="a" id="b" href="#r" y="20"/><g id="g"><use class="a" href="#r" y="40"/></g></svg>',
+      100,
+    );
+    assert.deepStrictEqual(await pixelAt(doc, 5, 5), [255, 0, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 55, 25), [255, 0, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 5, 25), [255, 255, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 85, 45), [255, 0, 0]);
+  },
+);
+
+metric(
   "a drawing's text runs a font-size between two lengths, and from the one it inherits",
   async (t) => {
     // it went from one to the other half way (WPT's use-element-animations)

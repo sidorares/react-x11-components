@@ -2406,13 +2406,17 @@ export class AnimationTimeline {
         }
       }
     }
-    for (const states of this._transitions.values()) {
-      for (const state of states.values()) {
+    for (const [el, states] of this._transitions) {
+      for (const [pseudo, state] of states) {
         for (const run of state.running.values()) {
           if (!run.pending) continue;
           beginAt(run, now);
           run.pending = false;
           any = true;
+          // past its delay already, it owes its `transitionstart` now: its
+          // next frame is as far off as its value holds, which for one
+          // stepped at its start, or run discretely, is all of its time
+          if (now < transitSpan(run)[1]) this._seenAt(el, pseudo, run, now);
         }
       }
     }

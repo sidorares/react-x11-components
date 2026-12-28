@@ -176,6 +176,8 @@ import { computedText, shapeOutsideText } from '../computed.js';
 import {
   NO_ANIMATIONS,
   NO_TRANSITIONS,
+  animationLonghand,
+  parseAnimation,
   restingFrames,
   spanAt,
   steepest as steepestOf,
@@ -15056,6 +15058,31 @@ export class Cascade {
     return out;
   }
 
+  /** Whether an animation these rules name has a frame that reads a
+   *  `var()`, which is the custom properties' of the element it runs on. */
+  private _keyframesReadVars(
+    candidates: readonly Candidate[],
+    tree: ShadowRoot | null,
+  ): boolean {
+    for (const c of candidates) {
+      for (const d of pick(c)) {
+        if (d.prop !== 'animation' && d.prop !== 'animation-name') continue;
+        if (d.vars) return true;
+        const names =
+          d.prop === 'animation'
+            ? parseAnimation(d.value)?.names
+            : animationLonghand(NO_ANIMATIONS, 'names', d.value)?.names;
+        for (const name of names ?? []) {
+          const frames = name && this.keyframes(name, tree)?.frames;
+          if (frames && frames.some((f) => readsVars(f.declarations))) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   /** The rules of geometry alone, filed (`_geometryQueue`). */
   private get _geometry(): RuleIndex {
     let index = this._geometryIndex;
@@ -15645,6 +15672,17 @@ export class Cascade {
       }
       return style.custom;
     };
+    /** `customOf` with what its rules set, of an element and of what is
+     *  around it in the drawing. */
+    const ruledCustom = (el: Element): CustomProps | null => {
+      if (el === root) return style.custom;
+      const parent =
+        el.parent && isTag(el.parent)
+          ? ruledCustom(el.parent as Element)
+          : style.custom;
+      const set = this._ruleCustoms(el, false);
+      return set ? customProperties(set, parent) : parent;
+    };
     // the ids its elements name by a `url(#…)`, some of which may be of
     // elements outside it
     let refs: string[] | null = null;
@@ -15669,8 +15707,17 @@ export class Cascade {
         }
       }
       urlIds(el.name, el.attribs, refer);
-      const own =
-        candidates && resolve(candidates, el === root, customOf(el), el);
+      // the rules' are asked of nothing in a drawing that reads none, but its
+      // animations' frames may (`keyframesReadVars`)
+      const custom =
+        !ruleCustoms &&
+        candidates &&
+        el !== root &&
+        this._customQueue.length > 0 &&
+        this._keyframesReadVars(candidates, tree.root)
+          ? ruledCustom(el)
+          : customOf(el);
+      const own = candidates && resolve(candidates, el === root, custom, el);
       if (!own) return;
       urlIds('', own, refer);
       put(el, own);
