@@ -759,9 +759,11 @@ export interface HtmlScripts {
   crossOriginIsolation?: 'concrete';
   /**
    * Whether a page's scripts may draw what a `<canvas content="drawable">`
-   * holds into it (HTML in canvas). Not finished, and off: a page finds none
-   * of it.
-   * @internal
+   * holds into it (HTML in canvas: `drawElementImage`, the canvas's `paint`
+   * event). Default: true. A picture so drawn is the page's to read, and
+   * holds nothing its scripts could not: no image of another origin, no
+   * visited link's colour, none of the palette's. `false` leaves all of it
+   * out, and a page finds none of it.
    */
   htmlInCanvas?: boolean;
   /**
@@ -1245,7 +1247,7 @@ export function useScriptedHtml(
     language: config.language ?? runtimeLanguage(),
     globalPrivacyControl: config.globalPrivacyControl === true,
     crossOriginIsolation: config.crossOriginIsolation,
-    htmlInCanvas: config.htmlInCanvas === true,
+    htmlInCanvas: config.htmlInCanvas !== false,
     get charset() {
       return latest.current.props.charset;
     },
@@ -1707,7 +1709,7 @@ export function useScriptedHtml(
     earlyHints: config.earlyHints ?? props.earlyHints,
     ...(refused && { source: '' }),
     _sandbox: sandbox,
-    _canvasContent: config.htmlInCanvas === true,
+    _canvasContent: config.htmlInCanvas !== false,
     scripting: scripts.scripting,
     onResource,
     onDocument,

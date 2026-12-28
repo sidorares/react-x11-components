@@ -317,19 +317,26 @@ scripted(
 );
 
 scripted(
-  'a page finds nothing of it while it is off, which it is',
+  'a page finds nothing of it where an application turns it off, and all of it where it says nothing',
   async () => {
-    const { out } = await ran(
-      '<!doctype html><canvas id="c" width="20" height="20" content="drawable"><div id="d" drawable>x</div></canvas>' +
-        `<p id="out"></p><script>${PIXEL}` +
-        'var c = $("c"), g = c.getContext("2d");' +
-        'say(["drawElementImage" in g, "requestPaint" in c, "getElementImageDefaultSize" in c, "onpaint" in c, "content" in c,' +
-        '  "drawable" in $("d"), typeof CanvasPaintEvent, $("d").getBoundingClientRect().width]);' +
-        '</script>',
-      undefined,
-      { scripts: true },
-    );
-    assert.strictEqual(out, 'false false false false false false undefined 0');
+    for (const on of [undefined, false]) {
+      const { out } = await ran(
+        '<!doctype html><canvas id="c" width="20" height="20" content="drawable"><div id="d" drawable>x</div></canvas>' +
+          `<p id="out"></p><script>${PIXEL}` +
+          'var c = $("c"), g = c.getContext("2d");' +
+          'say(["drawElementImage" in g, "requestPaint" in c, "getElementImageDefaultSize" in c, "onpaint" in c, "content" in c,' +
+          '  "drawable" in $("d"), typeof CanvasPaintEvent, $("d").getBoundingClientRect().width]);' +
+          '</script>',
+        undefined,
+        { scripts: { htmlInCanvas: on } },
+      );
+      assert.strictEqual(
+        out,
+        on === false
+          ? 'false false false false false false undefined 0'
+          : 'true true true true true true function 20',
+      );
+    }
   },
 );
 

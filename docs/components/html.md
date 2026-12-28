@@ -6953,6 +6953,45 @@ Its container queries and container units read its containers as the view
 that draws it laid them out, and one on an axis no container has is the
 frame's viewport's.
 
+## HTML drawn into a canvas
+
+Where scripts run, a page may draw the elements a canvas holds into it (WICG's
+HTML in canvas, which Chrome has):
+
+```html
+<canvas id="c" width="400" height="300" content="drawable">
+  <div id="card" drawable><h2>Hello</h2></div>
+</canvas>
+<script>
+  c.onpaint = () => c.getContext('2d').drawElementImage(card, 0, 0);
+</script>
+```
+
+- **`content="drawable"`** lays out what the canvas holds, in its content box, and shows none of it.
+- **`drawable`** on an element in it lets a script draw that element. One inside another is left out of the other's picture.
+- **`drawElementImage(element, x, y)`** on a 2d context draws it at its own size, or at a size given, or a part of it, cut to its border box.
+- **The canvas's `paint` event** comes when an element in it draws otherwise, with the elements in `changedElements`, or after `requestPaint()`. Before the first one there is no picture, and `drawElementImage` throws an `InvalidStateError`.
+- **`getElementImageDefaultSize(element)`** is the size it is drawn at where none is given.
+
+A page can read the pixels back, so **a picture holds nothing its scripts could
+not read already**: no image, frame or video of another origin, no visited
+link's colour, no text a `#:~:text=` named, and a browser's fixed system colours
+where the document around it has the palette's.
+An image whose response the host says nothing of is left out where its address
+is of another origin.
+
+`scripts={{ htmlInCanvas: false }}` leaves all of it out, and a page that looks
+for `drawElementImage` finds none.
+
+On macOS the event comes in the frame of the change, and a frame later where a
+filter is a `url()`.
+On X11 a surface's pixels are a round trip away, so it comes a frame late or two.
+
+Not here yet: form controls, frames, videos and an element's own
+`backdrop-filter` in a picture; `updateElementGeometry`, pressing what was drawn;
+`ElementImage`, and drawing in a worker, WebGL or WebGPU.
+`docs/prd-html-in-canvas.md` has the design.
+
 ## A page's canvas on the native context
 
 On the Cocoa backend, with a react-x11 whose context has `readPixels`

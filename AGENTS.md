@@ -14493,7 +14493,7 @@ way (`canvasPictures`' `reading`), so **anything new a picture waits for joins
 the filter store tells nobody of pixels that came the same. It waits for a
 document that changed twice meanwhile, and no longer, or what moves at every
 frame would never be told. It is
-off (`_canvasContent`) until a page has all of it.
+on wherever scripts run, `HtmlScripts.htmlInCanvas: false` aside.
 
 **`:visited` is painted, and nothing a page can read knows of it**
 (`css/visited.ts`, Selectors 4, 8.2), as every browser keeps a reader's
