@@ -339,5 +339,8 @@ test('a video’s first frame is the document’s first contentful paint, its si
          v.oncanplay = function () { frames(4, function () { out([before, names()]); }); };
          v.src = 'clip.mp4'; }); };</script>`,
   );
-  assert.deepEqual(named, ['first-paint', 'first-paint,first-contentful-paint']);
+  assert.deepEqual(named, [
+    'first-paint',
+    'first-paint,first-contentful-paint',
+  ]);
 });
