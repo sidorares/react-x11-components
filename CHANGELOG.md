@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.86.0](https://github.com/sidorares/react-x11-components/compare/v0.85.0...v0.86.0) (2026-12-28)
+
+
+### Features
+
+* **html:** a frame's page runs its scripts as its parser meets them, before the end of it is here ([#4722](https://github.com/sidorares/react-x11-components/issues/4722)) ([b0159c2](https://github.com/sidorares/react-x11-components/commit/b0159c2cb8e186478fdb609430610c7862622f57))
+* **html:** a page's scripts draw the elements a canvas holds, where scripts run ([#4723](https://github.com/sidorares/react-x11-components/issues/4723)) ([b9f3d3c](https://github.com/sidorares/react-x11-components/commit/b9f3d3c7ea7fe051423575935e4fe3d14da73a81))
+* **html:** AV1 in WebCodecs, over a second optional build of libav.js ([#4716](https://github.com/sidorares/react-x11-components/issues/4716)) ([6132b6c](https://github.com/sidorares/react-x11-components/commit/6132b6c64b49bbb9c1370d7c77eb084ee3707867))
+* **html:** the selection is lit translucent, in the page's colour scheme ([#4729](https://github.com/sidorares/react-x11-components/issues/4729)) ([1b45687](https://github.com/sidorares/react-x11-components/commit/1b45687fa4962e15d0105a4a3078c789e05185c6))
+
+
+### Bug Fixes
+
+* **html:** a canvas drawn on a surface no longer sticks on an early frame ([#4728](https://github.com/sidorares/react-x11-components/issues/4728)) ([9c0628a](https://github.com/sidorares/react-x11-components/commit/9c0628ab704d4e94274ff7faf58e67ed34bedab9))
+* **html:** a document that comes to a frame the page draws is mounted once, with no hidden view beside it ([9402cc2](https://github.com/sidorares/react-x11-components/commit/9402cc2d8375b7536b8d6d2634a74165c9ba4977))
+* **html:** a font that runs programs shapes faster, with ntk 8.33.3 ([#4727](https://github.com/sidorares/react-x11-components/issues/4727)) ([f469816](https://github.com/sidorares/react-x11-components/commit/f4698165771cd045edec825995437bf3ffa37238))
+* **html:** a frame with no view yet is another origin's by where its load goes ([9402cc2](https://github.com/sidorares/react-x11-components/commit/9402cc2d8375b7536b8d6d2634a74165c9ba4977))
+* **html:** a frame's document is mounted once, and a frame with no view yet is told by where its load goes ([#4717](https://github.com/sidorares/react-x11-components/issues/4717)) ([9402cc2](https://github.com/sidorares/react-x11-components/commit/9402cc2d8375b7536b8d6d2634a74165c9ba4977))
+* **html:** a long paragraph keeps its font's rules on a Mac, with react-x11 3.18.1 ([#4730](https://github.com/sidorares/react-x11-components/issues/4730)) ([13a2352](https://github.com/sidorares/react-x11-components/commit/13a23521e0fc9b7dcb112e5755463dfe9e20ede0))
+* **html:** a script the parser ends in an element moved to another document meanwhile runs nowhere, moved back or not ([b0159c2](https://github.com/sidorares/react-x11-components/commit/b0159c2cb8e186478fdb609430610c7862622f57))
+* **html:** a script whose address is white space alone hears an error ([7795cb6](https://github.com/sidorares/react-x11-components/commit/7795cb6194c8a72a004031d2385ebb9755127a9c))
+* **html:** a srcdoc document another window's code opens is at the address of the code that opened it ([7795cb6](https://github.com/sidorares/react-x11-components/commit/7795cb6194c8a72a004031d2385ebb9755127a9c))
+* **html:** a srcdoc document keeps the base it was made with, and rejections are told in their turn ([#4725](https://github.com/sidorares/react-x11-components/issues/4725)) ([7795cb6](https://github.com/sidorares/react-x11-components/commit/7795cb6194c8a72a004031d2385ebb9755127a9c))
+* **html:** a srcdoc document keeps the base URL the document around it had as it was made ([7795cb6](https://github.com/sidorares/react-x11-components/commit/7795cb6194c8a72a004031d2385ebb9755127a9c))
+* **html:** a srcdoc document takes its own address in replaceState ([f67a6be](https://github.com/sidorares/react-x11-components/commit/f67a6be7b0f3f56132adadf7dfa974d58d33434c))
+* **html:** a string handed to a frame's window's timer runs with that window's names ([f67a6be](https://github.com/sidorares/react-x11-components/commit/f67a6be7b0f3f56132adadf7dfa974d58d33434c))
+* **html:** a toggle's transitions below the fold end, and a radio takes a press anywhere in its box ([#4718](https://github.com/sidorares/react-x11-components/issues/4718)) ([3775ffe](https://github.com/sidorares/react-x11-components/commit/3775ffe89955ce68b516c66572d4b2247471d511))
+* **html:** a view transition is not skipped where its update changes how tall the document is ([#4714](https://github.com/sidorares/react-x11-components/issues/4714)) ([2c60d1e](https://github.com/sidorares/react-x11-components/commit/2c60d1e5f0159231f7aa66b9d979b5ea7d6075b1))
+* **html:** a window's about:blank has the base of the document whose code opened it or sent it there ([f67a6be](https://github.com/sidorares/react-x11-components/commit/f67a6be7b0f3f56132adadf7dfa974d58d33434c))
+* **html:** an interface's members are enumerable, and check what they are called on and how many arguments they have ([f67a6be](https://github.com/sidorares/react-x11-components/commit/f67a6be7b0f3f56132adadf7dfa974d58d33434c))
+* **html:** each unhandled rejection is told after what its own task queued before it ([7795cb6](https://github.com/sidorares/react-x11-components/commit/7795cb6194c8a72a004031d2385ebb9755127a9c))
+* **html:** interfaces' members are Web IDL's, and about:blank and about:srcdoc documents have the base and address of what made them ([#4711](https://github.com/sidorares/react-x11-components/issues/4711)) ([f67a6be](https://github.com/sidorares/react-x11-components/commit/f67a6be7b0f3f56132adadf7dfa974d58d33434c))
+* **html:** scrolling a line padded with spaces no longer takes seconds, and appkit 0.41.1 ([#4726](https://github.com/sidorares/react-x11-components/issues/4726)) ([9faf620](https://github.com/sidorares/react-x11-components/commit/9faf620b08e53a17c440c727a82af327d7a02e00))
+* **html:** text shaping faults fixed in ntk 8.33.2 ([#4719](https://github.com/sidorares/react-x11-components/issues/4719)) ([c7022bb](https://github.com/sidorares/react-x11-components/commit/c7022bb43c9a69f852179668427827e090cf7608))
+* **html:** what the error handler of a script with an unparseable address writes opens the document again ([f67a6be](https://github.com/sidorares/react-x11-components/commit/f67a6be7b0f3f56132adadf7dfa974d58d33434c))
+
 ## [0.85.0](https://github.com/sidorares/react-x11-components/compare/v0.84.0...v0.85.0) (2026-12-28)
 
 
