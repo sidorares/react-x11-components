@@ -2732,7 +2732,9 @@ function controlPosition(rect: ControlRect): Style['position'] {
   }
   const position = {
     name: FOLLOWS_CONTROL,
-    element: rect.held ? rect.element : (follow?.element ?? rect.element),
+    element: heldWeakly(
+      rect.held ? rect.element : (follow?.element ?? rect.element),
+    ),
     follows: !!follow && !rect.held,
     x: follow?.x ?? 0,
     y: follow?.y ?? 0,
@@ -2746,6 +2748,24 @@ function controlPosition(rect: ControlRect): Style['position'] {
   });
   return position;
 }
+
+/**
+ * An element as a position core is handed holds it: weakly. In development
+ * core keeps each `position` value its layout took, up to 256 of them for as
+ * long as the process runs, so one that held its element held the element's
+ * document, and the realm of a frame it was in: a page that went through
+ * frames with form controls in them ran its tab out of memory. One to an
+ * element, so that two positions of the same values are the same to core.
+ * react-x11#1153 has core keep no object, and this holds it off for the
+ * cores before that one.
+ */
+function heldWeakly(element: Element): WeakRef<Element> {
+  let ref = WEAK_ELEMENTS.get(element);
+  if (!ref) WEAK_ELEMENTS.set(element, (ref = new WeakRef(element)));
+  return ref;
+}
+
+const WEAK_ELEMENTS = new WeakMap<Element, WeakRef<Element>>();
 
 const CONTROL_POSITIONS = new WeakMap<
   Element,
@@ -2811,7 +2831,7 @@ function followPosition(
   if (kept && kept.x === follow.x && kept.y === follow.y) return kept.position;
   const position = {
     name: FOLLOWS_CONTROL,
-    element: follow.element,
+    element: heldWeakly(follow.element),
     follows: true,
     x: follow.x,
     y: follow.y,
@@ -2857,7 +2877,7 @@ function heldPosition(element: Element, drawn: boolean): Style['position'] {
   if (!position) {
     position = {
       name: HELD_AT_VIEWPORT,
-      element,
+      element: heldWeakly(element),
       drawn,
     } as unknown as Style['position'];
     HELD_POSITIONS.set(element, position);

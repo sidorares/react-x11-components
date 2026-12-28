@@ -1869,7 +1869,10 @@ test('the frames a page takes out are collected at the next collection, whatever
       'next();' +
       '</script>',
     {
+      // with a form control, whose widget's position core keeps in
+      // development
       'c.html':
+        '<input type="checkbox">' +
         '<script>var kept = 1; setTimeout(function () {}, 1e6);</script>',
       'm.html': '<script type="module">window.kept = 1;</script>',
       // a worklet's scope, a context with a callback of its own, whose

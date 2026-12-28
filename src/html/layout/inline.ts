@@ -138,7 +138,6 @@ import { endsShort, prettyBreaks, shortLine, spacedWords } from './pretty.js';
 import {
   CJK_HYPHENS,
   DICTIONARY_LETTERS,
-  quotedEastAsian,
   LOOSE_CJK,
   SMALL_KANA,
   breakOpportunities,
@@ -980,8 +979,10 @@ const SPACE_BREAKS = new WeakMap<TextLayoutLike, boolean>();
  * Whether a layout's text breaks only at its spaces: letters and digits of
  * the Latin, Greek and Cyrillic scripts, and the punctuation that UAX #14
  * never breaks after between two letters — no hyphen, slash, `!`, `?`,
- * `|`, `}`, `$`, `%`, soft hyphen or ellipsis, and nothing of a script that breaks
- * between its letters or by dictionary. Where it does, its widest word
+ * `|`, `}`, soft hyphen or ellipsis, and nothing of a script that breaks
+ * between its letters or by dictionary. Two marks side by side may part,
+ * `)` and `(` or `%` and `(`, so a text with two is asked of the breaker.
+ * Where it does, its widest word
  * (`widestWord`) is exactly its min-content width.
  */
 export function spaceBreaksOnly(layout: TextLayoutLike): boolean {
@@ -990,8 +991,10 @@ export function spaceBreaksOnly(layout: TextLayoutLike): boolean {
   const held = LAYOUT_RUNS.get(layout);
   only = !!held && (held.length === 0 || typeof held[0] !== 'number');
   if (only) {
+    let all = '';
     outer: for (const run of held as TextRun[]) {
       const text = run.text;
+      all += text;
       for (let i = 0; i < text.length; i += 1) {
         if (!breaksOnlyAtSpace(text.charCodeAt(i))) {
           only = false;
@@ -999,15 +1002,29 @@ export function spaceBreaksOnly(layout: TextLayoutLike): boolean {
         }
       }
     }
+    if (only && MARKS_TOGETHER.test(all)) only = !breaksInAWord(all);
   }
   SPACE_BREAKS.set(layout, only);
   return only;
 }
 
+/** Two characters side by side that are no letter, numeral or space. */
+const MARKS_TOGETHER = /[^\s\p{L}\p{N}\p{M}]\p{M}*[^\s\p{L}\p{N}\p{M}]/u;
+
+/** Whether UAX #14 breaks a text anywhere but after white space. */
+function breaksInAWord(text: string): boolean {
+  const breaker = new LineBreaker(text);
+  for (let bk = breaker.nextBreak(); bk; bk = breaker.nextBreak()) {
+    if (bk.position < text.length && !/\s/.test(text[bk.position - 1])) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function breaksOnlyAtSpace(c: number): boolean {
   if (c < 0x80) {
-    // `-` `/` `!` `?` `|` `}`: a break may follow each; `$` `%` `+` `\`: one
-    // may fall between each and a bracket
+    // `-` `/` `!` `?` `|` `}`: a break may follow each
     return (
       c >= 0x20 &&
       c !== 0x2d &&
@@ -1016,20 +1033,16 @@ function breaksOnlyAtSpace(c: number): boolean {
       c !== 0x3f &&
       c !== 0x7c &&
       c !== 0x7d &&
-      c !== 0x24 &&
-      c !== 0x25 &&
-      c !== 0x2b &&
-      c !== 0x5c &&
       c !== 0x7f
     );
   }
   // Latin-1 but the soft hyphen and the acute accent, which a break may
-  // precede, the currency signs, `°` and `±`, as `$`, and the middle dot;
-  // Latin Extended, the combining marks, Greek and Cyrillic
+  // precede, as it may two of the tone letters; Latin Extended, the
+  // combining marks, Greek and Cyrillic
   if (c >= 0xa0 && c < 0x530) {
-    if (c >= 0xa2 && c <= 0xa5) return false;
-    if (c === 0xb0 || c === 0xb1 || c === 0xb7 || c === 0x387) return false;
-    return c !== 0xad && c !== 0xb4 && c !== 0x2c8;
+    return (
+      c !== 0xad && c !== 0xb4 && c !== 0x2c8 && c !== 0x2cc && c !== 0x2df
+    );
   }
   // the curly quotes, and the line separator `text-wrap: pretty` makes of
   // a space
@@ -4419,8 +4432,7 @@ function breaksOwnWay(items: readonly Item[]): boolean {
       style.wordBreak === 'keep-all' ||
       style.lineBreak === 'loose' ||
       (style.lineBreak !== 'strict' && SMALL_KANA.test(item.run.text)) ||
-      DICTIONARY_LETTERS.test(item.run.text) ||
-      quotedEastAsian(item.run.text)
+      DICTIONARY_LETTERS.test(item.run.text)
     ) {
       return true;
     }
@@ -4579,7 +4591,6 @@ function layoutOwnBreaks(
     ) &&
     // a dictionary's words, which the engine finds none of
     !DICTIONARY_LETTERS.test(text) &&
-    !quotedEastAsian(text) &&
     !kanaMovesALine(fonts.layout(runs, base, options), breaks, width, text)
   ) {
     return null;

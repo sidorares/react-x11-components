@@ -1465,6 +1465,12 @@ function placeAtViewport(
   return { x: origin.x - context.laidOut.x, y: origin.y - context.laidOut.y };
 }
 
+/** The element a registered position is for, which its value holds weakly
+ *  (`heldWeakly` in `widgets.ts`): there while its widget is mounted. */
+function positionElement(context: PositionContext): Element | undefined {
+  return (context.options.element as WeakRef<Element>).deref();
+}
+
 /**
  * How far to move a box in the `HELD_AT_VIEWPORT` position from where
  * layout put it: as far as the sticky boxes the viewport keeps hold the
@@ -1476,7 +1482,9 @@ function placeHeld(
   node: Node,
   context: PositionContext,
 ): { x: number; y: number } | null {
-  const { element, drawn } = context.options;
+  const { drawn } = context.options;
+  const element = positionElement(context);
+  if (!element) return null;
   return viewAround(node)?.heldShiftOf(element, node, drawn) ?? null;
 }
 
@@ -1491,9 +1499,10 @@ function placeFollowing(
   node: Node,
   context: PositionContext,
 ): { x: number; y: number } | null {
-  const { element, follows, x, y, atViewport, held } = context.options;
+  const { follows, x, y, atViewport, held } = context.options;
+  const element = positionElement(context);
   const view = viewAround(node);
-  if (!view) return null;
+  if (!view || !element) return null;
   if (held) return view.heldShiftOf(element, node, false);
   let dx = 0;
   let dy = 0;
@@ -17176,6 +17185,22 @@ export class HtmlViewNode extends Node {
   elementAtPoint(x: number, y: number, on = 0): Element | null {
     this._prepare(this._width);
     return this._drawnAt(x, y, this._scrolledOrigin(), on);
+  }
+
+  /** What a logical window point is on here, and where that point is in the
+   *  document, as an event told of it says it (`documentPoint`): for a
+   *  finger that came from another of the page's documents. */
+  atWindow(
+    x: number,
+    y: number,
+  ): { element: Element | null; x: number; y: number } | null {
+    const rect = this.getClientRects()[0];
+    if (!rect) return null;
+    return {
+      element: this.elementAtPoint(x, y),
+      x: x - rect.x,
+      y: y - rect.y,
+    };
   }
 
   /**
