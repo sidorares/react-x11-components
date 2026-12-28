@@ -486,3 +486,102 @@ scripted(
     assert.strictEqual(out, '5');
   },
 );
+
+scripted(
+  'an image is judged by the way it came: one a redirect took through another origin is in no picture, and one another origin let in by CORS is',
+  async () => {
+    const names = ['own', 'landed', 'through', 'refused', 'cors'];
+    const { out } = await ran(
+      '<!doctype html><style>[drawable]{width:10px;height:10px;background:#0f0}img{display:block}</style>' +
+        '<canvas id="c" width="50" height="10" content="drawable">' +
+        names
+          .map(
+            (n) =>
+              `<div id="${n}" drawable><img src="https://${n === 'cors' || n === 'refused' ? 'other' : 'page'}.test/${n}.png"${n === 'cors' ? ' crossorigin' : ''} width="10" height="10"></div>`,
+          )
+          .join('') +
+        `</canvas><p id="out"></p><script>${PIXEL}` +
+        `onload = function () { var c = $("c"), g = c.getContext("2d"), n = ${JSON.stringify(names)};` +
+        '  c.addEventListener("paint", function () { say(n.map(function (id, i) { g.drawElementImage($(id), 10 * i, 0); return at(g, 10 * i + 5, 5) })) }, { once: true }); c.requestPaint() };' +
+        '</script>',
+      (r) => {
+        if (r.kind !== 'image') return null;
+        const name = /(\w+)\.png$/.exec(r.url)![1];
+        return {
+          kind: 'image',
+          url: name === 'landed' ? 'https://other.test/landed.png' : r.url,
+          bytes: square([0, 0, 255]),
+          ...(name === 'through' && {
+            redirects: [r.url, 'https://other.test/on'],
+          }),
+          ...(name === 'cors' && {
+            headers: [['access-control-allow-origin', '*']] as [
+              string,
+              string,
+            ][],
+          }),
+        } as ResourceResult;
+      },
+    );
+    assert.deepStrictEqual(
+      Object.fromEntries(out.split(' ').map((said, i) => [names[i], said])),
+      {
+        own: '0,0,255,255',
+        landed: '0,255,0,255',
+        through: '0,255,0,255',
+        refused: '0,255,0,255',
+        cors: '0,0,255,255',
+      },
+    );
+  },
+);
+
+scripted(
+  'no paint event tells a page that an image of another origin came or changed, and one does of its own',
+  async () => {
+    // each image is held until the page asks for it to come
+    const held = new Map<string, () => void>();
+    const { out } = await ran(
+      '<!doctype html><style>div{width:10px;height:10px;background:#0f0}</style>' +
+        '<canvas id="c" width="20" height="10" content="drawable"><div id="d" drawable></div></canvas>' +
+        `<p id="out"></p><script>${PIXEL}` +
+        'var c = $("c"), told = 0, r = []; c.onpaint = function () { told += 1 };' +
+        'var frames = function (n) { return new Promise(function (ok) { var go = function () { n -= 1; if (n < 0) ok(); else requestAnimationFrame(go) }; go() }) };' +
+        'var come = function (url) { return new Promise(function (ok) { var i = new Image(); i.onload = ok; i.src = url }) };' +
+        '(async function () { while (!told) await frames(1); await frames(5);' +
+        '  var urls = ["https://other.test/a.png", "https://other.test/b.png", "https://page.test/a.png"];' +
+        '  for (var k = 0; k < 3; k += 1) { $("d").style.backgroundImage = "url(" + urls[k] + ")"; await frames(3); told = 0;' +
+        '    fetch("https://page.test/go"); await come(urls[k]); if (k === 2) while (!told) await frames(1); await frames(8); r.push(told) }' +
+        '  say(r) })();' +
+        '</script>',
+      ((r: ResourceRequest) =>
+        r.kind !== 'image'
+          ? null
+          : new Promise<ResourceResult>((give) => {
+              held.set(r.url, () =>
+                give({
+                  kind: 'image',
+                  url: r.url,
+                  bytes: square([0, 0, 255]),
+                } as ResourceResult),
+              );
+            })) as never,
+      {
+        scripts: {
+          htmlInCanvas: true,
+          fetch: async () => {
+            for (const give of held.values()) give();
+            held.clear();
+            return {
+              url: 'https://page.test/go',
+              status: 200,
+              headers: {},
+              body: '',
+            };
+          },
+        },
+      },
+    );
+    assert.strictEqual(out, '0 0 1');
+  },
+);
