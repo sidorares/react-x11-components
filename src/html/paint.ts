@@ -2087,6 +2087,8 @@ export function paintCapture(
   tree: BoxTree,
   box: Box,
   options: PaintOptions,
+  /** Whether its own transform is in it, as in a picture for a canvas. */
+  through = false,
 ): void {
   if (!canFill(ctx)) return;
   framed.any = tree.vertical;
@@ -2117,7 +2119,8 @@ export function paintCapture(
   const outer = bars;
   bars = null;
   try {
-    paintBox(ctx, box, painted);
+    if (through) paintPositioned(ctx, box, painted);
+    else paintBox(ctx, box, painted);
     // an inline box broken around blocks is all its pieces and the blocks
     // that broke it, which stand beside its first piece in the tree
     // (`breakAround`): a capture of it is of all of them, in the order

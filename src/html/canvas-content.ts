@@ -64,7 +64,8 @@ const READING = {
   framePicture: 'none',
   transitionImage: 'none',
   held: 'none',
-  captured: 'none',
+  // the elements in it a script may draw, which have pictures of their own
+  captured: 'guarded',
   // a video's player and the like, over the document and not in it
   mounted: 'none',
   // surfaces kept by box for the window's paint

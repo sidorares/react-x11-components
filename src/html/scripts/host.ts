@@ -1762,6 +1762,7 @@ export interface HandleInternals {
     reading: boolean;
     waiting: boolean;
     moved: boolean;
+    first: boolean;
   } | null;
   /** Whether a change waits to be laid out, asked with nothing moved,
    *  where `geometryKey` would make the key new (`renderingMoved`). */
@@ -16010,8 +16011,11 @@ export class DomHost {
         view.snapshotCanvases?.();
         // where newer pictures are on their way, a round trip off, the page
         // is not told of older ones, which it would draw as the newest: but
-        // for twice running, or what moves at every frame would never come
-        if (view.canvasPictures?.()?.reading && this._canvasHeld < 2) {
+        // for twice running, or what moves at every frame would never come.
+        // And of none before each element has had one, or the page is told
+        // to draw what has nothing to be drawn
+        const now = view.canvasPictures?.();
+        if (now?.reading && (now.first || this._canvasHeld < 2)) {
           this._canvasHeld += 1;
           return '+[]';
         }

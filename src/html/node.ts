@@ -31416,6 +31416,7 @@ export class HtmlViewNode extends Node {
     if (key === this._elementPicturesOf) return;
     this._elementPicturesOf = key;
     const shown = new Set<Element>();
+    const due: [Box, Box][] = [];
     for (const canvas of tree.embedded) {
       const area = canvas.children.find((b) => CANVAS_AREAS.has(b));
       if (!area || !canvas.el) continue;
@@ -31433,13 +31434,21 @@ export class HtmlViewNode extends Node {
             isDrawable(el)
           ) {
             shown.add(el);
-            this._pictureFor(tree, canvas, child);
+            due.push([canvas, child]);
           }
           walk(child);
         }
       };
       walk(area);
     }
+    // one in another's content is in its own picture, and not in the other's
+    const drawn = new Set(due.map(([, box]) => box));
+    for (const [canvas, box] of due) {
+      drawn.delete(box);
+      this._pictureFor(tree, canvas, box, drawn);
+      drawn.add(box);
+    }
+    this._elementsDrawable = due.map(([, box]) => box.el!);
     for (const el of [...this._elementPictures.keys()]) {
       if (shown.has(el)) continue;
       this._elementPictures.delete(el);
@@ -31468,6 +31477,7 @@ export class HtmlViewNode extends Node {
     reading: boolean;
     waiting: boolean;
     moved: boolean;
+    first: boolean;
   } | null {
     const some =
       this._elementPictures.size > 0 ||
@@ -31480,12 +31490,17 @@ export class HtmlViewNode extends Node {
     return {
       reading: this._canvasReads.size > 0 || !!this._pictureFilters?.busy,
       waiting: this._elementPicturesNew.size > 0,
+      first: this._elementsDrawable.some(
+        (el) => !this._elementPictures.has(el),
+      ),
       moved:
         this._stale !== Stale.Nothing ||
         this._picturesKey() !== this._elementPicturesOf,
     };
   }
 
+  /** The elements a script may draw, as the last look found them. */
+  private _elementsDrawable: Element[] = [];
   /** Moved by every claim for a repaint but a canvas's own, and by what
    *  changes a picture and claims nothing a window shows. */
   private _pictureClaims = 0;
@@ -31510,9 +31525,17 @@ export class HtmlViewNode extends Node {
    *  back: apart from the window's, whose reads are of other paints. */
   private _pictureFilters: FilterStore | null = null;
 
-  private _pictureFor(tree: BoxTree, canvas: Box, box: Box): void {
+  private _pictureFor(
+    tree: BoxTree,
+    canvas: Box,
+    box: Box,
+    captured: ReadonlySet<Box>,
+  ): void {
     const el = box.el!;
-    const own = this._borderRect(box);
+    // from where it would be with no transform, which is in what it draws
+    const at = this._borderRect(box);
+    const [tx, ty] = box.kind === 'inline' ? [0, 0] : translationOf(box);
+    const own = { ...at, x: at.x - tx, y: at.y - ty };
     const inline = box.kind === 'inline';
     const x0 = Math.floor(inline ? own.x : Math.min(box.boundsX, own.x));
     const y0 = Math.floor(inline ? own.y : Math.min(box.boundsY, own.y));
@@ -31576,7 +31599,13 @@ export class HtmlViewNode extends Node {
       | null
       | undefined;
     if (!surface || !ctx) return;
-    paintCapture(ctx, tree, box, this._readableFor(-x0, -y0, w, height));
+    paintCapture(
+      ctx,
+      tree,
+      box,
+      { ...this._readableFor(-x0, -y0, w, height), captured },
+      true,
+    );
     // a filter of it is run over pixels on their way: it is painted again
     // once they are here, and what it draws without them is no picture
     if (this._pictureFilters?.busy) {
@@ -31643,6 +31672,7 @@ export class HtmlViewNode extends Node {
     const litReplaced = this._litReplaced(selectionColor);
     this._replacedLit = lit;
     return readableOptions(options, {
+      captured: undefined,
       selectionColor,
       litReplaced,
       // one a page may not read masks nothing, as one that never came

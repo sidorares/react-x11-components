@@ -398,3 +398,29 @@ scripted(
     ]);
   },
 );
+
+scripted(
+  'a drawn element has its own transform, cut to its border box, and not the drawable elements in it, which are drawn themselves',
+  async () => {
+    const { out } = await ran(
+      '<!doctype html><style>[drawable]{width:20px;height:20px;background:#0f0}#t{transform:translateX(10px)}#in{width:10px;height:10px;background:#f00}span{background:#00f}</style>' +
+        '<canvas id="c" width="100" height="100" content="drawable"><div id="t" drawable></div><div id="p" drawable><div id="in" drawable></div></div></canvas>' +
+        `<p id="out"></p><script>${PIXEL}` +
+        'var c = $("c"), g = c.getContext("2d"); c.onpaint = function (e) { c.onpaint = null;' +
+        '  g.drawElementImage($("t"), 0, 0); g.drawElementImage($("t"), 10, 0, 20, 20, 0, 40);' +
+        '  g.drawElementImage($("p"), 40, 0); g.drawElementImage($("in"), 70, 0);' +
+        '  say([e.changedElements.length, at(g, 5, 5), at(g, 15, 5), at(g, 25, 5), at(g, 5, 45), at(g, 15, 45), at(g, 45, 5), at(g, 75, 5)]) }; c.requestPaint();' +
+        '</script>',
+    );
+    assert.deepStrictEqual(out.split(' '), [
+      '3',
+      '0,0,0,0',
+      '0,255,0,255',
+      '0,0,0,0',
+      '0,255,0,255',
+      '0,255,0,255',
+      '0,255,0,255',
+      '255,0,0,255',
+    ]);
+  },
+);
