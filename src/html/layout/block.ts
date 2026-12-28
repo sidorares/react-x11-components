@@ -11,6 +11,7 @@
 // inline pass ask "how wide is the line at this y" without knowing whose
 // formatting context it is inside.
 import type { AnyNode, Document, Element } from 'domhandler';
+import { initialLetterOf, initialLetters } from '../css/initial-letter.js';
 import {
   BASE_SELECTS,
   implicitAnchorOf,
@@ -224,6 +225,7 @@ import {
   TEXT_SHIFTS,
   columned,
   containmentApplies,
+  CLAMPED,
   isBlank,
   unclampBox,
 } from './boxes.js';
@@ -236,6 +238,7 @@ import type {
   Intrinsic,
   InlineDecoration,
   LineBox,
+  TextLayoutLike,
   MarginStrut,
   Marker,
 } from './boxes.js';
@@ -248,6 +251,7 @@ import {
   CUT_LINES,
   caretX,
   blockIndent,
+  LETTER_INDENTED,
   blockIndents,
   cutByEngine,
   emptyLinePoint,
@@ -4227,10 +4231,15 @@ function layoutInlineContent(
   box: Box,
   ctx: LayoutContext,
   floats: FloatContext,
-  contentTop: number,
+  top: number,
   contentWidth: number,
   contentLeft: number,
 ): number {
+  const initial = initialLetters.any
+    ? initialIn(box, ctx, floats, top, contentWidth)
+    : null;
+  const lead = initial?.lead ?? 0;
+  const contentTop = top + lead;
   // a line-clamp container whose clamp point is at its start shows none of
   // its own lines
   const clamp = ctx.clamp ?? null;
@@ -4268,7 +4277,11 @@ function layoutInlineContent(
     firstStrut: MARKER_ROOM.get(box),
     floatBoxes: floated
       ? {
-          size: (child: Box) => sizeFloat(child, ctx, contentWidth),
+          size: (child: Box) => {
+            const width = sizeFloat(child, ctx, contentWidth);
+            if (child === initial?.box) standInitial(initial);
+            return width;
+          },
           place: (child: Box, y: number) =>
             // among a line's content, where it is placed beside the lines
             // and goes on with them, not pushed on its own (WPT's
@@ -4341,7 +4354,11 @@ function layoutInlineContent(
       ctx.fonts,
       establishesBFC,
       clearedAfter(box),
+      initial?.raised,
     );
+    // the letter with the first line, where an annotation moved that
+    const moved = initial && result.lines.length ? result.lines[0].y : 0;
+    if (moved > 0) translate(initial!.box, 0, moved);
   }
   if (clamp !== null) {
     countLines(clamp, box, result, contentTop, options.clamp, ctx.fonts);
@@ -4381,7 +4398,121 @@ function layoutInlineContent(
     for (const edge of line.edges ?? []) edge.x += contentLeft;
   }
   box.lines = result.lines;
-  return result.height;
+  return result.height + lead;
+}
+
+/** A block's initial letter, and where it stands on the block's lines. */
+interface Initial {
+  box: Box;
+  /** How far down the block its lines start: for what of the letter is over
+   *  the first of them, and past the letters of the blocks before it. */
+  lead: number;
+  /** As much of that as is over it. */
+  raised: number;
+  /** Its baseline, and the foot of the line it sinks to, from there. */
+  baseline: number;
+  foot: number;
+  /** The first line's `text-indent`. */
+  indent: number;
+}
+
+/** How far a block's initial letter is raised over its first line. */
+const RAISED = new WeakMap<Box, number>();
+
+/** The initial letter of a block's lines (CSS Inline 3, 7): the float the
+ *  cascade made of its `::first-letter` (`_sizeInitialLetter`). */
+function initialIn(
+  box: Box,
+  ctx: LayoutContext,
+  floats: FloatContext,
+  top: number,
+  width: number,
+): Initial | null {
+  LETTER_INDENTED.delete(box);
+  RAISED.delete(box);
+  const find = (at: Box): Box | null => {
+    for (const child of at.children) {
+      if (child.pseudo === 'first-letter') return child;
+      const found = child.kind === 'inline' ? find(child) : null;
+      if (found) return found;
+    }
+    return null;
+  };
+  const letter = ctx.fonts && find(box);
+  const how = letter?.isFloat ? initialLetterOf(letter.style) : null;
+  if (!letter || !how) return null;
+  const strut = strutOf(ctx.fonts!, box.style);
+  const line = strut.ascent + strut.descent;
+  // the first line's `text-indent` is the letter's, which starts it
+  const indent = blockIndent(box, width);
+  LETTER_INDENTED.add(box);
+  // a letter that sinks less than it is tall stands over the first line,
+  // which goes down by as much
+  const raised = Math.max(0, how.size - how.sink) * line;
+  if (raised) RAISED.set(box, raised);
+  return {
+    box: letter,
+    lead: Math.max(0, floats.initialFoot - top) + raised,
+    raised,
+    // its cap height is level with the first line's, raised or not
+    baseline: strut.ascent + (how.size - 1) * line - raised,
+    foot: how.sink * line,
+    indent,
+  };
+}
+
+/** How far below its baseline a line of one text's ink reaches, by its
+ *  engine's coverage; null where it has none to say. */
+function inkFoot(line: LineBox): number | null {
+  const [text, more] = line.texts;
+  if (!text || more) return null;
+  const layout = text.layout as TextLayoutLike & {
+    coverage?(options: {
+      pad: number;
+    }): { width: number; height: number; data: Uint8Array } | null;
+  };
+  let foot = INK_FEET.get(layout);
+  if (foot !== undefined) return foot;
+  foot = null;
+  const covered = layout.coverage?.({ pad: 1 });
+  if (covered) {
+    const { width, height, data } = covered;
+    for (let y = height - 1; y >= 0 && foot === null; y -= 1) {
+      let most = 0;
+      for (let x = 0; x < width; x += 1) {
+        most = Math.max(most, data[y * width + x]);
+      }
+      // a row its ink covers in part is reached as far as it covers
+      if (most > 8) foot = y + most / 255 - 1 - layout.lines[0].baseline;
+    }
+  }
+  INK_FEET.set(layout, foot);
+  return foot;
+}
+
+const INK_FEET = new WeakMap<TextLayoutLike, number | null>();
+
+/** Set an initial letter's margins so that, placed as a float at the top of
+ *  the first line, it stands where it goes, and what is beside it goes
+ *  around its ink, down to the line it sinks to at least: around its box, a
+ *  letter with no descender shortened the line under it. */
+function standInitial({ box, baseline, foot, indent }: Initial): void {
+  const line = box.lines?.[0];
+  if (!line) return;
+  const top = baseline - (line.y + line.baseline - box.y);
+  box.marginTop += top;
+  if (box.style.float === 'right') box.marginRight += indent;
+  else box.marginLeft += indent;
+  if (!box.padBottom && !box.borderBottom) {
+    const ink = inkFoot(line);
+    if (ink !== null) {
+      box.marginBottom -= box.height - (line.y + line.baseline - box.y) - ink;
+    }
+  }
+  box.marginBottom = Math.max(
+    box.marginBottom,
+    foot - box.marginTop - box.height,
+  );
 }
 
 /**
@@ -4845,10 +4976,34 @@ function layoutAtomic(
   if (ruby) placeRuby(box, ruby, ctx);
 }
 
-/** Whether a box holds anything in its flow: a float or an absolute box
- *  is none of it. */
+/** How far down the floats a formatting context holds reach, by where they
+ *  stand now. */
+function floatsFoot(box: Box): number {
+  let foot = -Infinity;
+  for (const child of box.children) {
+    if (child.outOfFlow) continue;
+    if (child.isFloat) {
+      foot = Math.max(foot, child.y + child.height + child.marginBottom);
+    } else if (
+      child.kind === 'inline' ||
+      (child.kind === 'block' && !establishesBFC(child))
+    ) {
+      foot = Math.max(foot, floatsFoot(child));
+    }
+  }
+  return foot;
+}
+
+/** Whether a box that made no line holds anything in its flow: a float or an
+ *  absolute box is none of it, nor inline boxes with nothing in them. */
 function inFlowIn(box: Box): boolean {
-  return box.children.some((child) => !child.outOfFlow && !child.isFloat);
+  return box.children.some(
+    (child) =>
+      !child.outOfFlow &&
+      !child.isFloat &&
+      child.kind !== 'text' &&
+      (child.kind !== 'inline' || inFlowIn(child)),
+  );
 }
 
 /**
@@ -4874,19 +5029,28 @@ function placeRuby(column: Box, ruby: RubyColumn, ctx: LayoutContext): void {
   if (fonts) {
     const line = base.lines?.[0];
     let baseline: number | null = line ? line.y + line.baseline : null;
+    let font = base.style;
     if (reach) ({ over, under } = reach);
-    else if (!base.lines?.length && !inFlowIn(base)) {
-      // a base with nothing in it, or nothing in its flow, is still a line
-      // of the ruby's: as tall as its strut, on that strut's baseline, as a
-      // ruby base is an inline box of nothing in Blink and Gecko (WPT's
-      // empty-ruby-base-container and ruby-base-container-float)
-      const strut = strutOf(fonts, base.style);
+    else if (
+      !base.lines?.length &&
+      ruby.annotations.length > 0 &&
+      !inFlowIn(base)
+    ) {
+      // under an annotation, a base with nothing in it, or nothing in its
+      // flow, is still a line of the ruby's: as tall as its strut, on that
+      // strut's baseline, as a ruby base is an inline box of nothing in
+      // Blink and Gecko (WPT's empty-ruby-base-container and
+      // ruby-base-container-float), in the font of the `<rb>` it is, where
+      // it is one
+      font =
+        base.children.find((child) => child.kind === 'inline')?.style ?? font;
+      const strut = strutOf(fonts, font);
       base.height = strut.ascent + strut.descent;
       EMPTY_BASE_BASELINES.set(base, strut.ascent);
       baseline = base.y + strut.ascent;
     }
     if (!reach && baseline !== null) {
-      const em = emBoxOfStyle(fonts, base.style);
+      const em = emBoxOfStyle(fonts, font);
       over = baseline - em.ascent;
       under = baseline + em.descent;
     }
@@ -6002,12 +6166,11 @@ function layoutBoxAt(
   const clamped = box.style.lineClamp !== null;
   if (clamped) CLAMP_CUT.add(box);
   else CLAMP_CUT.delete(box);
+  // where a trim moved the lines, what floats among them moved with them
+  const foot = trimmed && ownFloats ? floatsFoot(box) : floats.bottom;
   const withFloats =
     ownFloats && !clamped
-      ? Math.max(
-          height,
-          floats.bottom === -Infinity ? 0 : floats.bottom - box.contentY,
-        )
+      ? Math.max(height, foot === -Infinity ? 0 : foot - box.contentY)
       : height;
   if (rows !== null) finishHeight(box, rows - trimmed);
   else if (columns) {
@@ -7302,7 +7465,11 @@ function trimTextBox(box: Box, height: number, fonts: FontsLike): number {
       const { line, holder, path } = found;
       // in the font `::first-line` gives the line, where it gives one
       const style = firstLineOf(holder) ?? holder.style;
-      const by = roomPast(fonts, line, style, !startsUnder(holder));
+      // what a raised letter is over the line by is trimmed with it (WPT's
+      // text-box-trim-initial-letter-start-001)
+      const by =
+        roomPast(fonts, line, style, !startsUnder(holder)) +
+        (RAISED.get(holder) ?? 0);
       START_TRIMMED.set(line, by);
       if (by) {
         moveContent(box, -by);
@@ -7321,6 +7488,16 @@ function trimTextBox(box: Box, height: number, fonts: FontsLike): number {
       const by = roomPast(fonts, line, holder.style, startsUnder(holder));
       END_TRIMMED.set(line, by);
       if (by) {
+        // what floats after the line was put at its foot, which is higher now
+        const foot = line.y + line.height;
+        for (const float of holder.children) {
+          if (
+            float.isFloat &&
+            Math.abs(float.y - float.marginTop - foot) < 1e-6
+          ) {
+            moveTo(float, float.x, float.y - by);
+          }
+        }
         for (const between of path) between.height -= by;
         height -= by;
         // a `<br>` that clears the floats after the line still clears
@@ -7461,6 +7638,8 @@ function edgeLine(
     for (let i = 0; i < children.length; i += 1) {
       const child = children[end ? children.length - 1 - i : i];
       if (child.outOfFlow || child.isFloat || whiteSpaceAlone(child)) continue;
+      // the last line is the last a clamp leaves
+      if (end && CLAMPED.has(child)) continue;
       if (end && at === box && clearingBreak(child)) {
         breaks.push(child);
         continue;
@@ -11306,7 +11485,10 @@ export function intrinsicWidth(
           }
         }
       }
-      widest = Math.max(widest, width + (line.floats ?? 0));
+      widest = Math.max(
+        widest,
+        width + (line.indent ?? 0) + (line.floats ?? 0),
+      );
     }
     widest = Math.max(widest, box.floatRow);
     // a line that `overflow-wrap: break-word` cut in the middle of a word
@@ -11959,12 +12141,16 @@ function placeFloat(
   pushes = true,
 ): void {
   const outerWidth = box.width + box.marginLeft + box.marginRight;
-  const clearance = floats.clearance(box.style.clear);
+  const initial =
+    initialLetters.any &&
+    box.pseudo === 'first-letter' &&
+    initialLetterOf(box.style) !== null;
+  const side = box.style.float === 'right' ? 'right' : 'left';
+  const clearance = floats.clearance(box.style.clear, side);
   const from = Math.max(y, clearance === -Infinity ? y : clearance);
   const left = containingLeft;
   const right = containingLeft + containingWidth;
-  const side = box.style.float === 'right' ? 'right' : 'left';
-  let top = floats.placeAt(from, outerWidth, side, left, right);
+  let top = floats.placeAt(from, outerWidth, side, left, right, initial);
   // a float that does not fit what is left of its column goes to the top
   // of the next, and what comes after it is laid out as though it were not
   // here (CSS Fragmentation 3, 4.3, parallel flows; WPT's css-break/
@@ -11975,7 +12161,13 @@ function placeFloat(
     PUSHED_FROM.set(box, top);
     top = floats.placeAt(pushed, outerWidth, side, left, right);
   } else PUSHED_FROM.delete(box);
-  const band = floats.bandAt(top, 1, left, right);
+  // an initial letter is past every float it is beside, not those at its top
+  const band = floats.bandAt(
+    top,
+    initial ? Math.max(1, box.marginTop + box.height) : 1,
+    left,
+    right,
+  );
   const x =
     box.style.float === 'right'
       ? band.right - outerWidth + box.marginLeft
@@ -12000,6 +12192,7 @@ function placeFloat(
     shape: box.style.shapeOutside
       ? floatShapeOf(box, containingWidth, ctx.shapeImages)
       : null,
+    initial,
   });
 }
 

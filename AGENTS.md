@@ -3232,6 +3232,17 @@ line's start and goes, as one after any float does, where it had been kept
 as after the letter's text. Anything new that splits a text node into boxes
 out of the flow keeps the collapse state the line had before them.
 
+**An `initial-letter` is a float the cascade sizes and its block stands**
+(`_sizeInitialLetter`, `initialIn`, CSS Inline 3, 7). The style a letter is
+laid out in has the font size its lines come to, a `normal` line height and a
+`float`; `standInitial` then sets its margins so that a float at the first
+line's top has its baseline on the line it sinks to, and what is over the
+first line is the block's `lead`, which its lines start below. Two things are
+load-bearing. **A page reads the style as written** (`firstLetterStyle`'s
+`asRead`), so anything new that answers a page from a letter's style passes
+it. And **a letter is told from another float by the `FloatContext`**
+(`FloatBox.initial`), since the next block with one starts below it.
+
 **A first line a `::first-line` restyles stands on that style's strut alone**
 (`firstLineSetting`): the line's root inline box takes the pseudo-element's
 font and line height, as Chrome sets it. The larger of it and the block's kept
@@ -7606,7 +7617,11 @@ closes a way out a DOM binding opens by accident:
   set. An image an `<img>` goes on from before it came holds the window's
   `load` no more (`ResourceStore.abandon`, HTML's "abort the image
   request"), and one adopted into another document is asked for there
-  (`_adopt` through `_imagesMade`).
+  (`_adopt` through `_imagesMade`). Where another realm runs that document,
+  its view loads the image and its realm is told, so the realm that moved it,
+  whose wrapper has the listeners, is told as well (`imageCameElsewhere`). And
+  one a page makes in a frame's first `about:blank` is the page's own view's
+  to load (`_imagesApart`): the frame's view of that document goes with it.
 - **What a page reads of an `<img>`'s size is its content box where it is
   drawn, and else its attribute or its natural size** (`imageSize` in the
   facade, HTML 4.8.4.3.15): an attribute read as a non-negative integer
@@ -9090,7 +9105,8 @@ closes a way out a DOM binding opens by accident:
   `follow` answers true wherever the document has flags, so no caller takes
   its false for leave to open a tab. **A document with no runner has its
   window opened for it**: a frame's by the page's runner (`openFor`, from
-  `send` in `frames.ts`), and a top-level one's through `openWindowApart`, the
+  `send` in `frames.ts`, and from `followSandboxed` for a link a script
+  clicks there, which is the page's realm's to follow), and a top-level one's through `openWindowApart`, the
   engine loaded for it (`heldByFlags`, `ScriptProps.openApart`). **With scripts
   off, a document's own `<Html>` holds its links** (`_linksAlone`, from
   `<Html headers>`), and nothing else, since a frame's view has no `scripts`
@@ -11020,6 +11036,11 @@ not before. Three things are load-bearing:
   new window, and the ones a page held stay the window they were, with no
   parent and no top. Kept by the frame alone, a window held across a move
   was the new document's.
+  **The window of a frame's initial `about:blank` is the next document's**
+  (HTML 7.4.6.2), in a realm of its own as much as in this one: what a page
+  put on it, its listeners and its handlers go to that realm as it is linked
+  (`__frameKept`), so anything new the facade keeps by a frame's window that
+  a page can set goes with them.
 
 **A read of `document.fonts` styles nothing for what a script put in it.** A
 face a script adds changes what every family reads, so the document is styled
@@ -16506,9 +16527,19 @@ line is an annotation's. A line breaks beside a column only where it may
 between the letters of the base and of what is beside it (`columnText`,
 `runsOn`), where an atomic has a place to break either side: **anything new
 that asks whether a line may break at an atomic asks `columnText` first**.
-And an annotation that is in no ruby is wrapped in one
-(`wrapAnnotations`), but in a column's own blocks (`ANNOTATION_HOLDERS`)
-and in a `ruby-text-container`, or the fix-up wraps its own work for good.
+And a base or an annotation that is in no ruby is wrapped in one
+(`wrapRubies`), but where it belongs (`belongsIn`): in a container of its
+kind, and in a column's own blocks (`BASE_HOLDERS`, `ANNOTATION_HOLDERS`), or
+the fix-up wraps its own work for good. A base container of several stays in
+the ruby around its columns, which is what orders them by its direction.
+**Nothing in a column is the line's, and what is goes back to it**
+(`intoColumn`, `endSpace`): a float goes ahead of the column, a base's last
+space after it, and a `<br>` goes. So anything new on a line that is not a
+column's own — a float, a space that hangs — is taken out there. **An
+annotation leaves the builder's white space as its base did**, a space its
+base ends in counting and one between the two not (`annotates` in
+`_element`), or the space before the next base collapses into one that was
+dropped.
 Three things are load-bearing. **The base is before its annotations in a
 column, and a column of one pair keeps the tree's text in the document's
 order**: a segment of several pairs does not, and is the one place it is

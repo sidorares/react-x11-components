@@ -17,6 +17,7 @@
 // built by a second traversal can disagree with the boxes, and a selection
 // that disagrees with the glyphs is worse than no selection.
 import type { PlacedMark } from './inline.js';
+import { initialLetterOf } from '../css/initial-letter.js';
 import { frameSizingIntrinsic } from '../frame-sizing.js';
 import { VISITED_PAINT, visitedSeen } from '../css/visited.js';
 import type { ChildNode, ParentNode, Text } from 'domhandler';
@@ -131,6 +132,7 @@ import type {
   ComputedStyle,
   Gradient,
   GradientImage,
+  RubyKind,
 } from '../css/style.js';
 import type { FilterFunction } from '../css/filter.js';
 import type { GridLines } from './grid-lines.js';
@@ -279,6 +281,9 @@ export interface LineBox {
   /** A `::first-line` style with a background, painted behind the line's
    *  content over its face's height, as an inline box's is. */
   background?: { style: ComputedStyle } & InlineDecoration;
+  /** A right-to-left line's `text-indent`, at its right, which `width` leaves
+   *  out and a left-to-right line's has in it. */
+  indent?: number;
   /** How wide the floats placed at this line's top are, side by side: what
    *  stands beside its content, and so what its content is measured with
    *  where a box is as wide as its content (`intrinsicWidth`). */
@@ -6134,6 +6139,12 @@ class Builder {
     const aroundWord = this._lettered;
     if (flow === 'block') this._endLine();
     if (flow !== 'inline') this._ws = 'start';
+    // an annotation is a line of its own, whose white space collapses with
+    // none of its base's or of what follows (CSS Ruby 1, 2.5): but a space
+    // its base ends in is still before what is after the ruby
+    const annotates = flow === 'inline' && isAnnotation(box);
+    const spaced = annotates && around === 'space' && endsInSpace(into);
+    if (annotates) this._ws = 'start';
     // A first letter is looked for in the first line of a block container,
     // down through its inline content and its first blocks. A float, a
     // positioned box and a flex container are no part of that line, and
@@ -6216,7 +6227,11 @@ class Builder {
     this._depth -= depth;
     this._letterAfter(flow, skipped, outerLetter, ownLetter);
     if (flow !== 'inline') this._endLine();
-    this._ws = after(flow, this._ws, around, this._length !== aroundAt);
+    this._ws = annotates
+      ? spaced
+        ? 'space'
+        : 'content'
+      : after(flow, this._ws, around, this._length !== aroundAt);
     this._lettered = letteredAfterFlow(flow, this._lettered, aroundWord);
   }
 
@@ -6248,7 +6263,7 @@ class Builder {
     box.replaced = replaced;
     into.append(box);
     if (tag === 'video') this._media.push(box);
-    else if (replaced === 'frame') this._embedded.push(box);
+    else if (replaced === 'frame' && tag !== 'audio') this._embedded.push(box);
     if (replaced === 'svg' || focusableElement(el, tag)) {
       this._focusables.push(box);
     }
@@ -6403,7 +6418,11 @@ class Builder {
       const natural =
         tag === 'iframe'
           ? frameSizingIntrinsic(el, style, scale)
-          : { width: 300 * scale, height: 150 * scale };
+          : tag === 'audio'
+            ? // its controls, at Chrome's size (HTML 15.4.1 leaves it to the
+              // browser)
+              { width: 300 * scale, height: 54 * scale }
+            : { width: 300 * scale, height: 150 * scale };
       box.intrinsic = { ...natural, missing: 0, ratio: 0 };
       return;
     }
@@ -7835,7 +7854,13 @@ class Builder {
     owner: Element | null,
   ): { box: Box; text: Box; style: ComputedStyle } {
     const cascade = this._options.cascade;
-    const letterStyle = cascade.firstLetterStyle(search.rules, style);
+    let letterStyle = cascade.firstLetterStyle(search.rules, style);
+    // an initial letter is in no line's text, whose runs take what the
+    // block's `::first-line` hands down
+    const first = this._firstLine ? FIRST_LINE.get(into) : undefined;
+    if (first && initialLetterOf(letterStyle)) {
+      letterStyle = cascade.firstLetterStyle(search.rules, first);
+    }
     const box = new Box(boxKindFor(letterStyle.display), null, letterStyle);
     box.pseudo = 'first-letter';
     if (owner) {
@@ -9204,6 +9229,8 @@ function replacedKind(el: Element, tag: string): ReplacedKind {
       return 'svg';
     case 'iframe':
     case 'video':
+    // with no controls it is not displayed at all
+    case 'audio':
     case 'embed':
     case 'canvas':
       return 'frame';
@@ -9343,11 +9370,9 @@ function fixUpOwn(box: Box, anonymous: AnonymousStyle): void {
     fixUpRuby(box, anonymous);
   } else if (
     box.kind !== 'text' &&
-    !ANNOTATION_HOLDERS.has(box) &&
-    box.style.rubyKind !== 'ruby-text-container' &&
-    box.children.some(isAnnotation)
+    box.children.some((child) => isAnnotation(child) || isRubyBase(child))
   ) {
-    wrapAnnotations(box, anonymous);
+    wrapRubies(box, anonymous);
   }
   if (box.kind === 'table') {
     fixUpTable(box, anonymous);
@@ -10265,18 +10290,22 @@ function fixUpTable(table: Box, anonymous: AnonymousStyle): void {
 export interface RubyColumn {
   base: Box;
   annotations: Box[];
-  /** Each annotation's `ruby-position`: its annotation container's, an
-   *  `<rtc>`'s or, for a `<rt>` with none, the anonymous one's, which
-   *  inherits the ruby's. An annotation's own applies to nothing (CSS Ruby
-   *  1, 3.1; WPT's ruby-position). */
+  /** Which side of the base each annotation is on, `over` or `under`, by
+   *  its annotation container's `ruby-position`: an `<rtc>`'s or, for a
+   *  `<rt>` with none, the anonymous one's, which inherits the ruby's. An
+   *  annotation's own applies to nothing (CSS Ruby 1, 3.1; WPT's
+   *  ruby-position). */
   positions: string[];
+  /** The base and the annotations whose room is shared out around their
+   *  letters (`ruby-align: space-around`). */
+  around: ReadonlySet<Box>;
   /** How far what it holds reaches from its top, its annotations in it, and
    *  whether there is one past its base at either side (`placeRuby`). */
   reach?: { over: number; under: number; above: boolean; below: boolean };
 }
 
 /** The blocks a ruby column holds its annotations in, which are where an
- *  annotation belongs (`wrapAnnotations`). */
+ *  annotation belongs (`wrapRubies`). */
 const ANNOTATION_HOLDERS = new WeakSet<Box>();
 
 /** Whether any ruby column was ever made, or emphasis mark placed, which a
@@ -10285,6 +10314,10 @@ export const annotated = { any: false };
 
 /** Each ruby column the fix-up made, by its box. */
 export const RUBY_COLUMNS = new WeakMap<Box, RubyColumn>();
+
+/** The blocks a ruby column holds its base in, whose `ruby-base`s are where
+ *  they belong (`wrapRubies`). */
+const BASE_HOLDERS = new WeakSet<Box>();
 
 /** Whether a box is an annotation of a ruby: a `ruby-text`, or a container
  *  of them, which a column holds over its base. */
@@ -10296,16 +10329,64 @@ function isAnnotation(box: Box): boolean {
   );
 }
 
+/** Whether a box is a text of white space alone. */
+function blankText(box: Box | undefined): boolean {
+  return box?.kind === 'text' && isBlank(box.text);
+}
+
+/** Whether the space the content before an annotation ends in stays on the
+ *  line, the annotation being `into`'s last child: a base's, or one before a
+ *  run of annotations outside a ruby, and not one between a base and its
+ *  annotation or at a container's end, which goes. */
+function endsInSpace(into: Box): boolean {
+  const { children } = into;
+  const before = children[children.length - 2];
+  if (blankText(before)) {
+    const base = children[children.length - 3];
+    return (
+      into.style.rubyKind === null &&
+      !(base && (isAnnotation(base) || isRubyBase(base)))
+    );
+  }
+  let at = before;
+  while (at?.kind === 'inline' && at.children.length) {
+    at = at.children[at.children.length - 1];
+  }
+  return !blankText(at) || at!.parent!.style.rubyKind !== 'ruby-base-container';
+}
+
+/** Whether a box is a base of a ruby's of its own element, or a container
+ *  of them. */
+function isRubyBase(box: Box): boolean {
+  const kind = box.style.rubyKind;
+  return (
+    box.kind === 'inline' &&
+    (kind === 'ruby-base' || kind === 'ruby-base-container')
+  );
+}
+
+/** One level of a ruby segment's annotations: an `<rtc>`'s, or the run of
+ *  `<rt>`s an anonymous container holds. */
+interface RubyLevel {
+  units: Box[][];
+  /** Whether it is a container's text with no `<rt>` around it, a single
+   *  anonymous annotation, which spans every base (CSS Ruby 1, 2.3.2). */
+  spans: boolean;
+  /** Which side of the base it is on (`ruby-position`). */
+  side: 'over' | 'under';
+}
+
 /**
  * Pair what a ruby holds into columns (CSS Ruby 1, 2.2 and 2.3). A ruby is
  * segments, each a run of bases and the annotation levels after them; the
  * n-th base of a segment and the n-th annotation of each level are one
  * column, an atomic inline of its own, so a line breaks between columns
  * and never in one, and a column is as wide as the widest of what it
- * holds. A level of one annotation over a segment of several bases spans
- * them, and they are one column. A `ruby-base-container` or a
- * `ruby-text-container` of several is its bases or annotations, paired one
- * by one.
+ * holds. A base with no annotation to go with it has none, whatever the
+ * level has. An annotation container's own text, with no `ruby-text` in it,
+ * spans the segment's bases, and is over a column of them all, which holds
+ * the columns of the levels that pair with each. A `ruby-base-container` is
+ * a segment of its own, and so is one after another.
  *
  * White space between two bases, or between two segments, is a space of
  * the ruby's own between their columns, and any other is dropped (2.3.1).
@@ -10322,18 +10403,19 @@ function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
   const out: Box[] = [];
   const made: Box[] = [];
   const align = passiveValue(ruby.style.passiveInherited, 'ruby-align');
-  const blank = (box: Box): boolean => box.kind === 'text' && isBlank(box.text);
 
   interface Segment {
     bases: Box[][];
-    /** A unit of base content not of its own element, which the next loose
-     *  content joins. */
+    /** Whether the last of its bases is content not of its own element,
+     *  which the next such content joins. */
     loose: boolean;
     /** The spaces after each base. */
     spaces: Box[][];
-    levels: Box[][][];
+    levels: RubyLevel[];
     /** Whether the last level takes another `ruby-text`. */
     open: boolean;
+    /** The container its bases are, which takes no more. */
+    container: Box | null;
   }
   const fresh = (): Segment => ({
     bases: [],
@@ -10341,125 +10423,156 @@ function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
     spaces: [],
     levels: [],
     open: false,
+    container: null,
   });
   let segment = fresh();
 
-  const column = (bases: Box[][], levels: (Box[] | undefined)[]): Box => {
+  const column = (
+    bases: readonly Box[],
+    first: Box | undefined,
+    levels: readonly { unit: Box[]; side: 'over' | 'under' }[],
+  ): Box[] => {
     const box = new Box('block', null, anonymous(ruby.style, 'inline-block'));
     // aligned as its base says, which inherits the ruby's where it says
     // nothing of its own
-    const first = bases[0]?.[0];
+    const how = first && first.kind !== 'text' ? alignOf(first) : align;
     const base = new Box(
       'block',
       null,
       rubyBlockStyle(
         anonymous,
         ruby.style,
-        first && first.kind !== 'text'
-          ? passiveValue(first.style.passiveInherited, 'ruby-align')
-          : align,
+        how,
+        // where nothing in it wraps, as in an `<rb>`, nor does it
+        bases.length > 0 &&
+          bases.every(({ style }) => style.whiteSpace === 'nowrap'),
       ),
     );
+    BASE_HOLDERS.add(base);
+    const around = new Set<Box>();
+    if (how === 'space-around') around.add(base);
     box.append(base);
-    for (let i = 0; i < bases.length; i++) {
-      for (const child of bases[i]) base.append(child);
-      if (i < bases.length - 1) {
-        for (const space of segment.spaces[i] ?? []) base.append(space);
-      }
-    }
+    for (const child of bases) base.append(child);
     const annotations: Box[] = [];
     const positions: string[] = [];
-    for (const unit of levels) {
-      if (!unit?.length) continue;
-      const first = unit[0];
-      const container =
-        first.style.rubyKind === 'ruby-text-container'
-          ? first
-          : first.parent?.style.rubyKind === 'ruby-text-container'
-            ? first.parent
-            : ruby;
-      positions.push(
-        passiveValue(container.style.passiveInherited, 'ruby-position'),
-      );
+    for (const { unit, side } of levels) {
+      positions.push(side);
+      const how = alignOf(unit[0]);
       const holder = new Box(
         'block',
         null,
-        rubyBlockStyle(
-          anonymous,
-          unit[0].style,
-          passiveValue(unit[0].style.passiveInherited, 'ruby-align'),
-        ),
+        rubyBlockStyle(anonymous, unit[0].style, how),
       );
       for (const child of unit) holder.append(child);
       ANNOTATION_HOLDERS.add(holder);
+      if (how === 'space-around') around.add(holder);
       box.append(holder);
       annotations.push(holder);
     }
-    RUBY_COLUMNS.set(box, { base, annotations, positions });
+    const floats: Box[] = [];
+    for (const part of box.children) intoColumn(part, floats);
+    RUBY_COLUMNS.set(box, { base, annotations, positions, around });
     annotated.any = true;
     made.push(box);
-    return box;
+    // a space its base ends in is the line's, after the column: at its end
+    // it hung, and what came after stood against the base
+    const space = endSpace(base);
+    return space ? [...floats, box, space] : [...floats, box];
   };
 
   const flush = (after: Box[]): void => {
-    const { bases, levels } = segment;
+    const { bases, spaces, levels, container } = segment;
+    segment = fresh();
+    const spaced = (i: number): Box[] =>
+      i < bases.length - 1 ? (spaces[i] ?? []) : [];
+    /** The annotations over a base, but for what is hidden there. */
+    const shown = (
+      base: readonly Box[],
+      from: readonly RubyLevel[],
+      i: number,
+    ) =>
+      from.flatMap(({ units, side }) =>
+        units[i]?.length && !hiddenOver(units[i], base)
+          ? [{ unit: units[i], side }]
+          : [],
+      );
     if (bases.length || levels.length) {
-      const spans = bases.length > 1 && levels.some((l) => l.length === 1);
-      if (spans || bases.length <= 1) {
-        out.push(
-          column(
-            bases,
-            levels.map((l) => l.flat()),
-          ),
-        );
+      const paired = levels.filter((level) => !level.spans);
+      const spanning = levels.filter((level) => level.spans);
+      const n = Math.max(1, bases.length, ...levels.map((l) => l.units.length));
+      const pieces: Box[] = [];
+      if (n === 1) {
+        const base = bases[0] ?? [];
+        const over = shown(base, levels, 0);
+        // white space alone, with nothing over it, is no more than itself
+        if (base.length && !over.length && base.every(onlySpace)) {
+          pieces.push(...base);
+        } else pieces.push(...column(base, base[0], over));
       } else {
-        const n = Math.max(bases.length, ...levels.map((l) => l.length));
+        // under a spanning annotation alone the bases are on one line, as
+        // they stand
+        const apart = paired.length > 0 || !spanning.length;
         for (let i = 0; i < n; i++) {
+          const base = bases[i];
           // a base of white space paired with white space or nothing is a
           // space between the columns, as an intra-level space is
           if (
-            bases[i]?.every(onlySpace) &&
-            levels.every((l) => !l[i] || l[i].every(onlySpace))
+            base &&
+            (!apart ||
+              (base.every(onlySpace) &&
+                paired.every(
+                  (l) => !l.units[i] || l.units[i].every(onlySpace),
+                )))
           ) {
-            out.push(...bases[i]);
-            if (i < bases.length - 1) out.push(...(segment.spaces[i] ?? []));
-            continue;
+            pieces.push(...base);
+          } else {
+            pieces.push(
+              ...column(base ?? [], base?.[0], shown(base ?? [], paired, i)),
+            );
           }
-          out.push(
-            column(
-              bases[i] ? [bases[i]] : [],
-              levels.map((l) => l[i]),
-            ),
-          );
-          if (i < bases.length - 1) out.push(...(segment.spaces[i] ?? []));
+          pieces.push(...spaced(i));
+        }
+        if (spanning.length) {
+          const all = bases.flat();
+          const over = shown(all, spanning, 0);
+          pieces.splice(0, pieces.length, ...column([...pieces], all[0], over));
         }
       }
+      if (container && bases.length > 1) {
+        // a base container's columns are in the order it runs them
+        // (CSS Ruby 1, 3.5), so they stay in it
+        container.children = [];
+        for (const piece of pieces) container.append(piece);
+        out.push(container);
+      } else out.push(...pieces);
     }
     out.push(...after);
-    segment = fresh();
-  };
-
-  /** The children of a container of several, or the container. */
-  const unitsOf = (box: Box): Box[][] => {
-    const inner = box.children.filter((c) => !blank(c));
-    return inner.length > 1 && box.kind === 'inline'
-      ? inner.map((c) => [c])
-      : [[box]];
   };
 
   const next = (from: number): Box | null => {
     for (let i = from + 1; i < children.length; i++) {
-      if (!blank(children[i])) return children[i];
+      if (!blankText(children[i])) return children[i];
     }
     return null;
   };
 
   children.forEach((child, i) => {
-    if (blank(child)) {
+    if (blankText(child)) {
       const after = next(i);
       if (!after || isAnnotation(after)) return;
-      if (segment.levels.length) flush([child]);
-      else if (segment.bases.length) {
+      // nor before the first of it
+      if (!out.length && !segment.bases.length && !segment.levels.length) {
+        return;
+      }
+      if (
+        segment.levels.length ||
+        segment.container ||
+        after.style.rubyKind === 'ruby-base-container'
+      ) {
+        flush([child]);
+      } else if (segment.loose && !isRubyBase(after)) {
+        segment.bases[segment.bases.length - 1].push(child);
+      } else if (segment.bases.length) {
         (segment.spaces[segment.bases.length - 1] ??= []).push(child);
         segment.loose = false;
       }
@@ -10467,19 +10580,43 @@ function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
     }
     if (isAnnotation(child)) {
       const text = child.style.rubyKind === 'ruby-text';
+      const { levels } = segment;
       if (text && segment.open) {
-        segment.levels[segment.levels.length - 1].push([child]);
+        levels[levels.length - 1].units.push([child]);
         return;
       }
-      segment.levels.push(text ? [[child]] : unitsOf(child));
+      const units = text ? [[child]] : unitsOf(child, 'ruby-text').units;
+      const position = passiveValue(
+        (text ? ruby : child).style.passiveInherited,
+        'ruby-position',
+      );
+      const before = levels[levels.length - 1];
+      const under =
+        before && position.includes('alternate')
+          ? before.side === 'over'
+          : position.includes('under');
+      levels.push({
+        units,
+        spans: units.length === 1 && !text && !annotationIn(units[0]),
+        side: under ? 'under' : 'over',
+      });
       segment.open = text;
       return;
     }
-    if (segment.levels.length) flush([]);
     const kind = child.style.rubyKind;
-    if (kind === 'ruby-base-container') {
-      segment.bases.push(...unitsOf(child));
-      segment.loose = false;
+    const container = kind === 'ruby-base-container';
+    if (
+      segment.levels.length ||
+      segment.container ||
+      (container && segment.bases.length)
+    ) {
+      flush([]);
+    }
+    if (container) {
+      const { units, spaces } = unitsOf(child, 'ruby-base');
+      segment.bases = units;
+      segment.spaces = spaces;
+      segment.container = child;
     } else if (kind === 'ruby-base' || !segment.loose) {
       segment.bases.push([child]);
       segment.loose = kind !== 'ruby-base';
@@ -10490,10 +10627,130 @@ function fixUpRuby(ruby: Box, anonymous: AnonymousStyle): void {
   flush([]);
 
   ruby.children = [];
-  for (const box of out) ruby.append(box);
+  for (const box of out) {
+    if (box.kind === 'text') unbroken(box);
+    ruby.append(box);
+  }
   for (const box of made) {
     for (const block of box.children) fixUpOwn(block, anonymous);
   }
+}
+
+/** A box's own `ruby-align`. */
+function alignOf(box: Box): string {
+  return passiveValue(box.style.passiveInherited, 'ruby-align');
+}
+
+/**
+ * What a base container or an annotation container holds, each a unit to
+ * pair: each of its own `kind`, and a run of anything else as one, which is
+ * in an anonymous one of that kind (CSS Ruby 1, 2.2). White space between
+ * two units is the space after the first, and any at its ends is dropped.
+ * The container itself where it is one unit, for its own style to show.
+ */
+function unitsOf(
+  container: Box,
+  kind: RubyKind,
+): { units: Box[][]; spaces: Box[][] } {
+  const units: Box[][] = [];
+  const spaces: Box[][] = [];
+  let loose = false;
+  let pending: Box[] = [];
+  for (const child of container.children) {
+    if (blankText(child)) {
+      if (units.length) pending.push(child);
+      continue;
+    }
+    const own = child.kind === 'inline' && child.style.rubyKind === kind;
+    if (!own && loose) {
+      units[units.length - 1].push(...pending, child);
+    } else {
+      if (pending.length) spaces[units.length - 1] = pending;
+      units.push([child]);
+    }
+    pending = [];
+    loose = !own;
+  }
+  if (units.length > 1) return { units, spaces };
+  if (units.length) container.children = units[0];
+  return { units: [[container]], spaces: [] };
+}
+
+/** The `ruby-text` a unit of an annotation level is, or holds alone. */
+function annotationIn(unit: readonly Box[]): Box | null {
+  let at: Box | undefined = unit.length === 1 ? unit[0] : undefined;
+  if (at?.style.rubyKind === 'ruby-text-container') {
+    at = at.children.find((child) => child.style.rubyKind === 'ruby-text');
+  }
+  return at?.style.rubyKind === 'ruby-text' ? at : null;
+}
+
+/** Whether an annotation is hidden over its base (CSS Ruby 1, 2.4): its
+ *  `visibility` is `collapse`, or its text is its base's, as the kana of a
+ *  word annotated letter by letter is. It is paired still, and has no part
+ *  in the layout. */
+function hiddenOver(unit: readonly Box[], base: readonly Box[]): boolean {
+  if ((annotationIn(unit) ?? unit[0]).style.visibility === 'collapse') {
+    return true;
+  }
+  const text = unit.map(textOfBox).join('');
+  return text !== '' && text === base.map(textOfBox).join('');
+}
+
+/** The text a box and what it holds draw. */
+function textOfBox(box: Box): string {
+  if (box.kind === 'text') return box.text;
+  return box.children.map(textOfBox).join('');
+}
+
+/**
+ * Leave what a ruby column's base or annotation holds as a line of the
+ * column can hold it. Its `<br>`s go, and a line feed its white space keeps
+ * is a space: a line breaks between columns and never in one (CSS Ruby 1,
+ * 2.2, "suppress line breaks"), and as Gecko has it no more in a base. And
+ * its floats are no part of it: a base and an
+ * annotation are inline boxes of the paragraph's to a float, which goes to
+ * the side of the block the ruby is in (WPT's ruby-float-handling-001), so
+ * they go in `floats`, for the ruby to hold ahead of the column.
+ */
+function intoColumn(box: Box, floats: Box[]): void {
+  const leaves = (child: Box): boolean =>
+    child.kind === 'break' || child.isFloat;
+  if (box.children.some(leaves)) {
+    for (const child of box.children) if (child.isFloat) floats.push(child);
+    box.children = box.children.filter((child) => !leaves(child));
+  }
+  for (const child of box.children) {
+    if (child.kind === 'inline') intoColumn(child, floats);
+    else if (child.kind === 'text') unbroken(child);
+  }
+}
+
+/** A text with its line feeds as spaces. */
+function unbroken(text: Box): void {
+  if (text.text.includes('\n')) text.text = text.text.replace(/\n/g, ' ');
+}
+
+/** The space that may collapse a ruby base ends in, taken off its last text
+ *  into one of its own. Null where it ends in none, or is no more. */
+function endSpace(base: Box): Box | null {
+  if (base.children.every(onlySpace)) return null;
+  let at = base.children[base.children.length - 1];
+  while (at?.kind === 'inline') at = at.children[at.children.length - 1];
+  if (at?.kind !== 'text' || !at.text.endsWith(' ')) return null;
+  const { whiteSpace } = at.style;
+  if (whiteSpace !== 'normal' && whiteSpace !== 'nowrap') return null;
+  if (at.text === ' ') {
+    at.parent!.children.pop();
+    return at;
+  }
+  const space = new Box('text', at.el, at.style);
+  space.text = ' ';
+  space.textEnd = at.textEnd;
+  at.text = at.text.slice(0, -1);
+  at.textEnd -= 1;
+  space.textStart = at.textEnd;
+  return space;
 }
 
 /** Whether a box holds white space and nothing else. */
@@ -10502,33 +10759,55 @@ function onlySpace(box: Box): boolean {
   return box.kind === 'inline' && box.children.every(onlySpace);
 }
 
-/** An annotation that is not in a ruby is in one of its own, an anonymous
- *  ruby over an empty base (CSS Ruby 1, 2.2): a run of them side by side
- *  in one, as they would be in a ruby. */
-function wrapAnnotations(box: Box, anonymous: AnonymousStyle): void {
+/** A base or an annotation that is not in a ruby is in one of its own, an
+ *  anonymous ruby (CSS Ruby 1, 2.2): a run of them side by side in one, with
+ *  the white space between them, as they would be in a ruby. */
+function wrapRubies(box: Box, anonymous: AnonymousStyle): void {
   const children = box.children;
+  const own = belongsIn(box);
   box.children = [];
   let ruby: Box | null = null;
+  // the white space after what is in it, which is its own only where
+  // something more of it follows
+  let pending: Box[] = [];
+  const close = (): void => {
+    if (ruby) fixUpRuby(ruby, anonymous);
+    for (const space of pending) box.append(space);
+    pending = [];
+    ruby = null;
+  };
   for (const child of children) {
-    if (isAnnotation(child)) {
+    if ((isAnnotation(child) || isRubyBase(child)) && !own(child)) {
       if (!ruby) {
         ruby = new Box('inline', null, anonymous(box.style, 'inline'));
         box.append(ruby);
       }
+      for (const space of pending) ruby.append(space);
+      pending = [];
       ruby.append(child);
-      continue;
+    } else if (ruby && blankText(child)) {
+      pending.push(child);
+    } else {
+      close();
+      box.append(child);
     }
-    if (ruby && child.kind === 'text' && isBlank(child.text)) {
-      ruby.append(child);
-      continue;
-    }
-    if (ruby) {
-      fixUpRuby(ruby, anonymous);
-      ruby = null;
-    }
-    box.append(child);
   }
-  if (ruby) fixUpRuby(ruby, anonymous);
+  close();
+}
+
+/** Which of the internal ruby boxes a box holds are where they belong: a
+ *  container's own, and what a ruby column was made of. */
+function belongsIn(box: Box): (child: Box) => boolean {
+  const kind = box.style.rubyKind;
+  if (kind === 'ruby-base-container' && box.kind === 'inline') {
+    return (child) => child.style.rubyKind === 'ruby-base';
+  }
+  if (kind === 'ruby-text-container' && box.kind === 'inline') {
+    return (child) => child.style.rubyKind === 'ruby-text';
+  }
+  if (BASE_HOLDERS.has(box)) return isRubyBase;
+  if (ANNOTATION_HOLDERS.has(box)) return isAnnotation;
+  return () => false;
 }
 
 /** The style of a ruby column's base or annotation block: its parent's,
@@ -10539,6 +10818,7 @@ function rubyBlockStyle(
   anonymous: AnonymousStyle,
   parent: ComputedStyle,
   align: string,
+  nowrap = false,
 ): ComputedStyle {
   let byParent = RUBY_BLOCK_STYLES.get(anonymous);
   if (!byParent) {
@@ -10550,17 +10830,20 @@ function rubyBlockStyle(
     byAlign = new Map();
     byParent.set(parent, byAlign);
   }
-  let style = byAlign.get(align);
+  const key = nowrap ? `${align} nowrap` : align;
+  let style = byAlign.get(key);
   if (!style) {
     style = copyStyle(anonymous(parent, 'block'));
+    if (nowrap) style.whiteSpace = 'nowrap';
     // `space-between` shares the room out between the content's letters
     // and words, its last line too, as a justified line does
-    // (CSS Ruby 1, 4.1); `space-around` is centred
+    // (CSS Ruby 1, 4.1); `space-around` is centred, with a share between
+    // two and half of one at either end (`RubyColumn.around`)
     if (align === 'space-between') {
       style.textAlign = 'justify';
       style.textAlignLast = 'justify';
     } else style.textAlign = align === 'start' ? 'start' : 'center';
-    byAlign.set(align, style);
+    byAlign.set(key, style);
     (ANONYMOUS_MADE.get(anonymous) as Set<ComputedStyle> | undefined)?.add(
       style,
     );

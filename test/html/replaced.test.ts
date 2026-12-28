@@ -1503,6 +1503,17 @@ test('sizes: the first entry whose condition holds, past entries that are none, 
   assert.strictEqual(size('300'), 1000, 'a number');
   assert.strictEqual(size('-10px, 300px'), 300, 'a negative length');
   assert.strictEqual(size('screen 300px, 600px'), 600, 'a media type');
+  // read as CSS's tokenizer reads it: comments, escapes, a function the
+  // attribute ends in, and a bracket nothing opened, which is no condition
+  assert.strictEqual(size('/* */ 300px /* */'), 300, 'comments');
+  assert.strictEqual(size('3/**/00px'), 1000, 'a comment parts two tokens');
+  assert.strictEqual(size('300\\p\\x'), 300, 'a unit with escapes');
+  assert.strictEqual(size('min(300px, 200vw'), 300, 'left open');
+  assert.strictEqual(
+    size('(min-width: 0) or (]) 100vw, 300px'),
+    300,
+    'a bracket nothing opened',
+  );
   // `auto` is the laid-out width of a lazy image, and with none it is
   // passed over, as Firefox and WebKit pass it over — Chrome takes 100vw
   // for the whole list

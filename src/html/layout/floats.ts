@@ -23,6 +23,8 @@ export interface FloatBox {
    *  left, which lines go around in place of the margin box (CSS Shapes
    *  1, 6); absent for the margin box. */
   shape?: FloatShape | null;
+  /** Whether it is an initial letter. */
+  initial?: boolean;
 }
 
 /** The horizontal band available at a height. */
@@ -65,7 +67,7 @@ export class FloatContext {
 
   add(box: FloatBox): void {
     this._boxes.push(box);
-    if (box.top > this._lastTop) this._lastTop = box.top;
+    if (!box.initial && box.top > this._lastTop) this._lastTop = box.top;
     if (box.side === 'left')
       this._lowestLeft = Math.max(this._lowestLeft, box.bottom);
     else this._lowestRight = Math.max(this._lowestRight, box.bottom);
@@ -174,7 +176,22 @@ export class FloatContext {
    * The lowest `y` a box with this `clear` may start at. `-Infinity` when
    * nothing is in the way, so a caller takes `Math.max(y, clearance)`.
    */
-  clearance(clear: 'none' | 'left' | 'right' | 'both'): number {
+  clearance(
+    clear: 'none' | 'left' | 'right' | 'both',
+    /** For a float on this side, which goes below an initial letter on its
+     *  own side whatever it clears, and by none on the other's (CSS Inline
+     *  3, 7.8). */
+    float?: 'left' | 'right',
+  ): number {
+    if (float && this._boxes.some((box) => box.initial)) {
+      let lowest = -Infinity;
+      for (const { initial, side, bottom } of this._boxes) {
+        if (initial ? side === float : clear === 'both' || clear === side) {
+          lowest = Math.max(lowest, bottom);
+        }
+      }
+      return lowest;
+    }
     switch (clear) {
       case 'left':
         return this._lowestLeft;
@@ -220,11 +237,22 @@ export class FloatContext {
     this._lowestRight = -Infinity;
     this._lastTop = -Infinity;
     for (const float of this._boxes) {
-      if (float.top > this._lastTop) this._lastTop = float.top;
+      if (!float.initial && float.top > this._lastTop)
+        this._lastTop = float.top;
       if (float.side === 'left')
         this._lowestLeft = Math.max(this._lowestLeft, float.bottom);
       else this._lowestRight = Math.max(this._lowestRight, float.bottom);
     }
+  }
+
+  /** How far down the initial letters in it reach, which the next one's
+   *  block starts below (CSS Inline 3, 7.8). */
+  get initialFoot(): number {
+    let foot = -Infinity;
+    for (const { initial, bottom } of this._boxes) {
+      if (initial && bottom > foot) foot = bottom;
+    }
+    return foot;
   }
 
   /** How far down the floats reach — what a container that establishes a
@@ -255,8 +283,10 @@ export class FloatContext {
     side: 'left' | 'right',
     left = this.left,
     right = this.right,
+    /** An initial letter, which no float placed before it holds down. */
+    initial = false,
   ): number {
-    if (from < this._lastTop) from = this._lastTop;
+    if (from < this._lastTop && !initial) from = this._lastTop;
     // where it fits at once, as most do, nothing below is looked at
     if (this._fits(from, width, side, left, right)) return from;
     // Candidate positions are the bottom of every float below `from`; there
