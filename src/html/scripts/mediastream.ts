@@ -24,6 +24,8 @@
 // worker's track stops, clones and is constrained over that port, and hears
 // its source mute and end over it.
 
+import type { TrackFrameCodec } from './track-streams.js';
+
 /** What `installDom` hands this. */
 export interface MediaStreamsDeps {
   call(op: string, a?: unknown, b?: unknown, c?: unknown, d?: unknown): unknown;
@@ -45,8 +47,14 @@ export interface MediaStreamsDeps {
   /** Whether the window has transient activation, which `getDisplayMedia`
    *  needs (HTML 6.4.1). Absent, it never has. */
   activated?(): boolean;
+  /** Whether the realm's document is fully active, or absent where it always
+   *  is: one whose frame is gone captures nothing. */
+  active?(): boolean;
   /** Runs `fn` in a task of its own, which no page can cancel. */
   later?(fn: () => void): void;
+  /** What a frame is as it crosses to the host and back
+   *  (`track-streams.ts`), read as the first one does. */
+  frames?(): TrackFrameCodec;
 }
 
 /** What a peer connection's facade makes tracks and streams with. */
@@ -86,6 +94,22 @@ export interface MediaStreamsInternals {
   /** Ends a track: with `ended` where `told`, as a stopped transceiver's
    *  receiver's is, and with none where its connection closed. */
   end(track: unknown, told: boolean): void;
+  /** A track's kind, past what a page put on the prototype. */
+  kindOf(track: unknown): 'audio' | 'video';
+  /** What `MediaStreamTrack` is constructed with here. */
+  token: unknown;
+  /** A track of the page's own frames, or `into` made one. */
+  pushTrack(kind: 'audio' | 'video', into?: unknown): unknown;
+  /** A frame of such a track's, which stays the caller's to close. */
+  writeFrame(track: unknown, value: unknown): void;
+  mutePushed(track: unknown, muted: boolean): void;
+  /** Ends every track of its frames, as the end of what wrote them does. */
+  endPushed(track: unknown): void;
+  /** `fn` once such a track and every clone of it has stopped. */
+  onGone(track: unknown, fn: () => void): void;
+  /** Each frame of a track's source, `fn`'s to close, until the function it
+   *  answers is called. */
+  readFrames(track: unknown, fn: (value: unknown) => void): () => void;
   /** A fresh id, as a track's and a stream's are made. */
   uuid(): string;
   /** Whether a track has been handed to another realm already, which a
@@ -288,6 +312,9 @@ export function installMediaStreams(deps: MediaStreamsDeps): {
     tracks: Set<Any>;
     waiting: Map<number, { resolve(v: Any): void; reject(e: Any): void }>;
     seq: number;
+    /** This realm's host's source of the frames that come over the port,
+     *  which whatever shows, sends or reads such a track reads. */
+    local: number;
   }
 
   const MessageChannel: Any = D.MessageChannel;
@@ -452,8 +479,9 @@ export function installMediaStreams(deps: MediaStreamsDeps): {
     muted: boolean,
     Kind: Any = MediaStreamTrack,
     home: Home | null = null,
+    into: Any = null,
   ): Any => {
-    const track = new Kind(TOKEN);
+    const track = into ?? new Kind(TOKEN);
     const s: TrackSlot = {
       track: true,
       kind,
@@ -485,7 +513,7 @@ export function installMediaStreams(deps: MediaStreamsDeps): {
    *  its source is of. */
   const release = (track: Any, s: TrackSlot): void => {
     if (s.home) {
-      s.home.tracks.delete(track);
+      leaveHome(s.home, track);
       post(s.home.port, { op: 'stop' });
     } else {
       bySource.get(s.source)?.delete(track);
@@ -505,7 +533,7 @@ export function installMediaStreams(deps: MediaStreamsDeps): {
     if (!s || s.state === 'ended') return;
     if (what === 'ended') {
       s.state = 'ended';
-      s.home?.tracks.delete(track);
+      if (s.home) leaveHome(s.home, track);
       bySource.get(s.source)?.delete(track);
       fire(track, new Event('ended'));
       trackChanged(track);
@@ -515,6 +543,96 @@ export function installMediaStreams(deps: MediaStreamsDeps): {
       s.muted = muted;
       fire(track, new Event(muted ? 'mute' : 'unmute'));
     }
+  };
+
+  // --- frames ----------------------------------------------------------------
+
+  /** What reads each source's frames in this realm: a processor of a track
+   *  of it, and a realm a track of it was handed to. */
+  const frameReaders = new Map<number, Set<(value: Any) => void>>();
+  const readSource = (
+    source: number,
+    fn: (value: Any) => void,
+  ): (() => void) => {
+    let fns = frameReaders.get(source);
+    if (!fns) frameReaders.set(source, (fns = new Set()));
+    fns.add(fn);
+    if (fns.size === 1) call('mdRead', source, true);
+    return () => {
+      if (!fns!.delete(fn) || fns!.size) return;
+      frameReaders.delete(source);
+      call('mdRead', source, false);
+    };
+  };
+  entry('__mdFrame', () => {
+    const [source, text] = input() as [number, string];
+    const fns = frameReaders.get(source);
+    if (!fns?.size) return null;
+    const frames = D.frames();
+    // each reader's is its own to close, over the same bytes
+    const value = frames.decode(text);
+    const all = [...fns];
+    for (let i = 1; i < all.length; i++) all[i](frames.clone(value));
+    all[0](value);
+    return null;
+  });
+
+  /** A source of this realm's own frames (`mdPush`): whether the host reads
+   *  them, the newest one kept for when it does, and what hears that
+   *  every track of it has stopped. */
+  interface Pushed {
+    wanted: boolean;
+    last: Any;
+    home: Home | null;
+    gone: (() => void) | null;
+  }
+  const pushed = new Map<number, Pushed>();
+  /** Each generator's track, and its source's number, which a track handed
+   *  on keeps. */
+  const pushedOf = new WM();
+  const pushSource = (kind: string, home: Home | null): number => {
+    const source = call('mdPush', kind);
+    pushed.set(source, { wanted: false, last: null, home, gone: null });
+    return source;
+  };
+  /** A frame of this realm's own to its source. One nobody reads yet is
+   *  kept, where it is a picture, for what comes to show it. */
+  const writeSource = (source: number, value: Any): void => {
+    const p = pushed.get(source);
+    if (!p) return;
+    const frames = D.frames();
+    if (p.last) frames.close(p.last);
+    p.last = null;
+    if (p.wanted || frameReaders.has(source)) {
+      call('mdWrite', source, frames.encode(value));
+    } else p.last = frames.clone(value);
+  };
+  /** What a push source is told: that something reads it, that nothing
+   *  does, and that its last track stopped. */
+  const tellPushed = (source: number, p: Pushed, what: string): void => {
+    if (what === 'gone') {
+      pushed.delete(source);
+      if (p.last) D.frames().close(p.last);
+      p.gone?.();
+      return;
+    }
+    p.wanted = what === 'wanted';
+    if (p.home) post(p.home.port, { op: 'read', on: p.wanted });
+    else if (p.wanted && p.last) {
+      const { last } = p;
+      p.last = null;
+      call('mdWrite', source, D.frames().encode(last));
+      D.frames().close(last);
+    }
+  };
+  /** A track gone from a home; with the last, its frames are no more
+   *  asked for. */
+  const leaveHome = (home: Home, track: Any): void => {
+    if (!home.tracks.delete(track) || home.tracks.size) return;
+    if (pushed.get(home.local)?.wanted) {
+      post(home.port, { op: 'read', on: false });
+    }
+    call('mdStop', home.local);
   };
 
   /** Who else hears of a source of this realm's host: the realms its
@@ -532,11 +650,27 @@ export function installMediaStreams(deps: MediaStreamsDeps): {
       stop(): void;
       apply(constraints: Any): Promise<Any>;
       watch(fn: (what: string) => void): void;
+      read(fn: (value: Any) => void): () => void;
     },
   ): void => {
+    // its frames, while that realm asks for them: a few at a time, so a
+    // realm that is slow to take them misses some rather than is sent all
+    let unread: (() => void) | null = null;
+    let sent = 0;
+    const send = (value: Any): void => {
+      if (sent < 4) {
+        sent += 1;
+        post(port, { frame: value });
+      }
+      D.frames().close(value);
+    };
     hear(port, (m: Any) => {
       if (!m || typeof m !== 'object') return;
-      if (m.op === 'clone') target.clone();
+      if (m.op === 'got') sent = Math.max(0, sent - 1);
+      else if (m.op === 'read') {
+        unread?.();
+        unread = m.on ? target.read(send) : null;
+      } else if (m.op === 'clone') target.clone();
       else if (m.op === 'stop') target.stop();
       else if (m.op === 'apply') {
         target.apply(m.constraints).then(
@@ -565,6 +699,7 @@ export function installMediaStreams(deps: MediaStreamsDeps): {
       if (!set) watchers.set(source, (set = new Set()));
       set.add(fn);
     },
+    read: (fn: (value: Any) => void) => readSource(source, fn),
   });
   const homeTarget = (home: Home) => ({
     clone: () => post(home.port, { op: 'clone' }),
@@ -573,15 +708,27 @@ export function installMediaStreams(deps: MediaStreamsDeps): {
     watch: (fn: (what: string) => void) => {
       home.tracks.add({ relay: fn });
     },
+    read: (fn: (value: Any) => void) => readSource(home.local, fn),
   });
 
   /** A home over a port a transfer brought: what arrives on it told to
    *  this realm's tracks over it. */
-  const homeOf = (port: Any): Home => {
-    const home: Home = { port, tracks: new Set(), waiting: new Map(), seq: 0 };
+  const homeOf = (port: Any, kind: string): Home => {
+    const home: Home = {
+      port,
+      tracks: new Set(),
+      waiting: new Map(),
+      seq: 0,
+      local: -1,
+    };
+    home.local = pushSource(kind, home);
     hear(port, (m: Any) => {
       if (!m || typeof m !== 'object') return;
-      if (typeof m.ev === 'string') {
+      if (m.frame) {
+        writeSource(home.local, m.frame);
+        D.frames().close(m.frame);
+        post(port, { op: 'got' });
+      } else if (typeof m.ev === 'string') {
         for (const track of [...home.tracks]) {
           if (track && typeof track.relay === 'function') track.relay(m.ev);
           else tellTrack(track, m.ev);
@@ -673,6 +820,11 @@ export function installMediaStreams(deps: MediaStreamsDeps): {
       for (const fn of [...(sizeWatchers.get(source) ?? [])]) {
         fn(width, height);
       }
+      return null;
+    }
+    if (what === 'wanted' || what === 'unwanted' || what === 'gone') {
+      const p = pushed.get(source);
+      if (p) tellPushed(source, p, what);
       return null;
     }
     for (const fn of [...(watchers.get(source) ?? [])]) fn(what);
@@ -1124,6 +1276,11 @@ export function installMediaStreams(deps: MediaStreamsDeps): {
       } catch (error) {
         return P.reject(error);
       }
+      if (deps.active?.() === false) {
+        return P.reject(
+          domError('The document is not fully active.', 'InvalidStateError'),
+        );
+      }
       if (controller?.bound) {
         return P.reject(
           domError(
@@ -1367,6 +1524,44 @@ export function installMediaStreams(deps: MediaStreamsDeps): {
         if (told) fire(track, new Event('ended'));
         trackChanged(track);
       },
+      kindOf: (track: Any) => apply(wmGet, slots, [track]).kind,
+      token: TOKEN,
+      pushTrack: (kind: 'audio' | 'video', into: Any = null) => {
+        const source = pushSource(kind, null);
+        const track = makeTrack(
+          kind,
+          source,
+          '',
+          false,
+          MediaStreamTrack,
+          null,
+          into,
+        );
+        // its size is that of the last frame written
+        apply(wmGet, slots, [track]).remote = true;
+        apply(wmSet, pushedOf, [track, source]);
+        return track;
+      },
+      writeFrame: (track: Any, value: Any) =>
+        writeSource(apply(wmGet, pushedOf, [track]), value),
+      mutePushed: (track: Any, muted: boolean) =>
+        call('mdMute', apply(wmGet, pushedOf, [track]), muted),
+      endPushed: (track: Any) => {
+        const source = apply(wmGet, pushedOf, [track]);
+        for (const fn of [...(watchers.get(source) ?? [])]) fn('ended');
+        watchers.delete(source);
+        for (const t of [...(bySource.get(source) ?? [])]) {
+          const s: TrackSlot = apply(wmGet, slots, [t]);
+          release(t, s);
+          tellTrack(t, 'ended');
+        }
+      },
+      onGone: (track: Any, fn: () => void) => {
+        const p = pushed.get(apply(wmGet, pushedOf, [track]));
+        if (p) p.gone = fn;
+      },
+      readFrames: (track: Any, fn: (value: Any) => void) =>
+        readSource(apply(wmGet, slots, [track]).source, fn),
       uuid,
       detached: (track: Any) => {
         const s = track && apply(wmGet, slots, [track]);
@@ -1414,11 +1609,11 @@ export function installMediaStreams(deps: MediaStreamsDeps): {
         };
       },
       adopt: (data: Any, port: Any) => {
-        const home = homeOf(port);
         const kind = data?.kind === 'audio' ? 'audio' : 'video';
+        const home = homeOf(port, kind);
         const track = makeTrack(
           kind,
-          -1,
+          home.local,
           String(data?.label ?? ''),
           !!data?.muted,
           MediaStreamTrack,
@@ -1434,7 +1629,7 @@ export function installMediaStreams(deps: MediaStreamsDeps): {
         s.constraints = data?.constraints ?? {};
         s.settings = data?.settings ?? {};
         s.capabilities = data?.capabilities ?? {};
-        if (s.state === 'ended') home.tracks.delete(track);
+        if (s.state === 'ended') leaveHome(home, track);
         return track;
       },
       firstLive: (stream: Any, kind: 'audio' | 'video') => {
