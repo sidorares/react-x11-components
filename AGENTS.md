@@ -437,8 +437,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^3.18.1` — what a consumer must supply.
-- `devDependencies.react-x11` is `^3.18.1` — what the suite runs against.
+- `peerDependencies.react-x11` is `^3.19.0` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.19.0` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -1051,6 +1051,16 @@ it up. **The floor is a running one and moves often** — every move since
   paragraph out with ntk where its faces were loaded by the app, which a web
   font's are. No seam here changed for it; the floor moves for what a Mac
   sets `<Html>`'s long text with.
+- `^3.19.0` — what a page asks of its text areas' lines (react-x11#1156):
+  `textAlign: 'justify'`, `whiteSpaceCollapse: 'break-spaces'`,
+  `overflowWrap` on `<textarea>`, a `scrollbar` of one axis, a thumb along
+  its lines as well as down them, and `onScroll`, which `<Html>` tells a page
+  its `scroll` by. A core before it sets such a text area as it did and tells
+  of no scroll, so the floor moves with the feature. The same release makes
+  a caret on a Mac and on Windows as tall as its text and not its line
+  (react-x11#1158), which needed no change here: in a font with a gap of
+  twice its size, the text area of eieio.games/shellvetica, the caret was
+  three times too tall. A `<textarea>`'s view still follows the caret's line.
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.
@@ -2496,6 +2506,13 @@ a scroll does. **Anything new mounted beside the document that takes the
 pointer is found from the root's capture** — `controlOf`, `elementOf`, or
 what the document draws at the point — or `input:hover`, and the card around
 the field, go off over it.
+
+**A text area's lines are its widget's to set, and how is handed over**
+(`ControlRect`'s `noWrap`, `breakSpaces`, `keepsWords`, `textAlign` and `scrollbar`):
+anything new that changes where a text area's lines break or stand joins it,
+`sameRects`, and `wrappedLines`, which counts the same lines for `scrollHeight`
+and `field-sizing`. What it scrolls comes back by `onScroll`, told once a
+script's two-step move is over (`ctx.textScrolled`).
 
 **A text area's scroll is its widget's**: a page's `scrollLeft` and
 `scrollTop` on one reach core's `<textarea>` through the host's
