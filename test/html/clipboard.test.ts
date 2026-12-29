@@ -930,3 +930,36 @@ test('a clipboard whose frame is gone answers nothing, the interfaces are Web ID
   ]);
   assert.deepEqual(asked, []);
 });
+
+test('a write is told to a same-origin document in a realm of its own, and to another origin’s only where it may read', async () => {
+  for (const held of ['prompt', 'granted'] as const) {
+    const frame = (n: string) =>
+      `<script>navigator.clipboard.addEventListener('clipboardchange', (e) => parent.postMessage('${n} ' + e.types, '*')); parent.postMessage('${n} up', '*');</script>`;
+    const shown = await page(
+      `<iframe id=own srcdoc="${frame('own').replaceAll('"', '&quot;')}"></iframe><iframe id=box allow="clipboard-read; clipboard-write" sandbox="allow-scripts" srcdoc="${frame('box').replaceAll('"', '&quot;')}"></iframe><script>
+        let up = 0;
+        onmessage = async (e) => {
+          console.log(e.data);
+          if (!/up$/.test(e.data) || ++up < 2) return;
+          await navigator.clipboard.writeText('x');
+          own.focus();
+          setTimeout(() => { box.focus(); setTimeout(() => console.log('done')); });
+        };
+      </script>`,
+      {
+        clipboard: memoryClipboard(),
+        permissions: permissions({
+          'clipboard-write': 'granted',
+          'clipboard-read': held,
+        }),
+      },
+    );
+    await shown.until('done');
+    await shown.settle();
+    const heard = shown.logs.filter((l) => / text\/plain$/.test(l));
+    assert.ok(heard.includes('log: own text/plain'), shown.logs.join());
+    // a sandbox's origin is none, so nobody's write is its own
+    assert.ok(!heard.includes('log: box text/plain') || held === 'granted');
+    await cleanup();
+  }
+});

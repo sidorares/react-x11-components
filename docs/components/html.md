@@ -5350,7 +5350,8 @@ rejects with `InvalidStateError`.
 
 `clipboardchange` names the types there are now of `text/plain`, `text/html`
 and `image/png`, with a `changeId`.
-A document hears of its own writes, and of anything else only where
+A document hears of what its own origin's pages write, and of anything else only
+where
 `clipboard-read` is granted: that another application copied something is the
 user's to tell.
 One without the focus hears of the last change as its window takes the focus.

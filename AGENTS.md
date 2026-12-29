@@ -10863,8 +10863,8 @@ connection meets that first.
   core's own copy, since a paste reads the host's where it has one; that write
   carries no promise (`id` 0) and is the user agent's, so a gesture the host saw
   is all it takes, whatever `clipboard-write` is. **A change of the clipboard is
-  told to the document that made it, and to any other only where it may read the
-  clipboard** (`_watchClipboard`), and nothing is watched before a page touches
+  told to the documents of the origin that made it, and to any other only where it
+  may read the clipboard** (`_watchClipboard`), and nothing is watched before a page touches
   `navigator.clipboard`, the machine's not before one listens: on a Mac core
   polls for it. So **anything new that writes a page's clipboard calls
   `clipboardWritten`**, or an item read before it is never stale. A window's

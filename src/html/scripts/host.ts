@@ -5504,7 +5504,7 @@ function inTemplate(node: AnyNode): boolean {
  *  every document handed the same one, whichever wrote. */
 const clipboardListeners = new WeakMap<
   HtmlClipboard,
-  Set<(types: readonly string[], by: unknown) => void>
+  Set<(types: readonly string[], by: DomHost | null) => void>
 >();
 const clipboardWrites = new WeakMap<HtmlClipboard, number>();
 let clipboardChanges = 0;
@@ -5516,7 +5516,7 @@ const CHANGE_TYPES = ['text/plain', 'text/html', 'image/png'];
 function clipboardWritten(
   seam: HtmlClipboard,
   types: readonly string[],
-  by: unknown,
+  by: DomHost,
 ): void {
   clipboardWrites.set(seam, Date.now());
   for (const tell of [...(clipboardListeners.get(seam) ?? [])]) tell(types, by);
@@ -30234,12 +30234,17 @@ export class DomHost {
   private _clipboardOff: (() => void) | null = null;
   private _clipboardHeard = false;
   private _watchClipboard(seam: HtmlClipboard, heard: boolean): void {
-    // what another document or another application copied is the user's to
-    // tell: only a page that may read the clipboard hears of it
-    const tell = (types: readonly string[], by: unknown): void => {
+    // what another origin's page or another application copied is the
+    // user's to tell: only a page that may read the clipboard hears of it
+    const tell = (types: readonly string[], by: DomHost | null): void => {
       if (this._disposed) return;
-      if (by !== this && this._permissionState('clipboard-read') !== 'granted')
-        return;
+      const own =
+        by === this ||
+        (by !== null &&
+          !by.originless &&
+          !this.originless &&
+          by.storageKey() === this.storageKey());
+      if (!own && this._permissionState('clipboard-read') !== 'granted') return;
       this.entries?.call('__clipboardChanged', [
         types.filter((t) => CHANGE_TYPES.includes(t)),
         ++clipboardChanges,
