@@ -2574,11 +2574,19 @@ export function installDom(
    *  as it runs is the realm that added it (Web IDL 3.11, "prepare to run a
    *  callback"; HTML's backup incumbent settings object). */
   let addedBy = 0;
-  const boundNative = (fn: Any): boolean =>
-    typeof fn === 'function' &&
-    !Object.hasOwn(fn, 'prototype') &&
-    typeof fn.name === 'string' &&
-    fn.name.startsWith('bound ');
+  const boundNative = (fn: Any): boolean => {
+    try {
+      return (
+        typeof fn === 'function' &&
+        !Object.hasOwn(fn, 'prototype') &&
+        typeof fn.name === 'string' &&
+        fn.name.startsWith('bound ')
+      );
+    } catch {
+      // a proxy, revoked or with a trap that throws, which a listener may be
+      return false;
+    }
+  };
   class EventTarget {
     _listeners: Record<string, Listener[]> = Object.create(null);
     _handlers: Record<string, Any> = Object.create(null);
@@ -71450,9 +71458,12 @@ export function installDom(
     let made: Any = range.cloneContents();
     let around = range.commonAncestorContainer;
     if (around.nodeType !== 1) around = around.parentNode;
-    // a table's part or a list's item is one only in its table or its list
+    // a table's part or a list's item is one only in its table or its list;
+    // and what is selected in an editing host is copied without the host,
+    // which a paste would put in the host it came from
+    const editing = editingHostOf(around);
     for (; around?.nodeType === 1; around = around.parentNode) {
-      if (!COPIED_AROUND.has(around.localName)) break;
+      if (around === editing || !COPIED_AROUND.has(around.localName)) break;
       const shell = around.cloneNode(false);
       shell.append(made);
       made = shell;
@@ -71756,7 +71767,9 @@ export function installDom(
     }
     for (const at of found) at.remove();
     for (const el of box.querySelectorAll('style,title')) el.remove();
-    return box.innerHTML.trim();
+    // the line breaks an application writes around its fragment go, and the
+    // space a copied word ends in is part of it
+    return box.innerHTML.replace(/^\s*[\n\r]\s*|\s*[\n\r]\s*$/g, '');
   };
 
   /** What a key not cancelled does in an editing host: the edit it is, if
