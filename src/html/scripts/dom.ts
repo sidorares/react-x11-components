@@ -2576,11 +2576,19 @@ export function installDom(
    *  as it runs is the realm that added it (Web IDL 3.11, "prepare to run a
    *  callback"; HTML's backup incumbent settings object). */
   let addedBy = 0;
-  const boundNative = (fn: Any): boolean =>
-    typeof fn === 'function' &&
-    !Object.hasOwn(fn, 'prototype') &&
-    typeof fn.name === 'string' &&
-    fn.name.startsWith('bound ');
+  const boundNative = (fn: Any): boolean => {
+    try {
+      return (
+        typeof fn === 'function' &&
+        !Object.hasOwn(fn, 'prototype') &&
+        typeof fn.name === 'string' &&
+        fn.name.startsWith('bound ')
+      );
+    } catch {
+      // a proxy, revoked or with a trap that throws, which a listener may be
+      return false;
+    }
+  };
   class EventTarget {
     _listeners: Record<string, Listener[]> = Object.create(null);
     _handlers: Record<string, Any> = Object.create(null);
@@ -22018,10 +22026,12 @@ export function installDom(
         configurable: true,
       });
     }
-    // a signal is nobody's own: what the realm's `AbortController` makes is
-    // an `AbortSignal` of any of its windows
+    // a signal and a node are nobody's own: what the realm's
+    // `AbortController`, its parser and `createTextNode()` make is an
+    // `AbortSignal`, a `Text` or a `Comment` of any of its windows, as an
+    // element is of their one `Element`
     OfWindow.prototype =
-      name === 'AbortSignal'
+      name === 'AbortSignal' || Ctor.prototype instanceof Node
         ? Ctor.prototype
         : Object.create(Ctor.prototype, {
             constructor: {
@@ -34064,6 +34074,13 @@ export function installDom(
    *  not take and a rule does. */
   const RULE_PSEUDO_ELEMENTS =
     /::(?:before|after|marker|placeholder|selection|first-line|first-letter|backdrop|file-selector-button|target-text|spelling-error|grammar-error|details-content|checkmark|picker-icon|column|scroll-marker|scroll-marker-group|cue|view-transition(?:-(?:group|image-pair|old|new|group-children))?(?:\([^()]*\))?|(?:part|slotted|highlight|picker|scroll-button|cue)\([^()]*\))|:(?:before|after|first-line|first-letter)\b/gi;
+  /** `list` for a query to judge: its pseudo-elements taken out, which a
+   *  query matches nothing by, and `*` where one was all its compound held,
+   *  since no selector is empty. */
+  const withoutPseudoElements = (list: string): string =>
+    list.replace(RULE_PSEUDO_ELEMENTS, (_all, at: number) =>
+      at === 0 || /[\s>+~,(]/.test(list[at - 1]) ? '*' : '',
+    );
   /** A string or an escape, which holds no prefix, or a namespace prefix and
    *  its bar where a type or an attribute may start: what came before it,
    *  and the prefix. */
@@ -34282,7 +34299,7 @@ export function installDom(
     try {
       document
         .createDocumentFragment()
-        .querySelector(list.replace(RULE_PSEUDO_ELEMENTS, ''));
+        .querySelector(withoutPseudoElements(list));
       return true;
     } catch {
       return false;
@@ -34391,7 +34408,7 @@ export function installDom(
         try {
           document
             .createDocumentFragment()
-            .querySelector(plain.replace(RULE_PSEUDO_ELEMENTS, ''));
+            .querySelector(withoutPseudoElements(plain));
         } catch {
           return;
         }
@@ -54044,6 +54061,7 @@ export function installDom(
   /** What a page's window has that a worker's global does not
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
+    'PaymentManager',
     // the DOM's nodes and what is made of them, and what HTML has of a
     // document, a media element, a form and a history: a script tells a
     // worker by asking for one
@@ -71457,9 +71475,12 @@ export function installDom(
     let made: Any = range.cloneContents();
     let around = range.commonAncestorContainer;
     if (around.nodeType !== 1) around = around.parentNode;
-    // a table's part or a list's item is one only in its table or its list
+    // a table's part or a list's item is one only in its table or its list;
+    // and what is selected in an editing host is copied without the host,
+    // which a paste would put in the host it came from
+    const editing = editingHostOf(around);
     for (; around?.nodeType === 1; around = around.parentNode) {
-      if (!COPIED_AROUND.has(around.localName)) break;
+      if (around === editing || !COPIED_AROUND.has(around.localName)) break;
       const shell = around.cloneNode(false);
       shell.append(made);
       made = shell;
@@ -71763,7 +71784,9 @@ export function installDom(
     }
     for (const at of found) at.remove();
     for (const el of box.querySelectorAll('style,title')) el.remove();
-    return box.innerHTML.trim();
+    // the line breaks an application writes around its fragment go, and the
+    // space a copied word ends in is part of it
+    return box.innerHTML.replace(/^\s*[\n\r]\s*|\s*[\n\r]\s*$/g, '');
   };
 
   /** What a key not cancelled does in an editing host: the edit it is, if
@@ -76582,7 +76605,8 @@ export function installDom(
   placeCredentials();
   // --- payments -------------------------------------------------------------------
   //
-  // `payment.ts`: the Payment Request API, which no payment handler answers.
+  // `payment.ts`: the Payment Request API, which no payment handler answers,
+  // and what a host confirms with its user (the `payment` op, `__payment`).
   const PAYMENT = paymentApi({
     EventTarget,
     Event,
@@ -76597,6 +76621,17 @@ export function installDom(
     hasTransientActivation: () => hasTransientActivation(),
     consumeActivation: () => consumeActivation(),
     uuid: () => G.crypto.randomUUID(),
+    call: call as Any,
+    entry: (name: string, fn: () => Any) => {
+      navigatorEntries.push([name, fn]);
+    },
+    input: () => input(),
+    after: (fn: () => void, ms: number) => {
+      const id = setTimer(fn, ms, [], false);
+      return () => clearTimer(id);
+    },
+    confirmed: (result: Any) => CREDENTIALS.confirmed(result),
+    base64url: (bytes: Uint8Array) => CREDENTIALS.base64url(bytes),
   });
   /** `payment.ts`'s interfaces: a secure window's alone. */
   const placePayment = (): void => {
@@ -79650,6 +79685,7 @@ export function installDom(
         string,
         Any,
       ][]) {
+        if (WINDOW_ONLY.has(n)) continue;
         if (
           !Object.prototype.hasOwnProperty.call(
             value.prototype,

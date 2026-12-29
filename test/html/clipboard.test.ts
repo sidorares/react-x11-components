@@ -412,6 +412,33 @@ test('what is copied of a page keeps its markup, which a paste into a rich host 
   assert.equal(await paste('field'), 'insertFromPaste the page');
 });
 
+test('what is copied of an editing host is copied without the host, and with the space it ends in', async () => {
+  // WPT's editing/other/copy-paste-in-styled-inline-editing-host
+  const clipboard = memoryClipboard();
+  const shown = await page(
+    `<b><span id=e contenteditable style="font-size:2em">ABC <i>DEF </i>GHI</span></b><script>
+      e.focus();
+      getSelection().selectAllChildren(e.querySelector('i'));
+      e.addEventListener('input', () => console.log('html', e.innerHTML));
+      console.log('ready');
+      oncopy = () => setTimeout(() => {
+        getSelection().collapse(e.lastChild, 3);
+        console.log('moved');
+      });
+    </script>`,
+    { clipboard },
+  );
+  await shown.until('ready');
+  await shown.chord('c');
+  assert.deepEqual(clipboard.data, {
+    'text/plain': 'DEF',
+    'text/html': '<i>DEF </i>',
+  });
+  await shown.until('moved');
+  await shown.chord('v');
+  assert.equal(await shown.until('html'), 'ABC <i>DEF </i>GHI<i>DEF </i>');
+});
+
 test('markup another application put on the clipboard is pasted without what would run, or load', async () => {
   const clipboard = memoryClipboard({
     'text/plain': 'one two',

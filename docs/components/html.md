@@ -5798,6 +5798,19 @@ from where its text starts, negative where that runs left or up the page. An
 input that loses the focus shows its start again, as in Chrome.
 A page scrolls a text area by setting them, and an input by moving its
 selection alone, since core's scrolls only to show its caret.
+However a text area scrolls, by its page, a wheel, a bar or its caret, the
+page hears its `scroll`, and a host its `onElementScroll`.
+
+A text area sets its lines as its `white-space` and its `text-align` say:
+unwrapped under `pre` and `nowrap`, the spaces a line ends on taking room;
+under `break-spaces` with a place to break after every space, all of which
+take room; with a word longer than a line kept whole under `overflow-wrap:
+normal`; and filled to its width under `justify`, all but the last line of
+each paragraph. It has a bar on each axis its text overflows and its
+`overflow` lets it scroll on.
+A text area in a vertical writing mode is laid out as tall as a horizontal one
+is wide, but its widget sets its text across the page: core's `<textarea>` has
+no vertical text.
 
 **What was typed lives beside the DOM, not in it.** HTML's `value`
 attribute is a field's _default_ — what a reset puts back — and a
@@ -6148,10 +6161,28 @@ So a request is checked as it is made, as the specification checks it, and then 
 
 - the constructor refuses no methods (`TypeError`), an identifier that is neither standardized nor an https URL, or one given twice (`RangeError`), data that is no object or will not serialize as JSON, or serializes to more than a mebibyte (`TypeError`), a currency that is not three letters (`RangeError`), an amount that is not digits, and a total below zero (`TypeError`), and duplicate shipping option ids where shipping is requested (`TypeError`);
 - `secure-payment-confirmation`'s data is checked by its own steps (Secure Payment Confirmation, 4.1), and it must be the only method;
-- `canMakePayment()` answers false;
+- `canMakePayment()` answers false, but for a payment the host confirms;
 - `show()` needs the user's activation (`SecurityError`, as Chromium has it) and a fully active document, applies an update it was handed, and then rejects with `NotSupportedError`, which an `abort()` before that turns to `AbortError`.
 
-No `PaymentResponse` is ever made, and `updateWith()` refuses every event a page can hold, none being the user agent's.
+`updateWith()` refuses every event a page can hold, none being the user agent's.
+
+What a host may hand in is `devices.payments` (`HtmlPayments`), and neither half of it charges anyone.
+
+`confirm(transaction, signal)` makes `secure-payment-confirmation` a method that is supported (Secure Payment Confirmation).
+The host shows its user the transaction (who asks, who is paid, the total, the card and its icon) and answers `accept`, `another-way`, `opt-out` or `cancel`; the `PaymentResponse` a page then has holds a signature by one of `devices.authenticators`' credentials over what was shown.
+
+- The client data is made on the host, so what is signed is what the user was shown.
+- The icon and the logos are fetched without credentials under the document's `img-src` and decoded first: one that cannot be is `NotSupportedError` before anybody is asked, unless the page said it need not be shown.
+- Where no authenticator holds one of the credentials, `transaction.credential` is false and an `accept` is `NotAllowedError`, as `another-way` is, so a page does not learn which credentials there are.
+- A credential made with the `payment` extension may sign for a page of another domain; any other signs for its own domain alone. Which ones are, and the browser bound key beside each, are kept for the life of the process.
+- A browser bound key is ES256 alone.
+
+`apps(method, apps)` is told the web payment apps an https method names (Payment Method Manifest), once a `canMakePayment()` or a `show()` asks of it.
+With no `apps`, no method's server is asked for anything.
+Each request is without credentials, https alone, and under the document's `connect-src`; the first may take three redirects within its site and the rest none, and a manifest with one part that is not valid is none at all.
+No app is installed or opened, and a page is told nothing of them.
+
+`registration.paymentManager`, `CanMakePaymentEvent` and `PaymentRequestEvent` (Web-based Payment Handler) are there, and no payment handler's worker is ever sent an event.
 
 ### Speech
 
@@ -13946,7 +13977,7 @@ beside the content, which is laid out in what it leaves (CSS Overflow 3,
 - as thick as a `::-webkit-scrollbar`'s `width` and `height` say, in lengths,
   though drawn as the others are;
 - counted in the size a `<textarea>`'s `cols` and `rows` give it, though the
-  text area's own widget still draws an overlay thumb.
+  text area's own widget still draws overlay thumbs.
 
 The viewport has them too, as the root element's `overflow`, or its body's,
 `scrollbar-gutter`, `scrollbar-width` and `scrollbar-color` say.

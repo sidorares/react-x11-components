@@ -2686,3 +2686,21 @@ test('the DOM’s interfaces are Web IDL’s: members enumerable, held to what t
     'html',
   ]);
 });
+
+test('a text, a comment and a fragment of a frame’s document are of its window’s classes, whatever made them', async () => {
+  // WPT dom/nodes/node-realm-preserved-across-adoption
+  const out = await inPage(`
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    const inner = frame.contentWindow, doc = frame.contentDocument;
+    const box = doc.createElement('div');
+    box.innerHTML = 'text<!--comment-->';
+    const [text, comment] = box.childNodes;
+    document.body.appendChild(box);
+    const made = new inner.Text('a');
+    return [text instanceof inner.Text, comment instanceof inner.Comment,
+      doc.createTextNode('') instanceof inner.Text,
+      doc.createDocumentFragment() instanceof inner.DocumentFragment,
+      made instanceof inner.Text, made instanceof Text, made.ownerDocument === doc];
+  `);
+  assert.deepEqual(out, [true, true, true, true, true, true, true]);
+});

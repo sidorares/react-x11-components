@@ -2829,6 +2829,48 @@ test("a worker's cookieStore is its page's jar, its own origin's cookies and no 
   );
 });
 
+test('a worker has the events of a payment handler, and what a script makes of one is refused', async (t) => {
+  // WPT's web-based-payment-handler: neither event was defined
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/sw.js': `
+      self.addEventListener('fetch', function (e) {
+        if (new URL(e.request.url).pathname !== '/heard') return;
+        var pay = new PaymentRequestEvent('paymentrequest', {
+          cancelable: true, topOrigin: 'https://a.test', methodData: [{ supportedMethods: 'https://p.test' }] });
+        var can = new CanMakePaymentEvent('canmakepayment');
+        var said = [pay.isTrusted, pay.cancelable, pay.topOrigin, pay.methodData.length,
+          Object.isFrozen(pay.modifiers), pay.shippingOptions, 'onpaymentrequest' in self,
+          registration.paymentManager === registration.paymentManager, typeof PaymentManager];
+        [pay, can].forEach(function (ev) {
+          try { ev.respondWith({}); } catch (error) { said.push(error.name); }
+        });
+        e.respondWith(pay.openWindow('/x').catch(function (error) {
+          return new Response(said.concat(error.name).join(' '));
+        }));
+      });`,
+    },
+    t,
+  );
+  site.pages.set(
+    '/page',
+    `<!doctype html><p id="out"></p><script>
+    fetch('/heard').then(function (r) { return r.text(); }).then(function (text) {
+      document.getElementById('out').textContent = text;
+    });
+    </script>`,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper, {});
+  assert.equal(
+    await page.text('out'),
+    'false true https://a.test 1 true  true true undefined InvalidStateError InvalidStateError InvalidStateError',
+  );
+});
+
 test("a worker hears a cookiechange for each change its registration's subscriptions match, from whoever made it, and none of another name", async (t) => {
   // WPT's cookiestore/serviceworker_cookiechange_*: nothing woke a worker
   // for a cookie, and ExtendableCookieChangeEvent was not defined

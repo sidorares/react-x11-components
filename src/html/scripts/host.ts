@@ -45,7 +45,12 @@ import {
   signalCurrentUserDetails,
   signalUnknownCredential,
 } from '../webauthn.js';
-import type { CeremonyOutcome } from '../webauthn.js';
+import type { CeremonyOutcome, VirtualAuthenticator } from '../webauthn.js';
+import {
+  confirmPayment,
+  makePaymentCredential,
+  paymentApps,
+} from '../payments.js';
 import { NativeCanvas, nativeCanvasEnabled } from '../native-canvas.js';
 import {
   faceDescriptor,
@@ -63,7 +68,7 @@ import {
 } from '../css/filter.js';
 import type { FilterStep } from '../css/filter.js';
 import { compileFilter } from '../css/svg-filter.js';
-import { DOCUMENT_ACCEPT, trustworthy } from '../fetch-metadata.js';
+import { DOCUMENT_ACCEPT, plainSite, trustworthy } from '../fetch-metadata.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import type { SubmittedEntry } from '../form.js';
 import { inEncoding, isOwnAddress, originAt } from '../url.js';
@@ -693,6 +698,7 @@ import { decodeJxl } from '../jxl-image.js';
 import type { JxlPixels } from '../jxl-image.js';
 import type {
   AbortControllerClass,
+  AbortControllerLike,
   AbortSignalLike,
   BufferClass,
   ClearTimeout,
@@ -9964,6 +9970,8 @@ export class DomHost {
     this._sensorWatches.clear();
     for (const stop of this._pressureWatches.values()) stop();
     this._pressureWatches.clear();
+    for (const c of this._confirmations.values()) c.abort();
+    this._confirmations.clear();
     this._geoWatch?.();
     this._geoWatch = null;
     this._unwatchPip?.();
@@ -20603,6 +20611,13 @@ export class DomHost {
         return this._webauthn(text(a), b, c);
       },
     ],
+    // a page's payments (`payment.ts`)
+    [
+      'payment',
+      function (op, a, b, c) {
+        return this._payment(text(a), b, c);
+      },
+    ],
     // how hard the device is working (`pressure.ts`)
     [
       'pressure',
@@ -30444,27 +30459,9 @@ export class DomHost {
     if (what === 'context') {
       const node =
         a === undefined || a === null ? null : this._nodes.get(Number(a));
-      const doc = node instanceof Document ? node : this.document;
-      const origin =
-        doc === this.document
-          ? this.originless
-            ? 'null'
-            : this._origin()
-          : this._originOfDocument(doc);
-      const ancestors = (this._realmOf(doc) ?? this).ancestorOriginsOf(doc);
-      let host = '';
-      try {
-        host = origin === 'null' ? '' : new URL(origin).hostname;
-      } catch {
-        host = '';
-      }
-      return JSON.stringify({
-        origin,
-        opaque: origin === 'null',
-        host,
-        sameOrigin: origin !== 'null' && ancestors.every((o) => o === origin),
-        topOrigin: originOf(this.top),
-      });
+      return JSON.stringify(
+        this._relyingPlace(node instanceof Document ? node : this.document),
+      );
     }
     if (what === 'uvpaa') {
       return authenticators.some(
@@ -30515,7 +30512,7 @@ export class DomHost {
     };
     const run =
       what === 'create'
-        ? makeCredential(authenticators, creationRequestOf(JSON.parse(text(b))))
+        ? this._createCredential(authenticators, JSON.parse(text(b)))
         : getAssertion(authenticators, requestRequestOf(JSON.parse(text(b))));
     void (run as Promise<CeremonyOutcome<unknown>>).then(
       (outcome) => tell(ceremonyJson(outcome)),
@@ -30526,6 +30523,180 @@ export class DomHost {
         }),
     );
     return null;
+  }
+  private _createCredential(
+    authenticators: readonly VirtualAuthenticator[],
+    asked: { payment?: number[] | null },
+  ): Promise<CeremonyOutcome<unknown>> {
+    const request = creationRequestOf(asked);
+    return asked.payment
+      ? makePaymentCredential(authenticators, request, asked.payment)
+      : makeCredential(authenticators, request);
+  }
+  /** Where a document stands as a relying party. */
+  private _relyingPlace(doc: Document) {
+    const origin =
+      doc === this.document
+        ? this.originless
+          ? 'null'
+          : this._origin()
+        : this._originOfDocument(doc);
+    const ancestors = (this._realmOf(doc) ?? this).ancestorOriginsOf(doc);
+    let host = '';
+    try {
+      host = origin === 'null' ? '' : new URL(origin).hostname;
+    } catch {
+      host = '';
+    }
+    return {
+      origin,
+      opaque: origin === 'null',
+      host,
+      sameOrigin: origin !== 'null' && ancestors.every((o) => o === origin),
+      topOrigin: originOf(this.top),
+    };
+  }
+
+  /** The realm's payment confirmations under way, by its number. */
+  private readonly _confirmations = new Map<number, AbortControllerLike>();
+  /**
+   * A page's payments on the host (`payment.ts`, `../payments.ts`):
+   * `confirms` answers whether the host confirms one with its user,
+   * `confirm` asks it to and tells what came of it through `__payment`,
+   * `cancel` takes that back, and `methods` looks for the payment apps some
+   * methods name, where the host wants them.
+   */
+  private _payment(what: string, a: Primitive, b: Primitive): Primitive {
+    const seam = this._seams.devices?.payments;
+    if (what === 'confirms') return !!seam?.confirm;
+    if (what === 'cancel') {
+      this._confirmations.get(Number(a))?.abort();
+      this._confirmations.delete(Number(a));
+      return null;
+    }
+    if (what === 'methods') {
+      if (!seam?.apps) return null;
+      const signal = new AbortController().signal;
+      for (const method of JSON.parse(text(a)) as string[]) {
+        void paymentApps(method, (url, how, options) =>
+          this._paymentFetch(url, how, '', signal, options),
+        ).then((apps) => {
+          if (!this._disposed) seam.apps?.(method, apps);
+        });
+      }
+      return null;
+    }
+    if (what !== 'confirm' || !seam?.confirm) return null;
+    const id = Number(a);
+    const controller = new AbortController();
+    this._confirmations.set(id, controller);
+    const tell = (said: unknown): void => {
+      if (this._disposed || !this._confirmations.has(id)) return;
+      this._confirmations.delete(id);
+      this.entries?.call('__payment', [id, JSON.stringify(said)]);
+    };
+    const place = this._relyingPlace(this.document);
+    if (place.opaque || !this._featureAllowed('payment')) {
+      setTimeout(
+        () =>
+          tell({
+            error: 'NotAllowedError',
+            message: 'This document may not ask for a payment.',
+          }),
+        0,
+      );
+      return null;
+    }
+    void confirmPayment(
+      seam.confirm.bind(seam),
+      this._seams.devices?.authenticators?.() ?? [],
+      JSON.parse(text(b)),
+      place,
+      (url) => this._paymentPicture(url, controller.signal),
+      controller.signal,
+    ).then(
+      (outcome) => tell(ceremonyJson(outcome)),
+      () =>
+        tell({
+          error: 'NotAllowedError',
+          message: 'The payment could not be confirmed.',
+        }),
+    );
+    return null;
+  }
+  /** One request of a payment's, without credentials, held at each hop to the
+   *  document's policies and to https; null where it failed. */
+  private async _paymentFetch(
+    url: string,
+    method: 'HEAD' | 'GET',
+    destination: string,
+    signal: AbortSignalLike,
+    options: { redirects: number; referrer?: string },
+  ) {
+    this.cspScan();
+    let left = options.redirects;
+    const site = plainSite(url);
+    const may = (to: string): boolean =>
+      !insecureUrl(to) && this.csp.request({ url: to, destination });
+    if (!may(url)) return null;
+    try {
+      const response = await this._fetchSeam(
+        {
+          url,
+          method,
+          headers: [],
+          body: null,
+          credentials: 'omit',
+          mode: 'no-cors',
+          destination,
+          client: this.url,
+          ...(options.referrer ? { referrer: options.referrer } : {}),
+          nextHop: (to) =>
+            left-- > 0 &&
+            (destination === 'image' || plainSite(to) === site) &&
+            may(to)
+              ? to
+              : null,
+        },
+        signal,
+      );
+      return {
+        url: response.url,
+        status: response.status,
+        headers: response.headers,
+        bytes: response.bytes,
+        body: response.bytes
+          ? new TextDecoder().decode(response.bytes)
+          : (response.body ?? ''),
+      };
+    } catch {
+      return null;
+    }
+  }
+  /** A payment's icon or logo, its bytes, where it can be had and decodes. */
+  private async _paymentPicture(
+    url: string,
+    signal: AbortSignalLike,
+  ): Promise<Uint8Array | null> {
+    let bytes: Uint8Array | undefined;
+    if (/^data:/i.test(url)) {
+      this.cspScan();
+      if (!this.csp.request({ url, destination: 'image' })) return null;
+      bytes = readDataUrl(url)?.bytes;
+    } else if (/^https?:/i.test(url)) {
+      const got = await this._paymentFetch(url, 'GET', 'image', signal, {
+        redirects: 20,
+      });
+      if (got && got.status >= 200 && got.status <= 299) bytes = got.bytes;
+    }
+    if (!bytes) return null;
+    try {
+      const image = await (decodeGif(bytes) ??
+        ntk.decodeImageBytes(bytes, { offThread: true }));
+      return image.width > 0 && image.height > 0 ? bytes : null;
+    } catch {
+      return null;
+    }
   }
   private _pressure(what: string, a: Primitive, b: Primitive): Primitive {
     const seam = this._seams.devices?.pressure;

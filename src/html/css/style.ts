@@ -15608,7 +15608,7 @@ function decorationLength(
  *  and one of 0 is no percentage: `word-spacing: 0%` computes to `0%`. The
  *  least number there is, so that it is another value than 0 to whatever
  *  compares two styles, and comes to nothing of any font size. */
-const NOUGHT_PERCENT = Number.MIN_VALUE;
+export const NOUGHT_PERCENT = Number.MIN_VALUE;
 
 /** Whether a box takes no decoration from the elements around it: a float,
  *  one out of the flow, an atomic inline and a ruby's annotation
