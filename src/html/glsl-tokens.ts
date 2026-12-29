@@ -445,6 +445,10 @@ export function readTokens(
               throw new GlslError('#define : syntax error', line);
             }
             const macro = { name: word, params, body: tokenize(value, line) };
+            // one whose brackets close past it takes a Mac's compiler down
+            const count = (mark: string): number =>
+              macro.body.filter((t) => t.text === mark).length;
+            if (count('(') !== count(')')) result.rewritten = true;
             const before = macros.get(word);
             if (before && !sameBody(before, macro)) {
               throw new GlslError(`'${word}' : macro redefined`, line);

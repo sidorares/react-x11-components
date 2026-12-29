@@ -785,7 +785,11 @@ class Reader {
       const rank = RANKS.get(op);
       if (rank === undefined || rank < least) return left;
       this._at += 1;
+      const at = this._at - 1;
       const right = this._binary(rank + 1);
+      if ((op === '==' || op === '!=') && left.type && samples(left.type)) {
+        this._fail(`'${op}' : a sampler is not compared`, at);
+      }
       left = {
         type: resultOf(op, left.type, right.type),
         range: rangeOf(op, left, right),
@@ -1078,6 +1082,25 @@ function rangeOf(op: string, a: Value, b: Value): Range {
   return within(out[0], out[1]);
 }
 
+/** Whether a source, its comments out, has what takes a Mac's compiler down
+ *  with the process, so that it is read however few its indexes are: structs
+ *  compared that may hold a sampler, which the reader refuses, and a macro
+ *  whose brackets do not close in it, which it expands. */
+function crashes(code: string): boolean {
+  if (/\bstruct\b/.test(code) && /[=!]=/.test(code) && code.includes('sampler') && !/#\s*version\s+300/.test(code)) return true; // prettier-ignore
+  for (const [line] of code.matchAll(/#[^\S\r\n]*define\b[^\r\n]*/g)) {
+    let open = 0;
+    for (const c of line) open += c === '(' ? 1 : c === ')' ? -1 : 0;
+    if (open) return true;
+  }
+  return false;
+}
+
+/** Whether a sampler is in a type, which GLSL compares none of. */
+const samples = (type: Type): boolean =>
+  type.base.includes('sampler') ||
+  [...(type.fields?.values() ?? [])].some(samples);
+
 /** A shader the driver is to have, or why there is none to give it. */
 export type BoundShader = { source: string } | { log: string };
 
@@ -1097,7 +1120,8 @@ export function boundShader(
       : source;
     if (
       !/\[(?!\s*\d+\s*\])|\/\*|##|\bbuffer\b/.test(code) &&
-      !/#\s*version\b(?![ \t]+(?:100|300[ \t]+es)[ \t]*[\r\n])/.test(code)
+      !/#\s*version\b(?![ \t]+(?:100|300[ \t]+es)[ \t]*[\r\n])/.test(code) &&
+      !crashes(code)
     ) {
       return { source };
     }
