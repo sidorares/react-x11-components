@@ -474,7 +474,19 @@ pressing(
 );
 
 const webgl = await gpuWebGL();
-const drawing = FONTS && webgl ? test : nodeTest.skip;
+// whether there is a GPU is an open's to say: a machine with none has x11-dri
+const probe = webgl?.open({
+  version: 2,
+  width: 1,
+  height: 1,
+  alpha: true,
+  depth: false,
+  stencil: false,
+  antialias: false,
+  premultipliedAlpha: true,
+});
+probe?.dispose();
+const drawing = FONTS && probe ? test : nodeTest.skip;
 
 drawing(
   'a layer is drawn in only inside its frame, starts clear, and is handed over off the GPU or on it',
