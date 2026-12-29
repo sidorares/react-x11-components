@@ -94,3 +94,42 @@ test('each counting and timing method converts its label with toString, throws w
     'log: mine: 1',
   ]);
 });
+
+test('a format string takes its arguments, and a label nothing counted or timed is warned of', async () => {
+  // Console Standard 2.2, 1.2 and 1.4 (WPT's console-timing-missing-label-warnings
+  // and console-number-format-specifiers-symbol)
+  const page = await scriptedPage(
+    `<script>
+      console.log('%s has %d of %i, %f', 'a', '4.7', 9.9, '1.5x', 'more');
+      console.log('%d%i%f', Symbol('s'), Symbol('s'), Symbol('s'));
+      console.log('%cstyled', 'color: red');
+      console.log('100% %s');
+      console.log('%s %s', 'one');
+      console.error('%s', 'bad');
+      console.assert(false, '%s is wrong', 'it');
+      console.assert(true, 'never');
+      console.countReset('c');
+      console.timeLog('t'); console.timeEnd('t');
+      console.time('u'); console.time('u');
+      console.timeLog('u', 'and', 7);
+      console.log('out ' + [console.assert.length, console.count.length, console.timeLog.length]);
+    </script>`,
+  );
+  assert.equal(await page.until('out'), '0,0,0');
+  const logs = page.logs.map((l) => l.replace(/u: [\d.]+ ms/, 'u: N ms'));
+  page.result.unmount();
+  assert.deepEqual(logs.slice(0, -1), [
+    'log: a has 4 of 9, 1.5 more',
+    'log: NaNNaNNaN',
+    'log: styled',
+    'log: 100% %s',
+    'log: one %s',
+    'error: bad',
+    'error: Assertion failed: it is wrong',
+    "warn: Count for 'c' does not exist",
+    "warn: Timer 't' does not exist",
+    "warn: Timer 't' does not exist",
+    "warn: Timer 'u' already exists",
+    'log: u: N ms and 7',
+  ]);
+});

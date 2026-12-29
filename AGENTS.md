@@ -2578,6 +2578,13 @@ the document's says so there**, and the rendering update's focus fixup asks
 the same of what holds the focus (`_focusableArea`, `_hasBox`), or it blurs
 a frame later what `focus()` took.
 
+**What a form's state answers goes to a mounted view, never to a stand-in**
+(`MOUNTED_OPS`). A frame no window draws, one of no size among them, is read
+through a view with no widgets and no form state (`_viewless`), and a script's
+`click()`, `value`, `reset()` and `submit()` there did nothing: Acid3's test 43.
+So they go to the page's view, whose form state is by element, as a focus
+does. **An op answered by `interactive` in `index.ts` joins `MOUNTED_OPS`.**
+
 **A focus told is owed until something takes it** (`Forms.focusedOwed`,
 `settleFocus`). A control has no widget until a render after it is laid out,
 and a script's `focus()` is told at once, as HTML has it (`told`), so the
@@ -3198,7 +3205,8 @@ under size containment the legend counts for nothing and there is no such
 least, as Chromium has it (WPT's contain-size-fieldset-002 and -003).
 
 **An empty editing host is a line tall** (`emptyHostLine`, in a block's
-flow layout): its strut's height, where nothing in its flow gives it any, as
+flow layout): its strut's height, where nothing in its flow gives it any, an
+inline box with nothing in it among them (`emptyInline`), as
 Blink's `HasLineIfEmpty` gives one a line for its caret. Size containment
 keeps it as it was. Where it holds no text the page's caret stands at its
 content box's start, and at its right edge inside it (`_caretPlace`), not
@@ -11501,7 +11509,7 @@ not before. Three things are load-bearing:
   once the document changes, the frame's size moves or the frame's view
   mounts (`dropViewless`). So **anything new that reads a frame's document
   asks `_drawing`**, never `drawn.get` alone, or it reads such a frame as
-  unrendered. But not what moves the focus or asks who has it (`FOCUS_OPS`):
+  unrendered. But not what moves the focus or asks who has it (`MOUNTED_OPS`):
   such a view has no widget and no stop and tells the page nothing, so the
   page's view holds the focus until the frame's mounts. And **anything new a frame's view is handed that changes what
   it lays out is handed in `viewlessOf` too**, or the two come apart:

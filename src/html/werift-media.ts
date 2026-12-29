@@ -136,8 +136,23 @@ export interface WMediaTransceiver {
   };
 }
 
+/** Whether a VP9 frame is a key frame, as its uncompressed header says
+ *  (VP9 bitstream 6.2): after the frame marker and the profile, a frame to
+ *  be coded and of type 0. */
+function isVp9Key(data: Uint8Array): boolean {
+  const head = data[0] ?? 0;
+  if (head >> 6 !== 2) return false;
+  // profile 3 has a reserved bit more
+  const at = (head & 0x30) === 0x30 ? 2 : 3;
+  return ((head >> at) & 3) === 0;
+}
+
 interface WPacketizer {
-  packetize(data: Uint8Array, rtpTimestamp: number): WRtpPacket[];
+  packetize(
+    data: Uint8Array,
+    rtpTimestamp: number,
+    options?: { isKeyframe?: boolean },
+  ): WRtpPacket[];
 }
 type WPacketizerClass = new (options: { payloadType?: number }) => WPacketizer;
 /** werift's H.264 packetizer: packetization mode 1, a NAL unit a packet,
@@ -1120,7 +1135,10 @@ export class MediaSender {
     const rid = this._layers.length > 1 ? layer.encoding.rid : undefined;
     const text = new TextEncoder();
     for (const packet of this._stamped(
-      packetizer.packetize(data, time),
+      // VP9's is told which frames are key frames, which its descriptor says
+      // and VP8's and H.264's own bytes do: told none was, a far side
+      // waited for one for as long as the call went on
+      packetizer.packetize(data, time, { isKeyframe: isVp9Key(data) }),
       captured,
     )) {
       if (rid !== undefined && ridId !== undefined) {
@@ -1928,6 +1946,7 @@ export class MediaReceiver implements MediaSourceLike {
     }
     const making = this._videoDecoder;
     const copy = data.slice();
+    const received = pageTime();
     this._queued += 1;
     this._decoding = this._decoding
       .then(async () => {
@@ -1960,6 +1979,8 @@ export class MediaReceiver implements MediaSourceLike {
         this._emit(arrived, 1, () => {
           for (const frame of frames) {
             frame.timestamp = us;
+            frame.rtpTimestamp = timestamp >>> 0;
+            frame.receiveTime = received;
             const resized =
               frame.width !== this._size.width ||
               frame.height !== this._size.height;

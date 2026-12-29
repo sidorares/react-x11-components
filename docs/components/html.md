@@ -1623,7 +1623,7 @@ since this component navigates nowhere by itself:
 | `session`        | none                      | The `HtmlSessionHistory` the document is shown in: one history across the documents the host shows in one place. See below.                                                         |
 | `promptToUnload` | leave                     | A page being left asked to be confirmed — its `beforeunload` canceled or given a `returnValue`, after the user pressed or typed in it: whether to leave it.                         |
 | `title`          | nothing                   | `document.title` was set.                                                                                                                                                           |
-| `log`            | nowhere                   | The page's console, and what the engine says went wrong: an uncaught error, a script that did not load.                                                                             |
+| `log`            | nowhere                   | The page's console, its format strings filled in (`%s`, `%d`, `%c`), and what the engine says went wrong: an uncaught error, a script that did not load.                            |
 | `timeout`        | 2000                      | Milliseconds a script's own code may run in a task — a script, a listener, a timer — the host's time in what it asks of the document not counted. See below.                        |
 | `onTimeout`      | nothing                   | One was.                                                                                                                                                                            |
 | `userAgent`      | `HTML_USER_AGENT`         | `navigator.userAgent`: what `HtmlNetwork` sends. `navigator.platform` is the one it names, in Chrome's words: `MacIntel`, `Win32`, or `Linux x86_64` where it names neither.        |
@@ -2788,6 +2788,9 @@ the codec its sender sends while the negotiated codecs have it, and
 `getParameters` is one transaction for a task: called twice in it, with
 microtasks or a `setParameters` between, it answers the same
 `transactionId`, and a `setParameters` after the task is refused.
+A sender keeps its `degradationPreference` and gives nothing up by it yet, and
+a `scalabilityMode` of several layers reads `L1T1` once VP8 or H.264, which
+have none, is negotiated.
 A preference for one H.264 format keeps that format and its rtx alone:
 werift takes the first configured codec of a preferred MIME type, so the
 adapter narrows the configured codecs itself (`keepPreferredCodecs`).

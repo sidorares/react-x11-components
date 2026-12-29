@@ -1636,6 +1636,26 @@ export function installDom(
     },
     offsetIn: (target, x, y) => pointIn('offset', target, x, y),
     layerIn: (target, x, y) => pointIn('layer', target, x, y),
+    targetRanges: {
+      live: (given: Any) => {
+        const range = new Range();
+        range.setStart(given.startContainer, given.startOffset);
+        range.setEnd(given.endContainer, given.endOffset);
+        return range;
+      },
+      still: (range: Any) => new StaticRange(range),
+      seen: (range: Any, at: Any) => {
+        const root = range.startContainer.getRootNode();
+        if (!(root instanceof ShadowRoot)) return true;
+        let node = at instanceof Node ? at : null;
+        while (node) {
+          const own: Any = node.getRootNode();
+          if (own === root) return true;
+          node = own instanceof ShadowRoot ? own.host : null;
+        }
+        return false;
+      },
+    },
   });
   const {
     UIEvent,
@@ -32880,6 +32900,8 @@ export function installDom(
       return this._total;
     }
   }
+  idlAttributes(VideoPlaybackQuality);
+  Object.defineProperty(VideoPlaybackQuality, 'length', { value: 0 });
   class HTMLVideoElement extends HTMLMediaElement {
     /** What it has shown: a stream's, the frames its video source handed
      *  out since it was loaded; any other's, none counted here. */
@@ -32930,6 +32952,10 @@ export function installDom(
       if (!requests.callbacks.size) videosWaiting.delete(this);
     }
   }
+  idlOperations(HTMLVideoElement, {
+    requestVideoFrameCallback: 1,
+    cancelVideoFrameCallback: 1,
+  });
   /**
    * WICG's video-rvfc. A `<video>`'s frame callbacks run in the rendering
    * update that finds a frame presented since they last ran, in the task
@@ -33036,7 +33062,14 @@ export function installDom(
         height: ask.height,
         mediaTime: mediaTime(ask),
         presentedFrames: presented,
-      };
+      } as Any;
+      const came = ask.sized ? call('mdReceived', ask.sized) : null;
+      if (typeof came === 'string') {
+        const [rtp, at] = came.split(',');
+        // off the network's clock, which counts from the epoch
+        metadata.receiveTime = Number(at) - timeOrigin;
+        metadata.rtpTimestamp = Number(rtp);
+      }
       for (const [id, fn] of taken) {
         due.push(() => {
           if (!taken.delete(id)) return;
@@ -51723,12 +51756,16 @@ export function installDom(
     get offsetTop(): number {
       return 0;
     }
-    // a frame's document scrolls nothing here
     get pageLeft(): number {
-      return this._of?.frame ? 0 : viewport().scrollX;
+      return pageScrollX(this._scrolled());
     }
     get pageTop(): number {
-      return this._of?.frame ? 0 : viewport().scrollY;
+      return pageScrollY(this._scrolled());
+    }
+    /** Where the document it is of is scrolled to, a frame's its own. */
+    _scrolled(): Any {
+      const doc = this._of?.frame ? this._of.doc() : document;
+      return doc === document ? viewport() : frameViewport(doc);
     }
     override addEventListener(type: string, fn: Any, options?: Any): void {
       super.addEventListener(type, fn, options);
@@ -56551,6 +56588,21 @@ export function installDom(
     }
   }
   handlers(IDBRequest, ['success', 'error']);
+  handlers(VisualViewport, ['resize', 'scroll', 'scrollend']);
+  {
+    // its viewport is looked at from here on, as for a listener
+    const on = Object.getOwnPropertyDescriptor(
+      VisualViewport.prototype,
+      'onresize',
+    )!;
+    const set = on.set!;
+    on.set = function (this: Any, fn: Any): void {
+      reflectApply(set, this, [fn]);
+      if (this._of) watchViewport(this._of);
+    };
+    Object.defineProperty(on.set, 'name', { value: 'set onresize' });
+    Object.defineProperty(VisualViewport.prototype, 'onresize', on);
+  }
   class IDBOpenDBRequest extends IDBRequest {}
   handlers(IDBOpenDBRequest, ['blocked', 'upgradeneeded']);
 
@@ -59143,47 +59195,90 @@ export function installDom(
       }
       bridge('log', level, text);
     };
+  /** The Console Standard's formatter (2.2): a first argument's `%s`, `%d`,
+   *  `%i` and `%f` take the next argument as what they name, a symbol none
+   *  of the numbers is, `%o` and `%O` show it, and `%c` is a style, which a
+   *  line of text has none of. What no specifier takes follows. */
+  const formatted = (args: Any[]): Any[] => {
+    if (args.length < 2 || typeof args[0] !== 'string') return args;
+    let at = 1;
+    const text = args[0].replace(/%[sdifoOc]/g, (spec: string) => {
+      if (at >= args.length) return spec;
+      const arg = args[at];
+      at += 1;
+      if (spec === '%s') return show(arg);
+      if (spec === '%c') return '';
+      if (spec === '%o' || spec === '%O') return show(arg, 1);
+      if (typeof arg === 'symbol') return 'NaN';
+      return `${spec === '%f' ? parseFloat(arg) : parseInt(arg, 10)}`;
+    });
+    return [text, ...args.slice(at)];
+  };
+  const formatTo =
+    (level: string) =>
+    (...args: Any[]): void => {
+      let out: Any[];
+      try {
+        out = formatted(args);
+      } catch {
+        out = args;
+      }
+      logTo(level)(...out);
+    };
   const counts = new Map<string, number>();
   const times = new Map<string, number>();
+  /** How long a timer has run, or that there is none (Console 1.4). */
+  const timed = (label: string, data: Any[] = []): void => {
+    const from = times.get(label);
+    if (from === undefined) {
+      logTo('warn')(`Timer '${label}' does not exist`);
+    } else logTo('log')(`${label}: ${now() - from} ms`, ...data);
+  };
   const console = {
-    log: logTo('log'),
-    info: logTo('info'),
-    debug: logTo('debug'),
-    warn: logTo('warn'),
-    error: logTo('error'),
-    trace: logTo('debug'),
+    log: formatTo('log'),
+    info: formatTo('info'),
+    debug: formatTo('debug'),
+    warn: formatTo('warn'),
+    error: formatTo('error'),
+    trace: formatTo('debug'),
     dir: logTo('log'),
-    dirxml: logTo('log'),
+    dirxml: formatTo('log'),
     table: logTo('log'),
-    group: logTo('log'),
-    groupCollapsed: logTo('log'),
+    group: formatTo('log'),
+    groupCollapsed: formatTo('log'),
     groupEnd: () => {},
-    assert: (ok: Any, ...args: Any[]) => {
-      if (!ok) logTo('error')('Assertion failed:', ...args);
+    // each of a length of 0, as every argument of them is optional
+    assert: (...[ok, ...args]: Any[]) => {
+      if (ok) return;
+      if (typeof args[0] === 'string') {
+        args[0] = `Assertion failed: ${args[0]}`;
+      } else args.unshift('Assertion failed');
+      formatTo('error')(...args);
     },
-    count: (given?: Any) => {
+    count: (...[given]: Any[]) => {
       const label = labelOf(given);
       const n = (counts.get(label) ?? 0) + 1;
       counts.set(label, n);
       logTo('log')(`${label}: ${n}`);
     },
-    countReset: (given?: Any) => {
-      counts.delete(labelOf(given));
-    },
-    time: (given?: Any) => {
-      times.set(labelOf(given), now());
-    },
-    timeEnd: (given?: Any) => {
+    countReset: (...[given]: Any[]) => {
       const label = labelOf(given);
-      const from = times.get(label);
+      if (!counts.delete(label)) {
+        logTo('warn')(`Count for '${label}' does not exist`);
+      }
+    },
+    time: (...[given]: Any[]) => {
+      const label = labelOf(given);
+      if (times.has(label)) {
+        logTo('warn')(`Timer '${label}' already exists`);
+      } else times.set(label, now());
+    },
+    timeEnd: (...[given]: Any[]) => {
+      const label = labelOf(given);
+      timed(label);
       times.delete(label);
-      if (from !== undefined) logTo('log')(`${label}: ${now() - from} ms`);
     },
-    timeLog: (given?: Any) => {
-      const label = labelOf(given);
-      const from = times.get(label);
-      if (from !== undefined) logTo('log')(`${label}: ${now() - from} ms`);
-    },
+    timeLog: (...[given, ...data]: Any[]) => timed(labelOf(given), data),
   };
 
   /** What only the steps below make: a page's `new` is refused (DOM 3.1). */
@@ -72047,6 +72142,20 @@ export function installDom(
       const wrote = writeSelected(at);
       if (type === 'copy' && wrote) return false;
     }
+    // a field's cut is its widget's, which its undo takes back, told first
+    // and named in the `input` that says so (Input Events 2, 4.1)
+    const field = type === 'cut' ? editableField(at) : null;
+    if (field && field.selectionStart !== field.selectionEnd) {
+      const told = new InputEvent('beforeinput', {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        view: viewOf(field),
+        inputType: 'deleteByCut',
+      });
+      if (!dispatch(field, trusted(told))) return false;
+      fieldTyping = { inputType: 'deleteByCut', data: null };
+    }
     return true;
   };
 
@@ -78559,6 +78668,13 @@ export function installDom(
           return reflectApply(page[name], page, args);
         });
       }
+      // a top-level document's alone (Capture Handle, 4.1)
+      own('setCaptureHandleConfig', function () {
+        throw new DOMException(
+          "Failed to execute 'setCaptureHandleConfig' on 'MediaDevices': Can only be called from the top-level document.",
+          'InvalidStateError',
+        );
+      });
       own('enumerateDevices', function (this: Any) {
         if (!active()) return new Promise(() => {});
         return reflectApply(page.enumerateDevices, page, []);
