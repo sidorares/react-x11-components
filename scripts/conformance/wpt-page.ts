@@ -236,7 +236,11 @@ export const DRIVER = `(function () {
     return post('storage-access', { origin: origin, embedding: embedding, blocked: blocked }).then(function () {});
   };
   internal.run_bounce_tracking_mitigations = function () {
-    return post('bounce-tracking', {}).then(function (sites) { return sites; });
+    // in a task of its own: a test asks until there is one, and answered in
+    // microtasks alone it leaves no timer a turn, the harness's timeout among them
+    return post('bounce-tracking', {}).then(function (sites) {
+      return new Promise(function (resolve) { setTimeout(resolve, 10, sites); });
+    });
   };
   // the address of the document a command's context names, for the host to
   // find it by: this window's where the context is none
