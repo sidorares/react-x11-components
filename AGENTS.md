@@ -17808,6 +17808,26 @@ server in-process. Use `{ backend: 'mock' }` unless a test genuinely needs
 real pixels — the mock context has no path API, which is why a component's
 `paint` should skip drawing rather than throw when it is missing.
 
+## Work budgets
+
+`test/html/work-budgets.test.ts` holds what `<Html>` may do for a small
+change: elements styled, selector matching steps, boxes built and laid out,
+ink walked, device pixels painted, and surfaces made and images sent to the
+X server. A slow page is mostly one where a small change did work the size
+of the document, and that is the same count on every machine, so nothing
+there reads a clock. The counting is `test/html/work.ts`.
+
+- **A fix for a slowdown adds the change that was slow**, as a case there,
+  with the selector or the style that made it slow in the sheet.
+- **A budget is a ceiling, and a kind of work it does not name may not happen
+  at all.** A change that has to raise one says why in its PR. `WORK=print`
+  prints what each case measured.
+- **A budget far over what the change needs is a known gap**, and its comment
+  says so: lower it with the fix.
+- It cannot see what one unit of work costs, such as a style computed twice
+  as slowly, or anything no case does. The timing probes in
+  `scripts/bench/sweep/` are for the first.
+
 ## Adding a component
 
 1. Check it against the split criteria above. If it belongs in core, say so
