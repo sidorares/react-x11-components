@@ -1819,6 +1819,14 @@ test('createEncodedStreams() hands the page each side’s VP8 frames on streams 
           if (got.done) return;
           var f = got.value, m = f.getMetadata();
           if (seen++ === 0) heard.push('first:' + name + ':' + (f instanceof RTCEncodedVideoFrame) + ':' + f.type + ':' + m.mimeType + ':' + (f.timestamp === m.rtpTimestamp));
+          if (name === 'sender' && seen === 1) {
+            // shared memory is no frame's data, and a window of the page
+            // that is handed one has a copy of its own
+            var shared = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true }).buffer;
+            try { f.data = shared; log('shared', 'taken'); } catch (x) { log('shared', x.name); }
+            var there = inner.contentWindow.structuredClone(f);
+            log('there', there instanceof inner.contentWindow.RTCEncodedVideoFrame, there.data.byteLength === f.data.byteLength);
+          }
           var bytes = new Uint8Array(f.data);
           for (var i = 10; i < bytes.length; i++) bytes[i] ^= 0xff;
           var data = f.data;
@@ -1834,6 +1842,11 @@ test('createEncodedStreams() hands the page each side’s VP8 frames on streams 
         }
       })();
     }
+    var inner = document.createElement('iframe');
+    inner.srcdoc = '<script>1<\\/script>';
+    var loaded = new Promise(function (r) { inner.onload = r; });
+    document.documentElement.appendChild(inner);
+    await loaded;
     var canvas = document.createElement('canvas');
     canvas.width = 160; canvas.height = 120;
     document.documentElement.appendChild(canvas);
@@ -1875,6 +1888,8 @@ test('createEncodedStreams() hands the page each side’s VP8 frames on streams 
   for (const line of [
     'streams|true|true',
     'made twice|InvalidStateError',
+    'shared|TypeError',
+    'there|true|true',
     'decoded|true',
     'heard|first:receiver:true:key:video/VP8:true,first:sender:true:key:video/VP8:true,kept:receiver:true,kept:sender:true,twice:receiver:OperationError,twice:sender:OperationError',
     'done',

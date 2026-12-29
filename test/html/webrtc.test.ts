@@ -379,7 +379,7 @@ test('a canvas’s pixels are I420 at BT.601 video range, the chroma of an odd s
     paint(row * 3 + 1, [255, 255, 255]);
     paint(row * 3 + 2, [0, 0, 0]);
   }
-  const frame = i420Of({ width: 3, height: 2, data, version: 1 });
+  const frame = i420Of({ width: 3, height: 2, data });
   assert.deepEqual(frame.strides, [3, 2, 2]);
   assert.deepEqual([...frame.planes[0]], [81, 235, 16, 81, 235, 16]);
   // the first chroma sample is red and white's mean, the second black's

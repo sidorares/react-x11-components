@@ -10518,6 +10518,17 @@ connection meets that first.
   dropped every packet carrying it. And **a time crossing to a worker goes
   as an age** (`FrameWire.t`): a worker's thread has a clock origin of its
   own, which no origin both sides read converts into the page's.
+- **A track's frames reach a page, and a page's frames a track, by a source's
+  number** (`track-streams.ts` in the page, `track-frames.ts` on the host,
+  `mdRead`, `mdPush` and `mdWrite`): a generator's track is over a host source
+  that is pushed to, so a `<video>`, a sender and a recorder read it as any
+  other. A track handed over from another realm is over one too
+  (`Home.local`), fed over its port, and only while the host says something
+  reads it (`wanted`). **So anything new that reads a track's media reads its
+  source**, and works for a worker's generator with no more said. A frame
+  crosses with its header, which is the page's to forge: `frameFromText`
+  holds every size to the bytes that came. And a reader's frame is its own to
+  close (`readSource`), or a page that never collects holds them all.
 - **A track's constraints are fitted on the host, in one place**
   (`constraints.ts`, Media Capture's SelectSettings): `getUserMedia` and
   `applyConstraints` hand over the page's constraints as JSON, and what comes
@@ -10879,7 +10890,14 @@ connection meets that first.
   `copy` or a `cut` leaves is written to the host's clipboard too**, beside
   core's own copy, since a paste reads the host's where it has one; that write
   carries no promise (`id` 0) and is the user agent's, so a gesture the host saw
-  is all it takes, whatever `clipboard-write` is.
+  is all it takes, whatever `clipboard-write` is. **A change of the clipboard is
+  told to the documents of the origin that made it, and to any other only where it
+  may read the clipboard** (`_watchClipboard`), and nothing is watched before a page touches
+  `navigator.clipboard`, the machine's not before one listens: on a Mac core
+  polls for it. So **anything new that writes a page's clipboard calls
+  `clipboardWritten`**, or an item read before it is never stale. A window's
+  `navigator.clipboard` is by its document (`clipboardOf`), a frame's of this
+  realm too, and one whose document is gone answers `undefined`.
 - **A document's drag is a layer over core's, on one root** (`drag.ts`). The
   root is core's one draggable and its one drop target; `onDragStart` cancels
   every press that is on nothing a drag starts from, which leaves it ordinary
