@@ -1341,6 +1341,10 @@ type="importmap">`) names what a bare specifier, `react`, resolves to, by
   its way waiting for it where the rule's `expects_no_vary_search` says
   it will be.
   A response other than 2xx answers nothing.
+  Its tags are said to its document's own site alone, wherever a redirect
+  takes it, and a response of the document's origin whose `Clear-Site-Data`
+  names `"cache"` or `"prefetchCache"` lets every prefetch of that origin go.
+  The navigation it answers reads the prefetch's times as over when it began.
   An external rule set is its element's `error`, and an inline one is held
   to `script-src`;
 - a page's own requests — `fetch`, an asynchronous `XMLHttpRequest`, a frame's
@@ -5560,6 +5564,26 @@ address the host is told is held to the realm's origin whatever the page
 claims. `cookieStore` (secure contexts) has `get`, `getAll`, `set` and
 `delete`; its `change` is never told, since nothing tells a realm of a
 cookie a response set.
+
+**`BounceTracking` lets go of what a site that only passes a tab on keeps**
+(Navigational-Tracking Mitigations), where a host hands one in:
+
+```tsx
+const bounces = new BounceTracking({ cookies });
+setInterval(() => bounces.run(), 3_600_000);
+<Html scripts={{ cookies, bounceTracking: bounces }} />;
+```
+
+A tracker blocked from its cookies in another site's page can still read them
+by sending the tab through itself on the way.
+So each window's way is noted, in memory and by registrable domain, and a site
+that a redirect or a script sent the tab on from within ten seconds, with
+nobody having pressed or typed there, is one it only passed through, unless
+the way began or ended there.
+`run()` clears the cookies of each an hour after, and answers which they were;
+one used in the last 45 days is left alone.
+`onClear` is told each, for whatever else a host keeps of it.
+With none handed in, nothing is noted of where a window has been.
 
 **Storage** (`scripts.storage`, `HtmlStorage`) is an origin's areas and a
 channel for the `storage` event. An origin keeps 5 MiB of keys and values,

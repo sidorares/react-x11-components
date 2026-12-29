@@ -56,6 +56,7 @@ import {
 } from '../dom.js';
 import type { ParserCustom } from '../dom.js';
 import { holdAnimationClock, releaseAnimationClock } from '../node.js';
+import type { BounceTracking } from '../bounce-tracking.js';
 import { encodingOf } from '../encoding.js';
 import type { MediaEventKind } from '../media.js';
 import type { ResourceAsker, ResourceCors } from '../resources.js';
@@ -200,6 +201,8 @@ export interface ScriptsOptions extends Omit<
   navigationTiming?: ResourceClock;
   /** The document that sent the window to it (`HtmlScripts.sentBy`). */
   sentBy?: HtmlNavigationSource;
+  /** What watches where the window goes (`HtmlScripts.bounceTracking`). */
+  bounceTracking?: BounceTracking;
   /** A script ran past the timeout and was stopped. */
   onTimeout(): void;
   /** How long a script's own code may run in a task before it is
@@ -465,6 +468,9 @@ export class ScriptRunner {
   private _loaded = false;
   private _ready: 'loading' | 'interactive' | 'complete' = 'loading';
   private _disposed = false;
+  /** Told as this document goes, where something watches its window
+   *  (`HtmlScripts.bounceTracking`). */
+  private _leftWindow: (() => void) | null = null;
   /** A `scroll` owed the page, told once a frame however often the pane
    *  moved in it, as a browser runs the scroll steps once a frame. */
   private _scrollOwed: ReturnType<typeof setTimeout> | null = null;
@@ -551,6 +557,17 @@ export class ScriptRunner {
     // window's opener, or the document a tab was opened from — or nothing,
     // the host's own navigation
     const sentBy = popup?.source ?? _options.sentBy;
+    const tracking = _link ? undefined : _options.bounceTracking;
+    if (tracking) {
+      const window = slot ?? this.windowKey;
+      this._leftWindow = tracking.navigated(
+        window,
+        url,
+        (_options.redirects ?? []).map((hop) => hop.url),
+        !!sentBy && arrival?.type !== 'traverse' && arrival?.type !== 'reload',
+      );
+      this.host.onActivated = () => tracking.activated(window);
+    }
     // a document is referred by what sent the window here, under that
     // document's policy (HTML 7.4.2.2; Referrer Policy 3, 8.3): a tab a page
     // opened, or a page's own window sent on; one a step or a reload makes
@@ -2823,6 +2840,7 @@ export class ScriptRunner {
     }
     this._workers?.dispose();
     this._disposed = true;
+    this._leftWindow?.();
     if (this._link) this._link.parent.engine.unlink(this._frameId());
     if (this._scrollOwed) clearTimeout(this._scrollOwed);
     // the session reads what it was left with as the next document comes,

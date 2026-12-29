@@ -21,6 +21,7 @@ import {
 import type { DrawnNode } from 'react-x11';
 
 import {
+  BounceTracking,
   CookieJar,
   Html,
   HtmlNetwork,
@@ -134,6 +135,8 @@ async function scene(
     headers?: Headers;
     /** The jar `document.cookie` reads. */
     cookies?: CookieJar;
+    /** What watches where the windows go. */
+    bounces?: BounceTracking;
     /** Windows shown at the first one's size, 640 by 200. */
     alike?: boolean;
     /** How long the host takes to show a window, in milliseconds. */
@@ -270,6 +273,7 @@ async function scene(
       close: options.close,
       ...(options.frames === false && { frames: false }),
       ...(options.cookies && { cookies: options.cookies }),
+      ...(options.bounces && { bounceTracking: options.bounces }),
       sentBy: doc.sentBy,
       navigate: (to, how, post, _name, source) => {
         if (how === 'tab') {
@@ -394,6 +398,31 @@ const page = (code: string): string =>
 
 const pressed = (code: string): string =>
   page(`addEventListener('mousedown', () => { ${code} });`);
+
+test('a window sent on by a page nobody used is told of as bounced, and that site loses its cookies', async () => {
+  // WPT's nav-tracking-mitigations/stateful-client-bounce
+  const cookies = new CookieJar();
+  cookies.store(PROVIDER, ['id=1; Secure'], {
+    http: true,
+    sameSite: true,
+    top: PROVIDER,
+  });
+  const bounces = new BounceTracking({ cookies });
+  const s = await scene(
+    pressed(`w = window.open('${PROVIDER}pass');
+      addEventListener('message', (e) => console.log('end', e.data));`),
+    {
+      [`${PROVIDER}pass`]: page(`location = '${APP}end';`),
+      [`${APP}end`]: page(`opener.postMessage('here', '*'); window.close();`),
+    },
+    { cookies, bounces },
+  );
+  await s.press();
+  assert.equal(await s.until('end'), 'here');
+  await s.when(() => s.shown().length === 1, 'the window closed');
+  assert.deepEqual(bounces.run(true), ['provider.test']);
+  assert.deepEqual(cookies.all(), []);
+});
 
 test('an image a page makes in the window it just opened loads, though no view draws that window yet', async () => {
   // WPT's largest-contentful-paint/image-upscaling
