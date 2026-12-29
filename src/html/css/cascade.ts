@@ -5036,22 +5036,37 @@ type NoteChange = (
   parent?: string | null,
 ) => void;
 
-/** What a pseudo-class tests of its element (`NoteChange`). */
-type Tests = 'holds' | 'sits';
+/** What a pseudo-class tests of its element (`NoteChange`): what it holds,
+ *  or where it sits, and then which way it counts — both ends, for `only`. */
+type Tests = 'holds' | 'only' | Counting;
+
+/**
+ * Which way a test of where an element sits counts among its siblings, and
+ * so which of a holder's children a child coming or going can turn its
+ * answer for (`HtmlViewNode`'s `turnedKids`): `first` for the first of
+ * them or of its type alone (`:first-child`, `:first-of-type`), and `last`
+ * the same from the end; `fromStart` for every one after what came or went
+ * (`:nth-child()`, `:nth-of-type()`), and `fromEnd` for every one before it
+ * (`:nth-last-child()`, `:nth-last-of-type()`); `any` for every one, where
+ * no end says (`sibling-count()`, a rule at a shadow tree's edge).
+ */
+export type Counting = 'first' | 'last' | 'fromStart' | 'fromEnd' | 'any';
 
 /** The pseudo-classes that test what an element holds, which a change to
  *  what it holds can change the answer to of that element alone. */
 const HOLDS_TESTS = new Set(['empty', 'blank', 'parent']);
 
 /** Those that test where an element sits among its siblings, which a
- *  change to what holds it can change the answer to of its siblings. */
-const SITS_TESTS = new Set([
-  'first-child',
-  'last-child',
-  'only-child',
-  'first-of-type',
-  'last-of-type',
-  'only-of-type',
+ *  change to what holds it can change the answer to of its siblings, and
+ *  which way each counts. `:nth-child()` and its kin are functions
+ *  (`scanFunctionChanges`). */
+const SITS_TESTS = new Map<string, Tests>([
+  ['first-child', 'first'],
+  ['last-child', 'last'],
+  ['only-child', 'only'],
+  ['first-of-type', 'first'],
+  ['last-of-type', 'last'],
+  ['only-of-type', 'only'],
 ]);
 
 /**
@@ -5201,9 +5216,7 @@ function scanCompoundChanges(
       const inherited = has === null && PSEUDO_INHERITED.has(name);
       const tests: Tests | undefined = HOLDS_TESTS.has(name)
         ? 'holds'
-        : SITS_TESTS.has(name)
-          ? 'sits'
-          : undefined;
+        : SITS_TESTS.get(name);
       for (const key of reads) {
         note(
           key,
@@ -5336,9 +5349,11 @@ function scanFunctionChanges(
     // what in the element the rule can style, as for `:first-child` and
     // its kin (`scanCompoundChanges`): `.list:nth-child(2) .label` reached
     // all of each child of what a child came into or went from
-    note('s', bits, has, subject, stable, 'sits', parent);
+    const fromEnd = name.startsWith('nth-last-');
+    const counting = fromEnd ? 'fromEnd' : 'fromStart';
+    note('s', bits, has, subject, stable, counting, parent);
     // counted from the end: every child's place, where one is put in at it
-    if (name.startsWith('nth-last-')) note('n', bits, has, subject, stable);
+    if (fromEnd) note('n', bits, has, subject, stable);
     // `of S`: what S tests decides where an element's siblings count it
     const of = /\bof\b/i.exec(arg);
     if (of) {
@@ -5665,7 +5680,8 @@ class MutationRules {
         const stable = declaration.custom
           ? '*'
           : stableCompound(parts[parts.length - 1].text) || '*';
-        note('s', CHANGES_SELF, null, null, stable, 'sits', null);
+        // (either end: `sibling-index()` and `sibling-count()`)
+        note('s', CHANGES_SELF, null, null, stable, 'any', null);
         note('n', CHANGES_SELF, null, null, stable);
       }
       if (!declaration.value.includes('attr(')) continue;
@@ -5681,11 +5697,12 @@ class MutationRules {
   /**
    * A test of what an element holds or where it sits, into `tested`: of
    * the holder of what came or went, for one of what an element holds, or
-   * of its children, for one of where an element sits; for the element's
-   * own style, or for what is below it. By the compound it is in, and for
-   * a child in a rule's subject the one a child combinator leads to it
-   * from as well, which the holder has to match; or any, where it says
-   * none, is no such test, or is wider than its selector.
+   * of its children, for one of where an element sits, by which way it
+   * counts (`Counting`); for the element's own style, or for what is below
+   * it. By the compound it is in, and for a child in a rule's subject the
+   * one a child combinator leads to it from as well, which the holder has
+   * to match; or any, where it says none, is no such test, or is wider
+   * than its selector.
    */
   private _noteTested(
     bits: number,
@@ -5702,24 +5719,31 @@ class MutationRules {
       if (!(bits & bit)) continue;
       if (!tests || wider) {
         this._tested.set(`${at} holder`, null);
-        this._tested.set(`${at} kid`, null);
+        this._tested.set(`${at} any`, null);
         continue;
       }
-      const who = tests === 'holds' ? 'holder' : 'kid';
+      const whos =
+        tests === 'holds'
+          ? (['holder'] as const)
+          : tests === 'only'
+            ? (['first', 'last'] as const)
+            : [tests];
       const named = where && where !== '*' ? where : null;
       // a child a combinator leads to is one of what the compound it leads
       // from names: as a selector of the two, matched of the child.
       // `.group > :first-child .button` and Wikipedia's
       // `table.mw-collapsible :first-child tr` ask nothing of a `<body>`'s
       // children, and every child put in the `<body>` reached all of it
-      const from = who === 'kid' ? parent : null;
+      const from = tests === 'holds' ? null : parent;
       const one = from ? `${from}${named ?? '*'}` : named;
-      const key = `${at} ${who}`;
-      const kept = this._tested.get(key);
-      if (kept === null) continue;
-      if (!one) this._tested.set(key, null);
-      else if (kept) kept.add(one);
-      else this._tested.set(key, new Set([one]));
+      for (const who of whos) {
+        const key = `${at} ${who}`;
+        const kept = this._tested.get(key);
+        if (kept === null) continue;
+        if (!one) this._tested.set(key, null);
+        else if (kept) kept.add(one);
+        else this._tested.set(key, new Set([one]));
+      }
     }
   }
 
@@ -5781,13 +5805,14 @@ class MutationRules {
    * Which elements a test of what an element holds or where it sits can
    * change the answer of, to their own style (`self`), to what is below
    * them (`below`) or to their later siblings (`later`): of the holder of
-   * what came or went (`holder`), or of its children (`kid`). Stable
-   * compounds, a child's with the one its parent is to match before it;
-   * null for any element, and undefined for none.
+   * what came or went (`holder`), or of its children, by which way the
+   * test counts (`Counting`). Stable compounds, a child's with the one its
+   * parent is to match before it; null for any element, and undefined for
+   * none.
    */
   tested(
     at: 'self' | 'below' | 'later',
-    who: 'holder' | 'kid',
+    who: 'holder' | Counting,
   ): ReadonlySet<string> | null | undefined {
     return this._tested.get(`${at} ${who}`);
   }
@@ -6029,6 +6054,14 @@ export interface TreeReach {
  *  every one, or none. */
 export type Tested = ((el: Element) => boolean) | boolean;
 
+/** Those any of `several` reaches. */
+function eitherTested(several: readonly Tested[]): Tested {
+  if (several.includes(true)) return true;
+  const matchers = several.filter((tested) => typeof tested === 'function');
+  if (!matchers.length) return false;
+  return (el) => matchers.some((match) => match(el));
+}
+
 /**
  * `TreeReach.siblings`: what of the compounds the sibling combinators
  * follow (`lead`) and lead to from them (`trail`) no change to the tree
@@ -6053,8 +6086,21 @@ export interface SiblingPair {
  *  children, which a test can change the answer for. */
 export interface TreeTested {
   holder: Tested;
-  kids: Tested;
+  kids: KidTests;
 }
+
+/** Of a holder's children, which the tests that count each way are of
+ *  (`Counting`): the ones to ask of those a change can turn them for. */
+export type KidTests = Readonly<Record<Counting, Tested>>;
+
+/** The ways a test counts (`Counting`). */
+const COUNTINGS: readonly Counting[] = [
+  'first',
+  'last',
+  'fromStart',
+  'fromEnd',
+  'any',
+];
 
 /** `TreeReach.below`. */
 export interface TreeBelow extends TreeTested {
@@ -8391,7 +8437,8 @@ export class Cascade {
    *  compound could not be compiled. */
   private _treeLater(): Tested {
     if (this._treeLaterKept === undefined) {
-      this._treeLaterKept = this._treeTested('later')?.kids ?? true;
+      const kids = this._treeTested('later')?.kids;
+      this._treeLaterKept = kids ? eitherTested(Object.values(kids)) : true;
     }
     return this._treeLaterKept;
   }
@@ -8452,8 +8499,13 @@ export class Cascade {
           ? true
           : this._subjectsMatcher(set);
     const holder = one(rules.tested(at, 'holder'));
-    const kids = one(rules.tested(at, 'kid'));
-    if (holder === null || kids === null) return null;
+    if (holder === null) return null;
+    const kids = {} as Record<Counting, Tested>;
+    for (const counting of COUNTINGS) {
+      const tested = one(rules.tested(at, counting));
+      if (tested === null) return null;
+      kids[counting] = tested;
+    }
     return { holder, kids };
   }
 

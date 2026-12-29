@@ -4381,8 +4381,21 @@ another webmail page's `.list > :nth-child(2) > :first-child > *` and
 `.menu > :not(:first-child)` were tests of any child, and the probe its script
 put at the end of its `<body>` and took out at every resize restyled, built
 and laid out all 4,800 of its elements, twice. **A new pseudo-class that reads what an element holds
-or where it sits joins `HOLDS_TESTS` or `SITS_TESTS`**, or it is taken to
-reach every one of them, as `:default` is. A webmail
+or where it sits joins `HOLDS_TESTS` or `SITS_TESTS`, with which way it
+counts**, or it is taken to reach every one of them, as `:default` is. **And
+of the children its compound names, only those the change can turn it for**
+(`Counting`, `turnedKids`): a test counts from one end, so `:nth-child()`
+turns only for a child after where the record's nodes were,
+`:nth-last-child()` only for one before, and `:first-child`, `:last-child`
+and their `of-type` kin only for the child at that end that did not come, of
+all and of each type that moved. A webmail page's
+`.list > :nth-child(2) > :first-child > *` restyled all 5,001 elements of a
+thousand rows for a row appended, and `.list > :not(:last-child) .label`
+1,001. Where the record's nodes were is its `nextSibling`'s to say, and a
+record that names as that a node the list also put back reaches every child,
+since where it is now is not where it was (`movedSpan`, `stoodAfter`). A test before a sibling combinator
+reaches what it did (`later`): under `li:first-child + li` a child put in a
+list still reaches all of it. A webmail
 page hides a split button's separator by where the button sits,
 `.btn:not(:last-child) .label`, and every popup it put at the end of its
 `<body>` restyled all 13,000 of its elements. So **a record says where
