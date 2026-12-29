@@ -16599,6 +16599,14 @@ function layerIndex(list: Box[], box: Box): number {
 const CLIPS_BETWEEN = new WeakMap<Box, Box[]>();
 const NO_CLIPS: Box[] = [];
 
+/** Lets go of the clips noted for a box (`CLIPS_BETWEEN`), for one a restyle
+ *  in place may have taken out of the layers: the walk that follows notes
+ *  them again for the boxes that are layers, and reaches no box in a subtree
+ *  that holds none now. */
+export function forgetClips(box: Box): void {
+  CLIPS_BETWEEN.delete(box);
+}
+
 /** Per tree, by its root box, the boxes of its top layer, in the order
  *  they are painted over everything else (`paintDocument`): each element's
  *  `::backdrop` and then its own box, the elements in the order they went

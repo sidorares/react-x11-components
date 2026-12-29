@@ -4712,6 +4712,10 @@ function hideClamped(box: Box): void {
   while (stack.length) {
     const at = stack.pop()!;
     at.lines = null;
+    // nor the width a probe at no limit gave it, which nothing lays it out
+    // again from: the document reaches as far across as a box past a
+    // wrapped line says, and an infinite one blanked the window
+    if (!Number.isFinite(at.width)) at.width = 0;
     for (const child of at.children) {
       if (!kept?.has(child)) stack.push(child);
     }
@@ -4787,6 +4791,9 @@ function closingBelow(box: Box, container: Box): number {
 function followsInFlow(box: Box, container: Box): boolean {
   for (let at = box; at !== container && at.parent; at = at.parent) {
     const siblings = at.parent.children;
+    // what the margins of the blocks after it are percentages of: no layout
+    // has come to them yet, so theirs are read from their styles
+    const width = Math.max(0, at.parent.width - at.parent.horizontalExtra);
     // how far the margin after the lines reaches, which an empty block
     // collapsing into it reaches no further than
     let beyond = false;
@@ -4800,7 +4807,7 @@ function followsInFlow(box: Box, container: Box): boolean {
       // phantom lines is nothing
       if (makesNothing(next)) {
         if (!(next.el && next.kind === 'block')) continue;
-        if (Math.max(next.marginTop, next.marginBottom) > at.marginBottom) {
+        if (marginReach(next, width) > at.marginBottom) {
           beyond = true;
         } else if (!beyond) return false;
         continue;
@@ -4809,6 +4816,31 @@ function followsInFlow(box: Box, container: Box): boolean {
     }
   }
   return false;
+}
+
+/**
+ * How far the margins of a box that makes nothing (`makesNothing`) reach:
+ * its own and those of the blocks in it, which collapse through it, as their
+ * styles give them against `width`. What a layout left on the box is no
+ * answer: none before the line it follows has read it, so a clamp that asked
+ * it kept the line from being cut on new boxes and cut it on the same boxes
+ * laid out again.
+ */
+function marginReach(box: Box, width: number): number {
+  if (box.kind !== 'block') return 0;
+  const { marginTop, marginBottom } = box.style;
+  let reach = Math.max(edge(marginTop, width), edge(marginBottom, width));
+  const inner = Math.max(
+    0,
+    width -
+      edge(box.style.marginLeft, width) -
+      edge(box.style.marginRight, width),
+  );
+  for (const child of box.children) {
+    if (child.outOfFlow || child.isFloat) continue;
+    reach = Math.max(reach, marginReach(child, inner));
+  }
+  return reach;
 }
 
 /** Whether a box in flow makes neither a line nor a height of its own: a
