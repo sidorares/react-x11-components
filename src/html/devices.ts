@@ -13,6 +13,7 @@
 // that: each member is optional, and one left out is that thing unknown.
 
 import type { HtmlPayments } from './payments.js';
+import type { HtmlXR } from './webxr.js';
 import type { VirtualAuthenticator } from './webauthn.js';
 
 /** A battery's status (Battery Status API, 4). A time that is not known is
@@ -42,6 +43,12 @@ export interface HtmlDevices {
   posture?(): 'continuous' | 'folded';
   /** The battery's status now. Absent, or null, it cannot be told. */
   battery?(): HtmlBatteryStatus | null;
+  /** How much memory the machine has, in GiB (Device Memory API). It says
+   *  something of the machine to every page that asks, so it is the host's to
+   *  hand over: absent, `navigator.deviceMemory` is not there, and no request
+   *  carries it. A page is told the nearest power of two from 0.25 to 8
+   *  (`deviceMemoryOf`). */
+  deviceMemory?(): number;
   /** The keyboard's layout (Keyboard Map): each physical key's `code` and
    *  what it types, `{ KeyA: 'a', … }`. Absent, nobody named one, and a page
    *  is handed an empty map. */
@@ -109,6 +116,20 @@ export interface HtmlDevices {
    *  apps a method names (`payments.ts`). Absent, a page's `PaymentRequest`
    *  supports no method. Nothing here charges anyone. */
   payments?: HtmlPayments;
+  /** The headset, or what stands for one (WebXR). Absent, a page has no
+   *  `navigator.xr`. */
+  xr?: HtmlXR;
+}
+
+/** What a page is told of the machine's memory (Device Memory API 3.1): the
+ *  nearest power of two, held between 0.25 and 8 so that an uncommon machine
+ *  says no more of itself; null where its host says nothing. */
+export function deviceMemoryOf(devices?: HtmlDevices): number | null {
+  const gib = devices?.deviceMemory?.();
+  if (gib === undefined || !(gib > 0)) return null;
+  const below = 2 ** Math.floor(Math.log2(gib));
+  const nearest = gib - below < below * 2 - gib ? below : below * 2;
+  return Math.min(8, Math.max(0.25, nearest));
 }
 
 /** What a host is handed to hear that a page gave up. */

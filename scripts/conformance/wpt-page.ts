@@ -45,6 +45,9 @@ export function urlFor(test: string): string {
 // What wptrunner's own testharnessreport.js does, by the console: no
 // results table in the document, and every subtest as it finishes.
 export const MARK = '\u0001WPT';
+/** A `console` call told to BiDi's `log.entryAdded` subscribers: its method
+ *  and its arguments, after whatever the page's console logged for it. */
+export const CONSOLE_CALL = '\u0001CALL';
 export const REPORTER = `(function () {
   function send(o) { console.log(${JSON.stringify(MARK)} + JSON.stringify(o)); }
   // a message's end is where check-layout-th.js says what it found
@@ -229,11 +232,22 @@ export const DRIVER = `(function () {
     if (!pathOf(el)) return Promise.resolve('');
     return told(el).then(function (o) { return o.name; });
   };
+  internal.get_accessibility_properties_for_element = told;
+  internal.get_accessibility_properties_for_accessibility_node = function (id) {
+    return post('accessibility', { path: JSON.parse(id) });
+  };
   internal.delete_all_cookies = function () { return post('delete-cookies', {}).then(function () {}); };
   // WebDriver's set storage access: another site's cookies blocked or
   // allowed for an origin under an embedding origin, either '*'
   internal.set_storage_access = function (origin, embedding, blocked) {
     return post('storage-access', { origin: origin, embedding: embedding, blocked: blocked }).then(function () {});
+  };
+  internal.run_bounce_tracking_mitigations = function () {
+    // in a task of its own: a test asks until there is one, and answered in
+    // microtasks alone it leaves no timer a turn, the harness's timeout among them
+    return post('bounce-tracking', {}).then(function (sites) {
+      return new Promise(function (resolve) { setTimeout(resolve, 10, sites); });
+    });
   };
   // the address of the document a command's context names, for the host to
   // find it by: this window's where the context is none
@@ -274,6 +288,49 @@ export const DRIVER = `(function () {
   if (internal.bidi && internal.bidi.speculation) {
     internal.bidi.speculation.prefetch_status_updated.subscribe = function () {
       return Promise.reject('error: Action bidi.session.subscribe not implemented');
+    };
+  }
+  // WebDriver BiDi's log.entryAdded, of the console's calls: each is told
+  // with the text the host's log had from it, read back a task later, and
+  // one that logged nothing is no entry
+  if (internal.bidi && internal.bidi.log) {
+    var heard = [], hooked = false, asked = false;
+    var tellCalls = function () {
+      if (asked) return;
+      asked = true;
+      setTimeout(function () {
+        asked = false;
+        post('console').then(function (o) {
+          o.entries.forEach(function (e) {
+            heard.slice().forEach(function (fn) { fn(e); });
+          });
+        });
+      }, 0);
+    };
+    var hookConsole = function () {
+      if (hooked) return;
+      hooked = true;
+      var log = console.log;
+      Object.keys(console).forEach(function (method) {
+        var own = console[method];
+        if (typeof own !== 'function') return;
+        console[method] = function () {
+          var args = [].slice.call(arguments);
+          own.apply(console, args);
+          log(${JSON.stringify(CONSOLE_CALL)} + JSON.stringify({ method: method, args: args.map(function (a) {
+            return /^(string|number|boolean)$/.test(typeof a) ? { type: typeof a, value: a } : { type: typeof a };
+          }) }));
+          tellCalls();
+        };
+      });
+    };
+    internal.bidi.log.entry_added.subscribe = function () {
+      hookConsole();
+      return Promise.resolve(function () { return Promise.resolve(); });
+    };
+    internal.bidi.log.entry_added.on = function (fn) {
+      heard.push(fn);
+      return function () { heard = heard.filter(function (h) { return h !== fn; }); };
     };
   }
   internal.set_window_rect = function () { return post('restore', {}).then(function () {}); };

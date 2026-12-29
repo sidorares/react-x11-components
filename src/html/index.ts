@@ -267,6 +267,18 @@ export type {
   PictureInPictureWindowOptions,
 } from './picture-in-picture-window.js';
 export type {
+  HtmlXR,
+  HtmlXRDevice,
+  HtmlXRFrame,
+  HtmlXRInput,
+  HtmlXRMode,
+  HtmlXRPicture,
+  HtmlXRPose,
+  HtmlXRSession,
+  HtmlXRSessionEvents,
+  HtmlXRView,
+} from './webxr.js';
+export type {
   HtmlDevices,
   HtmlBatteryStatus,
   HtmlShareData,
@@ -472,6 +484,8 @@ export type {
   PostData,
   ResourceKind,
 } from './network.js';
+export { BounceTracking } from './bounce-tracking.js';
+export type { BounceTrackingOptions } from './bounce-tracking.js';
 export {
   CookieJar,
   defaultPath,
@@ -2373,6 +2387,7 @@ export function makeHtmlHandle(
       nodeRef.current?.hiddenFromUser(element) ?? false,
     rememberSizes: () => nodeRef.current?.rememberSizes(),
     paintTiming: () => nodeRef.current?.paintTiming() ?? null,
+    layoutShift: () => nodeRef.current?.layoutShift() ?? null,
     contentCandidates: () => nodeRef.current?.contentCandidates() ?? [],
     contentKey: () => nodeRef.current?.contentKey() ?? '',
     layoutPending: () => nodeRef.current?.layoutPending() ?? false,
@@ -2399,6 +2414,8 @@ export function makeHtmlHandle(
       nodeRef.current?.pointIn(how, element, x, y) ?? null,
     viewportHeld: (busy: number) =>
       nodeRef.current?.viewportHeld(busy) ?? false,
+    unoccluded: (element: Element) =>
+      nodeRef.current?.unoccluded(element) ?? false,
     intersectionsOf: (
       elements: readonly (Element | null)[],
       root: Element | null,

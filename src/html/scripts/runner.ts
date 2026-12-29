@@ -56,6 +56,8 @@ import {
 } from '../dom.js';
 import type { ParserCustom } from '../dom.js';
 import { holdAnimationClock, releaseAnimationClock } from '../node.js';
+import { deviceMemoryOf } from '../devices.js';
+import type { BounceTracking } from '../bounce-tracking.js';
 import { encodingOf } from '../encoding.js';
 import type { MediaEventKind } from '../media.js';
 import type { ResourceAsker, ResourceCors } from '../resources.js';
@@ -85,7 +87,11 @@ import {
 } from '../referrer.js';
 import { serverTimingOf } from '../resource-timing.js';
 import type { ResourceClock } from '../resource-timing.js';
-import { integrityMatches } from './integrity.js';
+import {
+  integrityMatches,
+  unencodedDigestHolds,
+  unencodedDigests,
+} from './integrity.js';
 import { readDataUrl } from '../network.js';
 import { PageWorkers } from './workers.js';
 import { registryOf } from './sw-registry.js';
@@ -151,6 +157,8 @@ declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
 
 /** A frame of the page's clock, which `scroll` is told at most once in. */
 const FRAME_MS = 16;
+/** What a long task is no shorter than (Long Tasks 1). */
+const LONG_TASK_MS = 50;
 
 /** How long a script's own code may run in a task — a script, a listener,
  *  a timer — before it is stopped: long enough for any page that is
@@ -200,6 +208,8 @@ export interface ScriptsOptions extends Omit<
   navigationTiming?: ResourceClock;
   /** The document that sent the window to it (`HtmlScripts.sentBy`). */
   sentBy?: HtmlNavigationSource;
+  /** What watches where the window goes (`HtmlScripts.bounceTracking`). */
+  bounceTracking?: BounceTracking;
   /** A script ran past the timeout and was stopped. */
   onTimeout(): void;
   /** How long a script's own code may run in a task before it is
@@ -465,6 +475,9 @@ export class ScriptRunner {
   private _loaded = false;
   private _ready: 'loading' | 'interactive' | 'complete' = 'loading';
   private _disposed = false;
+  /** Told as this document goes, where something watches its window
+   *  (`HtmlScripts.bounceTracking`). */
+  private _leftWindow: (() => void) | null = null;
   /** A `scroll` owed the page, told once a frame however often the pane
    *  moved in it, as a browser runs the scroll steps once a frame. */
   private _scrollOwed: ReturnType<typeof setTimeout> | null = null;
@@ -551,6 +564,17 @@ export class ScriptRunner {
     // window's opener, or the document a tab was opened from — or nothing,
     // the host's own navigation
     const sentBy = popup?.source ?? _options.sentBy;
+    const tracking = _link ? undefined : _options.bounceTracking;
+    if (tracking) {
+      const window = slot ?? this.windowKey;
+      this._leftWindow = tracking.navigated(
+        window,
+        url,
+        (_options.redirects ?? []).map((hop) => hop.url),
+        !!sentBy && arrival?.type !== 'traverse' && arrival?.type !== 'reload',
+      );
+      this.host.onActivated = () => tracking.activated(window);
+    }
     // a document is referred by what sent the window here, under that
     // document's policy (HTML 7.4.2.2; Referrer Policy 3, 8.3): a tab a page
     // opened, or a page's own window sent on; one a step or a reload makes
@@ -809,6 +833,7 @@ export class ScriptRunner {
       sharedMemory: () => this.host.memoryCluster(),
       log: _options.log,
       settled: () => this.host.settled(),
+      rejected: (count) => this.host.rejected(count),
       evaluating: (on) => {
         this.host.ignoreWrites += on ? 1 : -1;
       },
@@ -838,7 +863,11 @@ export class ScriptRunner {
       },
       base: () => this.host.documentBaseUrl(),
       entered: holdAnimationClock,
-      left: releaseAnimationClock,
+      left: (from, took) => {
+        releaseAnimationClock();
+        this.host.taskEnded();
+        if (took >= LONG_TASK_MS) this._longTask(from, took);
+      },
       // kept frozen with too much waiting
       overflow: () => this._letGo(),
     });
@@ -960,6 +989,9 @@ export class ScriptRunner {
             // a worker's pressure observers read the page's source
             get pressure() {
               return _options.devices?.pressure;
+            },
+            get deviceMemory() {
+              return deviceMemoryOf(_options.devices);
             },
             get devices() {
               return _options.devices;
@@ -1224,6 +1256,7 @@ export class ScriptRunner {
           webnn: options.webnn,
           canvasText: () => options.handle.canvasText?.() ?? null,
           notifications: options.notifications,
+          deviceMemory: deviceMemoryOf(options.devices),
           permissions: () => this.host.permissionStates(),
           log: (level, text) => options.log(level, text),
           userAgent: options.userAgent,
@@ -1239,6 +1272,7 @@ export class ScriptRunner {
           this.host.cspScan();
           return this.host.csp.request({ url, destination: 'serviceworker' });
         },
+        mayConnect: (url) => this.host.mayConnect(url),
         corpRefuses: (corp, destination, asked) =>
           this.host.corpRefuses(corp, destination, asked),
       },
@@ -1689,6 +1723,57 @@ export class ScriptRunner {
       this._viewsTold = false;
       if (this._disposed) return;
       for (const listener of [...this._viewListeners]) listener();
+    });
+  }
+
+  /**
+   * A task of this document's took `took` ms from `from` (Long Tasks 1,
+   * 4.1): every document of its page is told, a microtask later, whose it
+   * was to it, and which frame it was in where that is a frame below it —
+   * the frame itself where the two are of one origin, and else the frame
+   * of its own that holds it. A window another opened is another page.
+   */
+  private _longTask(startTime: number, took: number): void {
+    const up = (of: ScriptRunner): ScriptRunner[] => {
+      const line = [of];
+      while (line[0]._link) line.unshift(line[0]._link.parent);
+      return line;
+    };
+    const line = up(this);
+    const duration = Math.floor(took);
+    queueMicrotask(() => {
+      const tell = (to: ScriptRunner): void => {
+        if (to._disposed || to.engine.frozen) return;
+        const { origin: ours } = this.host;
+        const same =
+          to === this || (ours !== 'null' && ours === to.host.origin);
+        const at = line.indexOf(to);
+        const below = to !== this && at >= 0;
+        const above = up(to).includes(this);
+        const held = below ? (same ? this : line[at + 1])._link!.frame : null;
+        const attr = (name: string): string => held?.attribs[name] ?? '';
+        const origin = same ? 'same-origin' : 'cross-origin';
+        to.engine.call('__longTask', {
+          name:
+            to === this
+              ? 'self'
+              : below
+                ? `${origin}-descendant`
+                : above
+                  ? `${origin}-ancestor`
+                  : same
+                    ? 'same-origin'
+                    : 'cross-origin-unreachable',
+          startTime,
+          duration,
+          containerType: held ? held.name : 'window',
+          containerSrc: attr(held?.name === 'object' ? 'data' : 'src'),
+          containerId: attr('id'),
+          containerName: attr('name'),
+        });
+        for (const seat of to._seats.values()) tell(seat.runner);
+      };
+      tell(line[0]);
     });
   }
 
@@ -2435,6 +2520,7 @@ export class ScriptRunner {
       if (this._disposed) return;
       this.host.imagesDrawn();
       this.host.embedsPainted();
+      this.host.shiftPainted();
       this.host.lazyFramesPainted();
       this.host.renderingMoved();
       this.host.othersPainted();
@@ -2819,6 +2905,7 @@ export class ScriptRunner {
     }
     this._workers?.dispose();
     this._disposed = true;
+    this._leftWindow?.();
     if (this._link) this._link.parent.engine.unlink(this._frameId());
     if (this._scrollOwed) clearTimeout(this._scrollOwed);
     // the session reads what it was left with as the next document comes,
@@ -3154,6 +3241,15 @@ export class ScriptRunner {
     if (metadata && !integrityMatches(metadata, judged.text, !judged.muted)) {
       return null;
     }
+    // nor is one that is not what its own response says it is
+    // (`Unencoded-Digest`), where the page may know what it holds
+    const digests =
+      judged.muted || !loaded || typeof loaded === 'string'
+        ? null
+        : unencodedDigests(loaded.headers);
+    const body =
+      (loaded && typeof loaded !== 'string' && loaded.bytes) || judged.text;
+    if (digests && !unencodedDigestHolds(digests, body)) return null;
     if (metadata && module) this._verified.set(url, metadata);
     if (csp.destination === 'script' && this.host.csp.policies.length) {
       this.host.csp.reportHash(sent, judged.text, judged.muted);

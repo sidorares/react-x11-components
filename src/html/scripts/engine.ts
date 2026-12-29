@@ -83,6 +83,7 @@ import { installResourceTiming } from './resource-timing.js';
 import { installWebGPU } from './webgpu.js';
 import { installIdbKeys } from './idb-codec.js';
 import { installMediaCapabilities } from './media-capabilities.js';
+import { installBackgroundApis } from './background.js';
 import { installNavigatorApis } from './navigator-apis.js';
 import { installMachineApis } from './machine-apis.js';
 import { installPeripheralApis } from './peripheral-apis.js';
@@ -90,6 +91,7 @@ import { installSensors } from './sensors.js';
 import { installPressure } from './pressure.js';
 import { installCredentials } from './credentials.js';
 import { installPayment } from './payment.js';
+import { installPrivateTokens } from './private-tokens.js';
 import { installSpeech } from './speech.js';
 import { installWebNN } from './webnn.js';
 import { webnnOperations } from './webnn-ops.js';
@@ -311,7 +313,10 @@ export interface EngineOptions {
   /** The outermost entry begins, and ends: a page's task, which the
    *  animations' clock stands still for. */
   entered?(): void;
-  left?(): void;
+  left?(from: number, took: number): void;
+  /** The runtime told of a promise of the page's that nothing caught, the
+   *  `count`th: the page hears of it in a task from here. */
+  rejected?(count: number): void;
   /** While frozen, more is waiting than a document kept to be shown again
    *  should hold (`HELD_MAX`): told once, for the host to let it go. */
   overflow?(): void;
@@ -563,6 +568,8 @@ const INSTALL = `(function () {
   const credentials = (${installCredentials.toString()});
   const payment = (${installPayment.toString()});
   const speech = (${installSpeech.toString()});
+  const background = (${installBackgroundApis.toString()});
+  const privateTokens = (${installPrivateTokens.toString()});
   const webnn = (${installWebNN.toString()});
   const webnnOps = (${webnnOperations.toString()});
   const bridge = globalThis.__bridge;
@@ -571,7 +578,7 @@ const INSTALL = `(function () {
   delete globalThis.__bridge;
   delete globalThis.__named;
   delete globalThis.__worker;
-  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, trackStreams, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, machineApis, sensors, pressure, mediaRecorder, credentials, payment, speech, webnn, webnnOps, named, worker, stackNatives);
+  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, trackStreams, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, machineApis, sensors, pressure, mediaRecorder, credentials, payment, speech, background, privateTokens, webnn, webnnOps, named, worker, stackNatives);
 })()`;
 
 /**
@@ -2819,8 +2826,9 @@ export class ScriptEngine {
     if (this._depth) this._stretch(mark.page);
     else {
       this._inPage = false;
-      this._busy += taskClock.now() - this._taskFrom;
-      this._options.left?.();
+      const took = taskClock.now() - this._taskFrom;
+      this._busy += took;
+      this._options.left?.(this._taskFrom, took);
       // any entry's, a script's as much as a task's: a popup's inline script
       // resolves its opener's promise as readily as a listener does
       if (
@@ -3114,6 +3122,7 @@ export class ScriptEngine {
       ++this._rejectionCount,
     ];
     this._rejections.push(told);
+    this._options.rejected?.(told[2]);
     setTimeout(() => {
       const at = this._rejections.indexOf(told);
       if (at < 0) return;
@@ -3140,6 +3149,11 @@ export class ScriptEngine {
       this._tellRejected(reason, promise);
     }
     return any;
+  }
+
+  /** Whether any of the first `upTo` rejections waits to be told. */
+  rejectionsOwed(upTo: number): boolean {
+    return this._rejections.length > 0 && this._rejections[0][2] <= upTo;
   }
 
   /** Whether `then` waits for the rejections already queued to be told: a

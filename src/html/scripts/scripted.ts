@@ -76,6 +76,7 @@ import type { HtmlWebSocket } from '../socket.js';
 import type { HtmlClipboard, HtmlClipboardData } from '../clipboard.js';
 import type { HtmlNotifications } from '../notifications.js';
 import type { HtmlWakeLock } from '../wake-lock.js';
+import type { BounceTracking } from '../bounce-tracking.js';
 import type { HtmlDevices } from '../devices.js';
 import type { HtmlPictureInPicture } from '../picture-in-picture.js';
 import type { HtmlNavigationSource, HtmlPopup, HtmlPopups } from '../popups.js';
@@ -596,6 +597,13 @@ export interface HtmlScripts {
    */
   sentBy?: HtmlNavigationSource;
   /**
+   * What watches where each window goes for sites that only pass it on, and
+   * lets go of their cookies as the host has it (`BounceTracking`). The same
+   * one goes to every document of a browser. Default none: nothing is noted
+   * of where a window has been.
+   */
+  bounceTracking?: BounceTracking;
+  /**
    * A script's source by its URL: a `<script src>`'s, with its element, and
    * a module's an import names, with `type` where the import's attributes
    * name it a JSON or a text module (`with { type: 'json' }`). Default: asked
@@ -761,6 +769,13 @@ export interface HtmlScripts {
    */
   crossOriginIsolation?: 'concrete';
   /**
+   * How much memory the page's process uses, in bytes, which a cross-origin
+   * isolated page's `performance.measureUserAgentSpecificMemory()` answers,
+   * as one sum with nothing said of whose it is. Default: none, and
+   * `performance` has no such method, as in a browser without it.
+   */
+  measureMemory?: () => number | Promise<number>;
+  /**
    * Whether a page's scripts may draw what a `<canvas content="drawable">`
    * holds into it (HTML in canvas: `drawElementImage`, the canvas's `paint`
    * event). Default: true. A picture so drawn is the page's to read, and
@@ -908,9 +923,8 @@ export interface HtmlScripts {
    * one of this `<Html>`'s own, which goes with it. A worker runs in a thread
    * of its own, answers `fetch` events, reaches its clients and keeps what it
    * caches in `caches` (`HtmlStorage.caches`). Push is there with no push
-   * service behind it, so a subscription is refused; Background Sync and
-   * Periodic Sync are not here, and a page that looks for
-   * `registration.sync` finds nothing. Default false: a page has no
+   * service behind it, so a subscription is refused; a one-off sync is
+   * told while the application runs, and a periodic one is refused. Default false: a page has no
    * `navigator.serviceWorker`, which is what a site checks for.
    */
   serviceWorkers?: boolean | HtmlServiceWorkers;
@@ -1177,7 +1191,13 @@ async function loadedScript(
   const text = await scriptText(r, fallback, utf8);
   return text === null
     ? null
-    : { text, url: r.url, headers: r.headers, redirects: r.redirects };
+    : {
+        text,
+        url: r.url,
+        headers: r.headers,
+        redirects: r.redirects,
+        bytes: r.bytes,
+      };
 }
 
 type ScriptAnswer = {
@@ -1261,6 +1281,7 @@ export function useScriptedHtml(
     language: config.language ?? runtimeLanguage(),
     globalPrivacyControl: config.globalPrivacyControl === true,
     crossOriginIsolation: config.crossOriginIsolation,
+    measureMemory: config.measureMemory,
     htmlInCanvas: config.htmlInCanvas !== false,
     get charset() {
       return latest.current.props.charset;
@@ -1287,6 +1308,7 @@ export function useScriptedHtml(
     prefetched: config.prefetched,
     navigationTiming: config.navigationTiming,
     sentBy: config.sentBy,
+    bounceTracking: config.bounceTracking,
     popups: config.popups,
     popup: config.popup ?? null,
     close: config.close,

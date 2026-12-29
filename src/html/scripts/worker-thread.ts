@@ -4,6 +4,7 @@
 // posts arrives as text and is made again here; what this posts, and what
 // it fetches, goes to the page process, whose network the browser's policy
 // is kept by.
+import { reportEndpointsOf } from './csp-host.js';
 import { trustworthy } from '../fetch-metadata.js';
 import { determineReferrer, referrerPolicyOf } from '../referrer.js';
 import { Document } from 'domhandler';
@@ -109,6 +110,7 @@ const {
   stopped,
   permissions,
   notifies,
+  deviceMemory,
   tellsIdle,
   gpu,
   gpuLock,
@@ -385,6 +387,7 @@ const seams: HostSeams = {
   ...(notifies && { notifications: notificationsThrough }),
   devices: {
     pressure: pressureThrough,
+    ...(deviceMemory !== null && { deviceMemory: () => deviceMemory }),
     ...(tellsIdle && { idle: idleThrough }),
     badge: (badge) => tell({ kind: 'badge', badge }),
   },
@@ -797,6 +800,7 @@ host.referrerPolicy = referrerPolicyOf(init.referrerPolicy);
 // response, as it starts it from what it kept
 if (/^(blob|data):/i.test(init.url) || init.service) {
   host.csp.addHeaders(init.csp ?? []);
+  if (init.service) host.reportEndpoints = reportEndpointsOf(init.csp ?? []);
 }
 // and its owner's embedder policy, which one fetched has from its response
 // instead (`importScript`)
@@ -965,6 +969,8 @@ const engine = new ScriptEngine(host.bridge, {
     log('error', 'A script in a worker ran too long, and was stopped.'),
   log,
   settled: () => host.flush(),
+  rejected: (count) => host.rejected(count),
+  left: () => host.taskEnded(),
   load: async (url, type, dynamic, from) => {
     // a service worker's modules are those it was installed with, as its
     // `importScripts` are

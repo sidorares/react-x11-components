@@ -40,6 +40,7 @@ import type { installWebAudio } from './webaudio.js';
 import type { installMse } from './mse.js';
 import type { installEme } from './eme.js';
 import type { installMediaCapabilities } from './media-capabilities.js';
+import type { installBackgroundApis } from './background.js';
 import type { installNavigatorApis } from './navigator-apis.js';
 import type { installMachineApis } from './machine-apis.js';
 import type { installPeripheralApis } from './peripheral-apis.js';
@@ -47,6 +48,7 @@ import type { installSensors } from './sensors.js';
 import type { installPressure } from './pressure.js';
 import type { installCredentials } from './credentials.js';
 import type { installPayment } from './payment.js';
+import type { installPrivateTokens } from './private-tokens.js';
 import type { installSpeech } from './speech.js';
 import type { installWebNN } from './webnn.js';
 import type { webnnOperations } from './webnn-ops.js';
@@ -153,6 +155,8 @@ export function installDom(
   credentialsApi: typeof installCredentials,
   paymentApi: typeof installPayment,
   speechApi: typeof installSpeech,
+  backgroundApi: typeof installBackgroundApis,
+  privateTokensApi: typeof installPrivateTokens,
   webnnApi: typeof installWebNN,
   webnnOps: typeof webnnOperations,
   namedAccess: boolean,
@@ -1632,6 +1636,26 @@ export function installDom(
     },
     offsetIn: (target, x, y) => pointIn('offset', target, x, y),
     layerIn: (target, x, y) => pointIn('layer', target, x, y),
+    targetRanges: {
+      live: (given: Any) => {
+        const range = new Range();
+        range.setStart(given.startContainer, given.startOffset);
+        range.setEnd(given.endContainer, given.endOffset);
+        return range;
+      },
+      still: (range: Any) => new StaticRange(range),
+      seen: (range: Any, at: Any) => {
+        const root = range.startContainer.getRootNode();
+        if (!(root instanceof ShadowRoot)) return true;
+        let node = at instanceof Node ? at : null;
+        while (node) {
+          const own: Any = node.getRootNode();
+          if (own === root) return true;
+          node = own instanceof ShadowRoot ? own.host : null;
+        }
+        return false;
+      },
+    },
   });
   const {
     UIEvent,
@@ -9013,6 +9037,60 @@ export function installDom(
       return url;
     }
   };
+  /** Element Timing 1, "report image element timing" and "report text":
+   *  what the frame painted for the first time of the elements that ask to
+   *  be timed. Kept for an observer's `buffered` alone, as a largest
+   *  contentful paint is, 150 of them at most. */
+  const elementEntries: Any[] = [];
+  /** How many entries of each type found their buffer full: what an
+   *  observer is told of with its first entries (Performance Timeline 2,
+   *  5.3, `droppedEntriesCount`). */
+  const droppedEntries: Record<string, number> = Object.create(null);
+  const keepEntry = (buffer: Any[], most: number, entry: Any): void => {
+    if (buffer.length < most) buffer.push(entry);
+    else {
+      const type = entry.entryType;
+      droppedEntries[type] = (droppedEntries[type] ?? 0) + 1;
+    }
+  };
+  const noteElements = (elements: Any[], paintTime: number): void => {
+    for (const [id, url, loadTime, x, y, w, h, nw, nh] of elements) {
+      const el = wrap(id);
+      const entry = resourceTiming.internals.elementTiming({
+        name: url ? 'image-paint' : 'text-paint',
+        renderTime: paintTime,
+        loadTime: Math.min(loadTime, paintTime),
+        intersectionRect: DOMRectReadOnly.fromRect({
+          x,
+          y,
+          width: w,
+          height: h,
+        }),
+        identifier: String(el?.getAttribute?.('elementtiming') ?? ''),
+        naturalWidth: Math.round(nw),
+        naturalHeight: Math.round(nh),
+        id: String(el?.getAttribute?.('id') ?? ''),
+        // an inline image's is cut short (4.2, its first 100 characters)
+        url: url.startsWith('data:')
+          ? url.slice(0, 100)
+          : url
+            ? lcpUrl(url)
+            : '',
+        element: () =>
+          el && el.isConnected && documentFullyActive(el.ownerDocument)
+            ? el
+            : null,
+      });
+      keepEntry(elementEntries, 150, entry);
+      queueEntry(entry);
+    }
+  };
+  /** Long Tasks 1: the tasks of this page's documents that took 50 ms or
+   *  more, as the host found them (`ScriptRunner`), 200 kept. */
+  const longTasks: Any[] = [];
+  /** Layout Instability 1's entries since a page first observed them, 150
+   *  kept: before that nothing looks for one. */
+  const layoutShifts: Any[] = [];
   const noteLargestPaint = (paintTime: number): void => {
     let taken: unknown;
     try {
@@ -9021,12 +9099,13 @@ export function installDom(
       return;
     }
     if (typeof taken !== 'string') return;
-    const [id, size, url, loadTime] = JSON.parse(taken) as [
-      number,
-      number,
-      string,
-      number,
+    const [largest, elements] = JSON.parse(taken) as [
+      [number, number, string, number] | null,
+      Any[] | null,
     ];
+    if (elements) noteElements(elements, paintTime);
+    if (!largest) return;
+    const [id, size, url, loadTime] = largest;
     const el = wrap(id);
     const entry = resourceTiming.internals.largestPaint({
       paintTime,
@@ -16545,6 +16624,7 @@ export function installDom(
     'ariaFlowToElements',
     'ariaLabelledByElements',
     'ariaOwnsElements',
+    'ariaActionsElements',
   ];
   for (const name of ARIA_ELEMENT_LISTS) {
     const attr = `aria-${name.slice(4, -8).toLowerCase()}`;
@@ -23293,6 +23373,7 @@ export function installDom(
       // its document's selection (`selectionOf`), not the page's: a range
       // in the frame's document is none of the page's to hold
       getSelection: () => selectionOf(current),
+      find: (...args: Any[]) => findIn(current, ...args),
       // an `error` event at this window, whosever `reportError` it is
       // (HTML 8.1.4.7: `this`'s relevant global object)
       reportError: (...args: Any[]) => {
@@ -24812,6 +24893,7 @@ export function installDom(
       !!webCodecsOf?.isFrame(value),
     isClosed: (value: Any) =>
       !!webCodecsOf?.isFrame(value) && webCodecsOf.closed(value),
+    xrCompatible: () => call('xr', 'compatible') === true,
     pixelsOf(source: Any) {
       if (source instanceof ImageData) {
         const { width, height, data } = source;
@@ -32818,6 +32900,8 @@ export function installDom(
       return this._total;
     }
   }
+  idlAttributes(VideoPlaybackQuality);
+  Object.defineProperty(VideoPlaybackQuality, 'length', { value: 0 });
   class HTMLVideoElement extends HTMLMediaElement {
     /** What it has shown: a stream's, the frames its video source handed
      *  out since it was loaded; any other's, none counted here. */
@@ -32868,6 +32952,10 @@ export function installDom(
       if (!requests.callbacks.size) videosWaiting.delete(this);
     }
   }
+  idlOperations(HTMLVideoElement, {
+    requestVideoFrameCallback: 1,
+    cancelVideoFrameCallback: 1,
+  });
   /**
    * WICG's video-rvfc. A `<video>`'s frame callbacks run in the rendering
    * update that finds a frame presented since they last ran, in the task
@@ -32974,7 +33062,14 @@ export function installDom(
         height: ask.height,
         mediaTime: mediaTime(ask),
         presentedFrames: presented,
-      };
+      } as Any;
+      const came = ask.sized ? call('mdReceived', ask.sized) : null;
+      if (typeof came === 'string') {
+        const [rtp, at] = came.split(',');
+        // off the network's clock, which counts from the epoch
+        metadata.receiveTime = Number(at) - timeOrigin;
+        metadata.rtpTimestamp = Number(rtp);
+      }
       for (const [id, fn] of taken) {
         due.push(() => {
           if (!taken.delete(id)) return;
@@ -39225,10 +39320,11 @@ export function installDom(
       return call('quirks', this._id) ? 'BackCompat' : 'CSS1Compat';
     }
     get visibilityState(): string {
-      return this._hidden ? 'hidden' : 'visible';
+      // one no window shows is hidden (HTML 6.2)
+      return this._hidden || !this.defaultView ? 'hidden' : 'visible';
     }
     get hidden(): boolean {
-      return this._hidden;
+      return this.visibilityState === 'hidden';
     }
     get timeline(): Any {
       if (!(this instanceof Document))
@@ -40321,7 +40417,15 @@ export function installDom(
     (attr) =>
       computed(decimal(0), (el) => meterNumber(el, which))(attr);
   const REFLECTED: [Any, Record<string, Reflection>][] = [
-    [Element, { id: TEXT, className: named('class', TEXT), slot: TEXT }],
+    [
+      Element,
+      {
+        id: TEXT,
+        className: named('class', TEXT),
+        slot: TEXT,
+        elementTiming: TEXT,
+      },
+    ],
     [
       HTMLElement,
       {
@@ -48151,6 +48255,13 @@ export function installDom(
         reject(e);
         return;
       }
+      if (probe._token) {
+        const refused = TOKENS.refusal(probe._token);
+        if (refused) {
+          reject(refused);
+          return;
+        }
+      }
       const id = ++fetchSeq;
       const request = requestIn(input);
       // as the `Request` parsed it, in UTF-8 whatever the document's
@@ -48420,7 +48531,23 @@ export function installDom(
     'duplex',
     'priority',
     'window',
+    'privateToken',
   ];
+  /** `private-tokens.ts`: none is ever kept. */
+  const TOKENS = privateTokensApi({
+    DOMException,
+    URL,
+    active: (doc: Any) => documentFullyActive(doc),
+    isDocument: (value: Any) => value instanceof Document,
+  });
+  for (const name of Object.keys(TOKENS.operations)) {
+    Object.defineProperty(Document.prototype, name, {
+      value: TOKENS.operations[name],
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
   /** A method as Fetch normalizes it (2.2.1): a token, not one of the
    *  forbidden three, and the six standard names in upper case, whatever
    *  case they were given in. Any other keeps its case. */
@@ -48469,6 +48596,8 @@ export function installDom(
     _priority = 'auto';
     _isReloadNavigation = false;
     _isHistoryNavigation = false;
+    /** Its private token operation, or '' where it has none. */
+    _token = '';
     /** The body's source and its stream (the Body mixin, above). */
     _raw: Uint8Array | null = null;
     _text: string | null = null;
@@ -48529,6 +48658,10 @@ export function installDom(
         this._priority = from._priority;
         this._isReloadNavigation = from._isReloadNavigation;
         this._isHistoryNavigation = from._isHistoryNavigation;
+        this._token = from._token;
+      }
+      if (given.privateToken !== undefined) {
+        this._token = TOKENS.convert(given.privateToken, on);
       }
       if (given.window !== undefined && given.window !== null) {
         throw new TypeError(`${on}: 'window' must be null.`);
@@ -49225,6 +49358,7 @@ export function installDom(
       this._text = '';
       this._raw = new Uint8Array(0);
       this._sent = false;
+      this._token = null;
       xhrsUnderWay.delete(this);
       this._uploadHeard = false;
       this._uploadDone = true;
@@ -49236,6 +49370,19 @@ export function installDom(
       // a second `open()` changes no state, and says nothing (XHR 3.6.1,
       // step 15)
       if (this._readyState !== 1) this._state(1);
+    }
+    /** What a private token has the request do (Private State Token API). */
+    _token: Any = null;
+    setPrivateToken(token: Any): void {
+      const on = "Failed to execute 'setPrivateToken' on 'XMLHttpRequest'";
+      TOKENS.convert(token, on);
+      if (this._readyState !== 1 || this._sent) {
+        throw new DOMException(
+          `${on}: The object's state must be OPENED.`,
+          'InvalidStateError',
+        );
+      }
+      this._token = token;
     }
     setRequestHeader(rawName: Any, rawValue: Any): void {
       // both are `ByteString`s, converted once and before any step (Web
@@ -49369,6 +49516,7 @@ export function installDom(
         signal: controller.signal,
         credentials: this.withCredentials ? 'include' : 'same-origin',
         [INITIATOR]: 'xmlhttprequest',
+        ...(this._token && { privateToken: this._token }),
         ...(userinfo && { [URL_CREDENTIALS]: userinfo }),
         // an upload that is listened to as `send()` begins makes another
         // origin's server say first that it takes the request (XHR 3.6.6,
@@ -49933,6 +50081,7 @@ export function installDom(
     setRequestHeader: 2,
     getResponseHeader: 1,
     overrideMimeType: 1,
+    setPrivateToken: 1,
   });
   idlAttributes(XMLHttpRequest);
   idlAttributes(XMLHttpRequestEventTarget);
@@ -50805,7 +50954,9 @@ export function installDom(
         session?.arrived?.type ?? null,
       );
     };
-    const own = (): Any[] => [nav(), ...(frameResources.get(doc) ?? [])];
+    // the state it was made in, which it is in from its start
+    const shown = resourceTiming.internals.visibility(doc.visibilityState, 0);
+    const own = (): Any[] => [nav(), shown, ...(frameResources.get(doc) ?? [])];
     made = Object.create(G.performance, {
       clearResourceTimings: {
         value: () => void frameResources.delete(doc),
@@ -50834,14 +50985,18 @@ export function installDom(
   };
   class PerformanceObserver {
     static readonly supportedEntryTypes = [
+      'element',
       'event',
       'first-input',
       'largest-contentful-paint',
+      'layout-shift',
+      'longtask',
       'mark',
       'measure',
       'navigation',
       'paint',
       'resource',
+      'visibility-state',
     ];
     _fn: Any;
     _types = new Set<string>();
@@ -50852,6 +51007,8 @@ export function installDom(
      *  Timing 1, 3.3: 104 unless it said, and never under 16). */
     _threshold = 104;
     _queue: Any[] = [];
+    /** Whether its callback is still to be told of dropped entries. */
+    _owesDropped = true;
     constructor(fn: Any) {
       if (typeof fn !== 'function') {
         throw new TypeError(
@@ -50904,7 +51061,10 @@ export function installDom(
         // none it knows: told nothing, and registered for nothing
         if (!types.length) return;
         if (types.includes('event')) countsRead();
+        if (types.includes('element')) call('timeElements');
+        if (types.includes('layout-shift')) call('watchShifts');
         this._mode = mode;
+        this._owesDropped = true;
         this._types = new Set(types);
         observers.add(this);
         return;
@@ -50912,8 +51072,11 @@ export function installDom(
       const type = str(one);
       if (!supported.includes(type)) return;
       this._mode = mode;
+      this._owesDropped = true;
       this._types.add(type);
       if (type === 'event') countsRead();
+      if (type === 'element') call('timeElements');
+      if (type === 'layout-shift') call('watchShifts');
       if (type === 'event' && options.durationThreshold !== undefined) {
         this._threshold = Math.max(16, Number(options.durationThreshold) || 0);
       }
@@ -50927,9 +51090,13 @@ export function installDom(
             : pageEntries()
                 .slice(0, 1)
                 .filter((entry: Any) => entry.loadEventEnd > 0)),
+          ...(type === 'visibility-state' ? visibilities() : []),
           ...entries,
           ...eventBuffer,
           ...lcpEntries,
+          ...elementEntries,
+          ...longTasks,
+          ...layoutShifts,
           ...resourceTiming.internals.buffer(),
         ];
         let any = false;
@@ -50958,8 +51125,20 @@ export function installDom(
     _deliver(): void {
       const list = this.takeRecords();
       if (!list.length) return;
+      const options: Any = {};
+      if (this._owesDropped) {
+        this._owesDropped = false;
+        let count = 0;
+        for (const type of this._types) {
+          count +=
+            type === 'resource'
+              ? resourceTiming.internals.dropped()
+              : (droppedEntries[type] ?? 0);
+        }
+        options.droppedEntriesCount = count;
+      }
       try {
-        this._fn.call(this, entryList(list), this);
+        this._fn.call(this, entryList(list), this, options);
       } catch (e) {
         report(e);
       }
@@ -51250,9 +51429,7 @@ export function installDom(
     }
     if (one.duration < 16) return;
     const entry = make('event');
-    if (one.duration >= 104 && eventBuffer.length < 150) {
-      eventBuffer.push(entry);
-    }
+    if (one.duration >= 104) keepEntry(eventBuffer, 150, entry);
     queueEntry(entry);
   };
 
@@ -51579,12 +51756,16 @@ export function installDom(
     get offsetTop(): number {
       return 0;
     }
-    // a frame's document scrolls nothing here
     get pageLeft(): number {
-      return this._of?.frame ? 0 : viewport().scrollX;
+      return pageScrollX(this._scrolled());
     }
     get pageTop(): number {
-      return this._of?.frame ? 0 : viewport().scrollY;
+      return pageScrollY(this._scrolled());
+    }
+    /** Where the document it is of is scrolled to, a frame's its own. */
+    _scrolled(): Any {
+      const doc = this._of?.frame ? this._of.doc() : document;
+      return doc === document ? viewport() : frameViewport(doc);
     }
     override addEventListener(type: string, fn: Any, options?: Any): void {
       super.addEventListener(type, fn, options);
@@ -54202,10 +54383,17 @@ export function installDom(
     'viewport',
     // Paint Timing 1's entries are a window's (`[Exposed=Window]`)
     'PerformancePaintTiming',
+    // and the page's visibility (HTML 6.2)
+    'VisibilityStateEntry',
     // Event Timing 1's (`[Exposed=Window]`)
     'PerformanceEventTiming',
     'EventCounts',
     'LargestContentfulPaint',
+    'PerformanceElementTiming',
+    'PerformanceLongTaskTiming',
+    'TaskAttributionTiming',
+    'LayoutShift',
+    'LayoutShiftAttribution',
     // Navigation Timing 2's entry and its legacy timing
     // (`[Exposed=Window]`)
     'PerformanceTiming',
@@ -55057,6 +55245,8 @@ export function installDom(
       noteMessageOrigin(ev, origin, ''),
     requestFrom,
     responseFrom,
+    background: backgroundApi,
+    Request,
     NOTE: () => NOTE,
     get AbortController() {
       return AbortController;
@@ -56398,6 +56588,21 @@ export function installDom(
     }
   }
   handlers(IDBRequest, ['success', 'error']);
+  handlers(VisualViewport, ['resize', 'scroll', 'scrollend']);
+  {
+    // its viewport is looked at from here on, as for a listener
+    const on = Object.getOwnPropertyDescriptor(
+      VisualViewport.prototype,
+      'onresize',
+    )!;
+    const set = on.set!;
+    on.set = function (this: Any, fn: Any): void {
+      reflectApply(set, this, [fn]);
+      if (this._of) watchViewport(this._of);
+    };
+    Object.defineProperty(on.set, 'name', { value: 'set onresize' });
+    Object.defineProperty(VisualViewport.prototype, 'onresize', on);
+  }
   class IDBOpenDBRequest extends IDBRequest {}
   handlers(IDBOpenDBRequest, ['blocked', 'upgradeneeded']);
 
@@ -58990,47 +59195,90 @@ export function installDom(
       }
       bridge('log', level, text);
     };
+  /** The Console Standard's formatter (2.2): a first argument's `%s`, `%d`,
+   *  `%i` and `%f` take the next argument as what they name, a symbol none
+   *  of the numbers is, `%o` and `%O` show it, and `%c` is a style, which a
+   *  line of text has none of. What no specifier takes follows. */
+  const formatted = (args: Any[]): Any[] => {
+    if (args.length < 2 || typeof args[0] !== 'string') return args;
+    let at = 1;
+    const text = args[0].replace(/%[sdifoOc]/g, (spec: string) => {
+      if (at >= args.length) return spec;
+      const arg = args[at];
+      at += 1;
+      if (spec === '%s') return show(arg);
+      if (spec === '%c') return '';
+      if (spec === '%o' || spec === '%O') return show(arg, 1);
+      if (typeof arg === 'symbol') return 'NaN';
+      return `${spec === '%f' ? parseFloat(arg) : parseInt(arg, 10)}`;
+    });
+    return [text, ...args.slice(at)];
+  };
+  const formatTo =
+    (level: string) =>
+    (...args: Any[]): void => {
+      let out: Any[];
+      try {
+        out = formatted(args);
+      } catch {
+        out = args;
+      }
+      logTo(level)(...out);
+    };
   const counts = new Map<string, number>();
   const times = new Map<string, number>();
+  /** How long a timer has run, or that there is none (Console 1.4). */
+  const timed = (label: string, data: Any[] = []): void => {
+    const from = times.get(label);
+    if (from === undefined) {
+      logTo('warn')(`Timer '${label}' does not exist`);
+    } else logTo('log')(`${label}: ${now() - from} ms`, ...data);
+  };
   const console = {
-    log: logTo('log'),
-    info: logTo('info'),
-    debug: logTo('debug'),
-    warn: logTo('warn'),
-    error: logTo('error'),
-    trace: logTo('debug'),
+    log: formatTo('log'),
+    info: formatTo('info'),
+    debug: formatTo('debug'),
+    warn: formatTo('warn'),
+    error: formatTo('error'),
+    trace: formatTo('debug'),
     dir: logTo('log'),
-    dirxml: logTo('log'),
+    dirxml: formatTo('log'),
     table: logTo('log'),
-    group: logTo('log'),
-    groupCollapsed: logTo('log'),
+    group: formatTo('log'),
+    groupCollapsed: formatTo('log'),
     groupEnd: () => {},
-    assert: (ok: Any, ...args: Any[]) => {
-      if (!ok) logTo('error')('Assertion failed:', ...args);
+    // each of a length of 0, as every argument of them is optional
+    assert: (...[ok, ...args]: Any[]) => {
+      if (ok) return;
+      if (typeof args[0] === 'string') {
+        args[0] = `Assertion failed: ${args[0]}`;
+      } else args.unshift('Assertion failed');
+      formatTo('error')(...args);
     },
-    count: (given?: Any) => {
+    count: (...[given]: Any[]) => {
       const label = labelOf(given);
       const n = (counts.get(label) ?? 0) + 1;
       counts.set(label, n);
       logTo('log')(`${label}: ${n}`);
     },
-    countReset: (given?: Any) => {
-      counts.delete(labelOf(given));
-    },
-    time: (given?: Any) => {
-      times.set(labelOf(given), now());
-    },
-    timeEnd: (given?: Any) => {
+    countReset: (...[given]: Any[]) => {
       const label = labelOf(given);
-      const from = times.get(label);
+      if (!counts.delete(label)) {
+        logTo('warn')(`Count for '${label}' does not exist`);
+      }
+    },
+    time: (...[given]: Any[]) => {
+      const label = labelOf(given);
+      if (times.has(label)) {
+        logTo('warn')(`Timer '${label}' already exists`);
+      } else times.set(label, now());
+    },
+    timeEnd: (...[given]: Any[]) => {
+      const label = labelOf(given);
+      timed(label);
       times.delete(label);
-      if (from !== undefined) logTo('log')(`${label}: ${now() - from} ms`);
     },
-    timeLog: (given?: Any) => {
-      const label = labelOf(given);
-      const from = times.get(label);
-      if (from !== undefined) logTo('log')(`${label}: ${now() - from} ms`);
-    },
+    timeLog: (...[given, ...data]: Any[]) => timed(labelOf(given), data),
   };
 
   /** What only the steps below make: a page's `new` is refused (DOM 3.1). */
@@ -60289,8 +60537,11 @@ export function installDom(
      *  `previousThresholdIndex` and `previousIsIntersecting`). */
     _targets = new Map<
       Any,
-      { index: number; intersecting: boolean; id: number }
+      { index: number; intersecting: boolean; id: number; visible: boolean }
     >();
+    /** When it last looked, and whether it waits out its `delay`. */
+    _looked = -Infinity;
+    _waits = false;
     /** What it has yet to hand its callback. */
     _queued: Any[] = [];
     constructor(fn: Any, options: Any = {}) {
@@ -60371,7 +60622,12 @@ export function installDom(
     observe(target: Any): void {
       const id = observedId(target, 'observe');
       if (this._targets.has(target)) return;
-      this._targets.set(target, { index: -1, intersecting: false, id });
+      this._targets.set(target, {
+        index: -1,
+        intersecting: false,
+        visible: false,
+        id,
+      });
       intersecting.add(this);
       wantFrame();
     }
@@ -60398,7 +60654,31 @@ export function installDom(
      * the document's coordinates, or '' for no box in the root.
      */
     _measure(line: string, v: Any, time: number): void {
+      // looked at no more often than its `delay`, but for the first look
+      // at a target (Intersection Observer 2, 3.2.8)
+      const wait = this._looked + this._delay - time;
+      if (
+        this._delay &&
+        wait > 0 &&
+        [...this._targets.values()].every((t) => t.index >= 0)
+      ) {
+        if (this._waits) return;
+        this._waits = true;
+        setTimer(
+          () => {
+            this._waits = false;
+            wantFrame();
+          },
+          wait,
+          [],
+          false,
+        );
+        return;
+      }
+      this._looked = time;
       const parts = line.split(';');
+      // each target's, whether it is seen whole
+      const whole = this._trackVisibility ? (parts.pop() ?? '') : '';
       const rootLine = parts[0] ?? '';
       // the root intersection rectangle in the viewport's coordinates,
       // grown by the margin, for the viewport or a document as its root
@@ -60531,9 +60811,16 @@ export function installDom(
           if (!isIntersecting) index = 0;
           else if (index === 0) isIntersecting = false;
         }
-        if (index === was.index && isIntersecting === was.intersecting) {
+        // one none of which is cut either (Intersection Observer 2, 3.2.9)
+        const isVisible = isIntersecting && whole[i - 2] === '1';
+        if (
+          index === was.index &&
+          isIntersecting === was.intersecting &&
+          isVisible === was.visible
+        ) {
           continue;
         }
+        was.visible = isVisible;
         was.index = index;
         was.intersecting = isIntersecting;
         this._queued.push(
@@ -60543,9 +60830,7 @@ export function installDom(
             boundingClientRect: box,
             intersectionRect: shown,
             isIntersecting,
-            // nothing here tells what covers a target, so one in its root
-            // is taken for seen (Intersection Observer 2, 3.2.8)
-            isVisible: this._trackVisibility && isIntersecting,
+            isVisible,
             intersectionRatio: ratio,
             target,
           }),
@@ -60585,6 +60870,7 @@ export function installDom(
         // a document for the root: its own viewport, and only what is in
         // it (3.2.8), the realm's own document as much as a frame's
         o._root?.nodeType === 9 ? idOf(o._root) : 0,
+        o._trackVisibility ? 1 : 0,
       ]),
     );
     intersectionsAsked = true;
@@ -64647,6 +64933,27 @@ export function installDom(
     }
     return !!el;
   };
+  /**
+   * Scroll the text the first text directive of the document's fragment
+   * names into view, centred (URL Fragment Text Directives, 3.5.1, "scroll
+   * a range into view"): above 0 where it was found, and -1 where the
+   * document's policy keeps it at its top as it loads.
+   */
+  const scrollToText = (within = false): number => {
+    let asked = call('textFragment', false, within);
+    // what it names is hidden until found: revealed, its `beforematch`
+    // told, and the search asked again (HTML 6.1, the ancestor revealing
+    // algorithm, which a text directive's scroll runs)
+    if (typeof asked === 'string' && asked.startsWith('r')) {
+      revealAncestors(wrap(Number(asked.slice(1))));
+      asked = call('textFragment', true, within);
+    }
+    const found = typeof asked === 'string' ? 0 : Number(asked);
+    if (found > 0) {
+      wrap(found).scrollIntoView({ block: 'center', inline: 'nearest' });
+    }
+    return found;
+  };
   /** The focusing steps for what a fragment navigation scrolled to, with
    *  the viewport for the fallback (HTML 7.4.6.4, "scroll to the fragment",
    *  step 3.5): it takes the focus where it is a focusable area, with no
@@ -64960,6 +65267,10 @@ export function installDom(
       /** Where the host goes to another document itself, as it follows a
        *  link it was told to activate. */
       hostFollows?: boolean;
+      /** Asked for by a document of another origin, whose text directive is
+       *  dropped: scrolled to, the text would tell it what the page holds
+       *  (URL Fragment Text Directives, 3.5.4). */
+      foreign?: boolean;
       /** A form's submission: another document whatever its URL, with
        *  what a POST sends. */
       form?: { formData: Any };
@@ -65004,7 +65315,7 @@ export function installDom(
     if (fragment) {
       const at = url.indexOf(':~:', url.indexOf('#'));
       if (at >= 0) {
-        directed = url;
+        directed = options.foreign ? null : url;
         url = url.slice(0, at);
       }
     }
@@ -65062,13 +65373,19 @@ export function installDom(
             }),
           ),
         );
-        scrollToFragment(s.ctx.doc(), to, () => s.ctx.scrollTo(0, 0), true);
+        const own = s.ctx.doc() === document;
+        const text = own && to === url && directed;
+        // the text its directive names, over the element of its fragment
+        if (text) call('fragmentShown', text);
+        if (!text || scrollToText(true) <= 0) {
+          scrollToFragment(s.ctx.doc(), to, () => s.ctx.scrollTo(0, 0), true);
+        }
         // what the document draws as `:target` and `::target-text` is the
         // fragment it is at now, which only the host can tell its view: a
         // frame's document's as much as this realm's own, which a snap
         // container in it lines up as well
-        if (s.ctx.doc() === document) {
-          call('fragmentShown', to === url && directed ? directed : to);
+        if (own) {
+          if (!text) call('fragmentShown', to);
         } else {
           call(
             'viewFragmentShown',
@@ -70063,6 +70380,42 @@ export function installDom(
     }
     return held;
   };
+  /** A window's `find()` in its document: the next place the text it draws
+   *  holds the string, after the selection — before it, going back —
+   *  selected, and whether there was one. No dialog is shown, and the frames
+   *  in it are not searched. */
+  const findIn = (
+    doc: Any,
+    string?: Any,
+    caseSensitive?: Any,
+    backwards?: Any,
+    wrapAround?: Any,
+    wholeWord?: Any,
+  ): boolean => {
+    const query = string === undefined ? '' : str(string);
+    if (!query) return false;
+    const held = selectionOf(doc);
+    // the range as the selection has it now (`getRangeAt`), which a
+    // `setBaseAndExtent()` before this one leaves to be made
+    const range = held.rangeCount ? held.getRangeAt(0) : null;
+    const from = range
+      ? backwards
+        ? [range.startContainer._id, range.startOffset]
+        : [range.endContainer._id, range.endOffset]
+      : null;
+    const flags =
+      (caseSensitive ? 1 : 0) |
+      (backwards ? 2 : 0) |
+      (wrapAround ? 4 : 0) |
+      (wholeWord ? 8 : 0);
+    const said = str(
+      call('findText', query, JSON.stringify(from), flags, doc._id) ?? '',
+    );
+    if (!said) return false;
+    const [sc, so, ec, eo] = JSON.parse(said);
+    held.setBaseAndExtent(wrap(sc), so, wrap(ec), eo);
+    return true;
+  };
   /** Not a page's to make (WebIDL: an interface with no constructor). */
   const SelectionInterface = function Selection(): never {
     throw new TypeError('Illegal constructor');
@@ -71433,7 +71786,39 @@ export function installDom(
     if (key === 'y' && !e.shiftKey) return 'redo';
     return null;
   };
+  /**
+   * The selection kept clear of what is inert (HTML 6.3) before an edit that
+   * deletes it, as Chromium keeps it: an end of it in an inert element is
+   * moved to that element's edge, and with its anchor in one there is
+   * nothing to edit, which is the answer. What is inert between the two ends
+   * goes with the rest.
+   */
+  const inertHolds = (): boolean => {
+    const sel = editSelection;
+    const inertAround = (node: Any): Any => {
+      const el = node?.nodeType === 1 ? node : node?.parentElement;
+      let found = null;
+      for (let at = el; at; at = at.parentElement) {
+        if (at.hasAttribute('inert')) found = at;
+      }
+      return found;
+    };
+    if (!sel.anchorNode || sel.isCollapsed) return false;
+    if (inertAround(sel.anchorNode)) return true;
+    const at = inertAround(sel.focusNode);
+    if (!at) return false;
+    const parent = at.parentNode;
+    const index = Array.prototype.indexOf.call(parent.childNodes, at);
+    const after =
+      sel.anchorNode.compareDocumentPosition(at) &
+      Node.DOCUMENT_POSITION_PRECEDING;
+    sel.extend(parent, after ? index + 1 : index);
+    return false;
+  };
   const richCommand = (name: string, value: string): boolean => {
+    if (/^(?:delete|forwarddelete|insert)/i.test(name) && inertHolds()) {
+      return false;
+    }
     const E = EDITING();
     const range = editSelection._range;
     const host = range ? editingHostOf(range.startContainer) : null;
@@ -71756,6 +72141,20 @@ export function installDom(
     if (hasClipboard()) {
       const wrote = writeSelected(at);
       if (type === 'copy' && wrote) return false;
+    }
+    // a field's cut is its widget's, which its undo takes back, told first
+    // and named in the `input` that says so (Input Events 2, 4.1)
+    const field = type === 'cut' ? editableField(at) : null;
+    if (field && field.selectionStart !== field.selectionEnd) {
+      const told = new InputEvent('beforeinput', {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        view: viewOf(field),
+        inputType: 'deleteByCut',
+      });
+      if (!dispatch(field, trusted(told))) return false;
+      fieldTyping = { inputType: 'deleteByCut', data: null };
     }
     return true;
   };
@@ -74638,6 +75037,28 @@ export function installDom(
     pageSession.session.arrived?.type ?? null;
   /** The entries the page's `performance` lists: its document's navigation
    *  entry first, then its marks and measures. */
+  /** The page's visibility states since it was made (HTML 6.2), the first
+   *  of them from its time origin: made as they are first asked for. */
+  let visibilityStates: Any[] | null = null;
+  const visibilities = (): Any[] =>
+    workerGlobal
+      ? []
+      : (visibilityStates ??= [
+          resourceTiming.internals.visibility(
+            windowHidden ? 'hidden' : 'visible',
+            0,
+          ),
+        ]);
+  const noteVisibility = (hidden: boolean): void => {
+    if (hidden === windowHidden) return;
+    const states = visibilities();
+    const entry = resourceTiming.internals.visibility(
+      hidden ? 'hidden' : 'visible',
+      now(),
+    );
+    states.push(entry);
+    queueEntry(entry);
+  };
   const pageEntries = (): Any[] => [
     // a window's: a worker is navigated to by nothing
     ...(workerGlobal
@@ -74645,7 +75066,11 @@ export function installDom(
       : [
           navigationTimingOf(document, String(call('location')), pageArrival()),
         ]),
-    ...byStartTime([...entries, ...resourceTiming.internals.buffer()]),
+    ...byStartTime([
+      ...visibilities(),
+      ...entries,
+      ...resourceTiming.internals.buffer(),
+    ]),
   ];
   for (const [name, value] of Object.entries(resourceTiming.interfaces)) {
     define(name, value);
@@ -74833,6 +75258,53 @@ export function installDom(
       enumerable: true,
       configurable: true,
     });
+  }
+  /** What a measurement came to, by its number (`measureMemory`). */
+  let memoryMeasured: (id: number, bytes: number) => void = () => {};
+  // where the host measures memory for a page it isolates, and nowhere
+  // else, so a page that looks for the method finds it only where it works
+  if (call('measureMemory') === true && call('crossOriginIsolated') === true) {
+    const asked = new Map<number, [(v: Any) => void, (e: Any) => void]>();
+    let asks = 0;
+    memoryMeasured = (id, bytes) => {
+      const [resolve, reject] = asked.get(id)!;
+      asked.delete(id);
+      if (bytes < 0) {
+        reject(
+          new DOMException('The memory was not measured.', 'NotSupportedError'),
+        );
+        return;
+      }
+      // one sum that says nothing of whose it is, and the empty entry each
+      // result has, that no page can go by how many there are
+      const part = (n: number): Any => ({
+        bytes: n,
+        attribution: [],
+        types: [],
+      });
+      resolve({ bytes, breakdown: [part(bytes), part(0)] });
+    };
+    const measure = {
+      measureUserAgentSpecificMemory(this: Any): Promise<Any> {
+        if (!(this instanceof PerformanceClass)) {
+          return Promise.reject(new TypeError('Illegal invocation'));
+        }
+        return new Promise((resolve, reject) => {
+          asked.set(++asks, [resolve, reject]);
+          call('measureMemory', asks);
+        });
+      },
+    };
+    Object.defineProperty(
+      PerformanceClass.prototype,
+      'measureUserAgentSpecificMemory',
+      {
+        value: measure.measureUserAgentSpecificMemory,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      },
+    );
   }
   define('performance', resourceTiming.internals.makePerformance());
   const screenObject = {
@@ -75746,10 +76218,7 @@ export function installDom(
     value: 'Window',
     configurable: true,
   });
-  // HTML's legacy `find()` (Blink's and Gecko's): the next place the
-  // document's drawn text holds the string, after the selection — before
-  // it, going back — selected, and whether there was one. No dialog is
-  // shown, and frames are not searched
+  // HTML's legacy `find()` (Blink's and Gecko's)
   define(
     'find',
     function find(
@@ -75759,28 +76228,14 @@ export function installDom(
       wrapAround?: Any,
       wholeWord?: Any,
     ) {
-      const query = string === undefined ? '' : str(string);
-      if (!query) return false;
-      // the range as the selection has it now (`getRangeAt`), which a
-      // `setBaseAndExtent()` before this one leaves to be made
-      const range = selection.rangeCount ? selection.getRangeAt(0) : null;
-      const from = range
-        ? backwards
-          ? [range.startContainer._id, range.startOffset]
-          : [range.endContainer._id, range.endOffset]
-        : null;
-      const flags =
-        (caseSensitive ? 1 : 0) |
-        (backwards ? 2 : 0) |
-        (wrapAround ? 4 : 0) |
-        (wholeWord ? 8 : 0);
-      const said = str(
-        call('findText', query, JSON.stringify(from), flags) ?? '',
+      return findIn(
+        document,
+        string,
+        caseSensitive,
+        backwards,
+        wrapAround,
+        wholeWord,
       );
-      if (!said) return false;
-      const [sc, so, ec, eo] = JSON.parse(said);
-      selection.setBaseAndExtent(wrap(sc), so, wrap(ec), eo);
-      return true;
     },
   );
   define('getSelection', function getSelection() {
@@ -76707,6 +77162,116 @@ export function installDom(
       return () => clearTimer(id);
     },
   });
+  // --- a headset ------------------------------------------------------------------
+  //
+  // `webxr.ts`: the WebXR Device API over the host's device (the `xr` op and
+  // `__xr` entry). Where the host has one a realm starts with the names alone,
+  // and is handed the source the first time a page touches `navigator.xr` or an
+  // interface of it; where it has none there is no `navigator.xr`.
+  const xrNames = call('xr', 'names');
+  if (typeof xrNames === 'string' && !workerGlobal) {
+    const names = JSON.parse(xrNames) as string[];
+    let made: Any = null;
+    const xrNow = (): Any => {
+      if (made) return made;
+      made = NativeEval(call('xr', 'source'))({
+        call,
+        EventTarget,
+        Event,
+        DOMException,
+        DOMPointReadOnly: geom().DOMPointReadOnly,
+        idlAttributes,
+        idlOperations,
+        handlerProperty,
+        fire: (target: Any, event: Any) => {
+          dispatch(target, asTrusted(event));
+        },
+        task: (fn: () => void) => {
+          setTimer(fn, 0, [], false);
+        },
+        windowFrame: requestFrame,
+        hidden: () => !!document._hidden,
+        onVisible: (fn: () => void) => {
+          document.addEventListener('visibilitychange', fn);
+        },
+        now: taskNow,
+        activated: () => hasTransientActivation(),
+        allowed: () => call('featureAllowed', 'xr-spatial-tracking') === true,
+        report: reportFor,
+        gamepad: () => NAV_APIS.gamepad(),
+        webgl: WEBGL.xr,
+      });
+      for (const name of names) {
+        const Class = made.classes[name];
+        markNative(Class);
+        for (const of of [Class, Class.prototype]) {
+          for (const key of Object.getOwnPropertyNames(of)) {
+            const d = Object.getOwnPropertyDescriptor(of, key)!;
+            for (const fn of [d.get, d.set, d.value]) {
+              if (typeof fn === 'function') markNative(fn);
+            }
+          }
+        }
+        // one a page put its own in the place of is the page's
+        if (Object.getOwnPropertyDescriptor(G, name)?.get) {
+          define(name, Class);
+        }
+      }
+      return made;
+    };
+    for (const name of names) {
+      Object.defineProperty(G, name, {
+        get: () => xrNow().classes[name],
+        set: (value: Any) => define(name, value),
+        configurable: true,
+      });
+    }
+    Object.defineProperty(Object.getPrototypeOf(navigator), 'xr', {
+      get: Object.getOwnPropertyDescriptor(
+        {
+          get xr(): Any {
+            if (!NAVIGATOR_DOCS.has(this)) {
+              throw new TypeError('Illegal invocation');
+            }
+            return xrNow().xr;
+          },
+        },
+        'xr',
+      )!.get,
+      enumerable: true,
+      configurable: true,
+    });
+    navigatorEntries.push(['__xr', () => made?.told(input()) ?? null]);
+    // `makeXRCompatible()`, on both kinds of context (WebXR, 11.2)
+    for (const kind of ['WebGLRenderingContext', 'WebGL2RenderingContext']) {
+      const proto = (WEBGL.classes[kind] as Any).prototype;
+      const { makeXRCompatible } = {
+        async makeXRCompatible(this: Any) {
+          const xr = WEBGL.xr as Any;
+          if (!xr.is(this)) throw new TypeError('Illegal invocation');
+          if (call('featureAllowed', 'xr-spatial-tracking') !== true) {
+            throw new DOMException(
+              'Access to the feature "xr" is disallowed by permissions policy.',
+              'SecurityError',
+            );
+          }
+          if (xr.lost(this)) {
+            throw new DOMException('Context lost.', 'InvalidStateError');
+          }
+          if (call('xr', 'compatible') !== true) {
+            throw new DOMException('No device connected.', 'InvalidStateError');
+          }
+          xr.makeCompatible(this);
+        },
+      };
+      Object.defineProperty(proto, 'makeXRCompatible', {
+        value: makeXRCompatible,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    }
+  }
   deviceListen = (type: string) => SENSORS.listening(type);
   // the screen turned (`DomHost.screenTurned`): `change` at the
   // document's `screen.orientation`, in a task (Screen Orientation,
@@ -78103,6 +78668,13 @@ export function installDom(
           return reflectApply(page[name], page, args);
         });
       }
+      // a top-level document's alone (Capture Handle, 4.1)
+      own('setCaptureHandleConfig', function () {
+        throw new DOMException(
+          "Failed to execute 'setCaptureHandleConfig' on 'MediaDevices': Can only be called from the top-level document.",
+          'InvalidStateError',
+        );
+      });
       own('enumerateDevices', function (this: Any) {
         if (!active()) return new Promise(() => {});
         return reflectApply(page.enumerateDevices, page, []);
@@ -80758,19 +81330,9 @@ export function installDom(
       // put the page, which then moves it no more
       // -1 where the document's policy keeps it at its top as it loads,
       // which scrolls it to neither (Document Policy's `force-load-at-top`)
-      let asked = navigated ? call('textFragment') : 0;
-      // what it names is hidden until found: revealed, its `beforematch`
-      // told, and the search asked again (HTML 6.1, the ancestor revealing
-      // algorithm, which a text directive's scroll runs)
-      if (typeof asked === 'string' && asked.startsWith('r')) {
-        revealAncestors(wrap(Number(asked.slice(1))));
-        asked = call('textFragment', true);
-      }
-      const found = typeof asked === 'string' ? 0 : Number(asked);
-      const text = found > 0 ? wrap(found) : null;
-      if (text) text.scrollIntoView({ block: 'center', inline: 'nearest' });
-      else if (
-        found >= 0 &&
+      const found = navigated ? scrollToText() : 0;
+      if (
+        found === 0 &&
         at.includes('#') &&
         navigated &&
         !G.scrollX &&
@@ -80892,6 +81454,8 @@ export function installDom(
   entry('__visibility', () => {
     const [hidden] = input() ?? [];
     const now = !!hidden;
+    // a page not shown yet starts in the state it is in
+    if (document._pageShowing) noteVisibility(now);
     windowHidden = now;
     for (const [d] of documentTree(document, windowTarget)) {
       if (d._unloaded || d._hidden === now) continue;
@@ -81247,6 +81811,7 @@ export function installDom(
       userInitiated: false,
       sourceElement: null,
       hostFollows: true,
+      foreign: sameOrigin !== true,
     });
     return went === 'other' ? 'load' : 'done';
   });
@@ -81622,6 +82187,40 @@ export function installDom(
   // the viewport scrolled: `scroll` at the document, which bubbles to the
   // window (CSSOM View 13.1, run the scroll steps) — what CodeMirror
   // measures its lines again on once it has come into view
+  entry('__longTask', () => {
+    const entry = resourceTiming.internals.longTask(input());
+    keepEntry(longTasks, 200, entry);
+    queueEntry(entry);
+  });
+  entry('__layoutShift', () => {
+    const { value, input: pressed, sources } = input();
+    const at = now();
+    const rect = ([x, y, width, height]: number[]): Any =>
+      DOMRectReadOnly.fromRect({ x, y, width, height });
+    const entry = resourceTiming.internals.layoutShift({
+      startTime: at,
+      value,
+      hadRecentInput: pressed > 0 && at - pressed < 500,
+      lastInputTime: pressed,
+      sources: sources.map(([id, from, to]: Any[]) => {
+        const node = id ? wrap(id) : null;
+        return {
+          node: () =>
+            node?.isConnected && documentFullyActive(node.ownerDocument)
+              ? node
+              : null,
+          previousRect: rect(from),
+          currentRect: rect(to),
+        };
+      }),
+    });
+    keepEntry(layoutShifts, 150, entry);
+    queueEntry(entry);
+  });
+  entry('__memory', () => {
+    const [id, bytes] = input();
+    memoryMeasured(id, bytes);
+  });
   entry('__scrolled', () => {
     nudgeFrames();
     // in the frame that is coming, where one is, between its resize steps

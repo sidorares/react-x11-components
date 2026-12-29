@@ -1386,6 +1386,13 @@ any (`_preloadLink`, in CORS, told by its `load` or `error`): what it
 brought is a dictionary only where the network keeps it as one, so nothing
 in the realm says what a dictionary is.
 
+`src/html/network-error-logging.ts` is Network Error Logging, which
+`HtmlNetwork` makes only where a host turns it on: a report tells an address a
+server chose when a reader's machine reached it. Every hop goes past it in
+`_sendNoted`, and its own reports go through `_sendNow`, past it. **Anything
+new that has the network tell a server of its reader's machine or habits is an
+option of the network's that is off by default**, as this one is.
+
 `src/html/lenient-http.ts` is what reads a response the runtime's `fetch`
 cannot: llhttp, under Node's and Bun's, refuses a line that ends in a bare
 LF, a control byte in a header's value and a `Content-Length` given twice,
@@ -2571,6 +2578,13 @@ the document's says so there**, and the rendering update's focus fixup asks
 the same of what holds the focus (`_focusableArea`, `_hasBox`), or it blurs
 a frame later what `focus()` took.
 
+**What a form's state answers goes to a mounted view, never to a stand-in**
+(`MOUNTED_OPS`). A frame no window draws, one of no size among them, is read
+through a view with no widgets and no form state (`_viewless`), and a script's
+`click()`, `value`, `reset()` and `submit()` there did nothing: Acid3's test 43.
+So they go to the page's view, whose form state is by element, as a focus
+does. **An op answered by `interactive` in `index.ts` joins `MOUNTED_OPS`.**
+
 **A focus told is owed until something takes it** (`Forms.focusedOwed`,
 `settleFocus`). A control has no widget until a render after it is laid out,
 and a script's `focus()` is told at once, as HTML has it (`told`), so the
@@ -3191,7 +3205,8 @@ under size containment the legend counts for nothing and there is no such
 least, as Chromium has it (WPT's contain-size-fieldset-002 and -003).
 
 **An empty editing host is a line tall** (`emptyHostLine`, in a block's
-flow layout): its strut's height, where nothing in its flow gives it any, as
+flow layout): its strut's height, where nothing in its flow gives it any, an
+inline box with nothing in it among them (`emptyInline`), as
 Blink's `HasLineIfEmpty` gives one a line for its caret. Size containment
 keeps it as it was. Where it holds no text the page's caret stands at its
 content box's start, and at its right edge inside it (`_caretPlace`), not
@@ -4083,6 +4098,12 @@ says otherwise**: a decode that comes to another size, or fails, is told as
 from the header is told as `'sized'`**, which takes sizes in place and
 paints nothing; the pixels' arrival is the `'image'` it always was. A test
 holds the decode through `imageDecoder`, as it holds a clock.
+
+**Nor where its response's `Content-DPR` does** (`ResourceStore.imageSize`,
+`contentDensity`): the size is over it as it is read, and it stands for the
+density the image was chosen at. **Anything new that puts an image's size over
+the density it was chosen at asks `contentDensity` first**, as `_imageSize`
+does.
 
 **An image's natural size is not its pixels' where its EXIF says a
 density** (`exifResolution`, `densityCorrected`, `naturalSize`; HTML's
@@ -5712,7 +5733,8 @@ or a column has them.
 read from their texts, and the content they move goes the way a button's
 does** (`blockJustify`, `contentAlignment`, `centreButton`). A block that
 `justify-self` aligns is sized `fit-content` (`fitsContent`) and set in the
-slack `placeBlock` has, which an `auto` margin takes first. A container that
+slack `placeBlock` has, which an `auto` margin takes first, in a vertical
+flow's frame as on the page. A container that
 `align-content` aligns is a formatting context of its own
 (`establishesBFC`), and its content is moved down by `centreButton`, which
 is asked wherever a height is decided after a box's layout — so **anything
@@ -6700,6 +6722,23 @@ laid out Speedometer's documents a toggle at a time. **The user's first press, k
 ends it** (`LCP_ENDS`, in `DomHost.dispatch`), and a script's scroll does
 not. And **its entries are no timeline's** (`lcpEntries`): an observer's
 `buffered` reads them, and `getEntries()` does not.
+
+**A long task, a timed element and a layout shift are each found where
+something is looked at already, and a page that observes none pays nothing
+for them.** A task's length is what the engine works out as its entry ends
+(`EngineOptions.left`), and only one of 50 ms or more is told, to every
+document of its page by whose it was to it (`ScriptRunner._longTask`). An
+element with an `elementtiming` attribute is found by Largest Contentful
+Paint's walk (`_elementsTake`), which goes on past the user's first press only
+for a page that has shown such an element or observes them. A layout shift is
+the difference of two pictures of the boxes, each taken after a paint
+(`layout-shift.ts`, `shiftPainted`), and none is taken until a page observes
+`layout-shift`: so `buffered` answers from the first observer on, and never
+from before it, where a browser has them from the start.
+A box moved only where its starting point is elsewhere both in the viewport
+and in its layout, which is what leaves a scroll and a transform out: anything
+new that moves a box after its layout is taken off in `shownBoxes`' `dx` and
+`dy`, or a page is told of a shift for it.
 
 **A user's event is timed where it is dispatched, and ended by the next
 rendering update** (`timedDispatch`, `finishEventTimings` in `dom.ts`,
@@ -8377,6 +8416,13 @@ closes a way out a DOM binding opens by accident:
   its case wherever the facade carries one: `el.style` lowercased
   `--brand-Tabs-slider-width`, a property Primer's sheet never reads, and
   the pill came out as wide as its borders.
+- **What an observer that tracks visibility is told errs to no**
+  (`HtmlViewNode.unoccluded`, Intersection Observer 2, 3.2.9): a page asks it
+  to know a press on it was meant, so anything the walk cannot say — a box
+  painted from no list of layers, an outline over it — is covered. It is asked
+  of such an observer's targets alone, with its measure, so the frame that is
+  woken for a moved target is woken for a covered one. **Anything new that
+  draws a box other than as it is laid out joins its walk up.**
 - **An `IntersectionObserver` is measured by the host, and asked again
   after each paint.** Each frame hands the host every observer's root and
   targets in one op (`intersections`, `HtmlViewNode.intersectionsOf`),
@@ -8705,6 +8751,11 @@ closes a way out a DOM binding opens by accident:
   clears it before it asks a driver, which judges by desktop GL's rules.
   Anything new WebGL checks before a driver goes in `vetted`, and what a
   check reads of a call that went through is kept by `noted`.
+  What draws is in `DRAWS`, or a canvas it alone drew on shows what it had;
+  rows the realm makes itself go up between two `pixelStorei`s that say they
+  are packed (`UNPACKS`), since the page's say how its own views are; and an
+  operation whose parameters here are not the IDL's has its length in
+  `LENGTHS`.
 - **An asynchronous `XMLHttpRequest` tells what it tells in XHR's order,
   and a page's listener may end it between any two events** (`send`,
   `_receivedAll`, `_fail`). Each dispatch is followed by a check that the
@@ -9439,6 +9490,20 @@ closes a way out a DOM binding opens by accident:
   resource came from is read through `wayOf`**, not its `url` alone. A font of
   another origin is asked for by CORS in `<Html>`'s `onResource`, and a host
   that hands back no `headers` says nothing of CORS, as for a script.
+- **A `Connection-Allowlist` is one more of the document's policies**
+  (`CspPolicyEntry.allowlist`, `src/html/connection-allowlist.ts`): kept in
+  `PageCsp.policies` with no directives, so what asks `csp.request` at each
+  hop, what inherits a document's policies and what hands them to a worker
+  hold it with no code of their own. Three things are load-bearing. **Anything
+  new that hands policies on as headers uses `policyHeader`**, since the name
+  of the header is the policy's to say, and `response-origin` is written out
+  in its text, or a `data:` worker reads it as its own origin. **Anything new
+  that sends a window somewhere asks `DomHost.mayConnect`**, which no
+  directive of CSP covers, so nothing else asks. And **a list the runtime
+  cannot read a pattern of refuses it**, never lets it through. A refused
+  peer connection is `PagePeers`' (`Peer.refused`): it is handed no server
+  and no candidate, a description's among them, so **anything new that hands
+  a stack an address goes through that check**, or the refusal is only said.
 - **A string a sink compiles or loads as script goes through `comply`**
   (`trusted-types.ts`), the one check Trusted Types have: a timer's string
   handler, `Function` and its async and generator kin (`guardConstructor`
@@ -9798,6 +9863,13 @@ scroll at a document's load does not yet.
   handled the promise left the page hearing nothing, once in some 400 pages.
   So **anything new that runs a page's task from another's turn asks
   `tellRejections` with the count the task was armed at**.
+  That count leaves out what the runtime has yet to say, which it does only once
+  all that is running has ended, so a layout after the script held the report
+  back past a 30ms timer. A timer armed in the same turn that was not due as its
+  script ended (`taskEnded`, `DomHost.rejected`) goes to the back of the runtime's
+  queue until the report is told. **The report is never brought forward for it**:
+  a task the user agent queued before it, a details' `toggle`, may handle the
+  promise (WPT's `promise-rejection-events`, two runs in fourteen).
 - **A page's timer runs every timer due by its time** (`_runDue`, HTML 8.6's
   order), so **no wait the runtime cannot take reaches it** (`_armClock`):
   Node fires a timeout past 2^31 - 1ms after 1ms, and a Web Audio automation
@@ -10127,6 +10199,15 @@ become corrupted" wherever async hooks are on, whichever watchdog stops it,
 as it did with a watchdog an entry: that is the next thing to put right
 here. Bun takes the same path, where a watchdog costs nothing.
 
+**A one-off sync is told while the application runs, and only there**
+(`_askSync` in `sw-registry.ts`): its registration's `sync` event at once, and
+twice more where what it waited on failed. `background.ts` has the interfaces
+of it and of the two that are refused, a periodic sync and a background fetch,
+each once its arguments are checked. **Anything new a registration has that a
+browser refuses a site its user has not installed ends in that refusal**, a
+`NotAllowedError` after every `TypeError`, since a page that finds the
+attribute takes the path that has to end.
+
 **`caches` is a store and one function over it** (`../cache-storage.ts`,
 `caches.ts`). What a query matches, `Vary` and a batch's all-or-none are
 `askCaches`, whichever realm or thread asked, so a store only files entries by a
@@ -10300,6 +10381,25 @@ a `DataCloneError`.
   realm's: anything new that is signed is shown first, and from the same
   value. And **a credential nobody holds is told to the user and not to the
   page**, which hears what it hears of `another-way`.
+- **A headset is the host's, and its API is no part of a realm until a page
+  touches it** (`HtmlDevices.xr`, `webxr.ts` in the page, `xr.ts` on the
+  host). With no seam there is no `navigator.xr`; with one, a realm starts
+  with the interfaces' names as accessors (`XR_INTERFACES`), and the first
+  read of any asks the host for `installWebXR`'s source and compiles it with
+  the realm's own `eval`, past the page's CSP. So **a name added there goes in
+  `XR_INTERFACES`**, and what the source needs of the realm is handed to it.
+  Four things are load-bearing. **What a page may be told is decided in
+  `xr.ts`**: the policy, the press and the features, since a page can talk its
+  realm round; what the user is asked is `HtmlXRDevice.open`'s. **A frame's
+  order is `drawFrame`'s**: render state, input sources, resets, callbacks,
+  then the state the callbacks set, and a session ended by a listener stops
+  there but for the `selectend` it owes. **A layer's framebuffer is opaque**
+  (`OPAQUE` in the WebGL facade): shut outside its frame and never the page's
+  to change, asked only of a context that has one (`s.xr`), so anything new
+  that draws or attaches joins `layerVetted`. And **a frame is handed over
+  where it was drawn** (`GpuContext.layer`), resolved before it is copied to
+  a shared surface, since samples resolve only into their own format;
+  `read()` is for whoever has no other use of it, and only during `submit`.
 - **WebTransport's network is a seam whose default opens nothing**
   (`HtmlScripts.webTransport`, `NO_WEBTRANSPORT`, `src/html/transport.ts`).
   The page's API is the facade's (`webtransport.ts`); the host's half is
@@ -10352,7 +10452,9 @@ a `DataCloneError`.
   never one by its URL alone: another document's navigation to the same URL is
   no use of it (WPT's `different-initiators`). And **anything new that makes a
   navigation for a page passes `navigationSource()`**, or the page's prefetches
-  never reach its network.
+  never reach its network. What a prefetch is held by is its document's origin
+  (`Prefetch.origin`), which `Clear-Site-Data` clears by: its URL's is
+  another's as often as not.
   Under a service worker that controls its URL a prefetch is Chromium's
   (WPT's tentative `prefetch/tentative/service-worker/`): one from another
   origin is not made, and one from the URL's own goes through the worker as a
@@ -11031,6 +11133,14 @@ connection meets that first.
   reads the address the document is at now; and a `CookieListItem` is a
   name and a value and nothing else of the cookie. A sandbox's is refused at
   the host as its `document.cookie` is.
+- **Where a window has been is noted only for a host that asks**
+  (`BounceTracking`, `HtmlScripts.bounceTracking`): the runner tells it each
+  top-level document as it comes in and as it goes, and the host each press or
+  key (`DomHost.onActivated`). Whether a navigation passed the window on is
+  read from whether the document it left was used, never from
+  `HtmlNavigationSource.user`, which carries the activation a page arrived
+  with. So **anything new that brings a window a document goes through the
+  runner's constructor**, or a site in the middle of a redirect is not seen.
 - **Storage access is the host's to grant** (`DomHost._storageAccess`,
   Storage Access API 3.2): `hasStorageAccess()` and `requestStorageAccess()`
   ask it, and the realm only settles their promises. A top-level or
@@ -11399,7 +11509,7 @@ not before. Three things are load-bearing:
   once the document changes, the frame's size moves or the frame's view
   mounts (`dropViewless`). So **anything new that reads a frame's document
   asks `_drawing`**, never `drawn.get` alone, or it reads such a frame as
-  unrendered. But not what moves the focus or asks who has it (`FOCUS_OPS`):
+  unrendered. But not what moves the focus or asks who has it (`MOUNTED_OPS`):
   such a view has no widget and no stop and tells the page nothing, so the
   page's view holds the focus until the frame's mounts. And **anything new a frame's view is handed that changes what
   it lays out is handed in `viewlessOf` too**, or the two come apart:
@@ -14943,7 +15053,10 @@ gesture behind it scrolls another origin's document to the text it chose.
 A window's making spends the activation, `noopener` or not, so the source
 says what the page had before it was spent. `Document-Policy:
 force-load-at-top` keeps the document at its top as it loads, its element
-fragment's scroll too (3.5.5): the op answers -1.
+fragment's scroll too (3.5.5): the op answers -1. A navigation within the
+document is asked none of it (the op's `within`), but that a document of
+another origin asked for it, whose directive is dropped (`foreign`), and `fragmentShown` is told
+before the scroll, since the search goes by the directive it brings.
 
 **A highlight registry is its window's, and the host is told once a
 task.** The page's `CSS.highlights` and each frame window's (`CSS` is in
@@ -15831,10 +15944,9 @@ and Gecko have it, though `:modal`'s and a dialog's placement go by
 `isModal` alone. **`window.find()` searches the text the document draws**
 (`HtmlViewNode.findText`, the `findText` op): from the end of the
 selection — its start, going back — case aside unless asked, passing over
-what is inert, and selects what it finds. The window's own document alone
-yet: a frame's window has no `find`, and a press on a button collapses the
-page's selection where Blink leaves it, so a find after one starts past
-everything.
+what is inert, and selects what it finds, a frame's window in its own
+document (`findIn`). A press on a button collapses the page's selection where
+Blink leaves it, so a find after one starts past everything.
 
 **Nothing inert is under the pointer, or takes a script's focus** (HTML 6.3;
 `isInert`, `inertTest`, the hit test's `take`, the host's `focus` op). An

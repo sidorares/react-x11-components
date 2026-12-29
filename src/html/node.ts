@@ -555,10 +555,13 @@ import type { PlacedTransition } from './layout/block.js';
 import { setShapeImages } from './layout/float-shape.js';
 import {
   contentCandidatesOf,
+  type PaintedContent,
   FRAMED_VIDEOS,
   paintTimingOf,
 } from './paint-timing.js';
 import type { PaintTimingState } from './paint-timing.js';
+import { shiftBetween, shownBoxes } from './layout-shift.js';
+import type { LayoutShift, ShownBoxes } from './layout-shift.js';
 import type { ShapeImageSource } from './layout/float-shape.js';
 import {
   FRAME_ROOTS,
@@ -769,6 +772,7 @@ import {
   outlineGrowth,
   outsideShapedBorder,
   coverersAfter,
+  coverersOver,
   drawnAtViewport,
   scaleAround,
   drawnInkOf,
@@ -796,6 +800,7 @@ import {
   opaqueCanvas,
   opaqueWithin,
   drawingClipRect,
+  canvasBackground,
   overflowClipRect,
   ownBounds,
   paintCapture,
@@ -2946,6 +2951,7 @@ export class HtmlViewNode extends Node {
       const policies = documentPolicies(
         this._source.document,
         this._props().headers,
+        this._selfOrigin(),
       );
       return (
         policies.length > 0 &&
@@ -4220,7 +4226,8 @@ export class HtmlViewNode extends Node {
       held &&
       props.scripting &&
       !expectsNoLinkedResources(props.headers) &&
-      !documentPolicies(source.document, props.headers).length
+      !documentPolicies(source.document, props.headers, this._selfOrigin())
+        .length
         ? source.unread()
         : null;
     if (!held || !unread) {
@@ -5058,7 +5065,7 @@ export class HtmlViewNode extends Node {
     const read = (headers: [string, string][], early: boolean): void => {
       // held to the policies the same response brings (HTML 4.6.4, the
       // response's policy container): a `<meta>` is not read yet
-      const policies = policiesOfHeaders(headers).filter(
+      const policies = policiesOfHeaders(headers, self).filter(
         (p) => p.disposition === 'enforce',
       );
       for (const { href, params } of linksOf(headers)) {
@@ -7442,6 +7449,18 @@ export class HtmlViewNode extends Node {
     if (!pane || held === null) return at;
     const by = held - pane.scrollX;
     return { x: pane.direction === 'rtl' ? at.x + by : at.x - by, y: at.y };
+  }
+
+  /** `_scrolledOrigin` for a page's own questions of a point: a scroll down
+   *  held for the pane's next pass is in it too (`pageScrollY`). A page that
+   *  put a button in past the foot, scrolled to it and asked what was at
+   *  the middle of the rect it read was told of what had been there. */
+  private _pageOrigin(): { x: number; y: number } {
+    const at = this._scrolledOrigin();
+    const down = this.pageScrollY();
+    const pane = down === null ? null : this._pane();
+    if (!pane || down === null) return at;
+    return { x: at.x, y: at.y - (down - pane.scrollY) };
   }
 
   /** `_scrolledOrigin` for the offsets the pane has, held scrolls aside. */
@@ -10419,24 +10438,14 @@ export class HtmlViewNode extends Node {
     // what the viewport shows, in the document's coordinates: the pane
     // that scrolls the element, cut to the window, which is all a paint
     // reaches where nothing scrolls it
-    let top: { abs: Rect; parent: unknown } = this;
-    while (top.parent) top = top.parent as typeof top;
-    const shown = this._viewport() ?? this.abs;
-    const left = Math.max(shown.x, top.abs.x);
-    const upper = Math.max(shown.y, top.abs.y);
-    const view = {
-      x: left - this.abs.x,
-      y: upper - this.abs.y,
-      width: Math.min(shown.x + shown.width, top.abs.x + top.abs.width) - left,
-      height:
-        Math.min(shown.y + shown.height, top.abs.y + top.abs.height) - upper,
-    };
+    const view = this._viewShown();
     const meets = (a: Rect, b: Rect): boolean =>
       a.x < b.x + b.width &&
       b.x < a.x + a.width &&
       a.y < b.y + b.height &&
       b.y < a.y + a.height;
     return paintTimingOf(tree, {
+      canvas: canvasBackground(tree)?.style ?? null,
       viewportWidth: this.abs.width,
       drawn: (rect, box) => throughTransforms(rect, box),
       loaded: (url) => this._resources.image(url, false) !== null,
@@ -10494,24 +10503,13 @@ export class HtmlViewNode extends Node {
    * rendering. `key` moves with what could change it, so the host need not
    * walk the boxes again after a paint that moved nothing.
    */
-  contentCandidates(): { el: Element; url: string; size: number }[] {
+  contentCandidates(): PaintedContent[] {
     if (this._renderBlocked()) return [];
     this._prepare(this._width);
     this._followViewport();
     const tree = this._tree;
     if (!tree) return [];
-    let top: { abs: Rect; parent: unknown } = this;
-    while (top.parent) top = top.parent as typeof top;
-    const shown = this._viewport() ?? this.abs;
-    const left = Math.max(shown.x, top.abs.x);
-    const upper = Math.max(shown.y, top.abs.y);
-    const view = {
-      x: left - this.abs.x,
-      y: upper - this.abs.y,
-      width: Math.min(shown.x + shown.width, top.abs.x + top.abs.width) - left,
-      height:
-        Math.min(shown.y + shown.height, top.abs.y + top.abs.height) - upper,
-    };
+    const view = this._viewShown();
     const s = this._scale;
     const found = contentCandidatesOf(tree, {
       view,
@@ -10554,7 +10552,7 @@ export class HtmlViewNode extends Node {
           : null;
       },
     });
-    const out: { el: Element; url: string; size: number }[] = [];
+    const out: PaintedContent[] = [];
     const s2 = s * s;
     for (const c of found) {
       let size = c.visibleArea;
@@ -10562,9 +10560,80 @@ export class HtmlViewNode extends Node {
         size *= Math.min(1, c.natural / c.drawnArea);
       }
       size /= s2;
-      if (size > 0) out.push({ el: c.el, url: c.url, size });
+      if (c.timed) {
+        const { rect: r, width, height } = c.timed;
+        out.push({
+          el: c.el,
+          url: c.url,
+          size: c.ground ? 0 : size,
+          timed: [
+            r.x - view.x,
+            r.y - view.y,
+            r.width,
+            r.height,
+            width,
+            height,
+          ].map((n) => (Number.isFinite(n) ? n / s : 0)),
+        });
+      } else if (size > 0) out.push({ el: c.el, url: c.url, size });
     }
     return out;
+  }
+
+  /** What of the document the window shows, in the document's coordinates:
+   *  its viewport less its scroll bars, cut to the window it is in. */
+  private _viewShown(): Rect {
+    let top: { abs: Rect; parent: unknown } = this;
+    while (top.parent) top = top.parent as typeof top;
+    const shown = this._viewport() ?? this.abs;
+    const port = this._scrollportSize(shown);
+    const left = Math.max(shown.x, top.abs.x);
+    const upper = Math.max(shown.y, top.abs.y);
+    const right = Math.min(shown.x + port.width, top.abs.x + top.abs.width);
+    const lower = Math.min(shown.y + port.height, top.abs.y + top.abs.height);
+    return {
+      x: left - this.abs.x,
+      y: upper - this.abs.y,
+      width: right - left,
+      height: lower - upper,
+    };
+  }
+
+  /** What the last paint a page observing layout shifts was told of showed,
+   *  null for a page that observes none. */
+  private _shiftsFrom: ShownBoxes | null = null;
+
+  /** How the boxes shifted since this was last asked, as Layout Instability
+   *  scores it, its rectangles in CSS pixels from the viewport's corner:
+   *  asked after a paint, and only for a page that observes them, so that
+   *  no layout and no paint does anything for one that does not. */
+  layoutShift(): LayoutShift | null {
+    const tree = this._tree;
+    if (!tree || this._renderBlocked()) return null;
+    this._followViewport();
+    const s = this._scale;
+    const view = this._viewShown();
+    const was = this._shiftsFrom;
+    this._shiftsFrom = shownBoxes(tree, view, s, (r, box) =>
+      throughTransforms(r, box),
+    );
+    if (!was || !(view.width > 0 && view.height > 0)) return null;
+    const shift = shiftBetween(was, this._shiftsFrom, view, s);
+    if (!shift || s === 1) return shift;
+    const css = (r: Rect): Rect => ({
+      x: r.x / s,
+      y: r.y / s,
+      width: r.width / s,
+      height: r.height / s,
+    });
+    return {
+      value: shift.value,
+      sources: shift.sources.map((one) => ({
+        node: one.node,
+        from: css(one.from),
+        to: css(one.to),
+      })),
+    };
   }
 
   /** What `contentCandidates` would answer moves with: the layout, a
@@ -10915,6 +10984,8 @@ export class HtmlViewNode extends Node {
     const url = this._imageUrl(el) ?? '';
     const size = this._resources.imageSize(url, stored);
     if (!size || !choosesSource(el)) return size;
+    // over what its response said it is at, where it said
+    if (this._resources.contentDensity(url)) return size;
     const shown = this._images.shown(el);
     return shown && atDensity(size, shown.density);
   }
@@ -13321,7 +13392,7 @@ export class HtmlViewNode extends Node {
     if (!tree || tagOf(el) !== 'textarea') return null;
     const box = this._firstBoxesOf(tree).get(el);
     if (!box || box.replaced !== 'textarea' || turnedField(box)) return null;
-    const at = this._toDocument(x, y, this._scrolledOrigin());
+    const at = this._toDocument(x, y, this._pageOrigin());
     return textAreaIndexAt(
       el,
       box.style,
@@ -14988,6 +15059,51 @@ export class HtmlViewNode extends Node {
       return { rect, shown, laid };
     });
     return { root: rootRect, targets };
+  }
+
+  /**
+   * Whether all of an element is seen as it is (Intersection Observer 2,
+   * 3.2.9): nothing painted after it over its border box, and nothing that
+   * fades, filters, turns or shrinks it, its own or of what is around it.
+   * No where that cannot be said, as the specification has it: a page asks
+   * this to know a press on it was meant.
+   */
+  unoccluded(element: Element): boolean {
+    this._prepare(this._width);
+    this._followViewport();
+    const box = this._tree && this._firstBoxesOf(this._tree).get(element);
+    if (!box || box.style.visibility !== 'visible') return false;
+    // an inline box is its fragments, on the lines of the block it is in
+    const extent = this._borderRect(box);
+    if (!(extent.width > 0 && extent.height > 0)) return false;
+    for (let at: Box | null = box; at; at = at.parent) {
+      const s = at.style;
+      if (s.opacity < 1 || s.filter || s.mixBlendMode !== 'normal')
+        return false;
+      const m = placedMatrix(at);
+      if (!m) continue;
+      if (m.length !== 6) return false;
+      const [a, b, c, d] = m;
+      if (b || c || a < 1 || Math.abs(a - d) > 1e-6) return false;
+    }
+    // a box fixed to the viewport is laid out at the document's top, where
+    // what the scroll has under it is not
+    const shift = fixedToViewport(box) ? null : this._pageShift();
+    const fixed = shift
+      ? { ...extent, x: extent.x - shift.x, y: extent.y - shift.y }
+      : extent;
+    let painted = box;
+    while (painted.kind === 'inline' && painted.parent) {
+      painted = painted.parent;
+    }
+    const over = coverersOver(painted, extent, fixed);
+    // what it holds covers none of it
+    const own = (later: Box): boolean => {
+      let at: Box | null = later;
+      while (at && at !== box) at = at.parent;
+      return at === box;
+    };
+    return !!over && over.every(own);
   }
 
   /** What `clips` leave of a rectangle, each through the matrices around
@@ -17476,7 +17592,7 @@ export class HtmlViewNode extends Node {
    */
   elementAtPoint(x: number, y: number, on = 0): Element | null {
     this._prepare(this._width);
-    return this._drawnAt(x, y, this._scrolledOrigin(), on);
+    return this._drawnAt(x, y, this._pageOrigin(), on);
   }
 
   /** What a logical window point is on here, and where that point is in the
@@ -17504,7 +17620,7 @@ export class HtmlViewNode extends Node {
    */
   elementsAtPoint(x: number, y: number, on = 0): Element[] {
     this._prepare(this._width);
-    const origin = this._scrolledOrigin();
+    const origin = this._pageOrigin();
     const top = this._drawnAt(x, y, origin, on);
     const tree = this._tree;
     if (!top || !tree || this._suppressed()) return top ? [top] : [];
@@ -17938,11 +18054,7 @@ export class HtmlViewNode extends Node {
    * at the pane's offsets.
    */
   private _pageShift(): { x: number; y: number } | null {
-    const shift = this._fixedShift(this._scrolledOrigin());
-    const down = shift ? this.pageScrollY() : null;
-    const pane = down === null ? null : this._pane();
-    if (!shift || !pane || down === null) return shift;
-    return { x: shift.x, y: shift.y + (down - pane.scrollY) };
+    return this._fixedShift(this._pageOrigin());
   }
 
   /**

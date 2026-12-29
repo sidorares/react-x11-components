@@ -1590,3 +1590,23 @@ test('a remote description that takes a track away mutes it before its promise r
   );
   assert.ok(logs.includes('order|mute,resolved|true'), logs.join('\n'));
 });
+
+test('a sender keeps its degradationPreference, and refuses one that is none', async () => {
+  // mst-content-hint 5 (WPT's RTCRtpSendParameters-degradationPreference)
+  const logs = await run(`
+    var pc = new RTCPeerConnection();
+    var sender = pc.addTransceiver('video').sender;
+    var set = async function (v) {
+      var p = sender.getParameters();
+      p.degradationPreference = v;
+      try { await sender.setParameters(p); } catch (e) { return e.name; }
+      return String(sender.getParameters().degradationPreference);
+    };
+    log('prefer', 'degradationPreference' in sender.getParameters(), await set('balanced'), await set('nonsense'), await set(undefined));
+    pc.close();
+  `);
+  assert.ok(
+    logs.includes('prefer|false|balanced|TypeError|undefined'),
+    logs.join('\n'),
+  );
+});

@@ -35,6 +35,13 @@ export interface UIEventDeps {
   /** A viewport point in the coordinates of the nearest box around a target
    *  that has a layer of its own, as `layerX` is, or null where it has none. */
   layerIn(target: unknown, x: number, y: number): [number, number] | null;
+  /** An `InputEvent`'s target ranges: one a page gave as a live range, that
+   *  as a static one, and whether a listener at a target may see one. */
+  targetRanges: {
+    live(range: unknown): unknown;
+    still(range: unknown): unknown;
+    seen(range: unknown, at: unknown): boolean;
+  };
 }
 
 /** What `installDom` has of this. */
@@ -68,7 +75,8 @@ export interface UIEventInternals {
 export function installUIEvents(deps: UIEventDeps): UIEventInternals {
   type Any = any;
   const Event = deps.Event as Any;
-  const { isWindow, isTarget, scrolled, offsetIn, layerIn } = deps;
+  const { isWindow, isTarget, scrolled, offsetIn, layerIn, targetRanges } =
+    deps;
 
   const EMPTY: Any = Object.freeze({ __proto__: null });
 
@@ -843,6 +851,7 @@ export function installUIEvents(deps: UIEventDeps): UIEventInternals {
     _isComposing: boolean;
     _dataTransfer: Any;
     _ranges: Any[] | null = null;
+    _given: Any[] | null = null;
     constructor(type: string, init: Any = {}) {
       need(arguments.length, 'InputEvent');
       const d = dict(init, 'InputEvent');
@@ -852,6 +861,13 @@ export function installUIEvents(deps: UIEventDeps): UIEventInternals {
       this._inputType = String(d.inputType ?? '');
       this._isComposing = !!d.isComposing;
       this._dataTransfer = d.dataTransfer ?? null;
+      // a page's own, each kept live from here on, which throws for a point
+      // no node has (WPT's input-events-range-exceptions)
+      if (d.targetRanges !== undefined) {
+        this._given = Array.from(d.targetRanges as Iterable<Any>, (range) =>
+          targetRanges.live(range),
+        );
+      }
     }
     get data(): string | null {
       return this._data;
@@ -867,9 +883,13 @@ export function installUIEvents(deps: UIEventDeps): UIEventInternals {
     }
     /** What an edit will change, while its `beforeinput` is on its way
      *  (Input Events 2, 4.1): `_ranges` is what the edit found, and a page
-     *  that keeps the event reads nothing of it after. */
+     *  that keeps the event reads nothing of it after. A listener outside
+     *  the shadow tree they are in is told of none. */
     getTargetRanges(): Any[] {
-      return this._phase === 0 ? [] : (this._ranges ?? []).slice();
+      if (this._given) return this._given.map(targetRanges.still);
+      if (this._phase === 0) return [];
+      const at = (this as Any).currentTarget;
+      return (this._ranges ?? []).filter((r) => targetRanges.seen(r, at));
     }
   }
 

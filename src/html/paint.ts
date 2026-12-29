@@ -2254,7 +2254,7 @@ interface CanvasBackground {
  * there, the implied `<html>`'s, which no box is laid out for
  * (`impliedFrame`).
  */
-function canvasBackground(tree: BoxTree): CanvasBackground | null {
+export function canvasBackground(tree: BoxTree): CanvasBackground | null {
   const root = tree.root;
   const has = (s: ComputedStyle) =>
     !isTransparent(s.backgroundColor) ||

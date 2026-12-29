@@ -648,6 +648,22 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
   const SCALABILITY_MODE =
     /^(?:L1T[123]|[LS][23]T[123]h?|L2T[23]_KEY(?:_SHIFT)?|L3T[123]_KEY|L3T[23]_KEY_SHIFT)$/;
   const PRIORITIES = ['very-low', 'low', 'medium', 'high'];
+  /** `RTCDegradationPreference` (mst-content-hint, 5): what a sender with too
+   *  little room gives up. Held, and nothing here gives anything up yet. */
+  const DEGRADATIONS = [
+    'maintain-framerate',
+    'maintain-resolution',
+    'balanced',
+    'maintain-framerate-and-resolution',
+  ];
+  /** The scalability mode a sender has under the codec negotiated: VP8 and
+   *  H.264 have no spatial layers, and one with a mode of several sends one
+   *  layer (WebRTC SVC, 5.2). */
+  const scalabilityUnder = (mode: string, codecs: Any[]): string =>
+    /^[LS][23]/.test(mode) &&
+    /^video\/(?:vp8|h264)$/i.test(String(codecs[0]?.mimeType ?? ''))
+      ? 'L1T1'
+      : mode;
 
   const capabilitiesOf = (kind: string, side: string): Any => {
     // a kind that is neither has no capabilities (WebRTC 1.0, 5.2)
@@ -932,16 +948,25 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
         transactionId: held
           ? s.lastReturned.transactionId
           : String(++transactionSeq),
-        encodings: s.encodings.map((e: Any) =>
-          e.scaleResolutionDownTo
-            ? { ...e, scaleResolutionDownTo: { ...e.scaleResolutionDownTo } }
-            : { ...e },
-        ),
+        encodings: s.encodings.map((e: Any) => ({
+          ...e,
+          ...(e.scaleResolutionDownTo && {
+            scaleResolutionDownTo: { ...e.scaleResolutionDownTo },
+          }),
+          ...(e.scalabilityMode !== undefined && {
+            scalabilityMode: scalabilityUnder(e.scalabilityMode, p.codecs),
+          }),
+        })),
         headerExtensions: p.headerExtensions.map((e: Any) => ({ ...e })),
         rtcp: { ...p.rtcp },
         codecs: p.codecs.map((c: Any) => ({ ...c })),
       };
       s.lastReturned = parse(stringify(out));
+      // a member of the parameters' own, which a page may set and no check
+      // against what was returned asks of (mst-content-hint, 5)
+      if (s.degradation !== undefined) {
+        (out as Any).degradationPreference = s.degradation;
+      }
       if (!held) {
         s.lastTask = taskNow();
         s.lastQueued = queuedSeq;
@@ -978,6 +1003,14 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
           domError(
             'The transactionId is not the last one.',
             'InvalidModificationError',
+          ),
+        );
+      }
+      const degradation = p.degradationPreference;
+      if (degradation !== undefined && !DEGRADATIONS.includes(degradation)) {
+        return rejected(
+          typeError(
+            `Failed to read the 'degradationPreference' property from 'RTCRtpSendParameters': The provided value '${degradation}' is not a valid enum value of type RTCDegradationPreference.`,
           ),
         );
       }
@@ -1137,6 +1170,7 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
           // with no rid does, what it left stands
           if (!s.encodings.length) s.encodings = now;
           s.toldEncodings = stringify(next);
+          s.degradation = degradation;
           tellEncodings(s.tx);
         },
       );
@@ -2746,7 +2780,11 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
       };
       apply(wmSet, slots, [this, s]);
       connections.set(id, s);
-      call('rtcOpen', id, requestOf(config));
+      // one the document's policies refuse has no server to ask
+      if (call('rtcOpen', id, requestOf(config)) === false) {
+        s.refused = true;
+        config.servers = [];
+      }
     }
 
     static generateCertificate(keygen: Any): Promise<Any> {
@@ -3119,6 +3157,8 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
       }
       return chain(s, () => {
         if (s.closed) return rejected(invalidState());
+        // one the document's policies refuse takes any, and does nothing
+        if (s.refused) return Promise.resolve();
         const d = descriptionsOf(s);
         const remoteSdp = d.pendingRemote ?? d.currentRemote;
         if (remoteSdp === null) {

@@ -33,6 +33,8 @@ import {
 } from '../css/font-specified.js';
 import { INTRINSIC_AUTO, REMEMBERING } from '../layout/remembered.js';
 import { FRAMED_VIDEOS } from '../paint-timing.js';
+import type { PaintedContent } from '../paint-timing.js';
+import type { LayoutShift } from '../layout-shift.js';
 import { EARLY_HINT_LINKS, linksOf } from '../link-header.js';
 import {
   ceremonyJson,
@@ -548,7 +550,11 @@ import {
 import type { Hop } from './fetch-hops.js';
 import { integrityViolation } from './integrity-policy.js';
 import type { IntegrityPolicy } from './integrity-policy.js';
-import { integrityMatches } from './integrity.js';
+import {
+  integrityMatches,
+  unencodedDigestHolds,
+  unencodedDigests,
+} from './integrity.js';
 import { readDataUrl } from '../network.js';
 import {
   SB_AUTOMATIC,
@@ -600,6 +606,7 @@ import { Feeds, feedTakes, generatesTimes } from './feeds.js';
 import type { AppendParams } from './feeds.js';
 import { STREAM_URL, serve, unserve } from './loopback.js';
 import { PageContexts } from './gl.js';
+import { PageXR } from './xr.js';
 import { PageGPU } from './gpu.js';
 import { PageSources } from './media-sources.js';
 import { PageRecorders } from './recorders.js';
@@ -621,7 +628,13 @@ import {
 } from './csp-host.js';
 import { FrameStylePolicies } from './frame-styles.js';
 import type { CspViolation, CspWhere } from './csp-host.js';
-import { directiveFor, evalMatches, reportedUrl, upgradedUrl } from '../csp.js';
+import {
+  directiveFor,
+  evalMatches,
+  policyHeader,
+  reportedUrl,
+  upgradedUrl,
+} from '../csp.js';
 import type { CspPolicy } from '../csp.js';
 import { PageWorklets } from './worklet-host.js';
 import type { CookieListItem, HtmlDocumentCookies } from '../cookies.js';
@@ -684,6 +697,7 @@ import type {
   HtmlPressureSource,
   HtmlSensorType,
 } from '../devices.js';
+import { deviceMemoryOf } from '../devices.js';
 import type { HtmlPictureInPicture } from '../picture-in-picture.js';
 import * as ntk from 'react-x11/ntk';
 import { decodeGif } from '../gif.js';
@@ -766,6 +780,14 @@ const nextAlphaVersion = (): number => (alphaEpoch += 1);
 /** How long the pointer rests on a link before a `moderate` rule prefetches
  *  what it links to, as Chromium waits. */
 const HOVER_MODERATE_MS = 200;
+/** Whether an event is the user's input to a layout shift: a key, a mouse's
+ *  press or a drag of it, and a click, which a finger's tap ends in. A
+ *  finger's press may yet be a scroll, which is none. */
+const endsInInput = (event: { type: string; buttons?: number }): boolean =>
+  event.type === 'keydown' ||
+  event.type === 'mousedown' ||
+  event.type === 'click' ||
+  (event.type === 'mousemove' && !!event.buttons);
 const LCP_ENDS = new Set(['keydown', 'mousedown', 'pointerdown', 'wheel']);
 
 export interface CanvasPixels {
@@ -1122,6 +1144,9 @@ export interface FetchResponse {
   /** What an embedder policy asks of an opaque one, which a service worker
    *  answered with or a cache kept: the host's alone, told to no realm. */
   corp?: OpaqueCorp;
+  /** What its `Unencoded-Digest` says its body is, where the header itself
+   *  is none a page may read: the host's alone, told to no realm. */
+  digests?: Map<string, string>;
   /** Where the network answered it from, where that is a cache, a 304's
    *  answer to one it asked about among them: what a page's resource timing
    *  entry says. */
@@ -1809,7 +1834,10 @@ export interface HandleInternals {
   paintTiming?(): 0 | 1 | 2 | null;
   /** What Largest Contentful Paint counts of what the document paints now
    *  (`HtmlViewNode.contentCandidates`), and a key that moves with it. */
-  contentCandidates?(): { el: Element; url: string; size: number }[];
+  contentCandidates?(): PaintedContent[];
+  /** How the boxes shifted since it was last asked
+   *  (`HtmlViewNode.layoutShift`). */
+  layoutShift?(): LayoutShift | null;
   contentKey?(): string;
   /** Whether a layout is owed, which the next frame's paint does
    *  (`HtmlViewNode.layoutPending`); nothing is laid out to answer. */
@@ -1830,6 +1858,9 @@ export interface HandleInternals {
     root: Element | null,
     margin: readonly MarginLength[] | null,
   ): ElementIntersections | null;
+  /** Whether an element is seen as it is, whole and uncovered
+   *  (`HtmlViewNode.unoccluded`). */
+  unoccluded(element: Element): boolean;
   /** The DOM boundary point nearest a logical window point, as
    *  `caretPositionFromPoint` answers (`HtmlViewNode.textPointAt`). */
   textPointAt(x: number, y: number): { node: AnyNode; offset: number } | null;
@@ -1979,6 +2010,9 @@ export interface HostSeams {
   /** `'concrete'` where the host holds its process to be one that may give a
    *  page the cross-origin isolated capability (`HtmlScripts`). */
   crossOriginIsolation?: 'concrete';
+  /** The memory a page's `measureUserAgentSpecificMemory()` is told of
+   *  (`HtmlScripts.measureMemory`). */
+  measureMemory?: () => number | Promise<number>;
   /** Whether a page may draw a canvas's content into it (`HtmlScripts`). */
   htmlInCanvas?: boolean;
   /** A worker's: the cross-origin isolation mode of its agent cluster, and
@@ -2991,16 +3025,23 @@ function release(response: FetchResponse): void {
  * chunk at a time comes whole, as it has to be read before a page sees it.
  */
 async function checkedIntegrity(
-  request: { integrity?: string },
+  request: { integrity?: string; method?: string },
   value: FetchResponse,
 ): Promise<FetchResponse> {
   const metadata = (request.integrity ?? '').trim();
+  const opaque = value.type === 'opaque' || value.type === 'opaqueredirect';
+  // and what the response itself says its body is, where a page may know
+  // and there is one: a HEAD's has none to hold
+  const digests =
+    opaque || request.method === 'HEAD'
+      ? null
+      : (value.digests ?? unencodedDigests(value.headers));
   // empty, or naming no hash this knows (which holds of anything, eligible
   // or not): nothing to hold it to
-  if (!metadata || integrityMatches(metadata, new Uint8Array(0), false)) {
-    return value;
-  }
-  if (value.type === 'opaque' || value.type === 'opaqueredirect') {
+  const named =
+    !!metadata && !integrityMatches(metadata, new Uint8Array(0), false);
+  if (!named && !digests) return value;
+  if (opaque) {
     release(value);
     throw new TypeError('Failed to fetch: integrity on an opaque response.');
   }
@@ -3019,12 +3060,15 @@ async function checkedIntegrity(
       at += part.length;
     }
   }
-  if (!integrityMatches(metadata, bytes, true)) {
+  if (
+    (named && !integrityMatches(metadata, bytes, true)) ||
+    (digests && !unencodedDigestHolds(digests, bytes))
+  ) {
     throw new TypeError(
       'Failed to fetch: the body is not what its integrity says.',
     );
   }
-  const { chunks: _chunks, ...rest } = value;
+  const { chunks: _chunks, digests: _digests, ...rest } = value;
   return { ...rest, body: '', bytes };
 }
 
@@ -3279,8 +3323,24 @@ const NODE_READS = new Set([
   'vtRemaining',
 ]);
 
-/** Those that move the focus or ask who has it (`DomHost._viewOfNode`). */
-const FOCUS_OPS = new Set(['active', 'blur', 'focus']);
+/** Those that move the focus or ask who has it, and those a form's state
+ *  answers, which is by element and any mounted view's to change: what one
+ *  that no window draws has neither of (`DomHost._viewOfNode`). */
+const MOUNTED_OPS = new Set([
+  'active',
+  'blur',
+  'focus',
+  'activate',
+  'pickFiles',
+  'reset',
+  'selection',
+  'setSelection',
+  'setValue',
+  'showPicker',
+  'submit',
+  'validate',
+  'value',
+]);
 
 /** The properties a block's declarations are held to the grammars of as
  *  CSSOM reads them, and the shorthands it writes back from their
@@ -4953,6 +5013,8 @@ export interface Entries {
   /** The page told now of those among the first `upTo` it has yet to hear
    *  of, and whether there were any (`ScriptEngine.tellRejections`). */
   tellRejections?(upTo: number): boolean;
+  /** Whether any of the first `upTo` is yet to be told. */
+  rejectionsOwed?(upTo: number): boolean;
   /** Whether the realm is in the back-forward cache (`ScriptEngine.frozen`). */
   readonly frozen?: boolean;
   /** A module preload's module, fetched into the realm's module map
@@ -5405,6 +5467,9 @@ type Urgency = boolean | 'page';
 interface DueTask {
   /** How many rejections the page's engine knew of as it was armed. */
   rejections: number;
+  /** How many there were by the end of the turn that armed it, where it was
+   *  not due as its task ended: it waits until they are told (`rejected`). */
+  after?: number;
   at: number;
   fire: () => void;
   seq: number;
@@ -5466,6 +5531,14 @@ const SVG_SIZED_BY = new Set(['width', 'height', 'viewbox']);
 
 /** A string argument of an op, or '' for anything else. */
 const text = (v: Primitive): string => (typeof v === 'string' ? v : '');
+
+/** Whether a node's root is its document, and no shadow tree's. */
+const inLightTree = (el: AnyNode): boolean => {
+  let at: AnyNode | null = el;
+  while (at?.parent) at = at.parent;
+  // a shadow root is a document to `instanceof`
+  return at instanceof Document && !(at instanceof ShadowRoot);
+};
 
 /** One op's handler (`DomHost._ops`): `this` is the host it runs on. */
 type OpHandler = (
@@ -5846,6 +5919,9 @@ export class DomHost {
    *  what a cross-document view transition in the frame is kept by
    *  (`DomShared.frameTransitions`). */
   ownFrame: Element | null = null;
+  /** Told of a press or a key anywhere in this top-level document, its
+   *  frames' among them (`HtmlScripts.bounceTracking`). */
+  onActivated: (() => void) | null = null;
   /**
    * What may scroll the document to a text directive in its URL as it
    * loads (URL Fragment Text Directives, 3.5.4), as its runner seeds it:
@@ -6495,6 +6571,9 @@ export class DomHost {
     // the user's first input or scroll ends Largest Contentful Paint (Largest
     // Contentful Paint 1, 3.3): what paints after it is no candidate
     if (this._lcpOn && LCP_ENDS.has(event.type)) this._lcpOn = false;
+    if (this._shiftsAt !== null && endsInInput(event)) {
+      this._inputAt = performance.now();
+    }
     if (/^(?:mouse|key)/.test(event.type)) this._readerActed = true;
     // a document in the back-forward cache keeps its focus (HTML 6.6.2: "if
     // a document's fully active state changes, its focused area of the
@@ -6794,6 +6873,7 @@ export class DomHost {
     tell: (v, target) =>
       this._tellViolation(v, target, target && this._ownerOf(target)),
     send: (url, body, type) => this._sendReport(url, body, type),
+    observe: (type, url, body) => this._observeReport(type, url, body),
     endpoint: (group) => endpointUrl(this.reportEndpoints.get(group), this.url),
     // at once, so that the line after the one that put a `<meta>` in is held
     // to it (HTML 4.2.5.3, run as it is inserted): every entry has read its
@@ -7059,7 +7139,7 @@ export class DomHost {
     /** A link's own (`linkReferrerPolicy`). */
     policy: ReferrerPolicy = '',
   ): void {
-    if (this.sandbox & SB_POPUPS) return;
+    if (this.sandbox & SB_POPUPS || !this.mayConnect(url)) return;
     const name = /^_blank$/i.test(target) ? '' : target;
     if (this.popupSandbox) {
       const features = { popup: false, noreferrer };
@@ -7157,6 +7237,7 @@ export class DomHost {
     if (!/^(|_self)$/i.test(linkTarget(link, this.document))) return false;
     const url = this._resolve(href.trim(), link, true);
     if (!url || /^javascript:/i.test(url)) return false;
+    if (!this.mayConnect(url)) return true;
     const source = this.navigationSource(url);
     this._seams.navigate(url, 'here', null, undefined, {
       ...source,
@@ -7531,6 +7612,10 @@ export class DomHost {
     if (!prefetch) return;
     for (const [url, { tags, rule, policy }] of wanted) {
       if (this._prefetches.has(url) || this._notPrefetched.has(url)) continue;
+      if (!this.mayConnect(url)) {
+        this._notPrefetched.add(url);
+        continue;
+      }
       const answer = this._prefetchOf(url, rule, policy, tags, prefetch);
       if (typeof answer === 'number') this._prefetches.set(url, answer);
       else this._notPrefetched.add(url);
@@ -7731,7 +7816,8 @@ export class DomHost {
    *  policies' to allow (`worker-src`, CSP 3, 6.1.2, and Service Workers'
    *  "Update", which fetches it with this document's policy container): a
    *  registration refused is a `SecurityError`, and the violation is told at
-   *  the document as any is. Held here, past what the realm checks, whose
+   *  the document as any is; by a `Connection-Allowlist`, the failed fetch it
+   *  is, a `TypeError`. Held here, past what the realm checks, whose
    *  answer is a page's to change. */
   private _swRefused(client: ServiceClient, said: string): boolean {
     let m: { op?: string; n?: number; script?: string };
@@ -7749,7 +7835,7 @@ export class DomHost {
       JSON.stringify({
         a: m.n,
         error: {
-          name: 'SecurityError',
+          name: this.csp.outsideList(m.script) ? 'TypeError' : 'SecurityError',
           message: `Failed to register a ServiceWorker: the script ('${m.script}') violates the document's Content Security Policy.`,
         },
       }),
@@ -8727,7 +8813,7 @@ export class DomHost {
   private _lcpFound = new WeakMap<Element, Map<string, number>>();
   private _lcpWalked: {
     key: string;
-    found: { el: Element; url: string; size: number }[];
+    found: PaintedContent[];
   } | null = null;
   /** Whether a candidate is waiting for the page's next frame to report. */
   private _lcpOwed = false;
@@ -8735,7 +8821,7 @@ export class DomHost {
   /** What the document paints that Largest Contentful Paint counts, walked
    *  again only where its key moved; each candidate's first sighting is
    *  noted. */
-  private _lcpWalk(): { el: Element; url: string; size: number }[] {
+  private _lcpWalk(): PaintedContent[] {
     const key = this._handle.contentKey?.() ?? '';
     if (key && this._lcpWalked?.key === key) return this._lcpWalked.found;
     const found = this._handle.contentCandidates?.() ?? [];
@@ -8744,6 +8830,7 @@ export class DomHost {
     this._lcpWalked = { key: this._handle.contentKey?.() ?? '', found };
     const at = performance.now();
     for (const c of found) {
+      if (c.timed) this._timesElements = true;
       if (this._lcpSeen.get(c.el)?.has(c.url)) continue;
       let times = this._lcpFound.get(c.el);
       if (!times) this._lcpFound.set(c.el, (times = new Map()));
@@ -8755,13 +8842,14 @@ export class DomHost {
   /** Whether a candidate not yet considered paints larger than the largest
    *  reported, which a frame reports (`lcp`). */
   private _lcpWaiting(): boolean {
-    if (!this._lcpOn) return false;
+    if (!this._lcpOn && !this._timesElements) return false;
     // a candidate is something painted, and a layout owed is a paint to
     // come, which asks again (`painted`): walked now, the boxes are laid
     // out from a timer while the page is still changing them
     if (this._handle.layoutPending?.()) return false;
     for (const c of this._lcpWalk()) {
-      if (c.size <= this._lcpLargest) continue;
+      if (c.timed && this._elementOwed(c)) return true;
+      if (!this._lcpOn || c.size <= this._lcpLargest) continue;
       if (!this._lcpSeen.get(c.el)?.has(c.url)) return true;
     }
     return false;
@@ -8774,7 +8862,7 @@ export class DomHost {
   private _lcpTake(): [number, number, string, number] | null {
     this._lcpOwed = false;
     if (!this._lcpOn) return null;
-    let best: { el: Element; url: string; size: number } | null = null;
+    let best: PaintedContent | null = null;
     for (const c of this._lcpWalk()) {
       let seen = this._lcpSeen.get(c.el);
       if (seen?.has(c.url)) continue;
@@ -8790,6 +8878,81 @@ export class DomHost {
       ? (this._lcpFound.get(best.el)?.get(best.url) ?? performance.now())
       : 0;
     return [this.idOf(best.el), best.size, best.url, loaded];
+  }
+
+  /**
+   * Element Timing 1: whether the document has shown an element with an
+   * `elementtiming` attribute, or its page observes them, which is what
+   * keeps the walk going once Largest Contentful Paint has ended. It is
+   * that walk's, so a page with no such element pays nothing for it.
+   */
+  private _timesElements = false;
+  /** What each such element was told of: an image by its URL, '' its text. */
+  private _elementsTold = new WeakMap<Element, Set<string>>();
+
+  /** Whether a timed candidate has an entry to come: once an image and
+   *  once its text, and none in a shadow tree. */
+  private _elementOwed(c: PaintedContent): boolean {
+    return !this._elementsTold.get(c.el)?.has(c.url) && inLightTree(c.el);
+  }
+
+  /** Layout Instability 1: null until the page observes `layout-shift`, and
+   *  then what `contentKey` was as the boxes were last looked at. Nothing
+   *  of it runs for a page that does not (`shiftPainted`). */
+  private _shiftsAt: string | null = null;
+  /** When the user last pressed or typed: a shift within half a second of
+   *  one is theirs (2.2, `hadRecentInput`). */
+  private _inputAt = 0;
+
+  /** The document painted: how it shifted since the paint before is told
+   *  to a page that observes it. One a layout is owed for has a paint to
+   *  come, which asks again. */
+  shiftPainted(): void {
+    if (this._shiftsAt === null || this._disposed || !this.entries) return;
+    if (this._handle.layoutPending?.()) return;
+    const key = this._handle.contentKey?.() ?? '';
+    if (key === this._shiftsAt) return;
+    this._shiftsAt = key;
+    const shift = this._handle.layoutShift?.();
+    if (!shift) return;
+    const box = (r: {
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+    }) => [r.x, r.y, r.width, r.height];
+    this.entries.call('__layoutShift', {
+      value: shift.value,
+      input: this._inputAt,
+      sources: shift.sources.map((one) => [
+        one.node && !this._inShadowOf(one.node) ? this.idOf(one.node) : 0,
+        box(one.from),
+        box(one.to),
+      ]),
+    });
+  }
+
+  /** Whether a node is in a shadow tree, which no entry names. */
+  private _inShadowOf(node: AnyNode): boolean {
+    return !inLightTree(node);
+  }
+
+  /** The timed elements this frame paints for the first time, each as
+   *  `[id, url, loadTime, ...timed]`. */
+  private _elementsTake(): unknown[] | null {
+    if (!this._timesElements) return null;
+    let out: unknown[] | null = null;
+    for (const c of this._lcpWalk()) {
+      if (!c.timed || !this._elementOwed(c)) continue;
+      let told = this._elementsTold.get(c.el);
+      if (!told) this._elementsTold.set(c.el, (told = new Set()));
+      told.add(c.url);
+      const loaded = c.url
+        ? (this._lcpFound.get(c.el)?.get(c.url) ?? performance.now())
+        : 0;
+      (out ??= []).push([this.idOf(c.el), c.url, loaded, ...c.timed]);
+    }
+    return out;
   }
   /** Whether a page listens for `slotchange` anywhere: from then on each
    *  change is asked what it did to slot assignment (`_slotsMoved`). */
@@ -9049,73 +9212,86 @@ export class DomHost {
       string,
       number[],
       number?,
+      number?,
     ][];
     const rect = (r: Rect) => rectText(r);
-    return observers
-      .map(([rootId, margin, ids, docId]) => {
-        const rootDoc = docId ? this._nodes.get(docId) : null;
-        if (rootDoc instanceof Document && rootDoc !== this.document) {
-          return this._inFrameDocument(rootDoc, ids, marginLengths(margin));
-        }
-        // the implicit root of a frame's realm is the top-level document's
-        // viewport (3.2.8): every target is measured through the frames to
-        // it, and its root told as its size and scroll, `T`, or `X` where
-        // this realm is no origin-domain of the top's, whose root bounds
-        // are null — numbers, either way, and nothing of its document
-        if (
-          !rootId &&
-          !rootDoc &&
-          this.frameParent &&
-          this._s.frameOf.has(this.document)
-        ) {
-          let top: DomHost = this;
-          while (top.frameParent) top = top.frameParent;
-          const v = top._seams.viewport();
-          const bars = barRoomOf(top._handle);
-          const head = `${this.sameOriginDomainWith(top) ? 'T' : 'X'}${v.width - bars.width},${v.height - bars.height},${v.scrollX},${v.scrollY}`;
-          const lengths = marginLengths(margin);
-          const parts = ids.map((id) => {
-            const el = this._nodes.get(id);
-            return el instanceof Element
-              ? this._throughFrames(el, lengths)
-              : '';
-          });
-          return [head, ...parts].join(';');
-        }
-        // the viewport for 0; a root no longer here measures nothing
-        const root = rootId ? this._nodes.get(rootId) : null;
-        const elements = ids.map((id) => {
-          const el = this._nodes.get(id);
-          return el instanceof Element ? el : null;
-        });
+    // and of one that tracks visibility, whether each target is seen whole
+    const seen = ([, , ids, , tracks]: (typeof observers)[number]): string =>
+      tracks
+        ? `;${ids
+            .map((id) => {
+              const el = this._nodes.get(id);
+              return el instanceof Element && this._seenWhole(el) ? 1 : 0;
+            })
+            .join('')}`
+        : '';
+    const measure = ([
+      rootId,
+      margin,
+      ids,
+      docId,
+    ]: (typeof observers)[number]): string => {
+      const rootDoc = docId ? this._nodes.get(docId) : null;
+      if (rootDoc instanceof Document && rootDoc !== this.document) {
+        return this._inFrameDocument(rootDoc, ids, marginLengths(margin));
+      }
+      // the implicit root of a frame's realm is the top-level document's
+      // viewport (3.2.8): every target is measured through the frames to
+      // it, and its root told as its size and scroll, `T`, or `X` where
+      // this realm is no origin-domain of the top's, whose root bounds
+      // are null — numbers, either way, and nothing of its document
+      if (
+        !rootId &&
+        !rootDoc &&
+        this.frameParent &&
+        this._s.frameOf.has(this.document)
+      ) {
+        let top: DomHost = this;
+        while (top.frameParent) top = top.frameParent;
+        const v = top._seams.viewport();
+        const bars = barRoomOf(top._handle);
+        const head = `${this.sameOriginDomainWith(top) ? 'T' : 'X'}${v.width - bars.width},${v.height - bars.height},${v.scrollX},${v.scrollY}`;
         const lengths = marginLengths(margin);
-        // a target in another document than this realm's is measured in
-        // the view that draws it and through the frames above it, with the
-        // viewport for its root (3.2.8, the implicit root); an element of
-        // this document is the root of no target of another
-        const own = elements.map((el) =>
-          el && this._ownerOf(el) !== this.document ? null : el,
-        );
-        const found =
-          root === null || root instanceof Element
-            ? this._intersectionsIn(handle, own, root, lengths)
-            : null;
-        if (!found) return ';'.repeat(ids.length);
-        const parts = found.targets.map((t, i) => {
-          const el = elements[i];
-          // with the document for the root, a frame's target is in none
-          // (WPT's cross-document-root)
-          if (el && own[i] === null) {
-            return root === null && !rootDoc
-              ? this._throughFrames(el, lengths)
-              : '';
-          }
-          if (!t) return '';
-          return t.shown ? `${rect(t.rect)},${rect(t.shown)}` : rect(t.rect);
+        const parts = ids.map((id) => {
+          const el = this._nodes.get(id);
+          return el instanceof Element ? this._throughFrames(el, lengths) : '';
         });
-        return [found.root ? rect(found.root) : '', ...parts].join(';');
-      })
-      .join('\n');
+        return [head, ...parts].join(';');
+      }
+      // the viewport for 0; a root no longer here measures nothing
+      const root = rootId ? this._nodes.get(rootId) : null;
+      const elements = ids.map((id) => {
+        const el = this._nodes.get(id);
+        return el instanceof Element ? el : null;
+      });
+      const lengths = marginLengths(margin);
+      // a target in another document than this realm's is measured in
+      // the view that draws it and through the frames above it, with the
+      // viewport for its root (3.2.8, the implicit root); an element of
+      // this document is the root of no target of another
+      const own = elements.map((el) =>
+        el && this._ownerOf(el) !== this.document ? null : el,
+      );
+      const found =
+        root === null || root instanceof Element
+          ? this._intersectionsIn(handle, own, root, lengths)
+          : null;
+      if (!found) return ';'.repeat(ids.length);
+      const parts = found.targets.map((t, i) => {
+        const el = elements[i];
+        // with the document for the root, a frame's target is in none
+        // (WPT's cross-document-root)
+        if (el && own[i] === null) {
+          return root === null && !rootDoc
+            ? this._throughFrames(el, lengths)
+            : '';
+        }
+        if (!t) return '';
+        return t.shown ? `${rect(t.rect)},${rect(t.shown)}` : rect(t.rect);
+      });
+      return [found.root ? rect(found.root) : '', ...parts].join(';');
+    };
+    return observers.map((o) => measure(o) + seen(o)).join('\n');
   }
 
   /**
@@ -9325,6 +9501,28 @@ export class DomHost {
       doc = parent;
     }
     return '';
+  }
+
+  /** Whether an element is seen as it is (`HtmlViewNode.unoccluded`), and
+   *  each frame it is in. */
+  private _seenWhole(el: Element): boolean {
+    let at: Element | undefined = el;
+    for (let depth = 0; at && depth < 16; depth++) {
+      let root: AnyNode = at;
+      while (root.parent) root = root.parent;
+      let host: DomHost = this;
+      while (host.document !== root && host.frameParent) {
+        host = host.frameParent;
+      }
+      const view = (
+        host.document === root
+          ? host._seams.handle
+          : this._s.drawn.get(root as Document)
+      ) as Partial<HandleInternals> | undefined;
+      if (!view?.unoccluded?.(at)) return false;
+      at = this._s.frameOf.get(root as Document);
+    }
+    return true;
   }
 
   /** Whether two documents of the page tree are of one origin-domain, in
@@ -9679,14 +9877,16 @@ export class DomHost {
       });
       return;
     }
-    this._due.set(id, {
+    const due: DueTask = {
       at: timerClock.now() + ms,
       fire,
       seq: ++this._dueSeq,
       rejections: this.entries?.rejections?.() ?? 0,
       urgent,
       page,
-    });
+    };
+    this._due.set(id, due);
+    if (ms > 1) this._armedNow.push(due);
     this._armClock(id, ms);
   }
 
@@ -9712,6 +9912,41 @@ export class DomHost {
   /** The order timers were armed in, which breaks a tie in when they are
    *  due. */
   private _dueSeq = 0;
+  /** The timers with a wait that the page's task under way armed, and those
+   *  of the turn's tasks that were not due as their task ended. */
+  private _armedNow: DueTask[] = [];
+  private _armedThisTurn: DueTask[] = [];
+
+  /** The page's task ended (`ScriptEngine`'s outermost entry): a timer it
+   *  armed that is due by now is queued ahead of what the end queues, a
+   *  rejection's report among it, and any other after. */
+  taskEnded(): void {
+    if (!this._armedNow.length) return;
+    const now = timerClock.now();
+    for (const due of this._armedNow) {
+      if (due.at > now) this._armedThisTurn.push(due);
+    }
+    this._armedNow = [];
+  }
+
+  /**
+   * The page's engine heard of its `count`th rejection. The runtime says so
+   * only once all that is running has ended, and the report waits on its
+   * clock from there, where a browser queues it as the script ends: a first
+   * layout longer than a timer the script set held it back, and the timer
+   * ran first. So a timer of the same turn that was not due as its script
+   * ended goes to the back of the runtime's queue while one is yet to be
+   * told (`_runDue`). The report is not brought forward: tasks queued ahead
+   * of it, a details' `toggle` among them, may handle the promise.
+   */
+  rejected(count: number): void {
+    for (const due of this._armedThisTurn) due.after = count;
+  }
+
+  /** Whether a timer waits for a rejection yet to be told. */
+  private _behindRejection(due: DueTask): boolean {
+    return !!due.after && !!this.entries?.rejectionsOwed?.(due.after);
+  }
 
   /**
    * A timer's time came: it and every other timer due by then run, in the
@@ -9724,6 +9959,14 @@ export class DomHost {
   private _runDue(id: number): void {
     const own = this._due.get(id);
     if (!own) return;
+    // another turn: what is reported from here on rejected in it
+    if (this._armedThisTurn.length) this._armedThisTurn = [];
+    if (this._behindRejection(own)) {
+      setTimeout(() => {
+        if (!this._paused && !this._disposed) this._runDue(id);
+      }, 0);
+      return;
+    }
     if (this._pictureTasks) {
       this._pictureTasks.push(id);
       return;
@@ -9761,6 +10004,8 @@ export class DomHost {
         this._runUrgent(urgent, fire, due.page);
         // what an earlier one cleared, or re-armed, is not this one any more
         if (this._due.get(other) !== due) continue;
+        // its own clock brings it here, and sends it behind the report
+        if (this._behindRejection(due)) continue;
         // a frame whose pictures are on their way holds what is after it:
         // the clock of each other one still runs, and brings it here again
         if (this._pictureTasks) {
@@ -9922,8 +10167,10 @@ export class DomHost {
 
   contextCleanup(): void {
     this._transportsMade?.contextCleanup();
-    // a document hidden in the cache lets its screen go (Screen Wake Lock)
+    // a document hidden in the cache lets its screen go (Screen Wake Lock),
+    // and its headset
     this._wakeLetGo();
+    this._xr.letGo();
   }
 
   /** Whether the document has a WebSocket or a peer connection open
@@ -9963,6 +10210,7 @@ export class DomHost {
     this._shown.clear();
     this._unwatchPermissions?.();
     this._unwatchDevices?.();
+    this._xr.dispose();
     for (const watch of this._sensorWatches.values()) watch.stop();
     this._sensorWatches.clear();
     for (const stop of this._pressureWatches.values()) stop();
@@ -11016,6 +11264,7 @@ export class DomHost {
     // activation, either way (Document Picture-in-Picture, 2.5)
     const group = this._s.windows;
     const topHost = this._realmOf(docs[docs.length - 1]);
+    topHost?.onActivated?.();
     const mine =
       group && topHost
         ? [...group.slots].find((slot) => slot.runner?.host === topHost)
@@ -11149,8 +11398,8 @@ export class DomHost {
     // so until the frame's view mounts the page's holds it (WPT's
     // shadow-dom/untriaged/events, which focus in a frame just made)
     const doc = treeRootOf(node) as Document;
-    if (!FOCUS_OPS.has(op)) this._sizeFrame(doc);
-    const view = FOCUS_OPS.has(op)
+    if (!MOUNTED_OPS.has(op)) this._sizeFrame(doc);
+    const view = MOUNTED_OPS.has(op)
       ? (this._s.drawn.get(doc) ?? null)
       : this._drawing(node);
     return view && view !== this._seams.handle ? view : null;
@@ -14270,12 +14519,7 @@ export class DomHost {
           // connects to it later
           referrerPolicy: this.documentReferrerPolicy(),
           referrer: this._referrerSource(undefined),
-          csp: this.csp.policies.map((p): [string, string] => [
-            p.disposition === 'enforce'
-              ? 'content-security-policy'
-              : 'content-security-policy-report-only',
-            p.text,
-          ]),
+          csp: this.csp.policies.map(policyHeader),
           ...(this.csp.upgrades && { upgrades: true }),
           ...(this.prohibitsMixedContent() && { mixed: true }),
           embedder: this.embedderPolicy,
@@ -14942,7 +15186,13 @@ export class DomHost {
           if (at && node) from = { node, offset: at[1] };
         } catch {}
         const flags = Number(c) || 0;
-        const found = this._handle.findText?.(text(a), from, {
+        // of the view that draws the document, a frame's as much as the
+        // page's
+        const doc = this._node(d) as unknown as Document | null;
+        const view = (
+          !doc || doc === this.document ? this._handle : this._drawing(doc)
+        ) as typeof this._handle | null;
+        const found = view?.findText?.(text(a), from, {
           caseSensitive: !!(flags & 1),
           backwards: !!(flags & 2),
           wrap: !!(flags & 4),
@@ -17135,16 +17385,19 @@ export class DomHost {
     [
       'textFragment',
       function (op, a, b, c, d) {
+        // a navigation within the document may always scroll it, whoever
+        // asked and whatever holds it at its top as it loads (3.5.4)
+        const within = b === true;
         // nothing scrolls a document its policy keeps at its top as it
         // loads, to its text or to its element (3.5.5): -1
-        if (this.textDirective.atTop) return -1;
+        if (this.textDirective.atTop && !within) return -1;
         // no flush: one at the end of the parse moved when a document is
         // first laid out and snapped, where nothing names text. But after
         // the page revealed what was hidden until found, which the view has
         // to see before it searches again (`a`), and which an ask the
         // directive was allowed to scroll by came to: whether it may is
         // asked once, since the asking spends the activation it goes by
-        if (a === true) this.flush();
+        if (a === true || within) this.flush();
         else if (!this._textDirectiveScrolls()) return 0;
         const el = this._handle.textFragmentElement?.() ?? null;
         if (el && documentHolding(el) === this.document) return this.idOf(el);
@@ -17281,12 +17534,51 @@ export class DomHost {
       },
     ],
     // Largest Contentful Paint's entry for this frame, if it has one:
-    // `[id, size, url, loadTime]`, or null
+    // `[id, size, url, loadTime]`, or null, and the entries of Element
+    // Timing's elements (`_elementsTake`); null for neither
     [
       'lcp',
       function (op, a, b, c, d) {
         const taken = this._lcpTake();
-        return taken ? JSON.stringify(taken) : null;
+        const elements = this._elementsTake();
+        return taken || elements ? JSON.stringify([taken, elements]) : null;
+      },
+    ],
+    // a page observes Element Timing: its elements are looked for from now
+    [
+      'timeElements',
+      function (op, a, b, c, d) {
+        this._timesElements = true;
+        return null;
+      },
+    ],
+    // a page observes layout shifts: what moves from here on is looked for
+    [
+      'watchShifts',
+      function (op, a, b, c, d) {
+        if (this._shiftsAt !== null) return null;
+        this._shiftsAt = '';
+        // from what is painted already, where nothing is owed
+        if (!this._handle.layoutPending?.()) this._handle.layoutShift?.();
+        return null;
+      },
+    ],
+    // `performance.measureUserAgentSpecificMemory()`: whether the host
+    // measures memory, or with a number, the bytes it has, told back under
+    // that number (`__memory`)
+    [
+      'measureMemory',
+      function (op, a, b, c, d) {
+        const measure = this._seams.measureMemory;
+        if (a === undefined || !measure) return !!measure;
+        void Promise.resolve()
+          .then(() => measure())
+          .then(
+            (bytes) => Math.max(0, Math.round(Number(bytes)) || 0),
+            () => -1,
+          )
+          .then((bytes) => this.entries?.call('__memory', [Number(a), bytes]));
+        return null;
       },
     ],
     // what a render-blocking element fetches settled
@@ -18939,6 +19231,10 @@ export class DomHost {
           by && by !== this && !by._disposed && !this._ownCodeRuns(by)
             ? by
             : this;
+        if (!(this.navigatedBy ?? this).mayConnect(text(a))) {
+          this.navigatedBy = this;
+          return null;
+        }
         try {
           this._seams.navigate(
             text(a),
@@ -19788,6 +20084,7 @@ export class DomHost {
       'open',
       function (op, a, b, c, d) {
         const to = navigableFor(this.document, text(b));
+        if (to !== 'tab' && !this.mayConnect(text(a))) return null;
         if (to === 'here') {
           this._seams.navigate(
             text(a),
@@ -20559,6 +20856,14 @@ export class DomHost {
       'sensor',
       function (op, a, b, c, d) {
         return this._sensor(text(a), b, c, d);
+      },
+    ],
+    // a headset (`webxr.ts`, `xr.ts`)
+    [
+      'xr',
+      function (op, a, b, c, d) {
+        if (a === 'names' && !this._secureContext()) return null;
+        return this._xr.op(text(a), Number(b), text(c), text(d));
       },
     ],
     // where the device is (`navigator.geolocation`)
@@ -25848,13 +26153,7 @@ export class DomHost {
     // names a group to send it to (HTML 7.1.4; Reporting 1, "generate and
     // queue a report")
     if (own) {
-      const told = ['coep', reportedUrl(docUrl), JSON.stringify(body)] as const;
-      const tell = () => {
-        if (!this._disposed) this.entries?.call('__queueReport', [...told]);
-      };
-      // never inside the page's own op, whose input it would take
-      if (this.entries?.running) void Promise.resolve().then(tell);
-      else tell();
+      this._observeReport('coep', reportedUrl(docUrl), JSON.stringify(body));
     }
     const endpoint =
       group === null ? null : endpointUrl(endpoints.get(group), docUrl);
@@ -29477,6 +29776,10 @@ export class DomHost {
     if (!this._peersMade) {
       this._peersMade = new PagePeers({
         webRTC: () => this._seams.webRTC,
+        allowed: () => {
+          this.cspScan();
+          return this.csp.peers();
+        },
         origin: () => this._origin(),
         sources: () => this._sources(),
         tell: (name, input) => {
@@ -29716,6 +30019,27 @@ export class DomHost {
 
   /** A report posted, as the browser's own request: credentialed for the
    *  document's own origin alone, and held to no policy (CSP 3, 5.3). */
+  /** A report handed to the document's own observers, never inside the
+   *  page's own op, whose input it would take. */
+  private _observeReport(type: string, url: string, body: string): void {
+    const tell = () => {
+      if (!this._disposed)
+        this.entries?.call('__queueReport', [type, url, body]);
+    };
+    if (this.entries?.running) void Promise.resolve().then(tell);
+    else tell();
+  }
+
+  /** Whether this document's `Connection-Allowlist`s let it be sent, or send
+   *  a window, to a URL: any but one of its own fragments. */
+  mayConnect(url: string): boolean {
+    return (
+      !this.csp.policies.some((p) => p.allowlist) ||
+      (url.includes('#') && url.split('#')[0] === this.url.split('#')[0]) ||
+      this.csp.connects(url)
+    );
+  }
+
   /** A report sent for this document (`_sendReport`), as its window's
    *  coming reported a group switch (`WindowSlot.arrives`). */
   sendReport(url: string, body: string, type: string): void {
@@ -30761,6 +31085,18 @@ export class DomHost {
     return null;
   }
 
+  /** The page's sessions with the host's headset. */
+  private readonly _xr = new PageXR({
+    xr: () => this._seams.devices?.xr,
+    allowed: () => this._featureAllowed('xr-spatial-tracking'),
+    activated: () => this._transientlyActive(),
+    origin: () => this._origin(),
+    layer: (context, object) => this._contexts.layer(context, object),
+    tell: (message) => {
+      if (!this._disposed) this.entries?.call('__xr', message);
+    },
+  });
+
   /** The watches the realm's platform sensors hold on the host's
    *  sensors, by the realm's number for each. */
   private readonly _sensorWatches = new Map<
@@ -31273,6 +31609,10 @@ export class DomHost {
       case 'battery': {
         const status = devices?.battery?.() ?? null;
         return status ? JSON.stringify(status) : null;
+      }
+      case 'deviceMemory': {
+        const memory = deviceMemoryOf(devices);
+        return memory === null ? null : JSON.stringify(memory);
       }
       case 'keyboardLayout':
         return JSON.stringify(devices?.keyboardLayout?.() ?? {});
@@ -34505,8 +34845,12 @@ export class DomHost {
         headerOf(response.headers, 'access-control-expose-headers'),
       ) ?? new Set<string>();
     const all = exposed.has('*') && !include;
+    // read before what the page may not see goes: its body is held to it
+    // all the same (`checkedIntegrity`)
+    const digests = unencodedDigests(response.headers);
     return {
       ...response,
+      ...(digests && { digests }),
       headers: readable(response.headers).filter(
         ([k]) =>
           all ||

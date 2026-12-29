@@ -146,6 +146,8 @@ export interface PageWorkersSeams {
   readonly notifications?: HtmlNotifications;
   /** What a worker's `PressureObserver`s read: the page's source. */
   readonly pressure?: HtmlPressure;
+  /** The machine's memory as a page is told it (`deviceMemoryOf`). */
+  readonly deviceMemory?: number | null;
   /** What a worker's `IdleDetector` and its badge reach: the page's. */
   readonly devices?: HtmlDevices;
   /** Where each permission stands for the page, handed to a worker as it
@@ -220,6 +222,8 @@ export interface WorkerThreadData {
   databases: { blobs: boolean } | null;
   /** Whether the page has anything to show a notification with. */
   notifies: boolean;
+  /** `navigator.deviceMemory`, or null where the page's host says nothing. */
+  deviceMemory: number | null;
   /** Whether the page can tell whether its user is there. */
   tellsIdle: boolean;
   /** Whether the page has a GPU, which the thread may open one of its own
@@ -922,6 +926,7 @@ export class PageWorkers implements PageWorkersLike {
       permissions: this._seams.permissions?.() ?? {},
       databases: databases && { blobs: !!databases.blobs },
       notifies: !!this._seams.notifications,
+      deviceMemory: this._seams.deviceMemory ?? null,
       tellsIdle: !!this._seams.devices?.idle,
       gpu: !!this._seams.webgl,
       webnn: mlInit(this._seams.webnn),
@@ -1585,7 +1590,9 @@ export class PageWorkers implements PageWorkersLike {
             url: response.url || url,
             policy: referrerPolicyOfHeaders(response.headers),
             csp: response.headers.filter(([k]) =>
-              /^content-security-policy(-report-only)?$/i.test(k),
+              /^(content-security-policy|connection-allowlist)(-report-only)?$/i.test(
+                k,
+              ),
             ),
             // and its embedder policy, a worker's own (HTML 7.1.4)
             embedder: embedderPolicyOf(

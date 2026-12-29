@@ -191,6 +191,7 @@
     "examples:formula": "node --import tsx examples/formula.tsx",
     "examples:html": "node --import tsx examples/html.tsx",
     "examples:html-pip": "node --import tsx --experimental-vm-modules --disable-warning=ExperimentalWarning examples/html-pip.tsx",
+    "examples:webxr": "node --import tsx --experimental-vm-modules --disable-warning=ExperimentalWarning examples/webxr.tsx",
     "examples:json-render": "node --import tsx examples/json-render/json-render.tsx",
     "examples:json-render-check": "node --import tsx examples/json-render/check.ts",
     "examples:maps": "node --import tsx examples/maps.tsx",
