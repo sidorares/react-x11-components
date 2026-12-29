@@ -1341,6 +1341,10 @@ type="importmap">`) names what a bare specifier, `react`, resolves to, by
   its way waiting for it where the rule's `expects_no_vary_search` says
   it will be.
   A response other than 2xx answers nothing.
+  Its tags are said to its document's own site alone, wherever a redirect
+  takes it, and a response of the document's origin whose `Clear-Site-Data`
+  names `"cache"` or `"prefetchCache"` lets every prefetch of that origin go.
+  The navigation it answers reads the prefetch's times as over when it began.
   An external rule set is its element's `error`, and an inline one is held
   to `script-src`;
 - a page's own requests — `fetch`, an asynchronous `XMLHttpRequest`, a frame's
