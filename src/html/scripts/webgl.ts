@@ -1405,7 +1405,8 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
         name,
         (self) => own(self)[name],
         (self, v) => {
-          if (v === 'srgb' || v === 'display-p3') own(self)[name] = v;
+          const s = own(self);
+          if (v === 'srgb' || v === 'display-p3') s[name] = v;
         },
       );
     }

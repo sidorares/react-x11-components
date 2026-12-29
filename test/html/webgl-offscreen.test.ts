@@ -310,3 +310,22 @@ test('a clearBuffer call alone shows, its values an array, and a source’s rows
     message: 'the canvas, cleared green by clearBufferfv alone',
   });
 });
+
+test('a texture is copied from a drawing buffer that is antialiased, as every canvas is that did not say otherwise', async () => {
+  const p = await glPage(
+    '<canvas id="c" width="4" height="2"></canvas><script>' +
+      'const gl = document.getElementById("c").getContext("webgl");' +
+      CLEAR('gl', 0, 0, 1) +
+      'const texture = gl.createTexture();' +
+      'gl.bindTexture(gl.TEXTURE_2D, texture);' +
+      'gl.copyTexImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 0, 0, 2, 2, 0);' +
+      'const error = gl.getError();' +
+      'gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());' +
+      'gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);' +
+      'const out = new Uint8Array(4);' +
+      'gl.readPixels(1, 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, out);' +
+      'console.log("copied|" + error + "|" + out);' +
+      '</script>',
+  );
+  assert.equal(await p.until('copied|'), '0|0,0,255,255');
+});
