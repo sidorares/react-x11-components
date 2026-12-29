@@ -10276,8 +10276,12 @@ a `DataCloneError`.
   as `EyeDropper` and `navigator.contacts` do, is there only with its seam.
   An interface a frame's window makes for its own document is in
   `BASED_PER_WINDOW`, and a window's operation is made for each window
-  (`windowOperations`), or one held from a frame that is gone is asked in
-  the page. WPT's mocks of these are the runner's (`fake-devices.ts`), and
+  (`machineOperations`), or one held from a frame that is gone is asked in
+  the page. **An interface few pages ask for is made as a page first touches
+  it** (`lateInterfaces` in `dom.ts`, for these and WebHID's and WebUSB's):
+  a class costs a realm some eight kilobytes. So a name added to either
+  module joins `MACHINE_INTERFACES` or `LATE`, and what the module takes of
+  the realm is captured before a page can have replaced it. WPT's mocks of these are the runner's (`fake-devices.ts`), and
   tell it what a test set by a line on the console, which is heard before
   the page's next statement.
 - **A payment request reaches no payment handler** (`scripts/payment.ts`):
