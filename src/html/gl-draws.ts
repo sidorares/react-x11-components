@@ -559,7 +559,6 @@ export class DrawBounds {
       }
       this._program = program;
     }
-    this._epoch += 1;
     return GO;
   }
 
