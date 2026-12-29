@@ -118,6 +118,8 @@ test('an upload whose array is short of what it says reaches no driver, and is a
   assert.deepEqual(run('texImage2D', image2D(4, 4, 64)), DONE);
   assert.deepEqual(run('texImage2D', image2D(4, 4, 63)), REFUSED);
   assert.deepEqual(run('texImage2D', image2D('4', '4', 4)), REFUSED);
+  // below zero here, and 4 by the time the binding has made it 32 bits
+  assert.deepEqual(run('texImage2D', image2D(-4294967292, 4, 4)), REFUSED);
   // sizes whose product is nothing in 32 bits
   assert.deepEqual(run('texImage2D', image2D(0x10000, 0x10000, 4)), REFUSED);
   assert.deepEqual(run('texSubImage2D', sub2D(64)), DONE);
@@ -171,7 +173,7 @@ test('an upload is held to the layout of rows the page set, and to none a driver
 });
 
 test('a read goes into an array that holds it, or into none', () => {
-  const { run, calls } = context();
+  const { run } = context();
   const read = (w: number, h: number, bytes: number): HtmlGLCommand => [
     'readPixels',
     ...[0, 0, w, h, RGBA, UBYTE, bytes],
@@ -194,7 +196,6 @@ test('a read goes into an array that holds it, or into none', () => {
     run('readPixels', ['createBuffer', 1], ['bindBuffer', PACK_BUFFER, ['o', 1]], read(4, 4, 0)), // prettier-ignore
     DONE,
   );
-  assert.ok(calls);
 });
 
 test('what this side reads is laid out for its own array, and the page has its layout back', () => {
