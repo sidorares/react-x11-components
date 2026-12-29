@@ -137,32 +137,43 @@ function written(buffer: BufferState): void {
   buffer.last.count = -1;
 }
 
-/** The highest of some indices, but for `none`, or -1. Four at a time, since
- *  a page that writes its indices at every frame has them all read here. */
+/** The highest of some indices, but for `none`, or -1. Four at a time and as
+ *  whole numbers of 32 bits, since a page that writes its indices at every
+ *  frame has them all read here: one past 2^31 is below zero so, and says so
+ *  in `all`. */
 function highestOf(
   view: Uint8Array | Uint16Array | Uint32Array,
   none: number,
 ): number {
-  const { length } = view;
-  let a = -1;
-  let b = -1;
-  let c = -1;
-  let d = -1;
+  const of =
+    view instanceof Uint32Array
+      ? new Int32Array(view.buffer, view.byteOffset, view.length)
+      : view;
+  const { length } = of;
+  let a = 0;
+  let b = 0;
+  let c = 0;
+  let d = 0;
+  let all = 0;
   let i = 0;
-  for (const whole = length - (length % 4); i < whole; i += 4) {
-    const p = view[i];
-    const q = view[i + 1];
-    const r = view[i + 2];
-    const s = view[i + 3];
-    if (p > a) a = p;
-    if (q > b) b = q;
-    if (r > c) c = r;
-    if (s > d) d = s;
+  for (const fours = length - (length % 4); i < fours; i += 4) {
+    const p = of[i] | 0;
+    const q = of[i + 1] | 0;
+    const r = of[i + 2] | 0;
+    const s = of[i + 3] | 0;
+    a = p > a ? p : a;
+    b = q > b ? q : b;
+    c = r > c ? r : c;
+    d = s > d ? s : d;
+    all |= p | q | r | s;
   }
-  for (; i < length; i += 1) if (view[i] > a) a = view[i];
+  for (; i < length; i += 1) {
+    a = Math.max(a, of[i]);
+    all |= of[i];
+  }
   const highest = Math.max(a, b, c, d);
-  if (highest !== none) return highest;
-  // it is there to start a primitive again, and the rest are asked alone
+  if (all >= 0 && highest !== none) return highest;
+  // one past 2^31, or one that starts a primitive again: each as it is
   let under = -1;
   for (const index of view) if (index !== none && index > under) under = index;
   return under;

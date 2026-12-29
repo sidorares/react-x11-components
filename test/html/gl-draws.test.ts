@@ -435,6 +435,14 @@ test('indices are held to their buffer, and what they name to the vertices', () 
     run(['bindBuffer', ELEMENTS, null]);
     assert.equal(elements(1, 0), OPERATION, 'no indices');
   }
+  // one past 2^31, wherever in the range it is
+  for (let at = 0; at < 7; at += 1) {
+    const { draw, buffer } = four(2, at % 2 === 0);
+    const indices = new Uint32Array(7);
+    indices[at] = 0x80000000;
+    buffer(ELEMENTS, indices);
+    assert.equal(draw('drawElements', TRIANGLES, 7, UINT, 0), OPERATION);
+  }
   const { draw, buffer } = four();
   buffer(ELEMENTS, new Uint8Array(8));
   assert.equal(draw('drawElements', TRIANGLES, 1, 0x1234, 0), ENUM);
