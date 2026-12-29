@@ -46,6 +46,8 @@ interface Links {
 class Driver {
   over = 0;
   drew = 0;
+  /** How many vertices the last draw was of. */
+  last = 0;
   calls: string[] = [];
   names = 0;
   free: number[] = [];
@@ -226,6 +228,7 @@ class Driver {
   /** What a draw reads, by its own account. */
   read(vertices: number, instances: number): void {
     this.drew += 1;
+    this.last = vertices;
     if (!vertices || !instances) return;
     assert.ok(this.using, 'a draw has a program');
     for (const { at, type, size } of this.using.attributes) {
@@ -713,6 +716,9 @@ test('of any calls a page makes, no draw reads past a buffer, and none within is
       }
       driver.call(...draw);
       for (const [store, bytes] of stores) store.bytes = bytes;
+      // indices that all start a primitive again are of no vertex, and are
+      // turned down all the same where an instance is past its buffer
+      if (elements && !driver.last) continue;
       if (!driver.over && !restart) assert.fail(`turned down for nothing: ${why}`); // prettier-ignore
       driver.over = 0;
     }
