@@ -27,6 +27,7 @@
 // down its own process, which is a tab in the example browser.
 
 import { pixelReach } from './gl-bounds.js';
+import { ZeroedStorage, storesFormat } from './gl-zeros.js';
 import type { PixelLayout } from './gl-bounds.js';
 import { discardFrame, keepFrame, peekFrame } from './frame-store.js';
 
@@ -119,6 +120,8 @@ const GL = {
   PACK_ALIGNMENT: 0xd05,
   PIXEL_PACK_BUFFER: 0x88eb,
   PIXEL_PACK_BUFFER_BINDING: 0x88ed,
+  PIXEL_UNPACK_BUFFER_BINDING: 0x88ef,
+  INVALID_ENUM: 0x500,
   UNPACK_ROW_LENGTH: 0xcf2,
   UNPACK_SKIP_ROWS: 0xcf3,
   UNPACK_SKIP_PIXELS: 0xcf4,
@@ -165,6 +168,10 @@ const SIZED = new Set([
   'texSubImage2D',
   'texImage3D',
   'texSubImage3D',
+  'texStorage2D',
+  'texStorage3D',
+  'renderbufferStorage',
+  'renderbufferStorageMultisample',
   'readPixels',
 ]);
 
@@ -268,6 +275,10 @@ export class GpuContext implements HtmlGLContext {
   /** An error of this side's, for a call no driver was handed. */
   private _error = 0;
   private _readBound = 0;
+  /** What a page makes and does not write, cleared. */
+  private readonly _zeros = new ZeroedStorage((name, ...args) =>
+    this._call(name, ...args),
+  );
   /** What stands for WebGL's default vertex array, where GL has none. */
   private _vertexArray = 0;
   /** A framebuffer the drawing buffer is turned over into to be read
@@ -452,7 +463,21 @@ export class GpuContext implements HtmlGLContext {
         return error || this._call(name);
       }
       case 'texImage3D':
-        return this._holds(a, 3, 3) ? this._call(name, ...a) : undefined;
+        if (!this._holds(a, 3, 3)) return undefined;
+        return this._stored(a[9], name, a, () =>
+          this._zeros.texture(
+            a[0] as number,
+            a[2] as number,
+            {
+              width: a[3] as number,
+              height: a[4] as number,
+              depth: a[5] as number,
+            },
+            a[1] as number,
+            1,
+            [a[7] as number, a[8] as number],
+          ),
+        );
       case 'texSubImage3D':
         return this._holds(a, 5, 3) ? this._call(name, ...a) : undefined;
       // with no buffer bound an offset is an address, in a GL that has arrays
@@ -520,16 +545,51 @@ export class GpuContext implements HtmlGLContext {
         // WebGL does: they are one or two channels, read through a swizzle
         // as the legacy format would be
         const legacy = this._core ? LEGACY_FORMATS[a[6] as number] : undefined;
-        if (!legacy) return this._call(name, ...a);
         const args = [...a];
-        args[6] = legacy.format;
-        if (name === 'texImage2D') args[2] = legacy.internal;
-        const out = this._call(name, ...args);
-        legacy.swizzle.forEach((value, i) =>
+        if (legacy) {
+          args[6] = legacy.format;
+          if (name === 'texImage2D') args[2] = legacy.internal;
+        }
+        const out =
+          name === 'texSubImage2D'
+            ? this._call(name, ...args)
+            : this._stored(args[8], name, args, () =>
+                this._zeros.texture(
+                  args[0] as number,
+                  args[2] as number,
+                  { width: args[3] as number, height: args[4] as number },
+                  args[1] as number,
+                  1,
+                  [args[6] as number, args[7] as number],
+                ),
+              );
+        legacy?.swizzle.forEach((value, i) =>
           this._call('texParameteri', a[0], GL.TEXTURE_SWIZZLE_R + i, value),
         );
         return out;
       }
+      case 'texStorage2D':
+      case 'texStorage3D': {
+        const [target, levels, internal, width, height, depth] = a as number[];
+        if (!storesFormat(internal)) {
+          this._error ||= GL.INVALID_ENUM;
+          return undefined;
+        }
+        return this._stored(null, name, a, () =>
+          this._zeros.texture(
+            target,
+            internal,
+            { width, height, depth: name === 'texStorage3D' ? depth : 1 },
+            0,
+            levels,
+          ),
+        );
+      }
+      case 'renderbufferStorage':
+      case 'renderbufferStorageMultisample':
+        return this._stored(null, name, a, () =>
+          this._zeros.renderbuffer(a[a.length - 3] as number),
+        );
       case 'bindVertexArray':
         return this._call(name, (a[0] as number) || this._vertexArray);
       case 'bufferData':
@@ -640,6 +700,7 @@ export class GpuContext implements HtmlGLContext {
       } else {
         gl('renderbufferStorage', GL.RENDERBUFFER, format, width, height);
       }
+      this._zeros.renderbuffer(format);
       gl(
         'framebufferRenderbuffer',
         GL.FRAMEBUFFER,
@@ -753,6 +814,24 @@ export class GpuContext implements HtmlGLContext {
     if (this._int(binding)) return this._call(name, ...a);
     this._error ||= GL.INVALID_OPERATION;
     return undefined;
+  }
+
+  /** Storage made by a call: cleared, where the page gave nothing to put in
+   *  it. */
+  private _stored(
+    data: unknown,
+    name: string,
+    a: unknown[],
+    clear: () => void,
+  ): undefined {
+    // with a buffer bound for uploads null is where in it they start
+    if (data || this._int(GL.PIXEL_UNPACK_BUFFER_BINDING)) {
+      if (data || name.startsWith('texImage')) {
+        this._call(name, ...a);
+        return;
+      }
+    }
+    this._error ||= this._zeros.made(() => this._call(name, ...a), clear);
   }
 
   private _int(name: number): number {
