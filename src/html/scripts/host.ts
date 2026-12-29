@@ -1758,6 +1758,9 @@ export interface HandleInternals {
   /** What the boxes were laid out and scrolled as, as a key that moves
    *  wherever a measurement of them may (`HtmlViewNode.geometryKey`). */
   geometryKey(): string;
+  /** How large the frame the document is in is now, which its view is laid
+   *  out at for a read (`HtmlViewNode.frameSized`). */
+  frameSized?(size: { width: number; height: number }): void;
   /** The pictures a script may draw of a canvas's content, taken anew,
    *  handed over, and where they stand (`HtmlViewNode.snapshotCanvases`). */
   snapshotCanvases?(): void;
@@ -11095,8 +11098,10 @@ export class DomHost {
     // window draws (`_viewless`) has no widget and no stop, and tells no one,
     // so until the frame's view mounts the page's holds it (WPT's
     // shadow-dom/untriaged/events, which focus in a frame just made)
+    const doc = treeRootOf(node) as Document;
+    if (!FOCUS_OPS.has(op)) this._sizeFrame(doc);
     const view = FOCUS_OPS.has(op)
-      ? (this._s.drawn.get(treeRootOf(node) as Document) ?? null)
+      ? (this._s.drawn.get(doc) ?? null)
       : this._drawing(node);
     return view && view !== this._seams.handle ? view : null;
   }
@@ -18880,7 +18885,10 @@ export class DomHost {
         // the incumbent global object's)
         const running = d ? incumbentEntries() : null;
         const by = running && ENTRY_HOSTS.get(running);
-        this.navigatedBy = by && !by._disposed ? by : this;
+        this.navigatedBy =
+          by && by !== this && !by._disposed && !this._ownCodeRuns(by)
+            ? by
+            : this;
         try {
           this._seams.navigate(
             text(a),
@@ -22862,6 +22870,37 @@ export class DomHost {
       for (const { key } of list) this._cssDocuments.set(key, at);
     }
     return list;
+  }
+
+  /** What the page around each frame's document was laid out as when the
+   *  frame was last measured (`_sizeFrame`). */
+  private _framesSized = new WeakMap<Document, string>();
+
+  /**
+   * Tell the view that draws a frame's document how large the frame is now,
+   * where the page around it was laid out again since: the view is mounted at
+   * that size only at the host's next render, and a page that sizes a frame
+   * and measures in it reads it laid out there. The page around it may be a
+   * frame's too.
+   */
+  private _sizeFrame(doc: Document): void {
+    const frame = this._frameOf.get(doc);
+    const view = frame && this._s.drawn.get(doc);
+    if (!view) return;
+    const outer = treeRootOf(frame) as Document;
+    const around = this._s.drawn.get(outer);
+    if (!around || around === view) return;
+    this._sizeFrame(outer);
+    // measured by the realm the frame is in, which knows that it is shown,
+    // and what that realm changed is told first
+    const host = (this._s.runs.get(outer) as DomHost | undefined) ?? this;
+    host.flush();
+    const key = () =>
+      (around as Partial<HandleInternals>).geometryKey?.() ?? '';
+    if (this._framesSized.get(doc) === key()) return;
+    const size = host._frameSize(doc);
+    this._framesSized.set(doc, key());
+    (view as Partial<HandleInternals>).frameSized?.(size);
   }
 
   private _drawing(node: AnyNode): HtmlHandle | null {
@@ -28292,6 +28331,14 @@ export class DomHost {
     // cssom/computed-style-002)
     const view = this._drawing(el);
     const used = view?.computedStyle(el, pseudo);
+    // and a container's size is the view's, which lays it out: what a
+    // container query or a `cqw` decides may be anything
+    if (
+      used &&
+      this._frameStyles.get(top as Document)?.cascade.readsContainers
+    ) {
+      return used;
+    }
     // and what an animation or a transition runs is the view's, which runs
     // them: the cascade here has either at rest
     const moves =
@@ -31343,6 +31390,22 @@ export class DomHost {
    *  `navigate` seam is asked: this one's but where another's code set its
    *  `location`. */
   navigatedBy: DomHost = this;
+
+  /** Whether the code running is this document's own, though it was `by`'s
+   *  realm that was entered: a function of its scripts that the other called.
+   *  The call stack says, by the script's address, and a file both load is
+   *  taken for the other's. */
+  private _ownCodeRuns(by: DomHost): boolean {
+    const file = runningScriptAt()?.sourceFile?.split('#')[0];
+    if (!file) return false;
+    const holds = (host: DomHost): boolean =>
+      host.url.split('#')[0] === file ||
+      DomUtils.getElementsByTagName('script', host.document).some((el) => {
+        const src = scriptUrlOf(el);
+        return !!src && host._resolve(src) === file;
+      });
+    return holds(this) && !holds(by);
+  }
 
   /** Whose policies a frame sent to `url` takes them of, where the document
    *  that brings has no response of its own: `source`, or the document of the

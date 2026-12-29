@@ -7837,9 +7837,36 @@ export class HtmlViewNode extends Node {
    *  -003 and -004). */
   private get _width(): number {
     const width = this.abs.width;
-    if (width) return width;
+    if (width) return Math.max(1, width + this._frameMoved('width'));
     const frame = this.parent ? this._frameWidthAbove(this.parent) : 0;
     return frame > 0 ? frame : 1;
+  }
+
+  /** The frame's viewport, in the document's CSS pixels, as a page last read
+   *  it (`frameSized`). */
+  private _frameNow: { width: number; height: number } | null = null;
+
+  /**
+   * The size of the frame the document is in as a page's script has it now,
+   * which it is mounted at only once the host has rendered: a page that sizes
+   * a frame and measures what is in it, in one task, reads it laid out at the
+   * new size, as a browser lays it out for the read.
+   */
+  frameSized(size: { width: number; height: number }): void {
+    this._frameNow = size;
+  }
+
+  /** How much wider or taller, in device pixels, the frame is now than the
+   *  box it is mounted in was laid out: 0 once core has laid that out. */
+  private _frameMoved(side: 'width' | 'height'): number {
+    if (!this._frameNow) return 0;
+    for (let at = this.parent; at; at = at.parent) {
+      if (!FRAME_VIEWPORTS.has(at)) continue;
+      const moved = this._frameNow[side] * this._scale - at.abs[side];
+      // a rounding of the mount's is no move
+      return Math.abs(moved) > this._scale ? moved : 0;
+    }
+    return 0;
   }
 
   /** The width of the frame the element is mounted in, as its mount is
@@ -7886,7 +7913,7 @@ export class HtmlViewNode extends Node {
       const scroller = node as { isScroller?: () => boolean };
       if (!scroller.isScroller?.() && !FRAME_VIEWPORTS.has(node)) continue;
       const height = node.contentBox().height;
-      if (height > 0) return height;
+      if (height > 0) return Math.max(1, height + this._frameMoved('height'));
       // a frame's, before core has laid its pane out: the height the frame
       // is, which its box is written at. Taken from the window instead, a
       // frame's document that reads its viewport's height — the root of a
