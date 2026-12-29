@@ -6032,10 +6032,12 @@ export interface TreeReach {
   below: TreeBelow | null;
   /** Where `kidsLater` reaches from: the children a test of where an
    *  element sits before a sibling combinator is of, by the compound it is
-   *  in, whose later siblings are what it reaches — `.card:first-child:
-   *  nth-last-child(2) ~ .card` changes nothing in a holder of no `.card`.
-   *  True for any child. */
-  later: Tested;
+   *  in and which way it counts, so that only those a change can turn it
+   *  for are leads whose later siblings it reaches — a row appended to a
+   *  list turns nothing for `.list > :first-child ~ .row`, and
+   *  `.card:first-child:nth-last-child(2) ~ .card` changes nothing in a
+   *  holder of no `.card`. Null where `kidsLater` is not. */
+  later: KidTests | null;
   /** Where `bits` reach the holder's own later siblings (`CHANGES_LATER`):
    *  the holders a test of what an element holds before a sibling
    *  combinator is of, by the compound it is in, and what among those
@@ -6053,14 +6055,6 @@ export interface TreeReach {
 /** Which elements a test reaches (`TreeTested`): those a matcher takes,
  *  every one, or none. */
 export type Tested = ((el: Element) => boolean) | boolean;
-
-/** Those any of `several` reaches. */
-function eitherTested(several: readonly Tested[]): Tested {
-  if (several.includes(true)) return true;
-  const matchers = several.filter((tested) => typeof tested === 'function');
-  if (!matchers.length) return false;
-  return (el) => matchers.some((match) => match(el));
-}
 
 /**
  * `TreeReach.siblings`: what of the compounds the sibling combinators
@@ -6101,6 +6095,15 @@ const COUNTINGS: readonly Counting[] = [
   'fromEnd',
   'any',
 ];
+
+/** Every child, for any change: a test that could not be read. */
+const EVERY_KID: KidTests = {
+  first: false,
+  last: false,
+  fromStart: false,
+  fromEnd: false,
+  any: true,
+};
 
 /** `TreeReach.below`. */
 export interface TreeBelow extends TreeTested {
@@ -8273,7 +8276,7 @@ export class Cascade {
       siblings: rules.siblings ? this._siblingReach() : null,
       below,
       self,
-      later: kidsLater ? this._treeLater() : false,
+      later: kidsLater ? this._treeLater() : null,
       // a text's own tests are of no holder this says
       holderLater:
         later && !(text && rules.bits('t') & CHANGES_LATER)
@@ -8433,17 +8436,16 @@ export class Cascade {
 
   private _treeSelfKept: TreeTested | null | undefined = undefined;
 
-  /** `TreeReach.later` for this cascade's rules: any child, where a
+  /** `TreeReach.later` for this cascade's rules: every child, where a
    *  compound could not be compiled. */
-  private _treeLater(): Tested {
+  private _treeLater(): KidTests {
     if (this._treeLaterKept === undefined) {
-      const kids = this._treeTested('later')?.kids;
-      this._treeLaterKept = kids ? eitherTested(Object.values(kids)) : true;
+      this._treeLaterKept = this._treeTested('later')?.kids ?? EVERY_KID;
     }
     return this._treeLaterKept;
   }
 
-  private _treeLaterKept: Tested | undefined = undefined;
+  private _treeLaterKept: KidTests | undefined = undefined;
 
   /** `TreeReach.holderLater` for this cascade's rules: null where a
    *  compound could not be compiled. */
@@ -11450,6 +11452,19 @@ export class Cascade {
       after: ComputedStyle | null | undefined;
     }
   >();
+
+  /**
+   * Lets go of what `pseudoStyleFor` keeps for an element, where a restyle
+   * in place passed over part of it: a drag's layout set aside the box of its
+   * `::before`, so nothing asked for that pseudo-element's style at the width
+   * the step is at. The build owed keeps the element's style where it came
+   * out as it was, and would take the pseudo-element's kept under it, of a
+   * width before: a `vw` in a `::before` stayed that of an earlier step once
+   * the drag rested.
+   */
+  forgetPseudoStyles(el: Element): void {
+    this._pseudoKept.delete(el);
+  }
 
   /**
    * A `::before`'s or an `::after`'s style as `getComputedStyle` reads it:

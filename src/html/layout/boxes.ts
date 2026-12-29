@@ -1099,6 +1099,11 @@ export function inOrder(box: Box, items: Box[]): void {
     return;
   }
   items.sort((a, b) => a.style.order - b.style.order);
+  keepPaintOrder(box);
+}
+
+/** A box's children in `order`, kept for paint and the hit test. */
+function keepPaintOrder(box: Box): void {
   PAINT_ORDER.set(
     box,
     [...box.children].sort((a, b) => orderOf(a) - orderOf(b)),
@@ -2375,8 +2380,18 @@ export function buildSubtrees(
     for (const o of olds) {
       for (let at: Box | null = o.parent; at; at = at.parent) around.add(at);
     }
+    // and the elements they are in: an inline one broken round a root has
+    // pieces beside it and none around it, and what the piece after the
+    // root resets was reset before it
+    const over = new Set<Element>();
+    for (const o of olds) {
+      let el = o.tail ? o.el : flatParentOf(o.el!);
+      for (; el && !over.has(el); el = flatParentOf(el)) over.add(el);
+    }
     const before = (box: Box): boolean =>
-      around.has(box) || olds.some((o) => o.boxes.has(box));
+      around.has(box) ||
+      (!!box.el && over.has(box.el)) ||
+      olds.some((o) => o.boxes.has(box));
     const reader = boxesAfter(
       counting,
       olds,
@@ -2525,6 +2540,10 @@ export function buildSubtrees(
     }
     parent.children.splice(index, count, ...built[i].boxes);
     for (const box of built[i].boxes) box.parent = parent;
+    // and the order a flex box or a grid paints them in holds the new ones:
+    // a layout of boxes out of the flow alone (`layoutApart`) lays it out
+    // no more, and the layers it gathers then are what that order lists
+    if (PAINT_ORDER.has(parent)) keepPaintOrder(parent);
     // what came before the blocks of the parent's is as it was: a root's
     // box stands where its old one did, and a tail's first blocks are the
     // first kept before it, or its own
@@ -2867,13 +2886,17 @@ export function buildSubtrees(
         : labels!.inRun(at)) ||
       olds.some(
         (o) =>
+          // a tail builds its holder's own text from its first child on,
+          // wherever that starts: white space the fix-up dropped after the
+          // last block, its space taken back, starts where the tail ends
+          o.tail?.nodes.has(source.node) ||
           // one moved out of a root to where nothing draws it, at its end
           // too where the root's line took back all it had — but not one
           // before it, drawn, whose space the root's line took back
-          source.start >= o.start &&
-          source.start <= o.end &&
-          ((isElement(holder) && undrawn(holder)) ||
-            (source.start < o.end && !precedes(source.node, o.first))),
+          (source.start >= o.start &&
+            source.start <= o.end &&
+            ((isElement(holder) && undrawn(holder)) ||
+              (source.start < o.end && !precedes(source.node, o.first)))),
       )
     ) {
       continue;

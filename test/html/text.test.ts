@@ -3187,6 +3187,51 @@ metric(
 );
 
 metric(
+  'a clamp sees what follows its last line past an empty block, on new boxes as on laid ones',
+  async () => {
+    // Whether more follows is read from the margins of the empty block
+    // after the line, which no layout had resolved yet: on new boxes nothing
+    // did, so the line was not cut, and laid out again it was
+    const { node } = await render(
+      '<style>body{margin:0} div{width:160px;line-height:20px}' +
+        ' p{margin:4px 0}</style>' +
+        '<div id="a" style="line-clamp:2"><div>One.</div>Two.<p></p>' +
+        '<div>Three.</div></div>',
+    );
+    const el = view(node);
+    const check = (when: string): void => {
+      assert.strictEqual(boxOf(el, 'a').height, 40, when);
+      assert.strictEqual(lastRunText(linesOf(el, 'a')[1]), '\u2026', when);
+    };
+    check('on new boxes');
+    (el as unknown as { _invalidate(stale: number): void })._invalidate(1);
+    await act();
+    check('laid out again');
+  },
+);
+
+metric(
+  'what a clamp hides keeps no width a probe at no limit gave it, so the document stays as wide as what shows',
+  async () => {
+    // A flex item's clamp is probed at no limit, where nothing is past it,
+    // and then laid out, where the inline-block is and is not laid out
+    // again: its line kept an infinite width, which the document reached
+    // to where anything else was wider than the window, and a window of an
+    // infinite width crashed as it was painted
+    const { node } = await render(
+      '<style>body{margin:0} p{margin:0;width:200px;line-height:20px}' +
+        '</style><div style="display:flex"><div style="line-clamp:1">' +
+        '<p>one two three four five six seven eight nine ten</p>' +
+        '<span style="display:inline-block">x</span></div></div>' +
+        '<div style="width:400px">wider</div>',
+      320,
+    );
+    const el = view(node) as unknown as { _documentWidth: number };
+    assert.strictEqual(el._documentWidth, 400);
+  },
+);
+
+metric(
   'a clamp ends its last line in an ellipsis at a word, and only where more follows',
   async () => {
     // The ellipsis takes room on the line, and the words that do not fit

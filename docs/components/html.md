@@ -15402,6 +15402,9 @@ A test of where a child sits among its siblings reaches only the children the
 change can have turned it for: a row appended to a list restyles no row before
 it under `.list > :nth-child(2)`, and only the row that was last under
 `.list > :not(:last-child)`.
+Before a `+` or a `~`, the same children are the ones whose later siblings are
+asked again, so a row appended under `.list > :first-child ~ .row .label`
+restyles no row.
 It goes by where a record says its nodes were, so a `childList` record wants
 the `nextSibling` a `MutationRecord` has: a removal told without it reaches
 every child.

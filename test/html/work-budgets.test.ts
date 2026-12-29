@@ -78,6 +78,13 @@ const POSITIONAL = [
   '.list>:not(:last-child) .label{margin-right:1px}',
 ].join('\n');
 
+/** A test of where a row sits before a sibling combinator, which made a row
+ *  appended to the list restyle every row after the one it names. */
+const POSITIONAL_SIBLING = [
+  '.list>:first-child~.row .label{color:#555}',
+  '.list>:nth-child(2)+.row .cell{margin-left:1px}',
+].join('\n');
+
 /** A `:has()` at the root, which any change may answer otherwise. */
 const ROOT_HAS = 'html:has([data-lock]) body{overflow:hidden}';
 
@@ -271,6 +278,26 @@ const CHANGES: {
     budget: {
       styles: 12,
       matches: 150,
+      boxes: 10,
+      laid: 14,
+      ink: 16,
+      layers: 230,
+      texts: 4,
+      paints: 1,
+      area: 260000,
+      pixmaps: 3,
+      uploads: 3,
+    },
+  },
+  {
+    // no row it names changed place, so no row after one is asked again: it
+    // had restyled all 200
+    name: 'a row appended to a list whose rules ask where a row before it sits',
+    css: POSITIONAL_SIBLING,
+    change: (el) => [append(byId(el, 'list'), newRow())],
+    budget: {
+      styles: 4,
+      matches: 60,
       boxes: 10,
       laid: 14,
       ink: 16,
@@ -568,11 +595,11 @@ metric(
 /** An image that comes once the page is up, as over a network. */
 const LATE: { name: string; size: string; budget: Budget }[] = [
   {
-    // a known gap: the box's size does not move, and all that the pane
-    // shows is painted again all the same
+    // the box's size does not move, so what it shows is all that is painted:
+    // its twenty pixels and the one its edge is rounded out to
     name: 'an image the page gave a size',
     size: 'width="20" height="20"',
-    budget: { paints: 1, area: 260000, pixmaps: 4, uploads: 4 },
+    budget: { paints: 1, area: 441, pixmaps: 1, uploads: 1 },
   },
   {
     name: 'an image the page gave no size',
