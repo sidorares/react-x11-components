@@ -5403,7 +5403,8 @@ const LONGEST_WAIT = 2 ** 31 - 1;
  *  alone, as the rest of an animation frame does (`_runUrgent`). */
 type Urgency = boolean | 'page';
 interface DueTask {
-  /** How many rejections the page's engine knew of as it was armed. */
+  /** The rejections told before it runs: as many as the page's engine knew
+   *  of as it was armed, or, where it has a wait, all there are. */
   rejections: number;
   at: number;
   fire: () => void;
@@ -9666,6 +9667,13 @@ export class DomHost {
     urgent: Urgency = false,
     page = false,
   ): void {
+    // The runtime says that a promise rejected only once all that is running
+    // has ended, and the report waits on its clock from there: held up past
+    // this wait by a layout, a timer the page set in the script that rejected
+    // the promise came first, though a browser queues the report as the
+    // script ends. So one that waits at all runs after what is yet to be told
+    // when it comes, and one of no wait after what was known as it was armed
+    const rejections = ms > 1 ? Infinity : (this.entries?.rejections?.() ?? 0);
     if (this._paused) {
       // armed while frozen, by a task under way as the document went
       this._paused.set(id, ms);
@@ -9673,7 +9681,7 @@ export class DomHost {
         at: 0,
         fire,
         seq: ++this._dueSeq,
-        rejections: this.entries?.rejections?.() ?? 0,
+        rejections,
         urgent,
         page,
       });
@@ -9683,7 +9691,7 @@ export class DomHost {
       at: timerClock.now() + ms,
       fire,
       seq: ++this._dueSeq,
-      rejections: this.entries?.rejections?.() ?? 0,
+      rejections,
       urgent,
       page,
     });

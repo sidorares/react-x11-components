@@ -256,3 +256,41 @@ test('a rejection is told after what its own task queued before it, whatever was
   );
   assert.ok(logs.includes('no address'), logs.join());
 });
+
+test('a rejection is told before a timer of the same script, where work after the script held the report past the timer’s wait', async () => {
+  // the runtime tells of a rejection once all that is running has ended: on a
+  // slow machine the first layout took longer than the page's timer waited,
+  // which then ran first and heard of nothing
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><body><script>' +
+        'var heard = 0; window.onunhandledrejection = function () { heard += 1; };' +
+        'Promise.reject(new Error("e"));' +
+        'setTimeout(function () { console.log("heard " + heard); }, 20);' +
+        'console.log("stall");' +
+        '</script>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) => {
+          if (level !== 'log') return;
+          logs.push(text);
+          if (text !== 'stall') return;
+          // after the script, and before the runtime tells of anything
+          queueMicrotask(() => {
+            const until = performance.now() + 60;
+            while (performance.now() < until);
+          });
+        },
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (logs.length < 2 && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(logs, ['stall', 'heard 1']);
+});

@@ -9798,6 +9798,9 @@ scroll at a document's load does not yet.
   handled the promise left the page hearing nothing, once in some 400 pages.
   So **anything new that runs a page's task from another's turn asks
   `tellRejections` with the count the task was armed at**.
+  That count leaves out what the runtime has yet to say, which it does only once
+  all that is running has ended, so a layout after the script held the report
+  back past a 30ms timer: a timer with a wait (`_arm`) is told all there are.
 - **A page's timer runs every timer due by its time** (`_runDue`, HTML 8.6's
   order), so **no wait the runtime cannot take reaches it** (`_armClock`):
   Node fires a timeout past 2^31 - 1ms after 1ms, and a Web Audio automation
