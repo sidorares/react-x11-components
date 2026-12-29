@@ -60,14 +60,15 @@ function App(): React.ReactElement {
   );
   return (
     <window title="react-x11 — WebXR" width={960} height={960}>
-      <Html
-        source={source}
-        partial={false}
-        baseUrl={URL_}
-        onResource={network.resources(URL_)}
-        scripts={scripts}
-        style={{ flexGrow: 1, flexBasis: 0 }}
-      />
+      <box style={{ height: EYE.height, overflow: 'scroll' }}>
+        <Html
+          source={source}
+          partial={false}
+          baseUrl={URL_}
+          onResource={network.resources(URL_)}
+          scripts={scripts}
+        />
+      </box>
       <box
         focusable
         style={{ height: EYE.height, backgroundColor: '#111' }}
