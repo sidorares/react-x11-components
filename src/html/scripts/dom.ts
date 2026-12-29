@@ -63,6 +63,7 @@ import type { installUIEvents } from './ui-events.js';
 import type { installPointers } from './pointers.js';
 import type { installEditing } from './editing.js';
 import type { installEncodedTransform } from './encoded-transform.js';
+import type { installTrackStreams } from './track-streams.js';
 import type { installWebCodecs } from './webcodecs.js';
 import type { installWebCodecsCodecs } from './webcodecs-codecs.js';
 import type { installTextTracks } from './text-tracks.js';
@@ -127,6 +128,7 @@ export function installDom(
   pointersApi: typeof installPointers,
   editingApi: typeof installEditing,
   encodedTransform: typeof installEncodedTransform,
+  trackStreamsApi: typeof installTrackStreams,
   textTracksApi: typeof installTextTracks,
   cspApi: typeof installCsp,
   smilApi: typeof installSmil,
@@ -52394,6 +52396,8 @@ export function installDom(
   /** `encoded-transform.ts`'s, once the block below has made them: what a
    *  message carries an encoded frame by. */
   let encodedOf: Any = null;
+  /** A track's frames as streams, and what a frame crosses as. */
+  let trackStreams: ReturnType<typeof installTrackStreams> | null = null;
   /** `webcodecs.ts`'s, once the block below has made them: what a message
    *  carries a `VideoFrame`, an `AudioData` or an encoded chunk by. */
   let webCodecsOf: Any = null;
@@ -54160,6 +54164,8 @@ export function installDom(
     'BlobEvent',
     'MediaStreamTrack',
     'MediaStreamTrackEvent',
+    'MediaStreamTrackProcessor',
+    'MediaStreamTrackGenerator',
     'MediaDevices',
     'MediaDeviceInfo',
     'InputDeviceInfo',
@@ -77253,7 +77259,26 @@ export function installDom(
       MessageChannel,
       activated: () => hasTransientActivation(),
       later: (fn: () => void) => setTimer(fn, 0, [], false),
+      frames: () => trackStreams!.codec,
     });
+    // a track's frames as streams (`track-streams.ts`): a window's as Chrome
+    // has it, and a dedicated worker's with the specification's generator
+    // too (`__becomeWorker`)
+    trackStreams = trackStreamsApi({
+      DOMException,
+      streams: streamInternals,
+      codecs: () => webCodecsOf,
+      media: media.internals,
+      MediaStreamTrack: media.interfaces.MediaStreamTrack,
+      bytesOfBase64,
+      base64OfBytes,
+    });
+    for (const name of [
+      'MediaStreamTrackProcessor',
+      'MediaStreamTrackGenerator',
+    ]) {
+      define(name, trackStreams.interfaces[name]);
+    }
     canvasCapture = media.internals.captureCanvas;
     mediaTransfer = media.internals;
     streamsOf = media.internals;
@@ -79406,7 +79431,9 @@ export function installDom(
       if (
         !shared &&
         !service &&
-        (key === 'MediaStreamTrack' || key === 'OverconstrainedError')
+        /^(?:MediaStreamTrack(?:Processor|Generator)?|OverconstrainedError)$/.test(
+          key,
+        )
       ) {
         continue;
       }
@@ -79777,6 +79804,12 @@ export function installDom(
           encodedOf.interfaces.RTCRtpScriptTransformer,
         );
         define('RTCTransformEvent', encodedOf.interfaces.RTCTransformEvent);
+      }
+      if (trackStreams) {
+        define(
+          'VideoTrackGenerator',
+          trackStreams.interfaces.VideoTrackGenerator,
+        );
       }
       Object.defineProperty(G, 'onrtctransform', {
         get: () => windowTarget._handlers?.rtctransform ?? null,
