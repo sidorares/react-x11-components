@@ -7845,30 +7845,65 @@ export class HtmlViewNode extends Node {
   }
 
   /** The frame's viewport, in the document's CSS pixels, as a page last read
-   *  it (`frameSized`). */
-  private _frameNow: { width: number; height: number } | null = null;
+   *  it (`frameSized`), and the size the box it is mounted in had then. */
+  private _frameNow: {
+    size: { width: number; height: number };
+    mount: { width: number; height: number };
+  } | null = null;
 
   /**
    * The size of the frame the document is in as a page's script has it now,
    * which it is mounted at only once the host has rendered: a page that sizes
    * a frame and measures what is in it, in one task, reads it laid out at the
-   * new size, as a browser lays it out for the read.
+   * new size, as a browser lays it out for the read. It holds until core has
+   * laid the mount out at another size, or a paint: kept past that, a frame resized
+   * after the read, with nothing read since, was laid out at the size it had
+   * then.
    */
   frameSized(size: { width: number; height: number }): void {
-    this._frameNow = size;
+    const mount = this._frameMount();
+    this._frameNow = mount && {
+      size,
+      mount: { width: mount.abs.width, height: mount.abs.height },
+    };
+  }
+
+  /** A size a read had is drawn once and let go of: the host has rendered by
+   *  the next paint, and a frame sized, read and sized back with no read is
+   *  mounted at no other size to say so. */
+  private _frameDrawn(): void {
+    const moved = this._frameMoved('width') || this._frameMoved('height');
+    this._frameNow = null;
+    if (!moved) return;
+    void Promise.resolve().then(() => {
+      if (!this.destroyed) this._invalidate(Stale.Layout);
+    });
+  }
+
+  /** The box the frame's document is mounted in, or null in none. */
+  private _frameMount(): Node | null {
+    for (let at = this.parent; at; at = at.parent) {
+      if (FRAME_VIEWPORTS.has(at)) return at;
+    }
+    return null;
   }
 
   /** How much wider or taller, in device pixels, the frame is now than the
    *  box it is mounted in was laid out: 0 once core has laid that out. */
   private _frameMoved(side: 'width' | 'height'): number {
-    if (!this._frameNow) return 0;
-    for (let at = this.parent; at; at = at.parent) {
-      if (!FRAME_VIEWPORTS.has(at)) continue;
-      const moved = this._frameNow[side] * this._scale - at.abs[side];
-      // a rounding of the mount's is no move
-      return Math.abs(moved) > this._scale ? moved : 0;
+    const now = this._frameNow;
+    const mount = now && this._frameMount();
+    if (!mount) return 0;
+    if (
+      mount.abs.width !== now.mount.width ||
+      mount.abs.height !== now.mount.height
+    ) {
+      this._frameNow = null;
+      return 0;
     }
-    return 0;
+    const moved = now.size[side] * this._scale - mount.abs[side];
+    // a rounding of the mount's is no move
+    return Math.abs(moved) > this._scale ? moved : 0;
   }
 
   /** The width of the frame the element is mounted in, as its mount is
@@ -30089,6 +30124,7 @@ export class HtmlViewNode extends Node {
     const paintStart = frameClock.now();
     this._counted(() => this._paintContent(ctx));
     this._noteGifCost(frameClock.now() - paintStart);
+    if (this._frameNow) this._frameDrawn();
     // and each live view transition's groups placed where their new
     // elements were drawn, once the paint is over (`_newElementsMoved`)
     if (this._anyLive() && !this._followingNew) {

@@ -71,3 +71,34 @@ for (const [how, inner] of [
     assert.equal(await page.until('out'), 'listener handler');
   });
 }
+
+for (const [how, sized] of [
+  ['resized after a page read it', "read(); f.style.width = '200px';"],
+  [
+    'resized, read and resized again',
+    "f.style.width = '300px'; read(); f.style.width = '200px';",
+  ],
+  [
+    'resized, read and put back',
+    "f.style.width = '300px'; read(); f.style.width = '100px';",
+  ],
+]) {
+  test(`a frame ${how} is laid out at the size it has, with nothing read since`, async () => {
+    // WPT's resize-observer/observer-in-cross-origin-frame: the size of the
+
+    // is not what it was laid out as before
+    const page = await scriptedPage(
+      `<iframe id="f" style="border:0;width:100px;height:40px" srcdoc='<style>body{margin:0}#c{width:50vw}</style><div id="c">t</div><script>new ResizeObserver(function (e) { parent.postMessage(e[0].contentRect.width, "*"); }).observe(c)</script>'></iframe>
+      <script>
+        var frames = function (n, then) { n ? requestAnimationFrame(function () { frames(n - 1, then); }) : then(); };
+        var read = function () { return f.contentDocument.getElementById('c').offsetWidth; };
+        var last; onmessage = function (e) { last = e.data; };
+        onload = function () { frames(2, function () {
+          ${sized}
+          frames(8, function () { console.log('out ' + last); });
+        }); };
+      </script>`,
+    );
+    assert.equal(await page.until('out'), how.endsWith('back') ? '50' : '100');
+  });
+}
