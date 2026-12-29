@@ -50860,6 +50860,7 @@ export function installDom(
         if (types.includes('element')) call('timeElements');
         if (types.includes('layout-shift')) call('watchShifts');
         this._mode = mode;
+        this._owesDropped = true;
         this._types = new Set(types);
         observers.add(this);
         return;
@@ -50867,6 +50868,7 @@ export function installDom(
       const type = str(one);
       if (!supported.includes(type)) return;
       this._mode = mode;
+      this._owesDropped = true;
       this._types.add(type);
       if (type === 'event') countsRead();
       if (type === 'element') call('timeElements');

@@ -940,7 +940,8 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       },
       numbered,
       buffer: () => primary,
-      dropped: () => dropped,
+      // one waiting for room is dropped until a full event's listener makes it
+      dropped: () => dropped + secondary.length,
       serverTimings,
       made(record) {
         const entry = new PerformanceResourceTiming(KEY);
