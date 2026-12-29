@@ -1387,7 +1387,7 @@ export interface DocumentInteraction {
   dropHere(drop: HtmlDrop): Promise<boolean>;
   /** Focus `el` for a script, showing the focus as `visible` says where the
    *  page said (FocusOptions' `focusVisible`). */
-  focus(el: Element, visible?: boolean): boolean;
+  focus(el: Element, visible?: boolean, placed?: boolean): boolean;
   /** Tell the document an element has the focus before its widget or its
    *  stop is there to take it — a control just put in, an element a modal
    *  dialog gave back to as it closed — as a script's `focus()` tells it
@@ -1845,6 +1845,8 @@ type ScrollPane = Node & {
   contentHeight: number;
   /** Scroll it, in logical pixels. */
   scrollTo(to: { x?: number; y?: number }): void;
+  /** Bring a node in it into view at its next pass: the last one asked. */
+  scrollIntoView(node: Node): void;
 };
 
 /** The pane's offsets where a pass left them, and `abs` where that pass
@@ -7520,6 +7522,20 @@ export class HtmlViewNode extends Node {
     return null;
   }
 
+  /**
+   * Leave the pane where it is, though core has just focused something in
+   * it, which it brings into view at the next pass: the page's `focus()`
+   * scrolled to the element already, or was asked not to
+   * (`preventScroll`), and may have scrolled on since. The element's box
+   * can come a render or two after it, and core's scroll then took the page
+   * back. Core keeps the last node it was asked for, and one outside the
+   * pane is nothing to bring into view in it.
+   */
+  keepPaneScroll(): void {
+    const pane = this._pane();
+    if (pane?.parent) pane.scrollIntoView(pane.parent);
+  }
+
   /** The pane's offsets and `abs` as the last pass left them, noted where
    *  core says a pass is over (`_notePlaced`); null before the first. */
   private _placedAt: PlacedAt | null = null;
@@ -12615,6 +12631,10 @@ export class HtmlViewNode extends Node {
   oweScrollReach(x: number): void {
     const pane = this._pane() as
       (ScrollPane & { contentWidth?: number }) | null;
+    // one held till now is where the viewport's bar was drawn, and a pane
+    // that never went there has nothing to scroll back from: the bar is
+    // drawn again where the pane is
+    if (this.heldScrollX() !== null) this.invalidate(false, this, 'scroll');
     this._heldScrollX = null;
     if (!pane) return;
     // a scroll across before the first layout that finds how wide the
