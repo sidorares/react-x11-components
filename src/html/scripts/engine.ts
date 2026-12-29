@@ -312,6 +312,9 @@ export interface EngineOptions {
    *  animations' clock stands still for. */
   entered?(): void;
   left?(): void;
+  /** The runtime told of a promise of the page's that nothing caught, the
+   *  `count`th: the page hears of it in a task from here. */
+  rejected?(count: number): void;
   /** While frozen, more is waiting than a document kept to be shown again
    *  should hold (`HELD_MAX`): told once, for the host to let it go. */
   overflow?(): void;
@@ -3114,6 +3117,7 @@ export class ScriptEngine {
       ++this._rejectionCount,
     ];
     this._rejections.push(told);
+    this._options.rejected?.(told[2]);
     setTimeout(() => {
       const at = this._rejections.indexOf(told);
       if (at < 0) return;

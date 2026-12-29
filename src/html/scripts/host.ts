@@ -5406,8 +5406,9 @@ const LONGEST_WAIT = 2 ** 31 - 1;
  *  alone, as the rest of an animation frame does (`_runUrgent`). */
 type Urgency = boolean | 'page';
 interface DueTask {
-  /** The rejections told before it runs: as many as the page's engine knew
-   *  of as it was armed, or, where it has a wait, all there are. */
+  /** How many rejections are told before it runs: those the page's engine
+   *  knew of as it was armed, and those of the same turn it hears of once
+   *  the turn has ended (`rejected`). */
   rejections: number;
   at: number;
   fire: () => void;
@@ -9705,13 +9706,6 @@ export class DomHost {
     urgent: Urgency = false,
     page = false,
   ): void {
-    // The runtime says that a promise rejected only once all that is running
-    // has ended, and the report waits on its clock from there: held up past
-    // this wait by a layout, a timer the page set in the script that rejected
-    // the promise came first, though a browser queues the report as the
-    // script ends. So one that waits at all runs after what is yet to be told
-    // when it comes, and one of no wait after what was known as it was armed
-    const rejections = ms > 1 ? Infinity : (this.entries?.rejections?.() ?? 0);
     if (this._paused) {
       // armed while frozen, by a task under way as the document went
       this._paused.set(id, ms);
@@ -9719,20 +9713,22 @@ export class DomHost {
         at: 0,
         fire,
         seq: ++this._dueSeq,
-        rejections,
+        rejections: this.entries?.rejections?.() ?? 0,
         urgent,
         page,
       });
       return;
     }
-    this._due.set(id, {
+    const due: DueTask = {
       at: timerClock.now() + ms,
       fire,
       seq: ++this._dueSeq,
-      rejections,
+      rejections: this.entries?.rejections?.() ?? 0,
       urgent,
       page,
-    });
+    };
+    this._due.set(id, due);
+    if (ms > 1) this._armedNow.push(due);
     this._armClock(id, ms);
   }
 
@@ -9758,6 +9754,34 @@ export class DomHost {
   /** The order timers were armed in, which breaks a tie in when they are
    *  due. */
   private _dueSeq = 0;
+  /** The timers with a wait that the page's task under way armed, and those
+   *  of the turn's tasks that were not due as their task ended. */
+  private _armedNow: DueTask[] = [];
+  private _armedThisTurn: DueTask[] = [];
+
+  /** The page's task ended (`ScriptEngine`'s outermost entry): a timer it
+   *  armed that is due by now is queued ahead of what the end queues, a
+   *  rejection's report among it, and any other after. */
+  taskEnded(): void {
+    if (!this._armedNow.length) return;
+    const now = timerClock.now();
+    for (const due of this._armedNow) {
+      if (due.at > now) this._armedThisTurn.push(due);
+    }
+    this._armedNow = [];
+  }
+
+  /**
+   * The page's engine heard of its `count`th rejection. The runtime says so
+   * only once all that is running has ended, and the report waits on its
+   * clock from there, where a browser queues it as the script ends: a first
+   * layout longer than a timer the script set held it back, and the timer
+   * ran first. So a timer of the same turn that was not due as its script
+   * ended runs after it.
+   */
+  rejected(count: number): void {
+    for (const due of this._armedThisTurn) due.rejections = count;
+  }
 
   /**
    * A timer's time came: it and every other timer due by then run, in the
@@ -9770,6 +9794,8 @@ export class DomHost {
   private _runDue(id: number): void {
     const own = this._due.get(id);
     if (!own) return;
+    // another turn: what is reported from here on rejected in it
+    if (this._armedThisTurn.length) this._armedThisTurn = [];
     if (this._pictureTasks) {
       this._pictureTasks.push(id);
       return;

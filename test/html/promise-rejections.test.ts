@@ -294,3 +294,35 @@ test('a rejection is told before a timer of the same script, where work after th
   }
   assert.deepEqual(logs, ['stall', 'heard 1']);
 });
+
+test('a timer due before its own script ended runs ahead of the script’s rejections, which a task queued in it may handle', async () => {
+  // WPT's promise-rejection-events: a 10ms timer an early test set came due
+  // while the file still ran, and what a later one rejected was told with it,
+  // ahead of the task that handled the promise
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><body><script>' +
+        'window.onunhandledrejection = function () { console.log("unhandled"); };' +
+        'setTimeout(function () { console.log("timer"); }, 8);' +
+        'var p = Promise.reject(new Error("e"));' +
+        'for (var until = performance.now() + 20; performance.now() < until;);' +
+        'setTimeout(function () { p.catch(function () {}); console.log("caught"); }, 0);' +
+        'setTimeout(function () { console.log("done"); }, 60);' +
+        '</script>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.includes('done') && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(logs, ['timer', 'caught', 'done']);
+});
