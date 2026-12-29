@@ -30,6 +30,7 @@ import type {
   ResourceResult,
 } from '../../src/html/index.js';
 import { animationClock } from '../../src/html/animation-clock.js';
+import { resizeClock } from '../../src/html/node.js';
 import { boxLayoutsMade } from '../../src/html/layout/block.js';
 import { boxesMade } from '../../src/html/layout/boxes.js';
 import { holdClock } from '../held-clock.js';
@@ -440,15 +441,18 @@ metric('work budget: the list scrolled by a row', async (t) => {
 });
 
 metric('work budget: a window a few pixels narrower', async (t) => {
+  // the whole layout a narrower window owes waits for the width to rest: held,
+  // or a slow machine runs it in the middle of the step's count
+  const clock = holdClock(t, resizeClock);
   const { el, result, resize } = await renderScrolled(
     listPage(ROWS, ALL),
     600,
     420,
   );
   await act();
-  const work = await workOf(el, result.app, () => resize(600, 412));
+  const step = await workOf(el, result.app, () => resize(600, 412));
   // no style and no box is made again, and only what can be seen is laid out
-  within(t, work, {
+  within(t, step, {
     laid: 300,
     ink: 400,
     layers: 90,
@@ -457,6 +461,18 @@ metric('work budget: a window a few pixels narrower', async (t) => {
     area: 520000,
     pixmaps: 4,
     uploads: 4,
+  });
+  const rest = await workOf(el, result.app, () => clock.finish());
+  // and once it rests the document is laid out whole, once
+  within({ name: `${t.name}, at rest` }, rest, {
+    laid: 900,
+    ink: 1100,
+    layers: 230,
+    texts: 160,
+    paints: 1,
+    area: 260000,
+    pixmaps: 3,
+    uploads: 3,
   });
 });
 
