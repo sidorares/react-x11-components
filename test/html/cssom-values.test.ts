@@ -1184,6 +1184,37 @@ test('a selectorText takes a namespace prefix its sheet declares, and none it do
   ]);
 });
 
+test('a selectorText of a pseudo-element alone is a selector, by itself, in a list and after a combinator', async () => {
+  // WPT's css/cssom/CSSStyleRule-set-selectorText
+  const out = await inPage(
+    '<style id="s">.a { color: red } .p { & .n { color: red } }</style>',
+    `var rules = document.getElementById('s').sheet.cssRules, r = [];
+     ['::after', ':first-line', '.a, ::before', 'p > ::marker', '.a::after', '::gibberish', '::after,', ''].forEach(function (given) {
+       rules[0].selectorText = '.a';
+       rules[0].selectorText = given;
+       r.push(rules[0].selectorText);
+     });
+     var nested = rules[1].cssRules[0];
+     nested.selectorText = '&::after';
+     r.push(nested.selectorText);
+     nested.selectorText = '& > ::before';
+     r.push(nested.selectorText);
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    '::after',
+    '::first-line',
+    '.a, ::before',
+    'p > ::marker',
+    '.a::after',
+    '.a',
+    '.a',
+    '.a',
+    '&::after',
+    '& > ::before',
+  ]);
+});
+
 test("a rule's selectorText set keeps the rules nested in it, which go on relative to the new selector", async () => {
   // WPT's css-nesting/set-selector-text and invalidation-004: the rule was
   // written back with its own declarations alone

@@ -22031,10 +22031,12 @@ export function installDom(
         configurable: true,
       });
     }
-    // a signal is nobody's own: what the realm's `AbortController` makes is
-    // an `AbortSignal` of any of its windows
+    // a signal and a node are nobody's own: what the realm's
+    // `AbortController`, its parser and `createTextNode()` make is an
+    // `AbortSignal`, a `Text` or a `Comment` of any of its windows, as an
+    // element is of their one `Element`
     OfWindow.prototype =
-      name === 'AbortSignal'
+      name === 'AbortSignal' || Ctor.prototype instanceof Node
         ? Ctor.prototype
         : Object.create(Ctor.prototype, {
             constructor: {
@@ -34090,6 +34092,13 @@ export function installDom(
    *  not take and a rule does. */
   const RULE_PSEUDO_ELEMENTS =
     /::(?:before|after|marker|placeholder|selection|first-line|first-letter|backdrop|file-selector-button|target-text|spelling-error|grammar-error|details-content|checkmark|picker-icon|column|scroll-marker|scroll-marker-group|cue|view-transition(?:-(?:group|image-pair|old|new|group-children))?(?:\([^()]*\))?|(?:part|slotted|highlight|picker|scroll-button|cue)\([^()]*\))|:(?:before|after|first-line|first-letter)\b/gi;
+  /** `list` for a query to judge: its pseudo-elements taken out, which a
+   *  query matches nothing by, and `*` where one was all its compound held,
+   *  since no selector is empty. */
+  const withoutPseudoElements = (list: string): string =>
+    list.replace(RULE_PSEUDO_ELEMENTS, (_all, at: number) =>
+      at === 0 || /[\s>+~,(]/.test(list[at - 1]) ? '*' : '',
+    );
   /** A string or an escape, which holds no prefix, or a namespace prefix and
    *  its bar where a type or an attribute may start: what came before it,
    *  and the prefix. */
@@ -34308,7 +34317,7 @@ export function installDom(
     try {
       document
         .createDocumentFragment()
-        .querySelector(list.replace(RULE_PSEUDO_ELEMENTS, ''));
+        .querySelector(withoutPseudoElements(list));
       return true;
     } catch {
       return false;
@@ -34417,7 +34426,7 @@ export function installDom(
         try {
           document
             .createDocumentFragment()
-            .querySelector(plain.replace(RULE_PSEUDO_ELEMENTS, ''));
+            .querySelector(withoutPseudoElements(plain));
         } catch {
           return;
         }
