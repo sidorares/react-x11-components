@@ -280,6 +280,13 @@ export type {
   HtmlGeolocation,
   HtmlGeolocationCoordinates,
 } from './devices.js';
+export type {
+  HtmlPayments,
+  HtmlPaymentAnswer,
+  HtmlPaymentApp,
+  HtmlPaymentPicture,
+  HtmlPaymentTransaction,
+} from './payments.js';
 // a software authenticator a host attaches through `devices.authenticators`
 export { VirtualAuthenticator } from './webauthn.js';
 export type {
@@ -880,7 +887,8 @@ export interface HtmlProps {
    * A scroll container in the document scrolled — under the wheel, or by
    * the handle's `scrollElementTo` — told once it is drawn where it went:
    * what a page hears as the element's `scroll`. See [Scroll
-   * containers](docs/components/html.md#scroll-containers).
+   * containers](docs/components/html.md#scroll-containers). A
+   * `<textarea>`'s text scrolled in its widget is told the same way.
    */
   onElementScroll?: (element: Element) => void;
   /**
@@ -1795,6 +1803,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onControlChange,
     onSubmit,
     onPickFiles: props.onPickFiles,
+    onElementScroll: props.onElementScroll,
     onDomEvent,
     sandbox,
     topLayer,

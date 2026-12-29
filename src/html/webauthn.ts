@@ -448,6 +448,24 @@ async function signWith(key: HeldKey, data: Uint8Array): Promise<Uint8Array> {
   return key.algorithm === -7 ? derSignature(raw) : raw;
 }
 
+/** A key that is no credential's, which signs as an ES256 one does: a
+ *  payment's browser bound key (`payments.ts`). */
+export interface SigningKey {
+  /** Its COSE public key. */
+  cose: Uint8Array;
+  sign(data: Uint8Array): Promise<Uint8Array>;
+}
+
+export async function makeSigningKey(): Promise<SigningKey> {
+  const pair = await runtimeCrypto().subtle.generateKey(
+    KEY_ALGORITHMS[-7].gen,
+    true,
+    ['sign', 'verify'],
+  );
+  const key = await holdKey(-7, pair.privateKey);
+  return { cose: key.cose, sign: (data) => signWith(key, data) };
+}
+
 async function hmacSha256(
   key: Uint8Array,
   data: Uint8Array,

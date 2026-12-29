@@ -351,6 +351,11 @@ export const DRIVER = `(function () {
   internal.set_credential_properties = function (id, credentialId, props) {
     return post('webauthn', { op: 'setCredentialProperties', authenticator: id, credentialId: credentialId, properties: props || {} }).then(function () {});
   };
+  // Secure Payment Confirmation's transaction mode (SPC, 9.1): the runner's
+  // \`devices.payments\`
+  internal.set_spc_transaction_mode = function (mode) {
+    return post('spc', { mode: String(mode) }).then(function () {});
+  };
   // Compute Pressure's virtual pressure sources (Compute Pressure, 8): the
   // runner's \`devices.pressure\`
   internal.create_virtual_pressure_source = function (source, options) {

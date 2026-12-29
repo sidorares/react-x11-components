@@ -40,7 +40,11 @@ import {
   rotate4,
   translate4,
 } from '../../src/html/css/transform3d.js';
-import { NO_MASK, animatedFields } from '../../src/html/css/style.js';
+import {
+  NO_MASK,
+  NOUGHT_PERCENT,
+  animatedFields,
+} from '../../src/html/css/style.js';
 import type {
   ClipPath,
   ComputedStyle,
@@ -7730,5 +7734,31 @@ test('a min() or a max() with a percentage in it runs as the weighted sum of the
   assert.strictEqual(
     resolve(interpolateField('width', from, to, 0) as never, 200),
     50,
+  );
+});
+
+test('a length run to a percentage of nought is a sum of both all the way', () => {
+  // WPT's text-underline-offset-interpolation: `calc(0% + 16px)` at the start
+  for (const field of [
+    'textUnderlineOffsetPct',
+    'textDecorationThicknessPct',
+    'letterSpacingPct',
+    'wordSpacingPct',
+  ] as const) {
+    for (const q of [0, 0.3, 0.6, 1, 1.5]) {
+      assert.equal(
+        interpolateField(field, 0, NOUGHT_PERCENT, q),
+        NOUGHT_PERCENT,
+      );
+      assert.equal(interpolateField(field, 0, 0, q), 0);
+    }
+    assert.equal(interpolateField(field, 0, 0.5, 0), NOUGHT_PERCENT);
+    assert.equal(interpolateField(field, 0, 0.5, 0.5), 0.25);
+  }
+  // `from-font` is no percentage, and is itself at its end
+  assert.equal(interpolateField('textDecorationThicknessPct', -1, 0.5, 0), -1);
+  assert.equal(
+    interpolateField('textDecorationThicknessPct', -1, 0.5, 0.5),
+    undefined,
   );
 });
