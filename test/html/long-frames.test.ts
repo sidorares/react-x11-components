@@ -7,6 +7,7 @@ import { cleanup } from 'react-x11/test';
 
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { HtmlViewNode } from '../../src/html/node.js';
 import { DomHost } from '../../src/html/scripts/host.js';
 import { LongFrames } from '../../src/html/scripts/long-frames.js';
 import type { LongFrame } from '../../src/html/scripts/long-frames.js';
@@ -132,4 +133,71 @@ test('a page that observes none has nothing noted', async () => {
   }
   assert.ok(seen.length > 0);
   assert.deepEqual([calls, seen.every((f) => f === null)], [0, true]);
+});
+
+test("a page's callbacks, their order and its transitions are the same observed and not, and naming a callback runs none of its code", async () => {
+  const run = async (observe: string): Promise<string> => {
+    const page = await scriptedPage(
+      `<style>#t { transition: opacity 50ms; opacity: 1 } #t.on { opacity: 0 }</style>
+       <div id=t>x</div><div id=r style="width:10px">y</div><script>${BUSY} ${observe}
+       var log = [], frames = 0;
+       function say(w) { return function () { log.push(w); Promise.resolve().then(function () { log.push(w + '-micro'); }); }; }
+       ['transitionrun', 'transitionstart', 'transitionend'].forEach(function (e) { t.addEventListener(e, say(e)); });
+       function Target() {} ; var made = Reflect.construct(EventTarget, [], Target);
+       Target.prototype = Object.create(EventTarget.prototype); Object.setPrototypeOf(made, Target.prototype);
+       Object.defineProperty(Target.prototype, Symbol.toStringTag, { get: function () { log.push('tag read'); return 'X'; } });
+       made.addEventListener('go', say('go'));
+       var trapped = new Proxy(say('proxy'), { getOwnPropertyDescriptor: function (f, k) { log.push('trap'); return Reflect.getOwnPropertyDescriptor(f, k); }, get: function (f, k) { log.push('get'); return f[k]; } });
+       var ready = false;
+       new ResizeObserver(function () { if (!ready) return; say('resize')(); t.className = ''; }).observe(r);
+       new IntersectionObserver(say('intersection')).observe(r);
+       setTimeout(function () {
+         ready = true; log.length = 0;
+         setTimeout(trapped, 0); made.dispatchEvent(new Event('go'));
+         requestAnimationFrame(function () { say('raf')(); busy(60); t.className = 'on'; r.style.width = '20px';
+           requestAnimationFrame(function () { say('raf2')(); setTimeout(function () { t.className = 'on'; }, 30); setTimeout(function () { console.log('out ' + log.join(' ')); }, 400); }); });
+       }, 150);</script>`,
+    );
+    const out = await page.until('out ');
+    page.result.unmount();
+    return out;
+  };
+  const alone = await run('');
+  assert.match(alone, /raf resize raf-micro .*transitionend/);
+  assert.equal(
+    await run(
+      "new PerformanceObserver(function () {}).observe({ type: 'long-animation-frame' });",
+    ),
+    alone,
+  );
+});
+
+test('an observed update asks the view for no layout an unobserved one does not', async () => {
+  const run = async (observe: string): Promise<number> => {
+    let updates = 0;
+    const real = HtmlViewNode.prototype.elementRect;
+    HtmlViewNode.prototype.elementRect = function (...args) {
+      updates += 1;
+      return real.apply(this, args);
+    };
+    try {
+      const page = await scriptedPage(
+        `<div id=t>x</div><script>${observe}
+         setTimeout(function () { var n = 0; requestAnimationFrame(function go() {
+           t.style.width = 10 + n + 'px'; if (++n < 10) requestAnimationFrame(go); else setTimeout(function () { console.log('out'); }, 50); }); }, 100);</script>`,
+      );
+      await page.until('out');
+      page.result.unmount();
+    } finally {
+      HtmlViewNode.prototype.elementRect = real;
+    }
+    return updates;
+  };
+  const alone = await run('');
+  assert.equal(
+    await run(
+      "new PerformanceObserver(function () {}).observe({ type: 'long-animation-frame' });",
+    ),
+    alone,
+  );
 });

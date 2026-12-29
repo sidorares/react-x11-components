@@ -17672,13 +17672,6 @@ export class DomHost {
         else this.longFrames?.at(what, Number(b));
         // each view times its own work, and one may be new
         if (what === 'render') this.timeWork();
-        // the update's style and layout, done where a browser does them: the
-        // view's paint, which would do them after it, finds them done
-        if (what === 'style') {
-          this.flush();
-          const root = this.document.children.find((n) => n instanceof Element);
-          if (root) this._handle.elementRect(root as Element);
-        }
         return null;
       },
     ],
@@ -17686,17 +17679,17 @@ export class DomHost {
       'scriptRan',
       function (op, a, b, c, d) {
         if (!this.longFrames) return null;
-        const [type, invoker, start, end, fn] = JSON.parse(text(a));
+        const [start, end] = text(c).split(' ').map(Number);
         this.longFrames.note({
-          type,
-          invoker,
+          type: text(a),
+          invoker: text(b),
           start,
           end,
           execution: start,
           url: '',
           // a function says nothing of the script it came from, so where one
           // of another origin's with no CORS has run, no name is told
-          fn: this.entries?.ranMuted?.() ? '' : fn,
+          fn: this.entries?.ranMuted?.() ? '' : text(d),
         });
         return null;
       },

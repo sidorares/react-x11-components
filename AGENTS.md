@@ -6805,6 +6805,10 @@ ends with its update, or with a task that asked for none.
 **Anything new that calls a function of the page's from a task goes between
 `noteFrom` and `noteScript`**, or its time is told as a promise's reactions.
 Unobserved, each of these is a look at one flag, and has to stay so.
+**And an observer changes nothing a page can see**: no note lays anything
+out, or runs a getter or a proxy's trap of the page's to name a callback.
+A layout made in the update for its times styled the document ahead of the
+resize observers, where a style they undo starts a transition.
 A callback's file and position are not told, since the runtime says neither of
 a function, and no function is named once another origin's script has run with
 no CORS, which any of them may be from (`ranMuted`).

@@ -8768,6 +8768,9 @@ export function installDom(
    */
   let noting = false;
   const noteFrom = (): number => (noting ? now() : -1);
+  const functionSource = Function.prototype.toString;
+  const ownDescriptor = Object.getOwnPropertyDescriptor;
+  const prototypeOf = Object.getPrototypeOf;
   const noteScript = (
     from: number,
     invoker: string,
@@ -8777,11 +8780,16 @@ export function installDom(
     const end = now();
     let name = '';
     if (typeof fn === 'function') {
-      // its own, and none a getter of the page's makes up
-      const own = Object.getOwnPropertyDescriptor(fn, 'name')?.value;
-      if (typeof own === 'string') name = own.replace(/^(bound )+/, '');
+      // nothing of the page's runs for it: its own `name` and no getter's,
+      // and none of what reads as native, which a proxy does and so may
+      // answer for itself, and a bound function too
+      const source = reflectApply(functionSource, fn, []);
+      if (source.slice(-17) !== '{ [native code] }') {
+        const own = ownDescriptor(fn, 'name')?.value;
+        if (typeof own === 'string') name = own;
+      }
     }
-    call('scriptRan', JSON.stringify([type, invoker, from, end, name]));
+    call('scriptRan', type, invoker, `${from} ${end}`, name);
   };
   /** An event listener's invoker: its target, by its id or its source where
    *  it is an element, and the event. */
@@ -8792,10 +8800,15 @@ export function installDom(
       const id = call('attr', target._id, 'id');
       const src = id ? null : call('attr', target._id, 'src');
       name =
-        String(target.nodeName) + (id ? `#${id}` : src ? `[src="${src}"]` : '');
+        String(target._name) + (id ? `#${id}` : src ? `[src="${src}"]` : '');
     } else {
-      const tag = Object.prototype.toString.call(target).slice(8, -1);
-      if (tag !== 'Object') name = tag;
+      // the interface's, off the prototype it is written on
+      for (let at = target; at; at = prototypeOf(at)) {
+        const tag = ownDescriptor(at, Symbol.toStringTag);
+        if (!tag) continue;
+        if (typeof tag.value === 'string') name = tag.value;
+        break;
+      }
     }
     return `${name}.on${type}`;
   };

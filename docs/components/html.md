@@ -373,7 +373,8 @@ when:
     layout it forced.
     A script file has its URL; a callback has its function's name and no
     `sourceURL`, since the runtime does not say where a function is from.
-    The time the window takes to paint after the update is not in it.
+    What the window does after the update, its paint and any style and layout
+    nothing asked for before then, is not in it.
   - **`performance.measureUserAgentSpecificMemory()` is there only where the host
     measures** (`scripts.measureMemory`), for a cross-origin isolated page.
     It answers one sum with no attribution.
