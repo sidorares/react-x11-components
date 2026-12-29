@@ -548,7 +548,11 @@ import {
 import type { Hop } from './fetch-hops.js';
 import { integrityViolation } from './integrity-policy.js';
 import type { IntegrityPolicy } from './integrity-policy.js';
-import { integrityMatches } from './integrity.js';
+import {
+  integrityMatches,
+  unencodedDigestHolds,
+  unencodedDigests,
+} from './integrity.js';
 import { readDataUrl } from '../network.js';
 import {
   SB_AUTOMATIC,
@@ -621,7 +625,13 @@ import {
 } from './csp-host.js';
 import { FrameStylePolicies } from './frame-styles.js';
 import type { CspViolation, CspWhere } from './csp-host.js';
-import { directiveFor, evalMatches, reportedUrl, upgradedUrl } from '../csp.js';
+import {
+  directiveFor,
+  evalMatches,
+  policyHeader,
+  reportedUrl,
+  upgradedUrl,
+} from '../csp.js';
 import type { CspPolicy } from '../csp.js';
 import { PageWorklets } from './worklet-host.js';
 import type { CookieListItem, HtmlDocumentCookies } from '../cookies.js';
@@ -1123,6 +1133,9 @@ export interface FetchResponse {
   /** What an embedder policy asks of an opaque one, which a service worker
    *  answered with or a cache kept: the host's alone, told to no realm. */
   corp?: OpaqueCorp;
+  /** What its `Unencoded-Digest` says its body is, where the header itself
+   *  is none a page may read: the host's alone, told to no realm. */
+  digests?: Map<string, string>;
   /** Where the network answered it from, where that is a cache, a 304's
    *  answer to one it asked about among them: what a page's resource timing
    *  entry says. */
@@ -2995,16 +3008,23 @@ function release(response: FetchResponse): void {
  * chunk at a time comes whole, as it has to be read before a page sees it.
  */
 async function checkedIntegrity(
-  request: { integrity?: string },
+  request: { integrity?: string; method?: string },
   value: FetchResponse,
 ): Promise<FetchResponse> {
   const metadata = (request.integrity ?? '').trim();
+  const opaque = value.type === 'opaque' || value.type === 'opaqueredirect';
+  // and what the response itself says its body is, where a page may know
+  // and there is one: a HEAD's has none to hold
+  const digests =
+    opaque || request.method === 'HEAD'
+      ? null
+      : (value.digests ?? unencodedDigests(value.headers));
   // empty, or naming no hash this knows (which holds of anything, eligible
   // or not): nothing to hold it to
-  if (!metadata || integrityMatches(metadata, new Uint8Array(0), false)) {
-    return value;
-  }
-  if (value.type === 'opaque' || value.type === 'opaqueredirect') {
+  const named =
+    !!metadata && !integrityMatches(metadata, new Uint8Array(0), false);
+  if (!named && !digests) return value;
+  if (opaque) {
     release(value);
     throw new TypeError('Failed to fetch: integrity on an opaque response.');
   }
@@ -3023,12 +3043,15 @@ async function checkedIntegrity(
       at += part.length;
     }
   }
-  if (!integrityMatches(metadata, bytes, true)) {
+  if (
+    (named && !integrityMatches(metadata, bytes, true)) ||
+    (digests && !unencodedDigestHolds(digests, bytes))
+  ) {
     throw new TypeError(
       'Failed to fetch: the body is not what its integrity says.',
     );
   }
-  const { chunks: _chunks, ...rest } = value;
+  const { chunks: _chunks, digests: _digests, ...rest } = value;
   return { ...rest, body: '', bytes };
 }
 
@@ -6801,6 +6824,7 @@ export class DomHost {
     tell: (v, target) =>
       this._tellViolation(v, target, target && this._ownerOf(target)),
     send: (url, body, type) => this._sendReport(url, body, type),
+    observe: (type, url, body) => this._observeReport(type, url, body),
     endpoint: (group) => endpointUrl(this.reportEndpoints.get(group), this.url),
     // at once, so that the line after the one that put a `<meta>` in is held
     // to it (HTML 4.2.5.3, run as it is inserted): every entry has read its
@@ -7066,7 +7090,7 @@ export class DomHost {
     /** A link's own (`linkReferrerPolicy`). */
     policy: ReferrerPolicy = '',
   ): void {
-    if (this.sandbox & SB_POPUPS) return;
+    if (this.sandbox & SB_POPUPS || !this.mayConnect(url)) return;
     const name = /^_blank$/i.test(target) ? '' : target;
     if (this.popupSandbox) {
       const features = { popup: false, noreferrer };
@@ -7164,6 +7188,7 @@ export class DomHost {
     if (!/^(|_self)$/i.test(linkTarget(link, this.document))) return false;
     const url = this._resolve(href.trim(), link, true);
     if (!url || /^javascript:/i.test(url)) return false;
+    if (!this.mayConnect(url)) return true;
     const source = this.navigationSource(url);
     this._seams.navigate(url, 'here', null, undefined, {
       ...source,
@@ -7538,6 +7563,10 @@ export class DomHost {
     if (!prefetch) return;
     for (const [url, { tags, rule, policy }] of wanted) {
       if (this._prefetches.has(url) || this._notPrefetched.has(url)) continue;
+      if (!this.mayConnect(url)) {
+        this._notPrefetched.add(url);
+        continue;
+      }
       const answer = this._prefetchOf(url, rule, policy, tags, prefetch);
       if (typeof answer === 'number') this._prefetches.set(url, answer);
       else this._notPrefetched.add(url);
@@ -7738,7 +7767,8 @@ export class DomHost {
    *  policies' to allow (`worker-src`, CSP 3, 6.1.2, and Service Workers'
    *  "Update", which fetches it with this document's policy container): a
    *  registration refused is a `SecurityError`, and the violation is told at
-   *  the document as any is. Held here, past what the realm checks, whose
+   *  the document as any is; by a `Connection-Allowlist`, the failed fetch it
+   *  is, a `TypeError`. Held here, past what the realm checks, whose
    *  answer is a page's to change. */
   private _swRefused(client: ServiceClient, said: string): boolean {
     let m: { op?: string; n?: number; script?: string };
@@ -7756,7 +7786,7 @@ export class DomHost {
       JSON.stringify({
         a: m.n,
         error: {
-          name: 'SecurityError',
+          name: this.csp.outsideList(m.script) ? 'TypeError' : 'SecurityError',
           message: `Failed to register a ServiceWorker: the script ('${m.script}') violates the document's Content Security Policy.`,
         },
       }),
@@ -14313,12 +14343,7 @@ export class DomHost {
           // connects to it later
           referrerPolicy: this.documentReferrerPolicy(),
           referrer: this._referrerSource(undefined),
-          csp: this.csp.policies.map((p): [string, string] => [
-            p.disposition === 'enforce'
-              ? 'content-security-policy'
-              : 'content-security-policy-report-only',
-            p.text,
-          ]),
+          csp: this.csp.policies.map(policyHeader),
           ...(this.csp.upgrades && { upgrades: true }),
           ...(this.prohibitsMixedContent() && { mixed: true }),
           embedder: this.embedderPolicy,
@@ -18991,6 +19016,10 @@ export class DomHost {
           by && by !== this && !by._disposed && !this._ownCodeRuns(by)
             ? by
             : this;
+        if (!(this.navigatedBy ?? this).mayConnect(text(a))) {
+          this.navigatedBy = this;
+          return null;
+        }
         try {
           this._seams.navigate(
             text(a),
@@ -19840,6 +19869,7 @@ export class DomHost {
       'open',
       function (op, a, b, c, d) {
         const to = navigableFor(this.document, text(b));
+        if (to !== 'tab' && !this.mayConnect(text(a))) return null;
         if (to === 'here') {
           this._seams.navigate(
             text(a),
@@ -25900,13 +25930,7 @@ export class DomHost {
     // names a group to send it to (HTML 7.1.4; Reporting 1, "generate and
     // queue a report")
     if (own) {
-      const told = ['coep', reportedUrl(docUrl), JSON.stringify(body)] as const;
-      const tell = () => {
-        if (!this._disposed) this.entries?.call('__queueReport', [...told]);
-      };
-      // never inside the page's own op, whose input it would take
-      if (this.entries?.running) void Promise.resolve().then(tell);
-      else tell();
+      this._observeReport('coep', reportedUrl(docUrl), JSON.stringify(body));
     }
     const endpoint =
       group === null ? null : endpointUrl(endpoints.get(group), docUrl);
@@ -29529,6 +29553,10 @@ export class DomHost {
     if (!this._peersMade) {
       this._peersMade = new PagePeers({
         webRTC: () => this._seams.webRTC,
+        allowed: () => {
+          this.cspScan();
+          return this.csp.peers();
+        },
         origin: () => this._origin(),
         sources: () => this._sources(),
         tell: (name, input) => {
@@ -29768,6 +29796,27 @@ export class DomHost {
 
   /** A report posted, as the browser's own request: credentialed for the
    *  document's own origin alone, and held to no policy (CSP 3, 5.3). */
+  /** A report handed to the document's own observers, never inside the
+   *  page's own op, whose input it would take. */
+  private _observeReport(type: string, url: string, body: string): void {
+    const tell = () => {
+      if (!this._disposed)
+        this.entries?.call('__queueReport', [type, url, body]);
+    };
+    if (this.entries?.running) void Promise.resolve().then(tell);
+    else tell();
+  }
+
+  /** Whether this document's `Connection-Allowlist`s let it be sent, or send
+   *  a window, to a URL: any but one of its own fragments. */
+  mayConnect(url: string): boolean {
+    return (
+      !this.csp.policies.some((p) => p.allowlist) ||
+      (url.includes('#') && url.split('#')[0] === this.url.split('#')[0]) ||
+      this.csp.connects(url)
+    );
+  }
+
   /** A report sent for this document (`_sendReport`), as its window's
    *  coming reported a group switch (`WindowSlot.arrives`). */
   sendReport(url: string, body: string, type: string): void {
@@ -34561,8 +34610,12 @@ export class DomHost {
         headerOf(response.headers, 'access-control-expose-headers'),
       ) ?? new Set<string>();
     const all = exposed.has('*') && !include;
+    // read before what the page may not see goes: its body is held to it
+    // all the same (`checkedIntegrity`)
+    const digests = unencodedDigests(response.headers);
     return {
       ...response,
+      ...(digests && { digests }),
       headers: readable(response.headers).filter(
         ([k]) =>
           all ||

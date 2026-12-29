@@ -16,6 +16,8 @@
 // standard asks a site to expect of one. `clients.matchAll()` lists the
 // clients of the process. Another process's change to a registration is read
 // as the next request asks about the scope (`_sync`).
+import { connectionAllowed } from '../connection-allowlist.js';
+import { policiesOfHeaders } from '../csp.js';
 import {
   determineReferrer,
   referrerPolicyOf,
@@ -200,6 +202,8 @@ export interface ServiceClientSeams {
    *  under the job's client (Service Workers 1, "Update", its fetch of a
    *  module worker script graph), each request a `serviceworker`'s. */
   workerAllowed?(url: string): boolean;
+  /** Whether its `Connection-Allowlist`s let it be sent to `url`. */
+  mayConnect?(url: string): boolean;
   /** Whether another origin's `no-cors` response is kept from it
    *  (`DomHost.corpRefuses`). */
   corpRefuses?(corp: OpaqueCorp, destination: string, asked: string): boolean;
@@ -3014,6 +3018,24 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           });
           return;
         }
+        // held to the worker's `Connection-Allowlist` and to the client's
+        if (
+          policiesOfHeaders(version.csp, originOf(version.url)).some(
+            (p) =>
+              p.allowlist &&
+              p.disposition === 'enforce' &&
+              !connectionAllowed(p.allowlist, to),
+          ) ||
+          client.seams.mayConnect?.(to) === false
+        ) {
+          answer({
+            error: {
+              name: 'TypeError',
+              message: `The navigation to '${to}' is refused by a Connection-Allowlist.`,
+            },
+          });
+          return;
+        }
         const key = to.split('#')[0];
         const timer = setTimeout(() => {
           if (this._navigating.delete(key)) answer({ client: null });
@@ -3295,7 +3317,9 @@ function routerPattern(made: string): RouterPattern | null {
   return pattern;
 }
 
-/** A response's Content Security Policy headers, enforced and reported. */
+/** What a response says its worker may load and connect to: its Content
+ *  Security Policy headers and its `Connection-Allowlist`s, enforced and
+ *  reported, and where they report to. */
 function cspHeadersOf(
   headers: Iterable<readonly [string, string]>,
 ): [string, string][] {
@@ -3304,7 +3328,11 @@ function cspHeadersOf(
     const key = name.toLowerCase();
     if (
       key === 'content-security-policy' ||
-      key === 'content-security-policy-report-only'
+      key === 'content-security-policy-report-only' ||
+      key === 'connection-allowlist' ||
+      key === 'connection-allowlist-report-only' ||
+      key === 'reporting-endpoints' ||
+      key === 'report-to'
     ) {
       out.push([key, value]);
     }

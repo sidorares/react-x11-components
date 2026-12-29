@@ -1590,7 +1590,9 @@ export class PageWorkers implements PageWorkersLike {
             url: response.url || url,
             policy: referrerPolicyOfHeaders(response.headers),
             csp: response.headers.filter(([k]) =>
-              /^content-security-policy(-report-only)?$/i.test(k),
+              /^(content-security-policy|connection-allowlist)(-report-only)?$/i.test(
+                k,
+              ),
             ),
             // and its embedder policy, a worker's own (HTML 7.1.4)
             embedder: embedderPolicyOf(

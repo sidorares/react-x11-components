@@ -24,7 +24,13 @@ interface CameFrom {
 
 /** A script's source as a host hands it over (`HtmlScripts.load`), with what
  *  it knows of where it came from (`ScriptOrigin`). */
-export type LoadedScript = string | ({ text: string } & CameFrom);
+export type LoadedScript =
+  | string
+  | ({
+      text: string;
+      /** Its body as it came, which its own digest is of. */
+      bytes?: Uint8Array;
+    } & CameFrom);
 
 /** The addresses a resource came by, the one asked for first: what a host
  *  says of the way, or where it says only where it landed, that. */

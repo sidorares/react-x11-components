@@ -23,6 +23,7 @@
 // `<base>` and `<meta>` are no document's. A `<meta charset>` says nothing:
 // what a document's URLs are encoded in is the document's.
 
+import { connectionAllowed } from './connection-allowlist.js';
 import { Parser } from 'htmlparser2';
 import { followScriptData } from './script-data.js';
 import type { Handler } from 'htmlparser2';
@@ -493,7 +494,8 @@ export function speculationAllowed(
   self: string,
 ): boolean {
   const effective = effectiveDirective(request.destination);
-  for (const { directives } of policies) {
+  for (const { directives, allowlist } of policies) {
+    if (allowlist && !connectionAllowed(allowlist, request.url)) return false;
     if (
       directives.has('upgrade-insecure-requests') ||
       directives.has('block-all-mixed-content')
@@ -550,8 +552,10 @@ export function documentPolicyAsks(
 export function documentPolicies(
   document: Document,
   headers: readonly (readonly [string, string])[] | undefined,
+  /** The document's origin, which its response may let it connect to. */
+  origin: string,
 ): CspPolicyEntry[] {
-  const out = headers ? policiesOfHeaders(headers) : [];
+  const out = headers ? policiesOfHeaders(headers, origin) : [];
   const html = document.children.find(
     (n) => isElement(n) && tagOf(n) === 'html',
   );
