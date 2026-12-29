@@ -604,6 +604,7 @@ import { Feeds, feedTakes, generatesTimes } from './feeds.js';
 import type { AppendParams } from './feeds.js';
 import { STREAM_URL, serve, unserve } from './loopback.js';
 import { PageContexts } from './gl.js';
+import { PageXR } from './xr.js';
 import { PageGPU } from './gpu.js';
 import { PageSources } from './media-sources.js';
 import { PageRecorders } from './recorders.js';
@@ -10045,8 +10046,10 @@ export class DomHost {
 
   contextCleanup(): void {
     this._transportsMade?.contextCleanup();
-    // a document hidden in the cache lets its screen go (Screen Wake Lock)
+    // a document hidden in the cache lets its screen go (Screen Wake Lock),
+    // and its headset
     this._wakeLetGo();
+    this._xr.letGo();
   }
 
   /** Whether the document has a WebSocket or a peer connection open
@@ -10086,6 +10089,7 @@ export class DomHost {
     this._shown.clear();
     this._unwatchPermissions?.();
     this._unwatchDevices?.();
+    this._xr.dispose();
     for (const watch of this._sensorWatches.values()) watch.stop();
     this._sensorWatches.clear();
     for (const stop of this._pressureWatches.values()) stop();
@@ -20694,6 +20698,14 @@ export class DomHost {
         return this._sensor(text(a), b, c, d);
       },
     ],
+    // a headset (`webxr.ts`, `xr.ts`)
+    [
+      'xr',
+      function (op, a, b, c, d) {
+        if (a === 'names' && !this._secureContext()) return null;
+        return this._xr.op(text(a), Number(b), text(c), text(d));
+      },
+    ],
     // where the device is (`navigator.geolocation`)
     [
       'geolocation',
@@ -30912,6 +30924,18 @@ export class DomHost {
     }
     return null;
   }
+
+  /** The page's sessions with the host's headset. */
+  private readonly _xr = new PageXR({
+    xr: () => this._seams.devices?.xr,
+    allowed: () => this._featureAllowed('xr-spatial-tracking'),
+    activated: () => this._transientlyActive(),
+    origin: () => this._origin(),
+    layer: (context, object) => this._contexts.layer(context, object),
+    tell: (message) => {
+      if (!this._disposed) this.entries?.call('__xr', message);
+    },
+  });
 
   /** The watches the realm's platform sensors hold on the host's
    *  sensors, by the realm's number for each. */

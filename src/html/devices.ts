@@ -13,6 +13,7 @@
 // that: each member is optional, and one left out is that thing unknown.
 
 import type { HtmlPayments } from './payments.js';
+import type { HtmlXR } from './webxr.js';
 import type { VirtualAuthenticator } from './webauthn.js';
 
 /** A battery's status (Battery Status API, 4). A time that is not known is
@@ -109,6 +110,9 @@ export interface HtmlDevices {
    *  apps a method names (`payments.ts`). Absent, a page's `PaymentRequest`
    *  supports no method. Nothing here charges anyone. */
   payments?: HtmlPayments;
+  /** The headset, or what stands for one (WebXR). Absent, a page has no
+   *  `navigator.xr`. */
+  xr?: HtmlXR;
 }
 
 /** What a host is handed to hear that a page gave up. */

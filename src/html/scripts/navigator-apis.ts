@@ -101,6 +101,18 @@ export interface NavigatorApiInternals {
   /** A window's `viewport` (CSS Viewport 1), whose segments are the
    *  viewport whole while `size` answers it, and null in a frame. */
   viewport(size: () => { width: number; height: number } | null): unknown;
+  /** A headset controller's `Gamepad` (WebXR Gamepads Module, 4), and what
+   *  sets what it reads as each frame starts, or null once it is gone. */
+  gamepad(): {
+    gamepad: unknown;
+    set(
+      state: {
+        time: number;
+        buttons: { pressed: boolean; touched: boolean; value: number }[];
+        axes: number[];
+      } | null,
+    ): void;
+  };
 }
 
 export function installNavigatorApis(
@@ -1341,6 +1353,49 @@ export function installNavigatorApis(
         key: '',
       });
       return made;
+    },
+    gamepad() {
+      const gamepad = make(Gamepad);
+      const state: Any = {
+        kind: 'gamepad',
+        id: '',
+        index: -1,
+        connected: true,
+        timestamp: 0,
+        mapping: 'xr-standard',
+        axes: Object.freeze([]),
+        buttons: Object.freeze([]),
+        touches: Object.freeze([]),
+        vibrationActuator: null,
+      };
+      slots.set(gamepad, state);
+      return {
+        gamepad,
+        set(now: Any) {
+          state.connected = !!now;
+          if (!now) return;
+          state.timestamp = now.time;
+          state.axes = Object.freeze([...now.axes]);
+          // the same objects for as long as there are as many, as a page
+          // holds one to watch
+          if (state.buttons.length !== now.buttons.length) {
+            state.buttons = Object.freeze(
+              now.buttons.map(() => {
+                const button = make(GamepadButton);
+                slots.set(button, { kind: 'gamepadbutton' });
+                return button;
+              }),
+            );
+          }
+          now.buttons.forEach((b: Any, i: number) =>
+            Object.assign(slots.get(state.buttons[i]), {
+              pressed: !!b.pressed,
+              touched: !!b.touched || !!b.pressed,
+              value: Number(b.value) || 0,
+            }),
+          );
+        },
+      };
     },
     place(proto: object, worker: boolean, secure: boolean): void {
       const target = proto as Any;

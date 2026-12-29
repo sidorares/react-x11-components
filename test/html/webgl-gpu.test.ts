@@ -389,3 +389,58 @@ test('a fence is the GPU’s: unsignaled until what came before it has run, and 
   );
   context.run([['deleteSync', ['o', 1]]]);
 });
+
+test('a page’s layout of a read’s rows moves nothing of what this side reads, and nothing is written past an array', (t) => {
+  const context = contextOf(t, { alpha: true, premultipliedAlpha: true });
+  if (!context) return;
+  context.run([
+    ['clearColor', 1, 0, 0, 1],
+    ['clear', COLOR],
+  ]);
+  // in the middle of an array of our own, whose ends say what was written
+  const frame = (): void => {
+    const room = new Uint8ClampedArray(4096).fill(7);
+    context.present(room.subarray(1024, 1024 + 64));
+    const red = Array.from({ length: 64 }, (_, i) =>
+      i % 4 === 0 || i % 4 === 3 ? 255 : 0,
+    );
+    assert.deepEqual([...room.subarray(1024, 1024 + 64)], red);
+    assert.ok(room.every((v, i) => v === 7 || (i >= 1024 && i < 1088)));
+  };
+  const read = (bytes: number): number[] => [
+    ...Buffer.from(
+      context.run([
+        ['readPixels', 0, 0, 4, 4, 0x1908, 0x1401, bytes],
+      ]) as string,
+      'base64',
+    ),
+  ];
+  const [ROW_LENGTH, SKIP_ROWS, SKIP_PIXELS, ALIGNMENT] = [
+    0xd02, 0xd03, 0xd04, 0xd05,
+  ];
+  for (const [key, value, initial] of [
+    [ROW_LENGTH, 6, 0],
+    [SKIP_ROWS, 3, 0],
+    [SKIP_PIXELS, 1, 0],
+    [ALIGNMENT, 8, 4],
+  ]) {
+    context.run([['pixelStorei', key, value]]);
+    frame();
+    context.run([['pixelStorei', key, initial]]);
+  }
+  // the page's own read is laid out as it asked, and is none where its
+  // array is too short for that
+  context.run([['pixelStorei', ROW_LENGTH, 6]]);
+  assert.ok(read(64).every((v) => v === 0));
+  const laid = read(6 * 4 * 3 + 16);
+  assert.deepEqual(laid.slice(24, 28), [255, 0, 0, 255], 'its second row');
+  context.run([['pixelStorei', ROW_LENGTH, 0]]);
+  assert.deepEqual(read(64).slice(60), [255, 0, 0, 255]);
+  // and one with a buffer bound for its reads is shown all the same
+  context.run([
+    ['createBuffer', 1],
+    ['bindBuffer', 0x88eb, ['o', 1]],
+    ['bufferData', 0x88eb, 64, STATIC_DRAW],
+  ]);
+  frame();
+});

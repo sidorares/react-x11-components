@@ -169,6 +169,7 @@ import {
   urlFor,
 } from './wpt-page.js';
 import { FAKE, FakeDevices, mockAt, testOnlyApi } from './fake-devices.js';
+import { RunnerHeadsets, XR_TEST } from './webxr-fake.js';
 
 /**
  * `WPT_PROFILE=<dir>` runs every test with a profile's storage, made fresh
@@ -360,6 +361,8 @@ interface Current {
   authenticators: VirtualAuthenticator[];
   /** What answers a payment to confirm (`set_spc_transaction_mode`). */
   spcMode: string;
+  /** The headsets a WebXR test connected. */
+  headsets: RunnerHeadsets;
   /** The virtual pressure sources `create_virtual_pressure_source` made,
    *  and what watches each source, made or not. */
   pressure: Map<
@@ -1042,7 +1045,11 @@ function Tab(props: {
         if (path === '/resources/testharnessreport.js') {
           return {
             kind: 'script' as const,
-            bytes: Buffer.from(REPORTER),
+            bytes: Buffer.from(
+              /^\/webxr\//.test(new URL(doc.baseUrl).pathname)
+                ? `${REPORTER}\n${XR_TEST}`
+                : REPORTER,
+            ),
             charset: 'utf-8',
           };
         }
@@ -1234,6 +1241,7 @@ function Tab(props: {
               : Promise.resolve(SPC_ANSWERS[page.spcMode]),
           apps: () => {},
         },
+        xr: page.headsets,
         // none, until `create_virtual_sensor` makes one
         sensors: {
           source: (type) => {
@@ -1314,6 +1322,7 @@ function Tab(props: {
             text.slice(0, 500),
           );
         }
+        if (page.headsets.heard(text)) return;
         if (page !== current) return;
         if (text.startsWith(FAKE)) {
           page.fake.heard(text);
@@ -2595,6 +2604,7 @@ async function render(
     sensors: new Map(),
     authenticators: [],
     spcMode: 'none',
+    headsets: new RunnerHeadsets(),
     pressure: new Map(),
     pressureWatches: new Map(),
     geolocation: null,
@@ -2844,6 +2854,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     sensors: new Map(),
     authenticators: [],
     spcMode: 'none',
+    headsets: new RunnerHeadsets(),
     pressure: new Map(),
     pressureWatches: new Map(),
     geolocation: null,

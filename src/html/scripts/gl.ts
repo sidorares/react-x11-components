@@ -144,6 +144,14 @@ export class PageContexts {
     return kept ? `${kept.id},${kept.width},${kept.height}` : '';
   }
 
+  /** A finished frame of a headset's layer (`HtmlGLContext.layer`). */
+  layer(
+    id: number,
+    object: number,
+  ): ReturnType<NonNullable<HtmlGLContext['layer']>> {
+    return this._held.get(id)?.context.layer?.(object) ?? null;
+  }
+
   /** A kept frame no one is to take. */
   discard(id: number, frame: number): void {
     this._held.get(id)?.context.discard?.(frame);

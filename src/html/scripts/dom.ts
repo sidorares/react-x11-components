@@ -24814,6 +24814,7 @@ export function installDom(
       !!webCodecsOf?.isFrame(value),
     isClosed: (value: Any) =>
       !!webCodecsOf?.isFrame(value) && webCodecsOf.closed(value),
+    xrCompatible: () => call('xr', 'compatible') === true,
     pixelsOf(source: Any) {
       if (source instanceof ImageData) {
         const { width, height, data } = source;
@@ -76862,6 +76863,116 @@ export function installDom(
       return () => clearTimer(id);
     },
   });
+  // --- a headset ------------------------------------------------------------------
+  //
+  // `webxr.ts`: the WebXR Device API over the host's device (the `xr` op and
+  // `__xr` entry). Where the host has one a realm starts with the names alone,
+  // and is handed the source the first time a page touches `navigator.xr` or an
+  // interface of it; where it has none there is no `navigator.xr`.
+  const xrNames = call('xr', 'names');
+  if (typeof xrNames === 'string' && !workerGlobal) {
+    const names = JSON.parse(xrNames) as string[];
+    let made: Any = null;
+    const xrNow = (): Any => {
+      if (made) return made;
+      made = NativeEval(call('xr', 'source'))({
+        call,
+        EventTarget,
+        Event,
+        DOMException,
+        DOMPointReadOnly: geom().DOMPointReadOnly,
+        idlAttributes,
+        idlOperations,
+        handlerProperty,
+        fire: (target: Any, event: Any) => {
+          dispatch(target, asTrusted(event));
+        },
+        task: (fn: () => void) => {
+          setTimer(fn, 0, [], false);
+        },
+        windowFrame: requestFrame,
+        hidden: () => !!document._hidden,
+        onVisible: (fn: () => void) => {
+          document.addEventListener('visibilitychange', fn);
+        },
+        now: taskNow,
+        activated: () => hasTransientActivation(),
+        allowed: () => call('featureAllowed', 'xr-spatial-tracking') === true,
+        report: reportFor,
+        gamepad: () => NAV_APIS.gamepad(),
+        webgl: WEBGL.xr,
+      });
+      for (const name of names) {
+        const Class = made.classes[name];
+        markNative(Class);
+        for (const of of [Class, Class.prototype]) {
+          for (const key of Object.getOwnPropertyNames(of)) {
+            const d = Object.getOwnPropertyDescriptor(of, key)!;
+            for (const fn of [d.get, d.set, d.value]) {
+              if (typeof fn === 'function') markNative(fn);
+            }
+          }
+        }
+        // one a page put its own in the place of is the page's
+        if (Object.getOwnPropertyDescriptor(G, name)?.get) {
+          define(name, Class);
+        }
+      }
+      return made;
+    };
+    for (const name of names) {
+      Object.defineProperty(G, name, {
+        get: () => xrNow().classes[name],
+        set: (value: Any) => define(name, value),
+        configurable: true,
+      });
+    }
+    Object.defineProperty(Object.getPrototypeOf(navigator), 'xr', {
+      get: Object.getOwnPropertyDescriptor(
+        {
+          get xr(): Any {
+            if (!NAVIGATOR_DOCS.has(this)) {
+              throw new TypeError('Illegal invocation');
+            }
+            return xrNow().xr;
+          },
+        },
+        'xr',
+      )!.get,
+      enumerable: true,
+      configurable: true,
+    });
+    navigatorEntries.push(['__xr', () => made?.told(input()) ?? null]);
+    // `makeXRCompatible()`, on both kinds of context (WebXR, 11.2)
+    for (const kind of ['WebGLRenderingContext', 'WebGL2RenderingContext']) {
+      const proto = (WEBGL.classes[kind] as Any).prototype;
+      const { makeXRCompatible } = {
+        async makeXRCompatible(this: Any) {
+          const xr = WEBGL.xr as Any;
+          if (!xr.is(this)) throw new TypeError('Illegal invocation');
+          if (call('featureAllowed', 'xr-spatial-tracking') !== true) {
+            throw new DOMException(
+              'Access to the feature "xr" is disallowed by permissions policy.',
+              'SecurityError',
+            );
+          }
+          if (xr.lost(this)) {
+            throw new DOMException('Context lost.', 'InvalidStateError');
+          }
+          if (call('xr', 'compatible') !== true) {
+            throw new DOMException('No device connected.', 'InvalidStateError');
+          }
+          xr.makeCompatible(this);
+        },
+      };
+      Object.defineProperty(proto, 'makeXRCompatible', {
+        value: makeXRCompatible,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    }
+  }
   deviceListen = (type: string) => SENSORS.listening(type);
   // the screen turned (`DomHost.screenTurned`): `change` at the
   // document's `screen.orientation`, in a task (Screen Orientation,
