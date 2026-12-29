@@ -65,9 +65,11 @@ async function page(
         fireEvent.mouseDown(node);
         fireEvent.mouseUp(node);
       }),
-    /** What is logged after `tag`, once it is. */
+    /** What is logged after `tag`, once it is: a worker's thread took longer
+     *  than two seconds to start on CI. */
     async until(tag: string): Promise<string> {
-      for (let i = 0; i < 400; i += 1) {
+      const end = Date.now() + 15000;
+      while (Date.now() < end) {
         const found = logs.find((l) => l.startsWith(`${tag} `));
         if (found) return found.slice(tag.length + 1);
         await act(() => new Promise((r) => setTimeout(r, 5)));
