@@ -41,6 +41,7 @@ import type { installMse } from './mse.js';
 import type { installEme } from './eme.js';
 import type { installMediaCapabilities } from './media-capabilities.js';
 import type { installNavigatorApis } from './navigator-apis.js';
+import type { installMachineApis } from './machine-apis.js';
 import type { installPeripheralApis } from './peripheral-apis.js';
 import type { installSensors } from './sensors.js';
 import type { installPressure } from './pressure.js';
@@ -63,6 +64,7 @@ import type { installUIEvents } from './ui-events.js';
 import type { installPointers } from './pointers.js';
 import type { installEditing } from './editing.js';
 import type { installEncodedTransform } from './encoded-transform.js';
+import type { installTrackStreams } from './track-streams.js';
 import type { installWebCodecs } from './webcodecs.js';
 import type { installWebCodecsCodecs } from './webcodecs-codecs.js';
 import type { installTextTracks } from './text-tracks.js';
@@ -127,6 +129,7 @@ export function installDom(
   pointersApi: typeof installPointers,
   editingApi: typeof installEditing,
   encodedTransform: typeof installEncodedTransform,
+  trackStreamsApi: typeof installTrackStreams,
   textTracksApi: typeof installTextTracks,
   cspApi: typeof installCsp,
   smilApi: typeof installSmil,
@@ -143,6 +146,7 @@ export function installDom(
   mediaCapabilitiesApi: typeof installMediaCapabilities,
   navigatorApisApi: typeof installNavigatorApis,
   peripheralApisApi: typeof installPeripheralApis,
+  machineApisApi: typeof installMachineApis,
   sensorsApi: typeof installSensors,
   pressureApi: typeof installPressure,
   mediaRecorderApi: typeof installMediaRecorder,
@@ -2728,6 +2732,7 @@ export function installDom(
   let deviceListen: ((type: string) => void) | null = null;
   const noteHeard = (type: string, target?: Any): void => {
     if (type === 'pointerrawupdate') rawUpdateHeard = true;
+    if (type === 'clipboardchange') CLIP.heard();
     if (type === 'slotchange' && !slotsHeard) {
       slotsHeard = true;
       call('slotsHeard');
@@ -21868,6 +21873,71 @@ export function installDom(
       enumerable: false,
       configurable: true,
     });
+  /** `machine-apis.ts`'s operations of a window, set where they are made. */
+  let machineOperations: (docOf: () => Any) => Record<string, Any>;
+  /** The interfaces of the global that are made only as a page touches one,
+   *  each with what makes it. A frame's window has them too. */
+  const lateMade = new Map<string, () => Any>();
+  /** An interface that is made as it is first read, and a property like any
+   *  other from then on, as it is once a page puts its own in its place. */
+  const lateInterface = (
+    at: Any,
+    name: string,
+    make: () => Any,
+    settled: () => void = () => {},
+  ): void => {
+    const put = (value: Any): void => {
+      Object.defineProperty(at, name, {
+        value,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+    };
+    const get = (): Any => {
+      const Kind = make();
+      if (Object.getOwnPropertyDescriptor(at, name)?.get) put(Kind);
+      settled();
+      return Kind;
+    };
+    // stands for a property with a value, which checks nothing of what it is
+    // read on
+    brandedFns.add(get);
+    Object.defineProperty(at, name, {
+      get,
+      set: put,
+      configurable: true,
+      enumerable: false,
+    });
+  };
+  /** Interfaces a page seldom touches, by name alone until it does: a class
+   *  costs a realm some eight kilobytes, and most pages ask for none of a
+   *  machine's devices. `classes` makes them all, so all of `names` are made
+   *  properties at once. */
+  const lateInterfaces = (
+    names: string[],
+    classes: () => Record<string, unknown>,
+  ): void => {
+    let marked = false;
+    const make = (name: string): Any => {
+      const made = classes();
+      if (!marked) {
+        marked = true;
+        for (const each of names) markNative(made[each] as Any);
+      }
+      return made[name];
+    };
+    // reading one puts it in place
+    const settle = (): void => {
+      for (const name of names) {
+        if (Object.getOwnPropertyDescriptor(G, name)?.get) void G[name];
+      }
+    };
+    for (const name of names) {
+      lateMade.set(name, () => make(name));
+      lateInterface(G, name, () => make(name), settle);
+    }
+  };
   const OWN_PER_WINDOW = new Set([
     'window',
     'self',
@@ -21937,6 +22007,11 @@ export function installDom(
     // its script's too (HTML 10.2.6.3 and 10.2.6.4)
     'Worker',
     'SharedWorker',
+    // asked in its own document, and refused once that is not fully active
+    // (`machine-apis.ts`)
+    'IdleDetector',
+    'queryLocalFonts',
+    'getScreenDetails',
   ]);
   /** The document a frame window's own constructor is making something
    *  for: what its `WebSocket` and its `EventSource` make resolves its URL
@@ -21964,6 +22039,7 @@ export function installDom(
     'AbortSignal',
     'Worker',
     'SharedWorker',
+    'IdleDetector',
     'CSSStyleSheet',
     // a node its constructor makes is of its window's document
     'Text',
@@ -21976,6 +22052,7 @@ export function installDom(
   const BASED_STATICS: Record<string, string[]> = {
     Response: ['redirect'],
     AbortSignal: ['timeout'],
+    IdleDetector: ['requestPermission'],
   };
   let basedConstructors: [string, Any][] = [];
   /** `Ctor` as a frame window's own: the realm's, made with `docOf()` as the
@@ -22721,6 +22798,9 @@ export function installDom(
         enumerable: true,
       });
     }
+    for (const [name, make] of lateMade) {
+      if (!BASED_PER_WINDOW.includes(name)) lateInterface(win, name, make);
+    }
     // and a `trustedTypes` of its own, whose policies are this window's,
     // a default policy among them (Trusted Types, 3.4): the page's would
     // have its second `createPolicy('default')` refused
@@ -23073,8 +23153,26 @@ export function installDom(
           enumerable: false,
         });
       }
+      for (const [name, make] of lateMade) {
+        if (!BASED_PER_WINDOW.includes(name)) continue;
+        lateInterface(win, name, () =>
+          windowConstructor(make(), () => of.doc ?? current),
+        );
+      }
     };
     defineBased();
+    if (call('secureContext') === true) {
+      const own = machineOperations(() => current);
+      for (const name of Object.keys(own)) {
+        markNative(own[name] as Any);
+        Object.defineProperty(win, name, {
+          value: own[name],
+          writable: true,
+          configurable: true,
+          enumerable: true,
+        });
+      }
+    }
     // a window's own global registry (HTML 4.13.4), for the elements its
     // document makes: a frame defines its names apart from the page, and
     // they upgrade, and are made, in the document it shows. One a document,
@@ -52412,6 +52510,8 @@ export function installDom(
   /** `encoded-transform.ts`'s, once the block below has made them: what a
    *  message carries an encoded frame by. */
   let encodedOf: Any = null;
+  /** A track's frames as streams, and what a frame crosses as. */
+  let trackStreams: ReturnType<typeof installTrackStreams> | null = null;
   /** `webcodecs.ts`'s, once the block below has made them: what a message
    *  carries a `VideoFrame`, an `AudioData` or an encoded chunk by. */
   let webCodecsOf: Any = null;
@@ -52753,7 +52853,7 @@ export function installDom(
       // (WebRTC Encoded Transform, 6.4), its data walked as any buffer is,
       // so two frames over one buffer share it again
       if (encodedOf?.isFrame(v)) {
-        if (!transfer) {
+        if (!transfer && !serializingMessage) {
           throw new DOMException(
             'An encoded frame cannot be serialized for storage.',
             'DataCloneError',
@@ -52767,6 +52867,7 @@ export function installDom(
           y: parts.type,
           m: walk(parts.metadata),
           b: walk(parts.data),
+          c: agentCluster(),
         };
       }
       if (v instanceof EventTarget || v instanceof Event) {
@@ -53244,7 +53345,16 @@ export function installDom(
           made[v.i] = null;
           const metadata = make(v.m);
           const data = make(v.b);
-          if (!encodedOf) {
+          // of its agent cluster alone, as a `VideoFrame` is (`WC`): a
+          // service worker's is a `messageerror`
+          const mine = agentCluster();
+          const ours =
+            !across ||
+            (mine !== 'x' &&
+              (across.key.startsWith('r')
+                ? str(v.c) === mine
+                : str(v.c) !== 'x'));
+          if (!encodedOf || !ours) {
             throw new DOMException(
               'An encoded frame cannot be received here.',
               'DataCloneError',
@@ -54133,6 +54243,7 @@ export function installDom(
     'Touch',
     'TouchList',
     'TouchEvent',
+    'InputDeviceCapabilities',
     'BeforeUnloadEvent',
     'PopStateEvent',
     'HashChangeEvent',
@@ -54179,6 +54290,8 @@ export function installDom(
     'BlobEvent',
     'MediaStreamTrack',
     'MediaStreamTrackEvent',
+    'MediaStreamTrackProcessor',
+    'MediaStreamTrackGenerator',
     'MediaDevices',
     'MediaDeviceInfo',
     'InputDeviceInfo',
@@ -54287,6 +54400,8 @@ export function installDom(
     'scrollX',
     'scrollY',
     'screen',
+    'queryLocalFonts',
+    'getScreenDetails',
     'screenLeft',
     'screenTop',
     'screenX',
@@ -61698,13 +61813,20 @@ export function installDom(
     input: () => input(),
     DOMException,
     EventTarget,
+    Event,
+    setHandler,
+    fire: (target: Any, event: Any) => {
+      event.isTrusted = true;
+      dispatch(target, event);
+    },
     Blob,
     bytesOfBase64,
     base64OfBytes,
     textOf: (bytes: Uint8Array) => new TextDecoder().decode(bytes),
     hasTransientActivation: () => hasTransientActivation(),
     allowed: (feature: string) => call('featureAllowed', feature) === true,
-    fullyActive: () => call('fullyActive') !== false,
+    fullyActive: (doc: Any) => activeToTheTop(doc),
+    hasFocus: (doc: Any) => doc.hasFocus(),
     sanitize: (html: string) => sanitizedHtml(html),
   });
   /** Whether the host handed this document a clipboard. */
@@ -62127,14 +62249,14 @@ export function installDom(
    *  `Navigator.prototype` asks it whose navigator it is called on. */
   const NAVIGATOR_DOCS = new WeakMap<object, () => Any>();
   NAVIGATOR_DOCS.set(navigator, () => document);
-  // a secure context's alone, and only where the host has one to give
-  if (call('secureContext') === true && hasClipboard()) {
-    Object.defineProperty(navigator, 'clipboard', {
-      get: () => CLIP.clipboard,
-      enumerable: true,
-      configurable: true,
-    });
-  }
+  /** Each navigator's clipboard, kept past its frame: one a page held says
+   *  nothing once the frame is gone. */
+  const FRAME_CLIPBOARDS = new WeakMap<object, Any>();
+  const clipboardOfNavigator = (nav: object, docOf: () => Any): Any => {
+    const made = CLIP.clipboardOf(docOf());
+    FRAME_CLIPBOARDS.set(nav, made);
+    return made;
+  };
   // a page's service workers, where the host lets it have them and it is a
   // secure context; left out otherwise, as `clipboard` is. A window's
   // `about:blank` is of what opened it, and under the same worker, and an
@@ -71482,6 +71604,13 @@ export function installDom(
     const box = editDocument.createElement('div');
     box.append(made);
     for (const el of box.querySelectorAll('script')) el.remove();
+    // how far a thing is faded is its place's, and not what was copied: what
+    // is pasted would be faint, or not seen at all, as Chrome has it
+    for (const el of box.querySelectorAll('[style]')) {
+      if (!el.style?.opacity) continue;
+      el.style.removeProperty('opacity');
+      if (!el.getAttribute('style')) el.removeAttribute('style');
+    }
     for (const name of ['href', 'src']) {
       for (const el of box.querySelectorAll(`[${name}]`)) {
         const value = el.getAttribute(name);
@@ -73258,6 +73387,7 @@ export function installDom(
     ...SVG.interfaces,
     Event,
     UIEvent,
+    InputDeviceCapabilities: UI_EVENTS.InputDeviceCapabilities,
     FocusEvent,
     TransitionEvent,
     AnimationEvent,
@@ -75053,7 +75183,21 @@ export function installDom(
   for (const name of Object.getOwnPropertyNames(TRANSFER.interfaces)) {
     define(name, TRANSFER.interfaces[name]);
   }
+  define('ClipboardChangeEvent', CLIP.ClipboardChangeEvent);
   if (call('secureContext') === true && hasClipboard()) {
+    // `Navigator`'s attribute, on the prototype the navigator has by now,
+    // each window's its own: only where the host has one to give
+    const get = function (this: Any) {
+      const docOf = NAVIGATOR_DOCS.get(this);
+      if (!docOf) throw new TypeError('Illegal invocation');
+      return FRAME_CLIPBOARDS.get(this) ?? clipboardOfNavigator(this, docOf);
+    };
+    Object.defineProperty(get, 'name', { value: 'get clipboard' });
+    Object.defineProperty(Object.getPrototypeOf(navigator), 'clipboard', {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
     for (const name of Object.getOwnPropertyNames(CLIP.interfaces)) {
       define(name, CLIP.interfaces[name]);
     }
@@ -76218,6 +76362,10 @@ export function installDom(
     task: (fn: () => void) => {
       setTimer(fn, 0, [], false);
     },
+    hidden: () => !workerGlobal && !!document._hidden,
+    onVisible: (fn: () => void) => {
+      document.addEventListener('visibilitychange', fn);
+    },
     hasTransientActivation: () => hasTransientActivation(),
     consumeActivation: () => consumeActivation(),
     permission: (name: string) => permissionState(name),
@@ -76331,12 +76479,181 @@ export function installDom(
       proto === Object.prototype ? navigator : proto,
       workerGlobal,
       secure,
+      service,
     );
     for (const name of PERIPHERALS.names) delete G[name];
+    for (const name of PERIPHERALS.lateNames) delete G[name];
     const made = PERIPHERALS.interfaces(workerGlobal, secure, service);
     for (const name of Object.keys(made)) define(name, made[name]);
+    lateInterfaces(
+      PERIPHERALS.late(workerGlobal, secure, service),
+      PERIPHERALS.lateClasses,
+    );
   };
   placePeripheralApis();
+
+  // --- what a page may ask of the machine and its user ----------------------------
+  //
+  // `machine-apis.ts`: idleness, fonts, an eyedropper, contacts, a managed
+  // configuration, a badge and the screens, each the host's (the `machine`
+  // op and `__machine` entry).
+  const MachinePromise = Promise;
+  const MachineScreen = G.Screen;
+  let machineMade: ReturnType<typeof installMachineApis> | null = null;
+  const machine = (): Any =>
+    (machineMade ??= machineApisApi({
+      call: call as Any,
+      EventTarget,
+      Event,
+      DOMException,
+      Promise: MachinePromise,
+      Blob,
+      Screen: MachineScreen,
+      screen: screenObject,
+      devicePixelRatio: () => Number(G.devicePixelRatio) || 1,
+      idlAttributes,
+      handlerProperty,
+      fire: (target: Any, event: Any) => {
+        dispatch(target, asTrusted(event));
+      },
+      task: (fn: () => void) => {
+        setTimer(fn, 0, [], false);
+      },
+      hasTransientActivation: () => hasTransientActivation(),
+      permission: (name: string) => permissionState(name),
+      askPermission: (name: string, answer: (state: string) => void) => {
+        NOTE.ask(name, answer);
+      },
+      docOf: (nav: Any) => {
+        const of = NAVIGATOR_DOCS.get(nav);
+        return of ? (of() ?? null) : undefined;
+      },
+      owner: () => constructingIn ?? document,
+      active: (doc: Any) =>
+        !!doc &&
+        !doc._unloaded &&
+        (doc === document
+          ? call('fullyActive') !== false
+          : activeToTheTop(doc)),
+      allowed: (feature: string, doc: Any) =>
+        call(
+          'featureAllowed',
+          feature,
+          !doc || doc === document ? undefined : idOf(doc),
+        ) === true,
+      topLevel: (doc: Any) =>
+        call(
+          'navigatorApi',
+          'topLevel',
+          !doc || doc === document ? undefined : idOf(doc),
+        ) === true,
+      isSignal: (value: Any) => isSignal(value),
+      aborted: (signal: Any) => signal._aborted === true,
+      reason: (signal: Any) => signal._reason,
+      onAbort: (signal: Any, fn: () => void) => {
+        let live = true;
+        signal._algorithms.push(() => {
+          if (live) fn();
+        });
+        return () => {
+          live = false;
+        };
+      },
+      bytesOfBase64,
+    }));
+  // nothing the page has touched, nothing to tell it of
+  navigatorEntries.push([
+    '__machine',
+    () => {
+      const message = input();
+      machineMade?.told(message);
+    },
+  ]);
+  /** A window's interfaces of `machine-apis.ts`, which it makes as one is
+   *  first touched. */
+  const MACHINE_INTERFACES = [
+    'IdleDetector',
+    'FontData',
+    'EyeDropper',
+    'ContactAddress',
+    'ContactsManager',
+    'NavigatorManagedData',
+    'ScreenDetailed',
+    'ScreenDetails',
+  ];
+  /** `queryLocalFonts()` and `getScreenDetails()` of the window that shows
+   *  `docOf()`: a frame's are its own, asked in its document. */
+  machineOperations = (docOf: () => Any): Record<string, Any> => ({
+    queryLocalFonts(): Any {
+      return machine().localFonts(docOf(), arguments[0]);
+    },
+    getScreenDetails(): Any {
+      return machine().screenDetails(docOf());
+    },
+  });
+  const machineMembers = {
+    get contacts(): Any {
+      return machine().contacts(this);
+    },
+    get managed(): Any {
+      return machine().managed(this);
+    },
+    setAppBadge(): Any {
+      return machine().badge(this, arguments[0]);
+    },
+    clearAppBadge(): Any {
+      return machine().clearBadge(this);
+    },
+  };
+  /** `machine-apis.ts`'s members of the navigator, the window and `screen`,
+   *  and its interfaces, a secure context's alone. The eyedropper and the
+   *  contact picker are there only where the host has them. */
+  const placeMachineApis = (dedicated = false): void => {
+    const secure = call('secureContext') === true;
+    const lacks = (what: string): boolean =>
+      call('machine', 'has', what) !== true;
+    const noContacts = lacks('contacts');
+    const noDropper = lacks('eyeDropper');
+    const own = Object.getPrototypeOf(navigator);
+    const proto = own === Object.prototype ? navigator : own;
+    const parent = workerGlobal ? Object.getPrototypeOf(proto) : null;
+    for (const name of Object.keys(machineMembers)) {
+      delete proto[name];
+      if (parent && parent !== Object.prototype) delete parent[name];
+      if (!secure || (workerGlobal && !name.endsWith('Badge'))) continue;
+      if (name === 'contacts' && noContacts) continue;
+      Object.defineProperty(proto, name, {
+        ...Object.getOwnPropertyDescriptor(machineMembers, name),
+        enumerable: true,
+        configurable: true,
+      });
+    }
+    for (const name of MACHINE_INTERFACES) delete G[name];
+    if (!secure) return;
+    lateInterfaces(
+      MACHINE_INTERFACES.filter((name) =>
+        workerGlobal
+          ? dedicated && name === 'IdleDetector'
+          : !(name === 'EyeDropper' && noDropper) &&
+            !(name.startsWith('Contact') && noContacts),
+      ),
+      () => {
+        const { classes } = machine();
+        // `[Exposed=Window] requestPermission()`
+        if (workerGlobal) delete classes.IdleDetector.requestPermission;
+        return classes;
+      },
+    );
+    if (workerGlobal) return;
+    const operations = machineOperations(() => document);
+    for (const name of Object.keys(operations)) define(name, operations[name]);
+    Object.defineProperty(screenObject, 'isExtended', {
+      get: () => call('machine', 'extended') === true,
+      enumerable: true,
+      configurable: true,
+    });
+  };
+  placeMachineApis();
 
   // --- a device's motion and environment sensors ---------------------------------
   //
@@ -77381,11 +77698,8 @@ export function installDom(
     const later = (name: string, fn: () => Primitive) => {
       transportEntries.push([name, fn]);
     };
-    const secure =
-      str(location.protocol) === 'https:' ||
-      /^(localhost|127\.0\.0\.1|\[::1\]|.*\.localhost)$/i.test(
-        str(location.hostname),
-      );
+    // an `about:srcdoc` document's as much as the one's around it
+    const secure = call('secureContext') === true;
     const media = mediaStreams({
       call: call as Any,
       entry: later,
@@ -77398,8 +77712,28 @@ export function installDom(
       secure,
       MessageChannel,
       activated: () => hasTransientActivation(),
+      active: () => activeToTheTop(document),
       later: (fn: () => void) => setTimer(fn, 0, [], false),
+      frames: () => trackStreams!.codec,
     });
+    // a track's frames as streams (`track-streams.ts`): a window's as Chrome
+    // has it, and a dedicated worker's with the specification's generator
+    // too (`__becomeWorker`)
+    trackStreams = trackStreamsApi({
+      DOMException,
+      streams: streamInternals,
+      codecs: () => webCodecsOf,
+      media: media.internals,
+      MediaStreamTrack: media.interfaces.MediaStreamTrack,
+      bytesOfBase64,
+      base64OfBytes,
+    });
+    for (const name of [
+      'MediaStreamTrackProcessor',
+      'MediaStreamTrackGenerator',
+    ]) {
+      define(name, trackStreams.interfaces[name]);
+    }
     canvasCapture = media.internals.captureCanvas;
     mediaTransfer = media.internals;
     streamsOf = media.internals;
@@ -79552,7 +79886,9 @@ export function installDom(
       if (
         !shared &&
         !service &&
-        (key === 'MediaStreamTrack' || key === 'OverconstrainedError')
+        /^(?:MediaStreamTrack(?:Processor|Generator)?|OverconstrainedError)$/.test(
+          key,
+        )
       ) {
         continue;
       }
@@ -79840,6 +80176,7 @@ export function installDom(
       placeMediaCapabilities();
       placeNavigatorApis();
       placePeripheralApis(service);
+      placeMachineApis(!shared && !service);
       // a dedicated worker's alone of the workers' (Generic Sensor,
       // `[Exposed=(DedicatedWorker, Window)]`)
       if (service || shared) {
@@ -79924,6 +80261,12 @@ export function installDom(
           encodedOf.interfaces.RTCRtpScriptTransformer,
         );
         define('RTCTransformEvent', encodedOf.interfaces.RTCTransformEvent);
+      }
+      if (trackStreams) {
+        define(
+          'VideoTrackGenerator',
+          trackStreams.interfaces.VideoTrackGenerator,
+        );
       }
       Object.defineProperty(G, 'onrtctransform', {
         get: () => windowTarget._handlers?.rtctransform ?? null,
@@ -80912,6 +81255,7 @@ export function installDom(
     if (element && focused) {
       dispatch(element, trusted(focusEvent('focus', element)));
     }
+    if (focused) CLIP.focused(doc);
     return true;
   });
   // a frame's document this realm runs has loaded: its window hears `load`
@@ -81963,13 +82307,18 @@ export function installDom(
   Object.defineProperty(G, '__cloned', {
     value: (value: Any): string | null => {
       const outer = askedOfOwn;
+      const message = serializingMessage;
       askedOfOwn = true;
+      // what a message may hold and a store may not is for the realm that
+      // asks to say: it walks the copy it makes
+      serializingMessage = true;
       try {
         return serializeClone(value);
       } catch {
         return null;
       } finally {
         askedOfOwn = outer;
+        serializingMessage = message;
       }
     },
     writable: false,

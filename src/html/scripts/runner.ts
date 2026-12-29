@@ -961,6 +961,9 @@ export class ScriptRunner {
             get pressure() {
               return _options.devices?.pressure;
             },
+            get devices() {
+              return _options.devices;
+            },
             permissions: () => this.host.permissionStates(),
             log: (level, text) => this._options.log(level, text),
             get userAgent() {

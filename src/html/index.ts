@@ -291,6 +291,15 @@ export type {
   HtmlPressureState,
   HtmlGeolocation,
   HtmlGeolocationCoordinates,
+  HtmlAbortSignal,
+  HtmlIdle,
+  HtmlIdleState,
+  HtmlLocalFont,
+  HtmlContacts,
+  HtmlContact,
+  HtmlContactAddress,
+  HtmlContactProperty,
+  HtmlScreen,
 } from './devices.js';
 export type {
   HtmlPayments,

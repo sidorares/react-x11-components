@@ -1619,7 +1619,7 @@ since this component navigates nowhere by itself:
 | `clipboard`      | none: reaches none        | The clipboard a page's `copy`, `cut`, `paste` and `navigator.clipboard` reach (`HtmlClipboard`). `useHtmlClipboard()` is the machine's. See below.                                  |
 | `notifications`  | none: reaches none        | What a page's `Notification`s reach (`HtmlNotifications`). `useHtmlNotifications()` is the desktop's. See below.                                                                    |
 | `wakeLock`       | none: refused             | What keeps the screen on while a page holds a `navigator.wakeLock` sentinel (`HtmlWakeLock`). `useHtmlWakeLock()` is core's `keepAwake`. See below.                                 |
-| `devices`        | none: a machine with none | What a page's small navigator interfaces ask of the machine (`HtmlDevices`): a screen's posture, the battery, the keyboard's layout, a share target.                                |
+| `devices`        | none: a machine with none | What a page asks of the machine and its user (`HtmlDevices`): a screen's posture, the battery, the keyboard's layout, a share target, idleness, fonts, contacts, screens.           |
 | `permissions`    | none: nothing is granted  | What a page has been allowed (`HtmlPermissions`): what `navigator.permissions` and `Notification.permission` answer, and what guards a read of the clipboard. See below.            |
 | `visibility`     | none: always shown        | Whether the page's window is hidden (`HtmlVisibility`): what `document.visibilityState` answers, and a view transition under way is skipped as it is hidden.                        |
 | `webgl`          | none: draws nothing       | What a page's WebGL contexts draw through (`HtmlWebGL`). `await gpuWebGL()` is one, on the GPU through x11-dri. See below.                                                          |
@@ -2118,6 +2118,24 @@ them, and to another peer the host can reach.
   through a port to the realm that opened it, so the source stays that
   realm's. A shared worker, a service worker or a window of another site
   hears a `messageerror`.
+  Its frames cross that port too, once something there shows, sends or reads
+  the track.
+- **A track's frames are a stream, and a stream of frames is a track**
+  (MediaStreamTrack Insertable Media Processing using Streams): a
+  `MediaStreamTrackProcessor`'s `readable` gives a track's `VideoFrame`s or
+  `AudioData`, and what is written to a `VideoTrackGenerator`'s `writable` is
+  its `track`'s, which a `<video>` shows and a peer connection sends.
+  - A dedicated worker has both, as the specification has it.
+    A window and a dedicated worker have the processor and Chrome's older
+    `MediaStreamTrackGenerator`, a track with a `writable` of its own, of
+    sound as well as of video.
+  - A processor holds the newest frames nobody has read, one picture or ten
+    chunks of sound unless `maxBufferSize` says, and lets the oldest go.
+    A track that is disabled gives it none.
+  - Each frame is copied into the page and back out, so a chain of the two
+    costs what a copy of every frame does; nothing crosses for a track nobody
+    reads.
+  - `MediaStreamTrackHandle` is not there.
 - **A WebAssembly module is serializable, never transferable**
   (WebAssembly JS API, 4.2): posted to a frame of the page's agent
   cluster, a dedicated worker or another `BroadcastChannel` of it, or
@@ -2129,8 +2147,11 @@ them, and to another peer the host can reach.
   `compileStreaming` and `instantiateStreaming` take a response whose
   `Content-Type` is `application/wasm` and nothing more, its case aside.
 - **`getDisplayMedia` wants a press** (Screen Capture 5.2): with no
-  transient activation it rejects with an `InvalidStateError`, and a page
-  may prefer but not require — `video: false`, `advanced`, a `min` or an
+  transient activation it rejects with an `InvalidStateError`.
+  A document whose Permissions Policy has no `display-capture`, as a frame of
+  another origin has none its `allow` does not hand it, is refused with
+  nobody asked.
+  A page may prefer but not require — `video: false`, `advanced`, a `min` or an
   `exact` are a `TypeError`, as an option no enum has is. The host is
   asked (`request`, `display: true`), then its picker (`display`), handed
   what the page prefers (`DisplayWants`: a surface, the pointer, whether
@@ -5321,6 +5342,7 @@ so a picture is `clipboardData.files[0]`, `image.png`.
 What a user copies of the document is on the clipboard as text and as
 `text/html`, in the inline elements, the list, the table or the heading around
 it, its links and images as whole URLs, and a field's is its text.
+An `opacity` in a copied element's `style` is left off, as Chrome leaves it.
 A paste into a rich editing host puts the markup in as `insertHTML` does, with
 what would run, or load, taken out; into a field or a `plaintext-only` host it
 is the text.
@@ -5342,15 +5364,29 @@ a read hands back of `text/html` has what would run, or load, taken out, and
 `web ` types, one `ClipboardItem` at a time, as Chrome does, and a refusal is
 the page's own `NotAllowedError`, whatever the host threw.
 
+A blob is of the type it is written as, or the write is refused, and a write
+takes a hundred custom formats at most.
+An item a read gave is stale once the clipboard has changed: its `getType()`
+rejects with `InvalidStateError`.
+
+`clipboardchange` names the types there are now of `text/plain`, `text/html`
+and `image/png`, with a `changeId`.
+A document hears of what its own origin's pages write, and of anything else only
+where
+`clipboard-read` is granted: that another application copied something is the
+user's to tell.
+One without the focus hears of the last change as its window takes the focus.
+The machine's clipboard is watched only once a page listens, and only where
+the host's clipboard has a `watch`.
+
 `HtmlClipboard` is `read()` and `write(data)`, each a map of MIME type to text
-or bytes. `useHtmlClipboard()` is core's `useClipboard()`, on every backend:
+or bytes, and an optional `watch(changed)`, which says when the clipboard
+changed and what types it has. `useHtmlClipboard()` is core's `useClipboard()`, on every backend:
 X11's selections, NSPasteboard and the Windows clipboard. It holds in a
 `<Frame>` pane as well, since NSPasteboard asks nothing of the process's
 NSApplication. `memoryClipboard()` is one that reaches no machine, for a test.
 
-Not here: `clipboardchange`, a picture pasted into an editing host without a
-listener's help, and `navigator.clipboard` behaving as a detached
-frame's own where the frame has no realm of its own.
+Not here: a picture pasted into an editing host without a listener's help.
 
 ### Drag and drop
 
@@ -6100,6 +6136,33 @@ Values are to 0.1, degrees for orientation and rotation; nothing is told to a hi
 `requestPermission()` on each event answers what the permissions say, and asks the host where one is yet to be decided and the user's gesture is behind it.
 Only the page's own window hears them yet, and not a frame's window in the page's realm.
 
+### What a page asks of the machine and its user
+
+```tsx
+const devices: HtmlDevices = {
+  idle: { watch: (threshold, listener) => watchIdle(threshold, listener) },
+  fonts: () => installedFonts(),
+  screens: () => [{ left: 0, top: 0, width: 1512, height: 982, primary: true }],
+};
+<Html source={source} scripts={{ devices, permissions }} />;
+```
+
+Each of these is a secure context's, and a seam of `scripts.devices`, and with none each answers as a browser whose user said no or whose machine has none (`machine-apis.ts`).
+Nothing is made up, and what tells a page of the machine or its user is asked for behind the permission, the policy and the gesture a browser asks for, which the host's side checks again.
+
+- **Idle Detection**: `IdleDetector`, in a window and a dedicated worker, is told what `devices.idle` says once the `idle-detection` permission is granted. With no seam a detector that may start fails with `NotSupportedError`, and a permission taken back tells it no more.
+- **Local Font Access**: `queryLocalFonts()` answers `devices.fonts()` sorted by PostScript name, behind `local-fonts`, and a font's file is read as its `blob()` is asked for. A user who says no is `NotAllowedError`, as the specification and Chrome have it, where one WPT test still expects an empty list.
+- **EyeDropper API**: `devices.eyeDropper(signal)` picks a colour, after a press. With no seam there is no `EyeDropper`, so that a page draws no button for what would come to nothing.
+- **Contact Picker API**: `navigator.contacts` is there only with `devices.contacts`, as no desktop's browser has one. `select()` is the top-level document's, after a press, and a page is told only the properties it asked for.
+- **Managed Configuration**: `navigator.managed.getManagedConfiguration()` answers `devices.managed(keys, origin)`, and `NotAllowedError` where nothing manages the origin.
+- **Badging API**: `navigator.setAppBadge()` and `clearAppBadge()`, in a window and any worker, tell `devices.badge` a count, `'flag'` or null, with the origin. They resolve whether or not anything shows one, and a frame of another origin than its page's is refused.
+- **Window Management**: `getScreenDetails()`, behind `window-management`, answers `devices.screens()`, or the one screen the page's `screen` measures. `screen.isExtended` says whether there are more than one without a permission. `requestFullscreen({ screen })` stays on the screen the window is on.
+- **Input Device Capabilities**: an event of the user's says what made it in `sourceCapabilities`, so a page tells a mouse's event a tap made by its `firesTouchEvents`. A focus event says null.
+- **WebOTP**: `OTPCredential` is there, and a `credentials.get({ otp })` waits until its signal aborts it, since no message reaches a page here.
+
+`devices.watch` tells a page that the `'screens'` or the `'managed'` configuration moved, as it does of the posture and the battery.
+A hidden page is told of no battery event until it is shown.
+
 ### Compute pressure
 
 `PressureObserver` and `PressureRecord` (Compute Pressure), in a window and in dedicated and shared workers of a secure context, are told what `devices.pressure` says of a source's state (`HtmlPressure`): whether it is supported, and its states with the time each was taken.
@@ -6263,6 +6326,8 @@ none, after the checks its specification makes first (`peripheral-apis.ts`).
 - **Presentation API**: a request's availability is `false`, and `start()` and `reconnect()` find no display (`NotFoundError`), after its URLs, mixed content, the user's gesture and the `allow-presentation` sandbox flag.
 - **Web MIDI**: `requestMIDIAccess()` is the `midi` permission's and policy feature's, and resolves with maps of no ports.
 - **Web Serial**: `navigator.serial`, in a window and a dedicated worker of a secure context, is the `serial` policy feature's, which a dedicated worker takes from its owner's document. `getPorts()` answers no ports, and `requestPort()`, once its filters and the user's activation are checked, finds none to pick (`NotFoundError`).
+- **WebHID**: `navigator.hid`, in a window, a dedicated worker and a service worker of a secure context, is the `hid` policy feature's. `getDevices()` answers none, and `requestDevice()`, once its filters and the user's activation are checked, answers none picked, as a chooser that was closed does.
+- **WebUSB**: `navigator.usb`, in a window and a dedicated worker of a secure context, is the `usb` policy feature's, and refused to a page of no origin. `getDevices()` answers none, and `requestDevice()`, once its filters and the user's activation are checked, finds none to pick (`NotFoundError`). What a transfer comes to (`USBInTransferResult` and its kin) can be made; `USBDevice`, its configurations and its interfaces are left out until a host can hand a device over.
 - **Ink API** (tentative): a presenter checks the event and the style it is handed and draws no trail, which is a compositor's to draw ahead of the pointer.
 - **Region Capture**: `CropTarget.fromElement()` makes a token for each element, which only a captured tab's track would crop to.
 - **Capture Handle**: `setCaptureHandleConfig()` checks and keeps a configuration for a capturer nothing here is. It does not yet tell a frame's `mediaDevices` from the page's, so it throws for neither.
