@@ -313,7 +313,7 @@ export interface EngineOptions {
   /** The outermost entry begins, and ends: a page's task, which the
    *  animations' clock stands still for. */
   entered?(): void;
-  left?(): void;
+  left?(from: number, took: number): void;
   /** The runtime told of a promise of the page's that nothing caught, the
    *  `count`th: the page hears of it in a task from here. */
   rejected?(count: number): void;
@@ -2826,8 +2826,9 @@ export class ScriptEngine {
     if (this._depth) this._stretch(mark.page);
     else {
       this._inPage = false;
-      this._busy += taskClock.now() - this._taskFrom;
-      this._options.left?.();
+      const took = taskClock.now() - this._taskFrom;
+      this._busy += took;
+      this._options.left?.(this._taskFrom, took);
       // any entry's, a script's as much as a task's: a popup's inline script
       // resolves its opener's promise as readily as a listener does
       if (

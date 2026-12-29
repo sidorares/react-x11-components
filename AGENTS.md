@@ -6715,6 +6715,23 @@ ends it** (`LCP_ENDS`, in `DomHost.dispatch`), and a script's scroll does
 not. And **its entries are no timeline's** (`lcpEntries`): an observer's
 `buffered` reads them, and `getEntries()` does not.
 
+**A long task, a timed element and a layout shift are each found where
+something is looked at already, and a page that observes none pays nothing
+for them.** A task's length is what the engine works out as its entry ends
+(`EngineOptions.left`), and only one of 50 ms or more is told, to every
+document of its page by whose it was to it (`ScriptRunner._longTask`). An
+element with an `elementtiming` attribute is found by Largest Contentful
+Paint's walk (`_elementsTake`), which goes on past the user's first press only
+for a page that has shown such an element or observes them. A layout shift is
+the difference of two pictures of the boxes, each taken after a paint
+(`layout-shift.ts`, `shiftPainted`), and none is taken until a page observes
+`layout-shift`: so `buffered` answers from the first observer on, and never
+from before it, where a browser has them from the start.
+A box moved only where its starting point is elsewhere both in the viewport
+and in its layout, which is what leaves a scroll and a transform out: anything
+new that moves a box after its layout is taken off in `shownBoxes`' `dx` and
+`dy`, or a page is told of a shift for it.
+
 **A user's event is timed where it is dispatched, and ended by the next
 rendering update** (`timedDispatch`, `finishEventTimings` in `dom.ts`,
 Event Timing 1). `dispatch` hands a trusted event of a kind it times

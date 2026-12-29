@@ -460,6 +460,9 @@ export function useScripts(
     get crossOriginIsolation() {
       return latest.current.crossOriginIsolation;
     },
+    get measureMemory() {
+      return latest.current.measureMemory;
+    },
     get language() {
       return latest.current.language;
     },
