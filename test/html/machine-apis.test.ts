@@ -21,6 +21,10 @@ await preloadHtmlScripts();
 
 const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
 
+/** How long a line may take to come: only a failure waits it out. A worker's
+ *  comes after its thread has loaded its modules, seconds on a busy runner. */
+const WAIT_MS = 30_000;
+
 /** A page whose scripts run, and what they log after a tag. */
 async function page(
   script: string,
@@ -67,7 +71,8 @@ async function page(
       }),
     /** What is logged after `tag`, once it is. */
     async until(tag: string): Promise<string> {
-      for (let i = 0; i < 400; i += 1) {
+      const end = Date.now() + WAIT_MS;
+      while (Date.now() < end) {
         const found = logs.find((l) => l.startsWith(`${tag} `));
         if (found) return found.slice(tag.length + 1);
         await act(() => new Promise((r) => setTimeout(r, 5)));
