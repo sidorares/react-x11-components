@@ -2945,6 +2945,7 @@ export class HtmlViewNode extends Node {
       const policies = documentPolicies(
         this._source.document,
         this._props().headers,
+        this._selfOrigin(),
       );
       return (
         policies.length > 0 &&
@@ -4219,7 +4220,8 @@ export class HtmlViewNode extends Node {
       held &&
       props.scripting &&
       !expectsNoLinkedResources(props.headers) &&
-      !documentPolicies(source.document, props.headers).length
+      !documentPolicies(source.document, props.headers, this._selfOrigin())
+        .length
         ? source.unread()
         : null;
     if (!held || !unread) {
@@ -5057,7 +5059,7 @@ export class HtmlViewNode extends Node {
     const read = (headers: [string, string][], early: boolean): void => {
       // held to the policies the same response brings (HTML 4.6.4, the
       // response's policy container): a `<meta>` is not read yet
-      const policies = policiesOfHeaders(headers).filter(
+      const policies = policiesOfHeaders(headers, self).filter(
         (p) => p.disposition === 'enforce',
       );
       for (const { href, params } of linksOf(headers)) {

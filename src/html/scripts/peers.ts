@@ -148,6 +148,9 @@ interface Transform {
 export interface PeerSeams {
   /** The seam, read as each connection is made. */
   webRTC(): HtmlWebRTC | undefined;
+  /** Whether the document's policies let it make a connection
+   *  (`PageCsp.peers`), asked as each is made. */
+  allowed?(): boolean;
   /** The page's origin. */
   origin(): string;
   /** The page's media sources, which a receiver's is numbered among. */
@@ -176,6 +179,10 @@ interface Peer {
   /** What it told meanwhile. */
   held: [string, unknown][];
   closed: boolean;
+  /** Whether the document's policies refuse it: it negotiates as any, and
+   *  is handed no server and no candidate, so nothing is ever sent, and the
+   *  page hears of none and that it failed. */
+  refused?: boolean;
 }
 
 interface Transceiver {
@@ -265,8 +272,7 @@ export class PagePeers {
     };
     switch (op) {
       case 'rtcOpen':
-        this._open(Number(a), json(b) as RTCConnectRequest);
-        return null;
+        return this._open(Number(a), json(b) as RTCConnectRequest);
       case 'rtcClose': {
         const peer = this._peers.get(Number(a));
         if (peer) this._close(peer);
@@ -278,6 +284,7 @@ export class PagePeers {
         if (peer && request) {
           peer.connection.setConfiguration({
             ...request,
+            ...(peer.refused && { iceServers: [] }),
             origin: this._seams.origin(),
           });
         }
@@ -288,6 +295,12 @@ export class PagePeers {
         return null;
       case 'rtcDescriptions': {
         const peer = this._peers.get(Number(a));
+        if (peer?.refused) {
+          // with none of its own, which would say where the machine is
+          return JSON.stringify(peer.connection.descriptions(), (_, value) =>
+            typeof value === 'string' ? withoutCandidates(value) : value,
+          );
+        }
         return JSON.stringify(
           peer
             ? peer.connection.descriptions()
@@ -454,7 +467,11 @@ export class PagePeers {
         const candidate = c === null ? null : (json(c) as never);
         this._settle(
           Number(b),
-          peer ? peer.connection.addIceCandidate(candidate) : this._gone(),
+          peer?.refused
+            ? Promise.resolve()
+            : peer
+              ? peer.connection.addIceCandidate(candidate)
+              : this._gone(),
         );
         return null;
       }
@@ -750,10 +767,12 @@ export class PagePeers {
     );
   }
 
-  private _open(id: number, request: RTCConnectRequest | null): void {
+  /** A connection made. Answers whether the document may have one. */
+  private _open(id: number, request: RTCConnectRequest | null): boolean {
     const seam = this._seams.webRTC() ?? NO_WEBRTC;
+    const refused = this._seams.allowed?.() === false;
     const full: RTCConnectRequest = {
-      iceServers: request?.iceServers ?? [],
+      iceServers: refused ? [] : (request?.iceServers ?? []),
       iceTransportPolicy: request?.iceTransportPolicy ?? 'all',
       bundlePolicy: request?.bundlePolicy ?? 'balanced',
       rtcpMuxPolicy: 'require',
@@ -777,6 +796,7 @@ export class PagePeers {
       applying: 0,
       held: [],
       closed: false,
+      refused,
     } as unknown as Peer;
     this._peers.set(id, peer);
     // a seam that throws is one that makes no connection: every operation
@@ -789,15 +809,18 @@ export class PagePeers {
       }
     };
     peer.connection = connect({
-      candidate: (transport, candidate) =>
-        this._event(peer, '__rtcCandidate', [id, transport, candidate]),
+      candidate: (transport, candidate) => {
+        // the end of them it hears of all the same
+        if (refused && candidate.candidate) return;
+        this._event(peer, '__rtcCandidate', [id, transport, candidate]);
+      },
       candidateError: (error) =>
         this._event(peer, '__rtcCandidateError', [id, error]),
       transport: (transport, state) =>
         this._event(peer, '__rtcTransport', [
           id,
           transport,
-          transportOf(state),
+          transportOf(refused ? refusedTransport(state) : state),
         ]),
       sctp: (state) => this._event(peer, '__rtcSctp', [id, state]),
       dataChannel: (channel, init) => {
@@ -808,6 +831,7 @@ export class PagePeers {
         );
       },
     });
+    return !refused;
   }
 
   private _close(peer: Peer): void {
@@ -915,7 +939,9 @@ export class PagePeers {
   ): void {
     const type = description.type as
       'offer' | 'answer' | 'pranswer' | 'rollback';
-    const sdp = String(description.sdp ?? '');
+    let sdp = String(description.sdp ?? '');
+    // the far side's candidates are in its description as much as apart
+    if (peer.refused && !local) sdp = withoutCandidates(sdp);
     peer.applying += 1;
     const work = local
       ? peer.connection.setLocalDescription(type, sdp)
@@ -1015,6 +1041,21 @@ export class PagePeers {
 }
 
 /** A transport's state as it crosses: its certificates as base64. */
+const withoutCandidates = (sdp: string): string =>
+  sdp.replace(/^a=candidate:.*\r?\n/gm, '');
+
+/** A refused connection's transport, which fails where it would have begun
+ *  to look for a pair. */
+function refusedTransport(state: RTCTransportStateLike): RTCTransportStateLike {
+  const still = state.iceState === 'new' || state.iceState === 'closed';
+  return {
+    ...state,
+    iceState: still ? state.iceState : 'failed',
+    dtlsState: state.dtlsState === 'closed' ? 'closed' : 'new',
+    selectedPair: null,
+  };
+}
+
 function transportOf(state: RTCTransportStateLike): unknown {
   return {
     ...state,

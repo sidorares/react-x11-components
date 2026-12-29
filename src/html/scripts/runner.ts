@@ -1236,6 +1236,7 @@ export class ScriptRunner {
           this.host.cspScan();
           return this.host.csp.request({ url, destination: 'serviceworker' });
         },
+        mayConnect: (url) => this.host.mayConnect(url),
         corpRefuses: (corp, destination, asked) =>
           this.host.corpRefuses(corp, destination, asked),
       },

@@ -615,7 +615,13 @@ import {
 } from './csp-host.js';
 import { FrameStylePolicies } from './frame-styles.js';
 import type { CspViolation, CspWhere } from './csp-host.js';
-import { directiveFor, evalMatches, reportedUrl, upgradedUrl } from '../csp.js';
+import {
+  directiveFor,
+  evalMatches,
+  policyHeader,
+  reportedUrl,
+  upgradedUrl,
+} from '../csp.js';
 import type { CspPolicy } from '../csp.js';
 import { PageWorklets } from './worklet-host.js';
 import type { CookieListItem, HtmlDocumentCookies } from '../cookies.js';
@@ -6754,6 +6760,7 @@ export class DomHost {
     tell: (v, target) =>
       this._tellViolation(v, target, target && this._ownerOf(target)),
     send: (url, body, type) => this._sendReport(url, body, type),
+    observe: (type, url, body) => this._observeReport(type, url, body),
     endpoint: (group) => endpointUrl(this.reportEndpoints.get(group), this.url),
     // at once, so that the line after the one that put a `<meta>` in is held
     // to it (HTML 4.2.5.3, run as it is inserted): every entry has read its
@@ -7019,7 +7026,7 @@ export class DomHost {
     /** A link's own (`linkReferrerPolicy`). */
     policy: ReferrerPolicy = '',
   ): void {
-    if (this.sandbox & SB_POPUPS) return;
+    if (this.sandbox & SB_POPUPS || !this.mayConnect(url)) return;
     const name = /^_blank$/i.test(target) ? '' : target;
     if (this.popupSandbox) {
       const features = { popup: false, noreferrer };
@@ -7117,6 +7124,7 @@ export class DomHost {
     if (!/^(|_self)$/i.test(linkTarget(link, this.document))) return false;
     const url = this._resolve(href.trim(), link, true);
     if (!url || /^javascript:/i.test(url)) return false;
+    if (!this.mayConnect(url)) return true;
     const source = this.navigationSource(url);
     this._seams.navigate(url, 'here', null, undefined, {
       ...source,
@@ -7491,6 +7499,10 @@ export class DomHost {
     if (!prefetch) return;
     for (const [url, { tags, rule, policy }] of wanted) {
       if (this._prefetches.has(url) || this._notPrefetched.has(url)) continue;
+      if (!this.mayConnect(url)) {
+        this._notPrefetched.add(url);
+        continue;
+      }
       const answer = this._prefetchOf(url, rule, policy, tags, prefetch);
       if (typeof answer === 'number') this._prefetches.set(url, answer);
       else this._notPrefetched.add(url);
@@ -14225,12 +14237,7 @@ export class DomHost {
           // connects to it later
           referrerPolicy: this.documentReferrerPolicy(),
           referrer: this._referrerSource(undefined),
-          csp: this.csp.policies.map((p): [string, string] => [
-            p.disposition === 'enforce'
-              ? 'content-security-policy'
-              : 'content-security-policy-report-only',
-            p.text,
-          ]),
+          csp: this.csp.policies.map(policyHeader),
           ...(this.csp.upgrades && { upgrades: true }),
           ...(this.prohibitsMixedContent() && { mixed: true }),
           embedder: this.embedderPolicy,
@@ -18894,6 +18901,10 @@ export class DomHost {
           by && by !== this && !by._disposed && !this._ownCodeRuns(by)
             ? by
             : this;
+        if (!(this.navigatedBy ?? this).mayConnect(text(a))) {
+          this.navigatedBy = this;
+          return null;
+        }
         try {
           this._seams.navigate(
             text(a),
@@ -19743,6 +19754,7 @@ export class DomHost {
       'open',
       function (op, a, b, c, d) {
         const to = navigableFor(this.document, text(b));
+        if (to !== 'tab' && !this.mayConnect(text(a))) return null;
         if (to === 'here') {
           this._seams.navigate(
             text(a),
@@ -25787,13 +25799,7 @@ export class DomHost {
     // names a group to send it to (HTML 7.1.4; Reporting 1, "generate and
     // queue a report")
     if (own) {
-      const told = ['coep', reportedUrl(docUrl), JSON.stringify(body)] as const;
-      const tell = () => {
-        if (!this._disposed) this.entries?.call('__queueReport', [...told]);
-      };
-      // never inside the page's own op, whose input it would take
-      if (this.entries?.running) void Promise.resolve().then(tell);
-      else tell();
+      this._observeReport('coep', reportedUrl(docUrl), JSON.stringify(body));
     }
     const endpoint =
       group === null ? null : endpointUrl(endpoints.get(group), docUrl);
@@ -29416,6 +29422,10 @@ export class DomHost {
     if (!this._peersMade) {
       this._peersMade = new PagePeers({
         webRTC: () => this._seams.webRTC,
+        allowed: () => {
+          this.cspScan();
+          return this.csp.peers();
+        },
         origin: () => this._origin(),
         sources: () => this._sources(),
         tell: (name, input) => {
@@ -29655,6 +29665,27 @@ export class DomHost {
 
   /** A report posted, as the browser's own request: credentialed for the
    *  document's own origin alone, and held to no policy (CSP 3, 5.3). */
+  /** A report handed to the document's own observers, never inside the
+   *  page's own op, whose input it would take. */
+  private _observeReport(type: string, url: string, body: string): void {
+    const tell = () => {
+      if (!this._disposed)
+        this.entries?.call('__queueReport', [type, url, body]);
+    };
+    if (this.entries?.running) void Promise.resolve().then(tell);
+    else tell();
+  }
+
+  /** Whether this document's `Connection-Allowlist`s let it be sent, or send
+   *  a window, to a URL: any but one of its own fragments. */
+  mayConnect(url: string): boolean {
+    return (
+      !this.csp.policies.some((p) => p.allowlist) ||
+      (url.includes('#') && url.split('#')[0] === this.url.split('#')[0]) ||
+      this.csp.connects(url)
+    );
+  }
+
   /** A report sent for this document (`_sendReport`), as its window's
    *  coming reported a group switch (`WindowSlot.arrives`). */
   sendReport(url: string, body: string, type: string): void {
