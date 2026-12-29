@@ -8705,6 +8705,11 @@ closes a way out a DOM binding opens by accident:
   clears it before it asks a driver, which judges by desktop GL's rules.
   Anything new WebGL checks before a driver goes in `vetted`, and what a
   check reads of a call that went through is kept by `noted`.
+  What draws is in `DRAWS`, or a canvas it alone drew on shows what it had;
+  rows the realm makes itself go up between two `pixelStorei`s that say they
+  are packed (`UNPACKS`), since the page's say how its own views are; and an
+  operation whose parameters here are not the IDL's has its length in
+  `LENGTHS`.
 - **An asynchronous `XMLHttpRequest` tells what it tells in XHR's order,
   and a page's listener may end it between any two events** (`send`,
   `_receivedAll`, `_fail`). Each dispatch is followed by a check that the

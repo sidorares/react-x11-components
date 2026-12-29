@@ -2478,6 +2478,9 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   GLSL 4.10, which most of it is; uniform blocks, samplers and transform
   feedback are not forwarded, and a texture takes an `ImageData` or a canvas
   but not yet an `<img>`.
+  A canvas's or an image's rows are uploaded packed, whatever
+  `UNPACK_ALIGNMENT` says of a page's own views, and a `clearBufferfv()` into
+  the drawing buffer shows by itself, as a `clear()` does.
   **A context on an `OffscreenCanvas` draws too**, on the page's thread or in
   a worker, and shows in the `<canvas>` that gave it its control: with no
   element to read into, its frame is read out as the document paints and
