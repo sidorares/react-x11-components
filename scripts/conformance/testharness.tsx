@@ -1900,7 +1900,7 @@ async function driver(
       throw new Error('invalid argument');
     }
     current.spcMode = mode;
-    return 'null';
+    return '{}';
   }
   if (what === 'webauthn') {
     if (!current) throw new Error('no document');
