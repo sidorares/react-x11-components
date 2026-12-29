@@ -2888,8 +2888,9 @@ export class HtmlViewNode extends Node {
           if (!this._tree) this._invalidate(Stale.Style);
         } else if ((what === 'image' || what === 'resized') && !layout) {
           this._imagePainted(what === 'image' ? painters : null, own);
-        } else if (what === 'image') this._imageArrived(true, lazily);
-        else if (what === 'sized') this._imageArrived(false, lazily);
+        } else if (what === 'image') {
+          this._imageArrived(true, lazily, painters);
+        } else if (what === 'sized') this._imageArrived(false, lazily);
         else if (what === 'resized') this._invalidate(Stale.Boxes, EMPTY_SET);
         else if (what === 'stylesheet' && this._tree && this._cascade) {
           // a sheet as one more of the document's, whose rules style what
@@ -6450,25 +6451,35 @@ export class HtmlViewNode extends Node {
   private _cursorsAsked = new Set<string>();
 
   /**
-   * An image arrived that only paints — a background, a border image, a
-   * mask: no box is any other size for it, so the element is painted again
-   * rather than built and laid out again, which each image a page decorates
-   * its boxes with cost it, an arrival at a time over a network. What holds
-   * a drawing made without it goes: the surfaces kept for boxes, and the
-   * layers lifted from them, made again in a frame asked for, since a
-   * lifted box's hole claims no damage.
+   * An image arrived that no box moves for — a background, a border image or
+   * a mask, which only paints, or an `<img>` at the size it was built with —
+   * so what shows it is painted again (`_paintedFor`) rather than built and
+   * laid out again, which each image a page decorates its boxes with cost
+   * it, an arrival at a time over a network. Where what shows it cannot be
+   * said, the whole element is, and what holds a drawing made without it
+   * goes: every surface kept for a box, and the layers lifted from them,
+   * made again in a frame asked for, since a lifted box's hole claims no
+   * damage.
    */
   private _imagePainted(
     painters?: ReadonlySet<Element> | null,
     /** Whether it is the page's to read: of one that is not, no picture a
      *  page can read tells anything, when it came included. */
     own = true,
+    /**
+     * An `<img>`'s arrival, or another's that sizes something, which all of
+     * the element was repainted for: its claim has to draw what that did, to
+     * the pixel. An image only a paint asks for, or one a painter made, is
+     * claimed by its boxes through a matrix and under glass as well, as it
+     * was: glisse's menus write one at every frame they open.
+     */
+    exact = false,
   ): void {
     if (own) this._picturesMoved();
     const was = this._claimsNoPicture;
     this._claimsNoPicture = !own;
     try {
-      this._paintImage(painters);
+      this._paintImage(painters, exact);
     } finally {
       this._claimsNoPicture = was;
     }
@@ -6538,8 +6549,11 @@ export class HtmlViewNode extends Node {
     this._paintsAsked.set(image, make);
   }
 
-  private _paintImage(painters?: ReadonlySet<Element> | null): void {
-    if (painters && this._paintedFor(painters)) return;
+  private _paintImage(
+    painters?: ReadonlySet<Element> | null,
+    exact = false,
+  ): void {
+    if (painters && this._paintedFor(painters, exact)) return;
     this._sprites?.clear();
     this._filtered?.staleAll();
     if (this._lifted.size) {
@@ -6550,43 +6564,110 @@ export class HtmlViewNode extends Node {
   }
 
   /**
-   * An image only the paints of `painters` asked for arrived, and only what
-   * they draw is painted again: the ink of each one's box, and the surfaces
-   * kept around them. A page that makes an image for each size a box comes
-   * to — glisse's menus write a rim and a highlight a frame as they open,
-   * each a data URL — repainted the whole document at every arrival. False
-   * where that cannot be said, and the caller repaints the whole element:
-   * an element with no box, or one drawn in pieces (an inline box), the
-   * root and the body, whose background may be the canvas's, or where a
-   * build is owed.
+   * An image arrived that only the elements of `painters` show, and no box
+   * moves for it: only what they draw is painted again, the ink of each box
+   * that draws it, and the surfaces kept around those. A page that makes an
+   * image for each size a box comes to — glisse's menus write a rim and a
+   * highlight a frame as they open, each a data URL — repainted the whole
+   * document at every arrival, as a page did at each `<img>` that came in
+   * over a network at the size it was given. False where that cannot be
+   * said, and the caller repaints the whole element: an element that may
+   * draw it some other way than by its box (`_boxesShowing`), or where a
+   * build is owed; and where the claim has to be `exact`, a view transition,
+   * whose pictures draw what they captured somewhere else, or a
+   * `backdrop-filter` over it.
    */
-  private _paintedFor(painters: ReadonlySet<Element>): boolean {
+  private _paintedFor(painters: ReadonlySet<Element>, exact: boolean): boolean {
     const tree = this._tree;
     if (!tree || this._stale !== Stale.Nothing || !painters.size) return false;
-    const boxes = this._firstBoxesOf(tree);
+    if (exact && (this._vt || this._scopedVts.size)) return false;
+    const found = this._boxesShowing(tree, painters, exact);
+    if (!found) return false;
     const inks: Rect[] = [];
-    const found: Box[] = [];
-    for (const el of painters) {
-      // the root's background, and the body's it takes, is the canvas's,
-      // which is all of the element (CSS Backgrounds 3, 2.11.2)
-      if (isRootElement(el) || tagOf(el) === 'body') return false;
-      const box = boxes.get(el);
-      if (!box || box.kind === 'inline') return false;
-      found.push(box);
+    for (const box of found) {
+      const ink = this._inkOf(filteredAround(box));
+      if (ink) inks.push(ink);
     }
+    if (exact && inks.length && this._underBackdrop(tree, inks)) return false;
     let lifted = false;
     for (const box of found) {
       this._dropSprites(box, true);
       if (this._lifted.size && this._insideLifted(box)) lifted = true;
-      const ink = this._inkOf(box);
-      if (ink) inks.push(ink);
     }
     if (lifted) {
       this._spriteGen += 1;
       this.spritesChanged();
     }
-    this._repaintInk(inks);
+    const shown = this._viewportInDocument();
+    this._repaintInk(
+      shown ? inks.flatMap((r) => rectWithin(r, shown) ?? []) : inks,
+    );
     return true;
+  }
+
+  /**
+   * The boxes of `tree` that draw an image the elements of `painters` asked
+   * for: each element's own, and those that name it for a pseudo-element or
+   * a `::backdrop` of theirs, which may be outside the element's ink. Null
+   * where one of them may draw it some other way: the root and the body,
+   * whose background may be the canvas's, an element with no box that is not
+   * an `<img>`, as a drawing's `<image>`, a `<use>` or what a
+   * `<foreignObject>` holds, an inline box, which is drawn in pieces, a
+   * border image that reaches past the box, and, where the claim has to be
+   * `exact`, a box drawn through a matrix, which antialiases past where the
+   * matrix maps its ink. Null too where the canvas's ground is an image no
+   * element asked for. An `<img>` with no box draws nothing: one a script
+   * made to have it fetched, or under `display: none`.
+   */
+  private _boxesShowing(
+    tree: BoxTree,
+    painters: ReadonlySet<Element>,
+    exact: boolean,
+  ): Box[] | null {
+    // a fragment's `:root` and `body` styles are no element's, the canvas
+    // paints them from the root box or the implied `<html>` (`canvasBackground`)
+    const ground = tree.impliedHtml ?? (tree.root.el ? null : tree.root.style);
+    if (ground && showsUrlImage(ground)) return null;
+    const first = this._firstBoxesOf(tree);
+    const found = new Set<Box>();
+    for (const el of painters) {
+      // the root's background, and the body's it takes, is the canvas's,
+      // which is all of the element (CSS Backgrounds 3, 2.11.2)
+      if (isRootElement(el) || tagOf(el) === 'body') return null;
+      const box = first.get(el);
+      if (box) found.add(box);
+      else if (tagOf(el) !== 'img' || tree.foreign) return null;
+    }
+    for (const box of tree.backgrounds) {
+      const el = box.el ?? GENERATED_FROM.get(box) ?? CUE_VIDEOS.get(box);
+      if (el && painters.has(el)) found.add(box);
+    }
+    for (const box of tree.images) {
+      if (painters.has(box.el!)) found.add(box);
+    }
+    for (const { element, box } of tree.contentImages) {
+      if (box && painters.has(element)) found.add(box);
+    }
+    for (const box of found) {
+      if (box.kind === 'inline' || outsetsBorderImage(box.style)) return null;
+      if (exact && throughMatrix(box)) return null;
+    }
+    return [...found];
+  }
+
+  /** Whether a box with a `backdrop-filter` is over any of `inks`: its blur
+   *  spreads what is under it across all of it, and what is kept around it
+   *  holds what it read. */
+  private _underBackdrop(tree: BoxTree, inks: readonly Rect[]): boolean {
+    const stack: Box[] = [tree.root];
+    for (let box = stack.pop(); box; box = stack.pop()) {
+      if (box.style.backdropFilter !== null) {
+        const over = this._inkOf(box);
+        if (over && inks.some((r) => rectWithin(over, r))) return true;
+      }
+      for (const child of box.children) stack.push(child);
+    }
+    return false;
   }
 
   /**
@@ -6596,7 +6677,8 @@ export class HtmlViewNode extends Node {
    * reads, and what `object-fit` fits the picture by. Where that moves no
    * box — the same size, or a width and a height of the box's own, which
    * the attributes give it unless a rule says otherwise — it is painted
-   * again, as an image a background names is, and laid out again where it
+   * again, as an image a background names is (`_paintedFor`), by the boxes
+   * of the elements in `painters` that show it, and laid out again where it
    * can. Only an element whose box is another kind with its image
    * (`awaitingKind`), or a marker or generated content sized by it, is
    * built again, with what it holds (`_arrivedKinds`). Wikipedia says how
@@ -6616,7 +6698,11 @@ export class HtmlViewNode extends Node {
    * painted but what a layout moves. `lazily` is where a lazy image is
    * kept, which only the boxes showing it draw (`_lazyPainted`).
    */
-  private _imageArrived(painted = true, lazily?: string): void {
+  private _imageArrived(
+    painted = true,
+    lazily?: string,
+    painters?: ReadonlySet<Element> | null,
+  ): void {
     const tree = this._tree;
     if (!tree || (this._stale >= Stale.Boxes && !this._buildSeeds)) {
       // built again for the boxes an image makes, and no style: an image
@@ -6679,8 +6765,11 @@ export class HtmlViewNode extends Node {
       moves = true;
     }
     if (painted) {
-      if (lazily === undefined) this._imagePainted();
-      else this._lazyPainted(tree, lazily);
+      // a layout claims all of the element, so what shows the image is
+      // nothing to work out where one is owed
+      if (lazily === undefined) {
+        this._imagePainted(moves ? null : painters, true, true);
+      } else this._lazyPainted(tree, lazily);
     }
     if (moves) this._invalidate(Stale.Layout);
   }
@@ -33647,6 +33736,41 @@ function rectWithin(a: Rect, b: Rect): Rect | null {
   const bottom = Math.min(a.y + a.height, b.y + b.height);
   if (!(right > x && bottom > y)) return null;
   return { x, y, width: right - x, height: bottom - y };
+}
+
+/** The box whose ink holds all that `box` draws: itself, or the outermost one
+ *  around it with a `filter`, whose blur or shadow reaches past what it
+ *  filters. */
+function filteredAround(box: Box): Box {
+  let around = box;
+  for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
+    if (at.style.filter) around = at;
+  }
+  return around;
+}
+
+/** Whether a box, or one around it, is painted through a matrix. */
+function throughMatrix(box: Box): boolean {
+  for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
+    if (drawnThrough(at.style)) return true;
+  }
+  return false;
+}
+
+/** Whether a style's background has a layer that is an image of a URL. */
+function showsUrlImage(style: ComputedStyle): boolean {
+  return (style.backgroundImages ?? [style.backgroundImage]).some(
+    (image) => urlOf(image) !== null,
+  );
+}
+
+/** Whether a border image reaches past its border box, which the box's ink
+ *  does not say. */
+function outsetsBorderImage(style: ComputedStyle): boolean {
+  const { source, outset } = style.borderImage;
+  return (
+    !!source && outset.some((o) => (typeof o === 'number' ? o : o.times) !== 0)
+  );
 }
 
 function unionRect(a: Rect, b: Rect): Rect {

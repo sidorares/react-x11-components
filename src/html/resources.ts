@@ -407,11 +407,12 @@ interface Entry {
   quiet?: boolean;
   /** What says a speculative request was taken (`ResourceRequest.taken`). */
   taken?: { by: boolean };
-  /** The elements whose paint asked for an image only it paints — a
-   *  background, a border image, a mask: what its arrival repaints, and no
-   *  more, where that is all that asked (`ResourceChanged`'s `painters`).
-   *  Null once more asked than are kept, or something asked that lays it
-   *  out. */
+  /** The elements that asked to show it, by a box's size or by paint alone:
+   *  what its arrival repaints, and no more, where no box moves for it
+   *  (`ResourceChanged`'s `painters`). A preload, which shows nothing, is
+   *  not one. Kept only while it is on its way: an element holds all that it
+   *  was taken out of the document with. Null once more asked than are
+   *  kept, or something asked that names no element. */
   painters?: Set<Element> | null;
 }
 
@@ -419,10 +420,10 @@ interface Entry {
  *  which it repaints the document. */
 const PAINTERS_KEPT = 16;
 
-/** Note `element` among those an image only paints for (`Entry.painters`). */
+/** Note `element` among those that show an image (`Entry.painters`). */
 function notePainter(entry: Entry, element: Element | undefined): void {
   if (entry.painters === null) return;
-  if (!element || entry.layout) {
+  if (!element) {
     entry.painters = null;
     return;
   }
@@ -487,8 +488,8 @@ export class ResourceStore {
       what: ResourceChange,
       layout: boolean,
       lazily?: string,
-      /** For an image only a paint asked for, the elements that asked:
-       *  null where that is not known. */
+      /** The elements that asked for an image: null, or undefined, where
+       *  that is not known. */
       painters?: ReadonlySet<Element> | null,
       /** Whether the page may know of it (`_pagesOwn`). */
       own?: boolean,
@@ -616,7 +617,9 @@ export class ResourceStore {
         if (known.taken) known.taken.by = true;
       }
       if (paintOnly && request.kind === 'image') known.paints = true;
-      if (!request.speculative) notePainter(known, request.element);
+      if (!request.speculative && !preload && known.state === 'pending') {
+        notePainter(known, request.element);
+      }
       return;
     }
     const entry: Entry = {
@@ -630,7 +633,7 @@ export class ResourceStore {
       ...(request.markup && { markup: true as const }),
       ...(request.speculative && { taken: { by: false } }),
     };
-    if (!request.speculative) notePainter(entry, request.element);
+    if (!request.speculative && !preload) notePainter(entry, request.element);
     this._entries.set(url, entry);
     // the host is asked for the URL, by CORS where the key says so, and
     // under the referrer policy a `url()` said (`requestKeyed`)
@@ -683,6 +686,8 @@ export class ResourceStore {
       return;
     }
     this._settle(url, entry, answer, !late, null, request.element);
+    // answered at once, and told to nobody where it was not asked late
+    if (entry.state !== 'pending') entry.painters = undefined;
     if (late && entry.state !== 'pending') this._done(url);
   }
 
@@ -976,8 +981,10 @@ export class ResourceStore {
     const own = this._pagesOwn(url, entry);
     if (own) this.ownArrivals += 1;
     if (!entry.quiet) {
-      this._changed(what, layout, lazily, layout ? null : entry.painters, own);
+      this._changed(what, layout, lazily, entry.painters, own);
     }
+    // a size read from the header has its pixels still to come
+    if (what !== 'sized') entry.painters = undefined;
   }
 
   /** Whether a page may know that a resource came and what of it: it is its

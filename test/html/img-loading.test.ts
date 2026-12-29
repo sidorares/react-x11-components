@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { act, cleanup, renderX11, screen, waitFor } from 'react-x11/test';
+import type { DrawnNode } from 'react-x11';
 
 import { owedClock } from '../../src/html/node.js';
 import { holdClock } from '../held-clock.js';
@@ -23,9 +24,15 @@ import type { HtmlViewNode } from '../../src/html/node.js';
 import {
   FONTS,
   RED_PNG,
+  bytesApart,
   findById,
   h,
+  imagesIn,
+  metric,
+  rebuilt,
+  snapshot,
   solidPng,
+  view,
   withForeignObjects,
 } from './harness.js';
 
@@ -1965,6 +1972,216 @@ test('a lazy image that lands off screen repaints nothing, and one in view repai
     proto.paint = paint;
   }
 });
+
+/**
+ * A document with no scripts, `source` in a pane `height` tall, its images
+ * held until it is painted and then let come, and what the element claims to
+ * repaint for them: a rect each, or `'whole'`.
+ */
+async function arriving(
+  source: string,
+  { height = 500, image = solidPng(20, 20, [255, 0, 0]) } = {},
+) {
+  const releases: (() => void)[] = [];
+  // a doctype makes a document only at the start of it
+  const doctype = /^<!DOCTYPE html>/.exec(source)?.[0] ?? '';
+  const result = await renderX11(
+    h(
+      'box',
+      { style: { width: 300, height, overflow: 'scroll' } },
+      h(Html, {
+        source:
+          doctype +
+          '<style>body{margin:0}p{margin:0}</style>' +
+          source.slice(doctype.length),
+        partial: false,
+        'data-testname': 'doc',
+        onResource: (r: ResourceRequest) =>
+          r.kind !== 'image'
+            ? null
+            : new Promise<ResourceResult>((answer) =>
+                releases.push(() => answer({ kind: 'image', bytes: image })),
+              ),
+      }),
+    ),
+    { width: 340, height: 540, fonts: FONTS! },
+  );
+  await act();
+  const el = view(screen.getByTestName('doc') as DrawnNode);
+  await waitFor(() => assert.ok(releases.length, 'not asked for'));
+  await turns();
+  const kept = (el as unknown as { _sprites?: { size: number } })._sprites
+    ?.size;
+  const claims: (Rect | 'whole')[] = [];
+  const invalidate = el.invalidate.bind(el);
+  el.invalidate = ((
+    layout?: boolean,
+    rect?: unknown,
+    reason?: Parameters<typeof el.invalidate>[2],
+  ) => {
+    if (rect === el || rect === undefined) claims.push('whole');
+    else if ((rect as Rect).width !== undefined) claims.push(rect as Rect);
+    return invalidate(layout, rect as never, reason);
+  }) as typeof el.invalidate;
+  for (const release of releases) release();
+  await imagesIn(el);
+  await turns();
+  delete (el as { invalidate?: unknown }).invalidate;
+  const sprites = (el as unknown as { _sprites?: { size: number } })._sprites
+    ?.size;
+  return { result, el, claims, kept, sprites };
+}
+
+const TEXT = '<p>Some text to paint beside the image.</p>'.repeat(6);
+
+metric(
+  'an image that arrives at the size it was given repaints what shows it, and not the document',
+  async () => {
+    const { result, el, claims, kept, sprites } = await arriving(
+      '<style>.q::before{content:"";display:block;width:12px;height:12px;' +
+        'background:url(a.png)}</style>' +
+        '<img src="a.png" width="20" height="20" style="display:block">' +
+        '<div style="width:40px;height:10px;background:url(a.png)"></div>' +
+        '<div class="q"></div>' +
+        // text turned a little is drawn on a surface of its own, kept
+        '<div style="transform:rotate(3deg);width:200px;height:40px">a turned card</div>' +
+        TEXT,
+    );
+    // the image's row, the background's and the `::before`'s, and nothing of
+    // the text under them
+    assert.ok(claims.length > 0, 'nothing repainted');
+    for (const claim of claims) {
+      assert.ok(
+        claim !== 'whole' && claim.height <= 24 && claim.y < 60,
+        `claimed ${JSON.stringify(claim)}`,
+      );
+    }
+    assert.ok(kept, 'the turned card is drawn on a surface');
+    assert.strictEqual(sprites, kept, 'and it is kept');
+    const store = (
+      el as unknown as {
+        _resources: { _entries: Map<string, { painters?: unknown }> };
+      }
+    )._resources;
+    for (const entry of store._entries.values()) {
+      assert.ok(!entry.painters, 'and no element is held once it is in');
+    }
+    assert.strictEqual(
+      bytesApart(await snapshot(result, el), await rebuilt(result, el)),
+      0,
+      'as a build of the whole document draws it',
+    );
+  },
+);
+
+metric(
+  'an image that arrives below what the pane shows repaints nothing',
+  async () => {
+    const { claims } = await arriving(
+      TEXT.repeat(8) +
+        '<img src="a.png" width="20" height="20" style="display:block">',
+      { height: 200 },
+    );
+    assert.deepStrictEqual(claims, []);
+  },
+);
+
+metric(
+  'an image under display: none, as one fetched ahead of being shown is, repaints nothing',
+  async () => {
+    const { claims } = await arriving(
+      '<img src="a.png" width="20" height="20" style="display:none">' + TEXT,
+    );
+    assert.deepStrictEqual(claims, []);
+  },
+);
+
+metric(
+  'an image under a filter repaints all the filtered box it spreads to',
+  async () => {
+    const { result, el, claims } = await arriving(
+      '<div style="filter:blur(3px);width:200px">' +
+        '<img src="a.png" width="20" height="20" style="display:block"></div>' +
+        TEXT,
+    );
+    assert.ok(!claims.includes('whole'), 'the whole document repainted');
+    assert.ok(
+      claims.some((c) => c !== 'whole' && c.width >= 200 && c.height >= 20),
+      `not the filtered box: ${JSON.stringify(claims)}`,
+    );
+    assert.strictEqual(
+      bytesApart(await snapshot(result, el), await rebuilt(result, el)),
+      0,
+      'as a build of the whole document draws it',
+    );
+  },
+);
+
+/** Let `source`'s images come, and hold the element's pixels to a whole
+ *  build's. */
+async function arrivesAsBuilt(source: string): Promise<void> {
+  const { result, el, claims } = await arriving(source, {
+    image: solidPng(40, 40, [255, 0, 0]),
+  });
+  assert.ok(!claims.includes('whole'), 'the whole document repainted');
+  assert.strictEqual(
+    bytesApart(await snapshot(result, el), await rebuilt(result, el)),
+    0,
+    'as a build of the whole document draws it',
+  );
+}
+
+metric(
+  "an image that arrives under an inline box's padding is drawn over it",
+  async () => {
+    // the background of the padded span reaches into the image's first rows
+    await arrivesAsBuilt(
+      '<p><span style="background:#ff0;padding:3px">ab</span></p>' +
+        '<img src="a.png" width="30" height="20" style="display:block;opacity:.5">',
+    );
+  },
+);
+
+metric(
+  'an image something else may draw as well repaints the document',
+  async () => {
+    const img =
+      '<img src="a.png" width="20" height="20" style="display:block">';
+    const others = {
+      "a drawing's <image>":
+        '<svg width="30" height="30"><image href="a.png" width="30" height="30"/></svg>',
+      "the page's own ground":
+        '<!DOCTYPE html><style>body{background:url(a.png)}</style>',
+      // nothing asks for it by an element: the root box of a fragment
+      "a fragment's ground": '<style>:root{background:url(a.png)}</style>',
+      // its blur spreads the image past what changed, and what is kept
+      // around it holds what it read
+      'a backdrop-filter over it':
+        '<div style="height:0;position:relative;z-index:1">' +
+        '<div style="width:150px;height:60px;backdrop-filter:blur(6px)"></div></div>',
+      'a backdrop-filter in a turned box, reading from outside it':
+        '<div style="transform:rotate(7deg);width:200px;margin-bottom:-30px">' +
+        '<div style="width:150px;height:50px;backdrop-filter:blur(5px)">card</div></div>',
+      // antialiased past where the matrix maps the ink
+      'a box it is in, turned':
+        '<div style="transform:rotateY(20deg);width:200px">' +
+        '<img src="a.png" width="20" height="20"></div>',
+      'a border image past its box':
+        '<div style="margin:30px;width:40px;height:20px;border:4px solid;' +
+        'border-image:url(a.png) 3 / 6px / 12px"></div>',
+    };
+    for (const [what, other] of Object.entries(others)) {
+      const { result, el, claims } = await arriving(other + img + TEXT);
+      assert.ok(claims.includes('whole'), what);
+      assert.strictEqual(
+        bytesApart(await snapshot(result, el), await rebuilt(result, el)),
+        0,
+        `${what}: as a build of the whole document draws it`,
+      );
+      cleanup();
+    }
+  },
+);
 
 test('scrolling past lazy images, and an observer watching one, lays nothing out', async () => {
   const images = Array.from(

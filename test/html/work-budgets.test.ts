@@ -568,11 +568,11 @@ metric(
 /** An image that comes once the page is up, as over a network. */
 const LATE: { name: string; size: string; budget: Budget }[] = [
   {
-    // a known gap: the box's size does not move, and all that the pane
-    // shows is painted again all the same
+    // the box's size does not move, so what it shows is all that is painted:
+    // its twenty pixels and the one its edge is rounded out to
     name: 'an image the page gave a size',
     size: 'width="20" height="20"',
-    budget: { paints: 1, area: 260000, pixmaps: 4, uploads: 4 },
+    budget: { paints: 1, area: 441, pixmaps: 1, uploads: 1 },
   },
   {
     name: 'an image the page gave no size',
