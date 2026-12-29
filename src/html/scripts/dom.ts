@@ -2720,6 +2720,7 @@ export function installDom(
   let deviceListen: ((type: string) => void) | null = null;
   const noteHeard = (type: string, target?: Any): void => {
     if (type === 'pointerrawupdate') rawUpdateHeard = true;
+    if (type === 'clipboardchange') CLIP.heard();
     if (type === 'slotchange' && !slotsHeard) {
       slotsHeard = true;
       call('slotsHeard');
@@ -61679,13 +61680,20 @@ export function installDom(
     input: () => input(),
     DOMException,
     EventTarget,
+    Event,
+    setHandler,
+    fire: (target: Any, event: Any) => {
+      event.isTrusted = true;
+      dispatch(target, event);
+    },
     Blob,
     bytesOfBase64,
     base64OfBytes,
     textOf: (bytes: Uint8Array) => new TextDecoder().decode(bytes),
     hasTransientActivation: () => hasTransientActivation(),
     allowed: (feature: string) => call('featureAllowed', feature) === true,
-    fullyActive: () => call('fullyActive') !== false,
+    fullyActive: (doc: Any) => activeToTheTop(doc),
+    hasFocus: (doc: Any) => doc.hasFocus(),
     sanitize: (html: string) => sanitizedHtml(html),
   });
   /** Whether the host handed this document a clipboard. */
@@ -62108,14 +62116,14 @@ export function installDom(
    *  `Navigator.prototype` asks it whose navigator it is called on. */
   const NAVIGATOR_DOCS = new WeakMap<object, () => Any>();
   NAVIGATOR_DOCS.set(navigator, () => document);
-  // a secure context's alone, and only where the host has one to give
-  if (call('secureContext') === true && hasClipboard()) {
-    Object.defineProperty(navigator, 'clipboard', {
-      get: () => CLIP.clipboard,
-      enumerable: true,
-      configurable: true,
-    });
-  }
+  /** Each navigator's clipboard, kept past its frame: one a page held says
+   *  nothing once the frame is gone. */
+  const FRAME_CLIPBOARDS = new WeakMap<object, Any>();
+  const clipboardOfNavigator = (nav: object, docOf: () => Any): Any => {
+    const made = CLIP.clipboardOf(docOf());
+    FRAME_CLIPBOARDS.set(nav, made);
+    return made;
+  };
   // a page's service workers, where the host lets it have them and it is a
   // secure context; left out otherwise, as `clipboard` is. A window's
   // `about:blank` is of what opened it, and under the same worker, and an
@@ -75029,7 +75037,21 @@ export function installDom(
   for (const name of Object.getOwnPropertyNames(TRANSFER.interfaces)) {
     define(name, TRANSFER.interfaces[name]);
   }
+  define('ClipboardChangeEvent', CLIP.ClipboardChangeEvent);
   if (call('secureContext') === true && hasClipboard()) {
+    // `Navigator`'s attribute, on the prototype the navigator has by now,
+    // each window's its own: only where the host has one to give
+    const get = function (this: Any) {
+      const docOf = NAVIGATOR_DOCS.get(this);
+      if (!docOf) throw new TypeError('Illegal invocation');
+      return FRAME_CLIPBOARDS.get(this) ?? clipboardOfNavigator(this, docOf);
+    };
+    Object.defineProperty(get, 'name', { value: 'get clipboard' });
+    Object.defineProperty(Object.getPrototypeOf(navigator), 'clipboard', {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
     for (const name of Object.getOwnPropertyNames(CLIP.interfaces)) {
       define(name, CLIP.interfaces[name]);
     }
@@ -80765,6 +80787,7 @@ export function installDom(
     if (element && focused) {
       dispatch(element, trusted(focusEvent('focus', element)));
     }
+    if (focused) CLIP.focused(doc);
     return true;
   });
   // a frame's document this realm runs has loaded: its window hears `load`

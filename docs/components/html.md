@@ -5342,15 +5342,28 @@ a read hands back of `text/html` has what would run, or load, taken out, and
 `web ` types, one `ClipboardItem` at a time, as Chrome does, and a refusal is
 the page's own `NotAllowedError`, whatever the host threw.
 
+A blob is of the type it is written as, or the write is refused, and a write
+takes a hundred custom formats at most.
+An item a read gave is stale once the clipboard has changed: its `getType()`
+rejects with `InvalidStateError`.
+
+`clipboardchange` names the types there are now of `text/plain`, `text/html`
+and `image/png`, with a `changeId`.
+A document hears of its own writes, and of anything else only where
+`clipboard-read` is granted: that another application copied something is the
+user's to tell.
+One without the focus hears of the last change as its window takes the focus.
+The machine's clipboard is watched only once a page listens, and only where
+the host's clipboard has a `watch`.
+
 `HtmlClipboard` is `read()` and `write(data)`, each a map of MIME type to text
-or bytes. `useHtmlClipboard()` is core's `useClipboard()`, on every backend:
+or bytes, and an optional `watch(changed)`, which says when the clipboard
+changed and what types it has. `useHtmlClipboard()` is core's `useClipboard()`, on every backend:
 X11's selections, NSPasteboard and the Windows clipboard. It holds in a
 `<Frame>` pane as well, since NSPasteboard asks nothing of the process's
 NSApplication. `memoryClipboard()` is one that reaches no machine, for a test.
 
-Not here: `clipboardchange`, a picture pasted into an editing host without a
-listener's help, and `navigator.clipboard` behaving as a detached
-frame's own where the frame has no realm of its own.
+Not here: a picture pasted into an editing host without a listener's help.
 
 ### Drag and drop
 

@@ -17,6 +17,12 @@
 // asking its user, since a page that reads the clipboard after any click
 // reads what was copied in every other application. A frame of another origin
 // has neither unless its element's `allow` names the feature.
+//
+// `clipboardchange` is told of a document's own writes and those of every
+// document handed the same clipboard, and of another application's where the
+// host's clipboard can say (`HtmlClipboard.watch`) and the page may read it.
+// Nothing is watched before a page reads `navigator.clipboard`, and the
+// machine's clipboard not before one listens.
 
 /** What `installDom` hands this. */
 export interface ClipboardDeps {
@@ -25,6 +31,11 @@ export interface ClipboardDeps {
   input(): unknown;
   DOMException: unknown;
   EventTarget: unknown;
+  Event: unknown;
+  /** Sets a target's `on<type>` handler. */
+  setHandler(target: unknown, type: string, value: unknown): void;
+  /** Dispatches an event the user agent fires. */
+  fire(target: unknown, event: unknown): void;
   Blob: unknown;
   bytesOfBase64(text: string): Uint8Array;
   base64OfBytes(bytes: Uint8Array): string;
@@ -35,8 +46,9 @@ export interface ClipboardDeps {
   /** Whether the document can use a feature: no frame of another origin
    *  without an `allow` for it, and no document that has gone. */
   allowed(feature: string): boolean;
-  /** Whether the document is still in its frame. */
-  fullyActive(): boolean;
+  /** Whether a document is still in its frame. */
+  fullyActive(doc: unknown): boolean;
+  hasFocus(doc: unknown): boolean;
   /** HTML with what would run taken out, as a read hands it to a page. */
   sanitize(html: string): string;
 }
@@ -55,8 +67,14 @@ export interface ClipboardWireEntry {
 export interface ClipboardInternals {
   /** The interfaces a secure context's window exposes, by name. */
   interfaces: Record<string, unknown>;
-  /** The realm's `navigator.clipboard`. */
-  clipboard: unknown;
+  /** `ClipboardChangeEvent`, which any window has. */
+  ClipboardChangeEvent: unknown;
+  /** A window's `navigator.clipboard`, by its document. */
+  clipboardOf(doc: unknown): unknown;
+  /** A page listens for `clipboardchange`. */
+  heard(): void;
+  /** A document's window took the focus: it hears of the change it missed. */
+  focused(doc: unknown): void;
   /** Write what a `copy` left, or a selection: told nothing of how it went. */
   write(entries: ClipboardWireEntry[]): void;
 }
@@ -70,6 +88,9 @@ export function installClipboard(deps: ClipboardDeps): ClipboardInternals {
   const input: Any = D.input;
   const DOMException: Any = D.DOMException;
   const EventTarget: Any = D.EventTarget;
+  const Event: Any = D.Event;
+  const setHandler: Any = D.setHandler;
+  const fire: Any = D.fire;
   const Blob: Any = D.Blob;
   const bytesOfBase64: Any = D.bytesOfBase64;
   const base64OfBytes: Any = D.base64OfBytes;
@@ -121,6 +142,12 @@ export function installClipboard(deps: ClipboardDeps): ClipboardInternals {
     const type = parseType(custom ? key.slice(WEB.length) : key);
     return type === null ? null : custom ? `${WEB}${type}` : type;
   };
+
+  /** How many custom formats a write takes, as Chrome's does. */
+  const MOST_CUSTOM = 100;
+  /** The changes of the clipboard this realm has been told of, which an
+   *  item read before the last of them is stale by. */
+  let changes = 0;
 
   const slots: Any = new WeakMap();
   const state = (self: Any): Any => {
@@ -188,6 +215,16 @@ export function installClipboard(deps: ClipboardDeps): ClipboardInternals {
     getType(type: Any): Any {
       const s = state(this);
       return new P((resolve: Any, reject: Any) => {
+        // what was read is no longer what is there (7.3.2)
+        if (s.read !== undefined && s.read !== changes) {
+          reject(
+            new DOMException(
+              'The clipboard has changed since it was read.',
+              'InvalidStateError',
+            ),
+          );
+          return;
+        }
         const name = normalized(`${type}`);
         if (name === null) {
           reject(new TypeError(`Invalid type '${type}'.`));
@@ -246,7 +283,6 @@ export function installClipboard(deps: ClipboardDeps): ClipboardInternals {
 
   /** Why the document cannot reach the clipboard, or null where it can. */
   const refusal = (feature: string): string | null => {
-    if (!fullyActive()) return 'The document is no longer active.';
     if (!allowed(feature)) {
       return 'The Clipboard API has been blocked because of a permissions policy applied to the current document.';
     }
@@ -268,6 +304,21 @@ export function installClipboard(deps: ClipboardDeps): ClipboardInternals {
     value: Any,
   ): Promise<ClipboardWireEntry> => {
     const name = type.startsWith(WEB) ? type : type.replace(/;.*$/, '');
+    // a blob is of the type it is written as; `web ` may be left out of it
+    if (value instanceof Blob && (value as Any).type) {
+      const bare = (t: string): string =>
+        (t.startsWith(WEB) ? t.slice(WEB.length) : t)
+          .replace(/;.*$/, '')
+          .trim()
+          .toLowerCase();
+      const own = `${(value as Any).type}`;
+      if (
+        bare(own) !== bare(type) ||
+        (own.startsWith(WEB) && !type.startsWith(WEB))
+      ) {
+        throw notAllowed(`Type ${type} does not match the blob's type ${own}`);
+      }
+    }
     if (!(value instanceof Blob)) {
       if (name === 'image/png') {
         throw new TypeError('An image cannot be written as a string.');
@@ -300,11 +351,22 @@ export function installClipboard(deps: ClipboardDeps): ClipboardInternals {
 
   /** Access to the clipboard (7.2). */
   class Clipboard extends EventTarget {
-    constructor(key?: Any) {
+    constructor(key: Any = undefined) {
       super();
       if (key !== CLIPBOARD) throw new TypeError('Illegal constructor');
     }
-    read(formats?: Any): Any {
+    get onclipboardchange(): Any {
+      return own(this)._handlers.clipboardchange ?? null;
+    }
+    set onclipboardchange(fn: Any) {
+      setHandler(
+        own(this),
+        'clipboardchange',
+        typeof fn === 'function' || (typeof fn === 'object' && fn) ? fn : null,
+      );
+    }
+    read(formats: Any = undefined): Any {
+      if (gone(this)) return undefined;
       const unsanitized = formats?.unsanitized;
       if (unsanitized !== undefined && !isArray(unsanitized)) {
         return rejected(
@@ -338,11 +400,15 @@ export function installClipboard(deps: ClipboardDeps): ClipboardInternals {
                     e.t,
                   );
           }
-          return keysOf(items).length ? [new ClipboardItem(items)] : [];
+          if (!keysOf(items).length) return [];
+          const item = new ClipboardItem(items);
+          state(item).read = changes;
+          return [item];
         },
       ]);
     }
     readText(): Any {
+      if (gone(this)) return undefined;
       return apply(then, readWire(), [
         (wire: ClipboardWireEntry[]) => {
           for (const e of wire) {
@@ -353,6 +419,7 @@ export function installClipboard(deps: ClipboardDeps): ClipboardInternals {
       ]);
     }
     write(data: Any): Any {
+      if (gone(this)) return undefined;
       if (arguments.length === 0) {
         return rejected(
           new TypeError(
@@ -387,7 +454,13 @@ export function installClipboard(deps: ClipboardDeps): ClipboardInternals {
       return (async () => {
         const s = state(data[0]);
         const out: ClipboardWireEntry[] = [];
+        let custom = 0;
         for (const type of s.types) {
+          if (type.startsWith(WEB) && (custom += 1) > MOST_CUSTOM) {
+            throw notAllowed(
+              'Number of custom formats exceeds the max limit which is set to 100.',
+            );
+          }
           if (
             !type.startsWith(WEB) &&
             !WRITABLE.includes(type.replace(/;.*$/, ''))
@@ -400,6 +473,7 @@ export function installClipboard(deps: ClipboardDeps): ClipboardInternals {
       })();
     }
     writeText(data: Any): Any {
+      if (gone(this)) return undefined;
       if (arguments.length === 0) {
         return rejected(
           new TypeError(
@@ -415,8 +489,98 @@ export function installClipboard(deps: ClipboardDeps): ClipboardInternals {
   }
 
   const CLIPBOARD = {};
-  const clipboard = new Clipboard(CLIPBOARD);
-  for (const Kind of [Clipboard, ClipboardItem]) {
+  /** Each window's `navigator.clipboard`: its document, and the change it
+   *  has yet to be told of, not having the focus. */
+  const clipboards: Any = new Map();
+  const own = (self: Any): Any => {
+    for (const c of clipboards.values()) if (c.clipboard === self) return self;
+    throw new TypeError('Illegal invocation');
+  };
+  /** Whether the document of a window's clipboard is gone from its frame:
+   *  what is asked of it then answers nothing, as in every browser. */
+  const gone = (self: Any): boolean => {
+    for (const [doc, c] of clipboards) {
+      if (c.clipboard === self) return !fullyActive(doc);
+    }
+    return false;
+  };
+
+  /** The clipboard changed (10.2): the types it has now of those a browser
+   *  tells, and a number for the change. */
+  class ClipboardChangeEvent extends Event {
+    constructor(type: Any, init: Any = {}) {
+      super(type, init);
+      const given = init?.types;
+      if (
+        given !== undefined &&
+        typeof given?.[Symbol.iterator] !== 'function'
+      ) {
+        throw new TypeError(
+          "Failed to construct 'ClipboardChangeEvent': Failed to read the 'types' property from 'ClipboardChangeEventInit': The provided value cannot be converted to a sequence.",
+        );
+      }
+      const id = init?.changeId;
+      apply(wmSet, slots, [
+        this,
+        {
+          types: freeze([...(given ?? [])].map((t: Any) => `${t}`)),
+          changeId: id === undefined ? BigInt(0) : BigInt(id),
+        },
+      ]);
+    }
+    get types(): Any {
+      return state(this).types;
+    }
+    get changeId(): Any {
+      return state(this).changeId;
+    }
+  }
+  const tellChange = (c: Any): void => {
+    const { types, id } = c.missed;
+    c.missed = null;
+    fire(
+      c.clipboard,
+      new ClipboardChangeEvent('clipboardchange', {
+        types,
+        changeId: BigInt(id),
+      }),
+    );
+  };
+  entry('__clipboardChanged', () => {
+    const [types, id] = input() as [string[], number];
+    changes += 1;
+    for (const [doc, c] of clipboards) {
+      if (!fullyActive(doc)) continue;
+      c.missed = { types, id };
+      if (D.hasFocus(doc)) tellChange(c);
+    }
+    return true;
+  });
+  const clipboardOf = (doc: Any): Any => {
+    let c = clipboards.get(doc);
+    if (!c) {
+      if (!clipboards.size) call('clipboard', 'touched');
+      c = { clipboard: new Clipboard(CLIPBOARD), missed: null };
+      clipboards.set(doc, c);
+    }
+    return c.clipboard;
+  };
+
+  // their members as Web IDL has them: enumerable
+  for (const Kind of [Clipboard, ClipboardItem, ClipboardChangeEvent]) {
+    for (const on of [Kind.prototype, Kind] as Any[]) {
+      for (const key of Object.getOwnPropertyNames(on)) {
+        const d = Object.getOwnPropertyDescriptor(on, key)!;
+        if (
+          key === 'constructor' ||
+          !d.configurable ||
+          !(d.get || (typeof d.value === 'function' && d.writable))
+        ) {
+          continue;
+        }
+        Object.defineProperty(on, key, { ...d, enumerable: true });
+      }
+    }
     Object.defineProperty(Kind.prototype, Symbol.toStringTag, {
       value: Kind.name,
       configurable: true,
@@ -425,7 +589,15 @@ export function installClipboard(deps: ClipboardDeps): ClipboardInternals {
 
   return {
     interfaces: { Clipboard, ClipboardItem },
-    clipboard,
+    ClipboardChangeEvent,
+    clipboardOf,
+    heard: () => {
+      call('clipboard', 'heard');
+    },
+    focused: (doc) => {
+      const c = clipboards.get(doc);
+      if (c?.missed) tellChange(c);
+    },
     write: (entries) => {
       call('clipboard', 'write', 0, stringify(entries));
     },

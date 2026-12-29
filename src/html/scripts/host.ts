@@ -5500,6 +5500,28 @@ function inTemplate(node: AnyNode): boolean {
   return false;
 }
 
+/** What is told of each clipboard's changes, and when a page last wrote it:
+ *  every document handed the same one, whichever wrote. */
+const clipboardListeners = new WeakMap<
+  HtmlClipboard,
+  Set<(types: readonly string[], by: unknown) => void>
+>();
+const clipboardWrites = new WeakMap<HtmlClipboard, number>();
+let clipboardChanges = 0;
+/** How long after a page's own write the machine's word of a change is of
+ *  that write: a Mac's is looked for four times a second. */
+const OWN_WRITE_MS = 1000;
+/** The types a `clipboardchange` names (Clipboard API 10.2.1). */
+const CHANGE_TYPES = ['text/plain', 'text/html', 'image/png'];
+function clipboardWritten(
+  seam: HtmlClipboard,
+  types: readonly string[],
+  by: unknown,
+): void {
+  clipboardWrites.set(seam, Date.now());
+  for (const tell of [...(clipboardListeners.get(seam) ?? [])]) tell(types, by);
+}
+
 /** Whether a computed value is a length the cascade resolved to pixels:
  *  one a box's layout has nothing to add to. */
 function resolvedLength(value: string | undefined): boolean {
@@ -9904,6 +9926,8 @@ export class DomHost {
   }
 
   dispose(): void {
+    this._clipboardOff?.();
+    this._clipboardOff = null;
     this._disposed = true;
     this._s.observing.delete(this);
     this._s.screenReaders.delete(this);
@@ -30204,6 +30228,43 @@ export class DomHost {
   /** Whether the user said yes to a read just now, where a host answers that
    *  without its `state` saying so after. */
   private _clipboardGranted = false;
+  /** Lets go of the clipboard's changes: of a page's writes, told every
+   *  document that has touched its `navigator.clipboard`, and of the
+   *  machine's, asked for only once one listens for `clipboardchange`. */
+  private _clipboardOff: (() => void) | null = null;
+  private _clipboardHeard = false;
+  private _watchClipboard(seam: HtmlClipboard, heard: boolean): void {
+    // what another document or another application copied is the user's to
+    // tell: only a page that may read the clipboard hears of it
+    const tell = (types: readonly string[], by: unknown): void => {
+      if (this._disposed) return;
+      if (by !== this && this._permissionState('clipboard-read') !== 'granted')
+        return;
+      this.entries?.call('__clipboardChanged', [
+        types.filter((t) => CHANGE_TYPES.includes(t)),
+        ++clipboardChanges,
+      ]);
+    };
+    if (!this._clipboardOff) {
+      let told = clipboardListeners.get(seam);
+      if (!told) clipboardListeners.set(seam, (told = new Set()));
+      const all = told;
+      all.add(tell);
+      this._clipboardOff = () => void all.delete(tell);
+    }
+    if (!heard || this._clipboardHeard || !seam.watch) return;
+    this._clipboardHeard = true;
+    const off = seam.watch((types) => {
+      // a page's own write is told already
+      if (Date.now() - (clipboardWrites.get(seam) ?? 0) < OWN_WRITE_MS) return;
+      tell(types, null);
+    });
+    const before = this._clipboardOff;
+    this._clipboardOff = () => {
+      before();
+      off();
+    };
+  }
   private _clipboardOp(
     what: string,
     id: Primitive,
@@ -30211,6 +30272,10 @@ export class DomHost {
   ): Primitive {
     const seam = this._seams.clipboard;
     if (what === 'on') return seam !== undefined;
+    if (what === 'touched' || what === 'heard') {
+      if (seam) this._watchClipboard(seam, what === 'heard');
+      return null;
+    }
     const tell = (ok: boolean, value?: string): void => {
       if (!this._disposed && id) {
         this.entries?.call('__clipboard', [id, ok, value ?? null]);
@@ -30271,9 +30336,15 @@ export class DomHost {
         ? seam
             .read()
             .then((data) => JSON.stringify(clipboardWire(data, base64Of)))
-        : seam
-            .write(clipboardOfWire(JSON.parse(payload), bytesOf))
-            .then(() => undefined);
+        : seam.write(clipboardOfWire(JSON.parse(payload), bytesOf)).then(() => {
+            const wire = JSON.parse(payload) as { t: string }[];
+            clipboardWritten(
+              seam,
+              wire.map((e) => e.t),
+              this,
+            );
+            return undefined;
+          });
     done.then(
       (value) => tell(true, value),
       () =>
