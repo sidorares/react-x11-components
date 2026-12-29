@@ -6140,7 +6140,7 @@ A device (`HtmlXRDevice`) says which session modes and features it has, and `ope
 
 **A frame stays on the GPU.**
 On a Mac, where `scripts.webgl` is `gpuWebGL()`, `picture.surface` is an IOSurface whose id any process may look up, one of three taken in turn, its bottom row first.
-On Linux it is null for now, and `picture.read()` copies the pixels out, top row first, on either.
+**On Linux a frame is still read back as pixels**: `picture.surface` is null there, and `picture.read()` copies them out, top row first, as it does on a Mac for a host that wants them.
 A page whose host draws no WebGL has neither.
 
 What a page has:

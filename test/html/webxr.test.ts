@@ -112,7 +112,7 @@ test('an immersive session wants a press, a mode the device has, and the documen
   );
   assert.equal(
     await until('said'),
-    'true true false SecurityError TypeError NotSupportedError',
+    'true true false SecurityError TypeError SecurityError',
   );
   assert.equal(xr.opened.length, 0);
   const refused = await page(
@@ -175,6 +175,8 @@ test('an inline session shows as its page does', async () => {
       session.onvisibilitychange = (e) =>
         console.log('now-' + session.visibilityState, e.session === session, document.visibilityState);
       console.log('began', session.visibilityState);
+      const turned = (...q) => { try { return new XRRigidTransform({}, new DOMPoint(...q)).orientation.w; } catch (e) { return e.name; } };
+      console.log('turned', turned(0, 0, 0, 2), turned(0, 0, 0, 0), turned(-Number.MAX_VALUE, 0, 0, 0), turned(NaN));
     }).catch(fail);
   </script>`,
     {
@@ -189,6 +191,10 @@ test('an inline session shows as its page does', async () => {
     },
   );
   assert.equal(await until('began'), 'visible');
+  assert.equal(
+    await until('turned'),
+    '1 InvalidStateError InvalidStateError TypeError',
+  );
   hidden = true;
   changed();
   assert.equal(await until('now-hidden'), 'true hidden');
@@ -338,7 +344,7 @@ pressing(
             hand.gamepad instanceof Gamepad, hand.gamepad.mapping, hand.gamepad.buttons[0].pressed, hand.gamepad.axes.join());
         });
         console.log('log', log.join(' '));
-        console.log('seen', seen.length, [...inputSources].length, 0 in inputSources);
+        console.log('seen', seen.length, [...inputSources].length, 0 in inputSources, seen[1].gamepad.connected);
       }).catch(fail);
     </script>`,
       { devices: { xr } },
@@ -362,7 +368,7 @@ pressing(
         'selectend +0-1 |',
       ].join(' '),
     );
-    assert.equal(await until('seen'), '3 0 false');
+    assert.equal(await until('seen'), '3 0 false false');
   },
 );
 

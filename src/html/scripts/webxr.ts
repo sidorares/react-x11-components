@@ -49,7 +49,7 @@ export interface WebXRDeps {
   allowed(): boolean;
   /** Report what a page's callback threw. */
   report(fn: unknown, error: unknown): void;
-  /** A `Gamepad`, and what sets what it reads. */
+  /** A `Gamepad`, and what sets what it reads: null once it is gone. */
   gamepad(): { gamepad: unknown; set(state: unknown): void };
   /** The WebGL facade's half (`webgl.ts`). */
   webgl: unknown;
@@ -239,8 +239,9 @@ export function installWebXR(deps: WebXRDeps): WebXRInternals {
           "Failed to construct 'XRRigidTransform': Position and orientation values must be finite.",
         );
       }
-      const length = Math.hypot(...q);
-      if (!length || !Number.isFinite(length)) {
+      // the squares as they are added up, which every engine normalizes by
+      const square = q.reduce((sum, v) => sum + v * v, 0);
+      if (!square || !Number.isFinite(square)) {
         throw invalid(
           "Failed to construct 'XRRigidTransform': Orientation cannot be normalized.",
         );
@@ -694,6 +695,7 @@ export function installWebXR(deps: WebXRDeps): WebXRInternals {
         if (t[kind]) tell(`${kind}end`, source);
       }
       t.input = null;
+      t.pad?.set(null);
       removed.push(source);
     }
     listed(s.sources, items);
@@ -1060,7 +1062,10 @@ export function installWebXR(deps: WebXRDeps): WebXRInternals {
     }
     return new Promise<void>((resolve) => {
       task(() => {
-        for (const source of S.get(s.sources).items) S.get(source).input = null;
+        for (const source of S.get(s.sources).items) {
+          S.get(source).input = null;
+          S.get(source).pad?.set(null);
+        }
         fire(session, new XRSessionEvent('end', { session }));
         resolve();
       });
@@ -1230,12 +1235,17 @@ export function installWebXR(deps: WebXRDeps): WebXRInternals {
         if (immersive || pendingImmersive) {
           throw invalid('There is already an active, immersive XRSession.');
         }
-        if (!D.activated()) {
-          throw invalid(
-            "Failed to execute 'requestSession' on 'XRSystem': The requested session requires user activation.",
-            'SecurityError',
-          );
-        }
+      }
+      // an inline session's page asks nothing of the user while all it wants
+      // is to be shown (WebXR, "inline session request is allowed")
+      if (
+        (!inline || [...required, ...optional].some((f) => f !== 'viewer')) &&
+        !D.activated()
+      ) {
+        throw invalid(
+          "Failed to execute 'requestSession' on 'XRSystem': The requested session requires user activation.",
+          'SecurityError',
+        );
       }
       const unsupported = (): Any =>
         invalid(
@@ -1253,10 +1263,9 @@ export function installWebXR(deps: WebXRDeps): WebXRInternals {
           // a page in a window has no room of its user's to be told of, and
           // is told where they are only at their word
           (!inline ||
-            (!['bounded-floor', 'unbounded', 'secondary-views'].includes(
+            !['bounded-floor', 'unbounded', 'secondary-views'].includes(
               feature,
-            ) &&
-              D.activated())));
+            )));
       if (!required.every(can)) throw unsupported();
       for (const feature of [...required, ...optional]) {
         if (can(feature) && !enabled.includes(feature)) enabled.push(feature);

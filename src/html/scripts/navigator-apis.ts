@@ -99,14 +99,16 @@ export interface NavigatorApiInternals {
    *  viewport whole while `size` answers it, and null in a frame. */
   viewport(size: () => { width: number; height: number } | null): unknown;
   /** A headset controller's `Gamepad` (WebXR Gamepads Module, 4), and what
-   *  sets what it reads as each frame starts. */
+   *  sets what it reads as each frame starts, or null once it is gone. */
   gamepad(): {
     gamepad: unknown;
-    set(state: {
-      time: number;
-      buttons: { pressed: boolean; touched: boolean; value: number }[];
-      axes: number[];
-    }): void;
+    set(
+      state: {
+        time: number;
+        buttons: { pressed: boolean; touched: boolean; value: number }[];
+        axes: number[];
+      } | null,
+    ): void;
   };
 }
 
@@ -1362,6 +1364,8 @@ export function installNavigatorApis(
       return {
         gamepad,
         set(now: Any) {
+          state.connected = !!now;
+          if (!now) return;
           state.timestamp = now.time;
           state.axes = Object.freeze([...now.axes]);
           // the same objects for as long as there are as many, as a page
