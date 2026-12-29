@@ -3,7 +3,7 @@
 // visibility as entries, and `find()` in a frame.
 import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
-import { cleanup } from 'react-x11/test';
+import { cleanup, waitFor } from 'react-x11/test';
 
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
@@ -55,6 +55,47 @@ test('an observer that tracks visibility sees an inline box by its fragments', a
   assert.equal(await p.until('told1|'), 'true');
   assert.equal(await p.until('told2|'), 'false');
   assert.equal(await p.until('told3|'), 'true');
+});
+
+test('a text directive scrolls a frame only for a document of its own origin', async () => {
+  // scrolled for another, it would tell it what the frame's page says
+  const logs: string[] = [];
+  const body =
+    '<body style="margin:0"><div style="height:900px"></div><p id="at">the words</p>' +
+    '<div style="height:900px"></div><p id="other">others</p><div style="height:900px"></div>' +
+    '<script>onmessage = function () { var y = scrollY; ' +
+    ' parent.postMessage([y < 1 ? "top" : y < 1200 ? "at" : "other", location.hash].join(), "*"); };</script>';
+  const p = await scriptedPage(
+    '<iframe id="same" style="width:100px;height:50px" src="/f.html"></iframe>' +
+      '<iframe id="else" style="width:100px;height:50px" src="https://else.test/f.html"></iframe><script>' +
+      'var out = [], sent = [["same", "#:~:text=the%20words"], ["else", "#:~:text=the%20words"],' +
+      '  ["else", "#other:~:text=the%20words"]];' +
+      'function next() { var s = sent.shift(); if (!s) return console.log("out|" + out.join(" "));' +
+      '  var f = document.getElementById(s[0]); f.contentWindow.location = f.src + s[1];' +
+      '  f.contentWindow.postMessage("", "*"); }' +
+      'onmessage = function (e) { out.push(e.data); next(); }; onload = next;</script>',
+    15000,
+    {},
+    1,
+    '<!doctype html>',
+    {},
+    {
+      scripts: {
+        log: (_level: string, text: string) => void logs.push(text),
+        fetch: async (request: { url: string }) => ({
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [['content-type', 'text/html']],
+          body,
+        }),
+      },
+    },
+  );
+  void p;
+  await waitFor(() => assert.ok(logs.length > 0, 'told'), { timeout: 15000 });
+  assert.equal(logs[0], 'out|at, top, other,#other');
 });
 
 test('a document no window shows is hidden, and a page’s visibility is an entry from its start', async () => {

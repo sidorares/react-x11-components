@@ -590,6 +590,8 @@ the new one is sought afresh.
 A navigation within the document — `location.hash = ':~:text=a'`, a link's —
 scrolls to the text under none of the conditions above, and to the element of
 its fragment where the text is not found.
+A document of another origin that sends a frame to such a fragment gets the
+element alone, or it could tell what the frame's page says.
 
 ### Responsive images
 

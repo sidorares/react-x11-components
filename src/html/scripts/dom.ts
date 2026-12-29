@@ -64888,6 +64888,10 @@ export function installDom(
       /** Where the host goes to another document itself, as it follows a
        *  link it was told to activate. */
       hostFollows?: boolean;
+      /** Asked for by a document of another origin, whose text directive is
+       *  dropped: scrolled to, the text would tell it what the page holds
+       *  (URL Fragment Text Directives, 3.5.4). */
+      foreign?: boolean;
       /** A form's submission: another document whatever its URL, with
        *  what a POST sends. */
       form?: { formData: Any };
@@ -64932,7 +64936,7 @@ export function installDom(
     if (fragment) {
       const at = url.indexOf(':~:', url.indexOf('#'));
       if (at >= 0) {
-        directed = url;
+        directed = options.foreign ? null : url;
         url = url.slice(0, at);
       }
     }
@@ -81010,6 +81014,7 @@ export function installDom(
       userInitiated: false,
       sourceElement: null,
       hostFollows: true,
+      foreign: sameOrigin !== true,
     });
     return went === 'other' ? 'load' : 'done';
   });

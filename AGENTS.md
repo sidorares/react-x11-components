@@ -14888,7 +14888,8 @@ A window's making spends the activation, `noopener` or not, so the source
 says what the page had before it was spent. `Document-Policy:
 force-load-at-top` keeps the document at its top as it loads, its element
 fragment's scroll too (3.5.5): the op answers -1. A navigation within the
-document is asked none of it (the op's `within`), and `fragmentShown` is told
+document is asked none of it (the op's `within`), but that a document of
+another origin asked for it, whose directive is dropped (`foreign`), and `fragmentShown` is told
 before the scroll, since the search goes by the directive it brings.
 
 **A highlight registry is its window's, and the host is told once a
