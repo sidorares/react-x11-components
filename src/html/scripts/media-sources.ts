@@ -56,9 +56,9 @@ export interface SourceSeams {
    *  which lets it be told of that kind's devices before it captures
    *  (Media Capture, "device information can be exposed"). Absent, none is. */
   granted?(name: 'camera' | 'microphone'): boolean;
-  /** Whether the document may use a camera or a microphone (Permissions
-   *  Policy). Absent, it may. */
-  allowed?(name: 'camera' | 'microphone'): boolean;
+  /** Whether the document may use a camera, a microphone or a capture of a
+   *  display (Permissions Policy). Absent, it may. */
+  allowed?(name: 'camera' | 'microphone' | 'display-capture'): boolean;
   /** The canvas an element's number names, as a `captureStream()` reads
    *  it, or null where it names none. */
   canvas?(element: number): CanvasFeed | null;
@@ -1227,7 +1227,12 @@ export class PageSources {
     const origin = this._seams.origin();
     const fail = (error: unknown) =>
       this._tell('__mdSettled', [req, false, errorOf(error)]);
-    if (this._seams.originless()) {
+    // a frame of another origin has none unless its `allow` hands it on
+    // (Screen Capture 7.1), and nobody is asked
+    if (
+      this._seams.originless() ||
+      this._seams.allowed?.('display-capture') === false
+    ) {
       fail(mediaError('NotAllowedError', 'Permission denied.'));
       return;
     }

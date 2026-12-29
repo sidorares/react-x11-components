@@ -47,6 +47,9 @@ export interface MediaStreamsDeps {
   /** Whether the window has transient activation, which `getDisplayMedia`
    *  needs (HTML 6.4.1). Absent, it never has. */
   activated?(): boolean;
+  /** Whether the realm's document is fully active, or absent where it always
+   *  is: one whose frame is gone captures nothing. */
+  active?(): boolean;
   /** Runs `fn` in a task of its own, which no page can cancel. */
   later?(fn: () => void): void;
   /** What a frame is as it crosses to the host and back
@@ -1272,6 +1275,11 @@ export function installMediaStreams(deps: MediaStreamsDeps): {
         }
       } catch (error) {
         return P.reject(error);
+      }
+      if (deps.active?.() === false) {
+        return P.reject(
+          domError('The document is not fully active.', 'InvalidStateError'),
+        );
       }
       if (controller?.bound) {
         return P.reject(

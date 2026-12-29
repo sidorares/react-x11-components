@@ -2118,6 +2118,24 @@ them, and to another peer the host can reach.
   through a port to the realm that opened it, so the source stays that
   realm's. A shared worker, a service worker or a window of another site
   hears a `messageerror`.
+  Its frames cross that port too, once something there shows, sends or reads
+  the track.
+- **A track's frames are a stream, and a stream of frames is a track**
+  (MediaStreamTrack Insertable Media Processing using Streams): a
+  `MediaStreamTrackProcessor`'s `readable` gives a track's `VideoFrame`s or
+  `AudioData`, and what is written to a `VideoTrackGenerator`'s `writable` is
+  its `track`'s, which a `<video>` shows and a peer connection sends.
+  - A dedicated worker has both, as the specification has it.
+    A window and a dedicated worker have the processor and Chrome's older
+    `MediaStreamTrackGenerator`, a track with a `writable` of its own, of
+    sound as well as of video.
+  - A processor holds the newest frames nobody has read, one picture or ten
+    chunks of sound unless `maxBufferSize` says, and lets the oldest go.
+    A track that is disabled gives it none.
+  - Each frame is copied into the page and back out, so a chain of the two
+    costs what a copy of every frame does; nothing crosses for a track nobody
+    reads.
+  - `MediaStreamTrackHandle` is not there.
 - **A WebAssembly module is serializable, never transferable**
   (WebAssembly JS API, 4.2): posted to a frame of the page's agent
   cluster, a dedicated worker or another `BroadcastChannel` of it, or
@@ -2129,8 +2147,11 @@ them, and to another peer the host can reach.
   `compileStreaming` and `instantiateStreaming` take a response whose
   `Content-Type` is `application/wasm` and nothing more, its case aside.
 - **`getDisplayMedia` wants a press** (Screen Capture 5.2): with no
-  transient activation it rejects with an `InvalidStateError`, and a page
-  may prefer but not require — `video: false`, `advanced`, a `min` or an
+  transient activation it rejects with an `InvalidStateError`.
+  A document whose Permissions Policy has no `display-capture`, as a frame of
+  another origin has none its `allow` does not hand it, is refused with
+  nobody asked.
+  A page may prefer but not require — `video: false`, `advanced`, a `min` or an
   `exact` are a `TypeError`, as an option no enum has is. The host is
   asked (`request`, `display: true`), then its picker (`display`), handed
   what the page prefers (`DisplayWants`: a surface, the pointer, whether

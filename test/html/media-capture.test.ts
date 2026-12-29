@@ -319,6 +319,49 @@ test('getDisplayMedia wants a press, refuses what a page may not require, and fi
   has(logs, 'focus|InvalidStateError|InvalidStateError|TypeError');
 });
 
+test('a document whose policy has no display-capture is refused a display, and nobody is asked', async () => {
+  let asked = 0;
+  const logs = await run(
+    `
+    log('press');
+    await pressed();
+    try { await navigator.mediaDevices.getDisplayMedia(); log('made'); } catch (e) { log(e.name); }
+  `,
+    {
+      mediaDevices: {
+        ...fakeMediaDevices(),
+        display: () => {
+          asked++;
+          return Promise.resolve(null);
+        },
+      },
+      headers: [['permissions-policy', 'display-capture=()']],
+    },
+    { press: true },
+  );
+  has(logs, 'NotAllowedError');
+  assert.equal(asked, 0);
+});
+
+test('a frame’s mediaDevices, a srcdoc’s among them, refuses a display once the frame is taken out', async () => {
+  const logs = await run(`
+    var frame = document.createElement('iframe');
+    frame.srcdoc = '<script>1<\\/script>';
+    var loaded = new Promise(function (r) { frame.onload = r; });
+    document.body.appendChild(frame);
+    await loaded;
+    var devices = frame.contentWindow.navigator.mediaDevices;
+    log('there', typeof devices.getDisplayMedia);
+    frame.remove();
+    var why = 'not yet';
+    devices.getDisplayMedia({ video: true }).catch(function (e) { why = e.name; });
+    await wait(0);
+    log('gone', why);
+  `);
+  has(logs, 'there|function');
+  has(logs, 'gone|InvalidStateError');
+});
+
 test('a source is read only while something reads it, one listener however many do', async () => {
   const listens: boolean[] = [];
   let frames = 0;

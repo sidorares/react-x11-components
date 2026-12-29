@@ -52739,7 +52739,7 @@ export function installDom(
       // (WebRTC Encoded Transform, 6.4), its data walked as any buffer is,
       // so two frames over one buffer share it again
       if (encodedOf?.isFrame(v)) {
-        if (!transfer) {
+        if (!transfer && !serializingMessage) {
           throw new DOMException(
             'An encoded frame cannot be serialized for storage.',
             'DataCloneError',
@@ -52753,6 +52753,7 @@ export function installDom(
           y: parts.type,
           m: walk(parts.metadata),
           b: walk(parts.data),
+          c: agentCluster(),
         };
       }
       if (v instanceof EventTarget || v instanceof Event) {
@@ -53230,7 +53231,16 @@ export function installDom(
           made[v.i] = null;
           const metadata = make(v.m);
           const data = make(v.b);
-          if (!encodedOf) {
+          // of its agent cluster alone, as a `VideoFrame` is (`WC`): a
+          // service worker's is a `messageerror`
+          const mine = agentCluster();
+          const ours =
+            !across ||
+            (mine !== 'x' &&
+              (across.key.startsWith('r')
+                ? str(v.c) === mine
+                : str(v.c) !== 'x'));
+          if (!encodedOf || !ours) {
             throw new DOMException(
               'An encoded frame cannot be received here.',
               'DataCloneError',
@@ -77241,11 +77251,8 @@ export function installDom(
     const later = (name: string, fn: () => Primitive) => {
       transportEntries.push([name, fn]);
     };
-    const secure =
-      str(location.protocol) === 'https:' ||
-      /^(localhost|127\.0\.0\.1|\[::1\]|.*\.localhost)$/i.test(
-        str(location.hostname),
-      );
+    // an `about:srcdoc` document's as much as the one's around it
+    const secure = call('secureContext') === true;
     const media = mediaStreams({
       call: call as Any,
       entry: later,
@@ -77258,6 +77265,7 @@ export function installDom(
       secure,
       MessageChannel,
       activated: () => hasTransientActivation(),
+      active: () => activeToTheTop(document),
       later: (fn: () => void) => setTimer(fn, 0, [], false),
       frames: () => trackStreams!.codec,
     });
@@ -81849,13 +81857,18 @@ export function installDom(
   Object.defineProperty(G, '__cloned', {
     value: (value: Any): string | null => {
       const outer = askedOfOwn;
+      const message = serializingMessage;
       askedOfOwn = true;
+      // what a message may hold and a store may not is for the realm that
+      // asks to say: it walks the copy it makes
+      serializingMessage = true;
       try {
         return serializeClone(value);
       } catch {
         return null;
       } finally {
         askedOfOwn = outer;
+        serializingMessage = message;
       }
     },
     writable: false,
