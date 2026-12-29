@@ -54054,6 +54054,7 @@ export function installDom(
   /** What a page's window has that a worker's global does not
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
+    'PaymentManager',
     // the DOM's nodes and what is made of them, and what HTML has of a
     // document, a media element, a form and a history: a script tells a
     // worker by asking for one
@@ -76597,7 +76598,8 @@ export function installDom(
   placeCredentials();
   // --- payments -------------------------------------------------------------------
   //
-  // `payment.ts`: the Payment Request API, which no payment handler answers.
+  // `payment.ts`: the Payment Request API, which no payment handler answers,
+  // and what a host confirms with its user (the `payment` op, `__payment`).
   const PAYMENT = paymentApi({
     EventTarget,
     Event,
@@ -76612,6 +76614,17 @@ export function installDom(
     hasTransientActivation: () => hasTransientActivation(),
     consumeActivation: () => consumeActivation(),
     uuid: () => G.crypto.randomUUID(),
+    call: call as Any,
+    entry: (name: string, fn: () => Any) => {
+      navigatorEntries.push([name, fn]);
+    },
+    input: () => input(),
+    after: (fn: () => void, ms: number) => {
+      const id = setTimer(fn, ms, [], false);
+      return () => clearTimer(id);
+    },
+    confirmed: (result: Any) => CREDENTIALS.confirmed(result),
+    base64url: (bytes: Uint8Array) => CREDENTIALS.base64url(bytes),
   });
   /** `payment.ts`'s interfaces: a secure window's alone. */
   const placePayment = (): void => {
@@ -79622,6 +79635,7 @@ export function installDom(
         string,
         Any,
       ][]) {
+        if (WINDOW_ONLY.has(n)) continue;
         if (
           !Object.prototype.hasOwnProperty.call(
             value.prototype,
