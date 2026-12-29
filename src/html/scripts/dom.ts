@@ -8799,8 +8799,10 @@ export function installDom(
     else if (target instanceof Element) {
       const id = call('attr', target._id, 'id');
       const src = id ? null : call('attr', target._id, 'src');
-      name =
-        String(target._name) + (id ? `#${id}` : src ? `[src="${src}"]` : '');
+      // its tag's name as `nodeName` has it, which a page may have replaced
+      const html = target._ns === undefined || target._ns === HTML_NS;
+      const tag = html ? asciiUpper(target._name) : target._name;
+      name = tag + (id ? `#${id}` : src ? `[src="${src}"]` : '');
     } else {
       // the interface's, off the prototype it is written on
       for (let at = target; at; at = prototypeOf(at)) {

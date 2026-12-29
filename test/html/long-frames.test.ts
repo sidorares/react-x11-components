@@ -11,7 +11,7 @@ import { HtmlViewNode } from '../../src/html/node.js';
 import { DomHost } from '../../src/html/scripts/host.js';
 import { LongFrames } from '../../src/html/scripts/long-frames.js';
 import type { LongFrame } from '../../src/html/scripts/long-frames.js';
-import { FONTS, scriptedPage } from './harness.js';
+import { FONTS, RED_PNG, scriptedPage } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -101,11 +101,15 @@ test("a listener is named by its element, and what a promise's reactions took is
   const page = await scriptedPage(
     `<p id=p>x</p><script>${BUSY}
      new PerformanceObserver(function (l) { l.getEntries().forEach(function (e) { e.scripts.forEach(function (s) { console.log(s.invokerType + ' ' + s.invoker); }); }); }).observe({ type: 'long-animation-frame' });
+     var img = new Image(); img.id = 'i'; img.onload = function () { busy(60); }; img.src = 'https://example.test/a.png';
      var c = new MessageChannel(); c.port1.onmessage = function () { busy(60); }; setTimeout(function () { c.port2.postMessage(1); }, 20);
      crypto.subtle.digest('SHA-256', new Uint8Array(1)).then(function () { busy(60); });
      </script>`,
+    5000,
+    { 'https://example.test/a.png': RED_PNG },
   );
-  assert.equal(await page.until('event-listener '), 'MessagePort.onmessage');
+  assert.equal(await page.until('event-listener IMG'), '#i.onload');
+  assert.equal(await page.until('event-listener Mess'), 'agePort.onmessage');
   assert.equal(await page.until('resolve-promise '), 'Promise.then');
 });
 
