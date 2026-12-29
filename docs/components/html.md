@@ -5783,6 +5783,19 @@ from where its text starts, negative where that runs left or up the page. An
 input that loses the focus shows its start again, as in Chrome.
 A page scrolls a text area by setting them, and an input by moving its
 selection alone, since core's scrolls only to show its caret.
+However a text area scrolls, by its page, a wheel, a bar or its caret, the
+page hears its `scroll`, and a host its `onElementScroll`.
+
+A text area sets its lines as its `white-space` and its `text-align` say:
+unwrapped under `pre` and `nowrap`, the spaces a line ends on taking room;
+under `break-spaces` with a place to break after every space, all of which
+take room; with a word longer than a line kept whole under `overflow-wrap:
+normal`; and filled to its width under `justify`, all but the last line of
+each paragraph. It has a bar on each axis its text overflows and its
+`overflow` lets it scroll on.
+A text area in a vertical writing mode is laid out as tall as a horizontal one
+is wide, but its widget sets its text across the page: core's `<textarea>` has
+no vertical text.
 
 **What was typed lives beside the DOM, not in it.** HTML's `value`
 attribute is a field's _default_ — what a reset puts back — and a
@@ -13949,7 +13962,7 @@ beside the content, which is laid out in what it leaves (CSS Overflow 3,
 - as thick as a `::-webkit-scrollbar`'s `width` and `height` say, in lengths,
   though drawn as the others are;
 - counted in the size a `<textarea>`'s `cols` and `rows` give it, though the
-  text area's own widget still draws an overlay thumb.
+  text area's own widget still draws overlay thumbs.
 
 The viewport has them too, as the root element's `overflow`, or its body's,
 `scrollbar-gutter`, `scrollbar-width` and `scrollbar-color` say.
