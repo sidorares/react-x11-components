@@ -13220,19 +13220,21 @@ function anchoredStyle(
   }
   // its default anchor, which a scroll moves it with (3.3) on each axis
   // it is placed against an anchor scrolled with it on: an edge of what it
-  // is placed in that is the anchor's, a `position-area` or
-  // `anchor-center`
+  // is placed in that is the anchor's, or centred on it. An axis whose
+  // tracks its `position-area` takes all of has no edge of the anchor's,
+  // and follows it only where it is centred on it, as `normal` has it there
+  // (WPT's scroll-to-anchored-fixed-004 and -006)
   if (defaultAnchor && ctx.anchorRoot) {
     noteDefaultAnchor(
       ctx.anchorRoot,
       box,
       defaultAnchor,
-      !!positionArea ||
-        style.justifyAnchorCenter ||
-        !!(moving & (Edges.Left | Edges.Right)),
-      !!positionArea ||
-        style.alignAnchorCenter ||
-        !!(moving & (Edges.Top | Edges.Bottom)),
+      style.justifyAnchorCenter ||
+        !!(moving & (Edges.Left | Edges.Right)) ||
+        (!!area && alongX === null && centresInArea(resolved, false)),
+      style.alignAnchorCenter ||
+        !!(moving & (Edges.Top | Edges.Bottom)) ||
+        (!!area && alongY === null && centresInArea(resolved, true)),
     );
   }
   const centre = anchor
@@ -13245,6 +13247,17 @@ function anchoredStyle(
         ? { area, across: alongX, down: alongY, centre, moving }
         : null,
   };
+}
+
+/** Whether a box in a `position-area` that takes all three tracks of an
+ *  axis is centred on its anchor along it: `normal` alignment, with both
+ *  its insets there or neither (`selfAligned`). */
+function centresInArea(style: ComputedStyle, down: boolean): boolean {
+  const text = down ? style.alignSelfText : style.justifySelfText;
+  if (text !== 'normal' && text !== 'auto') return false;
+  return down
+    ? (style.top === AUTO) === (style.bottom === AUTO)
+    : (style.left === AUTO) === (style.right === AUTO);
 }
 
 const EDGE_OF: Record<InsetSide, number> = {
