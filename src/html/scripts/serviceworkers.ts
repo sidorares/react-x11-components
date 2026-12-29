@@ -1544,7 +1544,7 @@ export function installServiceWorkers(
       super(type, rest[0]);
       const d = rest[0] ?? {};
       const text = (v: Any): string =>
-        v === undefined ? '' : `${v}`.toWellFormed();
+        v === undefined ? '' : (`${v}` as Any).toWellFormed();
       const list = (v: Any): Any => Object.freeze([...(v ?? [])]);
       this.#init = {
         topOrigin: text(d.topOrigin),

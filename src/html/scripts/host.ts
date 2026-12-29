@@ -30475,7 +30475,7 @@ export class DomHost {
   }
 
   /** The realm's payment confirmations under way, by its number. */
-  private readonly _confirmations = new Map<number, AbortController>();
+  private readonly _confirmations = new Map<number, AbortControllerLike>();
   /**
    * A page's payments on the host (`payment.ts`, `../payments.ts`):
    * `confirms` answers whether the host confirms one with its user,
