@@ -183,6 +183,10 @@ interface Peer {
    *  is handed no server and no candidate, so nothing is ever sent, and the
    *  page hears of none and that it failed. */
   refused?: boolean;
+  /** A refused one's transports as they were last told, by their numbers. */
+  refusedTransports?: Map<number, RTCTransportStateLike>;
+  /** Whether both of a refused one's descriptions are in, where it failed. */
+  over?: boolean;
 }
 
 interface Transceiver {
@@ -820,7 +824,9 @@ export class PagePeers {
         this._event(peer, '__rtcTransport', [
           id,
           transport,
-          transportOf(refused ? refusedTransport(state) : state),
+          transportOf(
+            refused ? refusedTransport(peer, transport, state) : state,
+          ),
         ]),
       sctp: (state) => this._event(peer, '__rtcSctp', [id, state]),
       dataChannel: (channel, init) => {
@@ -956,6 +962,7 @@ export class PagePeers {
       (state) => {
         if (peer.closed) return;
         this._tell('__rtcSettled', [req, true, this._stateOf(peer, state)]);
+        if (peer.refused && !peer.over) this._failRefused(peer, state);
         release();
       },
       (error) => {
@@ -963,6 +970,28 @@ export class PagePeers {
         release();
       },
     );
+  }
+
+  /**
+   * A refused connection fails once both its descriptions are in, where it
+   * would have begun to look for a pair. Said here and not waited for: a
+   * stack handed no candidate has nothing to check, and stays as it was.
+   */
+  private _failRefused(peer: Peer, state: RTCSessionState): void {
+    const { currentLocal, currentRemote } = peer.connection.descriptions();
+    if (!currentLocal || !currentRemote) return;
+    peer.over = true;
+    const told = peer.refusedTransports ?? new Map();
+    if (state.sctp && !told.has(state.sctp.transport)) {
+      told.set(state.sctp.transport, UNTOLD);
+    }
+    for (const [transport, last] of told) {
+      this._event(peer, '__rtcTransport', [
+        peer.id,
+        transport,
+        transportOf(refusedTransport(peer, transport, last)),
+      ]);
+    }
   }
 
   private _createChannel(pc: number, init: unknown): Primitive {
@@ -1044,13 +1073,30 @@ export class PagePeers {
 const withoutCandidates = (sdp: string): string =>
   sdp.replace(/^a=candidate:.*\r?\n/gm, '');
 
-/** A refused connection's transport, which fails where it would have begun
- *  to look for a pair. */
-function refusedTransport(state: RTCTransportStateLike): RTCTransportStateLike {
-  const still = state.iceState === 'new' || state.iceState === 'closed';
+/** A transport its stack has told nothing of. */
+const UNTOLD: RTCTransportStateLike = {
+  iceState: 'new',
+  gatheringState: 'complete',
+  role: 'unknown',
+  dtlsState: 'new',
+  remoteCertificates: [],
+  selectedPair: null,
+  localParameters: null,
+  remoteParameters: null,
+};
+
+/** A refused connection's transport as the page hears of it: new until the
+ *  connection failed, whatever its stack does with no candidates. */
+function refusedTransport(
+  peer: Peer,
+  transport: number,
+  state: RTCTransportStateLike,
+): RTCTransportStateLike {
+  (peer.refusedTransports ??= new Map()).set(transport, state);
+  const closed = state.iceState === 'closed';
   return {
     ...state,
-    iceState: still ? state.iceState : 'failed',
+    iceState: closed ? 'closed' : peer.over ? 'failed' : 'new',
     dtlsState: state.dtlsState === 'closed' ? 'closed' : 'new',
     selectedPair: null,
   };

@@ -11,7 +11,11 @@ import {
   connectionAllowlistText,
   parseConnectionAllowlists,
 } from '../../src/html/connection-allowlist.js';
-import { Html, preloadHtmlScripts } from '../../src/html/index.js';
+import {
+  Html,
+  HtmlServiceWorkers,
+  preloadHtmlScripts,
+} from '../../src/html/index.js';
 import type { HtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import type {
@@ -211,6 +215,16 @@ test('what is refused, or would be, is reported to the group and to the page', a
   assert.equal(sent[0].url, `${APP}report`);
 });
 
+test("a service worker's script outside the list is a fetch that failed", async () => {
+  const { logs, asked } = await page(
+    [['Connection-Allowlist', '()']],
+    `await navigator.serviceWorker.register('/sw.js').catch((e) => console.log(e.name));`,
+    { serviceWorkers: new HtmlServiceWorkers() },
+  );
+  assert.deepEqual(logs, ['TypeError', 'done']);
+  assert.deepEqual(asked, []);
+});
+
 const PEERS = `
   const a = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.test' }] });
   const b = new RTCPeerConnection();
@@ -235,6 +249,17 @@ test("a peer connection a list or a policy's `webrtc` refuses fails with nothing
   ];
   for (const [name, value, expected] of cases) {
     const stack = new FakeWebRTC();
+    // handed no candidate, a real stack has nothing to check and stays new
+    const connect = stack.connect.bind(stack);
+    if (expected.startsWith('failed')) {
+      stack.connect = (request, events) =>
+        connect(request, {
+          ...events,
+          transport: (id, state) => {
+            if (state.iceState === 'new') events.transport(id, state);
+          },
+        });
+    }
     const { logs } = await page([[name, value]], PEERS, { webRTC: stack });
     assert.ok(logs[0].startsWith(expected), `${name}: ${value}: ${logs}`);
     assert.equal(stack.connections.length, 2);

@@ -514,6 +514,17 @@ export class PageCsp<T = unknown> {
     return allowed;
   }
 
+  /** Whether an enforced `Connection-Allowlist` leaves a URL out, told to
+   *  nobody. */
+  outsideList(url: string): boolean {
+    return this.policies.some(
+      (policy) =>
+        policy.allowlist !== undefined &&
+        policy.disposition === 'enforce' &&
+        !connectionAllowed(policy.allowlist, url),
+    );
+  }
+
   /** Whether the document may make a peer connection: by a policy's `webrtc`
    *  directive (CSP 3), which falls back to nothing, and by a
    *  `Connection-Allowlist`, which refuses one unless it says otherwise. */

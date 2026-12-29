@@ -7703,7 +7703,8 @@ export class DomHost {
    *  policies' to allow (`worker-src`, CSP 3, 6.1.2, and Service Workers'
    *  "Update", which fetches it with this document's policy container): a
    *  registration refused is a `SecurityError`, and the violation is told at
-   *  the document as any is. Held here, past what the realm checks, whose
+   *  the document as any is; by a `Connection-Allowlist`, the failed fetch it
+   *  is, a `TypeError`. Held here, past what the realm checks, whose
    *  answer is a page's to change. */
   private _swRefused(client: ServiceClient, said: string): boolean {
     let m: { op?: string; n?: number; script?: string };
@@ -7721,7 +7722,7 @@ export class DomHost {
       JSON.stringify({
         a: m.n,
         error: {
-          name: 'SecurityError',
+          name: this.csp.outsideList(m.script) ? 'TypeError' : 'SecurityError',
           message: `Failed to register a ServiceWorker: the script ('${m.script}') violates the document's Content Security Policy.`,
         },
       }),
