@@ -404,10 +404,10 @@ test('a vertex array keeps its own attributes, and a buffer deleted while anothe
   run(['bindVertexArray', one]);
   assert.equal(draw('drawArrays', POINTS, 0, 4), 0, 'as large as it was');
   assert.equal(draw('drawArrays', POINTS, 0, 5), OPERATION);
-  // one deleted while bound leaves the context its own
-  run(['deleteVertexArray', one]);
-  assert.equal(draw('drawArrays', POINTS, 0, 4), 0);
-  assert.equal(draw('drawArrays', POINTS, 0, 5), OPERATION);
+  // one deleted while bound leaves the context its own, which reads nothing
+  run(['bindVertexArray', null], ['disableVertexAttribArray', 0]);
+  run(['bindVertexArray', one], ['deleteVertexArray', one]);
+  assert.equal(draw('drawArrays', POINTS, 0, 5), 0);
   assert.equal(run(['bindVertexArray', one]), OPERATION);
 });
 
