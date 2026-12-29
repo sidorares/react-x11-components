@@ -10,6 +10,7 @@
 // and no share target. A host that hands one says what it knows, and only
 // that: each member is optional, and one left out is that thing unknown.
 
+import type { HtmlPayments } from './payments.js';
 import type { HtmlXR } from './webxr.js';
 import type { VirtualAuthenticator } from './webauthn.js';
 
@@ -67,6 +68,10 @@ export interface HtmlDevices {
    *  `navigator.credentials.create()` or `get()` waits for one until its
    *  timeout and fails with `NotAllowedError`. */
   authenticators?(): readonly VirtualAuthenticator[];
+  /** Who confirms a payment with the user, and who is told of the payment
+   *  apps a method names (`payments.ts`). Absent, a page's `PaymentRequest`
+   *  supports no method. Nothing here charges anyone. */
+  payments?: HtmlPayments;
   /** The headset, or what stands for one (WebXR). Absent, a page has no
    *  `navigator.xr`. */
   xr?: HtmlXR;

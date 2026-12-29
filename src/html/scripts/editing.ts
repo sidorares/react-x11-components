@@ -5624,7 +5624,38 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     });
 
     // "Return overrides."
-    return nestedOverrides(overrides, getOverrideNesting());
+    return nestedOverrides(overrides, nestingBeside(getOverrideNesting()));
+  }
+
+  /** `order` for text put in at the caret: outermost first where the
+   *  outermost element is beside it still, what is left of a selection typed
+   *  over. The text goes into it, and into the next one in that, where a
+   *  value applied from the inside would turn what is there inside out to
+   *  join it (`reorderModifiableDescendants`; WPT's editing/run/inserttext). */
+  function nestingBeside(order: Any): Any {
+    var range = getActiveRange();
+    if (!order || !order.length || !range) return order;
+    var at = range.startContainer;
+    var offset = range.startOffset;
+    var beside =
+      at.nodeType == 3
+        ? [
+            offset == 0 && at.previousSibling,
+            offset == at.length && at.nextSibling,
+          ]
+        : [at.childNodes[offset - 1], at.childNodes[offset]];
+    // the states that are on are first, the outermost of them the last
+    var outer = order
+      .filter(function (command: Any) {
+        return getStateOverride(command) === true;
+      })
+      .pop();
+    return outer &&
+      beside.some(function (node: Any) {
+        return node && NESTED_STATES[node.localName] == outer;
+      })
+      ? order.slice().reverse()
+      : order;
   }
 
   function recordCurrentStatesAndValues(): Any {

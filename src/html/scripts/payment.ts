@@ -7,16 +7,20 @@
 // checked as the specification checks it, and then no method is supported:
 // `canMakePayment()` answers false, and `show()`, once its own checks and any
 // update it was handed are through, rejects with `NotSupportedError`, as a
-// browser does for a method it has no handler for. A `PaymentResponse` is
-// never made.
+// browser does for a method it has no handler for.
 //
-// Nothing crosses to the host: the feature policy, the user's activation and
-// whether the document is fully active are the realm's to ask.
+// But for what a host hands in (`HtmlDevices.payments`, `../payments.ts`).
+// One that confirms a transaction with its user supports
+// `secure-payment-confirmation`, whose `PaymentResponse` holds a signature
+// over what the user was shown and charges nothing; and one that asks for a
+// method's payment apps is told of them, which a page never is.
 
 declare const URL: new (url: string) => {
   protocol: string;
   username: string;
   password: string;
+  origin: string;
+  href: string;
 };
 
 /** What `installDom` hands this. */
@@ -36,6 +40,16 @@ export interface PaymentDeps {
   consumeActivation(): void;
   /** A new UUID, for a request's id. */
   uuid(): string;
+  /** Ask the host something of payments (the `payment` op). */
+  call(...args: unknown[]): unknown;
+  /** An entry of the realm's, which the host calls. */
+  entry(name: string, fn: () => unknown): void;
+  input(): unknown;
+  /** Run `fn` after a time; answers how to stop it. */
+  after(fn: () => void, ms: number): () => void;
+  /** `credentials.ts`'s: an assertion's credential, and base64url. */
+  confirmed(result: unknown): unknown;
+  base64url(bytes: Uint8Array): string;
 }
 
 /** What `installDom` has of this. */
@@ -53,6 +67,7 @@ export function installPayment(deps: PaymentDeps): PaymentInternals {
   const DOMException: Any = D.DOMException;
   const P: Any = Promise;
   const stringify: Any = JSON.stringify;
+  const parse: Any = JSON.parse;
 
   // --- Web IDL ------------------------------------------------------------------------
 
@@ -219,10 +234,13 @@ export function installPayment(deps: PaymentDeps): PaymentInternals {
   const SPC = 'secure-payment-confirmation';
   const VALID_DOMAIN =
     /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i;
-  const bufferBytes = (v: Any, member: string, where: string): number => {
+  /** A buffer's bytes as they are now, as base64url. */
+  const bufferBytes = (v: Any, member: string, where: string): string => {
     const tag = Object.prototype.toString.call(v);
-    if (tag === '[object ArrayBuffer]') return v.byteLength;
-    if (ArrayBuffer.isView(v)) return v.byteLength;
+    if (tag === '[object ArrayBuffer]') return D.base64url(new Uint8Array(v));
+    if (ArrayBuffer.isView(v)) {
+      return D.base64url(new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+    }
     throw new TypeError(
       `${where}Failed to read the '${member}' property: The provided value is not of type '(ArrayBuffer or ArrayBufferView)'.`,
     );
@@ -243,11 +261,23 @@ export function installPayment(deps: PaymentDeps): PaymentInternals {
     }
   };
   /** Secure Payment Confirmation's "steps to validate payment method data"
-   *  (SPC, 4.1), on its `SecurePaymentConfirmationRequest`. */
-  const checkSpc = (data: Any): void => {
+   *  (SPC, 4.1), on its `SecurePaymentConfirmationRequest`: what is to be
+   *  confirmed, as the host is asked it (`ConfirmationRequest`). */
+  const checkSpc = (data: Any): Any => {
     const where = WHERE;
     const T = 'SecurePaymentConfirmationRequest';
     const d = dict(data, T, where);
+    const algorithms = optional(d.browserBoundPubKeyCredParams, (s) =>
+      sequence(s, where)
+        .map((p) => {
+          const Q = 'PublicKeyCredentialParameters';
+          const q = dict(p, Q, where);
+          const alg = Number(required(q.alg, 'alg', Q, where)) | 0;
+          return { alg, type: domString(required(q.type, 'type', Q, where)) };
+        })
+        .filter((p) => p.type === 'public-key')
+        .map((p) => p.alg),
+    );
     const challenge = bufferBytes(
       required(d.challenge, 'challenge', T, where),
       'challenge',
@@ -268,6 +298,8 @@ export function installPayment(deps: PaymentDeps): PaymentInternals {
       required(instrument.displayName, 'displayName', I, where),
     );
     const icon = domString(required(instrument.icon, 'icon', I, where));
+    const iconMustBeShown =
+      instrument.iconMustBeShown === undefined || !!instrument.iconMustBeShown;
     const logos = optional(d.paymentEntitiesLogos, (s) =>
       sequence(s, where).map((l) => {
         const L = 'PaymentEntityLogo';
@@ -281,9 +313,11 @@ export function installPayment(deps: PaymentDeps): PaymentInternals {
     const payeeName = optional(d.payeeName, domString);
     const payeeOrigin = optional(d.payeeOrigin, domString);
     const rpId = domString(required(d.rpId, 'rpId', T, where));
+    const showOptOut = !!d.showOptOut;
+    const timeout = optional(d.timeout, (t) => Number(t) >>> 0);
     if (!ids.length)
       throw new RangeError(`${where}credentialIds must not be empty.`);
-    if (ids.some((n) => n === 0)) {
+    if (ids.some((id) => !id)) {
       throw new RangeError(`${where}A credential ID must not be empty.`);
     }
     if (!challenge)
@@ -325,6 +359,28 @@ export function installPayment(deps: PaymentDeps): PaymentInternals {
         );
       }
     }
+    return {
+      timeout,
+      ask: {
+        challenge,
+        credentialIds: ids,
+        rpId: rpId.toLowerCase(),
+        payeeName: payeeName ?? null,
+        payeeOrigin:
+          payeeOrigin === undefined ? null : new URL(payeeOrigin).origin,
+        instrument: {
+          displayName,
+          details: details ?? null,
+          icon: new URL(icon).href,
+          iconMustBeShown,
+        },
+        logos:
+          logos?.map((l) => ({ url: new URL(l.url).href, label: l.label })) ??
+          null,
+        algorithms: algorithms ?? [],
+        showOptOut,
+      },
+    };
   };
   /** The details' members checked (Payment Request, 3.1 step 5 and on, and
    *  9.2's update): amounts canonicalized, shipping options of distinct
@@ -367,6 +423,28 @@ export function installPayment(deps: PaymentDeps): PaymentInternals {
   };
   /** The user agent's "payment request is showing" boolean (3.3). */
   let showing: Any = null;
+
+  /** The confirmations under way, by the number the host tells each by. */
+  const confirming = new Map<number, (said: Any) => void>();
+  let lastConfirming = 0;
+  D.entry('__payment', () => {
+    const [id, said] = D.input() as [number, string];
+    const settle = confirming.get(id);
+    if (!settle) return false;
+    confirming.delete(id);
+    settle(parse(said));
+    return true;
+  });
+  /** Tell the host of a request's https methods, once a request asks of them,
+   *  which looks for their payment apps where it wants them. */
+  const lookFor = (s: Any): void => {
+    if (s.looked) return;
+    s.looked = true;
+    const urls = s.methods
+      .map((m: Any) => m.supportedMethods)
+      .filter((m: string) => !STANDARDIZED.test(m));
+    if (urls.length) D.call('payment', 'methods', stringify(urls));
+  };
 
   class PaymentRequest extends EventTarget {
     constructor(methodData: Any, details: Any) {
@@ -428,6 +506,7 @@ export function installPayment(deps: PaymentDeps): PaymentInternals {
         );
       }
       const seen = new Set<string>();
+      let spc: Any = null;
       for (const m of methods) {
         checkPmi(m.supportedMethods);
         if (seen.has(m.supportedMethods)) {
@@ -437,7 +516,7 @@ export function installPayment(deps: PaymentDeps): PaymentInternals {
         }
         seen.add(m.supportedMethods);
         if (m.data !== undefined) serialize(m.data);
-        if (m.supportedMethods === SPC) checkSpc(m.data);
+        if (m.supportedMethods === SPC) spc = checkSpc(m.data);
       }
       canonicalizeTotal(total.amount);
       const { selected } = checkBase({ ...base }, requestShipping);
@@ -456,6 +535,8 @@ export function installPayment(deps: PaymentDeps): PaymentInternals {
         shippingOption: requestShipping ? selected : null,
         shippingType: requestShipping ? shippingType : null,
         accept: null,
+        spc,
+        looked: false,
       });
     }
     get id(): string {
@@ -518,6 +599,7 @@ export function installPayment(deps: PaymentDeps): PaymentInternals {
       }
       s.state = 'interactive';
       showing = this;
+      lookFor(s);
       return new P((resolve: Any, reject: Any) => {
         s.accept = { resolve, reject };
         const close = (error: Any): void => {
@@ -527,17 +609,75 @@ export function installPayment(deps: PaymentDeps): PaymentInternals {
           if (showing === this) showing = null;
           reject(error);
         };
+        // a payment to confirm is its user's to answer, on the host
+        const confirm = (): void => {
+          const id = ++lastConfirming;
+          const { timeout, ask } = s.spc;
+          const stop = D.after(
+            () => {
+              s.stop?.();
+              close(
+                new DOMException(
+                  'The operation either timed out or was not allowed.',
+                  'NotAllowedError',
+                ),
+              );
+            },
+            timeout === undefined ? 300000 : Math.min(timeout, 600000),
+          );
+          s.stop = () => {
+            s.stop = null;
+            stop();
+            if (confirming.delete(id)) D.call('payment', 'cancel', id);
+          };
+          confirming.set(id, (said: Any) => {
+            if (s.state !== 'interactive' || !s.accept) return;
+            // nobody is there to answer: its timer ends it
+            if (said.wait) return;
+            s.stop?.();
+            if (said.error) {
+              close(new DOMException(said.message, said.error));
+              return;
+            }
+            s.state = 'closed';
+            s.accept = null;
+            if (showing === this) showing = null;
+            resolve(
+              respond({
+                requestId: s.id,
+                methodName: SPC,
+                details: D.confirmed(said.result),
+                shippingAddress: null,
+                shippingOption: null,
+                payerName: null,
+                payerEmail: null,
+                payerPhone: null,
+              }),
+            );
+          });
+          D.call(
+            'payment',
+            'confirm',
+            id,
+            stringify({ ...ask, total: s.total.amount }),
+          );
+        };
         // the payment handlers are consulted in parallel: none here supports
         // a method, which is told once any update it was handed is through
         const consult = (): void =>
-          D.task(() =>
+          D.task(() => {
+            if (s.state !== 'interactive') return;
+            if (s.spc && D.call('payment', 'confirms') === true) {
+              confirm();
+              return;
+            }
             close(
               new DOMException(
                 'The payment method is not supported.',
                 'NotSupportedError',
               ),
-            ),
-          );
+            );
+          });
         if (!details) {
           consult();
           return;
@@ -553,7 +693,11 @@ export function installPayment(deps: PaymentDeps): PaymentInternals {
                 object(o, 'paymentMethodErrors', where),
               );
               const total = optional(d.total, (t) => itemOf(t, where));
-              if (total) canonicalizeTotal(total.amount);
+              if (total) {
+                canonicalizeTotal(total.amount);
+                // what is confirmed is what was last asked for
+                s.total = total;
+              }
               checkBase({ ...base }, s.options.requestShipping);
             } catch (error) {
               close(error);
@@ -588,6 +732,7 @@ export function installPayment(deps: PaymentDeps): PaymentInternals {
         );
       }
       const accept = s.accept;
+      s.stop?.();
       s.state = 'closed';
       s.accept = null;
       if (showing === this) showing = null;
@@ -596,7 +741,8 @@ export function installPayment(deps: PaymentDeps): PaymentInternals {
       );
       return P.resolve(undefined);
     }
-    /** `canMakePayment()` (3.5): no method is supported here. */
+    /** `canMakePayment()` (3.5): no method is supported here but a payment
+     *  the host confirms. */
     canMakePayment(): Any {
       let s: Any;
       try {
@@ -620,7 +766,8 @@ export function installPayment(deps: PaymentDeps): PaymentInternals {
           ),
         );
       }
-      return P.resolve(false);
+      lookFor(s);
+      return P.resolve(!!s.spc && D.call('payment', 'confirms') === true);
     }
   }
   for (const type of [
@@ -639,49 +786,87 @@ export function installPayment(deps: PaymentDeps): PaymentInternals {
     }
     toJSON(): Any {
       const s = slot(this);
-      return { ...s };
+      return { ...s.members };
     }
     get requestId(): string {
-      return slot(this).requestId;
+      return slot(this).members.requestId;
     }
     get methodName(): string {
-      return slot(this).methodName;
+      return slot(this).members.methodName;
     }
     get details(): Any {
-      return slot(this).details;
+      return slot(this).members.details;
     }
     get shippingAddress(): null {
-      return slot(this).shippingAddress;
+      return slot(this).members.shippingAddress;
     }
     get shippingOption(): string | null {
-      return slot(this).shippingOption;
+      return slot(this).members.shippingOption;
     }
     get payerName(): string | null {
-      return slot(this).payerName;
+      return slot(this).members.payerName;
     }
     get payerEmail(): string | null {
-      return slot(this).payerEmail;
+      return slot(this).members.payerEmail;
     }
     get payerPhone(): string | null {
-      return slot(this).payerPhone;
+      return slot(this).members.payerPhone;
     }
+    /** `complete()` (Payment Request, 14.2): the page has done with it. */
     complete(): Any {
-      return P.reject(
-        new DOMException(
-          'The response is already completed.',
-          'InvalidStateError',
-        ),
-      );
+      const result = arguments[0];
+      return ended(this, () => {
+        const said = result === undefined ? 'unknown' : domString(result);
+        if (!['fail', 'success', 'unknown'].includes(said)) {
+          throw new TypeError(
+            `Failed to execute 'complete' on 'PaymentResponse': The provided value '${said}' is not a valid enum value of type PaymentComplete.`,
+          );
+        }
+      });
     }
+    /** `retry()` (14.3): a confirmation is made once, so there is nothing to
+     *  ask the user again. */
     retry(): Any {
-      return P.reject(
-        new DOMException(
-          'The response is already completed.',
-          'InvalidStateError',
-        ),
-      );
+      return ended(this, () => {
+        throw new DOMException(
+          'The payment cannot be tried again.',
+          'AbortError',
+        );
+      });
     }
   }
+  /** What ends a response, which is done once. */
+  const ended = (self: Any, end: () => void): Any => {
+    try {
+      const s = slot(self);
+      if (s.complete) {
+        throw new DOMException(
+          'The response is already completed.',
+          'InvalidStateError',
+        );
+      }
+      try {
+        end();
+      } catch (error) {
+        s.complete = !(error instanceof TypeError);
+        throw error;
+      }
+      s.complete = true;
+      return P.resolve(undefined);
+    } catch (error) {
+      return P.reject(error);
+    }
+  };
+  const respond = (members: Any): Any => {
+    makingResponse = true;
+    try {
+      const response = new (PaymentResponse as Any)();
+      slots.set(response, { members, complete: false });
+      return response;
+    } finally {
+      makingResponse = false;
+    }
+  };
   D.handlerProperty(PaymentResponse.prototype, 'payerdetailchange');
 
   class PaymentRequestUpdateEvent extends Event {
@@ -757,8 +942,6 @@ export function installPayment(deps: PaymentDeps): PaymentInternals {
       Object.defineProperty(Kind.prototype, key, { ...d, enumerable: true });
     }
   }
-  void makingResponse;
-
   return {
     names: [...exposed.keys()],
     interfaces(worker: boolean, secure: boolean): Record<string, unknown> {

@@ -292,6 +292,13 @@ export type {
   HtmlGeolocation,
   HtmlGeolocationCoordinates,
 } from './devices.js';
+export type {
+  HtmlPayments,
+  HtmlPaymentAnswer,
+  HtmlPaymentApp,
+  HtmlPaymentPicture,
+  HtmlPaymentTransaction,
+} from './payments.js';
 // a software authenticator a host attaches through `devices.authenticators`
 export { VirtualAuthenticator } from './webauthn.js';
 export type {

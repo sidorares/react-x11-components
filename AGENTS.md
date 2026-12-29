@@ -10272,6 +10272,15 @@ a `DataCloneError`.
   parallel: a page's `abort()` straight after `show()` finds it
   `interactive`, and an update's error comes before `NotSupportedError`.
   Telling it at once broke both.
+  What a host hands in is `HtmlDevices.payments` (`src/html/payments.ts`): a
+  confirmation of its user's, and an ear for the payment apps a method names.
+  Three things are load-bearing. **Nothing here charges anyone, and nothing is
+  confirmed but by the host's own answer**: an answer it does not know is a
+  refusal. **A confirmation's client data is made on the host**
+  (`confirmPayment`), from what the user was shown, where a ceremony's is the
+  realm's: anything new that is signed is shown first, and from the same
+  value. And **a credential nobody holds is told to the user and not to the
+  page**, which hears what it hears of `another-way`.
 - **A headset is the host's, and its API is no part of a realm until a page
   touches it** (`HtmlDevices.xr`, `webxr.ts` in the page, `xr.ts` on the
   host). With no seam there is no `navigator.xr`; with one, a realm starts

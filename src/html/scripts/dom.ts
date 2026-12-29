@@ -2574,11 +2574,19 @@ export function installDom(
    *  as it runs is the realm that added it (Web IDL 3.11, "prepare to run a
    *  callback"; HTML's backup incumbent settings object). */
   let addedBy = 0;
-  const boundNative = (fn: Any): boolean =>
-    typeof fn === 'function' &&
-    !Object.hasOwn(fn, 'prototype') &&
-    typeof fn.name === 'string' &&
-    fn.name.startsWith('bound ');
+  const boundNative = (fn: Any): boolean => {
+    try {
+      return (
+        typeof fn === 'function' &&
+        !Object.hasOwn(fn, 'prototype') &&
+        typeof fn.name === 'string' &&
+        fn.name.startsWith('bound ')
+      );
+    } catch {
+      // a proxy, revoked or with a trap that throws, which a listener may be
+      return false;
+    }
+  };
   class EventTarget {
     _listeners: Record<string, Listener[]> = Object.create(null);
     _handlers: Record<string, Any> = Object.create(null);
@@ -54047,6 +54055,7 @@ export function installDom(
   /** What a page's window has that a worker's global does not
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
+    'PaymentManager',
     // the DOM's nodes and what is made of them, and what HTML has of a
     // document, a media element, a form and a history: a script tells a
     // worker by asking for one
@@ -71460,9 +71469,12 @@ export function installDom(
     let made: Any = range.cloneContents();
     let around = range.commonAncestorContainer;
     if (around.nodeType !== 1) around = around.parentNode;
-    // a table's part or a list's item is one only in its table or its list
+    // a table's part or a list's item is one only in its table or its list;
+    // and what is selected in an editing host is copied without the host,
+    // which a paste would put in the host it came from
+    const editing = editingHostOf(around);
     for (; around?.nodeType === 1; around = around.parentNode) {
-      if (!COPIED_AROUND.has(around.localName)) break;
+      if (around === editing || !COPIED_AROUND.has(around.localName)) break;
       const shell = around.cloneNode(false);
       shell.append(made);
       made = shell;
@@ -71766,7 +71778,9 @@ export function installDom(
     }
     for (const at of found) at.remove();
     for (const el of box.querySelectorAll('style,title')) el.remove();
-    return box.innerHTML.trim();
+    // the line breaks an application writes around its fragment go, and the
+    // space a copied word ends in is part of it
+    return box.innerHTML.replace(/^\s*[\n\r]\s*|\s*[\n\r]\s*$/g, '');
   };
 
   /** What a key not cancelled does in an editing host: the edit it is, if
@@ -76695,7 +76709,8 @@ export function installDom(
   placeCredentials();
   // --- payments -------------------------------------------------------------------
   //
-  // `payment.ts`: the Payment Request API, which no payment handler answers.
+  // `payment.ts`: the Payment Request API, which no payment handler answers,
+  // and what a host confirms with its user (the `payment` op, `__payment`).
   const PAYMENT = paymentApi({
     EventTarget,
     Event,
@@ -76710,6 +76725,17 @@ export function installDom(
     hasTransientActivation: () => hasTransientActivation(),
     consumeActivation: () => consumeActivation(),
     uuid: () => G.crypto.randomUUID(),
+    call: call as Any,
+    entry: (name: string, fn: () => Any) => {
+      navigatorEntries.push([name, fn]);
+    },
+    input: () => input(),
+    after: (fn: () => void, ms: number) => {
+      const id = setTimer(fn, ms, [], false);
+      return () => clearTimer(id);
+    },
+    confirmed: (result: Any) => CREDENTIALS.confirmed(result),
+    base64url: (bytes: Uint8Array) => CREDENTIALS.base64url(bytes),
   });
   /** `payment.ts`'s interfaces: a secure window's alone. */
   const placePayment = (): void => {
@@ -79720,6 +79746,7 @@ export function installDom(
         string,
         Any,
       ][]) {
+        if (WINDOW_ONLY.has(n)) continue;
         if (
           !Object.prototype.hasOwnProperty.call(
             value.prototype,
