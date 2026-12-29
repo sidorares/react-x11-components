@@ -374,6 +374,9 @@ import type {
 import { AUTO, resolve as resolveLen } from './css/values.js';
 import { ScriptAnimations, readEffect } from './css/scripted.js';
 import { usedColorScheme } from './css/color.js';
+import { paintImages, paintOf } from './css/paint-image.js';
+import { PaintedImage } from './painted.js';
+import type { PaintAnswer, PaintAsk } from './painted.js';
 import type {
   ComputedStyle,
   ContentSize,
@@ -1169,6 +1172,8 @@ export interface HtmlViewProps {
    *  `Image` of the canvas's pixels — or null for nothing, drawn in its
    *  content box as an `<img>` is. `canvasChanged` says it changed. */
   canvasImage?: (element: Element) => unknown | null;
+  /** What a paint worklet's painter draws for a `paint()` image. */
+  paintImage?: (ask: PaintAsk) => PaintAnswer;
   canvasOpaque?: (element: Element) => boolean;
   canvasLayer?: (element: Element) => { readonly surface: unknown } | null;
   /** The document an `<object>` or an `<embed>` holds: whether it is shown
@@ -6457,6 +6462,70 @@ export class HtmlViewNode extends Node {
     } finally {
       this._claimsNoPicture = was;
     }
+  }
+
+  /** Each box's `paint()` images, by its element and its pseudo-element. */
+  private readonly _paintings = new WeakMap<
+    Element,
+    Map<string, PaintedImage>
+  >();
+  /** What a paint has asked painters for since it began. */
+  private readonly _paintsAsked = new Map<PaintedImage, () => void>();
+
+  /**
+   * A box's `paint()` image: a drawing of no size, whose picture the page's
+   * painter makes once this paint is over, since it runs the page's code.
+   * Until then the box shows the picture it had.
+   */
+  private _painted(url: string, box: Box) {
+    const element = box.el ?? GENERATED_FROM.get(box);
+    const paint = this._props().paintImage;
+    if (!element || !paint) return null;
+    let images = this._paintings.get(element);
+    if (!images) this._paintings.set(element, (images = new Map()));
+    const pseudo = box.pseudo ? `::${box.pseudo}` : '';
+    const key = pseudo + url;
+    let image = images.get(key);
+    if (!image) {
+      const { name, args } = paintOf(url)!;
+      const again = (): void => this._askPainter(made, make);
+      const make = (): void => {
+        const { width, height, scale, from } = made;
+        const got = this._props().paintImage?.({
+          element,
+          pseudo,
+          name,
+          args,
+          width,
+          height,
+          scale,
+          from,
+          again,
+        });
+        if (!got || got.image === undefined) return;
+        (made.image as { destroy?(): void } | null)?.destroy?.();
+        made.image = got.image;
+        made.from = got.from;
+        made.version += 1;
+        this._imagePainted(new Set([element]));
+      };
+      const made = new PaintedImage(again);
+      images.set(key, (image = made));
+    }
+    return { image, ...image.intrinsics };
+  }
+
+  private _askPainter(image: PaintedImage, make: () => void): void {
+    if (!this._paintsAsked.size) {
+      const run = (): void => {
+        const asked = [...this._paintsAsked.values()];
+        this._paintsAsked.clear();
+        for (const one of asked) one();
+      };
+      if (timers.queueMicrotask) timers.queueMicrotask(run);
+      else void Promise.resolve().then(run);
+    }
+    this._paintsAsked.set(image, make);
   }
 
   private _paintImage(painters?: ReadonlySet<Element> | null): void {
@@ -32391,6 +32460,9 @@ export class HtmlViewNode extends Node {
       },
       mounted: this._mounted,
       backgroundImageFor: (url, box) => {
+        if (paintImages.seen && box && paintOf(url)) {
+          return this._painted(url, box);
+        }
         const animation = this._resources.animation(url);
         // as its file stores it, where the box it is drawn for says so
         const stored = !!box && storedAsWritten(box.style);
@@ -38647,6 +38719,21 @@ function shapedByCorners(style: ComputedStyle): boolean {
   );
 }
 
+/** Whether a style draws a `paint()` image, whose painter may read any of
+ *  its properties. */
+function drawsPaint(style: ComputedStyle): boolean {
+  const draws = (image: Parameters<typeof urlOf>[0]): boolean => {
+    const url = urlOf(image);
+    return url !== null && paintOf(url) !== null;
+  };
+  return (
+    draws(style.backgroundImage) ||
+    !!style.backgroundImages?.some(draws) ||
+    draws(style.borderImage.source) ||
+    style.mask.images.some(draws)
+  );
+}
+
 function hoverChange(
   was: ComputedStyle,
   now: ComputedStyle,
@@ -38675,6 +38762,8 @@ function hoverChange(
     if (key === 'custom') {
       if (!sameValue(a[key], b[key])) {
         change ??= { ...NO_HOVER_CHANGE };
+        // which a painter may read
+        if (paintImages.seen && drawsPaint(now)) change.ink = true;
       }
       continue;
     }

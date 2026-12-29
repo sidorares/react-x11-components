@@ -754,7 +754,10 @@ function FrameDocument({
       stylesheet: scripts.stylesheet,
       renderEmbedded: embeddedMounts(inner),
       canvasImage: scripts.canvasImage,
-      ...({ _framed: scripts.framed } as object),
+      ...({
+        _framed: scripts.framed,
+        _paintImage: scripts.paintImage,
+      } as object),
       style: { flexGrow: 1 },
       // the frame's own viewport moved — its box laid out again by the
       // page — which its realm hears as its window's `resize` and its media

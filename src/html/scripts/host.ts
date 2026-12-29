@@ -617,6 +617,7 @@ import { FrameStylePolicies } from './frame-styles.js';
 import type { CspViolation, CspWhere } from './csp-host.js';
 import { directiveFor, evalMatches, reportedUrl, upgradedUrl } from '../csp.js';
 import type { CspPolicy } from '../csp.js';
+import type { PaintAnswer, PaintAsk } from '../painted.js';
 import { PageWorklets } from './worklet-host.js';
 import type { CookieListItem, HtmlDocumentCookies } from '../cookies.js';
 import { publicSuffixList, publicSuffixNow } from '../cookies.js';
@@ -6683,6 +6684,44 @@ export class DomHost {
         message,
       ]);
     }, 0);
+  }
+  /** The pictures no painter has drawn yet, asked for again as a module or
+   *  an image a painter draws comes. */
+  private readonly _paintsWaiting = new Set<PaintAsk['again']>();
+  /** What the page made of the picture asked for (`paintPut`). */
+  private _paintMade: PaintAnswer | null = null;
+  /** Whether it was drawn without an image that is yet to come. */
+  private _paintMissing = false;
+  private _paintAgain(): void {
+    const waiting = [...this._paintsWaiting];
+    this._paintsWaiting.clear();
+    for (const again of waiting) again();
+  }
+  /** A `paint()` image as the page's painter draws it (CSS Painting API 1,
+   *  7), made here and now: never asked for from inside a paint. */
+  paintImage(ask: PaintAsk): PaintAnswer {
+    this._paintMade = null;
+    this._paintMissing = false;
+    // with no paint worklet there is nothing to run, and the page's realm
+    // is not entered for it
+    if (this._workletsMade) {
+      this.entries?.call('__paintImage', [
+        this.idOf(ask.element),
+        ask.pseudo,
+        ask.name,
+        JSON.stringify(ask.args),
+        ask.width,
+        ask.height,
+        ask.scale,
+        ask.from,
+      ]);
+    }
+    const made = this._paintMade as PaintAnswer | null;
+    // `from` is one letter where there was no painter to draw it
+    if (this._paintMissing || (made?.from ?? ask.from).length < 2) {
+      this._paintsWaiting.add(ask.again);
+    }
+    return made ?? { from: ask.from, image: undefined };
   }
   /** What each worklet's scope was last told the page it has registered. */
   private readonly _workletNames = new Map<number, string>();
@@ -14024,6 +14063,7 @@ export class DomHost {
               added.status,
               JSON.stringify(added.names),
             ]);
+            if (ask.kind === 'paint') this._paintAgain();
           });
         return null;
       },
@@ -15058,6 +15098,48 @@ export class DomHost {
               match.items,
             ])
           : '';
+      },
+    ],
+    // a `paint()`'s argument by the syntax it is declared with
+    [
+      'syntaxMatch',
+      function (op, a, b, c, d) {
+        const match = syntaxMatch(text(b), text(a));
+        return match
+          ? JSON.stringify([
+              match.component.type ? match.component.name : '',
+              match.items,
+            ])
+          : '';
+      },
+    ],
+    // a painter's reads, and what it drew; and the picture made of that
+    // (`paintImage`)
+    [
+      'paintWorklet',
+      function (op, a, b, c, d) {
+        return this._workletsMade?.paint(Number(a), text(b), text(c)) ?? '';
+      },
+    ],
+    [
+      'paintPut',
+      function (op, a, b, c, d) {
+        const [width, height] = text(b).split(',').map(Number);
+        const data = new Uint8ClampedArray(Buffer.from(text(c), 'base64'));
+        const whole = width > 0 && data.length === width * height * 4;
+        this._paintMade = {
+          from: text(a),
+          image: whole ? new ntk.Image({ width, height, data }) : null,
+        };
+        return null;
+      },
+    ],
+    [
+      'paintAgain',
+      function (op, a, b, c, d) {
+        if (text(a)) this._paintMissing = true;
+        else this._paintAgain();
+        return null;
       },
     ],
     // what the page registered, as `@property` rules, told at once

@@ -307,6 +307,11 @@ export function installWorklets(deps: WorkletDeps) {
     }
   };
 
+  /** A worklet's scope's number, where it has registered a name; else 0. */
+  const scopeOf = (worklet: Any, name: string): number => {
+    const scope = SCOPES.get(worklet);
+    return scope?.names.has(name) ? scope.id : 0;
+  };
   /** Whether a worklet's scope has registered a name. */
   const registered = (worklet: Any, name: string): boolean =>
     !!SCOPES.get(worklet)?.names.has(name);
@@ -319,6 +324,7 @@ export function installWorklets(deps: WorkletDeps) {
     interfaces: { Worklet, AudioWorklet },
     make,
     added,
+    scopeOf,
     registered,
     params,
     processor,

@@ -1977,6 +1977,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     canvasOpaque: props.canvasOpaque,
     canvasLayer: props.canvasLayer,
     framed: props._framed,
+    paintImage: props._paintImage,
     canvasFallback: !!(sandbox & SB_SCRIPTS),
     canvasContent: props._canvasContent,
     domRevision,
