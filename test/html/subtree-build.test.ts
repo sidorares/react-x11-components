@@ -1199,6 +1199,45 @@ metric(
   },
 );
 
+metric(
+  'a ::before a drag set aside comes to rest at the width the drag ended on',
+  async (t) => {
+    // Its element starts in the viewport, and it does not: the padding puts
+    // it past where a step's layout stops, so its box is laid out and the
+    // `::before` set aside. Nothing asks for the pseudo-element's style at
+    // the step, and the element's comes out as it was, so the build at rest
+    // kept its `::before` of the width the drag set out from
+    const clock = holdClock(t, resizeClock);
+    const { el, resize, result } = await renderScrolled(
+      '<!doctype html><html><head><style>body { margin: 0 }' +
+        ' #deep { padding-top: 600px }' +
+        ' #deep::before { content: ""; display: block; width: 50vw; height: 2px }' +
+        '</style></head><body><div id="deep"><p>words</p></div></body></html>',
+      160,
+      400,
+    );
+    const internals = el as unknown as {
+      _tree: BoxTree;
+      _partial: boolean;
+      _invalidate(stale: number): void;
+    };
+    for (const width of [390, 380, 370]) await resize(160, width);
+    assert.ok(internals._partial, 'a step stopped short of it');
+    await clock.finish();
+    assert.ok(!internals._partial, 'rested');
+    const deep = boxOf(el, 'deep') as unknown as Box;
+    assert.strictEqual(
+      deep.children.find((child) => child.pseudo === 'before')!.width,
+      185,
+    );
+    const rested = treeLines(internals._tree);
+    internals._invalidate(3);
+    await act();
+    assert.deepStrictEqual(rested, treeLines(internals._tree));
+    result.unmount();
+  },
+);
+
 /** What a probe measures (`measureIntrinsicWidth`): rows whose items
  *  their automatic minimums hold wider than the row gives them, grid
  *  columns as wide as what is in them, cells, boxes sized by their content,
@@ -2882,6 +2921,20 @@ const COUNTED: Counted[] = [
     tries: 1,
     apart: false,
   },
+  {
+    what: 'a counter made on an inline box broken round what is built again',
+    sheet:
+      '.cr { counter-reset: fig } .cs { counter-increment: fig }' +
+      ' .ct::before { content: counter(fig) ". " }',
+    body:
+      '<span class="cr"><div><p id="b">one</p></div></span> ' +
+      '<a class="ct">two</a>',
+    // the paragraph comes to count in the span's counter, which the link
+    // after it reads
+    change: (el) => classed(el('b'), 'cs'),
+    tries: 1,
+    apart: false,
+  },
 ];
 
 metric(
@@ -3045,6 +3098,155 @@ metric(
         oldValue: null,
       },
     ]);
+    await act();
+    const kept = treeLines(internals._tree);
+    internals._invalidate(2);
+    await act();
+    assert.deepStrictEqual(kept, treeLines(internals._tree));
+  },
+);
+
+metric(
+  'a hidden element moved to where no build styles it loses the style it had where it was',
+  async () => {
+    // It drew nothing where it was, so what held it is no seed of the move,
+    // and nothing says what it is where it went: inside an `<input>`, whose
+    // box has none of its children, or in what is `display: none`. A build
+    // of subtrees kept every style outside what it built, its old one with
+    // it, and a page read the colour of the parent it had left
+    for (const into of ['input', 'hidden']) {
+      const { node } = await render(
+        '<!doctype html><html><head><style>body { margin: 0 } .g { display: none }' +
+          ' #from { color: #aa0000 } #to { color: #0000aa }' +
+          ' input { color: inherit }</style></head>' +
+          '<body><div id="from"><p class="g" id="p">x</p></div>' +
+          `<div id="to"><input id="input"><div class="g" id="hidden"></div></div></body></html>`,
+        320,
+      );
+      const el = view(node);
+      await act();
+      const internals = el as unknown as {
+        _tree: BoxTree;
+        _invalidate(stale: number): void;
+      };
+      const byId = (id: string): Element =>
+        elementsUnder(el.document as unknown as Element).find(
+          (e) => e.attribs.id === id,
+        )!;
+      const p = byId('p');
+      el.touchDocument(moved(p, byId(into)));
+      await act();
+      assert.strictEqual(
+        el.computedStyle(p)!.color,
+        'rgb(0, 0, 170)',
+        `moved into ${into}`,
+      );
+      const kept = treeLines(internals._tree);
+      internals._invalidate(2);
+      await act();
+      assert.deepStrictEqual(kept, treeLines(internals._tree), into);
+      cleanup();
+    }
+  },
+);
+
+metric(
+  'a transform taken in place moves the sticky box its scroll container keeps as a layout does',
+  async () => {
+    // The sticky box, a flex item as tall as the pane, can only stick as
+    // far down as what the pane holds reaches, which a transform of the item
+    // beside it reaches further. Taken in place, the pane's reach was
+    // measured again and the sticky box left where it was
+    const { node } = await render(
+      '<!doctype html><html><head><style>body { margin: 0 }' +
+        ' section { display: flex; overflow: auto; height: 36px }' +
+        ' .st { position: sticky; top: 12px }</style></head>' +
+        '<body><section><div class="st" id="s">one</div><div id="t">two</div>' +
+        '</section></body></html>',
+      320,
+    );
+    const el = view(node);
+    await act();
+    const internals = el as unknown as {
+      _tree: BoxTree;
+      _invalidate(stale: number): void;
+    };
+    const byId = (id: string): Element =>
+      elementsUnder(el.document as unknown as Element).find(
+        (e) => e.attribs.id === id,
+      )!;
+    const t = byId('t');
+    t.attribs.style = 'transform: translate(0, 10px)';
+    el.touchDocument([
+      { type: 'attributes', target: t, attributeName: 'style', oldValue: null },
+    ]);
+    await act();
+    assert.strictEqual(el.elementRect(byId('s'))!.y, 10);
+    const kept = treeLines(internals._tree);
+    internals._invalidate(2);
+    await act();
+    assert.deepStrictEqual(kept, treeLines(internals._tree));
+  },
+);
+
+metric(
+  'a box put into a flex box that reorders its items is in the layers a whole build finds',
+  async () => {
+    // A box out of the flow put in alone is laid out alone, and the flex
+    // box around it is not laid out again: the order it painted its children
+    // in, which `order` had made a list of its own, did not have the new one,
+    // and the layers gathered after that layout left it out
+    const { node } = await render(
+      '<!doctype html><html><head><style>body { margin: 0 }' +
+        ' section { display: flex } .e { order: -1 }' +
+        ' .a { position: absolute; top: 2px; left: 2px; width: 10px }' +
+        '</style></head><body><section id="s"><div>one</div>' +
+        '<div class="e">two</div></section></body></html>',
+      320,
+    );
+    const el = view(node);
+    await act();
+    const internals = el as unknown as {
+      _tree: BoxTree;
+      _invalidate(stale: number): void;
+    };
+    const s = elementsUnder(el.document as unknown as Element).find(
+      (e) => e.attribs.id === 's',
+    )!;
+    el.touchDocument(put(s, createElement('div', { class: 'a' })));
+    await act();
+    const kept = treeLines(internals._tree);
+    internals._invalidate(2);
+    await act();
+    assert.deepStrictEqual(kept, treeLines(internals._tree));
+  },
+);
+
+metric(
+  'white space the fix-up dropped at the end of a tail is listed once',
+  async () => {
+    // A block shown again builds the end of the body from it. The space
+    // after the last inline-block is at the end of its line, which takes it
+    // back, so it starts where the text ends, which is where the tail's
+    // does: taken for what follows the tail, it was kept beside the one the
+    // tail made
+    const { node } = await render(
+      '<!doctype html><html><head><style>body { margin: 0 }' +
+        ' .g { display: none } .c { display: inline-block }</style></head>' +
+        '<body><p>one</p><div class="g" id="d">two</div>' +
+        '<div class="c">three</div>  </body></html>',
+      320,
+    );
+    const el = view(node);
+    await act();
+    const internals = el as unknown as {
+      _tree: BoxTree;
+      _invalidate(stale: number): void;
+    };
+    const d = elementsUnder(el.document as unknown as Element).find(
+      (e) => e.attribs.id === 'd',
+    )!;
+    el.touchDocument(classed(d, ''));
     await act();
     const kept = treeLines(internals._tree);
     internals._invalidate(2);
@@ -3826,6 +4028,48 @@ metric(
       line < 0 && kept.length === whole.length,
       `line ${line}\nkept  ${kept[line]}\nwhole ${whole[line]}`,
     );
+  },
+);
+
+metric(
+  'a box a restyle in place takes out of the layers keeps no record of the clips it was painted under',
+  async () => {
+    // A `transform` makes a box a layer, painted under the clip of the scroll
+    // box it is in. Taken off again, nothing in the scroll box is a layer, so
+    // no walk of the layers reaches it, and the clip stayed noted on it
+    const { node } = await render(
+      '<!doctype html><html><head><style>body { margin: 0; font-size: 14px }' +
+        ' .sc { overflow: auto; height: 36px } p { margin: 4px 0 }</style>' +
+        '</head><body><div class="sc"><section id="s">words</section></div>' +
+        '</body></html>',
+      320,
+    );
+    const el = view(node);
+    await act();
+    const internals = el as unknown as {
+      _tree: BoxTree;
+      _invalidate(stale: number): void;
+    };
+    const section = elementsUnder(el.document as unknown as Element).find(
+      (e) => e.attribs.id === 's',
+    )!;
+    for (const style of ['transform: translate(6px, 2px)', '']) {
+      const oldValue = section.attribs.style ?? null;
+      section.attribs.style = style;
+      el.touchDocument([
+        {
+          type: 'attributes',
+          target: section,
+          attributeName: 'style',
+          oldValue,
+        },
+      ]);
+      await act();
+      const kept = treeLines(internals._tree);
+      internals._invalidate(2);
+      await act();
+      assert.deepStrictEqual(kept, treeLines(internals._tree), style);
+    }
   },
 );
 

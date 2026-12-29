@@ -788,6 +788,7 @@ import {
   forgetDecoratedAncestors,
   hasRect,
   hoistNegative,
+  forgetClips,
   holds,
   holdsAbsolute,
   inClip,
@@ -19209,6 +19210,11 @@ export class HtmlViewNode extends Node {
     const restyling = (): Iterable<Element> =>
       pseudoRules === HOVER_PSEUDO_NONE ? changed.keys() : reach;
     const passedAside = asideIn(tree) && this._passesAside(tree, restyling());
+    // and what is kept of the pseudo-elements of what this passes over
+    // (`forgetPseudoStyles`)
+    if (passedAside) {
+      for (const el of restyling()) cascade.forgetPseudoStyles(el);
+    }
     // but what was set aside for drawing nothing, which a restyle may show
     const blocks = this._blocksOf(tree, restyling()).filter(
       (block) => !heldBack(tree, block) || unseenHeld(tree, block),
@@ -19716,6 +19722,24 @@ export class HtmlViewNode extends Node {
       // moved is placed again
       if (tree.anchors && movesAnchors(tree.root, box)) relayout = true;
     }
+    // a sticky box a scroll container keeps stays within what the
+    // container holds, which a transform of another box in it reaches
+    // further or less far
+    let restuck = false;
+    if (shrunk) {
+      for (const [box] of moved) forgetExtentsAround(box);
+      for (const scroller of shrunk) {
+        if (!restickWithin(scroller)) continue;
+        restuck = true;
+        inked.add(scroller);
+        this._dropSprites(scroller, true);
+      }
+      if (restuck) {
+        this._spriteGen += 1;
+        reoffer = true;
+        this._askScrollStates();
+      }
+    }
     // how far the boxes' ink reaches, and the order their layers paint in,
     // as layout leaves them (`layoutDocument`) — but where boxes only moved:
     // those and the boxes around them, as far as they have to grow, and no
@@ -19726,11 +19750,13 @@ export class HtmlViewNode extends Node {
     if (
       reaches ||
       reorders ||
+      restuck ||
       moved.length > MOST_MOVED_APART ||
       !moved.every(([box]) => inkAfterMove(box, tree.movedInline, done))
     ) {
       computePaintBounds(tree.root, tree.movedInline);
       if (tree.negative) hoistNegative(tree.root);
+      if (reorders) for (const [box] of restyled) forgetClips(box);
       stackLayers(tree.root);
     }
     // and what each box marked out of date on a surface around it draws
@@ -19749,6 +19775,7 @@ export class HtmlViewNode extends Node {
     if (showsUnseen(tree)) relayout = true;
     if (
       moved.length ||
+      restuck ||
       widgets ||
       ((covers || passes) && tree.controls.length)
     ) {
@@ -25935,6 +25962,20 @@ export class HtmlViewNode extends Node {
     if (scope.shaped && this._tree) {
       this._stylesMoved();
       for (const el of scope.shaped) forgetStyles(el, this._tree.styles);
+    }
+    // and what drew nothing takes its style with it from where it was,
+    // wherever it goes: its holder is no seed of the removal, and a build of
+    // subtrees keeps every style outside what it builds. A hidden element
+    // moved to another parent kept the style it had under the one before it,
+    // which a build of the whole document has not
+    if (scope.went && this._tree) {
+      const styles = this._tree.styles;
+      for (const node of scope.went) {
+        if (isElement(node) && styles.get(node)?.style.display === 'none') {
+          this._stylesMoved();
+          forgetStyles(node, styles);
+        }
+      }
     }
     if (scope.drawings.size) this._drawAgain(scope.drawings);
     if (scope.shapes?.size) this._askShapes(scope.shapes);

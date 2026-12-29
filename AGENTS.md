@@ -5276,10 +5276,16 @@ showed that it had not. **So is a box set aside**: `stackAfterLayout` is told
 **What a restyle in place changes that either reads is `HoverChange.order`**,
 which walks the tree there (`reorders`); every other field they read falls to
 the end of `hoverChange` and builds the boxes, so anything new taken in place
-that makes a box a layer, a context or a clip sets `order`. **What no context's
+that makes a box a layer, a context or a clip sets `order`, and the clips
+noted on the boxes it restyles are forgotten before the walk (`forgetClips`),
+which notes them again for the layers and reaches no subtree that holds none.
+**What no context's
 lists say is walked for** (`carryLayers`' `reached`): a box in the top layer and
 an inline box that is a layer, whose lists are the tree's, and a context under
-what a clamp hides, which no walk reaches. And **`LINES_APART` is by a block's
+what a clamp hides, which no walk reaches. **A splice brings `PAINT_ORDER` up
+to date** for a flex box or a grid it put boxes into, since a layout of
+boxes out of the flow alone lays that box out no more, and the layers are
+gathered in the order it lists. And **`LINES_APART` is by a block's
 lines**, which a layout makes new, so it is the one part noted after every
 layout, from the inline boxes the last walk found (`noteApartLines`).
 `treeLines` holds the lists to a whole build in every fuzz that calls it, and
@@ -5303,11 +5309,12 @@ the fix-up dropped from the box). A build apart makes no counter it did not
 make (`CounterScopes.detach`), and counts otherwise than it did only where
 nothing kept after it reads a name it changed (`countedNames`): a quote, or
 a counter made before it or around it (`countsAcross`, by the nearest reset
-of its name) — at the document's end, nothing does, and an `<ol>` after it
-makes its own `list-item`: Apple's footnotes, after a section with a `<ul>`
-in it, made every change to a section a build of the whole page. And a root
-that does what it did to the counters and the quotes around it (`countedBy`)
-leaves what comes after it as it was, whatever it holds: Wikipedia's
+of its name, and by element where an inline one is broken round what is
+built, whose pieces are beside it) — at the document's end, nothing does,
+and an `<ol>` after it makes its own `list-item`: Apple's footnotes, after a
+section with a `<ul>` in it, made every change to a section a build of the
+whole page. And a root that does what it did to the counters and the quotes
+around it (`countedBy`) leaves what comes after it as it was, whatever it holds: Wikipedia's
 references are numbered, and a change to any section with a list in it built
 the whole article. **Anything new a box reads of a counter joins
 `countersOf`, and anything that changes one joins `countedBy` and
@@ -5322,7 +5329,10 @@ before it and a shadow root attached do — a chunk the record cannot say
 restyles everything. **State the builder carries across siblings is at a
 known value after a block-level box in the flow, or a tail refuses**, as it
 does for a root. **Anything new a `BoxTree` lists in document order is
-spliced at the end as well as in the middle** (`atEnd`'s branch). **Anything
+spliced at the end as well as in the middle** (`atEnd`'s branch). A tail
+builds its holder's own text from its first child on wherever that text
+starts, white space the fix-up dropped at its end among it, which starts
+where the tail ends. **Anything
 new a layout keeps on a box that names a place in the document's text moves
 with the text** (`shiftLines`, which moves a kept block's lines and their
 span maps): a build that lengthens the text before a block a layout keeps
@@ -11982,7 +11992,9 @@ out — auto margins, a table's columns — comes to `Infinity`; the pass after
 moved the box from there by a finite amount, `NaN`, and one `NaN` in the ink
 bounds culls every ancestor from paint. Wikipedia's navboxes in a flex item
 did it, and its whole article drew nothing. `placeBlock` shares no infinite
-slack and `moveTo` refuses a non-finite destination. The same pass found
+slack and `moveTo` refuses a non-finite destination. What a clamp hides is
+laid out no more, so `hideClamped` takes an infinite width off it, or the
+document is infinitely wide. The same pass found
 that `translate` moves an inline box's `x`/`y`, which are never laid out,
 with the rest — they add up across passes — so nothing may read an inline
 box's rect: `computePaintBounds` read it as the box's reach and measured a
@@ -13695,7 +13707,11 @@ once the drag rests. A build of the whole document pays them all, and a
 build of subtrees leaves them owed. **No walk says what a box set aside
 has**: `generated` is of what was walked, so the test for a new `::before`
 or `::after` passes over an element set aside, or one whose `::after`
-alone was, which the build it is owed makes. And **a layout that follows
+alone was, which the build it is owed makes. **And what `pseudoStyleFor`
+kept is let go of for what a restyle passed over** (`forgetPseudoStyles`):
+it is kept by the element's style, which the build owed keeps where it came
+out as it was, so a `vw` in a `::before` set aside stayed that of an earlier
+step once the drag rested. And **a layout that follows
 sets text at its new size**: `reinked` lets such a run go (`lengths`), since
 a box inked beside it sends every run of the block through there.
 
@@ -15562,7 +15578,10 @@ anything out, so a style a build would have dropped reads as though it still
 held: **anything new that takes an element out of what a build styles takes
 its style with it, and those of its shadow trees** (`forgetStyles`). A host
 moved into a `<g>` kept the style of everything in its tree, and what a slot
-took there inherited from it.
+took there inherited from it. That goes for what drew nothing and moved: its
+holder is no seed of the removal and a build of subtrees keeps every style
+outside what it builds, so `_restyleChanged` forgets the styles of a removed
+`display: none` element wherever it goes.
 
 **A video's cues are boxes its replaced box holds** (`_cues` in
 `layout/boxes.ts`, `layoutCues` in `layout/block.ts`, WebVTT 7.2). The realm
@@ -16521,7 +16540,9 @@ read from the flex box its frame is (`endOrigins`), since the root is a
 block around it. What is kept of how far a container reaches (`extentOf`) is forgotten only by a
 layout, so **anything new that changes a transform without one calls
 `forgetExtentsAround`**, as a restyle in place does, or `scrollWidth` reads
-where the box was drawn before.
+where the box was drawn before, and places the sticky boxes of the
+containers around it again (`restickWithin`), which reach no further than
+what a container holds.
 And **only a scroll container has in-flow bounds** (`reachOf`'s `inflow`,
 CSS Overflow 3, 2.2, as Blink unites them): its children's margin boxes,
 a child's with no area as much as one's with one, the end padding past them

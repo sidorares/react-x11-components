@@ -11454,6 +11454,19 @@ export class Cascade {
   >();
 
   /**
+   * Lets go of what `pseudoStyleFor` keeps for an element, where a restyle
+   * in place passed over part of it: a drag's layout set aside the box of its
+   * `::before`, so nothing asked for that pseudo-element's style at the width
+   * the step is at. The build owed keeps the element's style where it came
+   * out as it was, and would take the pseudo-element's kept under it, of a
+   * width before: a `vw` in a `::before` stayed that of an earlier step once
+   * the drag rested.
+   */
+  forgetPseudoStyles(el: Element): void {
+    this._pseudoKept.delete(el);
+  }
+
+  /**
    * A `::before`'s or an `::after`'s style as `getComputedStyle` reads it:
    * the one `pseudoStyleFor` makes where the element has one, and where it
    * has none, what the rules that reach it make of it all the same — a
