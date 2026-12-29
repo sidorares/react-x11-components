@@ -12,6 +12,7 @@
 // and no share target. A host that hands one says what it knows, and only
 // that: each member is optional, and one left out is that thing unknown.
 
+import type { HtmlPayments } from './payments.js';
 import type { VirtualAuthenticator } from './webauthn.js';
 
 /** A battery's status (Battery Status API, 4). A time that is not known is
@@ -104,6 +105,10 @@ export interface HtmlDevices {
    *  `navigator.credentials.create()` or `get()` waits for one until its
    *  timeout and fails with `NotAllowedError`. */
   authenticators?(): readonly VirtualAuthenticator[];
+  /** Who confirms a payment with the user, and who is told of the payment
+   *  apps a method names (`payments.ts`). Absent, a page's `PaymentRequest`
+   *  supports no method. Nothing here charges anyone. */
+  payments?: HtmlPayments;
 }
 
 /** What a host is handed to hear that a page gave up. */
