@@ -260,7 +260,9 @@ function context(version: 1 | 2 = 2, fixedRestart = true, room = Infinity) {
   const run = (...calls: [string, ...unknown[]][]): number => {
     let error = 0;
     for (const [name, ...a] of calls) {
-      if (!bounds.take(name, a)) driver.call(name, ...a);
+      const taken = bounds.take(name, a);
+      assert.notEqual(taken, 'not ours', name);
+      if (taken === 'go') driver.call(name, ...a);
       error = bounds.error;
     }
     return error;

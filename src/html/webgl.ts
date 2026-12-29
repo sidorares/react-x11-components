@@ -447,7 +447,10 @@ export class GpuContext implements HtmlGLContext {
   }
 
   private _command(name: string, a: unknown[]): unknown {
-    if (this._draws.take(name, a)) {
+    // most of a frame is these, so what is the driver's goes to it from here
+    const taken = this._draws.take(name, a);
+    if (taken !== 'not ours') {
+      if (taken === 'go') return this._call(name, ...a);
       this._error ||= this._draws.error;
       return undefined;
     }

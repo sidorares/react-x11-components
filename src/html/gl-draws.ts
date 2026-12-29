@@ -72,6 +72,8 @@ const COLUMNS: Record<number, number> = {
   0x8b69: 4, // FLOAT_MAT4x2
   0x8b6a: 4,
 };
+const FLOAT = 0x1406;
+const HALF_FLOAT = 0x140b;
 const LINE_STRIP = 3;
 const TRIANGLE_STRIP = 5;
 
@@ -251,12 +253,12 @@ export class DrawBounds {
 
   // --- a page's calls ----------------------------------------------------------
 
-  /** Whether a call was this side's: made, or turned down with `error`. One
-   *  that was not is the driver's to have, with `a` as it is left. */
-  take(name: string, a: unknown[]): boolean {
+  /** What becomes of a call: `'done'`, made here or turned down with `error`;
+   *  `'go'`, the driver's to have with `a` as it is left; or none of these. */
+  take(name: string, a: unknown[]): 'done' | 'go' | 'not ours' {
     this.error = 0;
-    const does = CALLS[name];
-    if (!does) return false;
+    const does = CALLS.get(name);
+    if (!does) return 'not ours';
     // numbers as Web IDL has them, so that this side and a driver go by the
     // same: a count of 3.5 is 3, and one left out is 0
     for (let i = 0; i < a.length; i += 1) {
@@ -273,7 +275,7 @@ export class DrawBounds {
     }
     const error = does.call(this, a, name);
     if (error > 0) this.error = error;
-    return error !== GO;
+    return error === GO ? 'go' : 'done';
   }
 
   /** The buffer bound to a target: the driver's word for all but the two a
@@ -303,7 +305,9 @@ export class DrawBounds {
     return buffer.kind === kind;
   }
 
-  bindBuffer([target, name]: unknown[]): number {
+  bindBuffer(a: unknown[]): number {
+    const target = a[0];
+    const name = a[1];
     if (!this._isTarget(target)) return INVALID_ENUM;
     const buffer = name ? this._buffers.get(name as number) : null;
     if (buffer === undefined) return INVALID_OPERATION;
@@ -438,24 +442,26 @@ export class DrawBounds {
   }
 
   vertexAttribPointer(a: unknown[], call: string): number {
-    const whatever = call === 'vertexAttribIPointer';
-    const [index, size, type] = a as number[];
-    const [stride, offset] = a.slice(whatever ? 3 : 4) as number[];
-    const at = this._array.attributes[index];
-    if (!at || !(size >= 1 && size <= 4) || !whole(size)) return INVALID_VALUE;
+    const integers = call === 'vertexAttribIPointer';
+    const at = this._array.attributes[a[0] as number];
+    const size = a[1] as number;
+    const type = a[2] as number;
+    const stride = a[integers ? 3 : 4];
+    const offset = a[integers ? 4 : 5];
+    if (!at || !(size >= 1 && size <= 4)) return INVALID_VALUE;
     if (!whole(stride) || stride > 255 || !whole(offset)) return INVALID_VALUE;
     let part = COMPONENT[type];
     let bytes = part * size;
-    if (this._version === 2 && !whatever && PACKED.has(type)) {
-      if (size !== 4) return INVALID_OPERATION;
-      part = bytes = 4;
+    if (type !== FLOAT) {
+      if (this._version === 2 && !integers && PACKED.has(type)) {
+        if (size !== 4) return INVALID_OPERATION;
+        part = bytes = 4;
+      }
+      // WebGL 1 has no whole numbers of four bytes, and no halves
+      const two = part === 4 || type === HALF_FLOAT;
+      if (!part || (two && this._version === 1)) return INVALID_ENUM;
     }
-    // WebGL 1 has no whole numbers of four bytes, and no halves
-    if (
-      !part ||
-      (whatever && (type === 0x1406 || type === 0x140b)) ||
-      (this._version === 1 && [0x1404, 0x1405, 0x140b].includes(type))
-    ) {
+    if (integers && (type === FLOAT || type === HALF_FLOAT)) {
       return INVALID_ENUM;
     }
     if (stride % part || offset % part) return INVALID_OPERATION;
@@ -777,9 +783,8 @@ export class DrawBounds {
 type Does = (this: DrawBounds, a: unknown[], name: string) => number;
 const P = DrawBounds.prototype;
 /** What changes what a draw reads, and what draws. */
-const CALLS: Record<string, Does | undefined> = Object.assign(
-  Object.create(null) as Record<string, Does>,
-  {
+const CALLS = new Map<string, Does>(
+  Object.entries({
     bindBuffer: P.bindBuffer,
     bindBufferBase: P.bindBufferBase,
     bindBufferRange: P.bindBufferBase,
@@ -801,5 +806,5 @@ const CALLS: Record<string, Does | undefined> = Object.assign(
     vertexAttribDivisor: P.vertexAttribDivisor,
     vertexAttribIPointer: P.vertexAttribPointer,
     vertexAttribPointer: P.vertexAttribPointer,
-  },
+  }),
 );
