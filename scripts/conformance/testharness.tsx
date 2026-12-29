@@ -1032,18 +1032,18 @@ function Tab(props: {
         if (path === '/resources/testharnessreport.js') {
           return {
             kind: 'script' as const,
-            bytes: Buffer.from(REPORTER),
+            bytes: Buffer.from(
+              /^\/webxr\//.test(new URL(doc.baseUrl).pathname)
+                ? `${REPORTER}\n${XR_TEST}`
+                : REPORTER,
+            ),
             charset: 'utf-8',
           };
         }
         if (path === '/resources/testdriver-vendor.js') {
           return {
             kind: 'script' as const,
-            bytes: Buffer.from(
-              /^\/webxr\//.test(new URL(doc.baseUrl).pathname)
-                ? `${DRIVER}\n${XR_TEST}`
-                : DRIVER,
-            ),
+            bytes: Buffer.from(DRIVER),
             charset: 'utf-8',
           };
         }

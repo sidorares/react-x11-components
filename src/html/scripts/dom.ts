@@ -76396,6 +76396,10 @@ export function installDom(
           setTimer(fn, 0, [], false);
         },
         windowFrame: requestFrame,
+        hidden: () => !!document._hidden,
+        onVisible: (fn: () => void) => {
+          document.addEventListener('visibilitychange', fn);
+        },
         now: taskNow,
         activated: () => hasTransientActivation(),
         allowed: () => call('featureAllowed', 'xr-spatial-tracking') === true,

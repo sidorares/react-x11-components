@@ -21,11 +21,27 @@ import type {
 /** What a line of the page's half starts with on its console. */
 export const XR_MARK = '\u0001XR';
 
-/** The page's half, for a page under `/webxr/`, after testdriver's. */
+/** The page's half, for a page under `/webxr/`, after the harness's report. */
 export const XR_TEST = `(function () {
   if (!navigator.xr || navigator.xr.test) return;
   var ids = 0;
   function say(o) { console.log(${JSON.stringify(XR_MARK)} + JSON.stringify(o)); }
+  // testdriver, which few of the tests load themselves
+  var driven;
+  function driver() {
+    if (window.test_driver) return Promise.resolve();
+    return driven || (driven = ['testdriver.js', 'testdriver-vendor.js'].reduce(function (before, name) {
+      return before.then(function () {
+        return new Promise(function (go, no) {
+          var script = document.createElement('script');
+          script.src = '/resources/' + name;
+          script.onload = go;
+          script.onerror = no;
+          document.head.appendChild(script);
+        });
+      });
+    }, Promise.resolve()));
+  }
   function rigid(origin, emulated) {
     return { position: origin.position.slice(0, 3), orientation: origin.orientation.slice(0, 4), emulated: !!emulated };
   }
@@ -169,7 +185,7 @@ export const XR_TEST = `(function () {
       button.style.cssText = 'display:block;font-size:20px;padding:10px';
       button.onclick = function () { callback(); button.remove(); };
       document.body.appendChild(button);
-      test_driver.click(button);
+      driver().then(function () { return test_driver.click(button); });
     },
     Debug: function () {}
   };

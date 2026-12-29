@@ -40,6 +40,9 @@ export interface WebXRDeps {
   task(fn: () => void): void;
   /** The window's `requestAnimationFrame`, unseen by the page. */
   windowFrame(fn: (time: number) => void): void;
+  /** Whether the document is hidden, and a hook for when that changes. */
+  hidden(): boolean;
+  onVisible(fn: () => void): void;
   now(): number;
   activated(): boolean;
   /** Whether the document may use `xr-spatial-tracking`. */
@@ -912,6 +915,8 @@ export function installWebXR(deps: WebXRDeps): WebXRInternals {
   /** The sessions the host knows, by number, and the immersive one. */
   const sessions = new Map<number, Any>();
   let immersive: Any = null;
+  /** The inline sessions, which show as their page does. */
+  const inlines = new Set<Any>();
   let ids = 0;
 
   class XRSession extends EventTarget {
@@ -1048,6 +1053,7 @@ export function installWebXR(deps: WebXRDeps): WebXRInternals {
     s.callbacks.clear();
     s.running?.clear();
     if (immersive === session) immersive = null;
+    inlines.delete(session);
     if (s.id) {
       sessions.delete(s.id);
       call('xr', 'end', s.id);
@@ -1268,7 +1274,7 @@ export function installWebXR(deps: WebXRDeps): WebXRInternals {
           device: about,
           enabled: freeze(enabled),
           state,
-          visibility: 'visible',
+          visibility: inline && D.hidden() ? 'hidden' : 'visible',
           sources: make(XRInputSourceArray, { items: [] }),
           tracked: make(XRInputSourceArray, { items: [] }),
           active: make(XRRenderState, {
@@ -1289,7 +1295,8 @@ export function installWebXR(deps: WebXRDeps): WebXRInternals {
           masks: [],
         });
         if (id) sessions.set(id, session);
-        if (!inline) immersive = session;
+        if (inline) inlines.add(session);
+        else immersive = session;
         return session;
       };
       // nothing of the device's is asked for: none is opened
@@ -1310,6 +1317,14 @@ export function installWebXR(deps: WebXRDeps): WebXRInternals {
     }
   }
 
+  /** What a session's `visibilityState` comes to. */
+  const shows = (session: Any, state: string): void => {
+    const s = S.get(session);
+    if (s.ended || s.visibility === state) return;
+    s.visibility = state;
+    fire(session, new XRSessionEvent('visibilitychange', { session }));
+    schedule(session);
+  };
   const told = (message: Any): void => {
     const { id, what } = message;
     if (what === 'devicechange') {
@@ -1330,12 +1345,14 @@ export function installWebXR(deps: WebXRDeps): WebXRInternals {
       s.state = message.state;
       drawFrame(session, D.now());
     } else if (what === 'ended') void finish(session);
-    else if (what === 'visibility' && s.visibility !== message.state) {
-      s.visibility = message.state;
-      fire(session, new XRSessionEvent('visibilitychange', { session }));
-      schedule(session);
-    }
+    else if (what === 'visibility') shows(session, message.state);
   };
+  // an inline session is seen as its page is
+  D.onVisible(() => {
+    for (const session of [...inlines]) {
+      shows(session, D.hidden() ? 'hidden' : 'visible');
+    }
+  });
 
   // --- events -------------------------------------------------------------------
 

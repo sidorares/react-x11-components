@@ -25,6 +25,7 @@ async function page(markup: string, scripts: Partial<HtmlScripts> = {}) {
     h(Html, {
       'data-testname': 'doc',
       source: `<!DOCTYPE html><body>${markup}`,
+      partial: false,
       baseUrl: 'https://example.test/page.html',
       scripts: { log: (_level, text) => lines.push(text), ...scripts },
     }),
@@ -161,6 +162,39 @@ test('an inline session with no feature shows the canvas, and asks the device no
     'null 1 none 0,0,200,100 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1 0.5,0,0,0,0,1,',
   );
   assert.equal(xr.opened.length, 0);
+});
+
+test('an inline session shows as its page does', async () => {
+  let hidden = false;
+  let changed = () => {};
+  const { until } = await page(
+    `<script>${ENTER}
+    // a page hidden before it is shown hears nothing of it
+    new Promise((go) => (onpageshow = () => setTimeout(go))).then(() =>
+      navigator.xr.requestSession('inline')).then((session) => {
+      session.onvisibilitychange = (e) =>
+        console.log('now-' + session.visibilityState, e.session === session, document.visibilityState);
+      console.log('began', session.visibilityState);
+    }).catch(fail);
+  </script>`,
+    {
+      devices: { xr: new FakeHeadset() },
+      visibility: {
+        hidden: () => hidden,
+        watch: (fn) => {
+          changed = fn;
+          return () => {};
+        },
+      },
+    },
+  );
+  assert.equal(await until('began'), 'visible');
+  hidden = true;
+  changed();
+  assert.equal(await until('now-hidden'), 'true hidden');
+  hidden = false;
+  changed();
+  assert.equal(await until('now-visible'), 'true visible');
 });
 
 pressing(
