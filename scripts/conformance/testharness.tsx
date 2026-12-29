@@ -116,6 +116,7 @@ import {
   base64url,
   fromBase64url,
 } from '../../src/html/webauthn.js';
+import type { HtmlPaymentAnswer } from '../../src/html/payments.js';
 import type {
   AuthenticatorProtocol,
   AuthenticatorTransport,
@@ -347,6 +348,8 @@ interface Current {
   /** The virtual authenticators `add_virtual_authenticator` made, first
    *  made first (WebAuthn 3, 11.3). */
   authenticators: VirtualAuthenticator[];
+  /** What answers a payment to confirm (`set_spc_transaction_mode`). */
+  spcMode: string;
   /** The virtual pressure sources `create_virtual_pressure_source` made,
    *  and what watches each source, made or not. */
   pressure: Map<
@@ -1181,6 +1184,17 @@ function Tab(props: {
         },
         // none, until `add_virtual_authenticator` attaches one
         authenticators: () => page.authenticators,
+        // Secure Payment Confirmation's transaction mode, which stands for
+        // the user (SPC, 9.1): with none set, nobody answers. And a host that
+        // wants the payment apps a method names, which its tests watch being
+        // looked for from the server.
+        payments: {
+          confirm: () =>
+            page.spcMode === 'none'
+              ? new Promise(() => {})
+              : Promise.resolve(SPC_ANSWERS[page.spcMode]),
+          apps: () => {},
+        },
         // none, until `create_virtual_sensor` makes one
         sensors: {
           source: (type) => {
@@ -1608,6 +1622,14 @@ const wdBytes = (v: unknown): Uint8Array => {
   return bytes;
 };
 
+/** What the user of each SPC transaction mode answers (SPC, 9.1). */
+const SPC_ANSWERS: Record<string, HtmlPaymentAnswer> = {
+  autoAccept: 'accept',
+  autoChooseToAuthAnotherWay: 'another-way',
+  autoReject: 'cancel',
+  autoOptOut: 'opt-out',
+};
+
 /** WebAuthn's WebDriver commands (WebAuthn 3, 11.3–11.11), on a page's
  *  virtual authenticators. */
 async function webauthnCommand(
@@ -1869,6 +1891,16 @@ async function driver(
       current.network.globalPrivacyControl = ask.gpc;
     }
     return JSON.stringify({ gpc: current.network.globalPrivacyControl });
+  }
+  if (what === 'spc') {
+    // SPC's Set SPC Transaction Mode (9.1)
+    if (!current) throw new Error('no document');
+    const mode = JSON.parse(body ?? '{}').mode;
+    if (mode !== 'none' && !Object.hasOwn(SPC_ANSWERS, mode)) {
+      throw new Error('invalid argument');
+    }
+    current.spcMode = mode;
+    return 'null';
   }
   if (what === 'webauthn') {
     if (!current) throw new Error('no document');
@@ -2469,6 +2501,7 @@ async function render(
     displayWatchers: new Set(),
     sensors: new Map(),
     authenticators: [],
+    spcMode: 'none',
     pressure: new Map(),
     pressureWatches: new Map(),
     geolocation: null,
@@ -2714,6 +2747,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     displayWatchers: new Set(),
     sensors: new Map(),
     authenticators: [],
+    spcMode: 'none',
     pressure: new Map(),
     pressureWatches: new Map(),
     geolocation: null,
