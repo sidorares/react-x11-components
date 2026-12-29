@@ -62,7 +62,8 @@ export class LongFrames {
 
   constructor(private readonly _tell: (frame: LongFrame) => void) {}
 
-  /** A script ran. One inside another is that one's time. */
+  /** A script ran. One inside another is that one's time, and one that began
+   *  before anything was noted (`start` -1) began with its task (`task`). */
   note(note: ScriptNote): void {
     while (
       this._notes.length > this._taskNotes &&
@@ -113,6 +114,8 @@ export class LongFrames {
       this._notes.length > this._taskNotes
         ? this._notes[this._notes.length - 1]
         : null;
+    const first = this._notes[this._taskNotes];
+    if (first?.start === -1) first.start = first.execution = from;
     if (this._from < 0) {
       this._from = Math.min(from, this._notes[0]?.start ?? from);
     }

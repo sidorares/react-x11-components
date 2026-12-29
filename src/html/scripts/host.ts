@@ -8948,6 +8948,11 @@ export class DomHost {
   /** Long Animation Frames: null until a page observes them, and then what
    *  the frame under way has come to (`ScriptRunner.noteFrames`). */
   longFrames: LongFrames | null = null;
+  timeWork(): void {
+    this._handle.timeWork?.((from, style, layout) =>
+      this.longFrames?.worked(from, style, layout),
+    );
+  }
   /** The page observes them, told of its runner. */
   watchFrames: (() => void) | null = null;
   /** When the user last pressed or typed: a shift within half a second of
@@ -17662,10 +17667,13 @@ export class DomHost {
         if (what === 'rejects') this.longFrames?.rejects();
         else this.longFrames?.at(what, Number(b));
         // each view times its own work, and one may be new
-        if (what === 'render') {
-          this._handle.timeWork?.((from, style, layout) =>
-            this.longFrames?.worked(from, style, layout),
-          );
+        if (what === 'render') this.timeWork();
+        // the update's style and layout, done where a browser does them: the
+        // view's paint, which would do them after it, finds them done
+        if (what === 'style') {
+          this.flush();
+          const root = this.document.children.find((n) => n instanceof Element);
+          if (root) this._handle.elementRect(root as Element);
         }
         return null;
       },

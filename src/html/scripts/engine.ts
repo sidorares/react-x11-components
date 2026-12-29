@@ -2038,7 +2038,10 @@ export class ScriptEngine {
       return false;
     } finally {
       this._options.evaluating?.(false);
-      if (began) this._options.ran?.(true, module.identifier, began, began);
+      if (!mark.depth && this._options.notesRuns?.()) {
+        const from = began || this._taskFrom;
+        this._options.ran?.(true, module.identifier, from, from);
+      }
       this._leave(mark);
       if (!this._depth && !this._disposed) this._options.settled();
     }
@@ -2328,9 +2331,11 @@ export class ScriptEngine {
         if (muted) this._mutedFault(error);
         else this._fault(error);
       } finally {
-        if (began) {
+        if (!mark.depth && this._options.notesRuns?.()) {
           // how long another origin's script took to compile is not told
-          this._options.ran?.(false, url, began, muted ? began : entered);
+          const from = began || this._taskFrom;
+          const compiled = muted ? from : entered || from;
+          this._options.ran?.(false, url, from, compiled);
         }
         this._leave(mark);
         if (muted) quiet(false);

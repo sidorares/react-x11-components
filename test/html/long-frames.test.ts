@@ -101,7 +101,7 @@ test("a listener is named by its element, and what a promise's reactions took is
     `<p id=p>x</p><script>${BUSY}
      new PerformanceObserver(function (l) { l.getEntries().forEach(function (e) { e.scripts.forEach(function (s) { console.log(s.invokerType + ' ' + s.invoker); }); }); }).observe({ type: 'long-animation-frame' });
      var c = new MessageChannel(); c.port1.onmessage = function () { busy(60); }; setTimeout(function () { c.port2.postMessage(1); }, 20);
-     fetch('data:,x').then(function () { busy(60); });
+     crypto.subtle.digest('SHA-256', new Uint8Array(1)).then(function () { busy(60); });
      </script>`,
   );
   assert.equal(await page.until('event-listener '), 'MessagePort.onmessage');

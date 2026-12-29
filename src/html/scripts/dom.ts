@@ -3249,7 +3249,7 @@ export function installDom(
       const from = noteFrom();
       const ran = runHandler(target, self, event);
       if (ran && top) call('microtaskCheckpoint');
-      if (ran && from) {
+      if (ran && noting) {
         const invoker = listenerInvoker(self, event._type);
         noteScript(from, invoker, null, 'event-listener');
       }
@@ -3308,7 +3308,7 @@ export function installDom(
       }
       // the callback's own, so `window.event` is still the event in it
       if (top) call('microtaskCheckpoint');
-      if (from) {
+      if (noting) {
         noteScript(
           from,
           listenerInvoker(self, event._type),
@@ -8758,12 +8758,13 @@ export function installDom(
   /**
    * Long Animation Frames: whether a page observes them, here or around a
    * frame of this realm's. Until one does nothing is noted, and a callback
-   * costs a look at this. `noteFrom` says when one starts, 0 for none to
-   * note, and `noteScript` what it was once it has run: a call within one is
-   * its time, which the host sees (`LongFrames.note`).
+   * costs a look at this. `noteFrom` says when one starts, -1 where nothing
+   * is noted yet, and `noteScript` what it was once it has run: a call within
+   * one is its time, which the host sees (`LongFrames.note`), and one a page
+   * first observed them in began with its task.
    */
   let noting = false;
-  const noteFrom = (): number => (noting ? now() : 0);
+  const noteFrom = (): number => (noting ? now() : -1);
   const noteScript = (
     from: number,
     invoker: string,
@@ -9429,7 +9430,7 @@ export function installDom(
               } catch (error) {
                 reportFor(fn, error);
               }
-              if (from) noteScript(from, 'FrameRequestCallback', fn);
+              if (noting) noteScript(from, 'FrameRequestCallback', fn);
             }
             if (noting) call('frameAt', 'style', now());
             updateResizeObservers();
@@ -45622,7 +45623,7 @@ export function installDom(
     } catch (error) {
       report(error);
     }
-    if (from) noteScript(from, 'IdleRequestCallback', request.fn);
+    if (noting) noteScript(from, 'IdleRequestCallback', request.fn);
   };
   /** When the next idle period starts: a task soon, which looks again. */
   const wantIdle = (): void => {
@@ -51226,7 +51227,7 @@ export function installDom(
       } catch (e) {
         report(e);
       }
-      if (from) noteScript(from, 'PerformanceObserverCallback', this._fn);
+      if (noting) noteScript(from, 'PerformanceObserverCallback', this._fn);
     }
   }
   for (const name of ['observe', 'disconnect', 'takeRecords']) {
@@ -59868,7 +59869,7 @@ export function installDom(
                   reject(error);
                 }
               });
-              if (from) {
+              if (noting) {
                 noteScript(from, 'SchedulerPostTaskCallback', callback);
               }
             },
@@ -60983,7 +60984,7 @@ export function installDom(
           } catch (e) {
             reportFor(observer._fn, e);
           }
-          if (from) {
+          if (noting) {
             noteScript(from, 'IntersectionObserverCallback', observer._fn);
           }
         }
@@ -61412,7 +61413,7 @@ export function installDom(
         // another window's (`reportFor`)
         reportFor(this._fn, e);
       }
-      if (from) noteScript(from, 'ResizeObserverCallback', this._fn);
+      if (noting) noteScript(from, 'ResizeObserverCallback', this._fn);
       return shallowest;
     }
   }
@@ -80252,12 +80253,12 @@ export function installDom(
     const outer = timerLevel;
     timerLevel = timer.level;
     if (timer.repeat && timer.page) timer.level += 1;
-    const from = timer.page ? noteFrom() : 0;
+    const from = noteFrom();
     try {
       runTimer(timer);
     } finally {
       timerLevel = outer;
-      if (from) {
+      if (noting && timer.page) {
         const invoker = timer.repeat ? 'setInterval' : 'setTimeout';
         noteScript(from, `TimerHandler:${invoker}`, timer.fn);
       }
@@ -82348,6 +82349,8 @@ export function installDom(
   });
   entry('__longFrame', () => {
     const { whose, frame, ...record } = input();
+    // a page nobody can see draws no frame that is late
+    if (document.hidden) return;
     const held = frame ? wrap(frame) : null;
     const entry = resourceTiming.internals.longFrame(record, whose, () => {
       if (whose === 'self') return window;

@@ -1758,6 +1758,7 @@ export class ScriptRunner {
     if (observed) this._framesObserved = true;
     if (this.host.longFrames || this._disposed) return;
     this.host.longFrames = new LongFrames((frame) => this._longFrame(frame));
+    this.host.timeWork();
     this.engine.call('__noteScripts', null);
     for (const { runner } of this._seats.values()) {
       if (this._sameOriginAs(runner)) runner.noteFrames();
