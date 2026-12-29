@@ -4393,9 +4393,15 @@ all and of each type that moved. A webmail page's
 thousand rows for a row appended, and `.list > :not(:last-child) .label`
 1,001. Where the record's nodes were is its `nextSibling`'s to say, and a
 record that names as that a node the list also put back reaches every child,
-since where it is now is not where it was (`movedSpan`, `stoodAfter`). A test before a sibling combinator
-reaches what it did (`later`): under `li:first-child + li` a child put in a
-list still reaches all of it. A webmail
+since where it is now is not where it was (`movedSpan`, `stoodAfter`). **A
+test before a sibling combinator** reaches the later siblings of only the
+children it can have turned for (`TreeReach.later`, `KidTests` as `self`'s
+are, run by `turnedKids`): those, and what came or went, are the leads
+`siblingsReached` sets out from, where every child the compound named had
+been one, and a row appended under `.list > :first-child ~ .row .label`
+restyled all of a thousand rows. What came or went is a lead by the stable
+part of the compound alone, so a child put in or taken out in the middle
+still reaches what follows it. A webmail
 page hides a split button's separator by where the button sits,
 `.btn:not(:last-child) .label`, and every popup it put at the end of its
 `<body>` restyled all 13,000 of its elements. So **a record says where
