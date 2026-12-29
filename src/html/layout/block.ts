@@ -1603,7 +1603,7 @@ function noteBlockers(
  * laid out all of its 9,900 boxes five times over at every step of a
  * scroll that showed or hid its header, some 2.5 s each.
  */
-function placedByAnchor(s: ComputedStyle): boolean {
+export function placedByAnchor(s: ComputedStyle): boolean {
   return (
     s.positionAnchor !== null ||
     s.anchorInsets !== null ||

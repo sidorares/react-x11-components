@@ -713,6 +713,28 @@ test('the viewport keeps its anchor node where it is when a change above it lays
   assert.equal(node.viewportScroll().y, 250);
 });
 
+test('a box an anchor places is no scroll anchor: it goes where its anchor goes, and the page does not scroll after it', async () => {
+  // a page that scrolled as it loaded was scrolled on by as far as a box
+  // anchored to its sticky header went with the header (WPT's
+  // anchor-scroll-to-sticky-005 and -006, as the timing had it)
+  const page =
+    '<style>body{margin:0}#a{position:absolute;position-anchor:--k;' +
+    'position-area:bottom;width:20px;height:20px}#k{position:relative;' +
+    'top:0;height:20px;anchor-name:--k}</style><div style="height:50px"></div>' +
+    '<div id="a"></div><div style="height:2000px"><div style="height:90px">' +
+    '</div><div id="k"></div></div>';
+  const { el: node } = await renderScrolled(page, 300);
+  node.scrollViewport(0, 100);
+  await act();
+  const was = boxOf(node, 'a').y;
+  el(node, 'k').attribs.style = 'top:40px';
+  node.touchDocument(null);
+  node.settle();
+  await act();
+  assert.equal(boxOf(node, 'a').y, was + 40, 'after its anchor');
+  assert.equal(node.viewportScroll().y, 100);
+});
+
 test('a box that takes no room is no anchor node, so what overflow-anchor: none takes out is not anchored through the empty block after it', async () => {
   // CSS Scroll Anchoring 1, 2.2, as Blink selects: a candidate that
   // occupies no space is passed over (WPT's exclude-inline and
