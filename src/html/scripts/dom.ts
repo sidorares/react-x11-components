@@ -3309,6 +3309,9 @@ export function installDom(
       // the callback's own, so `window.event` is still the event in it
       if (top) call('microtaskCheckpoint');
       if (noting) {
+        if (event.isTrusted && event instanceof UIEvent) {
+          call('frameAt', 'event', event._timeStamp);
+        }
         noteScript(
           from,
           listenerInvoker(self, event._type),
@@ -9430,7 +9433,11 @@ export function installDom(
               } catch (error) {
                 reportFor(fn, error);
               }
-              if (noting) noteScript(from, 'FrameRequestCallback', fn);
+              if (noting) {
+                // one that first observed them is in an update already
+                if (from < 0) call('frameAt', 'render', paintTime);
+                noteScript(from, 'FrameRequestCallback', fn);
+              }
             }
             if (noting) call('frameAt', 'style', now());
             updateResizeObservers();
@@ -51352,7 +51359,6 @@ export function installDom(
     const type = event._type as string;
     eventCounts.set(type, (eventCounts.get(type) ?? 0) + 1);
     const processingStart = now();
-    if (noting) call('frameAt', 'event', event._timeStamp);
     let result: boolean;
     try {
       result = dispatchNow(target, event);

@@ -8771,12 +8771,16 @@ export class HtmlViewNode extends Node {
    *  observes long animation frames; null for none. */
   private _workTold:
     ((from: number, style: number, layout: number) => void) | null = null;
-  private _layoutTook = 0;
+  /** The layout of the update being timed, -1 for none. */
+  private _layoutTook = -1;
   timeWork(told: (from: number, style: number, layout: number) => void): void {
     this._workTold = told;
   }
   private _updateTimed(target: number, boxesOnly = false): void {
-    if (!this._workTold) return this._update(target, boxesOnly);
+    // one inside another is that one's time
+    if (!this._workTold || this._layoutTook >= 0) {
+      return this._update(target, boxesOnly);
+    }
     const from = performance.now();
     this._layoutTook = 0;
     try {
@@ -8784,6 +8788,7 @@ export class HtmlViewNode extends Node {
     } finally {
       const took = performance.now() - from;
       const layout = Math.min(took, this._layoutTook);
+      this._layoutTook = -1;
       // an update that found nothing to do is no style
       if (took > 0.05) this._workTold(from, took - layout, layout);
     }
