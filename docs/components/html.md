@@ -4434,6 +4434,9 @@ Under `white-space: nowrap` it is the specification's, as Chromium has it.
 A line feed or a tab that collapses is a space to an edit, and white space after a block starts a line, so a Backspace or a Delete between two blocks in indented markup joins them, as every browser has it, where the specification's reference deletes the white space between and nothing more.
 WPT's `editing/whitespaces/chrome-compat` holds the browsers' sequence, and
 `editing/run` takes either.
+What takes the place of a selection, typed over it or typed after an Enter that deleted it, is in the elements the selection was in, nested as they were: `<b><i>` typed over is `<b><i>`, where the specification's reference makes it `<i><b>` and an Enter lost both.
+`formatBlock` takes `blockquote`, `article`, `aside`, `footer`, `header`, `hgroup`, `main`, `nav` and `section` besides the specification's names, as the browsers do, and makes one of each block selected.
+A deletion made from a caret in a text leaves the caret in a text, at the end of the one before where it joined two blocks.
 Text inserted at a caret a script put in an `<img>`, a `<br>` or another element that can hold nothing goes before it, at the end of the text on its line.
 An insertion at a caret, by a key or by `execCommand`, leaves a run of no-break
 spaces around it as it is, where the specification rebalances the whole run

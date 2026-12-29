@@ -6300,8 +6300,15 @@ specification is kept, which is Firefox's, and `docs/components/html.md` says
 where. Where WPT's tests have moved past the reference — a host that cannot
 hold a paragraph, a line feed where white space keeps one, a `<select>`'s
 contents, a `contenteditable=false` island, a document in design mode, whose
-root no climb goes past, a letter typed at a link's edge — the port is the
-browsers', and each place says it departs. Where the browsers differ for a
+root no climb goes past, a letter typed at a link's edge, the elements typed
+text goes back in, `formatBlock`'s names — the port is the
+browsers', and each place says it departs. What is typed over a selection is in
+its elements nested as they were (`nestedOverrides`, `NESTED_STATES`), so
+**anything new that sets state overrides from content hands them over
+innermost first**. A command that moves the caret after a deletion takes the
+overrides past the move itself, as `insertParagraph` does, since a changed
+selection drops them. And a deletion from a caret in a text leaves it in a text,
+which one wrapper of both commands sees to. Where the browsers differ for a
 user and not for a script, as at a link's edge, the command is told it was
 typed (`execCommand`'s third argument), and `editing/run`, which is a
 script's, keeps the specification's answer. One step of the reference threw (an end block taken for its own
