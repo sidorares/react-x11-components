@@ -18,6 +18,7 @@
 // `storage` keeps it — memory, gone with the process, unless the host keeps
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
+import type { LongFrames } from './long-frames.js';
 import { clampLonghands, collapseClamps } from '../css/line-clamp.js';
 import { collapseMasks, maskLonghands } from '../css/mask-shorthand.js';
 import { orientationAngle } from '../display.js';
@@ -1839,6 +1840,9 @@ export interface HandleInternals {
   /** How the boxes shifted since it was last asked
    *  (`HtmlViewNode.layoutShift`). */
   layoutShift?(): LayoutShift | null;
+  /** The view's style and layout timed from here on, each told as it is
+   *  done (Long Animation Frames). */
+  timeWork?(told: (from: number, style: number, layout: number) => void): void;
   contentKey?(): string;
   /** Whether a layout is owed, which the next frame's paint does
    *  (`HtmlViewNode.layoutPending`); nothing is laid out to answer. */
@@ -5014,6 +5018,8 @@ export interface Entries {
   /** The page told now of those among the first `upTo` it has yet to hear
    *  of, and whether there were any (`ScriptEngine.tellRejections`). */
   tellRejections?(upTo: number): boolean;
+  /** Whether a script whose errors are muted has run (`ScriptEngine`). */
+  ranMuted?(): boolean;
   /** Whether any of the first `upTo` is yet to be told. */
   rejectionsOwed?(upTo: number): boolean;
   /** Whether the realm is in the back-forward cache (`ScriptEngine.frozen`). */
@@ -8939,6 +8945,11 @@ export class DomHost {
    *  then what `contentKey` was as the boxes were last looked at. Nothing
    *  of it runs for a page that does not (`shiftPainted`). */
   private _shiftsAt: string | null = null;
+  /** Long Animation Frames: null until a page observes them, and then what
+   *  the frame under way has come to (`ScriptRunner.noteFrames`). */
+  longFrames: LongFrames | null = null;
+  /** The page observes them, told of its runner. */
+  watchFrames: (() => void) | null = null;
   /** When the user last pressed or typed: a shift within half a second of
    *  one is theirs (2.2, `hadRecentInput`). */
   private _inputAt = 0;
@@ -17631,6 +17642,50 @@ export class DomHost {
       'timeElements',
       function (op, a, b, c, d) {
         this._timesElements = true;
+        return null;
+      },
+    ],
+    // a page observes long animation frames: they are noted from now
+    [
+      'watchFrames',
+      function (op, a, b, c, d) {
+        this.watchFrames?.();
+        return null;
+      },
+    ],
+    // where a frame has got to, in a document whose frames are noted, and a
+    // callback of its page's that ran (`LongFrames`)
+    [
+      'frameAt',
+      function (op, a, b, c, d) {
+        const what = text(a);
+        if (what === 'rejects') this.longFrames?.rejects();
+        else this.longFrames?.at(what, Number(b));
+        // each view times its own work, and one may be new
+        if (what === 'render') {
+          this._handle.timeWork?.((from, style, layout) =>
+            this.longFrames?.worked(from, style, layout),
+          );
+        }
+        return null;
+      },
+    ],
+    [
+      'scriptRan',
+      function (op, a, b, c, d) {
+        if (!this.longFrames) return null;
+        const [type, invoker, start, end, fn] = JSON.parse(text(a));
+        this.longFrames.note({
+          type,
+          invoker,
+          start,
+          end,
+          execution: start,
+          url: '',
+          // a function says nothing of the script it came from, so where one
+          // of another origin's with no CORS has run, no name is told
+          fn: this.entries?.ranMuted?.() ? '' : fn,
+        });
         return null;
       },
     ],
@@ -33200,6 +33255,7 @@ export class DomHost {
     // on the next line finds it, and a full buffer is told of a task later
     const mark = (): void => {
       clock.end = performance.now();
+      this.longFrames?.paused(clock.start, clock.end - clock.start);
       const context = request && timingOf(request);
       if (context) this._markTiming(clock, context);
     };

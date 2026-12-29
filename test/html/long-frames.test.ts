@@ -1,0 +1,135 @@
+// <Html scripts> — Long Animation Frames: a frame whose tasks and rendering
+// update took 50 ms or more, and the scripts in it. WPT's
+// long-animation-frame/ holds the rest.
+import assert from 'node:assert/strict';
+import { afterEach, test as nodeTest } from 'node:test';
+import { cleanup } from 'react-x11/test';
+
+import { preloadHtmlScripts } from '../../src/html/index.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { DomHost } from '../../src/html/scripts/host.js';
+import { LongFrames } from '../../src/html/scripts/long-frames.js';
+import type { LongFrame } from '../../src/html/scripts/long-frames.js';
+import { FONTS, scriptedPage } from './harness.js';
+
+afterEach(cleanup);
+await preloadHtmlScripts();
+
+const test = SCRIPTS_CONTAINED && FONTS ? nodeTest : nodeTest.skip;
+
+const BUSY =
+  'function busy(ms) { var to = performance.now() + ms; while (performance.now() < to); }';
+/** Says the first long frame that holds a script `named` runs. */
+const watching = (named: string, say: string): string =>
+  `new PerformanceObserver(function (l, o) { l.getEntries().forEach(function (e) {
+     var s = e.scripts.filter(function (s) { return s.sourceFunctionName === '${named}'; })[0];
+     if (s) { o.disconnect(); console.log('out ' + (${say})); } }); }).observe({ type: 'long-animation-frame' });`;
+
+nodeTest(
+  'a frame adds its update to its longest task, drops short scripts, and one that waited and did little is none',
+  () => {
+    const told: LongFrame[] = [];
+    const frames = new LongFrames((f) => told.push(f));
+    const script = (start: number, end: number, fn: string) =>
+      frames.note({
+        type: 'user-callback',
+        invoker: 'x',
+        start,
+        end,
+        execution: start,
+        url: '',
+        fn,
+      });
+    // a short task that asked for no update, and one that waited for it
+    frames.task(0, 20);
+    frames.at('owed', 100);
+    frames.task(100, 5);
+    frames.at('render', 200);
+    frames.at('style', 201);
+    frames.at('done', 202);
+    frames.task(200, 3);
+    assert.equal(told.length, 0);
+    // two tasks and an update
+    frames.at('owed', 300);
+    script(301, 303, 'short');
+    frames.task(300, 4);
+    script(310, 389, 'long');
+    frames.task(310, 80);
+    frames.at('render', 400);
+    script(400, 430, 'raf');
+    frames.at('style', 430);
+    frames.worked(431, 2, 3);
+    frames.at('done', 440);
+    frames.task(400, 60);
+    assert.equal(told.length, 1);
+    const [{ scripts, ...frame }] = told;
+    assert.deepEqual(frame, {
+      start: 300,
+      duration: 160,
+      renderStart: 400,
+      styleStart: 430,
+      style: 2,
+      layout: 3,
+      blocking: 90,
+      uiEvent: 0,
+    });
+    assert.deepEqual(
+      scripts.map((s) => [s.fn, s.end - s.start, s.extra]),
+      [
+        ['long', 80, undefined],
+        ['raf', 30, 20],
+      ],
+    );
+  },
+);
+
+test('a long callback is an entry with its script, its forced layout and the update after it', async () => {
+  const page = await scriptedPage(
+    `<p id=p>x</p><script>${BUSY}
+     ${watching('slow', '[e.name, e.duration >= 100, e.renderStart > e.startTime, e.blockingDuration > 50, s.invoker, s.invokerType, s.windowAttribution, s.window === window, s.forcedLayoutDuration > 0, JSON.parse(JSON.stringify(e)).scripts.length === e.scripts.length].join()')}
+     setTimeout(function slow() { busy(100); p.style.width = '40px'; p.offsetHeight; requestAnimationFrame(function () {}); }, 20);
+     </script>`,
+  );
+  assert.equal(
+    await page.until('out '),
+    'long-animation-frame,true,true,true,TimerHandler:setTimeout,user-callback,self,true,true,true',
+  );
+});
+
+test("a listener is named by its element, and what a promise's reactions took is a promise's", async () => {
+  const page = await scriptedPage(
+    `<p id=p>x</p><script>${BUSY}
+     new PerformanceObserver(function (l) { l.getEntries().forEach(function (e) { e.scripts.forEach(function (s) { console.log(s.invokerType + ' ' + s.invoker); }); }); }).observe({ type: 'long-animation-frame' });
+     var c = new MessageChannel(); c.port1.onmessage = function () { busy(60); }; setTimeout(function () { c.port2.postMessage(1); }, 20);
+     fetch('data:,x').then(function () { busy(60); });
+     </script>`,
+  );
+  assert.equal(await page.until('event-listener '), 'MessagePort.onmessage');
+  assert.equal(await page.until('resolve-promise '), 'Promise.then');
+});
+
+test('a page that observes none has nothing noted', async () => {
+  let calls = 0;
+  const real = LongFrames.prototype.task;
+  LongFrames.prototype.task = function (from, took) {
+    calls += 1;
+    real.call(this, from, took);
+  };
+  const seen: (LongFrames | null)[] = [];
+  const settled = DomHost.prototype.settled;
+  DomHost.prototype.settled = function () {
+    seen.push(this.longFrames);
+    settled.call(this);
+  };
+  try {
+    const page = await scriptedPage(
+      `<script>${BUSY} setTimeout(function () { busy(60); requestAnimationFrame(function () { console.log('out'); }); }, 20);</script>`,
+    );
+    await page.until('out');
+  } finally {
+    LongFrames.prototype.task = real;
+    DomHost.prototype.settled = settled;
+  }
+  assert.ok(seen.length > 0);
+  assert.deepEqual([calls, seen.every((f) => f === null)], [0, true]);
+});

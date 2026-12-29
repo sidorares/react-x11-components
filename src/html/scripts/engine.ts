@@ -315,6 +315,12 @@ export interface EngineOptions {
    *  animations' clock stands still for. */
   entered?(): void;
   left?(from: number, took: number): void;
+  /** Whether a script's run is to be told of (`ran`): only for a page that
+   *  observes long animation frames. */
+  notesRuns?(): boolean;
+  /** A script or a module of the page's ran as a task's own: its URL, when
+   *  it was begun and when it was compiled, told before the task ends. */
+  ran?(module: boolean, url: string, from: number, compiled: number): void;
   /** The runtime told of a promise of the page's that nothing caught, the
    *  `count`th: the page hears of it in a task from here. */
   rejected?(count: number): void;
@@ -2020,6 +2026,8 @@ export class ScriptEngine {
       return true;
     }
     this.call('__task', null);
+    const began =
+      !this._depth && this._options.notesRuns?.() ? taskClock.now() : 0;
     const mark = this._enter();
     let done: Promise<void>;
     this._options.evaluating?.(true);
@@ -2030,6 +2038,7 @@ export class ScriptEngine {
       return false;
     } finally {
       this._options.evaluating?.(false);
+      if (began) this._options.ran?.(true, module.identifier, began, began);
       this._leave(mark);
       if (!this._depth && !this._disposed) this._options.settled();
     }
@@ -2269,6 +2278,8 @@ export class ScriptEngine {
       at?.line ?? 1,
       at?.column ?? 1,
     ]);
+    const began =
+      !this._depth && this._options.notesRuns?.() ? taskClock.now() : 0;
     let compiled: VmScript | null = null;
     try {
       compiled = new vm.Script(code, {
@@ -2301,6 +2312,8 @@ export class ScriptEngine {
     let ran = false;
     if (compiled) {
       const mark = this._enter();
+      const entered = began ? taskClock.now() : 0;
+      if (muted) this._ranMuted = true;
       if (muted) quiet(true);
       try {
         // what it completes with is the page's, and never read
@@ -2315,6 +2328,10 @@ export class ScriptEngine {
         if (muted) this._mutedFault(error);
         else this._fault(error);
       } finally {
+        if (began) {
+          // how long another origin's script took to compile is not told
+          this._options.ran?.(false, url, began, muted ? began : entered);
+        }
         this._leave(mark);
         if (muted) quiet(false);
       }
@@ -3152,6 +3169,13 @@ export class ScriptEngine {
     }
     return any;
   }
+
+  /** Whether a script whose errors are muted has run in the realm: what it
+   *  left there is not told by name (`scriptRan`). */
+  ranMuted(): boolean {
+    return this._ranMuted;
+  }
+  private _ranMuted = false;
 
   /** Whether any of the first `upTo` rejections waits to be told. */
   rejectionsOwed(upTo: number): boolean {

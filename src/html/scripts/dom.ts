@@ -3246,7 +3246,13 @@ export function installDom(
         : callbackWindow(handlerOf(target, event._type));
       const was = where === undefined ? undefined : handles(where, event);
       const by = enteredBy(where);
-      if (runHandler(target, self, event) && top) call('microtaskCheckpoint');
+      const from = noteFrom();
+      const ran = runHandler(target, self, event);
+      if (ran && top) call('microtaskCheckpoint');
+      if (ran && from) {
+        const invoker = listenerInvoker(self, event._type);
+        noteScript(from, invoker, null, 'event-listener');
+      }
       callbackGlobal = by;
       if (where !== undefined) handles(where, was);
       if (event._stopNow) {
@@ -3268,6 +3274,7 @@ export function installDom(
         : callbackWindow(l.handler ? handlerOf(target, event._type) : l.fn);
       const was = where === undefined ? undefined : handles(where, event);
       const by = enteredBy(where);
+      const from = noteFrom();
       if (l.handler) {
         if (!runHandler(target, self, event)) {
           callbackGlobal = by;
@@ -3301,6 +3308,14 @@ export function installDom(
       }
       // the callback's own, so `window.event` is still the event in it
       if (top) call('microtaskCheckpoint');
+      if (from) {
+        noteScript(
+          from,
+          listenerInvoker(self, event._type),
+          l.handler ? null : l.fn,
+          'event-listener',
+        );
+      }
       callbackGlobal = by;
       if (where !== undefined) handles(where, was);
       event._passive = false;
@@ -8736,7 +8751,53 @@ export function installDom(
    *  tells the canvases' `paint` (made with `HTMLCanvasElement`). */
   let paintCanvases: () => void = () => {};
   const wantFrame = (): void => {
-    if (!frameTimer) frameTimer = setTimer(runFrame, 16, [], false);
+    if (frameTimer) return;
+    frameTimer = setTimer(runFrame, 16, [], false);
+    if (noting) call('frameAt', 'owed');
+  };
+  /**
+   * Long Animation Frames: whether a page observes them, here or around a
+   * frame of this realm's. Until one does nothing is noted, and a callback
+   * costs a look at this. `noteFrom` says when one starts, 0 for none to
+   * note, and `noteScript` what it was once it has run: a call within one is
+   * its time, which the host sees (`LongFrames.note`).
+   */
+  let noting = false;
+  const noteFrom = (): number => (noting ? now() : 0);
+  const noteScript = (
+    from: number,
+    invoker: string,
+    fn: Any,
+    type = 'user-callback',
+  ): void => {
+    const end = now();
+    let name = '';
+    if (typeof fn === 'function') {
+      // its own, and none a getter of the page's makes up
+      const own = Object.getOwnPropertyDescriptor(fn, 'name')?.value;
+      if (typeof own === 'string') name = own.replace(/^(bound )+/, '');
+    }
+    call('scriptRan', JSON.stringify([type, invoker, from, end, name]));
+  };
+  /** An event listener's invoker: its target, by its id or its source where
+   *  it is an element, and the event. */
+  const listenerInvoker = (target: Any, type: string): string => {
+    let name = 'EventTarget';
+    if (target === window) name = 'Window';
+    else if (target instanceof Element) {
+      const id = call('attr', target._id, 'id');
+      const src = id ? null : call('attr', target._id, 'src');
+      name =
+        String(target.nodeName) + (id ? `#${id}` : src ? `[src="${src}"]` : '');
+    } else {
+      const tag = Object.prototype.toString.call(target).slice(8, -1);
+      if (tag !== 'Object') name = tag;
+    }
+    return `${name}.on${type}`;
+  };
+  /** The page observes them: noted from here on. */
+  const watchFrames = (): void => {
+    if (!workerGlobal) call('watchFrames');
   };
   /** What runs at the end of the next frame, after its callbacks: a view
    *  transition's "handle transition frame" (CSS View Transitions 1, 7.9),
@@ -9095,6 +9156,8 @@ export function installDom(
   /** Long Tasks 1: the tasks of this page's documents that took 50 ms or
    *  more, as the host found them (`ScriptRunner`), 200 kept. */
   const longTasks: Any[] = [];
+  /** Long Animation Frames, 200 kept, from when a page first observed them. */
+  const longFrames: Any[] = [];
   /** Layout Instability 1's entries since a page first observed them, 150
    *  kept: before that nothing looks for one. */
   const layoutShifts: Any[] = [];
@@ -9174,6 +9237,7 @@ export function installDom(
     // one rendering update, one time: a first contentful paint and the
     // largest painted with it are marked at the same
     const paintTime = now();
+    if (noting) call('frameAt', 'render', paintTime);
     notePaints(paintTime);
     noteLargestPaint(paintTime);
     // and the user's events timed since the last one end at this update
@@ -9359,17 +9423,21 @@ export function installDom(
               const fn = taken.get(id);
               if (!fn) continue;
               taken.delete(id);
+              const from = noteFrom();
               try {
                 fn(time);
               } catch (error) {
                 reportFor(fn, error);
               }
+              if (from) noteScript(from, 'FrameRequestCallback', fn);
             }
+            if (noting) call('frameAt', 'style', now());
             updateResizeObservers();
             focusFixup();
             updateIntersections(time);
             paintCanvases();
             runAfterFrame();
+            if (noting) call('frameAt', 'done', now());
             nextFrame();
           },
           0,
@@ -9390,11 +9458,13 @@ export function installDom(
       return;
     }
     frameTimer = 0;
+    if (noting) call('frameAt', 'style', now());
     updateResizeObservers();
     focusFixup();
     updateIntersections(time);
     paintCanvases();
     runAfterFrame();
+    if (noting) call('frameAt', 'done', now());
     nextFrame();
   };
   /** The focus fixup of a rendering update (HTML 8.1.7.3): a focused
@@ -45544,6 +45614,7 @@ export function installDom(
     // with no this, as Web IDL invokes a callback function, and at
     // background priority, which a `yield` in it inherits
     const [state, id] = idleScheduling(schedulerFor(request.owner));
+    const from = noteFrom();
     try {
       withScheduling(state, id, () =>
         reflectApply(request.fn, undefined, [argument]),
@@ -45551,6 +45622,7 @@ export function installDom(
     } catch (error) {
       report(error);
     }
+    if (from) noteScript(from, 'IdleRequestCallback', request.fn);
   };
   /** When the next idle period starts: a task soon, which looks again. */
   const wantIdle = (): void => {
@@ -50997,6 +51069,7 @@ export function installDom(
       'first-input',
       'largest-contentful-paint',
       'layout-shift',
+      'long-animation-frame',
       'longtask',
       'mark',
       'measure',
@@ -51070,6 +51143,7 @@ export function installDom(
         if (types.includes('event')) countsRead();
         if (types.includes('element')) call('timeElements');
         if (types.includes('layout-shift')) call('watchShifts');
+        if (types.includes('long-animation-frame')) watchFrames();
         this._mode = mode;
         this._owesDropped = true;
         this._types = new Set(types);
@@ -51084,6 +51158,7 @@ export function installDom(
       if (type === 'event') countsRead();
       if (type === 'element') call('timeElements');
       if (type === 'layout-shift') call('watchShifts');
+      if (type === 'long-animation-frame') watchFrames();
       if (type === 'event' && options.durationThreshold !== undefined) {
         this._threshold = Math.max(16, Number(options.durationThreshold) || 0);
       }
@@ -51103,6 +51178,7 @@ export function installDom(
           ...lcpEntries,
           ...elementEntries,
           ...longTasks,
+          ...longFrames,
           ...layoutShifts,
           ...resourceTiming.internals.buffer(),
         ];
@@ -51144,11 +51220,13 @@ export function installDom(
         }
         options.droppedEntriesCount = count;
       }
+      const from = noteFrom();
       try {
         this._fn.call(this, entryList(list), this, options);
       } catch (e) {
         report(e);
       }
+      if (from) noteScript(from, 'PerformanceObserverCallback', this._fn);
     }
   }
   for (const name of ['observe', 'disconnect', 'takeRecords']) {
@@ -51273,6 +51351,7 @@ export function installDom(
     const type = event._type as string;
     eventCounts.set(type, (eventCounts.get(type) ?? 0) + 1);
     const processingStart = now();
+    if (noting) call('frameAt', 'event', event._timeStamp);
     let result: boolean;
     try {
       result = dispatchNow(target, event);
@@ -54401,6 +54480,8 @@ export function installDom(
     'TaskAttributionTiming',
     'LayoutShift',
     'LayoutShiftAttribution',
+    'PerformanceLongAnimationFrameTiming',
+    'PerformanceScriptTiming',
     // Navigation Timing 2's entry and its legacy timing
     // (`[Exposed=Window]`)
     'PerformanceTiming',
@@ -59779,6 +59860,7 @@ export function installDom(
             run() {
               // a removed frame's document runs no task of its own
               if (owner && !owner.live()) return;
+              const from = noteFrom();
               withScheduling(state, id, () => {
                 try {
                   resolve(callback());
@@ -59786,6 +59868,9 @@ export function installDom(
                   reject(error);
                 }
               });
+              if (from) {
+                noteScript(from, 'SchedulerPostTaskCallback', callback);
+              }
             },
           });
         };
@@ -60892,10 +60977,14 @@ export function installDom(
         for (const observer of owed) {
           const entries = observer.takeRecords();
           if (!entries.length) continue;
+          const from = noteFrom();
           try {
             observer._fn.call(observer, entries, observer);
           } catch (e) {
             reportFor(observer._fn, e);
+          }
+          if (from) {
+            noteScript(from, 'IntersectionObserverCallback', observer._fn);
           }
         }
       },
@@ -61315,6 +61404,7 @@ export function installDom(
         entries.push(new ResizeObserverEntry(RESIZE_MADE, el, sizes));
         shallowest = Math.min(shallowest, flatDepthOf(el));
       }
+      const from = noteFrom();
       try {
         this._fn.call(this, entries, this);
       } catch (e) {
@@ -61322,6 +61412,7 @@ export function installDom(
         // another window's (`reportFor`)
         reportFor(this._fn, e);
       }
+      if (from) noteScript(from, 'ResizeObserverCallback', this._fn);
       return shallowest;
     }
   }
@@ -75076,6 +75167,7 @@ export function installDom(
     ...byStartTime([
       ...visibilities(),
       ...entries,
+      ...longFrames,
       ...resourceTiming.internals.buffer(),
     ]),
   ];
@@ -75201,6 +75293,8 @@ export function installDom(
     getEntries: () => pageEntries(),
     getEntriesByType(type: Any) {
       entryArguments(this, 'getEntriesByType', arguments.length);
+      // a page that asks for them by type polls where another observes
+      if (type === 'long-animation-frame') watchFrames();
       return entryList(pageEntries()).getEntriesByType(type);
     },
     getEntriesByName(name: Any, type: Any = undefined) {
@@ -80158,10 +80252,15 @@ export function installDom(
     const outer = timerLevel;
     timerLevel = timer.level;
     if (timer.repeat && timer.page) timer.level += 1;
+    const from = timer.page ? noteFrom() : 0;
     try {
       runTimer(timer);
     } finally {
       timerLevel = outer;
+      if (from) {
+        const invoker = timer.repeat ? 'setInterval' : 'setTimeout';
+        noteScript(from, `TimerHandler:${invoker}`, timer.fn);
+      }
     }
     return true;
   });
@@ -81136,6 +81235,7 @@ export function installDom(
     if (typeof answer === 'string') {
       const error = new TypeError(answer);
       if (refused) CORS_REFUSED.add(error);
+      if (noting) call('frameAt', 'rejects');
       pending.reject(error);
     } else if (pending.streamed && answer.status === 401) {
       // and a body on its way is let go
@@ -82240,6 +82340,20 @@ export function installDom(
   entry('__longTask', () => {
     const entry = resourceTiming.internals.longTask(input());
     keepEntry(longTasks, 200, entry);
+    queueEntry(entry);
+  });
+  entry('__noteScripts', () => {
+    noting = true;
+    if (frameTimer) call('frameAt', 'owed');
+  });
+  entry('__longFrame', () => {
+    const { whose, frame, ...record } = input();
+    const held = frame ? wrap(frame) : null;
+    const entry = resourceTiming.internals.longFrame(record, whose, () => {
+      if (whose === 'self') return window;
+      return held?.isConnected ? held.contentWindow : null;
+    });
+    keepEntry(longFrames, 200, entry);
     queueEntry(entry);
   });
   entry('__layoutShift', () => {

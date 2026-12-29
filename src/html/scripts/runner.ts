@@ -42,6 +42,7 @@ import type {
   HtmlHandle,
   ScriptRequest,
 } from '../index.js';
+import { LongFrames, type LongFrame } from './long-frames.js';
 import { parseIntegrityPolicy } from './integrity-policy.js';
 import { makeHtmlHandle } from '../index.js';
 import {
@@ -867,11 +868,24 @@ export class ScriptRunner {
         releaseAnimationClock();
         this.host.taskEnded();
         if (took >= LONG_TASK_MS) this._longTask(from, took);
+        this.host.longFrames?.task(from, took);
       },
+      notesRuns: () => this.host.longFrames !== null,
+      ran: (module, url, start, execution) =>
+        this.host.longFrames?.note({
+          type: module ? 'module-script' : 'classic-script',
+          invoker: url,
+          start,
+          end: performance.now(),
+          execution,
+          url,
+          fn: '',
+        }),
       // kept frozen with too much waiting
       overflow: () => this._letGo(),
     });
     this.host.entries = this.engine;
+    this.host.watchFrames = () => this.noteFrames(true);
     registerEntries(this.engine, this.host, incumbentEngine);
     this.host.letGo = () => this._letGo();
     // a kept document's timers wait what they had left once it is shown
@@ -1678,6 +1692,9 @@ export class ScriptRunner {
         ),
       });
       this._seats.set(document, seat);
+      if (this.host.longFrames && this._sameOriginAs(seat.runner)) {
+        seat.runner.noteFrames();
+      }
       this._seatsWatched ??= this._watchSeats();
     }
     return seat;
@@ -1723,6 +1740,57 @@ export class ScriptRunner {
       this._viewsTold = false;
       if (this._disposed) return;
       for (const listener of [...this._viewListeners]) listener();
+    });
+  }
+
+  private _sameOriginAs(other: ScriptRunner): boolean {
+    const { origin } = this.host;
+    return origin !== 'null' && origin === other.host.origin;
+  }
+
+  /** Whether this document's own page observes long animation frames, or
+   *  only one around it of its origin does. */
+  private _framesObserved = false;
+
+  /** Long animation frames noted from here on, in this document and in
+   *  each of its origin below it: `observed` by its own page. */
+  noteFrames(observed = false): void {
+    if (observed) this._framesObserved = true;
+    if (this.host.longFrames || this._disposed) return;
+    this.host.longFrames = new LongFrames((frame) => this._longFrame(frame));
+    this.engine.call('__noteScripts', null);
+    for (const { runner } of this._seats.values()) {
+      if (this._sameOriginAs(runner)) runner.noteFrames();
+    }
+  }
+
+  /** A long frame of this document's: told to its page, and, where it drew,
+   *  to each page of its origin around it, by whose the scripts were to it.
+   *  A microtask later, since this is the end of one of its tasks. */
+  private _longFrame(frame: LongFrame): void {
+    queueMicrotask(() => {
+      let to: ScriptRunner = this;
+      let below: ScriptRunner | null = null;
+      for (;;) {
+        if (
+          to._framesObserved &&
+          !to._disposed &&
+          !to.engine.frozen &&
+          (to === this || (frame.renderStart && this._sameOriginAs(to)))
+        ) {
+          const held = below?._link?.frame;
+          to.engine.call('__longFrame', {
+            ...frame,
+            whose: below ? 'descendant' : 'self',
+            // the window of a frame of its own; one further down has none
+            // it could name
+            frame: held && below === this ? to.host.idOf(held) : 0,
+          });
+        }
+        if (!to._link) return;
+        below = to;
+        to = to._link.parent;
+      }
     });
   }
 
