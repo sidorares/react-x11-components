@@ -239,6 +239,13 @@ export const DRIVER = `(function () {
   internal.set_storage_access = function (origin, embedding, blocked) {
     return post('storage-access', { origin: origin, embedding: embedding, blocked: blocked }).then(function () {});
   };
+  internal.run_bounce_tracking_mitigations = function () {
+    // in a task of its own: a test asks until there is one, and answered in
+    // microtasks alone it leaves no timer a turn, the harness's timeout among them
+    return post('bounce-tracking', {}).then(function (sites) {
+      return new Promise(function (resolve) { setTimeout(resolve, 10, sites); });
+    });
+  };
   // the address of the document a command's context names, for the host to
   // find it by: this window's where the context is none
   function hrefOf(context) {

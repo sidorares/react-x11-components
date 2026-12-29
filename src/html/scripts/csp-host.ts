@@ -33,6 +33,7 @@ import type {
   InlineType,
 } from '../csp.js';
 import type { Element } from 'domhandler';
+import { connectionAllowed } from '../connection-allowlist.js';
 import { namedAttributeTwice } from '../dom.js';
 import { digestOf } from './integrity.js';
 
@@ -125,6 +126,9 @@ export interface CspSeams<T> {
   tell(violation: CspViolation, target: T | null): void;
   /** A report sent: its body, as JSON, of its content type, to a URL. */
   send(url: string, body: string, type: string): void;
+  /** A report handed to the page's `ReportingObserver`s, one that is no
+   *  violation of a Content Security Policy's. */
+  observe?(type: string, url: string, body: string): void;
   /** Where a `report-to` group sends, from the response's headers. */
   endpoint?(group: string): string | null;
   /** The policies changed what the page's guards hold to: `p` once there is
@@ -254,7 +258,7 @@ export class PageCsp<T = unknown> {
 
   /** The policies a response's headers carry. */
   addHeaders(headers: readonly (readonly [string, string])[]): void {
-    this._add(policiesOfHeaders(headers));
+    this._add(policiesOfHeaders(headers, this._seams.origin()));
   }
 
   /** Another document's, copied: what a local document inherits from the
@@ -420,9 +424,12 @@ export class PageCsp<T = unknown> {
    *  request it would answer is made. */
   refuses(request: CspRequest): boolean {
     const effective = effectiveDirective(request.destination);
-    if (!effective) return false;
     const self = this._seams.origin();
     return this.policies.some((policy) => {
+      if (policy.allowlist) {
+        return !connectionAllowed(policy.allowlist, request.url);
+      }
+      if (!effective) return false;
       const list = directiveFor(policy.directives, effective);
       return (
         !!list && !requestMatches(list, request, request.url, self, digest)
@@ -455,13 +462,23 @@ export class PageCsp<T = unknown> {
      *  main fetch, steps 4 and 7). */
     only: 'enforce' | 'report' | null = null,
   ): boolean {
+    if (!this.policies.length) return true;
     const effective = effectiveDirective(request.destination);
-    if (!effective || !this.policies.length) return true;
     const self = this._seams.origin();
     let allowed = true;
     for (const policy of this.policies) {
       if (only === 'enforce' && policy.disposition !== 'enforce') continue;
       if (only === 'report' && policy.disposition === 'enforce') continue;
+      if (policy.allowlist) {
+        if (
+          !this._connects(policy, request.url, through) &&
+          policy.disposition === 'enforce'
+        ) {
+          allowed = false;
+        }
+        continue;
+      }
+      if (!effective) continue;
       const list = directiveFor(policy.directives, effective);
       if (!list) continue;
       const fails = (url: string): boolean =>
@@ -484,6 +501,104 @@ export class PageCsp<T = unknown> {
       if (policy.disposition === 'enforce') allowed = false;
     }
     return allowed;
+  }
+
+  /** Whether a navigation, or anything else no directive names, may go to a
+   *  URL: what a `Connection-Allowlist` holds as it does a request. */
+  connects(url: string): boolean {
+    let allowed = true;
+    for (const policy of this.policies) {
+      if (!policy.allowlist || this._connects(policy, url, [])) continue;
+      if (policy.disposition === 'enforce') allowed = false;
+    }
+    return allowed;
+  }
+
+  /** Whether an enforced `Connection-Allowlist` leaves a URL out, told to
+   *  nobody. */
+  outsideList(url: string): boolean {
+    return this.policies.some(
+      (policy) =>
+        policy.allowlist !== undefined &&
+        policy.disposition === 'enforce' &&
+        !connectionAllowed(policy.allowlist, url),
+    );
+  }
+
+  /** Whether the document may make a peer connection: by a policy's `webrtc`
+   *  directive (CSP 3), which falls back to nothing, and by a
+   *  `Connection-Allowlist`, which refuses one unless it says otherwise. */
+  peers(): boolean {
+    let allowed = true;
+    for (const policy of this.policies) {
+      if (policy.allowlist) {
+        if (policy.allowlist.webrtc) continue;
+        this._tellConnection(policy, 'webrtc');
+      } else {
+        const list = policy.directives.get('webrtc');
+        if (!list || (list.length === 1 && /^'allow'$/i.test(list[0]))) {
+          continue;
+        }
+        this._violate(policy, 'webrtc', '', '', null, {});
+      }
+      if (policy.disposition === 'enforce') allowed = false;
+    }
+    return allowed;
+  }
+
+  /** Whether a `Connection-Allowlist` lets a request through, told where it
+   *  does not: the URL first asked for, and with `through` a redirect of one
+   *  it let by, which it says yes or no to whatever it is to. */
+  private _connects(
+    policy: CspPolicyEntry,
+    url: string,
+    through: readonly string[],
+  ): boolean {
+    const list = policy.allowlist!;
+    if (!through.length) {
+      if (connectionAllowed(list, url)) return true;
+      this._tellConnection(policy, url);
+      return false;
+    }
+    if (list.redirects || !connectionAllowed(list, url)) return true;
+    // asked of the same URL sent securely, which is no redirect
+    if (through.every((to) => to === url || to === upgradedUrl(url))) {
+      return true;
+    }
+    // a report-only list is asked at the hop and where the request landed,
+    // and tells of it once
+    const key = `${policy.text} ${url}`;
+    if (policy.disposition === 'enforce' || !this._reported.has(key)) {
+      this._reported.add(key);
+      this._tellConnection(policy, url);
+    }
+    return false;
+  }
+
+  /** A connection a `Connection-Allowlist` refuses, reported to the page's
+   *  observers and to the group it names. */
+  private _tellConnection(policy: CspPolicyEntry, connection: string): void {
+    const list = policy.allowlist!;
+    const url = reportedUrl(this._seams.url());
+    const body = {
+      url,
+      connection:
+        connection === 'webrtc' ? connection : reportedUrl(connection),
+      allowlist: list.patterns,
+      disposition: policy.disposition,
+    };
+    this._seams.observe?.('connection-allowlist', url, JSON.stringify(body));
+    const endpoint = list.reportTo
+      ? (this._seams.endpoint?.(list.reportTo) ?? null)
+      : null;
+    if (!endpoint) return;
+    this._seams.send(
+      endpoint,
+      JSON.stringify([
+        { type: 'connection-allowlist', age: 0, url, user_agent: '', body },
+      ]),
+      'application/reports+json',
+    );
   }
 
   /**

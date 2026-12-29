@@ -76,6 +76,7 @@ import type { HtmlWebSocket } from '../socket.js';
 import type { HtmlClipboard, HtmlClipboardData } from '../clipboard.js';
 import type { HtmlNotifications } from '../notifications.js';
 import type { HtmlWakeLock } from '../wake-lock.js';
+import type { BounceTracking } from '../bounce-tracking.js';
 import type { HtmlDevices } from '../devices.js';
 import type { HtmlPictureInPicture } from '../picture-in-picture.js';
 import type { HtmlNavigationSource, HtmlPopup, HtmlPopups } from '../popups.js';
@@ -595,6 +596,13 @@ export interface HtmlScripts {
    * of the host's own — its address bar, a bookmark — which may.
    */
   sentBy?: HtmlNavigationSource;
+  /**
+   * What watches where each window goes for sites that only pass it on, and
+   * lets go of their cookies as the host has it (`BounceTracking`). The same
+   * one goes to every document of a browser. Default none: nothing is noted
+   * of where a window has been.
+   */
+  bounceTracking?: BounceTracking;
   /**
    * A script's source by its URL: a `<script src>`'s, with its element, and
    * a module's an import names, with `type` where the import's attributes
@@ -1177,7 +1185,13 @@ async function loadedScript(
   const text = await scriptText(r, fallback, utf8);
   return text === null
     ? null
-    : { text, url: r.url, headers: r.headers, redirects: r.redirects };
+    : {
+        text,
+        url: r.url,
+        headers: r.headers,
+        redirects: r.redirects,
+        bytes: r.bytes,
+      };
 }
 
 type ScriptAnswer = {
@@ -1287,6 +1301,7 @@ export function useScriptedHtml(
     prefetched: config.prefetched,
     navigationTiming: config.navigationTiming,
     sentBy: config.sentBy,
+    bounceTracking: config.bounceTracking,
     popups: config.popups,
     popup: config.popup ?? null,
     close: config.close,

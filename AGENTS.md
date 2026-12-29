@@ -1386,6 +1386,13 @@ any (`_preloadLink`, in CORS, told by its `load` or `error`): what it
 brought is a dictionary only where the network keeps it as one, so nothing
 in the realm says what a dictionary is.
 
+`src/html/network-error-logging.ts` is Network Error Logging, which
+`HtmlNetwork` makes only where a host turns it on: a report tells an address a
+server chose when a reader's machine reached it. Every hop goes past it in
+`_sendNoted`, and its own reports go through `_sendNow`, past it. **Anything
+new that has the network tell a server of its reader's machine or habits is an
+option of the network's that is off by default**, as this one is.
+
 `src/html/lenient-http.ts` is what reads a response the runtime's `fetch`
 cannot: llhttp, under Node's and Bun's, refuses a line that ends in a bare
 LF, a control byte in a header's value and a `Content-Length` given twice,
@@ -4083,6 +4090,12 @@ says otherwise**: a decode that comes to another size, or fails, is told as
 from the header is told as `'sized'`**, which takes sizes in place and
 paints nothing; the pixels' arrival is the `'image'` it always was. A test
 holds the decode through `imageDecoder`, as it holds a clock.
+
+**Nor where its response's `Content-DPR` does** (`ResourceStore.imageSize`,
+`contentDensity`): the size is over it as it is read, and it stands for the
+density the image was chosen at. **Anything new that puts an image's size over
+the density it was chosen at asks `contentDensity` first**, as `_imageSize`
+does.
 
 **An image's natural size is not its pixels' where its EXIF says a
 density** (`exifResolution`, `densityCorrected`, `naturalSize`; HTML's
@@ -9470,6 +9483,20 @@ closes a way out a DOM binding opens by accident:
   resource came from is read through `wayOf`**, not its `url` alone. A font of
   another origin is asked for by CORS in `<Html>`'s `onResource`, and a host
   that hands back no `headers` says nothing of CORS, as for a script.
+- **A `Connection-Allowlist` is one more of the document's policies**
+  (`CspPolicyEntry.allowlist`, `src/html/connection-allowlist.ts`): kept in
+  `PageCsp.policies` with no directives, so what asks `csp.request` at each
+  hop, what inherits a document's policies and what hands them to a worker
+  hold it with no code of their own. Three things are load-bearing. **Anything
+  new that hands policies on as headers uses `policyHeader`**, since the name
+  of the header is the policy's to say, and `response-origin` is written out
+  in its text, or a `data:` worker reads it as its own origin. **Anything new
+  that sends a window somewhere asks `DomHost.mayConnect`**, which no
+  directive of CSP covers, so nothing else asks. And **a list the runtime
+  cannot read a pattern of refuses it**, never lets it through. A refused
+  peer connection is `PagePeers`' (`Peer.refused`): it is handed no server
+  and no candidate, a description's among them, so **anything new that hands
+  a stack an address goes through that check**, or the refusal is only said.
 - **A string a sink compiles or loads as script goes through `comply`**
   (`trusted-types.ts`), the one check Trusted Types have: a timer's string
   handler, `Function` and its async and generator kin (`guardConstructor`
@@ -9829,6 +9856,13 @@ scroll at a document's load does not yet.
   handled the promise left the page hearing nothing, once in some 400 pages.
   So **anything new that runs a page's task from another's turn asks
   `tellRejections` with the count the task was armed at**.
+  That count leaves out what the runtime has yet to say, which it does only once
+  all that is running has ended, so a layout after the script held the report
+  back past a 30ms timer. A timer armed in the same turn that was not due as its
+  script ended (`taskEnded`, `DomHost.rejected`) goes to the back of the runtime's
+  queue until the report is told. **The report is never brought forward for it**:
+  a task the user agent queued before it, a details' `toggle`, may handle the
+  promise (WPT's `promise-rejection-events`, two runs in fourteen).
 - **A page's timer runs every timer due by its time** (`_runDue`, HTML 8.6's
   order), so **no wait the runtime cannot take reaches it** (`_armClock`):
   Node fires a timeout past 2^31 - 1ms after 1ms, and a Web Audio automation
@@ -10402,7 +10436,9 @@ a `DataCloneError`.
   never one by its URL alone: another document's navigation to the same URL is
   no use of it (WPT's `different-initiators`). And **anything new that makes a
   navigation for a page passes `navigationSource()`**, or the page's prefetches
-  never reach its network.
+  never reach its network. What a prefetch is held by is its document's origin
+  (`Prefetch.origin`), which `Clear-Site-Data` clears by: its URL's is
+  another's as often as not.
   Under a service worker that controls its URL a prefetch is Chromium's
   (WPT's tentative `prefetch/tentative/service-worker/`): one from another
   origin is not made, and one from the URL's own goes through the worker as a
@@ -11081,6 +11117,14 @@ connection meets that first.
   reads the address the document is at now; and a `CookieListItem` is a
   name and a value and nothing else of the cookie. A sandbox's is refused at
   the host as its `document.cookie` is.
+- **Where a window has been is noted only for a host that asks**
+  (`BounceTracking`, `HtmlScripts.bounceTracking`): the runner tells it each
+  top-level document as it comes in and as it goes, and the host each press or
+  key (`DomHost.onActivated`). Whether a navigation passed the window on is
+  read from whether the document it left was used, never from
+  `HtmlNavigationSource.user`, which carries the activation a page arrived
+  with. So **anything new that brings a window a document goes through the
+  runner's constructor**, or a site in the middle of a redirect is not seen.
 - **Storage access is the host's to grant** (`DomHost._storageAccess`,
   Storage Access API 3.2): `hasStorageAccess()` and `requestStorageAccess()`
   ask it, and the realm only settles their promises. A top-level or
