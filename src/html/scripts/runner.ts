@@ -56,6 +56,7 @@ import {
 } from '../dom.js';
 import type { ParserCustom } from '../dom.js';
 import { holdAnimationClock, releaseAnimationClock } from '../node.js';
+import type { BounceTracking } from '../bounce-tracking.js';
 import { encodingOf } from '../encoding.js';
 import type { MediaEventKind } from '../media.js';
 import type { ResourceAsker, ResourceCors } from '../resources.js';
@@ -85,7 +86,11 @@ import {
 } from '../referrer.js';
 import { serverTimingOf } from '../resource-timing.js';
 import type { ResourceClock } from '../resource-timing.js';
-import { integrityMatches } from './integrity.js';
+import {
+  integrityMatches,
+  unencodedDigestHolds,
+  unencodedDigests,
+} from './integrity.js';
 import { readDataUrl } from '../network.js';
 import { PageWorkers } from './workers.js';
 import { registryOf } from './sw-registry.js';
@@ -200,6 +205,8 @@ export interface ScriptsOptions extends Omit<
   navigationTiming?: ResourceClock;
   /** The document that sent the window to it (`HtmlScripts.sentBy`). */
   sentBy?: HtmlNavigationSource;
+  /** What watches where the window goes (`HtmlScripts.bounceTracking`). */
+  bounceTracking?: BounceTracking;
   /** A script ran past the timeout and was stopped. */
   onTimeout(): void;
   /** How long a script's own code may run in a task before it is
@@ -465,6 +472,9 @@ export class ScriptRunner {
   private _loaded = false;
   private _ready: 'loading' | 'interactive' | 'complete' = 'loading';
   private _disposed = false;
+  /** Told as this document goes, where something watches its window
+   *  (`HtmlScripts.bounceTracking`). */
+  private _leftWindow: (() => void) | null = null;
   /** A `scroll` owed the page, told once a frame however often the pane
    *  moved in it, as a browser runs the scroll steps once a frame. */
   private _scrollOwed: ReturnType<typeof setTimeout> | null = null;
@@ -551,6 +561,17 @@ export class ScriptRunner {
     // window's opener, or the document a tab was opened from — or nothing,
     // the host's own navigation
     const sentBy = popup?.source ?? _options.sentBy;
+    const tracking = _link ? undefined : _options.bounceTracking;
+    if (tracking) {
+      const window = slot ?? this.windowKey;
+      this._leftWindow = tracking.navigated(
+        window,
+        url,
+        (_options.redirects ?? []).map((hop) => hop.url),
+        !!sentBy && arrival?.type !== 'traverse' && arrival?.type !== 'reload',
+      );
+      this.host.onActivated = () => tracking.activated(window);
+    }
     // a document is referred by what sent the window here, under that
     // document's policy (HTML 7.4.2.2; Referrer Policy 3, 8.3): a tab a page
     // opened, or a page's own window sent on; one a step or a reload makes
@@ -809,6 +830,7 @@ export class ScriptRunner {
       sharedMemory: () => this.host.memoryCluster(),
       log: _options.log,
       settled: () => this.host.settled(),
+      rejected: (count) => this.host.rejected(count),
       evaluating: (on) => {
         this.host.ignoreWrites += on ? 1 : -1;
       },
@@ -838,7 +860,10 @@ export class ScriptRunner {
       },
       base: () => this.host.documentBaseUrl(),
       entered: holdAnimationClock,
-      left: releaseAnimationClock,
+      left: () => {
+        releaseAnimationClock();
+        this.host.taskEnded();
+      },
       // kept frozen with too much waiting
       overflow: () => this._letGo(),
     });
@@ -1239,6 +1264,7 @@ export class ScriptRunner {
           this.host.cspScan();
           return this.host.csp.request({ url, destination: 'serviceworker' });
         },
+        mayConnect: (url) => this.host.mayConnect(url),
         corpRefuses: (corp, destination, asked) =>
           this.host.corpRefuses(corp, destination, asked),
       },
@@ -2819,6 +2845,7 @@ export class ScriptRunner {
     }
     this._workers?.dispose();
     this._disposed = true;
+    this._leftWindow?.();
     if (this._link) this._link.parent.engine.unlink(this._frameId());
     if (this._scrollOwed) clearTimeout(this._scrollOwed);
     // the session reads what it was left with as the next document comes,
@@ -3154,6 +3181,15 @@ export class ScriptRunner {
     if (metadata && !integrityMatches(metadata, judged.text, !judged.muted)) {
       return null;
     }
+    // nor is one that is not what its own response says it is
+    // (`Unencoded-Digest`), where the page may know what it holds
+    const digests =
+      judged.muted || !loaded || typeof loaded === 'string'
+        ? null
+        : unencodedDigests(loaded.headers);
+    const body =
+      (loaded && typeof loaded !== 'string' && loaded.bytes) || judged.text;
+    if (digests && !unencodedDigestHolds(digests, body)) return null;
     if (metadata && module) this._verified.set(url, metadata);
     if (csp.destination === 'script' && this.host.csp.policies.length) {
       this.host.csp.reportHash(sent, judged.text, judged.muted);
