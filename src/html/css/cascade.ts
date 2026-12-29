@@ -28,7 +28,7 @@ import { parseMathNumberWith } from './calc.js';
 import { hasRandom, itemBase, randomBase, resolveRandoms } from './random.js';
 import type { AnyNode, Element } from 'domhandler';
 
-import { CONTROL_PSEUDOS } from '../control-state.js';
+import { CONTROL_PSEUDOS, TREE_PSEUDOS } from '../control-state.js';
 import { scrollButtonEnabled, scrollButtonFocus } from '../scroll-buttons.js';
 import {
   scrollMarkerFocus,
@@ -176,6 +176,8 @@ import { computedText, shapeOutsideText } from '../computed.js';
 import {
   NO_ANIMATIONS,
   NO_TRANSITIONS,
+  animationLonghand,
+  parseAnimation,
   restingFrames,
   spanAt,
   steepest as steepestOf,
@@ -3095,6 +3097,45 @@ function namespacedAttribute(inside: string): (el: Element) => boolean {
   };
 }
 
+/** An attribute selector whose value is compared with no regard to case, by
+ *  its `i`, and has a letter past ASCII in it, which that says nothing of. */
+const CASELESS_ATTRIBUTE =
+  /\[[^\]]*[^\x00-\x7f][^\]]*[ \t\n\r\f"'][iI][ \t\n\r\f]*\]/;
+const CASELESS_FLAG = /(?<=[ \t\n\r\f"'])[iI][ \t\n\r\f]*$/;
+
+/**
+ * The test of such a one, as the inside of its brackets: only ASCII's letters
+ * go with no regard to case (Selectors 4, 6.3), where css-select folds them
+ * all, and `[foo="ä" i]` found an `Ä`.
+ */
+function caselessAttribute(
+  inside: string,
+  xml: boolean,
+): (el: Element) => boolean {
+  const start = inside.search(/[^ \t\n\r\f]/);
+  const { value: name } = readIdent(inside, start);
+  const lower = asciiLower(name);
+  let held: string | undefined;
+  const test = compile(`[${asciiLower(inside.replace(CASELESS_FLAG, ''))}]`, {
+    xmlMode: true,
+    adapter: {
+      ...DomUtils,
+      isTag,
+      getAttributeValue: () => held,
+      hasAttrib: () => held !== undefined,
+    },
+  } as unknown as Parameters<typeof compile>[1]) as unknown as (
+    el: Element,
+  ) => boolean;
+  return (el) => {
+    const html = !xml && namespaceOf(el) === HTML_NAMESPACE;
+    const value = el.attribs[html ? lower : name];
+    if (value === undefined) return false;
+    held = asciiLower(value);
+    return test(el);
+  };
+}
+
 /** An attribute selector whose name has a capital in it, up to it. */
 const MIXED_ATTRIBUTE = /\[[ \t\n\r\f]*[^\]=~|^$*"' \t\n\r\f]*[A-Z]/;
 
@@ -3137,14 +3178,45 @@ function mixedCaseAttribute(inside: string): (el: Element) => boolean {
   };
 }
 
+/** An attribute selector, up to its value, whose value HTML has compared
+ *  with no regard to case on an HTML element of an HTML document (HTML,
+ *  "case-sensitivity of selectors"), as css-select lists them. */
+const FOLDED_ATTRIBUTE =
+  /\[[ \t\n\r\f]*(?:accept|accept-charset|align|alink|axis|bgcolor|charset|checked|clear|codetype|color|compact|declare|defer|dir|direction|disabled|enctype|face|frame|hreflang|http-equiv|lang|language|link|media|method|multiple|nohref|noresize|noshade|nowrap|readonly|rel|rev|rules|scope|scrolling|selected|shape|target|text|type|valign|valuetype|vlink)[ \t\n\r\f]*[~|^$*]?=/;
+
+/**
+ * What else an attribute selector HTML folds the value of asks of an
+ * element: nothing of an HTML one, and of any other, a drawing's or one a
+ * script made in another namespace, that the value is as written.
+ * css-select folds it whatever the element is. Asked only of what css-select
+ * matched, so a page's `[type=checkbox]` costs what it did. Null where the
+ * case is the same either way: a flag says it, or there is no letter.
+ */
+function foldedAttribute(inside: string): ((el: Element) => boolean) | null {
+  const value = inside.slice(inside.indexOf('=') + 1);
+  if (!/[a-z]/i.test(value) || /["' \t\n\r\f][is][ \t\n\r\f]*$/i.test(value)) {
+    return null;
+  }
+  const strict = compile(`[${inside}]`, {
+    xmlMode: true,
+    adapter: { ...DomUtils, isTag },
+  } as unknown as Parameters<typeof compile>[1]) as unknown as (
+    el: Element,
+  ) => boolean;
+  return (el) => namespaceOf(el) === HTML_NAMESPACE || strict(el);
+}
+
 /** `text` with each attribute selector in a namespace, or of any, and in an
  *  HTML document (`mixed`) each with a capital in its name, taken out of it
- *  into `hoisted`, and `:-rx-hoisted(n)` left in its place. Asked only of a
- *  selector that may have one. */
+ *  into `hoisted`, and `:-rx-hoisted(n)` left in its place; and in an HTML
+ *  document (`folded`) each whose value HTML folds with one after it
+ *  (`foldedAttribute`). Asked only of a selector that may have one. */
 function hoistAttributes(
   text: string,
   hoisted: Hoisted[],
   mixed: boolean,
+  folded: boolean,
+  xml: boolean,
 ): string {
   let out = '';
   let i = 0;
@@ -3168,11 +3240,26 @@ function hoistAttributes(
         i = end;
         continue;
       }
+      if (bar < 0 && CASELESS_ATTRIBUTE.test(text.slice(i, end))) {
+        hoisted.push(caselessAttribute(inside, xml));
+        out += `:-rx-hoisted(${hoisted.length - 1})`;
+        i = end;
+        continue;
+      }
       if (mixed && bar < 0 && MIXED_ATTRIBUTE.test(`[${inside}`)) {
         hoisted.push(mixedCaseAttribute(inside));
         out += `:-rx-hoisted(${hoisted.length - 1})`;
         i = end;
         continue;
+      }
+      if (folded && bar < 0 && FOLDED_ATTRIBUTE.test(`[${inside}`)) {
+        const as = foldedAttribute(inside);
+        if (as) {
+          hoisted.push(as);
+          out += `${text.slice(i, end)}:-rx-hoisted(${hoisted.length - 1})`;
+          i = end;
+          continue;
+        }
       }
     }
     out += text.slice(i, end);
@@ -3211,6 +3298,28 @@ type Hoisted = string | ((el: Element) => boolean);
  * Only what is compiled changes: what reads a rule for what it reaches reads
  * it as written, and never sees `-rx-hoisted` or the `* > `.
  */
+const NO_WORD = /\[[^\]"'=]*~=\s*(?:""|'')\s*[is]?\s*\]/gi;
+
+/** A selector's hex escapes as css-what reads them: in lower case, one of no
+ *  character — NUL, a surrogate, past U+10FFFF — as U+FFFD, and what ends it
+ *  one space (CSS Syntax 3, 4.3.7). A NUL as written is U+FFFD too (3.3). */
+function plainEscapes(selector: string): string {
+  if (selector.includes('\0')) selector = selector.replace(/\0/g, '\ufffd');
+  if (!/[\\\x80-\xaf]/.test(selector)) return selector;
+  return selector.replace(
+    /\\(?:([\da-f]{1,6})(?:\r\n|[ \t\r\n\f])?|[^])|[\x80-\xaf]/gi,
+    (whole, hex?: string) => {
+      // a letter past ASCII css-what reads none of
+      if (whole.length === 1) return `\\${whole.charCodeAt(0).toString(16)} `;
+      if (!hex) return whole;
+      const code = parseInt(hex, 16);
+      const none =
+        code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff);
+      return `\\${none ? 'fffd' : code.toString(16)} `;
+    },
+  );
+}
+
 export function compileHoisted<Pseudos extends object>(
   selector: string,
   pseudos: Pseudos,
@@ -3219,12 +3328,22 @@ export function compileHoisted<Pseudos extends object>(
   xml = false,
 ): (el: Element) => boolean {
   const hoisted: Hoisted[] = [];
-  selector = headingBare(selector);
+  selector = plainEscapes(headingBare(selector));
+  // a word of no letters is in no list of words (Selectors 4, 6.1), where
+  // css-select finds it at the start of any
+  if (selector.includes('~=')) {
+    selector = selector.replace(NO_WORD, ':not(*)');
+  }
   const mixed =
     !xml && selector.includes('[') && MIXED_ATTRIBUTE.test(selector);
+  const folded =
+    !xml && selector.includes('[') && FOLDED_ATTRIBUTE.test(selector);
   let text =
-    mixed || selector.includes('|')
-      ? hoistAttributes(selector, hoisted, mixed)
+    mixed ||
+    folded ||
+    selector.includes('|') ||
+    CASELESS_ATTRIBUTE.test(selector)
+      ? hoistAttributes(selector, hoisted, mixed, folded, xml)
       : selector;
   if (/:has\(/i.test(text)) text = hoistFromHas(text, hoisted, false);
   if (!hoisted.length) return make(text, pseudos);
@@ -7966,6 +8085,11 @@ export class Cascade {
       this._attributeTests.set(key, test);
     }
     if (!test) return true;
+    // the element asked is HTML's, whose value may be folded, and a change of
+    // case alone is one to any other (`foldedAttribute`)
+    if (was && now && was !== now && asciiLower(was) === asciiLower(now)) {
+      return true;
+    }
     const written = attributeNameAsWritten(
       key.slice(key.indexOf('\u0000') + 2, -1),
     );
@@ -10479,7 +10603,13 @@ export class Cascade {
     // what a registered property's value computes to waits for the
     // element's font (`_computedCustom`), which may have read the set
     if (this._registered && this._setsRegistered(own)) {
-      DECLARED.set(made, { own, parent, env: withAttributes, tainted });
+      DECLARED.set(made, {
+        own,
+        parent,
+        env: withAttributes,
+        tainted,
+        reverts,
+      });
     }
     if (!attributes && !items) this._customs.set(key, made);
     return made;
@@ -10575,6 +10705,7 @@ export class Cascade {
         }
         return computeRegistered(v, syntax, units);
       },
+      declared.reverts,
     );
     if (key !== null) {
       if (!kept) COMPUTED_SETS.set(raw, (kept = new Map()));
@@ -13119,7 +13250,23 @@ export class Cascade {
     );
     // where the names are looked for: in the tree whose rule named them
     const tree = ANIMATION_TREES.get(style.animations) ?? null;
-    const keyframesOf = (name: string) => this.keyframes(name, tree);
+    // and the one the frames are found in, which may be one around it
+    let framesTree: ShadowRoot | null = null;
+    const keyframesOf = (name: string) => {
+      const found = this.keyframes(name, tree);
+      if (found && tree) {
+        framesTree = tree;
+        while (
+          framesTree &&
+          this._keyframesIn(this._rootInfo(framesTree).rules, name) !== found
+        ) {
+          framesTree = shadowRootAround(framesTree.host);
+        }
+      }
+      return found;
+    };
+    // how many of the layers are the rules' animations, under a page's own
+    let cssLayers = Infinity;
     const timeline = target === null ? null : this.timeline;
     // the fields its animations set now, which no transition starts on
     let animated: ReadonlySet<string> | null = null;
@@ -13158,6 +13305,7 @@ export class Cascade {
           style,
           samples,
           svgSteps,
+          framesTree,
         );
         // its next frame is when what they draw next changes
         timeline.pace(el, target!, timeline.now + this._unchangedFor);
@@ -13189,7 +13337,7 @@ export class Cascade {
               el,
               parentStyle,
               inFlexContainer,
-              withAnimations(candidates, layers),
+              withAnimations(candidates, layers, framesTree),
               own,
             )
           : style;
@@ -13204,6 +13352,7 @@ export class Cascade {
           target === 'marker' ? null : svgSteps,
         );
         unchanged = this._unchangedFor;
+        cssLayers = layers?.length ?? 0;
         layers = layers ? [...layers, ...declarations] : declarations;
         const fields = fieldsAnimatedBy(sampling.samples, under)!;
         animated = animated ? new Set([...animated, ...fields]) : fields;
@@ -13223,7 +13372,7 @@ export class Cascade {
         el,
         parentStyle,
         inFlexContainer,
-        withAnimations(candidates, layers),
+        withAnimations(candidates, layers, framesTree, cssLayers),
         own,
       );
     }
@@ -13529,6 +13678,8 @@ export class Cascade {
     /** Where the frames of SVG's properties are gathered, which no field
      *  of the style holds as `getComputedStyle` reads them (`SvgStep`). */
     svg: SvgStep[] | null = null,
+    /** The tree their frames are in (`withAnimations`). */
+    tree: ShadowRoot | null = null,
   ): Declaration[][] {
     // how long from now what they draw changes by nothing anyone sees
     // (`_unchangedFor`), and how far from where a transform turns or scales
@@ -13550,7 +13701,7 @@ export class Cascade {
           el,
           parentStyle,
           inFlexContainer,
-          withAnimations(candidates, [frame.declarations]),
+          withAnimations(candidates, [frame.declarations], tree),
           own,
         );
         styles.set(frame, style);
@@ -15059,6 +15210,31 @@ export class Cascade {
     return out;
   }
 
+  /** Whether an animation these rules name has a frame that reads a
+   *  `var()`, which is the custom properties' of the element it runs on. */
+  private _keyframesReadVars(
+    candidates: readonly Candidate[],
+    tree: ShadowRoot | null,
+  ): boolean {
+    for (const c of candidates) {
+      for (const d of pick(c)) {
+        if (d.prop !== 'animation' && d.prop !== 'animation-name') continue;
+        if (d.vars) return true;
+        const names =
+          d.prop === 'animation'
+            ? parseAnimation(d.value)?.names
+            : animationLonghand(NO_ANIMATIONS, 'names', d.value)?.names;
+        for (const name of names ?? []) {
+          const frames = name && this.keyframes(name, tree)?.frames;
+          if (frames && frames.some((f) => readsVars(f.declarations))) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   /** The rules of geometry alone, filed (`_geometryQueue`). */
   private get _geometry(): RuleIndex {
     let index = this._geometryIndex;
@@ -15648,6 +15824,17 @@ export class Cascade {
       }
       return style.custom;
     };
+    /** `customOf` with what its rules set, of an element and of what is
+     *  around it in the drawing. */
+    const ruledCustom = (el: Element): CustomProps | null => {
+      if (el === root) return style.custom;
+      const parent =
+        el.parent && isTag(el.parent)
+          ? ruledCustom(el.parent as Element)
+          : style.custom;
+      const set = this._ruleCustoms(el, false);
+      return set ? customProperties(set, parent) : parent;
+    };
     // the ids its elements name by a `url(#…)`, some of which may be of
     // elements outside it
     let refs: string[] | null = null;
@@ -15672,8 +15859,17 @@ export class Cascade {
         }
       }
       urlIds(el.name, el.attribs, refer);
-      const own =
-        candidates && resolve(candidates, el === root, customOf(el), el);
+      // the rules' are asked of nothing in a drawing that reads none, but its
+      // animations' frames may (`keyframesReadVars`)
+      const custom =
+        !ruleCustoms &&
+        candidates &&
+        el !== root &&
+        this._customQueue.length > 0 &&
+        this._keyframesReadVars(candidates, tree.root)
+          ? ruledCustom(el)
+          : customOf(el);
+      const own = candidates && resolve(candidates, el === root, custom, el);
       if (!own) return;
       urlIds('', own, refer);
       put(el, own);
@@ -16964,6 +17160,7 @@ function topThroughHosts(el: Element): AnyNode {
  *  the flow at the top of every page. */
 const PSEUDOS = {
   ...CONTROL_PSEUDOS,
+  ...TREE_PSEUDOS,
   ...HEADING_PSEUDOS,
   root: (el: Element) => {
     const parent = el.parent;
@@ -17022,16 +17219,6 @@ const PSEUDOS = {
       .join('');
     return value.split(CLASS_SPACE).includes(name);
   },
-  // no child but a comment, as every engine has it: css-select 7 takes an
-  // element of white space for an empty one, the Selectors 4 draft's
-  // reading, which none ships, and Acid3's test 38 asks the difference
-  empty: (el: Element) =>
-    el.children.every(
-      (k) =>
-        k.type === 'comment' ||
-        k.type === 'directive' ||
-        (k.type === 'text' && (k as unknown as { data: string }).data === ''),
-    ),
   // a custom element's to be that no definition has made one yet: a
   // page's scripts upgrade it (`isDefinedElement`)
   defined: (el: Element) => isDefinedElement(el),
@@ -17533,6 +17720,7 @@ const DECLARED = new WeakMap<
     parent: CustomProps | null;
     env: IfEnvironment | null;
     tainted: ReadonlySet<string> | null;
+    reverts: ReadonlyMap<string, CustomReverts> | null;
   }
 >();
 
@@ -18204,6 +18392,10 @@ function withPositionTry(
 function withAnimations(
   candidates: readonly Candidate[],
   frames: readonly Declaration[][],
+  /** The tree the `@keyframes` of the first `within` of them are in, which
+   *  what they name is looked for from (CSS Shadow 1, 3.5). */
+  tree: ShadowRoot | null = null,
+  within = Infinity,
 ): Candidate[] {
   let at = 0;
   while (at < candidates.length && candidates[at].origin < Origin.Animation) {
@@ -18214,7 +18406,7 @@ function withAnimations(
     ...frames.map((declarations, order) => ({
       origin: Origin.Animation,
       context: 0,
-      tree: null,
+      tree: order < within ? tree : null,
       layer: null,
       specificity: 0,
       order,

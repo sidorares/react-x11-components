@@ -11,12 +11,15 @@ import {
   NO_ANIMATIONS,
   animationLonghand,
   ease,
+  easingSpecified,
+  easingText,
   parseAnimation,
   parseEasing,
   parseTime,
   progressAt,
 } from '../../src/html/css/animation.js';
 import type { Timing } from '../../src/html/css/animation.js';
+import { TIME_LARGEST } from '../../src/html/css/calc.js';
 import { blend } from '../../src/html/css/color.js';
 import { readEffect } from '../../src/html/css/scripted.js';
 import {
@@ -216,6 +219,70 @@ test('a time is in seconds or milliseconds, and calc() adds them', () => {
   assert.strictEqual(parseTime('2'), null);
 });
 
+test('a calculation in an easing, a time and a count is held to what it may be, and reads back simplified', () => {
+  const em = (token: string): number | null => {
+    const m = /^(-?[\d.]+)(em|px)$/.exec(token);
+    return m ? Number(m[1]) * (m[2] === 'em' ? 16 : 1) : null;
+  };
+  // each value, what it computes to, and what `el.style` keeps
+  for (const [value, computed, specified] of [
+    ['step-start', 'steps(1, start)', 'steps(1, start)'],
+    ['steps( 2, end )', 'steps(2)', 'steps(2)'],
+    ['steps(2, jump-start)', 'steps(2, jump-start)', 'steps(2, jump-start)'],
+    ['steps(calc(-10), start)', 'steps(1, start)', 'steps(calc(-10), start)'],
+    ['steps(calc(5 / 2), start)', 'steps(3, start)', 'steps(calc(2.5), start)'],
+    [
+      'steps(calc(2 + sign(2em - 1px)))',
+      'steps(3)',
+      'steps(calc(2 + sign(2em - 1px)))',
+    ],
+    [
+      'cubic-bezier(calc(-2), calc(0.7 / 2), calc(1.5), 0)',
+      'cubic-bezier(0, 0.35, 1, 0)',
+      'cubic-bezier(calc(-2), calc(0.35), calc(1.5), 0)',
+    ],
+    ['linear(0% 0, 100% 1)', 'linear(0 0%, 1 100%)', 'linear(0 0%, 1 100%)'],
+    [
+      'linear(0 calc(50% - 50%), 1 calc(50% + 50%))',
+      'linear(0 0%, 1 100%)',
+      'linear(0 calc(0%), 1 calc(100%))',
+    ],
+    [
+      'linear(0, 1, 0, 1)',
+      'linear(0 0%, 1 33.333333%, 0 66.666667%, 1 100%)',
+      'linear(0, 1, 0, 1)',
+    ],
+  ]) {
+    const easing = parseEasing(value, em);
+    assert.ok(easing, value);
+    assert.strictEqual(easingText(easing), computed, value);
+    assert.strictEqual(easingSpecified(value), specified, value);
+  }
+  for (const value of [
+    'linear(0% 1 50%, 1)',
+    'linear(0 0% 100%)',
+    'linear(0 calc(50px - 50%), 0)',
+    'steps(calc(0/0), jump-none)',
+  ]) {
+    assert.strictEqual(parseEasing(value, em), null, value);
+  }
+  assert.strictEqual(parseTime('calc(10s - 5s * sign(1em - 1px))', em), 5000);
+  // an infinity below nought, by the nought the sign comes to
+  assert.strictEqual(
+    parseTime('calc(1s / (-1 * sign(1em - 16px)))', em),
+    -TIME_LARGEST,
+  );
+  assert.deepStrictEqual(
+    animationLonghand(NO_ANIMATIONS, 'durations', 'calc(1s - 2s)')!.durations,
+    [0],
+  );
+  assert.deepStrictEqual(
+    animationLonghand(NO_ANIMATIONS, 'iterations', 'calc(3 * sign(1em))', em)!
+      .iterations,
+    [3],
+  );
+});
+
 test('easing functions: keywords, cubic-bezier(), steps() and linear()', () => {
   assert.deepStrictEqual(parseEasing('ease-out'), {
     type: 'cubic',
@@ -241,12 +308,12 @@ test('easing functions: keywords, cubic-bezier(), steps() and linear()', () => {
   assert.deepStrictEqual(parseEasing('step-start'), {
     type: 'steps',
     count: 1,
-    position: 'jump-start',
+    position: 'start',
   });
   assert.deepStrictEqual(parseEasing('steps(2, start)'), {
     type: 'steps',
     count: 2,
-    position: 'jump-start',
+    position: 'start',
   });
   assert.strictEqual(parseEasing('steps(1, jump-none)'), null);
   assert.strictEqual(parseEasing('steps(1.5)'), null);
@@ -5906,11 +5973,11 @@ test('animation-trigger, timeline-trigger and trigger-scope are read', async () 
     ],
   );
   assert.deepStrictEqual(e[0].activation, [
-    { name: 'contain', offset: 0 },
+    { name: 'contain', offset: { pct: 0 } },
     { name: 'contain', offset: { pct: 100 } },
   ]);
   assert.deepStrictEqual(e[0].active, [
-    { name: 'cover', offset: 0 },
+    { name: 'cover', offset: { pct: 0 } },
     { name: 'cover', offset: { pct: 100 } },
   ]);
   // with no active range, the activation range
@@ -7039,6 +7106,46 @@ metric(
     assert.deepStrictEqual(await pixelAt(doc, 25, 25), [0, 0, 255]);
     await doc.at(400);
     assert.deepStrictEqual(await pixelAt(doc, 45, 25), [0, 0, 255]);
+  },
+);
+
+metric(
+  'an animation in a shadow tree sets what names something of that tree',
+  async (t) => {
+    // WPT's keyframes-tree-scoped-property-with-var: the tree went with the
+    // value, and was copied node by node until the stack ran out
+    const doc = await running(
+      t,
+      '<style>body { margin: 0; background: #fff } @position-try --f { position-area: right center }</style><div><template shadowrootmode="open"><style>' +
+        '@keyframes a { from { position-try-fallbacks: var(--none, --f) } }' +
+        '@position-try --f { position-area: center }' +
+        '#a { width: 100px; height: 100px; anchor-name: --a; background: #ff0000 }' +
+        '#b { position: absolute; position-anchor: --a; position-area: left center; width: 100px; height: 100px; background: #00ff00; animation: a 1000s step-end }' +
+        '</style><div id="a"></div><div id="b"></div></template></div>',
+      200,
+    );
+    assert.deepStrictEqual(await pixelAt(doc, 50, 50), [0, 255, 0]);
+  },
+);
+
+metric(
+  "a frame of a drawing's animation reads the custom properties a rule sets on its element, and on what is around it",
+  async (t) => {
+    // WPT's svg-use-transform-keyframes-custom-property-override: nothing
+    // else in the drawing reads one, so its rules' were asked of nothing in it
+    const doc = await running(
+      t,
+      '<style>body { margin: 0; background: #fff } svg { --x: 0px }' +
+        '@keyframes s { from { transform: translateX(var(--x)) } to { transform: translateX(var(--x)) } }' +
+        '.a { animation: s 1s paused } #b { --x: 50px } #g { --x: 80px }</style>' +
+        '<svg width="100" height="100" viewBox="0 0 100 100" style="display: block"><defs><rect id="r" width="10" height="10" fill="#ff0000"/></defs>' +
+        '<use class="a" href="#r"/><use class="a" id="b" href="#r" y="20"/><g id="g"><use class="a" href="#r" y="40"/></g></svg>',
+      100,
+    );
+    assert.deepStrictEqual(await pixelAt(doc, 5, 5), [255, 0, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 55, 25), [255, 0, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 5, 25), [255, 255, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 85, 45), [255, 0, 0]);
   },
 );
 

@@ -22,6 +22,7 @@
 // exactly the rectangle layout reserved.
 import type { Element } from 'domhandler';
 
+import { cornerCursor, cornerOf, resizesOf } from './resizer.js';
 import { attr, blockedByModal, tagOf } from './dom.js';
 import { inertTest } from './focus.js';
 import { codeUnitOffsets } from '../internal/text.js';
@@ -189,6 +190,17 @@ export interface ControlRect {
    * Missing, a widget shows its own.
    */
   cursor?: string;
+  /** The corner the reader drags a text area larger by (`resize`): how far
+   *  in it is from the widget's edges, how large, and which one. */
+  corner?: {
+    left: boolean;
+    side: number;
+    bottom: number;
+    width: number;
+    height: number;
+    cursor: string;
+    dark: boolean;
+  };
   /**
    * A text field's or a text area's `text-align`, where it is not `start`:
    * which way its text is set in its box, which core's `<textinput>` and
@@ -675,6 +687,24 @@ export function controlRectsOf(
     ) {
       const placeholder = placeholderOf(box.el, box.style);
       if (placeholder) rect.placeholderColor = placeholderInk(placeholder);
+    }
+    // its corner, over the widget as the document's own is over what it
+    // scrolls: from the padding's edge, which a widget in the content box
+    // stops short of
+    const how =
+      box.replaced === 'textarea' && !turn && resizesOf(box, box.style);
+    if (how && (how.x || how.y) && box.style.visibility === 'visible') {
+      const { x, y, width, height } = cornerOf(box, how.left, scale);
+      const from = rect.bare ?? rect;
+      rect.corner = {
+        left: how.left,
+        side: how.left ? x - from.x : from.x + from.width - x - width,
+        bottom: from.y + from.height - y - height,
+        width,
+        height,
+        cursor: cornerCursor(how),
+        dark: box.style.colorScheme === 'dark',
+      };
     }
     // a sticky box's offset is across and down the page, which a flow's
     // turn is not: one in a vertical flow is told again as it is painted

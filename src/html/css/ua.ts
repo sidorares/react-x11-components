@@ -387,7 +387,7 @@ input, button, select, textarea, ::scroll-button(*) {
   font-family: ${look.controlFontFamily ?? look.fontFamily};
   font-size: ${look.controlFontSize ?? look.fontSize}px;
 }
-textarea { font-family: ${mono}; white-space: pre-wrap; overflow-wrap: break-word; }
+textarea { font-family: ${mono}; white-space: pre-wrap; overflow-wrap: break-word; resize: both; }
 /* HTML's rendering section (15.3.10): a control's text keeps none of the
    spacing, the line height, the case or the indent of the text around it.
    A button in a paragraph of 'line-height: 1.5' is its own font's line
@@ -616,7 +616,8 @@ legend[align=right i] { justify-self: right; }
    clicked or dragged as a whole, an I-beam over what takes text, and an
    arrow again over a text field that is disabled. \`cursor\` inherits, so
    these keep a control from taking the page's. */
-label, select, option, optgroup, button, input, ::file-selector-button,
+label, select, option, optgroup, button, input,
+input[type=file]::file-selector-button,
 ::scroll-button(*) { cursor: default; }
 textarea, input:not([type=hidden i], [type=checkbox i], [type=radio i], [type=button i], [type=submit i], [type=reset i], [type=color i], [type=file i], [type=image i], [type=range i], [type=date i], [type=datetime-local i], [type=month i], [type=time i], [type=week i]) { cursor: text; }
 textarea:disabled, input:disabled { cursor: default; }

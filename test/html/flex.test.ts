@@ -5808,3 +5808,26 @@ test('an item of a -webkit-box shrinks to it with no automatic minimum, but a fi
   assert.strictEqual(width('f'), 50);
   assert.strictEqual(width('i'), 50);
 });
+
+test('a field a percentage width sizes shrinks beside another item to the room there is', async () => {
+  // CSS Sizing 3, 5.2.2: the percentage is of nothing for its least width,
+  // so a field `width: 100%` beside a button has none, and one with a length
+  // in its width that length (WPT's css-flexbox/flex-item-compressible-001)
+  const field = (id: string, type: string, width: string) =>
+    '<div style="display:flex;width:300px"><b style="flex:0 0 200px"></b>' +
+    `<input id="${id}" type="${type}" style="appearance:none;border:0;` +
+    `padding:0;margin:0;width:${width}"></div>`;
+  const { node } = await render(
+    field('a', 'text', '100%') +
+      field('b', 'range', '100%') +
+      field('c', 'text', 'calc(140px + 100%)') +
+      field('d', 'text', '120px') +
+      field('e', 'text', 'auto'),
+    400,
+  );
+  const el = view(node);
+  const width = (id: string) =>
+    el.elementRect(findById(el.document, id)!)!.width;
+  assert.deepEqual(['a', 'b', 'c', 'd'].map(width), [100, 100, 140, 120]);
+  assert.ok(width('e') > 100, 'its natural width, with none of its own');
+});

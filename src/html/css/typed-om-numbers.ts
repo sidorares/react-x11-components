@@ -41,7 +41,7 @@ font-stretch:P font-style:- font-synthesis-small-caps:-
 font-synthesis-style:- font-synthesis-weight:- font-variant-alternates:-
 font-variant-caps:- font-variant-east-asian:- font-variant-emoji:-
 font-variant-ligatures:- font-variant-numeric:- font-variation-settings:-
-font-weight:n grid-auto-columns:LPf grid-auto-flow:- grid-auto-rows:LPf
+font-weight:n grid-auto-columns:LPF grid-auto-flow:- grid-auto-rows:LPF
 grid-column-start:- grid-column-end:- grid-row-start:- grid-row-end:- grid-template-areas:-
 grid-template-columns:FLP grid-template-rows:FLP height:LP hyphens:-
 image-rendering:- inline-size:LP isolation:- left:lp letter-spacing:lp
@@ -71,7 +71,7 @@ scroll-snap-stop:- scroll-snap-type:- scrollbar-gutter:- scrollbar-width:-
 shape-image-threshold:n shape-margin:LP shape-outside:- shape-rendering:-
 speak:- stop-color:- stop-opacity:np stroke-dasharray:LNP
 stroke-dashoffset:lnp stroke-linecap:- stroke-linejoin:-
-stroke-miterlimit:N stroke-opacity:np stroke-width:LNP tab-size:L
+stroke-miterlimit:N stroke-opacity:np stroke-width:LNP tab-size:LN
 table-layout:- text-align:- text-align-last:- text-anchor:-
 text-autospace:- text-box-trim:- text-combine-upright:-
 text-decoration-color:- text-decoration-line:- text-decoration-skip:-
@@ -115,6 +115,8 @@ export function numericTaken(
   const lower = taken.toLowerCase();
   for (const k of kinds) if (!lower.includes(k)) return 'no';
   if (negative && [...kinds].some((k) => taken.includes(k.toUpperCase()))) {
+    // a flexible length is in no calculation (CSS Values 4, 10)
+    if (kinds === 'f') return 'no';
     return 'calc';
   }
   return 'yes';

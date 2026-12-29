@@ -522,8 +522,16 @@ function notNegative(len: Len): boolean {
  *  `calc(10px - 0.5em)` at a font size of 40px is (WPT's
  *  `css-align/parsing/*gap-computed`, `css-sizing/parsing/max-*-computed`). */
 function nonNegativeLen(len: Len | null, value: string): Len | null {
-  if (len === null || notNegative(len)) return len;
-  return typeof len === 'number' && isMathFunction(value) ? 0 : null;
+  if (len === null || (!belowNought(len) && notNegative(len))) return len;
+  if (!isMathFunction(value)) return null;
+  return typeof len === 'number' ? 0 : { pct: 0 };
+}
+
+/** Whether a length is a percentage and nothing else, below nought, which a
+ *  calculation that comes to one is held at nought for as it computes, with
+ *  no box to ask. */
+function belowNought(len: Len): boolean {
+  return isPct(len) && !len.of && !len.px && len.pct < 0;
 }
 
 function validPadding(len: Len | null): boolean {
@@ -536,10 +544,8 @@ function validPadding(len: Len | null): boolean {
  *  10.12). A physical name and a logical pair both read a side with it. */
 function scrollPaddingOf(value: string, ctx: UnitContext): Len | null {
   const len = parseLength(value, ctx);
-  return typeof len === 'number' &&
-    len < 0 &&
-    /^(?:calc|min|max|clamp)\(/i.test(value)
-    ? 0
+  return len !== null && isMathFunction(value)
+    ? nonNegativeLen(len, value)
     : len;
 }
 
@@ -594,6 +600,9 @@ export type ClipBox =
  */
 export interface ClipPath {
   box: ClipBox;
+  /** The box as named, where that is one of SVG's, which computes to its
+   *  own name. */
+  named?: string;
   /** What the four lengths are: `inset()`'s, how far in from the box's
    *  top, right, bottom and left; `rect()`'s, those four edges from its top
    *  and its left, `auto` the box's own; `xywh()`'s, the rectangle's left
@@ -790,12 +799,14 @@ function parseClipPath(
   const v = value.trim();
   if (/^none$/i.test(v)) return null;
   let box: ClipBox | null = null;
+  let svg: { named?: string } = {};
   let shape: Omit<ClipPath, 'box'> | null | undefined;
   for (const part of splitValue(v)) {
     const named = CLIP_BOXES[part.toLowerCase()];
     if (named) {
       if (box) return undefined;
       box = named;
+      if (part.toLowerCase() !== named) svg = { named: part.toLowerCase() };
       continue;
     }
     if (shape !== undefined) return undefined;
@@ -822,10 +833,11 @@ function parseClipPath(
     if (shape === undefined) return undefined;
   }
   if (shape === null) return null;
-  if (shape) return { box: box ?? 'border-box', ...shape };
+  if (shape) return { box: box ?? 'border-box', ...svg, ...shape };
   if (!box) return undefined;
   return {
     box,
+    ...svg,
     shape: null,
     lengths: NO_LENGTHS,
     radii: null,
@@ -4503,11 +4515,12 @@ export function applyDeclaration(
         const n = /^\d+$/.test(v)
           ? Number(v)
           : math && bit & 1
-            ? parseNumber(v, MOST_COLUMN_COUNT)
+            ? parseMathNumberWith(v, lengthIn(ctx), MOST_COLUMN_COUNT)
             : null;
-        if (n !== null && Math.round(n) >= 1) {
+        // one that comes to less than one is one (10.12)
+        if (n !== null && (math || Math.round(n) >= 1)) {
           if (count !== null || !(bit & 1)) return;
-          count = Math.min(Math.round(n), MOST_COLUMN_COUNT);
+          count = Math.min(Math.max(1, Math.round(n)), MOST_COLUMN_COUNT);
           continue;
         }
         // a length not below nought, 0 among them, which is a column a
@@ -4535,15 +4548,17 @@ export function applyDeclaration(
     case 'orphans':
     case 'widows': {
       // a whole number of lines, one or more, or a calculation of one,
-      // rounded (CSS Values 4, 10.9): `calc(1 + 234)` is 235
+      // rounded (CSS Values 4, 10.9), and one where it comes to less
+      // (10.12): `calc(1 + 234)` is 235
       const v = value.trim();
+      const math = isMathFunction(v);
       const n = /^\+?\d+$/.test(v)
         ? Number(v)
-        : isMathFunction(v)
+        : math
           ? parseNumber(v, LARGEST_INTEGER)
           : null;
-      if (n === null || Math.round(n) < 1) return;
-      style[name] = Math.round(n);
+      if (n === null || (!math && Math.round(n) < 1)) return;
+      style[name] = Math.max(1, Math.round(n));
       return;
     }
     case '-webkit-column-span':
@@ -5292,7 +5307,7 @@ export function applyDeclaration(
       return;
     }
     case 'animation': {
-      const animations = parseAnimation(value);
+      const animations = parseAnimation(value, lengthIn(ctx));
       if (animations) style.animations = animations;
       return;
     }
@@ -5309,6 +5324,7 @@ export function applyDeclaration(
         style.animations,
         ANIMATION_LONGHANDS[name],
         value,
+        lengthIn(ctx),
       );
       if (animations) style.animations = animations;
       return;
@@ -5338,7 +5354,7 @@ export function applyDeclaration(
       return;
     }
     case 'transition': {
-      const transitions = parseTransition(value);
+      const transitions = parseTransition(value, lengthIn(ctx));
       if (transitions) style.transitions = transitions;
       return;
     }
@@ -5351,6 +5367,7 @@ export function applyDeclaration(
         style.transitions,
         TRANSITION_LONGHANDS[name],
         value,
+        lengthIn(ctx),
       );
       if (transitions) style.transitions = transitions;
       return;
@@ -5690,9 +5707,13 @@ export function applyDeclaration(
       ) {
         return;
       }
-      const len = parseLength(value, ctx);
+      let len = parseLength(value, ctx);
       if (len === null) return;
-      if (name.startsWith('padding') && !validPadding(len)) return;
+      if (name.startsWith('padding')) {
+        if (!validPadding(len) && !belowNought(len)) return;
+        len = nonNegativeLen(len, value);
+        if (len === null) return;
+      }
       (style as unknown as Record<string, unknown>)[camel(name)] = len;
       return;
     }
@@ -6532,10 +6553,10 @@ export function applyDeclaration(
           // inherited is the percentage, which a child of another size
           // comes to its own length of (`settleSpacing`)
           fixed = resolve(len, 0);
-          pct = resolve(len, 1) - fixed;
+          pct = resolve(len, 1) - fixed || NOUGHT_PERCENT;
         } else return;
       }
-      const used = fixed + pct * ctx.em;
+      const used = spacingIn(fixed, pct, ctx.em);
       if (letter) {
         style.letterSpacing = used;
         style.letterSpacingPct = pct;
@@ -7142,7 +7163,7 @@ export function applyDeclaration(
       const n = /^[+-]?\d+$/.test(v)
         ? Number(v)
         : isMathFunction(v)
-          ? parseNumber(v, LARGEST_INTEGER)
+          ? parseMathNumberWith(v.toLowerCase(), lengthIn(ctx), LARGEST_INTEGER)
           : null;
       if (n === null) return;
       style.order = Math.min(
@@ -8168,13 +8189,25 @@ export function settleAlign(
  *  by a tenth of its own size, not of its parent's. */
 export function settleSpacing(style: ComputedStyle): void {
   if (style.letterSpacingPct) {
-    style.letterSpacing =
-      style.letterSpacingFixed + style.letterSpacingPct * style.fontSize;
+    style.letterSpacing = spacingIn(
+      style.letterSpacingFixed,
+      style.letterSpacingPct,
+      style.fontSize,
+    );
   }
   if (style.wordSpacingPct) {
-    style.wordSpacing =
-      style.wordSpacingFixed + style.wordSpacingPct * style.fontSize;
+    style.wordSpacing = spacingIn(
+      style.wordSpacingFixed,
+      style.wordSpacingPct,
+      style.fontSize,
+    );
   }
+}
+
+/** A spacing of a length and a share of the font: nothing at all of `0%`,
+ *  since a spacing that is not 0 takes a text's ligatures. */
+function spacingIn(fixed: number, pct: number, em: number): number {
+  return pct === NOUGHT_PERCENT ? fixed : fixed + pct * em;
 }
 
 export function settleOverflow(style: ComputedStyle): void {
@@ -8272,8 +8305,9 @@ const CONTENT_DISTRIBUTIONS: ReadonlySet<string> = new Set([
 /**
  * An alignment property's value as `getComputedStyle` reads it, in the
  * words and the order Chrome does, or null for what the property does not
- * take. `justify-content` takes no baseline, and `align-content` no last
- * one, which CSS Box Alignment 3 gives it and no browser takes. An element
+ * take. `justify-content` takes no baseline. `align-content` takes a last
+ * one, as CSS Box Alignment 3 has it and Firefox and Safari, where Chrome
+ * takes the first alone. An element
  * lays out by the keyword `alignKeyword` makes of this, and reads `safe` and
  * `unsafe` from this.
  */
@@ -8289,7 +8323,7 @@ function alignmentText(name: string, value: string): string | null {
   if (v === 'baseline' || v === 'first baseline') {
     return name === 'justify-content' ? null : 'baseline';
   }
-  if (v === 'last baseline') return content ? null : v;
+  if (v === 'last baseline') return name === 'justify-content' ? null : v;
   if (name === 'justify-items') {
     if (v === 'legacy') return v;
     const legacy = /^legacy (left|right|center)$|^(left|right|center) legacy$/;
@@ -8992,7 +9026,7 @@ function sliceOf(part: string, ctx: UnitContext): Slice | null {
     return n !== null && n >= 0 ? { pct: n } : null;
   }
   const n = parseNumber(part);
-  if (n !== null) return n >= 0 ? n : null;
+  if (n !== null) return n >= 0 ? n : isMathFunction(part) ? 0 : null;
   if (!isMathFunction(part)) return null;
   // a math function a length is worked out in, `calc(sign(20rem - 20px) *
   // 180)`, or one that comes to a percentage alone
@@ -9030,7 +9064,8 @@ function borderImageSlice(
  *  percentage of the image area, or `auto`; none negative. */
 function imageWidthOf(part: string, ctx: UnitContext): ImageWidth | null {
   const n = parseNumber(part);
-  if (n !== null) return n >= 0 ? { times: n } : null;
+  if (n !== null && n < 0) return isMathFunction(part) ? { times: 0 } : null;
+  if (n !== null) return { times: n };
   const math = isMathFunction(part);
   // a math function may come to a multiple, and what it comes to below
   // nought is nought (CSS Values 4, 10.12), where a value written so is none
@@ -9054,7 +9089,8 @@ function imageWidthOf(part: string, ctx: UnitContext): ImageWidth | null {
  *  nought. */
 function imageOutsetOf(part: string, ctx: UnitContext): ImageOutset | null {
   const n = parseNumber(part);
-  if (n !== null) return n >= 0 ? { times: n } : null;
+  if (n !== null && n < 0) return isMathFunction(part) ? { times: 0 } : null;
+  if (n !== null) return { times: n };
   const math = isMathFunction(part);
   if (math) {
     const times = mathNumberIn(part, ctx);
@@ -11906,7 +11942,7 @@ export function parseGridTrack(
 function trackLength(text: string, ctx: UnitContext): Len | null {
   const len = parseLength(text, ctx);
   if (len === null || len === AUTO) return null;
-  if (isMathFunction(text)) return len;
+  if (isMathFunction(text)) return belowNought(len) ? { pct: 0 } : len;
   if (typeof len === 'number') return len < 0 ? null : len;
   return len.pct < 0 ? null : len;
 }
@@ -15545,7 +15581,7 @@ function decorationLength(
   const v = value.trim().toLowerCase();
   if (v === 'auto' || v === alsoAuto) return null;
   const pct = /^(-?\d*\.?\d+)%$/.exec(v);
-  if (pct) return { px: 0, pct: Number(pct[1]) };
+  if (pct) return { px: 0, pct: Number(pct[1]) || NOUGHT_PERCENT };
   const len = parseLength(v, ctx);
   if (typeof len === 'number') return { px: len, pct: 0 };
   // a percentage is of the font size, in a `calc()` as much as alone
@@ -15553,8 +15589,14 @@ function decorationLength(
   // to be resolved against the box's own size
   if (len === null || !isPct(len)) return undefined;
   if (len.of) return { px: resolve(len, ctx.em), pct: 0 };
-  return { px: len.px ?? 0, pct: len.pct };
+  return { px: len.px ?? 0, pct: len.pct || NOUGHT_PERCENT };
 }
+
+/** A percentage of nought beside a length, where a style holds the two apart
+ *  and one of 0 is no percentage: `word-spacing: 0%` computes to `0%`. The
+ *  least number there is, so that it is another value than 0 to whatever
+ *  compares two styles, and comes to nothing of any font size. */
+const NOUGHT_PERCENT = Number.MIN_VALUE;
 
 /** Whether a box takes no decoration from the elements around it: a float,
  *  one out of the flow, an atomic inline and a ruby's annotation

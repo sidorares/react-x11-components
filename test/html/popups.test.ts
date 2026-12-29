@@ -61,7 +61,7 @@ import {
   windowOps,
 } from '../../src/html/scripts/popups.js';
 import type { ScriptRunner } from '../../src/html/scripts/runner.js';
-import { FONTS, h } from './harness.js';
+import { FONTS, RED_PNG, h } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -218,6 +218,12 @@ async function scene(
       sentBy?: HtmlNavigationSource,
     ): void => {
       if (post) session.push();
+      // a blob URL's is handed over, which no network has
+      if (sentBy?.blob) {
+        const body = Buffer.from(sentBy.blob.bytes).toString();
+        setDoc((was) => ({ n: was.n + 1, url: to, body, headers: [], sentBy }));
+        return;
+      }
       void fetch({
         url: to,
         method: post ? 'POST' : 'GET',
@@ -235,7 +241,9 @@ async function scene(
       });
     };
     useEffect(() => {
-      if (popup && popup.url !== 'about:blank') load(popup.url, popup.post);
+      if (popup && popup.url !== 'about:blank') {
+        load(popup.url, popup.post, popup.source);
+      }
     }, []);
     const seam: HtmlPopups | undefined =
       options.popups === null
@@ -291,6 +299,9 @@ async function scene(
         const answer = pages[request.url];
         if (request.cors) {
           logs.push(`log: asked ${request.url} as ${request.cors.origin}`);
+        }
+        if (request.url.endsWith('/loads.png')) {
+          return { kind: 'image', bytes: RED_PNG };
         }
         return request.kind === 'script' && typeof answer === 'string'
           ? { kind: 'script', text: answer }
@@ -383,6 +394,30 @@ const page = (code: string): string =>
 
 const pressed = (code: string): string =>
   page(`addEventListener('mousedown', () => { ${code} });`);
+
+test('an image a page makes in the window it just opened loads, though no view draws that window yet', async () => {
+  // WPT's largest-contentful-paint/image-upscaling
+  const s = await scene(
+    pressed(`
+      const w = window.open('about:blank'), i = w.document.createElement('img');
+      i.src = '${APP}loads.png';
+      console.log('complete ' + i.complete);
+      i.onload = () => console.log('loaded');
+      i.decode().then(
+        () => console.log('decoded ' + (i.width > 0)),
+        (e) => console.log('decoded ' + e.name),
+      );
+    `),
+    {},
+    { late: 60 },
+  );
+  await s.press();
+  assert.equal(await s.until('decoded'), 'true');
+  assert.deepEqual(
+    s.logs.filter((l) => /complete|loaded/.test(l)),
+    ['log: complete false', 'log: loaded'],
+  );
+});
 
 test('a document sandboxed from scripts sends no window to a javascript: URL, though the window may run scripts', async () => {
   // its popups escape the sandbox, and the URL ran in the popup (WPT's
@@ -1375,6 +1410,28 @@ test("a blob URL one realm made loads in a frame another realm of the page puts 
   );
   await s.press();
   assert.equal(await s.until('framed'), 'from the opener');
+});
+
+test("a window opened at a blob URL its site's frame in another site's page made reads that URL itself", async () => {
+  // WPT's BlobURL/cross-partition-self-fetch
+  const s = await scene(
+    pressed(`
+      onmessage = (e) => { window.open(e.data); };
+      document.body.innerHTML += '<iframe src="${PROVIDER}around"></iframe>';
+    `),
+    {
+      [`${PROVIDER}around`]: page(`
+        document.body.innerHTML = '<iframe src="${APP}maker"></iframe>';
+      `),
+      [`${APP}maker`]: page(`
+        const html = '<!doctype html><script>fetch(location.href).then((r) => r.text())' +
+          '.then((t) => console.log("itself", t.length > 0), () => console.log("itself", "refused"));<\\/script>';
+        top.postMessage(URL.createObjectURL(new Blob([html], { type: 'text/html' })), '*');
+      `),
+    },
+  );
+  await s.press();
+  assert.equal(await s.until('itself'), 'true');
 });
 
 test('a window sent to about:blank before what it opened at came keeps its window, which hears the load, and one sent on from there hears the one it goes to', async () => {
@@ -5347,4 +5404,56 @@ test("a frame whose script named its window is no name its attribute gave it, an
     {},
   );
   assert.equal(await s.until('names'), 'false true true true');
+});
+
+test("a frame's button the page clicks opens a window against the frame's own document", async () => {
+  // WPT's compile-event-handler-settings-objects: the handler is the frame's,
+  // whichever window's code made the click
+  const s = await scene(
+    page(`
+      addEventListener('mousedown', () => {
+        document.querySelector('iframe').contentDocument
+          .querySelector('button').click();
+      });
+      const f = document.createElement('iframe');
+      f.src = '${APP}deep/in';
+      f.onload = () => console.log('ready', '');
+      document.body.append(f);
+    `),
+    {
+      [`${APP}deep/in`]:
+        '<!doctype html><button onclick="window.open(\'to\')">Go</button><script></script>',
+      [`${APP}deep/to`]: '<!doctype html><p>to</p>',
+    },
+    { frames: true },
+  );
+  await s.until('ready');
+  await s.press();
+  await s.when(() => s.popups.length > 0, 'a window');
+  assert.equal(s.popups[0].url, `${APP}deep/to`);
+});
+
+test('a press on the page activates the frames of its document Picture-in-Picture window', async () => {
+  // WPT's document-picture-in-picture/propagate-user-activation-from-opener
+  const s = await scene(
+    page(`
+      let pip, own;
+      addEventListener('mousedown', async () => {
+        if (pip) {
+          console.log('active', [pip, own.contentWindow]
+            .map((w) => w.navigator.userActivation.isActive).join(' '));
+          return;
+        }
+        pip = await documentPictureInPicture.requestWindow();
+        own = pip.document.createElement('iframe');
+        pip.document.body.append(own);
+        console.log('made', own.contentWindow.navigator.userActivation.isActive);
+      });
+    `),
+    {},
+  );
+  await s.press();
+  assert.equal(await s.until('made'), 'false');
+  await s.press();
+  assert.equal(await s.until('active'), 'true true');
 });

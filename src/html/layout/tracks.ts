@@ -316,6 +316,10 @@ export function sizeTracks(
       minContentOf,
       'all',
       false,
+      // a `fit-content()`'s limit is its argument here as well: rows an item
+      // spans take one height for its narrowest and its widest, and grew
+      // past it (WPT's fit-content-track-sizing)
+      true,
     );
     for (let t = 0; t < n; t += 1) {
       growable[t] = infinite[t] && Number.isFinite(limit[t]);

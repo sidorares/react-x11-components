@@ -657,6 +657,18 @@ export function layoutGridLanes(
         );
         child.percentHeightBase = area;
         layoutItem(item, contentWidth, ctx, NaN, true);
+      } else if (
+        percentOwn(child) &&
+        (child.kind === 'replaced' || child.style.aspectRatio !== null)
+      ) {
+        // a percentage of its lane's height is a width along it, through
+        // its ratio, which places what comes after it: an image `height:
+        // 100%` was its natural size (WPT's row-auto-repeat-025)
+        child.percentHeightBase = area;
+        const room = Number.isFinite(contentWidth)
+          ? contentWidth
+          : trackContributions(child, ctx)[1];
+        layoutItem(item, room, ctx, area, true);
       }
     } else {
       item.col = from;

@@ -711,9 +711,12 @@ function layoutGridDown(
   // that size, and any other has none (CSS Grid 1, 12.1): what an item's
   // height is then, where it is one — which a ratio makes a width of
   const fixedRows: (number | null)[] = [];
+  /** The rows whose least size is their content's. */
+  const contentRows: boolean[] = [];
   for (let r = 0; r < rowCount; r += 1) {
-    const { max } = sizing(rowDefs[r], definite);
+    const { min, max } = sizing(rowDefs[r], definite);
     fixedRows.push(typeof max === 'number' ? max : null);
+    contentRows.push(typeof min !== 'number');
   }
   // and once they are sized, what they came to
   let sizedRows: { heights: number[]; tops: number[] } | null = null;
@@ -837,9 +840,16 @@ function layoutGridDown(
     for (const item of items) {
       if (item.row < from || item.row >= to) continue;
       let rows = spanBefore(item);
-      if (again && percentOwn(item.box)) {
-        rows = fixedSpan(item);
-        item.box.percentHeightBase = rows;
+      if (percentOwn(item.box)) {
+        if (again) rows = fixedSpan(item);
+        // and of a row its content gives a least size, whatever its
+        // greatest, they are `auto` for what it makes of the row (11.5):
+        // `minmax(min-content, 50px)` was 50px at its least, for an item
+        // `height: 100%` (WPT's flex-content-resolution-rows-002)
+        for (let r = item.row; r < item.row + item.rows; r += 1) {
+          if (contentRows[r]) rows = NaN;
+        }
+        if (again || Number.isNaN(rows)) item.box.percentHeightBase = rows;
       }
       layoutItem(item, extent(widths, lefts, item.col, item.cols), ctx, rows);
     }
@@ -1014,8 +1024,17 @@ function layoutGridDown(
       style.height === AUTO &&
       style.aspectRatio !== null &&
       style.minHeight === AUTO;
+    // no taller than its greatest height, which content larger than it is
+    // aligned in as in a height of its own (WPT's grid-content-alignment-
+    // overflow-001)
+    const most = own ? null : greatestHeight(box);
     const room =
-      own && !grows ? definite : Math.max(own ? definite : least, height);
+      own && !grows
+        ? definite
+        : Math.max(
+            own ? definite : least,
+            most === null ? height : Math.min(most, height),
+          );
     const tops = starts(
       heights,
       rowGap,
@@ -3269,11 +3288,14 @@ export function leastWidth(
   const own = marginsInNoRoom(box) + item.before + item.after;
   const margins = own + shim;
   measure(item);
-  // `fit-content` is a width of no size yet, as `auto` and a percentage are
+  // a keyword is a size of its content, which `fit-content` is at its least,
+  // as the three engines take it (WPT's grid-item-min-contribution-fit-
+  // content-001)
   if (
     (style.width !== AUTO && !isPct(style.width)) ||
     style.widthKeyword === 'min-content' ||
-    style.widthKeyword === 'max-content'
+    style.widthKeyword === 'max-content' ||
+    style.widthKeyword === 'fit-content'
   ) {
     return item.min + shim;
   }
@@ -3537,6 +3559,11 @@ export function mostAlong(box: Box, rows: boolean): number {
 export function greatestHeight(box: Box): number | null {
   const style = box.style;
   if (style.maxHeight === 'none') return null;
+  if (style.aspectRatio !== null && isPct(style.maxHeight)) {
+    // through its ratio it is a width too, which a `repeat()` is counted by
+    // (WPT's grid-auto-repeat-dynamic-003)
+    noteReadsContainingWidth(box);
+  }
   const px = resolveOrNull(style.maxHeight, box.percentHeightBase);
   if (px === null || !Number.isFinite(px)) return null;
   return Math.max(
@@ -3552,6 +3579,11 @@ export function greatestHeight(box: Box): number | null {
 export function leastHeight(box: Box): number {
   const style = box.style;
   if (style.minHeight === AUTO) return 0;
+  if (style.aspectRatio !== null && isPct(style.minHeight)) {
+    // through its ratio it is a width too, which a `repeat()` is counted by
+    // (WPT's grid-auto-repeat-dynamic-003)
+    noteReadsContainingWidth(box);
+  }
   const px = resolveOrNull(style.minHeight, box.percentHeightBase);
   if (px === null || !Number.isFinite(px)) return 0;
   return Math.max(

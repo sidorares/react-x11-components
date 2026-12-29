@@ -36,6 +36,13 @@
 // What is reused from `<richtext>` is everything that was not about the
 // element: the `TextRun` vocabulary, the per-run decoration painter, and the
 // bidi-correct selection bands. See `src/richtext/runs.ts`.
+import {
+  cornerCursor,
+  cornerOf,
+  resizesOf,
+  withDeclaration,
+} from './resizer.js';
+import type { Resizes } from './resizer.js';
 import { drawsGapRules } from './gap-rules.js';
 import type { FieldRangeRects } from './widgets.js';
 import {
@@ -60,11 +67,13 @@ import {
   classOf,
   drawableCanvasOf,
   isDrawable,
+  isDrawableCanvas,
   BASE_SELECTS,
   isBaseDropDown,
   isPickerOpen,
 } from './dom.js';
 import {
+  DRAWN_ELEMENT,
   readableOptions,
   samePicture,
   TAINTED_CANVAS,
@@ -252,6 +261,7 @@ import {
 import type { Len } from './css/values.js';
 import {
   cssomColor,
+  computedOver,
   cssomStyle,
   px as cssomPx,
   cssomTransform,
@@ -373,6 +383,8 @@ import type {
 } from './css/style.js';
 import { passiveValue, storedAsWritten } from './css/passive-properties.js';
 import {
+  blockify,
+  holdsItems,
   drawnShadows,
   masked,
   INLINE_BEFORE_ABSOLUTE,
@@ -511,6 +523,7 @@ import {
   commitLastPositions,
   placedStyleOf,
   resolvedInsets,
+  marginTrimmed,
   usedMargins,
   restickToViewport,
   restickWithin,
@@ -2002,6 +2015,16 @@ interface FrameClock {
   nextChange(now: number): number | null;
 }
 
+/** Whether an element a canvas holds for a script to draw is shown nowhere:
+ *  no script has drawn it, or the `drawable` element it is in. */
+function undrawnContent(el: Element): boolean {
+  for (let at: Element | null = el; at; at = flatParentOf(at)) {
+    if (at.name === 'canvas') return isDrawableCanvas(at);
+    if (at.attribs.drawable !== undefined && DRAWN_ELEMENT in at) return false;
+  }
+  return false;
+}
+
 /** Whether a box is in what a canvas holds for a script to draw. */
 function inCanvasContent(box: Box): boolean {
   for (let at: Box | null = box; at; at = at.parent) {
@@ -2886,20 +2909,27 @@ export class HtmlViewNode extends Node {
 
     this._resources.takesPreload = (url, request) =>
       this._props().takesPreload?.({ ...request, url }) ?? true;
-    this._images = new ImageSources({
-      request: (url, element) => {
-        const key = this._toAsk(element, url);
-        if (key === null) return;
-        this._resources.request(
-          { url: key, kind: 'image', element },
-          false,
-          this._waited.has(element) && 'lazily',
-        );
+    this._images = new ImageSources(
+      {
+        request: (url, element) => {
+          const key = this._toAsk(element, url);
+          if (key === null) return;
+          this._resources.request(
+            { url: key, kind: 'image', element },
+            false,
+            this._waited.has(element) && 'lazily',
+          );
+        },
+        waits: (element, url) => this._waits(element, url),
+        state: (url) => this._resources.state(url),
+        sized: (url) => this._resources.imageSize(url) !== null,
       },
-      waits: (element, url) => this._waits(element, url),
-      state: (url) => this._resources.state(url),
-      sized: (url) => this._resources.imageSize(url) !== null,
-    });
+      () =>
+        this._sourceEnv(
+          this._laidOutWidth > 0 ? this._laidOutWidth : this._width,
+          this._viewportHeight(),
+        ),
+    );
     this._webFonts = new WebFonts(
       app,
       ask,
@@ -7809,9 +7839,36 @@ export class HtmlViewNode extends Node {
    *  -003 and -004). */
   private get _width(): number {
     const width = this.abs.width;
-    if (width) return width;
+    if (width) return Math.max(1, width + this._frameMoved('width'));
     const frame = this.parent ? this._frameWidthAbove(this.parent) : 0;
     return frame > 0 ? frame : 1;
+  }
+
+  /** The frame's viewport, in the document's CSS pixels, as a page last read
+   *  it (`frameSized`). */
+  private _frameNow: { width: number; height: number } | null = null;
+
+  /**
+   * The size of the frame the document is in as a page's script has it now,
+   * which it is mounted at only once the host has rendered: a page that sizes
+   * a frame and measures what is in it, in one task, reads it laid out at the
+   * new size, as a browser lays it out for the read.
+   */
+  frameSized(size: { width: number; height: number }): void {
+    this._frameNow = size;
+  }
+
+  /** How much wider or taller, in device pixels, the frame is now than the
+   *  box it is mounted in was laid out: 0 once core has laid that out. */
+  private _frameMoved(side: 'width' | 'height'): number {
+    if (!this._frameNow) return 0;
+    for (let at = this.parent; at; at = at.parent) {
+      if (!FRAME_VIEWPORTS.has(at)) continue;
+      const moved = this._frameNow[side] * this._scale - at.abs[side];
+      // a rounding of the mount's is no move
+      return Math.abs(moved) > this._scale ? moved : 0;
+    }
+    return 0;
   }
 
   /** The width of the frame the element is mounted in, as its mount is
@@ -7858,7 +7915,7 @@ export class HtmlViewNode extends Node {
       const scroller = node as { isScroller?: () => boolean };
       if (!scroller.isScroller?.() && !FRAME_VIEWPORTS.has(node)) continue;
       const height = node.contentBox().height;
-      if (height > 0) return height;
+      if (height > 0) return Math.max(1, height + this._frameMoved('height'));
       // a frame's, before core has laid its pane out: the height the frame
       // is, which its box is written at. Taken from the window instead, a
       // frame's document that reads its viewport's height — the root of a
@@ -10993,6 +11050,15 @@ export class HtmlViewNode extends Node {
             width: r.width / s,
             height: r.height / s,
             fontSize: r.fontSize / s,
+            ...(r.corner && {
+              corner: {
+                ...r.corner,
+                side: r.corner.side / s,
+                bottom: r.corner.bottom / s,
+                width: r.corner.width / s,
+                height: r.corner.height / s,
+              },
+            }),
             ...(r.inset && {
               inset: {
                 top: r.inset.top / s,
@@ -15694,6 +15760,9 @@ export class HtmlViewNode extends Node {
       // and one no rule styles has the style it would be made with all
       // the same, its element's inherited, as a browser answers for it
       const made = own ?? inherit(style, cascade.initial);
+      // an item of a flex or grid box is block-level with no rule to say so
+      // (CSS Display 3, 2.7), which `_computeStyle` makes of one with any
+      if (!own && holdsItems(style)) blockify(made, true);
       // whose `normal` computes to `none` (CSS Generated Content 3, 2)
       const read =
         made.content === 'normal'
@@ -15729,11 +15798,9 @@ export class HtmlViewNode extends Node {
     }
     if (pseudo === 'marker') return this._markerComputed(tree, element, style);
     // a text field's hint, what its rules make of it, a `::part()`'s among
-    // them, inheriting from the field (CSS Pseudo 4, 4.1)
-    if (
-      pseudo === 'placeholder' &&
-      (tagOf(element) === 'input' || tagOf(element) === 'textarea')
-    ) {
+    // them, inheriting from the field (CSS Pseudo 4, 4.1), and what its
+    // rules would make of any other element's, which has none
+    if (pseudo === 'placeholder') {
       const own = cascade.placeholderStyle(element, style);
       return cssomStyle(
         own ?? inherit(style, cascade.initial),
@@ -15741,15 +15808,13 @@ export class HtmlViewNode extends Node {
         null,
       );
     }
-    // a file input's button, which the widget is handed, and of anything
-    // else with none the element's own, as before
-    const button =
-      pseudo === 'file-selector-button' &&
-      tagOf(element) === 'input' &&
-      inputType(element) === 'file';
-    if (button) {
+    // a file input's button, which the widget is handed, or what the rules
+    // would make of any other element's; where there is neither, the
+    // element's own, as before
+    if (pseudo === 'file-selector-button') {
       const own = cascade.partStyle(element, style, pseudo);
-      return cssomStyle(own ?? style, this._scale, null);
+      const file = tagOf(element) === 'input' && inputType(element) === 'file';
+      if (own || file) return cssomStyle(own ?? style, this._scale, null);
     }
     // a customizable select's picker (CSS UI 4), of a select drawn as a
     // drop-down, as Chrome answers it: what its rules make of it,
@@ -15874,7 +15939,13 @@ export class HtmlViewNode extends Node {
     // its computed values, which Typed OM reifies: no box, so its insets,
     // sizes and margins read as they compute, a percentage as one, and an
     // `anchor()` as the length its placed style came to
-    if (computed) return cssomStyle(read, this._scale, null, true);
+    if (computed) {
+      return computedOver(
+        cssomStyle(read, this._scale, null, true),
+        read,
+        this._scale,
+      );
+    }
     const used = this._usedBox(box, own);
     if (read !== own || inCollapsingTable(box)) edgesAsRead(used, read);
     return cssomStyle(read, this._scale, used, isItem(box));
@@ -16380,7 +16451,8 @@ export class HtmlViewNode extends Node {
       width === asLaid[i] ? reading[i] : width,
     ) as UsedBox['border'];
     // a margin written as a length reads as written, whatever an
-    // over-constrained line made of it
+    // over-constrained line made of it, but for one its box trims away
+    // (`margin-trim`), whose used value is none
     const written = [
       style.marginTop,
       style.marginRight,
@@ -16388,7 +16460,9 @@ export class HtmlViewNode extends Node {
       style.marginLeft,
     ];
     written.forEach((len, i) => {
-      if (typeof len === 'number') used.margin[i] = len;
+      if (typeof len === 'number' && !(len && marginTrimmed(box, i))) {
+        used.margin[i] = len;
+      }
     });
     return used;
   }
@@ -17848,6 +17922,9 @@ export class HtmlViewNode extends Node {
     this._followLifted();
     const tree = this._tree;
     if (!tree) return null;
+    const s = this._scale;
+    const corner = this._cornerAt(x / s, y / s);
+    if (corner) return cornerCursor(corner.how);
     const hit = { text: false };
     const at = selectionHit({ x: x - this.abs.x, y: y - this.abs.y });
     const el = deepestAt(
@@ -29536,6 +29613,105 @@ export class HtmlViewNode extends Node {
     return box ? (box.el ?? GENERATED_FROM.get(box) ?? null) : null;
   }
 
+  /** The box whose corner is being dragged, where the pointer was last, and
+   *  the size that comes to, in CSS pixels of its border box. */
+  private _resizing: {
+    el: Element;
+    how: Resizes;
+    at: { x: number; y: number };
+    width: number;
+    height: number;
+  } | null = null;
+
+  /** The box whose corner is under a logical window point (`resize`, CSS UI
+   *  4, 4.1), of the innermost that has one there. */
+  private _cornerAt(
+    x: number,
+    y: number,
+  ): { el: Element; box: Box; how: Resizes } | null {
+    const tree = this._tree;
+    if (!tree) return null;
+    for (let el = this._drawnAt(x, y); el; el = flatParentOf(el)) {
+      const style = this._styleOf(el);
+      if (!style?.passive.resize) continue;
+      const box = this._ownBoxOf(tree, el);
+      const how = box && resizesOf(box, style);
+      if (!how || (!how.x && !how.y) || quarterTurnsOf(box)) continue;
+      const at = this._intoBox(box, x, y);
+      const corner = cornerOf(box, how.left, this._scale);
+      if (
+        at &&
+        at.x >= corner.x &&
+        at.y >= corner.y &&
+        at.x <= corner.x + corner.width &&
+        at.y <= corner.y + corner.height
+      ) {
+        return { el, box, how };
+      }
+    }
+    return null;
+  }
+
+  /** A press at a logical window point, where it is on a box's corner: the
+   *  drag of it begins, and the press is nobody else's (`<Html>`'s
+   *  `onMouseDownCapture`). */
+  resizeAt(x: number, y: number): boolean {
+    this._resizing = null;
+    const found = this._cornerAt(x, y);
+    if (!found) return false;
+    const unit = this._scale * found.box.style.effectiveZoom;
+    this._resizing = {
+      el: found.el,
+      how: found.how,
+      at: { x, y },
+      width: found.box.width / unit,
+      height: found.box.height / unit,
+    };
+    return true;
+  }
+
+  /** The pointer dragged a box's corner to a logical window point: its size
+   *  follows, by how far that is in the box's own coordinates, and is
+   *  written to its `style` as every engine writes it. */
+  resizeTo(x: number, y: number): void {
+    const drag = this._resizing;
+    const tree = this._tree;
+    const box = drag && tree && this._ownBoxOf(tree, drag.el);
+    if (!drag || !box) return;
+    const from = this._intoBox(box, drag.at.x, drag.at.y);
+    const to = this._intoBox(box, x, y);
+    if (!from || !to) return;
+    const unit = this._scale * box.style.effectiveZoom;
+    const { how } = drag;
+    drag.at = { x, y };
+    drag.width += (how.left ? from.x - to.x : to.x - from.x) / unit;
+    drag.height += (to.y - from.y) / unit;
+    const own = box.style.boxSizing === 'border-box';
+    const oldValue = attr(drag.el, 'style') ?? null;
+    let style = oldValue ?? '';
+    const set = (name: string, size: number, edges: number): void => {
+      const said = Math.max(0, size - (own ? 0 : edges / unit));
+      style = withDeclaration(style, name, `${Number(said.toFixed(3))}px`);
+    };
+    if (how.x) set('width', drag.width, box.setExtraX);
+    if (how.y) set('height', drag.height, box.setExtraY);
+    if (style === oldValue) return;
+    drag.el.attribs.style = style;
+    this.touchDocument([
+      {
+        type: 'attributes',
+        target: drag.el,
+        attributeName: 'style',
+        oldValue,
+      },
+    ]);
+  }
+
+  /** The corner let go of. */
+  resizeEnds(): void {
+    this._resizing = null;
+  }
+
   /** Whether a bar's thumb is being dragged: the release that ends it is
    *  the bar's too. */
   get draggingScrollBar(): boolean {
@@ -31628,6 +31804,13 @@ export class HtmlViewNode extends Node {
     const key = this._picturesKey();
     const draws = `${this.geometryKey()} ${this._pictureClaims}`;
     const came = this._pictureArrivals + this._resources.ownArrivals;
+    // what a filter was run over is not what its element draws any more,
+    // but for a move that is its own pixels' arrival
+    const under = `${draws} ${came - this._pictureFiltersLanded}`;
+    if (under !== this._picturesFilteredOf) {
+      this._picturesFilteredOf = under;
+      this._pictureFilters?.staleAll();
+    }
     // an image that came changes the document too, and settles
     this._picturesChanged =
       draws !== this._picturesDrawn && came === this._picturesCame;
@@ -31696,6 +31879,9 @@ export class HtmlViewNode extends Node {
    *  canvas has content to draw. */
   canvasPictures(): {
     reading: boolean;
+    /** Whether what is on its way is pixels, a round trip off, and not an
+     *  image that may be as long as a network is. */
+    pixels: boolean;
     waiting: boolean;
     moved: boolean;
     first: boolean;
@@ -31709,11 +31895,10 @@ export class HtmlViewNode extends Node {
           canvas.children.some((box) => CANVAS_AREAS.has(box)),
         ));
     if (!some) return null;
+    const pixels = this._canvasReads.size > 0 || !!this._pictureFilters?.busy;
     return {
-      reading:
-        this._canvasReads.size > 0 ||
-        !!this._pictureFilters?.busy ||
-        this._pictureImagesDue(),
+      reading: pixels || this._pictureImagesDue(),
+      pixels,
       waiting: this._elementPicturesNew.size > 0,
       first: this._elementsDrawable.some(
         (el) => !this._elementPictures.has(el),
@@ -31761,6 +31946,10 @@ export class HtmlViewNode extends Node {
   /** The filters of these pictures, where they are run over pixels read
    *  back: apart from the window's, whose reads are of other paints. */
   private _pictureFilters: FilterStore | null = null;
+  /** How many times its pixels came, and what the document drew when what
+   *  it keeps was last made stale. */
+  private _pictureFiltersLanded = 0;
+  private _picturesFilteredOf = '';
   /** Whether a picture was given up while a filter's pixels were on their
    *  way. The store tells of pixels only where they are other than it had,
    *  so the end of the read is looked for rather than heard. */
@@ -31962,7 +32151,10 @@ export class HtmlViewNode extends Node {
       highlights: this._litRanges(true),
       filters: (this._pictureFilters ??= new FilterStore(
         this.app,
-        () => this._picturesMoved(),
+        () => {
+          this._pictureFiltersLanded += 1;
+          this._picturesMoved();
+        },
         undefined,
         undefined,
         animationClock,
@@ -34253,6 +34445,7 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.accent !== q.accent ||
       p.caret !== q.caret ||
       p.cursor !== q.cursor ||
+      JSON.stringify(p.corner) !== JSON.stringify(q.corner) ||
       p.passedOver !== q.passedOver ||
       p.textAlign !== q.textAlign ||
       p.direction !== q.direction ||
@@ -35722,6 +35915,7 @@ function deepestAt(
       return;
     }
     if (inert(el)) return;
+    if (inCanvas && undrawnContent(el)) return;
     // a table's rows, row groups and columns are no target of their own: a
     // point in a row is its cell's, and one between cells the table's, as
     // every browser finds it
@@ -35788,6 +35982,16 @@ function deepestAt(
     stack: readonly number[],
     clipped: readonly Box[],
   ): void => {
+    if (CANVAS_AREAS.has(child)) {
+      const was = inCanvas;
+      inCanvas = true;
+      try {
+        enterLive(child, context, stack, clipped);
+      } finally {
+        inCanvas = was;
+      }
+      return;
+    }
     if (skip?.has(child)) {
       // nothing of a captured element is under the point, but for its own
       // transition's tree where it is a scope (CSS View Transitions 2, 4),
@@ -35813,6 +36017,9 @@ function deepestAt(
     }
     enterLive(child, context, stack, clipped);
   };
+  /** Whether the walk is in what a canvas holds for a script to draw, of
+   *  which only what one has drawn is taken (`undrawnContent`). */
+  let inCanvas = false;
   /** How many captured boxes the walk is inside, which nothing in is
    *  taken (`skip`). */
   let dead = 0;

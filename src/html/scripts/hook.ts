@@ -380,6 +380,7 @@ async function answer(
         referrer: request.referrer,
         referrerPolicy: request.referrerPolicy,
         destination: request.destination,
+        ...(request.nextHop && { allowed: request.nextHop }),
       },
     );
     if (answered !== undefined) return answered;
@@ -984,6 +985,10 @@ export function useScripts(
       live = false;
     };
   }, [enabled, engine]);
+
+  // the view is in: what a script asked of the document before there was one
+  // is asked of it now, whether or not a host ever paints it
+  useEffect(() => runner.current?.host.imagesDrawn());
 
   // the document's scripts stop when the page goes, and a frame's view
   // hands its document's back

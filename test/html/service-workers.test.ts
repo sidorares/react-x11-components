@@ -2988,3 +2988,134 @@ test("a media element's request is its worker's, its Range kept as the request i
   assert.equal(await page.text('out'), 'no-cors,audio,bytes=0-,bytes=0-,,');
   assert.ok(!site.asked.includes('/sound.wav'), 'the network never heard');
 });
+
+/** A page its worker controls, which runs `body` and writes what it answers. */
+const controlled = (body: string): string => `<!doctype html><p id="out"></p>
+<script>
+  navigator.serviceWorker.register('/sw.js');
+  navigator.serviceWorker.ready.then(function () {
+    if (navigator.serviceWorker.controller) return;
+    return new Promise(function (go) { navigator.serviceWorker.oncontrollerchange = go; });
+  }).then(async function () { ${body} }).then(function (said) {
+    document.getElementById('out').textContent = said;
+  }, function (e) { document.getElementById('out').textContent = 'threw ' + e; });
+</script>`;
+
+/** A worker that answers `/go` with a redirect it makes, `/raw` with one whose
+ *  address is relative, and tells what it heard at `/heard`. */
+const REDIRECTS = `
+  var heard = [];
+  oninstall = function () { skipWaiting(); };
+  onactivate = function (e) { e.waitUntil(clients.claim()); };
+  onfetch = function (e) {
+    var url = new URL(e.request.url);
+    if (url.pathname === '/heard') {
+      e.respondWith(new Response(heard.join(' '))); heard = []; return;
+    }
+    heard.push(url.pathname + (e.resultingClientId ? ':' + e.resultingClientId : ''));
+    if (url.pathname === '/go') e.respondWith(Response.redirect(url.searchParams.get('to')));
+    if (url.pathname === '/raw') {
+      e.respondWith(new Response('', { status: 302, headers: { location: 'there.txt' } }));
+    }
+    if (url.pathname === '/made.txt') e.respondWith(new Response('made'));
+  };`;
+
+test('a request follows a redirect its worker answers with, which the worker hears again, as its redirect mode has it', async (t) => {
+  // Fetch 4.3 and 4.4 (WPT's redirected-response)
+  const site = await serve(
+    {
+      '/': controlled(`
+        var out = [];
+        var ask = async function (url, mode) {
+          try {
+            var r = await fetch(url, { redirect: mode });
+            out.push([r.type, r.redirected, new URL(r.url || location.href).pathname, (await r.text()).slice(0, 8)].join(','));
+          } catch (e) { out.push(e.name); }
+          out.push('[' + (await (await fetch('/heard')).text()) + ']');
+        };
+        await ask('/go?to=/there.txt', 'follow');
+        await ask('/go?to=/made.txt', 'follow');
+        await ask('/go?to=/there.txt', 'error');
+        await ask('/go?to=/there.txt', 'manual');
+        await ask('/raw', 'follow');
+        await ask('/go?to=/go%3Fto=/gone%3Fx', 'follow');
+        return out.join(' ');`),
+      '/sw.js': REDIRECTS,
+      '/there.txt': ['text/plain', 'there'],
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  t.after(() => keeper.dispose());
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/'), network, keeper, {}, false);
+  assert.equal(
+    await page.text('out'),
+    'basic,true,/there.txt,there [/go /there.txt] ' +
+      'basic,true,/made.txt,made [/go /made.txt] ' +
+      'TypeError [/go] opaqueredirect,false,/go, [/go] TypeError [/raw] ' +
+      'basic,true,/gone,no such  [/go /go /gone]',
+  );
+});
+
+test("a worker's script and an image come by the redirect the page's worker answers them with, and one to another origin starts no worker", async (t) => {
+  // WPT's worker-interception-redirect
+  const site = await serve(
+    {
+      '/': controlled(`
+        var out = [];
+        var start = function (url) {
+          return new Promise(function (go) {
+            var w = new Worker(url);
+            w.onmessage = function (e) { go(e.data); };
+            w.onerror = function (e) { e.preventDefault(); go('error'); };
+          });
+        };
+        out.push(await start('/go?to=/dir/work.js'));
+        out.push(await start('/go?to=' + encodeURIComponent('http://127.0.0.1:' + location.port + '/dir/work.js')));
+        out.push(await new Promise(function (go) {
+          var i = new Image();
+          i.onload = function () { go(i.naturalWidth); };
+          i.onerror = function () { go('broken'); };
+          i.src = '/go?to=/dot.svg';
+        }));
+        return out.join(' ');`),
+      '/sw.js': REDIRECTS,
+      '/dir/work.js': 'postMessage(location.pathname);',
+      '/dot.svg': [
+        'image/svg+xml',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="7" height="7"/>',
+      ],
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  t.after(() => keeper.dispose());
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/'), network, keeper, {}, false);
+  assert.equal(await page.text('out'), '/dir/work.js error 7');
+});
+
+test("a frame's document is the one client its workers were told it makes, across the redirects of its way", async (t) => {
+  // WPT's navigation-redirect: each hop was told another, and what landed
+  // out of scope was none of them
+  const site = await serve(
+    {
+      '/': controlled(`
+        await new Promise(function (go) {
+          var f = document.createElement('iframe');
+          f.onload = go; f.src = '/go?to=/made.txt'; document.body.append(f);
+        });
+        var ids = (await (await fetch('/heard')).text()).split(' ').filter(function (s) { return s.includes(':'); });
+        return ids.map(function (s) { return s.split(':')[0]; }).join() + ' ' +
+          (new Set(ids.map(function (s) { return s.split(':')[1]; })).size);`),
+      '/sw.js': REDIRECTS,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  t.after(() => keeper.dispose());
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/'), network, keeper, {}, false);
+  assert.equal(await page.text('out'), '/go,/made.txt 1');
+});

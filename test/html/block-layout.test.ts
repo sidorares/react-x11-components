@@ -108,6 +108,35 @@ test('margins of both signs collapse to the largest and the most negative of all
   assert.strictEqual(boxOf(view(node), 'a').y, 11);
 });
 
+test("a margin margin-trim takes away reads as none, a descendant's that reaches the edge among them", async () => {
+  // a trimmed margin's used value is zero (CSS Box 4, 3.3), which a page
+  // read as it was written (WPT's css-box/margin-trim)
+  const { node } = await render(
+    '<style>.t{margin-trim:block;display:flow-root} i,b{display:block;' +
+      'margin:10px 0} b{height:20px}</style>' +
+      '<div class="t"><b id="a"></b><b id="b"></b><i id="c"><b id="d"></b></i>' +
+      '<b id="e" style="height:0"></b></div>' +
+      '<div class="t"><i id="f" style="border:1px solid"><b id="g"></b></i>' +
+      '</div>' +
+      '<div class="t"><i id="h" style="min-height:60px"><b id="i"></b></i></div>' +
+      '<div class="t"><b id="j" style="float:left"></b></div>',
+  );
+  const el = view(node);
+  const read = (id: string) => {
+    const style = el.computedStyle(findById(el.document, id)!)!;
+    return `${style['margin-top']} ${style['margin-bottom']}`;
+  };
+  assert.strictEqual(read('a'), '0px 10px', 'the first');
+  assert.strictEqual(read('b'), '10px 10px', 'one between');
+  assert.strictEqual(read('c'), '10px 0px', 'the last with a height');
+  assert.strictEqual(read('d'), '10px 0px', 'and the last in it');
+  assert.strictEqual(read('f'), '0px 0px');
+  assert.strictEqual(read('g'), '10px 10px', 'behind a border');
+  assert.strictEqual(read('h'), '0px 0px');
+  assert.strictEqual(read('i'), '0px 10px', 'above a least height');
+  assert.strictEqual(read('j'), '10px 10px', 'a float');
+});
+
 test("margin-trim trims what adjoins a block container's trimmed edges, and nothing else", async () => {
   // CSS Box 4, 3.3: the first child's top margin and those collapsed into
   // it, the empty blocks before it, the last one's bottom margin and the
@@ -1337,4 +1366,15 @@ test("a quirks document's flex or grid body fills the root element, and one an a
     (await body('height:calc-size(auto, size)')) < 100,
     'a calc-size()',
   );
+});
+
+test('align-content takes a last baseline, which puts the content at the end', async () => {
+  // CSS Box Alignment 3, 4.2 and 5.1.1, as Firefox and Safari have it: it
+  // was refused, as Chromium refuses it (WPT's align-content-block-002)
+  const { node } = await render(
+    '<style>body{margin:0} b{display:block;height:20px}</style>' +
+      '<div style="height:100px;align-content:last baseline"><b id="a"></b></div>',
+    200,
+  );
+  assert.equal(boxOf(view(node), 'a').y, 80);
 });

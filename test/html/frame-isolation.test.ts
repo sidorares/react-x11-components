@@ -3230,3 +3230,323 @@ test("a document's locks and broadcast channels are kept by its storage key, so 
   assert.ok(names(again).includes('kept'), 'first-party, the same lock');
   assert.ok(!names(back).includes('kept'), 'third-party, another');
 });
+
+test("a frame's own policy holds the javascript: URLs and the string timers a page hands its window", async () => {
+  // CSP 3, 4.2.4 and HTML 8.6, of a frame's document the page's realm runs
+  // (WPT's to-javascript-parent-initiated-child-csp and
+  // eval-scripts-setTimeout-setInterval-cross-realm)
+  const policy = (text: string): Answer => ({
+    body: '<p>held',
+    headers: [['content-security-policy', text]],
+  });
+  const page = await scene(
+    `<iframe id="none" src="${APP}none"></iframe>
+     <iframe id="inline" src="${APP}inline"></iframe>` +
+      script(`
+        const win = (id) => document.getElementById(id).contentWindow;
+        const told = [];
+        addEventListener('message', (e) => told.push(e.data));
+        addEventListener('securitypolicyviolation', () => told.push('page'));
+        addEventListener('load', () => {
+          win('none').addEventListener('securitypolicyviolation', (e) =>
+            told.push(e.violatedDirective + ' ' + e.blockedURI));
+          for (const id of ['none', 'inline']) {
+            win(id).location.href = 'javascript:parent.postMessage("ran ' + id + '", "*")';
+          }
+          console.log('TIMERS ' + [
+            win('inline').setTimeout('void 0', 0),
+            win('inline').setInterval('void 0', 0),
+            setTimeout('void 0', 0) > 0,
+            win('inline').setTimeout.call(window, 'void 0', 0) > 0,
+            win('inline').setTimeout(() => {}, 0) > 0,
+          ]);
+          setTimeout(() => console.log('TOLD ' + told.sort()), 300);
+        });`),
+    {
+      [`${APP}none`]: policy("script-src 'none'"),
+      [`${APP}inline`]: policy("script-src 'unsafe-inline'"),
+    },
+  );
+  assert.equal(await until(page, 'TIMERS'), '0,0,true,true,true');
+  assert.equal(await until(page, 'TOLD'), 'ran inline,script-src-elem inline');
+});
+
+test("a frame is referred from the document whose code set its location, the page's as much as its own", async () => {
+  // HTML 7.2.4, "Location-object navigate": the incumbent's (WPT's
+  // context-for-location)
+  const page = await scene(
+    `<iframe id="sent" src="${APP}sent"></iframe><iframe src="${APP}goes"></iframe>` +
+      script(`addEventListener('load', () => {
+        document.getElementById('sent').contentWindow.location = '${APP}by-page';
+      });`),
+    {
+      [`${APP}sent`]: script('var a;'),
+      [`${APP}goes`]: script(
+        `onload = () => { location = '${APP}by-itself'; };`,
+      ),
+    },
+    {},
+    `${APP}page`,
+  );
+  const from = (path: string): string | null | undefined =>
+    page.asked.find((r) => r.url === APP + path)?.referrer;
+  for (let i = 0; !(from('by-page') && from('by-itself')) && i < 400; i += 1) {
+    await settle(10);
+  }
+  assert.equal(from('by-page'), `${APP}page`);
+  assert.equal(from('by-itself'), `${APP}goes`);
+});
+
+test('a frame whose own function sets its location is referred from itself, though its page called it', async () => {
+  const page = await scene(
+    `<iframe id="f" src="${APP}goes"></iframe>` +
+      script(`addEventListener('load', () => {
+        document.getElementById('f').contentWindow.go();
+      });`),
+    { [`${APP}goes`]: script(`function go() { location = '${APP}next'; }`) },
+    {},
+    `${APP}page`,
+  );
+  const next = () => page.asked.find((r) => r.url === `${APP}next`);
+  for (let i = 0; !next() && i < 400; i += 1) await settle(10);
+  assert.equal(next()?.referrer, `${APP}goes`);
+});
+
+/** Waits, up to ten seconds, until a page logged `count` lines. */
+async function logged(page: Scene, count: number): Promise<string[]> {
+  for (let i = 0; page.logs.length < count && i < 1000; i += 1) {
+    await act(() => new Promise((go) => setTimeout(go, 10)));
+  }
+  return page.logs.map((l) => l.replace(/^log: /, ''));
+}
+
+const READS = `<!doctype html><script>
+  onmessage = function (e) {
+    var url = e.data.url;
+    if (e.data.revoke) { URL.revokeObjectURL(url); return parent.postMessage('revoked', '*'); }
+    fetch(url).then(function (r) { return r.text(); }).then(
+      function (t) { top.postMessage(location.host + ' read ' + t, '*'); },
+      function () { top.postMessage(location.host + ' refused', '*'); });
+  };
+</script>`;
+
+test("a blob URL is read and revoked by the frames of its storage key, and not by its own site's frame inside another's", async () => {
+  // File API 8.3 and 8.4 (WPT's BlobURL/cross-partition,
+  // url/cross-global-revoke and storage-access-beyond-cookies'
+  // thirdPartyBlobStorage)
+  const page = await scene(
+    `<iframe src="${APP}reads"></iframe><iframe src="${OTHER}around"></iframe>
+     <script>
+       var url = URL.createObjectURL(new Blob(['kept']));
+       onmessage = function (e) {
+         console.log(e.data);
+         if (e.data === 'app.test read kept') frames[1][0].postMessage({ url: url }, '*');
+         else if (e.data === 'app.test refused') frames[0].postMessage({ url: url, revoke: true }, '*');
+         else fetch(url).then(function () { console.log('still'); }, function () { console.log('gone'); });
+       };
+       onload = function () { frames[0].postMessage({ url: url }, '*'); };
+     </script>`,
+    {
+      [`${APP}reads`]: READS,
+      [`${OTHER}around`]: `<!doctype html><script>var a;</script><iframe src="${APP}reads"></iframe>`,
+    },
+  );
+  assert.deepEqual(await logged(page, 4), [
+    'app.test read kept',
+    'app.test refused',
+    'revoked',
+    'gone',
+  ]);
+});
+
+test("a blob URL a worker made is its page's to read until the worker ends, and a worker revokes one of its page's", async () => {
+  // WPT's url/url-lifetime and url/cross-global-revoke
+  const page = await scene(
+    `<script>
+       var code = 'onmessage = function (e) { if (e.data) { URL.revokeObjectURL(e.data); postMessage("revoked"); }' +
+         ' else postMessage(URL.createObjectURL(new Blob(["made there"]))); }';
+       var w = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+       var mine = URL.createObjectURL(new Blob(['mine']));
+       var read = function (url) {
+         return fetch(url).then(function (r) { return r.text(); }).catch(function () { return 'gone'; });
+       };
+       var next = function (said) {
+         return new Promise(function (go) { w.onmessage = function (e) { go(e.data); }; w.postMessage(said); });
+       };
+       (async function () {
+         var url = await next('');
+         console.log(await read(url));
+         console.log(await read(mine), await next(mine), await read(mine));
+         w.terminate();
+         for (var i = 0, t = ''; t !== 'gone' && i < 200; i++) {
+           await new Promise(function (go) { setTimeout(go, 20); });
+           t = await read(url);
+         }
+         console.log(t);
+       })();
+     </script>`,
+  );
+  assert.deepEqual(await logged(page, 3), [
+    'made there',
+    'mine revoked gone',
+    'gone',
+  ]);
+});
+
+test('a bound postMessage a page adds as a listener in a frame posts as the page, and a function of the frame as the frame', async () => {
+  // Web IDL 3.11, the callback context (WPT's
+  // EventListener-incumbent-global-1 and -2)
+  const page = await scene(
+    `<iframe src="https://b.app.test/f"></iframe>
+     <script>
+       document.domain = 'app.test';
+       onload = function () {
+         var f = frames[0];
+         f.addEventListener('one', f.postMessage.bind(f, 'page bound', '*', undefined));
+         f.addEventListener('two', f.bound());
+         f.postMessage('go', '*');
+         f.says();
+       };
+       onmessage = function (e) { console.log(e.data); };
+     </script>`,
+    {
+      'https://b.app.test/f': `<!doctype html><script>
+        document.domain = 'app.test';
+        function bound() { return postMessage.bind(this, 'frame bound', '*', undefined); }
+        function says() { postMessage('called', '*'); }
+        onmessage = function (e) {
+          if (e.data === 'go') {
+            dispatchEvent(new Event('one'));
+            dispatchEvent(new Event('two'));
+          } else parent.postMessage([e.data, e.origin, e.source === parent].join(' '), '*');
+        };
+      </script>`,
+    },
+    {},
+    'https://a.app.test/',
+  );
+  assert.deepEqual((await logged(page, 3)).sort(), [
+    'called https://b.app.test false',
+    'frame bound https://a.app.test true',
+    'page bound https://a.app.test true',
+  ]);
+});
+
+test('a worker made of a blob URL that names nothing hears an error, and its constructor throws nothing', async () => {
+  // HTML 10.2.6.3: the script is fetched after the constructor returned
+  // (WPT's BlobURL/cross-partition-worker-creation)
+  const page = await scene(
+    `<script>
+       var url = URL.createObjectURL(new Blob(['postMessage("ran")']));
+       URL.revokeObjectURL(url);
+       var w = new Worker(url), s = new SharedWorker(url);
+       w.onerror = function (e) { console.log('worker', e.type); };
+       s.onerror = function (e) { console.log('shared', e.type); };
+     </script>`,
+  );
+  assert.deepEqual((await logged(page, 2)).sort(), [
+    'shared error',
+    'worker error',
+  ]);
+});
+
+test("a frame another site's document sends somewhere is asked for as that site's, and as the page's where the page sends it", async () => {
+  // Fetch 2.2.5: the `Origin` and `Sec-Fetch-Site` a server tells a forged
+  // form by (WPT's navigation-headers and same-site-cookies)
+  const posts = `<!doctype html><form method="post" action="${APP}post"></form>
+    <script>onload = function () { document.forms[0].submit(); };</script>`;
+  const page = await scene(
+    `<iframe src="${OTHER}posts"></iframe><iframe src="${APP}goes"></iframe>
+     <iframe sandbox="allow-scripts allow-forms" src="${APP}sandboxed"></iframe>
+     <iframe src="${OTHER}holds"></iframe>`,
+    {
+      [`${OTHER}posts`]: posts,
+      [`${APP}goes`]: `<!doctype html><script>onload = function () { location.href = '${APP}gone'; };</script>`,
+      [`${APP}sandboxed`]: posts.replace('post"></form>', 'opaque"></form>'),
+      [`${OTHER}holds`]: `<!doctype html><script>var a;</script><iframe src="${APP}held"></iframe>`,
+      [`${APP}held`]: `<!doctype html><script>onload = function () { location.href = '${APP}within'; };</script>`,
+    },
+  );
+  const told = (path: string): unknown[] | null => {
+    const request = page.asked.find((r) => r.url === APP + path);
+    return request
+      ? [
+          new URL(request.client ?? APP).origin,
+          !!request.opaqueOrigin,
+          request.sameSiteCookies ?? '',
+        ]
+      : null;
+  };
+  const paths = ['post', 'gone', 'opaque', 'held', 'within'];
+  for (let i = 0; !paths.every(told) && i < 1000; i += 1) {
+    await act(() => new Promise((go) => setTimeout(go, 10)));
+  }
+  assert.deepEqual(Object.fromEntries(paths.map((p) => [p, told(p)])), {
+    post: ['https://other.test', false, ''],
+    gone: ['https://app.test', false, ''],
+    opaque: ['https://app.test', true, ''],
+    held: ['https://other.test', false, 'none'],
+    within: ['https://app.test', false, 'none'],
+  });
+});
+
+test("the network sends another site's document in a frame none of the page's SameSite cookies, and says whose the request is", async () => {
+  const cookies = new CookieJar();
+  for (const [name, more] of [
+    ['strict', 'SameSite=Strict'],
+    ['lax', 'SameSite=Lax'],
+    ['none', 'SameSite=None'],
+  ]) {
+    cookies.store(APP, [`${name}=1; Secure; ${more}`], {
+      http: true,
+      sameSite: true,
+    });
+  }
+  const sent: Record<string, string>[] = [];
+  const network = new HtmlNetwork({
+    cookies,
+    fetch: async (_url, init) => {
+      sent.push(Object.fromEntries(new Headers(init.headers)));
+      return new Response('');
+    },
+  });
+  for (const client of [APP, OTHER]) {
+    await network.request(
+      {
+        url: `${APP}post`,
+        method: 'POST',
+        headers: [],
+        body: '',
+        credentials: 'include',
+        mode: 'navigate',
+        destination: 'iframe',
+        client,
+      },
+      APP,
+      new AbortController().signal,
+    );
+  }
+  assert.deepEqual(
+    sent.map((h) => [h.origin, h['sec-fetch-site'], h.cookie]),
+    [
+      ['https://app.test', 'same-origin', 'strict=1; lax=1; none=1'],
+      ['https://other.test', 'cross-site', 'none=1'],
+    ],
+  );
+});
+
+test("a form in an about:blank frame a script was written into is the page's own to the server", async () => {
+  const page = await scene(
+    `<iframe id="f"></iframe>` +
+      script(`addEventListener('load', () => {
+        const doc = document.getElementById('f').contentDocument;
+        doc.write('<form method="post" action="${APP}written"></form><script>var a; onload = () => document.forms[0].submit();<' + '/script>');
+        doc.close();
+      });`),
+  );
+  const sent = () => page.asked.find((r) => r.url === `${APP}written`);
+  for (let i = 0; !sent() && i < 400; i += 1) await settle(10);
+  assert.equal(sent()?.method, 'POST');
+  assert.equal(!!sent()?.opaqueOrigin, false);
+  assert.equal(new URL(sent()?.client ?? APP).origin, 'https://app.test');
+});

@@ -56,7 +56,13 @@ import type { ResourceKind } from '../network.js';
 import type { ResourceResult } from '../resources.js';
 import type { CorsMode } from '../url.js';
 import { joinBytes, wholeBytes } from './host.js';
-import { corpBlocked, isRedirectStatus, redirectOf } from './fetch-hops.js';
+import {
+  corpBlocked,
+  corsAllows,
+  isRedirectStatus,
+  nextHop,
+  redirectOf,
+} from './fetch-hops.js';
 import { registrableSite } from './agent-cluster.js';
 import type { OpaqueCorp } from '../cache-storage.js';
 import { resourceEntry } from '../resource-timing.js';
@@ -149,6 +155,9 @@ export interface ResourceAsked {
   referrer?: string;
   /** The policy its referrer is made under. */
   referrerPolicy?: string;
+  /** What each address a redirect names comes to under its document's
+   *  policies, null where they refuse it (`ResourceRequest.nextHop`). */
+  allowed?: (url: string) => string | null;
 }
 
 /** A registry's side of a document or a worker that is one of its clients. */
@@ -458,6 +467,155 @@ export class ServiceClient {
         return response;
       });
   }
+  /**
+   * A request answered by the workers it goes through (Fetch 4.3 and 4.4): a
+   * redirect one answers with sends the request on, and where it goes is a
+   * worker's to hear again, until one answers it or lets it go to the
+   * network, which hears it at the address it had come to (`request`, by way
+   * of `urls`). A worker's own script (`own`) is the worker's whose scope
+   * holds each address, and the last of them controls the worker. `allowed`
+   * holds each address a redirect names to what the client's policies say.
+   */
+  async follow(
+    request: HtmlServiceWorkerRequest,
+    signal: AbortSignalLike,
+    own = false,
+    allowed: (url: string) => string | null = (url) => url,
+  ): Promise<{
+    response: FetchResponse | null;
+    request: HtmlServiceWorkerRequest;
+    urls: string[];
+  }> {
+    const urls: string[] = [];
+    const origin = (own ? this.creator : null)?.origin ?? this.origin;
+    let at = request;
+    for (;;) {
+      const response = this.controlled
+        ? await this.fetch(at, signal, own)
+        : null;
+      const mode = at.redirect ?? 'follow';
+      if (
+        !response ||
+        response.type === 'opaque' ||
+        response.type === 'opaqueredirect' ||
+        !isRedirectStatus(response.status)
+      ) {
+        return { response, request: at, urls };
+      }
+      const said = redirectOf(response.status, response.headers);
+      if (mode === 'follow' && said === null) {
+        return { response, request: at, urls };
+      }
+      void response.chunks?.[Symbol.asyncIterator]().return?.();
+      if (mode === 'error') throw new TypeError('Failed to fetch');
+      const policy = referrerPolicyOf(
+        headerIn(response.headers, 'referrer-policy') ?? '',
+      );
+      if (mode === 'manual') {
+        const redirect: FetchResponse = {
+          ...response,
+          type: 'opaqueredirect',
+          url: response.url || at.url,
+          location: said,
+          redirectStatus: response.status,
+          ...(policy && { redirectPolicy: policy }),
+          chunks: undefined,
+        };
+        return { response: redirect, request: at, urls };
+      }
+      // against the response's own address, which one a worker made has none
+      // of (Fetch 2.2.6, "location URL")
+      let location = said!;
+      if (!response.url) {
+        try {
+          location = new URL(location).href;
+        } catch {
+          throw new TypeError('Failed to fetch');
+        }
+      }
+      const tainted = urls.some((url) => originOf(url) !== origin);
+      const next = nextHop(
+        {
+          url: response.url || at.url,
+          method: at.method,
+          headers: at.headers,
+          body: at.body,
+          ...(at.bytes ? { bytes: at.bytes } : {}),
+          ...(at.streamedBody ? { streamedBody: true } : {}),
+        },
+        location,
+        response.status,
+        urls.length,
+        at.mode === 'cors' ? { origin, tainting: tainted } : null,
+      );
+      const url = allowed(next.url);
+      if (url === null) throw new TypeError('Failed to fetch');
+      if ((own || at.mode === 'same-origin') && originOf(url) !== origin) {
+        throw new TypeError('Failed to fetch');
+      }
+      urls.push(at.url);
+      const under = policy || at.referrerPolicy;
+      const { body: _body, bytes: _bytes, ...rest } = at;
+      at = {
+        ...rest,
+        ...next,
+        url,
+        ...(under ? { referrerPolicy: under } : {}),
+        ...(at.referrer
+          ? {
+              referrer:
+                determineReferrer(
+                  at.referrer,
+                  url,
+                  referrerPolicyOf(under) || 'strict-origin-when-cross-origin',
+                ) ?? '',
+            }
+          : {}),
+      };
+      // the worker of the last scope it was in controls a script that landed
+      // out of any, whose own request is the network's
+      if (own && !this._registry.controlledBy(this, url)) {
+        return { response: null, request: at, urls };
+      }
+    }
+  }
+
+  /** The network's answer to a subresource a worker's redirect sent on, which
+   *  is not the request `<Html>` would make of it: its own origin's, one it
+   *  may read by CORS, or one it draws and may not read. */
+  private async _redirected(
+    { request, urls }: { request: HtmlServiceWorkerRequest; urls: string[] },
+    signal: AbortSignalLike,
+  ): Promise<FetchResponse> {
+    const response = await this.seams.fetch(request, signal);
+    const url = response.url || request.url;
+    const crossed = [...urls, url].some((at) => originOf(at) !== this.origin);
+    if (!crossed) return { ...response, type: 'basic', redirected: true };
+    if (request.mode === 'cors') {
+      const { headers } = response;
+      if (!corsAllows(headers, request.credentials ?? '', this.origin)) {
+        void response.chunks?.[Symbol.asyncIterator]().return?.();
+        throw new TypeError('Failed to fetch');
+      }
+      return { ...response, type: 'cors', redirected: true };
+    }
+    const policy = headerIn(response.headers, 'cross-origin-resource-policy');
+    const credentialed = request.credentials === 'include';
+    if (
+      this.seams.corpRefuses?.(
+        { url, policy, credentialed },
+        request.destination,
+        urls[0],
+      )
+    ) {
+      void response.chunks?.[Symbol.asyncIterator]().return?.();
+      throw new TypeError('Failed to fetch: Cross-Origin-Resource-Policy.');
+    }
+    return response.status >= 200 && response.status <= 299
+      ? { ...response, type: 'opaque', redirected: true }
+      : { ...response, type: 'cors' };
+  }
+
   /** A subresource `<Html>` asked for, as it takes one back: undefined where
    *  the network is to answer, and null for nothing there. `cors` is the
    *  mode its element asks by CORS in, where it does. An image says what
@@ -480,8 +638,9 @@ export class ServiceClient {
       referrerPolicyOf(asked.referrerPolicy) ||
       'strict-origin-when-cross-origin';
     let response: FetchResponse | null;
+    let landed = url;
     try {
-      response = await this.fetch(
+      const went = await this.follow(
         {
           url,
           method: 'GET',
@@ -504,7 +663,14 @@ export class ServiceClient {
           ...(integrity ? { integrity } : {}),
         },
         controller.signal,
+        false,
+        asked.allowed,
       );
+      response = went.response;
+      landed = went.request.url;
+      if (!response && went.urls.length) {
+        response = await this._redirected(went, controller.signal);
+      }
     } catch {
       return null;
     }
@@ -526,7 +692,8 @@ export class ServiceClient {
     );
     const result = resourceResult(
       {
-        url: response.url || url,
+        // an opaque one's own address, which its document's policies ask
+        url: response.url || response.corp?.url || landed,
         status: response.status,
         type,
         charset,
@@ -616,6 +783,23 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       }
     }
     return client;
+  }
+
+  /** The worker whose scope holds where a redirect sent a client's own
+   *  script controls it from then on: whether there is one. */
+  controlledBy(client: ServiceClient, url: string): boolean {
+    const version = this._match(url, client.key)?.active;
+    if (version) client.controller = version;
+    return !!version;
+  }
+
+  /** A navigation that a worker heard of landed at `url`, whose document is
+   *  the client `id` it was told it would make. */
+  reserve(url: string, id: string): void {
+    for (const [at, kept] of this._reserved) {
+      if (kept === id) this._reserved.delete(at);
+    }
+    this._reserved.set(url.split('#')[0], id);
   }
 
   /** Service Workers 1, "Handle Service Worker Client Unload". */
@@ -1916,15 +2100,16 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     const version = registration?.active;
     if (!registration || !version) return null;
     // a prefetch makes no client, and says none (WICG/nav-speculation#346)
-    const resulting = request.prefetch ? '' : uuid();
-    if (resulting) this._reserved.set(request.url.split('#')[0], resulting);
+    const { resultingId, ...asked } = request;
+    const resulting = request.prefetch ? '' : (resultingId ?? uuid());
+    if (resulting) this.reserve(request.url, resulting);
     const answered = await this._dispatch(
       version,
       // a navigation follows its redirects itself, so its request's mode is
       // `manual` (HTML 7.4.5, "create navigation params by fetching"), and a
       // worker's `fetch(event.request)` answers one with an opaque redirect
       {
-        ...request,
+        ...asked,
         redirect: 'manual',
         headers: request.headers.some(([k]) => k.toLowerCase() === 'accept')
           ? request.headers

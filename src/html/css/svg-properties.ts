@@ -207,7 +207,7 @@ function lengthComputed(text: string, units: SvgUnits): string {
  *  nought (CSS Values 4, 10.12). */
 const clampedComputed = (text: string, units: SvgUnits): string => {
   const out = lengthComputed(text, units);
-  return /^-[\d.]+px$/.test(out) ? '0px' : out;
+  return out.replace(/^-[\d.]+(px|%)$/, '0$1');
 };
 
 /** One of a set of keywords, as written in lower case. */

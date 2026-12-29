@@ -2389,6 +2389,15 @@ whatever its parent's style came to, so everything under it is styled again
 (`sameContainer`, `_newContainers`). Anything new a query finds a container by
 joins `sameContainer`.
 
+**A frame's document is read at the size its frame has now, which its view is
+mounted at only a render later** (`DomHost._sizeFrame`, `frameSized`,
+`_frameMoved`). A page that sizes a frame and measures in it, in one task, is
+answered from the new size, as a browser lays the frame out for the read. The
+page around is flushed and measured only where its `geometryKey` moved, and
+its own frame first. **Anything new that lays a frame's document out for a read
+takes its width from `_width`**, never `abs.width`, which core moves after
+React has drawn.
+
 **A page's read of a style answers for an animation it sought around the
 element** (`_settleSoughtAround`). A seek, and a script's animation, is
 worked out at once for the element itself (`_styledNow`), and the frame it
@@ -3149,6 +3158,9 @@ that reaches its top through its bottom. A multicol container trims a
 spanner's margin at either edge (`layoutRows`). **Anything new that collapses
 margins at a container's content edge honours it there**, or a trimmed margin
 comes back by another route. Flex and grid containers do not trim yet.
+The flow drops the margins that hang at an edge and says nothing of whose they
+were, so what a page reads of one is worked out from the boxes
+(`marginTrimmed`), up through each box nothing parts it from the edge of.
 
 **A fieldset's `borderTop` is the room its legend takes** (`placeLegend`,
 `layout/fieldset.ts`, HTML 15.3.13): its own block-start border, or the
@@ -3737,6 +3749,14 @@ address and the policy its owner had as it made the worker
 a dedicated one's and a shared one's, went with the page's address as it
 was loaded and the default policy, whatever a `<meta>`, a header or
 `replaceState` said since.
+
+**A frame's navigation is asked for as the document that sent the frame there**
+(`_frameReferral`'s `asker`, Fetch 2.2.5): its `Origin`, its `Sec-Fetch-Site`
+and its `SameSite` cookies go by that document, another site's in the frame as
+much as the page around it, and are cross-site under any document of another
+site (`sameSiteCookies`). Asked for as the page, another site's form in a frame
+was the page's own to the page's server. So **anything new that sends a frame
+somewhere hands `navigateFrame` its `FrameSource`, with its `origin`**.
 
 **A URL's credentials go beside the request, never in its URL**
 (`PageRequest.userinfo`, which `XMLHttpRequest` hands over from what
@@ -4357,7 +4377,10 @@ its element that no key says joins `READS_AROUND`**, or a `:has()` that
 tests it is reached by less than it reads. **An attribute selector is a key of its own** (`v:`), asked of the
 value its attribute had and has by css-select itself (`Cascade._flips`),
 which made Primer's `[class*=…]` and its `:has(~ …)` no change of every
-class on github.com/features. **A key tested above its rule's subject
+class on github.com/features. The element it asks is HTML's, whose value of
+`type`, `rel` and some forty more goes with no regard to case, where a
+drawing's does not (`foldedAttribute`), so a change of case alone is always one.
+**A key tested above its rule's subject
 reaches, below the element it changes, only what the subject names**
 (`MutationRules.below`, `AttributeReach.below`, `addSubjects`): the stable
 part of the subject compound of each rule that tests it there
@@ -5685,7 +5708,10 @@ slack `placeBlock` has, which an `auto` margin takes first. A container that
 is asked wherever a height is decided after a box's layout — so **anything
 new that sets a block's height once it is laid out calls `centreButton`**,
 as the rule for buttons already says, or an aligned container keeps its
-content where its old height put it. `establishesBFC` asks every block, so
+content where its old height put it. One taller than the column it is in has
+its content put back at its start before the columns are filled
+(`unalignBroken`): a box a break cuts is not aligned, as in every engine.
+`establishesBFC` asks every block, so
 `contentAlignment` tests the text for `normal` before anything else.
 
 **A passive property that has a computed form keeps that form in its
@@ -6281,8 +6307,15 @@ specification is kept, which is Firefox's, and `docs/components/html.md` says
 where. Where WPT's tests have moved past the reference — a host that cannot
 hold a paragraph, a line feed where white space keeps one, a `<select>`'s
 contents, a `contenteditable=false` island, a document in design mode, whose
-root no climb goes past, a letter typed at a link's edge — the port is the
-browsers', and each place says it departs. Where the browsers differ for a
+root no climb goes past, a letter typed at a link's edge, the elements typed
+text goes back in, `formatBlock`'s names — the port is the
+browsers', and each place says it departs. What is typed over a selection is in
+its elements nested as they were (`nestedOverrides`, `NESTED_STATES`), so
+**anything new that sets state overrides from content hands them over
+innermost first**. A command that moves the caret after a deletion takes the
+overrides past the move itself, as `insertParagraph` does, since a changed
+selection drops them. And a deletion from a caret in a text leaves it in a text,
+which one wrapper of both commands sees to. Where the browsers differ for a
 user and not for a script, as at a link's edge, the command is told it was
 typed (`execCommand`'s third argument), and `editing/run`, which is a
 script's, keeps the specification's answer. One step of the reference threw (an end block taken for its own
@@ -6672,6 +6705,13 @@ anything new that dispatches a user's event of one of those kinds calls it.
 then, with the duration its own update gave it. And **`event` entries are
 no timeline's** (`eventBuffer`, for `buffered`, from 104 ms, 150 at most),
 where `first-input` is.
+A press of any button is held so, and one that brings up a menu is an
+interaction as the menu comes, since its pointerup may never
+(`menuInteraction`), which the pointerup shares where it does.
+A press let go of is told at the next rendering update (`pointersReleased`),
+never as its release comes: told there, its entry came ahead of the click the
+release makes. Nor are observers told on a timer, which loses to the next
+input: a page heard of a move after the press that followed it.
 
 **A script the parser met waits for the sheets before it, and `<Html>`
 knows which those are** (`scriptsUnblocked`, `_blocksScripts`): HTML's
@@ -6926,6 +6966,7 @@ insertion counter is up through both** (`markupInsertionHeld`), so
 neither the constructor nor a reaction writes into the input the parser
 is reading. And **what the constructor put somewhere is taken from there
 before the parser inserts it**, as an insert takes a node (DOM 4.2.3),
+and after the token's attributes have come to it where it was put,
 and where it took its intended parent into itself the parser opens it
 and puts it nowhere (`onopentag`): inserted, it would hold a node that
 holds it, and every walk of the tree would go round for good. One a callback
@@ -7789,6 +7830,12 @@ closes a way out a DOM binding opens by accident:
   whose wrapper has the listeners, is told as well (`imageCameElsewhere`). And
   one a page makes in a frame's first `about:blank` is the page's own view's
   to load (`_imagesApart`): the frame's view of that document goes with it.
+- **An image asked for before its document has a view is asked for again as
+  the view is in** (`_imagesUndrawn`, `imagesDrawn`): a window's first
+  document is there before any `<Html>` draws it, and what an opener made in
+  it was told nothing and answered `complete`. The handle's `askImage` says
+  whether there is a view, so **anything new a script asks of a handle that a
+  view has to do says so too**, or it is dropped for a window just opened.
 - **What a page reads of an `<img>`'s size is its content box where it is
   drawn, and else its attribute or its natural size** (`imageSize` in the
   facade, HTML 4.8.4.3.15): an attribute read as a non-negative integer
@@ -8042,6 +8089,14 @@ closes a way out a DOM binding opens by accident:
   has taken it (`TRAILING_PSEUDO_ELEMENT`). **Anything new css-select
   takes that a sheet refuses joins `TAKES_AN_IDENT`**: it is asked once a
   selector, since a query is kept.
+  **An interface of the DOM is shaped by `idlAttributes` and
+  `idlOperations`**, right after its class: its members enumerable, brand
+  checked and held to their count of arguments. `Node`'s commonest calls are
+  not, since each asks the host of its node, and throws there for what is
+  none: `idlOperations`' `only` names the few that ask nothing.
+  **An interface HTML or DOM exposes to a window alone joins `WINDOW_ONLY`**,
+  or every worker has it, and a script that asks for one takes a worker for a
+  page.
 - **A document's mode is its parser's** (`isQuirksDocument`, HTML
   13.2.6.4.1): a document with no doctype, or an old one, is in quirks mode,
   which `compatMode` says and which makes the body, not the root, the
@@ -8792,10 +8847,15 @@ closes a way out a DOM binding opens by accident:
   its origin, and for the worker's own origin alone, held on the host: a
   data: URL's worker, and any of an opaque origin, reads none. So
   **anything new a worker's realm resolves a blob URL by goes through
-  `blobAt`**, never `blobUrls` alone. A frame sent to a blob URL is the
-  same (`_blobResponse`): the realms up its frames first, then any realm of
-  the page tree of the URL's origin, a window's or a frame's, whichever
-  realm puts the frame in.
+  `blobAt`**, never `blobUrls` alone. A document's are the same
+  (`DomHost.blobOfAnother`): what its own realm did not make, any realm of
+  the page tree of the URL's origin and the asker's storage key did, and a
+  worker's are in the page process's store as it makes them
+  (`DomShared.workerBlobs`), since nothing can ask its thread at once. **So
+  what reads one says whose key it asks by**: this document's, the frame's
+  for what a frame is sent to, and none for a window's navigation, or a frame
+  of another site's page reads its own site's blobs. A URL is revoked the
+  same way (`revokeBlob`), by whichever realm of the key.
   **A worker's global is made of the window's by taking away**: what the
   window has that the worker's global does not is in `WINDOW_ONLY`, and its
   `on…` handlers are cut to `WORKER_HANDLERS`, since a script tells which
@@ -9721,6 +9781,13 @@ scroll at a document's load does not yet.
   went, and the time it was kept counts for nothing — WPT's
   `back-forward-cache/timers.html`. **Anything new the host arms for a page on
   the wall clock is paused with the document**, or it comes due early.
+- **A rejection is told before a page's timer armed after it** (`tellRejections`,
+  asked in `_runDue`'s `fire`, HTML 8.1.6.3). The report waits on the
+  runtime's clock, and a page's timer need not: Node wakes one up to a
+  millisecond early, it runs every other due by its own time, and one that
+  handled the promise left the page hearing nothing, once in some 400 pages.
+  So **anything new that runs a page's task from another's turn asks
+  `tellRejections` with the count the task was armed at**.
 - **A page's timer runs every timer due by its time** (`_runDue`, HTML 8.6's
   order), so **no wait the runtime cannot take reaches it** (`_armClock`):
   Node fires a timeout past 2^31 - 1ms after 1ms, and a Web Audio automation
@@ -9920,6 +9987,15 @@ scroll at a document's load does not yet.
   does not yet. A worker's own requests and scripts go straight to the
   network (`_network`), or a worker hears itself. A media element's is the
   worker's too (`_mediaFromWorker`), with its `Range`.
+  **A redirect a worker answers with is followed by the client**
+  (`ServiceClient.follow`), for a page's request, a subresource and a worker's
+  own script alike: where it goes is a worker's to hear again, at each hop held
+  to the policies, until one answers it or lets it go to the network, which has
+  it from there. So anything new that asks a client calls `follow`, and where
+  that answers nothing goes on from the request it hands back, never from the
+  one it was asked. A frame's navigation follows its own (`_navigationFetch`),
+  and is one client to every worker of an origin on its way
+  (`HtmlServiceWorkerRequest.resultingId`).
 - **A `Range` the user agent set goes where its request goes, and what it
   brought back says so.** A media element's `no-cors` request carries a
   privileged `Range`: `new Request(r)` and `fetch(r)` with nothing in the init
@@ -11234,6 +11310,13 @@ not before. Three things are load-bearing:
   styles. **Anything new that works out a style for such a document asks
   `frameStylePolicies`**, and a page the host shows in a frame itself (a
   refused one's) is in `_ownPages`, which no page's policies reach.
+  Its script is held by them too: a `javascript:` URL sent there and a string
+  a page hands its window's timers ask the page's policies first and then its
+  own (`frameNav`, `frameEval`), so **anything new this realm runs as script in
+  such a document asks both**.
+- **A `location` is sent from the document whose code set it** (`navigatedBy`,
+  HTML 7.2.4): a page's that set its frame's is its referrer and its origin,
+  not the frame's. A followed link's is the link's document.
 - **What a same-origin frame's realm made is of no class here**, so
   `instanceof` says no of what a page hands its frame's window: a `Request`
   was read as a URL and lost its method and body (`requestIn`), and a file
@@ -11658,6 +11741,7 @@ And the value holds every face the text is set in, not the first alone, as all t
 A face is measured as `match` measures one, its rule's `size-adjust` in it, so the descriptor is undone where the property is said (CSS Fonts 5, 4.11).
 So **anything new that makes a run of the document's text outside `runFor` carries `adjustBy` too**, or its fallback characters come out at the first face's aspect.
 A run is shaped in an OpenType language system too (`DocumentRun.language`, CSS Fonts 4, 6.13): the one `font-language-override` names, else that of the element's language (`openTypeLanguage`, HarfBuzz's table, which a canvas's text asks as well), and ntk hands it to fontkit, whose `locl` forms go by it: Turkish keeps its dotted i out of an `fi` ligature.
+ntk picks the font Chinese, Japanese and Korean fall back to by it as well, from 8.33.4, so a wrong one is another country's letters and not a missing ligature: Chinese goes by its script first, `zh-Hans-HK` being simplified.
 A `lang` changed builds the boxes (`STYLE_ONLY_ATTRIBUTE` leaves it out), so a run is made again in its new language; **anything new that makes a run outside `runFor` carries `language` as well.**
 
 **Whether a face has a feature is what its file lists, not what the engine set** (`hasSmallCaps`, `gsubLists`).
@@ -12310,7 +12394,8 @@ that set a custom property are kept apart, filed the first time a drawing
 asks, and an element's are its rules' in cascade order, then its `style`'s,
 then its rules' `!important` ones. They are asked only where the drawing
 reads a `var()`, in an attribute or a `style` (`drawingVars`), or a rule of
-its shapes' properties does (`_shapesReadVars`): a page that sets custom
+its shapes' properties does (`_shapesReadVars`), and of an element whose
+animation's frames do (`_keyframesReadVars`): a page that sets custom
 properties on `*`, as Tailwind does, asks them of no icon that reads none.
 **Anything new kept from a sheet's rules for drawings is taken over in
 `_takeOver`**, as these are.
@@ -13231,7 +13316,9 @@ showed while `getComputedStyle` had no `aspect-ratio` to read. **Anything new
 that keeps a property in two fields runs both the same way**, or what is
 drawn and what a page reads come apart.
 
-**A custom property a transition runs on is a field named for it**
+**A custom property a transition runs on is a field named for it**, in the
+case it is written in, where every other name in `transition-property` is
+lower case (`transitionProperty`)
 (`isCustom`, `fieldOf`), read from the style's `custom` and run as its
 registered syntax mixes it (`registered-mix.ts`): an unregistered one, or
 a syntax that does not mix, goes over at once, or half-way under
@@ -14652,7 +14739,13 @@ came: an image is told of with whether it is the page's (`_pagesOwn`), so
 **anything new that calls `_picturesMoved` or claims for an image says whose it is**
 (`_claimsNoPicture`). It waits for a
 document that changed twice meanwhile, and no longer, or what moves at every
-frame would never be told. It is
+frame would never be told. Pixels alone hold the page's clock as well
+(`_awaitPictures`), so that `paint` comes before what the page set to run after
+its frame: **anything new that runs a page's timers asks `_pictureTasks`**, and
+an image on its way never holds it, since a service worker may need the clock to
+answer. What a picture's filters were run over is made stale as the document draws
+otherwise (`_picturesFilteredOf`), and not as their own pixels land, which would
+ask for them without end. It is
 on wherever scripts run, `HtmlScripts.htmlInCanvas: false` aside.
 
 **`:visited` is painted, and nothing a page can read knows of it**
@@ -14829,6 +14922,16 @@ reach that half. **What a pseudo-element runs and starts reads
 `generatedStyle`**, never `box.style`, which has less than it does: its
 animations, and what a transition starts from.
 
+**A calculation that comes to a time, a number or an easing's argument is
+read in the element's units** (`Lengths` in `css/animation.ts`): `calc(10s +
+5s * sign(2cqw - 10px))` is a time, and what it comes to is held to what the
+property takes, a duration to nought and a `steps()` to one, where a value
+written out of range is refused. **Anything new that reads a time or a number
+from a declaration takes `lengthIn(ctx)`**, and `lengthIn(CHECK)` where
+`el.style` judges it. An easing is kept as written, simplified
+(`easingSpecified`), and `start` stays apart from `jump-start` in
+`StepPosition`, since each reads back as itself.
+
 **A `calc-size()` reads as it was written and is laid out from numbers**
 (`css/calc-size.ts`). A style keeps each size's keyword and length as it
 would for any size, and beside them a `SizeOf` (`widthSize`, `minWidthSize`,
@@ -14949,6 +15052,14 @@ every inset and its `z-index` `auto` is in its paragraph's one layout, and joshw
 holding an absolute box. Lifting those out takes laying them apart, a line at
 a time, for a box that moves nowhere, so one still goes under an absolute box
 before it, where all three engines draw it over.
+
+**A `<style>`'s sheet is its child text content** (`childTextOf`, DOM 4.11):
+the texts straight in it, and not what an element a script put in it holds.
+So **anything new that reads a sheet, a title or a text area's default off an
+element reads `childTextOf`**, never `textContent`, or the scan and the
+CSSOM read two sheets. And the parser writes characters on the end of the text
+just before them, whatever came between (HTML 13.2.6.1, `ontext`), but in XML
+(`joinsTexts`).
 
 **A template's content is one list with the template.** The parser and
 `innerHTML` put what a template holds in its `children`, which no page walks,
@@ -15073,6 +15184,17 @@ style rule's drops `size: a4`. An insert the sheet's `insertRule` hands to the
 host checks its rule first (`oneRule`) only for the at-rules it names, `@page`
 and the page-margin rules among them: **an at-rule `droppedRule` refuses joins
 that list**, or `insertRule` takes what `cssRules` will not list.
+
+**A style map holds what was set, and its block what that comes to**
+(`StylePropertyMap._held`, CSS Typed OM 1, 4.1.2): a block writes `opacity:
+50%` as `0.5` and `step-start` as `steps(1, start)`, and the map goes on
+answering the percentage and the keyword while the block's text for the
+property is what the set left. What `computedStyleMap()` reads is the computed
+value where `getComputedStyle` has the resolved one: **anything new the two
+differ in goes in `computedOver`**. And a value a calculation takes out of its
+property's range is held in it as it computes, a percentage alone as much as a
+length (`nonNegativeLen`, CSS Values 4, 10.12), so **anything new that parses a
+value with a range asks it, and never drops a calculation for its sign**.
 
 **A rule list is kept, and its rules with it** (`syncRules`, `detachRule`).
 Rules are their texts, made into objects as a page reads them, and a list
@@ -16167,7 +16289,11 @@ through it: that sits past the margins before it, and its margin box ends
 where they, collapsed with its own, end (`COLLAPSED_END`, which the flow
 loop notes as it collapses them). **Anything new that places such a child
 in a scroll container's flow notes it there**, or its own margin is
-counted again past the margin it collapsed with.
+counted again past the margin it collapsed with. A frame is asked for its
+halves apart (`frameBounds`'s `half`): its in-flow bounds, which the end
+padding goes past, and what its children draw, which it does not, so
+**anything new a frame reaches by says which half it is in**, or a child with
+a negative margin has the padding past its border box.
 And **a child's end margin is the one away from the scroll origin** (`endX`,
 `endY`), at the left of a right-to-left scroller: it counts as it is, a
 negative one drawing the reach in, where the start margin counts only where it is
@@ -16184,6 +16310,16 @@ each one (`frameBounds`' `origin`). A child's margin box, the container's
 in-flow bounds, is taken where the flow has it and never cut, so **anything
 new `reachOf` takes of what a child draws is plain or out of the flow**,
 which the group holds, and only its margin box is not.
+
+**The corner a box is resized by is the box's, whatever is mounted over it**
+(`resizer.ts`, `HtmlViewNode.resizeAt`): `<Html>`'s capture asks for it ahead
+of everything a press does, and cancels the press, which nothing else
+here does: it is the browser's own, and no page hears it. Its
+size is worked out from the press, in the box's own coordinates, and not from
+the box a limit holds. **Anything new that draws or hit-tests by a box's
+padding edge goes through `ownBorders`**, or a classic bar's room puts it
+inside the bars. The mark is painted with a scroll container's bars, over what
+it holds, and a text area's by its widget (`ControlRect.corner`).
 
 **A classic scrollbar's room is in its box's border while the box is laid
 out** (`<Html scrollbars="classic">`, `layout/gutters.ts`, `takeGutter` in

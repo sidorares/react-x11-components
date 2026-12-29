@@ -1161,6 +1161,16 @@ application's is the font manager's fallback chain: a registered face can
 supply a glyph that no other face has to text anywhere in the app, and
 nothing is ever unregistered, which react-x11's `loadFont` documents.
 
+**Chinese, Japanese and Korean fall back to a font of their own language.**
+They share the Han letters and draw many of them differently, so where no
+family of the page's list has a letter, the element's `lang` picks the font:
+simplified Chinese, Taiwan, Hong Kong, Japanese or Korean.
+A tag's script comes before its region, so `zh-Hans-HK` is simplified.
+A document that says no language is set in the first font that has the letter,
+which is often a Japanese one.
+This is ntk's, from 8.33.4; text in a drawing and in a form field asks for no
+language yet.
+
 **A page's `document.fonts` is these faces** (CSS Font Loading 3), where
 `scripts` runs its scripts: each `@font-face` the document's sheets declare
 is a face in the set, one object a face for as long as the sheets declare
@@ -3700,7 +3710,10 @@ takes, a transform list its components. A value with a `var()` in it is a
 `attributeStyleMap` and a rule's `styleMap` are its `style` as a map, which
 set a value only where the property takes it — a numeric value's type held
 to the property's through a `calc()` of it, which is also what keeps one out
-of the property's range — and append only to a list-valued property. What numbers a property takes as all of its value, and which of them its
+of the property's range — and append only to a list-valued property.
+What was set is what the map reads back, `opacity`'s `50%` and `step-start` as
+they were, where the block writes `0.5` and `steps(1, start)`.
+What numbers a property takes as all of its value, and which of them its
 range holds below nought, is a table of the properties Typed OM 1 knows
 (`typed-om-numbers.ts`): a number of a kind a property does not take is a
 TypeError, as a time on `backdrop-filter` is. A CSS-wide keyword reads as a
@@ -3719,6 +3732,8 @@ anything else a `CSSStyleValue` that reads as written. They are computed
 values where `getComputedStyle` has resolved ones, so an inset of `auto` on a
 positioned box is `auto`, a margin of `10%` is `10%`, and an inset `anchor()`
 the length its layout came to.
+So a `line-height` of a number is the number, and a border's width what it says
+whatever its style.
 A custom property's value is a `CSSUnparsedValue` where it is not
 registered, or is registered as `*`, and otherwise each item of what its
 syntax matches is reified as that component's type is, a `<length>` a
@@ -4419,6 +4434,9 @@ Under `white-space: nowrap` it is the specification's, as Chromium has it.
 A line feed or a tab that collapses is a space to an edit, and white space after a block starts a line, so a Backspace or a Delete between two blocks in indented markup joins them, as every browser has it, where the specification's reference deletes the white space between and nothing more.
 WPT's `editing/whitespaces/chrome-compat` holds the browsers' sequence, and
 `editing/run` takes either.
+What takes the place of a selection, typed over it or typed after an Enter that deleted it, is in the elements the selection was in, nested as they were: `<b><i>` typed over is `<b><i>`, where the specification's reference makes it `<i><b>` and an Enter lost both.
+`formatBlock` takes `blockquote`, `article`, `aside`, `footer`, `header`, `hgroup`, `main`, `nav` and `section` besides the specification's names, as the browsers do, and makes one of each block selected.
+A deletion made from a caret in a text leaves the caret in a text, at the end of the one before where it joined two blocks.
 Text inserted at a caret a script put in an `<img>`, a `<br>` or another element that can hold nothing goes before it, at the end of the text on its line.
 An insertion at a caret, by a key or by `execCommand`, leaves a run of no-break
 spaces around it as it is, where the specification rebalances the whole run
@@ -5664,7 +5682,10 @@ application around it. Where the document's scripts run, a top-level
 document does what HTML 6.6.5 has it do: each element put in with
 `autofocus`, by the parser or a script, is a candidate, and at a rendering
 step the first that can take the focus, a button or a link as much as a
-field, takes it. A disabled one is passed over. After that the document is
+field, takes it. A disabled one is passed over.
+A shadow host that delegates its focus is one by what in its shadow tree
+takes it, and is passed over where nothing does.
+After that the document is
 done with autofocus, and so it is where something had the focus first or
 its address names an element. An intercepted navigation that resets the
 focus gives it to the document's autofocus delegate as it stands then, the
@@ -5727,6 +5748,12 @@ they are light. The UA sheet's own rules for controls use the same system
 colours, so a field or a button the page styles builds on the colours its
 scheme gives. A field's text is `FieldText`, not the page's text colour, unless
 the page sets one, as Blink's sheet has it.
+
+**An attribute's value is folded in a selector only where HTML says so.**
+`[type=checkbox]` matches `type="CheckBox"` on an HTML element of an HTML
+document, as it does for some forty attributes HTML lists.
+A drawing's element, or one a script made in another namespace, matches only
+the value as it is written, in a sheet and in `matches()`.
 
 **A field's hint is drawn as its `::placeholder` says.** The `placeholder`
 of an `<input>` or a `<textarea>` is drawn by the field's widget while the
@@ -6972,6 +6999,10 @@ A `<link>`ed sheet styles it as the view that draws the frame loaded it, and
 one no view has loaded yet styles nothing.
 Its `device-width` and `device-height` are the screen's, the page's, as its
 `screen.width` is.
+A page that sizes a frame and measures what is in it, in the same task, reads
+it laid out at the new size.
+What a page listens for on a frame's window before its first document came in,
+its `load` among them, that document's window hears.
 A page that lays the frame's box out again is the frame's `resize`, and a
 `change` at each of its media query lists whose answer moved; a frame with
 no realm of its own has animation frame callbacks of its own, which run
@@ -7028,7 +7059,11 @@ for `drawElementImage` finds none.
 
 On macOS the event comes in the frame of the change, and a frame later where a
 filter is a `url()`.
-On X11 a surface's pixels are a round trip away, so it comes a frame late or two.
+On X11 a surface's pixels are a round trip away, and the page's timers and next
+frame wait for them, up to 50 ms, so it comes in the frame of the change there too.
+A server slower than that is not waited for, and its pictures come in a later frame.
+What the canvas holds is under no pointer until a script has drawn it, and then
+where it is laid out, not yet where it was drawn.
 
 Not here yet: form controls, frames, videos and an element's own
 `backdrop-filter` in a picture; `updateElementGeometry`, pressing what was drawn;
@@ -7957,6 +7992,9 @@ narrower than its content at its narrowest, so a word or a box wider than the
 column runs out past it, past both sides where it is centred, as in Chrome.
 `min-width: 0` changes nothing there, an automatic minimum being the main
 axis's alone.
+Along a row, a text field or a range with a percentage in its width has none of
+that percentage in its automatic minimum, so a field `width: 100%` beside a
+button takes the room the button leaves.
 An image is its natural width, and one with only a ratio, such as an SVG with
 only a `viewBox`, the column's.
 An item with something in it that takes a percentage of a height is fitted to
@@ -8378,6 +8416,8 @@ counted to fit its `max-width` or `max-height`, or its least size where that is
 more, and with neither to fill its least size (CSS Grid 1, 7.2.3.2); a
 percentage `max-width` counts for nothing at the grid's narrowest or widest,
 which is measured with no width to take it of.
+An item of `width: fit-content` in an `auto` track gives it its content at its
+narrowest, past a greatest size the track has, as the three engines have it.
 A grid with no height of its own is as tall as its rows come to with their
 percentages `auto`, and its percentage rows are then of that height, running
 past the grid or leaving room in it, which stays that tall (CSS Grid 1,
@@ -8405,6 +8445,9 @@ It sizes its columns and its rows by the track sizing algorithm: an item
 spanning several tracks grows the ones its content sizes, and the `fr` rows of
 a grid with a height or a `min-height` fill it, which puts a page's footer at
 the bottom.
+A percentage height of an item is of its rows once they are sized, and `auto`
+for what the item gives a row its content sizes, `minmax(min-content, 50px)`
+among them.
 `justify-content` and `align-content` place the tracks, and `place-content`
 sets both — so `place-content: center` centres a page's one column.
 A grid whose `direction` is `rtl` runs its columns from its right: the first
@@ -8606,13 +8649,12 @@ the rest: `grid: 30px 40px / 50px 60px; grid-auto-flow: column` is
 one with `none` or a `repeat()` for its columns, or a third group of names
 between rows, is not.
 Some properties are held and read back that nothing here lays out or paints by
-yet (`passive-properties.ts`): `accent-color`, `resize`, `scroll-behavior`,
+yet (`passive-properties.ts`): `accent-color`, `scroll-behavior`,
 `hyphens`, the breaks, the `offset-` properties but `offset` itself,
 `transform-box`, `transform-style` and the rest of the table.
 `el.style` takes each only as its grammar does, an inherited one passes to the
 children, and `getComputedStyle` and Typed OM read each at what was set or its
-initial value; what each would draw, a resize handle or a hyphen, is not
-drawn.
+initial value; what each would draw is not drawn.
 `hyphens: none` is laid out by in one way: a soft hyphen in its text is no
 place to break, handed to the engine as a word joiner, which draws nothing
 either and keeps every offset; the document's text keeps the soft hyphen, so a
@@ -8717,6 +8759,9 @@ container's own width is from its items each on one line, so one that wraps in
 a short lane runs past it.
 A row lane its items size takes from such an item how long its lines are, at
 their shortest and at their longest, as a grid's row does.
+An item of a row lane with a percentage height takes it of its lane, and its
+ratio makes that its width along the lane: an image `height: 100%` is as tall as
+its lane.
 `grid-lanes-pack: dense` puts an item in a hole a spanning item left above,
 where the lanes there come to the width it was laid out at.
 `track-reverse` fills the lanes from the last, and `fill-reverse` stacks from
@@ -8908,6 +8953,9 @@ context of its own, its first and last children's margins held in, and sets
 what it holds down the height it has (5.1): `space-between` and `stretch` at
 the start and `space-around` and `space-evenly` in the middle, and only an
 `unsafe` alignment past the top where the content overflows.
+A `last baseline` is at the end, as in Firefox and Safari, where Chrome does
+not take one, and a block taller than the column it is in keeps its content at
+its start.
 Neither applies in a vertical writing mode yet, where the block fills its line
 and its content starts at the top as before.
 A block that makes a formatting context of its own — an `overflow` that
@@ -12066,6 +12114,9 @@ to is held at nought; an `opacity`'s may be a percentage, `calc(90%)` 0.9.
 A `clamp()`'s bound may be `none` (CSS Values 5): `clamp(none, A, B)` is
 `min(A, B)` and `clamp(A, B, none)` is `max(A, B)`, in a colour's channel as
 much as in a length.
+One with a percentage in it that layout has yet to work out reads back from
+`getComputedStyle` as a `clamp()`, and inside a `calc()` as the `max()` and the
+`min()` it is.
 `progress(A, B, C)` (CSS Values 5, 10.1) is a number, as specified and as
 computed: how far A is from B to C, three values of one type with no more than
 one dimension, held from 0 to 1 but where `no-clamp` before A says, and 0
@@ -12651,6 +12702,8 @@ box was laid out in, a track of a grid or the block an absolute box is placed
 in, and an `auto` margin of a block in the flow or of a flex item as the room
 it came to: a flex item's its share of what its line leaves free along the
 line, and what it leaves of its line across it, and none where there is none.
+A margin a box's `margin-trim` takes away reads `0px`, a descendant's that
+reaches the trimmed edge among them.
 One with no box — `display: none` or `contents`, no `content`, under an
 element that has none — reads as its rules compute it, and but for
 `display: contents` its `transform` reads `none`.
@@ -13649,7 +13702,9 @@ nowhere across, and a last child a negative margin draws up scrolls
 nothing below it.
 In a vertical writing mode its children's margin boxes are its own block and inline sides', so a block-end or an inline-end margin past its end scrolls.
 An empty child whose margins collapse through it reaches where they, collapsed with those before it, end, as Chromium and Firefox count it: it sits past the margin before it, and its own margin box reached a margin past the end of the content (WebKit ends it where the flow does, so a negative margin after it takes it back).
+A frame's document answers a page the same way: `contentDocument.scrollingElement.scrollHeight` is how far what it holds reaches, whether the page's realm runs it or its own.
 A box that does not scroll, `overflow: visible` or `clip`, has no in-flow bounds: its `scrollWidth` and `scrollHeight` are of its children's border boxes and what they hold, with no margin, no end padding and no grid track past them, as Chromium and WebKit have it, where Firefox adds its end padding.
+The end padding is past the in-flow bounds alone, in a vertical writing mode as much as across the page: a child whose negative margin ends inside its border box reaches by that box with no padding past it.
 A child with no area counts by its margin box as one with an area does, as the three engines count it: an empty `overflow: hidden` block with margins scrolls its container as far as they reach.
 What each child overflows with, its border box and all it holds, counts only where it reaches past the side of the scroll origin, on both axes, as Chromium and WebKit have it, where Firefox counts all of it: an absolute box wholly above the top of a container whose origin is at its top widens it no more than it deepens it.
 A child moved by a relative offset or by its `translate` has its margin box where the flow has it, and its border box where it is drawn, cut so.
@@ -13859,6 +13914,16 @@ has them.
 Pressing a link scrolls to its target where the page's scripts run, which
 scroll every container around it into view; where none run, that is the
 host's, and the example browser scrolls the pane alone.
+
+**A box with `resize` is dragged larger by its corner**, and a `<textarea>` by
+default, as in a browser: a scroll container's, a text area's and a frame's
+bottom corner, the left one in a right-to-left box, with two strokes drawn in
+it and a cursor for the way it goes.
+The drag writes the element's `width` and `height` to its `style`, so its
+`min-width` and its `max-width` hold it, and a page's `ResizeObserver` hears
+it.
+A page hears no press there, and a finger drags no corner.
+`resize: none` takes it away.
 
 **Scrollbars are overlay ones by default, and classic ones where
 `scrollbars="classic"`.**

@@ -3544,6 +3544,7 @@ function layoutChildren(
   const trim = marginTrimOf(
     ((framed.any && FRAME_ROOTS.get(box)) || box).style.passive,
   );
+  if (trim) marginsTrimmed.any = true;
   let trimStart = (trim & 1) !== 0;
   /** The empty blocks since the last child that is not, which a trimmed
    *  end puts where that child ends: their margins are none. */
@@ -10056,7 +10057,9 @@ export function forgetSizes(box: Box): void {
 
 /** The boxes whose sizes for their life read their containing block's
  *  width (`leastWidthInside`): a grid's `repeat()` counted to fill a
- *  percentage `min-width`. They are forgotten with the box they are in. */
+ *  percentage `min-width`, or its height, where a ratio makes a width of a
+ *  percentage `min-height` (`leastHeight`). They are forgotten with the box
+ *  they are in. */
 export const READS_CONTAINING_WIDTH = new WeakSet<Box>();
 let readsContainingAny = false;
 
@@ -10467,7 +10470,7 @@ function compressedBy(child: Box): boolean {
 
 /** Whether a control a percentage width compresses (`compressedBy`), which
  *  then has no content size, as `sizeReplaced` has a least width of one. */
-function noContentSize(child: Box): boolean {
+export function noContentSize(child: Box): boolean {
   return (
     child.kind === 'replaced' &&
     COMPRESSED.has(child.replaced) &&
@@ -16974,9 +16977,38 @@ export function centreButton(box: Box): void {
   const by = down - content.down;
   if (by === 0 || !Number.isFinite(by)) return;
   content.down = down;
+  contentAligned.any = true;
   // and the static positions kept from its corner with it: a menu under a
   // button's label opens under the label, where the label went
   moveContent(box, by);
+}
+
+/** Whether a box has had its content moved down it (`centreButton`): until
+ *  one has, no columns look for one. */
+const contentAligned = { any: false };
+
+/**
+ * The content of the boxes in columns `height` tall that are taller than one
+ * put back at their starts: a box the columns break has its content where
+ * its flow puts it, as browsers have it, where moved down for its
+ * `align-content` it was cut by its columns from there on (CSS Box
+ * Alignment 3, 5.1.1 leaves it open; WPT's align-content-block-break-*).
+ * Whether any was.
+ */
+export function unalignBroken(box: Box, height: number): boolean {
+  if (!contentAligned.any) return false;
+  let any = false;
+  for (const child of box.children) {
+    if (child.outOfFlow) continue;
+    const content = BUTTON_CONTENT.get(child);
+    if (content?.down && child.height > height && !isButtonBlock(child)) {
+      moveContent(child, -content.down);
+      content.down = 0;
+      any = true;
+    }
+    if (unalignBroken(child, height)) any = true;
+  }
+  return any;
 }
 
 /** Move the static positions a block gave the absolutely positioned boxes
@@ -18387,6 +18419,60 @@ const GRID_AREA_IN = new WeakMap<Box, CbRect>();
  * flow has.
  */
 export function usedMargins(box: Box): [number, number, number, number] {
+  const used = untrimmedMargins(box);
+  if (used[0] && marginTrimmed(box, 0)) used[0] = 0;
+  if (used[2] && marginTrimmed(box, 2)) used[2] = 0;
+  return used;
+}
+
+/** Whether a margin of a box, by its side from the top round, is one a box
+ *  around it trims away (`trimmedAt`). */
+export function marginTrimmed(box: Box, side: number): boolean {
+  if (!marginsTrimmed.any || framed.any) return false;
+  return side === 0 ? trimmedAt(box, 1) : side === 2 && trimmedAt(box, 2);
+}
+
+/** Whether a layout has trimmed a margin (`margin-trim`): until one has, no
+ *  read of a margin looks for the box that trimmed it. */
+const marginsTrimmed = { any: false };
+
+/**
+ * Whether a block's top margin (1) or its bottom one (2) is trimmed: it
+ * reaches that edge of a box that trims it, past the empty blocks beside it,
+ * and through each box around it that nothing parts it from the edge of (CSS
+ * Box 4, 3.3). A trimmed margin's used value is zero, which a page reads.
+ * The layout drops the margins that hang at the edge and says nothing of
+ * whose they were, so it is worked out where a page asks.
+ */
+function trimmedAt(box: Box, side: 1 | 2): boolean {
+  for (let at = box, up = at.parent; up; at = up, up = at.parent) {
+    if (at.outOfFlow || at.isFloat || isInlineLevel(at)) return false;
+    if (up.kind !== 'block' || flexItems(up)) return false;
+    const { children } = up;
+    const step = side === 1 ? -1 : 1;
+    for (let i = children.indexOf(at) + step; children[i]; i += step) {
+      const beside = children[i];
+      if (beside.outOfFlow || beside.isFloat) continue;
+      if (beside.kind === 'text' || !collapsesThrough(beside)) return false;
+    }
+    if (marginTrimOf(up.style.passive) & side) return true;
+    if (establishesBFC(up)) return false;
+    // parted by a border, padding, or a height that is not the content's
+    if (side === 1) {
+      if (up.contentY !== up.y || at.y !== up.y) return false;
+    } else if (
+      up.borderBottom ||
+      up.padBottom ||
+      specifiedHeight(up) !== null ||
+      Math.abs(at.y + at.height - up.y - up.height) > 0.01
+    ) {
+      return false;
+    }
+  }
+  return false;
+}
+
+function untrimmedMargins(box: Box): [number, number, number, number] {
   const style = box.style;
   const bottom =
     box.bottomStrut && box.parent

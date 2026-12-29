@@ -682,24 +682,29 @@ function frameBounds(
   origin: Reachable | null = null,
   dx = 0,
   dy = 0,
+  /** Which half of it alone, for a scroll container: `'flow'` is its
+   *  in-flow bounds, which its end padding goes past, and `'drawn'` what its
+   *  children draw, which it does not (`reachOf`'s `plain`). */
+  half: 'flow' | 'drawn' | null = null,
 ): {
   x: number;
   y: number;
   width: number;
   height: number;
 } {
-  let x1 = frame.x;
-  let y1 = frame.y;
-  let x2 = frame.x + frame.width;
-  let y2 = frame.y + frame.height;
-  const tracks = scroller ? gridReach(frame) : null;
+  const drawnAlone = half === 'drawn';
+  let x1 = drawnAlone ? Infinity : frame.x;
+  let y1 = drawnAlone ? Infinity : frame.y;
+  let x2 = drawnAlone ? -Infinity : frame.x + frame.width;
+  let y2 = drawnAlone ? -Infinity : frame.y + frame.height;
+  const tracks = scroller && !drawnAlone ? gridReach(frame) : null;
   if (tracks) {
     x1 = Math.min(x1, tracks.x1);
     y1 = Math.min(y1, tracks.y1);
     x2 = Math.max(x2, tracks.x2);
     y2 = Math.max(y2, tracks.y2);
   }
-  for (const drawn of frame.lines ?? []) {
+  for (const drawn of (!drawnAlone && frame.lines) || []) {
     const line = uncutLine(drawn);
     x1 = Math.min(x1, line.x);
     y1 = Math.min(y1, line.y);
@@ -707,19 +712,22 @@ function frameBounds(
     y2 = Math.max(y2, line.y + line.height);
   }
   // its children's margin boxes are a scroll container's in-flow bounds,
-  // which nothing cuts
-  if (scroller) {
+  // which nothing cuts, a negative margin drawing its side in: a child
+  // `margin: -100px` had the end padding past its border box
+  // (cssom-view/scrollWidthHeight-negative-margin-002)
+  if (scroller && !drawnAlone) {
     const mode = frameTurn(frame);
     for (const child of frame.children) {
       if (child.kind === 'text' || child.kind === 'break') continue;
       if (child.outOfFlow || !hasRect(child)) continue;
       const [mt, mr, mb, ml] = marginsPutBack(child, mode);
-      x1 = Math.min(x1, child.x - Math.max(0, ml));
-      y1 = Math.min(y1, child.y - Math.max(0, mt));
+      x1 = Math.min(x1, child.x - ml);
+      y1 = Math.min(y1, child.y - mt);
       x2 = Math.max(x2, child.x + child.width + mr);
       y2 = Math.max(y2, child.y + child.height + mb);
     }
   }
+  if (half === 'flow') return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
   if (origin) {
     const turn = frameTurn(frame);
     for (const child of frame.children) {
@@ -1208,23 +1216,28 @@ function reachOf(
     // a vertical writing mode's frame is laid out turned, and drawn where
     // its turn has it, with all it holds
     if (FRAME_ROOTS.has(child)) {
-      const bounds = frameBounds(
-        child,
-        margins && holder !== null && child.parent === holder,
-        margins && holder !== null && child.parent === holder ? origin : null,
-        dx,
-        dy,
-      );
-      if (viewport) rootFrameExtent(child, bounds);
-      const at = pageRectOf(child, bounds, frameTurn(child));
-      take(
-        at.x + dx,
-        at.y + dy,
-        at.x + at.width + dx,
-        at.y + at.height + dy,
-        outOfFlow,
-        !margins,
-      );
+      const own = margins && holder !== null && child.parent === holder;
+      for (const half of own ? (['flow', 'drawn'] as const) : [null]) {
+        const bounds = frameBounds(
+          child,
+          own,
+          own ? origin : null,
+          dx,
+          dy,
+          half,
+        );
+        if (!(bounds.width >= 0 && bounds.height >= 0)) continue;
+        if (viewport) rootFrameExtent(child, bounds);
+        const at = pageRectOf(child, bounds, frameTurn(child));
+        take(
+          at.x + dx,
+          at.y + dy,
+          at.x + at.width + dx,
+          at.y + at.height + dy,
+          outOfFlow,
+          !margins || half === 'drawn',
+        );
+      }
       return;
     }
     // a box drawn through a matrix — a turn, a scale, a skew — reaches

@@ -251,9 +251,19 @@ function sumText(value: { pct: number; px?: number }, scale: number): string {
  *  as CSS Values 4 serializes a computed one, each argument a sum or a
  *  comparison of its own: `min(20px, 10%)`. */
 function comparedText(
-  of: { max: boolean; args: Len[]; weights?: number[]; text?: string },
+  of: NonNullable<Exclude<Len, number | 'auto'>['of']>,
   scale: number,
 ): string {
+  const inner = of.clamp && of.args[1];
+  if (inner && typeof inner === 'object' && inner.of?.args.length === 2) {
+    const [value, most] = inner.of.args;
+    // its three, each as an argument of any comparison is
+    const three = comparedText(
+      { max: true, args: [of.args[0], value, most] },
+      scale,
+    );
+    return `clamp${three.slice('max'.length)}`;
+  }
   const args = of.args.map((arg) =>
     typeof arg === 'number'
       ? px(arg, scale)
@@ -437,7 +447,7 @@ function rangeEdgeText(edge: RangeEdge, end: boolean, scale: number): string {
   if (edge === (end ? RANGE_END : RANGE_START)) return 'normal';
   const offset = len(edge.offset, scale);
   if (edge.name === null) return offset;
-  return offset === (end ? '100%' : '0%') || (!end && edge.offset === 0)
+  return offset === (end ? '100%' : '0%')
     ? edge.name
     : `${edge.name} ${offset}`;
 }
@@ -1198,8 +1208,9 @@ export function clipPathText(path: ClipPath | null, scale: number): string {
   } else if (path.shape) {
     shape = `${path.shape}(${path.lengths.map(L).join(' ')})`;
   }
-  if (!shape) return path.box;
-  return path.box === 'border-box' ? shape : `${shape} ${path.box}`;
+  const box = path.named ?? path.box;
+  if (!shape) return box;
+  return box === 'border-box' ? shape : `${shape} ${box}`;
 }
 
 /** A computed `border-shape` (CSS Borders 4, 7): `none`, or each shape with
@@ -1609,6 +1620,33 @@ export function cssomStyle(
     unrendered,
     reference && { width: reference.width * at, height: reference.height * at },
   );
+}
+
+/**
+ * Computed values where `getComputedStyle` answers others, over what
+ * `cssomStyle` came to for an element with no box handed in: what Typed OM
+ * reads (`computedStyleMap()`, CSS Typed OM 1, 4.1). A number's line height
+ * stays the number, a border's width is what it says whatever its style, and
+ * a duration of `auto` is `auto` on the document's clock too.
+ */
+export function computedOver(
+  out: Record<string, string>,
+  style: ComputedStyle,
+  scale: number,
+): Record<string, string> {
+  if (style.lineHeight !== 'normal' && !style.lineHeightIsLength) {
+    out['line-height'] = num(style.lineHeight);
+  }
+  const at = scale * style.effectiveZoom;
+  out['border-top-width'] = px(style.borderTopWidth, at);
+  out['border-right-width'] = px(style.borderRightWidth, at);
+  out['border-bottom-width'] = px(style.borderBottomWidth, at);
+  out['border-left-width'] = px(style.borderLeftWidth, at);
+  logicalProperties(out, style);
+  out['animation-duration'] = style.animations.durations
+    .map((d) => (d === 'auto' ? 'auto' : secondsText(d)))
+    .join(', ');
+  return out;
 }
 
 /** A reference box's size: a drawing's element's, in CSS pixels to

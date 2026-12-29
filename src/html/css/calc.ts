@@ -47,6 +47,9 @@ interface Compare {
   kind: 'compare';
   max: boolean;
   args: Term[];
+  /** Whether it is a `clamp()`, as `max(least, min(value, most))`, which
+   *  serializes as written (CSS Values 4, 10.12). */
+  clamp?: boolean;
 }
 
 type Term = Linear | Compare;
@@ -276,7 +279,12 @@ function toLen(term: Term, largest = LARGEST): Len | null {
       if (len === null) return null;
       args.push(len);
     }
-    return { pct: 0, of: { max: term.max, args } };
+    return {
+      pct: 0,
+      of: term.clamp
+        ? { max: term.max, args, clamp: true }
+        : { max: term.max, args },
+    };
   }
   if (!term.hasPct) return censor(term.px, largest);
   return { pct: censor(term.pct, largest), px: censor(term.px, largest) };
@@ -495,7 +503,12 @@ class Parser {
           ? args[1]
           : compare([args[1], args[2]], false);
         if (!upper || unbounded.has(0)) return upper;
-        return compare([args[0], upper], true);
+        const held = compare([args[0], upper], true);
+        return held?.kind === 'compare' &&
+          upper.kind === 'compare' &&
+          !unbounded.has(2)
+          ? { ...held, clamp: true }
+          : held;
       }
       case 'sin':
       case 'cos':
@@ -790,8 +803,11 @@ function tan(rad: number): number {
 /** `round()`, `mod()` and `rem()` of `a` by `b` (CSS Values 4, 10.4). */
 function stepped(fn: string, strategy: string, a: number, b: number): number {
   if (b === 0) return NaN;
-  if (fn === 'mod') return a - b * Math.floor(a / b);
-  if (fn === 'rem') return a - b * Math.trunc(a / b);
+  // a nought of the step's sign, and of the value's (CSS Values 4, 10.3.1)
+  if (fn === 'mod') return a - b * Math.floor(a / b) || (b < 0 ? -0 : 0);
+  if (fn === 'rem') {
+    return a - b * Math.trunc(a / b) || (a < 0 || Object.is(a, -0) ? -0 : 0);
+  }
   // the multiples of `b` and of `-b` are one set
   const step = Math.abs(b);
   if (!Number.isFinite(a)) return a;
@@ -874,11 +890,11 @@ function scale(term: Term, k: number): Term {
       args: term.args.map((arg) => scale(arg, k)),
     };
   }
-  // nought stays nought, so that an infinity scaling a length is not also
-  // a NaN of the percentage it has none of
+  // a part it has none of stays nought, so that an infinity scaling a length
+  // is not also a NaN of the percentage, or of the length beside one
   return linear(
     term.length,
-    term.px === 0 ? 0 : term.px * k,
+    term.px === 0 && term.hasPct ? 0 : term.px * k,
     term.pct === 0 ? 0 : term.pct * k,
     term.hasPct,
     term.angle,

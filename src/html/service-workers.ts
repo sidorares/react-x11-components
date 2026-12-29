@@ -162,6 +162,10 @@ export interface HtmlServiceWorkerRequest extends FetchRequest {
    *  client is not made yet: its `fetch` event's `resultingClientId` is ''
    *  (WICG/nav-speculation#346). */
   prefetch?: boolean;
+  /** What the document a navigation makes is told to a worker by, kept
+   *  across the redirects of one origin (HTML 7.4.5, its reserved
+   *  environment). Absent, a new one. */
+  resultingId?: string;
   /** The storage key of the document a navigation makes, where that is a
    *  third party's (`DomHost.storageKey`): only that key's registrations
    *  answer it. Absent, its URL's origin. */
@@ -205,6 +209,8 @@ export interface HtmlServiceWorkerRegistry {
     request: HtmlServiceWorkerRequest,
     signal: AbortSignalLike,
   ): Promise<FetchResponse | null>;
+  /** A navigation told of `id` landed at `url`. */
+  reserve(url: string, id: string): void;
 }
 
 const REGISTRIES = new WeakMap<object, unknown>();
@@ -268,6 +274,16 @@ export class HtmlServiceWorkers {
    *  the store keeps stays. */
   dispose(): void {
     (registryKept(this) as { dispose(): void } | undefined)?.dispose();
+  }
+
+  /** The document a navigation landed at is the client a worker was told it
+   *  would be (`HtmlServiceWorkerRequest.resultingId`), whether or not its
+   *  address is in any scope. */
+  reserve(url: string, id: string): void {
+    (registryKept(this) as HtmlServiceWorkerRegistry | undefined)?.reserve(
+      url,
+      id,
+    );
   }
 
   /** A navigation, for the worker that controls its URL: what it answered,

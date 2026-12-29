@@ -347,6 +347,35 @@ test('what the parser puts in between two scripts is one batch of records to an 
   assert.deepEqual(out, ['BODY+P,BODY+SCRIPT,SCRIPT+#text']);
 });
 
+test('the parser writes on to the text just before it, whatever came between, and a style and a textarea are the texts straight in them', async () => {
+  // HTML 13.2.6.1, "insert a character"; WPT's
+  // parser-text-node-coalescing-and-mutations
+  const page = await scriptedPage(
+    `<div id="box">before<script>document.currentScript.remove();</script>after</div>
+     <p id="off">a<!-- c -->b</p>
+     <style id="st">#box { color: rgb(1, 2, </style><table><script>
+     document.getElementById('st').appendChild(document.querySelector('table'));</script>3); }</table>
+     <textarea id="ta">initial </textarea><script>
+     var i = document.createElement('i'); i.textContent = 'no';
+     document.getElementById('ta').append(i, 'more');
+     var box = document.getElementById('box');
+     console.log('out ' + JSON.stringify([box.childNodes.length, box.textContent,
+       document.getElementById('off').childNodes.length,
+       document.getElementById('st').sheet.cssRules.length, getComputedStyle(box).color,
+       document.getElementById('ta').value]));
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    1,
+    'beforeafter',
+    3,
+    1,
+    'rgb(1, 2, 3)',
+    'initial more',
+  ]);
+  page.result.unmount();
+});
+
 test('a textarea’s value has line feeds, and wrap=hard breaks what a form sends at its cols', async () => {
   // HTML 4.10.11; WPT forms/the-textarea-element/wrapping-transformation
   const out = await inPage(
@@ -776,6 +805,59 @@ test('an is value given before its definition is kept, written and upgraded by',
   ]);
 });
 
+test('a source sizes the img it is chosen for in a style read as the page is parsed', async () => {
+  // before any image has been chosen for, which had no viewport to choose
+  // for (WPT's dimension-attributes)
+  const out = await inPage(`
+    const box = document.getElementById('box');
+    box.style.display = 'none';
+    box.innerHTML = '<picture><source srcset="/a.png" width="200" height="20%"><img></picture>';
+    const style = getComputedStyle(box.querySelector('img'));
+    return [style.width, style.height];
+  `);
+  assert.deepEqual(out, ['200px', '20%']);
+});
+
+test('a select’s options are cut to a length past the most it makes, and no more are made', async () => {
+  const out = await inPage(`
+    const select = document.createElement('select');
+    select.options.length = 100001;
+    const refused = select.options.length;
+    select.options.length = 100000;
+    select.append(new Option(), new Option());
+    select.options.length = 100001;
+    return [refused, select.options.length];
+  `);
+  assert.deepEqual(out, [0, 100001]);
+});
+
+test('the window’s operations and attributes are as Web IDL has them, and Window constructs nothing', async () => {
+  const out = await inPage(`
+    const kind = (name) => typeof Object.getOwnPropertyDescriptor(window, name).get;
+    const threw = (f) => { try { f(); return 'no'; } catch (e) { return e.name; } };
+    return [
+      [open, alert, confirm, prompt, postMessage].map((f) => f.length),
+      ['navigation', 'customElements'].map(kind),
+      threw(() => new Window()), threw(() => Document.parseHTML()),
+      threw(() => Document.parseHTMLUnsafe()),
+      navigation === window.navigation && customElements instanceof CustomElementRegistry,
+      threw(() => Document.prototype.doctype), document.doctype.name,
+      Object.getOwnPropertyDescriptor(Document.prototype, 'onvisibilitychange').get.name,
+    ];
+  `);
+  assert.deepEqual(out, [
+    [0, 0, 0, 0, 1],
+    ['function', 'function'],
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    true,
+    'TypeError',
+    'html',
+    'get onvisibilitychange',
+  ]);
+});
+
 test('a button in a select is a plain button, as one that runs a command is', async () => {
   // customizable select; WPT forms/the-button-element/button-type
   const out = await inPage(
@@ -862,6 +944,18 @@ test('an attribute selector folds its name for an HTML element, and matches it a
   ]);
 });
 
+test("an attribute selector's i folds ASCII's letters and no other's", async () => {
+  const out = await inPage(`
+    var div = document.createElement('div');
+    div.setAttribute('foo', '\\u00c4B');
+    return ["[foo='\\u00e4b' i]", "[foo='\\u00c4b' i]", '[foo^="\\u00c4" i]',
+      "[foo$='\\u00e4B' i]", "[foo*='b' i]"].map(function (selector) {
+        return div.matches(selector);
+      }).join();
+  `);
+  assert.strictEqual(out, 'false,true,true,false,true');
+});
+
 test('a query takes what a sheet takes: :host() and ::part() states match nothing, and :has(123) is no selector', async () => {
   // Selectors 4, 4.3 and 4.5 (`:has()` and `:not()` forgive nothing), CSS
   // Scoping 1, 3.2.1, CSS Shadow Parts 1, 4.2; WPT's parse-has, parse-not,
@@ -910,6 +1004,27 @@ test('a form a submit button sends tells each control that is not valid, and is 
      return [heard, sent];`,
   );
   assert.deepEqual(out, [['a'], 1]);
+});
+
+test('a form a button submits tells a custom control that is not valid', async () => {
+  // WPT custom-elements/form-associated/ElementInternals-validation
+  const out = await inPage(`
+    customElements.define('x-f', class extends HTMLElement {
+      static formAssociated = true;
+      constructor() { super(); this.i = this.attachInternals(); }
+    });
+    const box = document.getElementById('box'), said = [];
+    box.innerHTML = '<form><input type="submit"><x-f tabindex="0"></x-f></form>';
+    const form = box.firstChild, el = form.lastChild;
+    el.addEventListener('invalid', () => said.push('invalid'));
+    form.addEventListener('submit', (e) => { e.preventDefault(); said.push('submit'); });
+    el.i.setValidity({ valueMissing: true }, 'Fill it in');
+    form.firstChild.click();
+    el.i.setValidity({});
+    form.firstChild.click();
+    return said;
+  `);
+  assert.deepEqual(out, ['invalid', 'submit']);
 });
 
 test('a custom element’s internals have ARIA, and its form value is submitted', async () => {
@@ -1336,6 +1451,23 @@ test('what a script writes into a frame’s document is in it as write returns, 
   page.result.unmount();
 });
 
+test("a script of a frame's document a page writes is that document's currentScript while it runs", async () => {
+  const page = await scriptedPage(
+    `<iframe id="f"></iframe><script>
+     addEventListener('load', () => {
+       const doc = document.getElementById('f').contentDocument;
+       doc.open();
+       doc.write('<p id="p">a<script id="s">window.ran = document.currentScript && document.currentScript.id; document.currentScript.remove();<\\/script>b</p>');
+       const inner = doc.defaultView.ran, after = doc.currentScript;
+       doc.close();
+       console.log('out ' + JSON.stringify([inner, after, doc.getElementById('p').childNodes.length]));
+     });
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), ['s', null, 1]);
+  page.result.unmount();
+});
+
 test('a customized built-in extends no element whose interface is HTMLUnknownElement', async () => {
   // HTML 4.13.4, define(), step 7: `bgsound`, `blink` and a name nothing
   // has are HTMLUnknownElement, and `div` and `marquee` are not (WPT's
@@ -1547,6 +1679,38 @@ test('the parser constructs a custom element its page defined as it meets the st
     1,
     'f',
     null,
+  ]);
+  page.result.unmount();
+});
+
+test('a customized built-in its constructor put somewhere has the token’s attributes there, and then goes where the parser is', async () => {
+  // WPT custom-elements/parser/parser-sets-attributes-after-built-in-constructor
+  const page = await scriptedPage(
+    `<div id="box"></div><script>
+     var log = [], seen = document.getElementsByClassName('c');
+     var told = [], watch = new MutationObserver(function (r) { told.push.apply(told, r); });
+     watch.observe(document.getElementById('box'), { subtree: true, attributes: true });
+     customElements.define('d-c', class extends HTMLDivElement {
+       static observedAttributes = ['class'];
+       constructor() {
+         super();
+         document.getElementById('box').append(this);
+         log.push(seen.length);
+       }
+       attributeChangedCallback() {
+         log.push(this.parentNode.id, seen.length, document.anchors.length);
+       }
+     }, { extends: 'div' });
+     </script><p id="to"><a name="n"></a></p><section id="in"><div is="d-c" class="c"></div></section>
+     <script>
+     console.log('out ' + JSON.stringify([log, told.concat(watch.takeRecords()).map((r) => r.attributeName),
+       document.querySelector('.c').parentNode.id]));
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    [0, 'box', 1, 1],
+    ['is', 'class'],
+    'in',
   ]);
   page.result.unmount();
 });
@@ -2345,4 +2509,180 @@ test('getElementById finds an id whole and with its case, and getElementsByClass
     );
     page.result.unmount();
   }
+});
+
+test('a node’s text and data take what Web IDL has them take, and before() and after() may be handed the node itself', async () => {
+  // WPT dom/nodes/Node-textContent, CharacterData-*, ChildNode-before,
+  // ChildNode-after, insert-adjacent, Node-removeChild
+  const out = await inPage(`
+    const threw = (f) => { try { f(); return 'no'; } catch (e) { return e.name; } };
+    const doc = document.implementation.createHTMLDocument('');
+    doc.textContent = 'x'; doc.doctype.textContent = 'x';
+    const el = document.createElement('div');
+    el.textContent = 'a'; el.textContent = undefined;
+    const text = document.createTextNode('t');
+    text.data = undefined; const data = text.data; text.nodeValue = undefined;
+    el.innerHTML = '<a></a><b></b><i></i>';
+    const [a, b, i] = el.children;
+    b.before(a, b); b.after(i, b);
+    const order = Array.from(el.children, (k) => k.localName).join('');
+    b.before(b, i);
+    const pi = document.createProcessingInstruction('p', 'data');
+    pi.deleteData(0, 2);
+    return [doc.textContent, doc.doctype.textContent, doc.head.lastChild.childNodes.length,
+      document.implementation.createHTMLDocument('a\\rb').title.length,
+      el.textContent, data, text.data, order,
+      Array.from(el.children, (k) => k.localName).join(''), pi.data,
+      new DOMParser().parseFromString('<r><![CDATA[a' + String.fromCharCode(0xd83c) + ']]></r>', 'text/xml').documentElement.textContent,
+      threw(() => text.appendData()), threw(() => text.substringData(0)),
+      threw(() => el.contains()), threw(() => el.removeChild(null)),
+      threw(() => new StaticRange({ startContainer: el, endContainer: el, endOffset: 0 })),
+      document.createElement('p').insertAdjacentElement('beforebegin', a)];
+  `);
+  assert.deepEqual(out, [
+    null,
+    null,
+    1,
+    3,
+    '',
+    'undefined',
+    '',
+    'aib',
+    'abi',
+    'ta',
+    'a\ufffd',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    null,
+  ]);
+});
+
+test('a mutation record says an attribute’s namespace and local name, and an Attr looks a namespace up, is copied and is adopted with it', async () => {
+  // DOM 4.3.4 and 4.9; WPT MutationObserver-attributes, Node-lookupNamespaceURI,
+  // Document-importNode, attributes, name-validation
+  const out = await inPage(`
+    const el = document.createElement('div');
+    const all = new MutationObserver(() => {}), some = new MutationObserver(() => {});
+    all.observe(el, { attributes: true }); some.observe(el, { attributeFilter: ['lang'] });
+    el.setAttributeNS('urn:n', 'x:lang', 'a'); el.setAttribute('lang', 'b');
+    el.removeAttributeNS('urn:n', 'lang');
+    const said = (o) => o.takeRecords().map((r) => r.attributeName + ' ' + r.attributeNamespace);
+    el.setAttributeNS('urn:o', 'p:q', 'v');
+    const attr = el.getAttributeNodeNS('urn:o', 'q');
+    const doc = document.implementation.createHTMLDocument('');
+    const copy = doc.importNode(attr, true);
+    const before = attr.lookupNamespaceURI('xml');
+    doc.adoptNode(attr);
+    el.setAttributeNS('urn:e', '=:r', '1');
+    const f = document.createElement('div');
+    f.setAttribute('foo', ''); f.setAttributeNS('', 'FOO', '');
+    f.setAttributeNS('urn:a', 'foo', ''); f.setAttributeNS('urn:b', 'd:foo', '');
+    f.removeAttributeNS('', 'FOO');
+    return [said(all).slice(0, 3), said(some), copy.namespaceURI, copy.localName,
+      copy.ownerDocument === doc, before, attr.ownerDocument === doc, attr.ownerElement,
+      el.getAttributeNS('urn:e', 'r'), f.getAttributeNames()];
+  `);
+  assert.deepEqual(out, [
+    ['lang urn:n', 'lang null', 'lang urn:n'],
+    ['lang null'],
+    'urn:o',
+    'q',
+    true,
+    'http://www.w3.org/XML/1998/namespace',
+    true,
+    null,
+    '1',
+    ['foo', 'foo', 'd:foo'],
+  ]);
+});
+
+test('an element’s name is in ASCII case alone, its interface is by it, and a table’s rows are HTML’s', async () => {
+  // WPT Document-createElement, html/semantics/interfaces, table-rows, rowIndex
+  const out = await inPage(`
+    const kind = (n) => { const e = document.createElement(n);
+      return [e.localName, e.tagName, e.constructor.name].join(' '); };
+    const table = document.createElement('table');
+    const odd = document.createElementNS('urn:n', 'tbody');
+    odd.append(document.createElement('tr'));
+    table.append(odd, document.createElement('tr'));
+    return [kind('A\u00c7'), kind('mar\u212a'), kind('svg'), kind('image'),
+      kind('listing'), kind('xmp'), kind('foo-bar'), kind('\u00e5-bar'),
+      document.createElementNS('http://www.w3.org/1999/xhtml', 'foo-BAR').constructor.name,
+      table.rows.length, odd.firstChild.rowIndex, table.lastChild.rowIndex];
+  `);
+  assert.deepEqual(out, [
+    'a\u00c7 A\u00c7 HTMLUnknownElement',
+    'mar\u212a MAR\u212a HTMLUnknownElement',
+    'svg SVG HTMLUnknownElement',
+    'image IMAGE HTMLUnknownElement',
+    'listing LISTING HTMLPreElement',
+    'xmp XMP HTMLPreElement',
+    'foo-bar FOO-BAR HTMLElement',
+    '\u00e5-bar \u00e5-BAR HTMLUnknownElement',
+    'HTMLUnknownElement',
+    1,
+    -1,
+    0,
+  ]);
+});
+
+test('a page’s selector is held to its identifiers, its escapes and its words, and :empty and :root are what browsers have them', async () => {
+  // WPT ParentNode-querySelector-All, -escapes and -hyphen-prefix
+  const out = await inPage(`
+    const threw = (s) => { try { document.querySelector(s); return 'no'; } catch (e) { return e.name; } };
+    const box = document.createElement('div');
+    box.innerHTML = '<p id="hello" class=""></p><p> </p><p><!-- c --></p>';
+    const zero = document.createElement('i'); zero.id = 'z\ufffd'; box.append(zero);
+    const root = document.createDocumentFragment(); root.append(document.createElement('b'));
+    return [['', ' ', '.5cm', '..test', '.a..b', '.-1', '#1'].map(threw).join(),
+      box.querySelectorAll('p:empty').length, box.querySelector('[class~=""]'),
+      box.querySelector('#hel\\\\6C o') !== null, box.querySelector('#hel\\\\6c\\\\6F') !== null,
+      ['#z\\\\0', '#z\\\\110000', '#z\\\\d800', '#z\u0000'].map((s) => box.querySelector(s) === zero),
+      box.querySelector('[id=".5"], .a\\\\.5') , root.querySelector(':root'),
+      document.querySelector(':root') === document.documentElement];
+  `);
+  assert.deepEqual(out, [
+    Array(7).fill('SyntaxError').join(),
+    2,
+    null,
+    true,
+    true,
+    [true, true, true, true],
+    null,
+    null,
+    true,
+  ]);
+});
+
+test('the DOM’s interfaces are Web IDL’s: members enumerable, held to what they are called on and with how much', async () => {
+  // WPT dom/idlharness
+  const out = await inPage(`
+    const threw = (f) => { try { f(); return 'no'; } catch (e) { return e.name; } };
+    const shown = (K, k) => Object.getOwnPropertyDescriptor(K.prototype, k).enumerable;
+    const event = new CustomEvent('x', { detail: 1 });
+    event.initCustomEvent('y', false, false, 2);
+    return [[[Event, 'preventDefault'], [Range, 'setStart'], [TreeWalker, 'nextNode'],
+        [MutationRecord, 'target'], [AbortController, 'abort'], [DocumentType, 'name'],
+        [CustomEvent, 'detail'], [NamedNodeMap, 'item']].every(([K, k]) => shown(K, k)),
+      event.detail, Object.keys(event).join(),
+      threw(() => document.createRange().setStart(document.body)),
+      threw(() => AbstractRange.prototype.startContainer),
+      threw(() => Node.prototype.isSameNode.call({}, null)),
+      threw(() => document.isEqualNode()), threw(() => document.addEventListener('x')),
+      document.doctype.name];
+  `);
+  assert.deepEqual(out, [
+    true,
+    2,
+    'isTrusted',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'html',
+  ]);
 });

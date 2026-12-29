@@ -1269,8 +1269,14 @@ test('clip-path is read: a rectangle in a box, a box alone, and another shape', 
   });
   assert.deepStrictEqual(
     path('box'),
-    { box: 'content-box', shape: null, lengths: [0, 0, 0, 0], ...square },
-    'a box alone, an SVG one the CSS box it stands for: the box is the shape',
+    {
+      box: 'content-box',
+      shape: null,
+      lengths: [0, 0, 0, 0],
+      ...square,
+      named: 'fill-box',
+    },
+    'a box alone, an SVG one the CSS box it stands for and the name a page reads: the box is the shape',
   );
   const inherited = {
     box: 'border-box',

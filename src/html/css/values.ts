@@ -40,7 +40,15 @@ export interface Pct {
   px?: number;
   /** In place of the two: `min()` or `max()` with a percentage among its
    *  arguments, which is a different sum at every base (`calc.ts`). */
-  of?: { max: boolean; args: Len[]; weights?: number[]; text?: string };
+  of?: {
+    max: boolean;
+    args: Len[];
+    weights?: number[];
+    text?: string;
+    /** Whether it was a `clamp()`: `max(least, min(value, most))`, which a
+     *  page reads as it was written (`comparedText`). */
+    clamp?: boolean;
+  };
 }
 
 /**

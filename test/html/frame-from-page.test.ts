@@ -1,0 +1,73 @@
+// A frame's document as the page around it has it: laid out at the frame's new
+// size in the task that resized it, as a browser lays it out for the read, and
+// its window's `load` heard by what the page listened with.
+import { afterEach, test as nodeTest } from 'node:test';
+import assert from 'node:assert/strict';
+import { cleanup } from 'react-x11/test';
+
+import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { scriptedPage } from './harness.js';
+
+afterEach(cleanup);
+await preloadHtmlScripts();
+
+const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
+
+for (const [how, inner] of [
+  ['no realm of its own', ''],
+  ['a realm of its own', '<script>var own = 1</script>'],
+]) {
+  test(`a frame of ${how} read in the task that resized it is laid out at its new size`, async () => {
+    const page = await scriptedPage(
+      `<iframe id="f" style="border:0;width:100px;height:40px" srcdoc='<style>body{margin:0;color:black}#c{container-type:inline-size;width:50%}#t{color:red}@container (min-width: 80px){#t{color:green}}@media (min-width: 150px){#m{color:green}}</style><div id="c"><div id="t">t</div></div><div id="m">m</div>${inner}'></iframe>
+      <script>
+        onload = function () {
+          // once the frame's view is drawn, which is what lags its frame
+          requestAnimationFrame(function () { requestAnimationFrame(function () {
+            var w = f.contentWindow, doc = f.contentDocument;
+            var el = function (id) { return doc.getElementById(id); };
+            var read = function () {
+              return [el('c').offsetWidth, el('t').getBoundingClientRect().width,
+                w.getComputedStyle(el('t')).color, w.getComputedStyle(el('m')).color,
+                w.getComputedStyle(el('c')).width].join(' ');
+            };
+            var out = [read()];
+            f.style.width = '200px';
+            out.push(read());
+            f.style.width = '100px';
+            out.push(read());
+            console.log('out ' + JSON.stringify(out));
+          }); });
+        };
+      </script>`,
+    );
+    const small = '50 50 rgb(255, 0, 0) rgb(0, 0, 0) 50px';
+    assert.deepEqual(JSON.parse(await page.until('out')), [
+      small,
+      '100 100 rgb(0, 128, 0) rgb(0, 128, 0) 100px',
+      small,
+    ]);
+  });
+}
+
+for (const [how, inner] of [
+  ['no realm of its own', ''],
+  ['a realm of its own', '<script>var own = 1</script>'],
+]) {
+  test(`a load listener on the window of a frame of ${how}, set before its document came, hears its load and no other document's`, async () => {
+    const page = await scriptedPage(
+      `<iframe id="f" srcdoc='<p>one</p>${inner}'></iframe>
+      <script>
+        var heard = [], w = f.contentWindow, loads = 0;
+        w.addEventListener('load', function () { heard.push('listener'); });
+        w.onload = function () { heard.push('handler'); };
+        f.onload = function () {
+          if (++loads === 1) f.srcdoc = '<p>two</p>';
+          else console.log('out ' + heard.join(' '));
+        };
+      </script>`,
+    );
+    assert.equal(await page.until('out'), 'listener handler');
+  });
+}
