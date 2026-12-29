@@ -878,7 +878,9 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       state.touchMoveTold = false;
       return (told || touchEvent('touchmove', at, true)) && go;
     }
-    if (state.quiet || deps.disabled(hit)) return go;
+    // a disabled control hears the mouse move over it, and not a press, a
+    // release or a click (HTML 4.10.18.5, whatwg/html#5886)
+    if (state.quiet) return go;
     return dispatch(
       stillHere(hit),
       atMouse(MouseEvent, 'mousemove', at, { ...by, button: 0 }),

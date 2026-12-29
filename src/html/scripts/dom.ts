@@ -3406,13 +3406,7 @@ export function installDom(
   /** A mouse's events a disabled control stops on their way out of what it
    *  holds: not a pointer's, and not `auxclick`, which every engine tells
    *  a disabled control too. */
-  const BARRED_MOUSE = new Set([
-    'mousedown',
-    'mouseup',
-    'mousemove',
-    'click',
-    'dblclick',
-  ]);
+  const BARRED_MOUSE = new Set(['mousedown', 'mouseup', 'click', 'dblclick']);
   /** Event Timing 1's event types: what `performance.eventCounts` counts
    *  and what an `event` entry may be of. */
   const TIMED_EVENTS = new Set([
@@ -16888,7 +16882,7 @@ export function installDom(
       }
     }
     click(): void {
-      if (this._name !== 'fieldset' && isDisabled(this)) return;
+      if (mouseBarred(this)) return;
       // not again from inside its own click: the click in progress flag
       // (HTML 6.4.1, `click()`, steps 2 to 5)
       if (clicking.has(this)) return;
@@ -20433,8 +20427,9 @@ export function installDom(
     override set length(v: Any) {
       const { select } = listState(this);
       const wanted = Number(v) >>> 0;
-      if (wanted > 100000) return;
       const options = optionsIn(select);
+      // too many to make, where a longer list may still be cut to it
+      if (wanted > 100000 && wanted > options.length) return;
       for (let i = options.length; i < wanted; i += 1) {
         select.appendChild(select.ownerDocument.createElement('option'));
       }
@@ -38681,6 +38676,11 @@ export function installDom(
   /** The URL each frame's document this realm runs was last read at while
    *  it was its frame's (`Document.URL`). */
   const DOCUMENT_URLS = new WeakMap<object, string>();
+  const markupMissing = (name: string): never => {
+    throw new TypeError(
+      `Failed to execute '${name}' on 'Document': 1 argument required, but only 0 present.`,
+    );
+  };
   class Document extends ParentNode {
     /** The URL a document made at one of its own has (`parseHTMLUnsafe`). */
     declare _ownUrl?: string;
@@ -38891,6 +38891,7 @@ export function installDom(
      *  `about:blank`, in UTF-8, as `DOMParser` makes one, but whose
      *  declarative shadow roots are attached. */
     static parseHTMLUnsafe(html: Any, options: Any = undefined): Any {
+      if (!arguments.length) markupMissing('parseHTMLUnsafe');
       // held to the Trusted Types of the global this function is of, the
       // current global, whoever calls it (whatwg/html#11778)
       const [text, vetted] = vettedHtml(
@@ -38910,6 +38911,7 @@ export function installDom(
     /** `Document.parseHTML` (HTML 8.5.1): as `parseHTMLUnsafe`, sanitized
      *  with the default where no sanitizer is named. */
     static parseHTML(html: Any, options: Any = undefined): Any {
+      if (!arguments.length) markupMissing('parseHTML');
       const json = sanitizerJson(options, true, 'parseHTML');
       const doc = wrap(
         Number(call('parseDocument', str(html), json, undefined, true)),
@@ -39121,6 +39123,10 @@ export function installDom(
       );
     }
     get doctype(): Any {
+      // read off the prototype, which is no document (Web IDL 3.7.6)
+      if (!(this instanceof Document)) {
+        throw new TypeError('Illegal invocation');
+      }
       for (let kid = this.firstChild; kid; kid = kid.nextSibling) {
         if (kid instanceof DocumentType) return kid;
       }
@@ -43481,15 +43487,7 @@ export function installDom(
   }
   handlerProperty(Document.prototype, 'pointerlockchange');
   handlerProperty(Document.prototype, 'pointerlockerror');
-  Object.defineProperty(Document.prototype, 'onvisibilitychange', {
-    get(this: Any): Any {
-      return this._handlers.visibilitychange ?? null;
-    },
-    set(this: Any, fn: Any) {
-      setHandler(this, 'visibilitychange', handlerValue(fn));
-    },
-    configurable: true,
-  });
+  handlerProperty(Document.prototype, 'visibilitychange');
 
   // --- fullscreen -------------------------------------------------------------------
   //
@@ -51374,6 +51372,10 @@ export function installDom(
    *  context has a global of its own — so `instanceof` asks for that
    *  global, and a frame's window. */
   class Window extends EventTarget {
+    constructor() {
+      super();
+      throw new TypeError('Illegal constructor');
+    }
     static override [Symbol.hasInstance](value: Any): boolean {
       if (value === G) return true;
       if (value === null || typeof value !== 'object') return false;
@@ -73772,7 +73774,7 @@ export function installDom(
     enumerable: true,
   });
   readonlyAttribute('history', () => history);
-  define('navigation', navigation);
+  getter('navigation', () => navigation);
   readonlyAttribute('navigator', () => navigator);
   // the navigator again, by the name Internet Explorer gave it (HTML 8.9.1)
   getter('clientInformation', () => navigator);
@@ -74355,7 +74357,7 @@ export function installDom(
   };
   namespaceTag(cssNamespace, 'CSS');
   define('CSS', cssNamespace);
-  define('customElements', customElements);
+  readonlyAttribute('customElements', () => customElements);
   // the host's clock's origin, which `now()` counts from, so that what the
   // host stamps a time with — a synchronization source, werift's stats, an
   // encoded frame's `receiveTime` — is on the clock a page reads. One of
@@ -75447,7 +75449,18 @@ export function installDom(
         reflectApply(other.postMessage, other, Array.from(arguments));
       } else postTo(windowTarget, message, options, transfer);
     },
-  );
+  ); // an operation's `length` is how many arguments it has to have (Web IDL
+  // 3.7.6), whatever these are written with
+  for (const [name, length] of [
+    ['open', 0],
+    ['alert', 0],
+    ['confirm', 0],
+    ['prompt', 0],
+    ['postMessage', 1],
+  ] as const) {
+    Object.defineProperty(G[name], 'length', { value: length });
+  }
+
   Object.defineProperty(G, Symbol.toStringTag, {
     value: 'Window',
     configurable: true,

@@ -805,6 +805,59 @@ test('an is value given before its definition is kept, written and upgraded by',
   ]);
 });
 
+test('a source sizes the img it is chosen for in a style read as the page is parsed', async () => {
+  // before any image has been chosen for, which had no viewport to choose
+  // for (WPT's dimension-attributes)
+  const out = await inPage(`
+    const box = document.getElementById('box');
+    box.style.display = 'none';
+    box.innerHTML = '<picture><source srcset="/a.png" width="200" height="20%"><img></picture>';
+    const style = getComputedStyle(box.querySelector('img'));
+    return [style.width, style.height];
+  `);
+  assert.deepEqual(out, ['200px', '20%']);
+});
+
+test('a select’s options are cut to a length past the most it makes, and no more are made', async () => {
+  const out = await inPage(`
+    const select = document.createElement('select');
+    select.options.length = 100001;
+    const refused = select.options.length;
+    select.options.length = 100000;
+    select.append(new Option(), new Option());
+    select.options.length = 100001;
+    return [refused, select.options.length];
+  `);
+  assert.deepEqual(out, [0, 100001]);
+});
+
+test('the window’s operations and attributes are as Web IDL has them, and Window constructs nothing', async () => {
+  const out = await inPage(`
+    const kind = (name) => typeof Object.getOwnPropertyDescriptor(window, name).get;
+    const threw = (f) => { try { f(); return 'no'; } catch (e) { return e.name; } };
+    return [
+      [open, alert, confirm, prompt, postMessage].map((f) => f.length),
+      ['navigation', 'customElements'].map(kind),
+      threw(() => new Window()), threw(() => Document.parseHTML()),
+      threw(() => Document.parseHTMLUnsafe()),
+      navigation === window.navigation && customElements instanceof CustomElementRegistry,
+      threw(() => Document.prototype.doctype), document.doctype.name,
+      Object.getOwnPropertyDescriptor(Document.prototype, 'onvisibilitychange').get.name,
+    ];
+  `);
+  assert.deepEqual(out, [
+    [0, 0, 0, 0, 1],
+    ['function', 'function'],
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    true,
+    'TypeError',
+    'html',
+    'get onvisibilitychange',
+  ]);
+});
+
 test('a button in a select is a plain button, as one that runs a command is', async () => {
   // customizable select; WPT forms/the-button-element/button-type
   const out = await inPage(

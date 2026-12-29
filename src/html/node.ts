@@ -2899,20 +2899,27 @@ export class HtmlViewNode extends Node {
 
     this._resources.takesPreload = (url, request) =>
       this._props().takesPreload?.({ ...request, url }) ?? true;
-    this._images = new ImageSources({
-      request: (url, element) => {
-        const key = this._toAsk(element, url);
-        if (key === null) return;
-        this._resources.request(
-          { url: key, kind: 'image', element },
-          false,
-          this._waited.has(element) && 'lazily',
-        );
+    this._images = new ImageSources(
+      {
+        request: (url, element) => {
+          const key = this._toAsk(element, url);
+          if (key === null) return;
+          this._resources.request(
+            { url: key, kind: 'image', element },
+            false,
+            this._waited.has(element) && 'lazily',
+          );
+        },
+        waits: (element, url) => this._waits(element, url),
+        state: (url) => this._resources.state(url),
+        sized: (url) => this._resources.imageSize(url) !== null,
       },
-      waits: (element, url) => this._waits(element, url),
-      state: (url) => this._resources.state(url),
-      sized: (url) => this._resources.imageSize(url) !== null,
-    });
+      () =>
+        this._sourceEnv(
+          this._laidOutWidth > 0 ? this._laidOutWidth : this._width,
+          this._viewportHeight(),
+        ),
+    );
     this._webFonts = new WebFonts(
       app,
       ask,
