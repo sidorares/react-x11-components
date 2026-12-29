@@ -484,6 +484,8 @@ export type {
   PostData,
   ResourceKind,
 } from './network.js';
+export { BounceTracking } from './bounce-tracking.js';
+export type { BounceTrackingOptions } from './bounce-tracking.js';
 export {
   CookieJar,
   defaultPath,
