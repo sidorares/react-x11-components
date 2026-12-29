@@ -5082,6 +5082,7 @@ What a policy holds, and where it is asked:
 | `frame-src`, `child-src`               | what a frame is sent to, before and after its redirects: refused, it shows `about:blank` and still hears its `load`.                                                                                                                                                                                                                                                                                                      |
 | `form-action`                          | where a form is submitted, which falls back to no other directive.                                                                                                                                                                                                                                                                                                                                                        |
 | `base-uri`                             | the first `<base href>`: refused, the document's base is its own address.                                                                                                                                                                                                                                                                                                                                                 |
+| `webrtc`                               | a peer connection, `'allow'` or not. One refused is made and negotiates, is handed no server and no candidate, and fails: nothing is sent.                                                                                                                                                                                                                                                                                |
 
 Two sources WebAppSec has yet to settle are read as Chromium reads them, for a
 script: `'url-sha256-…'`, the hash of the URL it was asked for, and with one in
@@ -5193,6 +5194,39 @@ Not here yet: a top-level navigation upgraded by
 `upgrade-insecure-requests`, a navigation's
 redirects held to `form-action`, `navigate-to`, and a policy for an `<object>`
 or an `<embed>`'s plug-in, which no document here has.
+
+### Connection allowlists
+
+**A `Connection-Allowlist` header is the whole of where a document may
+connect** (WICG's proposal, which Chromium has behind a flag;
+`src/html/connection-allowlist.ts`).
+It is a list of URL patterns, and `response-origin`, the response's own:
+
+```
+Connection-Allowlist: (response-origin "https://*.example.com"); report-to=main
+```
+
+- It holds everything a Content Security Policy's directives do, whatever its
+  destination: requests, subresources, frames, workers and their scripts,
+  WebSockets and WebTransport sessions, prefetches and preloads.
+- It also holds what no directive does: a navigation the document makes, of
+  its own window or another's, and a window it opens.
+- A redirect of what it let through is refused wherever it goes, unless the
+  header says `redirects=allow`.
+- A peer connection names no URL, and is refused unless it says
+  `webrtc=allow`.
+- `Connection-Allowlist-Report-Only` refuses nothing.
+
+What either refuses, or would, is a `connection-allowlist` report to the group
+its `report-to` names and to the page's `ReportingObserver`s.
+A document of no response of its own has the one that made it's, as it has its
+policies, and so has a worker whose script is a blob's or a `data:` URL's.
+A pattern is the runtime's `URLPattern`: where there is none (Node before
+23.8), one that is a plain origin still holds, and any other lets nothing
+through.
+Where the host's own network follows a top-level navigation's redirects, they
+are not held to it, and an `<iframe>`'s `connectionallowlist` attribute is not
+read.
 
 ### Sandboxes and framing
 
@@ -5568,6 +5602,21 @@ page asks from, since the facade runs where a page can replace what it calls.
   an image by CORS in, which is its address's and not `null`; what timing says;
   and a `.catch()` that a script of another origin attaches, which HTML keeps
   from `rejectionhandled`.
+
+**Servers are sent the reports they ask for only where a host says so**
+(`HtmlNetwork({ networkErrorLogging: true })`, Network Error Logging).
+A secure origin's `NEL` header asks to be told of the requests made of it, what
+each came to and how long it took, at the endpoint its `Report-To` names.
+That says when a reader's machine reached a server, to an address of the
+server's choosing, so it is off by default, and then no `NEL` header is read.
+A policy is kept in memory; a subdomain it covers is reported only where its
+name comes to nothing; and a collector of another origin has to let the report
+through by CORS.
+
+**A response's `Content-DPR` is its image's density**, over whatever `srcset` or
+`image-set()` chose it at, and **a body that is not what its own
+`Unencoded-Digest` says is a network error**, a script's and a page's `fetch`'s,
+where the page may read what it holds.
 
 **A document's cookies are the jar's** (`scripts.cookies`):
 `document.cookie` reads the document's cookies but its `HttpOnly` ones and

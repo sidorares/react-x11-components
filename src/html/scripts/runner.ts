@@ -86,7 +86,11 @@ import {
 } from '../referrer.js';
 import { serverTimingOf } from '../resource-timing.js';
 import type { ResourceClock } from '../resource-timing.js';
-import { integrityMatches } from './integrity.js';
+import {
+  integrityMatches,
+  unencodedDigestHolds,
+  unencodedDigests,
+} from './integrity.js';
 import { readDataUrl } from '../network.js';
 import { PageWorkers } from './workers.js';
 import { registryOf } from './sw-registry.js';
@@ -828,6 +832,7 @@ export class ScriptRunner {
       sharedMemory: () => this.host.memoryCluster(),
       log: _options.log,
       settled: () => this.host.settled(),
+      rejected: (count) => this.host.rejected(count),
       evaluating: (on) => {
         this.host.ignoreWrites += on ? 1 : -1;
       },
@@ -859,6 +864,7 @@ export class ScriptRunner {
       entered: holdAnimationClock,
       left: (from, took) => {
         releaseAnimationClock();
+        this.host.taskEnded();
         if (took >= LONG_TASK_MS) this._longTask(from, took);
       },
       // kept frozen with too much waiting
@@ -1261,6 +1267,7 @@ export class ScriptRunner {
           this.host.cspScan();
           return this.host.csp.request({ url, destination: 'serviceworker' });
         },
+        mayConnect: (url) => this.host.mayConnect(url),
         corpRefuses: (corp, destination, asked) =>
           this.host.corpRefuses(corp, destination, asked),
       },
@@ -3229,6 +3236,15 @@ export class ScriptRunner {
     if (metadata && !integrityMatches(metadata, judged.text, !judged.muted)) {
       return null;
     }
+    // nor is one that is not what its own response says it is
+    // (`Unencoded-Digest`), where the page may know what it holds
+    const digests =
+      judged.muted || !loaded || typeof loaded === 'string'
+        ? null
+        : unencodedDigests(loaded.headers);
+    const body =
+      (loaded && typeof loaded !== 'string' && loaded.bytes) || judged.text;
+    if (digests && !unencodedDigestHolds(digests, body)) return null;
     if (metadata && module) this._verified.set(url, metadata);
     if (csp.destination === 'script' && this.host.csp.policies.length) {
       this.host.csp.reportHash(sent, judged.text, judged.muted);

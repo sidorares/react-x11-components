@@ -1192,7 +1192,13 @@ async function loadedScript(
   const text = await scriptText(r, fallback, utf8);
   return text === null
     ? null
-    : { text, url: r.url, headers: r.headers, redirects: r.redirects };
+    : {
+        text,
+        url: r.url,
+        headers: r.headers,
+        redirects: r.redirects,
+        bytes: r.bytes,
+      };
 }
 
 type ScriptAnswer = {

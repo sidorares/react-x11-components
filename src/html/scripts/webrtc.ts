@@ -2746,7 +2746,11 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
       };
       apply(wmSet, slots, [this, s]);
       connections.set(id, s);
-      call('rtcOpen', id, requestOf(config));
+      // one the document's policies refuse has no server to ask
+      if (call('rtcOpen', id, requestOf(config)) === false) {
+        s.refused = true;
+        config.servers = [];
+      }
     }
 
     static generateCertificate(keygen: Any): Promise<Any> {
@@ -3119,6 +3123,8 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
       }
       return chain(s, () => {
         if (s.closed) return rejected(invalidState());
+        // one the document's policies refuse takes any, and does nothing
+        if (s.refused) return Promise.resolve();
         const d = descriptionsOf(s);
         const remoteSdp = d.pendingRemote ?? d.currentRemote;
         if (remoteSdp === null) {

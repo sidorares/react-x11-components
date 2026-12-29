@@ -22936,9 +22936,7 @@ test('a promise nothing catches is told as unhandledrejection and reported with 
       "  if (e.reason.message === 'kept') e.preventDefault(); });" +
       "Promise.reject(new TypeError('told'));" +
       "Promise.reject(new Error('kept'));" +
-      // once both are heard: a slow host's timer comes ahead of them
-      '(function look() { if (heard.length < 2) return void setTimeout(look, 5);' +
-      "  document.getElementById('out').textContent = heard.sort().join(' '); })();" +
+      "setTimeout(function () { document.getElementById('out').textContent = heard.sort().join(' '); }, 30);" +
       '</script>',
   );
   assert.equal(
