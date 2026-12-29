@@ -84,8 +84,10 @@ interface BufferState {
   /** What it holds, but where it holds no indices. */
   data: Uint8Array | null;
   usage: number;
-  /** The highest index of each range drawn since it was last written. */
+  /** The highest index of each range drawn since it was last written, and the
+   *  last one asked for, which a mesh drawn whole asks for every time. */
   highest: Map<string, number>;
+  last: { offset: number; count: number; kind: number; highest: number };
   /** Whether it has been bound for a uniform block, and so has room past its
    *  end for all a block may read (`_padded`). */
   uniform: boolean;
@@ -102,6 +104,12 @@ interface AttributeState {
 interface ArrayState {
   indices: BufferState | null;
   attributes: AttributeState[];
+  /** How many vertices and instances every attribute `reader` reads has, as
+   *  of `epoch`: one of -1 is to be asked again. */
+  epoch: number;
+  reader: ProgramState | null;
+  vertices: number;
+  instances: number;
 }
 interface ProgramState {
   name: number;
@@ -116,8 +124,47 @@ interface ProgramState {
 /** A whole number a driver takes as it is: none that 32 bits turn over. */
 const whole = (v: unknown): v is number =>
   Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 0x7fffffff;
+/** What a call answers that the caller is to hand the driver, as it now is. */
+const GO = -1;
 /** How many ranges of a buffer's indices are kept. */
 const RANGES = 4096;
+
+/** A buffer written to: what its indices came to is to be asked again. */
+function written(buffer: BufferState): void {
+  buffer.highest.clear();
+  buffer.last.count = -1;
+}
+
+/** The highest of some indices, but for `none`, or -1. Four at a time, since
+ *  a page that writes its indices at every frame has them all read here. */
+function highestOf(
+  view: Uint8Array | Uint16Array | Uint32Array,
+  none: number,
+): number {
+  const { length } = view;
+  let a = -1;
+  let b = -1;
+  let c = -1;
+  let d = -1;
+  let i = 0;
+  for (const whole = length - (length % 4); i < whole; i += 4) {
+    const p = view[i];
+    const q = view[i + 1];
+    const r = view[i + 2];
+    const s = view[i + 3];
+    if (p > a) a = p;
+    if (q > b) b = q;
+    if (r > c) c = r;
+    if (s > d) d = s;
+  }
+  for (; i < length; i += 1) if (view[i] > a) a = view[i];
+  const highest = Math.max(a, b, c, d);
+  if (highest !== none) return highest;
+  // it is there to start a primitive again, and the rest are asked alone
+  let under = -1;
+  for (const index of view) if (index !== none && index > under) under = index;
+  return under;
+}
 
 export class DrawBounds {
   /** The error of the last call `take` turned down, or 0. */
@@ -134,9 +181,8 @@ export class DrawBounds {
   /** A buffer of zeros for a block the page bound nothing for. */
   private _zeros = 0;
   private _block = 0;
-  /** How many vertices and instances every attribute the program reads has,
-   *  or null where something either turns on has changed. */
-  private _has: { vertices: number; instances: number } | null = null;
+  /** Moves with all that `_reach` turns on but the vertex array itself. */
+  private _epoch = 0;
   /** Where an index of all ones starts a primitive again. */
   private readonly _restarts: 'always' | 'strips' | 'never';
 
@@ -174,6 +220,7 @@ export class DrawBounds {
       data: null,
       usage: STATIC_DRAW,
       highest: new Map(),
+      last: { offset: 0, count: -1, kind: 0, highest: 0 },
       uniform: false,
     });
   }
@@ -181,6 +228,10 @@ export class DrawBounds {
   vertexArray(name: number): ArrayState {
     const made: ArrayState = {
       indices: null,
+      epoch: -1,
+      reader: null,
+      vertices: 0,
+      instances: 0,
       attributes: Array.from({ length: this._most }, () => ({
         enabled: false,
         buffer: null,
@@ -200,22 +251,29 @@ export class DrawBounds {
 
   // --- a page's calls ----------------------------------------------------------
 
-  /** Whether a call was this side's: made, or turned down with `error`. */
+  /** Whether a call was this side's: made, or turned down with `error`. One
+   *  that was not is the driver's to have, with `a` as it is left. */
   take(name: string, a: unknown[]): boolean {
+    this.error = 0;
     const does = CALLS[name];
     if (!does) return false;
     // numbers as Web IDL has them, so that this side and a driver go by the
     // same: a count of 3.5 is 3, and one left out is 0
-    const args = a.map((v, i) =>
-      typeof v === 'object' &&
-      (v !== null || (name === 'bufferData' && i === 1))
-        ? v
-        : typeof v === 'boolean'
-          ? v
-          : Math.trunc(Number(v)) || 0,
-    );
-    this.error = does.call(this, args, name) || 0;
-    return true;
+    for (let i = 0; i < a.length; i += 1) {
+      const v = a[i];
+      if (
+        typeof v === 'number' ? Number.isInteger(v) : typeof v === 'boolean'
+      ) {
+        continue;
+      }
+      if (typeof v === 'object' && (v || (i === 1 && name === 'bufferData'))) {
+        continue;
+      }
+      a[i] = Math.trunc(Number(v)) || 0;
+    }
+    const error = does.call(this, a, name);
+    if (error > 0) this.error = error;
+    return error !== GO;
   }
 
   /** The buffer bound to a target: the driver's word for all but the two a
@@ -252,8 +310,7 @@ export class DrawBounds {
     if (buffer && !this._holdsAt(buffer, target)) return INVALID_OPERATION;
     if (target === ARRAY_BUFFER) this._bound = buffer;
     else if (target === ELEMENT_ARRAY_BUFFER) this._array.indices = buffer;
-    this._call('bindBuffer', target, name || 0);
-    return 0;
+    return GO;
   }
 
   bufferData([target, given, usage]: unknown[]): number {
@@ -294,8 +351,8 @@ export class DrawBounds {
     const took = has === given.length;
     buffer.size = took ? bytes.length : 0;
     buffer.data = took && buffer.kind !== 'other' ? bytes : null;
-    buffer.highest.clear();
-    this._has = null;
+    written(buffer);
+    this._epoch += 1;
   }
 
   bufferSubData([target, offset, given]: unknown[]): number {
@@ -308,7 +365,7 @@ export class DrawBounds {
       new Uint8Array(given.buffer, given.byteOffset, given.byteLength),
       offset,
     );
-    buffer.highest.clear();
+    written(buffer);
     this._call('bufferSubData', target, offset, given);
     return 0;
   }
@@ -336,7 +393,7 @@ export class DrawBounds {
     } else if (source.kind === 'indices') {
       return INVALID_OPERATION;
     }
-    into.highest.clear();
+    written(into);
     this._call('copyBufferSubData', from, to, read, write, size);
     return 0;
   }
@@ -355,24 +412,26 @@ export class DrawBounds {
     this._uniforms.forEach((bound, i) => {
       if (bound?.buffer === buffer) this._unbound(i);
     });
-    this._has = null;
+    this._epoch += 1;
     return 0;
   }
 
-  bindVertexArray([name]: unknown[]): number {
-    const at = (name as number) || this._default;
+  bindVertexArray(a: unknown[]): number {
+    const at = (a[0] as number) || this._default;
     const array = this._arrays.get(at);
     if (!array) return INVALID_OPERATION;
     this._array = array;
-    this._has = null;
-    this._call('bindVertexArray', at);
-    return 0;
+    a[0] = at;
+    return GO;
   }
 
   deleteVertexArray([name]: unknown[]): number {
     const array = this._arrays.get(name as number);
     if (!array || name === this._default) return 0;
-    if (this._array === array) this.bindVertexArray([0]);
+    if (this._array === array) {
+      this._array = this._arrays.get(this._default)!;
+      this._call('bindVertexArray', this._default);
+    }
     this._arrays.delete(name as number);
     this._call('deleteVertexArray', name);
     return 0;
@@ -405,28 +464,25 @@ export class DrawBounds {
     at.bytes = bytes;
     at.stride = stride || bytes;
     at.offset = offset;
-    this._has = null;
+    this._array.epoch = -1;
     // with no buffer bound an offset is an address, of 0 as much as another
-    if (this._bound) this._call(call, ...a);
-    return 0;
+    return this._bound ? GO : 0;
   }
 
   enableVertexAttribArray([index]: unknown[], call: string): number {
     const at = this._array.attributes[index as number];
     if (!at) return INVALID_VALUE;
     at.enabled = call === 'enableVertexAttribArray';
-    this._has = null;
-    this._call(call, index);
-    return 0;
+    this._array.epoch = -1;
+    return GO;
   }
 
   vertexAttribDivisor([index, divisor]: unknown[]): number {
     const at = this._array.attributes[index as number];
     if (!at || !whole(divisor)) return INVALID_VALUE;
     at.divisor = divisor;
-    this._has = null;
-    this._call('vertexAttribDivisor', index, divisor);
-    return 0;
+    this._array.epoch = -1;
+    return GO;
   }
 
   // --- programs ------------------------------------------------------------------
@@ -434,7 +490,7 @@ export class DrawBounds {
   linkProgram([name]: unknown[]): number {
     const program = this._programs.get(name as number);
     if (program) program.stale = true;
-    if (program === this._program) this._has = null;
+    this._epoch += 1;
     this._call('linkProgram', name);
     return 0;
   }
@@ -486,9 +542,8 @@ export class DrawBounds {
       }
       this._program = program;
     }
-    this._has = null;
-    this._call('useProgram', name || 0);
-    return 0;
+    this._epoch += 1;
+    return GO;
   }
 
   // --- uniform blocks --------------------------------------------------------------
@@ -582,7 +637,7 @@ export class DrawBounds {
     if (index >= this._int(0x8a2f)) return INVALID_VALUE;
     // UNIFORM_BUFFER_OFFSET_ALIGNMENT, or a driver leaves what was bound
     if (offset % (this._int(0x8a34) || 1)) return INVALID_VALUE;
-    this._has = null;
+    this._epoch += 1;
     if (!buffer) {
       this._unbound(index);
       if (!this._zeros) this._call('bindBufferBase', target, index, 0);
@@ -597,84 +652,89 @@ export class DrawBounds {
 
   // --- draws ---------------------------------------------------------------------------
 
-  /** How many vertices and instances there are for all the program reads. */
-  private _reach(program: ProgramState): {
-    vertices: number;
-    instances: number;
-  } {
-    const has = { vertices: Infinity, instances: Infinity };
+  /** Works out how many vertices and instances there are for all a program
+   *  reads. */
+  private _reach(program: ProgramState, array: ArrayState): void {
+    let vertices = Infinity;
+    let instances = Infinity;
     for (const index of program.reads!) {
-      const at = this._array.attributes[index];
+      const at = array.attributes[index];
       if (!at?.enabled) continue;
       const past = at.buffer ? at.buffer.size - at.offset - at.bytes : -1;
       const holds = past < 0 ? 0 : Math.floor(past / at.stride) + 1;
-      if (at.divisor) {
-        has.instances = Math.min(has.instances, holds * at.divisor);
-      } else {
-        has.vertices = Math.min(has.vertices, holds);
-      }
+      if (at.divisor) instances = Math.min(instances, holds * at.divisor);
+      else vertices = Math.min(vertices, holds);
     }
     // a block past the end of what its buffer has come to hold
     if (
       program.blocks &&
       this._uniforms.some((b) => b && b.offset > b.buffer.size)
     ) {
-      has.vertices = 0;
+      vertices = 0;
     }
-    return has;
+    array.vertices = vertices;
+    array.instances = instances;
+    array.reader = program;
+    array.epoch = this._epoch;
   }
 
-  /** The error of a draw of `vertices` vertices, counted from the buffers'
-   *  first, or 0. */
-  private _fits(vertices: () => number, instances: number): number {
+  /** The vertex array a draw reads, with what it holds for the program in use
+   *  worked out, or null where there is none in use. */
+  private _reading(): ArrayState | null {
     const program = this._program;
-    if (!program || !this._linked(program)) return INVALID_OPERATION;
-    const has = (this._has ??= this._reach(program));
-    if (instances > has.instances) return INVALID_OPERATION;
-    if (has.vertices !== Infinity && vertices() > has.vertices) {
-      return INVALID_OPERATION;
+    if (!program || (program.stale && !this._linked(program))) return null;
+    const array = this._array;
+    if (array.epoch !== this._epoch || array.reader !== program) {
+      this._reach(program, array);
     }
-    return 0;
+    return array;
   }
 
-  drawArrays(a: unknown[], call: string): number {
-    const [, first, count, instances = 1] = a;
+  drawArrays(a: unknown[]): number {
+    const first = a[1];
+    const count = a[2];
+    const instances = a.length > 3 ? a[3] : 1;
     if (!whole(first) || !whole(count) || !whole(instances)) {
       return INVALID_VALUE;
     }
     if (first + count > 0x7fffffff) return INVALID_OPERATION;
-    const error =
-      count && instances ? this._fits(() => first + count, instances) : 0;
-    if (!error) this._call(call, ...a);
-    return error;
+    if (!count || !instances) return GO;
+    const has = this._reading();
+    return has && first + count <= has.vertices && instances <= has.instances
+      ? GO
+      : INVALID_OPERATION;
   }
 
-  drawElements(a: unknown[], call: string): number {
-    const [mode, count, type, offset, instances = 1] = a;
+  drawElements(a: unknown[]): number {
+    const count = a[1];
+    const offset = a[3];
+    const instances = a.length > 4 ? a[4] : 1;
     if (!whole(count) || !whole(offset) || !whole(instances)) {
       return INVALID_VALUE;
     }
-    const bytes = INDEX[type as number];
+    const bytes = INDEX[a[2] as number];
     if (!bytes) return INVALID_ENUM;
     const { indices } = this._array;
     if (!indices || offset % bytes) return INVALID_OPERATION;
     if (offset + count * bytes > indices.size) return INVALID_OPERATION;
-    const error =
-      count && instances
-        ? this._fits(
-            () => this._highest(indices, mode as number, bytes, offset, count),
-            instances,
-          )
-        : 0;
-    if (!error) this._call(call, ...a);
-    return error;
+    if (!count || !instances) return GO;
+    const has = this._reading();
+    if (!has || instances > has.instances) return INVALID_OPERATION;
+    return has.vertices === Infinity ||
+      this._highest(indices, a[0] as number, bytes, offset, count) <=
+        has.vertices
+      ? GO
+      : INVALID_OPERATION;
   }
 
   /** Its `start` and `end` are the page's word for what its indices are, and
    *  a driver goes by them: it is drawn as one that says nothing of them. */
   drawRangeElements([mode, start, end, ...rest]: unknown[]): number {
     if (!((end as number) >= (start as number))) return INVALID_VALUE;
-    return this.drawElements([mode, ...rest], 'drawElements');
+    const error = this.drawElements([mode, ...rest]);
+    if (error !== GO) return error;
+    this._call('drawElements', mode, ...rest);
+    return 0;
   }
 
   /** How many vertices a range of indices is of: one past its highest. */
@@ -692,24 +752,25 @@ export class DrawBounds {
       (this._restarts === 'strips' &&
         bytes > 1 &&
         (mode === LINE_STRIP || mode === TRIANGLE_STRIP));
-    const key = `${offset} ${count} ${bytes} ${restarts}`;
+    const kind = restarts ? -bytes : bytes;
+    const { last } = buffer;
+    if (last.offset === offset && last.count === count && last.kind === kind) {
+      return last.highest;
+    }
+    const key = `${offset} ${count} ${kind}`;
     let highest = buffer.highest.get(key);
     if (highest === undefined) {
-      highest = -1;
       const view = new { 1: Uint8Array, 2: Uint16Array, 4: Uint32Array }[bytes](
         buffer.data.buffer as ArrayBuffer,
         buffer.data.byteOffset + offset,
         count,
       );
-      const ones = restarts ? 2 ** (bytes * 8) - 1 : -1;
-      for (let i = 0; i < count; i += 1) {
-        const index = view[i];
-        if (index > highest && index !== ones) highest = index;
-      }
+      highest = highestOf(view, restarts ? 2 ** (bytes * 8) - 1 : -1) + 1;
       if (buffer.highest.size >= RANGES) buffer.highest.clear();
       buffer.highest.set(key, highest);
     }
-    return highest + 1;
+    buffer.last = { offset, count, kind, highest };
+    return highest;
   }
 }
 

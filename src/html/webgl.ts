@@ -175,6 +175,7 @@ const TIGHT: [number, number][] = [
   [GL.PACK_SKIP_ROWS, 0],
 ];
 
+const ASKS = /^(?:get|is[A-Z])/;
 /** What of a page's asks a driver something, and what makes a thing that
  *  starts so: any other `get` or `is` writes what it finds where the binding
  *  has room for one, and no page's facade sends it. */
@@ -446,11 +447,11 @@ export class GpuContext implements HtmlGLContext {
   }
 
   private _command(name: string, a: unknown[]): unknown {
-    if (/^(?:get|is[A-Z])/.test(name) && !ANSWERS.has(name)) return undefined;
     if (this._draws.take(name, a)) {
       this._error ||= this._draws.error;
       return undefined;
     }
+    if (ASKS.test(name) && !ANSWERS.has(name)) return undefined;
     // a size is compared as the number the binding hands a driver
     if (SIZED.has(name)) {
       a = a.map((v) => (typeof v === 'object' ? v : Number(v) | 0));
