@@ -5778,8 +5778,9 @@ databases, `caches` and the service worker registrations in `usageDetails`,
 in a worker as in its page; its `quota` is a fixed 10 GB.
 All of them, and the file system itself, are the document's storage key's, so
 another site's frame shares none of its first-party pages'.
-An opaque response in a cache counts 1 MB whatever it holds, since its size
-is another origin's to tell.
+An opaque response in a cache counts 1 MB, or the next power of two where it
+is larger, here and against the cache's quota: its size is another origin's to
+tell.
 
 **An opaque origin has none of it**: a sandbox's `getDirectory()` is a
 `SecurityError`, and `estimate()`, `persisted()` and `persist()` reject with a

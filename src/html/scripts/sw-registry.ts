@@ -69,7 +69,7 @@ import { registrableSite } from './agent-cluster.js';
 import type { OpaqueCorp } from '../cache-storage.js';
 import { resourceEntry } from '../resource-timing.js';
 import type { ResourceClock } from '../resource-timing.js';
-import { OPAQUE_USAGE, askCaches, memoryCaches } from '../cache-storage.js';
+import { askCaches, memoryCaches, paddedSize } from '../cache-storage.js';
 import { embedderPolicyOf } from './coop.js';
 import type { EmbedderPolicy } from './coop.js';
 import type {
@@ -1342,7 +1342,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           const own = [url, version!.landed.get(url) ?? url].every(
             (at) => originOf(at) === registration.origin,
           );
-          size += url.length + (own ? body.length : OPAQUE_USAGE);
+          size += url.length + (own ? body.length : paddedSize(body.length));
         }
       }
     }

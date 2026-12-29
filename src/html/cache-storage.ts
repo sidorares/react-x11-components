@@ -91,7 +91,8 @@ export interface HtmlCacheStore {
   /** An entry's body, or null where it is gone. */
   body(origin: string, name: string, id: number): Uint8Array | null;
   /** Entries taken out and put in, all or none. False where what goes in
-   *  would take the origin past what it may keep. */
+   *  would take the origin past what it may keep, each entry counted by
+   *  `countedSize`. */
   commit(
     origin: string,
     name: string,
@@ -99,27 +100,47 @@ export interface HtmlCacheStore {
     add: readonly HtmlCacheAddition[],
   ): boolean;
   /** About how many bytes the origin's caches hold, for
-   *  `navigator.storage.estimate()`, an opaque response's body counted as
-   *  `OPAQUE_USAGE`. Absent, every entry is walked and its body read. */
+   *  `navigator.storage.estimate()`, an opaque response's body counted by
+   *  `countedSize`. Absent, every entry is walked and its body read. */
   usage?(origin: string): number;
 }
 
-/** What an opaque response counts for in an estimate, whatever it holds: a
- *  page reads its usage before and after it caches one, and its true size
- *  would tell it how large another origin's answer is. */
+/** The least a body whose size is another origin's to tell counts for. */
 export const OPAQUE_USAGE = 1024 * 1024;
 
-const isOpaque = (response: HtmlCacheResponse): boolean =>
-  response.type === 'opaque' || response.type === 'opaqueredirect';
+/**
+ * What a body whose size is another origin's to tell counts for, in an
+ * estimate and against the quota alike: `OPAQUE_USAGE`, or the power of two
+ * that holds it where it is larger. A page reads its usage before and after it
+ * keeps one, or fills its cache until one is refused, and its true size would
+ * tell it how large another origin's answer is. Never less than it holds, or
+ * a page could keep any amount of them within its quota.
+ */
+export function paddedSize(length: number): number {
+  let size = OPAQUE_USAGE;
+  while (size < length) size *= 2;
+  return size;
+}
+
+/** What a cached response counts for. */
+export function countedSize(
+  response: HtmlCacheResponse,
+  length: number,
+): number {
+  return response.type === 'opaque' || response.type === 'opaqueredirect'
+    ? paddedSize(length)
+    : length;
+}
 
 function usageOf(store: HtmlCacheStore, origin: string): number {
   if (store.usage) return store.usage(origin);
   let size = 0;
   for (const name of store.names(origin)) {
     for (const entry of store.entries(origin, name)) {
-      size += isOpaque(entry.response)
-        ? OPAQUE_USAGE
-        : (store.body(origin, name, entry.id)?.length ?? 0);
+      size += countedSize(
+        entry.response,
+        store.body(origin, name, entry.id)?.length ?? 0,
+      );
     }
   }
   return size;
@@ -404,7 +425,9 @@ export function memoryCaches(quota = MEMORY_CACHE_QUOTA): HtmlCacheStore {
   const sizeOf = (origin: string): number => {
     let size = 0;
     for (const entries of of(origin).values()) {
-      for (const entry of entries) size += entry.bytes.length;
+      for (const { response, bytes } of entries) {
+        size += countedSize(response, bytes.length);
+      }
     }
     return size;
   };
@@ -434,9 +457,13 @@ export function memoryCaches(quota = MEMORY_CACHE_QUOTA): HtmlCacheStore {
       const before = sizeOf(origin);
       let after = before;
       for (const entry of all) {
-        if (going.has(entry.id)) after -= entry.bytes.length;
+        if (going.has(entry.id)) {
+          after -= countedSize(entry.response, entry.bytes.length);
+        }
       }
-      for (const item of add) after += item.bytes.length;
+      for (const item of add) {
+        after += countedSize(item.response, item.bytes.length);
+      }
       if (after > quota && after > before) return false;
       for (const item of add) {
         kept.push({
@@ -451,14 +478,6 @@ export function memoryCaches(quota = MEMORY_CACHE_QUOTA): HtmlCacheStore {
       of(origin).set(name, kept);
       return true;
     },
-    usage(origin) {
-      let size = 0;
-      for (const entries of of(origin).values()) {
-        for (const { response, bytes } of entries) {
-          size += isOpaque(response) ? OPAQUE_USAGE : bytes.length;
-        }
-      }
-      return size;
-    },
+    usage: sizeOf,
   };
 }

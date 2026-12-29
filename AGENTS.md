@@ -11343,10 +11343,12 @@ connection meets that first.
   script's chain ran before the parser had made the body. **A promise an op
   answers is followed at once**, its outcome handed on in the task, or its
   rejection is nobody's until then and the page is told of it.
-  **What `estimate()` adds up tells nothing of another origin's**: an
-  opaque response in a cache and another origin's script in a registration
-  count `OPAQUE_USAGE` whatever their size, which a page could else read off
-  before and after it kept one. So anything new it counts goes by the storage
+  **What `estimate()` adds up, and what a cache's quota is held to, tell
+  nothing of another origin's sizes**: an opaque response and another
+  origin's script in a registration count `paddedSize`, 1 MB or the power of
+  two past it, which a page could else read off before and after it kept one,
+  or by filling its cache. Never less than they hold, or the quota bounds
+  nothing. So anything new it counts goes by the storage
   key, and through the `usage` ask where a worker's page process holds it.
 - **Run it on Bun too.** `test/html/scripts.test.ts` runs on Node, and
   Bun's `vm` differs in ways no probe found until the whole browser ran
