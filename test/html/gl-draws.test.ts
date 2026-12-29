@@ -718,8 +718,8 @@ test('of any calls a page makes, no draw reads past a buffer, and none within is
       for (const [store, bytes] of stores) store.bytes = bytes;
       // indices that all start a primitive again are of no vertex, and are
       // turned down all the same where an instance is past its buffer
-      if (elements && !driver.last) continue;
-      if (!driver.over && !restart) assert.fail(`turned down for nothing: ${why}`); // prettier-ignore
+      const none = elements && !driver.last;
+      if (!driver.over && !restart && !none) assert.fail(`turned down for nothing: ${why}`); // prettier-ignore
       driver.over = 0;
     }
   }
