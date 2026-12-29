@@ -87,6 +87,7 @@ import * as DomUtils from 'domutils';
 
 import { videoToolbox } from '../../test/videotoolbox.js';
 import {
+  BounceTracking,
   CookieJar,
   Html,
   HtmlNetwork,
@@ -316,6 +317,8 @@ interface Current {
   loaded: boolean;
   /** Its cookies, which `delete_all_cookies` empties. */
   cookies: CookieJar;
+  /** What `run_bounce_tracking_mitigations` runs. */
+  bounces: BounceTracking;
   /** Its network, whose `globalPrivacyControl` WebDriver sets. */
   network: HtmlNetwork;
   /** Its devices, which `set_permission` changes. */
@@ -1171,6 +1174,7 @@ function Tab(props: {
       // and every page it shows are the tests' (docs/prd-cross-origin-
       // isolation.md, "The conformance runner may grant it as it is")
       crossOriginIsolation: 'concrete',
+      bounceTracking: page.bounces,
       // a browser keeps a screen on, which here is nobody's to keep
       wakeLock: async () => () => {},
       // a Picture-in-Picture window, as a browser wptrunner drives opens
@@ -1812,6 +1816,9 @@ async function driver(
   if (what === 'delete-cookies') {
     current?.cookies.clear();
     return '{}';
+  }
+  if (what === 'bounce-tracking') {
+    return JSON.stringify(current?.bounces.run(true) ?? []);
   }
   if (what === 'storage-access') {
     const { origin, embedding, blocked } = JSON.parse(body ?? '{}') as {
@@ -2567,6 +2574,7 @@ async function render(
     errors: [],
     loaded: false,
     cookies,
+    bounces: new BounceTracking({ cookies }),
     network,
     // a prompt the automation answers yes, as wptrunner's fake UI does,
     // until `set_permission` says otherwise
@@ -2814,6 +2822,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     errors: [],
     loaded: false,
     cookies,
+    bounces: new BounceTracking({ cookies }),
     network,
     // a prompt the automation answers yes, as wptrunner's fake UI does,
     // until `set_permission` says otherwise

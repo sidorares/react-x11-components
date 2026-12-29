@@ -11044,6 +11044,14 @@ connection meets that first.
   reads the address the document is at now; and a `CookieListItem` is a
   name and a value and nothing else of the cookie. A sandbox's is refused at
   the host as its `document.cookie` is.
+- **Where a window has been is noted only for a host that asks**
+  (`BounceTracking`, `HtmlScripts.bounceTracking`): the runner tells it each
+  top-level document as it comes in and as it goes, and the host each press or
+  key (`DomHost.onActivated`). Whether a navigation passed the window on is
+  read from whether the document it left was used, never from
+  `HtmlNavigationSource.user`, which carries the activation a page arrived
+  with. So **anything new that brings a window a document goes through the
+  runner's constructor**, or a site in the middle of a redirect is not seen.
 - **Storage access is the host's to grant** (`DomHost._storageAccess`,
   Storage Access API 3.2): `hasStorageAccess()` and `requestStorageAccess()`
   ask it, and the realm only settles their promises. A top-level or
