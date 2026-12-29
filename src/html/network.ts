@@ -966,20 +966,23 @@ export class HtmlNetwork {
    */
   private _clearsCache(got: ResponseLike, url: string, page: string): void {
     const field = got.headers.get('clear-site-data');
+    const siteOf = (at: string) => this._cookies?.site(at) ?? originOf(at);
     // and what its documents prefetched, which `"prefetchCache"` names alone
     // (Speculation Rules, "clear prefetch cache")
     if (
       field &&
       this._prefetches.size &&
       /"(?:cache|prefetchCache|\*)"/.test(field) &&
-      trustworthy(url)
+      trustworthy(url) &&
+      // another site's frame has a partition of its own, with none of them
+      siteOf(page) === siteOf(url)
     ) {
       for (const [key, record] of this._prefetches) {
         if (record.origin === originOf(url)) this._prefetches.delete(key);
       }
     }
     if (!field || !/"(?:cache|\*)"/.test(field) || !trustworthy(url)) return;
-    const site = this._cookies?.site(page) ?? originOf(page);
+    const site = siteOf(page);
     // a millisecond on, so that what was asked for in the millisecond it
     // came, the clearing response itself among it, is before it
     this._cacheCleared.set(`${site} ${originOf(url)}`, Date.now() + 1);

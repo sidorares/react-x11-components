@@ -13,6 +13,7 @@ import {
   sameModuloSearch,
 } from '../../src/html/no-vary-search.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import type { FetchRequest } from '../../src/html/scripts/host.js';
 import { FONTS } from './harness.js';
 import {
   matchesPredicate,
@@ -248,6 +249,22 @@ test('a prefetch keeps its tags to its own site, is over before the navigation i
     await network.document(from, new AbortController().signal);
     assert.equal(!!(await go(url, key)).prefetched, kept, from);
   }
+
+  // nor by its own in another site's page, whose partition has none of them
+  const key = await prefetch(url);
+  await network.fetcher('https://b.example/')(
+    {
+      url: 'https://a.example/clear/prefetchCache',
+      method: 'GET',
+      headers: [],
+      body: null,
+      mode: 'navigate',
+      destination: 'iframe',
+      credentials: 'include',
+    } as unknown as FetchRequest,
+    new AbortController().signal,
+  );
+  assert.equal((await go(url, key)).prefetched, true);
 });
 
 test("under a service worker, a prefetch of the page's own origin goes through it with Sec-Purpose and answers the navigation, and one of another origin is not made", async () => {
