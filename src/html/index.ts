@@ -267,6 +267,18 @@ export type {
   PictureInPictureWindowOptions,
 } from './picture-in-picture-window.js';
 export type {
+  HtmlXR,
+  HtmlXRDevice,
+  HtmlXRFrame,
+  HtmlXRInput,
+  HtmlXRMode,
+  HtmlXRPicture,
+  HtmlXRPose,
+  HtmlXRSession,
+  HtmlXRSessionEvents,
+  HtmlXRView,
+} from './webxr.js';
+export type {
   HtmlDevices,
   HtmlBatteryStatus,
   HtmlShareData,

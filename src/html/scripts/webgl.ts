@@ -40,6 +40,8 @@ export interface WebGLInstall {
   snapshot(
     context: unknown,
   ): { ctx: number; id: number; width: number; height: number } | null;
+  /** What `XRWebGLLayer` asks of a context (`webxr.ts`). */
+  xr: Record<string, unknown>;
 }
 
 // the page's, as `dom.ts`'s are: this runs in its context
@@ -77,6 +79,9 @@ export interface WebGLHost {
   /** Whether a source holds nothing any more: a `VideoFrame` closed, whose
    *  upload is an `INVALID_OPERATION` (WebCodecs 9.4.6). */
   isClosed(value: unknown): boolean;
+  /** Whether a context asked for with `xrCompatible` is: there is a headset,
+   *  and the document may use it. */
+  xrCompatible(): boolean;
 }
 
 export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
@@ -2074,6 +2079,117 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
     }
   };
 
+  // --- an `XRWebGLLayer`'s framebuffer ----------------------------------------
+  //
+  // One a page draws in and may not take apart (WebXR, "opaque framebuffer"):
+  // what is attached to it is the host's, and it is there to be drawn in only
+  // while its session's callbacks run. `s.xr` says a context has one, so a
+  // page with no layer asks none of this.
+
+  const OPAQUE = new WeakMap<object, Any>();
+  const XR_DRAWS = /^(?:blit|clear$|clearBuffer|draw(?!Buffers))/;
+  /** The error a call a layer's framebuffer refuses is turned down with. */
+  const layerVetted = (s: Any, name: string, args: Any[]): number => {
+    const { FRAMEBUFFER_BINDING: draw, READ_FRAMEBUFFER_BINDING: read } =
+      s.params;
+    const shut = (fb: Any): boolean => !!fb && OPAQUE.get(fb)?.open === false;
+    if (XR_DRAWS.test(name)) {
+      return shut(draw) || (name === 'blitFramebuffer' && shut(read))
+        ? K.INVALID_FRAMEBUFFER_OPERATION
+        : 0;
+    }
+    switch (name) {
+      case 'readPixels':
+      case 'copyTexImage2D':
+      case 'copyTexSubImage2D':
+      case 'copyTexSubImage3D':
+        return shut(read) ? K.INVALID_FRAMEBUFFER_OPERATION : 0;
+      case 'framebufferRenderbuffer':
+      case 'framebufferTexture2D':
+      case 'framebufferTextureLayer':
+      case 'getFramebufferAttachmentParameter': {
+        const fb = Number(args[0]) === K.READ_FRAMEBUFFER ? read : draw;
+        return fb && OPAQUE.has(fb) ? K.INVALID_OPERATION : 0;
+      }
+      case 'deleteFramebuffer':
+        return args[0] && OPAQUE.has(args[0]) ? K.INVALID_OPERATION : 0;
+    }
+    return 0;
+  };
+  const xr = {
+    is: (gl: Any): boolean => !!gl && typeof gl === 'object' && stateOf.has(gl),
+    lost: (gl: Any): boolean => own(gl).lost,
+    canvas: (gl: Any): Any => own(gl).canvas,
+    antialias: (gl: Any): boolean => own(gl).attributes.antialias,
+    compatible: (gl: Any): boolean => own(gl).attributes.xrCompatible,
+    makeCompatible: (gl: Any): void => {
+      own(gl).attributes.xrCompatible = true;
+    },
+    /** A framebuffer for a layer, of a size and with what it asks for. */
+    framebuffer(gl: Any, options: Any): Any {
+      const s = own(gl);
+      const fb = make(WebGLFramebuffer, ALIVE);
+      s.xr = true;
+      OPAQUE.set(fb, { open: false });
+      attachedTo.set(fb, new Set([K.COLOR_ATTACHMENT0]));
+      if (s.live) {
+        objects += 1;
+        Object.defineProperty(fb, '_live', { value: objects });
+        s.queue[s.queue.length] = [
+          'xrFramebuffer',
+          objects,
+          stringify(options),
+        ];
+        soon(s);
+      }
+      return fb;
+    },
+    /** A frame starts: it may be drawn in, and holds nothing. */
+    open(gl: Any, fb: Any): void {
+      const s = own(gl);
+      OPAQUE.get(fb).open = true;
+      if (!s.live) return;
+      const p = s.params;
+      // cleared whatever the page has set, which it is given back
+      s.queue.push(
+        ['bindFramebuffer', K.FRAMEBUFFER, written(fb)],
+        ['disable', K.SCISSOR_TEST],
+        ['colorMask', true, true, true, true],
+        ['depthMask', true],
+        ['stencilMask', 0xffffffff],
+        ['clearColor', 0, 0, 0, 0],
+        ['clearDepth', 1],
+        ['clearStencil', 0],
+        ['clear', 0x4500],
+        ['clearColor', ...p.COLOR_CLEAR_VALUE],
+        ['clearDepth', p.DEPTH_CLEAR_VALUE],
+        ['clearStencil', p.STENCIL_CLEAR_VALUE],
+        ['colorMask', ...p.COLOR_WRITEMASK],
+        ['depthMask', p.DEPTH_WRITEMASK],
+        ['stencilMaskSeparate', K.FRONT, p.STENCIL_WRITEMASK],
+        ['stencilMaskSeparate', K.BACK, p.STENCIL_BACK_WRITEMASK],
+        ['bindFramebuffer', K.FRAMEBUFFER, written(p.FRAMEBUFFER_BINDING)],
+      );
+      if (s.enabled.SCISSOR_TEST) {
+        s.queue.push(['enable', K.SCISSOR_TEST]);
+      }
+      if (s.two) {
+        s.queue.push([
+          'bindFramebuffer',
+          K.READ_FRAMEBUFFER,
+          written(p.READ_FRAMEBUFFER_BINDING),
+        ]);
+      }
+    },
+    /** A frame is over: what the host finds it by, once all of it is sent. */
+    close(gl: Any, fb: Any): { ctx: number; object: number } {
+      const s = own(gl);
+      OPAQUE.get(fb).open = false;
+      if (s.live) send(s);
+      return { ctx: s.live, object: (fb as Any)._live ?? 0 };
+    },
+  };
+
   for (const C of [WebGLRenderingContext, WebGL2RenderingContext]) {
     for (const name of Object.getOwnPropertyNames(C.prototype)) {
       const fn = Object.getOwnPropertyDescriptor(C.prototype, name)?.value;
@@ -2094,12 +2210,25 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
             );
           }
           if (!s.lost) {
+            if (s.xr && name === 'checkFramebufferStatus') {
+              const at =
+                args[0] === K.READ_FRAMEBUFFER
+                  ? s.params.READ_FRAMEBUFFER_BINDING
+                  : s.params.FRAMEBUFFER_BINDING;
+              // a layer's is whole while its frame is drawn, and else none
+              if (OPAQUE.has(at)) {
+                return OPAQUE.get(at).open
+                  ? K.FRAMEBUFFER_COMPLETE
+                  : K.FRAMEBUFFER_UNSUPPORTED;
+              }
+            }
             if (name === 'getError' && s.error) {
               const error = s.error;
               s.error = 0;
               return error;
             }
-            const error = vetted(s, name, args);
+            const error =
+              (s.xr && layerVetted(s, name, args)) || vetted(s, name, args);
             if (error) {
               s.error ||= error;
               return KEPT.test(name) ? null : undefined;
@@ -2168,6 +2297,8 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
           attributes[key] = key === 'powerPreference' ? String(v) : !!v;
         }
       }
+      if (attributes.xrCompatible)
+        attributes.xrCompatible = host.xrCompatible();
       // a context's state starts at what its canvas measures then, and what
       // three.js and its kin read back before they set it
       const enabled: Record<string, boolean> = {
@@ -2264,6 +2395,7 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
       s.read = { width, height, data };
       return s.read;
     },
+    xr,
     resized(context: Any): void {
       const s = own(context);
       s.read = null;

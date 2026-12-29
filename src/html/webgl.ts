@@ -77,6 +77,15 @@ export interface HtmlGLContext {
   /** A kept frame's pixels, which stay kept: a read of one that something
    *  other than a canvas is to hold. */
   frameData?(id: number): Uint8ClampedArray | null;
+  /** A finished frame of a layer's framebuffer (`xrFramebuffer`), by the
+   *  number the page gave it, for a headset (`src/html/webxr.ts`). Absent
+   *  where a context keeps none. */
+  layer?(object: number): {
+    /** Where it is on the GPU, for whoever shows it to look up. */
+    surface: { kind: 'iosurface'; id: number } | null;
+    /** Its pixels, straight RGBA with the top row first. */
+    read(): Uint8ClampedArray;
+  } | null;
   /** The extensions `getExtension` finds. */
   extensions: readonly string[];
   dispose(): void;
@@ -211,6 +220,8 @@ class GpuContext implements HtmlGLContext {
   /** A framebuffer the drawing buffer is turned over into to be read
    *  (`_flipInto`), made as it is first read and again at a new size. */
   private _flip: { fbo: GLName; color: GLName } | null = null;
+  /** What a headset's layers are drawn in, by the page's number for each. */
+  private readonly _layers = new Map<number, Layer>();
 
   constructor(
     private readonly _gl: DriGL,
@@ -218,6 +229,9 @@ class GpuContext implements HtmlGLContext {
     private readonly _destroy: () => void,
     private readonly _core: boolean,
     private readonly _options: HtmlGLOptions,
+    /** A framebuffer another process may find, where this GL makes them. */
+    private readonly _target:
+      ((width: number, height: number) => SharedTarget) | null = null,
   ) {
     this._width = Math.max(1, _options.width);
     this._height = Math.max(1, _options.height);
@@ -384,6 +398,9 @@ class GpuContext implements HtmlGLContext {
         // the page numbered it: the first argument is that number as written
         this._names.set(a[0] as number, this._call(name) as GLName);
         return undefined;
+      case 'xrFramebuffer':
+        this._layerMade(a[0] as number, JSON.parse(a[1] as string));
+        return undefined;
       case 'getSyncParameter':
       case 'clientWaitSync':
         // a sync object deleted or unknown is an error value in WebGL, where
@@ -497,10 +514,16 @@ class GpuContext implements HtmlGLContext {
         const into = new Uint8Array(bytes);
         // a page reading the default framebuffer reads what it resolves
         // into, then has its own bindings back
+        const layer = this._layerBound(this._readBound);
         const fromDefault =
-          this._resolve !== 0 && this._readBound === this._fbo;
+          (this._resolve !== 0 && this._readBound === this._fbo) ||
+          !!layer?.resolve;
         if (fromDefault) {
-          this._call('bindFramebuffer', GL.READ_FRAMEBUFFER, this._resolved());
+          this._call(
+            'bindFramebuffer',
+            GL.READ_FRAMEBUFFER,
+            layer ? this._layerResolved(layer) : this._resolved(),
+          );
         }
         this._call(name, x, y, w, h, format, type, into);
         if (fromDefault) {
@@ -516,6 +539,139 @@ class GpuContext implements HtmlGLContext {
       default:
         return this._call(name, ...a);
     }
+  }
+
+  /** A layer's framebuffer (WebXR's opaque one): the drawing buffer's
+   *  kind, of a size of its own. */
+  private _layerMade(object: number, o: LayerOptions): void {
+    const gl = (name: string, ...a: unknown[]): number =>
+      this._call(name, ...a) as number;
+    const { width, height, antialias } = o;
+    const color = o.alpha ? GL.RGBA8 : GL.RGB8;
+    const attach = (point: number, format: number, samples: number): void => {
+      const name = gl('createRenderbuffer');
+      gl('bindRenderbuffer', GL.RENDERBUFFER, name);
+      if (samples) {
+        gl(
+          'renderbufferStorageMultisample',
+          GL.RENDERBUFFER,
+          samples,
+          format,
+          width,
+          height,
+        );
+      } else {
+        gl('renderbufferStorage', GL.RENDERBUFFER, format, width, height);
+      }
+      gl(
+        'framebufferRenderbuffer',
+        GL.FRAMEBUFFER,
+        point,
+        GL.RENDERBUFFER,
+        name,
+      );
+    };
+    const fbo = gl('createFramebuffer');
+    gl('bindFramebuffer', GL.FRAMEBUFFER, fbo);
+    attach(GL.COLOR_ATTACHMENT0, color, antialias ? SAMPLES : 0);
+    if (o.depth || o.stencil) {
+      attach(
+        o.stencil ? GL.DEPTH_STENCIL_ATTACHMENT : GL.DEPTH_ATTACHMENT,
+        o.stencil ? GL.DEPTH24_STENCIL8 : GL.DEPTH_COMPONENT24,
+        antialias ? SAMPLES : 0,
+      );
+    }
+    let resolve = 0;
+    if (antialias) {
+      resolve = gl('createFramebuffer');
+      gl('bindFramebuffer', GL.FRAMEBUFFER, resolve);
+      attach(GL.COLOR_ATTACHMENT0, color, 0);
+    }
+    gl('bindRenderbuffer', GL.RENDERBUFFER, 0);
+    this._rebind();
+    this._names.set(object, fbo);
+    this._layers.set(object, { ...o, fbo, resolve, targets: [], turn: 0 });
+  }
+
+  /** The page's own framebuffers, bound again. */
+  private _rebind(): void {
+    this._call('bindFramebuffer', GL.READ_FRAMEBUFFER, this._readBound);
+    this._call('bindFramebuffer', GL.DRAW_FRAMEBUFFER, this._drawBound);
+  }
+
+  private _layerBound(fbo: GLName): Layer | undefined {
+    if (!this._layers.size) return undefined;
+    for (const layer of this._layers.values()) {
+      if (layer.fbo === fbo) return layer;
+    }
+    return undefined;
+  }
+
+  /** Copies a layer's size from one framebuffer to another, whatever the
+   *  page has its scissor at. */
+  private _copy({ width, height }: Layer, from: GLName, to: GLName): void {
+    const scissored = this._call('isEnabled', GL.SCISSOR_TEST);
+    if (scissored) this._call('disable', GL.SCISSOR_TEST);
+    this._call('bindFramebuffer', GL.READ_FRAMEBUFFER, from);
+    this._call('bindFramebuffer', GL.DRAW_FRAMEBUFFER, to);
+    this._call(
+      'blitFramebuffer',
+      ...[0, 0, width, height, 0, 0, width, height],
+      GL.COLOR_BUFFER_BIT,
+      GL.NEAREST,
+    );
+    if (scissored) this._call('enable', GL.SCISSOR_TEST);
+  }
+
+  private _layerResolved(layer: Layer): GLName {
+    if (!layer.resolve) return layer.fbo;
+    this._copy(layer, layer.fbo, layer.resolve);
+    return layer.resolve;
+  }
+
+  layer(object: number): ReturnType<NonNullable<HtmlGLContext['layer']>> {
+    const layer = this._layers.get(object);
+    if (!layer) return null;
+    this._current();
+    // resolved first, and copied from there: samples are resolved only into
+    // a buffer of their own format, which a shared surface need not be
+    const source = this._layerResolved(layer);
+    let surface: { kind: 'iosurface'; id: number } | null = null;
+    if (this._target) {
+      // three in turn, so that one being shown is not the one drawn over
+      layer.turn = (layer.turn + 1) % 3;
+      const target = (layer.targets[layer.turn] ??= this._target(
+        layer.width,
+        layer.height,
+      ));
+      this._copy(layer, source, target.fbo);
+      surface = { kind: 'iosurface', id: target.id };
+    }
+    this._rebind();
+    // sent, or who looks the surface up finds what was there before
+    this._call('flush');
+    return {
+      surface,
+      read: () => {
+        this._current();
+        const { width, height } = layer;
+        const rows = new Uint8Array(width * height * 4);
+        this._call('bindFramebuffer', GL.READ_FRAMEBUFFER, source);
+        this._call(
+          'readPixels',
+          ...[0, 0, width, height, GL.RGBA, GL.UNSIGNED_BYTE, rows],
+        );
+        this._rebind();
+        const out = new Uint8ClampedArray(rows.length);
+        const row = width * 4;
+        for (let y = 0; y < height; y += 1) {
+          const from = (height - 1 - y) * row;
+          out.set(rows.subarray(from, from + row), y * row);
+        }
+        if (layer.alpha) straighten(out);
+        return out;
+      },
+    };
   }
 
   /** The framebuffer a read of the drawing buffer is made from: the
@@ -649,8 +805,36 @@ class GpuContext implements HtmlGLContext {
   }
 
   dispose(): void {
+    if (this._layers.size) {
+      this._current();
+      for (const { targets } of this._layers.values()) {
+        for (const target of targets) target?.destroy();
+      }
+    }
     this._destroy();
   }
+}
+
+/** What a page's `XRWebGLLayer` asked for. */
+interface LayerOptions {
+  width: number;
+  height: number;
+  alpha: boolean;
+  antialias: boolean;
+  depth: boolean;
+  stencil: boolean;
+}
+interface SharedTarget {
+  fbo: GLName;
+  id: number;
+  destroy(): void;
+}
+interface Layer extends LayerOptions {
+  fbo: GLName;
+  /** What a multisampled one resolves into, or 0. */
+  resolve: GLName;
+  targets: SharedTarget[];
+  turn: number;
 }
 
 /** Straight colour from premultiplied, by alpha and colour, built the way a
@@ -734,6 +918,11 @@ interface DriModule {
     Context: new (options: Record<string, unknown>) => {
       makeCurrent(): void;
       destroy(): void;
+      createTarget(
+        width: number,
+        height: number,
+        options: { depth: boolean },
+      ): { iosurfaceId: number; fbo: GLName; destroy(): void };
     };
   };
   Gpu?: new (options: Record<string, unknown>) => {
@@ -820,7 +1009,7 @@ function inTurns(inner: HtmlGLContext): HtmlGLContext {
     <A extends unknown[], R>(call: (...args: A) => R) =>
     (...args: A): R =>
       withGpu(() => call.apply(inner, args));
-  const { snapshot, discard, frameData } = inner;
+  const { snapshot, discard, frameData, layer } = inner;
   return {
     extensions: inner.extensions,
     run: turn(inner.run),
@@ -830,6 +1019,12 @@ function inTurns(inner: HtmlGLContext): HtmlGLContext {
     ...(snapshot && { snapshot: turn(snapshot) }),
     ...(discard && { discard: turn(discard) }),
     ...(frameData && { frameData: turn(frameData) }),
+    ...(layer && {
+      layer: turn((object: number) => {
+        const made = layer.call(inner, object);
+        return made && { surface: made.surface, read: turn(made.read) };
+      }),
+    }),
   };
 }
 
@@ -875,6 +1070,16 @@ export async function gpuWebGL(): Promise<HtmlWebGL | null> {
             () => context.destroy(),
             true,
             options,
+            (width, height) => {
+              const made = context.createTarget(width, height, {
+                depth: false,
+              });
+              return {
+                fbo: made.fbo,
+                id: made.iosurfaceId,
+                destroy: () => made.destroy(),
+              };
+            },
           );
         }
         if (dri.Gpu) {
