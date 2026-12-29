@@ -405,3 +405,27 @@ test('a dedicated worker’s detector and badge are its page’s', async () => {
   assert.equal(await shown.until('hid'), '0 false');
   assert.deepEqual(badges, [4]);
 });
+
+test('an interface is made as it is first read, and is a property from then on', async () => {
+  const shown = await page(`
+    const names = ['IdleDetector', 'ScreenDetails', 'HID', 'USB'];
+    const made = (name, of = window) => 'value' in Object.getOwnPropertyDescriptor(of, name);
+    log('before', names.every((name) => name in window), names.some((name) => made(name)));
+    USB = 1;
+    log('put', made('USB'), USB, made('HID'), Object.keys(window).includes('HID'));
+    log('native', String(HID).includes('[native code]'),
+      String(HID.prototype.getDevices).includes('[native code]'));
+    log('together', made('HID'), made('HIDDevice'), made('IdleDetector'), USB);
+    log('same', navigator.hid instanceof HID, new IdleDetector() instanceof EventTarget,
+      IdleDetector === IdleDetector, made('ScreenDetails'));
+    const win = document.body.appendChild(document.createElement('iframe')).contentWindow;
+    log('frame', win.HID === HID, win.IdleDetector === IdleDetector,
+      win.IdleDetector === win.IdleDetector, new win.IdleDetector() instanceof IdleDetector);
+  `);
+  assert.equal(await shown.until('before'), 'true false');
+  assert.equal(await shown.until('put'), 'true 1 false false');
+  assert.equal(await shown.until('native'), 'true true');
+  assert.equal(await shown.until('together'), 'true true false 1');
+  assert.equal(await shown.until('same'), 'true true true true');
+  assert.equal(await shown.until('frame'), 'true false true true');
+});

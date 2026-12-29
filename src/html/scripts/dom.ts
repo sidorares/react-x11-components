@@ -21862,6 +21862,67 @@ export function installDom(
       enumerable: false,
       configurable: true,
     });
+  /** `machine-apis.ts`'s operations of a window, set where they are made. */
+  let machineOperations: (docOf: () => Any) => Record<string, Any>;
+  /** The interfaces of the global that are made only as a page touches one,
+   *  each with what makes it. A frame's window has them too. */
+  const lateMade = new Map<string, () => Any>();
+  /** An interface that is made as it is first read, and a property like any
+   *  other from then on, as it is once a page puts its own in its place. */
+  const lateInterface = (
+    at: Any,
+    name: string,
+    make: () => Any,
+    settled: () => void = () => {},
+  ): void => {
+    const put = (value: Any): void => {
+      Object.defineProperty(at, name, {
+        value,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+    };
+    Object.defineProperty(at, name, {
+      get: () => {
+        const Kind = make();
+        if (Object.getOwnPropertyDescriptor(at, name)?.get) put(Kind);
+        settled();
+        return Kind;
+      },
+      set: put,
+      configurable: true,
+      enumerable: false,
+    });
+  };
+  /** Interfaces a page seldom touches, by name alone until it does: a class
+   *  costs a realm some eight kilobytes, and most pages ask for none of a
+   *  machine's devices. `classes` makes them all, so all of `names` are made
+   *  properties at once. */
+  const lateInterfaces = (
+    names: string[],
+    classes: () => Record<string, unknown>,
+  ): void => {
+    let marked = false;
+    const make = (name: string): Any => {
+      const made = classes();
+      if (!marked) {
+        marked = true;
+        for (const each of names) markNative(made[each] as Any);
+      }
+      return made[name];
+    };
+    // reading one puts it in place
+    const settle = (): void => {
+      for (const name of names) {
+        if (Object.getOwnPropertyDescriptor(G, name)?.get) void G[name];
+      }
+    };
+    for (const name of names) {
+      lateMade.set(name, () => make(name));
+      lateInterface(G, name, () => make(name), settle);
+    }
+  };
   const OWN_PER_WINDOW = new Set([
     'window',
     'self',
@@ -22720,6 +22781,9 @@ export function installDom(
         enumerable: true,
       });
     }
+    for (const [name, make] of lateMade) {
+      if (!BASED_PER_WINDOW.includes(name)) lateInterface(win, name, make);
+    }
     // and a `trustedTypes` of its own, whose policies are this window's,
     // a default policy among them (Trusted Types, 3.4): the page's would
     // have its second `createPolicy('default')` refused
@@ -23072,10 +23136,16 @@ export function installDom(
           enumerable: false,
         });
       }
+      for (const [name, make] of lateMade) {
+        if (!BASED_PER_WINDOW.includes(name)) continue;
+        lateInterface(win, name, () =>
+          windowConstructor(make(), () => of.doc ?? current),
+        );
+      }
     };
     defineBased();
     if (call('secureContext') === true) {
-      const own = MACHINE.windowOperations(() => current);
+      const own = machineOperations(() => current);
       for (const name of Object.keys(own)) {
         markNative(own[name] as Any);
         Object.defineProperty(win, name, {
@@ -76339,8 +76409,13 @@ export function installDom(
       service,
     );
     for (const name of PERIPHERALS.names) delete G[name];
+    for (const name of PERIPHERALS.lateNames) delete G[name];
     const made = PERIPHERALS.interfaces(workerGlobal, secure, service);
     for (const name of Object.keys(made)) define(name, made[name]);
+    lateInterfaces(
+      PERIPHERALS.late(workerGlobal, secure, service),
+      PERIPHERALS.lateClasses,
+    );
   };
   placePeripheralApis();
 
@@ -76349,85 +76424,158 @@ export function installDom(
   // `machine-apis.ts`: idleness, fonts, an eyedropper, contacts, a managed
   // configuration, a badge and the screens, each the host's (the `machine`
   // op and `__machine` entry).
-  const MACHINE = machineApisApi({
-    call: call as Any,
-    entry: (name: string, fn: () => Any) => {
-      navigatorEntries.push([name, fn]);
+  const MachinePromise = Promise;
+  const MachineScreen = G.Screen;
+  let machineMade: ReturnType<typeof installMachineApis> | null = null;
+  const machine = (): Any =>
+    (machineMade ??= machineApisApi({
+      call: call as Any,
+      EventTarget,
+      Event,
+      DOMException,
+      Promise: MachinePromise,
+      Blob,
+      Screen: MachineScreen,
+      screen: screenObject,
+      devicePixelRatio: () => Number(G.devicePixelRatio) || 1,
+      idlAttributes,
+      handlerProperty,
+      fire: (target: Any, event: Any) => {
+        dispatch(target, asTrusted(event));
+      },
+      task: (fn: () => void) => {
+        setTimer(fn, 0, [], false);
+      },
+      hasTransientActivation: () => hasTransientActivation(),
+      permission: (name: string) => permissionState(name),
+      askPermission: (name: string, answer: (state: string) => void) => {
+        NOTE.ask(name, answer);
+      },
+      docOf: (nav: Any) => {
+        const of = NAVIGATOR_DOCS.get(nav);
+        return of ? (of() ?? null) : undefined;
+      },
+      owner: () => constructingIn ?? document,
+      active: (doc: Any) =>
+        !!doc &&
+        !doc._unloaded &&
+        (doc === document
+          ? call('fullyActive') !== false
+          : activeToTheTop(doc)),
+      allowed: (feature: string, doc: Any) =>
+        call(
+          'featureAllowed',
+          feature,
+          !doc || doc === document ? undefined : idOf(doc),
+        ) === true,
+      topLevel: (doc: Any) =>
+        call(
+          'navigatorApi',
+          'topLevel',
+          !doc || doc === document ? undefined : idOf(doc),
+        ) === true,
+      isSignal: (value: Any) => isSignal(value),
+      aborted: (signal: Any) => signal._aborted === true,
+      reason: (signal: Any) => signal._reason,
+      onAbort: (signal: Any, fn: () => void) => {
+        let live = true;
+        signal._algorithms.push(() => {
+          if (live) fn();
+        });
+        return () => {
+          live = false;
+        };
+      },
+      bytesOfBase64,
+    }));
+  // nothing the page has touched, nothing to tell it of
+  navigatorEntries.push([
+    '__machine',
+    () => {
+      const message = input();
+      machineMade?.told(message);
     },
-    input: () => input(),
-    EventTarget,
-    Event,
-    DOMException,
-    Blob,
-    Screen: G.Screen,
-    screen: screenObject,
-    devicePixelRatio: () => Number(G.devicePixelRatio) || 1,
-    idlAttributes,
-    handlerProperty,
-    fire: (target: Any, event: Any) => {
-      dispatch(target, asTrusted(event));
+  ]);
+  /** A window's interfaces of `machine-apis.ts`, which it makes as one is
+   *  first touched. */
+  const MACHINE_INTERFACES = [
+    'IdleDetector',
+    'FontData',
+    'EyeDropper',
+    'ContactAddress',
+    'ContactsManager',
+    'NavigatorManagedData',
+    'ScreenDetailed',
+    'ScreenDetails',
+  ];
+  /** `queryLocalFonts()` and `getScreenDetails()` of the window that shows
+   *  `docOf()`: a frame's are its own, asked in its document. */
+  machineOperations = (docOf: () => Any): Record<string, Any> => ({
+    queryLocalFonts(): Any {
+      return machine().localFonts(docOf(), arguments[0]);
     },
-    task: (fn: () => void) => {
-      setTimer(fn, 0, [], false);
+    getScreenDetails(): Any {
+      return machine().screenDetails(docOf());
     },
-    hasTransientActivation: () => hasTransientActivation(),
-    permission: (name: string) => permissionState(name),
-    askPermission: (name: string, answer: (state: string) => void) => {
-      NOTE.ask(name, answer);
-    },
-    docOf: (nav: Any) => {
-      const of = NAVIGATOR_DOCS.get(nav);
-      return of ? (of() ?? null) : undefined;
-    },
-    owner: () => constructingIn ?? document,
-    active: (doc: Any) =>
-      !!doc &&
-      !doc._unloaded &&
-      (doc === document ? call('fullyActive') !== false : activeToTheTop(doc)),
-    allowed: (feature: string, doc: Any) =>
-      call(
-        'featureAllowed',
-        feature,
-        !doc || doc === document ? undefined : idOf(doc),
-      ) === true,
-    topLevel: (doc: Any) =>
-      call(
-        'navigatorApi',
-        'topLevel',
-        !doc || doc === document ? undefined : idOf(doc),
-      ) === true,
-    isSignal: (value: Any) => isSignal(value),
-    aborted: (signal: Any) => signal._aborted === true,
-    reason: (signal: Any) => signal._reason,
-    onAbort: (signal: Any, fn: () => void) => {
-      let live = true;
-      signal._algorithms.push(() => {
-        if (live) fn();
-      });
-      return () => {
-        live = false;
-      };
-    },
-    bytesOfBase64,
   });
+  const machineMembers = {
+    get contacts(): Any {
+      return machine().contacts(this);
+    },
+    get managed(): Any {
+      return machine().managed(this);
+    },
+    setAppBadge(): Any {
+      return machine().badge(this, arguments[0]);
+    },
+    clearAppBadge(): Any {
+      return machine().clearBadge(this);
+    },
+  };
   /** `machine-apis.ts`'s members of the navigator, the window and `screen`,
-   *  and its interfaces, a secure context's alone. */
+   *  and its interfaces, a secure context's alone. The eyedropper and the
+   *  contact picker are there only where the host has them. */
   const placeMachineApis = (dedicated = false): void => {
     const secure = call('secureContext') === true;
-    const proto = Object.getPrototypeOf(navigator);
-    MACHINE.place(
-      proto === Object.prototype ? navigator : proto,
-      workerGlobal,
-      secure,
+    const lacks = (what: string): boolean =>
+      call('machine', 'has', what) !== true;
+    const noContacts = lacks('contacts');
+    const noDropper = lacks('eyeDropper');
+    const own = Object.getPrototypeOf(navigator);
+    const proto = own === Object.prototype ? navigator : own;
+    const parent = workerGlobal ? Object.getPrototypeOf(proto) : null;
+    for (const name of Object.keys(machineMembers)) {
+      delete proto[name];
+      if (parent && parent !== Object.prototype) delete parent[name];
+      if (!secure || (workerGlobal && !name.endsWith('Badge'))) continue;
+      if (name === 'contacts' && noContacts) continue;
+      Object.defineProperty(proto, name, {
+        ...Object.getOwnPropertyDescriptor(machineMembers, name),
+        enumerable: true,
+        configurable: true,
+      });
+    }
+    for (const name of MACHINE_INTERFACES) delete G[name];
+    if (!secure) return;
+    lateInterfaces(
+      MACHINE_INTERFACES.filter((name) =>
+        workerGlobal
+          ? dedicated && name === 'IdleDetector'
+          : !(name === 'EyeDropper' && noDropper) &&
+            !(name.startsWith('Contact') && noContacts),
+      ),
+      () => {
+        const { classes } = machine();
+        // `[Exposed=Window] requestPermission()`
+        if (workerGlobal) delete classes.IdleDetector.requestPermission;
+        return classes;
+      },
     );
-    for (const name of MACHINE.names) delete G[name];
-    const made = MACHINE.interfaces(workerGlobal, secure, dedicated);
-    for (const name of Object.keys(made)) define(name, made[name]);
-    if (workerGlobal || !secure) return;
-    const own = MACHINE.windowOperations(() => document);
-    for (const name of Object.keys(own)) define(name, own[name]);
+    if (workerGlobal) return;
+    const operations = machineOperations(() => document);
+    for (const name of Object.keys(operations)) define(name, operations[name]);
     Object.defineProperty(screenObject, 'isExtended', {
-      get: () => MACHINE.isExtended(),
+      get: () => call('machine', 'extended') === true,
       enumerable: true,
       configurable: true,
     });

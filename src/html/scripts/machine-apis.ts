@@ -2,7 +2,9 @@
 // a seam of the host's (`HtmlDevices`) whose absence is a browser's own
 // refusal: nothing is made up.
 //
-// **This function is source text**, as `installDom` is (`dom.ts`).
+// **This function is source text**, as `installDom` is (`dom.ts`), and is run
+// the first time a page touches any of it: a realm starts with the names
+// alone (`lateInterfaces` there).
 //
 // - **Idle Detection** (WICG): `IdleDetector`, in a window and a dedicated
 //   worker, behind the `idle-detection` permission and policy. With no seam a
@@ -26,11 +28,12 @@
 /** What `installDom` hands this. */
 export interface MachineApiDeps {
   call(op: string, a?: unknown, b?: unknown, c?: unknown): unknown;
-  entry(name: string, fn: () => unknown): void;
-  input(): unknown;
   EventTarget: unknown;
   Event: unknown;
   DOMException: unknown;
+  /** The runtime's own, as a page may have put another in its place by the
+   *  time it touches any of this. */
+  Promise: unknown;
   Blob: unknown;
   Screen: unknown;
   /** The realm's own `screen`, which a host that names no screens leaves. */
@@ -59,21 +62,20 @@ export interface MachineApiDeps {
   bytesOfBase64(text: string): Uint8Array;
 }
 
-/** What `installDom` has of this. */
+/** What `installDom` has of this, once a page has touched some of it. */
 export interface MachineApiInternals {
-  /** Put the navigator's members on its prototype. */
-  place(proto: object, worker: boolean, secure: boolean): void;
-  interfaces(
-    worker: boolean,
-    secure: boolean,
-    dedicated: boolean,
-  ): Record<string, unknown>;
-  names: readonly string[];
-  /** `queryLocalFonts()` and `getScreenDetails()` of the window that shows
-   *  `docOf()`: a frame's are its own, asked in its document. */
-  windowOperations(docOf: () => unknown): Record<string, unknown>;
-  /** `screen.isExtended`. */
-  isExtended(): boolean;
+  /** Every interface, by name. */
+  classes: Record<string, unknown>;
+  /** The navigator's members, each called on a navigator. */
+  contacts(nav: unknown): unknown;
+  managed(nav: unknown): unknown;
+  badge(nav: unknown, contents?: unknown): unknown;
+  clearBadge(nav: unknown): unknown;
+  /** `queryLocalFonts()` and `getScreenDetails()`, asked in a document. */
+  localFonts(doc: unknown, options: unknown): unknown;
+  screenDetails(doc: unknown): unknown;
+  /** What the host's `__machine` entry was told. */
+  told(message: unknown): void;
 }
 
 export function installMachineApis(deps: MachineApiDeps): MachineApiInternals {
@@ -81,7 +83,7 @@ export function installMachineApis(deps: MachineApiDeps): MachineApiInternals {
   type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
   const D: Any = deps;
   const { call, EventTarget, Event, DOMException, active, allowed }: Any = D;
-  const P: Any = Promise;
+  const P: Any = D.Promise;
 
   let making = false;
   const make = (Kind: Any, state: Any): Any => {
@@ -186,8 +188,7 @@ export function installMachineApis(deps: MachineApiDeps): MachineApiInternals {
       }
       call('machine', what, id, JSON.stringify(given));
     });
-  D.entry('__machine', (): void => {
-    const m: Any = D.input();
+  const told = (m: Any): void => {
     if (m.moved === 'screens') return screensMoved();
     if (m.moved === 'managed') {
       for (const managed of configured) {
@@ -201,7 +202,7 @@ export function installMachineApis(deps: MachineApiDeps): MachineApiInternals {
     if (!wait) return;
     if (m.error) wait[1](new DOMException(m.message ?? '', m.error));
     else wait[0](m.value);
-  });
+  };
 
   // --- Idle Detection --------------------------------------------------------
 
@@ -575,15 +576,6 @@ export function installMachineApis(deps: MachineApiDeps): MachineApiInternals {
     }
     return undefined;
   };
-  function setAppBadge(this: Any): Any {
-    const contents = arguments[0];
-    return promised(() =>
-      badge(this, contents === undefined ? 'flag' : whole(contents) || null),
-    );
-  }
-  function clearAppBadge(this: Any): Any {
-    return promised(() => badge(this, null));
-  }
 
   // --- Window Management -----------------------------------------------------
 
@@ -736,16 +728,6 @@ export function installMachineApis(deps: MachineApiDeps): MachineApiInternals {
     if (!byDoc.has(key)) byDoc.set(key, make(Kind, { kind, doc }));
     return byDoc.get(key);
   };
-  const members = {
-    get contacts(): Any {
-      return once(this, ContactsManager, 'contacts');
-    },
-    get managed(): Any {
-      return once(this, NavigatorManagedData, 'managed');
-    },
-    setAppBadge,
-    clearAppBadge,
-  };
   const WINDOW: Record<string, Any> = {
     IdleDetector,
     FontData,
@@ -771,46 +753,18 @@ export function installMachineApis(deps: MachineApiDeps): MachineApiInternals {
       }
     }
   }
-  const missing = (name: string): boolean =>
-    (name === 'EyeDropper' && call('machine', 'has', 'eyeDropper') !== true) ||
-    (/^contacts$|^Contact/.test(name) &&
-      call('machine', 'has', 'contacts') !== true);
 
   return {
-    names: Object.keys(WINDOW),
-    place(proto: object, worker: boolean, secure: boolean): void {
-      const parent = worker ? Object.getPrototypeOf(proto) : null;
-      for (const name of Object.keys(members)) {
-        delete (proto as Any)[name];
-        if (parent && parent !== Object.prototype) delete parent[name];
-        const own = name.endsWith('Badge');
-        if (!secure || (worker && !own) || missing(name)) continue;
-        Object.defineProperty(proto, name, {
-          ...Object.getOwnPropertyDescriptor(members, name),
-          enumerable: true,
-          configurable: true,
-        });
-      }
-    },
-    interfaces(worker: boolean, secure: boolean, dedicated: boolean): Any {
-      if (!secure) return {};
-      if (worker) {
-        delete (IdleDetector as Any).requestPermission;
-        return dedicated ? { IdleDetector } : {};
-      }
-      return Object.fromEntries(
-        Object.entries(WINDOW).filter(([name]) => !missing(name)),
-      );
-    },
-    windowOperations: (docOf: () => Any) => ({
-      queryLocalFonts(): Any {
-        const given = arguments[0];
-        return promised(() => localFonts(docOf(), given));
-      },
-      getScreenDetails(): Any {
-        return promised(() => screenDetails(docOf()));
-      },
-    }),
-    isExtended: () => call('machine', 'extended') === true,
+    classes: WINDOW,
+    contacts: (nav) => once(nav, ContactsManager, 'contacts'),
+    managed: (nav) => once(nav, NavigatorManagedData, 'managed'),
+    badge: (nav, contents) =>
+      promised(() =>
+        badge(nav, contents === undefined ? 'flag' : whole(contents) || null),
+      ),
+    clearBadge: (nav) => promised(() => badge(nav, null)),
+    localFonts: (doc, options) => promised(() => localFonts(doc, options)),
+    screenDetails: (doc) => promised(() => screenDetails(doc)),
+    told,
   };
 }
