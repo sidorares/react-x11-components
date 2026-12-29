@@ -33,6 +33,10 @@ export interface Rect {
 export type PaintTimingState = 0 | 1 | 2;
 
 export interface PaintTimingSeams {
+  /** The style whose background the canvas is painted with, null for
+   *  none (`canvasBackground`): handed over, since what imports this is
+   *  loaded where no renderer is. */
+  canvas?: Box['style'] | null;
   /** The viewport's width, in the units the boxes were laid out in. */
   viewportWidth: number;
   /** A rectangle in a box's own coordinates, where it is drawn. */
@@ -91,6 +95,12 @@ export function paintTimingOf(
     return found;
   };
   let state: PaintTimingState = 0;
+  // the canvas is painted whatever the size of the box its background came
+  // from: a `<body>` with nothing in it is no pixels tall
+  if (seams.canvas && tree.root.style.opacity > 0) {
+    if (showsBackground(seams.canvas, seams)) return 2;
+    state = 1;
+  }
   const visit = (box: Box, opacity: number): boolean => {
     const style = box.style;
     const own = opacity * style.opacity;
@@ -153,7 +163,28 @@ function contentfulBox(
   seams: PaintTimingSeams,
 ): boolean {
   if (box.replaced !== 'none' && seams.shows(box, drawn)) return true;
-  const style = box.style;
+  const { borderImage, mask } = box.style;
+  const loaded = (image: BackgroundImage): boolean => {
+    const url = urlOf(image);
+    return url !== null && seams.loaded(url);
+  };
+  return (
+    showsBackground(box.style, seams) ||
+    // a border's image at some width, and a mask's, which Chromium and
+    // WebKit count as well
+    (loaded(borderImage.source) &&
+      borderImage.width.some((w) =>
+        typeof w === 'object' && 'times' in w ? w.times > 0 : !zero(w),
+      )) ||
+    mask.images.some(loaded)
+  );
+}
+
+/** Whether a background has an image that loaded, at a size. */
+function showsBackground(
+  style: Box['style'],
+  seams: PaintTimingSeams,
+): boolean {
   const layers: readonly BackgroundImage[] = style.backgroundImages ?? [
     style.backgroundImage,
   ];

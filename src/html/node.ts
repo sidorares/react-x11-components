@@ -798,6 +798,7 @@ import {
   opaqueCanvas,
   opaqueWithin,
   drawingClipRect,
+  canvasBackground,
   overflowClipRect,
   ownBounds,
   paintCapture,
@@ -10389,6 +10390,7 @@ export class HtmlViewNode extends Node {
       a.y < b.y + b.height &&
       b.y < a.y + a.height;
     return paintTimingOf(tree, {
+      canvas: canvasBackground(tree)?.style ?? null,
       viewportWidth: this.abs.width,
       drawn: (rect, box) => throughTransforms(rect, box),
       loaded: (url) => this._resources.image(url, false) !== null,
