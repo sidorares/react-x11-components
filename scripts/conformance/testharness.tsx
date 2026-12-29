@@ -2077,11 +2077,38 @@ async function driver(
     // is over before it is asked, or a role is read of a tree not yet told
     // of the element the test just put in
     await wait(0);
-    const { path } = JSON.parse(body ?? '{}') as { path?: number[] };
-    const el = elementAtPath(handle?.document ?? null, path ?? []);
-    const told = el && handle?.accessibility(el);
-    if (!told) throw new Error('no such element');
-    return JSON.stringify(told);
+    const { path = [] } = JSON.parse(body ?? '{}') as { path?: number[] };
+    const told = (at: readonly number[]) => {
+      const el = elementAtPath(handle?.document ?? null, at);
+      return el ? (handle?.accessibility(el) ?? null) : null;
+    };
+    const own = told(path);
+    if (!own) throw new Error('no such element');
+    // an accessibility node is named by its element's path. Those under it
+    // are the nearest elements in the tree, and the one it is under the same
+    const inTree = (at: readonly number[]): boolean => {
+      const role = told(at)?.role;
+      return role !== undefined && role !== 'none' && role !== 'generic';
+    };
+    const children: string[] = [];
+    const walk = (at: readonly number[]): void => {
+      const el = elementAtPath(handle?.document ?? null, at);
+      el?.children.forEach((_, i) => {
+        const child = [...at, i];
+        if (inTree(child)) children.push(JSON.stringify(child));
+        else walk(child);
+      });
+    };
+    walk(path);
+    let up = path.slice(0, -1);
+    while (up.length && !inTree(up)) up = up.slice(0, -1);
+    return JSON.stringify({
+      ...own,
+      label: own.name,
+      accessibilityId: JSON.stringify(path),
+      parent: JSON.stringify(up),
+      children,
+    });
   }
   // the first page of a run starts its scripts while the window it is in
   // is still being made, before `show` has its harness

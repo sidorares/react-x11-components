@@ -29194,6 +29194,29 @@ test('a navigation to a text directive scrolls the text it names into view, cent
   );
 });
 
+test('a fragment navigation within the document scrolls to the text it names, and to its element where the text is not there', async () => {
+  const doc = await hosted(
+    '<!DOCTYPE html><body style="margin: 0"><p>top</p><div style="height: 900px"></div>' +
+      '<p id="at">the words</p><div style="height: 900px"></div><p id="other">others</p>' +
+      '<div style="height: 900px"></div><p id="out"></p><script>' +
+      'addEventListener("load", function () { var out = [];' +
+      ' function at(hash) { scrollTo(0, 0); location.hash = hash;' +
+      '  var near = ["at", "other"].filter(function (id) {' +
+      '   var r = document.getElementById(id).getBoundingClientRect();' +
+      '   return r.top >= 0 && r.bottom <= innerHeight; });' +
+      '  out.push(near.join() || (scrollY ? "?" : "top")); }' +
+      ' at("other:~:text=the%20words"); at("other:~:text=nowhere"); at(":~:text=nowhere"); at(":~:text=others");' +
+      ' document.getElementById("out").textContent = out.join(" "); });' +
+      '</script></body>',
+    { url: PAGE, pane: 300 },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'at other top other',
+    doc.logs.join('\n'),
+  );
+});
+
 metric(
   "a script's fragment navigation lights its text directive in ::target-text, and is the document's :target",
   async () => {

@@ -2399,6 +2399,8 @@ export function makeHtmlHandle(
       nodeRef.current?.pointIn(how, element, x, y) ?? null,
     viewportHeld: (busy: number) =>
       nodeRef.current?.viewportHeld(busy) ?? false,
+    unoccluded: (element: Element) =>
+      nodeRef.current?.unoccluded(element) ?? false,
     intersectionsOf: (
       elements: readonly (Element | null)[],
       root: Element | null,

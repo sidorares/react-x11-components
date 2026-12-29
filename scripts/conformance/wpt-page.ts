@@ -229,6 +229,10 @@ export const DRIVER = `(function () {
     if (!pathOf(el)) return Promise.resolve('');
     return told(el).then(function (o) { return o.name; });
   };
+  internal.get_accessibility_properties_for_element = told;
+  internal.get_accessibility_properties_for_accessibility_node = function (id) {
+    return post('accessibility', { path: JSON.parse(id) });
+  };
   internal.delete_all_cookies = function () { return post('delete-cookies', {}).then(function () {}); };
   // WebDriver's set storage access: another site's cookies blocked or
   // allowed for an origin under an embedding origin, either '*'
