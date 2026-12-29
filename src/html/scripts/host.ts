@@ -33,6 +33,8 @@ import {
 } from '../css/font-specified.js';
 import { INTRINSIC_AUTO, REMEMBERING } from '../layout/remembered.js';
 import { FRAMED_VIDEOS } from '../paint-timing.js';
+import type { PaintedContent } from '../paint-timing.js';
+import type { LayoutShift } from '../layout-shift.js';
 import { EARLY_HINT_LINKS, linksOf } from '../link-header.js';
 import {
   ceremonyJson,
@@ -759,6 +761,14 @@ const nextAlphaVersion = (): number => (alphaEpoch += 1);
 /** How long the pointer rests on a link before a `moderate` rule prefetches
  *  what it links to, as Chromium waits. */
 const HOVER_MODERATE_MS = 200;
+/** Whether an event is the user's input to a layout shift: a key, a mouse's
+ *  press or a drag of it, and a click, which a finger's tap ends in. A
+ *  finger's press may yet be a scroll, which is none. */
+const endsInInput = (event: { type: string; buttons?: number }): boolean =>
+  event.type === 'keydown' ||
+  event.type === 'mousedown' ||
+  event.type === 'click' ||
+  (event.type === 'mousemove' && !!event.buttons);
 const LCP_ENDS = new Set(['keydown', 'mousedown', 'pointerdown', 'wheel']);
 
 export interface CanvasPixels {
@@ -1802,7 +1812,10 @@ export interface HandleInternals {
   paintTiming?(): 0 | 1 | 2 | null;
   /** What Largest Contentful Paint counts of what the document paints now
    *  (`HtmlViewNode.contentCandidates`), and a key that moves with it. */
-  contentCandidates?(): { el: Element; url: string; size: number }[];
+  contentCandidates?(): PaintedContent[];
+  /** How the boxes shifted since it was last asked
+   *  (`HtmlViewNode.layoutShift`). */
+  layoutShift?(): LayoutShift | null;
   contentKey?(): string;
   /** Whether a layout is owed, which the next frame's paint does
    *  (`HtmlViewNode.layoutPending`); nothing is laid out to answer. */
@@ -1972,6 +1985,9 @@ export interface HostSeams {
   /** `'concrete'` where the host holds its process to be one that may give a
    *  page the cross-origin isolated capability (`HtmlScripts`). */
   crossOriginIsolation?: 'concrete';
+  /** The memory a page's `measureUserAgentSpecificMemory()` is told of
+   *  (`HtmlScripts.measureMemory`). */
+  measureMemory?: () => number | Promise<number>;
   /** Whether a page may draw a canvas's content into it (`HtmlScripts`). */
   htmlInCanvas?: boolean;
   /** A worker's: the cross-origin isolation mode of its agent cluster, and
@@ -5460,6 +5476,13 @@ const SVG_SIZED_BY = new Set(['width', 'height', 'viewbox']);
 /** A string argument of an op, or '' for anything else. */
 const text = (v: Primitive): string => (typeof v === 'string' ? v : '');
 
+/** Whether a node's root is its document, and no shadow tree's. */
+const inLightTree = (el: AnyNode): boolean => {
+  let at: AnyNode | null = el;
+  while (at?.parent) at = at.parent;
+  return at instanceof Document;
+};
+
 /** One op's handler (`DomHost._ops`): `this` is the host it runs on. */
 type OpHandler = (
   this: DomHost,
@@ -6455,6 +6478,9 @@ export class DomHost {
     // the user's first input or scroll ends Largest Contentful Paint (Largest
     // Contentful Paint 1, 3.3): what paints after it is no candidate
     if (this._lcpOn && LCP_ENDS.has(event.type)) this._lcpOn = false;
+    if (this._shiftsAt !== null && endsInInput(event)) {
+      this._inputAt = performance.now();
+    }
     if (/^(?:mouse|key)/.test(event.type)) this._readerActed = true;
     // a document in the back-forward cache keeps its focus (HTML 6.6.2: "if
     // a document's fully active state changes, its focused area of the
@@ -8687,7 +8713,7 @@ export class DomHost {
   private _lcpFound = new WeakMap<Element, Map<string, number>>();
   private _lcpWalked: {
     key: string;
-    found: { el: Element; url: string; size: number }[];
+    found: PaintedContent[];
   } | null = null;
   /** Whether a candidate is waiting for the page's next frame to report. */
   private _lcpOwed = false;
@@ -8695,7 +8721,7 @@ export class DomHost {
   /** What the document paints that Largest Contentful Paint counts, walked
    *  again only where its key moved; each candidate's first sighting is
    *  noted. */
-  private _lcpWalk(): { el: Element; url: string; size: number }[] {
+  private _lcpWalk(): PaintedContent[] {
     const key = this._handle.contentKey?.() ?? '';
     if (key && this._lcpWalked?.key === key) return this._lcpWalked.found;
     const found = this._handle.contentCandidates?.() ?? [];
@@ -8704,6 +8730,7 @@ export class DomHost {
     this._lcpWalked = { key: this._handle.contentKey?.() ?? '', found };
     const at = performance.now();
     for (const c of found) {
+      if (c.timed) this._timesElements = true;
       if (this._lcpSeen.get(c.el)?.has(c.url)) continue;
       let times = this._lcpFound.get(c.el);
       if (!times) this._lcpFound.set(c.el, (times = new Map()));
@@ -8715,13 +8742,14 @@ export class DomHost {
   /** Whether a candidate not yet considered paints larger than the largest
    *  reported, which a frame reports (`lcp`). */
   private _lcpWaiting(): boolean {
-    if (!this._lcpOn) return false;
+    if (!this._lcpOn && !this._timesElements) return false;
     // a candidate is something painted, and a layout owed is a paint to
     // come, which asks again (`painted`): walked now, the boxes are laid
     // out from a timer while the page is still changing them
     if (this._handle.layoutPending?.()) return false;
     for (const c of this._lcpWalk()) {
-      if (c.size <= this._lcpLargest) continue;
+      if (c.timed && this._elementOwed(c)) return true;
+      if (!this._lcpOn || c.size <= this._lcpLargest) continue;
       if (!this._lcpSeen.get(c.el)?.has(c.url)) return true;
     }
     return false;
@@ -8734,7 +8762,7 @@ export class DomHost {
   private _lcpTake(): [number, number, string, number] | null {
     this._lcpOwed = false;
     if (!this._lcpOn) return null;
-    let best: { el: Element; url: string; size: number } | null = null;
+    let best: PaintedContent | null = null;
     for (const c of this._lcpWalk()) {
       let seen = this._lcpSeen.get(c.el);
       if (seen?.has(c.url)) continue;
@@ -8750,6 +8778,81 @@ export class DomHost {
       ? (this._lcpFound.get(best.el)?.get(best.url) ?? performance.now())
       : 0;
     return [this.idOf(best.el), best.size, best.url, loaded];
+  }
+
+  /**
+   * Element Timing 1: whether the document has shown an element with an
+   * `elementtiming` attribute, or its page observes them, which is what
+   * keeps the walk going once Largest Contentful Paint has ended. It is
+   * that walk's, so a page with no such element pays nothing for it.
+   */
+  private _timesElements = false;
+  /** What each such element was told of: an image by its URL, '' its text. */
+  private _elementsTold = new WeakMap<Element, Set<string>>();
+
+  /** Whether a timed candidate has an entry to come: once an image and
+   *  once its text, and none in a shadow tree. */
+  private _elementOwed(c: PaintedContent): boolean {
+    return !this._elementsTold.get(c.el)?.has(c.url) && inLightTree(c.el);
+  }
+
+  /** Layout Instability 1: null until the page observes `layout-shift`, and
+   *  then what `contentKey` was as the boxes were last looked at. Nothing
+   *  of it runs for a page that does not (`shiftPainted`). */
+  private _shiftsAt: string | null = null;
+  /** When the user last pressed or typed: a shift within half a second of
+   *  one is theirs (2.2, `hadRecentInput`). */
+  private _inputAt = 0;
+
+  /** The document painted: how it shifted since the paint before is told
+   *  to a page that observes it. One a layout is owed for has a paint to
+   *  come, which asks again. */
+  shiftPainted(): void {
+    if (this._shiftsAt === null || this._disposed || !this.entries) return;
+    if (this._handle.layoutPending?.()) return;
+    const key = this._handle.contentKey?.() ?? '';
+    if (key === this._shiftsAt) return;
+    this._shiftsAt = key;
+    const shift = this._handle.layoutShift?.();
+    if (!shift) return;
+    const box = (r: {
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+    }) => [r.x, r.y, r.width, r.height];
+    this.entries.call('__layoutShift', {
+      value: shift.value,
+      input: this._inputAt,
+      sources: shift.sources.map((one) => [
+        one.node && !this._inShadowOf(one.node) ? this.idOf(one.node) : 0,
+        box(one.from),
+        box(one.to),
+      ]),
+    });
+  }
+
+  /** Whether a node is in a shadow tree, which no entry names. */
+  private _inShadowOf(node: AnyNode): boolean {
+    return !inLightTree(node);
+  }
+
+  /** The timed elements this frame paints for the first time, each as
+   *  `[id, url, loadTime, ...timed]`. */
+  private _elementsTake(): unknown[] | null {
+    if (!this._timesElements) return null;
+    let out: unknown[] | null = null;
+    for (const c of this._lcpWalk()) {
+      if (!c.timed || !this._elementOwed(c)) continue;
+      let told = this._elementsTold.get(c.el);
+      if (!told) this._elementsTold.set(c.el, (told = new Set()));
+      told.add(c.url);
+      const loaded = c.url
+        ? (this._lcpFound.get(c.el)?.get(c.url) ?? performance.now())
+        : 0;
+      (out ??= []).push([this.idOf(c.el), c.url, loaded, ...c.timed]);
+    }
+    return out;
   }
   /** Whether a page listens for `slotchange` anywhere: from then on each
    *  change is asked what it did to slot assignment (`_slotsMoved`). */
@@ -17236,12 +17339,51 @@ export class DomHost {
       },
     ],
     // Largest Contentful Paint's entry for this frame, if it has one:
-    // `[id, size, url, loadTime]`, or null
+    // `[id, size, url, loadTime]`, or null, and the entries of Element
+    // Timing's elements (`_elementsTake`); null for neither
     [
       'lcp',
       function (op, a, b, c, d) {
         const taken = this._lcpTake();
-        return taken ? JSON.stringify(taken) : null;
+        const elements = this._elementsTake();
+        return taken || elements ? JSON.stringify([taken, elements]) : null;
+      },
+    ],
+    // a page observes Element Timing: its elements are looked for from now
+    [
+      'timeElements',
+      function (op, a, b, c, d) {
+        this._timesElements = true;
+        return null;
+      },
+    ],
+    // a page observes layout shifts: what moves from here on is looked for
+    [
+      'watchShifts',
+      function (op, a, b, c, d) {
+        if (this._shiftsAt !== null) return null;
+        this._shiftsAt = '';
+        // from what is painted already, where nothing is owed
+        if (!this._handle.layoutPending?.()) this._handle.layoutShift?.();
+        return null;
+      },
+    ],
+    // `performance.measureUserAgentSpecificMemory()`: whether the host
+    // measures memory, or with a number, the bytes it has, told back under
+    // that number (`__memory`)
+    [
+      'measureMemory',
+      function (op, a, b, c, d) {
+        const measure = this._seams.measureMemory;
+        if (a === undefined || !measure) return !!measure;
+        void Promise.resolve()
+          .then(() => measure())
+          .then(
+            (bytes) => Math.max(0, Math.round(Number(bytes)) || 0),
+            () => -1,
+          )
+          .then((bytes) => this.entries?.call('__memory', [Number(a), bytes]));
+        return null;
       },
     ],
     // what a render-blocking element fetches settled

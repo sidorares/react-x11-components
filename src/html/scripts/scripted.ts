@@ -761,6 +761,13 @@ export interface HtmlScripts {
    */
   crossOriginIsolation?: 'concrete';
   /**
+   * How much memory the page's process uses, in bytes, which a cross-origin
+   * isolated page's `performance.measureUserAgentSpecificMemory()` answers,
+   * as one sum with nothing said of whose it is. Default: none, and
+   * `performance` has no such method, as in a browser without it.
+   */
+  measureMemory?: () => number | Promise<number>;
+  /**
    * Whether a page's scripts may draw what a `<canvas content="drawable">`
    * holds into it (HTML in canvas: `drawElementImage`, the canvas's `paint`
    * event). Default: true. A picture so drawn is the page's to read, and
@@ -1261,6 +1268,7 @@ export function useScriptedHtml(
     language: config.language ?? runtimeLanguage(),
     globalPrivacyControl: config.globalPrivacyControl === true,
     crossOriginIsolation: config.crossOriginIsolation,
+    measureMemory: config.measureMemory,
     htmlInCanvas: config.htmlInCanvas !== false,
     get charset() {
       return latest.current.props.charset;

@@ -90,6 +90,45 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       targetSelector: string;
       interactionId: () => number;
     }): unknown;
+    /** An Element Timing entry, an element's image or its text painted for
+     *  the first time: `element` as `largestPaint`'s is. */
+    elementTiming(record: {
+      name: 'image-paint' | 'text-paint';
+      renderTime: number;
+      loadTime: number;
+      intersectionRect: unknown;
+      identifier: string;
+      naturalWidth: number;
+      naturalHeight: number;
+      id: string;
+      url: string;
+      element: () => unknown;
+    }): unknown;
+    /** A Long Tasks entry: `name` whose task it was to this document, and
+     *  the element that holds the frame it was of, where that is this
+     *  document's to know. */
+    longTask(record: {
+      name: string;
+      startTime: number;
+      duration: number;
+      containerType: string;
+      containerSrc: string;
+      containerId: string;
+      containerName: string;
+    }): unknown;
+    /** A Layout Instability entry: each source's `node` answers it while it
+     *  is connected in a fully active document, and null after. */
+    layoutShift(record: {
+      startTime: number;
+      value: number;
+      hadRecentInput: boolean;
+      lastInputTime: number;
+      sources: {
+        node: () => unknown;
+        previousRect: unknown;
+        currentRect: unknown;
+      }[];
+    }): unknown;
     /** A number and a navigation id for an entry that is not made here. */
     numbered(): { id: number; navigationId: number };
     /** A response's `Server-Timing` metrics as an entry hands them out. */
@@ -482,6 +521,136 @@ export function installResourceTiming(D: ResourceTimingDeps): {
   tag(LargestContentfulPaint.prototype, 'LargestContentfulPaint');
   Object.defineProperty(LargestContentfulPaint, 'length', { value: 0 });
 
+  /** What an entry's interface has beside `PerformanceEntry`'s: a getter
+   *  for each field, enumerable, and a `toJSON` with them all but those in
+   *  `unsaid`. A field a class has a getter of its own for keeps it. */
+  const entryInterface = (
+    Interface: Any,
+    name: string,
+    fields: string[],
+    unsaid: string[] = [],
+  ): void => {
+    const proto = Interface.prototype;
+    reader(
+      proto,
+      fields.filter((f) => !Object.hasOwn(proto, f)),
+    );
+    for (const member of [...fields, 'toJSON']) {
+      Object.defineProperty(proto, member, { enumerable: true });
+    }
+    tag(proto, name);
+    Object.defineProperty(Interface, 'length', { value: 0 });
+    jsonFields.set(
+      proto,
+      fields.filter((f) => !unsaid.includes(f)),
+    );
+  };
+  const jsonFields = new WeakMap<object, string[]>();
+  const withFields = (proto: object, self: Any, json: Any): Any => {
+    for (const name of jsonFields.get(proto)!) json[name] = self[name];
+    return json;
+  };
+
+  /** Element Timing 1: when an element with an `elementtiming` attribute
+   *  first showed its image or its text. Its times are the
+   *  PaintTimingMixin's, as a largest contentful paint's are. */
+  class PerformanceElementTiming extends PerformanceEntry {
+    constructor(token?: Any) {
+      super(token);
+    }
+    get element(): Any {
+      return slotOf(this, 'element').element();
+    }
+    override toJSON(this: Any): Any {
+      const json = super.toJSON();
+      return withFields(PerformanceElementTiming.prototype, this, json);
+    }
+  }
+  entryInterface(
+    PerformanceElementTiming,
+    'PerformanceElementTiming',
+    [
+      'renderTime',
+      'loadTime',
+      'intersectionRect',
+      'identifier',
+      'naturalWidth',
+      'naturalHeight',
+      'id',
+      'element',
+      'url',
+      'paintTime',
+      'presentationTime',
+    ],
+    ['element'],
+  );
+
+  /** Long Tasks 1: a task of 50 ms or more, of this document or of another
+   *  of its page, and whose frame it was. */
+  class PerformanceLongTaskTiming extends PerformanceEntry {
+    constructor(token?: Any) {
+      super(token);
+    }
+    override toJSON(this: Any): Any {
+      const json = super.toJSON();
+      return withFields(PerformanceLongTaskTiming.prototype, this, json);
+    }
+  }
+  entryInterface(PerformanceLongTaskTiming, 'PerformanceLongTaskTiming', [
+    'attribution',
+  ]);
+  /** Layout Instability 1: how much of the viewport moved, and what did. */
+  class LayoutShift extends PerformanceEntry {
+    constructor(token?: Any) {
+      super(token);
+    }
+    override toJSON(this: Any): Any {
+      const json = super.toJSON();
+      return withFields(LayoutShift.prototype, this, json);
+    }
+  }
+  entryInterface(
+    LayoutShift,
+    'LayoutShift',
+    ['value', 'hadRecentInput', 'lastInputTime', 'sources'],
+    [],
+  );
+  class LayoutShiftAttribution {
+    constructor(token?: Any) {
+      if (token !== KEY) illegal();
+    }
+    get node(): Any {
+      return slotOf(this, 'node').node();
+    }
+    toJSON(this: Any): Any {
+      slotOf(this, 'toJSON');
+      return { previousRect: this.previousRect, currentRect: this.currentRect };
+    }
+  }
+  reader(LayoutShiftAttribution.prototype, ['previousRect', 'currentRect']);
+  for (const member of ['node', 'toJSON']) {
+    Object.defineProperty(LayoutShiftAttribution.prototype, member, {
+      enumerable: true,
+    });
+  }
+  tag(LayoutShiftAttribution.prototype, 'LayoutShiftAttribution');
+  Object.defineProperty(LayoutShiftAttribution, 'length', { value: 0 });
+  class TaskAttributionTiming extends PerformanceEntry {
+    constructor(token?: Any) {
+      super(token);
+    }
+    override toJSON(this: Any): Any {
+      const json = super.toJSON();
+      return withFields(TaskAttributionTiming.prototype, this, json);
+    }
+  }
+  entryInterface(TaskAttributionTiming, 'TaskAttributionTiming', [
+    'containerType',
+    'containerSrc',
+    'containerId',
+    'containerName',
+  ]);
+
   /** Event Timing 1, 4.1: how long a user's event took, from its time stamp
    *  to the rendering update after its listeners ran. Its `paintTime` is
    *  that update's, and its `presentationTime` null, as a paint timing
@@ -751,6 +920,11 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       PerformanceMeasure,
       PerformancePaintTiming,
       LargestContentfulPaint,
+      PerformanceElementTiming,
+      PerformanceLongTaskTiming,
+      TaskAttributionTiming,
+      LayoutShift,
+      LayoutShiftAttribution,
       PerformanceEventTiming,
       PerformanceResourceTiming,
       PerformanceServerTiming,
@@ -797,6 +971,54 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       eventTiming(record) {
         const entry = new PerformanceEventTiming(KEY);
         slots.set(entry, { ...record, presentationTime: null });
+        return entry;
+      },
+      elementTiming(record) {
+        const entry = new PerformanceElementTiming(KEY);
+        slots.set(entry, {
+          ...record,
+          entryType: 'element',
+          startTime: record.renderTime,
+          duration: 0,
+          paintTime: record.renderTime,
+          presentationTime: null,
+        });
+        return entry;
+      },
+      layoutShift({ sources, ...record }) {
+        const entry = new LayoutShift(KEY);
+        slots.set(entry, {
+          ...record,
+          name: '',
+          entryType: 'layout-shift',
+          duration: 0,
+          sources: Object.freeze(
+            sources.map((source) => {
+              const made = new LayoutShiftAttribution(KEY);
+              slots.set(made, source as Any);
+              return made;
+            }),
+          ),
+        });
+        return entry;
+      },
+      longTask({ name, startTime, duration, ...container }) {
+        const task = new TaskAttributionTiming(KEY);
+        slots.set(task, {
+          name: 'unknown',
+          entryType: 'taskattribution',
+          startTime: 0,
+          duration: 0,
+          ...container,
+        });
+        const entry = new PerformanceLongTaskTiming(KEY);
+        slots.set(entry, {
+          name,
+          entryType: 'longtask',
+          startTime,
+          duration,
+          attribution: Object.freeze([task]),
+        });
         return entry;
       },
       largestPaint(record) {

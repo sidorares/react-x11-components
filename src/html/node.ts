@@ -554,10 +554,13 @@ import type { PlacedTransition } from './layout/block.js';
 import { setShapeImages } from './layout/float-shape.js';
 import {
   contentCandidatesOf,
+  type PaintedContent,
   FRAMED_VIDEOS,
   paintTimingOf,
 } from './paint-timing.js';
 import type { PaintTimingState } from './paint-timing.js';
+import { shiftBetween, shownBoxes } from './layout-shift.js';
+import type { LayoutShift, ShownBoxes } from './layout-shift.js';
 import type { ShapeImageSource } from './layout/float-shape.js';
 import {
   FRAME_ROOTS,
@@ -10379,18 +10382,7 @@ export class HtmlViewNode extends Node {
     // what the viewport shows, in the document's coordinates: the pane
     // that scrolls the element, cut to the window, which is all a paint
     // reaches where nothing scrolls it
-    let top: { abs: Rect; parent: unknown } = this;
-    while (top.parent) top = top.parent as typeof top;
-    const shown = this._viewport() ?? this.abs;
-    const left = Math.max(shown.x, top.abs.x);
-    const upper = Math.max(shown.y, top.abs.y);
-    const view = {
-      x: left - this.abs.x,
-      y: upper - this.abs.y,
-      width: Math.min(shown.x + shown.width, top.abs.x + top.abs.width) - left,
-      height:
-        Math.min(shown.y + shown.height, top.abs.y + top.abs.height) - upper,
-    };
+    const view = this._viewShown();
     const meets = (a: Rect, b: Rect): boolean =>
       a.x < b.x + b.width &&
       b.x < a.x + a.width &&
@@ -10454,24 +10446,13 @@ export class HtmlViewNode extends Node {
    * rendering. `key` moves with what could change it, so the host need not
    * walk the boxes again after a paint that moved nothing.
    */
-  contentCandidates(): { el: Element; url: string; size: number }[] {
+  contentCandidates(): PaintedContent[] {
     if (this._renderBlocked()) return [];
     this._prepare(this._width);
     this._followViewport();
     const tree = this._tree;
     if (!tree) return [];
-    let top: { abs: Rect; parent: unknown } = this;
-    while (top.parent) top = top.parent as typeof top;
-    const shown = this._viewport() ?? this.abs;
-    const left = Math.max(shown.x, top.abs.x);
-    const upper = Math.max(shown.y, top.abs.y);
-    const view = {
-      x: left - this.abs.x,
-      y: upper - this.abs.y,
-      width: Math.min(shown.x + shown.width, top.abs.x + top.abs.width) - left,
-      height:
-        Math.min(shown.y + shown.height, top.abs.y + top.abs.height) - upper,
-    };
+    const view = this._viewShown();
     const s = this._scale;
     const found = contentCandidatesOf(tree, {
       view,
@@ -10514,7 +10495,7 @@ export class HtmlViewNode extends Node {
           : null;
       },
     });
-    const out: { el: Element; url: string; size: number }[] = [];
+    const out: PaintedContent[] = [];
     const s2 = s * s;
     for (const c of found) {
       let size = c.visibleArea;
@@ -10522,9 +10503,82 @@ export class HtmlViewNode extends Node {
         size *= Math.min(1, c.natural / c.drawnArea);
       }
       size /= s2;
-      if (size > 0) out.push({ el: c.el, url: c.url, size });
+      if (c.timed) {
+        const { rect: r, width, height } = c.timed;
+        out.push({
+          el: c.el,
+          url: c.url,
+          size: c.ground ? 0 : size,
+          timed: [
+            r.x - view.x,
+            r.y - view.y,
+            r.width,
+            r.height,
+            width,
+            height,
+          ].map((n) => (Number.isFinite(n) ? n / s : 0)),
+        });
+      } else if (size > 0) out.push({ el: c.el, url: c.url, size });
     }
     return out;
+  }
+
+  /** What of the document the window shows, in the document's coordinates:
+   *  its viewport, cut to the window it is in. */
+  private _viewShown(): Rect {
+    let top: { abs: Rect; parent: unknown } = this;
+    while (top.parent) top = top.parent as typeof top;
+    const shown = this._viewport() ?? this.abs;
+    const left = Math.max(shown.x, top.abs.x);
+    const upper = Math.max(shown.y, top.abs.y);
+    return {
+      x: left - this.abs.x,
+      y: upper - this.abs.y,
+      width: Math.min(shown.x + shown.width, top.abs.x + top.abs.width) - left,
+      height:
+        Math.min(shown.y + shown.height, top.abs.y + top.abs.height) - upper,
+    };
+  }
+
+  /** What the last paint a page observing layout shifts was told of showed,
+   *  null for a page that observes none. */
+  private _shiftsFrom: ShownBoxes | null = null;
+
+  /** How the boxes shifted since this was last asked, as Layout Instability
+   *  scores it, its rectangles in CSS pixels from the viewport's corner:
+   *  asked after a paint, and only for a page that observes them, so that
+   *  no layout and no paint does anything for one that does not. */
+  layoutShift(): LayoutShift | null {
+    const tree = this._tree;
+    if (!tree || this._renderBlocked()) return null;
+    this._followViewport();
+    const s = this._scale;
+    // its scroll bars are no part of what a shift is a share of
+    const port = this._scrollportSize(this._viewport() ?? this.abs);
+    const view = this._viewShown();
+    view.width = Math.min(view.width, port.width);
+    view.height = Math.min(view.height, port.height);
+    const was = this._shiftsFrom;
+    this._shiftsFrom = shownBoxes(tree, view, s, (r, box) =>
+      throughTransforms(r, box),
+    );
+    if (!was || !(view.width > 0 && view.height > 0)) return null;
+    const shift = shiftBetween(was, this._shiftsFrom, view, s);
+    if (!shift || s === 1) return shift;
+    const css = (r: Rect): Rect => ({
+      x: r.x / s,
+      y: r.y / s,
+      width: r.width / s,
+      height: r.height / s,
+    });
+    return {
+      value: shift.value,
+      sources: shift.sources.map((one) => ({
+        node: one.node,
+        from: css(one.from),
+        to: css(one.to),
+      })),
+    };
   }
 
   /** What `contentCandidates` would answer moves with: the layout, a

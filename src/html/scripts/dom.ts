@@ -9000,6 +9000,49 @@ export function installDom(
       return url;
     }
   };
+  /** Element Timing 1, "report image element timing" and "report text":
+   *  what the frame painted for the first time of the elements that ask to
+   *  be timed. Kept for an observer's `buffered` alone, as a largest
+   *  contentful paint is, 150 of them at most. */
+  const elementEntries: Any[] = [];
+  const noteElements = (elements: Any[], paintTime: number): void => {
+    for (const [id, url, loadTime, x, y, w, h, nw, nh] of elements) {
+      const el = wrap(id);
+      const entry = resourceTiming.internals.elementTiming({
+        name: url ? 'image-paint' : 'text-paint',
+        renderTime: paintTime,
+        loadTime: Math.min(loadTime, paintTime),
+        intersectionRect: DOMRectReadOnly.fromRect({
+          x,
+          y,
+          width: w,
+          height: h,
+        }),
+        identifier: String(el?.getAttribute?.('elementtiming') ?? ''),
+        naturalWidth: Math.round(nw),
+        naturalHeight: Math.round(nh),
+        id: String(el?.getAttribute?.('id') ?? ''),
+        // an inline image's is cut short (4.2, its first 100 characters)
+        url: url.startsWith('data:')
+          ? url.slice(0, 100)
+          : url
+            ? lcpUrl(url)
+            : '',
+        element: () =>
+          el && el.isConnected && documentFullyActive(el.ownerDocument)
+            ? el
+            : null,
+      });
+      if (elementEntries.length < 150) elementEntries.push(entry);
+      queueEntry(entry);
+    }
+  };
+  /** Long Tasks 1: the tasks of this page's documents that took 50 ms or
+   *  more, as the host found them (`ScriptRunner`), 200 kept. */
+  const longTasks: Any[] = [];
+  /** Layout Instability 1's entries since a page first observed them, 150
+   *  kept: before that nothing looks for one. */
+  const layoutShifts: Any[] = [];
   const noteLargestPaint = (paintTime: number): void => {
     let taken: unknown;
     try {
@@ -9008,12 +9051,13 @@ export function installDom(
       return;
     }
     if (typeof taken !== 'string') return;
-    const [id, size, url, loadTime] = JSON.parse(taken) as [
-      number,
-      number,
-      string,
-      number,
+    const [largest, elements] = JSON.parse(taken) as [
+      [number, number, string, number] | null,
+      Any[] | null,
     ];
+    if (elements) noteElements(elements, paintTime);
+    if (!largest) return;
+    const [id, size, url, loadTime] = largest;
     const el = wrap(id);
     const entry = resourceTiming.internals.largestPaint({
       paintTime,
@@ -40206,7 +40250,15 @@ export function installDom(
     (attr) =>
       computed(decimal(0), (el) => meterNumber(el, which))(attr);
   const REFLECTED: [Any, Record<string, Reflection>][] = [
-    [Element, { id: TEXT, className: named('class', TEXT), slot: TEXT }],
+    [
+      Element,
+      {
+        id: TEXT,
+        className: named('class', TEXT),
+        slot: TEXT,
+        elementTiming: TEXT,
+      },
+    ],
     [
       HTMLElement,
       {
@@ -50719,9 +50771,12 @@ export function installDom(
   };
   class PerformanceObserver {
     static readonly supportedEntryTypes = [
+      'element',
       'event',
       'first-input',
       'largest-contentful-paint',
+      'layout-shift',
+      'longtask',
       'mark',
       'measure',
       'navigation',
@@ -50789,6 +50844,8 @@ export function installDom(
         // none it knows: told nothing, and registered for nothing
         if (!types.length) return;
         if (types.includes('event')) countsRead();
+        if (types.includes('element')) call('timeElements');
+        if (types.includes('layout-shift')) call('watchShifts');
         this._mode = mode;
         this._types = new Set(types);
         observers.add(this);
@@ -50799,6 +50856,8 @@ export function installDom(
       this._mode = mode;
       this._types.add(type);
       if (type === 'event') countsRead();
+      if (type === 'element') call('timeElements');
+      if (type === 'layout-shift') call('watchShifts');
       if (type === 'event' && options.durationThreshold !== undefined) {
         this._threshold = Math.max(16, Number(options.durationThreshold) || 0);
       }
@@ -50815,6 +50874,9 @@ export function installDom(
           ...entries,
           ...eventBuffer,
           ...lcpEntries,
+          ...elementEntries,
+          ...longTasks,
+          ...layoutShifts,
           ...resourceTiming.internals.buffer(),
         ];
         let any = false;
@@ -54078,6 +54140,11 @@ export function installDom(
     'PerformanceEventTiming',
     'EventCounts',
     'LargestContentfulPaint',
+    'PerformanceElementTiming',
+    'PerformanceLongTaskTiming',
+    'TaskAttributionTiming',
+    'LayoutShift',
+    'LayoutShiftAttribution',
     // Navigation Timing 2's entry and its legacy timing
     // (`[Exposed=Window]`)
     'PerformanceTiming',
@@ -74681,6 +74748,53 @@ export function installDom(
       configurable: true,
     });
   }
+  /** What a measurement came to, by its number (`measureMemory`). */
+  let memoryMeasured: (id: number, bytes: number) => void = () => {};
+  // where the host measures memory for a page it isolates, and nowhere
+  // else, so a page that looks for the method finds it only where it works
+  if (call('measureMemory') === true && call('crossOriginIsolated') === true) {
+    const asked = new Map<number, [(v: Any) => void, (e: Any) => void]>();
+    let asks = 0;
+    memoryMeasured = (id, bytes) => {
+      const [resolve, reject] = asked.get(id)!;
+      asked.delete(id);
+      if (bytes < 0) {
+        reject(
+          new DOMException('The memory was not measured.', 'NotSupportedError'),
+        );
+        return;
+      }
+      // one sum that says nothing of whose it is, and the empty entry each
+      // result has, that no page can go by how many there are
+      const part = (n: number): Any => ({
+        bytes: n,
+        attribution: [],
+        types: [],
+      });
+      resolve({ bytes, breakdown: [part(bytes), part(0)] });
+    };
+    const measure = {
+      measureUserAgentSpecificMemory(this: Any): Promise<Any> {
+        if (!(this instanceof PerformanceClass)) {
+          return Promise.reject(new TypeError('Illegal invocation'));
+        }
+        return new Promise((resolve, reject) => {
+          asked.set(++asks, [resolve, reject]);
+          call('measureMemory', asks);
+        });
+      },
+    };
+    Object.defineProperty(
+      PerformanceClass.prototype,
+      'measureUserAgentSpecificMemory',
+      {
+        value: measure.measureUserAgentSpecificMemory,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      },
+    );
+  }
   define('performance', resourceTiming.internals.makePerformance());
   const screenObject = {
     get width() {
@@ -81242,6 +81356,40 @@ export function installDom(
   // the viewport scrolled: `scroll` at the document, which bubbles to the
   // window (CSSOM View 13.1, run the scroll steps) — what CodeMirror
   // measures its lines again on once it has come into view
+  entry('__longTask', () => {
+    const entry = resourceTiming.internals.longTask(input());
+    if (longTasks.length < 200) longTasks.push(entry);
+    queueEntry(entry);
+  });
+  entry('__layoutShift', () => {
+    const { value, input: pressed, sources } = input();
+    const at = now();
+    const rect = ([x, y, width, height]: number[]): Any =>
+      DOMRectReadOnly.fromRect({ x, y, width, height });
+    const entry = resourceTiming.internals.layoutShift({
+      startTime: at,
+      value,
+      hadRecentInput: pressed > 0 && at - pressed < 500,
+      lastInputTime: pressed,
+      sources: sources.map(([id, from, to]: Any[]) => {
+        const node = id ? wrap(id) : null;
+        return {
+          node: () =>
+            node?.isConnected && documentFullyActive(node.ownerDocument)
+              ? node
+              : null,
+          previousRect: rect(from),
+          currentRect: rect(to),
+        };
+      }),
+    });
+    if (layoutShifts.length < 150) layoutShifts.push(entry);
+    queueEntry(entry);
+  });
+  entry('__memory', () => {
+    const [id, bytes] = input();
+    memoryMeasured(id, bytes);
+  });
   entry('__scrolled', () => {
     nudgeFrames();
     // in the frame that is coming, where one is, between its resize steps

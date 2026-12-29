@@ -215,6 +215,23 @@ export interface ContentCandidate {
   visibleArea: number;
   drawnArea?: number;
   natural?: number;
+  /** An image that fills the viewport, which Largest Contentful Paint
+   *  passes over: here for an element that asks to be timed alone. */
+  ground?: boolean;
+  /** For an element with an `elementtiming` attribute: what of the content
+   *  the viewport shows, and an image's natural size (Element Timing 1). */
+  timed?: { rect: Rect; width: number; height: number };
+}
+
+/** A candidate as the script host is told of it, in CSS pixels: `size` is
+ *  0 for one Largest Contentful Paint passes over, and `timed` for an
+ *  element that asks for it, `[x, y, width, height, naturalWidth,
+ *  naturalHeight]`, the rectangle from the viewport's corner. */
+export interface PaintedContent {
+  el: Element;
+  url: string;
+  size: number;
+  timed?: number[];
 }
 
 export interface ContentCandidateSeams extends PaintTimingSeams {
@@ -244,13 +261,32 @@ export function contentCandidatesOf(
 ): ContentCandidate[] {
   const out: ContentCandidate[] = [];
   const view = seams.view;
-  const cut = (r: Rect): number => {
-    const x0 = Math.max(r.x, view.x);
-    const y0 = Math.max(r.y, view.y);
+  const shown = (r: Rect): Rect => {
+    const x = Math.max(r.x, view.x);
+    const y = Math.max(r.y, view.y);
     const x1 = Math.min(r.x + r.width, view.x + view.width);
     const y1 = Math.min(r.y + r.height, view.y + view.height);
-    return x1 > x0 && y1 > y0 ? (x1 - x0) * (y1 - y0) : 0;
+    return { x, y, width: Math.max(0, x1 - x), height: Math.max(0, y1 - y) };
   };
+  const cut = (r: Rect): number => {
+    const c = shown(r);
+    return c.width * c.height;
+  };
+  /** What an element that asks for it (`elementtiming`) is told of beside. */
+  const timed = (
+    el: Element,
+    r: Rect,
+    size?: { width: number; height: number } | null,
+  ): Pick<ContentCandidate, 'timed'> | null =>
+    el.attribs.elementtiming === undefined
+      ? null
+      : {
+          timed: {
+            rect: shown(r),
+            width: size?.width ?? 0,
+            height: size?.height ?? 0,
+          },
+        };
   /** Each element's text, as the union of where it is drawn. */
   const texts = new Map<Element, Rect>();
   const textBoxAt = (offset: number): Box | null => {
@@ -316,9 +352,13 @@ export function contentCandidatesOf(
         const visible = cut(content);
         // an image that fills the viewport is a ground for what is over it,
         // and no candidate, as Chromium has it
-        if (visible > 0 && visible < view.width * view.height) {
+        const ground = visible >= view.width * view.height;
+        const asked = timed(el, content, image);
+        if (visible > 0 && (!ground || asked)) {
           out.push({
             el,
+            ground,
+            ...asked,
             url: image.url,
             visibleArea: visible,
             drawnArea: area,
@@ -342,6 +382,7 @@ export function contentCandidatesOf(
             visibleArea: visible,
             drawnArea: border.width * border.height,
             natural: size ? size.width * size.height : undefined,
+            ...timed(el, border, size),
           });
         }
       }
@@ -391,7 +432,9 @@ export function contentCandidatesOf(
   visit(tree.root, 1);
   for (const [el, rect] of texts) {
     const visible = cut(rect);
-    if (visible > 0) out.push({ el, url: '', visibleArea: visible });
+    if (visible > 0) {
+      out.push({ el, url: '', visibleArea: visible, ...timed(el, rect) });
+    }
   }
   return out;
 }

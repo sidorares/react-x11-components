@@ -151,6 +151,8 @@ declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
 
 /** A frame of the page's clock, which `scroll` is told at most once in. */
 const FRAME_MS = 16;
+/** What a long task is no shorter than (Long Tasks 1). */
+const LONG_TASK_MS = 50;
 
 /** How long a script's own code may run in a task — a script, a listener,
  *  a timer — before it is stopped: long enough for any page that is
@@ -838,7 +840,10 @@ export class ScriptRunner {
       },
       base: () => this.host.documentBaseUrl(),
       entered: holdAnimationClock,
-      left: releaseAnimationClock,
+      left: (from, took) => {
+        releaseAnimationClock();
+        if (took >= LONG_TASK_MS) this._longTask(from, took);
+      },
       // kept frozen with too much waiting
       overflow: () => this._letGo(),
     });
@@ -1689,6 +1694,57 @@ export class ScriptRunner {
     });
   }
 
+  /**
+   * A task of this document's took `took` ms from `from` (Long Tasks 1,
+   * 4.1): every document of its page is told, a microtask later, whose it
+   * was to it, and which frame it was in where that is a frame below it —
+   * the frame itself where the two are of one origin, and else the frame
+   * of its own that holds it. A window another opened is another page.
+   */
+  private _longTask(startTime: number, took: number): void {
+    const up = (of: ScriptRunner): ScriptRunner[] => {
+      const line = [of];
+      while (line[0]._link) line.unshift(line[0]._link.parent);
+      return line;
+    };
+    const line = up(this);
+    const duration = Math.floor(took);
+    queueMicrotask(() => {
+      const tell = (to: ScriptRunner): void => {
+        if (to._disposed || to.engine.frozen) return;
+        const { origin: ours } = this.host;
+        const same =
+          to === this || (ours !== 'null' && ours === to.host.origin);
+        const at = line.indexOf(to);
+        const below = to !== this && at >= 0;
+        const above = up(to).includes(this);
+        const held = below ? (same ? this : line[at + 1])._link!.frame : null;
+        const attr = (name: string): string => held?.attribs[name] ?? '';
+        const origin = same ? 'same-origin' : 'cross-origin';
+        to.engine.call('__longTask', {
+          name:
+            to === this
+              ? 'self'
+              : below
+                ? `${origin}-descendant`
+                : above
+                  ? `${origin}-ancestor`
+                  : same
+                    ? 'same-origin'
+                    : 'cross-origin-unreachable',
+          startTime,
+          duration,
+          containerType: held ? held.name : 'window',
+          containerSrc: attr(held?.name === 'object' ? 'data' : 'src'),
+          containerId: attr('id'),
+          containerName: attr('name'),
+        });
+        for (const seat of to._seats.values()) tell(seat.runner);
+      };
+      tell(line[0]);
+    });
+  }
+
   /** The runners of the documents no frame in this one shows any more,
    *  each of which unloads as it goes: once this one's code is done, where
    *  it is running, so that what a frame's `unload` reaches of this one is
@@ -2432,6 +2488,7 @@ export class ScriptRunner {
       if (this._disposed) return;
       this.host.imagesDrawn();
       this.host.embedsPainted();
+      this.host.shiftPainted();
       this.host.lazyFramesPainted();
       this.host.renderingMoved();
       this.host.othersPainted();

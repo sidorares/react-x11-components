@@ -1134,6 +1134,8 @@ function Tab(props: {
       // and every page it shows are the tests' (docs/prd-cross-origin-
       // isolation.md, "The conformance runner may grant it as it is")
       crossOriginIsolation: 'concrete',
+      // the process is the test's alone
+      measureMemory: () => process.memoryUsage().rss,
       // a browser keeps a screen on, which here is nobody's to keep
       wakeLock: async () => () => {},
       // a Picture-in-Picture window, as a browser wptrunner drives opens

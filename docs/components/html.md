@@ -358,6 +358,18 @@ when:
     imports, its fonts and its images (`ResourceRequest.opaqueSheet`).
   - **Not yet:** a frame's document, and an `<object>`'s or an `<embed>`'s
     that holds one, make no entry.
+- **Long tasks, element timing and layout shifts**: a `PerformanceObserver`
+  hears `longtask`, a task of 50 ms or more of the page's documents, each told
+  by whose it was to it (`self`, `same-origin-descendant`), `element`, the first
+  time an element with an `elementtiming` attribute shows its image or its text,
+  and `layout-shift`, how much of the viewport moved from one paint to the next.
+  - **Layout shifts are looked for from the first observer on.**
+    A page that observes none has none of its boxes looked at, so `buffered`
+    answers what came since a page first observed them, where a browser has
+    them from the page's start.
+  - **`performance.measureUserAgentSpecificMemory()` is there only where the host
+    measures** (`scripts.measureMemory`), for a cross-origin isolated page.
+    It answers one sum with no attribution.
 - **An image moves the boxes only where its size lays something out.** An
   `<img>` built before its image arrived is the size its `width` and
   `height` attributes say, and takes its image's size where it lands, in
