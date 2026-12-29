@@ -34451,7 +34451,9 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.direction !== q.direction ||
       p.textOverflow !== q.textOverflow ||
       p.textTransform !== q.textTransform ||
-      p.noScrollbar !== q.noScrollbar ||
+      p.scrollbar !== q.scrollbar ||
+      p.breakSpaces !== q.breakSpaces ||
+      p.keepsWords !== q.keepsWords ||
       p.noWrap !== q.noWrap ||
       p.buttonCursor !== q.buttonCursor ||
       JSON.stringify(p.buttonLook) !== JSON.stringify(q.buttonLook) ||
