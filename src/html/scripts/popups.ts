@@ -1322,6 +1322,7 @@ export function windowOps(
   /** Whether a press or a key is behind what opens a window, spending it,
    *  and `blocked` told where none is. */
   const allowed = (popups: HtmlPopups, url: string): boolean => {
+    if (!runner.host.mayConnect(url)) return false;
     if (
       popups.unblocked ||
       runner.engine.call('__windowActivation', null) === true
@@ -1345,7 +1346,7 @@ export function windowOps(
   };
   const open = (asked: PopupAsk): number => {
     const popups = runner.seams.popups;
-    if (!popups) return 0;
+    if (!popups || !runner.host.mayConnect(asked.url)) return 0;
     // a window sent to a `javascript:` URL is opened at `about:blank`, and
     // the URL's script runs there (HTML, "window open steps": a navigation
     // of the new window, whose `javascript:` URL no host loads)
@@ -1438,7 +1439,7 @@ export function windowOps(
     },
     navigate(id, url, replace) {
       const slot = slotById(id);
-      if (slot && maySend(runner, slot, url)) {
+      if (slot && maySend(runner, slot, url) && runner.host.mayConnect(url)) {
         slot.initiator = policyFrom(runner);
         slot.navigate(
           url,
@@ -1670,7 +1671,7 @@ export function windowOps(
       if (!popups && !flags) return false;
       const there = find(target);
       if (there) {
-        if (maySend(runner, there, url)) {
+        if (maySend(runner, there, url) && runner.host.mayConnect(url)) {
           there.initiator = policyFrom(runner);
           there.navigate(
             url,

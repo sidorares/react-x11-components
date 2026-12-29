@@ -9452,6 +9452,20 @@ closes a way out a DOM binding opens by accident:
   resource came from is read through `wayOf`**, not its `url` alone. A font of
   another origin is asked for by CORS in `<Html>`'s `onResource`, and a host
   that hands back no `headers` says nothing of CORS, as for a script.
+- **A `Connection-Allowlist` is one more of the document's policies**
+  (`CspPolicyEntry.allowlist`, `src/html/connection-allowlist.ts`): kept in
+  `PageCsp.policies` with no directives, so what asks `csp.request` at each
+  hop, what inherits a document's policies and what hands them to a worker
+  hold it with no code of their own. Three things are load-bearing. **Anything
+  new that hands policies on as headers uses `policyHeader`**, since the name
+  of the header is the policy's to say, and `response-origin` is written out
+  in its text, or a `data:` worker reads it as its own origin. **Anything new
+  that sends a window somewhere asks `DomHost.mayConnect`**, which no
+  directive of CSP covers, so nothing else asks. And **a list the runtime
+  cannot read a pattern of refuses it**, never lets it through. A refused
+  peer connection is `PagePeers`' (`Peer.refused`): it is handed no server
+  and no candidate, a description's among them, so **anything new that hands
+  a stack an address goes through that check**, or the refusal is only said.
 - **A string a sink compiles or loads as script goes through `comply`**
   (`trusted-types.ts`), the one check Trusted Types have: a timer's string
   handler, `Function` and its async and generator kin (`guardConstructor`

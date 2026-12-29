@@ -11,6 +11,12 @@
 // through `connectAllowed`, as the host's half of a page's WebTransport and
 // WebSocket ask it (`scripts/transports.ts`, `scripts/sockets.ts`).
 
+import {
+  connectionAllowlistText,
+  parseConnectionAllowlists,
+} from './connection-allowlist.js';
+import type { ConnectionAllowlist } from './connection-allowlist.js';
+
 declare const URL: new (url: string) => {
   protocol: string;
   hostname: string;
@@ -58,8 +64,23 @@ export type CspDisposition = 'enforce' | 'report';
 export interface CspPolicyEntry {
   directives: CspPolicy;
   disposition: CspDisposition;
-  source: 'header' | 'meta';
+  source: 'header' | 'meta' | 'allowlist';
   text: string;
+  /** What it is where it is a `Connection-Allowlist` and no Content Security
+   *  Policy, with no directives: kept with them, since a document is held to
+   *  both at the same places, and hands both on to what inherits from it. */
+  allowlist?: ConnectionAllowlist;
+}
+
+/** The header a policy came by, for one handed on as a header. */
+export function policyHeader(policy: CspPolicyEntry): [string, string] {
+  const name = policy.allowlist
+    ? 'connection-allowlist'
+    : 'content-security-policy';
+  return [
+    policy.disposition === 'enforce' ? name : `${name}-report-only`,
+    policy.text,
+  ];
 }
 
 /** What a meta element's policy may not say (CSP 3, 3.3): it is no
@@ -89,6 +110,9 @@ export function parsePolicyList(
  *  enforced, and `Content-Security-Policy-Report-Only`, reported. */
 export function policiesOfHeaders(
   headers: readonly (readonly [string, string])[],
+  /** The response's origin, which a `Connection-Allowlist` may name: with
+   *  none, only the Content Security Policies are read. */
+  origin: string | null = null,
 ): CspPolicyEntry[] {
   const out: CspPolicyEntry[] = [];
   for (const [name, value] of headers) {
@@ -97,6 +121,20 @@ export function policiesOfHeaders(
       out.push(...parsePolicyList(value, 'enforce', 'header'));
     } else if (key === 'content-security-policy-report-only') {
       out.push(...parsePolicyList(value, 'report', 'header'));
+    } else if (
+      origin !== null &&
+      (key === 'connection-allowlist' ||
+        key === 'connection-allowlist-report-only')
+    ) {
+      for (const allowlist of parseConnectionAllowlists(value, origin)) {
+        out.push({
+          directives: new Map(),
+          disposition: key.endsWith('-only') ? 'report' : 'enforce',
+          source: 'allowlist',
+          text: connectionAllowlistText(allowlist),
+          allowlist,
+        });
+      }
     }
   }
   return out;
