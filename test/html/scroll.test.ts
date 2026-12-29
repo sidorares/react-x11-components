@@ -3290,6 +3290,69 @@ test('a script focusing what is fixed to the viewport scrolls the pane for none 
   }
 });
 
+test('a page that focuses a link and scrolls on stays where it scrolled to, once the link has its box, and preventScroll scrolls nothing', async () => {
+  // core brings what it focuses into view, and a link's box takes the focus
+  // a render after the page's focus() (WPT css-anchor-position/
+  // scroll-to-anchored-fixed-004, whose two pages were taken back as the
+  // timing had it)
+  for (const [run, y] of [
+    ['a.focus({ preventScroll: true })', 0],
+    ['a.focus(); at = scrollY; scrollTo(0, 40)', 40],
+  ] as const) {
+    const logs: string[] = [];
+    const { el: node } = await renderScrolled(
+      '<!doctype html><style>body{margin:0}</style><a href="">first</a>' +
+        '<div style="height:900px"></div><a href="" id="a">middle</a>' +
+        '<div style="height:900px"></div><a href="">last</a>' +
+        '<script>requestAnimationFrame(() => {' +
+        ` var a = document.getElementById("a"), at = 1; ${run};` +
+        ' setTimeout(() => console.log("done", at > 0), 200); });</script>',
+      300,
+      400,
+      {
+        baseUrl: 'https://example.test/page.html',
+        scripts: {
+          log: (_level: string, text: string) => void logs.push(text),
+        },
+      },
+    );
+    for (let i = 0; i < 100 && !logs.length; i++) {
+      await act(() => new Promise((r) => setTimeout(r, 10)));
+    }
+    await act();
+    assert.deepEqual(logs, ['done true'], run);
+    assert.equal(node.focusedElement?.attribs.id, 'a', run);
+    assert.equal(paneOf(node).scrollY, y, run);
+  }
+});
+
+test('a fixed box in a position-area that spans an axis whole follows its anchor along it only where it is centred on it', async () => {
+  // CSS Anchor Positioning 1, 3.3: of an axis it spans whole, no edge of
+  // its area is the anchor's (WPT css-anchor-position/
+  // scroll-to-anchored-fixed-004 and -006)
+  for (const [area, moves] of [
+    ['center span-all;align-self:start', true],
+    ['span-all center;align-self:start', false],
+    ['span-all center;top:10px', false],
+    ['span-all center', true],
+  ] as const) {
+    const { el: node } = await renderScrolled(
+      '<!doctype html><style>body{margin:0}#k{margin:150px 0 1000px 50px;' +
+        'width:60px;height:20px;anchor-name:--k}#f{position:fixed;' +
+        `position-anchor:--k;width:10px;height:10px;position-area:${area}}` +
+        '</style><div id="k"></div><div id="f"></div>',
+      300,
+    );
+    // where it is on screen
+    const top = () =>
+      node.elementRect(el(node, 'f'))!.y - node.viewportScroll().y;
+    const was = top();
+    node.scrollViewport(0, 60);
+    await act();
+    assert.equal(top(), was - (moves ? 60 : 0), area);
+  }
+});
+
 test("what overflows a box of layout containment is no one's to scroll", async () => {
   // it is ink (CSS Containment 2, 3.3); every size is Chromium's
   const box = (id: string, style: string, inner = '<i></i>') =>
@@ -3603,6 +3666,40 @@ test('a scroll across held where the pane was short is handed over once the box 
   await act(() => node.reachMarked());
   await act();
   assert.equal(pane.scrollX, 2400, 'taken at the paint the box asked for');
+});
+
+test("the viewport's bar is drawn again where the pane is, once a page lets go of a scroll held for it", async () => {
+  // drawn where the held scroll was about to be, and left there: the pane
+  // never moved, so nothing was repainted (WPT css-anchor-position/
+  // scroll-to-anchored-fixed-004-ref on a slow machine)
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}#w{width:800px;height:600px}</style>' +
+      '<div id="w"></div>',
+    300,
+    400,
+    { scrollbars: 'classic' },
+  );
+  await act();
+  const inner = node as unknown as {
+    _heldScrollX: number | null;
+    _heldFrom: number;
+    _viewportBars(): { axis: string; thumbStart: number }[];
+    invalidate(...args: unknown[]): void;
+  };
+  const thumb = () =>
+    inner._viewportBars().find((bar) => bar.axis === 'x')!.thumbStart;
+  inner._heldScrollX = 300;
+  inner._heldFrom = 0;
+  assert.ok(thumb() > 0, 'where the scroll is about to be');
+  let claims = 0;
+  const claim = inner.invalidate;
+  inner.invalidate = function (...args) {
+    claims++;
+    claim.apply(this, args);
+  };
+  node.oweScrollReach(0);
+  assert.equal(thumb(), 0);
+  assert.equal(claims, 1, 'and drawn there');
 });
 
 test('a scroll container whose contents are skipped keeps its place for when they are back, and tells no scroll', async () => {

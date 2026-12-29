@@ -1308,6 +1308,10 @@ export interface HandleInternals {
    *  it, and whether its focus shows, `:focus-visible`
    *  (`HtmlViewNode.focusedElement`, `focusShows`). */
   focusState(): { element: Element | null; visible: boolean };
+  /** Focus an element for the page, whose own steps scroll to it, or do not
+   *  (`placed`): core's scroll to what takes the focus stays out of it
+   *  (`HtmlViewNode.keepPaneScroll`). */
+  focus(element: Element, visible?: boolean, placed?: boolean): boolean;
   /** What was under the pointer as the document was last laid out. */
   pointerDrawn(): Element | null;
   /** Whether an `<embed>` may hold a document, by what the document renders
@@ -18761,7 +18765,7 @@ export class DomHost {
         // a listener that hears of the focus may move it on or let it go,
         // before `focus()` has returned: it is not this element's then
         const asked = (this._focusAsks += 1);
-        if (this._handle.focus(el, visible)) {
+        if (this._handle.focus(el, visible, true)) {
           if (this._focusAsks !== asked) return null;
           // a stop the render to come mounts the box of, which core's focus
           // follows only then: the element has the focus now, as `focus()`
@@ -18789,7 +18793,7 @@ export class DomHost {
             if (pending) this._focusing = null;
             // or taken back, as a press elsewhere takes a focus still owed
             if (pending && this._handle.activeElement !== el) return;
-            this._handle.focus(el, visible);
+            this._handle.focus(el, visible, true);
           }, 16);
         }
         return null;

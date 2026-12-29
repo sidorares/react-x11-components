@@ -13392,6 +13392,8 @@ The cells are the containing block its insets are against, every `auto` inset
 and margin is nought, and `normal` alignment aligns it in what its insets
 leave towards the anchor, or centres it on the anchor where an axis takes all
 three tracks; one inset alone places it against that inset.
+On an axis whose three tracks it takes, a box follows its anchor's scroll only
+where it is centred on it.
 `justify-self` and `align-self` align it there instead, and `anchor-center`
 centres it on its default anchor anywhere, its `auto` insets and margins
 nought, as wide as its content in what its insets leave.

@@ -279,9 +279,11 @@ export interface Forms {
    * link of draws no ring round it, where Tab and Enter, a click on the
    * page's background, or no input at all, draw one. Where the page said
    * (`visible`, FocusOptions' `focusVisible`), it shows as the page said,
-   * a field's too.
+   * a field's too. Where the page asked (`placed`), its own steps scroll to
+   * the element or leave the page where it is, and core's scroll to what
+   * takes the focus does not (`HtmlViewNode.keepPaneScroll`).
    */
-  scriptFocus(el: Element | null, visible?: boolean): void;
+  scriptFocus(el: Element | null, visible?: boolean, placed?: boolean): void;
   /** What a control holds, as a script reads `value` or `checked`: typed
    *  text, the option a `<select>` shows, whether a box is ticked. Null for
    *  what is no control. */
@@ -628,6 +630,9 @@ export function useForms(options: FormsOptions): Forms {
   // after a press on nothing that takes the focus shows one, as Chrome,
   // Firefox and WebKit decide it (WPT's focus-visible-script-focus tests)
   const pressFocused = React.useRef(false);
+  // the element a page's `focus()` asked for, which has scrolled to it as
+  // it was asked to (`HtmlViewNode.keepPaneScroll`), until it has it
+  const placedFocus = React.useRef<Element | null>(null);
   const asked = React.useRef<{
     el: Element;
     visible: boolean;
@@ -662,6 +667,11 @@ export function useForms(options: FormsOptions): Forms {
     return now.start === caret && now.end === caret ? had : null;
   };
   const focused = (el: Element, on: boolean, owing = false) => {
+    // what takes a page's focus is scrolled to by the page's own steps
+    if (!owing) {
+      if (on && placedFocus.current === el) view.current?.keepPaneScroll();
+      if (on || placedFocus.current === el) placedFocus.current = null;
+    }
     if (on) {
       const first = !SELECTED_IN.has(el);
       SELECTED_IN.add(el);
@@ -1863,7 +1873,8 @@ export function useForms(options: FormsOptions): Forms {
     pressedNothing: () => {
       pressFocused.current = false;
     },
-    scriptFocus: (el, visible) => {
+    scriptFocus: (el, visible, placed) => {
+      placedFocus.current = placed ? el : null;
       asked.current = el
         ? {
             el,

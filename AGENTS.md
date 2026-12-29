@@ -2610,6 +2610,16 @@ only whether it came to be inert, which leaves its widget or stop mounted:
 **the fixup runs at every frame, so what it asks of an element that took the
 focus lays nothing out.**
 
+**A page's `focus()` scrolls once, by its own steps** (`placed`,
+`HtmlViewNode.keepPaneScroll`). Core brings whatever it focuses into view at
+its next pass, and the stop or the widget that takes a page's focus may mount
+a render later: core's scroll came after the page had scrolled on, took it
+back by however the timing had it, and undid a `preventScroll`. So the host
+says a focus is the page's as it asks, and once the focus is taken the pane is
+asked for a node outside it, which moves nothing. Tab, a press on a label and
+an application's own `handle.focus()` keep core's scroll. **Anything new that
+focuses for the page, and has scrolled or was told not to, says `placed`.**
+
 **A widget its element has no more use for takes no focus**
 (`WidgetBoxes.focus`): a field whose `type` a script made a button's is mounted
 until the next render, and given the focus it took the key meant for the button.
@@ -17027,7 +17037,10 @@ places such a box afresh** (`forgetPaneShift`), so what the pane moved it
 by is forgotten with it. And a box fixed to the viewport that follows its
 anchor is still one of `FIXED_BOXES`, which the pane's blit would hold in
 place: it is told where the box was drawn and where it is drawn now
-(`_anchoredRects`). **What follows an anchor follows it as a chain**: a box
+(`_anchoredRects`). **An axis a `position-area`
+spans whole is no axis its box follows on**, unless it is centred on the anchor
+there, as `normal` alignment has it (`centresInArea`): neither edge of its
+area is the anchor's. **What follows an anchor follows it as a chain**: a box
 anchored to an anchored box a scroll moves — or to something in one —
 moves with it, on the axes both follow on (`followersOf`, under
 `anchoredAcross`), and a box anchored to a sticky box, or to something in
