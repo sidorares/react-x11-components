@@ -89,6 +89,9 @@ export interface ServiceWorkerDeps {
     arrived(bytes: Uint8Array): void;
     end(error: unknown): void;
   };
+  /** `background.ts`'s installer. */
+  background: unknown;
+  Request: unknown;
   NOTE: () => {
     showFor(registration: unknown, title: unknown, options: unknown): unknown;
     listFor(registration: unknown, filter: unknown): unknown;
@@ -454,7 +457,6 @@ export function installServiceWorkers(
     }
   }
   handlerProperty(ServiceWorkerRegistration.prototype, 'updatefound');
-  idlAttributes(ServiceWorkerRegistration);
 
   const registrationOf = (view: Any): Any => {
     if (!view) return undefined;
@@ -787,6 +789,21 @@ export function installServiceWorkers(
     }
   }
   idlAttributes(ExtendableEvent);
+
+  // `registration.sync`, `periodicSync` and `backgroundFetch`
+  const background: Any = D.background({
+    KEY,
+    EventTarget,
+    ExtendableEvent,
+    DOMException,
+    Request: D.Request,
+    ask,
+    handlerProperty,
+    idlAttributes,
+    idlOperations: D.idlOperations,
+  });
+  background.attach(ServiceWorkerRegistration);
+  idlAttributes(ServiceWorkerRegistration);
 
   // --- static routing -------------------------------------------------------------
   //
@@ -1826,11 +1843,13 @@ export function installServiceWorkers(
       });
       return;
     }
-    // `install` and `activate`
+    // `install` and `activate`, and a one-off sync
     const ev =
       m.event === 'install'
         ? new InstallEvent('install')
-        : new ExtendableEvent(m.event);
+        : m.event === 'sync'
+          ? background.sync(m.tag, m.lastChance)
+          : new ExtendableEvent(m.event);
     void lifetime(ev).then((ok: boolean) => {
       send({ op: 'done', e: m.n, ok });
     });
@@ -2037,6 +2056,7 @@ export function installServiceWorkers(
       PushManager,
       PushSubscription,
       PushSubscriptionOptions,
+      ...background.interfaces,
     },
     container,
     inWorker: () => self !== null,
@@ -2062,6 +2082,9 @@ export function installServiceWorkers(
       define('PushEvent', PushEvent);
       define('PushMessageData', PushMessageData);
       define('PushSubscriptionChangeEvent', PushSubscriptionChangeEvent);
+      for (const name of Object.keys(background.events)) {
+        define(name, background.events[name]);
+      }
       // `[SameObject] readonly attribute`s of the global (Service Workers 1,
       // 4.1): read, and not written (WPT's `global-serviceworker`)
       for (const [name, value] of [
@@ -2089,6 +2112,7 @@ export function installServiceWorkers(
         'cookiechange',
         'push',
         'pushsubscriptionchange',
+        ...background.types,
       ]) {
         Object.defineProperty(globalThis, `on${type}`, {
           get: () => windowTarget._handlers?.[type] ?? null,

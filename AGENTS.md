@@ -10110,6 +10110,15 @@ become corrupted" wherever async hooks are on, whichever watchdog stops it,
 as it did with a watchdog an entry: that is the next thing to put right
 here. Bun takes the same path, where a watchdog costs nothing.
 
+**A one-off sync is told while the application runs, and only there**
+(`_askSync` in `sw-registry.ts`): its registration's `sync` event at once, and
+twice more where what it waited on failed. `background.ts` has the interfaces
+of it and of the two that are refused, a periodic sync and a background fetch,
+each once its arguments are checked. **Anything new a registration has that a
+browser refuses a site its user has not installed ends in that refusal**, a
+`NotAllowedError` after every `TypeError`, since a page that finds the
+attribute takes the path that has to end.
+
 **`caches` is a store and one function over it** (`../cache-storage.ts`,
 `caches.ts`). What a query matches, `Vary` and a batch's all-or-none are
 `askCaches`, whichever realm or thread asked, so a store only files entries by a

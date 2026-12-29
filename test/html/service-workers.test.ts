@@ -3119,3 +3119,95 @@ test("a frame's document is the one client its workers were told it makes, acros
   const page = await show(site.url('/'), network, keeper, {}, false);
   assert.equal(await page.text('out'), '/go,/made.txt 1');
 });
+
+test('a one-off sync is told to its worker, and a periodic sync and a background fetch are refused as a browser refuses them', async (t) => {
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': `<!doctype html><p id="out"></p><script>
+        (async () => {
+          const out = [];
+          const said = (p) => p.then((v) => JSON.stringify(v), (e) => e.name);
+          const heard = new Promise((go) => {
+            navigator.serviceWorker.onmessage = (e) => go(e.data);
+          });
+          const r = await navigator.serviceWorker.ready;
+          out.push(r.sync instanceof SyncManager && r.sync === r.sync);
+          out.push(await said(r.sync.register('outbox')));
+          out.push(await heard);
+          for (;;) {
+            const tags = await r.sync.getTags();
+            if (!tags.length) break;
+            await new Promise((go) => setTimeout(go, 5));
+          }
+          out.push(await said(r.periodicSync.register('news', { minInterval: 1 })));
+          out.push(await said(r.periodicSync.register('news', { minInterval: -1 })));
+          out.push(await said(r.periodicSync.unregister('news')));
+          out.push(await said(r.backgroundFetch.fetch('id', ['/made'])));
+          out.push(await said(r.backgroundFetch.fetch('id', [])));
+          out.push(await said(r.backgroundFetch.getIds()));
+          out.push(await said(r.backgroundFetch.get('')));
+          const none = await navigator.serviceWorker.register('/slow.js', { scope: '/slow/' });
+          out.push(await said(none.sync.register('early')));
+          out.push(await said(none.periodicSync.register('early')));
+          out.push(await said(none.backgroundFetch.fetch('id', '/made')));
+          document.getElementById('out').textContent = out.join(' ');
+        })();
+      </script>`,
+      '/slow.js': `oninstall = (e) => e.waitUntil(new Promise(() => {}));`,
+      '/sw.js': `onsync = (e) => {
+        e.waitUntil(clients.matchAll({ includeUncontrolled: true }).then((all) => {
+          for (const c of all) c.postMessage([e.tag, e.lastChance, e instanceof SyncEvent, e.isTrusted].join('-'));
+        }));
+      };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  // one of its workers never ends its install, which holds its thread
+  t.after(() => keeper.dispose());
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'true  outbox-false-true-true NotAllowedError TypeError  NotAllowedError TypeError [] TypeError InvalidStateError InvalidStateError TypeError',
+  );
+});
+
+test('a sync whose work failed is told again as it is asked for again', async (t) => {
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': `<!doctype html><p id="out"></p><script>
+        (async () => {
+          const heard = [];
+          navigator.serviceWorker.onmessage = (e) => heard.push(e.data);
+          const until = async (n) => {
+            while (heard.length < n) await new Promise((go) => setTimeout(go, 5));
+          };
+          const r = await navigator.serviceWorker.ready;
+          await r.sync.register('outbox');
+          await until(1);
+          await new Promise((go) => setTimeout(go, 50));
+          const kept = await r.sync.getTags();
+          await r.sync.register('outbox');
+          await until(2);
+          document.getElementById('out').textContent = [kept, heard].join(' ');
+        })();
+      </script>`,
+      '/sw.js': `let n = 0;
+      onsync = (e) => e.waitUntil(clients.matchAll({ includeUncontrolled: true }).then((all) => {
+        n += 1;
+        for (const c of all) c.postMessage(n);
+        if (n === 1) throw new Error('offline');
+      }));`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(await page.text('out'), 'outbox 1,2');
+});

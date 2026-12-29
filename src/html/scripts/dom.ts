@@ -40,12 +40,14 @@ import type { installWebAudio } from './webaudio.js';
 import type { installMse } from './mse.js';
 import type { installEme } from './eme.js';
 import type { installMediaCapabilities } from './media-capabilities.js';
+import type { installBackgroundApis } from './background.js';
 import type { installNavigatorApis } from './navigator-apis.js';
 import type { installPeripheralApis } from './peripheral-apis.js';
 import type { installSensors } from './sensors.js';
 import type { installPressure } from './pressure.js';
 import type { installCredentials } from './credentials.js';
 import type { installPayment } from './payment.js';
+import type { installPrivateTokens } from './private-tokens.js';
 import type { installSpeech } from './speech.js';
 import type { installWebNN } from './webnn.js';
 import type { webnnOperations } from './webnn-ops.js';
@@ -149,6 +151,8 @@ export function installDom(
   credentialsApi: typeof installCredentials,
   paymentApi: typeof installPayment,
   speechApi: typeof installSpeech,
+  backgroundApi: typeof installBackgroundApis,
+  privateTokensApi: typeof installPrivateTokens,
   webnnApi: typeof installWebNN,
   webnnOps: typeof webnnOperations,
   namedAccess: boolean,
@@ -48036,6 +48040,13 @@ export function installDom(
         reject(e);
         return;
       }
+      if (probe._token) {
+        const refused = TOKENS.refusal(probe._token);
+        if (refused) {
+          reject(refused);
+          return;
+        }
+      }
       const id = ++fetchSeq;
       const request = requestIn(input);
       // as the `Request` parsed it, in UTF-8 whatever the document's
@@ -48305,7 +48316,23 @@ export function installDom(
     'duplex',
     'priority',
     'window',
+    'privateToken',
   ];
+  /** `private-tokens.ts`: none is ever kept. */
+  const TOKENS = privateTokensApi({
+    DOMException,
+    URL,
+    active: (doc: Any) => documentFullyActive(doc),
+    isDocument: (value: Any) => value instanceof Document,
+  });
+  for (const name of Object.keys(TOKENS.operations)) {
+    Object.defineProperty(Document.prototype, name, {
+      value: TOKENS.operations[name],
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
   /** A method as Fetch normalizes it (2.2.1): a token, not one of the
    *  forbidden three, and the six standard names in upper case, whatever
    *  case they were given in. Any other keeps its case. */
@@ -48354,6 +48381,8 @@ export function installDom(
     _priority = 'auto';
     _isReloadNavigation = false;
     _isHistoryNavigation = false;
+    /** Its private token operation, or '' where it has none. */
+    _token = '';
     /** The body's source and its stream (the Body mixin, above). */
     _raw: Uint8Array | null = null;
     _text: string | null = null;
@@ -48414,6 +48443,10 @@ export function installDom(
         this._priority = from._priority;
         this._isReloadNavigation = from._isReloadNavigation;
         this._isHistoryNavigation = from._isHistoryNavigation;
+        this._token = from._token;
+      }
+      if (given.privateToken !== undefined) {
+        this._token = TOKENS.convert(given.privateToken, on);
       }
       if (given.window !== undefined && given.window !== null) {
         throw new TypeError(`${on}: 'window' must be null.`);
@@ -49110,6 +49143,7 @@ export function installDom(
       this._text = '';
       this._raw = new Uint8Array(0);
       this._sent = false;
+      this._token = null;
       xhrsUnderWay.delete(this);
       this._uploadHeard = false;
       this._uploadDone = true;
@@ -49121,6 +49155,19 @@ export function installDom(
       // a second `open()` changes no state, and says nothing (XHR 3.6.1,
       // step 15)
       if (this._readyState !== 1) this._state(1);
+    }
+    /** What a private token has the request do (Private State Token API). */
+    _token: Any = null;
+    setPrivateToken(token: Any): void {
+      const on = "Failed to execute 'setPrivateToken' on 'XMLHttpRequest'";
+      TOKENS.convert(token, on);
+      if (this._readyState !== 1 || this._sent) {
+        throw new DOMException(
+          `${on}: The object's state must be OPENED.`,
+          'InvalidStateError',
+        );
+      }
+      this._token = token;
     }
     setRequestHeader(rawName: Any, rawValue: Any): void {
       // both are `ByteString`s, converted once and before any step (Web
@@ -49254,6 +49301,7 @@ export function installDom(
         signal: controller.signal,
         credentials: this.withCredentials ? 'include' : 'same-origin',
         [INITIATOR]: 'xmlhttprequest',
+        ...(this._token && { privateToken: this._token }),
         ...(userinfo && { [URL_CREDENTIALS]: userinfo }),
         // an upload that is listened to as `send()` begins makes another
         // origin's server say first that it takes the request (XHR 3.6.6,
@@ -49818,6 +49866,7 @@ export function installDom(
     setRequestHeader: 2,
     getResponseHeader: 1,
     overrideMimeType: 1,
+    setPrivateToken: 1,
   });
   idlAttributes(XMLHttpRequest);
   idlAttributes(XMLHttpRequestEventTarget);
@@ -54924,6 +54973,8 @@ export function installDom(
       noteMessageOrigin(ev, origin, ''),
     requestFrom,
     responseFrom,
+    background: backgroundApi,
+    Request,
     NOTE: () => NOTE,
     get AbortController() {
       return AbortController;

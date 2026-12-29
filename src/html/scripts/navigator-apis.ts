@@ -6,6 +6,11 @@
 //
 // - `navigator.cpuPerformance` (CPU Performance, WICG): 0, the tier that
 //   says nothing is known of the processor.
+// - `navigator.deviceMemory` (Device Memory API): the host's to say
+//   (`HtmlDevices.deviceMemory`), and with nothing said there is no such
+//   attribute, as in Firefox and Safari.
+// - `navigator.getInstalledRelatedApps()` (WICG): nothing installs here, so
+//   a top-level document is told of none.
 // - `navigator.vibrate()` (Vibration API): there is no vibration mechanism,
 //   so a pattern that is one is taken and `true` answered (step 4).
 // - `navigator.getAutoplayPolicy()` (Autoplay Policy Detection): `allowed`,
@@ -1234,6 +1239,23 @@ export function installNavigatorApis(
       void ok;
     });
   }
+  /** Get Installed Related Apps (WICG): a top-level document's alone. */
+  function getInstalledRelatedApps(this: Any): Any {
+    return new P((ok: Any) => {
+      const doc = navDoc(this, 'getInstalledRelatedApps');
+      if (
+        !doc ||
+        !active(doc) ||
+        call('navigatorApi', 'topLevel', docId(doc)) !== true
+      ) {
+        throw new DOMException(
+          "Failed to execute 'getInstalledRelatedApps' on 'Navigator': getInstalledRelatedApps() is only supported in top-level browsing contexts.",
+          'InvalidStateError',
+        );
+      }
+      ok([]);
+    });
+  }
   /** The battery promise of each navigator, by document (4.1, `[[BatteryPromise]]`). */
   function getBattery(this: Any): Any {
     let doc: Any;
@@ -1259,12 +1281,27 @@ export function installNavigatorApis(
 
   /** What a navigator has, as accessors and operations of `Navigator`:
    *  each by name, with where it lives. */
-  type Member = { e: Exposure; get?: (nav: Any) => Any; value?: Any };
+  type Member = {
+    e: Exposure;
+    get?: (nav: Any) => Any;
+    value?: Any;
+    /** Whether there is one at all, asked as it is placed. */
+    has?: () => boolean;
+  };
   const members: Record<string, Member> = {
     cpuPerformance: {
       e: WINDOW_SECURE,
       // the tier that says nothing is known of this processor
       get: () => 0,
+    },
+    deviceMemory: {
+      e: ANY_SECURE,
+      has: () => typeof ask('deviceMemory') === 'number',
+      get: () => ask('deviceMemory'),
+    },
+    getInstalledRelatedApps: {
+      e: WINDOW_SECURE,
+      value: getInstalledRelatedApps,
     },
     vibrate: { e: WINDOW, value: vibrate },
     getAutoplayPolicy: { e: WINDOW, value: getAutoplayPolicy },
@@ -1344,7 +1381,7 @@ export function installNavigatorApis(
       }
       for (const name of memberNames) {
         const m = members[name];
-        if (!shows(m.e, worker, secure)) continue;
+        if (!shows(m.e, worker, secure) || m.has?.() === false) continue;
         if (m.get) {
           const own = m.get;
           const get = function (this: Any) {
