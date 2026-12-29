@@ -967,6 +967,8 @@ const engine = new ScriptEngine(host.bridge, {
     log('error', 'A script in a worker ran too long, and was stopped.'),
   log,
   settled: () => host.flush(),
+  rejected: (count) => host.rejected(count),
+  left: () => host.taskEnded(),
   load: async (url, type, dynamic, from) => {
     // a service worker's modules are those it was installed with, as its
     // `importScripts` are

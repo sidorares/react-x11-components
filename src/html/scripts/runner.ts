@@ -830,6 +830,7 @@ export class ScriptRunner {
       sharedMemory: () => this.host.memoryCluster(),
       log: _options.log,
       settled: () => this.host.settled(),
+      rejected: (count) => this.host.rejected(count),
       evaluating: (on) => {
         this.host.ignoreWrites += on ? 1 : -1;
       },
@@ -859,7 +860,10 @@ export class ScriptRunner {
       },
       base: () => this.host.documentBaseUrl(),
       entered: holdAnimationClock,
-      left: releaseAnimationClock,
+      left: () => {
+        releaseAnimationClock();
+        this.host.taskEnded();
+      },
       // kept frozen with too much waiting
       overflow: () => this._letGo(),
     });
