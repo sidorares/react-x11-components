@@ -1,0 +1,222 @@
+// The machine a web-platform-tests page is shown on, where a test makes it
+// up: what `testharness.tsx` hands the page as `scripts.devices`, and the
+// modules by which WPT's tests say what it is.
+//
+// Chromium's tests of a battery, an idle user, contacts and a managed
+// configuration drive mocks of its own (`/resources/chromium/mock-*.js`),
+// which take the browser's process's place behind Mojo, and say that another
+// engine brings its own. These are they: the same objects, answered at the
+// same addresses for a page of one of those directories (`mockAt`), which
+// tell the runner what a test set by a line on the console, the one thing a
+// page says that is heard before its next statement.
+import type {
+  HtmlBatteryStatus,
+  HtmlContact,
+  HtmlDevices,
+  HtmlIdleState,
+  HtmlLocalFont,
+} from '../../src/html/index.js';
+
+/** What a line of a mock's starts with. */
+export const FAKE = '\u0001FAKE';
+
+/** The tests whose mocks are here, by their directory. */
+const MOCKED = /^\/(?:battery-status|idle-detection|contacts|managed)\//;
+
+const SAY = `const say = (o) => console.log(${JSON.stringify(FAKE)} + JSON.stringify(o));`;
+
+const MOCKS: Record<string, string> = {
+  'mock-battery-monitor.js': `${SAY}
+    let last = null;
+    const TIMES = (v) => (v === Infinity ? null : v);
+    export const mockBatteryMonitor = {
+      start() {},
+      stop() {},
+      reset() { last = null; say({ battery: null }); },
+      setBatteryStatus(charging, chargingTime, dischargingTime, level) {
+        last = { charging, chargingTime, dischargingTime, level };
+        say({ battery: { ...last, chargingTime: TIMES(chargingTime), dischargingTime: TIMES(dischargingTime) } });
+      },
+      verifyBatteryStatus(manager) {
+        assert_not_equals(manager, undefined);
+        assert_not_equals(last, null);
+        for (const name of Object.keys(last)) assert_equals(manager[name], last[name]);
+      },
+    };`,
+  // each detector that starts is a monitor added, which the handler a test
+  // expects it with answers with a state, and may tell of others after
+  'mock-idle-detection.js': `${SAY}
+    self.IdleDetectorError = { SUCCESS: 0, PERMISSION_DISABLED: 1 };
+    self.addMonitor = function addMonitor() { throw new Error('expected to be overriden by tests'); };
+    let handler = null;
+    self.expect = () => ({ andReturn(callback) { handler = callback; } });
+    const stateOf = (s) => ({ user: s.idleTime ? 'idle' : 'active', screen: s.screenLocked ? 'locked' : 'unlocked' });
+    say({ idle: 'mocked' });
+    (async () => {
+      for (;;) {
+        const r = await fetch('/__testdriver__/idle-monitor', { method: 'POST', body: '{}' });
+        const { id } = await r.json();
+        const { state } = await handler({ update: (s) => say({ idle: id, state: stateOf(s) }) });
+        say({ idle: id, state: stateOf(state) });
+      }
+    })().catch(() => {});`,
+  'contacts_manager_mock.js': `${SAY}
+    const bytes = async (b) => btoa(String.fromCharCode(...new Uint8Array(await b.arrayBuffer())));
+    self.WebContactsTest = class {
+      setSelectedContacts(contacts) {
+        if (!(contacts ?? []).some((c) => c.icon)) return say({ contacts });
+        say({ contacts: 'coming' });
+        Promise.all(contacts.map(async (c) => ({
+          ...c,
+          icon: await Promise.all((c.icon ?? []).map(async (b) => ({ type: b.type, b: await bytes(b) }))),
+        }))).then((contacts) => say({ contacts }));
+      }
+    };`,
+  // a page's \`navigator.managed\` hears its host from when it is made
+  'mock-managed-config.js': `${SAY}
+    self.ManagedConfigTest = class {
+      initialize() { say({ managed: null }); }
+      setManagedConfig(config) { say({ managed: config }); }
+      async nextObserverAdded() {}
+    };`,
+};
+
+/** What a script's address is answered with for a page at `page`, or null
+ *  for what WPT's server answers. */
+export function mockAt(path: string, page: string): string | null {
+  if (!MOCKED.test(new URL(page).pathname)) return null;
+  const mock = /^\/resources\/chromium\/([\w-]+\.js)$/.exec(path)?.[1];
+  return (mock && MOCKS[mock]) || null;
+}
+
+/** `/resources/test-only-api.js` for such a page: WPT's own, once the page
+ *  has the one name by which it tells that there are mocks to load. */
+export function testOnlyApi(path: string, page: string, own: string): string {
+  return path === '/resources/test-only-api.js' &&
+    MOCKED.test(new URL(page).pathname)
+    ? `self.MojoInterfaceInterceptor ??= class {};\n${own}`
+    : own;
+}
+
+/** The system fonts WPT's font access tests know, one a platform: each
+ *  Ahem's file under its name. */
+const FONTS: [platform: RegExp, name: string, full: string, family: string][] =
+  [
+    [/Mac/, 'Menlo-Regular', 'Menlo Regular', 'Menlo'],
+    [/Mac/, 'Monaco', 'Monaco', 'Monaco'],
+    [/Win/, 'Verdana', 'Verdana', 'Verdana'],
+    [/Linux/, 'Ahem', 'Ahem', 'Ahem'],
+  ];
+
+/** The machine one test is shown on. */
+export class FakeDevices {
+  private _battery: HtmlBatteryStatus | null = null;
+  private _idle: 'here' | 'mocked' = 'here';
+  private readonly _monitors = new Map<
+    number,
+    (state: HtmlIdleState) => void
+  >();
+  private _nextMonitor = 1;
+  /** Monitors a mock has yet to be told of, and the mock waiting for one. */
+  private readonly _added: number[] = [];
+  private _waiting: ((id: number) => void) | null = null;
+  private _contacts: HtmlContact[] | null | 'coming' = [];
+  private _come: (() => void)[] = [];
+  private _managed: Record<string, unknown> | null = null;
+
+  constructor(
+    private readonly _platform: string,
+    private readonly _ahem: () => Promise<Uint8Array>,
+    private readonly _moved: (what: 'battery' | 'managed') => void,
+  ) {}
+
+  /** A line of a mock's, once it is known for one. */
+  heard(text: string): void {
+    const said = JSON.parse(text.slice(FAKE.length)) as {
+      battery?: HtmlBatteryStatus | null;
+      idle?: 'mocked' | number;
+      state?: HtmlIdleState;
+      contacts?:
+        | 'coming'
+        | null
+        | (Omit<HtmlContact, 'icon'> & {
+            icon?: { type: string; b: string }[];
+          })[];
+      managed?: Record<string, unknown> | null;
+    };
+    if (said.battery !== undefined) {
+      this._battery = said.battery;
+      if (said.battery) this._moved('battery');
+    } else if (said.idle === 'mocked') this._idle = 'mocked';
+    else if (said.idle !== undefined) {
+      if (said.state) this._monitors.get(said.idle)?.(said.state);
+    } else if (said.contacts !== undefined) {
+      const { contacts } = said;
+      this._contacts = Array.isArray(contacts)
+        ? contacts.map((c) => ({
+            ...c,
+            icon: (c.icon ?? []).map((i) => ({
+              type: i.type,
+              bytes: Buffer.from(i.b, 'base64'),
+            })),
+          }))
+        : contacts;
+      if (contacts !== 'coming') for (const go of this._come.splice(0)) go();
+    } else if (said.managed !== undefined) {
+      this._managed = said.managed;
+      if (said.managed) this._moved('managed');
+    }
+  }
+
+  /** The next monitor a detector adds, for the mock that answers it. */
+  nextMonitor(): Promise<number> {
+    const id = this._added.shift();
+    if (id !== undefined) return Promise.resolve(id);
+    return new Promise((resolve) => (this._waiting = resolve));
+  }
+
+  readonly devices: Pick<
+    HtmlDevices,
+    'battery' | 'idle' | 'fonts' | 'eyeDropper' | 'contacts' | 'managed'
+  > = {
+    battery: () => this._battery,
+    // the user who runs a test is there, but where one makes up another
+    idle: {
+      watch: (_threshold, listener) => {
+        if (this._idle === 'here') {
+          listener({ user: 'active', screen: 'unlocked' });
+          return () => {};
+        }
+        const id = this._nextMonitor++;
+        this._monitors.set(id, listener);
+        if (this._waiting) {
+          this._waiting(id);
+          this._waiting = null;
+        } else this._added.push(id);
+        return () => void this._monitors.delete(id);
+      },
+    },
+    fonts: async () =>
+      FONTS.filter(([platform]) => platform.test(this._platform)).map(
+        ([, postscriptName, fullName, family]): HtmlLocalFont => ({
+          postscriptName,
+          fullName,
+          family,
+          style: 'Regular',
+          bytes: this._ahem,
+        }),
+      ),
+    // a user who has yet to pick anything
+    eyeDropper: () => new Promise(() => {}),
+    contacts: {
+      properties: () => ['address', 'email', 'icon', 'name', 'tel'],
+      select: async () => {
+        while (this._contacts === 'coming') {
+          await new Promise<void>((go) => this._come.push(go));
+        }
+        return this._contacts;
+      },
+    },
+    managed: async () => this._managed,
+  };
+}

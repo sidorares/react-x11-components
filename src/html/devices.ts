@@ -1,7 +1,9 @@
 // What a page's small navigator interfaces ask of the machine it is shown on:
 // the seam `<Html scripts>` asks for `navigator.devicePosture`,
 // `navigator.getBattery()`, `navigator.keyboard.getLayoutMap()` and
-// `navigator.share()` (`scripts/navigator-apis.ts`).
+// `navigator.share()` (`scripts/navigator-apis.ts`), and for what tells a page
+// of the machine or its user: idleness, fonts, contacts, screens
+// (`scripts/machine-apis.ts`).
 //
 // Nothing here is a default a host gets without asking: with no
 // `scripts.devices` a page is told what a machine with none of these answers
@@ -48,8 +50,44 @@ export interface HtmlDevices {
    *  resolves once shared, rejects where the user cancelled. Absent, there is
    *  no share target, and every share is aborted. */
   share?(data: HtmlShareData, origin: string): Promise<void>;
-  /** Be told that the posture or the battery moved. Answers how to stop. */
-  watch?(listener: (what: 'posture' | 'battery') => void): () => void;
+  /** Be told that the posture, the battery, the screens or the managed
+   *  configuration moved. Answers how to stop. */
+  watch?(
+    listener: (what: 'posture' | 'battery' | 'screens' | 'managed') => void,
+  ): () => void;
+  /** Whether the user is there and the screen is locked (Idle Detection),
+   *  behind the `idle-detection` permission. Absent, it cannot be told, and a
+   *  page's `start()` fails with `NotSupportedError`. */
+  idle?: HtmlIdle;
+  /** The fonts installed, for a page the user granted `local-fonts` (Local
+   *  Font Access). Absent, a page that was granted it is told of none. */
+  fonts?(): Promise<readonly HtmlLocalFont[]>;
+  /** Let the user pick a colour off the screen (EyeDropper API): the colour as
+   *  `#rrggbb`, or null where they gave it up. `signal` aborts where the page
+   *  does. Absent, a page has no `EyeDropper`, as in a browser with none, so
+   *  that it draws no button that comes to nothing. */
+  eyeDropper?(signal: HtmlAbortSignal): Promise<string | null>;
+  /** The user's contacts (Contact Picker API), one asked for at a time and
+   *  each time chosen by the user. Absent, there is no
+   *  `navigator.contacts`, as in a desktop's browser. */
+  contacts?: HtmlContacts;
+  /** What whoever manages this machine configured for an origin (Managed
+   *  Configuration API): the values of the keys there are, or null where the
+   *  origin is not managed. Absent, no origin is, and a page's
+   *  `getManagedConfiguration()` fails with `NotAllowedError`. */
+  managed?(
+    keys: readonly string[],
+    origin: string,
+  ): Promise<Readonly<Record<string, unknown>> | null>;
+  /** Badge the application for an origin (Badging API): with a count, with a
+   *  `'flag'` that says no number, or null to clear it. Absent, nothing shows
+   *  one, which the specification lets a user agent do and a page is not
+   *  told. */
+  badge?(badge: number | 'flag' | null, origin: string): void;
+  /** The screens there are (Window Management), for a page the user granted
+   *  `window-management`; whether there is more than one is told to any
+   *  page. Absent, a page is told of the one its `screen` measures. */
+  screens?(): readonly HtmlScreen[];
   /** The device's motion and environment sensors (Generic Sensor API and
    *  its concrete sensors). Absent, the device has none, and a page's
    *  sensor fails to start with `NotReadableError`. */
@@ -71,6 +109,96 @@ export interface HtmlDevices {
    *  apps a method names (`payments.ts`). Absent, a page's `PaymentRequest`
    *  supports no method. Nothing here charges anyone. */
   payments?: HtmlPayments;
+}
+
+/** What a host is handed to hear that a page gave up. */
+export interface HtmlAbortSignal {
+  readonly aborted: boolean;
+  addEventListener(type: 'abort', listener: () => void): void;
+}
+
+/** Whether the user is there (Idle Detection, 3). */
+export interface HtmlIdleState {
+  user: 'active' | 'idle';
+  screen: 'locked' | 'unlocked';
+}
+
+export interface HtmlIdle {
+  /** Be told the state now, and as it changes: the user is `idle` once
+   *  nothing has been heard of them for `threshold` milliseconds, a minute at
+   *  least. Answers how to stop. */
+  watch(
+    threshold: number,
+    listener: (state: HtmlIdleState) => void,
+  ): () => void;
+}
+
+/** A font installed (Local Font Access, `FontData`). */
+export interface HtmlLocalFont {
+  postscriptName: string;
+  fullName: string;
+  family: string;
+  style: string;
+  /** Its file, one face of a collection as an sfnt of its own: read as a
+   *  page asks for it. */
+  bytes(): Promise<Uint8Array>;
+}
+
+/** A property of a contact (Contact Picker API, `ContactProperty`). */
+export type HtmlContactProperty = 'address' | 'email' | 'icon' | 'name' | 'tel';
+
+/** A contact the user chose: what of it a page asked for. */
+export interface HtmlContact {
+  name?: readonly string[];
+  email?: readonly string[];
+  tel?: readonly string[];
+  address?: readonly HtmlContactAddress[];
+  icon?: readonly { type: string; bytes: Uint8Array }[];
+}
+
+/** An address of a contact's: a part left out is an empty one. */
+export interface HtmlContactAddress {
+  city?: string;
+  country?: string;
+  dependentLocality?: string;
+  organization?: string;
+  phone?: string;
+  postalCode?: string;
+  recipient?: string;
+  region?: string;
+  sortingCode?: string;
+  addressLine?: readonly string[];
+}
+
+export interface HtmlContacts {
+  /** What can be asked of a contact here. */
+  properties(): readonly HtmlContactProperty[];
+  /** Let the user choose contacts, one where `multiple` is false: none where
+   *  they chose none, null where no chooser could be shown. */
+  select(
+    properties: readonly HtmlContactProperty[],
+    multiple: boolean,
+    origin: string,
+  ): Promise<readonly HtmlContact[] | null>;
+}
+
+/** A screen (Window Management, `ScreenDetailed`), in CSS pixels of the
+ *  space all of them share. */
+export interface HtmlScreen {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  /** What of it windows may use: all of it where it is left out. */
+  avail?: { left: number; top: number; width: number; height: number };
+  devicePixelRatio?: number;
+  /** What the user knows it by. */
+  label?: string;
+  primary?: boolean;
+  /** Built into the machine. */
+  internal?: boolean;
+  /** The one the page's window is on: the first where none says so. */
+  current?: boolean;
 }
 
 /** Where a device is (Geolocation API, `GeolocationCoordinates`): degrees

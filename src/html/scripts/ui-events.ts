@@ -46,6 +46,7 @@ export interface UIEventDeps {
 
 /** What `installDom` has of this. */
 export interface UIEventInternals {
+  InputDeviceCapabilities: unknown;
   UIEvent: unknown;
   FocusEvent: unknown;
   MouseEvent: unknown;
@@ -171,15 +172,65 @@ export function installUIEvents(deps: UIEventDeps): UIEventInternals {
   /** What a legacy initializer does: nothing to an event on its way. */
   const dispatching = (event: Any): boolean => event._phase !== 0;
 
+  /** What made an event (Input Device Capabilities, WICG): whether it tells
+   *  its touches as Touch Events as well, which is how a page passes over
+   *  the mouse's events a tap is compatible with. */
+  class InputDeviceCapabilities {
+    _touch: boolean;
+    _scrolls: boolean;
+    constructor(init: Any = undefined) {
+      const d = dict(init, 'InputDeviceCapabilities');
+      this._touch = !!d.firesTouchEvents;
+      this._scrolls = !!d.pointerMovementScrolls;
+    }
+    get firesTouchEvents(): boolean {
+      return this._touch;
+    }
+    get pointerMovementScrolls(): boolean {
+      return this._scrolls;
+    }
+  }
+  let touching: Any = null;
+  let notTouching: Any = null;
+
   class UIEvent extends Event {
     _view: Any;
     _detail: number;
+    /** What a page's own event says made it, and that a finger's tap made a
+     *  mouse's: neither is there on most. */
+    declare _source?: Any;
+    declare _fromTouch?: boolean;
     constructor(type: string, init: Any = {}) {
       need(arguments.length, 'UIEvent');
       const d = dict(init, 'UIEvent');
       super(type, d);
       this._view = viewOf(d.view, 'UIEvent');
       this._detail = long(d.detail ?? 0);
+      if (d !== EMPTY && d.sourceCapabilities) {
+        if (!(d.sourceCapabilities instanceof InputDeviceCapabilities)) {
+          throw new TypeError(
+            "Failed to read the 'sourceCapabilities' property from 'UIEventInit': Failed to convert value to 'InputDeviceCapabilities'.",
+          );
+        }
+        this._source = d.sourceCapabilities;
+      }
+    }
+    /** What device made one of the user's, and null for any other. */
+    get sourceCapabilities(): Any {
+      if (this._source) return this._source;
+      const user =
+        this.isTrusted &&
+        (this instanceof MouseEvent ||
+          this instanceof KeyboardEvent ||
+          this instanceof TouchEvent);
+      if (!user) return null;
+      const touch =
+        this._fromTouch ||
+        this instanceof TouchEvent ||
+        (this as Any)._pointerType === 'touch';
+      return touch
+        ? (touching ??= new InputDeviceCapabilities({ firesTouchEvents: true }))
+        : (notTouching ??= new InputDeviceCapabilities());
     }
     get view(): Any {
       return this._view;
@@ -1150,6 +1201,7 @@ export function installUIEvents(deps: UIEventDeps): UIEventInternals {
   operations(TouchEvent, ['getModifierState']);
 
   const INTERFACES = [
+    InputDeviceCapabilities,
     UIEvent,
     FocusEvent,
     MouseEvent,
@@ -1164,6 +1216,7 @@ export function installUIEvents(deps: UIEventDeps): UIEventInternals {
     TouchEvent,
   ];
   return {
+    InputDeviceCapabilities,
     UIEvent,
     FocusEvent,
     MouseEvent,
