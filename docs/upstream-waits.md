@@ -137,11 +137,8 @@ indices, reaches the driver as it is, where WebGL has an `INVALID_OPERATION`.
 asks EGL for robust buffer access and says in `gpu.robustAccess` whether it was
 granted. Not run on a real render node.
 
-**On macOS** there is nothing to ask for, and the draw reads other memory of the
-GPU's. In 2,800 draws on an M1 Pro (December 2026) thousands of values were
-neither zero nor the page's, and a context read a value that only another
-context of the same process had put in a buffer 304 times. So two pages in one
-process are not kept apart there. Between processes it was not tried.
+**On macOS** there is nothing to ask for, and such a draw may read other memory
+of the GPU's, another context's of the process among it.
 
 **In the meantime** nothing here bounds a draw: an application that hands in
 `scripts.webgl` on macOS trusts its pages with each other's vertex data.
