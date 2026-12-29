@@ -1953,7 +1953,7 @@ export function isCustomElementName(name: string): boolean {
     !RESERVED_NAMES.has(name)
   );
 }
-const CUSTOM_ELEMENT_NAME = /^[a-z][^\s\0/>:A-Z]*$/;
+const CUSTOM_ELEMENT_NAME = /^[a-z][^\t\n\f\r \0/>:A-Z]*$/;
 
 // --- custom elements ------------------------------------------------------------
 //

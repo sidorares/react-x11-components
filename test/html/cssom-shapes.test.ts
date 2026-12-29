@@ -1,0 +1,202 @@
+// What a page's script reads of CSSOM, CSSOM View and Geometry Interfaces
+// where the answer is a shape: a rule's text, a computed `clamp()`, a
+// pseudo-element's style, a scroller's extent in a vertical writing mode,
+// and what an interface's members check. WPT's `css/cssom`, `css/cssom-view`
+// and `css/geometry` hold the rest.
+import assert from 'node:assert/strict';
+import { afterEach, test as nodeTest } from 'node:test';
+import { cleanup } from 'react-x11/test';
+
+import { preloadHtmlScripts } from '../../src/html/index.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { scriptedPage } from './harness.js';
+
+afterEach(cleanup);
+await preloadHtmlScripts();
+
+const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
+
+/** What each expression comes to in a page of `body`, as a string, or the
+ *  name of what it threw. */
+async function inPage(body: string, expressions: string[]): Promise<string[]> {
+  const page = await scriptedPage(
+    `<!DOCTYPE html><body>${body}<script>onload = () => console.log("out " + JSON.stringify([${expressions
+      .map(
+        (e) =>
+          `(function () { try { return String(${e}); } catch (x) { return '!' + x.name; } })()`,
+      )
+      .join(', ')}]));</script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  return out;
+}
+
+test('a vertical scroller’s end padding is past its children’s margin boxes, and not past what a negative margin leaves out', async () => {
+  // cssom-view/scrollWidthHeight-negative-margin-002: the frame of a vertical
+  // writing mode was one rectangle, with the padding past all of it
+  const scroller = (id: string, style: string) =>
+    `<div id="${id}" style="overflow: hidden; width: 80px; height: 80px; padding: 1px 4px 8px 16px; ${style}"><div style="margin: -100px; width: 300px; height: 300px"></div></div>`;
+  const read = (id: string) => `[${id}.scrollWidth, ${id}.scrollHeight]`;
+  assert.deepEqual(
+    await inPage(
+      scroller('rl', 'writing-mode: vertical-rl') +
+        scroller('lr', 'writing-mode: vertical-lr') +
+        scroller('up', 'writing-mode: vertical-lr; direction: rtl') +
+        scroller('across', '') +
+        '<div id="plain" style="writing-mode: vertical-lr; overflow: hidden; width: 80px; height: 80px; padding: 1px 4px 8px 16px"><div style="margin: 0 10px 20px 0; width: 100px; height: 100px"></div></div>',
+      ['rl', 'lr', 'up', 'across', 'plain'].map(read),
+    ),
+    ['204,201', '216,201', '216,208', '216,201', '130,129'],
+  );
+});
+
+test('the scrolling element of a frame’s document is as wide as what its viewport scrolls', async () => {
+  // cssom-view/scrolling-quirks-vs-nonquirks
+  assert.deepEqual(
+    await inPage(
+      '<iframe id="f" style="width: 300px; height: 200px; border: 0"></iframe>',
+      [
+        `(() => {
+          const d = f.contentDocument;
+          d.body.style.cssText = 'margin: 0; border: 0 solid; border-width: 10px 0 0 20px';
+          d.body.innerHTML = '<div style="width: 700px; height: 900px"></div>';
+          const at = d.scrollingElement;
+          return [at.localName, at.scrollWidth, at.scrollHeight];
+        })()`,
+      ],
+    ),
+    ['body,720,910'],
+  );
+});
+
+test('a computed clamp() reads as one while a percentage waits for layout', async () => {
+  const width = (value: string) =>
+    `(e.style.width = ${JSON.stringify(value)}, getComputedStyle(e).width)`;
+  assert.deepEqual(
+    await inPage('<div id="e" style="display: none"></div>', [
+      width('clamp(10px, 50%, 20px)'),
+      width('clamp(10px, 50% + 1px, 20px)'),
+      width('clamp(10px, 15px, 20px)'),
+      width('clamp(10px, 50%, none)'),
+      width('max(10px, min(50%, 20px))'),
+    ]),
+    [
+      'clamp(10px, 50%, 20px)',
+      'clamp(10px, 50% + 1px, 20px)',
+      '15px',
+      'max(10px, 50%)',
+      'max(10px, min(50%, 20px))',
+    ],
+  );
+});
+
+test('getComputedStyle answers for a pseudo-element its rules would style, on any element', async () => {
+  const read = (id: string, pseudo: string, name = 'color') =>
+    `getComputedStyle(${id}, ${JSON.stringify(pseudo)}).${name}`;
+  assert.deepEqual(
+    await inPage(
+      `<style>
+        #p { color: rgb(255, 0, 0) }
+        #p::placeholder, #p::file-selector-button, #p::highlight(name) { color: rgb(0, 128, 0) }
+      </style><p id="p"></p><div id="flex" style="display: flex"></div><div id="block"></div>`,
+      [
+        read('p', '::placeholder'),
+        read('p', '::file-selector-button'),
+        // a function the end of the text closes
+        read('p', '::highlight(name'),
+        read('p', '::highlight( name'),
+        // an item of a flex box, with no rule to say so
+        read('flex', '::before', 'display'),
+        read('block', '::before', 'display'),
+      ],
+    ),
+    [
+      'rgb(0, 128, 0)',
+      'rgb(0, 128, 0)',
+      'rgb(0, 128, 0)',
+      'rgb(0, 128, 0)',
+      'block',
+      'inline',
+    ],
+  );
+});
+
+test('a rule’s text has its media list between two spaces and an attribute’s name as an identifier', async () => {
+  const text = (rule: string, name: string) =>
+    `(() => { const s = new CSSStyleSheet(); s.insertRule(${JSON.stringify(rule)}); return s.cssRules[0].${name}; })()`;
+  assert.deepEqual(
+    await inPage('', [
+      text('@media {}', 'cssText'),
+      text('@media print {}', 'cssText'),
+      text('[\\30zonk] {}', 'selectorText'),
+      text('[data-a="b"] {}', 'selectorText'),
+    ]),
+    ['@media  {\n}', '@media print {\n}', '[\\30 zonk]', '[data-a="b"]'],
+  );
+});
+
+test('an attribute whose value HTML folds is folded on an HTML element alone', async () => {
+  // HTML, "case-sensitivity of selectors"
+  assert.deepEqual(
+    await inPage(
+      `<style>.a { color: rgb(255, 0, 0) } .a[type=hey] { color: rgb(0, 128, 0) }</style>
+       <a id="html" class="a" type="HEY"></a><svg id="svg" class="a" type="HEY"></svg>`,
+      [
+        'getComputedStyle(html).color',
+        'getComputedStyle(svg).color',
+        `html.matches('[type^=he]')`,
+        `svg.matches('[type^=he]')`,
+        `svg.matches('[type^=HE]')`,
+        `svg.matches('[type^=he i]')`,
+        `svg.matches(':not([type=hey])')`,
+        `document.querySelectorAll('[type="hey"]').length`,
+        // and a change of its case is a change to it
+        `(svg.setAttribute('type', 'hey'), getComputedStyle(svg).color)`,
+      ],
+    ),
+    [
+      'rgb(0, 128, 0)',
+      'rgb(255, 0, 0)',
+      'true',
+      'false',
+      'true',
+      'true',
+      'true',
+      '1',
+      'rgb(0, 128, 0)',
+    ],
+  );
+});
+
+test('an event’s isTrusted, a media query list’s members and addPath() check what they are given', async () => {
+  assert.deepEqual(
+    await inPage('', [
+      `Object.getOwnPropertyDescriptor(new Event('x'), 'isTrusted').get.call({})`,
+      `new Event('x').isTrusted`,
+      'AbortSignal.abort.length',
+      `matchMedia('all').addListener()`,
+      `Object.keys(new MediaQueryListEvent('change', { media: 'print', matches: 1 }))`,
+      `(() => { const e = new MediaQueryListEvent('change', { media: 'print', matches: 1 }); return [e.media, e.matches]; })()`,
+      'new Path2D().addPath(new Path2D(), { a: 1, m11: 2 })',
+      'new Path2D().addPath(new Path2D(), { a: NaN, m11: NaN })',
+      'new Path2D().addPath(new Path2D(), new DOMMatrix())',
+      // HTML's white space alone ends a custom element's name
+      `customElements.define('a-a\\u3000', class extends HTMLElement {})`,
+      `customElements.define('a-a b', class extends HTMLElement {})`,
+    ]),
+    [
+      '!TypeError',
+      'false',
+      '0',
+      '!TypeError',
+      'isTrusted',
+      'print,true',
+      '!TypeError',
+      'undefined',
+      'undefined',
+      'undefined',
+      '!SyntaxError',
+    ],
+  );
+});

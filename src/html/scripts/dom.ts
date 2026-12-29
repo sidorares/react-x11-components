@@ -1368,7 +1368,13 @@ export function installDom(
    *  attribute. */
   const TRUSTED_ACCESSOR = {
     get(this: Any): boolean {
-      return this._trusted;
+      const trusted = this?._trusted;
+      // what is no event has none: `[LegacyUnforgeable]`'s own accessor is
+      // brand checked as any is (Web IDL 3.7.6)
+      if (typeof trusted !== 'boolean') {
+        throw new TypeError('Illegal invocation');
+      }
+      return trusted;
     },
     set(this: Any, v: Any): void {
       this._trusted = !!v;
@@ -1376,6 +1382,9 @@ export function installDom(
     enumerable: true,
     configurable: false,
   };
+  Object.defineProperty(TRUSTED_ACCESSOR.get, 'name', {
+    value: 'get isTrusted',
+  });
   /** Whether `event` is an `Event` of a linked same-origin realm, a
    *  frame's that runs scripts of its own: no `instanceof` of this realm's
    *  says so, and a frame's script dispatches its `CustomEvent` at its
@@ -2251,12 +2260,20 @@ export function installDom(
   /** A media query list's `change` (CSSOM View 4.2): its query, and what
    *  it answers now. */
   class MediaQueryListEvent extends Event {
-    readonly media: string;
-    readonly matches: boolean;
+    declare _media: string;
+    declare _matches: boolean;
     constructor(type: string, init: Any = {}) {
+      if (!arguments.length) throw new TypeError('1 argument required.');
       super(type, init);
-      this.media = String(init?.media ?? '');
-      this.matches = !!init?.matches;
+      const media = init?.media;
+      keptBy(this, '_media', media === undefined ? '' : str(media));
+      keptBy(this, '_matches', !!init?.matches);
+    }
+    get media(): string {
+      return this._media;
+    }
+    get matches(): boolean {
+      return this._matches;
     }
   }
 
@@ -34122,14 +34139,17 @@ export function installDom(
       );
     if (!m) return text;
     const [, ns = '', name, matcher, value, flag] = m;
-    if (!matcher) return `[${ns}${name}]`;
+    // the name as an identifier serializes (CSSOM 2.1): `[\\30zonk]` is
+    // `[\\30 zonk]`
+    const named = name.includes('\\') ? cssEscape(unescapeIdent(name)) : name;
+    if (!matcher) return `[${ns}${named}]`;
     const inner =
       value[0] === '"'
         ? value.slice(1, -1)
         : value[0] === "'"
           ? value.slice(1, -1).replace(/\\'/g, "'").replace(/"/g, '\\"')
           : value;
-    return `[${ns}${name}${matcher}"${inner}"${flag ? ` ${flag.toLowerCase()}` : ''}]`;
+    return `[${ns}${named}${matcher}"${inner}"${flag ? ` ${flag.toLowerCase()}` : ''}]`;
   };
   /**
    * A selector as CSSOM serializes it (6.6.4): a type's namespace left off
@@ -34446,8 +34466,9 @@ export function installDom(
       return String(this.media.mediaText);
     }
     override _prelude(): string {
-      const media = String(this.media.mediaText);
-      return media ? `@media ${media}` : '@media';
+      // the list goes between two spaces, an empty one too: `@media  {`
+      // (CSSOM 6.4.2)
+      return `@media ${this.media.mediaText}`;
     }
     _mediaList: Any = null;
     get media(): Any {
@@ -35213,6 +35234,8 @@ export function installDom(
   /** What an `@page` rule declares (CSSOM 6.4.6, CSS Paged Media 3): its
    *  margins, `size` and `page-orientation`, and nothing else. */
   const PAGE_DESCRIPTORS = [
+    'marks',
+    'bleed',
     'margin',
     'margin-top',
     'margin-right',
@@ -45088,6 +45111,12 @@ export function installDom(
     }
   }
   idlAttributes(MediaQueryList);
+  idlOperations(
+    MediaQueryList,
+    { addListener: 1, removeListener: 1 },
+    [],
+    ['addListener', 'removeListener'],
+  );
   /** `matchMedia` of a document's window: a new list each time. */
   const mediaListIn = (v: Viewport, query: Any): Any => {
     makingList = true;
@@ -58895,7 +58924,7 @@ export function installDom(
     get reason(): Any {
       return this._reason;
     }
-    static abort(reason?: Any): Any {
+    static abort(reason: Any = undefined): Any {
       const signal = madeSignal(this);
       signal._aborted = true;
       signal._reason = abortReason(reason);
@@ -59592,8 +59621,9 @@ export function installDom(
       if (COMPUTED_PSEUDOS.has(name)) return name;
       return name[0] === '-' ? name : null;
     }
+    // a function the end of the text closes (CSS Syntax 3, 5.4.8)
     const highlight =
-      /^highlight\(\s*((?:\\[0-9a-fA-F]{1,6}[ \t\n]?|\\[^\n\r\f]|[^()\s\\])+)\s*\)$/i.exec(
+      /^highlight\(\s*((?:\\[0-9a-fA-F]{1,6}[ \t\n]?|\\[^\n\r\f]|[^()\s\\])+)\s*\)?$/i.exec(
         rest,
       );
     if (highlight) {
@@ -67486,7 +67516,8 @@ export function installDom(
   ]);
   /** A valid custom element name (HTML 4.13.2), as `<Html>` reads one. */
   const customName = (name: string): boolean =>
-    /^[a-z][^\s\0/>:A-Z]*$/.test(name) &&
+    // HTML's white space alone: U+3000 is in a name
+    /^[a-z][^\t\n\f\r \0/>:A-Z]*$/.test(name) &&
     name.includes('-') &&
     !RESERVED_NAMES.has(name);
   /** `createElement`'s `{ is }`. */

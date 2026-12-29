@@ -4370,7 +4370,10 @@ its element that no key says joins `READS_AROUND`**, or a `:has()` that
 tests it is reached by less than it reads. **An attribute selector is a key of its own** (`v:`), asked of the
 value its attribute had and has by css-select itself (`Cascade._flips`),
 which made Primer's `[class*=…]` and its `:has(~ …)` no change of every
-class on github.com/features. **A key tested above its rule's subject
+class on github.com/features. The element it asks is HTML's, whose value of
+`type`, `rel` and some forty more goes with no regard to case, where a
+drawing's does not (`foldedAttribute`), so a change of case alone is always one.
+**A key tested above its rule's subject
 reaches, below the element it changes, only what the subject names**
 (`MutationRules.below`, `AttributeReach.below`, `addSubjects`): the stable
 part of the subject compound of each rule that tests it there
@@ -16272,7 +16275,11 @@ through it: that sits past the margins before it, and its margin box ends
 where they, collapsed with its own, end (`COLLAPSED_END`, which the flow
 loop notes as it collapses them). **Anything new that places such a child
 in a scroll container's flow notes it there**, or its own margin is
-counted again past the margin it collapsed with.
+counted again past the margin it collapsed with. A frame is asked for its
+halves apart (`frameBounds`'s `half`): its in-flow bounds, which the end
+padding goes past, and what its children draw, which it does not, so
+**anything new a frame reaches by says which half it is in**, or a child with
+a negative margin has the padding past its border box.
 And **a child's end margin is the one away from the scroll origin** (`endX`,
 `endY`), at the left of a right-to-left scroller: it counts as it is, a
 negative one drawing the reach in, where the start margin counts only where it is

@@ -843,6 +843,25 @@ export function installRaster(
         );
       }
       const t = transform ?? {};
+      // the two names of one member agree (Geometry Interfaces 1, 6.1,
+      // "validate and fixup (2D)")
+      for (const [short, long] of [
+        ['a', 'm11'],
+        ['b', 'm12'],
+        ['c', 'm21'],
+        ['d', 'm22'],
+        ['e', 'm41'],
+        ['f', 'm42'],
+      ]) {
+        const x = t[short];
+        const y = t[long];
+        if (x === undefined || y === undefined) continue;
+        if (+x !== +y && !(+x !== +x && +y !== +y)) {
+          throw new TypeError(
+            `Failed to execute 'addPath' on 'Path2D': The '${short}' property should equal the '${long}' property.`,
+          );
+        }
+      }
       const m = [
         t.a ?? t.m11 ?? 1,
         t.b ?? t.m12 ?? 0,

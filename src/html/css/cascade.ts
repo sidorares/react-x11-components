@@ -3178,14 +3178,44 @@ function mixedCaseAttribute(inside: string): (el: Element) => boolean {
   };
 }
 
+/** An attribute selector, up to its value, whose value HTML has compared
+ *  with no regard to case on an HTML element of an HTML document (HTML,
+ *  "case-sensitivity of selectors"), as css-select lists them. */
+const FOLDED_ATTRIBUTE =
+  /\[[ \t\n\r\f]*(?:accept|accept-charset|align|alink|axis|bgcolor|charset|checked|clear|codetype|color|compact|declare|defer|dir|direction|disabled|enctype|face|frame|hreflang|http-equiv|lang|language|link|media|method|multiple|nohref|noresize|noshade|nowrap|readonly|rel|rev|rules|scope|scrolling|selected|shape|target|text|type|valign|valuetype|vlink)[ \t\n\r\f]*[~|^$*]?=/;
+
+/**
+ * What else an attribute selector HTML folds the value of asks of an
+ * element: nothing of an HTML one, and of any other, a drawing's or one a
+ * script made in another namespace, that the value is as written.
+ * css-select folds it whatever the element is. Asked only of what css-select
+ * matched, so a page's `[type=checkbox]` costs what it did. Null where the
+ * case is the same either way: a flag says it, or there is no letter.
+ */
+function foldedAttribute(inside: string): ((el: Element) => boolean) | null {
+  const value = inside.slice(inside.indexOf('=') + 1);
+  if (!/[a-z]/i.test(value) || /["' \t\n\r\f][is][ \t\n\r\f]*$/i.test(value)) {
+    return null;
+  }
+  const strict = compile(`[${inside}]`, {
+    xmlMode: true,
+    adapter: { ...DomUtils, isTag },
+  } as unknown as Parameters<typeof compile>[1]) as unknown as (
+    el: Element,
+  ) => boolean;
+  return (el) => namespaceOf(el) === HTML_NAMESPACE || strict(el);
+}
+
 /** `text` with each attribute selector in a namespace, or of any, and in an
  *  HTML document (`mixed`) each with a capital in its name, taken out of it
- *  into `hoisted`, and `:-rx-hoisted(n)` left in its place. Asked only of a
- *  selector that may have one. */
+ *  into `hoisted`, and `:-rx-hoisted(n)` left in its place; and in an HTML
+ *  document (`folded`) each whose value HTML folds with one after it
+ *  (`foldedAttribute`). Asked only of a selector that may have one. */
 function hoistAttributes(
   text: string,
   hoisted: Hoisted[],
   mixed: boolean,
+  folded: boolean,
   xml: boolean,
 ): string {
   let out = '';
@@ -3221,6 +3251,15 @@ function hoistAttributes(
         out += `:-rx-hoisted(${hoisted.length - 1})`;
         i = end;
         continue;
+      }
+      if (folded && bar < 0 && FOLDED_ATTRIBUTE.test(`[${inside}`)) {
+        const as = foldedAttribute(inside);
+        if (as) {
+          hoisted.push(as);
+          out += `${text.slice(i, end)}:-rx-hoisted(${hoisted.length - 1})`;
+          i = end;
+          continue;
+        }
       }
     }
     out += text.slice(i, end);
@@ -3297,9 +3336,14 @@ export function compileHoisted<Pseudos extends object>(
   }
   const mixed =
     !xml && selector.includes('[') && MIXED_ATTRIBUTE.test(selector);
+  const folded =
+    !xml && selector.includes('[') && FOLDED_ATTRIBUTE.test(selector);
   let text =
-    mixed || selector.includes('|') || CASELESS_ATTRIBUTE.test(selector)
-      ? hoistAttributes(selector, hoisted, mixed, xml)
+    mixed ||
+    folded ||
+    selector.includes('|') ||
+    CASELESS_ATTRIBUTE.test(selector)
+      ? hoistAttributes(selector, hoisted, mixed, folded, xml)
       : selector;
   if (/:has\(/i.test(text)) text = hoistFromHas(text, hoisted, false);
   if (!hoisted.length) return make(text, pseudos);
@@ -8041,6 +8085,11 @@ export class Cascade {
       this._attributeTests.set(key, test);
     }
     if (!test) return true;
+    // the element asked is HTML's, whose value may be folded, and a change of
+    // case alone is one to any other (`foldedAttribute`)
+    if (was && now && was !== now && asciiLower(was) === asciiLower(now)) {
+      return true;
+    }
     const written = attributeNameAsWritten(
       key.slice(key.indexOf('\u0000') + 2, -1),
     );
