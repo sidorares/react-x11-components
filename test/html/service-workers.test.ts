@@ -1662,11 +1662,11 @@ test('a worker and what it cached outlive the process, and answer the first navi
   assert.equal(await again.text('out'), 'app controlled');
 });
 
-test('a page finds a PushManager that checks its key and subscribes to no push service, and no Background Sync', async (t) => {
+test('a page finds a PushManager that checks its key and subscribes to no push service, and the sync managers', async (t) => {
   // Push API 3.3: a page that finds no PushManager takes a path no browser
   // takes, so it is there as Notification is with no seam, and refuses to
-  // subscribe for want of a push service; Background Sync and Periodic Sync
-  // are not here at all
+  // subscribe for want of a push service; what the sync managers do is
+  // held by a test of their own
   const site = await serve(
     {
       '/register': `<!doctype html><p id="state"></p><p id="out"></p><p id="push"></p><script>
@@ -1702,7 +1702,7 @@ test('a page finds a PushManager that checks its key and subscribes to no push s
   const page = await show(site.url('/register'), network, keeper);
   assert.equal(
     await page.text('out'),
-    'true false false true false false true true',
+    'true true true true true true true true',
   );
   assert.equal(
     await page.text('push'),
