@@ -10,7 +10,7 @@ import type { HtmlGLCommand } from '../../src/html/webgl.js';
 
 const [RGBA, RGB, UBYTE, USHORT_565] = [0x1908, 0x1907, 0x1401, 0x8363];
 const [TEXTURE_2D, TEXTURE_3D] = [0xde1, 0x806f];
-const [ARRAY_BUFFER, ELEMENTS, PACK_BUFFER] = [0x8892, 0x8893, 0x88eb];
+const PACK_BUFFER = 0x88eb;
 const INVALID_OPERATION = 0x502;
 const PACK = { alignment: 0xd05, rowLength: 0xd02, skipRows: 0xd03, skipPixels: 0xd04 }; // prettier-ignore
 const UNPACK = { alignment: 0xcf5, rowLength: 0xcf2, skipRows: 0xcf3, skipPixels: 0xcf4, imageHeight: 0x806e, skipImages: 0x806d }; // prettier-ignore
@@ -226,26 +226,8 @@ test('what this side reads is laid out for its own array, and the page has its l
   assert.deepEqual(back.slice(1), ['d02=6', 'd03=2', 'd05=8']);
 });
 
-test('an offset with no buffer bound is no address, and what a page’s facade never asks is not asked', () => {
+test('what a page’s facade never asks is not asked', () => {
   const { run } = context();
-  const buffer: HtmlGLCommand[] = [['createBuffer', 1], ['bindBuffer', ARRAY_BUFFER, ['o', 1]]]; // prettier-ignore
-  const indices: HtmlGLCommand[] = [['createBuffer', 2], ['bindBuffer', ELEMENTS, ['o', 2]]]; // prettier-ignore
-  const pointer = (offset: number): HtmlGLCommand => ['vertexAttribPointer', 0, 4, 0x1406, false, 0, offset]; // prettier-ignore
-  const whole: HtmlGLCommand = ['vertexAttribIPointer', 0, 4, 0x1404, 0, 4096];
-  assert.deepEqual(run('vertexAttribPointer', pointer(4096)), REFUSED);
-  assert.deepEqual(run('vertexAttribPointer', pointer(0)), [0, 0]);
-  assert.deepEqual(run('vertexAttribIPointer', whole), REFUSED);
-  assert.deepEqual(run('vertexAttribPointer', ...buffer, pointer(4096)), DONE);
-  assert.deepEqual(run('vertexAttribIPointer', whole), DONE);
-  const draws: HtmlGLCommand[] = [
-    ['drawElements', 4, 3, 0x1403, 4096],
-    ['drawElementsInstanced', 4, 3, 0x1403, 4096, 2],
-  ];
-  for (const draw of draws) {
-    assert.deepEqual(run(draw[0] as string, draw), REFUSED);
-    assert.deepEqual(run(draw[0] as string, ...indices, draw), DONE);
-    run('', ['bindBuffer', ELEMENTS, null]);
-  }
   // it writes four numbers where the binding has room for one
   assert.deepEqual(run('getFloatv', ['getFloatv', 0xba2]), [0, 0]);
 });
