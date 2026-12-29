@@ -55,6 +55,10 @@ export interface CredentialsInternals {
   place(proto: object, worker: boolean, secure: boolean): void;
   interfaces(worker: boolean, secure: boolean): Record<string, unknown>;
   names: readonly string[];
+  /** A payment confirmed, as the `PublicKeyCredential` it is, its client data
+   *  the host's (`payment.ts`). */
+  confirmed(result: unknown): unknown;
+  base64url(bytes: Uint8Array): string;
 }
 
 export function installCredentials(
@@ -251,6 +255,14 @@ export function installCredentials(
     };
   };
   /** `AuthenticationExtensionsClientInputs`: what this client has of it. */
+  const publicKeyParams = (v: Any, where: string): Any[] =>
+    sequence(v, 'sequence', where).map((p) => {
+      const T = 'PublicKeyCredentialParameters';
+      const q = dict(p, T, where);
+      const alg = long(required(q.alg, 'alg', T, where));
+      const type = domString(required(q.type, 'type', T, where));
+      return { type, alg };
+    });
   const extensionInputs = (v: Any, where: string): Any => {
     const d = dict(v, 'AuthenticationExtensionsClientInputs', where);
     return {
@@ -270,9 +282,18 @@ export function installCredentials(
       hmacCreateSecret: optional(d.hmacCreateSecret, (b) => !!b),
       largeBlob: optional(d.largeBlob, (l) => largeBlobInputs(l, where)),
       minPinLength: optional(d.minPinLength, (b) => !!b),
-      payment: optional(d.payment, (p) =>
-        dict(p, 'AuthenticationExtensionsPaymentInputs', where),
-      ),
+      payment: optional(d.payment, (p) => {
+        const q = dict(p, 'AuthenticationExtensionsPaymentInputs', where);
+        const params = optional(q.browserBoundPubKeyCredParams, (s) =>
+          publicKeyParams(s, where),
+        );
+        return {
+          isPayment: !!q.isPayment,
+          algorithms: (params ?? [])
+            .filter((a: Any) => a.type === 'public-key')
+            .map((a: Any) => a.alg),
+        };
+      }),
       prf: optional(d.prf, (p) => prfInputs(p, where)),
     };
   };
@@ -314,20 +335,10 @@ export function installCredentials(
       d.hints === undefined
         ? []
         : sequence(d.hints, 'sequence', where).map(domString);
-    const pubKeyCredParams = sequence(
+    const pubKeyCredParams = publicKeyParams(
       required(d.pubKeyCredParams, 'pubKeyCredParams', T, where),
-      'sequence',
       where,
-    ).map((p) => {
-      const q = dict(p, 'PublicKeyCredentialParameters', where);
-      const alg = long(
-        required(q.alg, 'alg', 'PublicKeyCredentialParameters', where),
-      );
-      const type = domString(
-        required(q.type, 'type', 'PublicKeyCredentialParameters', where),
-      );
-      return { type, alg };
-    });
+    );
     const rpGiven = required(d.rp, 'rp', T, where);
     const rpDict = dict(rpGiven, 'PublicKeyCredentialRpEntity', where);
     const rpName = domString(
@@ -1236,8 +1247,30 @@ export function installCredentials(
    *  converted. */
   const createPublicKey = (doc: Any, options: Any, abortSignal: Any): Any => {
     const place = contextOf(doc);
+    const payment = options.extensions?.payment?.isPayment
+      ? options.extensions.payment
+      : null;
+    // a credential that pays (SPC, 5): the `payment` policy is what lets a
+    // frame make one, and only a platform authenticator that verifies its
+    // user and keeps it does
+    if (payment) {
+      const chosen = options.authenticatorSelection ?? {};
+      if (
+        !D.allowed('payment', doc) ||
+        chosen.userVerification !== 'required' ||
+        !['required', 'preferred'].includes(chosen.residentKey) ||
+        chosen.authenticatorAttachment !== 'platform'
+      ) {
+        return P.reject(
+          new DOMException(
+            'A payment credential needs the payment permission, and a platform authenticator that verifies its user and keeps it.',
+            'NotSupportedError',
+          ),
+        );
+      }
+    }
     if (!place.sameOrigin) {
-      if (!D.allowed('publickey-credentials-create', doc)) {
+      if (!payment && !D.allowed('publickey-credentials-create', doc)) {
         return P.reject(notAllowed());
       }
       if (!D.hasTransientActivation()) return P.reject(notAllowed());
@@ -1345,6 +1378,7 @@ export function installCredentials(
           : null,
         minPinLength: !!ext.minPinLength,
       },
+      payment: payment ? payment.algorithms : null,
     };
     if (ext.appid !== undefined) {
       return P.reject(
@@ -1381,7 +1415,10 @@ export function installCredentials(
       (result: Any) => {
         const rawId = unb64(result.rawId)!;
         const response = make(AuthenticatorAttestationResponse, {
-          clientDataJSON: bufferOf(json),
+          // the host's own where a payment's bound key is in it
+          clientDataJSON: bufferOf(
+            result.clientDataJSON ? unb64(result.clientDataJSON)! : json,
+          ),
           attestationObject: bufferOf(unb64(result.attestationObject)!),
           authenticatorData: unb64(result.authenticatorData)!,
           transports: freeze([...new Set<string>(result.transports)].sort()),
@@ -1398,6 +1435,27 @@ export function installCredentials(
         });
       },
     );
+  };
+
+  /** The credential an assertion comes to, over its client data. */
+  const assertionOf = (result: Any, json: Uint8Array): Any => {
+    const rawId = unb64(result.rawId)!;
+    const response = make(AuthenticatorAssertionResponse, {
+      clientDataJSON: bufferOf(json),
+      authenticatorData: bufferOf(unb64(result.authenticatorData)!),
+      signature: bufferOf(unb64(result.signature)!),
+      userHandle: result.userHandle
+        ? bufferOf(unb64(result.userHandle)!)
+        : null,
+    });
+    return make(PublicKeyCredential, {
+      type: 'public-key',
+      id: b64(rawId),
+      rawId: bufferOf(rawId),
+      response,
+      attachment: result.attachment,
+      extensions: result.extensions,
+    });
   };
 
   /** `PublicKeyCredential.[[DiscoverFromExternalSource]]` (WebAuthn 3,
@@ -1547,25 +1605,9 @@ export function installCredentials(
     // only its signal ends it
     const timer =
       mediation === 'conditional' ? null : lifetime(options.timeout);
-    return ceremony('get', request, timer, abortSignal, (result: Any) => {
-      const rawId = unb64(result.rawId)!;
-      const response = make(AuthenticatorAssertionResponse, {
-        clientDataJSON: bufferOf(json),
-        authenticatorData: bufferOf(unb64(result.authenticatorData)!),
-        signature: bufferOf(unb64(result.signature)!),
-        userHandle: result.userHandle
-          ? bufferOf(unb64(result.userHandle)!)
-          : null,
-      });
-      return make(PublicKeyCredential, {
-        type: 'public-key',
-        id: b64(rawId),
-        rawId: bufferOf(rawId),
-        response,
-        attachment: result.attachment,
-        extensions: result.extensions,
-      });
-    });
+    return ceremony('get', request, timer, abortSignal, (result: Any) =>
+      assertionOf(result, json),
+    );
   };
 
   /**
@@ -1917,6 +1959,9 @@ export function installCredentials(
 
   return {
     names: [...exposed.keys()],
+    confirmed: (result: Any) =>
+      assertionOf(result, unb64(result.clientDataJSON)!),
+    base64url: (bytes: Uint8Array) => b64(bytes),
     place(proto: object, worker: boolean, secure: boolean): void {
       const target = proto as Any;
       delete target.credentials;

@@ -74,6 +74,7 @@ import { installEditing } from './editing.js';
 import { installWebCodecs } from './webcodecs.js';
 import { installWebCodecsCodecs } from './webcodecs-codecs.js';
 import { installEncodedTransform } from './encoded-transform.js';
+import { installTrackStreams } from './track-streams.js';
 import { installSmil } from './smil.js';
 import { installPathData } from './path-data.js';
 import { installTextTracks } from './text-tracks.js';
@@ -539,6 +540,7 @@ const INSTALL = `(function () {
   const pointers = (${installPointers.toString()});
   const editing = (${installEditing.toString()});
   const encoded = (${installEncodedTransform.toString()});
+  const trackStreams = (${installTrackStreams.toString()});
   const textTracks = (${installTextTracks.toString()});
   const csp = (${installCsp.toString()});
   const smil = (${installSmil.toString()});
@@ -571,7 +573,7 @@ const INSTALL = `(function () {
   delete globalThis.__bridge;
   delete globalThis.__named;
   delete globalThis.__worker;
-  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, sensors, pressure, mediaRecorder, credentials, payment, speech, background, privateTokens, webnn, webnnOps, named, worker, stackNatives);
+  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, trackStreams, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, sensors, pressure, mediaRecorder, credentials, payment, speech, background, privateTokens, webnn, webnnOps, named, worker, stackNatives);
 })()`;
 
 /**

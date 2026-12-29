@@ -65,6 +65,7 @@ import type { installUIEvents } from './ui-events.js';
 import type { installPointers } from './pointers.js';
 import type { installEditing } from './editing.js';
 import type { installEncodedTransform } from './encoded-transform.js';
+import type { installTrackStreams } from './track-streams.js';
 import type { installWebCodecs } from './webcodecs.js';
 import type { installWebCodecsCodecs } from './webcodecs-codecs.js';
 import type { installTextTracks } from './text-tracks.js';
@@ -129,6 +130,7 @@ export function installDom(
   pointersApi: typeof installPointers,
   editingApi: typeof installEditing,
   encodedTransform: typeof installEncodedTransform,
+  trackStreamsApi: typeof installTrackStreams,
   textTracksApi: typeof installTextTracks,
   cspApi: typeof installCsp,
   smilApi: typeof installSmil,
@@ -2578,11 +2580,19 @@ export function installDom(
    *  as it runs is the realm that added it (Web IDL 3.11, "prepare to run a
    *  callback"; HTML's backup incumbent settings object). */
   let addedBy = 0;
-  const boundNative = (fn: Any): boolean =>
-    typeof fn === 'function' &&
-    !Object.hasOwn(fn, 'prototype') &&
-    typeof fn.name === 'string' &&
-    fn.name.startsWith('bound ');
+  const boundNative = (fn: Any): boolean => {
+    try {
+      return (
+        typeof fn === 'function' &&
+        !Object.hasOwn(fn, 'prototype') &&
+        typeof fn.name === 'string' &&
+        fn.name.startsWith('bound ')
+      );
+    } catch {
+      // a proxy, revoked or with a trap that throws, which a listener may be
+      return false;
+    }
+  };
   class EventTarget {
     _listeners: Record<string, Listener[]> = Object.create(null);
     _handlers: Record<string, Any> = Object.create(null);
@@ -2724,6 +2734,7 @@ export function installDom(
   let deviceListen: ((type: string) => void) | null = null;
   const noteHeard = (type: string, target?: Any): void => {
     if (type === 'pointerrawupdate') rawUpdateHeard = true;
+    if (type === 'clipboardchange') CLIP.heard();
     if (type === 'slotchange' && !slotsHeard) {
       slotsHeard = true;
       call('slotsHeard');
@@ -22015,10 +22026,12 @@ export function installDom(
         configurable: true,
       });
     }
-    // a signal is nobody's own: what the realm's `AbortController` makes is
-    // an `AbortSignal` of any of its windows
+    // a signal and a node are nobody's own: what the realm's
+    // `AbortController`, its parser and `createTextNode()` make is an
+    // `AbortSignal`, a `Text` or a `Comment` of any of its windows, as an
+    // element is of their one `Element`
     OfWindow.prototype =
-      name === 'AbortSignal'
+      name === 'AbortSignal' || Ctor.prototype instanceof Node
         ? Ctor.prototype
         : Object.create(Ctor.prototype, {
             constructor: {
@@ -34061,6 +34074,13 @@ export function installDom(
    *  not take and a rule does. */
   const RULE_PSEUDO_ELEMENTS =
     /::(?:before|after|marker|placeholder|selection|first-line|first-letter|backdrop|file-selector-button|target-text|spelling-error|grammar-error|details-content|checkmark|picker-icon|column|scroll-marker|scroll-marker-group|cue|view-transition(?:-(?:group|image-pair|old|new|group-children))?(?:\([^()]*\))?|(?:part|slotted|highlight|picker|scroll-button|cue)\([^()]*\))|:(?:before|after|first-line|first-letter)\b/gi;
+  /** `list` for a query to judge: its pseudo-elements taken out, which a
+   *  query matches nothing by, and `*` where one was all its compound held,
+   *  since no selector is empty. */
+  const withoutPseudoElements = (list: string): string =>
+    list.replace(RULE_PSEUDO_ELEMENTS, (_all, at: number) =>
+      at === 0 || /[\s>+~,(]/.test(list[at - 1]) ? '*' : '',
+    );
   /** A string or an escape, which holds no prefix, or a namespace prefix and
    *  its bar where a type or an attribute may start: what came before it,
    *  and the prefix. */
@@ -34279,7 +34299,7 @@ export function installDom(
     try {
       document
         .createDocumentFragment()
-        .querySelector(list.replace(RULE_PSEUDO_ELEMENTS, ''));
+        .querySelector(withoutPseudoElements(list));
       return true;
     } catch {
       return false;
@@ -34388,7 +34408,7 @@ export function installDom(
         try {
           document
             .createDocumentFragment()
-            .querySelector(plain.replace(RULE_PSEUDO_ELEMENTS, ''));
+            .querySelector(withoutPseudoElements(plain));
         } catch {
           return;
         }
@@ -52443,6 +52463,8 @@ export function installDom(
   /** `encoded-transform.ts`'s, once the block below has made them: what a
    *  message carries an encoded frame by. */
   let encodedOf: Any = null;
+  /** A track's frames as streams, and what a frame crosses as. */
+  let trackStreams: ReturnType<typeof installTrackStreams> | null = null;
   /** `webcodecs.ts`'s, once the block below has made them: what a message
    *  carries a `VideoFrame`, an `AudioData` or an encoded chunk by. */
   let webCodecsOf: Any = null;
@@ -52784,7 +52806,7 @@ export function installDom(
       // (WebRTC Encoded Transform, 6.4), its data walked as any buffer is,
       // so two frames over one buffer share it again
       if (encodedOf?.isFrame(v)) {
-        if (!transfer) {
+        if (!transfer && !serializingMessage) {
           throw new DOMException(
             'An encoded frame cannot be serialized for storage.',
             'DataCloneError',
@@ -52798,6 +52820,7 @@ export function installDom(
           y: parts.type,
           m: walk(parts.metadata),
           b: walk(parts.data),
+          c: agentCluster(),
         };
       }
       if (v instanceof EventTarget || v instanceof Event) {
@@ -53275,7 +53298,16 @@ export function installDom(
           made[v.i] = null;
           const metadata = make(v.m);
           const data = make(v.b);
-          if (!encodedOf) {
+          // of its agent cluster alone, as a `VideoFrame` is (`WC`): a
+          // service worker's is a `messageerror`
+          const mine = agentCluster();
+          const ours =
+            !across ||
+            (mine !== 'x' &&
+              (across.key.startsWith('r')
+                ? str(v.c) === mine
+                : str(v.c) !== 'x'));
+          if (!encodedOf || !ours) {
             throw new DOMException(
               'An encoded frame cannot be received here.',
               'DataCloneError',
@@ -54086,6 +54118,7 @@ export function installDom(
   /** What a page's window has that a worker's global does not
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
+    'PaymentManager',
     // the DOM's nodes and what is made of them, and what HTML has of a
     // document, a media element, a form and a history: a script tells a
     // worker by asking for one
@@ -54209,6 +54242,8 @@ export function installDom(
     'BlobEvent',
     'MediaStreamTrack',
     'MediaStreamTrackEvent',
+    'MediaStreamTrackProcessor',
+    'MediaStreamTrackGenerator',
     'MediaDevices',
     'MediaDeviceInfo',
     'InputDeviceInfo',
@@ -61730,13 +61765,20 @@ export function installDom(
     input: () => input(),
     DOMException,
     EventTarget,
+    Event,
+    setHandler,
+    fire: (target: Any, event: Any) => {
+      event.isTrusted = true;
+      dispatch(target, event);
+    },
     Blob,
     bytesOfBase64,
     base64OfBytes,
     textOf: (bytes: Uint8Array) => new TextDecoder().decode(bytes),
     hasTransientActivation: () => hasTransientActivation(),
     allowed: (feature: string) => call('featureAllowed', feature) === true,
-    fullyActive: () => call('fullyActive') !== false,
+    fullyActive: (doc: Any) => activeToTheTop(doc),
+    hasFocus: (doc: Any) => doc.hasFocus(),
     sanitize: (html: string) => sanitizedHtml(html),
   });
   /** Whether the host handed this document a clipboard. */
@@ -62159,14 +62201,14 @@ export function installDom(
    *  `Navigator.prototype` asks it whose navigator it is called on. */
   const NAVIGATOR_DOCS = new WeakMap<object, () => Any>();
   NAVIGATOR_DOCS.set(navigator, () => document);
-  // a secure context's alone, and only where the host has one to give
-  if (call('secureContext') === true && hasClipboard()) {
-    Object.defineProperty(navigator, 'clipboard', {
-      get: () => CLIP.clipboard,
-      enumerable: true,
-      configurable: true,
-    });
-  }
+  /** Each navigator's clipboard, kept past its frame: one a page held says
+   *  nothing once the frame is gone. */
+  const FRAME_CLIPBOARDS = new WeakMap<object, Any>();
+  const clipboardOfNavigator = (nav: object, docOf: () => Any): Any => {
+    const made = CLIP.clipboardOf(docOf());
+    FRAME_CLIPBOARDS.set(nav, made);
+    return made;
+  };
   // a page's service workers, where the host lets it have them and it is a
   // secure context; left out otherwise, as `clipboard` is. A window's
   // `about:blank` is of what opened it, and under the same worker, and an
@@ -71501,9 +71543,12 @@ export function installDom(
     let made: Any = range.cloneContents();
     let around = range.commonAncestorContainer;
     if (around.nodeType !== 1) around = around.parentNode;
-    // a table's part or a list's item is one only in its table or its list
+    // a table's part or a list's item is one only in its table or its list;
+    // and what is selected in an editing host is copied without the host,
+    // which a paste would put in the host it came from
+    const editing = editingHostOf(around);
     for (; around?.nodeType === 1; around = around.parentNode) {
-      if (!COPIED_AROUND.has(around.localName)) break;
+      if (around === editing || !COPIED_AROUND.has(around.localName)) break;
       const shell = around.cloneNode(false);
       shell.append(made);
       made = shell;
@@ -71511,6 +71556,13 @@ export function installDom(
     const box = editDocument.createElement('div');
     box.append(made);
     for (const el of box.querySelectorAll('script')) el.remove();
+    // how far a thing is faded is its place's, and not what was copied: what
+    // is pasted would be faint, or not seen at all, as Chrome has it
+    for (const el of box.querySelectorAll('[style]')) {
+      if (!el.style?.opacity) continue;
+      el.style.removeProperty('opacity');
+      if (!el.getAttribute('style')) el.removeAttribute('style');
+    }
     for (const name of ['href', 'src']) {
       for (const el of box.querySelectorAll(`[${name}]`)) {
         const value = el.getAttribute(name);
@@ -71807,7 +71859,9 @@ export function installDom(
     }
     for (const at of found) at.remove();
     for (const el of box.querySelectorAll('style,title')) el.remove();
-    return box.innerHTML.trim();
+    // the line breaks an application writes around its fragment go, and the
+    // space a copied word ends in is part of it
+    return box.innerHTML.replace(/^\s*[\n\r]\s*|\s*[\n\r]\s*$/g, '');
   };
 
   /** What a key not cancelled does in an editing host: the edit it is, if
@@ -75080,7 +75134,21 @@ export function installDom(
   for (const name of Object.getOwnPropertyNames(TRANSFER.interfaces)) {
     define(name, TRANSFER.interfaces[name]);
   }
+  define('ClipboardChangeEvent', CLIP.ClipboardChangeEvent);
   if (call('secureContext') === true && hasClipboard()) {
+    // `Navigator`'s attribute, on the prototype the navigator has by now,
+    // each window's its own: only where the host has one to give
+    const get = function (this: Any) {
+      const docOf = NAVIGATOR_DOCS.get(this);
+      if (!docOf) throw new TypeError('Illegal invocation');
+      return FRAME_CLIPBOARDS.get(this) ?? clipboardOfNavigator(this, docOf);
+    };
+    Object.defineProperty(get, 'name', { value: 'get clipboard' });
+    Object.defineProperty(Object.getPrototypeOf(navigator), 'clipboard', {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
     for (const name of Object.getOwnPropertyNames(CLIP.interfaces)) {
       define(name, CLIP.interfaces[name]);
     }
@@ -76626,7 +76694,8 @@ export function installDom(
   placeCredentials();
   // --- payments -------------------------------------------------------------------
   //
-  // `payment.ts`: the Payment Request API, which no payment handler answers.
+  // `payment.ts`: the Payment Request API, which no payment handler answers,
+  // and what a host confirms with its user (the `payment` op, `__payment`).
   const PAYMENT = paymentApi({
     EventTarget,
     Event,
@@ -76641,6 +76710,17 @@ export function installDom(
     hasTransientActivation: () => hasTransientActivation(),
     consumeActivation: () => consumeActivation(),
     uuid: () => G.crypto.randomUUID(),
+    call: call as Any,
+    entry: (name: string, fn: () => Any) => {
+      navigatorEntries.push([name, fn]);
+    },
+    input: () => input(),
+    after: (fn: () => void, ms: number) => {
+      const id = setTimer(fn, ms, [], false);
+      return () => clearTimer(id);
+    },
+    confirmed: (result: Any) => CREDENTIALS.confirmed(result),
+    base64url: (bytes: Uint8Array) => CREDENTIALS.base64url(bytes),
   });
   /** `payment.ts`'s interfaces: a secure window's alone. */
   const placePayment = (): void => {
@@ -77286,11 +77366,8 @@ export function installDom(
     const later = (name: string, fn: () => Primitive) => {
       transportEntries.push([name, fn]);
     };
-    const secure =
-      str(location.protocol) === 'https:' ||
-      /^(localhost|127\.0\.0\.1|\[::1\]|.*\.localhost)$/i.test(
-        str(location.hostname),
-      );
+    // an `about:srcdoc` document's as much as the one's around it
+    const secure = call('secureContext') === true;
     const media = mediaStreams({
       call: call as Any,
       entry: later,
@@ -77303,8 +77380,28 @@ export function installDom(
       secure,
       MessageChannel,
       activated: () => hasTransientActivation(),
+      active: () => activeToTheTop(document),
       later: (fn: () => void) => setTimer(fn, 0, [], false),
+      frames: () => trackStreams!.codec,
     });
+    // a track's frames as streams (`track-streams.ts`): a window's as Chrome
+    // has it, and a dedicated worker's with the specification's generator
+    // too (`__becomeWorker`)
+    trackStreams = trackStreamsApi({
+      DOMException,
+      streams: streamInternals,
+      codecs: () => webCodecsOf,
+      media: media.internals,
+      MediaStreamTrack: media.interfaces.MediaStreamTrack,
+      bytesOfBase64,
+      base64OfBytes,
+    });
+    for (const name of [
+      'MediaStreamTrackProcessor',
+      'MediaStreamTrackGenerator',
+    ]) {
+      define(name, trackStreams.interfaces[name]);
+    }
     canvasCapture = media.internals.captureCanvas;
     mediaTransfer = media.internals;
     streamsOf = media.internals;
@@ -79457,7 +79554,9 @@ export function installDom(
       if (
         !shared &&
         !service &&
-        (key === 'MediaStreamTrack' || key === 'OverconstrainedError')
+        /^(?:MediaStreamTrack(?:Processor|Generator)?|OverconstrainedError)$/.test(
+          key,
+        )
       ) {
         continue;
       }
@@ -79651,6 +79750,7 @@ export function installDom(
         string,
         Any,
       ][]) {
+        if (WINDOW_ONLY.has(n)) continue;
         if (
           !Object.prototype.hasOwnProperty.call(
             value.prototype,
@@ -79828,6 +79928,12 @@ export function installDom(
           encodedOf.interfaces.RTCRtpScriptTransformer,
         );
         define('RTCTransformEvent', encodedOf.interfaces.RTCTransformEvent);
+      }
+      if (trackStreams) {
+        define(
+          'VideoTrackGenerator',
+          trackStreams.interfaces.VideoTrackGenerator,
+        );
       }
       Object.defineProperty(G, 'onrtctransform', {
         get: () => windowTarget._handlers?.rtctransform ?? null,
@@ -80816,6 +80922,7 @@ export function installDom(
     if (element && focused) {
       dispatch(element, trusted(focusEvent('focus', element)));
     }
+    if (focused) CLIP.focused(doc);
     return true;
   });
   // a frame's document this realm runs has loaded: its window hears `load`
@@ -81867,13 +81974,18 @@ export function installDom(
   Object.defineProperty(G, '__cloned', {
     value: (value: Any): string | null => {
       const outer = askedOfOwn;
+      const message = serializingMessage;
       askedOfOwn = true;
+      // what a message may hold and a store may not is for the realm that
+      // asks to say: it walks the copy it makes
+      serializingMessage = true;
       try {
         return serializeClone(value);
       } catch {
         return null;
       } finally {
         askedOfOwn = outer;
+        serializingMessage = message;
       }
     },
     writable: false,

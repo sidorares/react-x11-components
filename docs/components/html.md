@@ -2118,6 +2118,24 @@ them, and to another peer the host can reach.
   through a port to the realm that opened it, so the source stays that
   realm's. A shared worker, a service worker or a window of another site
   hears a `messageerror`.
+  Its frames cross that port too, once something there shows, sends or reads
+  the track.
+- **A track's frames are a stream, and a stream of frames is a track**
+  (MediaStreamTrack Insertable Media Processing using Streams): a
+  `MediaStreamTrackProcessor`'s `readable` gives a track's `VideoFrame`s or
+  `AudioData`, and what is written to a `VideoTrackGenerator`'s `writable` is
+  its `track`'s, which a `<video>` shows and a peer connection sends.
+  - A dedicated worker has both, as the specification has it.
+    A window and a dedicated worker have the processor and Chrome's older
+    `MediaStreamTrackGenerator`, a track with a `writable` of its own, of
+    sound as well as of video.
+  - A processor holds the newest frames nobody has read, one picture or ten
+    chunks of sound unless `maxBufferSize` says, and lets the oldest go.
+    A track that is disabled gives it none.
+  - Each frame is copied into the page and back out, so a chain of the two
+    costs what a copy of every frame does; nothing crosses for a track nobody
+    reads.
+  - `MediaStreamTrackHandle` is not there.
 - **A WebAssembly module is serializable, never transferable**
   (WebAssembly JS API, 4.2): posted to a frame of the page's agent
   cluster, a dedicated worker or another `BroadcastChannel` of it, or
@@ -2129,8 +2147,11 @@ them, and to another peer the host can reach.
   `compileStreaming` and `instantiateStreaming` take a response whose
   `Content-Type` is `application/wasm` and nothing more, its case aside.
 - **`getDisplayMedia` wants a press** (Screen Capture 5.2): with no
-  transient activation it rejects with an `InvalidStateError`, and a page
-  may prefer but not require — `video: false`, `advanced`, a `min` or an
+  transient activation it rejects with an `InvalidStateError`.
+  A document whose Permissions Policy has no `display-capture`, as a frame of
+  another origin has none its `allow` does not hand it, is refused with
+  nobody asked.
+  A page may prefer but not require — `video: false`, `advanced`, a `min` or an
   `exact` are a `TypeError`, as an option no enum has is. The host is
   asked (`request`, `display: true`), then its picker (`display`), handed
   what the page prefers (`DisplayWants`: a surface, the pointer, whether
@@ -5335,6 +5356,7 @@ so a picture is `clipboardData.files[0]`, `image.png`.
 What a user copies of the document is on the clipboard as text and as
 `text/html`, in the inline elements, the list, the table or the heading around
 it, its links and images as whole URLs, and a field's is its text.
+An `opacity` in a copied element's `style` is left off, as Chrome leaves it.
 A paste into a rich editing host puts the markup in as `insertHTML` does, with
 what would run, or load, taken out; into a field or a `plaintext-only` host it
 is the text.
@@ -5356,15 +5378,29 @@ a read hands back of `text/html` has what would run, or load, taken out, and
 `web ` types, one `ClipboardItem` at a time, as Chrome does, and a refusal is
 the page's own `NotAllowedError`, whatever the host threw.
 
+A blob is of the type it is written as, or the write is refused, and a write
+takes a hundred custom formats at most.
+An item a read gave is stale once the clipboard has changed: its `getType()`
+rejects with `InvalidStateError`.
+
+`clipboardchange` names the types there are now of `text/plain`, `text/html`
+and `image/png`, with a `changeId`.
+A document hears of what its own origin's pages write, and of anything else only
+where
+`clipboard-read` is granted: that another application copied something is the
+user's to tell.
+One without the focus hears of the last change as its window takes the focus.
+The machine's clipboard is watched only once a page listens, and only where
+the host's clipboard has a `watch`.
+
 `HtmlClipboard` is `read()` and `write(data)`, each a map of MIME type to text
-or bytes. `useHtmlClipboard()` is core's `useClipboard()`, on every backend:
+or bytes, and an optional `watch(changed)`, which says when the clipboard
+changed and what types it has. `useHtmlClipboard()` is core's `useClipboard()`, on every backend:
 X11's selections, NSPasteboard and the Windows clipboard. It holds in a
 `<Frame>` pane as well, since NSPasteboard asks nothing of the process's
 NSApplication. `memoryClipboard()` is one that reaches no machine, for a test.
 
-Not here: `clipboardchange`, a picture pasted into an editing host without a
-listener's help, and `navigator.clipboard` behaving as a detached
-frame's own where the frame has no realm of its own.
+Not here: a picture pasted into an editing host without a listener's help.
 
 ### Drag and drop
 
@@ -6162,10 +6198,28 @@ So a request is checked as it is made, as the specification checks it, and then 
 
 - the constructor refuses no methods (`TypeError`), an identifier that is neither standardized nor an https URL, or one given twice (`RangeError`), data that is no object or will not serialize as JSON, or serializes to more than a mebibyte (`TypeError`), a currency that is not three letters (`RangeError`), an amount that is not digits, and a total below zero (`TypeError`), and duplicate shipping option ids where shipping is requested (`TypeError`);
 - `secure-payment-confirmation`'s data is checked by its own steps (Secure Payment Confirmation, 4.1), and it must be the only method;
-- `canMakePayment()` answers false;
+- `canMakePayment()` answers false, but for a payment the host confirms;
 - `show()` needs the user's activation (`SecurityError`, as Chromium has it) and a fully active document, applies an update it was handed, and then rejects with `NotSupportedError`, which an `abort()` before that turns to `AbortError`.
 
-No `PaymentResponse` is ever made, and `updateWith()` refuses every event a page can hold, none being the user agent's.
+`updateWith()` refuses every event a page can hold, none being the user agent's.
+
+What a host may hand in is `devices.payments` (`HtmlPayments`), and neither half of it charges anyone.
+
+`confirm(transaction, signal)` makes `secure-payment-confirmation` a method that is supported (Secure Payment Confirmation).
+The host shows its user the transaction (who asks, who is paid, the total, the card and its icon) and answers `accept`, `another-way`, `opt-out` or `cancel`; the `PaymentResponse` a page then has holds a signature by one of `devices.authenticators`' credentials over what was shown.
+
+- The client data is made on the host, so what is signed is what the user was shown.
+- The icon and the logos are fetched without credentials under the document's `img-src` and decoded first: one that cannot be is `NotSupportedError` before anybody is asked, unless the page said it need not be shown.
+- Where no authenticator holds one of the credentials, `transaction.credential` is false and an `accept` is `NotAllowedError`, as `another-way` is, so a page does not learn which credentials there are.
+- A credential made with the `payment` extension may sign for a page of another domain; any other signs for its own domain alone. Which ones are, and the browser bound key beside each, are kept for the life of the process.
+- A browser bound key is ES256 alone.
+
+`apps(method, apps)` is told the web payment apps an https method names (Payment Method Manifest), once a `canMakePayment()` or a `show()` asks of it.
+With no `apps`, no method's server is asked for anything.
+Each request is without credentials, https alone, and under the document's `connect-src`; the first may take three redirects within its site and the rest none, and a manifest with one part that is not valid is none at all.
+No app is installed or opened, and a page is told nothing of them.
+
+`registration.paymentManager`, `CanMakePaymentEvent` and `PaymentRequestEvent` (Web-based Payment Handler) are there, and no payment handler's worker is ever sent an event.
 
 ### Speech
 

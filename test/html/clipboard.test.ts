@@ -68,6 +68,7 @@ async function page(
     permissions?: HtmlPermissions;
     url?: string;
     modifier?: 'Control' | 'Super';
+    onResource?: (request: { url: string }) => null;
   } = {},
 ): Promise<Shown> {
   const logs: string[] = [];
@@ -78,6 +79,7 @@ async function page(
     return h(Html, {
       source: `<!doctype html><html><body>${markup}</body></html>`,
       partial: false,
+      onResource: options.onResource,
       baseUrl: options.url ?? PAGE,
       ref: own.ref,
       'data-testname': 'doc',
@@ -383,7 +385,7 @@ test('what is copied of a page keeps its markup, which a paste into a rich host 
   // WPT's editing/other/html-text-copy-paste-of-anchor-with-href
   const clipboard = memoryClipboard();
   const shown = await page(
-    `<p>see <a href="/more"><b id=b>the page</b></a> now</p>
+    `<p>see <a href="/more"><b id=b style="opacity: .5">the page</b></a> now</p>
      <div id=rich contenteditable></div><div id=plain contenteditable="plaintext-only"></div><input id=field><script>
       onmouseup = () => setTimeout(() => getSelection().selectAllChildren(b));
       for (const n of [rich, plain, field]) n.addEventListener('input', (ev) =>
@@ -410,6 +412,33 @@ test('what is copied of a page keeps its markup, which a paste into a rich host 
   assert.equal(await paste('rich'), `insertFromPaste ${link}`);
   assert.equal(await paste('plain'), 'insertFromPaste the page');
   assert.equal(await paste('field'), 'insertFromPaste the page');
+});
+
+test('what is copied of an editing host is copied without the host, and with the space it ends in', async () => {
+  // WPT's editing/other/copy-paste-in-styled-inline-editing-host
+  const clipboard = memoryClipboard();
+  const shown = await page(
+    `<b><span id=e contenteditable style="font-size:2em">ABC <i>DEF </i>GHI</span></b><script>
+      e.focus();
+      getSelection().selectAllChildren(e.querySelector('i'));
+      e.addEventListener('input', () => console.log('html', e.innerHTML));
+      console.log('ready');
+      oncopy = () => setTimeout(() => {
+        getSelection().collapse(e.lastChild, 3);
+        console.log('moved');
+      });
+    </script>`,
+    { clipboard },
+  );
+  await shown.until('ready');
+  await shown.chord('c');
+  assert.deepEqual(clipboard.data, {
+    'text/plain': 'DEF',
+    'text/html': '<i>DEF </i>',
+  });
+  await shown.until('moved');
+  await shown.chord('v');
+  assert.equal(await shown.until('html'), 'ABC <i>DEF </i>GHI<i>DEF </i>');
 });
 
 test('markup another application put on the clipboard is pasted without what would run, or load', async () => {
@@ -780,4 +809,184 @@ test('a clipboard that refuses is a page’s NotAllowedError', async () => {
     'NotAllowedError Write permission denied. true',
   );
   assert.equal(await shown.until('read'), 'NotAllowedError true');
+});
+
+test('clipboardchange names what a write put there, to a document that has the focus, and the others hear the last as they take it', async () => {
+  const shown = await page(
+    `<iframe id="f"></iframe><script>
+      const frame = document.getElementById('f');
+      const inner = frame.contentWindow.navigator.clipboard;
+      console.log('own ' + (inner !== navigator.clipboard) + ' ' + (navigator.clipboard === navigator.clipboard));
+      navigator.clipboard.onclipboardchange = (e) => console.log('page ' + e.isTrusted + ' ' + (e instanceof ClipboardChangeEvent) + ' ' + Object.isFrozen(e.types) + ' ' + typeof e.changeId + ' ' + e.types);
+      const heard = [];
+      inner.addEventListener('clipboardchange', (e) => heard.push(e.types.join()));
+      (async () => {
+        await navigator.clipboard.writeText('one');
+        await navigator.clipboard.write([new ClipboardItem({ 'text/html': '<b>two</b>', 'web text/x': 'x' })]);
+        console.log('before ' + heard.length);
+        frame.focus();
+        console.log('after ' + heard);
+      })().catch((e) => console.log('failed ' + e));
+    </script>`,
+    {
+      clipboard: memoryClipboard(),
+      permissions: permissions({ 'clipboard-write': 'granted' }),
+    },
+  );
+  await shown.until('after');
+  assert.deepEqual(shown.logs, [
+    'log: own true true',
+    'log: page true true true bigint text/plain',
+    'log: page true true true bigint text/html',
+    'log: before 0',
+    'log: after text/html',
+  ]);
+});
+
+test('another application’s change is asked for once a page listens, and told to one that may read the clipboard', async () => {
+  for (const held of ['granted', 'prompt'] as const) {
+    let changed: ((types: string[]) => void) | null = null;
+    let watched = 0;
+    const clipboard = {
+      ...memoryClipboard(),
+      watch(fn: (types: string[]) => void) {
+        watched++;
+        changed = fn;
+        return () => void (changed = null);
+      },
+    };
+    const shown = await page(
+      `<button id="b">listen</button><script>
+        navigator.clipboard;
+        document.onmousedown = () => {
+          navigator.clipboard.addEventListener('clipboardchange', (e) => console.log('heard ' + e.types));
+          console.log('listening');
+        };
+      </script>`,
+      { clipboard, permissions: permissions({ 'clipboard-read': held }) },
+    );
+    assert.equal(watched, 0);
+    await shown.press();
+    await shown.until('listening');
+    assert.equal(watched, 1);
+    changed!(['text/plain', 'image/svg+xml']);
+    await shown.settle();
+    assert.deepEqual(
+      shown.logs.slice(1),
+      held === 'granted' ? ['log: heard text/plain'] : [],
+    );
+    await cleanup();
+    assert.equal(changed, null);
+  }
+});
+
+test('an item read is stale once the clipboard changes, a blob is of the type it is written as, and a hundred custom formats are the most', async () => {
+  const shown = await page(
+    `<script>
+      const why = (p) => p.then(() => 'done', (e) => e.name);
+      const blob = (type) => new Blob(['x'], { type });
+      const write = (items) => why(navigator.clipboard.write([new ClipboardItem(items)]));
+      (async () => {
+        await navigator.clipboard.writeText('one');
+        const [item] = await navigator.clipboard.read();
+        const text = await (await item.getType('text/plain')).text();
+        await navigator.clipboard.writeText('two');
+        console.log('item ' + text + ' ' + (await why(item.getType('text/plain'))));
+        const many = {};
+        for (let i = 0; i <= 100; i++) many['web text/x' + i] = 'x';
+        console.log('types ' + [
+          await write({ 'text/plain': blob('text/plain;charset=utf-8') }),
+          await write({ 'text/plain': blob('text/html') }),
+          await write({ 'text/plain': blob('web text/plain') }),
+          await write({ 'web text/plain': blob('text/custom') }),
+          await write({ 'web text/plain': blob('text/plain') }),
+          await write(many),
+        ]);
+      })().catch((e) => console.log('failed ' + e));
+    </script>`,
+    {
+      clipboard: memoryClipboard(),
+      permissions: permissions({
+        'clipboard-write': 'granted',
+        'clipboard-read': 'granted',
+      }),
+    },
+  );
+  await shown.until('types');
+  assert.deepEqual(shown.logs, [
+    'log: item one InvalidStateError',
+    'log: types done,NotAllowedError,NotAllowedError,NotAllowedError,done,NotAllowedError',
+  ]);
+});
+
+test('a clipboard whose frame is gone answers nothing, the interfaces are Web IDL’s, and what is read loads nothing', async () => {
+  const asked: string[] = [];
+  const shown = await page(
+    `<iframe id="f"></iframe><script>
+      const frame = document.getElementById('f');
+      const inner = frame.contentWindow.navigator.clipboard;
+      (async () => {
+        const html = await (await (await inner.read())[0].getType('text/html')).text();
+        frame.remove();
+        console.log('gone ' + inner.writeText('x') + ' ' + inner.read());
+        const own = Object.getOwnPropertyDescriptor(Navigator.prototype, 'clipboard');
+        let thrown = 'none';
+        try { own.get.call({}); } catch (e) { thrown = e.name; }
+        thrown += ' ' + (await ClipboardItem.prototype.getType.call({}, 'text/plain').catch((e) => e.name));
+        console.log('idl ' + thrown + ' ' + Clipboard.length + ' ' + Object.keys(Clipboard.prototype) + ' ' + Object.keys(ClipboardItem));
+        console.log('html ' + html);
+      })().catch((e) => console.log('failed ' + e));
+    </script>`,
+    {
+      clipboard: memoryClipboard({
+        'text/html': '<img src="https://other.test/a.png">',
+      }),
+      permissions: permissions({ 'clipboard-read': 'granted' }),
+      onResource: (request) => {
+        asked.push(request.url);
+        return null;
+      },
+    },
+  );
+  await shown.until('html');
+  await shown.settle();
+  assert.deepEqual(shown.logs, [
+    'log: gone undefined undefined',
+    'log: idl TypeError TypeError 0 onclipboardchange,read,readText,write,writeText supports',
+    'log: html <img src="https://other.test/a.png">',
+  ]);
+  assert.deepEqual(asked, []);
+});
+
+test('a write is told to a same-origin document in a realm of its own, and to another origin’s only where it may read', async () => {
+  for (const held of ['prompt', 'granted'] as const) {
+    const frame = (n: string) =>
+      `<script>navigator.clipboard.addEventListener('clipboardchange', (e) => parent.postMessage('${n} ' + e.types, '*')); parent.postMessage('${n} up', '*');</script>`;
+    const shown = await page(
+      `<iframe id=own srcdoc="${frame('own').replaceAll('"', '&quot;')}"></iframe><iframe id=box allow="clipboard-read; clipboard-write" sandbox="allow-scripts" srcdoc="${frame('box').replaceAll('"', '&quot;')}"></iframe><script>
+        let up = 0;
+        onmessage = async (e) => {
+          console.log(e.data);
+          if (!/up$/.test(e.data) || ++up < 2) return;
+          await navigator.clipboard.writeText('x');
+          own.focus();
+          setTimeout(() => { box.focus(); setTimeout(() => console.log('done')); });
+        };
+      </script>`,
+      {
+        clipboard: memoryClipboard(),
+        permissions: permissions({
+          'clipboard-write': 'granted',
+          'clipboard-read': held,
+        }),
+      },
+    );
+    await shown.until('done');
+    await shown.settle();
+    const heard = shown.logs.filter((l) => / text\/plain$/.test(l));
+    assert.ok(heard.includes('log: own text/plain'), shown.logs.join());
+    // a sandbox's origin is none, so nobody's write is its own
+    assert.ok(!heard.includes('log: box text/plain') || held === 'granted');
+    await cleanup();
+  }
 });
