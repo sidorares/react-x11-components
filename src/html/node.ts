@@ -62,6 +62,7 @@ import {
   PLAYING_AUDIO,
   isInputButton,
   isMathMLElement,
+  localNameOf,
   modalBlockerOf,
   topLayerOf,
   classOf,
@@ -309,6 +310,7 @@ import type {
   HighlightPseudoStyle,
   HoverTouch,
   KeptStyles,
+  KidTests,
   MatchedRule,
   MetricFace,
   OwnScrollbars,
@@ -24683,11 +24685,14 @@ export class HtmlViewNode extends Node {
     };
     const unchanged = unchangedAttributes(changes);
     for (const change of changes) {
-      if (change.type !== 'childList' || change.nextSibling === undefined) {
-        continue;
-      }
+      if (change.type !== 'childList') continue;
+      for (const node of change.addedNodes)
+        (scope.came ??= new Set()).add(node);
       for (const node of change.removedNodes) {
-        (scope.gone ??= new Map()).set(node, change.nextSibling);
+        (scope.went ??= new Set()).add(node);
+        if (change.nextSibling !== undefined) {
+          (scope.gone ??= new Map()).set(node, change.nextSibling);
+        }
       }
     }
     for (const change of changes) {
@@ -25053,9 +25058,9 @@ export class HtmlViewNode extends Node {
     const holder = root ? root.host : (parent as Element);
     // a MathML element's children are styled by where each stands among
     // them, which no rule says (`mathmlUserAgent`)
-    if (change.type === 'childList' && !root && isMathMLElement(holder)) {
-      bits |= CHANGES_BELOW;
-    }
+    const math =
+      change.type === 'childList' && !root && isMathMLElement(holder);
+    if (math) bits |= CHANGES_BELOW;
     // The holder's own later siblings, and what is in them, a test of what
     // it holds before a sibling combinator reaches: where the test can be
     // of the holder, and there what its rule's subject names
@@ -25090,7 +25095,7 @@ export class HtmlViewNode extends Node {
         // a webmail page puts its popups at the end of its `<body>`, and
         // each built the whole document again
         if (!root) {
-          const from = changedFrom(change, parent, scope.gone);
+          const from = changedFrom(change, parent, scope);
           const ends = (scope.ends ??= new Map());
           const had = ends.get(parent);
           if (had === false) {
@@ -25129,32 +25134,27 @@ export class HtmlViewNode extends Node {
       spreadRootChange(root, bits, scope.own, crossing, kidsLater || followers);
     } else {
       // What a test of what the holder holds, or of where one of its
-      // children sits, reaches: those of them its compound names
-      // (`TreeReach.self`), and below the one it is of, from those, what
-      // its rule's subject names (`TreeReach.below`)
+      // children sits, reaches: those of them its compound names that the
+      // change can turn the answer for (`TreeReach.self`, `turnedKids`),
+      // and below the one it is of, from those, what its rule's subject
+      // names (`TreeReach.below`)
       if (bits & CHANGES_SELF && self) {
         bits &= ~CHANGES_SELF;
         if (testedOf(self.holder, holder)) scope.own.add(holder);
-        for (const child of holder.children) {
-          if (isElement(child) && testedOf(self.kids, child)) {
-            scope.own.add(child);
-          }
-        }
+        turnedKids(change, parent, self.kids, scope, (child) =>
+          scope.own.add(child),
+        );
       }
-      if (bits & CHANGES_BELOW && below) {
+      // all a MathML holder's children and what is in them, whatever the
+      // rules' tests are of
+      if (bits & CHANGES_BELOW && below && !math) {
         bits &= ~CHANGES_BELOW;
         const reachFrom = (el: Element): void => {
           if (below.subjects) addSubjects(el, scope.own, below.subjects);
           else addSubtree(el, scope.own, crossing);
         };
         if (testedOf(below.holder, holder)) reachFrom(holder);
-        else {
-          for (const child of holder.children) {
-            if (isElement(child) && testedOf(below.kids, child)) {
-              reachFrom(child);
-            }
-          }
-        }
+        else turnedKids(change, parent, below.kids, scope, reachFrom);
       }
       // A sibling combinator reads an element's earlier siblings, so what
       // came or went reaches the children after where it did and what is
@@ -25165,7 +25165,7 @@ export class HtmlViewNode extends Node {
       // names (`TreeReach.later`): Apple's pages count their cards,
       // `.card:first-child:nth-last-child(2) ~ .card`, and every dialog
       // their script put in the `<body>` restyled all of it.
-      const from = followers ? followersOf(change, parent, scope.gone) : null;
+      const from = followers ? followersOf(change, parent, scope) : null;
       spreadChange(
         parent as Element,
         bits,
@@ -37010,6 +37010,16 @@ interface ChangeScope {
    *  (`HtmlChange`'s `nextSibling`), for one taken out before it whose
    *  record names it there (`followersOf`). */
   gone?: Map<AnyNode, AnyNode | null>;
+  /** What the list's records put somewhere, and what they took out: a
+   *  child that came is styled whole, and one that did both moved
+   *  (`turnedKids`). */
+  came?: Set<AnyNode>;
+  went?: Set<AnyNode>;
+  /** Of each holder a record was of: what stood after each node walked past
+   *  (`stoodAfter`), and the children at its ends (`kidEnds`). Asked once,
+   *  since a list of changes may take or put thousands. */
+  stood?: Map<ParentNode, Map<AnyNode, AnyNode | null | undefined>>;
+  kidEnds?: Map<ParentNode, KidEnds>;
   /** For a change a script told of: what holds what came or went, by the
    *  first of its children from which on its boxes can differ — null for
    *  past the last, false where a record does not say — whose boxes before
@@ -39428,14 +39438,13 @@ function outOfFlow(style: ComputedStyle): boolean {
 /**
  * The first of a holder's children from which a change of what it holds
  * can make its boxes otherwise, as the record says: what came, and what
- * was after what went (`followersOf`'s `nextSibling`, followed through
- * `gone`) — null for past the last child, and undefined where the record
- * does not say, or the tree since moved what it names out of the holder.
+ * stood after what went (`stoodAfter`) — null for past the last child, and
+ * undefined where the record does not say, or what it names moved.
  */
 function changedFrom(
   change: HtmlChange,
   parent: ParentNode,
-  gone?: ReadonlyMap<AnyNode, AnyNode | null>,
+  scope: ChangeScope,
 ): ChildNode | null | undefined {
   if (change.type !== 'childList') return undefined;
   const kids = parent.children;
@@ -39446,16 +39455,9 @@ function changedFrom(
     if (index < at) at = index;
   }
   if (change.removedNodes.length) {
-    let next = change.nextSibling;
+    const next = stoodAfter(change.nextSibling, parent, scope);
     if (next === undefined) return undefined;
-    const seen = new Set<AnyNode>();
-    while (next && next.parent !== parent && gone?.has(next)) {
-      if (seen.has(next)) return undefined;
-      seen.add(next);
-      next = gone.get(next)!;
-    }
     if (next) {
-      if (next.parent !== parent) return undefined;
       const index = kids.indexOf(next as ChildNode);
       if (index < at) at = index;
     }
@@ -39467,6 +39469,177 @@ function changedFrom(
  *  (`TreeTested`). */
 function testedOf(tested: Tested, el: Element): boolean {
   return tested === true || (tested !== false && tested(el));
+}
+
+/**
+ * Hands `reach` the children of `parent` that a test of where a child sits
+ * (`KidTests`) is of and a record of what came or went can turn the answer
+ * for. A test counts from one end or the other: one counted from the start
+ * turns only for a child after where the record's nodes were, one from the
+ * end only for a child before them, and `:first-child`, `:last-child` and
+ * their `of-type` kin only for the child at that end that did not come, of
+ * all and of each type that came or went. So a row appended to a list
+ * turns nothing for `.list > :nth-child(2)` in the rows before it, and for
+ * `.list > :not(:last-child)` only the row that was last: a webmail page's
+ * list of a thousand restyled all of them at each row. What came is styled
+ * whole, and text moves no element.
+ */
+function turnedKids(
+  change: HtmlChange,
+  parent: ParentNode,
+  tests: KidTests,
+  scope: ChangeScope,
+  reach: (child: Element) => void,
+): void {
+  const kids = parent.children;
+  const take = (child: AnyNode, tested: Tested): void => {
+    if (isElement(child) && testedOf(tested, child)) reach(child);
+  };
+  if (tests.any !== false) for (const child of kids) take(child, tests.any);
+  if (
+    change.type !== 'childList' ||
+    (tests.first === false &&
+      tests.last === false &&
+      tests.fromStart === false &&
+      tests.fromEnd === false)
+  ) {
+    return;
+  }
+  const types = new Set<string>();
+  for (const nodes of [change.addedNodes, change.removedNodes]) {
+    for (const node of nodes) {
+      if (isElement(node)) types.add(localNameOf(node).toLowerCase());
+    }
+  }
+  if (!types.size) return;
+  const [from, to] = movedSpan(change, parent, scope);
+  if (tests.fromStart !== false) {
+    for (let i = from; i < kids.length; i += 1) take(kids[i], tests.fromStart);
+  }
+  if (tests.fromEnd !== false) {
+    for (let i = 0; i < to; i += 1) take(kids[i], tests.fromEnd);
+  }
+  if (tests.first === false && tests.last === false) return;
+  const ends = kidEnds(parent, scope);
+  // the child at an end, and the one at that end of each type that moved
+  if (tests.first !== false) {
+    if (ends.first >= from) take(kids[ends.first], tests.first);
+    for (const { name, first } of ends.types) {
+      if (first >= from && first !== ends.first && types.has(name)) {
+        take(kids[first], tests.first);
+      }
+    }
+  }
+  if (tests.last !== false) {
+    if (ends.last >= 0 && ends.last < to) take(kids[ends.last], tests.last);
+    for (const { name, last } of ends.types) {
+      if (last < to && last !== ends.last && types.has(name)) {
+        take(kids[last], tests.last);
+      }
+    }
+  }
+}
+
+/**
+ * Where a record's nodes came or went among `parent`'s children: the index
+ * from which on a child has one of them before it (`from`), and the one
+ * before which a child has one after it (`to`). All of them, where the
+ * record does not say, or what it names moved: a node the list took out and
+ * put back names no place it stood.
+ */
+function movedSpan(
+  change: HtmlChange & { type: 'childList' },
+  parent: ParentNode,
+  scope: ChangeScope,
+): [from: number, to: number] {
+  const kids = parent.children;
+  const unsaid: [number, number] = [0, kids.length];
+  let from = kids.length;
+  let to = 0;
+  for (const node of change.addedNodes) {
+    if (node.parent !== parent) continue;
+    const at = kids.indexOf(node as ChildNode);
+    from = Math.min(from, at);
+    to = Math.max(to, at);
+  }
+  if (!change.removedNodes.length) return [from, to];
+  const next = stoodAfter(change.nextSibling, parent, scope);
+  if (next === undefined) return unsaid;
+  const at = next ? kids.indexOf(next as ChildNode) : kids.length;
+  return [Math.min(from, at), Math.max(to, at)];
+}
+
+/**
+ * The child of `parent` standing where a record says `next` followed what
+ * it took out: `next` itself, or where the list took that one out as well,
+ * what its record says was after it, and so on; null for past the last, and
+ * undefined where none says, or what is named moved: a node the list took
+ * out and put back names no place. What each node walked past comes to is
+ * kept, since a list that takes a holder's children out one by one names
+ * each the next.
+ */
+function stoodAfter(
+  next: AnyNode | null | undefined,
+  parent: ParentNode,
+  scope: ChangeScope,
+): AnyNode | null | undefined {
+  const stood = (scope.stood ??= new Map());
+  let known = stood.get(parent);
+  if (!known) stood.set(parent, (known = new Map()));
+  const walked: AnyNode[] = [];
+  let at = next;
+  while (at && at.parent !== parent && scope.went?.has(at)) {
+    if (known.has(at)) {
+      at = known.get(at);
+      break;
+    }
+    walked.push(at);
+    // each at most once, which a list that put one back between ends
+    if (walked.length > scope.went.size) at = undefined;
+    else at = scope.gone?.get(at);
+  }
+  if (at && (at.parent !== parent || scope.went?.has(at))) at = undefined;
+  for (const node of walked) known.set(node, at);
+  return at;
+}
+
+/** Where the children at a holder's ends are that no record of the list put
+ *  there: the first and the last of all (-1 for none), and of each type.
+ *  Those are the ones a test of an end can have turned for. A type is its
+ *  whole name and its namespace, at least as fine as either document's
+ *  `-of-type` counts it: `<x:p>` is no `<p>` in HTML, and is one in XML
+ *  under `xmlns:x`. It goes by its local name, which is at least as coarse,
+ *  so that every one of them a type that moved can be of is asked. */
+interface KidEnds {
+  first: number;
+  last: number;
+  types: { name: string; first: number; last: number }[];
+}
+
+function kidEnds(parent: ParentNode, scope: ChangeScope): KidEnds {
+  const kidEnds = (scope.kidEnds ??= new Map());
+  let ends = kidEnds.get(parent);
+  if (ends) return ends;
+  ends = { first: -1, last: -1, types: [] };
+  const types = new Map<string, KidEnds['types'][number]>();
+  const kids = parent.children;
+  for (let i = 0; i < kids.length; i += 1) {
+    const child = kids[i];
+    if (!isElement(child) || scope.came?.has(child)) continue;
+    if (ends.first < 0) ends.first = i;
+    ends.last = i;
+    const type = `${child.namespace} ${child.name}`;
+    const had = types.get(type);
+    if (had) had.last = i;
+    else {
+      const name = localNameOf(child).toLowerCase();
+      const of = { name, first: i, last: i };
+      types.set(type, of);
+      ends.types.push(of);
+    }
+  }
+  kidEnds.set(parent, ends);
+  return ends;
 }
 
 /**
@@ -39561,40 +39734,31 @@ function siblingsReached(
  * The first of a holder's children after where a change of what it holds
  * came or went, as the record says (`HtmlChange`'s `nextSibling`), and
  * before it, what came: null for none, where it was at the end, and
- * undefined where the record does not say, or the tree since moved what it
- * names out of the holder. What it names that the list took out since is
- * followed to what that one's record says was after it (`gone`): a page
- * that takes out its popups one after another names each the next.
+ * undefined where the record does not say, or what it names moved
+ * (`stoodAfter`, which follows a page that takes its popups out one after
+ * another, naming each the next).
  */
 function followersOf(
   change: HtmlChange,
   parent: ParentNode,
-  gone?: ReadonlyMap<AnyNode, AnyNode | null>,
+  scope: ChangeScope,
 ): AnyNode | null | undefined {
   if (change.type !== 'childList') return undefined;
   let first: AnyNode | null = null;
   let at = Infinity;
-  const consider = (node: AnyNode): boolean => {
-    if (node.parent !== parent) return false;
+  const consider = (node: AnyNode): void => {
+    if (node.parent !== parent) return;
     const index = parent.children.indexOf(node as ChildNode);
     if (index < at) {
       at = index;
       first = node;
     }
-    return true;
   };
   for (const node of change.addedNodes) consider(node);
   if (change.removedNodes.length) {
-    let next = change.nextSibling;
+    const next = stoodAfter(change.nextSibling, parent, scope);
     if (next === undefined) return undefined;
-    // each at most once, which a list that put one back between ends
-    const seen = new Set<AnyNode>();
-    while (next && next.parent !== parent && gone?.has(next)) {
-      if (seen.has(next)) return undefined;
-      seen.add(next);
-      next = gone.get(next)!;
-    }
-    if (next !== null && !consider(next)) return undefined;
+    if (next !== null) consider(next);
   }
   return first;
 }
