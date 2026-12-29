@@ -59,6 +59,8 @@ import {
   sniffXmlEncoding,
 } from './encoding.js';
 import type { CookieJar } from './cookies.js';
+import { NetworkErrorLog } from './network-error-logging.js';
+import type { NetworkOutcome } from './network-error-logging.js';
 import { determineNosniff, extractMimeType } from './mime.js';
 import {
   authEntryFor,
@@ -301,6 +303,13 @@ export interface HtmlNetworkOptions {
    *  Default false. The documents' `navigator.globalPrivacyControl` is
    *  `<Html scripts>`'s `globalPrivacyControl`, which a host sets the same. */
   globalPrivacyControl?: boolean;
+  /**
+   * Whether servers are sent the reports they ask for of the requests made
+   * of them (Network Error Logging): that one was made, how long it took and
+   * what came of it, to the endpoint the server's `Report-To` names. Default
+   * false: nothing is reported, and a `NEL` header is not read.
+   */
+  networkErrorLogging?: boolean;
   /**
    * What keeps the service workers of the documents this network loads: a
    * navigation the scope of one holds is that worker's to answer first. The
@@ -1067,6 +1076,9 @@ export class HtmlNetwork {
   /** Whose opening handshake each host and port waits for. */
   private readonly _socketTurns = new Map<string, Promise<void>>();
   private readonly _cookies: CookieJar | null;
+  /** What servers are told of the requests made of them, where a host has
+   *  them told (`networkErrorLogging`). */
+  private readonly _nel: NetworkErrorLog | null;
   private readonly _serviceWorkers: HtmlServiceWorkers | null;
   /** Who is told of each request (`observe`), and the last id handed out. */
   private readonly _observers = new Set<
@@ -1093,6 +1105,18 @@ export class HtmlNetwork {
     this._webRTC = options.webRTC !== false;
     this._webSocket = options.webSocket !== false;
     this._cookies = options.cookies ?? null;
+    this._nel = options.networkErrorLogging
+      ? new NetworkErrorLog(
+          (url, init) =>
+            this._sendNow(url, {
+              ...init,
+              headers: { ...init.headers, 'user-agent': this._userAgent },
+              signal: new AbortController().signal,
+              redirect: 'manual',
+            }),
+          () => this._userAgent,
+        )
+      : null;
     this._serviceWorkers = options.serviceWorkers ?? null;
     if (this._serviceWorkers) {
       const network = this;
@@ -1336,7 +1360,9 @@ export class HtmlNetwork {
         dictionary,
         requestTime,
       );
-    if (!clock) return answered(trimmedHeaders(await this._sendNow(url, init)));
+    if (!clock) {
+      return answered(trimmedHeaders(await this._sendNoted(url, init)));
+    }
     const hop: ResourceHop = { url, sent: timingNow() };
     clock.hops.push(hop);
     // the first informational response of the hop, a 103's Early Hints
@@ -1348,12 +1374,44 @@ export class HtmlNetwork {
       }
     };
     const response = trimmedHeaders(
-      await this._sendNow(url, { ...init, onInterim }),
+      await this._sendNoted(url, { ...init, onInterim }),
     );
     hop.answered = timingNow();
     hop.status = response.status;
     hop.headers = [...response.headers.entries()];
     return answered(response);
+  }
+
+  /** A hop sent, and what came of it noted for the reports its server asks
+   *  for (`networkErrorLogging`). */
+  private async _sendNoted(
+    url: string,
+    init: Parameters<HtmlTransport>[1],
+  ): Promise<ResponseLike> {
+    if (!this._nel) return this._sendNow(url, init);
+    const started = Date.now();
+    const note = (outcome: Pick<NetworkOutcome, 'response' | 'error'>) =>
+      this._nel!.note({
+        url,
+        method: init.method ?? 'GET',
+        referrer: init.headers.referer ?? '',
+        elapsed: Date.now() - started,
+        ...outcome,
+      });
+    try {
+      const response = await this._sendNow(url, init);
+      note({
+        response: {
+          status: response.status,
+          headers: [...response.headers.entries()],
+        },
+      });
+      return response;
+    } catch (error) {
+      // one the page let go of is no failure of the network's
+      if (!init.signal?.aborted) note({ response: null, error });
+      throw error;
+    }
   }
 
   private async _sendNow(

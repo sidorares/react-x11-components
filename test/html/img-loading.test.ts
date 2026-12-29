@@ -1985,3 +1985,39 @@ test('scrolling past lazy images, and an observer watching one, lays nothing out
   assert.ok(page.asked.length < 40);
   assert.ok(page.asked.length > 6);
 });
+
+test("an image is over what its response's Content-DPR says, whatever density it was chosen at", async () => {
+  const said: Record<string, [string, string][]> = {
+    'two.png': [['Content-DPR', '2']],
+    'last.png': [
+      ['content-dpr', '4'],
+      ['content-dpr', '2.5'],
+    ],
+    'joined.png': [['content-dpr', '4, 2']],
+    'bad.png': [['content-dpr', '-2']],
+    'zero.png': [['content-dpr', '0']],
+    'word.png': [['content-dpr', 'xx']],
+  };
+  const page = await show(
+    '<img src="two.png"><img src="last.png"><img src="joined.png">' +
+      '<img src="bad.png"><img src="zero.png"><img srcset="two.png 5x">' +
+      '<img srcset="word.png 5x"><img src="two.png" width="7">' +
+      '<script>onload = function () { log([...document.images].map(' +
+      '  (i) => i.naturalWidth + ":" + i.width).join(" ")); };</script>',
+    {},
+    {
+      onResource: (request: ResourceRequest) =>
+        request.kind === 'image'
+          ? {
+              kind: 'image',
+              bytes: RED_PNG,
+              headers:
+                said[request.url.slice(request.url.lastIndexOf('/') + 1)],
+            }
+          : null,
+    },
+  );
+  assert.deepEqual(await logged(page, 1), [
+    '5:5 4:4 5:5 10:10 10:10 5:5 2:2 5:7',
+  ]);
+});

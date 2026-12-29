@@ -4,6 +4,7 @@
 // posts arrives as text and is made again here; what this posts, and what
 // it fetches, goes to the page process, whose network the browser's policy
 // is kept by.
+import { reportEndpointsOf } from './csp-host.js';
 import { trustworthy } from '../fetch-metadata.js';
 import { determineReferrer, referrerPolicyOf } from '../referrer.js';
 import { Document } from 'domhandler';
@@ -797,6 +798,7 @@ host.referrerPolicy = referrerPolicyOf(init.referrerPolicy);
 // response, as it starts it from what it kept
 if (/^(blob|data):/i.test(init.url) || init.service) {
   host.csp.addHeaders(init.csp ?? []);
+  if (init.service) host.reportEndpoints = reportEndpointsOf(init.csp ?? []);
 }
 // and its owner's embedder policy, which one fetched has from its response
 // instead (`importScript`)

@@ -2591,6 +2591,7 @@ async function render(
     cookies,
     threadSetup: THREAD_SETUP,
     userAgent: USER_AGENT,
+    networkErrorLogging: true,
   });
   const page: Current = {
     url,
@@ -2838,6 +2839,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     cookies,
     threadSetup: THREAD_SETUP,
     userAgent: USER_AGENT,
+    networkErrorLogging: true,
   });
   const url = urlFor(test);
   const page: Current = {
