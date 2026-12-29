@@ -8819,6 +8819,9 @@ closes a way out a DOM binding opens by accident:
   read a source in two ways they are handed the tokens this made of it. **A
   range is one every precision agrees on**: whole numbers of 16 bits, and no
   fraction. And **a word stays on its line**, or a driver's log says another.
+  **What takes a compiler down is read whatever it indexes** (`crashes`), and
+  refused or written out: a Mac's ends the process, every page's in it, so
+  anything new found to do so joins it, tried only in a child process.
   `glsl-bounds.test.ts` runs generated shaders over arrays that throw when read
   past their end, against ones that answer with the nearest (`GLSL_SEEDS`,
   `GLSL_FROM`).

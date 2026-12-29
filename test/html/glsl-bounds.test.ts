@@ -195,6 +195,38 @@ test('a shader this does not read compiles nowhere, and says where', () => {
   }
 });
 
+test('what takes a compiler down is not handed to it', () => {
+  const struct = (code: string): string => `precision mediump float;
+struct R { sampler2D t[2]; }; struct S { float f; R r; }; struct F { float f; };
+uniform S a, b[2]; uniform F c, d;
+bool f(S x) { ${code} return true; }
+void main() { gl_FragColor = vec4(0.0); }`;
+  for (const code of [
+    'if (a == x) {}',
+    'bool y = b[0] != b[1];',
+    'a.r == x.r;',
+  ]) {
+    // prettier-ignore
+    const made = boundShader(struct(code), environment);
+    assert.ok('log' in made, code);
+    assert.match(made.log, /0:4: '[=!]=' : a sampler is not compared/);
+  }
+  const fine = struct('bool y = c == d;');
+  assert.deepEqual(boundShader(fine, environment), { source: fine });
+  // a macro whose call closes past it is expanded here
+  const uneven = `#define call(x) x
+#define opens call((1.0)
+precision mediump float;
+void main() { gl_FragColor = vec4(opens)); }`;
+  const made = boundShader(uneven, environment);
+  assert.ok('source' in made);
+  assert.doesNotMatch(made.source, /define|opens|call/);
+  assert.match(
+    made.source.replace(/\s+/g, ''),
+    /gl_FragColor=vec4\(\(1\.0\)\);/,
+  );
+});
+
 // --- a model ---------------------------------------------------------------------
 
 /** What an index past an array's end does: throws, or comes to its nearest. */
