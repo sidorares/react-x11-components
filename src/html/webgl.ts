@@ -19,17 +19,22 @@
 // has `<glarea>` has it.
 //
 // **This gives a page the driver, which a browser does not.** Chrome hands
-// WebGL to ANGLE, which validates every call and rewrites every shader: what
-// a draw reads is bounded, and a shader that hangs is stopped. Nothing does
-// that here, so a page's shader reaches the driver as it was written, and an
-// out-of-bounds draw reads what the driver lets it. A host that hands this
-// in is trusting the pages it shows with that much, and at worst a page takes
-// down its own process, which is a tab in the example browser.
+// WebGL to ANGLE, which validates every call and rewrites every shader. What a
+// page's calls read and write is held here to what is the page's: uploads and
+// reads to their arrays (`gl-bounds.ts`), draws to their buffers
+// (`gl-draws.ts`), storage to what was written (`gl-zeros.ts`), and a shader's
+// indexes to what they index (`glsl-bounds.ts`). The rest is the driver's: a
+// shader that hangs is not stopped, and one that crashes a driver's compiler
+// takes the process down. A host that hands this in is trusting the pages it
+// shows with that much, and at worst a page takes down its own process, which
+// is a tab in the example browser.
 
 import { pixelReach } from './gl-bounds.js';
 import { ZeroedStorage, storesFormat } from './gl-zeros.js';
 import type { PixelLayout } from './gl-bounds.js';
 import { DrawBounds } from './gl-draws.js';
+import { boundShader } from './glsl-bounds.js';
+import type { GlslEnvironment } from './glsl-bounds.js';
 import { discardFrame, keepFrame, peekFrame } from './frame-store.js';
 
 declare const Buffer: {
@@ -151,6 +156,7 @@ const GL = {
   SCISSOR_TEST: 0xc11,
   BACK: 0x405,
   COMPILE_STATUS: 0x8b81,
+  SHADER_TYPE: 0x8b4f,
   LINK_STATUS: 0x8b82,
   DELETE_STATUS: 0x8b80,
   VALIDATE_STATUS: 0x8b83,
@@ -260,6 +266,11 @@ export function desktopGlsl(source: string, core: boolean): string {
   return source.replace(ES3, '$1#version 410 core');
 }
 
+/** What `__VERSION__` may be, on the GLs a page's contexts are made on. */
+const VERSIONS = [
+  100, 300, 310, 320, 410, 150, 330, 400, 420, 430, 440, 450, 460,
+];
+
 /** Exported for a test to run over a GL of its own. */
 export class GpuContext implements HtmlGLContext {
   readonly extensions: readonly string[];
@@ -275,6 +286,10 @@ export class GpuContext implements HtmlGLContext {
   /** An error of this side's, for a call no driver was handed. */
   private _error = 0;
   private _readBound = 0;
+  /** What the driver defines, by what it was asked. */
+  private readonly _defined = new Map<string, ReturnType<GlslEnvironment>>();
+  /** The shaders whose source this side did not read, and why. */
+  private readonly _refused = new Map<number, { log: string; told: boolean }>();
   /** What the page's draws read, held to its buffers. */
   private readonly _draws: DrawBounds;
   /** What a page makes and does not write, cleared. */
@@ -323,6 +338,44 @@ export class GpuContext implements HtmlGLContext {
       _options.version,
       this._vertexArray,
     );
+  }
+
+  /** What the driver has of the names a shader's source does not define, for
+   *  its kind and the version it is compiled as. */
+  private _defines(shader: number): GlslEnvironment {
+    const kind = this._call('getShaderParameter', shader, GL.SHADER_TYPE);
+    return (name, language) => {
+      const key = `${kind} ${language} ${name}`;
+      const known = this._defined.get(key);
+      if (known !== undefined) return known;
+      const says = (line: string): boolean =>
+        this._compiles(kind as number, language, `${line}\n#error\n#endif`);
+      const defined = says(`#ifndef ${name}`);
+      const version = name === '__VERSION__';
+      const value =
+        defined || version
+          ? ((version ? VERSIONS : [1]).find((n) =>
+              says(`#if ${name} != ${n}`),
+            ) ?? NaN)
+          : null;
+      const found = { defined, value };
+      // a page has as many names to ask of as it likes
+      if (this._defined.size > 1000) this._defined.clear();
+      this._defined.set(key, found);
+      return found;
+    };
+  }
+
+  private _compiles(kind: number, version: number, lines: string): boolean {
+    const gl = (name: string, ...a: unknown[]): unknown =>
+      this._call(name, ...a);
+    const shader = gl('createShader', kind);
+    const source = `${version === 300 ? '#version 300 es\n' : ''}${lines}\nvoid main(){}`;
+    gl('shaderSource', shader, desktopGlsl(source, this._core));
+    gl('compileShader', shader);
+    const done = !!gl('getShaderParameter', shader, GL.COMPILE_STATUS);
+    gl('deleteShader', shader);
+    return done;
   }
 
   private _call(name: string, ...args: unknown[]): unknown {
@@ -529,8 +582,30 @@ export class GpuContext implements HtmlGLContext {
       case 'createShader':
         this._names.set(a[0] as number, this._call(name, a[1]) as GLName);
         return undefined;
-      case 'shaderSource':
-        return this._call(name, a[0], desktopGlsl(a[1] as string, this._core));
+      case 'shaderSource': {
+        const shader = a[0] as number;
+        const source = `${a[1]}`;
+        const made = boundShader(source, this._defines(shader));
+        if ('source' in made) {
+          this._refused.delete(shader);
+          return this._call(name, shader, desktopGlsl(made.source, this._core));
+        }
+        // one this side does not read compiles nowhere, and says why
+        this._refused.set(shader, { log: made.log, told: false });
+        return this._call(name, shader, '#error');
+      }
+      case 'compileShader': {
+        const refused = this._refused.get(a[0] as number);
+        if (refused) refused.told = true;
+        return this._call(name, a[0]);
+      }
+      case 'deleteShader':
+        this._refused.delete(a[0] as number);
+        return this._call(name, a[0]);
+      case 'getShaderInfoLog': {
+        const refused = this._refused.get(a[0] as number);
+        return refused?.told ? refused.log : this._call(name, a[0]);
+      }
       case 'bindFramebuffer': {
         const bound = (a[1] as number) || this._fbo;
         if (a[0] !== GL.READ_FRAMEBUFFER) this._drawBound = bound;
