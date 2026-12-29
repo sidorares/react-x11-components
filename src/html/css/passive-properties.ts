@@ -1036,13 +1036,15 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
         'trim-all',
       ),
     ),
-    'text-size-adjust': inherited('auto', (v) => {
-      const w = v.trim().toLowerCase();
-      if (w === 'auto' || w === 'none') return w;
-      return /^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(w)
-        ? `${Number(w.slice(0, -1))}%`
-        : null;
-    }),
+    // `none` computes to 100%, and a calculation to its percentage
+    'text-size-adjust': {
+      ...inherited('auto', (v) => {
+        const w = v.trim().toLowerCase();
+        return w === 'auto' || w === 'none' ? w : percentWord(w);
+      }),
+      computed: (v: string) =>
+        v === 'none' ? '100%' : v.replace(/^calc\((.*)\)$/, '$1'),
+    },
     'text-underline-position': inherited('auto', (v) => {
       const words = wordsOf(v);
       if (

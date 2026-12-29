@@ -845,3 +845,38 @@ test('dynamic-range-limit computes a mix to its shares, a keyword where one has 
     'no-limit',
   ]);
 });
+
+test('text-size-adjust takes a calculation, computes none to 100%, and runs as a percentage', async () => {
+  // CSS Mobile Text Size Adjustment 1 (WPT's css-size-adjust)
+  const page = await scriptedPage(
+    `<div id="a"></div><script>
+    var a = document.getElementById('a'), out = [];
+    ['none', 'calc(10% + 5%)', '80%', '-5%', '3px'].forEach(function (v) {
+      a.style.textSizeAdjust = '';
+      a.style.textSizeAdjust = v;
+      out.push(a.style.textSizeAdjust + '|' + getComputedStyle(a).textSizeAdjust);
+    });
+    a.style.textSizeAdjust = '';
+    [['60%', '50%', 0.3], ['10%', '0%', 1.5], ['auto', '70%', 0.3]].forEach(function (c) {
+      var anim = a.animate({ textSizeAdjust: [c[0], c[1]] }, { duration: 1000, fill: 'both', easing: c[2] > 1 ? 'cubic-bezier(0, 1.5, 1, 1.5)' : 'linear' });
+      anim.pause();
+      anim.currentTime = c[2] > 1 ? 500 : 1000 * c[2];
+      out.push(getComputedStyle(a).textSizeAdjust);
+      anim.cancel();
+    });
+    console.log('out ' + JSON.stringify(out));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    'none|100%',
+    'calc(15%)|15%',
+    '80%|80%',
+    '|auto',
+    '|auto',
+    '57%',
+    '0%',
+    'auto',
+  ]);
+});

@@ -19,6 +19,7 @@ import {
   useState,
 } from 'react';
 import { Image as NtkImage } from 'react-x11/ntk';
+import type { PaintAnswer, PaintAsk } from '../painted.js';
 import { FrameSurface } from '../native-canvas.js';
 import type { Element } from 'domhandler';
 import type { ParserCustom } from '../dom.js';
@@ -172,6 +173,8 @@ export interface ScriptProps {
   mediaEvent?: MediaEventHandler;
   /** `<Html>`'s `canvasImage`: what a page's script drew on a canvas. */
   canvasImage?: (element: Element) => unknown | null;
+  /** `<Html>`'s `paint()` images (`DomHost.paintImage`). */
+  paintImage?: (ask: PaintAsk) => PaintAnswer;
   /** Whether that picture lets nothing behind it show. */
   canvasOpaque?: (element: Element) => boolean;
   canvasLayer?: (element: Element) => { readonly surface: unknown } | null;
@@ -460,6 +463,9 @@ export function useScripts(
     get crossOriginIsolation() {
       return latest.current.crossOriginIsolation;
     },
+    get measureMemory() {
+      return latest.current.measureMemory;
+    },
     get language() {
       return latest.current.language;
     },
@@ -685,6 +691,14 @@ export function useScripts(
     pictures.current.set(element, { version: pixels.version, image });
     return image;
   }, []);
+  const paintImage = useCallback(
+    (ask: PaintAsk): PaintAnswer =>
+      runner.current?.host.paintImage(ask) ?? {
+        from: ask.from,
+        image: undefined,
+      },
+    [],
+  );
   const canvasOpaque = useCallback(
     (element: Element) => runner.current?.host.canvasOpaque(element) ?? false,
     [],
@@ -1054,6 +1068,7 @@ export function useScripts(
     mediaEvent,
     canvasContent: latest.current.htmlInCanvas === true,
     canvasImage,
+    paintImage,
     canvasOpaque,
     canvasLayer,
     framed,

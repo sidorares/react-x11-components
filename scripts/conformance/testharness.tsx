@@ -159,6 +159,7 @@ import {
   DRIVER,
   HOST,
   HTTP_PORT,
+  CONSOLE_CALL,
   MARK,
   REPORTER,
   SHIFTED,
@@ -315,6 +316,10 @@ interface Current {
   results: Map<string, Subtest>;
   done: { status: string; message: string | null; tests: Subtest[] } | null;
   errors: string[];
+  /** What its console logged since the last call it told of, and the calls
+   *  not handed back yet (`CONSOLE_CALL`). */
+  logged?: string[];
+  calls?: object[];
   loaded: boolean;
   /** Its cookies, which `delete_all_cookies` empties. */
   cookies: CookieJar;
@@ -1181,6 +1186,8 @@ function Tab(props: {
       // and every page it shows are the tests' (docs/prd-cross-origin-
       // isolation.md, "The conformance runner may grant it as it is")
       crossOriginIsolation: 'concrete',
+      // the process is the test's alone
+      measureMemory: () => process.memoryUsage().rss,
       bounceTracking: page.bounces,
       // a browser keeps a screen on, which here is nobody's to keep
       wakeLock: async () => () => {},
@@ -1200,6 +1207,8 @@ function Tab(props: {
       // a screen that does not fold, until `set_device_posture` emulates one
       // through `display`
       devices: {
+        // a machine's, which a browser on one tells
+        deviceMemory: () => 8,
         ...page.fake.devices,
         watch: (listener) => {
           page.deviceWatchers.add(listener);
@@ -1352,6 +1361,20 @@ function Tab(props: {
           }
           return;
         }
+        if (text.startsWith(CONSOLE_CALL)) {
+          const [said] = page.logged ?? [];
+          if (said !== undefined) {
+            (page.calls ??= []).push({
+              type: 'console',
+              ...JSON.parse(text.slice(CONSOLE_CALL.length)),
+              text: said,
+            });
+          }
+          page.logged = [];
+          return;
+        }
+        // a call's own text comes just before it is told of
+        page.logged = [text];
         if (level === 'error' && page.errors.length < 8) {
           page.errors.push(text.slice(0, 300));
         }
@@ -1817,6 +1840,12 @@ async function driver(
       for (const listener of current.shownWatchers) listener();
     }
     return '{}';
+  }
+  if (what === 'console') {
+    await wait(0);
+    const entries = current?.calls ?? [];
+    if (current) current.calls = [];
+    return JSON.stringify({ entries });
   }
   if (what === 'idle-monitor') {
     if (!current) throw new Error('no document');

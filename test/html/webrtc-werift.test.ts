@@ -2254,3 +2254,43 @@ test('early media: what the answerer sends on an m-section the offer added is re
     assert.ok(logs.includes(line), `missing ${line}:\n${logs.join('\n')}`);
   }
 });
+
+for (const [codec, mode] of [
+  ['VP9', 'L3T3'],
+  ['VP8', 'L1T1'],
+]) {
+  test(`a call that comes to ${codec} shows its picture, and its sender names the layers ${codec} has`, async () => {
+    // WPT's webrtc-svc: every VP9 frame was sent as one that depends on
+    // another, and the far side waited for a key frame for good
+    const logs = await run(`
+      var canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 60;
+      var g = canvas.getContext('2d');
+      var timer = setInterval(function () { g.fillStyle = 'rgb(100,100,100)'; g.fillRect(0, 0, 60, 60); }, 30);
+      var a = new RTCPeerConnection(), b = new RTCPeerConnection();
+      a.onicecandidate = function (e) { b.addIceCandidate(e.candidate); };
+      b.onicecandidate = function (e) { a.addIceCandidate(e.candidate); };
+      var sender = a.addTransceiver(canvas.captureStream().getVideoTracks()[0], { sendEncodings: [{ scalabilityMode: 'L3T3' }] }).sender;
+      var v = document.createElement('video');
+      v.autoplay = true;
+      b.ontrack = function (e) {
+        e.transceiver.setCodecPreferences(RTCRtpReceiver.getCapabilities('video').codecs.filter(function (c) { return c.mimeType === 'video/${codec}'; }));
+        v.srcObject = new MediaStream([e.track]);
+      };
+      await a.setLocalDescription(); await b.setRemoteDescription(a.localDescription);
+      await b.setLocalDescription(); await a.setRemoteDescription(b.localDescription);
+      var meta = await new Promise(function (r) { v.requestVideoFrameCallback(function (now, m) { r(m); }); });
+      log('received', typeof meta.rtpTimestamp, meta.receiveTime > 0 && meta.receiveTime <= performance.now());
+      var c = document.createElement('canvas');
+      c.width = c.height = 60;
+      var x = c.getContext('2d');
+      x.drawImage(v, 0, 0);
+      var level = x.getImageData(40, 40, 1, 1).data[1];
+      log('shown', v.videoWidth, Math.abs(level - 100) <= 2, sender.getParameters().encodings[0].scalabilityMode);
+      clearInterval(timer); a.close(); b.close();
+      log('done');
+    `);
+    assert.ok(logs.includes(`shown|60|true|${mode}`), logs.join('\n'));
+    assert.ok(logs.includes('received|number|true'), logs.join('\n'));
+  });
+}

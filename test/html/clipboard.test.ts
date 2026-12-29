@@ -811,6 +811,41 @@ test('a clipboard that refuses is a page’s NotAllowedError', async () => {
   assert.equal(await shown.until('read'), 'NotAllowedError true');
 });
 
+test('a cut from a text area is a deleteByCut told before its widget makes it, and one a page cancels leaves the text', async () => {
+  // Input Events 2, 4.1 (WPT's input-events-cut-paste)
+  const clipboard = memoryClipboard();
+  const shown = await page(
+    `<textarea id=t>plain text</textarea><script>
+      const t = document.getElementById('t');
+      let keep = true, seen = [];
+      for (const type of ['cut', 'beforeinput', 'input']) t.addEventListener(type, (e) => {
+        seen.push(type + ' ' + e.inputType);
+        if (type === 'beforeinput' && keep) { keep = false; e.preventDefault(); }
+      });
+      document.addEventListener('keyup', () => { console.log('told', seen.join(), JSON.stringify(t.value)); seen = []; });
+      t.focus(); t.setSelectionRange(0, 6);
+    </script>`,
+    { clipboard },
+  );
+  await shown.settle();
+  await shown.chord('x');
+  assert.equal(
+    await shown.until('told'),
+    'cut undefined,beforeinput deleteByCut "plain text"',
+  );
+  shown.handle.evaluate?.(`console.log('again')`);
+  await shown.chord('x');
+  await shown.settle();
+  assert.ok(
+    shown.logs.some((l: string) =>
+      l.includes(
+        'cut undefined,beforeinput deleteByCut,input deleteByCut "text"',
+      ),
+    ),
+    shown.logs.join('\n'),
+  );
+});
+
 test('clipboardchange names what a write put there, to a document that has the focus, and the others hear the last as they take it', async () => {
   const shown = await page(
     `<iframe id="f"></iframe><script>

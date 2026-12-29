@@ -32,6 +32,7 @@ function context() {
         (...args: unknown[]): unknown => {
           const [a, b] = args as number[];
           if (name === 'getIntegerv') return kept.get(a) ?? 0;
+          if (name === 'getParameter') return [true, true, true, true];
           // one a driver turns down leaves what there was
           if (name === 'pixelStorei') {
             const fine = /5$/.test(a.toString(16))

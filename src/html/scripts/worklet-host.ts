@@ -2,10 +2,9 @@
 // context with the few names its kind of worklet has, into which
 // `addModule` fetches a module graph and runs it (HTML 8.1.5, Worklets 1).
 //
-// What a worklet is for is out of reach here: an audio worklet's processors
-// would run on a render thread that a silent Web Audio has none of
-// (`webaudio.ts`), and a paint worklet's painters for a `paint()` image the
-// cascade reads none of. What is here is what a page can see: the module
+// An audio worklet's processors run a quantum at a time as an offline render
+// reaches them (`webaudio.ts`), and a paint worklet's painters as a `paint()`
+// image is asked for (`paint-images.ts`). What is here is the module
 // graph fetched as the document's for the worklet's destination, held to its
 // policies, its insecure requests upgraded, its `Referer` the document's;
 // evaluated where nothing of the page's is, so what it registers is known;
@@ -28,6 +27,7 @@
 
 import type { VmContext, VmModule, VmScript } from './platform.js';
 import { nodeModule } from './platform.js';
+import { paintScope } from './paint-scope.js';
 import { FACADE, lockStacks } from './stacks.js';
 import { workletScope } from './worklet-scope.js';
 
@@ -89,9 +89,10 @@ function scopeSource(
       try { Object.defineProperty(target, 'name', { value, configurable: true }); } catch {}
       return target;
     };
-    (${workletScope.toString()})(${JSON.stringify(kind)}, ${
+    const scope = (${workletScope.toString()})(${JSON.stringify(kind)}, ${
       Number(sampleRate) || 0
     }, ${Number(quantum) || 128});
+    ${kind === 'paint' ? `(${paintScope.toString()})(scope);` : ''}
   })()`;
 }
 
@@ -411,6 +412,14 @@ export class PageWorklets {
     const scope = this._scope(id, 'audio', sampleRate);
     const said = this._hook(scope, '__process', [port, frame, given]);
     return typeof said === 'string' ? said : null;
+  }
+
+  /** A painter of a paint worklet's scope (`paint-scope.ts`'s `__paint`):
+   *  what it reads, or, handed that, what it drew; null for none. */
+  paint(id: number, name: string, given: string): string | null {
+    const scope = this._scopes.get(id);
+    const said = scope && this._hook(scope, '__paint', [name, given]);
+    return typeof said === 'string' && said ? said : null;
   }
 
   /** A message to a port of an audio worklet's scope: 0 its own, the rest

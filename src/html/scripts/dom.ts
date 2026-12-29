@@ -40,6 +40,7 @@ import type { installWebAudio } from './webaudio.js';
 import type { installMse } from './mse.js';
 import type { installEme } from './eme.js';
 import type { installMediaCapabilities } from './media-capabilities.js';
+import type { installBackgroundApis } from './background.js';
 import type { installNavigatorApis } from './navigator-apis.js';
 import type { installMachineApis } from './machine-apis.js';
 import type { installPeripheralApis } from './peripheral-apis.js';
@@ -47,6 +48,7 @@ import type { installSensors } from './sensors.js';
 import type { installPressure } from './pressure.js';
 import type { installCredentials } from './credentials.js';
 import type { installPayment } from './payment.js';
+import type { installPrivateTokens } from './private-tokens.js';
 import type { installSpeech } from './speech.js';
 import type { installWebNN } from './webnn.js';
 import type { webnnOperations } from './webnn-ops.js';
@@ -73,6 +75,7 @@ import type { installResourceTiming } from './resource-timing.js';
 import type { installWebGPU } from './webgpu.js';
 import type { installIdbKeys } from './idb-codec.js';
 import type { installCsp } from './csp-page.js';
+import type { installPaintImages } from './paint-images.js';
 import type { installWorklets } from './worklets.js';
 import type { installTrustedTypes } from './trusted-types.js';
 import type { installSanitizer } from './sanitizer.js';
@@ -136,6 +139,7 @@ export function installDom(
   storageManagerApi: typeof installStorageManager,
   pathDataApi: typeof installPathData,
   workletsApi: typeof installWorklets,
+  paintImagesApi: typeof installPaintImages,
   trustedTypesApi: typeof installTrustedTypes,
   sanitizerApi: typeof installSanitizer,
   resourceTimingApi: typeof installResourceTiming,
@@ -153,6 +157,8 @@ export function installDom(
   credentialsApi: typeof installCredentials,
   paymentApi: typeof installPayment,
   speechApi: typeof installSpeech,
+  backgroundApi: typeof installBackgroundApis,
+  privateTokensApi: typeof installPrivateTokens,
   webnnApi: typeof installWebNN,
   webnnOps: typeof webnnOperations,
   namedAccess: boolean,
@@ -1632,6 +1638,26 @@ export function installDom(
     },
     offsetIn: (target, x, y) => pointIn('offset', target, x, y),
     layerIn: (target, x, y) => pointIn('layer', target, x, y),
+    targetRanges: {
+      live: (given: Any) => {
+        const range = new Range();
+        range.setStart(given.startContainer, given.startOffset);
+        range.setEnd(given.endContainer, given.endOffset);
+        return range;
+      },
+      still: (range: Any) => new StaticRange(range),
+      seen: (range: Any, at: Any) => {
+        const root = range.startContainer.getRootNode();
+        if (!(root instanceof ShadowRoot)) return true;
+        let node = at instanceof Node ? at : null;
+        while (node) {
+          const own: Any = node.getRootNode();
+          if (own === root) return true;
+          node = own instanceof ShadowRoot ? own.host : null;
+        }
+        return false;
+      },
+    },
   });
   const {
     UIEvent,
@@ -5849,11 +5875,16 @@ export function installDom(
    *  anything else a value as written. Whether it is registered, and by
    *  which syntax, is the document's (`registeredMatch`): an `@property`
    *  rule registers one as much as `CSS.registerProperty` does. */
-  const reifyCustom = (el: Any, name: string, text: string): Any[] => {
-    const json =
+  const reifyCustom = (el: Any, name: string, text: string): Any[] =>
+    reifyMatched(
       el instanceof Element
         ? str(call('registeredMatch', el._id, name, text))
-        : '';
+        : '',
+      text,
+    );
+  /** What a value matched of a syntax, reified; none is a token
+   *  sequence. */
+  const reifyMatched = (json: string, text: string): Any[] => {
     if (!json) return [unparsedOf(text)];
     const [type, items] = JSON.parse(json) as [string, string[]];
     return items.map((item) => {
@@ -9013,6 +9044,60 @@ export function installDom(
       return url;
     }
   };
+  /** Element Timing 1, "report image element timing" and "report text":
+   *  what the frame painted for the first time of the elements that ask to
+   *  be timed. Kept for an observer's `buffered` alone, as a largest
+   *  contentful paint is, 150 of them at most. */
+  const elementEntries: Any[] = [];
+  /** How many entries of each type found their buffer full: what an
+   *  observer is told of with its first entries (Performance Timeline 2,
+   *  5.3, `droppedEntriesCount`). */
+  const droppedEntries: Record<string, number> = Object.create(null);
+  const keepEntry = (buffer: Any[], most: number, entry: Any): void => {
+    if (buffer.length < most) buffer.push(entry);
+    else {
+      const type = entry.entryType;
+      droppedEntries[type] = (droppedEntries[type] ?? 0) + 1;
+    }
+  };
+  const noteElements = (elements: Any[], paintTime: number): void => {
+    for (const [id, url, loadTime, x, y, w, h, nw, nh] of elements) {
+      const el = wrap(id);
+      const entry = resourceTiming.internals.elementTiming({
+        name: url ? 'image-paint' : 'text-paint',
+        renderTime: paintTime,
+        loadTime: Math.min(loadTime, paintTime),
+        intersectionRect: DOMRectReadOnly.fromRect({
+          x,
+          y,
+          width: w,
+          height: h,
+        }),
+        identifier: String(el?.getAttribute?.('elementtiming') ?? ''),
+        naturalWidth: Math.round(nw),
+        naturalHeight: Math.round(nh),
+        id: String(el?.getAttribute?.('id') ?? ''),
+        // an inline image's is cut short (4.2, its first 100 characters)
+        url: url.startsWith('data:')
+          ? url.slice(0, 100)
+          : url
+            ? lcpUrl(url)
+            : '',
+        element: () =>
+          el && el.isConnected && documentFullyActive(el.ownerDocument)
+            ? el
+            : null,
+      });
+      keepEntry(elementEntries, 150, entry);
+      queueEntry(entry);
+    }
+  };
+  /** Long Tasks 1: the tasks of this page's documents that took 50 ms or
+   *  more, as the host found them (`ScriptRunner`), 200 kept. */
+  const longTasks: Any[] = [];
+  /** Layout Instability 1's entries since a page first observed them, 150
+   *  kept: before that nothing looks for one. */
+  const layoutShifts: Any[] = [];
   const noteLargestPaint = (paintTime: number): void => {
     let taken: unknown;
     try {
@@ -9021,12 +9106,13 @@ export function installDom(
       return;
     }
     if (typeof taken !== 'string') return;
-    const [id, size, url, loadTime] = JSON.parse(taken) as [
-      number,
-      number,
-      string,
-      number,
+    const [largest, elements] = JSON.parse(taken) as [
+      [number, number, string, number] | null,
+      Any[] | null,
     ];
+    if (elements) noteElements(elements, paintTime);
+    if (!largest) return;
+    const [id, size, url, loadTime] = largest;
     const el = wrap(id);
     const entry = resourceTiming.internals.largestPaint({
       paintTime,
@@ -32821,6 +32907,8 @@ export function installDom(
       return this._total;
     }
   }
+  idlAttributes(VideoPlaybackQuality);
+  Object.defineProperty(VideoPlaybackQuality, 'length', { value: 0 });
   class HTMLVideoElement extends HTMLMediaElement {
     /** What it has shown: a stream's, the frames its video source handed
      *  out since it was loaded; any other's, none counted here. */
@@ -32871,6 +32959,10 @@ export function installDom(
       if (!requests.callbacks.size) videosWaiting.delete(this);
     }
   }
+  idlOperations(HTMLVideoElement, {
+    requestVideoFrameCallback: 1,
+    cancelVideoFrameCallback: 1,
+  });
   /**
    * WICG's video-rvfc. A `<video>`'s frame callbacks run in the rendering
    * update that finds a frame presented since they last ran, in the task
@@ -32977,7 +33069,14 @@ export function installDom(
         height: ask.height,
         mediaTime: mediaTime(ask),
         presentedFrames: presented,
-      };
+      } as Any;
+      const came = ask.sized ? call('mdReceived', ask.sized) : null;
+      if (typeof came === 'string') {
+        const [rtp, at] = came.split(',');
+        // off the network's clock, which counts from the epoch
+        metadata.receiveTime = Number(at) - timeOrigin;
+        metadata.rtpTimestamp = Number(rtp);
+      }
       for (const [id, fn] of taken) {
         due.push(() => {
           if (!taken.delete(id)) return;
@@ -40325,7 +40424,15 @@ export function installDom(
     (attr) =>
       computed(decimal(0), (el) => meterNumber(el, which))(attr);
   const REFLECTED: [Any, Record<string, Reflection>][] = [
-    [Element, { id: TEXT, className: named('class', TEXT), slot: TEXT }],
+    [
+      Element,
+      {
+        id: TEXT,
+        className: named('class', TEXT),
+        slot: TEXT,
+        elementTiming: TEXT,
+      },
+    ],
     [
       HTMLElement,
       {
@@ -48155,6 +48262,13 @@ export function installDom(
         reject(e);
         return;
       }
+      if (probe._token) {
+        const refused = TOKENS.refusal(probe._token);
+        if (refused) {
+          reject(refused);
+          return;
+        }
+      }
       const id = ++fetchSeq;
       const request = requestIn(input);
       // as the `Request` parsed it, in UTF-8 whatever the document's
@@ -48424,7 +48538,23 @@ export function installDom(
     'duplex',
     'priority',
     'window',
+    'privateToken',
   ];
+  /** `private-tokens.ts`: none is ever kept. */
+  const TOKENS = privateTokensApi({
+    DOMException,
+    URL,
+    active: (doc: Any) => documentFullyActive(doc),
+    isDocument: (value: Any) => value instanceof Document,
+  });
+  for (const name of Object.keys(TOKENS.operations)) {
+    Object.defineProperty(Document.prototype, name, {
+      value: TOKENS.operations[name],
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
   /** A method as Fetch normalizes it (2.2.1): a token, not one of the
    *  forbidden three, and the six standard names in upper case, whatever
    *  case they were given in. Any other keeps its case. */
@@ -48473,6 +48603,8 @@ export function installDom(
     _priority = 'auto';
     _isReloadNavigation = false;
     _isHistoryNavigation = false;
+    /** Its private token operation, or '' where it has none. */
+    _token = '';
     /** The body's source and its stream (the Body mixin, above). */
     _raw: Uint8Array | null = null;
     _text: string | null = null;
@@ -48533,6 +48665,10 @@ export function installDom(
         this._priority = from._priority;
         this._isReloadNavigation = from._isReloadNavigation;
         this._isHistoryNavigation = from._isHistoryNavigation;
+        this._token = from._token;
+      }
+      if (given.privateToken !== undefined) {
+        this._token = TOKENS.convert(given.privateToken, on);
       }
       if (given.window !== undefined && given.window !== null) {
         throw new TypeError(`${on}: 'window' must be null.`);
@@ -49229,6 +49365,7 @@ export function installDom(
       this._text = '';
       this._raw = new Uint8Array(0);
       this._sent = false;
+      this._token = null;
       xhrsUnderWay.delete(this);
       this._uploadHeard = false;
       this._uploadDone = true;
@@ -49240,6 +49377,19 @@ export function installDom(
       // a second `open()` changes no state, and says nothing (XHR 3.6.1,
       // step 15)
       if (this._readyState !== 1) this._state(1);
+    }
+    /** What a private token has the request do (Private State Token API). */
+    _token: Any = null;
+    setPrivateToken(token: Any): void {
+      const on = "Failed to execute 'setPrivateToken' on 'XMLHttpRequest'";
+      TOKENS.convert(token, on);
+      if (this._readyState !== 1 || this._sent) {
+        throw new DOMException(
+          `${on}: The object's state must be OPENED.`,
+          'InvalidStateError',
+        );
+      }
+      this._token = token;
     }
     setRequestHeader(rawName: Any, rawValue: Any): void {
       // both are `ByteString`s, converted once and before any step (Web
@@ -49373,6 +49523,7 @@ export function installDom(
         signal: controller.signal,
         credentials: this.withCredentials ? 'include' : 'same-origin',
         [INITIATOR]: 'xmlhttprequest',
+        ...(this._token && { privateToken: this._token }),
         ...(userinfo && { [URL_CREDENTIALS]: userinfo }),
         // an upload that is listened to as `send()` begins makes another
         // origin's server say first that it takes the request (XHR 3.6.6,
@@ -49937,6 +50088,7 @@ export function installDom(
     setRequestHeader: 2,
     getResponseHeader: 1,
     overrideMimeType: 1,
+    setPrivateToken: 1,
   });
   idlAttributes(XMLHttpRequest);
   idlAttributes(XMLHttpRequestEventTarget);
@@ -50840,9 +50992,12 @@ export function installDom(
   };
   class PerformanceObserver {
     static readonly supportedEntryTypes = [
+      'element',
       'event',
       'first-input',
       'largest-contentful-paint',
+      'layout-shift',
+      'longtask',
       'mark',
       'measure',
       'navigation',
@@ -50859,6 +51014,8 @@ export function installDom(
      *  Timing 1, 3.3: 104 unless it said, and never under 16). */
     _threshold = 104;
     _queue: Any[] = [];
+    /** Whether its callback is still to be told of dropped entries. */
+    _owesDropped = true;
     constructor(fn: Any) {
       if (typeof fn !== 'function') {
         throw new TypeError(
@@ -50911,7 +51068,10 @@ export function installDom(
         // none it knows: told nothing, and registered for nothing
         if (!types.length) return;
         if (types.includes('event')) countsRead();
+        if (types.includes('element')) call('timeElements');
+        if (types.includes('layout-shift')) call('watchShifts');
         this._mode = mode;
+        this._owesDropped = true;
         this._types = new Set(types);
         observers.add(this);
         return;
@@ -50919,8 +51079,11 @@ export function installDom(
       const type = str(one);
       if (!supported.includes(type)) return;
       this._mode = mode;
+      this._owesDropped = true;
       this._types.add(type);
       if (type === 'event') countsRead();
+      if (type === 'element') call('timeElements');
+      if (type === 'layout-shift') call('watchShifts');
       if (type === 'event' && options.durationThreshold !== undefined) {
         this._threshold = Math.max(16, Number(options.durationThreshold) || 0);
       }
@@ -50938,6 +51101,9 @@ export function installDom(
           ...entries,
           ...eventBuffer,
           ...lcpEntries,
+          ...elementEntries,
+          ...longTasks,
+          ...layoutShifts,
           ...resourceTiming.internals.buffer(),
         ];
         let any = false;
@@ -50966,8 +51132,20 @@ export function installDom(
     _deliver(): void {
       const list = this.takeRecords();
       if (!list.length) return;
+      const options: Any = {};
+      if (this._owesDropped) {
+        this._owesDropped = false;
+        let count = 0;
+        for (const type of this._types) {
+          count +=
+            type === 'resource'
+              ? resourceTiming.internals.dropped()
+              : (droppedEntries[type] ?? 0);
+        }
+        options.droppedEntriesCount = count;
+      }
       try {
-        this._fn.call(this, entryList(list), this);
+        this._fn.call(this, entryList(list), this, options);
       } catch (e) {
         report(e);
       }
@@ -51258,9 +51436,7 @@ export function installDom(
     }
     if (one.duration < 16) return;
     const entry = make('event');
-    if (one.duration >= 104 && eventBuffer.length < 150) {
-      eventBuffer.push(entry);
-    }
+    if (one.duration >= 104) keepEntry(eventBuffer, 150, entry);
     queueEntry(entry);
   };
 
@@ -51587,12 +51763,16 @@ export function installDom(
     get offsetTop(): number {
       return 0;
     }
-    // a frame's document scrolls nothing here
     get pageLeft(): number {
-      return this._of?.frame ? 0 : viewport().scrollX;
+      return pageScrollX(this._scrolled());
     }
     get pageTop(): number {
-      return this._of?.frame ? 0 : viewport().scrollY;
+      return pageScrollY(this._scrolled());
+    }
+    /** Where the document it is of is scrolled to, a frame's its own. */
+    _scrolled(): Any {
+      const doc = this._of?.frame ? this._of.doc() : document;
+      return doc === document ? viewport() : frameViewport(doc);
     }
     override addEventListener(type: string, fn: Any, options?: Any): void {
       super.addEventListener(type, fn, options);
@@ -54216,6 +54396,11 @@ export function installDom(
     'PerformanceEventTiming',
     'EventCounts',
     'LargestContentfulPaint',
+    'PerformanceElementTiming',
+    'PerformanceLongTaskTiming',
+    'TaskAttributionTiming',
+    'LayoutShift',
+    'LayoutShiftAttribution',
     // Navigation Timing 2's entry and its legacy timing
     // (`[Exposed=Window]`)
     'PerformanceTiming',
@@ -55067,6 +55252,8 @@ export function installDom(
       noteMessageOrigin(ev, origin, ''),
     requestFrom,
     responseFrom,
+    background: backgroundApi,
+    Request,
     NOTE: () => NOTE,
     get AbortController() {
       return AbortController;
@@ -56408,6 +56595,21 @@ export function installDom(
     }
   }
   handlers(IDBRequest, ['success', 'error']);
+  handlers(VisualViewport, ['resize', 'scroll', 'scrollend']);
+  {
+    // its viewport is looked at from here on, as for a listener
+    const on = Object.getOwnPropertyDescriptor(
+      VisualViewport.prototype,
+      'onresize',
+    )!;
+    const set = on.set!;
+    on.set = function (this: Any, fn: Any): void {
+      reflectApply(set, this, [fn]);
+      if (this._of) watchViewport(this._of);
+    };
+    Object.defineProperty(on.set, 'name', { value: 'set onresize' });
+    Object.defineProperty(VisualViewport.prototype, 'onresize', on);
+  }
   class IDBOpenDBRequest extends IDBRequest {}
   handlers(IDBOpenDBRequest, ['blocked', 'upgradeneeded']);
 
@@ -59000,47 +59202,90 @@ export function installDom(
       }
       bridge('log', level, text);
     };
+  /** The Console Standard's formatter (2.2): a first argument's `%s`, `%d`,
+   *  `%i` and `%f` take the next argument as what they name, a symbol none
+   *  of the numbers is, `%o` and `%O` show it, and `%c` is a style, which a
+   *  line of text has none of. What no specifier takes follows. */
+  const formatted = (args: Any[]): Any[] => {
+    if (args.length < 2 || typeof args[0] !== 'string') return args;
+    let at = 1;
+    const text = args[0].replace(/%[sdifoOc]/g, (spec: string) => {
+      if (at >= args.length) return spec;
+      const arg = args[at];
+      at += 1;
+      if (spec === '%s') return show(arg);
+      if (spec === '%c') return '';
+      if (spec === '%o' || spec === '%O') return show(arg, 1);
+      if (typeof arg === 'symbol') return 'NaN';
+      return `${spec === '%f' ? parseFloat(arg) : parseInt(arg, 10)}`;
+    });
+    return [text, ...args.slice(at)];
+  };
+  const formatTo =
+    (level: string) =>
+    (...args: Any[]): void => {
+      let out: Any[];
+      try {
+        out = formatted(args);
+      } catch {
+        out = args;
+      }
+      logTo(level)(...out);
+    };
   const counts = new Map<string, number>();
   const times = new Map<string, number>();
+  /** How long a timer has run, or that there is none (Console 1.4). */
+  const timed = (label: string, data: Any[] = []): void => {
+    const from = times.get(label);
+    if (from === undefined) {
+      logTo('warn')(`Timer '${label}' does not exist`);
+    } else logTo('log')(`${label}: ${now() - from} ms`, ...data);
+  };
   const console = {
-    log: logTo('log'),
-    info: logTo('info'),
-    debug: logTo('debug'),
-    warn: logTo('warn'),
-    error: logTo('error'),
-    trace: logTo('debug'),
+    log: formatTo('log'),
+    info: formatTo('info'),
+    debug: formatTo('debug'),
+    warn: formatTo('warn'),
+    error: formatTo('error'),
+    trace: formatTo('debug'),
     dir: logTo('log'),
-    dirxml: logTo('log'),
+    dirxml: formatTo('log'),
     table: logTo('log'),
-    group: logTo('log'),
-    groupCollapsed: logTo('log'),
+    group: formatTo('log'),
+    groupCollapsed: formatTo('log'),
     groupEnd: () => {},
-    assert: (ok: Any, ...args: Any[]) => {
-      if (!ok) logTo('error')('Assertion failed:', ...args);
+    // each of a length of 0, as every argument of them is optional
+    assert: (...[ok, ...args]: Any[]) => {
+      if (ok) return;
+      if (typeof args[0] === 'string') {
+        args[0] = `Assertion failed: ${args[0]}`;
+      } else args.unshift('Assertion failed');
+      formatTo('error')(...args);
     },
-    count: (given?: Any) => {
+    count: (...[given]: Any[]) => {
       const label = labelOf(given);
       const n = (counts.get(label) ?? 0) + 1;
       counts.set(label, n);
       logTo('log')(`${label}: ${n}`);
     },
-    countReset: (given?: Any) => {
-      counts.delete(labelOf(given));
-    },
-    time: (given?: Any) => {
-      times.set(labelOf(given), now());
-    },
-    timeEnd: (given?: Any) => {
+    countReset: (...[given]: Any[]) => {
       const label = labelOf(given);
-      const from = times.get(label);
+      if (!counts.delete(label)) {
+        logTo('warn')(`Count for '${label}' does not exist`);
+      }
+    },
+    time: (...[given]: Any[]) => {
+      const label = labelOf(given);
+      if (times.has(label)) {
+        logTo('warn')(`Timer '${label}' already exists`);
+      } else times.set(label, now());
+    },
+    timeEnd: (...[given]: Any[]) => {
+      const label = labelOf(given);
+      timed(label);
       times.delete(label);
-      if (from !== undefined) logTo('log')(`${label}: ${now() - from} ms`);
     },
-    timeLog: (given?: Any) => {
-      const label = labelOf(given);
-      const from = times.get(label);
-      if (from !== undefined) logTo('log')(`${label}: ${now() - from} ms`);
-    },
+    timeLog: (...[given, ...data]: Any[]) => timed(labelOf(given), data),
   };
 
   /** What only the steps below make: a page's `new` is refused (DOM 3.1). */
@@ -71904,6 +72149,20 @@ export function installDom(
       const wrote = writeSelected(at);
       if (type === 'copy' && wrote) return false;
     }
+    // a field's cut is its widget's, which its undo takes back, told first
+    // and named in the `input` that says so (Input Events 2, 4.1)
+    const field = type === 'cut' ? editableField(at) : null;
+    if (field && field.selectionStart !== field.selectionEnd) {
+      const told = new InputEvent('beforeinput', {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        view: viewOf(field),
+        inputType: 'deleteByCut',
+      });
+      if (!dispatch(field, trusted(told))) return false;
+      fieldTyping = { inputType: 'deleteByCut', data: null };
+    }
     return true;
   };
 
@@ -75007,6 +75266,53 @@ export function installDom(
       configurable: true,
     });
   }
+  /** What a measurement came to, by its number (`measureMemory`). */
+  let memoryMeasured: (id: number, bytes: number) => void = () => {};
+  // where the host measures memory for a page it isolates, and nowhere
+  // else, so a page that looks for the method finds it only where it works
+  if (call('measureMemory') === true && call('crossOriginIsolated') === true) {
+    const asked = new Map<number, [(v: Any) => void, (e: Any) => void]>();
+    let asks = 0;
+    memoryMeasured = (id, bytes) => {
+      const [resolve, reject] = asked.get(id)!;
+      asked.delete(id);
+      if (bytes < 0) {
+        reject(
+          new DOMException('The memory was not measured.', 'NotSupportedError'),
+        );
+        return;
+      }
+      // one sum that says nothing of whose it is, and the empty entry each
+      // result has, that no page can go by how many there are
+      const part = (n: number): Any => ({
+        bytes: n,
+        attribution: [],
+        types: [],
+      });
+      resolve({ bytes, breakdown: [part(bytes), part(0)] });
+    };
+    const measure = {
+      measureUserAgentSpecificMemory(this: Any): Promise<Any> {
+        if (!(this instanceof PerformanceClass)) {
+          return Promise.reject(new TypeError('Illegal invocation'));
+        }
+        return new Promise((resolve, reject) => {
+          asked.set(++asks, [resolve, reject]);
+          call('measureMemory', asks);
+        });
+      },
+    };
+    Object.defineProperty(
+      PerformanceClass.prototype,
+      'measureUserAgentSpecificMemory',
+      {
+        value: measure.measureUserAgentSpecificMemory,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      },
+    );
+  }
   define('performance', resourceTiming.internals.makePerformance());
   const screenObject = {
     get width() {
@@ -77749,6 +78055,7 @@ export function installDom(
   // worklet's modules are fetched and run by the host, in a global scope of
   // their own (`worklet-host.ts`). A window's: a worker has none.
   let worklets: Any = null;
+  let paintImages: ReturnType<typeof installPaintImages> | null = null;
   if (!inWorker) {
     worklets = workletsApi({
       host: call,
@@ -77777,6 +78084,48 @@ export function installDom(
     define('Worklet', worklets.interfaces.Worklet);
     define('AudioWorklet', worklets.interfaces.AudioWorklet);
     let paint: Any = null;
+    paintImages = paintImagesApi({
+      host: call,
+      scopeOf: (name) => (paint ? worklets.scopeOf(paint, name) : 0),
+      values: (el: Any, pseudo, name) => {
+        if (!pseudo) return el.computedStyleMap().getAll(name);
+        const text = getComputedStyle(el, pseudo).getPropertyValue(name);
+        if (name.startsWith('--')) {
+          return text ? reifyCustom(el, name, text.trim()) : [];
+        }
+        return reifyComputedOf(name, text);
+      },
+      argument: (text, syntax) => {
+        const json = str(call('syntaxMatch', syntax, text));
+        return json || syntax.trim() === '*' ? reifyMatched(json, text) : null;
+      },
+      canvas: (width, height, alpha) => {
+        const canvas = new OffscreenCanvas(width, height);
+        const state = canvasState(canvas);
+        // drawn in this realm, whose pixels are what is handed over
+        state.captured = true;
+        const context = contextFor(canvas, '2d', { alpha });
+        return {
+          context,
+          pixels: () =>
+            base64OfBytes(
+              new Uint8Array(
+                state.data.buffer,
+                state.data.byteOffset,
+                state.data.length,
+              ),
+            ),
+        };
+      },
+      Path2D: G.Path2D,
+      Matrix: G.DOMMatrix,
+      image: (url, loaded) => {
+        const image = document.createElement('img');
+        image.onload = loaded;
+        image.src = url;
+        return image;
+      },
+    });
     Object.defineProperty(cssNamespace, 'paintWorklet', {
       get: () => (paint ??= worklets.make('paint')),
       configurable: true,
@@ -78369,6 +78718,13 @@ export function installDom(
           return reflectApply(page[name], page, args);
         });
       }
+      // a top-level document's alone (Capture Handle, 4.1)
+      own('setCaptureHandleConfig', function () {
+        throw new DOMException(
+          "Failed to execute 'setCaptureHandleConfig' on 'MediaDevices': Can only be called from the top-level document.",
+          'InvalidStateError',
+        );
+      });
       own('enumerateDevices', function (this: Any) {
         if (!active()) return new Promise(() => {});
         return reflectApply(page.enumerateDevices, page, []);
@@ -81881,6 +82237,40 @@ export function installDom(
   // the viewport scrolled: `scroll` at the document, which bubbles to the
   // window (CSSOM View 13.1, run the scroll steps) — what CodeMirror
   // measures its lines again on once it has come into view
+  entry('__longTask', () => {
+    const entry = resourceTiming.internals.longTask(input());
+    keepEntry(longTasks, 200, entry);
+    queueEntry(entry);
+  });
+  entry('__layoutShift', () => {
+    const { value, input: pressed, sources } = input();
+    const at = now();
+    const rect = ([x, y, width, height]: number[]): Any =>
+      DOMRectReadOnly.fromRect({ x, y, width, height });
+    const entry = resourceTiming.internals.layoutShift({
+      startTime: at,
+      value,
+      hadRecentInput: pressed > 0 && at - pressed < 500,
+      lastInputTime: pressed,
+      sources: sources.map(([id, from, to]: Any[]) => {
+        const node = id ? wrap(id) : null;
+        return {
+          node: () =>
+            node?.isConnected && documentFullyActive(node.ownerDocument)
+              ? node
+              : null,
+          previousRect: rect(from),
+          currentRect: rect(to),
+        };
+      }),
+    });
+    keepEntry(layoutShifts, 150, entry);
+    queueEntry(entry);
+  });
+  entry('__memory', () => {
+    const [id, bytes] = input();
+    memoryMeasured(id, bytes);
+  });
   entry('__scrolled', () => {
     nudgeFrames();
     // in the frame that is coming, where one is, between its resize steps
@@ -82686,6 +83076,21 @@ export function installDom(
   entry('__workletAdded', () => {
     const [ask, status, names] = input();
     worklets?.added(Number(ask), str(status), str(names));
+    return null;
+  });
+  // a `paint()` image `<Html>` asks for (`paint-images.ts`)
+  entry('__paintImage', () => {
+    const [id, pseudo, name, args, width, height, scale, from] = input();
+    paintImages?.paint(
+      wrap(id),
+      str(pseudo),
+      str(name),
+      JSON.parse(str(args)),
+      Number(width),
+      Number(height),
+      Number(scale),
+      str(from),
+    );
     return null;
   });
   // what a worklet's scope posted to its ports, what it has registered, and

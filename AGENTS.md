@@ -2578,6 +2578,13 @@ the document's says so there**, and the rendering update's focus fixup asks
 the same of what holds the focus (`_focusableArea`, `_hasBox`), or it blurs
 a frame later what `focus()` took.
 
+**What a form's state answers goes to a mounted view, never to a stand-in**
+(`MOUNTED_OPS`). A frame no window draws, one of no size among them, is read
+through a view with no widgets and no form state (`_viewless`), and a script's
+`click()`, `value`, `reset()` and `submit()` there did nothing: Acid3's test 43.
+So they go to the page's view, whose form state is by element, as a focus
+does. **An op answered by `interactive` in `index.ts` joins `MOUNTED_OPS`.**
+
 **A focus told is owed until something takes it** (`Forms.focusedOwed`,
 `settleFocus`). A control has no widget until a render after it is laid out,
 and a script's `focus()` is told at once, as HTML has it (`told`), so the
@@ -3198,7 +3205,8 @@ under size containment the legend counts for nothing and there is no such
 least, as Chromium has it (WPT's contain-size-fieldset-002 and -003).
 
 **An empty editing host is a line tall** (`emptyHostLine`, in a block's
-flow layout): its strut's height, where nothing in its flow gives it any, as
+flow layout): its strut's height, where nothing in its flow gives it any, an
+inline box with nothing in it among them (`emptyInline`), as
 Blink's `HasLineIfEmpty` gives one a line for its caret. Size containment
 keeps it as it was. Where it holds no text the page's caret stands at its
 content box's start, and at its right edge inside it (`_caretPlace`), not
@@ -6715,6 +6723,23 @@ ends it** (`LCP_ENDS`, in `DomHost.dispatch`), and a script's scroll does
 not. And **its entries are no timeline's** (`lcpEntries`): an observer's
 `buffered` reads them, and `getEntries()` does not.
 
+**A long task, a timed element and a layout shift are each found where
+something is looked at already, and a page that observes none pays nothing
+for them.** A task's length is what the engine works out as its entry ends
+(`EngineOptions.left`), and only one of 50 ms or more is told, to every
+document of its page by whose it was to it (`ScriptRunner._longTask`). An
+element with an `elementtiming` attribute is found by Largest Contentful
+Paint's walk (`_elementsTake`), which goes on past the user's first press only
+for a page that has shown such an element or observes them. A layout shift is
+the difference of two pictures of the boxes, each taken after a paint
+(`layout-shift.ts`, `shiftPainted`), and none is taken until a page observes
+`layout-shift`: so `buffered` answers from the first observer on, and never
+from before it, where a browser has them from the start.
+A box moved only where its starting point is elsewhere both in the viewport
+and in its layout, which is what leaves a scroll and a transform out: anything
+new that moves a box after its layout is taken off in `shownBoxes`' `dx` and
+`dy`, or a page is told of a shift for it.
+
 **A user's event is timed where it is dispatched, and ended by the next
 rendering update** (`timedDispatch`, `finishEventTimings` in `dom.ts`,
 Event Timing 1). `dispatch` hands a trusted event of a kind it times
@@ -8728,6 +8753,13 @@ closes a way out a DOM binding opens by accident:
   would**, and anything that writes a buffer of indices calls `written`.
   `gl-draws.test.ts` runs any calls a page may make over a driver that works
   out for itself how far each draw goes (`DRAW_SEEDS`, `DRAW_FROM`).
+  **And no memory a page
+  never wrote reaches it**: a buffer of a size alone is given zeros, and a
+  texture or a renderbuffer made with nothing in it is cleared as it is made
+  (`gl-zeros.ts`), on the GPU where a framebuffer draws to its format and by an
+  upload where none does. So **anything new that makes storage goes through
+  `_stored`**, and a format `texStorage` is to make is in `gl-zeros.ts`'s
+  tables, or it is refused.
   **A call with
   WebGL 2's `srcOffset` and `srcLength` crosses as the range they name**
   (`windowed` in `scripts/webgl.ts`), the host taking WebGL 1's form:
@@ -10192,6 +10224,15 @@ become corrupted" wherever async hooks are on, whichever watchdog stops it,
 as it did with a watchdog an entry: that is the next thing to put right
 here. Bun takes the same path, where a watchdog costs nothing.
 
+**A one-off sync is told while the application runs, and only there**
+(`_askSync` in `sw-registry.ts`): its registration's `sync` event at once, and
+twice more where what it waited on failed. `background.ts` has the interfaces
+of it and of the two that are refused, a periodic sync and a background fetch,
+each once its arguments are checked. **Anything new a registration has that a
+browser refuses a site its user has not installed ends in that refusal**, a
+`NotAllowedError` after every `TypeError`, since a page that finds the
+attribute takes the path that has to end.
+
 **`caches` is a store and one function over it** (`../cache-storage.ts`,
 `caches.ts`). What a query matches, `Vary` and a batch's all-or-none are
 `askCaches`, whichever realm or thread asked, so a store only files entries by a
@@ -11493,7 +11534,7 @@ not before. Three things are load-bearing:
   once the document changes, the frame's size moves or the frame's view
   mounts (`dropViewless`). So **anything new that reads a frame's document
   asks `_drawing`**, never `drawn.get` alone, or it reads such a frame as
-  unrendered. But not what moves the focus or asks who has it (`FOCUS_OPS`):
+  unrendered. But not what moves the focus or asks who has it (`MOUNTED_OPS`):
   such a view has no widget and no stop and tells the page nothing, so the
   page's view holds the focus until the frame's mounts. And **anything new a frame's view is handed that changes what
   it lays out is handed in `viewlessOf` too**, or the two come apart:
@@ -13718,7 +13759,8 @@ boxes (2.2): the first in tree order wholly in the scrollport less its
 `scroll-padding`, looked in where it is partly there, a scroll container
 nested in it as much as any box, passing over `overflow-anchor: none`, fixed
 and sticky boxes, an absolute box placed against something outside the
-scroller, and a box that takes no room, its overflow and all (`_anchorIn`,
+scroller, one an anchor places, which a scroll moves with its anchor, and a
+box that takes no room, its overflow and all (`_anchorIn`,
 as Blink's "occupies space"). An empty block's edge moves with everything above it, so kept,
 it anchored the very margin an `overflow-anchor: none` box was taken out to
 leave alone. Only the block axis is anchored, and not at its start; in a
@@ -13992,6 +14034,25 @@ again once the tree has moved, for a drawing nothing could have reached: one
 that is yet to be read, or that gave up what it noted and changed again. An
 `<svg>` in a `<foreignObject>`'s HTML is in no `facts().drawings`, and is not
 reached this way.
+
+**A `paint()` image is a drawing of no size whose picture the page's painter
+makes once the paint is over** (`painted.ts`, `scripts/paint-scope.ts`,
+`scripts/paint-images.ts`, CSS Painting API 1). The cascade keeps one as a url
+no url can be (`css/paint-image.ts`), so every path that draws an image finds
+it where it looks a url up, and `backgroundImageFor` answers with a
+`PaintedImage`, an `SvgDrawing` that asks for its picture as it is drawn and
+draws the one it has. The painter runs in its worklet's context over a 2d
+context that writes its calls down, and the page's realm draws the list on a
+canvas of its own. Four things are load-bearing. **A painter never runs in a
+paint** (`_askPainter`): it is a page's code, and making its picture reads
+computed styles. **What is asked for again is by the box's style object**, so
+a style changed in a custom property alone, which draws nothing for any other
+box, is ink for one that draws a `paint()` (`drawsPaint` in `hoverChange`).
+**Nothing but strings crosses from the scope**, as from any worklet's: a call's
+arguments, an object of the context's by its number, a value by its text. And
+**an image a painter draws is the realm's `<img>`**, so another origin's is
+drawn as nothing, as on any canvas. A page with no `paint()` pays a test of a
+name an image parsed.
 
 **An animated image is the document's to play, and a frame is a repaint
 of the boxes that drew the one before** (`animated.ts`, `_gifFrame`). It is
@@ -17844,6 +17905,26 @@ Tests are headless: react-x11's harness runs node-x11's pure-JavaScript X
 server in-process. Use `{ backend: 'mock' }` unless a test genuinely needs
 real pixels — the mock context has no path API, which is why a component's
 `paint` should skip drawing rather than throw when it is missing.
+
+## Work budgets
+
+`test/html/work-budgets.test.ts` holds what `<Html>` may do for a small
+change: elements styled, selector matching steps, boxes built and laid out,
+ink walked, device pixels painted, and surfaces made and images sent to the
+X server. A slow page is mostly one where a small change did work the size
+of the document, and that is the same count on every machine, so nothing
+there reads a clock. The counting is `test/html/work.ts`.
+
+- **A fix for a slowdown adds the change that was slow**, as a case there,
+  with the selector or the style that made it slow in the sheet.
+- **A budget is a ceiling, and a kind of work it does not name may not happen
+  at all.** A change that has to raise one says why in its PR. `WORK=print`
+  prints what each case measured.
+- **A budget far over what the change needs is a known gap**, and its comment
+  says so: lower it with the fix.
+- It cannot see what one unit of work costs, such as a style computed twice
+  as slowly, or anything no case does. The timing probes in
+  `scripts/bench/sweep/` are for the first.
 
 ## Adding a component
 
