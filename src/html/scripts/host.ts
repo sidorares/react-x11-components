@@ -1830,6 +1830,9 @@ export interface HandleInternals {
     root: Element | null,
     margin: readonly MarginLength[] | null,
   ): ElementIntersections | null;
+  /** Whether an element is seen as it is, whole and uncovered
+   *  (`HtmlViewNode.unoccluded`). */
+  unoccluded(element: Element): boolean;
   /** The DOM boundary point nearest a logical window point, as
    *  `caretPositionFromPoint` answers (`HtmlViewNode.textPointAt`). */
   textPointAt(x: number, y: number): { node: AnyNode; offset: number } | null;
@@ -5862,6 +5865,9 @@ export class DomHost {
    *  what a cross-document view transition in the frame is kept by
    *  (`DomShared.frameTransitions`). */
   ownFrame: Element | null = null;
+  /** Told of a press or a key anywhere in this top-level document, its
+   *  frames' among them (`HtmlScripts.bounceTracking`). */
+  onActivated: (() => void) | null = null;
   /**
    * What may scroll the document to a text directive in its URL as it
    * loads (URL Fragment Text Directives, 3.5.4), as its runner seeds it:
@@ -9065,73 +9071,86 @@ export class DomHost {
       string,
       number[],
       number?,
+      number?,
     ][];
     const rect = (r: Rect) => rectText(r);
-    return observers
-      .map(([rootId, margin, ids, docId]) => {
-        const rootDoc = docId ? this._nodes.get(docId) : null;
-        if (rootDoc instanceof Document && rootDoc !== this.document) {
-          return this._inFrameDocument(rootDoc, ids, marginLengths(margin));
-        }
-        // the implicit root of a frame's realm is the top-level document's
-        // viewport (3.2.8): every target is measured through the frames to
-        // it, and its root told as its size and scroll, `T`, or `X` where
-        // this realm is no origin-domain of the top's, whose root bounds
-        // are null — numbers, either way, and nothing of its document
-        if (
-          !rootId &&
-          !rootDoc &&
-          this.frameParent &&
-          this._s.frameOf.has(this.document)
-        ) {
-          let top: DomHost = this;
-          while (top.frameParent) top = top.frameParent;
-          const v = top._seams.viewport();
-          const bars = barRoomOf(top._handle);
-          const head = `${this.sameOriginDomainWith(top) ? 'T' : 'X'}${v.width - bars.width},${v.height - bars.height},${v.scrollX},${v.scrollY}`;
-          const lengths = marginLengths(margin);
-          const parts = ids.map((id) => {
-            const el = this._nodes.get(id);
-            return el instanceof Element
-              ? this._throughFrames(el, lengths)
-              : '';
-          });
-          return [head, ...parts].join(';');
-        }
-        // the viewport for 0; a root no longer here measures nothing
-        const root = rootId ? this._nodes.get(rootId) : null;
-        const elements = ids.map((id) => {
-          const el = this._nodes.get(id);
-          return el instanceof Element ? el : null;
-        });
+    // and of one that tracks visibility, whether each target is seen whole
+    const seen = ([, , ids, , tracks]: (typeof observers)[number]): string =>
+      tracks
+        ? `;${ids
+            .map((id) => {
+              const el = this._nodes.get(id);
+              return el instanceof Element && this._seenWhole(el) ? 1 : 0;
+            })
+            .join('')}`
+        : '';
+    const measure = ([
+      rootId,
+      margin,
+      ids,
+      docId,
+    ]: (typeof observers)[number]): string => {
+      const rootDoc = docId ? this._nodes.get(docId) : null;
+      if (rootDoc instanceof Document && rootDoc !== this.document) {
+        return this._inFrameDocument(rootDoc, ids, marginLengths(margin));
+      }
+      // the implicit root of a frame's realm is the top-level document's
+      // viewport (3.2.8): every target is measured through the frames to
+      // it, and its root told as its size and scroll, `T`, or `X` where
+      // this realm is no origin-domain of the top's, whose root bounds
+      // are null — numbers, either way, and nothing of its document
+      if (
+        !rootId &&
+        !rootDoc &&
+        this.frameParent &&
+        this._s.frameOf.has(this.document)
+      ) {
+        let top: DomHost = this;
+        while (top.frameParent) top = top.frameParent;
+        const v = top._seams.viewport();
+        const bars = barRoomOf(top._handle);
+        const head = `${this.sameOriginDomainWith(top) ? 'T' : 'X'}${v.width - bars.width},${v.height - bars.height},${v.scrollX},${v.scrollY}`;
         const lengths = marginLengths(margin);
-        // a target in another document than this realm's is measured in
-        // the view that draws it and through the frames above it, with the
-        // viewport for its root (3.2.8, the implicit root); an element of
-        // this document is the root of no target of another
-        const own = elements.map((el) =>
-          el && this._ownerOf(el) !== this.document ? null : el,
-        );
-        const found =
-          root === null || root instanceof Element
-            ? this._intersectionsIn(handle, own, root, lengths)
-            : null;
-        if (!found) return ';'.repeat(ids.length);
-        const parts = found.targets.map((t, i) => {
-          const el = elements[i];
-          // with the document for the root, a frame's target is in none
-          // (WPT's cross-document-root)
-          if (el && own[i] === null) {
-            return root === null && !rootDoc
-              ? this._throughFrames(el, lengths)
-              : '';
-          }
-          if (!t) return '';
-          return t.shown ? `${rect(t.rect)},${rect(t.shown)}` : rect(t.rect);
+        const parts = ids.map((id) => {
+          const el = this._nodes.get(id);
+          return el instanceof Element ? this._throughFrames(el, lengths) : '';
         });
-        return [found.root ? rect(found.root) : '', ...parts].join(';');
-      })
-      .join('\n');
+        return [head, ...parts].join(';');
+      }
+      // the viewport for 0; a root no longer here measures nothing
+      const root = rootId ? this._nodes.get(rootId) : null;
+      const elements = ids.map((id) => {
+        const el = this._nodes.get(id);
+        return el instanceof Element ? el : null;
+      });
+      const lengths = marginLengths(margin);
+      // a target in another document than this realm's is measured in
+      // the view that draws it and through the frames above it, with the
+      // viewport for its root (3.2.8, the implicit root); an element of
+      // this document is the root of no target of another
+      const own = elements.map((el) =>
+        el && this._ownerOf(el) !== this.document ? null : el,
+      );
+      const found =
+        root === null || root instanceof Element
+          ? this._intersectionsIn(handle, own, root, lengths)
+          : null;
+      if (!found) return ';'.repeat(ids.length);
+      const parts = found.targets.map((t, i) => {
+        const el = elements[i];
+        // with the document for the root, a frame's target is in none
+        // (WPT's cross-document-root)
+        if (el && own[i] === null) {
+          return root === null && !rootDoc
+            ? this._throughFrames(el, lengths)
+            : '';
+        }
+        if (!t) return '';
+        return t.shown ? `${rect(t.rect)},${rect(t.shown)}` : rect(t.rect);
+      });
+      return [found.root ? rect(found.root) : '', ...parts].join(';');
+    };
+    return observers.map((o) => measure(o) + seen(o)).join('\n');
   }
 
   /**
@@ -9341,6 +9360,28 @@ export class DomHost {
       doc = parent;
     }
     return '';
+  }
+
+  /** Whether an element is seen as it is (`HtmlViewNode.unoccluded`), and
+   *  each frame it is in. */
+  private _seenWhole(el: Element): boolean {
+    let at: Element | undefined = el;
+    for (let depth = 0; at && depth < 16; depth++) {
+      let root: AnyNode = at;
+      while (root.parent) root = root.parent;
+      let host: DomHost = this;
+      while (host.document !== root && host.frameParent) {
+        host = host.frameParent;
+      }
+      const view = (
+        host.document === root
+          ? host._seams.handle
+          : this._s.drawn.get(root as Document)
+      ) as Partial<HandleInternals> | undefined;
+      if (!view?.unoccluded?.(at)) return false;
+      at = this._s.frameOf.get(root as Document);
+    }
+    return true;
   }
 
   /** Whether two documents of the page tree are of one origin-domain, in
@@ -11032,6 +11073,7 @@ export class DomHost {
     // activation, either way (Document Picture-in-Picture, 2.5)
     const group = this._s.windows;
     const topHost = this._realmOf(docs[docs.length - 1]);
+    topHost?.onActivated?.();
     const mine =
       group && topHost
         ? [...group.slots].find((slot) => slot.runner?.host === topHost)
@@ -14958,7 +15000,13 @@ export class DomHost {
           if (at && node) from = { node, offset: at[1] };
         } catch {}
         const flags = Number(c) || 0;
-        const found = this._handle.findText?.(text(a), from, {
+        // of the view that draws the document, a frame's as much as the
+        // page's
+        const doc = this._node(d) as unknown as Document | null;
+        const view = (
+          !doc || doc === this.document ? this._handle : this._drawing(doc)
+        ) as typeof this._handle | null;
+        const found = view?.findText?.(text(a), from, {
           caseSensitive: !!(flags & 1),
           backwards: !!(flags & 2),
           wrap: !!(flags & 4),
@@ -17151,16 +17199,19 @@ export class DomHost {
     [
       'textFragment',
       function (op, a, b, c, d) {
+        // a navigation within the document may always scroll it, whoever
+        // asked and whatever holds it at its top as it loads (3.5.4)
+        const within = b === true;
         // nothing scrolls a document its policy keeps at its top as it
         // loads, to its text or to its element (3.5.5): -1
-        if (this.textDirective.atTop) return -1;
+        if (this.textDirective.atTop && !within) return -1;
         // no flush: one at the end of the parse moved when a document is
         // first laid out and snapped, where nothing names text. But after
         // the page revealed what was hidden until found, which the view has
         // to see before it searches again (`a`), and which an ask the
         // directive was allowed to scroll by came to: whether it may is
         // asked once, since the asking spends the activation it goes by
-        if (a === true) this.flush();
+        if (a === true || within) this.flush();
         else if (!this._textDirectiveScrolls()) return 0;
         const el = this._handle.textFragmentElement?.() ?? null;
         if (el && documentHolding(el) === this.document) return this.idOf(el);

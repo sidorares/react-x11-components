@@ -8209,9 +8209,11 @@ function staticPositions(
       right = options.width - (inline && rtl ? indent : 0);
     };
     indented(indents.first);
+    let tall = lines.length ? lines[0].height : 0;
     const after = lines.length ? penAfter(items, index, lines) : null;
     if (after) {
       const { line, pen, broken } = after;
+      tall = line.height;
       if (inline && !broken) {
         top = line.y;
         x = pen;
@@ -8230,6 +8232,7 @@ function staticPositions(
       x: options.originX + x - block.x,
       right: options.originX + right - block.x,
       y: options.startY + top - block.y,
+      line: tall,
     };
   }
 }

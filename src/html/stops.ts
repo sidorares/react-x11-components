@@ -58,7 +58,7 @@ import type {} from 'react-x11/jsx-runtime';
 
 import { hx } from './hx.js';
 import { coreRoleOf } from './accessibility.js';
-import { attr, isBaseDropDown, isCheckable } from './dom.js';
+import { isBaseDropDown, isCheckable } from './dom.js';
 import type { Element } from './dom.js';
 import { holds, isPlace, radiosPassed, stepFrom, tabOrder } from './focus.js';
 import {
@@ -122,6 +122,10 @@ export interface Stops {
 
 const NONE: readonly FocusStop[] = [];
 const NO_ELEMENTS: readonly Element[] = [];
+
+/** A checked or a pressed state in the words core's tree takes. */
+const coreState = (state: 'true' | 'false' | 'mixed'): boolean | 'mixed' =>
+  state === 'mixed' ? 'mixed' : state === 'true';
 
 export function useFocusStops(options: StopsOptions): Stops {
   const { view, root, forms, selectable, onLink, onDomEvent } = options;
@@ -455,7 +459,6 @@ export function useFocusStops(options: StopsOptions): Stops {
       // what it is and what it is called, as the handle answers them
       // (`accessibility.ts`), in the words core's tree takes
       const told = node.accessibleNow(el);
-      const checkable = isCheckable(el);
       const role = told ? coreRoleOf(told.role) : null;
       out.push({
         element: el,
@@ -465,9 +468,8 @@ export function useFocusStops(options: StopsOptions): Stops {
           tabIndex: stop.tabbable ? 0 : -1,
           selectable: false,
           ...(role && { role }),
-          ...(checkable && {
-            'aria-checked': attr(el, 'checked') !== undefined,
-          }),
+          ...(told?.checked && { 'aria-checked': coreState(told.checked) }),
+          ...(told?.pressed && { 'aria-pressed': coreState(told.pressed) }),
           ...(told?.name && { 'aria-label': told.name }),
           style: {
             position: 'absolute',

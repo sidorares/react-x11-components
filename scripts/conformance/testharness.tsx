@@ -87,6 +87,7 @@ import * as DomUtils from 'domutils';
 
 import { videoToolbox } from '../../test/videotoolbox.js';
 import {
+  BounceTracking,
   CookieJar,
   Html,
   HtmlNetwork,
@@ -101,6 +102,7 @@ import {
   memoryClipboard,
   memoryNotifications,
   memoryStorage,
+  gpuWebGL,
   onnxWebNN,
   orientationAngle,
   pathMatch,
@@ -182,6 +184,8 @@ const h = React.createElement;
 /** `navigator.ml` over ONNX Runtime, where `onnxruntime-node` is installed: 307
  *  MB, so it is no devDependency (`npm install --no-save -D onnxruntime-node`). */
 const webnn = (await onnxWebNN()) ?? undefined;
+/** A page's WebGL on this machine's GPU, where there is one. */
+const webgl = (await gpuWebGL()) ?? undefined;
 
 const WIDTH = 800;
 const HEIGHT = 600;
@@ -318,6 +322,8 @@ interface Current {
   loaded: boolean;
   /** Its cookies, which `delete_all_cookies` empties. */
   cookies: CookieJar;
+  /** What `run_bounce_tracking_mitigations` runs. */
+  bounces: BounceTracking;
   /** Its network, whose `globalPrivacyControl` WebDriver sets. */
   network: HtmlNetwork;
   /** Its devices, which `set_permission` changes. */
@@ -1161,6 +1167,9 @@ function Tab(props: {
       webRTC: network.webRTC,
       mediaDevices: page.media,
       webnn,
+      // a page's WebGL on this machine's GPU, as the example browser's; with
+      // none, a context keeps its state and draws nothing
+      webgl,
       // what the example browser answers on a Mac, whose player opens MP4,
       // its audio and HLS: WPT's media helpers pick a file by it
       canPlayType: canPlayMedia,
@@ -1170,6 +1179,7 @@ function Tab(props: {
       // and every page it shows are the tests' (docs/prd-cross-origin-
       // isolation.md, "The conformance runner may grant it as it is")
       crossOriginIsolation: 'concrete',
+      bounceTracking: page.bounces,
       // a browser keeps a screen on, which here is nobody's to keep
       wakeLock: async () => () => {},
       // a Picture-in-Picture window, as a browser wptrunner drives opens
@@ -1832,6 +1842,9 @@ async function driver(
     current?.cookies.clear();
     return '{}';
   }
+  if (what === 'bounce-tracking') {
+    return JSON.stringify(current?.bounces.run(true) ?? []);
+  }
   if (what === 'storage-access') {
     const { origin, embedding, blocked } = JSON.parse(body ?? '{}') as {
       origin?: string;
@@ -2096,11 +2109,38 @@ async function driver(
     // is over before it is asked, or a role is read of a tree not yet told
     // of the element the test just put in
     await wait(0);
-    const { path } = JSON.parse(body ?? '{}') as { path?: number[] };
-    const el = elementAtPath(handle?.document ?? null, path ?? []);
-    const told = el && handle?.accessibility(el);
-    if (!told) throw new Error('no such element');
-    return JSON.stringify(told);
+    const { path = [] } = JSON.parse(body ?? '{}') as { path?: number[] };
+    const told = (at: readonly number[]) => {
+      const el = elementAtPath(handle?.document ?? null, at);
+      return el ? (handle?.accessibility(el) ?? null) : null;
+    };
+    const own = told(path);
+    if (!own) throw new Error('no such element');
+    // an accessibility node is named by its element's path. Those under it
+    // are the nearest elements in the tree, and the one it is under the same
+    const inTree = (at: readonly number[]): boolean => {
+      const role = told(at)?.role;
+      return role !== undefined && role !== 'none' && role !== 'generic';
+    };
+    const children: string[] = [];
+    const walk = (at: readonly number[]): void => {
+      const el = elementAtPath(handle?.document ?? null, at);
+      el?.children.forEach((_, i) => {
+        const child = [...at, i];
+        if (inTree(child)) children.push(JSON.stringify(child));
+        else walk(child);
+      });
+    };
+    walk(path);
+    let up = path.slice(0, -1);
+    while (up.length && !inTree(up)) up = up.slice(0, -1);
+    return JSON.stringify({
+      ...own,
+      label: own.name,
+      accessibilityId: JSON.stringify(path),
+      parent: JSON.stringify(up),
+      children,
+    });
   }
   // the first page of a run starts its scripts while the window it is in
   // is still being made, before `show` has its harness
@@ -2559,6 +2599,7 @@ async function render(
     errors: [],
     loaded: false,
     cookies,
+    bounces: new BounceTracking({ cookies }),
     network,
     // a prompt the automation answers yes, as wptrunner's fake UI does,
     // until `set_permission` says otherwise
@@ -2806,6 +2847,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     errors: [],
     loaded: false,
     cookies,
+    bounces: new BounceTracking({ cookies }),
     network,
     // a prompt the automation answers yes, as wptrunner's fake UI does,
     // until `set_permission` says otherwise
