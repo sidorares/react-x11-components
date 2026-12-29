@@ -771,6 +771,7 @@ import {
   outlineGrowth,
   outsideShapedBorder,
   coverersAfter,
+  coverersOver,
   drawnAtViewport,
   scaleAround,
   drawnInkOf,
@@ -2950,6 +2951,7 @@ export class HtmlViewNode extends Node {
       const policies = documentPolicies(
         this._source.document,
         this._props().headers,
+        this._selfOrigin(),
       );
       return (
         policies.length > 0 &&
@@ -4224,7 +4226,8 @@ export class HtmlViewNode extends Node {
       held &&
       props.scripting &&
       !expectsNoLinkedResources(props.headers) &&
-      !documentPolicies(source.document, props.headers).length
+      !documentPolicies(source.document, props.headers, this._selfOrigin())
+        .length
         ? source.unread()
         : null;
     if (!held || !unread) {
@@ -5062,7 +5065,7 @@ export class HtmlViewNode extends Node {
     const read = (headers: [string, string][], early: boolean): void => {
       // held to the policies the same response brings (HTML 4.6.4, the
       // response's policy container): a `<meta>` is not read yet
-      const policies = policiesOfHeaders(headers).filter(
+      const policies = policiesOfHeaders(headers, self).filter(
         (p) => p.disposition === 'enforce',
       );
       for (const { href, params } of linksOf(headers)) {
@@ -7914,30 +7917,65 @@ export class HtmlViewNode extends Node {
   }
 
   /** The frame's viewport, in the document's CSS pixels, as a page last read
-   *  it (`frameSized`). */
-  private _frameNow: { width: number; height: number } | null = null;
+   *  it (`frameSized`), and the size the box it is mounted in had then. */
+  private _frameNow: {
+    size: { width: number; height: number };
+    mount: { width: number; height: number };
+  } | null = null;
 
   /**
    * The size of the frame the document is in as a page's script has it now,
    * which it is mounted at only once the host has rendered: a page that sizes
    * a frame and measures what is in it, in one task, reads it laid out at the
-   * new size, as a browser lays it out for the read.
+   * new size, as a browser lays it out for the read. It holds until core has
+   * laid the mount out at another size, or a paint: kept past that, a frame resized
+   * after the read, with nothing read since, was laid out at the size it had
+   * then.
    */
   frameSized(size: { width: number; height: number }): void {
-    this._frameNow = size;
+    const mount = this._frameMount();
+    this._frameNow = mount && {
+      size,
+      mount: { width: mount.abs.width, height: mount.abs.height },
+    };
+  }
+
+  /** A size a read had is drawn once and let go of: the host has rendered by
+   *  the next paint, and a frame sized, read and sized back with no read is
+   *  mounted at no other size to say so. */
+  private _frameDrawn(): void {
+    const moved = this._frameMoved('width') || this._frameMoved('height');
+    this._frameNow = null;
+    if (!moved) return;
+    void Promise.resolve().then(() => {
+      if (!this.destroyed) this._invalidate(Stale.Layout);
+    });
+  }
+
+  /** The box the frame's document is mounted in, or null in none. */
+  private _frameMount(): Node | null {
+    for (let at = this.parent; at; at = at.parent) {
+      if (FRAME_VIEWPORTS.has(at)) return at;
+    }
+    return null;
   }
 
   /** How much wider or taller, in device pixels, the frame is now than the
    *  box it is mounted in was laid out: 0 once core has laid that out. */
   private _frameMoved(side: 'width' | 'height'): number {
-    if (!this._frameNow) return 0;
-    for (let at = this.parent; at; at = at.parent) {
-      if (!FRAME_VIEWPORTS.has(at)) continue;
-      const moved = this._frameNow[side] * this._scale - at.abs[side];
-      // a rounding of the mount's is no move
-      return Math.abs(moved) > this._scale ? moved : 0;
+    const now = this._frameNow;
+    const mount = now && this._frameMount();
+    if (!mount) return 0;
+    if (
+      mount.abs.width !== now.mount.width ||
+      mount.abs.height !== now.mount.height
+    ) {
+      this._frameNow = null;
+      return 0;
     }
-    return 0;
+    const moved = now.size[side] * this._scale - mount.abs[side];
+    // a rounding of the mount's is no move
+    return Math.abs(moved) > this._scale ? moved : 0;
   }
 
   /** The width of the frame the element is mounted in, as its mount is
@@ -15017,6 +15055,51 @@ export class HtmlViewNode extends Node {
       return { rect, shown, laid };
     });
     return { root: rootRect, targets };
+  }
+
+  /**
+   * Whether all of an element is seen as it is (Intersection Observer 2,
+   * 3.2.9): nothing painted after it over its border box, and nothing that
+   * fades, filters, turns or shrinks it, its own or of what is around it.
+   * No where that cannot be said, as the specification has it: a page asks
+   * this to know a press on it was meant.
+   */
+  unoccluded(element: Element): boolean {
+    this._prepare(this._width);
+    this._followViewport();
+    const box = this._tree && this._firstBoxesOf(this._tree).get(element);
+    if (!box || box.style.visibility !== 'visible') return false;
+    // an inline box is its fragments, on the lines of the block it is in
+    const extent = this._borderRect(box);
+    if (!(extent.width > 0 && extent.height > 0)) return false;
+    for (let at: Box | null = box; at; at = at.parent) {
+      const s = at.style;
+      if (s.opacity < 1 || s.filter || s.mixBlendMode !== 'normal')
+        return false;
+      const m = placedMatrix(at);
+      if (!m) continue;
+      if (m.length !== 6) return false;
+      const [a, b, c, d] = m;
+      if (b || c || a < 1 || Math.abs(a - d) > 1e-6) return false;
+    }
+    // a box fixed to the viewport is laid out at the document's top, where
+    // what the scroll has under it is not
+    const shift = fixedToViewport(box) ? null : this._pageShift();
+    const fixed = shift
+      ? { ...extent, x: extent.x - shift.x, y: extent.y - shift.y }
+      : extent;
+    let painted = box;
+    while (painted.kind === 'inline' && painted.parent) {
+      painted = painted.parent;
+    }
+    const over = coverersOver(painted, extent, fixed);
+    // what it holds covers none of it
+    const own = (later: Box): boolean => {
+      let at: Box | null = later;
+      while (at && at !== box) at = at.parent;
+      return at === box;
+    };
+    return !!over && over.every(own);
   }
 
   /** What `clips` leave of a rectangle, each through the matrices around
@@ -30158,6 +30241,7 @@ export class HtmlViewNode extends Node {
     const paintStart = frameClock.now();
     this._counted(() => this._paintContent(ctx));
     this._noteGifCost(frameClock.now() - paintStart);
+    if (this._frameNow) this._frameDrawn();
     // and each live view transition's groups placed where their new
     // elements were drawn, once the paint is over (`_newElementsMoved`)
     if (this._anyLive() && !this._followingNew) {

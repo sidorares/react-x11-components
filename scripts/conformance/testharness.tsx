@@ -87,6 +87,7 @@ import * as DomUtils from 'domutils';
 
 import { videoToolbox } from '../../test/videotoolbox.js';
 import {
+  BounceTracking,
   CookieJar,
   Html,
   HtmlNetwork,
@@ -101,6 +102,7 @@ import {
   memoryClipboard,
   memoryNotifications,
   memoryStorage,
+  gpuWebGL,
   onnxWebNN,
   orientationAngle,
   pathMatch,
@@ -132,6 +134,7 @@ import type {
   HtmlDisplay,
   HtmlDisplayFeature,
   HtmlScreenOrientation,
+  HtmlDevices,
   HtmlSensorReading,
   HtmlPressureState,
   HtmlGeolocationCoordinates,
@@ -165,6 +168,7 @@ import {
   referencesOf,
   urlFor,
 } from './wpt-page.js';
+import { FAKE, FakeDevices, mockAt, testOnlyApi } from './fake-devices.js';
 
 /**
  * `WPT_PROFILE=<dir>` runs every test with a profile's storage, made fresh
@@ -179,6 +183,8 @@ const h = React.createElement;
 /** `navigator.ml` over ONNX Runtime, where `onnxruntime-node` is installed: 307
  *  MB, so it is no devDependency (`npm install --no-save -D onnxruntime-node`). */
 const webnn = (await onnxWebNN()) ?? undefined;
+/** A page's WebGL on this machine's GPU, where there is one. */
+const webgl = (await gpuWebGL()) ?? undefined;
 
 const WIDTH = 800;
 const HEIGHT = 600;
@@ -311,6 +317,8 @@ interface Current {
   loaded: boolean;
   /** Its cookies, which `delete_all_cookies` empties. */
   cookies: CookieJar;
+  /** What `run_bounce_tracking_mitigations` runs. */
+  bounces: BounceTracking;
   /** Its network, whose `globalPrivacyControl` WebDriver sets. */
   network: HtmlNetwork;
   /** Its devices, which `set_permission` changes. */
@@ -334,7 +342,9 @@ interface Current {
   /** The device posture `set_device_posture` emulates, or null for the
    *  machine's (`clear_device_posture`), and what hears it move. */
   posture: 'continuous' | 'folded' | null;
-  deviceWatchers: Set<(what: 'posture' | 'battery') => void>;
+  deviceWatchers: Set<Parameters<NonNullable<HtmlDevices['watch']>>[0]>;
+  /** What a test's own mocks make of the machine (`fake-devices.ts`). */
+  fake: FakeDevices;
   /** The folds `set_display_features` emulates across the viewport, and
    *  what hears them and the posture move: the main window's `foldingScreen`. */
   features: HtmlDisplayFeature[];
@@ -1043,6 +1053,30 @@ function Tab(props: {
             charset: 'utf-8',
           };
         }
+        const mock = mockAt(path, doc.baseUrl);
+        if (mock !== null) {
+          return {
+            kind: 'script' as const,
+            bytes: Buffer.from(mock),
+            charset: 'utf-8',
+          };
+        }
+        if (path === '/resources/test-only-api.js') {
+          return Promise.resolve(resources(request)).then((own) =>
+            own && own.kind === 'script' && 'bytes' in own
+              ? {
+                  ...own,
+                  bytes: Buffer.from(
+                    testOnlyApi(
+                      path,
+                      doc.baseUrl,
+                      Buffer.from(own.bytes).toString(),
+                    ),
+                  ),
+                }
+              : own,
+          );
+        }
       }
       return resources(request);
     };
@@ -1128,6 +1162,9 @@ function Tab(props: {
       webRTC: network.webRTC,
       mediaDevices: page.media,
       webnn,
+      // a page's WebGL on this machine's GPU, as the example browser's; with
+      // none, a context keeps its state and draws nothing
+      webgl,
       // what the example browser answers on a Mac, whose player opens MP4,
       // its audio and HLS: WPT's media helpers pick a file by it
       canPlayType: canPlayMedia,
@@ -1137,6 +1174,7 @@ function Tab(props: {
       // and every page it shows are the tests' (docs/prd-cross-origin-
       // isolation.md, "The conformance runner may grant it as it is")
       crossOriginIsolation: 'concrete',
+      bounceTracking: page.bounces,
       // a browser keeps a screen on, which here is nobody's to keep
       wakeLock: async () => () => {},
       // a Picture-in-Picture window, as a browser wptrunner drives opens
@@ -1155,6 +1193,7 @@ function Tab(props: {
       // a screen that does not fold, until `set_device_posture` emulates one
       // through `display`
       devices: {
+        ...page.fake.devices,
         watch: (listener) => {
           page.deviceWatchers.add(listener);
           return () => page.deviceWatchers.delete(listener);
@@ -1276,6 +1315,10 @@ function Tab(props: {
           );
         }
         if (page !== current) return;
+        if (text.startsWith(FAKE)) {
+          page.fake.heard(text);
+          return;
+        }
         // a harness in a window the test opened is that window's
         if (!main && text.startsWith(MARK)) return;
         if (text.startsWith(MARK)) {
@@ -1538,6 +1581,20 @@ async function show(element: React.ReactElement | null): Promise<void> {
   await rested(inTurn(() => rendered.rerender(tree(element))));
 }
 
+/** The machine a test's own mocks make up. */
+function fakeDevices(): FakeDevices {
+  return new FakeDevices(
+    USER_AGENT,
+    async () => {
+      const file = await fetch(`http://${HOST}:${HTTP_PORT}/fonts/Ahem.ttf`);
+      return new Uint8Array(await file.arrayBuffer());
+    },
+    (what) => {
+      for (const listener of current?.deviceWatchers ?? []) listener(what);
+    },
+  );
+}
+
 /**
  * WPT's Ahem (`fonts/Ahem.ttf`), installed as a system font under its own
  * name, as wptrunner's `--install-fonts` installs it for every browser
@@ -1752,9 +1809,16 @@ async function driver(
     }
     return '{}';
   }
+  if (what === 'idle-monitor') {
+    if (!current) throw new Error('no document');
+    return JSON.stringify({ id: await current.fake.nextMonitor() });
+  }
   if (what === 'delete-cookies') {
     current?.cookies.clear();
     return '{}';
+  }
+  if (what === 'bounce-tracking') {
+    return JSON.stringify(current?.bounces.run(true) ?? []);
   }
   if (what === 'storage-access') {
     const { origin, embedding, blocked } = JSON.parse(body ?? '{}') as {
@@ -2020,11 +2084,38 @@ async function driver(
     // is over before it is asked, or a role is read of a tree not yet told
     // of the element the test just put in
     await wait(0);
-    const { path } = JSON.parse(body ?? '{}') as { path?: number[] };
-    const el = elementAtPath(handle?.document ?? null, path ?? []);
-    const told = el && handle?.accessibility(el);
-    if (!told) throw new Error('no such element');
-    return JSON.stringify(told);
+    const { path = [] } = JSON.parse(body ?? '{}') as { path?: number[] };
+    const told = (at: readonly number[]) => {
+      const el = elementAtPath(handle?.document ?? null, at);
+      return el ? (handle?.accessibility(el) ?? null) : null;
+    };
+    const own = told(path);
+    if (!own) throw new Error('no such element');
+    // an accessibility node is named by its element's path. Those under it
+    // are the nearest elements in the tree, and the one it is under the same
+    const inTree = (at: readonly number[]): boolean => {
+      const role = told(at)?.role;
+      return role !== undefined && role !== 'none' && role !== 'generic';
+    };
+    const children: string[] = [];
+    const walk = (at: readonly number[]): void => {
+      const el = elementAtPath(handle?.document ?? null, at);
+      el?.children.forEach((_, i) => {
+        const child = [...at, i];
+        if (inTree(child)) children.push(JSON.stringify(child));
+        else walk(child);
+      });
+    };
+    walk(path);
+    let up = path.slice(0, -1);
+    while (up.length && !inTree(up)) up = up.slice(0, -1);
+    return JSON.stringify({
+      ...own,
+      label: own.name,
+      accessibilityId: JSON.stringify(path),
+      parent: JSON.stringify(up),
+      children,
+    });
   }
   // the first page of a run starts its scripts while the window it is in
   // is still being made, before `show` has its harness
@@ -2483,6 +2574,7 @@ async function render(
     errors: [],
     loaded: false,
     cookies,
+    bounces: new BounceTracking({ cookies }),
     network,
     // a prompt the automation answers yes, as wptrunner's fake UI does,
     // until `set_permission` says otherwise
@@ -2506,6 +2598,7 @@ async function render(
     pressureWatches: new Map(),
     geolocation: null,
     geolocationWatches: new Set(),
+    fake: fakeDevices(),
   };
   current = page;
   let doc;
@@ -2729,6 +2822,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     errors: [],
     loaded: false,
     cookies,
+    bounces: new BounceTracking({ cookies }),
     network,
     // a prompt the automation answers yes, as wptrunner's fake UI does,
     // until `set_permission` says otherwise
@@ -2752,6 +2846,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     pressureWatches: new Map(),
     geolocation: null,
     geolocationWatches: new Set(),
+    fake: fakeDevices(),
   };
   current = page;
   let doc;

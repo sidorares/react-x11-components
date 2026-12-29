@@ -19,6 +19,15 @@
 //   worker of a secure context, behind the `serial` policy feature, with no
 //   ports: `getPorts()` answers none, and `requestPort()`, once its filters
 //   and the user's activation are checked, finds none to pick.
+// - **WebHID** (WICG): `navigator.hid`, in a window, a dedicated worker and a
+//   service worker, behind the `hid` policy feature, with no devices:
+//   `getDevices()` answers none, and `requestDevice()`, once its filters and
+//   the user's activation are checked, a chooser closed with none picked.
+// - **WebUSB** (WICG): `navigator.usb`, in a window and a dedicated worker,
+//   behind the `usb` policy feature, with no devices: `getDevices()` answers
+//   none, and `requestDevice()`, once its filters and the user's activation
+//   are checked, finds none to pick. What a transfer comes to can be made by
+//   a page, which is all of a device's there is without one.
 // - **Region Capture** (W3C): `CropTarget.fromElement()`, an opaque token
 //   that only a captured tab's track would crop to.
 // - **Capture Handle** (W3C): `navigator.mediaDevices.setCaptureHandleConfig()`,
@@ -69,13 +78,23 @@ export interface PeripheralApiDeps {
 /** What `installDom` has of this. */
 export interface PeripheralApiInternals {
   /** Put the navigator's attributes on its prototype. */
-  place(proto: object, worker: boolean, secure: boolean): void;
+  place(
+    proto: object,
+    worker: boolean,
+    secure: boolean,
+    service?: boolean,
+  ): void;
   /** The interfaces this global has, by name. */
   interfaces(
     worker: boolean,
     secure: boolean,
     service: boolean,
   ): Record<string, unknown>;
+  /** The names of those made only as a page touches one, those of them this
+   *  global has, and all of them, made. */
+  lateNames: readonly string[];
+  late(worker: boolean, secure: boolean, service: boolean): string[];
+  lateClasses(): Record<string, unknown>;
   /** Every interface name this may define. */
   names: readonly string[];
   /** `setCaptureHandleConfig()`, put on `MediaDevices.prototype`. */
@@ -159,6 +178,11 @@ export function installPeripheralApis(
   };
   const exposed = new Map<string, [Any, Exposure]>();
   const expose = (Kind: Any, e: Exposure): void => {
+    idlShape(Kind);
+    exposed.set(Kind.name, [Kind, e]);
+  };
+  /** An interface's class string, and its operations enumerable. */
+  const idlShape = (Kind: Any): void => {
     Object.defineProperty(Kind.prototype, Symbol.toStringTag, {
       value: Kind.name,
       configurable: true,
@@ -170,7 +194,6 @@ export function installPeripheralApis(
         Object.defineProperty(Kind.prototype, key, { ...d, enumerable: true });
       }
     }
-    exposed.set(Kind.name, [Kind, e]);
   };
   const WINDOW_SECURE = { window: true, worker: false, secure: true };
   const ANY_SECURE = { window: true, worker: true, secure: true };
@@ -1046,6 +1069,425 @@ export function installPeripheralApis(
   idlAttributes(SerialPort);
   expose(SerialPort, ANY_SECURE);
 
+  // --- WebHID and WebUSB ------------------------------------------------------
+
+  const HID_SECURE = {
+    window: true,
+    worker: true,
+    service: true,
+    secure: true,
+  };
+  /** WebUSB's, which a service worker has none of. */
+  const USB_SECURE = { ...ANY_SECURE, service: false };
+  /** The interfaces of both, which are made the first time a page touches one
+   *  (`lateInterfaces` in `dom.ts`): some ten a realm would pay for. */
+  const LATE: Record<string, Exposure> = {
+    HID: HID_SECURE,
+    HIDDevice: HID_SECURE,
+    HIDConnectionEvent: HID_SECURE,
+    HIDInputReportEvent: HID_SECURE,
+    USB: USB_SECURE,
+    USBInTransferResult: USB_SECURE,
+    USBOutTransferResult: USB_SECURE,
+    USBIsochronousInTransferPacket: USB_SECURE,
+    USBIsochronousOutTransferPacket: USB_SECURE,
+    USBIsochronousInTransferResult: USB_SECURE,
+    USBIsochronousOutTransferResult: USB_SECURE,
+  };
+  let inWorker = false;
+  let wired: Any = null;
+  const wiredApis = (): Any => (wired ??= makeWired());
+  function makeWired(): Any {
+    const classes: Record<string, Any> = {};
+    const late = (Kind: Any): void => {
+      idlShape(Kind);
+      classes[Kind.name] = Kind;
+    };
+
+    // --- WebHID ---------------------------------------------------------------
+
+    let hidNav: Any = null;
+    /** `navigator.hid` (WebHID, 4): no device is ever found. */
+    class HID extends EventTarget {
+      constructor() {
+        illegal();
+        super();
+        slots.set(this, { kind: 'hid', nav: hidNav });
+      }
+      getDevices(): Any {
+        return rejecting(() => {
+          hidAllowed(slot(this, 'hid').nav);
+          return P.resolve([]);
+        });
+      }
+      requestDevice(options: Any): Any {
+        const count = arguments.length;
+        return rejecting(() => {
+          const s = slot(this, 'hid');
+          const o = dictionary(options, 'HIDDeviceRequestOptions');
+          if (!count || o.filters === undefined) {
+            throw new TypeError(
+              "Failed to execute 'requestDevice' on 'HID': required member filters is undefined.",
+            );
+          }
+          const read = (list: Any): Any[] =>
+            sequenceOf(list, (f) => dictionary(f, 'HIDDeviceFilter'));
+          const filters = read(o.filters);
+          const out = o.exclusionFilters;
+          const excluded = out === undefined ? [] : read(out);
+          hidAllowed(s.nav);
+          if (!D.hasTransientActivation()) {
+            throw new DOMException(
+              "Failed to execute 'requestDevice' on 'HID': Must be handling a user gesture to show a permission request.",
+              'SecurityError',
+            );
+          }
+          if (out !== undefined && !excluded.length) {
+            throw new TypeError(
+              "'exclusionFilters', if present, must contain at least one filter.",
+            );
+          }
+          for (const f of [...filters, ...excluded]) {
+            const has = (name: string): boolean => f[name] !== undefined;
+            if (!has('vendorId') && !has('usagePage')) {
+              throw new TypeError(
+                has('productId')
+                  ? 'A filter containing a productId must also contain a vendorId.'
+                  : has('usage')
+                    ? 'A filter containing a usage must also contain a usagePage.'
+                    : 'A filter must provide a property to filter by.',
+              );
+            }
+            if (has('productId') && !has('vendorId')) {
+              throw new TypeError(
+                'A filter containing a productId must also contain a vendorId.',
+              );
+            }
+            if (has('usage') && !has('usagePage')) {
+              throw new TypeError(
+                'A filter containing a usage must also contain a usagePage.',
+              );
+            }
+          }
+          D.consumeActivation();
+          return P.resolve([]);
+        });
+      }
+    }
+    const hidAllowed = (nav: Any): void => {
+      const doc = docOf(nav);
+      if (doc && !active(doc)) {
+        throw new DOMException(
+          'The document is not fully active.',
+          'InvalidStateError',
+        );
+      }
+      if (!allowed('hid', doc)) {
+        throw new DOMException(
+          'Access to the feature "hid" is disallowed by permissions policy.',
+          'SecurityError',
+        );
+      }
+    };
+    handlerProperty(HID.prototype, 'connect');
+    handlerProperty(HID.prototype, 'disconnect');
+    late(HID);
+    /** A device, of which none is ever made here (WebHID, 5): each member
+     *  finds that it is called on none. */
+    class HIDDevice extends EventTarget {
+      constructor() {
+        illegal();
+        super();
+      }
+      get opened(): boolean {
+        return slot(this, 'hid device').opened;
+      }
+      get vendorId(): number {
+        return slot(this, 'hid device').vendorId;
+      }
+      get productId(): number {
+        return slot(this, 'hid device').productId;
+      }
+      get productName(): string {
+        return slot(this, 'hid device').productName;
+      }
+      get collections(): Any {
+        return slot(this, 'hid device').collections;
+      }
+      open(): Any {
+        return noHidDevice(this);
+      }
+      close(): Any {
+        return noHidDevice(this);
+      }
+      forget(): Any {
+        return noHidDevice(this);
+      }
+      sendReport(reportId: Any, data: Any): Any {
+        return noHidDevice(this, reportId, data);
+      }
+      sendFeatureReport(reportId: Any, data: Any): Any {
+        return noHidDevice(this, reportId, data);
+      }
+      receiveFeatureReport(reportId: Any): Any {
+        return noHidDevice(this, reportId);
+      }
+    }
+    const noHidDevice = (self: Any, ..._given: Any[]): Any =>
+      rejecting(() => slot(self, 'hid device'));
+    handlerProperty(HIDDevice.prototype, 'inputreport');
+    idlAttributes(HIDDevice);
+    late(HIDDevice);
+    /** The two events' dictionary, whose device is required and is none. */
+    const hidEvent = (init: Any, name: string): Any => {
+      const d = dictionary(init, `${name}Init`);
+      if (!(d.device instanceof HIDDevice)) {
+        throw new TypeError(
+          `Failed to construct '${name}': Failed to read the 'device' property from '${name}Init': Required member is undefined.`,
+        );
+      }
+      return d;
+    };
+    class HIDConnectionEvent extends Event {
+      constructor(type: Any, init: Any) {
+        const d = hidEvent(init, 'HIDConnectionEvent');
+        super(type, d);
+        slots.set(this, { kind: 'hid connection', device: d.device });
+      }
+      get device(): Any {
+        return slot(this, 'hid connection').device;
+      }
+    }
+    idlAttributes(HIDConnectionEvent);
+    late(HIDConnectionEvent);
+    class HIDInputReportEvent extends Event {
+      constructor(type: Any, init: Any) {
+        const d = hidEvent(init, 'HIDInputReportEvent');
+        super(type, d);
+        const { device, reportId, data } = d;
+        slots.set(this, { kind: 'hid report', device, reportId, data });
+      }
+      get device(): Any {
+        return slot(this, 'hid report').device;
+      }
+      get reportId(): number {
+        return slot(this, 'hid report').reportId & 0xff;
+      }
+      get data(): Any {
+        return slot(this, 'hid report').data;
+      }
+    }
+    idlAttributes(HIDInputReportEvent);
+    late(HIDInputReportEvent);
+
+    // --- WebUSB ---------------------------------------------------------------
+
+    let usbNav: Any = null;
+    const usbAllowed = (nav: Any): void => {
+      const doc = docOf(nav);
+      if (doc && !active(doc)) {
+        throw new DOMException(
+          'The document is not fully active.',
+          'InvalidStateError',
+        );
+      }
+      // a page that is itself of no origin has nobody's devices, where a
+      // sandboxed frame has its page's to go by
+      const opaque =
+        doc &&
+        call('navigatorApi', 'topLevel', docId(doc)) === true &&
+        call('originOfDocument', docId(doc)) === 'null';
+      if (opaque || !allowed('usb', doc)) {
+        throw new DOMException(
+          opaque
+            ? 'Access to the WebUSB API is denied from contexts where the top-level document has an opaque origin.'
+            : 'Access to the feature "usb" is disallowed by permissions policy.',
+          'SecurityError',
+        );
+      }
+    };
+    /** `navigator.usb` (WebUSB, 4): no device is ever found. */
+    class USB extends EventTarget {
+      constructor() {
+        illegal();
+        super();
+        slots.set(this, { kind: 'usb', nav: usbNav });
+      }
+      getDevices(): Any {
+        return rejecting(() => {
+          usbAllowed(slot(this, 'usb').nav);
+          return P.resolve([]);
+        });
+      }
+      requestDevice(options: Any): Any {
+        return rejecting(() => {
+          const s = slot(this, 'usb');
+          const o = dictionary(options, 'USBDeviceRequestOptions');
+          const read = (list: Any): Any[] =>
+            sequenceOf(list, (f) => dictionary(f, 'USBDeviceFilter'));
+          const excluded = read(o.exclusionFilters ?? []);
+          if (o.filters === undefined) {
+            throw new TypeError(
+              "Failed to execute 'requestDevice' on 'USB': required member filters is undefined.",
+            );
+          }
+          const filters = [...read(o.filters), ...excluded];
+          usbAllowed(s.nav);
+          if (!D.hasTransientActivation()) {
+            throw new DOMException(
+              "Failed to execute 'requestDevice' on 'USB': Must be handling a user gesture to show a permission request.",
+              'SecurityError',
+            );
+          }
+          for (const f of filters) {
+            for (const [name, needs] of [
+              ['productId', 'vendorId'],
+              ['subclassCode', 'classCode'],
+              ['protocolCode', 'subclassCode'],
+            ]) {
+              if (f[name] !== undefined && f[needs] === undefined) {
+                throw new TypeError(
+                  `A filter containing a ${name} must also contain a ${needs}.`,
+                );
+              }
+            }
+          }
+          return P.reject(
+            new DOMException(
+              "Failed to execute 'requestDevice' on 'USB': No device selected.",
+              'NotFoundError',
+            ),
+          );
+        });
+      }
+    }
+    handlerProperty(USB.prototype, 'connect');
+    handlerProperty(USB.prototype, 'disconnect');
+    late(USB);
+
+    /** An interface whose attributes are its slot's, by the constructor `read`
+     *  makes the slot with. */
+    const valueInterface = (
+      name: string,
+      attributes: string[],
+      required: number,
+      read: (...args: Any[]) => Any,
+    ): Any => {
+      const Kind: Any = {
+        [name]: class {
+          constructor(...args: Any[]) {
+            if (args.length < required) {
+              throw new TypeError(
+                `Failed to construct '${name}': ${required} argument${required > 1 ? 's' : ''} required, but only ${args.length} present.`,
+              );
+            }
+            slots.set(this, { ...read(...args), kind: name });
+          }
+        },
+      }[name];
+      Object.defineProperty(Kind, 'length', { value: required });
+      for (const key of attributes) {
+        const own = {
+          get [key](): Any {
+            return slot(this, name)[key];
+          },
+        };
+        Object.defineProperty(
+          Kind.prototype,
+          key,
+          Object.getOwnPropertyDescriptor(own, key)!,
+        );
+      }
+      idlAttributes(Kind);
+      late(Kind);
+      return Kind;
+    };
+    const usbStatus = (value: Any): string => {
+      const status = `${value}`;
+      if (!['ok', 'stall', 'babble'].includes(status)) {
+        throw new TypeError(
+          `The provided value '${status}' is not a valid enum value of type USBTransferStatus.`,
+        );
+      }
+      return status;
+    };
+    const viewOrNull = (value: Any): Any => {
+      if (value === undefined || value === null) return null;
+      if (Object.prototype.toString.call(value) !== '[object DataView]') {
+        throw new TypeError("The provided value is not of type 'DataView'.");
+      }
+      return value;
+    };
+    const received = (status: Any, data: Any): Any => ({
+      status: usbStatus(status),
+      data: viewOrNull(data),
+    });
+    const sent = (status: Any, bytes: Any): Any => ({
+      status: usbStatus(status),
+      bytesWritten: Number(bytes) >>> 0,
+    });
+    const packetsOf = (value: Any, Packet: Any): Any =>
+      freeze(
+        sequenceOf(value, (p) => {
+          if (p instanceof Packet) return p;
+          throw new TypeError(
+            `The provided value is not of type '${Packet.name}'.`,
+          );
+        }),
+      );
+    valueInterface('USBInTransferResult', ['data', 'status'], 1, received);
+    valueInterface('USBOutTransferResult', ['bytesWritten', 'status'], 1, sent);
+    const InPacket = valueInterface(
+      'USBIsochronousInTransferPacket',
+      ['data', 'status'],
+      1,
+      received,
+    );
+    const OutPacket = valueInterface(
+      'USBIsochronousOutTransferPacket',
+      ['bytesWritten', 'status'],
+      1,
+      sent,
+    );
+    valueInterface(
+      'USBIsochronousInTransferResult',
+      ['data', 'packets'],
+      1,
+      (packets, data) => ({
+        packets: packetsOf(packets, InPacket),
+        data: viewOrNull(data),
+      }),
+    );
+    valueInterface('USBIsochronousOutTransferResult', ['packets'], 1, (p) => ({
+      packets: packetsOf(p, OutPacket),
+    }));
+
+    // `[Exposed=Window] requestDevice()`
+    if (inWorker) {
+      delete (HID.prototype as Any).requestDevice;
+      delete (USB.prototype as Any).requestDevice;
+    }
+    return {
+      classes,
+      hid: (nav: Any): Any => {
+        hidNav = nav;
+        try {
+          return make(HID);
+        } finally {
+          hidNav = null;
+        }
+      },
+      usb: (nav: Any): Any => {
+        usbNav = nav;
+        try {
+          return make(USB);
+        } finally {
+          usbNav = null;
+        }
+      },
+    };
+  }
+
   // --- the navigator's members -----------------------------------------------
 
   type Member = { e: Exposure; get?: (nav: Any) => Any; value?: Any };
@@ -1067,6 +1509,14 @@ export function installPeripheralApis(
           }
         }),
     },
+    hid: {
+      e: HID_SECURE,
+      get: (nav) => once(nav, 'hid', () => wiredApis().hid(nav)),
+    },
+    usb: {
+      e: USB_SECURE,
+      get: (nav) => once(nav, 'usb', () => wiredApis().usb(nav)),
+    },
     ink: { e: WINDOW, get: (nav) => once(nav, 'ink', () => make(Ink)) },
   };
   Object.defineProperty(requestMIDIAccess, 'length', { value: 0 });
@@ -1077,15 +1527,21 @@ export function installPeripheralApis(
     secure: boolean,
     service = false,
   ): boolean =>
-    (worker ? (service && e.service) || e.worker : e.window) &&
+    (worker ? ((service ? e.service : undefined) ?? e.worker) : e.window) &&
     (!e.secure || secure);
 
   return {
     names: [...exposed.keys()],
-    place(proto: object, worker: boolean, secure: boolean): void {
+    place(
+      proto: object,
+      worker: boolean,
+      secure: boolean,
+      service = false,
+    ): void {
       const target = proto as Any;
       // `[Exposed=Window] requestPort()`
       if (worker) delete (Serial.prototype as Any).requestPort;
+      inWorker = worker;
       const parent = worker ? Object.getPrototypeOf(target) : null;
       for (const name of memberNames) {
         delete target[name];
@@ -1093,7 +1549,7 @@ export function installPeripheralApis(
       }
       for (const name of memberNames) {
         const m = members[name];
-        if (!shows(m.e, worker, secure)) continue;
+        if (!shows(m.e, worker, secure, service)) continue;
         if (m.get) {
           const own = m.get;
           const get = function (this: Any) {
@@ -1129,6 +1585,12 @@ export function installPeripheralApis(
       }
       return out;
     },
+    lateNames: Object.keys(LATE),
+    late: (worker, secure, service) =>
+      Object.keys(LATE).filter((name) =>
+        shows(LATE[name], worker, secure, service),
+      ),
+    lateClasses: () => wiredApis().classes,
     setCaptureHandleConfig,
   };
 }

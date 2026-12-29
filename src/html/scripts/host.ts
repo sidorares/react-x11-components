@@ -608,6 +608,7 @@ import type { HtmlGLOptions, HtmlWebGL } from '../webgl.js';
 import type { HtmlWebGPU } from '../webgpu.js';
 import type { HtmlWebNN } from '../webnn.js';
 import { PageML } from './ml.js';
+import { PageMachine } from './machine.js';
 import { PagePeers } from './peers.js';
 import type { ChannelRelay } from './peers.js';
 import { PageTransports } from './transports.js';
@@ -620,7 +621,13 @@ import {
 } from './csp-host.js';
 import { FrameStylePolicies } from './frame-styles.js';
 import type { CspViolation, CspWhere } from './csp-host.js';
-import { directiveFor, evalMatches, reportedUrl, upgradedUrl } from '../csp.js';
+import {
+  directiveFor,
+  evalMatches,
+  policyHeader,
+  reportedUrl,
+  upgradedUrl,
+} from '../csp.js';
 import type { CspPolicy } from '../csp.js';
 import type { PaintAnswer, PaintAsk } from '../painted.js';
 import { PageWorklets } from './worklet-host.js';
@@ -1830,6 +1837,9 @@ export interface HandleInternals {
     root: Element | null,
     margin: readonly MarginLength[] | null,
   ): ElementIntersections | null;
+  /** Whether an element is seen as it is, whole and uncovered
+   *  (`HtmlViewNode.unoccluded`). */
+  unoccluded(element: Element): boolean;
   /** The DOM boundary point nearest a logical window point, as
    *  `caretPositionFromPoint` answers (`HtmlViewNode.textPointAt`). */
   textPointAt(x: number, y: number): { node: AnyNode; offset: number } | null;
@@ -5494,7 +5504,14 @@ function opTable(
 /** The policy-controlled features a worker's realm can use
  *  (`[Exposed=…Worker]` and decided by a policy), which a dedicated worker
  *  takes from its owner's document. */
-const WORKER_FEATURES = ['compute-pressure', 'serial', 'cross-origin-isolated'];
+const WORKER_FEATURES = [
+  'compute-pressure',
+  'serial',
+  'hid',
+  'usb',
+  'idle-detection',
+  'cross-origin-isolated',
+];
 
 /** Whether a node is a template or in one's content, which is the
  *  template's children here: an inert document's, which runs nothing. */
@@ -5839,6 +5856,9 @@ export class DomHost {
    *  what a cross-document view transition in the frame is kept by
    *  (`DomShared.frameTransitions`). */
   ownFrame: Element | null = null;
+  /** Told of a press or a key anywhere in this top-level document, its
+   *  frames' among them (`HtmlScripts.bounceTracking`). */
+  onActivated: (() => void) | null = null;
   /**
    * What may scroll the document to a text directive in its URL as it
    * loads (URL Fragment Text Directives, 3.5.4), as its runner seeds it:
@@ -5921,6 +5941,10 @@ export class DomHost {
     this._unwatchDevices =
       _seams.devices?.watch?.((what) => {
         if (this._disposed) return;
+        if (what === 'screens' || what === 'managed') {
+          this.entries?.call('__machine', { moved: what });
+          return;
+        }
         this.entries?.call(
           what === 'battery' ? '__battery' : '__devicePosture',
           null,
@@ -6821,6 +6845,7 @@ export class DomHost {
     tell: (v, target) =>
       this._tellViolation(v, target, target && this._ownerOf(target)),
     send: (url, body, type) => this._sendReport(url, body, type),
+    observe: (type, url, body) => this._observeReport(type, url, body),
     endpoint: (group) => endpointUrl(this.reportEndpoints.get(group), this.url),
     // at once, so that the line after the one that put a `<meta>` in is held
     // to it (HTML 4.2.5.3, run as it is inserted): every entry has read its
@@ -7086,7 +7111,7 @@ export class DomHost {
     /** A link's own (`linkReferrerPolicy`). */
     policy: ReferrerPolicy = '',
   ): void {
-    if (this.sandbox & SB_POPUPS) return;
+    if (this.sandbox & SB_POPUPS || !this.mayConnect(url)) return;
     const name = /^_blank$/i.test(target) ? '' : target;
     if (this.popupSandbox) {
       const features = { popup: false, noreferrer };
@@ -7184,6 +7209,7 @@ export class DomHost {
     if (!/^(|_self)$/i.test(linkTarget(link, this.document))) return false;
     const url = this._resolve(href.trim(), link, true);
     if (!url || /^javascript:/i.test(url)) return false;
+    if (!this.mayConnect(url)) return true;
     const source = this.navigationSource(url);
     this._seams.navigate(url, 'here', null, undefined, {
       ...source,
@@ -7558,6 +7584,10 @@ export class DomHost {
     if (!prefetch) return;
     for (const [url, { tags, rule, policy }] of wanted) {
       if (this._prefetches.has(url) || this._notPrefetched.has(url)) continue;
+      if (!this.mayConnect(url)) {
+        this._notPrefetched.add(url);
+        continue;
+      }
       const answer = this._prefetchOf(url, rule, policy, tags, prefetch);
       if (typeof answer === 'number') this._prefetches.set(url, answer);
       else this._notPrefetched.add(url);
@@ -7758,7 +7788,8 @@ export class DomHost {
    *  policies' to allow (`worker-src`, CSP 3, 6.1.2, and Service Workers'
    *  "Update", which fetches it with this document's policy container): a
    *  registration refused is a `SecurityError`, and the violation is told at
-   *  the document as any is. Held here, past what the realm checks, whose
+   *  the document as any is; by a `Connection-Allowlist`, the failed fetch it
+   *  is, a `TypeError`. Held here, past what the realm checks, whose
    *  answer is a page's to change. */
   private _swRefused(client: ServiceClient, said: string): boolean {
     let m: { op?: string; n?: number; script?: string };
@@ -7776,7 +7807,7 @@ export class DomHost {
       JSON.stringify({
         a: m.n,
         error: {
-          name: 'SecurityError',
+          name: this.csp.outsideList(m.script) ? 'TypeError' : 'SecurityError',
           message: `Failed to register a ServiceWorker: the script ('${m.script}') violates the document's Content Security Policy.`,
         },
       }),
@@ -9076,73 +9107,86 @@ export class DomHost {
       string,
       number[],
       number?,
+      number?,
     ][];
     const rect = (r: Rect) => rectText(r);
-    return observers
-      .map(([rootId, margin, ids, docId]) => {
-        const rootDoc = docId ? this._nodes.get(docId) : null;
-        if (rootDoc instanceof Document && rootDoc !== this.document) {
-          return this._inFrameDocument(rootDoc, ids, marginLengths(margin));
-        }
-        // the implicit root of a frame's realm is the top-level document's
-        // viewport (3.2.8): every target is measured through the frames to
-        // it, and its root told as its size and scroll, `T`, or `X` where
-        // this realm is no origin-domain of the top's, whose root bounds
-        // are null — numbers, either way, and nothing of its document
-        if (
-          !rootId &&
-          !rootDoc &&
-          this.frameParent &&
-          this._s.frameOf.has(this.document)
-        ) {
-          let top: DomHost = this;
-          while (top.frameParent) top = top.frameParent;
-          const v = top._seams.viewport();
-          const bars = barRoomOf(top._handle);
-          const head = `${this.sameOriginDomainWith(top) ? 'T' : 'X'}${v.width - bars.width},${v.height - bars.height},${v.scrollX},${v.scrollY}`;
-          const lengths = marginLengths(margin);
-          const parts = ids.map((id) => {
-            const el = this._nodes.get(id);
-            return el instanceof Element
-              ? this._throughFrames(el, lengths)
-              : '';
-          });
-          return [head, ...parts].join(';');
-        }
-        // the viewport for 0; a root no longer here measures nothing
-        const root = rootId ? this._nodes.get(rootId) : null;
-        const elements = ids.map((id) => {
-          const el = this._nodes.get(id);
-          return el instanceof Element ? el : null;
-        });
+    // and of one that tracks visibility, whether each target is seen whole
+    const seen = ([, , ids, , tracks]: (typeof observers)[number]): string =>
+      tracks
+        ? `;${ids
+            .map((id) => {
+              const el = this._nodes.get(id);
+              return el instanceof Element && this._seenWhole(el) ? 1 : 0;
+            })
+            .join('')}`
+        : '';
+    const measure = ([
+      rootId,
+      margin,
+      ids,
+      docId,
+    ]: (typeof observers)[number]): string => {
+      const rootDoc = docId ? this._nodes.get(docId) : null;
+      if (rootDoc instanceof Document && rootDoc !== this.document) {
+        return this._inFrameDocument(rootDoc, ids, marginLengths(margin));
+      }
+      // the implicit root of a frame's realm is the top-level document's
+      // viewport (3.2.8): every target is measured through the frames to
+      // it, and its root told as its size and scroll, `T`, or `X` where
+      // this realm is no origin-domain of the top's, whose root bounds
+      // are null — numbers, either way, and nothing of its document
+      if (
+        !rootId &&
+        !rootDoc &&
+        this.frameParent &&
+        this._s.frameOf.has(this.document)
+      ) {
+        let top: DomHost = this;
+        while (top.frameParent) top = top.frameParent;
+        const v = top._seams.viewport();
+        const bars = barRoomOf(top._handle);
+        const head = `${this.sameOriginDomainWith(top) ? 'T' : 'X'}${v.width - bars.width},${v.height - bars.height},${v.scrollX},${v.scrollY}`;
         const lengths = marginLengths(margin);
-        // a target in another document than this realm's is measured in
-        // the view that draws it and through the frames above it, with the
-        // viewport for its root (3.2.8, the implicit root); an element of
-        // this document is the root of no target of another
-        const own = elements.map((el) =>
-          el && this._ownerOf(el) !== this.document ? null : el,
-        );
-        const found =
-          root === null || root instanceof Element
-            ? this._intersectionsIn(handle, own, root, lengths)
-            : null;
-        if (!found) return ';'.repeat(ids.length);
-        const parts = found.targets.map((t, i) => {
-          const el = elements[i];
-          // with the document for the root, a frame's target is in none
-          // (WPT's cross-document-root)
-          if (el && own[i] === null) {
-            return root === null && !rootDoc
-              ? this._throughFrames(el, lengths)
-              : '';
-          }
-          if (!t) return '';
-          return t.shown ? `${rect(t.rect)},${rect(t.shown)}` : rect(t.rect);
+        const parts = ids.map((id) => {
+          const el = this._nodes.get(id);
+          return el instanceof Element ? this._throughFrames(el, lengths) : '';
         });
-        return [found.root ? rect(found.root) : '', ...parts].join(';');
-      })
-      .join('\n');
+        return [head, ...parts].join(';');
+      }
+      // the viewport for 0; a root no longer here measures nothing
+      const root = rootId ? this._nodes.get(rootId) : null;
+      const elements = ids.map((id) => {
+        const el = this._nodes.get(id);
+        return el instanceof Element ? el : null;
+      });
+      const lengths = marginLengths(margin);
+      // a target in another document than this realm's is measured in
+      // the view that draws it and through the frames above it, with the
+      // viewport for its root (3.2.8, the implicit root); an element of
+      // this document is the root of no target of another
+      const own = elements.map((el) =>
+        el && this._ownerOf(el) !== this.document ? null : el,
+      );
+      const found =
+        root === null || root instanceof Element
+          ? this._intersectionsIn(handle, own, root, lengths)
+          : null;
+      if (!found) return ';'.repeat(ids.length);
+      const parts = found.targets.map((t, i) => {
+        const el = elements[i];
+        // with the document for the root, a frame's target is in none
+        // (WPT's cross-document-root)
+        if (el && own[i] === null) {
+          return root === null && !rootDoc
+            ? this._throughFrames(el, lengths)
+            : '';
+        }
+        if (!t) return '';
+        return t.shown ? `${rect(t.rect)},${rect(t.shown)}` : rect(t.rect);
+      });
+      return [found.root ? rect(found.root) : '', ...parts].join(';');
+    };
+    return observers.map((o) => measure(o) + seen(o)).join('\n');
   }
 
   /**
@@ -9352,6 +9396,28 @@ export class DomHost {
       doc = parent;
     }
     return '';
+  }
+
+  /** Whether an element is seen as it is (`HtmlViewNode.unoccluded`), and
+   *  each frame it is in. */
+  private _seenWhole(el: Element): boolean {
+    let at: Element | undefined = el;
+    for (let depth = 0; at && depth < 16; depth++) {
+      let root: AnyNode = at;
+      while (root.parent) root = root.parent;
+      let host: DomHost = this;
+      while (host.document !== root && host.frameParent) {
+        host = host.frameParent;
+      }
+      const view = (
+        host.document === root
+          ? host._seams.handle
+          : this._s.drawn.get(root as Document)
+      ) as Partial<HandleInternals> | undefined;
+      if (!view?.unoccluded?.(at)) return false;
+      at = this._s.frameOf.get(root as Document);
+    }
+    return true;
   }
 
   /** Whether two documents of the page tree are of one origin-domain, in
@@ -9994,6 +10060,7 @@ export class DomHost {
     this._sensorWatches.clear();
     for (const stop of this._pressureWatches.values()) stop();
     this._pressureWatches.clear();
+    this._machine.dispose();
     for (const c of this._confirmations.values()) c.abort();
     this._confirmations.clear();
     this._geoWatch?.();
@@ -11042,6 +11109,7 @@ export class DomHost {
     // activation, either way (Document Picture-in-Picture, 2.5)
     const group = this._s.windows;
     const topHost = this._realmOf(docs[docs.length - 1]);
+    topHost?.onActivated?.();
     const mine =
       group && topHost
         ? [...group.slots].find((slot) => slot.runner?.host === topHost)
@@ -14297,12 +14365,7 @@ export class DomHost {
           // connects to it later
           referrerPolicy: this.documentReferrerPolicy(),
           referrer: this._referrerSource(undefined),
-          csp: this.csp.policies.map((p): [string, string] => [
-            p.disposition === 'enforce'
-              ? 'content-security-policy'
-              : 'content-security-policy-report-only',
-            p.text,
-          ]),
+          csp: this.csp.policies.map(policyHeader),
           ...(this.csp.upgrades && { upgrades: true }),
           ...(this.prohibitsMixedContent() && { mixed: true }),
           embedder: this.embedderPolicy,
@@ -14969,7 +15032,13 @@ export class DomHost {
           if (at && node) from = { node, offset: at[1] };
         } catch {}
         const flags = Number(c) || 0;
-        const found = this._handle.findText?.(text(a), from, {
+        // of the view that draws the document, a frame's as much as the
+        // page's
+        const doc = this._node(d) as unknown as Document | null;
+        const view = (
+          !doc || doc === this.document ? this._handle : this._drawing(doc)
+        ) as typeof this._handle | null;
+        const found = view?.findText?.(text(a), from, {
           caseSensitive: !!(flags & 1),
           backwards: !!(flags & 2),
           wrap: !!(flags & 4),
@@ -17204,16 +17273,19 @@ export class DomHost {
     [
       'textFragment',
       function (op, a, b, c, d) {
+        // a navigation within the document may always scroll it, whoever
+        // asked and whatever holds it at its top as it loads (3.5.4)
+        const within = b === true;
         // nothing scrolls a document its policy keeps at its top as it
         // loads, to its text or to its element (3.5.5): -1
-        if (this.textDirective.atTop) return -1;
+        if (this.textDirective.atTop && !within) return -1;
         // no flush: one at the end of the parse moved when a document is
         // first laid out and snapped, where nothing names text. But after
         // the page revealed what was hidden until found, which the view has
         // to see before it searches again (`a`), and which an ask the
         // directive was allowed to scroll by came to: whether it may is
         // asked once, since the asking spends the activation it goes by
-        if (a === true) this.flush();
+        if (a === true || within) this.flush();
         else if (!this._textDirectiveScrolls()) return 0;
         const el = this._handle.textFragmentElement?.() ?? null;
         if (el && documentHolding(el) === this.document) return this.idOf(el);
@@ -19008,6 +19080,10 @@ export class DomHost {
           by && by !== this && !by._disposed && !this._ownCodeRuns(by)
             ? by
             : this;
+        if (!(this.navigatedBy ?? this).mayConnect(text(a))) {
+          this.navigatedBy = this;
+          return null;
+        }
         try {
           this._seams.navigate(
             text(a),
@@ -19857,6 +19933,7 @@ export class DomHost {
       'open',
       function (op, a, b, c, d) {
         const to = navigableFor(this.document, text(b));
+        if (to !== 'tab' && !this.mayConnect(text(a))) return null;
         if (to === 'here') {
           this._seams.navigate(
             text(a),
@@ -20568,6 +20645,15 @@ export class DomHost {
       'navigatorApi',
       function (op, a, b, c, d) {
         return this._navigatorApi(text(a), b, c);
+      },
+    ],
+    // and what `machine-apis.ts` asks of it and of its user
+    [
+      'machine',
+      function (op, a, b, c, d) {
+        return text(a) === 'has'
+          ? this._machine.has(text(b))
+          : this._machine.op(text(a), Number(b), text(c));
       },
     ],
     [
@@ -25908,13 +25994,7 @@ export class DomHost {
     // names a group to send it to (HTML 7.1.4; Reporting 1, "generate and
     // queue a report")
     if (own) {
-      const told = ['coep', reportedUrl(docUrl), JSON.stringify(body)] as const;
-      const tell = () => {
-        if (!this._disposed) this.entries?.call('__queueReport', [...told]);
-      };
-      // never inside the page's own op, whose input it would take
-      if (this.entries?.running) void Promise.resolve().then(tell);
-      else tell();
+      this._observeReport('coep', reportedUrl(docUrl), JSON.stringify(body));
     }
     const endpoint =
       group === null ? null : endpointUrl(endpoints.get(group), docUrl);
@@ -29537,6 +29617,10 @@ export class DomHost {
     if (!this._peersMade) {
       this._peersMade = new PagePeers({
         webRTC: () => this._seams.webRTC,
+        allowed: () => {
+          this.cspScan();
+          return this.csp.peers();
+        },
         origin: () => this._origin(),
         sources: () => this._sources(),
         tell: (name, input) => {
@@ -29776,6 +29860,27 @@ export class DomHost {
 
   /** A report posted, as the browser's own request: credentialed for the
    *  document's own origin alone, and held to no policy (CSP 3, 5.3). */
+  /** A report handed to the document's own observers, never inside the
+   *  page's own op, whose input it would take. */
+  private _observeReport(type: string, url: string, body: string): void {
+    const tell = () => {
+      if (!this._disposed)
+        this.entries?.call('__queueReport', [type, url, body]);
+    };
+    if (this.entries?.running) void Promise.resolve().then(tell);
+    else tell();
+  }
+
+  /** Whether this document's `Connection-Allowlist`s let it be sent, or send
+   *  a window, to a URL: any but one of its own fragments. */
+  mayConnect(url: string): boolean {
+    return (
+      !this.csp.policies.some((p) => p.allowlist) ||
+      (url.includes('#') && url.split('#')[0] === this.url.split('#')[0]) ||
+      this.csp.connects(url)
+    );
+  }
+
   /** A report sent for this document (`_sendReport`), as its window's
    *  coming reported a group switch (`WindowSlot.arrives`). */
   sendReport(url: string, body: string, type: string): void {
@@ -30600,6 +30705,22 @@ export class DomHost {
     );
     return null;
   }
+  /** What the page asks of the machine and its user (`machine-apis.ts`). */
+  private readonly _machine = new PageMachine({
+    devices: () => this._seams.devices,
+    granted: (name) => this._permissionState(name) === 'granted',
+    allowed: (feature) =>
+      this._secureContext() && this._featureAllowed(feature),
+    activated: () => this._transientlyActive(),
+    topOrigin: () =>
+      !!this.workerScope ||
+      (!this.originless && this._origin() === originOf(this.top)),
+    origin: () => this._origin(),
+    base64: base64Of,
+    tell: (message) => {
+      if (!this._disposed) this.entries?.call('__machine', message);
+    },
+  });
   private _createCredential(
     authenticators: readonly VirtualAuthenticator[],
     asked: { payment?: number[] | null },

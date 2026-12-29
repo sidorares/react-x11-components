@@ -279,6 +279,15 @@ export type {
   HtmlPressureState,
   HtmlGeolocation,
   HtmlGeolocationCoordinates,
+  HtmlAbortSignal,
+  HtmlIdle,
+  HtmlIdleState,
+  HtmlLocalFont,
+  HtmlContacts,
+  HtmlContact,
+  HtmlContactAddress,
+  HtmlContactProperty,
+  HtmlScreen,
 } from './devices.js';
 export type {
   HtmlPayments,
@@ -463,6 +472,8 @@ export type {
   PostData,
   ResourceKind,
 } from './network.js';
+export { BounceTracking } from './bounce-tracking.js';
+export type { BounceTrackingOptions } from './bounce-tracking.js';
 export {
   CookieJar,
   defaultPath,
@@ -2391,6 +2402,8 @@ export function makeHtmlHandle(
       nodeRef.current?.pointIn(how, element, x, y) ?? null,
     viewportHeld: (busy: number) =>
       nodeRef.current?.viewportHeld(busy) ?? false,
+    unoccluded: (element: Element) =>
+      nodeRef.current?.unoccluded(element) ?? false,
     intersectionsOf: (
       elements: readonly (Element | null)[],
       root: Element | null,
