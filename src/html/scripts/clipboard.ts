@@ -213,8 +213,8 @@ export function installClipboard(deps: ClipboardDeps): ClipboardInternals {
       return state(this).types;
     }
     getType(type: Any): Any {
-      const s = state(this);
       return new P((resolve: Any, reject: Any) => {
+        const s = state(this);
         // what was read is no longer what is there (7.3.2)
         if (s.read !== undefined && s.read !== changes) {
           reject(

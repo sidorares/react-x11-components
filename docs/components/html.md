@@ -5321,6 +5321,7 @@ so a picture is `clipboardData.files[0]`, `image.png`.
 What a user copies of the document is on the clipboard as text and as
 `text/html`, in the inline elements, the list, the table or the heading around
 it, its links and images as whole URLs, and a field's is its text.
+An `opacity` in a copied element's `style` is left off, as Chrome leaves it.
 A paste into a rich editing host puts the markup in as `insertHTML` does, with
 what would run, or load, taken out; into a field or a `plaintext-only` host it
 is the text.

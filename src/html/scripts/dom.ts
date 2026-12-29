@@ -71468,6 +71468,13 @@ export function installDom(
     const box = editDocument.createElement('div');
     box.append(made);
     for (const el of box.querySelectorAll('script')) el.remove();
+    // how far a thing is faded is its place's, and not what was copied: what
+    // is pasted would be faint, or not seen at all, as Chrome has it
+    for (const el of box.querySelectorAll('[style]')) {
+      if (!el.style?.opacity) continue;
+      el.style.removeProperty('opacity');
+      if (!el.getAttribute('style')) el.removeAttribute('style');
+    }
     for (const name of ['href', 'src']) {
       for (const el of box.querySelectorAll(`[${name}]`)) {
         const value = el.getAttribute(name);

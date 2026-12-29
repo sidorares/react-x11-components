@@ -385,7 +385,7 @@ test('what is copied of a page keeps its markup, which a paste into a rich host 
   // WPT's editing/other/html-text-copy-paste-of-anchor-with-href
   const clipboard = memoryClipboard();
   const shown = await page(
-    `<p>see <a href="/more"><b id=b>the page</b></a> now</p>
+    `<p>see <a href="/more"><b id=b style="opacity: .5">the page</b></a> now</p>
      <div id=rich contenteditable></div><div id=plain contenteditable="plaintext-only"></div><input id=field><script>
       onmouseup = () => setTimeout(() => getSelection().selectAllChildren(b));
       for (const n of [rich, plain, field]) n.addEventListener('input', (ev) =>
@@ -905,6 +905,7 @@ test('a clipboard whose frame is gone answers nothing, the interfaces are Web ID
         const own = Object.getOwnPropertyDescriptor(Navigator.prototype, 'clipboard');
         let thrown = 'none';
         try { own.get.call({}); } catch (e) { thrown = e.name; }
+        thrown += ' ' + (await ClipboardItem.prototype.getType.call({}, 'text/plain').catch((e) => e.name));
         console.log('idl ' + thrown + ' ' + Clipboard.length + ' ' + Object.keys(Clipboard.prototype) + ' ' + Object.keys(ClipboardItem));
         console.log('html ' + html);
       })().catch((e) => console.log('failed ' + e));
@@ -924,7 +925,7 @@ test('a clipboard whose frame is gone answers nothing, the interfaces are Web ID
   await shown.settle();
   assert.deepEqual(shown.logs, [
     'log: gone undefined undefined',
-    'log: idl TypeError 0 onclipboardchange,read,readText,write,writeText supports',
+    'log: idl TypeError TypeError 0 onclipboardchange,read,readText,write,writeText supports',
     'log: html <img src="https://other.test/a.png">',
   ]);
   assert.deepEqual(asked, []);
