@@ -1114,6 +1114,37 @@ test("a block's justify-self, or its parent's justify-items, shrinks it to fit a
   assert.deepStrictEqual(at('items'), [40, 20], "the parent's justify-items");
 });
 
+test('justify-self goes down the page in a vertical flow, past the start where unsafe, and about a static position with align-self', async () => {
+  // Chromium's places, WPT's css-align/blocks and css-align/abspos: a block
+  // in a vertical flow filled its line, one too wide stayed at the start, and
+  // an absolute box with no insets stood where the flow had it
+  const { node } = await render(
+    '<!doctype html><style>body{margin:0} .c{width:40px;height:40px;position:relative}' +
+      '.i{inline-size:20px;block-size:20px} .a{position:absolute;width:20px;height:20px}' +
+      '.w{width:60px;height:20px}</style>' +
+      '<div class="c" style="writing-mode:vertical-rl"><div class="i" id="down" style="justify-self:end"></div></div>' +
+      '<div class="c"><div class="w" id="unsafe" style="justify-self:unsafe end"></div>' +
+      '<div class="w" id="safe" style="justify-self:end"></div></div>' +
+      '<div class="c"><div style="height:30px"></div><div class="a" id="abs" style="justify-self:center;align-self:end"></div></div>' +
+      '<div class="c"><div style="height:30px"></div><div class="a" id="held" style="justify-self:end;align-self:safe end"></div></div>' +
+      '<div class="c" style="justify-items:center;font:10px/24px monospace">x<br><div class="a" id="items"></div></div>' +
+      '<div class="c" style="font:10px/24px monospace"><span class="a" id="line" style="align-self:end"></span>x</div>',
+  );
+  const el = view(node);
+  const at = (id: string, top: number) => {
+    const r = el.elementRect(findById(el.document, id)!)!;
+    return [r.x, r.y - top];
+  };
+  assert.deepStrictEqual(at('down', 0), [20, 20], 'down a vertical flow');
+  assert.deepStrictEqual(at('unsafe', 40), [-20, 0], 'unsafe');
+  assert.deepStrictEqual(at('safe', 40), [0, 20], 'neither');
+  assert.deepStrictEqual(at('abs', 80), [10, 10], 'about its static position');
+  assert.deepStrictEqual(at('held', 120), [20, 30], 'safe');
+  // in a line the rectangle is a point across, and the line down
+  assert.deepStrictEqual(at('items', 160), [-10, 24], 'justify-items');
+  assert.deepStrictEqual(at('line', 200), [0, 4], 'the end of its line');
+});
+
 test('white space kept beside a block is a line of its own, and white space that collapses is none', async () => {
   // Chromium's, Firefox's and WebKit's heights, each case: under `pre`,
   // `pre-wrap` and a line break under `pre-line`, white space alone between

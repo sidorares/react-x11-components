@@ -99,6 +99,9 @@ export interface StreamsInternals {
   storedError(stream: unknown): unknown;
   /** WritableStreamDefaultControllerErrorIfNeeded. */
   errorWritable(stream: unknown, error: unknown): void;
+  /** WritableStreamClose, whoever holds the stream: nothing for one closed,
+   *  closing or errored. */
+  closeWritable(stream: unknown): void;
   /** A writable stream's controller's abort signal, which an abort signals
    *  before anything in flight is done. */
   writableSignal(stream: unknown): any;
@@ -3915,6 +3918,12 @@ export function installStreams(
     storedError: (x) => slotOf(x).storedError,
     errorWritable: (x, e) =>
       writableControllerErrorIfNeeded(writableOf(x).controller, e),
+    closeWritable: (x) => {
+      const ws = writableOf(x);
+      if (ws.state === 'writable' && !closeQueuedOrInFlight(ws)) {
+        markHandled(writableStreamClose(ws));
+      }
+    },
     writableSignal: (x) => writableOf(x).controller.abortController.signal,
     errorReadable: (x, e) => {
       const c = readableOf(x).controller;

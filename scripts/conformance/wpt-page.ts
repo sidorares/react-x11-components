@@ -229,11 +229,22 @@ export const DRIVER = `(function () {
     if (!pathOf(el)) return Promise.resolve('');
     return told(el).then(function (o) { return o.name; });
   };
+  internal.get_accessibility_properties_for_element = told;
+  internal.get_accessibility_properties_for_accessibility_node = function (id) {
+    return post('accessibility', { path: JSON.parse(id) });
+  };
   internal.delete_all_cookies = function () { return post('delete-cookies', {}).then(function () {}); };
   // WebDriver's set storage access: another site's cookies blocked or
   // allowed for an origin under an embedding origin, either '*'
   internal.set_storage_access = function (origin, embedding, blocked) {
     return post('storage-access', { origin: origin, embedding: embedding, blocked: blocked }).then(function () {});
+  };
+  internal.run_bounce_tracking_mitigations = function () {
+    // in a task of its own: a test asks until there is one, and answered in
+    // microtasks alone it leaves no timer a turn, the harness's timeout among them
+    return post('bounce-tracking', {}).then(function (sites) {
+      return new Promise(function (resolve) { setTimeout(resolve, 10, sites); });
+    });
   };
   // the address of the document a command's context names, for the host to
   // find it by: this window's where the context is none

@@ -199,3 +199,38 @@ test('a crop target and a capture handle configuration', async () => {
     'ok TypeError ok NotSupportedError',
   );
 });
+
+test('no USB or HID device is found, after the checks before it', async () => {
+  const shown = await page(`<script>
+    const usb = (options) => navigator.usb.requestDevice(options).then(() => 'ok', (e) => e.name);
+    const hid = (options) =>
+      navigator.hid.requestDevice(options).then((d) => 'none ' + d.length, (e) => e.name);
+    navigator.usb.getDevices().then((d) => console.log('usb', d.length));
+    usb({ filters: [] }).then((r) => console.log('unasked', r));
+    document.addEventListener('mouseup', async () => {
+      console.log('usb asked', await usb({ filters: [] }), await usb({}),
+        await usb({ filters: [{ productId: 1 }] }),
+        await usb({ filters: [], exclusionFilters: [{ protocolCode: 1 }] }));
+      console.log('hid asked', await hid({ filters: [{ productId: 1 }] }), await hid({}),
+        await hid({ filters: [], exclusionFilters: [] }), await hid({ filters: [] }));
+    }, { once: true });
+    const packet = new USBIsochronousInTransferPacket('stall');
+    const made = new USBIsochronousInTransferResult([packet]);
+    console.log('made', made.packets[0] === packet, made.data,
+      new USBOutTransferResult('ok', 42).bytesWritten);
+    try { new USBInTransferResult('lost'); } catch (e) { console.log('no status', e.name); }
+  </script>`);
+  assert.equal(await shown.until('usb'), '0');
+  assert.equal(await shown.until('unasked'), 'SecurityError');
+  assert.equal(await shown.until('made'), 'true null 42');
+  assert.equal(await shown.until('no status'), 'TypeError');
+  await shown.press();
+  assert.equal(
+    await shown.until('usb asked'),
+    'NotFoundError TypeError TypeError TypeError',
+  );
+  assert.equal(
+    await shown.until('hid asked'),
+    'TypeError TypeError TypeError none 0',
+  );
+});

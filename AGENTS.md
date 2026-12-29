@@ -5712,7 +5712,8 @@ or a column has them.
 read from their texts, and the content they move goes the way a button's
 does** (`blockJustify`, `contentAlignment`, `centreButton`). A block that
 `justify-self` aligns is sized `fit-content` (`fitsContent`) and set in the
-slack `placeBlock` has, which an `auto` margin takes first. A container that
+slack `placeBlock` has, which an `auto` margin takes first, in a vertical
+flow's frame as on the page. A container that
 `align-content` aligns is a formatting context of its own
 (`establishesBFC`), and its content is moved down by `centreButton`, which
 is asked wherever a height is decided after a box's layout — so **anything
@@ -8394,6 +8395,13 @@ closes a way out a DOM binding opens by accident:
   its case wherever the facade carries one: `el.style` lowercased
   `--brand-Tabs-slider-width`, a property Primer's sheet never reads, and
   the pill came out as wide as its borders.
+- **What an observer that tracks visibility is told errs to no**
+  (`HtmlViewNode.unoccluded`, Intersection Observer 2, 3.2.9): a page asks it
+  to know a press on it was meant, so anything the walk cannot say — a box
+  painted from no list of layers, an outline over it — is covered. It is asked
+  of such an observer's targets alone, with its measure, so the frame that is
+  woken for a moved target is woken for a covered one. **Anything new that
+  draws a box other than as it is laid out joins its walk up.**
 - **An `IntersectionObserver` is measured by the host, and asked again
   after each paint.** Each frame hands the host every observer's root and
   targets in one op (`intersections`, `HtmlViewNode.intersectionsOf`),
@@ -8722,6 +8730,11 @@ closes a way out a DOM binding opens by accident:
   clears it before it asks a driver, which judges by desktop GL's rules.
   Anything new WebGL checks before a driver goes in `vetted`, and what a
   check reads of a call that went through is kept by `noted`.
+  What draws is in `DRAWS`, or a canvas it alone drew on shows what it had;
+  rows the realm makes itself go up between two `pixelStorei`s that say they
+  are packed (`UNPACKS`), since the page's say how its own views are; and an
+  operation whose parameters here are not the IDL's has its length in
+  `LENGTHS`.
 - **An asynchronous `XMLHttpRequest` tells what it tells in XHR's order,
   and a page's listener may end it between any two events** (`send`,
   `_receivedAll`, `_fail`). Each dispatch is followed by a check that the
@@ -10282,6 +10295,25 @@ a `DataCloneError`.
   `JSON.stringify` of an object, since a page's relying party compares its
   bytes.
 
+- **What a page asks of the machine or its user is the host's to answer, and
+  the host's half checks again** (`machine-apis.ts` in the realm,
+  `machine.ts` on the host, over `HtmlDevices`). The realm makes the
+  specification's checks for the error a page should see, and
+  `PageMachine` asks the permission, the policy and the gesture again
+  before a seam hears anything, since a page can talk its realm round. **A
+  new one adds a seam whose absence is a browser's refusal, never a value
+  made up**, and one whose mere presence makes a page draw a button for it,
+  as `EyeDropper` and `navigator.contacts` do, is there only with its seam.
+  An interface a frame's window makes for its own document is in
+  `BASED_PER_WINDOW`, and a window's operation is made for each window
+  (`machineOperations`), or one held from a frame that is gone is asked in
+  the page. **An interface few pages ask for is made as a page first touches
+  it** (`lateInterfaces` in `dom.ts`, for these and WebHID's and WebUSB's):
+  a class costs a realm some eight kilobytes. So a name added to either
+  module joins `MACHINE_INTERFACES` or `LATE`, and what the module takes of
+  the realm is captured before a page can have replaced it. WPT's mocks of these are the runner's (`fake-devices.ts`), and
+  tell it what a test set by a line on the console, which is heard before
+  the page's next statement.
 - **A payment request reaches no payment handler** (`scripts/payment.ts`):
   what it is made of is checked, and then no method is supported.
   `show()` decides that a task after it returns, once any update it was
@@ -10350,7 +10382,9 @@ a `DataCloneError`.
   never one by its URL alone: another document's navigation to the same URL is
   no use of it (WPT's `different-initiators`). And **anything new that makes a
   navigation for a page passes `navigationSource()`**, or the page's prefetches
-  never reach its network.
+  never reach its network. What a prefetch is held by is its document's origin
+  (`Prefetch.origin`), which `Clear-Site-Data` clears by: its URL's is
+  another's as often as not.
   Under a service worker that controls its URL a prefetch is Chromium's
   (WPT's tentative `prefetch/tentative/service-worker/`): one from another
   origin is not made, and one from the URL's own goes through the worker as a
@@ -10527,6 +10561,17 @@ connection meets that first.
   dropped every packet carrying it. And **a time crossing to a worker goes
   as an age** (`FrameWire.t`): a worker's thread has a clock origin of its
   own, which no origin both sides read converts into the page's.
+- **A track's frames reach a page, and a page's frames a track, by a source's
+  number** (`track-streams.ts` in the page, `track-frames.ts` on the host,
+  `mdRead`, `mdPush` and `mdWrite`): a generator's track is over a host source
+  that is pushed to, so a `<video>`, a sender and a recorder read it as any
+  other. A track handed over from another realm is over one too
+  (`Home.local`), fed over its port, and only while the host says something
+  reads it (`wanted`). **So anything new that reads a track's media reads its
+  source**, and works for a worker's generator with no more said. A frame
+  crosses with its header, which is the page's to forge: `frameFromText`
+  holds every size to the bytes that came. And a reader's frame is its own to
+  close (`readSource`), or a page that never collects holds them all.
 - **A track's constraints are fitted on the host, in one place**
   (`constraints.ts`, Media Capture's SelectSettings): `getUserMedia` and
   `applyConstraints` hand over the page's constraints as JSON, and what comes
@@ -10888,7 +10933,14 @@ connection meets that first.
   `copy` or a `cut` leaves is written to the host's clipboard too**, beside
   core's own copy, since a paste reads the host's where it has one; that write
   carries no promise (`id` 0) and is the user agent's, so a gesture the host saw
-  is all it takes, whatever `clipboard-write` is.
+  is all it takes, whatever `clipboard-write` is. **A change of the clipboard is
+  told to the documents of the origin that made it, and to any other only where it
+  may read the clipboard** (`_watchClipboard`), and nothing is watched before a page touches
+  `navigator.clipboard`, the machine's not before one listens: on a Mac core
+  polls for it. So **anything new that writes a page's clipboard calls
+  `clipboardWritten`**, or an item read before it is never stale. A window's
+  `navigator.clipboard` is by its document (`clipboardOf`), a frame's of this
+  realm too, and one whose document is gone answers `undefined`.
 - **A document's drag is a layer over core's, on one root** (`drag.ts`). The
   root is core's one draggable and its one drop target; `onDragStart` cancels
   every press that is on nothing a drag starts from, which leaves it ordinary
@@ -11011,6 +11063,14 @@ connection meets that first.
   reads the address the document is at now; and a `CookieListItem` is a
   name and a value and nothing else of the cookie. A sandbox's is refused at
   the host as its `document.cookie` is.
+- **Where a window has been is noted only for a host that asks**
+  (`BounceTracking`, `HtmlScripts.bounceTracking`): the runner tells it each
+  top-level document as it comes in and as it goes, and the host each press or
+  key (`DomHost.onActivated`). Whether a navigation passed the window on is
+  read from whether the document it left was used, never from
+  `HtmlNavigationSource.user`, which carries the activation a page arrived
+  with. So **anything new that brings a window a document goes through the
+  runner's constructor**, or a site in the middle of a redirect is not seen.
 - **Storage access is the host's to grant** (`DomHost._storageAccess`,
   Storage Access API 3.2): `hasStorageAccess()` and `requestStorageAccess()`
   ask it, and the realm only settles their promises. A top-level or
@@ -14922,7 +14982,10 @@ gesture behind it scrolls another origin's document to the text it chose.
 A window's making spends the activation, `noopener` or not, so the source
 says what the page had before it was spent. `Document-Policy:
 force-load-at-top` keeps the document at its top as it loads, its element
-fragment's scroll too (3.5.5): the op answers -1.
+fragment's scroll too (3.5.5): the op answers -1. A navigation within the
+document is asked none of it (the op's `within`), but that a document of
+another origin asked for it, whose directive is dropped (`foreign`), and `fragmentShown` is told
+before the scroll, since the search goes by the directive it brings.
 
 **A highlight registry is its window's, and the host is told once a
 task.** The page's `CSS.highlights` and each frame window's (`CSS` is in
@@ -15810,10 +15873,9 @@ and Gecko have it, though `:modal`'s and a dialog's placement go by
 `isModal` alone. **`window.find()` searches the text the document draws**
 (`HtmlViewNode.findText`, the `findText` op): from the end of the
 selection — its start, going back — case aside unless asked, passing over
-what is inert, and selects what it finds. The window's own document alone
-yet: a frame's window has no `find`, and a press on a button collapses the
-page's selection where Blink leaves it, so a find after one starts past
-everything.
+what is inert, and selects what it finds, a frame's window in its own
+document (`findIn`). A press on a button collapses the page's selection where
+Blink leaves it, so a find after one starts past everything.
 
 **Nothing inert is under the pointer, or takes a script's focus** (HTML 6.3;
 `isInert`, `inertTest`, the hit test's `take`, the host's `focus` op). An

@@ -92,7 +92,7 @@ handle.refresh();
 | `elementRect(element)`                                                                  | Where an element is, in logical pixels from the document's top left — the space a scrolling box's offset is in. A block's border box; an inline element's across its fragments, padding and border included, as `getBoundingClientRect` measures it, and as tall as its lines — and, where a block inside it broke it in pieces, across the lines of those blocks too, from where clearance moved a block down from, as a browser's is. An inline element with nothing in it is a rectangle of no width where it stands among what is on its lines, as tall as its font. A box fixed to the viewport, and what is in it, is where the scroll draws it. Null for an element with no box.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `indicatedPart()`                                                                       | Where `baseUrl`'s fragment points, laid out first, for the host to scroll there: `{ element, rect, block }` — the text its [text directives](#text-fragments) found, `element` null and `block` `'center'`, or the element it names, `block` `'start'` — with `rect` in `elementRect`'s coordinates. Null where it points at neither.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `offsetRect(element)`                                                                   | Where an element is as `offsetParent`, `offsetLeft`, `offsetTop`, `offsetWidth` and `offsetHeight` measure it, laid out first — `{ parent, x, y, width, height }`: its offset parent, which is the nearest positioned, transformed or contained element around it, or a `<td>`, a `<th>` or a `<table>` around one that is not positioned, or the `<body>`; and its border box from that one's padding edge, in logical pixels, where layout put it before a transform or a scroll moved it. As Chrome has them where it parts from CSSOM View's words: see [Offsets](#offsets). Null for an element with no box.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `accessibility(element)`                                                                | What an assistive technology is told of an element, laid out first — `{ role, name }`: its computed role, by the names WebDriver's Get Computed Role answers (`generic` for none, `image`, `none` for a presentational one), and its accessible name by accname 1.2 and HTML-AAM. What the document's focus stops and form widgets hand the platform's accessibility tree, and what WPT's `test_driver` reads: see [What an assistive technology is told](#what-an-assistive-technology-is-told). Null with no document.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `accessibility(element)`                                                                | What an assistive technology is told of an element, laid out first — `{ role, name, checked?, pressed? }`: its computed role, by the names WebDriver's Get Computed Role answers (`generic` for none, `image`, `none` for a presentational one), and its accessible name by accname 1.2 and HTML-AAM. What the document's focus stops and form widgets hand the platform's accessibility tree, and what WPT's `test_driver` reads: see [What an assistive technology is told](#what-an-assistive-technology-is-told). Null with no document.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `scrollState(element)`                                                                  | Where a scroll container is scrolled to, how far it can be and its scrollport, in CSS pixels — `{ x, y, width, height, clientWidth, clientHeight, clientTop, clientLeft }`, what `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight` and their kin answer — laid out first. Null for an element that is no scroll container.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `canvasChanged(element)`                                                                | A `<canvas>`'s picture (`canvasImage`) changed: repaint it where it is.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `setMediaState(el, state)`                                                              | Tell a `<video>`'s or an `<audio>`'s player what a script asked of it — `{ paused, muted, volume, playbackRate, currentTime }`, each only where it was set, `currentTime` a seek — as a page's `play()`, `pause()` and setters do. Kept for the element, so a player mounted later is told it too; an `<audio>` is asked for the first time it is told it plays. See [Video](#video) and [Audio](#audio).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
@@ -599,6 +599,11 @@ is the element the part before it names — `#sec:~:text=a` targets `#sec`,
 that asks whether links to text are taken. A host that follows a link to a
 fragment directive hands it back in `baseUrl` as it does any fragment, and
 the new one is sought afresh.
+A navigation within the document — `location.hash = ':~:text=a'`, a link's —
+scrolls to the text under none of the conditions above, and to the element of
+its fragment where the text is not found.
+A document of another origin that sends a frame to such a fragment gets the
+element alone, or it could tell what the frame's page says.
 
 ### Responsive images
 
@@ -1348,6 +1353,10 @@ type="importmap">`) names what a bare specifier, `react`, resolves to, by
   its way waiting for it where the rule's `expects_no_vary_search` says
   it will be.
   A response other than 2xx answers nothing.
+  Its tags are said to its document's own site alone, wherever a redirect
+  takes it, and a response of the document's origin whose `Clear-Site-Data`
+  names `"cache"` or `"prefetchCache"` lets every prefetch of that origin go.
+  The navigation it answers reads the prefetch's times as over when it began.
   An external rule set is its element's `error`, and an inline one is held
   to `script-src`;
 - a page's own requests — `fetch`, an asynchronous `XMLHttpRequest`, a frame's
@@ -1631,7 +1640,7 @@ since this component navigates nowhere by itself:
 | `clipboard`      | none: reaches none        | The clipboard a page's `copy`, `cut`, `paste` and `navigator.clipboard` reach (`HtmlClipboard`). `useHtmlClipboard()` is the machine's. See below.                                  |
 | `notifications`  | none: reaches none        | What a page's `Notification`s reach (`HtmlNotifications`). `useHtmlNotifications()` is the desktop's. See below.                                                                    |
 | `wakeLock`       | none: refused             | What keeps the screen on while a page holds a `navigator.wakeLock` sentinel (`HtmlWakeLock`). `useHtmlWakeLock()` is core's `keepAwake`. See below.                                 |
-| `devices`        | none: a machine with none | What a page's small navigator interfaces ask of the machine (`HtmlDevices`): a screen's posture, the battery, the keyboard's layout, a share target.                                |
+| `devices`        | none: a machine with none | What a page asks of the machine and its user (`HtmlDevices`): a screen's posture, the battery, the keyboard's layout, a share target, idleness, fonts, contacts, screens.           |
 | `permissions`    | none: nothing is granted  | What a page has been allowed (`HtmlPermissions`): what `navigator.permissions` and `Notification.permission` answer, and what guards a read of the clipboard. See below.            |
 | `visibility`     | none: always shown        | Whether the page's window is hidden (`HtmlVisibility`): what `document.visibilityState` answers, and a view transition under way is skipped as it is hidden.                        |
 | `webgl`          | none: draws nothing       | What a page's WebGL contexts draw through (`HtmlWebGL`). `await gpuWebGL()` is one, on the GPU through x11-dri. See below.                                                          |
@@ -2130,6 +2139,24 @@ them, and to another peer the host can reach.
   through a port to the realm that opened it, so the source stays that
   realm's. A shared worker, a service worker or a window of another site
   hears a `messageerror`.
+  Its frames cross that port too, once something there shows, sends or reads
+  the track.
+- **A track's frames are a stream, and a stream of frames is a track**
+  (MediaStreamTrack Insertable Media Processing using Streams): a
+  `MediaStreamTrackProcessor`'s `readable` gives a track's `VideoFrame`s or
+  `AudioData`, and what is written to a `VideoTrackGenerator`'s `writable` is
+  its `track`'s, which a `<video>` shows and a peer connection sends.
+  - A dedicated worker has both, as the specification has it.
+    A window and a dedicated worker have the processor and Chrome's older
+    `MediaStreamTrackGenerator`, a track with a `writable` of its own, of
+    sound as well as of video.
+  - A processor holds the newest frames nobody has read, one picture or ten
+    chunks of sound unless `maxBufferSize` says, and lets the oldest go.
+    A track that is disabled gives it none.
+  - Each frame is copied into the page and back out, so a chain of the two
+    costs what a copy of every frame does; nothing crosses for a track nobody
+    reads.
+  - `MediaStreamTrackHandle` is not there.
 - **A WebAssembly module is serializable, never transferable**
   (WebAssembly JS API, 4.2): posted to a frame of the page's agent
   cluster, a dedicated worker or another `BroadcastChannel` of it, or
@@ -2141,8 +2168,11 @@ them, and to another peer the host can reach.
   `compileStreaming` and `instantiateStreaming` take a response whose
   `Content-Type` is `application/wasm` and nothing more, its case aside.
 - **`getDisplayMedia` wants a press** (Screen Capture 5.2): with no
-  transient activation it rejects with an `InvalidStateError`, and a page
-  may prefer but not require — `video: false`, `advanced`, a `min` or an
+  transient activation it rejects with an `InvalidStateError`.
+  A document whose Permissions Policy has no `display-capture`, as a frame of
+  another origin has none its `allow` does not hand it, is refused with
+  nobody asked.
+  A page may prefer but not require — `video: false`, `advanced`, a `min` or an
   `exact` are a `TypeError`, as an option no enum has is. The host is
   asked (`request`, `display: true`), then its picker (`display`), handed
   what the page prefers (`DisplayWants`: a surface, the pointer, whether
@@ -2469,6 +2499,9 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   GLSL 4.10, which most of it is; uniform blocks, samplers and transform
   feedback are not forwarded, and a texture takes an `ImageData` or a canvas
   but not yet an `<img>`.
+  A canvas's or an image's rows are uploaded packed, whatever
+  `UNPACK_ALIGNMENT` says of a page's own views, and a `clearBufferfv()` into
+  the drawing buffer shows by itself, as a `clear()` does.
   **A context on an `OffscreenCanvas` draws too**, on the page's thread or in
   a worker, and shows in the `<canvas>` that gave it its control: with no
   element to read into, its frame is read out as the document paints and
@@ -5333,6 +5366,7 @@ so a picture is `clipboardData.files[0]`, `image.png`.
 What a user copies of the document is on the clipboard as text and as
 `text/html`, in the inline elements, the list, the table or the heading around
 it, its links and images as whole URLs, and a field's is its text.
+An `opacity` in a copied element's `style` is left off, as Chrome leaves it.
 A paste into a rich editing host puts the markup in as `insertHTML` does, with
 what would run, or load, taken out; into a field or a `plaintext-only` host it
 is the text.
@@ -5354,15 +5388,29 @@ a read hands back of `text/html` has what would run, or load, taken out, and
 `web ` types, one `ClipboardItem` at a time, as Chrome does, and a refusal is
 the page's own `NotAllowedError`, whatever the host threw.
 
+A blob is of the type it is written as, or the write is refused, and a write
+takes a hundred custom formats at most.
+An item a read gave is stale once the clipboard has changed: its `getType()`
+rejects with `InvalidStateError`.
+
+`clipboardchange` names the types there are now of `text/plain`, `text/html`
+and `image/png`, with a `changeId`.
+A document hears of what its own origin's pages write, and of anything else only
+where
+`clipboard-read` is granted: that another application copied something is the
+user's to tell.
+One without the focus hears of the last change as its window takes the focus.
+The machine's clipboard is watched only once a page listens, and only where
+the host's clipboard has a `watch`.
+
 `HtmlClipboard` is `read()` and `write(data)`, each a map of MIME type to text
-or bytes. `useHtmlClipboard()` is core's `useClipboard()`, on every backend:
+or bytes, and an optional `watch(changed)`, which says when the clipboard
+changed and what types it has. `useHtmlClipboard()` is core's `useClipboard()`, on every backend:
 X11's selections, NSPasteboard and the Windows clipboard. It holds in a
 `<Frame>` pane as well, since NSPasteboard asks nothing of the process's
 NSApplication. `memoryClipboard()` is one that reaches no machine, for a test.
 
-Not here: `clipboardchange`, a picture pasted into an editing host without a
-listener's help, and `navigator.clipboard` behaving as a detached
-frame's own where the frame has no realm of its own.
+Not here: a picture pasted into an editing host without a listener's help.
 
 ### Drag and drop
 
@@ -5528,6 +5576,26 @@ address the host is told is held to the realm's origin whatever the page
 claims. `cookieStore` (secure contexts) has `get`, `getAll`, `set` and
 `delete`; its `change` is never told, since nothing tells a realm of a
 cookie a response set.
+
+**`BounceTracking` lets go of what a site that only passes a tab on keeps**
+(Navigational-Tracking Mitigations), where a host hands one in:
+
+```tsx
+const bounces = new BounceTracking({ cookies });
+setInterval(() => bounces.run(), 3_600_000);
+<Html scripts={{ cookies, bounceTracking: bounces }} />;
+```
+
+A tracker blocked from its cookies in another site's page can still read them
+by sending the tab through itself on the way.
+So each window's way is noted, in memory and by registrable domain, and a site
+that a redirect or a script sent the tab on from within ten seconds, with
+nobody having pressed or typed there, is one it only passed through, unless
+the way began or ended there.
+`run()` clears the cookies of each an hour after, and answers which they were;
+one used in the last 45 days is left alone.
+`onClear` is told each, for whatever else a host keeps of it.
+With none handed in, nothing is noted of where a window has been.
 
 **Storage** (`scripts.storage`, `HtmlStorage`) is an origin's areas and a
 channel for the `storage` event. An origin keeps 5 MiB of keys and values,
@@ -6112,6 +6180,33 @@ Values are to 0.1, degrees for orientation and rotation; nothing is told to a hi
 `requestPermission()` on each event answers what the permissions say, and asks the host where one is yet to be decided and the user's gesture is behind it.
 Only the page's own window hears them yet, and not a frame's window in the page's realm.
 
+### What a page asks of the machine and its user
+
+```tsx
+const devices: HtmlDevices = {
+  idle: { watch: (threshold, listener) => watchIdle(threshold, listener) },
+  fonts: () => installedFonts(),
+  screens: () => [{ left: 0, top: 0, width: 1512, height: 982, primary: true }],
+};
+<Html source={source} scripts={{ devices, permissions }} />;
+```
+
+Each of these is a secure context's, and a seam of `scripts.devices`, and with none each answers as a browser whose user said no or whose machine has none (`machine-apis.ts`).
+Nothing is made up, and what tells a page of the machine or its user is asked for behind the permission, the policy and the gesture a browser asks for, which the host's side checks again.
+
+- **Idle Detection**: `IdleDetector`, in a window and a dedicated worker, is told what `devices.idle` says once the `idle-detection` permission is granted. With no seam a detector that may start fails with `NotSupportedError`, and a permission taken back tells it no more.
+- **Local Font Access**: `queryLocalFonts()` answers `devices.fonts()` sorted by PostScript name, behind `local-fonts`, and a font's file is read as its `blob()` is asked for. A user who says no is `NotAllowedError`, as the specification and Chrome have it, where one WPT test still expects an empty list.
+- **EyeDropper API**: `devices.eyeDropper(signal)` picks a colour, after a press. With no seam there is no `EyeDropper`, so that a page draws no button for what would come to nothing.
+- **Contact Picker API**: `navigator.contacts` is there only with `devices.contacts`, as no desktop's browser has one. `select()` is the top-level document's, after a press, and a page is told only the properties it asked for.
+- **Managed Configuration**: `navigator.managed.getManagedConfiguration()` answers `devices.managed(keys, origin)`, and `NotAllowedError` where nothing manages the origin.
+- **Badging API**: `navigator.setAppBadge()` and `clearAppBadge()`, in a window and any worker, tell `devices.badge` a count, `'flag'` or null, with the origin. They resolve whether or not anything shows one, and a frame of another origin than its page's is refused.
+- **Window Management**: `getScreenDetails()`, behind `window-management`, answers `devices.screens()`, or the one screen the page's `screen` measures. `screen.isExtended` says whether there are more than one without a permission. `requestFullscreen({ screen })` stays on the screen the window is on.
+- **Input Device Capabilities**: an event of the user's says what made it in `sourceCapabilities`, so a page tells a mouse's event a tap made by its `firesTouchEvents`. A focus event says null.
+- **WebOTP**: `OTPCredential` is there, and a `credentials.get({ otp })` waits until its signal aborts it, since no message reaches a page here.
+
+`devices.watch` tells a page that the `'screens'` or the `'managed'` configuration moved, as it does of the posture and the battery.
+A hidden page is told of no battery event until it is shown.
+
 ### Compute pressure
 
 `PressureObserver` and `PressureRecord` (Compute Pressure), in a window and in dedicated and shared workers of a secure context, are told what `devices.pressure` says of a source's state (`HtmlPressure`): whether it is supported, and its states with the time each was taken.
@@ -6240,6 +6335,8 @@ none, after the checks its specification makes first (`peripheral-apis.ts`).
 - **Presentation API**: a request's availability is `false`, and `start()` and `reconnect()` find no display (`NotFoundError`), after its URLs, mixed content, the user's gesture and the `allow-presentation` sandbox flag.
 - **Web MIDI**: `requestMIDIAccess()` is the `midi` permission's and policy feature's, and resolves with maps of no ports.
 - **Web Serial**: `navigator.serial`, in a window and a dedicated worker of a secure context, is the `serial` policy feature's, which a dedicated worker takes from its owner's document. `getPorts()` answers no ports, and `requestPort()`, once its filters and the user's activation are checked, finds none to pick (`NotFoundError`).
+- **WebHID**: `navigator.hid`, in a window, a dedicated worker and a service worker of a secure context, is the `hid` policy feature's. `getDevices()` answers none, and `requestDevice()`, once its filters and the user's activation are checked, answers none picked, as a chooser that was closed does.
+- **WebUSB**: `navigator.usb`, in a window and a dedicated worker of a secure context, is the `usb` policy feature's, and refused to a page of no origin. `getDevices()` answers none, and `requestDevice()`, once its filters and the user's activation are checked, finds none to pick (`NotFoundError`). What a transfer comes to (`USBInTransferResult` and its kin) can be made; `USBDevice`, its configurations and its interfaces are left out until a host can hand a device over.
 - **Ink API** (tentative): a presenter checks the event and the style it is handed and draws no trail, which is a compositor's to draw ahead of the pointer.
 - **Region Capture**: `CropTarget.fromElement()` makes a token for each element, which only a captured tab's track would crop to.
 - **Capture Handle**: `setCaptureHandleConfig()` checks and keeps a configuration for a capturer nothing here is. It does not yet tell a frame's `mediaDevices` from the page's, so it throws for neither.
@@ -7334,6 +7431,10 @@ focus stops and the form widgets hand core's accessibility tree the role and
 the `aria-label` it answers, and the handle's `accessibility(element)` is the
 same answer, so what a test reads is what a screen reader hears.
 
+- `checked` is there for a role that can be checked, `true`, `false` or
+  `mixed`: a box's or a radio button's own state, else `aria-checked`, and
+  `false` where a role that needs one is given none. `pressed` is a toggle
+  button's `aria-pressed`.
 - The role is the first token of `role` that is a role — case aside, ASCII
   white space between, an abstract role or a misspelling skipped — and a
   `region` or a `form` only where an author named it; else the element's,
@@ -8978,6 +9079,14 @@ parent's `justify-items` through `auto` (CSS Box Alignment 3, 6.1): any value
 but `normal`, `stretch` and `legacy` shrinks a block of `width: auto` to fit
 and sets it at the start, the centre or the end of the room its margins leave,
 an `auto` margin taking it over.
+In a vertical flow that is down the page, `left` and `right` its top and its
+bottom.
+One too wide stays at the start, but under an `unsafe` alignment.
+An absolutely positioned box with no insets on an axis is aligned about where
+the flow had it by its own `justify-self` and `align-self`, or its parent's
+`justify-items` (CSS Position 3, 4.4): along its containing block's line and
+about the place down it, and inside a line about the point it would have been
+at and down the height of that line.
 A block container's `align-content` other than `normal` makes it a formatting
 context of its own, its first and last children's margins held in, and sets
 what it holds down the height it has (5.1): `space-between` and `stretch` at
@@ -8986,8 +9095,8 @@ the start and `space-around` and `space-evenly` in the middle, and only an
 A `last baseline` is at the end, as in Firefox and Safari, where Chrome does
 not take one, and a block taller than the column it is in keeps its content at
 its start.
-Neither applies in a vertical writing mode yet, where the block fills its line
-and its content starts at the top as before.
+It does not apply in a vertical writing mode yet, where the content starts at
+the top as before.
 A block that makes a formatting context of its own — an `overflow` that
 scrolls (any but `visible` and `clip`), a table, `display: flow-root`, a list
 item written `flow-root list-item`, or an inline one written

@@ -236,6 +236,8 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
     'RGB32I=8d83 RGBA16I=8d88 RGB16I=8d89 RGBA8I=8d8e RGB8I=8d8f',
     'RED_INTEGER=8d94 RGB_INTEGER=8d98 RGBA_INTEGER=8d99',
     'SAMPLER_2D_ARRAY=8dc1 SAMPLER_2D_ARRAY_SHADOW=8dc4',
+    'FLOAT_MAT2x3=8b65 FLOAT_MAT2x4=8b66 FLOAT_MAT3x2=8b67',
+    'FLOAT_MAT3x4=8b68 FLOAT_MAT4x2=8b69 FLOAT_MAT4x3=8b6a',
     'SAMPLER_CUBE_SHADOW=8dc5 UNSIGNED_INT_VEC2=8dc6 UNSIGNED_INT_VEC3=8dc7',
     'UNSIGNED_INT_VEC4=8dc8 INT_SAMPLER_2D=8dca INT_SAMPLER_3D=8dcb',
     'INT_SAMPLER_CUBE=8dcc INT_SAMPLER_2D_ARRAY=8dcf',
@@ -371,15 +373,76 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
   const WebGL2RenderingContext = iface('WebGL2RenderingContext');
   constants(WebGLRenderingContext, ONE);
   constants(WebGL2RenderingContext, TWO);
+  /** An attribute on a prototype, its getter and its setter named as Web
+   *  IDL names them. */
+  const attribute = (
+    C: Any,
+    name: string,
+    get: (self: Any) => Any,
+    set?: (self: Any, value: Any) => void,
+  ): void => {
+    const desc = Object.getOwnPropertyDescriptor(
+      set
+        ? {
+            get [name]() {
+              return get(this);
+            },
+            set [name](value: Any) {
+              set(this, value);
+            },
+          }
+        : {
+            get [name]() {
+              return get(this);
+            },
+          },
+      name,
+    )!;
+    Object.defineProperty(C.prototype, name, { ...desc, enumerable: true });
+  };
+  /** What an object of these answers, which its interface's getters read. */
+  const held = new WeakMap<object, Any>();
+  const holds = (C: Any, names: string[]): void => {
+    for (const name of names) {
+      attribute(C, name, (self) => {
+        const of = apply(heldBy, held, [self]);
+        if (!of || !(name in of)) throw new TypeError('Illegal invocation');
+        return of[name];
+      });
+    }
+  };
+  const heldBy = WeakMap.prototype.get;
+  /** An object of an interface whose attributes are `fields`. */
+  const holding = (C: Any, fields: Any): Any => {
+    const o = make(C);
+    held.set(o, fields);
+    return o;
+  };
+  holds(WebGLActiveInfo, ['size', 'type', 'name']);
+  holds(WebGLShaderPrecisionFormat, ['rangeMin', 'rangeMax', 'precision']);
+  attribute(
+    WebGLObject,
+    'label',
+    (self) => {
+      if (!(self instanceof WebGLObject)) {
+        throw new TypeError('Illegal invocation');
+      }
+      return apply(heldBy, held, [self]) ?? '';
+    },
+    (self, value) => {
+      if (!(self instanceof WebGLObject)) {
+        throw new TypeError('Illegal invocation');
+      }
+      held.set(self, `${value}`);
+    },
+  );
   class WebGLContextEvent extends (Event as Any) {
     constructor(type: Any, init: Any = {}) {
       super(type, init);
-      Object.defineProperty(this, 'statusMessage', {
-        value: String(init?.statusMessage ?? ''),
-        enumerable: true,
-      });
+      held.set(this, { statusMessage: `${init?.statusMessage ?? ''}` });
     }
   }
+  holds(WebGLContextEvent, ['statusMessage']);
 
   // --- the context ----------------------------------------------------------
 
@@ -656,7 +719,7 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
     },
     getShaderPrecisionFormat(_shaderType: Any, precision: Any) {
       const int = precision >= K.LOW_INT;
-      return make(WebGLShaderPrecisionFormat, {
+      return holding(WebGLShaderPrecisionFormat, {
         rangeMin: int ? 31 : 127,
         rangeMax: int ? 30 : 127,
         precision: int ? 0 : 23,
@@ -1333,26 +1396,19 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
       drawingBufferFormat: () => K.RGBA8,
     };
     for (const [name, read] of Object.entries(getters)) {
-      Object.defineProperty(C.prototype, name, {
-        get(this: Any) {
-          return read(own(this));
-        },
-        configurable: true,
-        enumerable: true,
-      });
+      attribute(C, name, (self) => read(own(self)));
     }
     // what a page may set, and reads back as it set it
     for (const name of ['drawingBufferColorSpace', 'unpackColorSpace']) {
-      Object.defineProperty(C.prototype, name, {
-        get(this: Any) {
-          return own(this)[name];
+      attribute(
+        C,
+        name,
+        (self) => own(self)[name],
+        (self, v) => {
+          const s = own(self);
+          if (v === 'srgb' || v === 'display-p3') s[name] = v;
         },
-        set(this: Any, v: Any) {
-          if (v === 'srgb' || v === 'display-p3') own(this)[name] = v;
-        },
-        configurable: true,
-        enumerable: true,
-      });
+      );
     }
   }
   install(WebGL2RenderingContext, methods2);
@@ -1400,6 +1456,10 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
   const DRAWS = new Set([
     'blitFramebuffer',
     'clear',
+    'clearBufferfi',
+    'clearBufferfv',
+    'clearBufferiv',
+    'clearBufferuiv',
     'drawArrays',
     'drawArraysInstanced',
     'drawElements',
@@ -1746,6 +1806,16 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
     return args;
   };
 
+  /** The parameters a driver lays an upload's rows out by, and what each is
+   *  for packed rows. */
+  const UNPACKS: [string, number][] = [
+    ['UNPACK_ALIGNMENT', 1],
+    ['UNPACK_ROW_LENGTH', 0],
+    ['UNPACK_IMAGE_HEIGHT', 0],
+    ['UNPACK_SKIP_ROWS', 0],
+    ['UNPACK_SKIP_PIXELS', 0],
+    ['UNPACK_SKIP_IMAGES', 0],
+  ];
   const liveCall = (
     gl: Any,
     s: Any,
@@ -1754,6 +1824,7 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
     args: Any[],
   ): Any => {
     args = windowed(s, name, args);
+    let packed = false;
     switch (name) {
       case 'getSupportedExtensions':
         return [...s.extensions];
@@ -1771,6 +1842,7 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
           const long = sourced(s, args);
           if (!long) return undefined;
           args = long;
+          packed = true;
         }
         break;
       case 'texSubImage2D':
@@ -1784,6 +1856,7 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
           const long = sourced(s, args, true);
           if (!long) return undefined;
           args = long;
+          packed = true;
         }
         break;
       case 'drawRangeElements':
@@ -1813,7 +1886,7 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
           : make(WebGLUniformLocation, { _live: answer });
       }
       if (name === 'getActiveAttrib' || name === 'getActiveUniform') {
-        return answer && make(WebGLActiveInfo, answer);
+        return answer && holding(WebGLActiveInfo, answer);
       }
       return answer;
     }
@@ -1822,12 +1895,23 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
     if (args[0] === null && name.startsWith('uniform')) return undefined;
     const out = apply(fn, gl, args);
     if (KEPT.test(name)) return out;
+    // a source's rows are packed, whatever a page's own views are aligned to
+    // (WebGL 1, 5.14.8): a driver pads them by its unpack parameters
+    const layout = packed
+      ? UNPACKS.filter(([key, d]) => (s.params[key] ?? d) !== d)
+      : [];
+    for (const [key, set] of layout) {
+      s.queue[s.queue.length] = ['pixelStorei', K[key], set];
+    }
     if ((name.startsWith('create') || name === 'fenceSync') && out) {
       objects += 1;
       Object.defineProperty(out, '_live', { value: objects });
       s.queue[s.queue.length] = [name, objects, ...args.map(written)];
     } else {
       s.queue[s.queue.length] = [name, ...args.map(written)];
+    }
+    for (const [key] of layout) {
+      s.queue[s.queue.length] = ['pixelStorei', K[key], s.params[key]];
     }
     if (DRAWS.has(name) && s.params.FRAMEBUFFER_BINDING === null) {
       s.drew = true;
@@ -2074,6 +2158,24 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
     }
   };
 
+  /** The operations whose own parameters here are not the IDL's, by how many
+   *  a call has to have: what `length` says. */
+  const LENGTHS: Record<string, number> = {};
+  for (const [length, names] of Object.entries({
+    1: 'checkFramebufferStatus clear compileShader drawBuffers generateMipmap getExtension linkProgram validateProgram',
+    2: 'getActiveAttrib getActiveUniform getActiveUniformBlockName getAttribLocation getBufferParameter getFragDataLocation getRenderbufferParameter getTexParameter getTransformFeedbackVarying getUniform getUniformBlockIndex getUniformLocation invalidateFramebuffer uniform1f uniform1i uniform1ui vertexAttrib1f',
+    3: 'bindAttribLocation bufferData bufferSubData drawArrays drawingBufferStorage getActiveUniformBlockParameter getBufferSubData getFramebufferAttachmentParameter getInternalformatParameter texParameterf texParameteri uniform2f uniform2i uniform2ui vertexAttrib2f',
+    4: 'drawArraysInstanced drawElements framebufferRenderbuffer renderbufferStorage uniform3f uniform3i uniform3ui vertexAttrib3f',
+    5: 'copyBufferSubData drawElementsInstanced framebufferTexture2D framebufferTextureLayer renderbufferStorageMultisample texStorage2D uniform4f uniform4i uniform4ui vertexAttrib4f vertexAttribI4i vertexAttribI4ui',
+    6: 'drawRangeElements invalidateSubFramebuffer texImage2D texStorage3D',
+    7: 'compressedTexImage2D readPixels texSubImage2D',
+    8: 'compressedTexImage3D compressedTexSubImage2D copyTexImage2D copyTexSubImage2D',
+    9: 'copyTexSubImage3D',
+    10: 'blitFramebuffer compressedTexSubImage3D texImage3D',
+    11: 'texSubImage3D',
+  })) {
+    for (const name of names.split(' ')) LENGTHS[name] = Number(length);
+  }
   for (const C of [WebGLRenderingContext, WebGL2RenderingContext]) {
     for (const name of Object.getOwnPropertyNames(C.prototype)) {
       const fn = Object.getOwnPropertyDescriptor(C.prototype, name)?.value;
@@ -2112,7 +2214,9 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
           return out;
         },
       }[name];
-      Object.defineProperty(forward, 'length', { value: fn.length });
+      Object.defineProperty(forward, 'length', {
+        value: LENGTHS[name] ?? fn.length,
+      });
       Object.defineProperty(C.prototype, name, {
         value: forward,
         writable: true,

@@ -610,6 +610,7 @@ import type { HtmlGLOptions, HtmlWebGL } from '../webgl.js';
 import type { HtmlWebGPU } from '../webgpu.js';
 import type { HtmlWebNN } from '../webnn.js';
 import { PageML } from './ml.js';
+import { PageMachine } from './machine.js';
 import { PagePeers } from './peers.js';
 import type { ChannelRelay } from './peers.js';
 import { PageTransports } from './transports.js';
@@ -1842,6 +1843,9 @@ export interface HandleInternals {
     root: Element | null,
     margin: readonly MarginLength[] | null,
   ): ElementIntersections | null;
+  /** Whether an element is seen as it is, whole and uncovered
+   *  (`HtmlViewNode.unoccluded`). */
+  unoccluded(element: Element): boolean;
   /** The DOM boundary point nearest a logical window point, as
    *  `caretPositionFromPoint` answers (`HtmlViewNode.textPointAt`). */
   textPointAt(x: number, y: number): { node: AnyNode; offset: number } | null;
@@ -5517,7 +5521,14 @@ function opTable(
 /** The policy-controlled features a worker's realm can use
  *  (`[Exposed=…Worker]` and decided by a policy), which a dedicated worker
  *  takes from its owner's document. */
-const WORKER_FEATURES = ['compute-pressure', 'serial', 'cross-origin-isolated'];
+const WORKER_FEATURES = [
+  'compute-pressure',
+  'serial',
+  'hid',
+  'usb',
+  'idle-detection',
+  'cross-origin-isolated',
+];
 
 /** Whether a node is a template or in one's content, which is the
  *  template's children here: an inert document's, which runs nothing. */
@@ -5528,6 +5539,28 @@ function inTemplate(node: AnyNode): boolean {
     }
   }
   return false;
+}
+
+/** What is told of each clipboard's changes, and when a page last wrote it:
+ *  every document handed the same one, whichever wrote. */
+const clipboardListeners = new WeakMap<
+  HtmlClipboard,
+  Set<(types: readonly string[], by: DomHost | null) => void>
+>();
+const clipboardWrites = new WeakMap<HtmlClipboard, number>();
+let clipboardChanges = 0;
+/** How long after a page's own write the machine's word of a change is of
+ *  that write: a Mac's is looked for four times a second. */
+const OWN_WRITE_MS = 1000;
+/** The types a `clipboardchange` names (Clipboard API 10.2.1). */
+const CHANGE_TYPES = ['text/plain', 'text/html', 'image/png'];
+function clipboardWritten(
+  seam: HtmlClipboard,
+  types: readonly string[],
+  by: DomHost,
+): void {
+  clipboardWrites.set(seam, Date.now());
+  for (const tell of [...(clipboardListeners.get(seam) ?? [])]) tell(types, by);
 }
 
 /** Whether a computed value is a length the cascade resolved to pixels:
@@ -5840,6 +5873,9 @@ export class DomHost {
    *  what a cross-document view transition in the frame is kept by
    *  (`DomShared.frameTransitions`). */
   ownFrame: Element | null = null;
+  /** Told of a press or a key anywhere in this top-level document, its
+   *  frames' among them (`HtmlScripts.bounceTracking`). */
+  onActivated: (() => void) | null = null;
   /**
    * What may scroll the document to a text directive in its URL as it
    * loads (URL Fragment Text Directives, 3.5.4), as its runner seeds it:
@@ -5922,6 +5958,10 @@ export class DomHost {
     this._unwatchDevices =
       _seams.devices?.watch?.((what) => {
         if (this._disposed) return;
+        if (what === 'screens' || what === 'managed') {
+          this.entries?.call('__machine', { moved: what });
+          return;
+        }
         this.entries?.call(
           what === 'battery' ? '__battery' : '__devicePosture',
           null,
@@ -9119,73 +9159,86 @@ export class DomHost {
       string,
       number[],
       number?,
+      number?,
     ][];
     const rect = (r: Rect) => rectText(r);
-    return observers
-      .map(([rootId, margin, ids, docId]) => {
-        const rootDoc = docId ? this._nodes.get(docId) : null;
-        if (rootDoc instanceof Document && rootDoc !== this.document) {
-          return this._inFrameDocument(rootDoc, ids, marginLengths(margin));
-        }
-        // the implicit root of a frame's realm is the top-level document's
-        // viewport (3.2.8): every target is measured through the frames to
-        // it, and its root told as its size and scroll, `T`, or `X` where
-        // this realm is no origin-domain of the top's, whose root bounds
-        // are null — numbers, either way, and nothing of its document
-        if (
-          !rootId &&
-          !rootDoc &&
-          this.frameParent &&
-          this._s.frameOf.has(this.document)
-        ) {
-          let top: DomHost = this;
-          while (top.frameParent) top = top.frameParent;
-          const v = top._seams.viewport();
-          const bars = barRoomOf(top._handle);
-          const head = `${this.sameOriginDomainWith(top) ? 'T' : 'X'}${v.width - bars.width},${v.height - bars.height},${v.scrollX},${v.scrollY}`;
-          const lengths = marginLengths(margin);
-          const parts = ids.map((id) => {
-            const el = this._nodes.get(id);
-            return el instanceof Element
-              ? this._throughFrames(el, lengths)
-              : '';
-          });
-          return [head, ...parts].join(';');
-        }
-        // the viewport for 0; a root no longer here measures nothing
-        const root = rootId ? this._nodes.get(rootId) : null;
-        const elements = ids.map((id) => {
-          const el = this._nodes.get(id);
-          return el instanceof Element ? el : null;
-        });
+    // and of one that tracks visibility, whether each target is seen whole
+    const seen = ([, , ids, , tracks]: (typeof observers)[number]): string =>
+      tracks
+        ? `;${ids
+            .map((id) => {
+              const el = this._nodes.get(id);
+              return el instanceof Element && this._seenWhole(el) ? 1 : 0;
+            })
+            .join('')}`
+        : '';
+    const measure = ([
+      rootId,
+      margin,
+      ids,
+      docId,
+    ]: (typeof observers)[number]): string => {
+      const rootDoc = docId ? this._nodes.get(docId) : null;
+      if (rootDoc instanceof Document && rootDoc !== this.document) {
+        return this._inFrameDocument(rootDoc, ids, marginLengths(margin));
+      }
+      // the implicit root of a frame's realm is the top-level document's
+      // viewport (3.2.8): every target is measured through the frames to
+      // it, and its root told as its size and scroll, `T`, or `X` where
+      // this realm is no origin-domain of the top's, whose root bounds
+      // are null — numbers, either way, and nothing of its document
+      if (
+        !rootId &&
+        !rootDoc &&
+        this.frameParent &&
+        this._s.frameOf.has(this.document)
+      ) {
+        let top: DomHost = this;
+        while (top.frameParent) top = top.frameParent;
+        const v = top._seams.viewport();
+        const bars = barRoomOf(top._handle);
+        const head = `${this.sameOriginDomainWith(top) ? 'T' : 'X'}${v.width - bars.width},${v.height - bars.height},${v.scrollX},${v.scrollY}`;
         const lengths = marginLengths(margin);
-        // a target in another document than this realm's is measured in
-        // the view that draws it and through the frames above it, with the
-        // viewport for its root (3.2.8, the implicit root); an element of
-        // this document is the root of no target of another
-        const own = elements.map((el) =>
-          el && this._ownerOf(el) !== this.document ? null : el,
-        );
-        const found =
-          root === null || root instanceof Element
-            ? this._intersectionsIn(handle, own, root, lengths)
-            : null;
-        if (!found) return ';'.repeat(ids.length);
-        const parts = found.targets.map((t, i) => {
-          const el = elements[i];
-          // with the document for the root, a frame's target is in none
-          // (WPT's cross-document-root)
-          if (el && own[i] === null) {
-            return root === null && !rootDoc
-              ? this._throughFrames(el, lengths)
-              : '';
-          }
-          if (!t) return '';
-          return t.shown ? `${rect(t.rect)},${rect(t.shown)}` : rect(t.rect);
+        const parts = ids.map((id) => {
+          const el = this._nodes.get(id);
+          return el instanceof Element ? this._throughFrames(el, lengths) : '';
         });
-        return [found.root ? rect(found.root) : '', ...parts].join(';');
-      })
-      .join('\n');
+        return [head, ...parts].join(';');
+      }
+      // the viewport for 0; a root no longer here measures nothing
+      const root = rootId ? this._nodes.get(rootId) : null;
+      const elements = ids.map((id) => {
+        const el = this._nodes.get(id);
+        return el instanceof Element ? el : null;
+      });
+      const lengths = marginLengths(margin);
+      // a target in another document than this realm's is measured in
+      // the view that draws it and through the frames above it, with the
+      // viewport for its root (3.2.8, the implicit root); an element of
+      // this document is the root of no target of another
+      const own = elements.map((el) =>
+        el && this._ownerOf(el) !== this.document ? null : el,
+      );
+      const found =
+        root === null || root instanceof Element
+          ? this._intersectionsIn(handle, own, root, lengths)
+          : null;
+      if (!found) return ';'.repeat(ids.length);
+      const parts = found.targets.map((t, i) => {
+        const el = elements[i];
+        // with the document for the root, a frame's target is in none
+        // (WPT's cross-document-root)
+        if (el && own[i] === null) {
+          return root === null && !rootDoc
+            ? this._throughFrames(el, lengths)
+            : '';
+        }
+        if (!t) return '';
+        return t.shown ? `${rect(t.rect)},${rect(t.shown)}` : rect(t.rect);
+      });
+      return [found.root ? rect(found.root) : '', ...parts].join(';');
+    };
+    return observers.map((o) => measure(o) + seen(o)).join('\n');
   }
 
   /**
@@ -9395,6 +9448,28 @@ export class DomHost {
       doc = parent;
     }
     return '';
+  }
+
+  /** Whether an element is seen as it is (`HtmlViewNode.unoccluded`), and
+   *  each frame it is in. */
+  private _seenWhole(el: Element): boolean {
+    let at: Element | undefined = el;
+    for (let depth = 0; at && depth < 16; depth++) {
+      let root: AnyNode = at;
+      while (root.parent) root = root.parent;
+      let host: DomHost = this;
+      while (host.document !== root && host.frameParent) {
+        host = host.frameParent;
+      }
+      const view = (
+        host.document === root
+          ? host._seams.handle
+          : this._s.drawn.get(root as Document)
+      ) as Partial<HandleInternals> | undefined;
+      if (!view?.unoccluded?.(at)) return false;
+      at = this._s.frameOf.get(root as Document);
+    }
+    return true;
   }
 
   /** Whether two documents of the page tree are of one origin-domain, in
@@ -10014,6 +10089,8 @@ export class DomHost {
   }
 
   dispose(): void {
+    this._clipboardOff?.();
+    this._clipboardOff = null;
     this._disposed = true;
     this._s.observing.delete(this);
     this._s.screenReaders.delete(this);
@@ -10035,6 +10112,7 @@ export class DomHost {
     this._sensorWatches.clear();
     for (const stop of this._pressureWatches.values()) stop();
     this._pressureWatches.clear();
+    this._machine.dispose();
     for (const c of this._confirmations.values()) c.abort();
     this._confirmations.clear();
     this._geoWatch?.();
@@ -11083,6 +11161,7 @@ export class DomHost {
     // activation, either way (Document Picture-in-Picture, 2.5)
     const group = this._s.windows;
     const topHost = this._realmOf(docs[docs.length - 1]);
+    topHost?.onActivated?.();
     const mine =
       group && topHost
         ? [...group.slots].find((slot) => slot.runner?.host === topHost)
@@ -15009,7 +15088,13 @@ export class DomHost {
           if (at && node) from = { node, offset: at[1] };
         } catch {}
         const flags = Number(c) || 0;
-        const found = this._handle.findText?.(text(a), from, {
+        // of the view that draws the document, a frame's as much as the
+        // page's
+        const doc = this._node(d) as unknown as Document | null;
+        const view = (
+          !doc || doc === this.document ? this._handle : this._drawing(doc)
+        ) as typeof this._handle | null;
+        const found = view?.findText?.(text(a), from, {
           caseSensitive: !!(flags & 1),
           backwards: !!(flags & 2),
           wrap: !!(flags & 4),
@@ -17202,16 +17287,19 @@ export class DomHost {
     [
       'textFragment',
       function (op, a, b, c, d) {
+        // a navigation within the document may always scroll it, whoever
+        // asked and whatever holds it at its top as it loads (3.5.4)
+        const within = b === true;
         // nothing scrolls a document its policy keeps at its top as it
         // loads, to its text or to its element (3.5.5): -1
-        if (this.textDirective.atTop) return -1;
+        if (this.textDirective.atTop && !within) return -1;
         // no flush: one at the end of the parse moved when a document is
         // first laid out and snapped, where nothing names text. But after
         // the page revealed what was hidden until found, which the view has
         // to see before it searches again (`a`), and which an ask the
         // directive was allowed to scroll by came to: whether it may is
         // asked once, since the asking spends the activation it goes by
-        if (a === true) this.flush();
+        if (a === true || within) this.flush();
         else if (!this._textDirectiveScrolls()) return 0;
         const el = this._handle.textFragmentElement?.() ?? null;
         if (el && documentHolding(el) === this.document) return this.idOf(el);
@@ -20605,6 +20693,15 @@ export class DomHost {
       'navigatorApi',
       function (op, a, b, c, d) {
         return this._navigatorApi(text(a), b, c);
+      },
+    ],
+    // and what `machine-apis.ts` asks of it and of its user
+    [
+      'machine',
+      function (op, a, b, c, d) {
+        return text(a) === 'has'
+          ? this._machine.has(text(b))
+          : this._machine.op(text(a), Number(b), text(c));
       },
     ],
     [
@@ -30362,6 +30459,48 @@ export class DomHost {
   /** Whether the user said yes to a read just now, where a host answers that
    *  without its `state` saying so after. */
   private _clipboardGranted = false;
+  /** Lets go of the clipboard's changes: of a page's writes, told every
+   *  document that has touched its `navigator.clipboard`, and of the
+   *  machine's, asked for only once one listens for `clipboardchange`. */
+  private _clipboardOff: (() => void) | null = null;
+  private _clipboardHeard = false;
+  private _watchClipboard(seam: HtmlClipboard, heard: boolean): void {
+    // what another origin's page or another application copied is the
+    // user's to tell: only a page that may read the clipboard hears of it
+    const tell = (types: readonly string[], by: DomHost | null): void => {
+      if (this._disposed) return;
+      const own =
+        by === this ||
+        (by !== null &&
+          !by.originless &&
+          !this.originless &&
+          by.storageKey() === this.storageKey());
+      if (!own && this._permissionState('clipboard-read') !== 'granted') return;
+      this.entries?.call('__clipboardChanged', [
+        types.filter((t) => CHANGE_TYPES.includes(t)),
+        ++clipboardChanges,
+      ]);
+    };
+    if (!this._clipboardOff) {
+      let told = clipboardListeners.get(seam);
+      if (!told) clipboardListeners.set(seam, (told = new Set()));
+      const all = told;
+      all.add(tell);
+      this._clipboardOff = () => void all.delete(tell);
+    }
+    if (!heard || this._clipboardHeard || !seam.watch) return;
+    this._clipboardHeard = true;
+    const off = seam.watch((types) => {
+      // a page's own write is told already
+      if (Date.now() - (clipboardWrites.get(seam) ?? 0) < OWN_WRITE_MS) return;
+      tell(types, null);
+    });
+    const before = this._clipboardOff;
+    this._clipboardOff = () => {
+      before();
+      off();
+    };
+  }
   private _clipboardOp(
     what: string,
     id: Primitive,
@@ -30369,6 +30508,10 @@ export class DomHost {
   ): Primitive {
     const seam = this._seams.clipboard;
     if (what === 'on') return seam !== undefined;
+    if (what === 'touched' || what === 'heard') {
+      if (seam) this._watchClipboard(seam, what === 'heard');
+      return null;
+    }
     const tell = (ok: boolean, value?: string): void => {
       if (!this._disposed && id) {
         this.entries?.call('__clipboard', [id, ok, value ?? null]);
@@ -30429,9 +30572,15 @@ export class DomHost {
         ? seam
             .read()
             .then((data) => JSON.stringify(clipboardWire(data, base64Of)))
-        : seam
-            .write(clipboardOfWire(JSON.parse(payload), bytesOf))
-            .then(() => undefined);
+        : seam.write(clipboardOfWire(JSON.parse(payload), bytesOf)).then(() => {
+            const wire = JSON.parse(payload) as { t: string }[];
+            clipboardWritten(
+              seam,
+              wire.map((e) => e.t),
+              this,
+            );
+            return undefined;
+          });
     done.then(
       (value) => tell(true, value),
       () =>
@@ -30585,6 +30734,22 @@ export class DomHost {
     );
     return null;
   }
+  /** What the page asks of the machine and its user (`machine-apis.ts`). */
+  private readonly _machine = new PageMachine({
+    devices: () => this._seams.devices,
+    granted: (name) => this._permissionState(name) === 'granted',
+    allowed: (feature) =>
+      this._secureContext() && this._featureAllowed(feature),
+    activated: () => this._transientlyActive(),
+    topOrigin: () =>
+      !!this.workerScope ||
+      (!this.originless && this._origin() === originOf(this.top)),
+    origin: () => this._origin(),
+    base64: base64Of,
+    tell: (message) => {
+      if (!this._disposed) this.entries?.call('__machine', message);
+    },
+  });
   private _createCredential(
     authenticators: readonly VirtualAuthenticator[],
     asked: { payment?: number[] | null },

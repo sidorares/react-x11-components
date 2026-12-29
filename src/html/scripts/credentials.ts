@@ -626,6 +626,13 @@ export function installCredentials(
       return slot(this).protocol;
     }
   }
+  /** A one-time code from a message (WebOTP): none ever reaches one here, so
+   *  a request for one waits until its page gives it up. */
+  class OTPCredential extends Credential {
+    get code(): string {
+      return slot(this).code;
+    }
+  }
   /** The presentation and issuance protocols a wallet here would be asked
    *  in (Digital Credentials, 4.1), though none is ever asked. */
   const PRESENTATION_PROTOCOLS = [
@@ -1746,7 +1753,20 @@ export function installCredentials(
           }),
           identity: d.identity,
           mediation: mediationOf(d.mediation, where),
-          otp: d.otp,
+          otp: optional(d.otp, (o) => {
+            const q = dict(o, 'OTPCredentialRequestOptions', where);
+            const transport = optional(q.transport, (t) =>
+              sequence(t, 'sequence', where).map(domString),
+            );
+            for (const by of transport ?? []) {
+              if (by !== 'sms') {
+                throw new TypeError(
+                  `${where}The provided value '${by}' is not a valid enum value of type OTPCredentialTransportType.`,
+                );
+              }
+            }
+            return transport ?? [];
+          }),
           password: d.password === undefined ? false : !!d.password,
           publicKey: optional(d.publicKey, (p) => requestOptions(p, where)),
           signal: signalOf(d.signal, where),
@@ -1808,6 +1828,22 @@ export function installCredentials(
         if (converted.mediation === 'silent') return P.resolve(null);
         if (!D.hasTransientActivation()) return P.reject(notAllowed());
         return P.resolve(null);
+      }
+      if (kinds[0] === 'otp' && converted.otp.length) {
+        if (!D.allowed('otp-credentials', doc)) {
+          return P.reject(
+            new DOMException(
+              "The 'otp-credentials' feature is not enabled in this document.",
+              'NotAllowedError',
+            ),
+          );
+        }
+        // the message that would answer it never comes
+        return new P((_ok: Any, no: Any) => {
+          if (abortSignal) {
+            D.onAbort(abortSignal, () => no(D.reason(abortSignal)));
+          }
+        });
       }
       return P.reject(
         new DOMException(
@@ -1937,6 +1973,7 @@ export function installCredentials(
     ['PasswordCredential', PasswordCredential],
     ['FederatedCredential', FederatedCredential],
     ['DigitalCredential', DigitalCredential],
+    ['OTPCredential', OTPCredential],
     ['PublicKeyCredential', PublicKeyCredential],
     ['AuthenticatorResponse', AuthenticatorResponse],
     ['AuthenticatorAttestationResponse', AuthenticatorAttestationResponse],

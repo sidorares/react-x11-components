@@ -61,6 +61,8 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     /** A Paint Timing entry, `first-paint` or `first-contentful-paint`,
      *  marked at a rendering update's time. */
     paint(name: string, paintTime: number): unknown;
+    /** A `VisibilityStateEntry` (HTML 6.2). */
+    visibility(name: string, startTime: number): unknown;
     /** A Largest Contentful Paint entry, at a rendering update's time:
      *  `element` answers the element while it is connected in a fully active
      *  document, and null after. */
@@ -453,6 +455,15 @@ export function installResourceTiming(D: ResourceTimingDeps): {
   });
   tag(PerformanceMeasure.prototype, 'PerformanceMeasure');
   Object.defineProperty(PerformanceMeasure, 'length', { value: 0 });
+
+  /** HTML 6.2: the document's visibility state from its `startTime` on. */
+  class VisibilityStateEntry extends PerformanceEntry {
+    constructor(token?: Any) {
+      super(token);
+    }
+  }
+  tag(VisibilityStateEntry.prototype, 'VisibilityStateEntry');
+  Object.defineProperty(VisibilityStateEntry, 'length', { value: 0 });
 
   /** Paint Timing 1: a first paint or a first contentful paint, with the
    *  PaintTimingMixin's times. Its `presentationTime` is null, since
@@ -923,6 +934,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       PerformanceMark,
       PerformanceMeasure,
       PerformancePaintTiming,
+      VisibilityStateEntry,
       LargestContentfulPaint,
       PerformanceElementTiming,
       PerformanceLongTaskTiming,
@@ -971,6 +983,16 @@ export function installResourceTiming(D: ResourceTimingDeps): {
           duration: 0,
           paintTime,
           presentationTime: null,
+        });
+        return entry;
+      },
+      visibility(name, startTime) {
+        const entry = new VisibilityStateEntry(KEY);
+        slots.set(entry, {
+          name,
+          entryType: 'visibility-state',
+          startTime,
+          duration: 0,
         });
         return entry;
       },

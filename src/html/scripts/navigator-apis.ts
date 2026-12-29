@@ -59,6 +59,9 @@ export interface NavigatorApiDeps {
   /** Queue a task. */
   task(fn: () => void): void;
   hasTransientActivation(): boolean;
+  /** Whether the page is hidden, and a way to hear that it is shown. */
+  hidden(): boolean;
+  onVisible(fn: () => void): void;
   consumeActivation(): void;
   /** Where a permission stands for the realm's document. */
   permission(name: string): string;
@@ -759,6 +762,7 @@ export function installNavigatorApis(
       super();
       illegal();
       slots.set(this, { kind: 'battery', status: batteryNow() });
+      if (!batteries.size) D.onVisible(batteryMoved);
       batteries.add(this);
     }
     get charging(): boolean {
@@ -784,7 +788,10 @@ export function installNavigatorApis(
   }
   idlAttributes(BatteryManager);
   expose(BatteryManager, WINDOW_SECURE);
-  D.entry('__battery', (): void => {
+  /** The battery moved, or the page was shown again: a hidden page is told
+   *  of no change until it is. */
+  const batteryMoved = (): void => {
+    if (D.hidden()) return;
     const status = batteryNow();
     for (const b of batteries) {
       const s = slots.get(b);
@@ -801,7 +808,8 @@ export function installNavigatorApis(
       }
       if (was.level !== status.level) fire(b, new Event('levelchange'));
     }
-  });
+  };
+  D.entry('__battery', batteryMoved);
 
   // --- CSS Viewport ----------------------------------------------------------
 
