@@ -18,7 +18,7 @@ import type { VideoFrames } from 'react-x11';
 import * as ntk from 'react-x11/ntk';
 import { decodeStylesheet } from './css/decode.js';
 import type { DecodedStylesheet } from './css/decode.js';
-import { svgFromBytes } from './svg.js';
+import { atDensity, svgFromBytes } from './svg.js';
 import type { IntrinsicSize, NestedImage, SvgDrawing } from './svg.js';
 import { decodeBmp } from './bmp.js';
 import { decodeIco } from './ico.js';
@@ -371,6 +371,8 @@ interface Entry {
   /** What a JPEG's EXIF says of the density it was made at, which its size
    *  is corrected by (`naturalSize`). */
   density?: ExifResolution | null;
+  /** What its response's `Content-DPR` says, where that is a density. */
+  contentDpr?: number;
   /** Whether the host said what the URL holds is a document. */
   document?: boolean;
   /** Whether something its size lays out asked for the image — an `<img>`,
@@ -780,6 +782,7 @@ export class ResourceStore {
       return;
     }
     entry.response = response;
+    entry.contentDpr = contentDprOf(result.headers);
     if ('image' in result) {
       entry.image = result.image;
       entry.size = rasterSize(result.width, result.height);
@@ -1174,7 +1177,9 @@ export class ResourceStore {
     if (!url) return null;
     const entry = this._entries.get(this._key(url));
     const size =
-      entry && entry.state !== 'failed' ? (entry.size ?? null) : null;
+      entry && entry.state !== 'failed' && entry.size
+        ? atDensity(entry.size, entry.contentDpr ?? 1)
+        : null;
     // on its side as stored, an image is as wide as it is tall turned
     return stored &&
       size &&
@@ -1186,6 +1191,13 @@ export class ResourceStore {
           ratio: size.ratio > 0 ? 1 / size.ratio : 0,
         }
       : size;
+  }
+
+  /** The density an image's response said it is at (`Content-DPR`), which
+   *  its size is over already and which stands for the one it was chosen
+   *  at; null where it said none. */
+  contentDensity(url: string): number | null {
+    return (url && this._entries.get(this._key(url))?.contentDpr) || null;
   }
 
   /** Whether only a `<link rel=preload>` has asked for a URL, and what it
@@ -1278,6 +1290,20 @@ export class ResourceStore {
     this._players.video.clear();
     this._players.audio.clear();
   }
+}
+
+/** The density a response says its image is at (Client Hints, `Content-DPR`):
+ *  its last value, where that is a number past 0. */
+function contentDprOf(
+  headers: readonly (readonly [string, string])[] | undefined,
+): number | undefined {
+  let last: string | undefined;
+  for (const [name, value] of headers ?? []) {
+    if (name.toLowerCase() === 'content-dpr') last = value;
+  }
+  const text = last?.split(',').pop()!.trim() ?? '';
+  const density = /^\d+(?:\.\d+)?$/.test(text) ? Number(text) : 0;
+  return density > 0 ? density : undefined;
 }
 
 /** Whether a header's size is the one the pixels came to. */

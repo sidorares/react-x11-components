@@ -40,6 +40,7 @@ import type { installWebAudio } from './webaudio.js';
 import type { installMse } from './mse.js';
 import type { installEme } from './eme.js';
 import type { installMediaCapabilities } from './media-capabilities.js';
+import type { installBackgroundApis } from './background.js';
 import type { installNavigatorApis } from './navigator-apis.js';
 import type { installMachineApis } from './machine-apis.js';
 import type { installPeripheralApis } from './peripheral-apis.js';
@@ -47,6 +48,7 @@ import type { installSensors } from './sensors.js';
 import type { installPressure } from './pressure.js';
 import type { installCredentials } from './credentials.js';
 import type { installPayment } from './payment.js';
+import type { installPrivateTokens } from './private-tokens.js';
 import type { installSpeech } from './speech.js';
 import type { installWebNN } from './webnn.js';
 import type { webnnOperations } from './webnn-ops.js';
@@ -155,6 +157,8 @@ export function installDom(
   credentialsApi: typeof installCredentials,
   paymentApi: typeof installPayment,
   speechApi: typeof installSpeech,
+  backgroundApi: typeof installBackgroundApis,
+  privateTokensApi: typeof installPrivateTokens,
   webnnApi: typeof installWebNN,
   webnnOps: typeof webnnOperations,
   namedAccess: boolean,
@@ -24821,6 +24825,7 @@ export function installDom(
       !!webCodecsOf?.isFrame(value),
     isClosed: (value: Any) =>
       !!webCodecsOf?.isFrame(value) && webCodecsOf.closed(value),
+    xrCompatible: () => call('xr', 'compatible') === true,
     pixelsOf(source: Any) {
       if (source instanceof ImageData) {
         const { width, height, data } = source;
@@ -48161,6 +48166,13 @@ export function installDom(
         reject(e);
         return;
       }
+      if (probe._token) {
+        const refused = TOKENS.refusal(probe._token);
+        if (refused) {
+          reject(refused);
+          return;
+        }
+      }
       const id = ++fetchSeq;
       const request = requestIn(input);
       // as the `Request` parsed it, in UTF-8 whatever the document's
@@ -48430,7 +48442,23 @@ export function installDom(
     'duplex',
     'priority',
     'window',
+    'privateToken',
   ];
+  /** `private-tokens.ts`: none is ever kept. */
+  const TOKENS = privateTokensApi({
+    DOMException,
+    URL,
+    active: (doc: Any) => documentFullyActive(doc),
+    isDocument: (value: Any) => value instanceof Document,
+  });
+  for (const name of Object.keys(TOKENS.operations)) {
+    Object.defineProperty(Document.prototype, name, {
+      value: TOKENS.operations[name],
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
   /** A method as Fetch normalizes it (2.2.1): a token, not one of the
    *  forbidden three, and the six standard names in upper case, whatever
    *  case they were given in. Any other keeps its case. */
@@ -48479,6 +48507,8 @@ export function installDom(
     _priority = 'auto';
     _isReloadNavigation = false;
     _isHistoryNavigation = false;
+    /** Its private token operation, or '' where it has none. */
+    _token = '';
     /** The body's source and its stream (the Body mixin, above). */
     _raw: Uint8Array | null = null;
     _text: string | null = null;
@@ -48539,6 +48569,10 @@ export function installDom(
         this._priority = from._priority;
         this._isReloadNavigation = from._isReloadNavigation;
         this._isHistoryNavigation = from._isHistoryNavigation;
+        this._token = from._token;
+      }
+      if (given.privateToken !== undefined) {
+        this._token = TOKENS.convert(given.privateToken, on);
       }
       if (given.window !== undefined && given.window !== null) {
         throw new TypeError(`${on}: 'window' must be null.`);
@@ -49235,6 +49269,7 @@ export function installDom(
       this._text = '';
       this._raw = new Uint8Array(0);
       this._sent = false;
+      this._token = null;
       xhrsUnderWay.delete(this);
       this._uploadHeard = false;
       this._uploadDone = true;
@@ -49246,6 +49281,19 @@ export function installDom(
       // a second `open()` changes no state, and says nothing (XHR 3.6.1,
       // step 15)
       if (this._readyState !== 1) this._state(1);
+    }
+    /** What a private token has the request do (Private State Token API). */
+    _token: Any = null;
+    setPrivateToken(token: Any): void {
+      const on = "Failed to execute 'setPrivateToken' on 'XMLHttpRequest'";
+      TOKENS.convert(token, on);
+      if (this._readyState !== 1 || this._sent) {
+        throw new DOMException(
+          `${on}: The object's state must be OPENED.`,
+          'InvalidStateError',
+        );
+      }
+      this._token = token;
     }
     setRequestHeader(rawName: Any, rawValue: Any): void {
       // both are `ByteString`s, converted once and before any step (Web
@@ -49379,6 +49427,7 @@ export function installDom(
         signal: controller.signal,
         credentials: this.withCredentials ? 'include' : 'same-origin',
         [INITIATOR]: 'xmlhttprequest',
+        ...(this._token && { privateToken: this._token }),
         ...(userinfo && { [URL_CREDENTIALS]: userinfo }),
         // an upload that is listened to as `send()` begins makes another
         // origin's server say first that it takes the request (XHR 3.6.6,
@@ -49943,6 +49992,7 @@ export function installDom(
     setRequestHeader: 2,
     getResponseHeader: 1,
     overrideMimeType: 1,
+    setPrivateToken: 1,
   });
   idlAttributes(XMLHttpRequest);
   idlAttributes(XMLHttpRequestEventTarget);
@@ -55073,6 +55123,8 @@ export function installDom(
       noteMessageOrigin(ev, origin, ''),
     requestFrom,
     responseFrom,
+    background: backgroundApi,
+    Request,
     NOTE: () => NOTE,
     get AbortController() {
       return AbortController;
@@ -76869,6 +76921,116 @@ export function installDom(
       return () => clearTimer(id);
     },
   });
+  // --- a headset ------------------------------------------------------------------
+  //
+  // `webxr.ts`: the WebXR Device API over the host's device (the `xr` op and
+  // `__xr` entry). Where the host has one a realm starts with the names alone,
+  // and is handed the source the first time a page touches `navigator.xr` or an
+  // interface of it; where it has none there is no `navigator.xr`.
+  const xrNames = call('xr', 'names');
+  if (typeof xrNames === 'string' && !workerGlobal) {
+    const names = JSON.parse(xrNames) as string[];
+    let made: Any = null;
+    const xrNow = (): Any => {
+      if (made) return made;
+      made = NativeEval(call('xr', 'source'))({
+        call,
+        EventTarget,
+        Event,
+        DOMException,
+        DOMPointReadOnly: geom().DOMPointReadOnly,
+        idlAttributes,
+        idlOperations,
+        handlerProperty,
+        fire: (target: Any, event: Any) => {
+          dispatch(target, asTrusted(event));
+        },
+        task: (fn: () => void) => {
+          setTimer(fn, 0, [], false);
+        },
+        windowFrame: requestFrame,
+        hidden: () => !!document._hidden,
+        onVisible: (fn: () => void) => {
+          document.addEventListener('visibilitychange', fn);
+        },
+        now: taskNow,
+        activated: () => hasTransientActivation(),
+        allowed: () => call('featureAllowed', 'xr-spatial-tracking') === true,
+        report: reportFor,
+        gamepad: () => NAV_APIS.gamepad(),
+        webgl: WEBGL.xr,
+      });
+      for (const name of names) {
+        const Class = made.classes[name];
+        markNative(Class);
+        for (const of of [Class, Class.prototype]) {
+          for (const key of Object.getOwnPropertyNames(of)) {
+            const d = Object.getOwnPropertyDescriptor(of, key)!;
+            for (const fn of [d.get, d.set, d.value]) {
+              if (typeof fn === 'function') markNative(fn);
+            }
+          }
+        }
+        // one a page put its own in the place of is the page's
+        if (Object.getOwnPropertyDescriptor(G, name)?.get) {
+          define(name, Class);
+        }
+      }
+      return made;
+    };
+    for (const name of names) {
+      Object.defineProperty(G, name, {
+        get: () => xrNow().classes[name],
+        set: (value: Any) => define(name, value),
+        configurable: true,
+      });
+    }
+    Object.defineProperty(Object.getPrototypeOf(navigator), 'xr', {
+      get: Object.getOwnPropertyDescriptor(
+        {
+          get xr(): Any {
+            if (!NAVIGATOR_DOCS.has(this)) {
+              throw new TypeError('Illegal invocation');
+            }
+            return xrNow().xr;
+          },
+        },
+        'xr',
+      )!.get,
+      enumerable: true,
+      configurable: true,
+    });
+    navigatorEntries.push(['__xr', () => made?.told(input()) ?? null]);
+    // `makeXRCompatible()`, on both kinds of context (WebXR, 11.2)
+    for (const kind of ['WebGLRenderingContext', 'WebGL2RenderingContext']) {
+      const proto = (WEBGL.classes[kind] as Any).prototype;
+      const { makeXRCompatible } = {
+        async makeXRCompatible(this: Any) {
+          const xr = WEBGL.xr as Any;
+          if (!xr.is(this)) throw new TypeError('Illegal invocation');
+          if (call('featureAllowed', 'xr-spatial-tracking') !== true) {
+            throw new DOMException(
+              'Access to the feature "xr" is disallowed by permissions policy.',
+              'SecurityError',
+            );
+          }
+          if (xr.lost(this)) {
+            throw new DOMException('Context lost.', 'InvalidStateError');
+          }
+          if (call('xr', 'compatible') !== true) {
+            throw new DOMException('No device connected.', 'InvalidStateError');
+          }
+          xr.makeCompatible(this);
+        },
+      };
+      Object.defineProperty(proto, 'makeXRCompatible', {
+        value: makeXRCompatible,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    }
+  }
   deviceListen = (type: string) => SENSORS.listening(type);
   // the screen turned (`DomHost.screenTurned`): `change` at the
   // document's `screen.orientation`, in a task (Screen Orientation,

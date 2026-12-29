@@ -3011,10 +3011,24 @@ has `PushEvent`, `PushMessageData` and `onpush`, which nothing fires.
 A page that found no `PushManager` took a path no browser takes, which is
 `Notification`'s rule too.
 
-**What is not here.** Background Sync and Periodic Sync: `SyncManager` and
-`PeriodicSyncManager` are not on `window`, and a registration has no `sync` or
-`periodicSync`, which is what a site that feature-detects them looks for, and
-the answer it has from a browser with none.
+**A one-off sync runs, and a periodic one and a background fetch are refused.**
+`registration.sync.register(tag)` tells the worker `sync` at once, since the
+application has a network while it runs, and where what the event waited on
+failed, again five minutes later and fifteen after that, the last with
+`lastChance`.
+A sync is this process's: one still waiting as it ends is not told.
+`registration.periodicSync.register()` and `registration.backgroundFetch.fetch()`
+check what they are handed and then reject with `NotAllowedError`, as Chrome's do
+for a site its user has not installed or has refused, so a page goes on as it
+does there.
+
+**Private state tokens are there, turned off.**
+`document.hasPrivateToken()` and `hasRedemptionRecord()` answer `false`, a
+request whose `privateToken` would ask an issuer for a token or redeem one
+rejects with `NotAllowedError`, and one that would send a record goes with none.
+No issuer is told anything.
+
+**What is not here.**
 A `<video>`'s and an `<audio>`'s source is the player's to open, so a worker does
 not hear it. A navigation's redirects are followed by the network, so a worker
 hears the first request of one and not each hop. `clients.openWindow` and `focus`
@@ -5606,6 +5620,21 @@ page asks from, since the facade runs where a page can replace what it calls.
   and a `.catch()` that a script of another origin attaches, which HTML keeps
   from `rejectionhandled`.
 
+**Servers are sent the reports they ask for only where a host says so**
+(`HtmlNetwork({ networkErrorLogging: true })`, Network Error Logging).
+A secure origin's `NEL` header asks to be told of the requests made of it, what
+each came to and how long it took, at the endpoint its `Report-To` names.
+That says when a reader's machine reached a server, to an address of the
+server's choosing, so it is off by default, and then no `NEL` header is read.
+A policy is kept in memory; a subdomain it covers is reported only where its
+name comes to nothing; and a collector of another origin has to let the report
+through by CORS.
+
+**A response's `Content-DPR` is its image's density**, over whatever `srcset` or
+`image-set()` chose it at, and **a body that is not what its own
+`Unencoded-Digest` says is a network error**, a script's and a page's `fetch`'s,
+where the page may read what it holds.
+
 **A document's cookies are the jar's** (`scripts.cookies`):
 `document.cookie` reads the document's cookies but its `HttpOnly` ones and
 writes one, a document not on the web or made by a page reads `''`, and the
@@ -6133,6 +6162,8 @@ answers what a machine with nothing behind it answers, as its specification
 has it (`navigator-apis.ts`), until a host's `scripts.devices` says more.
 
 - `navigator.cpuPerformance` (CPU Performance, WICG): 0, the tier that says nothing is known of the processor.
+- `navigator.deviceMemory` (Device Memory API), in a worker too: `devices.deviceMemory`, in GiB, told as the nearest power of two from 0.25 to 8. It says something of the machine to every page that asks, so with nothing handed over there is no such attribute, as in Firefox and Safari.
+- `navigator.getInstalledRelatedApps()` (WICG): none, since nothing installs here, and `InvalidStateError` in a frame.
 - `navigator.vibrate()` (Vibration API): there is nothing to vibrate, so a valid pattern answers `true`.
 - `navigator.getAutoplayPolicy()` (Autoplay Policy Detection): `allowed`, since a media element and an audio context start here with no gesture.
 - `navigator.audioSession` (Audio Session, W3C draft): `auto` and `inactive`, a type the page sets kept.
@@ -6282,6 +6313,41 @@ What passes goes to a wallet, of which there is none here, so only its signal en
 `userAgentAllowsProtocol()` is true of OpenID4VP's three presentation protocols, `org-iso-mdoc` and `openid4vci`.
 `conditional` mediation waits for an autofill choice that is never shown, so only its signal ends it.
 
+### WebXR
+
+`navigator.xr` and the interfaces of the WebXR Device API are a secure window's, and only where the host hands in a headset: `devices.xr` (`HtmlXR`).
+With none a page finds no `navigator.xr`, as in a browser with no WebXR, and `makeXRCompatible()` is not there either.
+This package drives no headset: OpenXR, a simulator or a phone over a socket is the application's to put behind the seam.
+
+A device (`HtmlXRDevice`) says which session modes and features it has, and `open()` starts a session or refuses with null.
+
+- **`open()` is where the user is asked.** A press is behind every immersive session by then, and the document's `xr-spatial-tracking` policy allows it, and that is all: what follows is where the user's head and hands are.
+- `frame()` says how everything stands as a frame starts: the viewer, each view with its field of view and size, the controllers with their buttons, the floor and the room's bounds. Poses are in the device's own space, which is a page's `local`.
+- `next()` is asked for each frame, so the headset sets the pace. An inline session's frames are the window's.
+- `submit()` is handed the page's finished frame (`HtmlXRPicture`), with the part each eye was drawn in.
+
+**A frame stays on the GPU.**
+On a Mac, where `scripts.webgl` is `gpuWebGL()`, `picture.surface` is an IOSurface whose id any process may look up, one of three taken in turn, its bottom row first.
+**On Linux a frame is still read back as pixels**: `picture.surface` is null there, and `picture.read()` copies them out, top row first, as it does on a Mac for a host that wants them.
+A page whose host draws no WebGL has neither.
+
+What a page has:
+
+- `inline`, `immersive-vr` and `immersive-ar` sessions, one immersive one at a time, with `updateRenderState()`, `requestAnimationFrame()`, visibility and `end`;
+- the `viewer`, `local`, `local-floor`, `bounded-floor` and `unbounded` reference spaces, their offsets and `reset`; a device that knows no floor has one 1.65 m down, and a room's bounds are told to five centimetres;
+- poses with their velocities, views, `requestViewportScale()`, `secondary-views` and `visibilitymaskchange`;
+- input sources with `select` and `squeeze`, their ray and grip spaces, and a `Gamepad` in the `xr-standard` mapping;
+- `XRWebGLLayer`, whose framebuffer starts each frame clear and may be drawn in only inside it.
+
+An inline session that asks for no feature is told nothing of the device, not even that there is one.
+One that asks for `local` or `local-floor` needs a press, and no inline session is told of a room.
+
+Hands, hit tests, anchors, depth, light estimation, planes, DOM overlays, the camera and the layers module are not here: a session that requires one is refused, and one that would like it goes on without.
+A session has no frame rates to choose from, and `recommendedViewportScale` is null.
+A document put into the back-forward cache ends its sessions.
+
+`npm run examples:webxr -- [url]` runs a WebXR page as it was written, three.js's own by default, in a headset that is half of a window (`examples/webxr-headset.ts`).
+
 ### Payment Request
 
 `PaymentRequest`, `PaymentResponse`, `PaymentRequestUpdateEvent` and `PaymentMethodChangeEvent` (Payment Request) are a secure window's.
@@ -6377,8 +6443,6 @@ none, after the checks its specification makes first (`peripheral-apis.ts`).
 - **Ink API** (tentative): a presenter checks the event and the style it is handed and draws no trail, which is a compositor's to draw ahead of the pointer.
 - **Region Capture**: `CropTarget.fromElement()` makes a token for each element, which only a captured tab's track would crop to.
 - **Capture Handle**: `setCaptureHandleConfig()` checks and keeps a configuration for a capturer nothing here is. It does not yet tell a frame's `mediaDevices` from the page's, so it throws for neither.
-
-Periodic Background Sync is left out: a page that finds `registration.periodicSync` registers tags it waits on, and nothing here would fire one.
 
 ### Downloads
 

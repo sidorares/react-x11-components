@@ -2395,6 +2395,28 @@ test('a box fixed to the viewport reads where it is drawn under a scroll down th
   assert.strictEqual(node.elementRect(el(node, 's'))!.y, 700);
 });
 
+test('a point a page asks about is of the document where a scroll down held for the pane has it', async () => {
+  // WPT's testdriver, before each click: a button put in past the foot,
+  // scrolled to, and looked for at the middle of the rect it reads
+  const { el: node } = await renderScrolled(
+    '<!doctype html><style>body{margin:0;height:2000px}' +
+      'div{height:100px}#f{position:fixed;top:0;left:0;width:9px;height:9px}</style>' +
+      '<div id="a"></div><div id="b"></div><div id="c"></div>' +
+      '<div id="d"></div><div id="f"></div>',
+    600,
+    800,
+  );
+  const at = (x: number, y: number): unknown[] => [
+    node.elementAtPoint(x, y)?.attribs.id,
+    node.elementsAtPoint(x, y)[0]?.attribs.id,
+  ];
+  assert.deepEqual(at(50, 50), ['a', 'a']);
+  node.oweScrollDown(300);
+  assert.strictEqual(node.pageScrollY(), 300, 'held');
+  assert.deepEqual(at(50, 50), ['d', 'd']);
+  assert.deepEqual(at(4, 4), ['f', 'f'], 'fixed to the viewport');
+});
+
 test('the wheel does not scroll an `overflow: hidden` box, and the handle does', async () => {
   const { el: node } = await renderScrolled(
     LIST.replace('overflow-y:auto', 'overflow:hidden'),

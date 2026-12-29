@@ -548,7 +548,11 @@ import {
 import type { Hop } from './fetch-hops.js';
 import { integrityViolation } from './integrity-policy.js';
 import type { IntegrityPolicy } from './integrity-policy.js';
-import { integrityMatches } from './integrity.js';
+import {
+  integrityMatches,
+  unencodedDigestHolds,
+  unencodedDigests,
+} from './integrity.js';
 import { readDataUrl } from '../network.js';
 import {
   SB_AUTOMATIC,
@@ -600,6 +604,7 @@ import { Feeds, feedTakes, generatesTimes } from './feeds.js';
 import type { AppendParams } from './feeds.js';
 import { STREAM_URL, serve, unserve } from './loopback.js';
 import { PageContexts } from './gl.js';
+import { PageXR } from './xr.js';
 import { PageGPU } from './gpu.js';
 import { PageSources } from './media-sources.js';
 import { PageRecorders } from './recorders.js';
@@ -691,6 +696,7 @@ import type {
   HtmlPressureSource,
   HtmlSensorType,
 } from '../devices.js';
+import { deviceMemoryOf } from '../devices.js';
 import type { HtmlPictureInPicture } from '../picture-in-picture.js';
 import * as ntk from 'react-x11/ntk';
 import { decodeGif } from '../gif.js';
@@ -1129,6 +1135,9 @@ export interface FetchResponse {
   /** What an embedder policy asks of an opaque one, which a service worker
    *  answered with or a cache kept: the host's alone, told to no realm. */
   corp?: OpaqueCorp;
+  /** What its `Unencoded-Digest` says its body is, where the header itself
+   *  is none a page may read: the host's alone, told to no realm. */
+  digests?: Map<string, string>;
   /** Where the network answered it from, where that is a cache, a 304's
    *  answer to one it asked about among them: what a page's resource timing
    *  entry says. */
@@ -3001,16 +3010,23 @@ function release(response: FetchResponse): void {
  * chunk at a time comes whole, as it has to be read before a page sees it.
  */
 async function checkedIntegrity(
-  request: { integrity?: string },
+  request: { integrity?: string; method?: string },
   value: FetchResponse,
 ): Promise<FetchResponse> {
   const metadata = (request.integrity ?? '').trim();
+  const opaque = value.type === 'opaque' || value.type === 'opaqueredirect';
+  // and what the response itself says its body is, where a page may know
+  // and there is one: a HEAD's has none to hold
+  const digests =
+    opaque || request.method === 'HEAD'
+      ? null
+      : (value.digests ?? unencodedDigests(value.headers));
   // empty, or naming no hash this knows (which holds of anything, eligible
   // or not): nothing to hold it to
-  if (!metadata || integrityMatches(metadata, new Uint8Array(0), false)) {
-    return value;
-  }
-  if (value.type === 'opaque' || value.type === 'opaqueredirect') {
+  const named =
+    !!metadata && !integrityMatches(metadata, new Uint8Array(0), false);
+  if (!named && !digests) return value;
+  if (opaque) {
     release(value);
     throw new TypeError('Failed to fetch: integrity on an opaque response.');
   }
@@ -3029,12 +3045,15 @@ async function checkedIntegrity(
       at += part.length;
     }
   }
-  if (!integrityMatches(metadata, bytes, true)) {
+  if (
+    (named && !integrityMatches(metadata, bytes, true)) ||
+    (digests && !unencodedDigestHolds(digests, bytes))
+  ) {
     throw new TypeError(
       'Failed to fetch: the body is not what its integrity says.',
     );
   }
-  const { chunks: _chunks, ...rest } = value;
+  const { chunks: _chunks, digests: _digests, ...rest } = value;
   return { ...rest, body: '', bytes };
 }
 
@@ -4963,6 +4982,8 @@ export interface Entries {
   /** The page told now of those among the first `upTo` it has yet to hear
    *  of, and whether there were any (`ScriptEngine.tellRejections`). */
   tellRejections?(upTo: number): boolean;
+  /** Whether any of the first `upTo` is yet to be told. */
+  rejectionsOwed?(upTo: number): boolean;
   /** Whether the realm is in the back-forward cache (`ScriptEngine.frozen`). */
   readonly frozen?: boolean;
   /** A module preload's module, fetched into the realm's module map
@@ -5415,6 +5436,9 @@ type Urgency = boolean | 'page';
 interface DueTask {
   /** How many rejections the page's engine knew of as it was armed. */
   rejections: number;
+  /** How many there were by the end of the turn that armed it, where it was
+   *  not due as its task ended: it waits until they are told (`rejected`). */
+  after?: number;
   at: number;
   fire: () => void;
   seq: number;
@@ -9772,14 +9796,16 @@ export class DomHost {
       });
       return;
     }
-    this._due.set(id, {
+    const due: DueTask = {
       at: timerClock.now() + ms,
       fire,
       seq: ++this._dueSeq,
       rejections: this.entries?.rejections?.() ?? 0,
       urgent,
       page,
-    });
+    };
+    this._due.set(id, due);
+    if (ms > 1) this._armedNow.push(due);
     this._armClock(id, ms);
   }
 
@@ -9805,6 +9831,41 @@ export class DomHost {
   /** The order timers were armed in, which breaks a tie in when they are
    *  due. */
   private _dueSeq = 0;
+  /** The timers with a wait that the page's task under way armed, and those
+   *  of the turn's tasks that were not due as their task ended. */
+  private _armedNow: DueTask[] = [];
+  private _armedThisTurn: DueTask[] = [];
+
+  /** The page's task ended (`ScriptEngine`'s outermost entry): a timer it
+   *  armed that is due by now is queued ahead of what the end queues, a
+   *  rejection's report among it, and any other after. */
+  taskEnded(): void {
+    if (!this._armedNow.length) return;
+    const now = timerClock.now();
+    for (const due of this._armedNow) {
+      if (due.at > now) this._armedThisTurn.push(due);
+    }
+    this._armedNow = [];
+  }
+
+  /**
+   * The page's engine heard of its `count`th rejection. The runtime says so
+   * only once all that is running has ended, and the report waits on its
+   * clock from there, where a browser queues it as the script ends: a first
+   * layout longer than a timer the script set held it back, and the timer
+   * ran first. So a timer of the same turn that was not due as its script
+   * ended goes to the back of the runtime's queue while one is yet to be
+   * told (`_runDue`). The report is not brought forward: tasks queued ahead
+   * of it, a details' `toggle` among them, may handle the promise.
+   */
+  rejected(count: number): void {
+    for (const due of this._armedThisTurn) due.after = count;
+  }
+
+  /** Whether a timer waits for a rejection yet to be told. */
+  private _behindRejection(due: DueTask): boolean {
+    return !!due.after && !!this.entries?.rejectionsOwed?.(due.after);
+  }
 
   /**
    * A timer's time came: it and every other timer due by then run, in the
@@ -9817,6 +9878,14 @@ export class DomHost {
   private _runDue(id: number): void {
     const own = this._due.get(id);
     if (!own) return;
+    // another turn: what is reported from here on rejected in it
+    if (this._armedThisTurn.length) this._armedThisTurn = [];
+    if (this._behindRejection(own)) {
+      setTimeout(() => {
+        if (!this._paused && !this._disposed) this._runDue(id);
+      }, 0);
+      return;
+    }
     if (this._pictureTasks) {
       this._pictureTasks.push(id);
       return;
@@ -9854,6 +9923,8 @@ export class DomHost {
         this._runUrgent(urgent, fire, due.page);
         // what an earlier one cleared, or re-armed, is not this one any more
         if (this._due.get(other) !== due) continue;
+        // its own clock brings it here, and sends it behind the report
+        if (this._behindRejection(due)) continue;
         // a frame whose pictures are on their way holds what is after it:
         // the clock of each other one still runs, and brings it here again
         if (this._pictureTasks) {
@@ -10015,8 +10086,10 @@ export class DomHost {
 
   contextCleanup(): void {
     this._transportsMade?.contextCleanup();
-    // a document hidden in the cache lets its screen go (Screen Wake Lock)
+    // a document hidden in the cache lets its screen go (Screen Wake Lock),
+    // and its headset
     this._wakeLetGo();
+    this._xr.letGo();
   }
 
   /** Whether the document has a WebSocket or a peer connection open
@@ -10056,6 +10129,7 @@ export class DomHost {
     this._shown.clear();
     this._unwatchPermissions?.();
     this._unwatchDevices?.();
+    this._xr.dispose();
     for (const watch of this._sensorWatches.values()) watch.stop();
     this._sensorWatches.clear();
     for (const stop of this._pressureWatches.values()) stop();
@@ -20707,6 +20781,14 @@ export class DomHost {
         return this._sensor(text(a), b, c, d);
       },
     ],
+    // a headset (`webxr.ts`, `xr.ts`)
+    [
+      'xr',
+      function (op, a, b, c, d) {
+        if (a === 'names' && !this._secureContext()) return null;
+        return this._xr.op(text(a), Number(b), text(c), text(d));
+      },
+    ],
     // where the device is (`navigator.geolocation`)
     [
       'geolocation',
@@ -30926,6 +31008,18 @@ export class DomHost {
     return null;
   }
 
+  /** The page's sessions with the host's headset. */
+  private readonly _xr = new PageXR({
+    xr: () => this._seams.devices?.xr,
+    allowed: () => this._featureAllowed('xr-spatial-tracking'),
+    activated: () => this._transientlyActive(),
+    origin: () => this._origin(),
+    layer: (context, object) => this._contexts.layer(context, object),
+    tell: (message) => {
+      if (!this._disposed) this.entries?.call('__xr', message);
+    },
+  });
+
   /** The watches the realm's platform sensors hold on the host's
    *  sensors, by the realm's number for each. */
   private readonly _sensorWatches = new Map<
@@ -31438,6 +31532,10 @@ export class DomHost {
       case 'battery': {
         const status = devices?.battery?.() ?? null;
         return status ? JSON.stringify(status) : null;
+      }
+      case 'deviceMemory': {
+        const memory = deviceMemoryOf(devices);
+        return memory === null ? null : JSON.stringify(memory);
       }
       case 'keyboardLayout':
         return JSON.stringify(devices?.keyboardLayout?.() ?? {});
@@ -34670,8 +34768,12 @@ export class DomHost {
         headerOf(response.headers, 'access-control-expose-headers'),
       ) ?? new Set<string>();
     const all = exposed.has('*') && !include;
+    // read before what the page may not see goes: its body is held to it
+    // all the same (`checkedIntegrity`)
+    const digests = unencodedDigests(response.headers);
     return {
       ...response,
+      ...(digests && { digests }),
       headers: readable(response.headers).filter(
         ([k]) =>
           all ||

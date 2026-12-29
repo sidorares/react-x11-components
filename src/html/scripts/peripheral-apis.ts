@@ -32,10 +32,6 @@
 //   that only a captured tab's track would crop to.
 // - **Capture Handle** (W3C): `navigator.mediaDevices.setCaptureHandleConfig()`,
 //   checked and kept, for a capturer that nothing here is.
-//
-// Periodic Background Sync is not here: a page that finds
-// `registration.periodicSync` registers tags it then waits on, and nothing
-// here would ever fire one (`service-workers.test.ts` holds it absent).
 
 // the page's realm's, by name, as `installDom` reaches its built-ins
 declare const URL: new (url: string) => { origin: string };

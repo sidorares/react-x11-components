@@ -6,6 +6,11 @@
 //
 // - `navigator.cpuPerformance` (CPU Performance, WICG): 0, the tier that
 //   says nothing is known of the processor.
+// - `navigator.deviceMemory` (Device Memory API): the host's to say
+//   (`HtmlDevices.deviceMemory`), and with nothing said there is no such
+//   attribute, as in Firefox and Safari.
+// - `navigator.getInstalledRelatedApps()` (WICG): nothing installs here, so
+//   a top-level document is told of none.
 // - `navigator.vibrate()` (Vibration API): there is no vibration mechanism,
 //   so a pattern that is one is taken and `true` answered (step 4).
 // - `navigator.getAutoplayPolicy()` (Autoplay Policy Detection): `allowed`,
@@ -101,6 +106,18 @@ export interface NavigatorApiInternals {
   /** A window's `viewport` (CSS Viewport 1), whose segments are the
    *  viewport whole while `size` answers it, and null in a frame. */
   viewport(size: () => { width: number; height: number } | null): unknown;
+  /** A headset controller's `Gamepad` (WebXR Gamepads Module, 4), and what
+   *  sets what it reads as each frame starts, or null once it is gone. */
+  gamepad(): {
+    gamepad: unknown;
+    set(
+      state: {
+        time: number;
+        buttons: { pressed: boolean; touched: boolean; value: number }[];
+        axes: number[];
+      } | null,
+    ): void;
+  };
 }
 
 export function installNavigatorApis(
@@ -1242,6 +1259,23 @@ export function installNavigatorApis(
       void ok;
     });
   }
+  /** Get Installed Related Apps (WICG): a top-level document's alone. */
+  function getInstalledRelatedApps(this: Any): Any {
+    return new P((ok: Any) => {
+      const doc = navDoc(this, 'getInstalledRelatedApps');
+      if (
+        !doc ||
+        !active(doc) ||
+        call('navigatorApi', 'topLevel', docId(doc)) !== true
+      ) {
+        throw new DOMException(
+          "Failed to execute 'getInstalledRelatedApps' on 'Navigator': getInstalledRelatedApps() is only supported in top-level browsing contexts.",
+          'InvalidStateError',
+        );
+      }
+      ok([]);
+    });
+  }
   /** The battery promise of each navigator, by document (4.1, `[[BatteryPromise]]`). */
   function getBattery(this: Any): Any {
     let doc: Any;
@@ -1267,12 +1301,27 @@ export function installNavigatorApis(
 
   /** What a navigator has, as accessors and operations of `Navigator`:
    *  each by name, with where it lives. */
-  type Member = { e: Exposure; get?: (nav: Any) => Any; value?: Any };
+  type Member = {
+    e: Exposure;
+    get?: (nav: Any) => Any;
+    value?: Any;
+    /** Whether there is one at all, asked as it is placed. */
+    has?: () => boolean;
+  };
   const members: Record<string, Member> = {
     cpuPerformance: {
       e: WINDOW_SECURE,
       // the tier that says nothing is known of this processor
       get: () => 0,
+    },
+    deviceMemory: {
+      e: ANY_SECURE,
+      has: () => typeof ask('deviceMemory') === 'number',
+      get: () => ask('deviceMemory'),
+    },
+    getInstalledRelatedApps: {
+      e: WINDOW_SECURE,
+      value: getInstalledRelatedApps,
     },
     vibrate: { e: WINDOW, value: vibrate },
     getAutoplayPolicy: { e: WINDOW, value: getAutoplayPolicy },
@@ -1342,6 +1391,49 @@ export function installNavigatorApis(
       });
       return made;
     },
+    gamepad() {
+      const gamepad = make(Gamepad);
+      const state: Any = {
+        kind: 'gamepad',
+        id: '',
+        index: -1,
+        connected: true,
+        timestamp: 0,
+        mapping: 'xr-standard',
+        axes: Object.freeze([]),
+        buttons: Object.freeze([]),
+        touches: Object.freeze([]),
+        vibrationActuator: null,
+      };
+      slots.set(gamepad, state);
+      return {
+        gamepad,
+        set(now: Any) {
+          state.connected = !!now;
+          if (!now) return;
+          state.timestamp = now.time;
+          state.axes = Object.freeze([...now.axes]);
+          // the same objects for as long as there are as many, as a page
+          // holds one to watch
+          if (state.buttons.length !== now.buttons.length) {
+            state.buttons = Object.freeze(
+              now.buttons.map(() => {
+                const button = make(GamepadButton);
+                slots.set(button, { kind: 'gamepadbutton' });
+                return button;
+              }),
+            );
+          }
+          now.buttons.forEach((b: Any, i: number) =>
+            Object.assign(slots.get(state.buttons[i]), {
+              pressed: !!b.pressed,
+              touched: !!b.touched || !!b.pressed,
+              value: Number(b.value) || 0,
+            }),
+          );
+        },
+      };
+    },
     place(proto: object, worker: boolean, secure: boolean): void {
       const target = proto as Any;
       // a worker's navigator inherits from the window's prototype
@@ -1352,7 +1444,7 @@ export function installNavigatorApis(
       }
       for (const name of memberNames) {
         const m = members[name];
-        if (!shows(m.e, worker, secure)) continue;
+        if (!shows(m.e, worker, secure) || m.has?.() === false) continue;
         if (m.get) {
           const own = m.get;
           const get = function (this: Any) {

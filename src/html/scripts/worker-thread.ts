@@ -110,6 +110,7 @@ const {
   stopped,
   permissions,
   notifies,
+  deviceMemory,
   tellsIdle,
   gpu,
   gpuLock,
@@ -386,6 +387,7 @@ const seams: HostSeams = {
   ...(notifies && { notifications: notificationsThrough }),
   devices: {
     pressure: pressureThrough,
+    ...(deviceMemory !== null && { deviceMemory: () => deviceMemory }),
     ...(tellsIdle && { idle: idleThrough }),
     badge: (badge) => tell({ kind: 'badge', badge }),
   },
@@ -967,6 +969,8 @@ const engine = new ScriptEngine(host.bridge, {
     log('error', 'A script in a worker ran too long, and was stopped.'),
   log,
   settled: () => host.flush(),
+  rejected: (count) => host.rejected(count),
+  left: () => host.taskEnded(),
   load: async (url, type, dynamic, from) => {
     // a service worker's modules are those it was installed with, as its
     // `importScripts` are

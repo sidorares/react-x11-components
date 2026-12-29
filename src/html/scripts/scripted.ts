@@ -916,9 +916,8 @@ export interface HtmlScripts {
    * one of this `<Html>`'s own, which goes with it. A worker runs in a thread
    * of its own, answers `fetch` events, reaches its clients and keeps what it
    * caches in `caches` (`HtmlStorage.caches`). Push is there with no push
-   * service behind it, so a subscription is refused; Background Sync and
-   * Periodic Sync are not here, and a page that looks for
-   * `registration.sync` finds nothing. Default false: a page has no
+   * service behind it, so a subscription is refused; a one-off sync is
+   * told while the application runs, and a periodic one is refused. Default false: a page has no
    * `navigator.serviceWorker`, which is what a site checks for.
    */
   serviceWorkers?: boolean | HtmlServiceWorkers;
@@ -1187,7 +1186,13 @@ async function loadedScript(
   const text = await scriptText(r, fallback, utf8);
   return text === null
     ? null
-    : { text, url: r.url, headers: r.headers, redirects: r.redirects };
+    : {
+        text,
+        url: r.url,
+        headers: r.headers,
+        redirects: r.redirects,
+        bytes: r.bytes,
+      };
 }
 
 type ScriptAnswer = {

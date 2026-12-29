@@ -1386,6 +1386,13 @@ any (`_preloadLink`, in CORS, told by its `load` or `error`): what it
 brought is a dictionary only where the network keeps it as one, so nothing
 in the realm says what a dictionary is.
 
+`src/html/network-error-logging.ts` is Network Error Logging, which
+`HtmlNetwork` makes only where a host turns it on: a report tells an address a
+server chose when a reader's machine reached it. Every hop goes past it in
+`_sendNoted`, and its own reports go through `_sendNow`, past it. **Anything
+new that has the network tell a server of its reader's machine or habits is an
+option of the network's that is off by default**, as this one is.
+
 `src/html/lenient-http.ts` is what reads a response the runtime's `fetch`
 cannot: llhttp, under Node's and Bun's, refuses a line that ends in a bare
 LF, a control byte in a header's value and a `Content-Length` given twice,
@@ -4083,6 +4090,12 @@ says otherwise**: a decode that comes to another size, or fails, is told as
 from the header is told as `'sized'`**, which takes sizes in place and
 paints nothing; the pixels' arrival is the `'image'` it always was. A test
 holds the decode through `imageDecoder`, as it holds a clock.
+
+**Nor where its response's `Content-DPR` does** (`ResourceStore.imageSize`,
+`contentDensity`): the size is over it as it is read, and it stands for the
+density the image was chosen at. **Anything new that puts an image's size over
+the density it was chosen at asks `contentDensity` first**, as `_imageSize`
+does.
 
 **An image's natural size is not its pixels' where its EXIF says a
 density** (`exifResolution`, `densityCorrected`, `naturalSize`; HTML's
@@ -9825,6 +9838,13 @@ scroll at a document's load does not yet.
   handled the promise left the page hearing nothing, once in some 400 pages.
   So **anything new that runs a page's task from another's turn asks
   `tellRejections` with the count the task was armed at**.
+  That count leaves out what the runtime has yet to say, which it does only once
+  all that is running has ended, so a layout after the script held the report
+  back past a 30ms timer. A timer armed in the same turn that was not due as its
+  script ended (`taskEnded`, `DomHost.rejected`) goes to the back of the runtime's
+  queue until the report is told. **The report is never brought forward for it**:
+  a task the user agent queued before it, a details' `toggle`, may handle the
+  promise (WPT's `promise-rejection-events`, two runs in fourteen).
 - **A page's timer runs every timer due by its time** (`_runDue`, HTML 8.6's
   order), so **no wait the runtime cannot take reaches it** (`_armClock`):
   Node fires a timeout past 2^31 - 1ms after 1ms, and a Web Audio automation
@@ -10154,6 +10174,15 @@ become corrupted" wherever async hooks are on, whichever watchdog stops it,
 as it did with a watchdog an entry: that is the next thing to put right
 here. Bun takes the same path, where a watchdog costs nothing.
 
+**A one-off sync is told while the application runs, and only there**
+(`_askSync` in `sw-registry.ts`): its registration's `sync` event at once, and
+twice more where what it waited on failed. `background.ts` has the interfaces
+of it and of the two that are refused, a periodic sync and a background fetch,
+each once its arguments are checked. **Anything new a registration has that a
+browser refuses a site its user has not installed ends in that refusal**, a
+`NotAllowedError` after every `TypeError`, since a page that finds the
+attribute takes the path that has to end.
+
 **`caches` is a store and one function over it** (`../cache-storage.ts`,
 `caches.ts`). What a query matches, `Vary` and a batch's all-or-none are
 `askCaches`, whichever realm or thread asked, so a store only files entries by a
@@ -10327,6 +10356,25 @@ a `DataCloneError`.
   realm's: anything new that is signed is shown first, and from the same
   value. And **a credential nobody holds is told to the user and not to the
   page**, which hears what it hears of `another-way`.
+- **A headset is the host's, and its API is no part of a realm until a page
+  touches it** (`HtmlDevices.xr`, `webxr.ts` in the page, `xr.ts` on the
+  host). With no seam there is no `navigator.xr`; with one, a realm starts
+  with the interfaces' names as accessors (`XR_INTERFACES`), and the first
+  read of any asks the host for `installWebXR`'s source and compiles it with
+  the realm's own `eval`, past the page's CSP. So **a name added there goes in
+  `XR_INTERFACES`**, and what the source needs of the realm is handed to it.
+  Four things are load-bearing. **What a page may be told is decided in
+  `xr.ts`**: the policy, the press and the features, since a page can talk its
+  realm round; what the user is asked is `HtmlXRDevice.open`'s. **A frame's
+  order is `drawFrame`'s**: render state, input sources, resets, callbacks,
+  then the state the callbacks set, and a session ended by a listener stops
+  there but for the `selectend` it owes. **A layer's framebuffer is opaque**
+  (`OPAQUE` in the WebGL facade): shut outside its frame and never the page's
+  to change, asked only of a context that has one (`s.xr`), so anything new
+  that draws or attaches joins `layerVetted`. And **a frame is handed over
+  where it was drawn** (`GpuContext.layer`), resolved before it is copied to
+  a shared surface, since samples resolve only into their own format;
+  `read()` is for whoever has no other use of it, and only during `submit`.
 - **WebTransport's network is a seam whose default opens nothing**
   (`HtmlScripts.webTransport`, `NO_WEBTRANSPORT`, `src/html/transport.ts`).
   The page's API is the facade's (`webtransport.ts`); the host's half is

@@ -261,3 +261,76 @@ test('no gamepad is read, and the interfaces a page looks for are there', async 
   assert.equal(await shown.until('heard'), '1');
   assert.equal(await shown.until('removed'), '0');
 });
+
+test('device memory is there where a host says it, a power of two, and a related app only at the top', async () => {
+  const markup = `<iframe srcdoc="<p>in</p>"></iframe><script>
+    const n = navigator;
+    console.log('memory', 'deviceMemory' in n, n.deviceMemory);
+    const worker = new Worker(URL.createObjectURL(new Blob([
+      'postMessage([navigator.deviceMemory, "deviceMemory" in navigator].join(" "))'])));
+    worker.onmessage = (e) => console.log('worker', e.data);
+    n.getInstalledRelatedApps().then((a) => console.log('apps', Array.isArray(a), a.length));
+    onload = () => frames[0].navigator.getInstalledRelatedApps()
+      .catch((e) => console.log('framed', e.name));
+  </script>`;
+  const silent = await page(markup);
+  assert.equal(await silent.until('memory'), 'false undefined');
+  assert.equal(await silent.until('worker'), 'false');
+  assert.equal(await silent.until('apps'), 'true 0');
+  assert.equal(await silent.until('framed'), 'InvalidStateError');
+  cleanup();
+  for (const [gib, told] of [
+    [36, 8],
+    [5, 4],
+    [0.1, 0.25],
+  ]) {
+    const shown = await page(markup, { devices: { deviceMemory: () => gib } });
+    assert.equal(await shown.until('memory'), `true ${told}`);
+    assert.equal(await shown.until('worker'), `${told} true`);
+    cleanup();
+  }
+});
+
+test('a private token is validated, none is had, and a request for one is refused', async () => {
+  const shown = await page(`<script>
+    const issuers = ['https://issuer.example'];
+    const made = (token) => {
+      try { new Request('/x', { privateToken: token }); return 'ok'; }
+      catch (e) { return e.name; }
+    };
+    const record = { version: 1, operation: 'send-redemption-record' };
+    console.log('request', [
+      made({ ...record, issuers }),
+      made({ ...record, issuers: ['http://localhost'] }),
+      made(record), made({ ...record, issuers: [] }),
+      made({ ...record, issuers: ['http://issuer.example'] }),
+      made({ ...record, issuers: [3] }),
+      made({ version: 1, operation: 'token-request', refreshPolicy: 'x' }),
+      made({ operation: 'token-request' }),
+    ].join(' '));
+    const xhr = new XMLHttpRequest();
+    const set = (token) => {
+      try { xhr.setPrivateToken(token); return 'ok'; } catch (e) { return e.name; }
+    };
+    const unopened = set({ version: 1, operation: 'token-request' });
+    xhr.open('GET', '/x');
+    console.log('xhr', unopened, set({ ...record, issuers }), set(record));
+    const said = (p) => p.then(String, (e) => e.name);
+    Promise.all([
+      said(document.hasPrivateToken(issuers[0])),
+      said(document.hasRedemptionRecord(issuers[0])),
+      said(document.hasPrivateToken('nope')),
+      said(document.hasPrivateToken()),
+      said(fetch('/x', { privateToken: { version: 1, operation: 'token-request' } })),
+    ]).then((all) => console.log('had', all.join(' ')));
+  </script>`);
+  assert.equal(
+    await shown.until('request'),
+    'ok ok TypeError TypeError TypeError TypeError TypeError TypeError',
+  );
+  assert.equal(await shown.until('xhr'), 'InvalidStateError ok TypeError');
+  assert.equal(
+    await shown.until('had'),
+    'false false TypeError TypeError NotAllowedError',
+  );
+});
