@@ -540,6 +540,7 @@ import {
   threeDRootOf,
   accumulated4,
   backHidden,
+  placedByAnchor,
 } from './layout/block.js';
 import {
   containingParent,
@@ -10002,9 +10003,9 @@ export class HtmlViewNode extends Node {
 
   /**
    * Whether a box and all it holds are no anchor node of `scroller`'s
-   * (2.2.1): `overflow-anchor: none`, what is fixed or sticky, and an
-   * absolute box placed against something outside the scroller, none of
-   * which a change in the scroller's flow moves.
+   * (2.2.1): `overflow-anchor: none`, what is fixed or sticky, an absolute
+   * box placed against something outside the scroller, and one an anchor
+   * places, none of which goes with the scroller's flow.
    */
   private _excludedAnchor(box: Box, scroller: Box | null): boolean {
     if (box.kind === 'text') return false;
@@ -10014,8 +10015,12 @@ export class HtmlViewNode extends Node {
     if (box.topLayer) return true;
     const position = box.style.position;
     if (position === 'fixed' || position === 'sticky') return !!box.parent;
-    if (position === 'absolute' && box.outOfFlow && scroller) {
-      return !holds(scroller, containingBlockOf(box));
+    if (position === 'absolute' && box.outOfFlow) {
+      // one an anchor places goes where the anchor goes, which a scroll may
+      // hold in place: kept where it was, it scrolled the page after a
+      // sticky header it was anchored to (WPT's anchor-scroll-to-sticky-005)
+      if (placedByAnchor(box.style)) return true;
+      return !!scroller && !holds(scroller, containingBlockOf(box));
     }
     return false;
   }

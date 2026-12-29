@@ -13624,7 +13624,8 @@ boxes (2.2): the first in tree order wholly in the scrollport less its
 `scroll-padding`, looked in where it is partly there, a scroll container
 nested in it as much as any box, passing over `overflow-anchor: none`, fixed
 and sticky boxes, an absolute box placed against something outside the
-scroller, and a box that takes no room, its overflow and all (`_anchorIn`,
+scroller, one an anchor places, which a scroll moves with its anchor, and a
+box that takes no room, its overflow and all (`_anchorIn`,
 as Blink's "occupies space"). An empty block's edge moves with everything above it, so kept,
 it anchored the very margin an `overflow-anchor: none` box was taken out to
 leave alone. Only the block axis is anchored, and not at its start; in a
