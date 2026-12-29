@@ -164,6 +164,7 @@ import {
   referencesOf,
   urlFor,
 } from './wpt-page.js';
+import { RunnerHeadsets, XR_TEST } from './webxr-fake.js';
 
 /**
  * `WPT_PROFILE=<dir>` runs every test with a profile's storage, made fresh
@@ -347,6 +348,8 @@ interface Current {
   /** The virtual authenticators `add_virtual_authenticator` made, first
    *  made first (WebAuthn 3, 11.3). */
   authenticators: VirtualAuthenticator[];
+  /** The headsets a WebXR test connected. */
+  headsets: RunnerHeadsets;
   /** The virtual pressure sources `create_virtual_pressure_source` made,
    *  and what watches each source, made or not. */
   pressure: Map<
@@ -1036,7 +1039,11 @@ function Tab(props: {
         if (path === '/resources/testdriver-vendor.js') {
           return {
             kind: 'script' as const,
-            bytes: Buffer.from(DRIVER),
+            bytes: Buffer.from(
+              /^\/webxr\//.test(new URL(doc.baseUrl).pathname)
+                ? `${DRIVER}\n${XR_TEST}`
+                : DRIVER,
+            ),
             charset: 'utf-8',
           };
         }
@@ -1181,6 +1188,7 @@ function Tab(props: {
         },
         // none, until `add_virtual_authenticator` attaches one
         authenticators: () => page.authenticators,
+        xr: page.headsets,
         // none, until `create_virtual_sensor` makes one
         sensors: {
           source: (type) => {
@@ -1261,6 +1269,7 @@ function Tab(props: {
             text.slice(0, 500),
           );
         }
+        if (page.headsets.heard(text)) return;
         if (page !== current) return;
         // a harness in a window the test opened is that window's
         if (!main && text.startsWith(MARK)) return;
@@ -2469,6 +2478,7 @@ async function render(
     displayWatchers: new Set(),
     sensors: new Map(),
     authenticators: [],
+    headsets: new RunnerHeadsets(),
     pressure: new Map(),
     pressureWatches: new Map(),
     geolocation: null,
@@ -2714,6 +2724,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     displayWatchers: new Set(),
     sensors: new Map(),
     authenticators: [],
+    headsets: new RunnerHeadsets(),
     pressure: new Map(),
     pressureWatches: new Map(),
     geolocation: null,
