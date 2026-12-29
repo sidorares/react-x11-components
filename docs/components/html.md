@@ -8396,6 +8396,8 @@ counted to fit its `max-width` or `max-height`, or its least size where that is
 more, and with neither to fill its least size (CSS Grid 1, 7.2.3.2); a
 percentage `max-width` counts for nothing at the grid's narrowest or widest,
 which is measured with no width to take it of.
+An item of `width: fit-content` in an `auto` track gives it its content at its
+narrowest, past a greatest size the track has, as the three engines have it.
 A grid with no height of its own is as tall as its rows come to with their
 percentages `auto`, and its percentage rows are then of that height, running
 past the grid or leaving room in it, which stays that tall (CSS Grid 1,
@@ -8738,6 +8740,9 @@ container's own width is from its items each on one line, so one that wraps in
 a short lane runs past it.
 A row lane its items size takes from such an item how long its lines are, at
 their shortest and at their longest, as a grid's row does.
+An item of a row lane with a percentage height takes it of its lane, and its
+ratio makes that its width along the lane: an image `height: 100%` is as tall as
+its lane.
 `grid-lanes-pack: dense` puts an item in a hole a spanning item left above,
 where the lanes there come to the width it was laid out at.
 `track-reverse` fills the lanes from the last, and `fill-reverse` stacks from
@@ -12678,6 +12683,8 @@ box was laid out in, a track of a grid or the block an absolute box is placed
 in, and an `auto` margin of a block in the flow or of a flex item as the room
 it came to: a flex item's its share of what its line leaves free along the
 line, and what it leaves of its line across it, and none where there is none.
+A margin a box's `margin-trim` takes away reads `0px`, a descendant's that
+reaches the trimmed edge among them.
 One with no box — `display: none` or `contents`, no `content`, under an
 element that has none — reads as its rules compute it, and but for
 `display: contents` its `transform` reads `none`.
@@ -13676,6 +13683,7 @@ nowhere across, and a last child a negative margin draws up scrolls
 nothing below it.
 In a vertical writing mode its children's margin boxes are its own block and inline sides', so a block-end or an inline-end margin past its end scrolls.
 An empty child whose margins collapse through it reaches where they, collapsed with those before it, end, as Chromium and Firefox count it: it sits past the margin before it, and its own margin box reached a margin past the end of the content (WebKit ends it where the flow does, so a negative margin after it takes it back).
+A frame's document answers a page the same way: `contentDocument.scrollingElement.scrollHeight` is how far what it holds reaches, whether the page's realm runs it or its own.
 A box that does not scroll, `overflow: visible` or `clip`, has no in-flow bounds: its `scrollWidth` and `scrollHeight` are of its children's border boxes and what they hold, with no margin, no end padding and no grid track past them, as Chromium and WebKit have it, where Firefox adds its end padding.
 The end padding is past the in-flow bounds alone, in a vertical writing mode as much as across the page: a child whose negative margin ends inside its border box reaches by that box with no padding past it.
 A child with no area counts by its margin box as one with an area does, as the three engines count it: an empty `overflow: hidden` block with margins scrolls its container as far as they reach.

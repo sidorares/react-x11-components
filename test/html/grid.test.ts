@@ -3137,8 +3137,9 @@ test("a subgrid's edges are its edge tracks' whatever is in them, and no part of
 });
 
 test('what an item gives a column at the least is no less than its edges', async () => {
-  // and `fit-content` is no size yet, as `auto` is; every width is Chromium's,
-  // of a grid in a room 10 wide
+  // and `fit-content` is its content's narrowest, no `auto` (WPT's
+  // grid-item-min-contribution-fit-content-001); every width is
+  // Chromium's, of a grid in a room 10 wide
   const got = await widths(
     [
       '<div style="padding:0 8px;overflow:hidden"></div>',
@@ -3148,7 +3149,7 @@ test('what an item gives a column at the least is no less than its edges', async
     ].map((item) => `<div style="display:grid">${item}</div>`),
     10,
   );
-  assert.deepStrictEqual(got, [16, 2, 10, 10]);
+  assert.deepStrictEqual(got, [16, 2, 32, 17]);
 });
 
 test('an image that arrives takes the height of its row', async () => {
@@ -3956,4 +3957,86 @@ test('a row its content gives a least size takes no part of its greatest for an 
   assert.deepEqual([tall('fa'), tall('fb')], [10, 30], 'as far as there is');
   assert.deepEqual([tall('ga'), tall('gb')], [50, 50], 'to its greatest');
   assert.deepEqual([tall('ha'), tall('hb')], [20, 50], 'with no height');
+});
+
+test("a track's least size takes an item of width fit-content at its content's narrowest", async () => {
+  // a keyword is no `auto`, whose minimum a track's greatest size holds (WPT's grid-item-min-contribution-fit-
+  // content-001)
+  const grid = (id: string, width: string) =>
+    `<div><div id="${id}" style="display:inline-grid;` +
+    'grid-template-columns:minmax(auto,50px)">' +
+    `<div style="width:${width}"><div style="width:100px;height:5px"></div>` +
+    '</div></div></div>';
+  const { node } = await render(
+    grid('fit', 'fit-content') + grid('auto', 'auto'),
+    400,
+  );
+  const el = view(node);
+  assert.equal(boxOf(el, 'fit').width, 100);
+  assert.equal(boxOf(el, 'auto').width, 50);
+});
+
+test('a repeat() a ratio counts from a percentage min-height is counted again as the height around it changes', async () => {
+  // its width was kept from the height there was before (WPT's
+  // grid-auto-repeat-dynamic-003)
+  const source = (height: string) =>
+    `<div id="around" style="width:100px;height:${height}">` +
+    '<div id="g" style="display:inline-grid;min-height:60%;' +
+    'grid-template-columns:repeat(auto-fill,50px);' +
+    'grid-template-rows:100px;aspect-ratio:1/1"></div></div>';
+  const { node } = await render(source('0px'), 400);
+  const el = view(node);
+  assert.equal(boxOf(el, 'g').width, 50);
+  const around = findById(el.document, 'around')!;
+  const was = around.attribs.style;
+  around.attribs.style = 'width:100px;height:100px';
+  el.touchDocument([
+    {
+      type: 'attributes',
+      target: around,
+      attributeName: 'style',
+      oldValue: was,
+    },
+  ]);
+  await waitFor(() => {
+    const { width, height } = boxOf(el, 'g');
+    assert.deepEqual([width, height], [100, 100], 'two columns');
+  });
+});
+
+test("a grid's rows are aligned in its greatest height where they come to more", async () => {
+  // WPT's grid-content-alignment-overflow-001: they were aligned in their own
+  // height, which left them at its start
+  const grid = (id: string, align: string) =>
+    '<div style="display:grid;max-height:100px;' +
+    `grid-template-rows:80px 80px;align-content:${align}">` +
+    `<div id="${id}"></div><div></div></div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      grid('end', 'unsafe end') +
+      grid('mid', 'center') +
+      grid('safe', 'safe end'),
+    400,
+  );
+  const el = view(node);
+  assert.deepEqual(
+    [boxOf(el, 'end').y, boxOf(el, 'mid').y, boxOf(el, 'safe').y],
+    [-60, 100 - 30, 200],
+  );
+});
+
+test('fit-content() rows an item spans grow no further than what they are given', async () => {
+  const { node } = await render(
+    '<div style="display:grid;grid-template-rows:fit-content(40px) ' +
+      'fit-content(40px)"><div style="grid-area:1/1/3/2;min-height:0">' +
+      '<div style="height:200px"></div></div>' +
+      '<div id="one" style="grid-area:1/2"></div>' +
+      '<div id="two" style="grid-area:2/2"></div></div>',
+    400,
+  );
+  const el = view(node);
+  assert.deepEqual(
+    [boxOf(el, 'one').height, boxOf(el, 'two').height],
+    [40, 40],
+  );
 });

@@ -516,6 +516,7 @@ import {
   commitLastPositions,
   placedStyleOf,
   resolvedInsets,
+  marginTrimmed,
   usedMargins,
   restickToViewport,
   restickWithin,
@@ -16400,7 +16401,8 @@ export class HtmlViewNode extends Node {
       width === asLaid[i] ? reading[i] : width,
     ) as UsedBox['border'];
     // a margin written as a length reads as written, whatever an
-    // over-constrained line made of it
+    // over-constrained line made of it, but for one its box trims away
+    // (`margin-trim`), whose used value is none
     const written = [
       style.marginTop,
       style.marginRight,
@@ -16408,7 +16410,9 @@ export class HtmlViewNode extends Node {
       style.marginLeft,
     ];
     written.forEach((len, i) => {
-      if (typeof len === 'number') used.margin[i] = len;
+      if (typeof len === 'number' && !(len && marginTrimmed(box, i))) {
+        used.margin[i] = len;
+      }
     });
     return used;
   }

@@ -14490,8 +14490,10 @@ export function installDom(
     const [width, height] = String(r).split(',').map(Number);
     return [width, height];
   };
+  /** How far a document's viewport reaches, a frame's document's by the view
+   *  that draws it. */
   const documentSize = (doc: Any): number[] | null => {
-    const r = call('documentSize', doc === document ? 0 : doc._id);
+    const r = call('documentSize', doc === document ? '' : doc._id);
     return typeof r === 'string' && r ? r.split(',').map(Number) : null;
   };
   const scrollStateOf = (el: Any): number[] | null => {
