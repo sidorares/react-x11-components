@@ -10307,7 +10307,9 @@ a `DataCloneError`.
   never one by its URL alone: another document's navigation to the same URL is
   no use of it (WPT's `different-initiators`). And **anything new that makes a
   navigation for a page passes `navigationSource()`**, or the page's prefetches
-  never reach its network.
+  never reach its network. What a prefetch is held by is its document's origin
+  (`Prefetch.origin`), which `Clear-Site-Data` clears by: its URL's is
+  another's as often as not.
   Under a service worker that controls its URL a prefetch is Chromium's
   (WPT's tentative `prefetch/tentative/service-worker/`): one from another
   origin is not made, and one from the URL's own goes through the worker as a

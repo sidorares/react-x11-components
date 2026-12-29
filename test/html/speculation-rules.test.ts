@@ -182,6 +182,74 @@ test('a prefetch answers a navigation from the document that asked for it, once,
   assert.equal(again.source, '<p>3');
 });
 
+test('a prefetch keeps its tags to its own site, is over before the navigation it answers, and goes with its origin’s cache', async () => {
+  const tags: Record<string, string | undefined> = {};
+  const network = new HtmlNetwork({
+    fetch: async (url, init) => {
+      tags[url] = init.headers['sec-speculation-tags'];
+      const { pathname } = new URL(url);
+      if (pathname === '/away') {
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://b.example/' },
+        });
+      }
+      return new Response('<p>', {
+        headers: {
+          'content-type': 'text/html',
+          ...(pathname.startsWith('/clear') && {
+            'clear-site-data': `"${pathname.slice(7)}"`,
+          }),
+        },
+      });
+    },
+  });
+  const initiator = 'https://a.example/';
+  const prefetch = async (url: string) => {
+    const key = network.prefetch({
+      url,
+      referrer: null,
+      initiator,
+      tags: '"t"',
+    });
+    assert.equal(await network.prefetchStatus(key), 'ready');
+    return key;
+  };
+  const go = (url: string, key: number) =>
+    network.document(url, new AbortController().signal, null, {
+      initiator,
+      prefetched: [key],
+    });
+
+  await prefetch('https://a.example/away');
+  await prefetch('https://b.example/x');
+  assert.deepEqual(tags, {
+    'https://a.example/away': '"t"',
+    'https://b.example/': undefined,
+    'https://b.example/x': undefined,
+  });
+
+  const url = 'https://a.example/next';
+  const began = performance.now();
+  const taken = await go(url, await prefetch(url));
+  assert.equal(taken.prefetched, true);
+  const [hop] = taken.timing!.hops;
+  assert.equal(hop.sent, hop.answered);
+  assert.ok(hop.sent >= began && hop.sent === taken.timing!.start);
+
+  // cleared by its own origin's response, by either name, and by no other's
+  for (const [from, kept] of [
+    ['https://a.example/clear/prefetchCache', false],
+    ['https://a.example/clear/cache', false],
+    ['https://a.example/clear/cookies', true],
+    ['https://b.example/clear/cache', true],
+  ] as const) {
+    const key = await prefetch(url);
+    await network.document(from, new AbortController().signal);
+    assert.equal(!!(await go(url, key)).prefetched, kept, from);
+  }
+});
+
 test("under a service worker, a prefetch of the page's own origin goes through it with Sec-Purpose and answers the navigation, and one of another origin is not made", async () => {
   const sent: string[] = [];
   const heard: { url: string; purpose?: string; prefetch?: boolean }[] = [];

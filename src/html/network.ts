@@ -816,8 +816,27 @@ export interface HtmlPrefetchRequest {
  *  minutes. */
 const PREFETCH_KEPT_MS = 5 * 60 * 1000;
 
+/** A prefetch's clock as the navigation it answers reads it: what was over
+ *  before the navigation began was over as it did. */
+function clockFrom(clock: ResourceClock, began: number): ResourceClock {
+  const at = (time: number) => Math.max(time, began);
+  return {
+    ...clock,
+    start: began,
+    hops: clock.hops.map((hop) => ({
+      ...hop,
+      sent: at(hop.sent),
+      ...(hop.answered !== undefined && { answered: at(hop.answered) }),
+      ...(hop.interimAt !== undefined && { interimAt: at(hop.interimAt) }),
+    })),
+    ...(clock.end !== undefined && { end: at(clock.end) }),
+  };
+}
+
 interface Prefetch {
   url: string;
+  /** The origin of the document that asked for it. */
+  origin: string;
   hint: SearchVariance;
   variance: SearchVariance | null;
   done: boolean;
@@ -947,6 +966,18 @@ export class HtmlNetwork {
    */
   private _clearsCache(got: ResponseLike, url: string, page: string): void {
     const field = got.headers.get('clear-site-data');
+    // and what its documents prefetched, which `"prefetchCache"` names alone
+    // (Speculation Rules, "clear prefetch cache")
+    if (
+      field &&
+      this._prefetches.size &&
+      /"(?:cache|prefetchCache|\*)"/.test(field) &&
+      trustworthy(url)
+    ) {
+      for (const [key, record] of this._prefetches) {
+        if (record.origin === originOf(url)) this._prefetches.delete(key);
+      }
+    }
     if (!field || !/"(?:cache|\*)"/.test(field) || !trustworthy(url)) return;
     const site = this._cookies?.site(page) ?? originOf(page);
     // a millisecond on, so that what was asked for in the millisecond it
@@ -1659,6 +1690,15 @@ export class HtmlNetwork {
             }
           : null;
       delete headers.cookie;
+      // what a prefetch was asked for by is its own site's to read, not
+      // another's a redirect took it to (Speculation Rules,
+      // `Sec-Speculation-Tags`)
+      if (
+        headers['sec-speculation-tags'] &&
+        this._crossSite(at, cookies?.initiator ?? null, before)
+      ) {
+        delete headers['sec-speculation-tags'];
+      }
       if (metadata) {
         for (const name of Object.keys(headers)) {
           if (isMetadataHeader(name)) delete headers[name];
@@ -3116,6 +3156,7 @@ export class HtmlNetwork {
       originOf(request.initiator) === originOf(request.url);
     const record: Prefetch = {
       url: request.url.split('#')[0],
+      origin: originOf(request.initiator ?? request.url),
       hint: parseNoVarySearch(request.noVarySearchHint ?? null),
       variance: null,
       done: false,
@@ -3177,6 +3218,7 @@ export class HtmlNetwork {
   ): Promise<DocumentResponse | null> {
     const at = url.split('#')[0];
     const now = Date.now();
+    const began = timingNow();
     const live: [number, Prefetch][] = [];
     for (const key of keys) {
       const record = this._prefetches.get(key);
@@ -3213,6 +3255,7 @@ export class HtmlNetwork {
         whole: once(bytes),
         hold: undefined,
         prefetched: true,
+        ...(response.timing && { timing: clockFrom(response.timing, began) }),
       };
     }
     return null;
