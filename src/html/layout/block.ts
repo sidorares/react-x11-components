@@ -9553,6 +9553,8 @@ function justifyFraction(box: Box, parent: Box, text: string): number | null {
     case 'last baseline':
       return 1;
     case 'center':
+    // with no anchor, as `center` (CSS Anchor Positioning 1, 4.1)
+    case 'anchor-center':
       return 0.5;
     // the line's sides: the top of a vertical flow's is its left
     case 'left':
@@ -14791,7 +14793,8 @@ function positionedIn(
 
   // aligned about its static position in a block's flow by its own
   // `justify-self` and `align-self`, in a rectangle as wide as the line, or
-  // a point of one, and of no height (CSS Position 3, 4.4)
+  // a point of one as tall as it is (CSS Position 3, 4.4)
+  const tall = at?.line ?? 0;
   const selfAt = at && !at.inside ? staticSelf(box, at.from) : null;
   const outerWidth = box.width + box.marginLeft + box.marginRight;
   let x: number;
@@ -14861,12 +14864,12 @@ function positionedIn(
               ) + box.marginLeft
             : selfAt?.across && at
               ? alignedIn(
-                  at.from.x + (at.inLine && rtl ? at.right : at.x),
-                  at.inLine ? 0 : at.right - at.x,
+                  at.from.x + (at.line !== undefined && rtl ? at.right : at.x),
+                  at.line !== undefined ? 0 : at.right - at.x,
                   safely(
                     selfAt.across.along,
                     selfAt.across.safe ? 0 : undefined,
-                    at.inLine ? 0 : at.right - at.x,
+                    at.line !== undefined ? 0 : at.right - at.x,
                     outerWidth,
                   ),
                   outerWidth,
@@ -14949,12 +14952,20 @@ function positionedIn(
                 box.height + box.marginTop + box.marginBottom,
                 false,
               ) + box.marginTop
-            : selfAt?.down && at
-              ? at.from.y +
-                (at.mirror === undefined
-                  ? at.y - selfAt.down * outerHeight
-                  : at.mirror - at.y - (1 - selfAt.down) * outerHeight) +
-                box.marginTop
+            : selfAt?.down.along && at
+              ? alignedIn(
+                  at.from.y +
+                    (at.mirror === undefined ? at.y : at.mirror - at.y - tall),
+                  tall,
+                  safely(
+                    selfAt.down.along,
+                    selfAt.down.safe ? 0 : undefined,
+                    tall,
+                    outerHeight,
+                  ),
+                  outerHeight,
+                  at.mirror !== undefined,
+                ) + box.marginTop
               : at?.mirror !== undefined
                 ? at.from.y + at.mirror - at.y - box.height - box.marginBottom
                 : corner?.bottom
@@ -16361,30 +16372,43 @@ interface StaticAlignment {
   safeDown?: number;
 }
 
-/** How far along its static position rectangle in a block's flow a box's own
- *  `justify-self` sets it, null where it says nothing, and how much of its
- *  height its `align-self` sets it back by: the rectangle has none, so a
- *  `safe` one leaves it where it was. */
+/** How far along its static position rectangle in a block's flow a box is
+ *  set across, by its own `justify-self` or its parent's `justify-items`,
+ *  null where neither says, and down, by its own `align-self` alone; and
+ *  whether each is `safe`, which holds it at the start where it overflows
+ *  the rectangle. */
 function staticSelf(
   box: Box,
   from: Box,
-): { across: { along: number; safe: boolean } | null; down: number } | null {
-  const justify = box.style.justifySelfText ?? 'auto';
+): {
+  across: { along: number; safe: boolean } | null;
+  down: { along: number; safe: boolean };
+} | null {
+  let justify = box.style.justifySelfText ?? 'auto';
   const align = box.style.alignSelfText ?? 'auto';
-  if (justify === 'auto' && align === 'auto') return null;
-  const along =
-    justify === 'auto' || justify === 'normal'
-      ? null
-      : justifyFraction(box, from, justify);
+  // the parent whose `justify-items` it is is its element's (`blockJustify`)
+  if (
+    justify === 'auto' &&
+    box.el &&
+    !box.pseudo &&
+    flatParentOf(box.el) === from.el
+  ) {
+    justify = from.style.justifyItemsText ?? 'auto';
+  }
+  const says = !/^(?:auto|normal|legacy)$/.test(justify);
+  if (!says && align === 'auto') return null;
+  const along = says ? justifyFraction(box, from, justify) : null;
   let down = 0;
-  if (/(?:^|unsafe )(?:flex-|self-)?end$|^last baseline$/.test(align)) down = 1;
-  else if (/^(?:unsafe )?center$/.test(align)) down = 0.5;
+  if (/^(?:(?:un)?safe )?(?:flex-|self-)?end$|^last baseline$/.test(align)) {
+    down = 1;
+  } else if (/^(?:(?:un)?safe )?center$|^anchor-center$/.test(align)) {
+    down = 0.5;
+  }
   if (selfFlips(align, box.style, from.style, true)) down = 1 - down;
-  if (align.startsWith('safe ')) down = 0;
   return {
     across:
       along === null ? null : { along, safe: justify.startsWith('safe ') },
-    down,
+    down: { along: down, safe: align.startsWith('safe ') },
   };
 }
 

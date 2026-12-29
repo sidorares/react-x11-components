@@ -1126,7 +1126,9 @@ test('justify-self goes down the page in a vertical flow, past the start where u
       '<div class="c"><div class="w" id="unsafe" style="justify-self:unsafe end"></div>' +
       '<div class="w" id="safe" style="justify-self:end"></div></div>' +
       '<div class="c"><div style="height:30px"></div><div class="a" id="abs" style="justify-self:center;align-self:end"></div></div>' +
-      '<div class="c"><div style="height:30px"></div><div class="a" id="held" style="justify-self:end;align-self:safe end"></div></div>',
+      '<div class="c"><div style="height:30px"></div><div class="a" id="held" style="justify-self:end;align-self:safe end"></div></div>' +
+      '<div class="c" style="justify-items:center;font:10px/24px monospace">x<br><div class="a" id="items"></div></div>' +
+      '<div class="c" style="font:10px/24px monospace"><span class="a" id="line" style="align-self:end"></span>x</div>',
   );
   const el = view(node);
   const at = (id: string, top: number) => {
@@ -1138,6 +1140,9 @@ test('justify-self goes down the page in a vertical flow, past the start where u
   assert.deepStrictEqual(at('safe', 40), [0, 20], 'neither');
   assert.deepStrictEqual(at('abs', 80), [10, 10], 'about its static position');
   assert.deepStrictEqual(at('held', 120), [20, 30], 'safe');
+  // in a line the rectangle is a point across, and the line down
+  assert.deepStrictEqual(at('items', 160), [-10, 24], 'justify-items');
+  assert.deepStrictEqual(at('line', 200), [0, 4], 'the end of its line');
 });
 
 test('white space kept beside a block is a line of its own, and white space that collapses is none', async () => {

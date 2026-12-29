@@ -8946,9 +8946,10 @@ In a vertical flow that is down the page, `left` and `right` its top and its
 bottom.
 One too wide stays at the start, but under an `unsafe` alignment.
 An absolutely positioned box with no insets on an axis is aligned about where
-the flow had it by its own `justify-self` and `align-self` (CSS Position 3,
-4.4): along the line it would have been on, or about a point where it is inside
-a line, and above, below or across the place itself.
+the flow had it by its own `justify-self` and `align-self`, or its parent's
+`justify-items` (CSS Position 3, 4.4): along its containing block's line and
+about the place down it, and inside a line about the point it would have been
+at and down the height of that line.
 A block container's `align-content` other than `normal` makes it a formatting
 context of its own, its first and last children's margins held in, and sets
 what it holds down the height it has (5.1): `space-between` and `stretch` at
