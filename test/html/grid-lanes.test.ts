@@ -811,3 +811,20 @@ test("a grid lanes container's last baseline is the lowest of its lanes', each i
   // and where the second's last item has none, its first's counts for it
   assert.strictEqual(await at(text(30) + text(20) + none + none), 16);
 });
+
+test('an item as tall as its row lane is as wide as its ratio makes that, which places what is after it', async () => {
+  // a percentage height was none, and an image its natural size (WPT's
+  // row-auto-repeat-025)
+  const { items } = await lanes(
+    'display:grid-lanes;grid-template-rows:100px 100px;gap:10px;' +
+      'fit-tolerance:0;width:300px;height:210px',
+    item('a', 'height:100%;aspect-ratio:1/2') +
+      '<canvas id="b" width="80" height="40" style="height:100%"></canvas>' +
+      item('c', 'width:20px;height:10px'),
+  );
+  assert.deepStrictEqual(items, {
+    a: [0, 0, 50, 100],
+    b: [0, 110, 200, 100],
+    c: [60, 0, 20, 10],
+  });
+});
