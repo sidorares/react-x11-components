@@ -1687,8 +1687,9 @@ function inlineInkOutsets(
  * in that hold its text: from its face's ascent and its top padding and
  * border above each line's baseline to its descent and its bottom ones
  * below, as `paintInlineBoxes` draws them. Null for a box with no text or
- * no face. Where it casts shadows `out` past them, each line notes how far
- * above and below it they fall (`LINE_CASTS`).
+ * no face. Where padding, a border or a shadow or outline `out` past them
+ * reaches past a line, the line notes how far above and below it that is
+ * (`LINE_CASTS`), or a repaint of the strip it falls in passes the line by.
  */
 function inlineFragmentsReach(
   box: Box,
@@ -1705,6 +1706,11 @@ function inlineFragmentsReach(
   const from = box.subtreeTextStart;
   const to = box.subtreeTextEnd;
   const moved = offsetOf(box);
+  const past =
+    out ??
+    (box.padTop + box.padBottom + box.borderTop + box.borderBottom > 0
+      ? NO_OUTSETS
+      : null);
   let x1 = Infinity;
   let y1 = Infinity;
   let x2 = -Infinity;
@@ -1730,13 +1736,13 @@ function inlineFragmentsReach(
     // only where they fall past the line, which a link's underline does
     // where the line is no taller than its text
     if (
-      out &&
-      (top - out.top < line.y || bottom + out.bottom > line.y + line.height)
+      past &&
+      (top - past.top < line.y || bottom + past.bottom > line.y + line.height)
     ) {
       const was = LINE_CASTS.get(line);
       LINE_CASTS.set(line, {
-        top: Math.min(top - out.top, was?.top ?? Infinity),
-        bottom: Math.max(bottom + out.bottom, was?.bottom ?? -Infinity),
+        top: Math.min(top - past.top, was?.top ?? Infinity),
+        bottom: Math.max(bottom + past.bottom, was?.bottom ?? -Infinity),
       });
       CAST_LINES.add(lines);
     }

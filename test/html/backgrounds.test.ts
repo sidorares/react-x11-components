@@ -38,6 +38,7 @@ import {
   fillsOf,
   findById,
   h,
+  imagesIn,
   metric,
   pixelsIn,
   pathsOf,
@@ -3745,6 +3746,63 @@ metric(
       0,
       'as a build of the whole document draws it',
     );
+  },
+);
+
+metric(
+  'an image painted only, under glass or in a box scaled as a menu opens, repaints its box and not the document',
+  async () => {
+    // glisse's menus are glass, and grow into place while the rim written for
+    // each size arrives: an `<img>`'s arrival repaints all of the document
+    // there, and these may not
+    for (const around of [
+      'backdrop-filter:blur(4px)',
+      'transform:scale(.96)',
+    ]) {
+      let release: (() => void) | null = null;
+      const result = await renderX11(
+        h(
+          'box',
+          { style: { width: 300, flexDirection: 'column' } },
+          h(Html, {
+            source:
+              '<style>body{margin:0}p{margin:0}#bg{width:40px;height:20px;' +
+              'background:url(bg.png)}</style>' +
+              `<div style="${around}"><div id="bg"></div></div>` +
+              '<p>Text under it</p>'.repeat(20),
+            partial: false,
+            'data-testname': 'doc',
+            onResource: (r: ResourceRequest) =>
+              r.kind !== 'image'
+                ? null
+                : new Promise<ResourceResult>((answer) => {
+                    release = () => answer({ kind: 'image', bytes: RED_PNG });
+                  }),
+          }),
+        ),
+        { width: 340, height: 700, fonts: FONTS! },
+      );
+      await act();
+      const el = view(screen.getByTestName('doc') as DrawnNode);
+      await waitFor(() => assert.ok(release, 'not asked for'));
+      await snapshot(result, el);
+      const damage: unknown[] = [];
+      const invalidate = el.invalidate.bind(el);
+      el.invalidate = ((
+        layout?: boolean,
+        rect?: unknown,
+        reason?: Parameters<typeof el.invalidate>[2],
+      ) => {
+        damage.push(rect);
+        return invalidate(layout, rect as never, reason);
+      }) as typeof el.invalidate;
+      release!();
+      await imagesIn(el);
+      delete (el as { invalidate?: unknown }).invalidate;
+      assert.ok(damage.length > 0, `${around}: nothing repainted`);
+      assert.ok(!damage.includes(el), `${around}: the whole document`);
+      cleanup();
+    }
   },
 );
 

@@ -3895,6 +3895,23 @@ Over a network, the Zen Garden's designs took eleven builds a page before
 these and take one; Wikipedia's X Window System article was built eleven
 times as its images came in, at some 180 ms a time on a Mac, and is
 painted.
+**An image that lands and moves no box repaints what shows it, and no more**
+(`_paintedFor`, `_boxesShowing`): the boxes of the elements that asked for
+it, with what a `filter` spreads of them, off screen nothing. Each `<img>`'s
+arrival had repainted all the element shows. So **anything new that draws an
+image asks for it with the element it draws it for** (`request`'s
+`element`), or its arrival repaints only the others. What draws one any
+other way than by that element's boxes falls to the whole repaint, a
+drawing's `<image>` and the canvas's ground among them. An `<img>`'s claim
+is `exact`, so it also falls back where a partial repaint did not draw to
+the pixel: a box drawn through a matrix, which antialiases past where the
+matrix maps its ink, and one under a `backdrop-filter`, whose read is kept
+around it. A comparison with a whole build over generated documents found
+both, so **widen this only against one**. An image only a paint asks for, a
+background or a mask, is claimed by its boxes there too, and **leave it
+so**: glisse's glass menus write one at every frame they open. The store
+keeps those elements only until the image is in, since each holds the
+subtree it was taken out with.
 **What lands while a build is owed adds to that build, and never widens
 it** (`_imageArrived`, `_arrivedKinds`). A change says what its build
 reaches (`_buildSeeds`), and `_invalidate` with `Stale.Boxes` and no seeds
