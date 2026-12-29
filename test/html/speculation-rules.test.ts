@@ -195,6 +195,12 @@ test('a prefetch keeps its tags to its own site, is over before the navigation i
           headers: { location: 'https://b.example/' },
         });
       }
+      if (pathname === '/home') {
+        return new Response(null, {
+          status: 302,
+          headers: { location: 'https://a.example/back' },
+        });
+      }
       return new Response('<p>', {
         headers: {
           'content-type': 'text/html',
@@ -224,10 +230,14 @@ test('a prefetch keeps its tags to its own site, is over before the navigation i
 
   await prefetch('https://a.example/away');
   await prefetch('https://b.example/x');
+  // and home again through another site
+  await prefetch('https://b.example/home');
   assert.deepEqual(tags, {
     'https://a.example/away': '"t"',
     'https://b.example/': undefined,
     'https://b.example/x': undefined,
+    'https://b.example/home': undefined,
+    'https://a.example/back': '"t"',
   });
 
   const url = 'https://a.example/next';
