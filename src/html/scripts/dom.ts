@@ -63,6 +63,7 @@ import type { installUIEvents } from './ui-events.js';
 import type { installPointers } from './pointers.js';
 import type { installEditing } from './editing.js';
 import type { installEncodedTransform } from './encoded-transform.js';
+import type { installTrackStreams } from './track-streams.js';
 import type { installWebCodecs } from './webcodecs.js';
 import type { installWebCodecsCodecs } from './webcodecs-codecs.js';
 import type { installTextTracks } from './text-tracks.js';
@@ -127,6 +128,7 @@ export function installDom(
   pointersApi: typeof installPointers,
   editingApi: typeof installEditing,
   encodedTransform: typeof installEncodedTransform,
+  trackStreamsApi: typeof installTrackStreams,
   textTracksApi: typeof installTextTracks,
   cspApi: typeof installCsp,
   smilApi: typeof installSmil,
@@ -52411,6 +52413,8 @@ export function installDom(
   /** `encoded-transform.ts`'s, once the block below has made them: what a
    *  message carries an encoded frame by. */
   let encodedOf: Any = null;
+  /** A track's frames as streams, and what a frame crosses as. */
+  let trackStreams: ReturnType<typeof installTrackStreams> | null = null;
   /** `webcodecs.ts`'s, once the block below has made them: what a message
    *  carries a `VideoFrame`, an `AudioData` or an encoded chunk by. */
   let webCodecsOf: Any = null;
@@ -52752,7 +52756,7 @@ export function installDom(
       // (WebRTC Encoded Transform, 6.4), its data walked as any buffer is,
       // so two frames over one buffer share it again
       if (encodedOf?.isFrame(v)) {
-        if (!transfer) {
+        if (!transfer && !serializingMessage) {
           throw new DOMException(
             'An encoded frame cannot be serialized for storage.',
             'DataCloneError',
@@ -52766,6 +52770,7 @@ export function installDom(
           y: parts.type,
           m: walk(parts.metadata),
           b: walk(parts.data),
+          c: agentCluster(),
         };
       }
       if (v instanceof EventTarget || v instanceof Event) {
@@ -53243,7 +53248,16 @@ export function installDom(
           made[v.i] = null;
           const metadata = make(v.m);
           const data = make(v.b);
-          if (!encodedOf) {
+          // of its agent cluster alone, as a `VideoFrame` is (`WC`): a
+          // service worker's is a `messageerror`
+          const mine = agentCluster();
+          const ours =
+            !across ||
+            (mine !== 'x' &&
+              (across.key.startsWith('r')
+                ? str(v.c) === mine
+                : str(v.c) !== 'x'));
+          if (!encodedOf || !ours) {
             throw new DOMException(
               'An encoded frame cannot be received here.',
               'DataCloneError',
@@ -54178,6 +54192,8 @@ export function installDom(
     'BlobEvent',
     'MediaStreamTrack',
     'MediaStreamTrackEvent',
+    'MediaStreamTrackProcessor',
+    'MediaStreamTrackGenerator',
     'MediaDevices',
     'MediaDeviceInfo',
     'InputDeviceInfo',
@@ -77270,11 +77286,8 @@ export function installDom(
     const later = (name: string, fn: () => Primitive) => {
       transportEntries.push([name, fn]);
     };
-    const secure =
-      str(location.protocol) === 'https:' ||
-      /^(localhost|127\.0\.0\.1|\[::1\]|.*\.localhost)$/i.test(
-        str(location.hostname),
-      );
+    // an `about:srcdoc` document's as much as the one's around it
+    const secure = call('secureContext') === true;
     const media = mediaStreams({
       call: call as Any,
       entry: later,
@@ -77287,8 +77300,28 @@ export function installDom(
       secure,
       MessageChannel,
       activated: () => hasTransientActivation(),
+      active: () => activeToTheTop(document),
       later: (fn: () => void) => setTimer(fn, 0, [], false),
+      frames: () => trackStreams!.codec,
     });
+    // a track's frames as streams (`track-streams.ts`): a window's as Chrome
+    // has it, and a dedicated worker's with the specification's generator
+    // too (`__becomeWorker`)
+    trackStreams = trackStreamsApi({
+      DOMException,
+      streams: streamInternals,
+      codecs: () => webCodecsOf,
+      media: media.internals,
+      MediaStreamTrack: media.interfaces.MediaStreamTrack,
+      bytesOfBase64,
+      base64OfBytes,
+    });
+    for (const name of [
+      'MediaStreamTrackProcessor',
+      'MediaStreamTrackGenerator',
+    ]) {
+      define(name, trackStreams.interfaces[name]);
+    }
     canvasCapture = media.internals.captureCanvas;
     mediaTransfer = media.internals;
     streamsOf = media.internals;
@@ -79441,7 +79474,9 @@ export function installDom(
       if (
         !shared &&
         !service &&
-        (key === 'MediaStreamTrack' || key === 'OverconstrainedError')
+        /^(?:MediaStreamTrack(?:Processor|Generator)?|OverconstrainedError)$/.test(
+          key,
+        )
       ) {
         continue;
       }
@@ -79813,6 +79848,12 @@ export function installDom(
           encodedOf.interfaces.RTCRtpScriptTransformer,
         );
         define('RTCTransformEvent', encodedOf.interfaces.RTCTransformEvent);
+      }
+      if (trackStreams) {
+        define(
+          'VideoTrackGenerator',
+          trackStreams.interfaces.VideoTrackGenerator,
+        );
       }
       Object.defineProperty(G, 'onrtctransform', {
         get: () => windowTarget._handlers?.rtctransform ?? null,
@@ -81852,13 +81893,18 @@ export function installDom(
   Object.defineProperty(G, '__cloned', {
     value: (value: Any): string | null => {
       const outer = askedOfOwn;
+      const message = serializingMessage;
       askedOfOwn = true;
+      // what a message may hold and a store may not is for the realm that
+      // asks to say: it walks the copy it makes
+      serializingMessage = true;
       try {
         return serializeClone(value);
       } catch {
         return null;
       } finally {
         askedOfOwn = outer;
+        serializingMessage = message;
       }
     },
     writable: false,
