@@ -130,7 +130,7 @@ out of the werift table in `docs/prd-webrtc.md`.
 
 x11-dri is our own, and is listed because what waits on it is a check of ours.
 A page's draw that goes past the end of a buffer is turned down before a driver
-hears of it (`src/html/gl-draws.ts`), at some 0.2 microseconds a draw and a
+hears of it (`src/html/gl-draws.ts`), at under a microsecond a draw and a
 scan of any indices written since the last.
 
 [sidorares/node-x11-dri#41](https://github.com/sidorares/node-x11-dri/pull/41)
