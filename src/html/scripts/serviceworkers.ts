@@ -1512,97 +1512,117 @@ export function installServiceWorkers(
   // is ever sent one, so each is a script's own, and what it does beyond
   // being an event is refused as an untrusted one's is.
 
-  const untrusted = (): Any =>
-    new DOMException('The event is not trusted.', 'InvalidStateError');
+  // Made as a realm comes to be a service worker's, which no page's does.
+  const paymentEvents = (): Record<string, Any> => {
+    const untrusted = (): Any =>
+      new DOMException('The event is not trusted.', 'InvalidStateError');
 
-  class CanMakePaymentEvent extends ExtendableEvent {
-    // a rest parameter keeps the constructor's length 1
-    constructor(type: Any, ...rest: Any[]) {
-      if (!arguments.length) {
-        throw new TypeError(
-          "Failed to construct 'CanMakePaymentEvent': 1 argument required, but only 0 present.",
-        );
+    class CanMakePaymentEvent extends ExtendableEvent {
+      // a rest parameter keeps the constructor's length 1
+      constructor(type: Any, ...rest: Any[]) {
+        if (!arguments.length) {
+          throw new TypeError(
+            "Failed to construct 'CanMakePaymentEvent': 1 argument required, but only 0 present.",
+          );
+        }
+        super(type, rest[0]);
       }
-      super(type, rest[0]);
+      respondWith(response: Any): void {
+        void response;
+        void this.type;
+        throw untrusted();
+      }
     }
-    respondWith(response: Any): void {
-      void response;
-      void this.type;
-      throw untrusted();
-    }
-  }
-  idlAttributes(CanMakePaymentEvent);
+    idlAttributes(CanMakePaymentEvent);
 
-  class PaymentRequestEvent extends ExtendableEvent {
-    #init: Any;
-    constructor(type: Any, ...rest: Any[]) {
-      if (!arguments.length) {
-        throw new TypeError(
-          "Failed to construct 'PaymentRequestEvent': 1 argument required, but only 0 present.",
-        );
+    class PaymentRequestEvent extends ExtendableEvent {
+      #init: Any;
+      constructor(type: Any, ...rest: Any[]) {
+        if (!arguments.length) {
+          throw new TypeError(
+            "Failed to construct 'PaymentRequestEvent': 1 argument required, but only 0 present.",
+          );
+        }
+        super(type, rest[0]);
+        const d = rest[0] ?? {};
+        const text = (v: Any): string =>
+          v === undefined ? '' : (`${v}` as Any).toWellFormed();
+        const list = (v: Any): Any => Object.freeze([...(v ?? [])]);
+        this.#init = {
+          topOrigin: text(d.topOrigin),
+          paymentRequestOrigin: text(d.paymentRequestOrigin),
+          paymentRequestId: text(d.paymentRequestId),
+          methodData: list(d.methodData),
+          total: d.total ?? {},
+          modifiers: list(d.modifiers),
+          paymentOptions: d.paymentOptions ?? null,
+          shippingOptions: d.shippingOptions ? list(d.shippingOptions) : null,
+        };
       }
-      super(type, rest[0]);
-      const d = rest[0] ?? {};
-      const text = (v: Any): string =>
-        v === undefined ? '' : (`${v}` as Any).toWellFormed();
-      const list = (v: Any): Any => Object.freeze([...(v ?? [])]);
-      this.#init = {
-        topOrigin: text(d.topOrigin),
-        paymentRequestOrigin: text(d.paymentRequestOrigin),
-        paymentRequestId: text(d.paymentRequestId),
-        methodData: list(d.methodData),
-        total: d.total ?? {},
-        modifiers: list(d.modifiers),
-        paymentOptions: d.paymentOptions ?? null,
-        shippingOptions: d.shippingOptions ? list(d.shippingOptions) : null,
-      };
+      get topOrigin(): string {
+        return this.#init.topOrigin;
+      }
+      get paymentRequestOrigin(): string {
+        return this.#init.paymentRequestOrigin;
+      }
+      get paymentRequestId(): string {
+        return this.#init.paymentRequestId;
+      }
+      get methodData(): Any {
+        return this.#init.methodData;
+      }
+      get total(): Any {
+        return this.#init.total;
+      }
+      get modifiers(): Any {
+        return this.#init.modifiers;
+      }
+      get paymentOptions(): Any {
+        return this.#init.paymentOptions;
+      }
+      get shippingOptions(): Any {
+        return this.#init.shippingOptions;
+      }
+      openWindow(url: Any): Any {
+        void url;
+        return rejected(untrusted());
+      }
+      changePaymentMethod(methodName: Any): Any {
+        void methodName;
+        return rejected(untrusted());
+      }
+      changeShippingAddress(): Any {
+        return rejected(untrusted());
+      }
+      changeShippingOption(shippingOption: Any): Any {
+        void shippingOption;
+        return rejected(untrusted());
+      }
+      respondWith(response: Any): void {
+        void response;
+        void this.#init;
+        throw untrusted();
+      }
     }
-    get topOrigin(): string {
-      return this.#init.topOrigin;
-    }
-    get paymentRequestOrigin(): string {
-      return this.#init.paymentRequestOrigin;
-    }
-    get paymentRequestId(): string {
-      return this.#init.paymentRequestId;
-    }
-    get methodData(): Any {
-      return this.#init.methodData;
-    }
-    get total(): Any {
-      return this.#init.total;
-    }
-    get modifiers(): Any {
-      return this.#init.modifiers;
-    }
-    get paymentOptions(): Any {
-      return this.#init.paymentOptions;
-    }
-    get shippingOptions(): Any {
-      return this.#init.shippingOptions;
-    }
-    openWindow(url: Any): Any {
-      void url;
-      return rejected(untrusted());
-    }
-    changePaymentMethod(methodName: Any): Any {
-      void methodName;
-      return rejected(untrusted());
-    }
-    changeShippingAddress(): Any {
-      return rejected(untrusted());
-    }
-    changeShippingOption(shippingOption: Any): Any {
-      void shippingOption;
-      return rejected(untrusted());
-    }
-    respondWith(response: Any): void {
-      void response;
-      void this.#init;
-      throw untrusted();
-    }
-  }
-  idlAttributes(PaymentRequestEvent);
+    idlAttributes(PaymentRequestEvent);
+    operations(CanMakePaymentEvent, { respondWith: 1 });
+    operations(
+      PaymentRequestEvent,
+      {
+        openWindow: 1,
+        changePaymentMethod: 1,
+        changeShippingOption: 1,
+        respondWith: 1,
+      },
+      [
+        'openWindow',
+        'changePaymentMethod',
+        'changeShippingAddress',
+        'changeShippingOption',
+      ],
+    );
+    return { CanMakePaymentEvent, PaymentRequestEvent };
+  };
 
   /** Service Workers 1, 4.5: what a worker hears of a request. */
   class FetchEvent extends ExtendableEvent {
@@ -2116,22 +2136,6 @@ export function installServiceWorkers(
   operations(ExtendableCookieChangeEvent);
   operations(NotificationEvent);
   operations(PaymentManager, { enableDelegations: 1 }, ['enableDelegations']);
-  operations(CanMakePaymentEvent, { respondWith: 1 });
-  operations(
-    PaymentRequestEvent,
-    {
-      openWindow: 1,
-      changePaymentMethod: 1,
-      changeShippingOption: 1,
-      respondWith: 1,
-    },
-    [
-      'openWindow',
-      'changePaymentMethod',
-      'changeShippingAddress',
-      'changeShippingOption',
-    ],
-  );
   operations(PushManager, {}, [
     'subscribe',
     'getSubscription',
@@ -2218,8 +2222,9 @@ export function installServiceWorkers(
       define('WindowClient', WindowClient);
       define('Clients', Clients);
       define('NotificationEvent', NotificationEvent);
-      define('CanMakePaymentEvent', CanMakePaymentEvent);
-      define('PaymentRequestEvent', PaymentRequestEvent);
+      for (const [name, Kind] of Object.entries(paymentEvents())) {
+        define(name, Kind);
+      }
       define('PushEvent', PushEvent);
       define('PushMessageData', PushMessageData);
       define('PushSubscriptionChangeEvent', PushSubscriptionChangeEvent);
