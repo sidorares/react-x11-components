@@ -29,6 +29,7 @@
 import { pixelReach } from './gl-bounds.js';
 import { ZeroedStorage, storesFormat } from './gl-zeros.js';
 import type { PixelLayout } from './gl-bounds.js';
+import { DrawBounds } from './gl-draws.js';
 import { discardFrame, keepFrame, peekFrame } from './frame-store.js';
 
 declare const Buffer: {
@@ -128,8 +129,6 @@ const GL = {
   UNPACK_ALIGNMENT: 0xcf5,
   UNPACK_SKIP_IMAGES: 0x806d,
   UNPACK_IMAGE_HEIGHT: 0x806e,
-  ARRAY_BUFFER_BINDING: 0x8894,
-  ELEMENT_ARRAY_BUFFER_BINDING: 0x8895,
   INVALID_OPERATION: 0x502,
   TEXTURE_SWIZZLE_R: 0x8e42,
   FRAMEBUFFER: 0x8d40,
@@ -183,6 +182,7 @@ const TIGHT: [number, number][] = [
   [GL.PACK_SKIP_ROWS, 0],
 ];
 
+const ASKS = /^(?:get|is[A-Z])/;
 /** What of a page's asks a driver something, and what makes a thing that
  *  starts so: any other `get` or `is` writes what it finds where the binding
  *  has room for one, and no page's facade sends it. */
@@ -275,6 +275,8 @@ export class GpuContext implements HtmlGLContext {
   /** An error of this side's, for a call no driver was handed. */
   private _error = 0;
   private _readBound = 0;
+  /** What the page's draws read, held to its buffers. */
+  private readonly _draws: DrawBounds;
   /** What a page makes and does not write, cleared. */
   private readonly _zeros = new ZeroedStorage((name, ...args) =>
     this._call(name, ...args),
@@ -316,6 +318,11 @@ export class GpuContext implements HtmlGLContext {
       this._vertexArray = this._call('createVertexArray') as GLName;
       this._call('bindVertexArray', this._vertexArray);
     }
+    this._draws = new DrawBounds(
+      (name, ...args) => this._call(name, ...args),
+      _options.version,
+      this._vertexArray,
+    );
   }
 
   private _call(name: string, ...args: unknown[]): unknown {
@@ -451,7 +458,14 @@ export class GpuContext implements HtmlGLContext {
   }
 
   private _command(name: string, a: unknown[]): unknown {
-    if (/^(?:get|is[A-Z])/.test(name) && !ANSWERS.has(name)) return undefined;
+    // most of a frame is these, so what is the driver's goes to it from here
+    const taken = this._draws.take(name, a);
+    if (taken !== 'not ours') {
+      if (taken === 'go') return this._call(name, ...a);
+      this._error ||= this._draws.error;
+      return undefined;
+    }
+    if (ASKS.test(name) && !ANSWERS.has(name)) return undefined;
     // a size is compared as the number the binding hands a driver
     if (SIZED.has(name)) {
       a = a.map((v) => (typeof v === 'object' ? v : Number(v) | 0));
@@ -480,29 +494,21 @@ export class GpuContext implements HtmlGLContext {
         );
       case 'texSubImage3D':
         return this._holds(a, 5, 3) ? this._call(name, ...a) : undefined;
-      // with no buffer bound an offset is an address, in a GL that has arrays
-      // of a client's own
-      case 'vertexAttribPointer':
-      case 'vertexAttribIPointer':
-        // WebGL has an offset of 0 then, which names no buffer
-        if (!a[a.length - 1] && !this._int(GL.ARRAY_BUFFER_BINDING)) {
-          return undefined;
-        }
-        return this._bound(GL.ARRAY_BUFFER_BINDING, name, a);
-      case 'drawElements':
-      case 'drawElementsInstanced':
-      case 'drawRangeElements':
-        return this._bound(GL.ELEMENT_ARRAY_BUFFER_BINDING, name, a);
       case 'createBuffer':
       case 'createFramebuffer':
       case 'createProgram':
       case 'createRenderbuffer':
       case 'createTexture':
       case 'createVertexArray':
-      case 'createQuery':
+      case 'createQuery': {
         // the page numbered it: the first argument is that number as written
-        this._names.set(a[0] as number, this._call(name) as GLName);
+        const made = this._call(name) as GLName;
+        this._names.set(a[0] as number, made);
+        if (name === 'createBuffer') this._draws.buffer(made);
+        else if (name === 'createProgram') this._draws.program(made);
+        else if (name === 'createVertexArray') this._draws.vertexArray(made);
         return undefined;
+      }
       case 'xrFramebuffer':
         this._layerMade(a[0] as number, JSON.parse(a[1] as string));
         return undefined;
@@ -589,15 +595,6 @@ export class GpuContext implements HtmlGLContext {
       case 'renderbufferStorageMultisample':
         return this._stored(null, name, a, () =>
           this._zeros.renderbuffer(a[a.length - 3] as number),
-        );
-      case 'bindVertexArray':
-        return this._call(name, (a[0] as number) || this._vertexArray);
-      case 'bufferData':
-        return this._call(
-          name,
-          a[0],
-          typeof a[1] === 'number' ? new Uint8Array(a[1]) : a[1],
-          a[2],
         );
       case 'clearDepth':
         return this._call('clearDepthf', a[0]);
@@ -807,13 +804,6 @@ export class GpuContext implements HtmlGLContext {
         return out;
       },
     };
-  }
-
-  /** A call made where the page has a buffer bound for what it reads. */
-  private _bound(binding: number, name: string, a: unknown[]): unknown {
-    if (this._int(binding)) return this._call(name, ...a);
-    this._error ||= GL.INVALID_OPERATION;
-    return undefined;
   }
 
   /** Storage made by a call: cleared, where the page gave nothing to put in

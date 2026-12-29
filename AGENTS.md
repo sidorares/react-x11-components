@@ -8756,9 +8756,16 @@ closes a way out a DOM binding opens by accident:
   realm round, with the layout the driver says it has and never one kept
   here. So **anything new that hands GL an array and a size of the page's asks
   `pixelReach` first**, and what this side reads for itself goes through
-  `_readTight`. **A draw past the end of a buffer is not bounded yet**, and on
-  macOS it reads other buffers, another context's of the process among them
-  (`docs/upstream-waits.md`).
+  `_readTight`. **And no draw goes past the end of a buffer** (`gl-draws.ts`),
+  which GL leaves to the driver and a Mac answers with other memory of the
+  GPU's: one whose vertices, indices or instances are not all in its buffers
+  is an `INVALID_OPERATION`. It goes by a copy of what each buffer and vertex
+  array holds, right only while the driver takes every call it was kept from,
+  so **anything new that changes a buffer, an attribute, a vertex array or a
+  program goes through `DrawBounds`, and turns down first what a driver
+  would**, and anything that writes a buffer of indices calls `written`.
+  `gl-draws.test.ts` runs any calls a page may make over a driver that works
+  out for itself how far each draw goes (`DRAW_SEEDS`, `DRAW_FROM`).
   **And no memory a page
   never wrote reaches it**: a buffer of a size alone is given zeros, and a
   texture or a renderbuffer made with nothing in it is cleared as it is made
