@@ -10255,6 +10255,25 @@ a `DataCloneError`.
   parallel: a page's `abort()` straight after `show()` finds it
   `interactive`, and an update's error comes before `NotSupportedError`.
   Telling it at once broke both.
+- **A headset is the host's, and its API is no part of a realm until a page
+  touches it** (`HtmlDevices.xr`, `webxr.ts` in the page, `xr.ts` on the
+  host). With no seam there is no `navigator.xr`; with one, a realm starts
+  with the interfaces' names as accessors (`XR_INTERFACES`), and the first
+  read of any asks the host for `installWebXR`'s source and compiles it with
+  the realm's own `eval`, past the page's CSP. So **a name added there goes in
+  `XR_INTERFACES`**, and what the source needs of the realm is handed to it.
+  Four things are load-bearing. **What a page may be told is decided in
+  `xr.ts`**: the policy, the press and the features, since a page can talk its
+  realm round; what the user is asked is `HtmlXRDevice.open`'s. **A frame's
+  order is `drawFrame`'s**: render state, input sources, resets, callbacks,
+  then the state the callbacks set, and a session ended by a listener stops
+  there but for the `selectend` it owes. **A layer's framebuffer is opaque**
+  (`OPAQUE` in the WebGL facade): shut outside its frame and never the page's
+  to change, asked only of a context that has one (`s.xr`), so anything new
+  that draws or attaches joins `layerVetted`. And **a frame is handed over
+  where it was drawn** (`GpuContext.layer`), resolved before it is copied to
+  a shared surface, since samples resolve only into their own format;
+  `read()` is for whoever has no other use of it, and only during `submit`.
 - **WebTransport's network is a seam whose default opens nothing**
   (`HtmlScripts.webTransport`, `NO_WEBTRANSPORT`, `src/html/transport.ts`).
   The page's API is the facade's (`webtransport.ts`); the host's half is
