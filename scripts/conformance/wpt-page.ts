@@ -235,6 +235,9 @@ export const DRIVER = `(function () {
   internal.set_storage_access = function (origin, embedding, blocked) {
     return post('storage-access', { origin: origin, embedding: embedding, blocked: blocked }).then(function () {});
   };
+  internal.run_bounce_tracking_mitigations = function () {
+    return post('bounce-tracking', {}).then(function (sites) { return sites; });
+  };
   // the address of the document a command's context names, for the host to
   // find it by: this window's where the context is none
   function hrefOf(context) {

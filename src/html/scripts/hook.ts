@@ -539,6 +539,9 @@ export function useScripts(
     get sentBy() {
       return latest.current.sentBy;
     },
+    get bounceTracking() {
+      return latest.current.bounceTracking;
+    },
     get workers() {
       return latest.current.workers;
     },

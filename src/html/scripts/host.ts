@@ -5810,6 +5810,9 @@ export class DomHost {
    *  what a cross-document view transition in the frame is kept by
    *  (`DomShared.frameTransitions`). */
   ownFrame: Element | null = null;
+  /** Told of a press or a key anywhere in this top-level document, its
+   *  frames' among them (`HtmlScripts.bounceTracking`). */
+  onActivated: (() => void) | null = null;
   /**
    * What may scroll the document to a text directive in its URL as it
    * loads (URL Fragment Text Directives, 3.5.4), as its runner seeds it:
@@ -10971,6 +10974,7 @@ export class DomHost {
     // activation, either way (Document Picture-in-Picture, 2.5)
     const group = this._s.windows;
     const topHost = this._realmOf(docs[docs.length - 1]);
+    topHost?.onActivated?.();
     const mine =
       group && topHost
         ? [...group.slots].find((slot) => slot.runner?.host === topHost)
