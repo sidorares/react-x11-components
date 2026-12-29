@@ -32892,7 +32892,14 @@ export function installDom(
         height: ask.height,
         mediaTime: mediaTime(ask),
         presentedFrames: presented,
-      };
+      } as Any;
+      const came = ask.sized ? call('mdReceived', ask.sized) : null;
+      if (typeof came === 'string') {
+        const [rtp, at] = came.split(',');
+        // off the network's clock, which counts from the epoch
+        metadata.receiveTime = Number(at) - timeOrigin;
+        metadata.rtpTimestamp = Number(rtp);
+      }
       for (const [id, fn] of taken) {
         due.push(() => {
           if (!taken.delete(id)) return;

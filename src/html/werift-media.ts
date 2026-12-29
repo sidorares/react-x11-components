@@ -1946,6 +1946,7 @@ export class MediaReceiver implements MediaSourceLike {
     }
     const making = this._videoDecoder;
     const copy = data.slice();
+    const received = pageTime();
     this._queued += 1;
     this._decoding = this._decoding
       .then(async () => {
@@ -1978,6 +1979,8 @@ export class MediaReceiver implements MediaSourceLike {
         this._emit(arrived, 1, () => {
           for (const frame of frames) {
             frame.timestamp = us;
+            frame.rtpTimestamp = timestamp >>> 0;
+            frame.receiveTime = received;
             const resized =
               frame.width !== this._size.width ||
               frame.height !== this._size.height;

@@ -2264,7 +2264,8 @@ for (const [codec, mode] of [
       };
       await a.setLocalDescription(); await b.setRemoteDescription(a.localDescription);
       await b.setLocalDescription(); await a.setRemoteDescription(b.localDescription);
-      await new Promise(function (r) { v.requestVideoFrameCallback(r); });
+      var meta = await new Promise(function (r) { v.requestVideoFrameCallback(function (now, m) { r(m); }); });
+      log('received', typeof meta.rtpTimestamp, meta.receiveTime > 0 && meta.receiveTime <= performance.now());
       var c = document.createElement('canvas');
       c.width = c.height = 60;
       var x = c.getContext('2d');
@@ -2275,5 +2276,6 @@ for (const [codec, mode] of [
       log('done');
     `);
     assert.ok(logs.includes(`shown|60|true|${mode}`), logs.join('\n'));
+    assert.ok(logs.includes('received|number|true'), logs.join('\n'));
   });
 }

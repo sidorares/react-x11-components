@@ -710,6 +710,13 @@ export class PageSources {
         return this._samples(Number(a), Number(b));
       case 'mdSince':
         return this._since(Number(a), Number(b));
+      case 'mdReceived': {
+        // when the newest frame came off the network, where one did
+        const last = this._held.get(Number(a))?.last;
+        return last?.rtpTimestamp === undefined
+          ? null
+          : `${last.rtpTimestamp},${last.receiveTime ?? 0}`;
+      }
       case 'mdFrames': {
         // the frames a video source has handed out; one that shows itself
         // is not read, and has had its rate's worth since it began
