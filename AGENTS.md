@@ -5695,7 +5695,8 @@ or a column has them.
 read from their texts, and the content they move goes the way a button's
 does** (`blockJustify`, `contentAlignment`, `centreButton`). A block that
 `justify-self` aligns is sized `fit-content` (`fitsContent`) and set in the
-slack `placeBlock` has, which an `auto` margin takes first. A container that
+slack `placeBlock` has, which an `auto` margin takes first, in a vertical
+flow's frame as on the page. A container that
 `align-content` aligns is a formatting context of its own
 (`establishesBFC`), and its content is moved down by `centreButton`, which
 is asked wherever a height is decided after a box's layout — so **anything
@@ -8360,6 +8361,13 @@ closes a way out a DOM binding opens by accident:
   its case wherever the facade carries one: `el.style` lowercased
   `--brand-Tabs-slider-width`, a property Primer's sheet never reads, and
   the pill came out as wide as its borders.
+- **What an observer that tracks visibility is told errs to no**
+  (`HtmlViewNode.unoccluded`, Intersection Observer 2, 3.2.9): a page asks it
+  to know a press on it was meant, so anything the walk cannot say — a box
+  painted from no list of layers, an outline over it — is covered. It is asked
+  of such an observer's targets alone, with its measure, so the frame that is
+  woken for a moved target is woken for a covered one. **Anything new that
+  draws a box other than as it is laid out joins its walk up.**
 - **An `IntersectionObserver` is measured by the host, and asked again
   after each paint.** Each frame hands the host every observer's root and
   targets in one op (`intersections`, `HtmlViewNode.intersectionsOf`),
@@ -14879,7 +14887,9 @@ gesture behind it scrolls another origin's document to the text it chose.
 A window's making spends the activation, `noopener` or not, so the source
 says what the page had before it was spent. `Document-Policy:
 force-load-at-top` keeps the document at its top as it loads, its element
-fragment's scroll too (3.5.5): the op answers -1.
+fragment's scroll too (3.5.5): the op answers -1. A navigation within the
+document is asked none of it (the op's `within`), and `fragmentShown` is told
+before the scroll, since the search goes by the directive it brings.
 
 **A highlight registry is its window's, and the host is told once a
 task.** The page's `CSS.highlights` and each frame window's (`CSS` is in
@@ -15767,10 +15777,9 @@ and Gecko have it, though `:modal`'s and a dialog's placement go by
 `isModal` alone. **`window.find()` searches the text the document draws**
 (`HtmlViewNode.findText`, the `findText` op): from the end of the
 selection — its start, going back — case aside unless asked, passing over
-what is inert, and selects what it finds. The window's own document alone
-yet: a frame's window has no `find`, and a press on a button collapses the
-page's selection where Blink leaves it, so a find after one starts past
-everything.
+what is inert, and selects what it finds, a frame's window in its own
+document (`findIn`). A press on a button collapses the page's selection where
+Blink leaves it, so a find after one starts past everything.
 
 **Nothing inert is under the pointer, or takes a script's focus** (HTML 6.3;
 `isInert`, `inertTest`, the hit test's `take`, the host's `focus` op). An

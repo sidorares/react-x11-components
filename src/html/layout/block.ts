@@ -9371,6 +9371,15 @@ function placeBlock(
     } else if (leftAuto || (rtl && !rightAuto)) {
       left = contentLeft + slack + box.marginLeft;
     }
+  } else if (
+    justified !== null &&
+    // past the start only where it says so (CSS Box Alignment 3, 4.4)
+    (box.style.justifySelfText === 'auto'
+      ? box.parent!.style.justifyItemsText
+      : box.style.justifySelfText
+    )?.startsWith('unsafe ')
+  ) {
+    left += (rtl ? 1 - justified : justified) * slack;
   } else if (rtl) {
     left = contentLeft + slack + box.marginLeft;
   }
@@ -9405,6 +9414,7 @@ function blockWidth(
         : ctx &&
             framed.any &&
             FRAMES.has(box) &&
+            box.style.justifySelfText !== 'stretch' &&
             (!principal(box) || rootFromRight(box))
           ? framedWidth(box, FRAMES.get(box)!, ctx)
           : room;
@@ -9496,18 +9506,18 @@ function fitsContent(box: Box): boolean {
  * filling the line as CSS 2.1 has it, and otherwise a fraction, the box
  * shrinking to fit. A baseline falls back to the start and a last baseline
  * to the end (4.2); `left` and `right` are the page's sides, and
- * `self-start` and `self-end` the box's own. Not in a vertical writing
- * mode, whose frame turns the axis it is read on, and not for a box whose
- * parent is no block container: a flex or grid item is aligned by its own
- * layout.
+ * `self-start` and `self-end` the box's own. Not for a box whose parent is
+ * no block container: a flex or grid item is aligned by its own layout.
  */
 function blockJustify(box: Box): number | null {
   const parent = box.parent;
   if (!parent || box.outOfFlow || box.isFloat) return null;
   if (parent.kind !== 'block' || parent.style.grid) return null;
-  if (box.style.writingMode !== 'horizontal-tb') return null;
-  if (parent.style.writingMode !== 'horizontal-tb') return null;
-  if (framed.any && inFrame(box)) return null;
+  const mode = parent.style.writingMode;
+  // a vertical flow is laid out in its frame, whose inline axis is this
+  // one; a vertical block with no frame around it is laid out level
+  const upright = mode !== 'horizontal-tb';
+  if (upright !== (framed.any && inFrame(box))) return null;
   const own = box.style.justifySelfText ?? 'auto';
   const text = (own === 'auto' ? parent.style.justifyItemsText : own) ?? '';
   if (text === 'normal' || text === 'legacy' || text === '') return null;
@@ -9520,6 +9530,13 @@ function blockJustify(box: Box): number | null {
     if (!el || !parent.el) return null;
     if ((box.pseudo ? el : flatParentOf(el)) !== parent.el) return null;
   }
+  return justifyFraction(box, parent, text);
+}
+
+/** How far along a block's line a `justify-self` sets a box, from the line's
+ *  start: null for a value that is no place in it. */
+function justifyFraction(box: Box, parent: Box, text: string): number | null {
+  const mode = parent.style.writingMode;
   const word = text
     .replace(/^legacy(?:\s+|$)/, '')
     .replace(/\s+legacy$/, '')
@@ -9537,18 +9554,34 @@ function blockJustify(box: Box): number | null {
       return 1;
     case 'center':
       return 0.5;
+    // the line's sides: the top of a vertical flow's is its left
     case 'left':
       return rtl ? 1 : 0;
     case 'right':
       return rtl ? 0 : 1;
     case 'self-start':
     case 'self-end':
-      return (word === 'self-end') !== ((box.style.direction === 'rtl') !== rtl)
+      return (word === 'self-end') !== (selfStartsHigh(box, mode) !== rtl)
         ? 1
         : 0;
     default:
       return null;
   }
+}
+
+/** Whether a box's own start along the inline axis of a parent of writing
+ *  mode `mode` is that axis's far end, as an `ltr` one has it: its inline
+ *  start where the two run the same way, and its block start across. */
+function selfStartsHigh(box: Box, mode: string): boolean {
+  const own = box.style.writingMode;
+  const across = (own === 'horizontal-tb') !== (mode === 'horizontal-tb');
+  if (!across) {
+    return (
+      (box.style.direction === 'rtl') !==
+      ((own === 'sideways-lr') !== (mode === 'sideways-lr'))
+    );
+  }
+  return own === 'horizontal-tb' ? mode === 'sideways-lr' : own.endsWith('rl');
 }
 
 /**
@@ -14756,6 +14789,11 @@ function positionedIn(
     if (across) STRETCHED_ACROSS.delete(box);
   }
 
+  // aligned about its static position in a block's flow by its own
+  // `justify-self` and `align-self`, in a rectangle as wide as the line, or
+  // a point of one, and of no height (CSS Position 3, 4.4)
+  const selfAt = at && !at.inside ? staticSelf(box, at.from) : null;
+  const outerWidth = box.width + box.marginLeft + box.marginRight;
   let x: number;
   if (alignX) {
     x =
@@ -14821,11 +14859,24 @@ function positionedIn(
                 box.width + box.marginLeft + box.marginRight,
                 rtl,
               ) + box.marginLeft
-            : rtl
-              ? (at ? at.from.x + at.right : cbX + cbWidth) -
-                box.width -
-                box.marginRight
-              : (at ? at.from.x + at.x : cbX) + box.marginLeft;
+            : selfAt?.across && at
+              ? alignedIn(
+                  at.from.x + (at.inLine && rtl ? at.right : at.x),
+                  at.inLine ? 0 : at.right - at.x,
+                  safely(
+                    selfAt.across.along,
+                    selfAt.across.safe ? 0 : undefined,
+                    at.inLine ? 0 : at.right - at.x,
+                    outerWidth,
+                  ),
+                  outerWidth,
+                  rtl,
+                ) + box.marginLeft
+              : rtl
+                ? (at ? at.from.x + at.right : cbX + cbWidth) -
+                  box.width -
+                  box.marginRight
+                : (at ? at.from.x + at.x : cbX) + box.marginLeft;
   }
   // A `vertical-lr` frame is put back across before a box positioned in it
   // is placed, and the box is placed where it goes and not put back: the
@@ -14834,6 +14885,7 @@ function positionedIn(
   if (reversedDown) {
     [box.marginTop, box.marginBottom] = [box.marginBottom, box.marginTop];
   }
+  const outerHeight = box.height + box.marginTop + box.marginBottom;
   let y: number;
   if (alignY) {
     if (stretches) {
@@ -14897,11 +14949,17 @@ function positionedIn(
                 box.height + box.marginTop + box.marginBottom,
                 false,
               ) + box.marginTop
-            : at?.mirror !== undefined
-              ? at.from.y + at.mirror - at.y - box.height - box.marginBottom
-              : corner?.bottom
-                ? cbY + cbHeight - box.height - box.marginBottom
-                : (at ? at.from.y + at.y : cbY) + box.marginTop;
+            : selfAt?.down && at
+              ? at.from.y +
+                (at.mirror === undefined
+                  ? at.y - selfAt.down * outerHeight
+                  : at.mirror - at.y - (1 - selfAt.down) * outerHeight) +
+                box.marginTop
+              : at?.mirror !== undefined
+                ? at.from.y + at.mirror - at.y - box.height - box.marginBottom
+                : corner?.bottom
+                  ? cbY + cbHeight - box.height - box.marginBottom
+                  : (at ? at.from.y + at.y : cbY) + box.marginTop;
   }
   moveTo(box, x, y);
   if (containing.kind === 'inline') {
@@ -16301,6 +16359,33 @@ interface StaticAlignment {
   down: number;
   safeAcross?: number;
   safeDown?: number;
+}
+
+/** How far along its static position rectangle in a block's flow a box's own
+ *  `justify-self` sets it, null where it says nothing, and how much of its
+ *  height its `align-self` sets it back by: the rectangle has none, so a
+ *  `safe` one leaves it where it was. */
+function staticSelf(
+  box: Box,
+  from: Box,
+): { across: { along: number; safe: boolean } | null; down: number } | null {
+  const justify = box.style.justifySelfText ?? 'auto';
+  const align = box.style.alignSelfText ?? 'auto';
+  if (justify === 'auto' && align === 'auto') return null;
+  const along =
+    justify === 'auto' || justify === 'normal'
+      ? null
+      : justifyFraction(box, from, justify);
+  let down = 0;
+  if (/(?:^|unsafe )(?:flex-|self-)?end$|^last baseline$/.test(align)) down = 1;
+  else if (/^(?:unsafe )?center$/.test(align)) down = 0.5;
+  if (selfFlips(align, box.style, from.style, true)) down = 1 - down;
+  if (align.startsWith('safe ')) down = 0;
+  return {
+    across:
+      along === null ? null : { along, safe: justify.startsWith('safe ') },
+    down,
+  };
 }
 
 /** How far along its free room a flex box's or a grid's one item is set:

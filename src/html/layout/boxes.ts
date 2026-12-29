@@ -223,6 +223,9 @@ export interface StaticPosition {
    * mirrored, by its own block size, as the in-flow boxes beside it were.
    */
   mirror?: number;
+  /** Whether it is a place in a line, whose rectangle is no wider than a
+   *  point, where a block's is as wide as its line (CSS Position 3, 4.4). */
+  inLine?: boolean;
   /**
    * For a flex box's or a grid's child, the box it is where it would be as
    * the one item in — `from`'s content box or its padding box, whose size

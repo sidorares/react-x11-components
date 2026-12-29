@@ -8230,6 +8230,7 @@ function staticPositions(
       x: options.originX + x - block.x,
       right: options.originX + right - block.x,
       y: options.startY + top - block.y,
+      inLine: true,
     };
   }
 }
