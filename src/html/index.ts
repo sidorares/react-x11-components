@@ -3069,6 +3069,8 @@ function useDocumentEvents(
   /** Whether the press was on a scroll container's bar: no click, no
    *  link, no event of the page's comes of it. */
   const barPress = React.useRef(false);
+  /** Whether it is on the corner a box is resized by, which is dragged. */
+  const cornerPress = React.useRef(false);
   /** The scroller the bar being pressed is of. */
   const barOwner = React.useRef<Element | null>(null);
   /** The finger down, where the backend says a press is one: where it
@@ -3395,6 +3397,23 @@ function useDocumentEvents(
       forms.userInput('pointer');
       pressed.current = null;
       panned.current = false;
+      // a press on the corner a box is resized by is the corner's: no page
+      // hears it, and it focuses and selects nothing, in any engine, so it
+      // goes no further
+      if (
+        ev.button === 1 &&
+        !isTouch(ev) &&
+        view.current?.resizeAt(ev.x, ev.y)
+      ) {
+        cornerPress.current = true;
+        barPress.current = true;
+        barOwner.current = null;
+        finger.current = null;
+        ev.capturePointer?.();
+        ev.preventDefault();
+        return;
+      }
+      cornerPress.current = false;
       // a finger pans what it presses once it moves (`fingerMoved`)
       finger.current = isTouch(ev)
         ? { x: ev.x, y: ev.y, samples: [[nowMs(), ev.x, ev.y]], panning: false }
@@ -3485,6 +3504,11 @@ function useDocumentEvents(
     },
     onMouseUpCapture: (ev: X11MouseEvent<DrawnNode>) => {
       released.current = null;
+      if (cornerPress.current) {
+        cornerPress.current = false;
+        view.current?.resizeEnds();
+        return;
+      }
       if (!keyActive.current) view.current?.setActive(null);
       const f = finger.current;
       if (f) {
@@ -3545,6 +3569,10 @@ function useDocumentEvents(
     onCompositionEndCapture: composition('compositionend'),
     onMouseMoveCapture: (ev: X11MouseEvent<DrawnNode>) => {
       const node = view.current;
+      if (cornerPress.current) {
+        node?.resizeTo(ev.x, ev.y);
+        return;
+      }
       const stayed = stayedAt.current;
       if (stayed && Math.hypot(ev.x - stayed.x, ev.y - stayed.y) > CLICK_SLOP) {
         stayedAt.current = null;

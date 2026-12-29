@@ -8620,13 +8620,12 @@ the rest: `grid: 30px 40px / 50px 60px; grid-auto-flow: column` is
 one with `none` or a `repeat()` for its columns, or a third group of names
 between rows, is not.
 Some properties are held and read back that nothing here lays out or paints by
-yet (`passive-properties.ts`): `accent-color`, `resize`, `scroll-behavior`,
+yet (`passive-properties.ts`): `accent-color`, `scroll-behavior`,
 `hyphens`, the breaks, the `offset-` properties but `offset` itself,
 `transform-box`, `transform-style` and the rest of the table.
 `el.style` takes each only as its grammar does, an inherited one passes to the
 children, and `getComputedStyle` and Typed OM read each at what was set or its
-initial value; what each would draw, a resize handle or a hyphen, is not
-drawn.
+initial value; what each would draw is not drawn.
 `hyphens: none` is laid out by in one way: a soft hyphen in its text is no
 place to break, handed to the engine as a word joiner, which draws nothing
 either and keeps every offset; the document's text keeps the soft hyphen, so a
@@ -13882,6 +13881,16 @@ has them.
 Pressing a link scrolls to its target where the page's scripts run, which
 scroll every container around it into view; where none run, that is the
 host's, and the example browser scrolls the pane alone.
+
+**A box with `resize` is dragged larger by its corner**, and a `<textarea>` by
+default, as in a browser: a scroll container's, a text area's and a frame's
+bottom corner, the left one in a right-to-left box, with two strokes drawn in
+it and a cursor for the way it goes.
+The drag writes the element's `width` and `height` to its `style`, so its
+`min-width` and its `max-width` hold it, and a page's `ResizeObserver` hears
+it.
+A page hears no press there, and a finger drags no corner.
+`resize: none` takes it away.
 
 **Scrollbars are overlay ones by default, and classic ones where
 `scrollbars="classic"`.**

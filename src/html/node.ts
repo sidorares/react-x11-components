@@ -36,6 +36,13 @@
 // What is reused from `<richtext>` is everything that was not about the
 // element: the `TextRun` vocabulary, the per-run decoration painter, and the
 // bidi-correct selection bands. See `src/richtext/runs.ts`.
+import {
+  cornerCursor,
+  cornerOf,
+  resizesOf,
+  withDeclaration,
+} from './resizer.js';
+import type { Resizes } from './resizer.js';
 import { drawsGapRules } from './gap-rules.js';
 import type { FieldRangeRects } from './widgets.js';
 import {
@@ -11014,6 +11021,15 @@ export class HtmlViewNode extends Node {
             width: r.width / s,
             height: r.height / s,
             fontSize: r.fontSize / s,
+            ...(r.corner && {
+              corner: {
+                ...r.corner,
+                side: r.corner.side / s,
+                bottom: r.corner.bottom / s,
+                width: r.corner.width / s,
+                height: r.corner.height / s,
+              },
+            }),
             ...(r.inset && {
               inset: {
                 top: r.inset.top / s,
@@ -17878,6 +17894,9 @@ export class HtmlViewNode extends Node {
     this._followLifted();
     const tree = this._tree;
     if (!tree) return null;
+    const s = this._scale;
+    const corner = this._cornerAt(x / s, y / s);
+    if (corner) return cornerCursor(corner.how);
     const hit = { text: false };
     const at = selectionHit({ x: x - this.abs.x, y: y - this.abs.y });
     const el = deepestAt(
@@ -29566,6 +29585,105 @@ export class HtmlViewNode extends Node {
     return box ? (box.el ?? GENERATED_FROM.get(box) ?? null) : null;
   }
 
+  /** The box whose corner is being dragged, where the pointer was last, and
+   *  the size that comes to, in CSS pixels of its border box. */
+  private _resizing: {
+    el: Element;
+    how: Resizes;
+    at: { x: number; y: number };
+    width: number;
+    height: number;
+  } | null = null;
+
+  /** The box whose corner is under a logical window point (`resize`, CSS UI
+   *  4, 4.1), of the innermost that has one there. */
+  private _cornerAt(
+    x: number,
+    y: number,
+  ): { el: Element; box: Box; how: Resizes } | null {
+    const tree = this._tree;
+    if (!tree) return null;
+    for (let el = this._drawnAt(x, y); el; el = flatParentOf(el)) {
+      const style = this._styleOf(el);
+      if (!style?.passive.resize) continue;
+      const box = this._ownBoxOf(tree, el);
+      const how = box && resizesOf(box, style);
+      if (!how || (!how.x && !how.y) || quarterTurnsOf(box)) continue;
+      const at = this._intoBox(box, x, y);
+      const corner = cornerOf(box, how.left, this._scale);
+      if (
+        at &&
+        at.x >= corner.x &&
+        at.y >= corner.y &&
+        at.x <= corner.x + corner.width &&
+        at.y <= corner.y + corner.height
+      ) {
+        return { el, box, how };
+      }
+    }
+    return null;
+  }
+
+  /** A press at a logical window point, where it is on a box's corner: the
+   *  drag of it begins, and the press is nobody else's (`<Html>`'s
+   *  `onMouseDownCapture`). */
+  resizeAt(x: number, y: number): boolean {
+    this._resizing = null;
+    const found = this._cornerAt(x, y);
+    if (!found) return false;
+    const unit = this._scale * found.box.style.effectiveZoom;
+    this._resizing = {
+      el: found.el,
+      how: found.how,
+      at: { x, y },
+      width: found.box.width / unit,
+      height: found.box.height / unit,
+    };
+    return true;
+  }
+
+  /** The pointer dragged a box's corner to a logical window point: its size
+   *  follows, by how far that is in the box's own coordinates, and is
+   *  written to its `style` as every engine writes it. */
+  resizeTo(x: number, y: number): void {
+    const drag = this._resizing;
+    const tree = this._tree;
+    const box = drag && tree && this._ownBoxOf(tree, drag.el);
+    if (!drag || !box) return;
+    const from = this._intoBox(box, drag.at.x, drag.at.y);
+    const to = this._intoBox(box, x, y);
+    if (!from || !to) return;
+    const unit = this._scale * box.style.effectiveZoom;
+    const { how } = drag;
+    drag.at = { x, y };
+    drag.width += (how.left ? from.x - to.x : to.x - from.x) / unit;
+    drag.height += (to.y - from.y) / unit;
+    const own = box.style.boxSizing === 'border-box';
+    const oldValue = attr(drag.el, 'style') ?? null;
+    let style = oldValue ?? '';
+    const set = (name: string, size: number, edges: number): void => {
+      const said = Math.max(0, size - (own ? 0 : edges / unit));
+      style = withDeclaration(style, name, `${Number(said.toFixed(3))}px`);
+    };
+    if (how.x) set('width', drag.width, box.setExtraX);
+    if (how.y) set('height', drag.height, box.setExtraY);
+    if (style === oldValue) return;
+    drag.el.attribs.style = style;
+    this.touchDocument([
+      {
+        type: 'attributes',
+        target: drag.el,
+        attributeName: 'style',
+        oldValue,
+      },
+    ]);
+  }
+
+  /** The corner let go of. */
+  resizeEnds(): void {
+    this._resizing = null;
+  }
+
   /** Whether a bar's thumb is being dragged: the release that ends it is
    *  the bar's too. */
   get draggingScrollBar(): boolean {
@@ -34299,6 +34417,7 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.accent !== q.accent ||
       p.caret !== q.caret ||
       p.cursor !== q.cursor ||
+      JSON.stringify(p.corner) !== JSON.stringify(q.corner) ||
       p.passedOver !== q.passedOver ||
       p.textAlign !== q.textAlign ||
       p.direction !== q.direction ||
