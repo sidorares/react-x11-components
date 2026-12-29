@@ -358,6 +358,18 @@ when:
     imports, its fonts and its images (`ResourceRequest.opaqueSheet`).
   - **Not yet:** a frame's document, and an `<object>`'s or an `<embed>`'s
     that holds one, make no entry.
+- **Long tasks, element timing and layout shifts**: a `PerformanceObserver`
+  hears `longtask`, a task of 50 ms or more of the page's documents, each told
+  by whose it was to it (`self`, `same-origin-descendant`), `element`, the first
+  time an element with an `elementtiming` attribute shows its image or its text,
+  and `layout-shift`, how much of the viewport moved from one paint to the next.
+  - **Layout shifts are looked for from the first observer on.**
+    A page that observes none has none of its boxes looked at, so `buffered`
+    answers what came since a page first observed them, where a browser has
+    them from the page's start.
+  - **`performance.measureUserAgentSpecificMemory()` is there only where the host
+    measures** (`scripts.measureMemory`), for a cross-origin isolated page.
+    It answers one sum with no attribution.
 - **An image moves the boxes only where its size lays something out.** An
   `<img>` built before its image arrived is the size its `width` and
   `height` attributes say, and takes its image's size where it lands, in
@@ -1611,7 +1623,7 @@ since this component navigates nowhere by itself:
 | `session`        | none                      | The `HtmlSessionHistory` the document is shown in: one history across the documents the host shows in one place. See below.                                                         |
 | `promptToUnload` | leave                     | A page being left asked to be confirmed — its `beforeunload` canceled or given a `returnValue`, after the user pressed or typed in it: whether to leave it.                         |
 | `title`          | nothing                   | `document.title` was set.                                                                                                                                                           |
-| `log`            | nowhere                   | The page's console, and what the engine says went wrong: an uncaught error, a script that did not load.                                                                             |
+| `log`            | nowhere                   | The page's console, its format strings filled in (`%s`, `%d`, `%c`), and what the engine says went wrong: an uncaught error, a script that did not load.                            |
 | `timeout`        | 2000                      | Milliseconds a script's own code may run in a task — a script, a listener, a timer — the host's time in what it asks of the document not counted. See below.                        |
 | `onTimeout`      | nothing                   | One was.                                                                                                                                                                            |
 | `userAgent`      | `HTML_USER_AGENT`         | `navigator.userAgent`: what `HtmlNetwork` sends. `navigator.platform` is the one it names, in Chrome's words: `MacIntel`, `Win32`, or `Linux x86_64` where it names neither.        |
@@ -2438,9 +2450,24 @@ them, and to another peer the host can reach.
   `Blob`), is the node's `processorerror`, an `ErrorEvent` with where an
   Error was thrown; a thrown string has no place to tell.
   The node is silent.
-  No processor's `process` runs, since nothing renders, and no `paint()` image is drawn,
-  which the cascade reads none of; `CSS.layoutWorklet` and
-  `CSS.animationWorklet` are not there, as no browser ships them.
+  `CSS.layoutWorklet` and `CSS.animationWorklet` are not there, as no browser
+  ships them.
+- **A `paint()` image is a painter's** (CSS Painting API 1): a class a module
+  added to `CSS.paintWorklet` registered with `registerPaint`, drawn as a
+  background, a border image or a mask of no size of its own.
+  Its `paint` is handed the 2d context, the size in CSS pixels, a style map of
+  its `inputProperties` and its arguments, each by the syntax `inputArguments`
+  gives it, and `devicePixelRatio` is the display's.
+  A painter that throws, one nobody registered and arguments that are not what
+  it takes draw nothing.
+  It runs once the paint that wanted it is over, so a new size or a changed
+  property shows a frame late, the picture before standing until then.
+  Its context writes down what is drawn, which the page's canvas code draws
+  again, so gradients, filters and shadows are a `<canvas>`'s.
+  What a property reads back is what was set, and `getTransform`,
+  `isPointInPath` and `isPointInStroke` are not there.
+  An image `drawImage` is handed from the style map is drawn where the page
+  could read it, and otherwise not.
 - **A canvas's text is drawn in the document's fonts**: `fillText`,
   `strokeText` and `measureText`, with `textAlign`, `textBaseline`,
   `direction`, `fontStretch`, `letterSpacing`, `wordSpacing` and `maxWidth`,
@@ -2776,6 +2803,9 @@ the codec its sender sends while the negotiated codecs have it, and
 `getParameters` is one transaction for a task: called twice in it, with
 microtasks or a `setParameters` between, it answers the same
 `transactionId`, and a `setParameters` after the task is refused.
+A sender keeps its `degradationPreference` and gives nothing up by it yet, and
+a `scalabilityMode` of several layers reads `L1T1` once VP8 or H.264, which
+have none, is negotiated.
 A preference for one H.264 format keeps that format and its rtx alone:
 werift takes the first configured codec of a preferred MIME type, so the
 adapter narrows the configured codecs itself (`keepPreferredCodecs`).
@@ -2996,10 +3026,24 @@ has `PushEvent`, `PushMessageData` and `onpush`, which nothing fires.
 A page that found no `PushManager` took a path no browser takes, which is
 `Notification`'s rule too.
 
-**What is not here.** Background Sync and Periodic Sync: `SyncManager` and
-`PeriodicSyncManager` are not on `window`, and a registration has no `sync` or
-`periodicSync`, which is what a site that feature-detects them looks for, and
-the answer it has from a browser with none.
+**A one-off sync runs, and a periodic one and a background fetch are refused.**
+`registration.sync.register(tag)` tells the worker `sync` at once, since the
+application has a network while it runs, and where what the event waited on
+failed, again five minutes later and fifteen after that, the last with
+`lastChance`.
+A sync is this process's: one still waiting as it ends is not told.
+`registration.periodicSync.register()` and `registration.backgroundFetch.fetch()`
+check what they are handed and then reject with `NotAllowedError`, as Chrome's do
+for a site its user has not installed or has refused, so a page goes on as it
+does there.
+
+**Private state tokens are there, turned off.**
+`document.hasPrivateToken()` and `hasRedemptionRecord()` answer `false`, a
+request whose `privateToken` would ask an issuer for a token or redeem one
+rejects with `NotAllowedError`, and one that would send a record goes with none.
+No issuer is told anything.
+
+**What is not here.**
 A `<video>`'s and an `<audio>`'s source is the player's to open, so a worker does
 not hear it. A navigation's redirects are followed by the network, so a worker
 hears the first request of one and not each hop. `clients.openWindow` and `focus`
@@ -6133,6 +6177,8 @@ answers what a machine with nothing behind it answers, as its specification
 has it (`navigator-apis.ts`), until a host's `scripts.devices` says more.
 
 - `navigator.cpuPerformance` (CPU Performance, WICG): 0, the tier that says nothing is known of the processor.
+- `navigator.deviceMemory` (Device Memory API), in a worker too: `devices.deviceMemory`, in GiB, told as the nearest power of two from 0.25 to 8. It says something of the machine to every page that asks, so with nothing handed over there is no such attribute, as in Firefox and Safari.
+- `navigator.getInstalledRelatedApps()` (WICG): none, since nothing installs here, and `InvalidStateError` in a frame.
 - `navigator.vibrate()` (Vibration API): there is nothing to vibrate, so a valid pattern answers `true`.
 - `navigator.getAutoplayPolicy()` (Autoplay Policy Detection): `allowed`, since a media element and an audio context start here with no gesture.
 - `navigator.audioSession` (Audio Session, W3C draft): `auto` and `inactive`, a type the page sets kept.
@@ -6412,8 +6458,6 @@ none, after the checks its specification makes first (`peripheral-apis.ts`).
 - **Ink API** (tentative): a presenter checks the event and the style it is handed and draws no trail, which is a compositor's to draw ahead of the pointer.
 - **Region Capture**: `CropTarget.fromElement()` makes a token for each element, which only a captured tab's track would crop to.
 - **Capture Handle**: `setCaptureHandleConfig()` checks and keeps a configuration for a capturer nothing here is. It does not yet tell a frame's `mediaDevices` from the page's, so it throws for neither.
-
-Periodic Background Sync is left out: a page that finds `registration.periodicSync` registers tags it waits on, and nothing here would fire one.
 
 ### Downloads
 

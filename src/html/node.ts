@@ -374,6 +374,9 @@ import type {
 import { AUTO, resolve as resolveLen } from './css/values.js';
 import { ScriptAnimations, readEffect } from './css/scripted.js';
 import { usedColorScheme } from './css/color.js';
+import { paintImages, paintOf } from './css/paint-image.js';
+import { PaintedImage } from './painted.js';
+import type { PaintAnswer, PaintAsk } from './painted.js';
 import type {
   ComputedStyle,
   ContentSize,
@@ -540,6 +543,7 @@ import {
   threeDRootOf,
   accumulated4,
   backHidden,
+  placedByAnchor,
 } from './layout/block.js';
 import {
   containingParent,
@@ -554,10 +558,13 @@ import type { PlacedTransition } from './layout/block.js';
 import { setShapeImages } from './layout/float-shape.js';
 import {
   contentCandidatesOf,
+  type PaintedContent,
   FRAMED_VIDEOS,
   paintTimingOf,
 } from './paint-timing.js';
 import type { PaintTimingState } from './paint-timing.js';
+import { shiftBetween, shownBoxes } from './layout-shift.js';
+import type { LayoutShift, ShownBoxes } from './layout-shift.js';
 import type { ShapeImageSource } from './layout/float-shape.js';
 import {
   FRAME_ROOTS,
@@ -796,6 +803,7 @@ import {
   opaqueCanvas,
   opaqueWithin,
   drawingClipRect,
+  canvasBackground,
   overflowClipRect,
   ownBounds,
   paintCapture,
@@ -1170,6 +1178,8 @@ export interface HtmlViewProps {
    *  `Image` of the canvas's pixels — or null for nothing, drawn in its
    *  content box as an `<img>` is. `canvasChanged` says it changed. */
   canvasImage?: (element: Element) => unknown | null;
+  /** What a paint worklet's painter draws for a `paint()` image. */
+  paintImage?: (ask: PaintAsk) => PaintAnswer;
   canvasOpaque?: (element: Element) => boolean;
   canvasLayer?: (element: Element) => { readonly surface: unknown } | null;
   /** The document an `<object>` or an `<embed>` holds: whether it is shown
@@ -6462,6 +6472,70 @@ export class HtmlViewNode extends Node {
     }
   }
 
+  /** Each box's `paint()` images, by its element and its pseudo-element. */
+  private readonly _paintings = new WeakMap<
+    Element,
+    Map<string, PaintedImage>
+  >();
+  /** What a paint has asked painters for since it began. */
+  private readonly _paintsAsked = new Map<PaintedImage, () => void>();
+
+  /**
+   * A box's `paint()` image: a drawing of no size, whose picture the page's
+   * painter makes once this paint is over, since it runs the page's code.
+   * Until then the box shows the picture it had.
+   */
+  private _painted(url: string, box: Box) {
+    const element = box.el ?? GENERATED_FROM.get(box);
+    const paint = this._props().paintImage;
+    if (!element || !paint) return null;
+    let images = this._paintings.get(element);
+    if (!images) this._paintings.set(element, (images = new Map()));
+    const pseudo = box.pseudo ? `::${box.pseudo}` : '';
+    const key = pseudo + url;
+    let image = images.get(key);
+    if (!image) {
+      const { name, args } = paintOf(url)!;
+      const again = (): void => this._askPainter(made, make);
+      const make = (): void => {
+        const { width, height, scale, from } = made;
+        const got = this._props().paintImage?.({
+          element,
+          pseudo,
+          name,
+          args,
+          width,
+          height,
+          scale,
+          from,
+          again,
+        });
+        if (!got || got.image === undefined) return;
+        (made.image as { destroy?(): void } | null)?.destroy?.();
+        made.image = got.image;
+        made.from = got.from;
+        made.version += 1;
+        this._imagePainted(new Set([element]));
+      };
+      const made = new PaintedImage(again);
+      images.set(key, (image = made));
+    }
+    return { image, ...image.intrinsics };
+  }
+
+  private _askPainter(image: PaintedImage, make: () => void): void {
+    if (!this._paintsAsked.size) {
+      const run = (): void => {
+        const asked = [...this._paintsAsked.values()];
+        this._paintsAsked.clear();
+        for (const one of asked) one();
+      };
+      if (timers.queueMicrotask) timers.queueMicrotask(run);
+      else void Promise.resolve().then(run);
+    }
+    this._paintsAsked.set(image, make);
+  }
+
   private _paintImage(painters?: ReadonlySet<Element> | null): void {
     if (painters && this._paintedFor(painters)) return;
     this._sprites?.clear();
@@ -10017,9 +10091,9 @@ export class HtmlViewNode extends Node {
 
   /**
    * Whether a box and all it holds are no anchor node of `scroller`'s
-   * (2.2.1): `overflow-anchor: none`, what is fixed or sticky, and an
-   * absolute box placed against something outside the scroller, none of
-   * which a change in the scroller's flow moves.
+   * (2.2.1): `overflow-anchor: none`, what is fixed or sticky, an absolute
+   * box placed against something outside the scroller, and one an anchor
+   * places, none of which goes with the scroller's flow.
    */
   private _excludedAnchor(box: Box, scroller: Box | null): boolean {
     if (box.kind === 'text') return false;
@@ -10029,8 +10103,12 @@ export class HtmlViewNode extends Node {
     if (box.topLayer) return true;
     const position = box.style.position;
     if (position === 'fixed' || position === 'sticky') return !!box.parent;
-    if (position === 'absolute' && box.outOfFlow && scroller) {
-      return !holds(scroller, containingBlockOf(box));
+    if (position === 'absolute' && box.outOfFlow) {
+      // one an anchor places goes where the anchor goes, which a scroll may
+      // hold in place: kept where it was, it scrolled the page after a
+      // sticky header it was anchored to (WPT's anchor-scroll-to-sticky-005)
+      if (placedByAnchor(box.style)) return true;
+      return !!scroller && !holds(scroller, containingBlockOf(box));
     }
     return false;
   }
@@ -10429,24 +10507,14 @@ export class HtmlViewNode extends Node {
     // what the viewport shows, in the document's coordinates: the pane
     // that scrolls the element, cut to the window, which is all a paint
     // reaches where nothing scrolls it
-    let top: { abs: Rect; parent: unknown } = this;
-    while (top.parent) top = top.parent as typeof top;
-    const shown = this._viewport() ?? this.abs;
-    const left = Math.max(shown.x, top.abs.x);
-    const upper = Math.max(shown.y, top.abs.y);
-    const view = {
-      x: left - this.abs.x,
-      y: upper - this.abs.y,
-      width: Math.min(shown.x + shown.width, top.abs.x + top.abs.width) - left,
-      height:
-        Math.min(shown.y + shown.height, top.abs.y + top.abs.height) - upper,
-    };
+    const view = this._viewShown();
     const meets = (a: Rect, b: Rect): boolean =>
       a.x < b.x + b.width &&
       b.x < a.x + a.width &&
       a.y < b.y + b.height &&
       b.y < a.y + a.height;
     return paintTimingOf(tree, {
+      canvas: canvasBackground(tree)?.style ?? null,
       viewportWidth: this.abs.width,
       drawn: (rect, box) => throughTransforms(rect, box),
       loaded: (url) => this._resources.image(url, false) !== null,
@@ -10504,24 +10572,13 @@ export class HtmlViewNode extends Node {
    * rendering. `key` moves with what could change it, so the host need not
    * walk the boxes again after a paint that moved nothing.
    */
-  contentCandidates(): { el: Element; url: string; size: number }[] {
+  contentCandidates(): PaintedContent[] {
     if (this._renderBlocked()) return [];
     this._prepare(this._width);
     this._followViewport();
     const tree = this._tree;
     if (!tree) return [];
-    let top: { abs: Rect; parent: unknown } = this;
-    while (top.parent) top = top.parent as typeof top;
-    const shown = this._viewport() ?? this.abs;
-    const left = Math.max(shown.x, top.abs.x);
-    const upper = Math.max(shown.y, top.abs.y);
-    const view = {
-      x: left - this.abs.x,
-      y: upper - this.abs.y,
-      width: Math.min(shown.x + shown.width, top.abs.x + top.abs.width) - left,
-      height:
-        Math.min(shown.y + shown.height, top.abs.y + top.abs.height) - upper,
-    };
+    const view = this._viewShown();
     const s = this._scale;
     const found = contentCandidatesOf(tree, {
       view,
@@ -10564,7 +10621,7 @@ export class HtmlViewNode extends Node {
           : null;
       },
     });
-    const out: { el: Element; url: string; size: number }[] = [];
+    const out: PaintedContent[] = [];
     const s2 = s * s;
     for (const c of found) {
       let size = c.visibleArea;
@@ -10572,9 +10629,80 @@ export class HtmlViewNode extends Node {
         size *= Math.min(1, c.natural / c.drawnArea);
       }
       size /= s2;
-      if (size > 0) out.push({ el: c.el, url: c.url, size });
+      if (c.timed) {
+        const { rect: r, width, height } = c.timed;
+        out.push({
+          el: c.el,
+          url: c.url,
+          size: c.ground ? 0 : size,
+          timed: [
+            r.x - view.x,
+            r.y - view.y,
+            r.width,
+            r.height,
+            width,
+            height,
+          ].map((n) => (Number.isFinite(n) ? n / s : 0)),
+        });
+      } else if (size > 0) out.push({ el: c.el, url: c.url, size });
     }
     return out;
+  }
+
+  /** What of the document the window shows, in the document's coordinates:
+   *  its viewport less its scroll bars, cut to the window it is in. */
+  private _viewShown(): Rect {
+    let top: { abs: Rect; parent: unknown } = this;
+    while (top.parent) top = top.parent as typeof top;
+    const shown = this._viewport() ?? this.abs;
+    const port = this._scrollportSize(shown);
+    const left = Math.max(shown.x, top.abs.x);
+    const upper = Math.max(shown.y, top.abs.y);
+    const right = Math.min(shown.x + port.width, top.abs.x + top.abs.width);
+    const lower = Math.min(shown.y + port.height, top.abs.y + top.abs.height);
+    return {
+      x: left - this.abs.x,
+      y: upper - this.abs.y,
+      width: right - left,
+      height: lower - upper,
+    };
+  }
+
+  /** What the last paint a page observing layout shifts was told of showed,
+   *  null for a page that observes none. */
+  private _shiftsFrom: ShownBoxes | null = null;
+
+  /** How the boxes shifted since this was last asked, as Layout Instability
+   *  scores it, its rectangles in CSS pixels from the viewport's corner:
+   *  asked after a paint, and only for a page that observes them, so that
+   *  no layout and no paint does anything for one that does not. */
+  layoutShift(): LayoutShift | null {
+    const tree = this._tree;
+    if (!tree || this._renderBlocked()) return null;
+    this._followViewport();
+    const s = this._scale;
+    const view = this._viewShown();
+    const was = this._shiftsFrom;
+    this._shiftsFrom = shownBoxes(tree, view, s, (r, box) =>
+      throughTransforms(r, box),
+    );
+    if (!was || !(view.width > 0 && view.height > 0)) return null;
+    const shift = shiftBetween(was, this._shiftsFrom, view, s);
+    if (!shift || s === 1) return shift;
+    const css = (r: Rect): Rect => ({
+      x: r.x / s,
+      y: r.y / s,
+      width: r.width / s,
+      height: r.height / s,
+    });
+    return {
+      value: shift.value,
+      sources: shift.sources.map((one) => ({
+        node: one.node,
+        from: css(one.from),
+        to: css(one.to),
+      })),
+    };
   }
 
   /** What `contentCandidates` would answer moves with: the layout, a
@@ -32485,6 +32613,9 @@ export class HtmlViewNode extends Node {
       },
       mounted: this._mounted,
       backgroundImageFor: (url, box) => {
+        if (paintImages.seen && box && paintOf(url)) {
+          return this._painted(url, box);
+        }
         const animation = this._resources.animation(url);
         // as its file stores it, where the box it is drawn for says so
         const stored = !!box && storedAsWritten(box.style);
@@ -38743,6 +38874,21 @@ function shapedByCorners(style: ComputedStyle): boolean {
   );
 }
 
+/** Whether a style draws a `paint()` image, whose painter may read any of
+ *  its properties. */
+function drawsPaint(style: ComputedStyle): boolean {
+  const draws = (image: Parameters<typeof urlOf>[0]): boolean => {
+    const url = urlOf(image);
+    return url !== null && paintOf(url) !== null;
+  };
+  return (
+    draws(style.backgroundImage) ||
+    !!style.backgroundImages?.some(draws) ||
+    draws(style.borderImage.source) ||
+    style.mask.images.some(draws)
+  );
+}
+
 function hoverChange(
   was: ComputedStyle,
   now: ComputedStyle,
@@ -38771,6 +38917,8 @@ function hoverChange(
     if (key === 'custom') {
       if (!sameValue(a[key], b[key])) {
         change ??= { ...NO_HOVER_CHANGE };
+        // which a painter may read
+        if (paintImages.seen && drawsPaint(now)) change.ink = true;
       }
       continue;
     }

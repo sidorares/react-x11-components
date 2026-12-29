@@ -110,6 +110,7 @@ import {
 } from './css/style.js';
 import { LARGEST } from './css/calc.js';
 import { gradientInInk, lineAngle, stopOffsets } from './css/style.js';
+import { PaintedImage } from './painted.js';
 export { lineAngle, stopOffsets };
 import { svgTransformMatrix } from './css/shape-animations.js';
 import { passiveValue, storedAsWritten } from './css/passive-properties.js';
@@ -2254,7 +2255,7 @@ interface CanvasBackground {
  * there, the implied `<html>`'s, which no box is laid out for
  * (`impliedFrame`).
  */
-function canvasBackground(tree: BoxTree): CanvasBackground | null {
+export function canvasBackground(tree: BoxTree): CanvasBackground | null {
   const root = tree.root;
   const has = (s: ComputedStyle) =>
     !isTransparent(s.backgroundColor) ||
@@ -21148,8 +21149,12 @@ function paintBorderImage(
     const across = Math.min(w, PIXMAP_SIDE);
     const along = Math.min(h, PIXMAP_SIDE);
     const scheme = box.style.colorScheme;
+    // a painter's is the box's, and kept as long as its picture is
+    if (svg instanceof PaintedImage) {
+      if (!svg.picture(w, h, scale, box.style)) return false;
+    }
     const drawn = options.cached?.(
-      `border-image|${key}|${w}x${h}|${scheme}`,
+      `border-image|${key}|${w}x${h}|${scheme}${svg instanceof PaintedImage ? svg.drawnAs() : ''}`,
       across,
       along,
       (sctx) => {
@@ -24999,6 +25004,12 @@ function drawSvg(
   // stroke in it that does not scale is as wide as the zoomed box has it
   // (WPT's non-scaling-stroke-009 and -010)
   const scale = (options.scale ?? 1) * (painting?.style.effectiveZoom ?? 1);
+  if (svg instanceof PaintedImage) {
+    if (painting && svg.picture(w, h, scale, painting.style)) {
+      svg.drawImage(ctx as never, x, y, w, h);
+    }
+    return;
+  }
   const filter = svg.rootFilter(w, h, scale, scheme);
   if (
     filter &&

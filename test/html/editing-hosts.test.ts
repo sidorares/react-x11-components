@@ -220,3 +220,49 @@ test('a press on an element with nothing in it puts the caret in it, and what is
     '<p><strong>a</strong></p>',
   );
 });
+
+test('an editing host that holds nothing on a line is a line tall', async (t) => {
+  // WPT's contenteditable/synthetic-height: an empty ::before, in the flow
+  // and out of it, and an empty element as much as nothing at all
+  if (!FONTS) return t.skip('no fonts');
+  const page = await scriptedPage(
+    `<!DOCTYPE html><style>div{line-height:20px}.p::before{content:""}.a::before{position:absolute}.t::before{content:"";display:block}</style>
+     <div>x</div><div contenteditable></div><div contenteditable><i style="position:absolute"></i></div>
+     <div contenteditable class="p"></div><div contenteditable class="p a"></div><div contenteditable><b><i></i></b></div>
+     <div class="p"></div>
+     <script>console.log('out ' + [].map.call(document.querySelectorAll('div'), function (d) { return d.offsetHeight; }));</script>`,
+  );
+  const [line, ...rest] = (await page.until('out')).split(',').map(Number);
+  assert.equal(line, 20);
+  const empty = rest.pop();
+  assert.equal(empty, 0, 'and no other element');
+  for (const height of rest) assert.ok(height > 0, rest.join());
+});
+
+test("an InputEvent keeps a page's target ranges live, and its own are told in their shadow tree alone", async () => {
+  // Input Events 2, 4.1 (WPT's input-events-range-exceptions and
+  // input-events-get-target-ranges-shadow-dom)
+  const page = await scriptedPage(
+    `<div id="t">hello<span> </span>world</div>
+     <div id="host"><template shadowrootmode="open"><div id="ed" contenteditable>ab</div></template></div>
+     <script>
+       var out = [];
+       var given = function (end) {
+         return new InputEvent('input', { targetRanges: [new StaticRange({ startContainer: t, startOffset: 0, endContainer: t, endOffset: end })] });
+       };
+       var ev = given(3);
+       t.querySelector('span').remove(); t.normalize();
+       out.push(ev.getTargetRanges().length, ev.getTargetRanges()[0].endOffset, ev.getTargetRanges()[0] instanceof StaticRange);
+       try { given(9); out.push('taken'); } catch (e) { out.push(e.name); }
+       var ed = host.shadowRoot.getElementById('ed');
+       ed.focus(); getSelection().setBaseAndExtent(ed.firstChild, 0, ed.firstChild, 1);
+       [ed, host, document].forEach(function (at) {
+         at.addEventListener('beforeinput', function (e) { out.push(e.getTargetRanges().length); });
+       });
+       console.log('ready'); addEventListener('keyup', function () { console.log('out ' + out); });
+     </script>`,
+  );
+  await page.until('ready');
+  await press(XK_SPACE);
+  assert.equal(await page.until('out'), '1,1,true,IndexSizeError,1,0,0');
+});

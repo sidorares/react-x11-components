@@ -18,12 +18,14 @@
 // buffers and their views, maps, sets, dates, errors — and what a scope
 // posts waits in its outbox for the host to take.
 
+import type { paintScope } from './paint-scope.js';
+
 /** The worklet's kind, and an audio worklet's context's sample rate. */
 export function workletScope(
   kind: string,
   sampleRate: number,
   quantum: number,
-): void {
+): Parameters<typeof paintScope>[0] | void {
   'use strict';
   type Any = any;
   const G: Any = globalThis;
@@ -154,20 +156,14 @@ export function workletScope(
     };
   };
 
+  // a paint worklet's painters are `paint-scope.ts`'s
   if (kind !== 'audio') {
-    define('registerPaint', function (name: Any, definition: Any) {
-      name = String_(name);
-      if (name === '') throw new TypeError('The name of a painter is empty.');
-      if (typeof definition !== 'function') {
-        throw new TypeError('A painter is a class.');
-      }
-      if (has(name)) {
-        throw new TypeError(`A painter named ${name} is registered already.`);
-      }
-      names.push([name, []]);
+    let handed: readonly unknown[] = [];
+    hook('__args', (...given: Any[]) => {
+      handed = given;
     });
-    define('devicePixelRatio', 1);
-    return;
+    const args = () => handed;
+    return { names, has, define, hook, isConstructor, DOMException, args };
   }
 
   /** registerProcessor (Web Audio 1, 1.32.2.1): a name not yet had, a

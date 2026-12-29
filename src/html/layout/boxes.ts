@@ -453,6 +453,13 @@ export interface TextLayoutLike {
   truncated?: boolean;
 }
 
+/** How many boxes have been made, for a test to count what a build builds
+ *  again. */
+let boxesMadeCount = 0;
+export function boxesMade(): number {
+  return boxesMadeCount;
+}
+
 /**
  * One box. Fields are assigned rather than passed so the shape stays
  * monomorphic — every box has every field, which is what keeps the property
@@ -668,6 +675,7 @@ export class Box {
   bordersCollapsed = false;
 
   constructor(kind: BoxKind, el: Element | null, style: ComputedStyle) {
+    boxesMadeCount += 1;
     this.kind = kind;
     this.el = el;
     // a visited link's colours, which paint alone reads (`css/visited.ts`):

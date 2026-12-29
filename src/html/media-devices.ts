@@ -175,6 +175,11 @@ export interface MediaVideoFrame {
   /** When it was captured, in microseconds on the source's clock, as
    *  WebCodecs' `timestamp`. */
   timestamp: number;
+  /** The RTP timestamp a frame off the network came with, and when the
+   *  last of it did, in milliseconds since the epoch: what a video frame
+   *  callback is told of a call. */
+  rtpTimestamp?: number;
+  receiveTime?: number;
 }
 
 /**

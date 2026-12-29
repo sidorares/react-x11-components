@@ -110,6 +110,7 @@ const {
   stopped,
   permissions,
   notifies,
+  deviceMemory,
   tellsIdle,
   gpu,
   gpuLock,
@@ -386,6 +387,7 @@ const seams: HostSeams = {
   ...(notifies && { notifications: notificationsThrough }),
   devices: {
     pressure: pressureThrough,
+    ...(deviceMemory !== null && { deviceMemory: () => deviceMemory }),
     ...(tellsIdle && { idle: idleThrough }),
     badge: (badge) => tell({ kind: 'badge', badge }),
   },

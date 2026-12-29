@@ -1603,7 +1603,7 @@ function noteBlockers(
  * laid out all of its 9,900 boxes five times over at every step of a
  * scroll that showed or hid its header, some 2.5 s each.
  */
-function placedByAnchor(s: ComputedStyle): boolean {
+export function placedByAnchor(s: ComputedStyle): boolean {
   return (
     s.positionAnchor !== null ||
     s.anchorInsets !== null ||
@@ -9047,11 +9047,18 @@ function emptyHostLine(
   if (height !== 0 || !el || !fonts || box.kind !== 'block') return height;
   if (contained(box, CONTAIN_SIZE)) return height;
   for (const child of box.children) {
-    if (!child.outOfFlow && !child.isFloat) return height;
+    if (!emptyInline(child)) return height;
   }
   if (!editingHost(el)) return height;
   const strut = strutOf(fonts, box.style);
   return strut.ascent + strut.descent;
+}
+
+/** Whether a box is nothing on a line: out of the flow, or an inline box
+ *  with nothing else in it, as a `::before` of no content is. */
+function emptyInline(box: Box): boolean {
+  if (box.outOfFlow || box.isFloat) return true;
+  return box.kind === 'inline' && box.children.every(emptyInline);
 }
 
 /** Whether `contenteditable` makes an element editable, and not its
