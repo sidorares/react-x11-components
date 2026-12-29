@@ -1522,6 +1522,55 @@ test("a text area's widget keeps its lines unwrapped where its white space says,
   );
 });
 
+test("a text area's widget is handed its justify, its break-spaces and the bars it may draw", async () => {
+  // It set a justified text area at the start, hung the spaces a line of
+  // `break-spaces` ends on, and drew both its bars or neither (WPT's
+  // textarea-break-spaces-001 and textarea-pre-wrap-014).
+  await render(
+    '<textarea style="text-align:justify;white-space:break-spaces;overflow-wrap:normal">a b</textarea>' +
+      '<textarea style="overflow-y:hidden">a b</textarea>' +
+      '<textarea style="overflow-x:clip;overflow-y:hidden">a b</textarea>' +
+      '<textarea style="overflow-x:hidden">a b</textarea>' +
+      '<textarea style="scrollbar-width:none">a b</textarea>' +
+      '<textarea>a b</textarea><input style="text-align:justify">',
+  );
+  await waitFor(() =>
+    assert.strictEqual(screen.all((n) => n.kind === 'textarea').length, 6),
+  );
+  type Handed = {
+    props: { scrollbar?: unknown };
+    style: {
+      textAlign?: string;
+      whiteSpaceCollapse?: string;
+      overflowWrap?: string;
+    };
+  };
+  const all = screen.all((n) => n.kind === 'textarea') as unknown as Handed[];
+  assert.deepStrictEqual(
+    all.map((n) => [
+      n.style.textAlign,
+      n.style.whiteSpaceCollapse,
+      n.props.scrollbar,
+    ]),
+    [
+      ['justify', 'break-spaces', undefined],
+      [undefined, undefined, 'x'],
+      [undefined, undefined, false],
+      [undefined, undefined, 'y'],
+      [undefined, undefined, false],
+      [undefined, undefined, undefined],
+    ],
+  );
+  assert.deepStrictEqual(
+    [all[0].style.overflowWrap, all[1].style.overflowWrap],
+    ['normal', undefined],
+  );
+  const [input] = screen.all(
+    (n) => n.kind === 'textinput',
+  ) as unknown as Handed[];
+  assert.strictEqual(input.style.textAlign, undefined, 'one line fills none');
+});
+
 test("a page's scrollLeft scrolls a text area's widget, whose line scrolled to its end is cut by no mark", async () => {
   // WPT's text-overflow-string-in-textarea-scrolled and textarea-text-
   // overflow-ellipsis-scroll: a text area's box scrolls nothing, so the
@@ -1544,6 +1593,28 @@ test("a page's scrollLeft scrolls a text area's widget, whose line scrolled to i
       (n) => n._scrollX > 0,
     );
   await waitFor(() => assert.deepStrictEqual(scrolled(), [true, false]));
+  page.result.unmount();
+});
+
+test("a text area's own scroll is told to the page, a script's once", async () => {
+  // Its widget scrolled and the page heard nothing, so a code editor's
+  // highlighted copy stayed where it was under the text being scrolled.
+  const page = await scriptedPage(
+    '<style>textarea { width: 120px; height: 40px }</style><textarea id="t">' +
+      Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n') +
+      '</textarea><script>' +
+      'const t = document.getElementById("t");' +
+      't.addEventListener("scroll", () => console.log("at " + Math.round(t.scrollTop)));' +
+      'requestAnimationFrame(() => { t.scrollTop = 100; console.log("ready"); });' +
+      '</script>',
+  );
+  await page.until('ready');
+  assert.strictEqual(await page.until('at '), '100');
+  const [area] = screen.all((n) => n.kind === 'textarea') as unknown as {
+    scrollBy(by: number): void;
+  }[];
+  area.scrollBy(50);
+  assert.strictEqual(await page.until('at 150'), '');
   page.result.unmount();
 });
 
