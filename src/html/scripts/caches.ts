@@ -48,6 +48,9 @@ export interface CachesInternals {
   CacheStorage: unknown;
   Cache: unknown;
   caches: unknown;
+  /** What the storage key's caches and service worker registrations hold, in
+   *  bytes, for `navigator.storage.estimate()`. */
+  usage(): Promise<{ caches: number; serviceWorkerRegistrations?: number }>;
 }
 
 export function installCaches(deps: CachesDeps): CachesInternals {
@@ -450,5 +453,10 @@ export function installCaches(deps: CachesDeps): CachesInternals {
       configurable: true,
     });
   }
-  return { CacheStorage, Cache, caches: new CacheStorage(KEY) };
+  return {
+    CacheStorage,
+    Cache,
+    caches: new CacheStorage(KEY),
+    usage: () => ask({ op: 'usage' }).then((answer: Any) => answer.usage),
+  };
 }
