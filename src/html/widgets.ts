@@ -156,6 +156,8 @@ export interface FormsOptions {
   onPickFiles?: HtmlPickFiles;
   /** What happened, before what it does: `onDomEvent` (`dom-events.ts`). */
   onDomEvent?: DomEventHandler;
+  /** A text area's text scrolled: `HtmlProps.onElementScroll`. */
+  onElementScroll?: (element: Element) => void;
   /** Hold core's focus for the document while the page is told something
    *  has it that nothing mounted holds (`FocusStops.hold`). */
   hold?: () => void;
@@ -368,6 +370,7 @@ export function useForms(options: FormsOptions): Forms {
     onSubmit,
     onPickFiles,
     onDomEvent,
+    onElementScroll,
     touch,
     sandbox: sandboxed = 0,
     topLayer = null,
@@ -1407,6 +1410,37 @@ export function useForms(options: FormsOptions): Forms {
     widgets.focus(wants.element);
   };
 
+  /** How far a text field's widget has scrolled what it holds. */
+  const fieldScrolled: Forms['scrolled'] = (el) => {
+    if (!isTextField(el)) return null;
+    // `contentBox` is core's `Node`'s, which its `TextInputNode` declares
+    // nothing of
+    const field = widgets.fieldOf(el) as
+      (TextInputNode & Pick<ElementNode, 'contentBox'>) | null;
+    if (!field) return null;
+    // core keeps how far it has scrolled to itself, and says where it draws
+    // what the field holds: past the start edge by as far as it scrolled
+    const area = tagOf(el) === 'textarea';
+    const rects = field.textRangeRects(
+      0,
+      area ? 1 : (field.textContent() ?? '').length,
+    );
+    if (!rects.length) return { along: 0, down: 0 };
+    const { x, y, width } = field.contentBox();
+    const over =
+      field.direction === 'rtl'
+        ? Math.max(...rects.map((r) => r.x + r.width)) - x - width
+        : x - Math.min(...rects.map((r) => r.x));
+    const scale = field.scale || 1;
+    return {
+      along: Math.max(0, over / scale),
+      down: area ? Math.max(0, (y - rects[0].y) / scale) : 0,
+    };
+  };
+  /** The text area a page's script is scrolling, whose widget comes to its
+   *  place in two steps: what moved is told once they are over. */
+  const scrolling = React.useRef<Element | null>(null);
+
   const ctx: ControlContext = {
     view,
     forms,
@@ -1422,6 +1456,9 @@ export function useForms(options: FormsOptions): Forms {
     checkRadio,
     press,
     click,
+    textScrolled: (el) => {
+      if (scrolling.current !== el) onElementScroll?.(el);
+    },
     focused,
     input: (el) => {
       fire('input', el);
@@ -1651,39 +1688,24 @@ export function useForms(options: FormsOptions): Forms {
       } | null;
       if (typeof field?.scrollBy !== 'function') return false;
       const far = 1e9;
-      field.scrollBy({
-        x: x === undefined ? 0 : -far,
-        y: y === undefined ? 0 : -far,
-      });
-      field.scrollBy({ x: x ?? 0, y: y ?? 0 });
+      const was = fieldScrolled(el);
+      scrolling.current = el;
+      try {
+        field.scrollBy({
+          x: x === undefined ? 0 : -far,
+          y: y === undefined ? 0 : -far,
+        });
+        field.scrollBy({ x: x ?? 0, y: y ?? 0 });
+      } finally {
+        scrolling.current = null;
+      }
+      const now = fieldScrolled(el);
+      if (was?.along !== now?.along || was?.down !== now?.down) {
+        ctx.textScrolled(el);
+      }
       return true;
     },
-    scrolled: (el) => {
-      if (!isTextField(el)) return null;
-      // `contentBox` is core's `Node`'s, which its `TextInputNode` declares
-      // nothing of
-      const field = widgets.fieldOf(el) as
-        (TextInputNode & Pick<ElementNode, 'contentBox'>) | null;
-      if (!field) return null;
-      // core keeps how far it has scrolled to itself, and says where it draws
-      // what the field holds: past the start edge by as far as it scrolled
-      const area = tagOf(el) === 'textarea';
-      const rects = field.textRangeRects(
-        0,
-        area ? 1 : (field.textContent() ?? '').length,
-      );
-      if (!rects.length) return { along: 0, down: 0 };
-      const { x, y, width } = field.contentBox();
-      const over =
-        field.direction === 'rtl'
-          ? Math.max(...rects.map((r) => r.x + r.width)) - x - width
-          : x - Math.min(...rects.map((r) => r.x));
-      const scale = field.scale || 1;
-      return {
-        along: Math.max(0, over / scale),
-        down: area ? Math.max(0, (y - rects[0].y) / scale) : 0,
-      };
-    },
+    scrolled: fieldScrolled,
     showPicker: (el) => {
       // a date field's picker is the widget's own popup, dropped from its
       // first render where its widget is still to mount
@@ -2182,6 +2204,8 @@ interface ControlContext {
   click: (el: Element, init: DomEventInit, then: () => void) => void;
   /** A field's widget took the focus, or gave it up. */
   focused: (el: Element, on: boolean) => void;
+  /** A text area's widget scrolled its text: its `scroll`. */
+  textScrolled: (el: Element) => void;
   /** Something was typed into a field: its `input`. */
   input: (el: Element) => void;
   /** A key, a press or a release in a field, whose selection it may have
@@ -2556,9 +2580,8 @@ function renderControl(
         // where its `caret-color` says another
         ...(rect.bare && { caretColor: rect.bare.color }),
         ...(rect.caret && { caretColor: rect.caret }),
-        // no thumb where the page hides its bars: core's prop, which its
-        // declarations leave out
-        ...(rect.noScrollbar && ({ scrollbar: false } as object)),
+        // no thumb where the page hides a bar
+        ...(rect.scrollbar !== undefined && { scrollbar: rect.scrollbar }),
         style: [
           field,
           // a line of one that does not wrap is set flush by core
@@ -2570,6 +2593,10 @@ function renderControl(
             ...(rect.textAlign && { textAlign: rect.textAlign }),
             ...(rect.direction && { direction: rect.direction }),
             ...(rect.noWrap && { textWrap: 'nowrap' as const }),
+            ...(rect.keepsWords && { overflowWrap: 'normal' as const }),
+            ...(rect.breakSpaces && {
+              whiteSpaceCollapse: 'break-spaces' as const,
+            }),
             // each line wider than what shows of it cut in a mark while
             // nobody is editing it, as an input's is
             ...(rect.textOverflow && { textOverflow: rect.textOverflow }),
@@ -2579,6 +2606,7 @@ function renderControl(
         ...selectionWatch,
         onFocus: () => ctx.focused(el, true),
         onBlur: () => ctx.focused(el, false),
+        onScroll: () => ctx.textScrolled(el),
       });
       break;
     case 'input': {
