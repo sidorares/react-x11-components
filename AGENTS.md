@@ -5712,7 +5712,8 @@ or a column has them.
 read from their texts, and the content they move goes the way a button's
 does** (`blockJustify`, `contentAlignment`, `centreButton`). A block that
 `justify-self` aligns is sized `fit-content` (`fitsContent`) and set in the
-slack `placeBlock` has, which an `auto` margin takes first. A container that
+slack `placeBlock` has, which an `auto` margin takes first, in a vertical
+flow's frame as on the page. A container that
 `align-content` aligns is a formatting context of its own
 (`establishesBFC`), and its content is moved down by `centreButton`, which
 is asked wherever a height is decided after a box's layout — so **anything
@@ -8377,6 +8378,13 @@ closes a way out a DOM binding opens by accident:
   its case wherever the facade carries one: `el.style` lowercased
   `--brand-Tabs-slider-width`, a property Primer's sheet never reads, and
   the pill came out as wide as its borders.
+- **What an observer that tracks visibility is told errs to no**
+  (`HtmlViewNode.unoccluded`, Intersection Observer 2, 3.2.9): a page asks it
+  to know a press on it was meant, so anything the walk cannot say — a box
+  painted from no list of layers, an outline over it — is covered. It is asked
+  of such an observer's targets alone, with its measure, so the frame that is
+  woken for a moved target is woken for a covered one. **Anything new that
+  draws a box other than as it is laid out joins its walk up.**
 - **An `IntersectionObserver` is measured by the host, and asked again
   after each paint.** Each frame hands the host every observer's root and
   targets in one op (`intersections`, `HtmlViewNode.intersectionsOf`),
@@ -8705,6 +8713,11 @@ closes a way out a DOM binding opens by accident:
   clears it before it asks a driver, which judges by desktop GL's rules.
   Anything new WebGL checks before a driver goes in `vetted`, and what a
   check reads of a call that went through is kept by `noted`.
+  What draws is in `DRAWS`, or a canvas it alone drew on shows what it had;
+  rows the realm makes itself go up between two `pixelStorei`s that say they
+  are packed (`UNPACKS`), since the page's say how its own views are; and an
+  operation whose parameters here are not the IDL's has its length in
+  `LENGTHS`.
 - **An asynchronous `XMLHttpRequest` tells what it tells in XHR's order,
   and a page's listener may end it between any two events** (`send`,
   `_receivedAll`, `_fail`). Each dispatch is followed by a check that the
@@ -10361,7 +10374,9 @@ a `DataCloneError`.
   never one by its URL alone: another document's navigation to the same URL is
   no use of it (WPT's `different-initiators`). And **anything new that makes a
   navigation for a page passes `navigationSource()`**, or the page's prefetches
-  never reach its network.
+  never reach its network. What a prefetch is held by is its document's origin
+  (`Prefetch.origin`), which `Clear-Site-Data` clears by: its URL's is
+  another's as often as not.
   Under a service worker that controls its URL a prefetch is Chromium's
   (WPT's tentative `prefetch/tentative/service-worker/`): one from another
   origin is not made, and one from the URL's own goes through the worker as a
@@ -11040,6 +11055,14 @@ connection meets that first.
   reads the address the document is at now; and a `CookieListItem` is a
   name and a value and nothing else of the cookie. A sandbox's is refused at
   the host as its `document.cookie` is.
+- **Where a window has been is noted only for a host that asks**
+  (`BounceTracking`, `HtmlScripts.bounceTracking`): the runner tells it each
+  top-level document as it comes in and as it goes, and the host each press or
+  key (`DomHost.onActivated`). Whether a navigation passed the window on is
+  read from whether the document it left was used, never from
+  `HtmlNavigationSource.user`, which carries the activation a page arrived
+  with. So **anything new that brings a window a document goes through the
+  runner's constructor**, or a site in the middle of a redirect is not seen.
 - **Storage access is the host's to grant** (`DomHost._storageAccess`,
   Storage Access API 3.2): `hasStorageAccess()` and `requestStorageAccess()`
   ask it, and the realm only settles their promises. A top-level or
@@ -14951,7 +14974,10 @@ gesture behind it scrolls another origin's document to the text it chose.
 A window's making spends the activation, `noopener` or not, so the source
 says what the page had before it was spent. `Document-Policy:
 force-load-at-top` keeps the document at its top as it loads, its element
-fragment's scroll too (3.5.5): the op answers -1.
+fragment's scroll too (3.5.5): the op answers -1. A navigation within the
+document is asked none of it (the op's `within`), but that a document of
+another origin asked for it, whose directive is dropped (`foreign`), and `fragmentShown` is told
+before the scroll, since the search goes by the directive it brings.
 
 **A highlight registry is its window's, and the host is told once a
 task.** The page's `CSS.highlights` and each frame window's (`CSS` is in
@@ -15839,10 +15865,9 @@ and Gecko have it, though `:modal`'s and a dialog's placement go by
 `isModal` alone. **`window.find()` searches the text the document draws**
 (`HtmlViewNode.findText`, the `findText` op): from the end of the
 selection — its start, going back — case aside unless asked, passing over
-what is inert, and selects what it finds. The window's own document alone
-yet: a frame's window has no `find`, and a press on a button collapses the
-page's selection where Blink leaves it, so a find after one starts past
-everything.
+what is inert, and selects what it finds, a frame's window in its own
+document (`findIn`). A press on a button collapses the page's selection where
+Blink leaves it, so a find after one starts past everything.
 
 **Nothing inert is under the pointer, or takes a script's focus** (HTML 6.3;
 `isInert`, `inertTest`, the hit test's `take`, the host's `focus` op). An

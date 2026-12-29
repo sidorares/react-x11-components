@@ -16549,6 +16549,7 @@ export function installDom(
     'ariaFlowToElements',
     'ariaLabelledByElements',
     'ariaOwnsElements',
+    'ariaActionsElements',
   ];
   for (const name of ARIA_ELEMENT_LISTS) {
     const attr = `aria-${name.slice(4, -8).toLowerCase()}`;
@@ -23297,6 +23298,7 @@ export function installDom(
       // its document's selection (`selectionOf`), not the page's: a range
       // in the frame's document is none of the page's to hold
       getSelection: () => selectionOf(current),
+      find: (...args: Any[]) => findIn(current, ...args),
       // an `error` event at this window, whosever `reportError` it is
       // (HTML 8.1.4.7: `this`'s relevant global object)
       reportError: (...args: Any[]) => {
@@ -39229,10 +39231,11 @@ export function installDom(
       return call('quirks', this._id) ? 'BackCompat' : 'CSS1Compat';
     }
     get visibilityState(): string {
-      return this._hidden ? 'hidden' : 'visible';
+      // one no window shows is hidden (HTML 6.2)
+      return this._hidden || !this.defaultView ? 'hidden' : 'visible';
     }
     get hidden(): boolean {
-      return this._hidden;
+      return this.visibilityState === 'hidden';
     }
     get timeline(): Any {
       if (!(this instanceof Document))
@@ -50854,7 +50857,9 @@ export function installDom(
         session?.arrived?.type ?? null,
       );
     };
-    const own = (): Any[] => [nav(), ...(frameResources.get(doc) ?? [])];
+    // the state it was made in, which it is in from its start
+    const shown = resourceTiming.internals.visibility(doc.visibilityState, 0);
+    const own = (): Any[] => [nav(), shown, ...(frameResources.get(doc) ?? [])];
     made = Object.create(G.performance, {
       clearResourceTimings: {
         value: () => void frameResources.delete(doc),
@@ -50891,6 +50896,7 @@ export function installDom(
       'navigation',
       'paint',
       'resource',
+      'visibility-state',
     ];
     _fn: Any;
     _types = new Set<string>();
@@ -50976,6 +50982,7 @@ export function installDom(
             : pageEntries()
                 .slice(0, 1)
                 .filter((entry: Any) => entry.loadEventEnd > 0)),
+          ...(type === 'visibility-state' ? visibilities() : []),
           ...entries,
           ...eventBuffer,
           ...lcpEntries,
@@ -54251,6 +54258,8 @@ export function installDom(
     'viewport',
     // Paint Timing 1's entries are a window's (`[Exposed=Window]`)
     'PerformancePaintTiming',
+    // and the page's visibility (HTML 6.2)
+    'VisibilityStateEntry',
     // Event Timing 1's (`[Exposed=Window]`)
     'PerformanceEventTiming',
     'EventCounts',
@@ -60340,8 +60349,11 @@ export function installDom(
      *  `previousThresholdIndex` and `previousIsIntersecting`). */
     _targets = new Map<
       Any,
-      { index: number; intersecting: boolean; id: number }
+      { index: number; intersecting: boolean; id: number; visible: boolean }
     >();
+    /** When it last looked, and whether it waits out its `delay`. */
+    _looked = -Infinity;
+    _waits = false;
     /** What it has yet to hand its callback. */
     _queued: Any[] = [];
     constructor(fn: Any, options: Any = {}) {
@@ -60422,7 +60434,12 @@ export function installDom(
     observe(target: Any): void {
       const id = observedId(target, 'observe');
       if (this._targets.has(target)) return;
-      this._targets.set(target, { index: -1, intersecting: false, id });
+      this._targets.set(target, {
+        index: -1,
+        intersecting: false,
+        visible: false,
+        id,
+      });
       intersecting.add(this);
       wantFrame();
     }
@@ -60449,7 +60466,31 @@ export function installDom(
      * the document's coordinates, or '' for no box in the root.
      */
     _measure(line: string, v: Any, time: number): void {
+      // looked at no more often than its `delay`, but for the first look
+      // at a target (Intersection Observer 2, 3.2.8)
+      const wait = this._looked + this._delay - time;
+      if (
+        this._delay &&
+        wait > 0 &&
+        [...this._targets.values()].every((t) => t.index >= 0)
+      ) {
+        if (this._waits) return;
+        this._waits = true;
+        setTimer(
+          () => {
+            this._waits = false;
+            wantFrame();
+          },
+          wait,
+          [],
+          false,
+        );
+        return;
+      }
+      this._looked = time;
       const parts = line.split(';');
+      // each target's, whether it is seen whole
+      const whole = this._trackVisibility ? (parts.pop() ?? '') : '';
       const rootLine = parts[0] ?? '';
       // the root intersection rectangle in the viewport's coordinates,
       // grown by the margin, for the viewport or a document as its root
@@ -60582,9 +60623,16 @@ export function installDom(
           if (!isIntersecting) index = 0;
           else if (index === 0) isIntersecting = false;
         }
-        if (index === was.index && isIntersecting === was.intersecting) {
+        // one none of which is cut either (Intersection Observer 2, 3.2.9)
+        const isVisible = isIntersecting && whole[i - 2] === '1';
+        if (
+          index === was.index &&
+          isIntersecting === was.intersecting &&
+          isVisible === was.visible
+        ) {
           continue;
         }
+        was.visible = isVisible;
         was.index = index;
         was.intersecting = isIntersecting;
         this._queued.push(
@@ -60594,9 +60642,7 @@ export function installDom(
             boundingClientRect: box,
             intersectionRect: shown,
             isIntersecting,
-            // nothing here tells what covers a target, so one in its root
-            // is taken for seen (Intersection Observer 2, 3.2.8)
-            isVisible: this._trackVisibility && isIntersecting,
+            isVisible,
             intersectionRatio: ratio,
             target,
           }),
@@ -60636,6 +60682,7 @@ export function installDom(
         // a document for the root: its own viewport, and only what is in
         // it (3.2.8), the realm's own document as much as a frame's
         o._root?.nodeType === 9 ? idOf(o._root) : 0,
+        o._trackVisibility ? 1 : 0,
       ]),
     );
     intersectionsAsked = true;
@@ -64698,6 +64745,27 @@ export function installDom(
     }
     return !!el;
   };
+  /**
+   * Scroll the text the first text directive of the document's fragment
+   * names into view, centred (URL Fragment Text Directives, 3.5.1, "scroll
+   * a range into view"): above 0 where it was found, and -1 where the
+   * document's policy keeps it at its top as it loads.
+   */
+  const scrollToText = (within = false): number => {
+    let asked = call('textFragment', false, within);
+    // what it names is hidden until found: revealed, its `beforematch`
+    // told, and the search asked again (HTML 6.1, the ancestor revealing
+    // algorithm, which a text directive's scroll runs)
+    if (typeof asked === 'string' && asked.startsWith('r')) {
+      revealAncestors(wrap(Number(asked.slice(1))));
+      asked = call('textFragment', true, within);
+    }
+    const found = typeof asked === 'string' ? 0 : Number(asked);
+    if (found > 0) {
+      wrap(found).scrollIntoView({ block: 'center', inline: 'nearest' });
+    }
+    return found;
+  };
   /** The focusing steps for what a fragment navigation scrolled to, with
    *  the viewport for the fallback (HTML 7.4.6.4, "scroll to the fragment",
    *  step 3.5): it takes the focus where it is a focusable area, with no
@@ -65011,6 +65079,10 @@ export function installDom(
       /** Where the host goes to another document itself, as it follows a
        *  link it was told to activate. */
       hostFollows?: boolean;
+      /** Asked for by a document of another origin, whose text directive is
+       *  dropped: scrolled to, the text would tell it what the page holds
+       *  (URL Fragment Text Directives, 3.5.4). */
+      foreign?: boolean;
       /** A form's submission: another document whatever its URL, with
        *  what a POST sends. */
       form?: { formData: Any };
@@ -65055,7 +65127,7 @@ export function installDom(
     if (fragment) {
       const at = url.indexOf(':~:', url.indexOf('#'));
       if (at >= 0) {
-        directed = url;
+        directed = options.foreign ? null : url;
         url = url.slice(0, at);
       }
     }
@@ -65113,13 +65185,19 @@ export function installDom(
             }),
           ),
         );
-        scrollToFragment(s.ctx.doc(), to, () => s.ctx.scrollTo(0, 0), true);
+        const own = s.ctx.doc() === document;
+        const text = own && to === url && directed;
+        // the text its directive names, over the element of its fragment
+        if (text) call('fragmentShown', text);
+        if (!text || scrollToText(true) <= 0) {
+          scrollToFragment(s.ctx.doc(), to, () => s.ctx.scrollTo(0, 0), true);
+        }
         // what the document draws as `:target` and `::target-text` is the
         // fragment it is at now, which only the host can tell its view: a
         // frame's document's as much as this realm's own, which a snap
         // container in it lines up as well
-        if (s.ctx.doc() === document) {
-          call('fragmentShown', to === url && directed ? directed : to);
+        if (own) {
+          if (!text) call('fragmentShown', to);
         } else {
           call(
             'viewFragmentShown',
@@ -70114,6 +70192,42 @@ export function installDom(
     }
     return held;
   };
+  /** A window's `find()` in its document: the next place the text it draws
+   *  holds the string, after the selection — before it, going back —
+   *  selected, and whether there was one. No dialog is shown, and the frames
+   *  in it are not searched. */
+  const findIn = (
+    doc: Any,
+    string?: Any,
+    caseSensitive?: Any,
+    backwards?: Any,
+    wrapAround?: Any,
+    wholeWord?: Any,
+  ): boolean => {
+    const query = string === undefined ? '' : str(string);
+    if (!query) return false;
+    const held = selectionOf(doc);
+    // the range as the selection has it now (`getRangeAt`), which a
+    // `setBaseAndExtent()` before this one leaves to be made
+    const range = held.rangeCount ? held.getRangeAt(0) : null;
+    const from = range
+      ? backwards
+        ? [range.startContainer._id, range.startOffset]
+        : [range.endContainer._id, range.endOffset]
+      : null;
+    const flags =
+      (caseSensitive ? 1 : 0) |
+      (backwards ? 2 : 0) |
+      (wrapAround ? 4 : 0) |
+      (wholeWord ? 8 : 0);
+    const said = str(
+      call('findText', query, JSON.stringify(from), flags, doc._id) ?? '',
+    );
+    if (!said) return false;
+    const [sc, so, ec, eo] = JSON.parse(said);
+    held.setBaseAndExtent(wrap(sc), so, wrap(ec), eo);
+    return true;
+  };
   /** Not a page's to make (WebIDL: an interface with no constructor). */
   const SelectionInterface = function Selection(): never {
     throw new TypeError('Illegal constructor');
@@ -71484,7 +71598,39 @@ export function installDom(
     if (key === 'y' && !e.shiftKey) return 'redo';
     return null;
   };
+  /**
+   * The selection kept clear of what is inert (HTML 6.3) before an edit that
+   * deletes it, as Chromium keeps it: an end of it in an inert element is
+   * moved to that element's edge, and with its anchor in one there is
+   * nothing to edit, which is the answer. What is inert between the two ends
+   * goes with the rest.
+   */
+  const inertHolds = (): boolean => {
+    const sel = editSelection;
+    const inertAround = (node: Any): Any => {
+      const el = node?.nodeType === 1 ? node : node?.parentElement;
+      let found = null;
+      for (let at = el; at; at = at.parentElement) {
+        if (at.hasAttribute('inert')) found = at;
+      }
+      return found;
+    };
+    if (!sel.anchorNode || sel.isCollapsed) return false;
+    if (inertAround(sel.anchorNode)) return true;
+    const at = inertAround(sel.focusNode);
+    if (!at) return false;
+    const parent = at.parentNode;
+    const index = Array.prototype.indexOf.call(parent.childNodes, at);
+    const after =
+      sel.anchorNode.compareDocumentPosition(at) &
+      Node.DOCUMENT_POSITION_PRECEDING;
+    sel.extend(parent, after ? index + 1 : index);
+    return false;
+  };
   const richCommand = (name: string, value: string): boolean => {
+    if (/^(?:delete|forwarddelete|insert)/i.test(name) && inertHolds()) {
+      return false;
+    }
     const E = EDITING();
     const range = editSelection._range;
     const host = range ? editingHostOf(range.startContainer) : null;
@@ -74689,6 +74835,28 @@ export function installDom(
     pageSession.session.arrived?.type ?? null;
   /** The entries the page's `performance` lists: its document's navigation
    *  entry first, then its marks and measures. */
+  /** The page's visibility states since it was made (HTML 6.2), the first
+   *  of them from its time origin: made as they are first asked for. */
+  let visibilityStates: Any[] | null = null;
+  const visibilities = (): Any[] =>
+    workerGlobal
+      ? []
+      : (visibilityStates ??= [
+          resourceTiming.internals.visibility(
+            windowHidden ? 'hidden' : 'visible',
+            0,
+          ),
+        ]);
+  const noteVisibility = (hidden: boolean): void => {
+    if (hidden === windowHidden) return;
+    const states = visibilities();
+    const entry = resourceTiming.internals.visibility(
+      hidden ? 'hidden' : 'visible',
+      now(),
+    );
+    states.push(entry);
+    queueEntry(entry);
+  };
   const pageEntries = (): Any[] => [
     // a window's: a worker is navigated to by nothing
     ...(workerGlobal
@@ -74696,7 +74864,11 @@ export function installDom(
       : [
           navigationTimingOf(document, String(call('location')), pageArrival()),
         ]),
-    ...byStartTime([...entries, ...resourceTiming.internals.buffer()]),
+    ...byStartTime([
+      ...visibilities(),
+      ...entries,
+      ...resourceTiming.internals.buffer(),
+    ]),
   ];
   for (const [name, value] of Object.entries(resourceTiming.interfaces)) {
     define(name, value);
@@ -75797,10 +75969,7 @@ export function installDom(
     value: 'Window',
     configurable: true,
   });
-  // HTML's legacy `find()` (Blink's and Gecko's): the next place the
-  // document's drawn text holds the string, after the selection — before
-  // it, going back — selected, and whether there was one. No dialog is
-  // shown, and frames are not searched
+  // HTML's legacy `find()` (Blink's and Gecko's)
   define(
     'find',
     function find(
@@ -75810,28 +75979,14 @@ export function installDom(
       wrapAround?: Any,
       wholeWord?: Any,
     ) {
-      const query = string === undefined ? '' : str(string);
-      if (!query) return false;
-      // the range as the selection has it now (`getRangeAt`), which a
-      // `setBaseAndExtent()` before this one leaves to be made
-      const range = selection.rangeCount ? selection.getRangeAt(0) : null;
-      const from = range
-        ? backwards
-          ? [range.startContainer._id, range.startOffset]
-          : [range.endContainer._id, range.endOffset]
-        : null;
-      const flags =
-        (caseSensitive ? 1 : 0) |
-        (backwards ? 2 : 0) |
-        (wrapAround ? 4 : 0) |
-        (wholeWord ? 8 : 0);
-      const said = str(
-        call('findText', query, JSON.stringify(from), flags) ?? '',
+      return findIn(
+        document,
+        string,
+        caseSensitive,
+        backwards,
+        wrapAround,
+        wholeWord,
       );
-      if (!said) return false;
-      const [sc, so, ec, eo] = JSON.parse(said);
-      selection.setBaseAndExtent(wrap(sc), so, wrap(ec), eo);
-      return true;
     },
   );
   define('getSelection', function getSelection() {
@@ -80809,19 +80964,9 @@ export function installDom(
       // put the page, which then moves it no more
       // -1 where the document's policy keeps it at its top as it loads,
       // which scrolls it to neither (Document Policy's `force-load-at-top`)
-      let asked = navigated ? call('textFragment') : 0;
-      // what it names is hidden until found: revealed, its `beforematch`
-      // told, and the search asked again (HTML 6.1, the ancestor revealing
-      // algorithm, which a text directive's scroll runs)
-      if (typeof asked === 'string' && asked.startsWith('r')) {
-        revealAncestors(wrap(Number(asked.slice(1))));
-        asked = call('textFragment', true);
-      }
-      const found = typeof asked === 'string' ? 0 : Number(asked);
-      const text = found > 0 ? wrap(found) : null;
-      if (text) text.scrollIntoView({ block: 'center', inline: 'nearest' });
-      else if (
-        found >= 0 &&
+      const found = navigated ? scrollToText() : 0;
+      if (
+        found === 0 &&
         at.includes('#') &&
         navigated &&
         !G.scrollX &&
@@ -80943,6 +81088,8 @@ export function installDom(
   entry('__visibility', () => {
     const [hidden] = input() ?? [];
     const now = !!hidden;
+    // a page not shown yet starts in the state it is in
+    if (document._pageShowing) noteVisibility(now);
     windowHidden = now;
     for (const [d] of documentTree(document, windowTarget)) {
       if (d._unloaded || d._hidden === now) continue;
@@ -81298,6 +81445,7 @@ export function installDom(
       userInitiated: false,
       sourceElement: null,
       hostFollows: true,
+      foreign: sameOrigin !== true,
     });
     return went === 'other' ? 'load' : 'done';
   });

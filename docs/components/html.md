@@ -92,7 +92,7 @@ handle.refresh();
 | `elementRect(element)`                                                                  | Where an element is, in logical pixels from the document's top left — the space a scrolling box's offset is in. A block's border box; an inline element's across its fragments, padding and border included, as `getBoundingClientRect` measures it, and as tall as its lines — and, where a block inside it broke it in pieces, across the lines of those blocks too, from where clearance moved a block down from, as a browser's is. An inline element with nothing in it is a rectangle of no width where it stands among what is on its lines, as tall as its font. A box fixed to the viewport, and what is in it, is where the scroll draws it. Null for an element with no box.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `indicatedPart()`                                                                       | Where `baseUrl`'s fragment points, laid out first, for the host to scroll there: `{ element, rect, block }` — the text its [text directives](#text-fragments) found, `element` null and `block` `'center'`, or the element it names, `block` `'start'` — with `rect` in `elementRect`'s coordinates. Null where it points at neither.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `offsetRect(element)`                                                                   | Where an element is as `offsetParent`, `offsetLeft`, `offsetTop`, `offsetWidth` and `offsetHeight` measure it, laid out first — `{ parent, x, y, width, height }`: its offset parent, which is the nearest positioned, transformed or contained element around it, or a `<td>`, a `<th>` or a `<table>` around one that is not positioned, or the `<body>`; and its border box from that one's padding edge, in logical pixels, where layout put it before a transform or a scroll moved it. As Chrome has them where it parts from CSSOM View's words: see [Offsets](#offsets). Null for an element with no box.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `accessibility(element)`                                                                | What an assistive technology is told of an element, laid out first — `{ role, name }`: its computed role, by the names WebDriver's Get Computed Role answers (`generic` for none, `image`, `none` for a presentational one), and its accessible name by accname 1.2 and HTML-AAM. What the document's focus stops and form widgets hand the platform's accessibility tree, and what WPT's `test_driver` reads: see [What an assistive technology is told](#what-an-assistive-technology-is-told). Null with no document.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `accessibility(element)`                                                                | What an assistive technology is told of an element, laid out first — `{ role, name, checked?, pressed? }`: its computed role, by the names WebDriver's Get Computed Role answers (`generic` for none, `image`, `none` for a presentational one), and its accessible name by accname 1.2 and HTML-AAM. What the document's focus stops and form widgets hand the platform's accessibility tree, and what WPT's `test_driver` reads: see [What an assistive technology is told](#what-an-assistive-technology-is-told). Null with no document.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `scrollState(element)`                                                                  | Where a scroll container is scrolled to, how far it can be and its scrollport, in CSS pixels — `{ x, y, width, height, clientWidth, clientHeight, clientTop, clientLeft }`, what `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight` and their kin answer — laid out first. Null for an element that is no scroll container.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `canvasChanged(element)`                                                                | A `<canvas>`'s picture (`canvasImage`) changed: repaint it where it is.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `setMediaState(el, state)`                                                              | Tell a `<video>`'s or an `<audio>`'s player what a script asked of it — `{ paused, muted, volume, playbackRate, currentTime }`, each only where it was set, `currentTime` a seek — as a page's `play()`, `pause()` and setters do. Kept for the element, so a player mounted later is told it too; an `<audio>` is asked for the first time it is told it plays. See [Video](#video) and [Audio](#audio).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
@@ -587,6 +587,11 @@ is the element the part before it names — `#sec:~:text=a` targets `#sec`,
 that asks whether links to text are taken. A host that follows a link to a
 fragment directive hands it back in `baseUrl` as it does any fragment, and
 the new one is sought afresh.
+A navigation within the document — `location.hash = ':~:text=a'`, a link's —
+scrolls to the text under none of the conditions above, and to the element of
+its fragment where the text is not found.
+A document of another origin that sends a frame to such a fragment gets the
+element alone, or it could tell what the frame's page says.
 
 ### Responsive images
 
@@ -1336,6 +1341,10 @@ type="importmap">`) names what a bare specifier, `react`, resolves to, by
   its way waiting for it where the rule's `expects_no_vary_search` says
   it will be.
   A response other than 2xx answers nothing.
+  Its tags are said to its document's own site alone, wherever a redirect
+  takes it, and a response of the document's origin whose `Clear-Site-Data`
+  names `"cache"` or `"prefetchCache"` lets every prefetch of that origin go.
+  The navigation it answers reads the prefetch's times as over when it began.
   An external rule set is its element's `error`, and an inline one is held
   to `script-src`;
 - a page's own requests — `fetch`, an asynchronous `XMLHttpRequest`, a frame's
@@ -2478,6 +2487,9 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   GLSL 4.10, which most of it is; uniform blocks, samplers and transform
   feedback are not forwarded, and a texture takes an `ImageData` or a canvas
   but not yet an `<img>`.
+  A canvas's or an image's rows are uploaded packed, whatever
+  `UNPACK_ALIGNMENT` says of a page's own views, and a `clearBufferfv()` into
+  the drawing buffer shows by itself, as a `clear()` does.
   **A context on an `OffscreenCanvas` draws too**, on the page's thread or in
   a worker, and shows in the `<canvas>` that gave it its control: with no
   element to read into, its frame is read out as the document paints and
@@ -5567,6 +5579,26 @@ claims. `cookieStore` (secure contexts) has `get`, `getAll`, `set` and
 `delete`; its `change` is never told, since nothing tells a realm of a
 cookie a response set.
 
+**`BounceTracking` lets go of what a site that only passes a tab on keeps**
+(Navigational-Tracking Mitigations), where a host hands one in:
+
+```tsx
+const bounces = new BounceTracking({ cookies });
+setInterval(() => bounces.run(), 3_600_000);
+<Html scripts={{ cookies, bounceTracking: bounces }} />;
+```
+
+A tracker blocked from its cookies in another site's page can still read them
+by sending the tab through itself on the way.
+So each window's way is noted, in memory and by registrable domain, and a site
+that a redirect or a script sent the tab on from within ten seconds, with
+nobody having pressed or typed there, is one it only passed through, unless
+the way began or ended there.
+`run()` clears the cookies of each an hour after, and answers which they were;
+one used in the last 45 days is left alone.
+`onClear` is told each, for whatever else a host keeps of it.
+With none handed in, nothing is noted of where a window has been.
+
 **Storage** (`scripts.storage`, `HtmlStorage`) is an origin's areas and a
 channel for the `storage` event. An origin keeps 5 MiB of keys and values,
 and `setItem` past it throws `QuotaExceededError`. A change that changed
@@ -7403,6 +7435,10 @@ focus stops and the form widgets hand core's accessibility tree the role and
 the `aria-label` it answers, and the handle's `accessibility(element)` is the
 same answer, so what a test reads is what a screen reader hears.
 
+- `checked` is there for a role that can be checked, `true`, `false` or
+  `mixed`: a box's or a radio button's own state, else `aria-checked`, and
+  `false` where a role that needs one is given none. `pressed` is a toggle
+  button's `aria-pressed`.
 - The role is the first token of `role` that is a role — case aside, ASCII
   white space between, an abstract role or a misspelling skipped — and a
   `region` or a `form` only where an author named it; else the element's,
@@ -9047,6 +9083,14 @@ parent's `justify-items` through `auto` (CSS Box Alignment 3, 6.1): any value
 but `normal`, `stretch` and `legacy` shrinks a block of `width: auto` to fit
 and sets it at the start, the centre or the end of the room its margins leave,
 an `auto` margin taking it over.
+In a vertical flow that is down the page, `left` and `right` its top and its
+bottom.
+One too wide stays at the start, but under an `unsafe` alignment.
+An absolutely positioned box with no insets on an axis is aligned about where
+the flow had it by its own `justify-self` and `align-self`, or its parent's
+`justify-items` (CSS Position 3, 4.4): along its containing block's line and
+about the place down it, and inside a line about the point it would have been
+at and down the height of that line.
 A block container's `align-content` other than `normal` makes it a formatting
 context of its own, its first and last children's margins held in, and sets
 what it holds down the height it has (5.1): `space-between` and `stretch` at
@@ -9055,8 +9099,8 @@ the start and `space-around` and `space-evenly` in the middle, and only an
 A `last baseline` is at the end, as in Firefox and Safari, where Chrome does
 not take one, and a block taller than the column it is in keeps its content at
 its start.
-Neither applies in a vertical writing mode yet, where the block fills its line
-and its content starts at the top as before.
+It does not apply in a vertical writing mode yet, where the content starts at
+the top as before.
 A block that makes a formatting context of its own — an `overflow` that
 scrolls (any but `visible` and `clip`), a table, `display: flow-root`, a list
 item written `flow-root list-item`, or an inline one written

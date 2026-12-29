@@ -12537,6 +12537,27 @@ test('a canvas has a WebGL context of either version, which keeps what a page se
   );
 });
 
+test("WebGL's interfaces are Web IDL's: each operation's length, named getters, attributes on the prototypes and WebGL 2's matrix types", async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'const gl = document.createElement("canvas").getContext("webgl2"); const r = [];' +
+      'const P = WebGL2RenderingContext.prototype;' +
+      'r.push(["clear", "drawArrays", "bufferData", "blitFramebuffer", "texImage3D", "vertexAttrib4f", "createBuffer", "viewport"].map((n) => P[n].length));' +
+      'r.push(Object.getOwnPropertyDescriptor(P, "canvas").get.name, Object.getOwnPropertyDescriptor(P, "unpackColorSpace").set.name);' +
+      'const f = gl.getShaderPrecisionFormat(gl.VERTEX_SHADER, gl.HIGH_FLOAT);' +
+      'r.push(f.rangeMin + " " + f.precision + " " + Object.keys(f).length + " " + ("rangeMax" in WebGLShaderPrecisionFormat.prototype));' +
+      'let thrown = ""; try { WebGLActiveInfo.prototype.size; } catch (e) { thrown = e.name; } r.push(thrown);' +
+      'const b = gl.createBuffer(); r.push(JSON.stringify(b.label)); b.label = 5; r.push(JSON.stringify(b.label));' +
+      'r.push(new WebGLContextEvent("x", { statusMessage: "lost" }).statusMessage);' +
+      'r.push(gl.FLOAT_MAT2x3.toString(16), WebGL2RenderingContext.FLOAT_MAT4x3.toString(16), "FLOAT_MAT2x3" in WebGLRenderingContext);' +
+      'document.getElementById("out").textContent = r.join("|");</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    '1,3,3,10,10,5,0,4|get canvas|set unpackColorSpace|127 23 0 true|TypeError|""|"5"|lost|8b65|8b6a|false',
+  );
+});
+
 test("a WebGL context reads back each vertex attribute as it was set, its array the bound vertex array's, and its drawing buffer's bits as it was asked to make it", async () => {
   // WPT's webgl/vertexAttrib-keeps-array-type and webgl2-drawing-buffer-bits
   const doc = await hosted(
@@ -29169,6 +29190,29 @@ test('a navigation to a text directive scrolls the text it names into view, cent
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     '150/300',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a fragment navigation within the document scrolls to the text it names, and to its element where the text is not there', async () => {
+  const doc = await hosted(
+    '<!DOCTYPE html><body style="margin: 0"><p>top</p><div style="height: 900px"></div>' +
+      '<p id="at">the words</p><div style="height: 900px"></div><p id="other">others</p>' +
+      '<div style="height: 900px"></div><p id="out"></p><script>' +
+      'addEventListener("load", function () { var out = [];' +
+      ' function at(hash) { scrollTo(0, 0); location.hash = hash;' +
+      '  var near = ["at", "other"].filter(function (id) {' +
+      '   var r = document.getElementById(id).getBoundingClientRect();' +
+      '   return r.top >= 0 && r.bottom <= innerHeight; });' +
+      '  out.push(near.join() || (scrollY ? "?" : "top")); }' +
+      ' at("other:~:text=the%20words"); at("other:~:text=nowhere"); at(":~:text=nowhere"); at(":~:text=others");' +
+      ' document.getElementById("out").textContent = out.join(" "); });' +
+      '</script></body>',
+    { url: PAGE, pane: 300 },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'at other top other',
     doc.logs.join('\n'),
   );
 });

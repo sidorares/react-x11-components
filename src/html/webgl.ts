@@ -495,27 +495,32 @@ class GpuContext implements HtmlGLContext {
           number,
         ];
         const into = new Uint8Array(bytes);
-        // a page reading the default framebuffer reads what it resolves
-        // into, then has its own bindings back
-        const fromDefault =
-          this._resolve !== 0 && this._readBound === this._fbo;
-        if (fromDefault) {
-          this._call('bindFramebuffer', GL.READ_FRAMEBUFFER, this._resolved());
-        }
-        this._call(name, x, y, w, h, format, type, into);
-        if (fromDefault) {
-          this._call('bindFramebuffer', GL.READ_FRAMEBUFFER, this._readBound);
-          this._call('bindFramebuffer', GL.DRAW_FRAMEBUFFER, this._drawBound);
-        }
+        this._reading(() => this._call(name, x, y, w, h, format, type, into));
         return Buffer.from(
           into.buffer,
           into.byteOffset,
           into.byteLength,
         ).toString('base64');
       }
+      case 'copyTexImage2D':
+      case 'copyTexSubImage2D':
+      case 'copyTexSubImage3D':
+        return this._reading(() => this._call(name, ...a));
       default:
         return this._call(name, ...a);
     }
+  }
+
+  /** `read`, a read of the framebuffer bound to be read: of the default one
+   *  it reads what that resolves into, since GL refuses a read of a
+   *  multisampled one, and the page has its own bindings back after. */
+  private _reading(read: () => unknown): unknown {
+    if (!this._resolve || this._readBound !== this._fbo) return read();
+    this._call('bindFramebuffer', GL.READ_FRAMEBUFFER, this._resolved());
+    const out = read();
+    this._call('bindFramebuffer', GL.READ_FRAMEBUFFER, this._readBound);
+    this._call('bindFramebuffer', GL.DRAW_FRAMEBUFFER, this._drawBound);
+    return out;
   }
 
   /** The framebuffer a read of the drawing buffer is made from: the
