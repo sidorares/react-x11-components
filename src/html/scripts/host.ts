@@ -5492,6 +5492,7 @@ const WORKER_FEATURES = [
   'compute-pressure',
   'serial',
   'hid',
+  'usb',
   'idle-detection',
   'cross-origin-isolated',
 ];

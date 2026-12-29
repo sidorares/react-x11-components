@@ -23,6 +23,11 @@
 //   service worker, behind the `hid` policy feature, with no devices:
 //   `getDevices()` answers none, and `requestDevice()`, once its filters and
 //   the user's activation are checked, a chooser closed with none picked.
+// - **WebUSB** (WICG): `navigator.usb`, in a window and a dedicated worker,
+//   behind the `usb` policy feature, with no devices: `getDevices()` answers
+//   none, and `requestDevice()`, once its filters and the user's activation
+//   are checked, finds none to pick. What a transfer comes to can be made by
+//   a page, which is all of a device's there is without one.
 // - **Region Capture** (W3C): `CropTarget.fromElement()`, an opaque token
 //   that only a captured tab's track would crop to.
 // - **Capture Handle** (W3C): `navigator.mediaDevices.setCaptureHandleConfig()`,
@@ -1237,6 +1242,188 @@ export function installPeripheralApis(
   idlAttributes(HIDInputReportEvent);
   expose(HIDInputReportEvent, HID_SECURE);
 
+  // --- WebUSB ---------------------------------------------------------------
+
+  let usbNav: Any = null;
+  const usbAllowed = (nav: Any): void => {
+    const doc = docOf(nav);
+    if (doc && !active(doc)) {
+      throw new DOMException(
+        'The document is not fully active.',
+        'InvalidStateError',
+      );
+    }
+    // a page that is itself of no origin has nobody's devices, where a
+    // sandboxed frame has its page's to go by
+    const opaque =
+      doc &&
+      call('navigatorApi', 'topLevel', docId(doc)) === true &&
+      call('originOfDocument', docId(doc)) === 'null';
+    if (opaque || !allowed('usb', doc)) {
+      throw new DOMException(
+        opaque
+          ? 'Access to the WebUSB API is denied from contexts where the top-level document has an opaque origin.'
+          : 'Access to the feature "usb" is disallowed by permissions policy.',
+        'SecurityError',
+      );
+    }
+  };
+  /** `navigator.usb` (WebUSB, 4): no device is ever found. */
+  class USB extends EventTarget {
+    constructor() {
+      illegal();
+      super();
+      slots.set(this, { kind: 'usb', nav: usbNav });
+    }
+    getDevices(): Any {
+      return rejecting(() => {
+        usbAllowed(slot(this, 'usb').nav);
+        return P.resolve([]);
+      });
+    }
+    requestDevice(options: Any): Any {
+      return rejecting(() => {
+        const s = slot(this, 'usb');
+        const o = dictionary(options, 'USBDeviceRequestOptions');
+        const read = (list: Any): Any[] =>
+          sequenceOf(list, (f) => dictionary(f, 'USBDeviceFilter'));
+        const excluded = read(o.exclusionFilters ?? []);
+        if (o.filters === undefined) {
+          throw new TypeError(
+            "Failed to execute 'requestDevice' on 'USB': required member filters is undefined.",
+          );
+        }
+        const filters = [...read(o.filters), ...excluded];
+        usbAllowed(s.nav);
+        if (!D.hasTransientActivation()) {
+          throw new DOMException(
+            "Failed to execute 'requestDevice' on 'USB': Must be handling a user gesture to show a permission request.",
+            'SecurityError',
+          );
+        }
+        for (const f of filters) {
+          for (const [name, needs] of [
+            ['productId', 'vendorId'],
+            ['subclassCode', 'classCode'],
+            ['protocolCode', 'subclassCode'],
+          ]) {
+            if (f[name] !== undefined && f[needs] === undefined) {
+              throw new TypeError(
+                `A filter containing a ${name} must also contain a ${needs}.`,
+              );
+            }
+          }
+        }
+        return P.reject(
+          new DOMException(
+            "Failed to execute 'requestDevice' on 'USB': No device selected.",
+            'NotFoundError',
+          ),
+        );
+      });
+    }
+  }
+  handlerProperty(USB.prototype, 'connect');
+  handlerProperty(USB.prototype, 'disconnect');
+  expose(USB, ANY_SECURE);
+
+  /** An interface whose attributes are its slot's, by the constructor `read`
+   *  makes the slot with. */
+  const valueInterface = (
+    name: string,
+    attributes: string[],
+    required: number,
+    read: (...args: Any[]) => Any,
+  ): Any => {
+    const Kind: Any = {
+      [name]: class {
+        constructor(...args: Any[]) {
+          if (args.length < required) {
+            throw new TypeError(
+              `Failed to construct '${name}': ${required} argument${required > 1 ? 's' : ''} required, but only ${args.length} present.`,
+            );
+          }
+          slots.set(this, { ...read(...args), kind: name });
+        }
+      },
+    }[name];
+    Object.defineProperty(Kind, 'length', { value: required });
+    for (const key of attributes) {
+      const own = {
+        get [key](): Any {
+          return slot(this, name)[key];
+        },
+      };
+      Object.defineProperty(
+        Kind.prototype,
+        key,
+        Object.getOwnPropertyDescriptor(own, key)!,
+      );
+    }
+    idlAttributes(Kind);
+    expose(Kind, ANY_SECURE);
+    return Kind;
+  };
+  const usbStatus = (value: Any): string => {
+    const status = `${value}`;
+    if (!['ok', 'stall', 'babble'].includes(status)) {
+      throw new TypeError(
+        `The provided value '${status}' is not a valid enum value of type USBTransferStatus.`,
+      );
+    }
+    return status;
+  };
+  const viewOrNull = (value: Any): Any => {
+    if (value === undefined || value === null) return null;
+    if (Object.prototype.toString.call(value) !== '[object DataView]') {
+      throw new TypeError("The provided value is not of type 'DataView'.");
+    }
+    return value;
+  };
+  const received = (status: Any, data: Any): Any => ({
+    status: usbStatus(status),
+    data: viewOrNull(data),
+  });
+  const sent = (status: Any, bytes: Any): Any => ({
+    status: usbStatus(status),
+    bytesWritten: Number(bytes) >>> 0,
+  });
+  const packetsOf = (value: Any, Packet: Any): Any =>
+    freeze(
+      sequenceOf(value, (p) => {
+        if (p instanceof Packet) return p;
+        throw new TypeError(
+          `The provided value is not of type '${Packet.name}'.`,
+        );
+      }),
+    );
+  valueInterface('USBInTransferResult', ['data', 'status'], 1, received);
+  valueInterface('USBOutTransferResult', ['bytesWritten', 'status'], 1, sent);
+  const InPacket = valueInterface(
+    'USBIsochronousInTransferPacket',
+    ['data', 'status'],
+    1,
+    received,
+  );
+  const OutPacket = valueInterface(
+    'USBIsochronousOutTransferPacket',
+    ['bytesWritten', 'status'],
+    1,
+    sent,
+  );
+  valueInterface(
+    'USBIsochronousInTransferResult',
+    ['data', 'packets'],
+    1,
+    (packets, data) => ({
+      packets: packetsOf(packets, InPacket),
+      data: viewOrNull(data),
+    }),
+  );
+  valueInterface('USBIsochronousOutTransferResult', ['packets'], 1, (p) => ({
+    packets: packetsOf(p, OutPacket),
+  }));
+
   // --- the navigator's members -----------------------------------------------
 
   type Member = { e: Exposure; get?: (nav: Any) => Any; value?: Any };
@@ -1270,6 +1457,18 @@ export function installPeripheralApis(
           }
         }),
     },
+    usb: {
+      e: ANY_SECURE,
+      get: (nav) =>
+        once(nav, 'usb', () => {
+          usbNav = nav;
+          try {
+            return make(USB);
+          } finally {
+            usbNav = null;
+          }
+        }),
+    },
     ink: { e: WINDOW, get: (nav) => once(nav, 'ink', () => make(Ink)) },
   };
   Object.defineProperty(requestMIDIAccess, 'length', { value: 0 });
@@ -1296,6 +1495,7 @@ export function installPeripheralApis(
       if (worker) {
         delete (Serial.prototype as Any).requestPort;
         delete (HID.prototype as Any).requestDevice;
+        delete (USB.prototype as Any).requestDevice;
       }
       const parent = worker ? Object.getPrototypeOf(target) : null;
       for (const name of memberNames) {
