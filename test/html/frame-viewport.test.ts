@@ -358,3 +358,19 @@ test('a right-to-left document in a frame is scrolled from its right, and stays 
   );
   assert.equal(await page.until('at'), '0 -60 -60 0 -60 -60');
 });
+
+test("a frame's document scrolls as far as its content reaches, as the page reads it", async () => {
+  // `scrollWidth` and `scrollHeight` of a document the page's realm runs
+  // were its root's box, so a page that sizes its frame to them, or scrolls
+  // it to its end, had the frame's own width
+  const page = await scriptedPage(
+    '<iframe id="f" style="border:0;width:100px;height:50px" srcdoc="' +
+      "<!doctype html><style>body{margin:0}</style><div style='width:400px;" +
+      'height:300px\'></div>"></iframe>' +
+      '<script>onload = function () {' +
+      '  var s = document.getElementById("f").contentDocument.scrollingElement;' +
+      '  console.log("reach " + s.scrollWidth + " " + s.scrollHeight);' +
+      '};</script>',
+  );
+  assert.equal(await page.until('reach'), '400 300');
+});

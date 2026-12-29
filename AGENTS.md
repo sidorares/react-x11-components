@@ -3142,6 +3142,9 @@ that reaches its top through its bottom. A multicol container trims a
 spanner's margin at either edge (`layoutRows`). **Anything new that collapses
 margins at a container's content edge honours it there**, or a trimmed margin
 comes back by another route. Flex and grid containers do not trim yet.
+The flow drops the margins that hang at an edge and says nothing of whose they
+were, so what a page reads of one is worked out from the boxes
+(`marginTrimmed`), up through each box nothing parts it from the edge of.
 
 **A fieldset's `borderTop` is the room its legend takes** (`placeLegend`,
 `layout/fieldset.ts`, HTML 15.3.13): its own block-start border, or the
