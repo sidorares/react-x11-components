@@ -279,6 +279,15 @@ export type {
   HtmlPressureState,
   HtmlGeolocation,
   HtmlGeolocationCoordinates,
+  HtmlAbortSignal,
+  HtmlIdle,
+  HtmlIdleState,
+  HtmlLocalFont,
+  HtmlContacts,
+  HtmlContact,
+  HtmlContactAddress,
+  HtmlContactProperty,
+  HtmlScreen,
 } from './devices.js';
 // a software authenticator a host attaches through `devices.authenticators`
 export { VirtualAuthenticator } from './webauthn.js';

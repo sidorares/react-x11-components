@@ -41,6 +41,7 @@ import type { installMse } from './mse.js';
 import type { installEme } from './eme.js';
 import type { installMediaCapabilities } from './media-capabilities.js';
 import type { installNavigatorApis } from './navigator-apis.js';
+import type { installMachineApis } from './machine-apis.js';
 import type { installPeripheralApis } from './peripheral-apis.js';
 import type { installSensors } from './sensors.js';
 import type { installPressure } from './pressure.js';
@@ -143,6 +144,7 @@ export function installDom(
   mediaCapabilitiesApi: typeof installMediaCapabilities,
   navigatorApisApi: typeof installNavigatorApis,
   peripheralApisApi: typeof installPeripheralApis,
+  machineApisApi: typeof installMachineApis,
   sensorsApi: typeof installSensors,
   pressureApi: typeof installPressure,
   mediaRecorderApi: typeof installMediaRecorder,
@@ -21929,6 +21931,11 @@ export function installDom(
     // its script's too (HTML 10.2.6.3 and 10.2.6.4)
     'Worker',
     'SharedWorker',
+    // asked in its own document, and refused once that is not fully active
+    // (`machine-apis.ts`)
+    'IdleDetector',
+    'queryLocalFonts',
+    'getScreenDetails',
   ]);
   /** The document a frame window's own constructor is making something
    *  for: what its `WebSocket` and its `EventSource` make resolves its URL
@@ -21956,6 +21963,7 @@ export function installDom(
     'AbortSignal',
     'Worker',
     'SharedWorker',
+    'IdleDetector',
     'CSSStyleSheet',
     // a node its constructor makes is of its window's document
     'Text',
@@ -21968,6 +21976,7 @@ export function installDom(
   const BASED_STATICS: Record<string, string[]> = {
     Response: ['redirect'],
     AbortSignal: ['timeout'],
+    IdleDetector: ['requestPermission'],
   };
   let basedConstructors: [string, Any][] = [];
   /** `Ctor` as a frame window's own: the realm's, made with `docOf()` as the
@@ -23065,6 +23074,18 @@ export function installDom(
       }
     };
     defineBased();
+    if (call('secureContext') === true) {
+      const own = MACHINE.windowOperations(() => current);
+      for (const name of Object.keys(own)) {
+        markNative(own[name] as Any);
+        Object.defineProperty(win, name, {
+          value: own[name],
+          writable: true,
+          configurable: true,
+          enumerable: true,
+        });
+      }
+    }
     // a window's own global registry (HTML 4.13.4), for the elements its
     // document makes: a frame defines its names apart from the page, and
     // they upgrade, and are made, in the document it shows. One a document,
@@ -54114,6 +54135,7 @@ export function installDom(
     'Touch',
     'TouchList',
     'TouchEvent',
+    'InputDeviceCapabilities',
     'BeforeUnloadEvent',
     'PopStateEvent',
     'HashChangeEvent',
@@ -54268,6 +54290,8 @@ export function installDom(
     'scrollX',
     'scrollY',
     'screen',
+    'queryLocalFonts',
+    'getScreenDetails',
     'screenLeft',
     'screenTop',
     'screenX',
@@ -73234,6 +73258,7 @@ export function installDom(
     ...SVG.interfaces,
     Event,
     UIEvent,
+    InputDeviceCapabilities: UI_EVENTS.InputDeviceCapabilities,
     FocusEvent,
     TransitionEvent,
     AnimationEvent,
@@ -76194,6 +76219,10 @@ export function installDom(
     task: (fn: () => void) => {
       setTimer(fn, 0, [], false);
     },
+    hidden: () => !workerGlobal && !!document._hidden,
+    onVisible: (fn: () => void) => {
+      document.addEventListener('visibilitychange', fn);
+    },
     hasTransientActivation: () => hasTransientActivation(),
     consumeActivation: () => consumeActivation(),
     permission: (name: string) => permissionState(name),
@@ -76307,12 +76336,103 @@ export function installDom(
       proto === Object.prototype ? navigator : proto,
       workerGlobal,
       secure,
+      service,
     );
     for (const name of PERIPHERALS.names) delete G[name];
     const made = PERIPHERALS.interfaces(workerGlobal, secure, service);
     for (const name of Object.keys(made)) define(name, made[name]);
   };
   placePeripheralApis();
+
+  // --- what a page may ask of the machine and its user ----------------------------
+  //
+  // `machine-apis.ts`: idleness, fonts, an eyedropper, contacts, a managed
+  // configuration, a badge and the screens, each the host's (the `machine`
+  // op and `__machine` entry).
+  const MACHINE = machineApisApi({
+    call: call as Any,
+    entry: (name: string, fn: () => Any) => {
+      navigatorEntries.push([name, fn]);
+    },
+    input: () => input(),
+    EventTarget,
+    Event,
+    DOMException,
+    Blob,
+    Screen: G.Screen,
+    screen: screenObject,
+    devicePixelRatio: () => Number(G.devicePixelRatio) || 1,
+    idlAttributes,
+    handlerProperty,
+    fire: (target: Any, event: Any) => {
+      dispatch(target, asTrusted(event));
+    },
+    task: (fn: () => void) => {
+      setTimer(fn, 0, [], false);
+    },
+    hasTransientActivation: () => hasTransientActivation(),
+    permission: (name: string) => permissionState(name),
+    askPermission: (name: string, answer: (state: string) => void) => {
+      NOTE.ask(name, answer);
+    },
+    docOf: (nav: Any) => {
+      const of = NAVIGATOR_DOCS.get(nav);
+      return of ? (of() ?? null) : undefined;
+    },
+    owner: () => constructingIn ?? document,
+    active: (doc: Any) =>
+      !!doc &&
+      !doc._unloaded &&
+      (doc === document ? call('fullyActive') !== false : activeToTheTop(doc)),
+    allowed: (feature: string, doc: Any) =>
+      call(
+        'featureAllowed',
+        feature,
+        !doc || doc === document ? undefined : idOf(doc),
+      ) === true,
+    topLevel: (doc: Any) =>
+      call(
+        'navigatorApi',
+        'topLevel',
+        !doc || doc === document ? undefined : idOf(doc),
+      ) === true,
+    isSignal: (value: Any) => isSignal(value),
+    aborted: (signal: Any) => signal._aborted === true,
+    reason: (signal: Any) => signal._reason,
+    onAbort: (signal: Any, fn: () => void) => {
+      let live = true;
+      signal._algorithms.push(() => {
+        if (live) fn();
+      });
+      return () => {
+        live = false;
+      };
+    },
+    bytesOfBase64,
+  });
+  /** `machine-apis.ts`'s members of the navigator, the window and `screen`,
+   *  and its interfaces, a secure context's alone. */
+  const placeMachineApis = (dedicated = false): void => {
+    const secure = call('secureContext') === true;
+    const proto = Object.getPrototypeOf(navigator);
+    MACHINE.place(
+      proto === Object.prototype ? navigator : proto,
+      workerGlobal,
+      secure,
+    );
+    for (const name of MACHINE.names) delete G[name];
+    const made = MACHINE.interfaces(workerGlobal, secure, dedicated);
+    for (const name of Object.keys(made)) define(name, made[name]);
+    if (workerGlobal || !secure) return;
+    const own = MACHINE.windowOperations(() => document);
+    for (const name of Object.keys(own)) define(name, own[name]);
+    Object.defineProperty(screenObject, 'isExtended', {
+      get: () => MACHINE.isExtended(),
+      enumerable: true,
+      configurable: true,
+    });
+  };
+  placeMachineApis();
 
   // --- a device's motion and environment sensors ---------------------------------
   //
@@ -79693,6 +79813,7 @@ export function installDom(
       placeMediaCapabilities();
       placeNavigatorApis();
       placePeripheralApis(service);
+      placeMachineApis(!shared && !service);
       // a dedicated worker's alone of the workers' (Generic Sensor,
       // `[Exposed=(DedicatedWorker, Window)]`)
       if (service || shared) {

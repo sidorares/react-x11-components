@@ -10248,6 +10248,21 @@ a `DataCloneError`.
   `JSON.stringify` of an object, since a page's relying party compares its
   bytes.
 
+- **What a page asks of the machine or its user is the host's to answer, and
+  the host's half checks again** (`machine-apis.ts` in the realm,
+  `machine.ts` on the host, over `HtmlDevices`). The realm makes the
+  specification's checks for the error a page should see, and
+  `PageMachine` asks the permission, the policy and the gesture again
+  before a seam hears anything, since a page can talk its realm round. **A
+  new one adds a seam whose absence is a browser's refusal, never a value
+  made up**, and one whose mere presence makes a page draw a button for it,
+  as `EyeDropper` and `navigator.contacts` do, is there only with its seam.
+  An interface a frame's window makes for its own document is in
+  `BASED_PER_WINDOW`, and a window's operation is made for each window
+  (`windowOperations`), or one held from a frame that is gone is asked in
+  the page. WPT's mocks of these are the runner's (`fake-devices.ts`), and
+  tell it what a test set by a line on the console, which is heard before
+  the page's next statement.
 - **A payment request reaches no payment handler** (`scripts/payment.ts`):
   what it is made of is checked, and then no method is supported.
   `show()` decides that a task after it returns, once any update it was

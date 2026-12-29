@@ -1619,7 +1619,7 @@ since this component navigates nowhere by itself:
 | `clipboard`      | none: reaches none        | The clipboard a page's `copy`, `cut`, `paste` and `navigator.clipboard` reach (`HtmlClipboard`). `useHtmlClipboard()` is the machine's. See below.                                  |
 | `notifications`  | none: reaches none        | What a page's `Notification`s reach (`HtmlNotifications`). `useHtmlNotifications()` is the desktop's. See below.                                                                    |
 | `wakeLock`       | none: refused             | What keeps the screen on while a page holds a `navigator.wakeLock` sentinel (`HtmlWakeLock`). `useHtmlWakeLock()` is core's `keepAwake`. See below.                                 |
-| `devices`        | none: a machine with none | What a page's small navigator interfaces ask of the machine (`HtmlDevices`): a screen's posture, the battery, the keyboard's layout, a share target.                                |
+| `devices`        | none: a machine with none | What a page asks of the machine and its user (`HtmlDevices`): a screen's posture, the battery, the keyboard's layout, a share target, idleness, fonts, contacts, screens.           |
 | `permissions`    | none: nothing is granted  | What a page has been allowed (`HtmlPermissions`): what `navigator.permissions` and `Notification.permission` answer, and what guards a read of the clipboard. See below.            |
 | `visibility`     | none: always shown        | Whether the page's window is hidden (`HtmlVisibility`): what `document.visibilityState` answers, and a view transition under way is skipped as it is hidden.                        |
 | `webgl`          | none: draws nothing       | What a page's WebGL contexts draw through (`HtmlWebGL`). `await gpuWebGL()` is one, on the GPU through x11-dri. See below.                                                          |
@@ -6087,6 +6087,33 @@ Values are to 0.1, degrees for orientation and rotation; nothing is told to a hi
 `requestPermission()` on each event answers what the permissions say, and asks the host where one is yet to be decided and the user's gesture is behind it.
 Only the page's own window hears them yet, and not a frame's window in the page's realm.
 
+### What a page asks of the machine and its user
+
+```tsx
+const devices: HtmlDevices = {
+  idle: { watch: (threshold, listener) => watchIdle(threshold, listener) },
+  fonts: () => installedFonts(),
+  screens: () => [{ left: 0, top: 0, width: 1512, height: 982, primary: true }],
+};
+<Html source={source} scripts={{ devices, permissions }} />;
+```
+
+Each of these is a secure context's, and a seam of `scripts.devices`, and with none each answers as a browser whose user said no or whose machine has none (`machine-apis.ts`).
+Nothing is made up, and what tells a page of the machine or its user is asked for behind the permission, the policy and the gesture a browser asks for, which the host's side checks again.
+
+- **Idle Detection**: `IdleDetector`, in a window and a dedicated worker, is told what `devices.idle` says once the `idle-detection` permission is granted. With no seam a detector that may start fails with `NotSupportedError`, and a permission taken back tells it no more.
+- **Local Font Access**: `queryLocalFonts()` answers `devices.fonts()` sorted by PostScript name, behind `local-fonts`, and a font's file is read as its `blob()` is asked for. A user who says no is `NotAllowedError`, as the specification and Chrome have it, where one WPT test still expects an empty list.
+- **EyeDropper API**: `devices.eyeDropper(signal)` picks a colour, after a press. With no seam there is no `EyeDropper`, so that a page draws no button for what would come to nothing.
+- **Contact Picker API**: `navigator.contacts` is there only with `devices.contacts`, as no desktop's browser has one. `select()` is the top-level document's, after a press, and a page is told only the properties it asked for.
+- **Managed Configuration**: `navigator.managed.getManagedConfiguration()` answers `devices.managed(keys, origin)`, and `NotAllowedError` where nothing manages the origin.
+- **Badging API**: `navigator.setAppBadge()` and `clearAppBadge()`, in a window and any worker, tell `devices.badge` a count, `'flag'` or null, with the origin. They resolve whether or not anything shows one, and a frame of another origin than its page's is refused.
+- **Window Management**: `getScreenDetails()`, behind `window-management`, answers `devices.screens()`, or the one screen the page's `screen` measures. `screen.isExtended` says whether there are more than one without a permission. `requestFullscreen({ screen })` stays on the screen the window is on.
+- **Input Device Capabilities**: an event of the user's says what made it in `sourceCapabilities`, so a page tells a mouse's event a tap made by its `firesTouchEvents`. A focus event says null.
+- **WebOTP**: `OTPCredential` is there, and a `credentials.get({ otp })` waits until its signal aborts it, since no message reaches a page here.
+
+`devices.watch` tells a page that the `'screens'` or the `'managed'` configuration moved, as it does of the posture and the battery.
+A hidden page is told of no battery event until it is shown.
+
 ### Compute pressure
 
 `PressureObserver` and `PressureRecord` (Compute Pressure), in a window and in dedicated and shared workers of a secure context, are told what `devices.pressure` says of a source's state (`HtmlPressure`): whether it is supported, and its states with the time each was taken.
@@ -6197,6 +6224,7 @@ none, after the checks its specification makes first (`peripheral-apis.ts`).
 - **Presentation API**: a request's availability is `false`, and `start()` and `reconnect()` find no display (`NotFoundError`), after its URLs, mixed content, the user's gesture and the `allow-presentation` sandbox flag.
 - **Web MIDI**: `requestMIDIAccess()` is the `midi` permission's and policy feature's, and resolves with maps of no ports.
 - **Web Serial**: `navigator.serial`, in a window and a dedicated worker of a secure context, is the `serial` policy feature's, which a dedicated worker takes from its owner's document. `getPorts()` answers no ports, and `requestPort()`, once its filters and the user's activation are checked, finds none to pick (`NotFoundError`).
+- **WebHID**: `navigator.hid`, in a window, a dedicated worker and a service worker of a secure context, is the `hid` policy feature's. `getDevices()` answers none, and `requestDevice()`, once its filters and the user's activation are checked, answers none picked, as a chooser that was closed does.
 - **Ink API** (tentative): a presenter checks the event and the style it is handed and draws no trail, which is a compositor's to draw ahead of the pointer.
 - **Region Capture**: `CropTarget.fromElement()` makes a token for each element, which only a captured tab's track would crop to.
 - **Capture Handle**: `setCaptureHandleConfig()` checks and keeps a configuration for a capturer nothing here is. It does not yet tell a frame's `mediaDevices` from the page's, so it throws for neither.
