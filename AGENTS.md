@@ -8708,6 +8708,13 @@ closes a way out a DOM binding opens by accident:
   `_readTight`. **A draw past the end of a buffer is not bounded yet**, and on
   macOS it reads other buffers, another context's of the process among them
   (`docs/upstream-waits.md`).
+  **And no memory a page
+  never wrote reaches it**: a buffer of a size alone is given zeros, and a
+  texture or a renderbuffer made with nothing in it is cleared as it is made
+  (`gl-zeros.ts`), on the GPU where a framebuffer draws to its format and by an
+  upload where none does. So **anything new that makes storage goes through
+  `_stored`**, and a format `texStorage` is to make is in `gl-zeros.ts`'s
+  tables, or it is refused.
   **A call with
   WebGL 2's `srcOffset` and `srcLength` crosses as the range they name**
   (`windowed` in `scripts/webgl.ts`), the host taking WebGL 1's form:

@@ -228,7 +228,7 @@ test('every texture and renderbuffer made with nothing in it is cleared', () => 
 test('one no framebuffer draws to is given zeros a piece at a time, whatever the page’s layout', () => {
   for (const [target, call, images] of [
     [T2D, ['texStorage2D', T2D, 2, 0x8c3d, 700, 500], 2],
-    [T3D, ['texStorage3D', T3D, 1, 0x8c3d, 300, 400, 2], 2],
+    [T3D, ['texStorage3D', T3D, 2, 0x8c3d, 300, 400, 2], 3],
     [CUBE, ['texStorage2D', CUBE, 1, 0x8c3d, 8, 8], 6],
     [T2D, ['texImage2D', T2D, 0, 0x8c3d, 9, 9, 0, 0x1907, FLOAT, null], 1],
   ] as [number, HtmlGLCommand, number][]) {
@@ -237,11 +237,14 @@ test('one no framebuffer draws to is given zeros a piece at a time, whatever the
       ['pixelStorei', 0xcf2, 1000],
       ['pixelStorei', 0xcf5, 8],
     ];
+    // storage takes nothing from a buffer bound for uploads, and nor do these
+    const stores = call[0] !== 'texImage2D';
+    if (stores) layout.push(['createBuffer', 9], ['bindBuffer', 0x88ec, ['o', 9]]); // prettier-ignore
     assert.equal(run(...texture(target), ...layout, call), 0);
     assert.deepEqual(left(), [images, 0], `${call}`);
     assert.equal(state.get(0xcf2), 1000);
     assert.equal(state.get(0xcf5), 8);
-    assert.equal(bound.get(0x88ec) ?? 0, 0);
+    assert.equal(!!bound.get(0x88ec), stores, 'bound again');
   }
 });
 
@@ -291,7 +294,7 @@ test('storage a page gives its pixels to is not cleared, nor is what a driver di
   kept.junk.add(5);
   run(['bindBuffer', 0x88ec, null]);
   calls.length = 0;
-  const wrong: HtmlGLCommand = ['texImage2D', T2D, 0, RGBA, -4, 4, 0, RGBA, UBYTE, null]; // prettier-ignore
+  const wrong: HtmlGLCommand = ['texImage2D', T2D, 0, RGBA, 4, 4, -1, RGBA, UBYTE, null]; // prettier-ignore
   assert.equal(run(wrong), INVALID_VALUE);
   assert.ok(!calls.includes('checkFramebufferStatus'));
   assert.ok(kept.junk.has(5));
