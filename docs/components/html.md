@@ -5752,7 +5752,7 @@ writes go to a copy of the file that its `close()` puts in place, all at once,
 and a dedicated worker's `createSyncAccessHandle()` reads and writes the file
 itself, synchronously.
 
-**It is the process's memory, by origin, and nothing else.** Nothing reaches a
+**It is the process's memory, by storage key, and nothing else.** Nothing reaches a
 disk, so a file lasts as long as the process does, and `persisted()` and
 `persist()` both answer false. A window and its workers, of whatever kind, share
 one tree, since a worker's thread asks its page's process for every op: a file a
@@ -5773,8 +5773,13 @@ alone, or `read-only` or `readwrite-unsafe`, which share with their own kind.
 Nothing shares a file with another kind of lock, and an entry with a lock on it,
 or a directory holding one, is not moved or removed:
 `NoModificationAllowedError`. A worker that ends lets its locks go, and so does
-a document that goes. `estimate()` counts the file system, the origin's
-IndexedDB databases and the page's `caches` in `usageDetails`; its `quota` is a fixed 10 GB.
+a document that goes. `estimate()` counts the file system, the IndexedDB
+databases, `caches` and the service worker registrations in `usageDetails`,
+in a worker as in its page; its `quota` is a fixed 10 GB.
+All of them, and the file system itself, are the document's storage key's, so
+another site's frame shares none of its first-party pages'.
+An opaque response in a cache counts 1 MB whatever it holds, since its size
+is another origin's to tell.
 
 **An opaque origin has none of it**: a sandbox's `getDirectory()` is a
 `SecurityError`, and `estimate()`, `persisted()` and `persist()` reject with a

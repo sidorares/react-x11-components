@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import {
+  OPAQUE_USAGE,
   askCaches,
   cacheMatches,
   cacheUrlKey,
@@ -173,6 +174,33 @@ for (const [name, make] of stores) {
       }),
       { responses: [] },
     );
+  });
+
+  test(`${name}: an estimate counts the bodies an origin keeps, and an opaque one the same whatever its size`, async (t) => {
+    const [store, done] = await make();
+    t.after(done);
+    const usage = (from: HtmlCacheStore = store, origin = ORIGIN) =>
+      askCaches(from, origin, { op: 'usage' }).usage?.caches;
+    assert.equal(usage(), 0);
+    askCaches(store, ORIGIN, { op: 'open', name: 'c' });
+    const batch = (operation: ReturnType<typeof put>) =>
+      askCaches(store, ORIGIN, {
+        op: 'batch',
+        name: 'c',
+        operations: [operation],
+      });
+    batch(put(`${ORIGIN}/a`, 'four'));
+    assert.equal(usage(), 4);
+    for (const body of ['x', 'x'.repeat(5000)]) {
+      const step = put('https://other.test/b', body);
+      step.response.type = 'opaque';
+      batch(step);
+      assert.equal(usage(), 4 + OPAQUE_USAGE);
+      // and the same of a store that counts none itself
+      const plain = Object.assign(Object.create(store), { usage: undefined });
+      assert.equal(usage(plain), 4 + OPAQUE_USAGE);
+    }
+    assert.equal(usage(store, 'https://other.test'), 0);
   });
 }
 

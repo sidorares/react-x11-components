@@ -74489,6 +74489,7 @@ export function installDom(
     WritableStream,
     WritableStreamDefaultWriter,
     idbUsage: () => idbUsage(),
+    cacheUsage: () => CACHES.usage(),
     task: (fn: () => void) => {
       setTimer(fn, 0, [], false);
     },

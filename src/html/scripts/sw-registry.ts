@@ -69,7 +69,7 @@ import { registrableSite } from './agent-cluster.js';
 import type { OpaqueCorp } from '../cache-storage.js';
 import { resourceEntry } from '../resource-timing.js';
 import type { ResourceClock } from '../resource-timing.js';
-import { askCaches, memoryCaches } from '../cache-storage.js';
+import { OPAQUE_USAGE, askCaches, memoryCaches } from '../cache-storage.js';
 import { embedderPolicyOf } from './coop.js';
 import type { EmbedderPolicy } from './coop.js';
 import type {
@@ -442,6 +442,11 @@ export class ServiceClient {
   /** Whether a worker answers what this asks for. */
   get controlled(): boolean {
     return this.controller !== null;
+  }
+  /** What a storage key's registrations keep, in bytes, for
+   *  `navigator.storage.estimate()`. */
+  registrationUsage(key: string): number {
+    return this._registry.usage(key);
   }
   /** What the realm asked: said at once where the realm needs it at once. */
   heard(text: string): string | null {
@@ -1320,8 +1325,39 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     sync.timer = timer;
   }
 
+  /** The scripts a storage key's registrations keep, in bytes, and their
+   *  addresses: an empty script is a registration all the same. */
+  usage(key: string): number {
+    // the store keeps a first party's alone, whose key is its origin
+    this._sync(key.split('^')[0]);
+    let size = 0;
+    for (const registration of this._registrations.values()) {
+      if (registration.key !== key || registration.uninstalling) continue;
+      const { scope, installing, waiting, active } = registration;
+      size += scope.length;
+      for (const version of [installing, waiting, active]) {
+        for (const { url, body } of version?.scripts.values() ?? []) {
+          // one of another origin's says nothing of its size, as its errors
+          // say nothing of it
+          const own = [url, version!.landed.get(url) ?? url].every(
+            (at) => originOf(at) === registration.origin,
+          );
+          size += url.length + (own ? body.length : OPAQUE_USAGE);
+        }
+      }
+    }
+    return size;
+  }
+
   /** `caches`, for a worker with a page to go by or none. */
   caches(origin: string, ask: HtmlCacheAsk): HtmlCacheAnswer {
+    const answer = this._askCaches(origin, ask);
+    if (answer.usage) {
+      answer.usage.serviceWorkerRegistrations = this.usage(origin);
+    }
+    return answer;
+  }
+  private _askCaches(origin: string, ask: HtmlCacheAsk): HtmlCacheAnswer {
     const kept = this._keeper.store.caches;
     if (kept) return askCaches(kept, origin, ask);
     const client = this._latest;

@@ -47,9 +47,14 @@ export interface StorageManagerDeps {
   };
   WritableStream: unknown;
   WritableStreamDefaultWriter: unknown;
-  /** What else this origin keeps, for `estimate()`: IndexedDB's bytes in
-   *  this realm, and the Cache API's in the host. */
+  /** What else this storage key keeps, for `estimate()`: IndexedDB's bytes,
+   *  and the Cache API's and the service worker registrations', which a
+   *  worker's page process holds. */
   idbUsage(): number;
+  cacheUsage(): Promise<{
+    caches: number;
+    serviceWorkerRegistrations?: number;
+  }>;
   /** `fn` in a task the user agent queues, which is no timer's. */
   task(fn: () => void): void;
 }
@@ -1107,16 +1112,20 @@ export function installStorageManager(D: StorageManagerDeps): {
         checkManager(this, 'estimate');
         const fileSystem = Number(opfs('usage')) || 0;
         const indexedDB = D.idbUsage();
-        const caches = Number(call('cacheUsage')) || 0;
-        const usageDetails: Any = {};
-        if (fileSystem) usageDetails.fileSystem = fileSystem;
-        if (indexedDB) usageDetails.indexedDB = indexedDB;
-        if (caches) usageDetails.caches = caches;
-        return {
-          quota: QUOTA,
-          usage: fileSystem + indexedDB + caches,
-          usageDetails,
-        };
+        return D.cacheUsage().then((kept) => {
+          const caches = kept.caches || 0;
+          const workers = kept.serviceWorkerRegistrations || 0;
+          const usageDetails: Any = {};
+          if (fileSystem) usageDetails.fileSystem = fileSystem;
+          if (indexedDB) usageDetails.indexedDB = indexedDB;
+          if (caches) usageDetails.caches = caches;
+          if (workers) usageDetails.serviceWorkerRegistrations = workers;
+          return {
+            quota: QUOTA,
+            usage: fileSystem + indexedDB + caches + workers,
+            usageDetails,
+          };
+        });
       });
     }
     getDirectory(): Promise<Any> {

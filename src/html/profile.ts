@@ -54,7 +54,7 @@ import type {
   HtmlStorageChange,
 } from './storage.js';
 import type { HtmlPermissionState } from './permissions.js';
-import { cacheUrlKey } from './cache-storage.js';
+import { OPAQUE_USAGE, cacheUrlKey } from './cache-storage.js';
 import type {
   HtmlCacheAddition,
   HtmlCacheEntry,
@@ -711,6 +711,7 @@ class ProfileWorkers implements HtmlServiceWorkerStore, HtmlCacheStore {
   private _dropEntry: Statement;
   private _addEntry: Statement;
   private _used: Statement;
+  private _usage: Statement;
 
   static open(
     Database: DatabaseClass,
@@ -803,6 +804,12 @@ class ProfileWorkers implements HtmlServiceWorkerStore, HtmlCacheStore {
     );
     this._used = _db.prepare(
       `SELECT total(size) AS used FROM cache_entries
+         WHERE cache IN (SELECT id FROM caches WHERE origin = ?)`,
+    );
+    this._usage = _db.prepare(
+      `SELECT total(CASE
+           WHEN json_extract(response, '$.type') IN ('opaque', 'opaqueredirect')
+           THEN ${OPAQUE_USAGE} ELSE size END) AS used FROM cache_entries
          WHERE cache IN (SELECT id FROM caches WHERE origin = ?)`,
     );
   }
@@ -900,6 +907,10 @@ class ProfileWorkers implements HtmlServiceWorkerStore, HtmlCacheStore {
 
   names(origin: string): string[] {
     return this._cacheNames.all(origin).map((row) => String(row.name));
+  }
+
+  usage(origin: string): number {
+    return Number(this._usage.get(origin)?.used ?? 0);
   }
 
   has(origin: string, name: string): boolean {

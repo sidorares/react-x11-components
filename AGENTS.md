@@ -11327,8 +11327,8 @@ connection meets that first.
   a transaction calls `idbClosing`**, or the request waiting for it does.
 - **The origin private file system is the process's, and a worker asks for
   it** (`storage-manager.ts` in the realm, `opfs.ts` on the host, the `opfs`
-  op). The tree and its locks are by origin at `opfs.ts`'s module scope, so a
-  window's realm reads them straight, and a worker's thread asks its page's
+  op). The tree and its locks are by storage key at `opfs.ts`'s module scope,
+  so a window's realm reads them straight, and a worker's thread asks its page's
   process on its synchronous port (`HostSeams.opfs`, `PageWorkers`), since a
   sync access handle's `read()` cannot wait for a message. Three things are
   load-bearing. **A handle is a kind and a path**, as Chrome's is, so
@@ -11343,6 +11343,11 @@ connection meets that first.
   script's chain ran before the parser had made the body. **A promise an op
   answers is followed at once**, its outcome handed on in the task, or its
   rejection is nobody's until then and the page is told of it.
+  **What `estimate()` adds up tells nothing of another origin's**: an
+  opaque response in a cache and another origin's script in a registration
+  count `OPAQUE_USAGE` whatever their size, which a page could else read off
+  before and after it kept one. So anything new it counts goes by the storage
+  key, and through the `usage` ask where a worker's page process holds it.
 - **Run it on Bun too.** `test/html/scripts.test.ts` runs on Node, and
   Bun's `vm` differs in ways no probe found until the whole browser ran
   there: its `DONT_CONTEXTIFY` context drops a script's `var`s, its

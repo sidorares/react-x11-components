@@ -98,6 +98,31 @@ export interface HtmlCacheStore {
     remove: readonly number[],
     add: readonly HtmlCacheAddition[],
   ): boolean;
+  /** About how many bytes the origin's caches hold, for
+   *  `navigator.storage.estimate()`, an opaque response's body counted as
+   *  `OPAQUE_USAGE`. Absent, every entry is walked and its body read. */
+  usage?(origin: string): number;
+}
+
+/** What an opaque response counts for in an estimate, whatever it holds: a
+ *  page reads its usage before and after it caches one, and its true size
+ *  would tell it how large another origin's answer is. */
+export const OPAQUE_USAGE = 1024 * 1024;
+
+const isOpaque = (response: HtmlCacheResponse): boolean =>
+  response.type === 'opaque' || response.type === 'opaqueredirect';
+
+function usageOf(store: HtmlCacheStore, origin: string): number {
+  if (store.usage) return store.usage(origin);
+  let size = 0;
+  for (const name of store.names(origin)) {
+    for (const entry of store.entries(origin, name)) {
+      size += isOpaque(entry.response)
+        ? OPAQUE_USAGE
+        : (store.body(origin, name, entry.id)?.length ?? 0);
+    }
+  }
+  return size;
 }
 
 /** What `match` and its kin take (`CacheQueryOptions`). */
@@ -112,6 +137,8 @@ export interface HtmlCacheQuery {
 export type HtmlCacheAsk =
   | { op: 'open' | 'has' | 'delete'; name: string }
   | { op: 'names' }
+  /** What the origin keeps, for `navigator.storage.estimate()`. */
+  | { op: 'usage' }
   | {
       op: 'match';
       /** One cache, or every one of the origin's in order. */
@@ -144,6 +171,9 @@ export interface HtmlCacheAnswer {
   /** `open`, `has`, `delete` and a batch of a `delete`. */
   value?: boolean;
   names?: string[];
+  /** `usage`: bytes, the caches' and, from what holds them, the service
+   *  worker registrations'. */
+  usage?: { caches: number; serviceWorkerRegistrations?: number };
   requests?: HtmlCacheRequest[];
   responses?: (HtmlCacheResponse & { bytes: Uint8Array })[];
   /** The name of the `DOMException` to reject with, or `TypeError`. */
@@ -299,6 +329,8 @@ export function askCaches(
       return { value: store.remove(origin, ask.name) };
     case 'names':
       return { names: store.names(origin) };
+    case 'usage':
+      return { usage: { caches: usageOf(store, origin) } };
     case 'match': {
       const names =
         ask.name === null
@@ -418,6 +450,15 @@ export function memoryCaches(quota = MEMORY_CACHE_QUOTA): HtmlCacheStore {
       }
       of(origin).set(name, kept);
       return true;
+    },
+    usage(origin) {
+      let size = 0;
+      for (const entries of of(origin).values()) {
+        for (const { response, bytes } of entries) {
+          size += isOpaque(response) ? OPAQUE_USAGE : bytes.length;
+        }
+      }
+      return size;
     },
   };
 }
