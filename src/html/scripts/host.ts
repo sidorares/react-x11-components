@@ -45,7 +45,12 @@ import {
   signalCurrentUserDetails,
   signalUnknownCredential,
 } from '../webauthn.js';
-import type { CeremonyOutcome } from '../webauthn.js';
+import type { CeremonyOutcome, VirtualAuthenticator } from '../webauthn.js';
+import {
+  confirmPayment,
+  makePaymentCredential,
+  paymentApps,
+} from '../payments.js';
 import { NativeCanvas, nativeCanvasEnabled } from '../native-canvas.js';
 import {
   faceDescriptor,
@@ -63,7 +68,7 @@ import {
 } from '../css/filter.js';
 import type { FilterStep } from '../css/filter.js';
 import { compileFilter } from '../css/svg-filter.js';
-import { DOCUMENT_ACCEPT, trustworthy } from '../fetch-metadata.js';
+import { DOCUMENT_ACCEPT, plainSite, trustworthy } from '../fetch-metadata.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import type { SubmittedEntry } from '../form.js';
 import { inEncoding, isOwnAddress, originAt } from '../url.js';
@@ -692,6 +697,7 @@ import { decodeJxl } from '../jxl-image.js';
 import type { JxlPixels } from '../jxl-image.js';
 import type {
   AbortControllerClass,
+  AbortControllerLike,
   AbortSignalLike,
   BufferClass,
   ClearTimeout,
@@ -5516,6 +5522,28 @@ function inTemplate(node: AnyNode): boolean {
   return false;
 }
 
+/** What is told of each clipboard's changes, and when a page last wrote it:
+ *  every document handed the same one, whichever wrote. */
+const clipboardListeners = new WeakMap<
+  HtmlClipboard,
+  Set<(types: readonly string[], by: DomHost | null) => void>
+>();
+const clipboardWrites = new WeakMap<HtmlClipboard, number>();
+let clipboardChanges = 0;
+/** How long after a page's own write the machine's word of a change is of
+ *  that write: a Mac's is looked for four times a second. */
+const OWN_WRITE_MS = 1000;
+/** The types a `clipboardchange` names (Clipboard API 10.2.1). */
+const CHANGE_TYPES = ['text/plain', 'text/html', 'image/png'];
+function clipboardWritten(
+  seam: HtmlClipboard,
+  types: readonly string[],
+  by: DomHost,
+): void {
+  clipboardWrites.set(seam, Date.now());
+  for (const tell of [...(clipboardListeners.get(seam) ?? [])]) tell(types, by);
+}
+
 /** Whether a computed value is a length the cascade resolved to pixels:
  *  one a box's layout has nothing to add to. */
 function resolvedLength(value: string | undefined): boolean {
@@ -9920,6 +9948,8 @@ export class DomHost {
   }
 
   dispose(): void {
+    this._clipboardOff?.();
+    this._clipboardOff = null;
     this._disposed = true;
     this._s.observing.delete(this);
     this._s.screenReaders.delete(this);
@@ -9941,6 +9971,8 @@ export class DomHost {
     this._sensorWatches.clear();
     for (const stop of this._pressureWatches.values()) stop();
     this._pressureWatches.clear();
+    for (const c of this._confirmations.values()) c.abort();
+    this._confirmations.clear();
     this._geoWatch?.();
     this._geoWatch = null;
     this._unwatchPip?.();
@@ -20537,6 +20569,13 @@ export class DomHost {
         return this._webauthn(text(a), b, c);
       },
     ],
+    // a page's payments (`payment.ts`)
+    [
+      'payment',
+      function (op, a, b, c) {
+        return this._payment(text(a), b, c);
+      },
+    ],
     // how hard the device is working (`pressure.ts`)
     [
       'pressure',
@@ -30220,6 +30259,48 @@ export class DomHost {
   /** Whether the user said yes to a read just now, where a host answers that
    *  without its `state` saying so after. */
   private _clipboardGranted = false;
+  /** Lets go of the clipboard's changes: of a page's writes, told every
+   *  document that has touched its `navigator.clipboard`, and of the
+   *  machine's, asked for only once one listens for `clipboardchange`. */
+  private _clipboardOff: (() => void) | null = null;
+  private _clipboardHeard = false;
+  private _watchClipboard(seam: HtmlClipboard, heard: boolean): void {
+    // what another origin's page or another application copied is the
+    // user's to tell: only a page that may read the clipboard hears of it
+    const tell = (types: readonly string[], by: DomHost | null): void => {
+      if (this._disposed) return;
+      const own =
+        by === this ||
+        (by !== null &&
+          !by.originless &&
+          !this.originless &&
+          by.storageKey() === this.storageKey());
+      if (!own && this._permissionState('clipboard-read') !== 'granted') return;
+      this.entries?.call('__clipboardChanged', [
+        types.filter((t) => CHANGE_TYPES.includes(t)),
+        ++clipboardChanges,
+      ]);
+    };
+    if (!this._clipboardOff) {
+      let told = clipboardListeners.get(seam);
+      if (!told) clipboardListeners.set(seam, (told = new Set()));
+      const all = told;
+      all.add(tell);
+      this._clipboardOff = () => void all.delete(tell);
+    }
+    if (!heard || this._clipboardHeard || !seam.watch) return;
+    this._clipboardHeard = true;
+    const off = seam.watch((types) => {
+      // a page's own write is told already
+      if (Date.now() - (clipboardWrites.get(seam) ?? 0) < OWN_WRITE_MS) return;
+      tell(types, null);
+    });
+    const before = this._clipboardOff;
+    this._clipboardOff = () => {
+      before();
+      off();
+    };
+  }
   private _clipboardOp(
     what: string,
     id: Primitive,
@@ -30227,6 +30308,10 @@ export class DomHost {
   ): Primitive {
     const seam = this._seams.clipboard;
     if (what === 'on') return seam !== undefined;
+    if (what === 'touched' || what === 'heard') {
+      if (seam) this._watchClipboard(seam, what === 'heard');
+      return null;
+    }
     const tell = (ok: boolean, value?: string): void => {
       if (!this._disposed && id) {
         this.entries?.call('__clipboard', [id, ok, value ?? null]);
@@ -30287,9 +30372,15 @@ export class DomHost {
         ? seam
             .read()
             .then((data) => JSON.stringify(clipboardWire(data, base64Of)))
-        : seam
-            .write(clipboardOfWire(JSON.parse(payload), bytesOf))
-            .then(() => undefined);
+        : seam.write(clipboardOfWire(JSON.parse(payload), bytesOf)).then(() => {
+            const wire = JSON.parse(payload) as { t: string }[];
+            clipboardWritten(
+              seam,
+              wire.map((e) => e.t),
+              this,
+            );
+            return undefined;
+          });
     done.then(
       (value) => tell(true, value),
       () =>
@@ -30378,27 +30469,9 @@ export class DomHost {
     if (what === 'context') {
       const node =
         a === undefined || a === null ? null : this._nodes.get(Number(a));
-      const doc = node instanceof Document ? node : this.document;
-      const origin =
-        doc === this.document
-          ? this.originless
-            ? 'null'
-            : this._origin()
-          : this._originOfDocument(doc);
-      const ancestors = (this._realmOf(doc) ?? this).ancestorOriginsOf(doc);
-      let host = '';
-      try {
-        host = origin === 'null' ? '' : new URL(origin).hostname;
-      } catch {
-        host = '';
-      }
-      return JSON.stringify({
-        origin,
-        opaque: origin === 'null',
-        host,
-        sameOrigin: origin !== 'null' && ancestors.every((o) => o === origin),
-        topOrigin: originOf(this.top),
-      });
+      return JSON.stringify(
+        this._relyingPlace(node instanceof Document ? node : this.document),
+      );
     }
     if (what === 'uvpaa') {
       return authenticators.some(
@@ -30449,7 +30522,7 @@ export class DomHost {
     };
     const run =
       what === 'create'
-        ? makeCredential(authenticators, creationRequestOf(JSON.parse(text(b))))
+        ? this._createCredential(authenticators, JSON.parse(text(b)))
         : getAssertion(authenticators, requestRequestOf(JSON.parse(text(b))));
     void (run as Promise<CeremonyOutcome<unknown>>).then(
       (outcome) => tell(ceremonyJson(outcome)),
@@ -30460,6 +30533,180 @@ export class DomHost {
         }),
     );
     return null;
+  }
+  private _createCredential(
+    authenticators: readonly VirtualAuthenticator[],
+    asked: { payment?: number[] | null },
+  ): Promise<CeremonyOutcome<unknown>> {
+    const request = creationRequestOf(asked);
+    return asked.payment
+      ? makePaymentCredential(authenticators, request, asked.payment)
+      : makeCredential(authenticators, request);
+  }
+  /** Where a document stands as a relying party. */
+  private _relyingPlace(doc: Document) {
+    const origin =
+      doc === this.document
+        ? this.originless
+          ? 'null'
+          : this._origin()
+        : this._originOfDocument(doc);
+    const ancestors = (this._realmOf(doc) ?? this).ancestorOriginsOf(doc);
+    let host = '';
+    try {
+      host = origin === 'null' ? '' : new URL(origin).hostname;
+    } catch {
+      host = '';
+    }
+    return {
+      origin,
+      opaque: origin === 'null',
+      host,
+      sameOrigin: origin !== 'null' && ancestors.every((o) => o === origin),
+      topOrigin: originOf(this.top),
+    };
+  }
+
+  /** The realm's payment confirmations under way, by its number. */
+  private readonly _confirmations = new Map<number, AbortControllerLike>();
+  /**
+   * A page's payments on the host (`payment.ts`, `../payments.ts`):
+   * `confirms` answers whether the host confirms one with its user,
+   * `confirm` asks it to and tells what came of it through `__payment`,
+   * `cancel` takes that back, and `methods` looks for the payment apps some
+   * methods name, where the host wants them.
+   */
+  private _payment(what: string, a: Primitive, b: Primitive): Primitive {
+    const seam = this._seams.devices?.payments;
+    if (what === 'confirms') return !!seam?.confirm;
+    if (what === 'cancel') {
+      this._confirmations.get(Number(a))?.abort();
+      this._confirmations.delete(Number(a));
+      return null;
+    }
+    if (what === 'methods') {
+      if (!seam?.apps) return null;
+      const signal = new AbortController().signal;
+      for (const method of JSON.parse(text(a)) as string[]) {
+        void paymentApps(method, (url, how, options) =>
+          this._paymentFetch(url, how, '', signal, options),
+        ).then((apps) => {
+          if (!this._disposed) seam.apps?.(method, apps);
+        });
+      }
+      return null;
+    }
+    if (what !== 'confirm' || !seam?.confirm) return null;
+    const id = Number(a);
+    const controller = new AbortController();
+    this._confirmations.set(id, controller);
+    const tell = (said: unknown): void => {
+      if (this._disposed || !this._confirmations.has(id)) return;
+      this._confirmations.delete(id);
+      this.entries?.call('__payment', [id, JSON.stringify(said)]);
+    };
+    const place = this._relyingPlace(this.document);
+    if (place.opaque || !this._featureAllowed('payment')) {
+      setTimeout(
+        () =>
+          tell({
+            error: 'NotAllowedError',
+            message: 'This document may not ask for a payment.',
+          }),
+        0,
+      );
+      return null;
+    }
+    void confirmPayment(
+      seam.confirm.bind(seam),
+      this._seams.devices?.authenticators?.() ?? [],
+      JSON.parse(text(b)),
+      place,
+      (url) => this._paymentPicture(url, controller.signal),
+      controller.signal,
+    ).then(
+      (outcome) => tell(ceremonyJson(outcome)),
+      () =>
+        tell({
+          error: 'NotAllowedError',
+          message: 'The payment could not be confirmed.',
+        }),
+    );
+    return null;
+  }
+  /** One request of a payment's, without credentials, held at each hop to the
+   *  document's policies and to https; null where it failed. */
+  private async _paymentFetch(
+    url: string,
+    method: 'HEAD' | 'GET',
+    destination: string,
+    signal: AbortSignalLike,
+    options: { redirects: number; referrer?: string },
+  ) {
+    this.cspScan();
+    let left = options.redirects;
+    const site = plainSite(url);
+    const may = (to: string): boolean =>
+      !insecureUrl(to) && this.csp.request({ url: to, destination });
+    if (!may(url)) return null;
+    try {
+      const response = await this._fetchSeam(
+        {
+          url,
+          method,
+          headers: [],
+          body: null,
+          credentials: 'omit',
+          mode: 'no-cors',
+          destination,
+          client: this.url,
+          ...(options.referrer ? { referrer: options.referrer } : {}),
+          nextHop: (to) =>
+            left-- > 0 &&
+            (destination === 'image' || plainSite(to) === site) &&
+            may(to)
+              ? to
+              : null,
+        },
+        signal,
+      );
+      return {
+        url: response.url,
+        status: response.status,
+        headers: response.headers,
+        bytes: response.bytes,
+        body: response.bytes
+          ? new TextDecoder().decode(response.bytes)
+          : (response.body ?? ''),
+      };
+    } catch {
+      return null;
+    }
+  }
+  /** A payment's icon or logo, its bytes, where it can be had and decodes. */
+  private async _paymentPicture(
+    url: string,
+    signal: AbortSignalLike,
+  ): Promise<Uint8Array | null> {
+    let bytes: Uint8Array | undefined;
+    if (/^data:/i.test(url)) {
+      this.cspScan();
+      if (!this.csp.request({ url, destination: 'image' })) return null;
+      bytes = readDataUrl(url)?.bytes;
+    } else if (/^https?:/i.test(url)) {
+      const got = await this._paymentFetch(url, 'GET', 'image', signal, {
+        redirects: 20,
+      });
+      if (got && got.status >= 200 && got.status <= 299) bytes = got.bytes;
+    }
+    if (!bytes) return null;
+    try {
+      const image = await (decodeGif(bytes) ??
+        ntk.decodeImageBytes(bytes, { offThread: true }));
+      return image.width > 0 && image.height > 0 ? bytes : null;
+    } catch {
+      return null;
+    }
   }
   private _pressure(what: string, a: Primitive, b: Primitive): Primitive {
     const seam = this._seams.devices?.pressure;

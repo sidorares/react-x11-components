@@ -79,6 +79,7 @@ import type { Len, Pct } from './values.js';
 import { addPassive, mixPassive } from './passive-mix.js';
 import type { ShapeMix } from './passive-mix.js';
 import {
+  NOUGHT_PERCENT,
   OUTLINE_INSET,
   clipAsShape,
   computedShapeOf,
@@ -206,10 +207,12 @@ export function interpolateField(
       return q < 0 ? a : q > 1 ? b : 'visible';
     case 'textDecorationThicknessPct':
       // `from-font` is no percentage, and runs to nothing (`THICKNESS_FROM_FONT`)
-      if (a === -1 || b === -1) return undefined;
-      return typeof a === 'number' && typeof b === 'number'
-        ? a + (b - a) * q
-        : undefined;
+      if (a === -1 || b === -1) return q === 0 ? a : q === 1 ? b : undefined;
+      return mixShares(a, b, q);
+    case 'textUnderlineOffsetPct':
+    case 'letterSpacingPct':
+    case 'wordSpacingPct':
+      return mixShares(a, b, q);
     // a pen is no thinner than nothing
     case 'textStrokeWidth':
       return typeof a === 'number' && typeof b === 'number'
@@ -1145,6 +1148,10 @@ const MIXED_AT_ENDS: ReadonlySet<string> = new Set([
   // a length run to a percentage is `calc(0% + 10px)` at its start
   'borderRadius',
   'borderRadiusY',
+  'textDecorationThicknessPct',
+  'textUnderlineOffsetPct',
+  'letterSpacingPct',
+  'wordSpacingPct',
   // so is one of a shape's, and a `path()` run with a `shape()` is one
   'clipPath',
   'shapeOutside',
@@ -1155,6 +1162,16 @@ const MIXED_AT_ENDS: ReadonlySet<string> = new Set([
   // start, by shadows of nothing (WPT's text-shadow-composition)
   'textShadow',
 ]);
+
+/** The percentage beside a length of one field, where a style holds the two
+ *  apart: a length run to a percentage has one all the way, `calc(0% + 16px)`
+ *  at its start, so one of nothing is `NOUGHT_PERCENT` and not 0, which is
+ *  none. */
+function mixShares(a: unknown, b: unknown, q: number): number | undefined {
+  if (typeof a !== 'number' || typeof b !== 'number') return undefined;
+  const share = a + (b - a) * q;
+  return (a || b) && Math.abs(share) < 1e-300 ? NOUGHT_PERCENT : share;
+}
 
 /** The fields that hold numbers and still do not interpolate: a grid line,
  *  a counter's change and the template's areas go over at the half-way

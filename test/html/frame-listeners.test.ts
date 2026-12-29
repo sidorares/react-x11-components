@@ -233,3 +233,17 @@ test("window.event is set on the window whose Function made a handler, and on an
     'outer mine none | outer mine ReferenceError | none none none',
   );
 });
+
+test('a revoked proxy is added as any listener is, and what calling it throws is reported', async () => {
+  // WPT's EventListener-handleEvent-cross-realm
+  assert.equal(
+    await logged(
+      'var { proxy, revoke } = Proxy.revocable(function () {}, {}); revoke();' +
+        'var t = new EventTarget(), told = [];' +
+        'addEventListener("error", function (e) { told.push(e.error.name); e.preventDefault(); });' +
+        't.addEventListener("x", proxy); t.dispatchEvent(new Event("x"));' +
+        'console.log(told.join());',
+    ),
+    'TypeError',
+  );
+});

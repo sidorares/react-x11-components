@@ -31,6 +31,8 @@ import type {
 } from '../media-devices.js';
 import type { CanvasPixels } from './host.js';
 import { selectSettings } from './constraints.js';
+import { frameFromText, frameToText, pushSource } from './track-frames.js';
+import type { PushSource } from './track-frames.js';
 import type { Constrainable, ConstraintSet } from './constraints.js';
 import type { BufferClass } from './platform.js';
 
@@ -54,9 +56,9 @@ export interface SourceSeams {
    *  which lets it be told of that kind's devices before it captures
    *  (Media Capture, "device information can be exposed"). Absent, none is. */
   granted?(name: 'camera' | 'microphone'): boolean;
-  /** Whether the document may use a camera or a microphone (Permissions
-   *  Policy). Absent, it may. */
-  allowed?(name: 'camera' | 'microphone'): boolean;
+  /** Whether the document may use a camera, a microphone or a capture of a
+   *  display (Permissions Policy). Absent, it may. */
+  allowed?(name: 'camera' | 'microphone' | 'display-capture'): boolean;
   /** The canvas an element's number names, as a `captureStream()` reads
    *  it, or null where it names none. */
   canvas?(element: number): CanvasFeed | null;
@@ -655,6 +657,34 @@ export class PageSources {
     return `${at},${frame.width},${frame.height}|${base64}`;
   }
 
+  /** What hands each source's frames to the page (`mdRead`). */
+  private readonly _handing = new Map<number, () => void>();
+
+  /** A source's frames handed to the page, or no longer: a frame is written
+   *  out as it comes, since it is the source's again at its next, and told
+   *  once the page's op it may have come from is over. */
+  private _handOver(id: number, on: boolean): void {
+    this._handing.get(id)?.();
+    this._handing.delete(id);
+    if (!on || !this._held.has(id)) return;
+    let live = true;
+    const off = this.read(id, (frame) => {
+      const text = frameToText(frame);
+      this._soon(() => {
+        if (live) this._tell('__mdFrame', [id, text]);
+      });
+    });
+    this._handing.set(id, () => {
+      live = false;
+      off();
+    });
+  }
+
+  /** `fn` once what is running is over. */
+  private _soon(fn: () => void): void {
+    void Promise.resolve().then(fn);
+  }
+
   /** An op of the facade's whose name starts with `md`. */
   op(op: string, a: Primitive, b: Primitive): Primitive {
     const text = (v: Primitive): string => (typeof v === 'string' ? v : '');
@@ -677,6 +707,7 @@ export class PageSources {
         if (!held) return null;
         held.tracks -= 1;
         if (held.tracks <= 0) {
+          this._handOver(id, false);
           this._held.delete(id);
           this._views.delete(id);
           this._displays.delete(id);
@@ -745,6 +776,36 @@ export class PageSources {
           ),
         );
       }
+      case 'mdPush': {
+        // a page's own frames: a generator's, or a track's of another realm
+        const at: { id: number } = { id: 0 };
+        const tell = (what: string) =>
+          this._soon(() => this._tell('__mdSource', [at.id, what]));
+        at.id = this.register(
+          pushSource(
+            a === 'audio' ? 'audio' : 'video',
+            (on) => tell(on ? 'wanted' : 'unwanted'),
+            () => tell('gone'),
+          ),
+        );
+        return at.id;
+      }
+      case 'mdWrite': {
+        const source = this._held.get(Number(a))?.source as
+          Partial<PushSource> | undefined;
+        const frame = source?.push ? frameFromText(text(b)) : null;
+        if (frame) source!.push!(frame);
+        return null;
+      }
+      case 'mdMute': {
+        const source = this._held.get(Number(a))?.source as
+          Partial<PushSource> | undefined;
+        source?.mute?.(b === true);
+        return null;
+      }
+      case 'mdRead':
+        this._handOver(Number(a), b === true);
+        return null;
       case 'mdSynth':
         return this.register(synthSource(Number(a) || 48000));
       case 'mdSynthGraph': {
@@ -1173,7 +1234,12 @@ export class PageSources {
     const origin = this._seams.origin();
     const fail = (error: unknown) =>
       this._tell('__mdSettled', [req, false, errorOf(error)]);
-    if (this._seams.originless()) {
+    // a frame of another origin has none unless its `allow` hands it on
+    // (Screen Capture 7.1), and nobody is asked
+    if (
+      this._seams.originless() ||
+      this._seams.allowed?.('display-capture') === false
+    ) {
       fail(mediaError('NotAllowedError', 'Permission denied.'));
       return;
     }
@@ -1665,7 +1731,7 @@ export function synthSource(sampleRate: number): SynthSource {
  * capture converts it: each chroma sample the mean of the two-by-two
  * pixels it covers, an odd size's last row and column rounded up.
  */
-export function i420Of(pixels: CanvasPixels): {
+export function i420Of(pixels: Omit<CanvasPixels, 'version'>): {
   width: number;
   height: number;
   planes: [Uint8Array, Uint8Array, Uint8Array];
