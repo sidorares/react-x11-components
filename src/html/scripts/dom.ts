@@ -21883,13 +21883,17 @@ export function installDom(
         enumerable: false,
       });
     };
+    const get = (): Any => {
+      const Kind = make();
+      if (Object.getOwnPropertyDescriptor(at, name)?.get) put(Kind);
+      settled();
+      return Kind;
+    };
+    // stands for a property with a value, which checks nothing of what it is
+    // read on
+    brandedFns.add(get);
     Object.defineProperty(at, name, {
-      get: () => {
-        const Kind = make();
-        if (Object.getOwnPropertyDescriptor(at, name)?.get) put(Kind);
-        settled();
-        return Kind;
-      },
+      get,
       set: put,
       configurable: true,
       enumerable: false,

@@ -282,12 +282,19 @@ export function installMachineApis(deps: MachineApiDeps): MachineApiInternals {
           heard.set(id, (state) => {
             // one whose document has gone is told nothing more
             if (!active(s.doc)) return stop();
-            ok(undefined);
-            D.task(() => {
-              if (s.id !== id) return;
-              if (s.user === state.user && s.screen === state.screen) return;
+            const change = (): boolean => {
+              if (s.user === state.user && s.screen === state.screen) {
+                return false;
+              }
               s.user = state.user;
               s.screen = state.screen;
+              return true;
+            };
+            // the first is there as `start()` settles, and told after it
+            const first = s.user === null && change();
+            ok(undefined);
+            D.task(() => {
+              if (s.id !== id || !(first || change())) return;
               D.fire(this, new Event('change'));
             });
           });
@@ -453,7 +460,8 @@ export function installMachineApis(deps: MachineApiDeps): MachineApiInternals {
    *  contact has none of it. */
   const contactOf = (told: Any, asked: string[]): Any => {
     const out: Any = {};
-    for (const name of asked) {
+    // a dictionary's members are in the order of their names (Web IDL 3.2.18)
+    for (const name of [...asked].sort()) {
       const values: Any[] = told[name] ?? [];
       out[name] =
         name === 'address'

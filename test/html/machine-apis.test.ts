@@ -152,7 +152,7 @@ test('an idle detector is told as its host is, until it is aborted', async () =>
   );
   assert.equal(await shown.until('threshold'), 'TypeError');
   assert.equal(await shown.until('twice'), 'InvalidStateError');
-  assert.equal(await shown.until('started'), '');
+  assert.equal(await shown.until('started'), 'active');
   assert.equal(await shown.until('active'), 'unlocked');
   tell!({ user: 'idle', screen: 'locked' });
   assert.equal(await shown.until('idle'), 'locked');
@@ -221,7 +221,7 @@ test('a contact is told only as what the page asked of it', async () => {
       navigator.contacts.select(['photo']).catch(failed('no such'));
       const told = await navigator.contacts.select(['name', 'tel', 'address']);
       log('chosen', told.length, JSON.stringify(told[0].name), told[0].tel.length,
-        told[0].address[0].city, told[0].address[0].region === '', told[0].email);
+        told[0].address[0].city, told[0].address[0].region === '', Object.keys(told[0]).join());
     });`,
     {
       devices: {
@@ -242,7 +242,10 @@ test('a contact is told only as what the page asked of it', async () => {
   assert.equal(await shown.until('unasked'), 'SecurityError');
   await shown.press();
   assert.equal(await shown.until('no such'), 'TypeError');
-  assert.equal(await shown.until('chosen'), '1 ["Ada"] 0 London true ');
+  assert.equal(
+    await shown.until('chosen'),
+    '1 ["Ada"] 0 London true address,name,tel',
+  );
 });
 
 test('a managed configuration and a badge are the origin’s', async () => {

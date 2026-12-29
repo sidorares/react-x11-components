@@ -1077,6 +1077,8 @@ export function installPeripheralApis(
     service: true,
     secure: true,
   };
+  /** WebUSB's, which a service worker has none of. */
+  const USB_SECURE = { ...ANY_SECURE, service: false };
   /** The interfaces of both, which are made the first time a page touches one
    *  (`lateInterfaces` in `dom.ts`): some ten a realm would pay for. */
   const LATE: Record<string, Exposure> = {
@@ -1084,13 +1086,13 @@ export function installPeripheralApis(
     HIDDevice: HID_SECURE,
     HIDConnectionEvent: HID_SECURE,
     HIDInputReportEvent: HID_SECURE,
-    USB: ANY_SECURE,
-    USBInTransferResult: ANY_SECURE,
-    USBOutTransferResult: ANY_SECURE,
-    USBIsochronousInTransferPacket: ANY_SECURE,
-    USBIsochronousOutTransferPacket: ANY_SECURE,
-    USBIsochronousInTransferResult: ANY_SECURE,
-    USBIsochronousOutTransferResult: ANY_SECURE,
+    USB: USB_SECURE,
+    USBInTransferResult: USB_SECURE,
+    USBOutTransferResult: USB_SECURE,
+    USBIsochronousInTransferPacket: USB_SECURE,
+    USBIsochronousOutTransferPacket: USB_SECURE,
+    USBIsochronousInTransferResult: USB_SECURE,
+    USBIsochronousOutTransferResult: USB_SECURE,
   };
   let inWorker = false;
   let wired: Any = null;
@@ -1512,7 +1514,7 @@ export function installPeripheralApis(
       get: (nav) => once(nav, 'hid', () => wiredApis().hid(nav)),
     },
     usb: {
-      e: ANY_SECURE,
+      e: USB_SECURE,
       get: (nav) => once(nav, 'usb', () => wiredApis().usb(nav)),
     },
     ink: { e: WINDOW, get: (nav) => once(nav, 'ink', () => make(Ink)) },
@@ -1525,7 +1527,7 @@ export function installPeripheralApis(
     secure: boolean,
     service = false,
   ): boolean =>
-    (worker ? (service && e.service) || e.worker : e.window) &&
+    (worker ? ((service ? e.service : undefined) ?? e.worker) : e.window) &&
     (!e.secure || secure);
 
   return {
