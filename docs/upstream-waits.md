@@ -126,6 +126,27 @@ fingerprint needs both.
 channel should reach the offerer and carry a message. Take the row for it
 out of the werift table in `docs/prd-webrtc.md`.
 
+### x11-dri: a WebGL draw past the end of a buffer
+
+x11-dri is our own, and is listed because only half of this is its to fix. A
+page's draw that goes past the end of a buffer, by its count, its offset or its
+indices, reaches the driver as it is, where WebGL has an `INVALID_OPERATION`.
+
+**On Linux** the driver can be asked to bound it. Submitted:
+[sidorares/node-x11-dri#41](https://github.com/sidorares/node-x11-dri/pull/41)
+asks EGL for robust buffer access and says in `gpu.robustAccess` whether it was
+granted. Not run on a real render node.
+
+**On macOS** there is nothing to ask for, and such a draw may read other memory
+of the GPU's, another context's of the process among it.
+
+**In the meantime** nothing here bounds a draw: an application that hands in
+`scripts.webgl` on macOS trusts its pages with each other's vertex data.
+
+**Once released.** Move the x11-dri range to it, and read `gpu.robustAccess` in
+`src/html/webgl.ts`. A check at each draw, on the host, is what macOS needs, and
+what Linux needs where `robustAccess` is false.
+
 ## Shipped, and still worked around
 
 A fix in our own stack that is out, where the code around it stays until an

@@ -8735,7 +8735,18 @@ closes a way out a DOM binding opens by accident:
   differs goes in `GpuContext._command`, with a test in
   `test/html/webgl-gpu.test.ts` that reads it from pixels.** A page's GL
   reaches the driver with none of ANGLE's validation, which `src/html/webgl.ts`
-  says at its top, and is why this is the host's to hand in. **A call with
+  says at its top, and is why this is the host's to hand in. **But no size a page states
+  reaches a driver unchecked where it goes by it through memory of ours**
+  (`gl-bounds.ts`): x11-dri hands GL an address and no length, so a short
+  array was read past its end into a texture, which a page reads back. It is
+  compared on the host, in `GpuContext._command`, since a page can talk its
+  realm round, with the layout the driver says it has and never one kept
+  here. So **anything new that hands GL an array and a size of the page's asks
+  `pixelReach` first**, and what this side reads for itself goes through
+  `_readTight`. **A draw past the end of a buffer is not bounded yet**, and on
+  macOS it reads other buffers, another context's of the process among them
+  (`docs/upstream-waits.md`).
+  **A call with
   WebGL 2's `srcOffset` and `srcLength` crosses as the range they name**
   (`windowed` in `scripts/webgl.ts`), the host taking WebGL 1's form:
   Emscripten hands every uniform, buffer and texture its whole heap and an
