@@ -132,6 +132,7 @@ import type {
   HtmlDisplay,
   HtmlDisplayFeature,
   HtmlScreenOrientation,
+  HtmlDevices,
   HtmlSensorReading,
   HtmlPressureState,
   HtmlGeolocationCoordinates,
@@ -165,6 +166,7 @@ import {
   referencesOf,
   urlFor,
 } from './wpt-page.js';
+import { FAKE, FakeDevices, mockAt, testOnlyApi } from './fake-devices.js';
 
 /**
  * `WPT_PROFILE=<dir>` runs every test with a profile's storage, made fresh
@@ -334,7 +336,9 @@ interface Current {
   /** The device posture `set_device_posture` emulates, or null for the
    *  machine's (`clear_device_posture`), and what hears it move. */
   posture: 'continuous' | 'folded' | null;
-  deviceWatchers: Set<(what: 'posture' | 'battery') => void>;
+  deviceWatchers: Set<Parameters<NonNullable<HtmlDevices['watch']>>[0]>;
+  /** What a test's own mocks make of the machine (`fake-devices.ts`). */
+  fake: FakeDevices;
   /** The folds `set_display_features` emulates across the viewport, and
    *  what hears them and the posture move: the main window's `foldingScreen`. */
   features: HtmlDisplayFeature[];
@@ -1043,6 +1047,30 @@ function Tab(props: {
             charset: 'utf-8',
           };
         }
+        const mock = mockAt(path, doc.baseUrl);
+        if (mock !== null) {
+          return {
+            kind: 'script' as const,
+            bytes: Buffer.from(mock),
+            charset: 'utf-8',
+          };
+        }
+        if (path === '/resources/test-only-api.js') {
+          return Promise.resolve(resources(request)).then((own) =>
+            own && own.kind === 'script' && 'bytes' in own
+              ? {
+                  ...own,
+                  bytes: Buffer.from(
+                    testOnlyApi(
+                      path,
+                      doc.baseUrl,
+                      Buffer.from(own.bytes).toString(),
+                    ),
+                  ),
+                }
+              : own,
+          );
+        }
       }
       return resources(request);
     };
@@ -1155,6 +1183,7 @@ function Tab(props: {
       // a screen that does not fold, until `set_device_posture` emulates one
       // through `display`
       devices: {
+        ...page.fake.devices,
         watch: (listener) => {
           page.deviceWatchers.add(listener);
           return () => page.deviceWatchers.delete(listener);
@@ -1276,6 +1305,10 @@ function Tab(props: {
           );
         }
         if (page !== current) return;
+        if (text.startsWith(FAKE)) {
+          page.fake.heard(text);
+          return;
+        }
         // a harness in a window the test opened is that window's
         if (!main && text.startsWith(MARK)) return;
         if (text.startsWith(MARK)) {
@@ -1538,6 +1571,20 @@ async function show(element: React.ReactElement | null): Promise<void> {
   await rested(inTurn(() => rendered.rerender(tree(element))));
 }
 
+/** The machine a test's own mocks make up. */
+function fakeDevices(): FakeDevices {
+  return new FakeDevices(
+    USER_AGENT,
+    async () => {
+      const file = await fetch(`http://${HOST}:${HTTP_PORT}/fonts/Ahem.ttf`);
+      return new Uint8Array(await file.arrayBuffer());
+    },
+    (what) => {
+      for (const listener of current?.deviceWatchers ?? []) listener(what);
+    },
+  );
+}
+
 /**
  * WPT's Ahem (`fonts/Ahem.ttf`), installed as a system font under its own
  * name, as wptrunner's `--install-fonts` installs it for every browser
@@ -1751,6 +1798,10 @@ async function driver(
       for (const listener of current.shownWatchers) listener();
     }
     return '{}';
+  }
+  if (what === 'idle-monitor') {
+    if (!current) throw new Error('no document');
+    return JSON.stringify({ id: await current.fake.nextMonitor() });
   }
   if (what === 'delete-cookies') {
     current?.cookies.clear();
@@ -2506,6 +2557,7 @@ async function render(
     pressureWatches: new Map(),
     geolocation: null,
     geolocationWatches: new Set(),
+    fake: fakeDevices(),
   };
   current = page;
   let doc;
@@ -2752,6 +2804,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     pressureWatches: new Map(),
     geolocation: null,
     geolocationWatches: new Set(),
+    fake: fakeDevices(),
   };
   current = page;
   let doc;

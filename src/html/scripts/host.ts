@@ -608,6 +608,7 @@ import type { HtmlGLOptions, HtmlWebGL } from '../webgl.js';
 import type { HtmlWebGPU } from '../webgpu.js';
 import type { HtmlWebNN } from '../webnn.js';
 import { PageML } from './ml.js';
+import { PageMachine } from './machine.js';
 import { PagePeers } from './peers.js';
 import type { ChannelRelay } from './peers.js';
 import { PageTransports } from './transports.js';
@@ -5493,7 +5494,14 @@ function opTable(
 /** The policy-controlled features a worker's realm can use
  *  (`[Exposed=…Worker]` and decided by a policy), which a dedicated worker
  *  takes from its owner's document. */
-const WORKER_FEATURES = ['compute-pressure', 'serial', 'cross-origin-isolated'];
+const WORKER_FEATURES = [
+  'compute-pressure',
+  'serial',
+  'hid',
+  'usb',
+  'idle-detection',
+  'cross-origin-isolated',
+];
 
 /** Whether a node is a template or in one's content, which is the
  *  template's children here: an inert document's, which runs nothing. */
@@ -5920,6 +5928,10 @@ export class DomHost {
     this._unwatchDevices =
       _seams.devices?.watch?.((what) => {
         if (this._disposed) return;
+        if (what === 'screens' || what === 'managed') {
+          this.entries?.call('__machine', { moved: what });
+          return;
+        }
         this.entries?.call(
           what === 'battery' ? '__battery' : '__devicePosture',
           null,
@@ -9955,6 +9967,7 @@ export class DomHost {
     this._sensorWatches.clear();
     for (const stop of this._pressureWatches.values()) stop();
     this._pressureWatches.clear();
+    this._machine.dispose();
     for (const c of this._confirmations.values()) c.abort();
     this._confirmations.clear();
     this._geoWatch?.();
@@ -20488,6 +20501,15 @@ export class DomHost {
         return this._navigatorApi(text(a), b, c);
       },
     ],
+    // and what `machine-apis.ts` asks of it and of its user
+    [
+      'machine',
+      function (op, a, b, c, d) {
+        return text(a) === 'has'
+          ? this._machine.has(text(b))
+          : this._machine.op(text(a), Number(b), text(c));
+      },
+    ],
     [
       'permissionAsk',
       function (op, a, b, c, d) {
@@ -30518,6 +30540,22 @@ export class DomHost {
     );
     return null;
   }
+  /** What the page asks of the machine and its user (`machine-apis.ts`). */
+  private readonly _machine = new PageMachine({
+    devices: () => this._seams.devices,
+    granted: (name) => this._permissionState(name) === 'granted',
+    allowed: (feature) =>
+      this._secureContext() && this._featureAllowed(feature),
+    activated: () => this._transientlyActive(),
+    topOrigin: () =>
+      !!this.workerScope ||
+      (!this.originless && this._origin() === originOf(this.top)),
+    origin: () => this._origin(),
+    base64: base64Of,
+    tell: (message) => {
+      if (!this._disposed) this.entries?.call('__machine', message);
+    },
+  });
   private _createCredential(
     authenticators: readonly VirtualAuthenticator[],
     asked: { payment?: number[] | null },
