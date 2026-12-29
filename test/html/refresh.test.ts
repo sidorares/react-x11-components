@@ -2570,6 +2570,526 @@ test('a child coming or going restyles the children a test of where they sit can
   assert.equal(el.computedStyle(m0)?.color, 'rgb(255, 0, 0)');
 });
 
+/** A node put among what `target` holds, before the one at `at` or at the
+ *  end, with its record. */
+function putAt(target: Element, at: number, node: ChildNode): HtmlChange {
+  const before = target.children[at] as ChildNode | undefined;
+  if (before) DomUtils.prepend(before, node);
+  else appendChild(target, node);
+  return {
+    type: 'childList',
+    target,
+    addedNodes: [node],
+    removedNodes: [],
+    previousSibling: node.prev,
+    nextSibling: node.next,
+  };
+}
+
+/** A node taken out, with the record a DOM makes of it. */
+function takeFrom(node: ChildNode): HtmlChange {
+  const target = node.parent as unknown as Element;
+  const previousSibling = node.prev;
+  const nextSibling = node.next;
+  removeNode(node);
+  return {
+    type: 'childList',
+    target,
+    addedNodes: [],
+    removedNodes: [node],
+    previousSibling,
+    nextSibling,
+  };
+}
+
+test('a child appended to a list restyles no row before it for a test counted from the start, and only the row that was last for one counted from the end', async () => {
+  // A webmail page styles `.list > :nth-child(2) > :first-child > *` and
+  // `.list > :not(:last-child) .label`: a row put at the end of its list
+  // restyled every row it held, 5,001 and 1,001 elements of a thousand
+  const row = (i: number) =>
+    `<div class="row" id="r${i}"><span class="label" id="l${i}"><b id="b${i}">` +
+    `row ${i}</b></span><span><a href="#x">link</a></span><span>end</span></div>`;
+  const newRow = () => createElement('div', { class: 'row' });
+  // what appending to a list with no such rule works out: the row, and the
+  // list that holds it
+  let plain = 0;
+  for (const rule of [
+    '',
+    '.list > :nth-child(2) > :first-child > *{color:#444444}',
+    '.list > :not(:last-child) .label{margin-right:1px}',
+  ]) {
+    const appends: number[] = [];
+    for (const rows of [20, 200]) {
+      const { node } = await render(
+        `<style>body{margin:0}${rule}</style><div class="list" id="list">` +
+          `${Array.from({ length: rows }, (_, i) => row(i)).join('')}</div>`,
+        300,
+      );
+      const el = view(node);
+      await act();
+      const list = byId(el, 'list');
+      /** What a refresh told of the change `change` makes works out, and
+       *  that it comes to what a refresh of everything does. */
+      const told = async (change: () => HtmlChange): Promise<number> => {
+        const made = change();
+        const computed = await stylesComputed(el, async () => {
+          el.touchDocument([made]);
+          await act();
+        });
+        const scoped = stylesOf(el, list);
+        el.touchDocument();
+        await act();
+        assert.deepStrictEqual(scoped, stylesOf(el, list), rule);
+        return computed;
+      };
+      const at = `${rule} at ${rows} rows`;
+      const appended = await told(() =>
+        putAt(list, list.children.length, newRow()),
+      );
+      plain ||= appended;
+      // no more than what a rule counting from the end asks of the one row
+      // that was last: its label and what is in that
+      assert.ok(appended <= plain + 3, `${appended} styles appending, ${at}`);
+      appends.push(appended);
+      // in the middle, where every row after it moves: it comes to the
+      // styles of a refresh of everything (`told` asserts it)
+      await told(() => putAt(list, 1, newRow()));
+      // taken out of the middle, and off the end, where no row before it
+      // moved
+      await told(() => takeFrom(byId(el, 'r3')));
+      const off = await told(() => takeFrom(list.children.at(-1) as ChildNode));
+      assert.ok(off <= plain + 3, `${off} styles taking the last out, ${at}`);
+      // and one moved within the list, which a record of its own takes out
+      // first
+      await told(() => {
+        const moved = byId(el, 'r5');
+        const out = takeFrom(moved);
+        el.touchDocument([out]);
+        return putAt(list, list.children.length, moved);
+      });
+      cleanup();
+    }
+    assert.strictEqual(appends[0], appends[1], `however many rows: ${rule}`);
+  }
+});
+
+test('each way of counting a child among its siblings is restyled by the changes that can turn it, moves within the list among them', async () => {
+  // one rule at a time, so that no other rule's reach covers for it
+  const list = () =>
+    '<div class="list" id="list"><span id="s">s</span><p id="p1">a</p>' +
+    '<div id="d1">b</div><p id="p2">c</p></div>';
+  for (const test of [
+    ':first-child',
+    ':last-child',
+    ':only-child',
+    ':first-of-type',
+    ':last-of-type',
+    ':only-of-type',
+    ':nth-child(2)',
+    ':nth-last-child(2)',
+    ':nth-of-type(2)',
+    ':nth-last-of-type(2)',
+    ':not(:first-of-type)',
+  ]) {
+    const { node } = await render(
+      `<style>body{margin:0}.list > ${test}{color:#ff0000}</style>${list()}`,
+      300,
+    );
+    const el = view(node);
+    await act();
+    const holder = byId(el, 'list');
+    const at = (i: number): ChildNode => holder.children.at(i) as ChildNode;
+    const inks = (): string[] =>
+      elementsIn(holder).map(
+        (e) => `${e.attribs.id} ${el.computedStyle(e)?.color}`,
+      );
+    let made = 0;
+    const put = (tag: string, i: number): HtmlChange =>
+      putAt(
+        holder,
+        i,
+        createElement(tag, { id: `n${(made += 1)}` }, [createText('n')]),
+      );
+    const move = (from: number, to: number): HtmlChange[] => {
+      const moved = at(from);
+      return [takeFrom(moved), putAt(holder, to, moved)];
+    };
+    const steps: [string, () => HtmlChange[]][] = [
+      // what is after `p1` is no node of the list's last record of it, and
+      // `p2` is first of its type, and `s` the first of all, once it goes
+      [
+        'p1 taken out, and what was after it moved to the end',
+        () => [takeFrom(at(1)), ...move(1, holder.children.length)],
+      ],
+      ['a p put in', () => [put('p', 1)]],
+      // two types in one record: the `p` after it is first of its own now,
+      // and the `div` after it no longer
+      [
+        'the first p replaced with a div',
+        () => {
+          const taken = takeFrom(at(1));
+          assert.strictEqual(taken.type, 'childList');
+          const given = put('div', 1);
+          assert.strictEqual(given.type, 'childList');
+          return [
+            {
+              ...given,
+              removedNodes:
+                taken.type === 'childList' ? taken.removedNodes : [],
+            },
+          ];
+        },
+      ],
+      // and the other way: what was after it moved to the start
+      [
+        'p taken out, and what was after it moved to the start',
+        () => [takeFrom(at(1)), ...move(1, 0)],
+      ],
+      ['a div appended', () => [put('div', holder.children.length)]],
+      ['a span prepended', () => [put('span', 0)]],
+      ['a p in the middle', () => [put('p', 2)]],
+      ['the first taken out', () => [takeFrom(at(0))]],
+      ['the last taken out', () => [takeFrom(at(-1))]],
+      ['one in the middle taken out', () => [takeFrom(at(1))]],
+      ['the first moved to the end', () => move(0, holder.children.length)],
+      [
+        'the last moved to the start',
+        () => move(holder.children.length - 1, 0),
+      ],
+      [
+        'all but one taken out',
+        () => {
+          const gone: HtmlChange[] = [];
+          while (holder.children.length > 1) gone.push(takeFrom(at(-1)));
+          return gone;
+        },
+      ],
+      ['a second put after it', () => [put('p', 1)]],
+      ['and before it', () => [put('p', 0)]],
+    ];
+    for (const [step, change] of steps) {
+      el.touchDocument(change());
+      await act();
+      const told = inks();
+      el.touchDocument();
+      await act();
+      assert.deepStrictEqual(told, inks(), `${test}: ${step}`);
+    }
+    cleanup();
+  }
+});
+
+test('children taken out one by one in one list of changes each find what stood after them, past those that went too', async () => {
+  // the record of the `p` names the `span` after it, which went as well, and
+  // only that record moves a `p`: the last is the first of its type once
+  // the other goes, whatever the record of the `div` found walking past both
+  const { node } = await render(
+    '<style>body{margin:0}.list > :first-of-type{color:#ff0000}</style>' +
+      '<div class="list" id="list"><span id="s">s</span><div id="a">a</div>' +
+      '<p id="b">b</p><span id="c">c</span><div id="d">d</div>' +
+      '<p id="e">e</p></div>',
+    300,
+  );
+  const el = view(node);
+  await act();
+  const gone = ['a', 'b', 'c'].map((id) => byId(el, id));
+  assert.notEqual(el.computedStyle(byId(el, 'e'))?.color, 'rgb(255, 0, 0)');
+  el.touchDocument(gone.map((child) => takeFrom(child)));
+  await act();
+  assert.equal(el.computedStyle(byId(el, 'e'))?.color, 'rgb(255, 0, 0)');
+});
+
+test('a child put first in a MathML element restyles what each of its children is now, whatever the sheets’ tests of where a child sits reach', async () => {
+  // no rule says where a MathML element's children stand, and a test of
+  // position elsewhere in the sheets had their reach narrowed to what it
+  // names: the base that became a subscript kept its size
+  const { node } = await render(
+    '<style>body{margin:0}.list > :nth-child(2) .mark{color:#ff0000}</style>' +
+      '<math><msub id="m"><mrow id="base"><mn id="n">1</mn></mrow>' +
+      '<mn id="sub">2</mn></msub></math>',
+    300,
+  );
+  const el = view(node);
+  await act();
+  const msub = byId(el, 'm');
+  const size = () => el.computedStyle(byId(el, 'n'))?.['font-size'];
+  const was = size();
+  el.touchDocument([
+    putAt(msub, 0, createElement('mn', {}, [createText('0')])),
+  ]);
+  await act();
+  const told = size();
+  el.touchDocument();
+  await act();
+  assert.notEqual(size(), was, 'the base that is a subscript is smaller');
+  assert.equal(told, size());
+});
+
+test('an element with a prefix is of another type than one without, so the first of each is restyled', async () => {
+  // HTML's parser keeps `<x:p>` as its name, which no `<p>` is of: the first
+  // `<p>` is found past it when the one before it goes, and the last past one
+  // after it
+  const { node } = await render(
+    '<style>body{margin:0}.list > :first-of-type{color:#ff0000}' +
+      '.list > :last-of-type{background-color:#ff0000}</style>' +
+      '<div class="list" id="list"><x:p id="x">x</x:p><p id="a">a</p>' +
+      '<p id="b">b</p><p id="c">c</p><x:p id="y">y</x:p></div>',
+    300,
+  );
+  const el = view(node);
+  await act();
+  const red = 'rgb(255, 0, 0)';
+  const style = (id: string) => el.computedStyle(byId(el, id));
+  el.touchDocument([takeFrom(byId(el, 'a'))]);
+  await act();
+  assert.equal(style('b')?.color, red);
+  el.touchDocument([takeFrom(byId(el, 'c'))]);
+  await act();
+  assert.equal(style('b')?.['background-color'], red);
+});
+
+test('a child taken out before one the same list moves leaves what followed it stale for no sibling combinator, and no box behind', async () => {
+  // the record of the first names the second as what followed it, and the
+  // second went to the end: read where it is now, what followed the first
+  // is taken to be after the end. `.x ~ .e` kept its colour, and a build
+  // kept the box of what went
+  const { node } = await render(
+    '<style>body{margin:0}.x ~ .e{color:#ff0000}</style><div id="list">' +
+      '<p class="x" id="x">x</p><p id="y">y</p><p class="e" id="e">e</p></div>' +
+      '<div id="boxes"><div id="a">t</div><div id="b">u</div></div>',
+    300,
+  );
+  const el = view(node);
+  await act();
+  const colour = () => el.computedStyle(byId(el, 'e'))?.color;
+  assert.equal(colour(), 'rgb(255, 0, 0)');
+  const list = byId(el, 'list');
+  const x = takeFrom(byId(el, 'x'));
+  const y = byId(el, 'y');
+  const out = takeFrom(y);
+  el.touchDocument([x, out, putAt(list, list.children.length, y)]);
+  await act();
+  assert.notEqual(colour(), 'rgb(255, 0, 0)');
+  // and a node put before the second, the first taken out, and the new one
+  // moved to the end
+  const boxes = byId(el, 'boxes');
+  const made = createElement('div');
+  const changes = [putAt(boxes, 1, made), takeFrom(byId(el, 'a'))];
+  changes.push(takeFrom(made));
+  changes.push(putAt(boxes, boxes.children.length, made));
+  el.touchDocument(changes);
+  await act();
+  const told = el.computedStyle(boxes)?.height;
+  el.touchDocument();
+  await act();
+  assert.equal(told, el.computedStyle(boxes)?.height);
+});
+
+/** Rules that count an element among its siblings every way a selector can,
+ *  and what else reads where it is: `-of-type`, from either end, a number, a
+ *  tree-counting function, and a test before a sibling combinator. */
+function positionRulesFor(next: () => number): string {
+  const pick = <T>(list: readonly T[]): T =>
+    list[Math.floor(next() * list.length)];
+  const c = () => pick(CLASSES);
+  const position = () =>
+    pick([
+      ':first-child',
+      ':last-child',
+      ':only-child',
+      ':first-of-type',
+      ':last-of-type',
+      ':only-of-type',
+      ':nth-child(2)',
+      ':nth-child(odd)',
+      ':nth-child(-n+2)',
+      ':nth-last-child(1)',
+      ':nth-last-child(2)',
+      ':nth-last-child(odd)',
+      ':nth-of-type(2)',
+      ':nth-last-of-type(2)',
+      ':nth-of-type(even)',
+    ]);
+  const at = () => (next() < 0.3 ? `:not(${position()})` : position());
+  const what = () => pick(['*', `.${c()}`, pick(['div', 'p', 'span'])]);
+  const shapes: (() => string)[] = [
+    () => `.list > ${what()}${at()}`,
+    () => `.list > ${what()}${at()} .${c()}`,
+    () => `.list > ${what()}${at()} > *`,
+    () => `.list > ${what()}${at()} > :first-child > *`,
+    () => `${what()}${at()}`,
+    () => `.list ${what()}${at()} .${c()}`,
+    () => `.list > ${what()}:not(${position()}) .${c()}`,
+    () => `.list > :is(${what()}${position()} > *) .${c()}`,
+    () => `.list > ${what()}${at()}::before`,
+    () => `.${c()} > :not(${position()}):not(.${c()}) > .${c()}`,
+    () => `.list > ${what()}${at()} ~ .${c()}`,
+    () => `.list > ${what()}${at()} + * .${c()}`,
+    () => `.${c()}:empty ~ ${what()}${position()}`,
+  ];
+  const declarations: (() => string)[] = [
+    () => `color: ${pick(INKS)}`,
+    () => `background-color: ${pick(INKS)}`,
+    () => 'font-weight: bold',
+    () => `padding-left: ${Math.floor(next() * 20)}px`,
+    () => 'z-index: sibling-index()',
+    () => 'z-index: sibling-count()',
+  ];
+  const rules: string[] = [];
+  const count = 2 + Math.floor(next() * 5);
+  for (let i = 0; i < count; i += 1) {
+    const selector = pick(shapes)();
+    const body = selector.endsWith('::before')
+      ? `content: "*"; color: ${pick(INKS)}`
+      : pick(declarations)();
+    rules.push(`${selector} { ${body} }`);
+  }
+  return rules.join('\n');
+}
+
+/** Lists of elements of a few types, some holding lists of their own. */
+function listsFor(next: () => number): string {
+  const item = (depth: number): string => {
+    const tag = pick(['div', 'p', 'span', 'div']);
+    const classes = CLASSES.filter(() => next() < 0.3).join(' ');
+    let inner = next() < 0.3 ? 't' : '';
+    const kids = depth < 2 ? Math.floor(next() * 3) : 0;
+    for (let i = 0; i < kids; i += 1) inner += item(depth + 1);
+    const list = depth < 1 && next() < 0.2 ? ' list' : '';
+    return `<${tag} class="${classes}${list}">${inner}</${tag}>`;
+  };
+  function pick<T>(from: readonly T[]): T {
+    return from[Math.floor(next() * from.length)];
+  }
+  const list = () => {
+    let inner = '';
+    for (let i = Math.floor(next() * 7); i > 0; i -= 1) inner += item(0);
+    return `<section class="list ${pick(CLASSES)}">${inner}</section>`;
+  };
+  return list() + list();
+}
+
+/** A change to what one of the lists holds: a child put in, taken out,
+ *  moved within it or to another, several replaced, or text. */
+function listChange(next: () => number, body: Element): HtmlChange[] {
+  const pick = <T>(list: readonly T[]): T =>
+    list[Math.floor(next() * list.length)];
+  const lists = elementsIn(body).filter((e) =>
+    (e.attribs.class ?? '').split(' ').includes('list'),
+  );
+  const list = pick(lists);
+  const made = (): Element => {
+    const classes = CLASSES.filter(() => next() < 0.3).join(' ');
+    return createElement(
+      pick(['div', 'p', 'span']),
+      { class: classes },
+      next() < 0.3 ? [createText('n')] : [],
+    );
+  };
+  const place = () => Math.floor(next() * (list.children.length + 1));
+  const child = list.children.length
+    ? (pick(list.children) as ChildNode)
+    : null;
+  const kind = Math.floor(next() * 7);
+  if (kind === 0 || !child) return [putAt(list, place(), made())];
+  if (kind === 1) return [takeFrom(child)];
+  if (kind === 2) {
+    const out = takeFrom(child);
+    return [out, putAt(list, place(), child)];
+  }
+  if (kind === 3) {
+    const inside = 'children' in child ? elementsIn(child as Element) : [];
+    const into = pick(lists.filter((e) => !inside.includes(e)));
+    const out = takeFrom(child);
+    return [out, putAt(into ?? list, 0, child)];
+  }
+  if (kind === 4) return [putAt(list, place(), createText('x'))];
+  if (kind === 5) {
+    // one in the place of another, as one record
+    const out = takeFrom(child);
+    const at = out.type === 'childList' ? (out.nextSibling ?? null) : null;
+    const put = made();
+    if (at) DomUtils.prepend(at as ChildNode, put);
+    else appendChild(list, put);
+    return [
+      {
+        type: 'childList',
+        target: list,
+        addedNodes: [put],
+        removedNodes: [child],
+        previousSibling: put.prev,
+        nextSibling: put.next,
+      },
+    ];
+  }
+  // several taken out one by one, each naming the next
+  const gone: HtmlChange[] = [];
+  for (let at: ChildNode | null = child, n = 3; at && n > 0; n -= 1) {
+    const following = at.next as ChildNode | null;
+    gone.push(takeFrom(at));
+    at = following;
+  }
+  return gone;
+}
+
+test('in a document of lists and every test of where a child sits, a refresh told what changed comes to the styles of a refresh of everything', async () => {
+  const seeds = Number(process.env.POSITION_SEEDS ?? 30);
+  const from = Number(process.env.POSITION_FROM ?? 1);
+  // how much of what the lists hold the changes reached
+  let reached = 0;
+  let held = 0;
+  for (let seed = from; seed < from + seeds; seed += 1) {
+    const next = mulberry32(seed);
+    const css = positionRulesFor(next);
+    const source = `<style>body{margin:0}\n${css}</style><body>${listsFor(next)}</body>`;
+    const { node } = await render(source, 320);
+    const el = view(node);
+    await act();
+    const bodyEl = el.document.children.find(
+      (n) => (n as Element).name === 'body',
+    ) as Element;
+    for (let step = 0; step < 10; step += 1) {
+      const changes: HtmlChange[] = [];
+      const batch = 1 + Math.floor(next() * 3);
+      for (let i = 0; i < batch; i += 1) {
+        for (const change of listChange(next, bodyEl)) {
+          // a record that does not say where, now and then
+          if (change.type === 'childList' && next() < 0.1) {
+            delete change.previousSibling;
+            delete change.nextSibling;
+          }
+          changes.push(change);
+        }
+      }
+      const own = scopeOf(el, changes);
+      if (own) {
+        reached += own.size;
+        held += elementsIn(bodyEl).length;
+      }
+      el.touchDocument(changes);
+      const scoped = stylesOf(el, bodyEl);
+      el.touchDocument();
+      const whole = stylesOf(el, bodyEl);
+      const at = firstApart(scoped, whole);
+      assert.ok(
+        at < 0,
+        `seed ${seed}, step ${step}\n${scoped[at]}\nnot\n${whole[at]}\n` +
+          `rules\n${css}\nchanges ${changes
+            .map((c) =>
+              c.type === 'childList'
+                ? `${c.addedNodes.length} in, ${c.removedNodes.length} out of ` +
+                  `<${(c.target as Element).name} ${JSON.stringify((c.target as Element).attribs)}>` +
+                  ` before ${c.nextSibling === undefined ? 'unsaid' : JSON.stringify((c.nextSibling as Element | null)?.attribs ?? null)}`
+                : c.type,
+            )
+            .join('; ')}\nin ${source}`,
+      );
+    }
+    cleanup();
+  }
+  assert.ok(reached > 0 && reached < held / 2, `${reached} of ${held} reached`);
+});
+
 test('a text written reaches the :has() that can read it, and not one that asks a radio, a focus or a place', async () => {
   // Tailwind's `group-has-indeterminate:` and `group-has-focus:` are
   // `.group:has(:indeterminate) *` and the like: no character typed into a

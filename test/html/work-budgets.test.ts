@@ -262,13 +262,14 @@ const CHANGES: {
     },
   },
   {
-    // a known gap: tests of where a row sits restyle every row
+    // no row before it moved, so only the one that was last is asked again:
+    // it had restyled all 200
     name: 'a row appended to a list whose rules ask where a row sits',
     css: POSITIONAL,
     change: (el) => [append(byId(el, 'list'), newRow())],
     budget: {
-      styles: 1100,
-      matches: 11000,
+      styles: 12,
+      matches: 150,
       boxes: 10,
       laid: 14,
       ink: 16,
@@ -298,13 +299,14 @@ const CHANGES: {
     },
   },
   {
-    // and here every row is restyled too, the known gap of an append
+    // the rows after it are restyled, since each moved up for a test
+    // counted from the start, and none before it
     name: 'a row taken out of a list whose rules ask where a row sits',
     css: POSITIONAL,
     change: (el) => [remove(byId(el, 'r100'))],
     budget: {
-      styles: 1100,
-      matches: 11000,
+      styles: 520,
+      matches: 4800,
       boxes: 850,
       laid: 450,
       ink: 560,

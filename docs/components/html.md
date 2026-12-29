@@ -15380,6 +15380,14 @@ combinator, its later siblings; in a `:has()`, the elements around it. Then:
   style, and the document is laid out: a class that changes a card's font
   size went from 59 ms to 27, and a text changed from 66 to 21.
 
+A test of where a child sits among its siblings reaches only the children the
+change can have turned it for: a row appended to a list restyles no row before
+it under `.list > :nth-child(2)`, and only the row that was last under
+`.list > :not(:last-child)`.
+It goes by where a record says its nodes were, so a `childList` record wants
+the `nextSibling` a `MutationRecord` has: a removal told without it reaches
+every child.
+
 Some changes are refreshes of everything however they are told: a
 stylesheet coming, going or reading otherwise, a `<meta>` or a `<base>`
 changing, and a `:has()` that every element could be the element of and
