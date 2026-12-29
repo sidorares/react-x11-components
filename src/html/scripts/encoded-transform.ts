@@ -159,10 +159,6 @@ export function installEncodedTransform(
     return out;
   };
 
-  const isBuffer = (v: Any): boolean => {
-    const tag = toTag(v);
-    return tag === 'ArrayBuffer' || tag === 'SharedArrayBuffer';
-  };
   /** Whether a buffer was transferred: what `detached` says, or where a
    *  runtime has none, whether it can still be read. */
   const detached = (b: Any): boolean => {
@@ -254,7 +250,8 @@ export function installEncodedTransform(
 
   const dataOf = (s: Any): Any => s.data;
   const setData = (s: Any, value: Any, name: string): void => {
-    if (!isBuffer(value) || ArrayBuffer.isView(value)) {
+    // an `ArrayBuffer` with no `[AllowShared]`: shared memory is none
+    if (toTag(value) !== 'ArrayBuffer') {
       throw new TypeError(
         `Failed to set the 'data' property on '${name}': The provided value is not of type 'ArrayBuffer'.`,
       );

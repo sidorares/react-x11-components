@@ -35,6 +35,14 @@ export interface HtmlClipboard {
   read(): Promise<HtmlClipboardData>;
   /** Replace what is on the clipboard. */
   write(data: HtmlClipboardData): Promise<void>;
+  /**
+   * `changed` with the types there are each time what is on the clipboard
+   * changes, whoever changed it, until the function it answers is called:
+   * what a page's `clipboardchange` hears of other applications, where it may
+   * read the clipboard. Asked for once a page listens. Absent, a page hears
+   * of what pages write alone.
+   */
+  watch?(changed: (types: string[]) => void): () => void;
 }
 
 /** The types `useHtmlClipboard` reads, besides text: what a page can use,
@@ -70,6 +78,41 @@ export function useHtmlClipboard(): HtmlClipboard {
           if (value !== null) data[type] = value as string | Uint8Array;
         }
         return data;
+      },
+      watch(changed) {
+        let live = true;
+        let off: (() => void) | null = null;
+        clipboard
+          .watch(() => {
+            void clipboard
+              .targets()
+              .catch(() => [] as string[])
+              .then((offered: string[]) => {
+                if (!live) return;
+                const types = READS.filter((t) => offered.includes(t));
+                // text goes by several names between X clients
+                if (
+                  offered.some((t) =>
+                    /^(?:text\/plain|UTF8_STRING|STRING)/.test(t),
+                  )
+                ) {
+                  types.unshift('text/plain');
+                }
+                changed(types);
+              });
+          })
+          .then(
+            (stop: () => void) => {
+              if (live) off = stop;
+              else stop();
+            },
+            // a server or a bridge that cannot say: nothing is heard
+            () => {},
+          );
+        return () => {
+          live = false;
+          off?.();
+        };
       },
       write: async (data) => {
         const types = Object.keys(data);
