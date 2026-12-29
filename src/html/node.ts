@@ -25250,10 +25250,12 @@ export class HtmlViewNode extends Node {
       // in them (`followersOf`) — those its sibling combinators lead to
       // (`siblingsReached`) — or all of them where the change does not say
       // where. A test of where a child sits before one reaches the
-      // children after each child it is of, from the first its compound
-      // names (`TreeReach.later`): Apple's pages count their cards,
-      // `.card:first-child:nth-last-child(2) ~ .card`, and every dialog
-      // their script put in the `<body>` restyled all of it.
+      // children after each child it is of that the change can have turned
+      // it for (`TreeReach.later`, `turnedKids`): Apple's pages count their
+      // cards, `.card:first-child:nth-last-child(2) ~ .card`, and every
+      // dialog their script put in the `<body>` restyled all of it. Under
+      // `.list > :first-child ~ .row .label` a row appended to a list
+      // restyled every row.
       const from = followers ? followersOf(change, parent, scope) : null;
       spreadChange(
         parent as Element,
@@ -25266,15 +25268,14 @@ export class HtmlViewNode extends Node {
         holderLater?.subjects ?? null,
       );
       if (from !== undefined && !(bits & CHANGES_BELOW)) {
+        const turned = new Set<AnyNode>();
+        if (later) {
+          turnedKids(change, parent, later, scope, (child) =>
+            turned.add(child),
+          );
+        }
         const reached: Element[] = [];
-        siblingsReached(
-          change,
-          parent,
-          from,
-          siblings,
-          kidsLater ? later : false,
-          reached,
-        );
+        siblingsReached(change, parent, from, siblings, turned, reached);
         for (const el of reached) addSubtree(el, scope.own, crossing);
       }
     }
@@ -39769,22 +39770,23 @@ function kidEnds(parent: ParentNode, scope: ChangeScope): KidEnds {
 /**
  * The children a change of what `parent` holds reaches through the sibling
  * combinators (`TreeReach.siblings`), into `out`, walking them in order
- * from where it was, `from` (`followersOf`) — or from the first, where
- * where a child sits is read before one (`kidsLater`). A child whose
- * answer changed is a source: what came, what went, one whose place a
- * compound in `later` tests, and one reached. A `~` reaches each child
- * after a source it follows that it leads to from that; a `+`, the child
- * just after one, where it leads to that — and the child after where the
- * change was, where it follows the one before it, whose next that one
- * was. So `A + B ~ C` is followed through the `B` it reaches. Every child
- * after `from` where the rules say nothing.
+ * from where it was, `from` (`followersOf`) — or from the first, where one
+ * of them was `turned` by a test of where it sits. A child whose answer
+ * changed is a source: what came, what went, one in `turned` (those a test
+ * before a combinator can answer otherwise for, `TreeReach.later` and
+ * `turnedKids`), and one reached. A `~` reaches each child after a source
+ * it follows that it leads to from that; a `+`, the child just after one,
+ * where it leads to that — and the child after where the change was, where
+ * it follows the one before it, whose next that one was. So `A + B ~ C` is
+ * followed through the `B` it reaches. Every child after `from` where the
+ * rules say nothing.
  */
 function siblingsReached(
   change: HtmlChange,
   parent: ParentNode,
   from: AnyNode | null,
   siblings: SiblingReach | null,
-  later: Tested,
+  turned: ReadonlySet<AnyNode>,
   out: Element[],
 ): void {
   if (!siblings) {
@@ -39830,7 +39832,7 @@ function siblingsReached(
   let plus = new Set<Tested>();
   let edge: Set<Tested> | null = null;
   for (
-    let s: AnyNode | null = later === false ? from : parent.children[0];
+    let s: AnyNode | null = turned.size ? parent.children[0] : from;
     s;
     s = s.next
   ) {
@@ -39848,7 +39850,7 @@ function siblingsReached(
       ledTo(tilde, s) || ledTo(plus, s) || (!!edge && ledTo(edge, s));
     edge = null;
     if (reached) out.push(s);
-    const source: boolean = reached || (later !== false && testedOf(later, s));
+    const source: boolean = reached || turned.has(s);
     if (source) trailsOf(siblings.tilde, s, tilde);
     plus = source ? trailsOf(siblings.plus, s, new Set()) : new Set();
   }

@@ -2602,10 +2602,11 @@ function takeFrom(node: ChildNode): HtmlChange {
   };
 }
 
-test('a child appended to a list restyles no row before it for a test counted from the start, and only the row that was last for one counted from the end', async () => {
+test('a child appended to a list restyles no row before it for a test counted from the start, and only the row that was last for one counted from the end, before a sibling combinator as well', async () => {
   // A webmail page styles `.list > :nth-child(2) > :first-child > *` and
   // `.list > :not(:last-child) .label`: a row put at the end of its list
-  // restyled every row it held, 5,001 and 1,001 elements of a thousand
+  // restyled every row it held, 5,001 and 1,001 elements of a thousand, as
+  // `.list > :first-child ~ .row .label` did
   const row = (i: number) =>
     `<div class="row" id="r${i}"><span class="label" id="l${i}"><b id="b${i}">` +
     `row ${i}</b></span><span><a href="#x">link</a></span><span>end</span></div>`;
@@ -2617,6 +2618,10 @@ test('a child appended to a list restyles no row before it for a test counted fr
     '',
     '.list > :nth-child(2) > :first-child > *{color:#444444}',
     '.list > :not(:last-child) .label{margin-right:1px}',
+    '.list > :first-child ~ .row .label{color:#555555}',
+    '.list > :first-child + .row .label{color:#555555}',
+    '.list > :nth-child(2) ~ .row .label{color:#555555}',
+    '.list > :not(:last-child) ~ .row .label{color:#555555}',
   ]) {
     const appends: number[] = [];
     for (const rows of [20, 200]) {
@@ -2673,7 +2678,7 @@ test('a child appended to a list restyles no row before it for a test counted fr
   }
 });
 
-test('each way of counting a child among its siblings is restyled by the changes that can turn it, moves within the list among them', async () => {
+test('each way of counting a child among its siblings is restyled by the changes that can turn it, moves within the list among them, and so are the siblings after it', async () => {
   // one rule at a time, so that no other rule's reach covers for it
   const list = () =>
     '<div class="list" id="list"><span id="s">s</span><p id="p1">a</p>' +
@@ -2690,7 +2695,7 @@ test('each way of counting a child among its siblings is restyled by the changes
     ':nth-of-type(2)',
     ':nth-last-of-type(2)',
     ':not(:first-of-type)',
-  ]) {
+  ].flatMap((one) => [one, `${one} ~ *`, `${one} + *`])) {
     const { node } = await render(
       `<style>body{margin:0}.list > ${test}{color:#ff0000}</style>${list()}`,
       300,
@@ -2926,6 +2931,17 @@ function positionRulesFor(next: () => number): string {
     () => `.list > ${what()}${at()} ~ .${c()}`,
     () => `.list > ${what()}${at()} + * .${c()}`,
     () => `.${c()}:empty ~ ${what()}${position()}`,
+    // a sibling combinator from a test of position, through chains of
+    // them, from the middle of one, with two tests in one compound, and in
+    // a function
+    () => `.list > ${what()}${at()} ~ ${what()} ~ .${c()}`,
+    () => `.list > ${what()}${at()} + .${c()} ~ ${what()}`,
+    () => `.list > .${c()} ~ ${what()}${at()} ~ .${c()} .${c()}`,
+    () => `.list > .${c()} + ${what()}${at()} + ${what()}`,
+    () => `.list > ${what()}${position()}${position()} ~ .${c()}`,
+    () => `.list > :is(${what()}${position()} ~ .${c()}) ~ ${what()}`,
+    () => `.list > :not(${what()}${position()} + *).${c()}`,
+    () => `.list ${what()}${at()} ~ ${what()} > *`,
   ];
   const declarations: (() => string)[] = [
     () => `color: ${pick(INKS)}`,
