@@ -2507,10 +2507,13 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   the page's process, and what it drew is read into the canvas's pixels as
   the document paints the canvas, so it is drawn in its place in the paint
   order, under what is painted after it, and a canvas nobody can see costs
-  no read. **It hands a page's shaders to the driver as they are written**:
-  a browser's WebGL goes through ANGLE, which validates every call and
-  rewrites every shader, and nothing here does, so hand it in for pages you
-  would run a native program from. WebGL 2's GLSL ES 3.00 reaches a Mac as
+  no read. **What a page's calls read is held to what is the page's**: an
+  upload to its array, a draw to its buffers, new storage to zeros, and each
+  index in a shader to what it indexes, one past the end coming to the last.
+  A shader that cannot be read for that does not compile, and its info log says
+  why. A browser's ANGLE does more, a shader that hangs being stopped there and
+  not here, so hand it in for pages you would let take their process down.
+  WebGL 2's GLSL ES 3.00 reaches a Mac as
   GLSL 4.10, which most of it is; uniform blocks, samplers and transform
   feedback are not forwarded, and a texture takes an `ImageData` or a canvas
   but not yet an `<img>`.

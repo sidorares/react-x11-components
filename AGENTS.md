@@ -8805,7 +8805,23 @@ closes a way out a DOM binding opens by accident:
   (`gl-zeros.ts`), on the GPU where a framebuffer draws to its format and by an
   upload where none does. So **anything new that makes storage goes through
   `_stored`**, and a format `texStorage` is to make is in `gl-zeros.ts`'s
-  tables, or it is refused.
+  tables, or it is refused. **And no index in a shader reaches outside what it
+  indexes** (`glsl-bounds.ts`): the host reads a page's GLSL before a driver
+  does, and one that is not known to be in range goes through a function that
+  puts it there, read once however it is written. A shader with none is handed
+  over byte for byte. Four things are load-bearing. **What the reader does not
+  know it refuses, and never passes on**: a type, a function or a size it has
+  no word of is a shader that does not compile, so anything new a driver is to
+  be let have is taught to it, and a function that may write to what it is
+  handed most of all. **It reads what the driver will read**
+  (`glsl-tokens.ts`): what `GL_ES` or an extension's name comes to is asked of
+  the driver, by the shader's kind and version, and where drivers are known to
+  read a source in two ways they are handed the tokens this made of it. **A
+  range is one every precision agrees on**: whole numbers of 16 bits, and no
+  fraction. And **a word stays on its line**, or a driver's log says another.
+  `glsl-bounds.test.ts` runs generated shaders over arrays that throw when read
+  past their end, against ones that answer with the nearest (`GLSL_SEEDS`,
+  `GLSL_FROM`).
   **A call with
   WebGL 2's `srcOffset` and `srcLength` crosses as the range they name**
   (`windowed` in `scripts/webgl.ts`), the host taking WebGL 1's form:
