@@ -1714,6 +1714,7 @@ export class HtmlNetwork {
     let method = init.method;
     let body = init.body;
     let headers = { ...init.headers };
+    const tags = headers['sec-speculation-tags'];
     /** The URLs before this one, which a request that left the site on
      *  its way is held to as not same-site (6265bis 5.2). */
     const before: string[] = [];
@@ -1752,13 +1753,12 @@ export class HtmlNetwork {
           : null;
       delete headers.cookie;
       // what a prefetch was asked for by is its own site's to read, not
-      // another's a redirect took it to (Speculation Rules,
-      // `Sec-Speculation-Tags`)
-      if (
-        headers['sec-speculation-tags'] &&
-        this._crossSite(at, cookies?.initiator ?? null, before)
-      ) {
-        delete headers['sec-speculation-tags'];
+      // another's a redirect took it to, and its own site's again where one
+      // brings it home (Speculation Rules, `Sec-Speculation-Tags`)
+      if (tags) {
+        if (this._crossSite(at, cookies?.initiator ?? null, [])) {
+          delete headers['sec-speculation-tags'];
+        } else headers['sec-speculation-tags'] = tags;
       }
       if (metadata) {
         for (const name of Object.keys(headers)) {
