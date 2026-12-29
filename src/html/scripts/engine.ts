@@ -3146,6 +3146,11 @@ export class ScriptEngine {
     return any;
   }
 
+  /** Whether any of the first `upTo` rejections waits to be told. */
+  rejectionsOwed(upTo: number): boolean {
+    return this._rejections.length > 0 && this._rejections[0][2] <= upTo;
+  }
+
   /** Whether `then` waits for the rejections already queued to be told: a
    *  task the user agent queued after theirs. */
   afterRejections(then: () => void): boolean {

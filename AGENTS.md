@@ -9813,10 +9813,11 @@ scroll at a document's load does not yet.
   `tellRejections` with the count the task was armed at**.
   That count leaves out what the runtime has yet to say, which it does only once
   all that is running has ended, so a layout after the script held the report
-  back past a 30ms timer: `DomHost.rejected` raises it for the timers armed in
-  the same turn that were not due as their script ended (`taskEnded`). One that
-  was is queued ahead of the report, and so is an earlier turn's (WPT's
-  `promise-rejection-events`, which a longer run of its file shows).
+  back past a 30ms timer. A timer armed in the same turn that was not due as its
+  script ended (`taskEnded`, `DomHost.rejected`) goes to the back of the runtime's
+  queue until the report is told. **The report is never brought forward for it**:
+  a task the user agent queued before it, a details' `toggle`, may handle the
+  promise (WPT's `promise-rejection-events`, two runs in fourteen).
 - **A page's timer runs every timer due by its time** (`_runDue`, HTML 8.6's
   order), so **no wait the runtime cannot take reaches it** (`_armClock`):
   Node fires a timeout past 2^31 - 1ms after 1ms, and a Web Audio automation

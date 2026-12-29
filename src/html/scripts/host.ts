@@ -4956,6 +4956,8 @@ export interface Entries {
   /** The page told now of those among the first `upTo` it has yet to hear
    *  of, and whether there were any (`ScriptEngine.tellRejections`). */
   tellRejections?(upTo: number): boolean;
+  /** Whether any of the first `upTo` is yet to be told. */
+  rejectionsOwed?(upTo: number): boolean;
   /** Whether the realm is in the back-forward cache (`ScriptEngine.frozen`). */
   readonly frozen?: boolean;
   /** A module preload's module, fetched into the realm's module map
@@ -5406,10 +5408,11 @@ const LONGEST_WAIT = 2 ** 31 - 1;
  *  alone, as the rest of an animation frame does (`_runUrgent`). */
 type Urgency = boolean | 'page';
 interface DueTask {
-  /** How many rejections are told before it runs: those the page's engine
-   *  knew of as it was armed, and those of the same turn it hears of once
-   *  the turn has ended (`rejected`). */
+  /** How many rejections the page's engine knew of as it was armed. */
   rejections: number;
+  /** How many there were by the end of the turn that armed it, where it was
+   *  not due as its task ended: it waits until they are told (`rejected`). */
+  after?: number;
   at: number;
   fire: () => void;
   seq: number;
@@ -9777,10 +9780,17 @@ export class DomHost {
    * clock from there, where a browser queues it as the script ends: a first
    * layout longer than a timer the script set held it back, and the timer
    * ran first. So a timer of the same turn that was not due as its script
-   * ended runs after it.
+   * ended goes to the back of the runtime's queue while one is yet to be
+   * told (`_runDue`). The report is not brought forward: tasks queued ahead
+   * of it, a details' `toggle` among them, may handle the promise.
    */
   rejected(count: number): void {
-    for (const due of this._armedThisTurn) due.rejections = count;
+    for (const due of this._armedThisTurn) due.after = count;
+  }
+
+  /** Whether a timer waits for a rejection yet to be told. */
+  private _behindRejection(due: DueTask): boolean {
+    return !!due.after && !!this.entries?.rejectionsOwed?.(due.after);
   }
 
   /**
@@ -9796,6 +9806,12 @@ export class DomHost {
     if (!own) return;
     // another turn: what is reported from here on rejected in it
     if (this._armedThisTurn.length) this._armedThisTurn = [];
+    if (this._behindRejection(own)) {
+      setTimeout(() => {
+        if (!this._paused && !this._disposed) this._runDue(id);
+      }, 0);
+      return;
+    }
     if (this._pictureTasks) {
       this._pictureTasks.push(id);
       return;
@@ -9833,6 +9849,8 @@ export class DomHost {
         this._runUrgent(urgent, fire, due.page);
         // what an earlier one cleared, or re-armed, is not this one any more
         if (this._due.get(other) !== due) continue;
+        // its own clock brings it here, and sends it behind the report
+        if (this._behindRejection(due)) continue;
         // a frame whose pictures are on their way holds what is after it:
         // the clock of each other one still runs, and brings it here again
         if (this._pictureTasks) {

@@ -326,3 +326,42 @@ test('a timer due before its own script ended runs ahead of the script’s rejec
   }
   assert.deepEqual(logs, ['timer', 'caught', 'done']);
 });
+
+test('a report held past a timer keeps its place behind the tasks queued before it', async () => {
+  // a details' toggle, queued in the script, handles the promise: the timer
+  // that waits for the report must not bring it ahead of that
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><body><script>' +
+        'window.onunhandledrejection = function (e) { console.log("unhandled " + e.reason.message); };' +
+        'var p = Promise.reject(new Error("caught")); Promise.reject(new Error("lost"));' +
+        'setTimeout(function () { console.log("timer"); }, 20);' +
+        'var d = document.createElement("details");' +
+        'd.ontoggle = function () { p.catch(function () {}); console.log("toggle"); };' +
+        'd.setAttribute("open", "");' +
+        'console.log("stall");' +
+        '</script>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) => {
+          if (level !== 'log') return;
+          logs.push(text);
+          if (text !== 'stall') return;
+          queueMicrotask(() => {
+            const until = performance.now() + 60;
+            while (performance.now() < until);
+          });
+        },
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.includes('timer') && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(logs, ['stall', 'toggle', 'unhandled lost', 'timer']);
+});
