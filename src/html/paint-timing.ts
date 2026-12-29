@@ -352,7 +352,9 @@ export function contentCandidatesOf(
     const style = box.style;
     const own = opacity * style.opacity;
     if (!(own > 0)) return;
-    const el = seams.elementOf(box);
+    // an image a `::before` or a marker holds is its element's
+    const el =
+      seams.elementOf(box) ?? (box.replaced === 'image' ? ownerOf(box) : null);
     if (el && style.visibility === 'visible' && box.kind !== 'text') {
       const border = seams.drawn(
         { x: box.x, y: box.y, width: box.width, height: box.height },
@@ -443,6 +445,10 @@ export function contentCandidatesOf(
           if (!(r.width > 0 && r.height > 0)) continue;
           const owner = ownerOf(box);
           if (!owner) continue;
+          // an image button's text only stands in for its image
+          if (owner.name === 'input' && owner.attribs.type === 'image') {
+            continue;
+          }
           const was = texts.get(owner);
           if (!was) texts.set(owner, r);
           else {

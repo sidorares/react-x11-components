@@ -5480,7 +5480,8 @@ const text = (v: Primitive): string => (typeof v === 'string' ? v : '');
 const inLightTree = (el: AnyNode): boolean => {
   let at: AnyNode | null = el;
   while (at?.parent) at = at.parent;
-  return at instanceof Document;
+  // a shadow root is a document to `instanceof`
+  return at instanceof Document && !(at instanceof ShadowRoot);
 };
 
 /** One op's handler (`DomHost._ops`): `this` is the host it runs on. */

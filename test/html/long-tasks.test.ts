@@ -149,3 +149,45 @@ test('measureUserAgentSpecificMemory is there only for a page a host isolates an
     ],
   });
 });
+
+test("an element's timing takes a generated image for its own, an image button's image and not the text before it, and nothing in a shadow tree", async () => {
+  const page = await scriptedPage(
+    `<style>#g::before { content: url(https://example.test/a.png); display: block }</style>
+     <div id=g elementtiming=g></div><input type=image id=b elementtiming=b src="https://example.test/b.png">
+     <div id=host></div>
+     <script>
+       host.attachShadow({ mode: 'open' }).innerHTML = '<p id=s elementtiming=s>words</p>';
+       setTimeout(function () {
+         new PerformanceObserver(function (l) {
+           console.log('out ' + l.getEntries().map(function (e) { return e.id + ' ' + e.name; }).sort());
+         }).observe({ type: 'element', buffered: true });
+       }, 300);
+     </script>`,
+    5000,
+    {
+      'https://example.test/a.png': RED_PNG,
+      'https://example.test/b.png': RED_PNG,
+    },
+  );
+  assert.equal(await page.until('out '), 'b image-paint,g image-paint');
+});
+
+test("an observer's first call says how many entries had no room, and no later one does", async () => {
+  const page = await scriptedPage(
+    `<div id=d style="font-size:2px;line-height:2px"></div><script>
+       var calls = [];
+       function say(n) { for (var i = 0; i < n; i++) { var p = document.createElement('div'); p.setAttribute('elementtiming', 'x'); p.style.cssText = 'float:left;width:4px'; p.textContent = 'x'; d.insertBefore(p, d.firstChild); } }
+       say(152);
+       setTimeout(function () {
+         new PerformanceObserver(function (l, o, options) {
+           calls.push(l.getEntries().length + ' ' + JSON.stringify(options));
+           if (calls.length === 1) say(1); else console.log('out ' + calls.join(' | '));
+         }).observe({ type: 'element', buffered: true });
+       }, 400);
+     </script>`,
+  );
+  assert.equal(
+    await page.until('out '),
+    '150 {"droppedEntriesCount":2} | 1 {}',
+  );
+});

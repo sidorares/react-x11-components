@@ -53,6 +53,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     makePerformance(): unknown;
     /** The resource timing buffer, in the order entries came. */
     buffer(): unknown[];
+    dropped(): number;
     /** An entry of a fetch, as the host recorded it, in no buffer. */
     made(record: Record<string, unknown>): unknown;
     /** An entry the host made of a fetch the document made. */
@@ -301,6 +302,8 @@ export function installResourceTiming(D: ResourceTimingDeps): {
   const secondary: Any[] = [];
   let limit = 250;
   let fullPending = false;
+  /** How many entries found no room, the full event told of or not. */
+  let dropped = 0;
   let performanceObject: Any = null;
 
   const canAdd = (): boolean => primary.length < limit;
@@ -317,6 +320,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       }
       copySecondary();
       if (before <= secondary.length) {
+        dropped += secondary.length;
         secondary.length = 0;
         break;
       }
@@ -936,6 +940,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       },
       numbered,
       buffer: () => primary,
+      dropped: () => dropped,
       serverTimings,
       made(record) {
         const entry = new PerformanceResourceTiming(KEY);

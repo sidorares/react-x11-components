@@ -10526,19 +10526,21 @@ export class HtmlViewNode extends Node {
   }
 
   /** What of the document the window shows, in the document's coordinates:
-   *  its viewport, cut to the window it is in. */
+   *  its viewport less its scroll bars, cut to the window it is in. */
   private _viewShown(): Rect {
     let top: { abs: Rect; parent: unknown } = this;
     while (top.parent) top = top.parent as typeof top;
     const shown = this._viewport() ?? this.abs;
+    const port = this._scrollportSize(shown);
     const left = Math.max(shown.x, top.abs.x);
     const upper = Math.max(shown.y, top.abs.y);
+    const right = Math.min(shown.x + port.width, top.abs.x + top.abs.width);
+    const lower = Math.min(shown.y + port.height, top.abs.y + top.abs.height);
     return {
       x: left - this.abs.x,
       y: upper - this.abs.y,
-      width: Math.min(shown.x + shown.width, top.abs.x + top.abs.width) - left,
-      height:
-        Math.min(shown.y + shown.height, top.abs.y + top.abs.height) - upper,
+      width: right - left,
+      height: lower - upper,
     };
   }
 
@@ -10555,11 +10557,7 @@ export class HtmlViewNode extends Node {
     if (!tree || this._renderBlocked()) return null;
     this._followViewport();
     const s = this._scale;
-    // its scroll bars are no part of what a shift is a share of
-    const port = this._scrollportSize(this._viewport() ?? this.abs);
     const view = this._viewShown();
-    view.width = Math.min(view.width, port.width);
-    view.height = Math.min(view.height, port.height);
     const was = this._shiftsFrom;
     this._shiftsFrom = shownBoxes(tree, view, s, (r, box) =>
       throughTransforms(r, box),

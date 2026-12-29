@@ -9005,6 +9005,17 @@ export function installDom(
    *  be timed. Kept for an observer's `buffered` alone, as a largest
    *  contentful paint is, 150 of them at most. */
   const elementEntries: Any[] = [];
+  /** How many entries of each type found their buffer full: what an
+   *  observer is told of with its first entries (Performance Timeline 2,
+   *  5.3, `droppedEntriesCount`). */
+  const droppedEntries: Record<string, number> = Object.create(null);
+  const keepEntry = (buffer: Any[], most: number, entry: Any): void => {
+    if (buffer.length < most) buffer.push(entry);
+    else {
+      const type = entry.entryType;
+      droppedEntries[type] = (droppedEntries[type] ?? 0) + 1;
+    }
+  };
   const noteElements = (elements: Any[], paintTime: number): void => {
     for (const [id, url, loadTime, x, y, w, h, nw, nh] of elements) {
       const el = wrap(id);
@@ -9033,7 +9044,7 @@ export function installDom(
             ? el
             : null,
       });
-      if (elementEntries.length < 150) elementEntries.push(entry);
+      keepEntry(elementEntries, 150, entry);
       queueEntry(entry);
     }
   };
@@ -50792,6 +50803,8 @@ export function installDom(
      *  Timing 1, 3.3: 104 unless it said, and never under 16). */
     _threshold = 104;
     _queue: Any[] = [];
+    /** Whether its callback is still to be told of dropped entries. */
+    _owesDropped = true;
     constructor(fn: Any) {
       if (typeof fn !== 'function') {
         throw new TypeError(
@@ -50905,8 +50918,20 @@ export function installDom(
     _deliver(): void {
       const list = this.takeRecords();
       if (!list.length) return;
+      const options: Any = {};
+      if (this._owesDropped) {
+        this._owesDropped = false;
+        let count = 0;
+        for (const type of this._types) {
+          count +=
+            type === 'resource'
+              ? resourceTiming.internals.dropped()
+              : (droppedEntries[type] ?? 0);
+        }
+        options.droppedEntriesCount = count;
+      }
       try {
-        this._fn.call(this, entryList(list), this);
+        this._fn.call(this, entryList(list), this, options);
       } catch (e) {
         report(e);
       }
@@ -51197,9 +51222,7 @@ export function installDom(
     }
     if (one.duration < 16) return;
     const entry = make('event');
-    if (one.duration >= 104 && eventBuffer.length < 150) {
-      eventBuffer.push(entry);
-    }
+    if (one.duration >= 104) keepEntry(eventBuffer, 150, entry);
     queueEntry(entry);
   };
 
@@ -81358,7 +81381,7 @@ export function installDom(
   // measures its lines again on once it has come into view
   entry('__longTask', () => {
     const entry = resourceTiming.internals.longTask(input());
-    if (longTasks.length < 200) longTasks.push(entry);
+    keepEntry(longTasks, 200, entry);
     queueEntry(entry);
   });
   entry('__layoutShift', () => {
@@ -81383,7 +81406,7 @@ export function installDom(
         };
       }),
     });
-    if (layoutShifts.length < 150) layoutShifts.push(entry);
+    keepEntry(layoutShifts, 150, entry);
     queueEntry(entry);
   });
   entry('__memory', () => {
