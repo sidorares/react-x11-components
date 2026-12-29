@@ -7443,6 +7443,18 @@ export class HtmlViewNode extends Node {
     return { x: pane.direction === 'rtl' ? at.x + by : at.x - by, y: at.y };
   }
 
+  /** `_scrolledOrigin` for a page's own questions of a point: a scroll down
+   *  held for the pane's next pass is in it too (`pageScrollY`). A page that
+   *  put a button in past the foot, scrolled to it and asked what was at
+   *  the middle of the rect it read was told of what had been there. */
+  private _pageOrigin(): { x: number; y: number } {
+    const at = this._scrolledOrigin();
+    const down = this.pageScrollY();
+    const pane = down === null ? null : this._pane();
+    if (!pane || down === null) return at;
+    return { x: at.x, y: at.y - (down - pane.scrollY) };
+  }
+
   /** `_scrolledOrigin` for the offsets the pane has, held scrolls aside. */
   private _placedOrigin(): { x: number; y: number } {
     const abs = this.abs;
@@ -13281,7 +13293,7 @@ export class HtmlViewNode extends Node {
     if (!tree || tagOf(el) !== 'textarea') return null;
     const box = this._firstBoxesOf(tree).get(el);
     if (!box || box.replaced !== 'textarea' || turnedField(box)) return null;
-    const at = this._toDocument(x, y, this._scrolledOrigin());
+    const at = this._toDocument(x, y, this._pageOrigin());
     return textAreaIndexAt(
       el,
       box.style,
@@ -17436,7 +17448,7 @@ export class HtmlViewNode extends Node {
    */
   elementAtPoint(x: number, y: number, on = 0): Element | null {
     this._prepare(this._width);
-    return this._drawnAt(x, y, this._scrolledOrigin(), on);
+    return this._drawnAt(x, y, this._pageOrigin(), on);
   }
 
   /** What a logical window point is on here, and where that point is in the
@@ -17464,7 +17476,7 @@ export class HtmlViewNode extends Node {
    */
   elementsAtPoint(x: number, y: number, on = 0): Element[] {
     this._prepare(this._width);
-    const origin = this._scrolledOrigin();
+    const origin = this._pageOrigin();
     const top = this._drawnAt(x, y, origin, on);
     const tree = this._tree;
     if (!top || !tree || this._suppressed()) return top ? [top] : [];
@@ -17898,11 +17910,7 @@ export class HtmlViewNode extends Node {
    * at the pane's offsets.
    */
   private _pageShift(): { x: number; y: number } | null {
-    const shift = this._fixedShift(this._scrolledOrigin());
-    const down = shift ? this.pageScrollY() : null;
-    const pane = down === null ? null : this._pane();
-    if (!shift || !pane || down === null) return shift;
-    return { x: shift.x, y: shift.y + (down - pane.scrollY) };
+    return this._fixedShift(this._pageOrigin());
   }
 
   /**
