@@ -111,6 +111,11 @@ interface DriGL extends Record<string, unknown> {
  *  WebGL's, which are ES's. */
 const GL = {
   WAIT_FAILED: 0x911d,
+  PACK_ROW_LENGTH: 0xd02,
+  PACK_SKIP_ROWS: 0xd03,
+  PACK_SKIP_PIXELS: 0xd04,
+  PACK_ALIGNMENT: 0xd05,
+  PIXEL_PACK_BUFFER: 0x88eb,
   TEXTURE_SWIZZLE_R: 0x8e42,
   FRAMEBUFFER: 0x8d40,
   READ_FRAMEBUFFER: 0x8ca8,
@@ -140,6 +145,43 @@ const GL = {
   /** Where a page's own `pixelStorei` names begin: `UNPACK_FLIP_Y_WEBGL`
    *  and its kin, which no GL has. */
   WEBGL_PIXEL_STORE: 0x9240,
+};
+
+const PACKS = new Set<number>([
+  GL.PACK_ROW_LENGTH,
+  GL.PACK_SKIP_ROWS,
+  GL.PACK_SKIP_PIXELS,
+  GL.PACK_ALIGNMENT,
+]);
+/** What a pixel of a read takes: a format's channels, each of a type's
+ *  bytes, or the whole of it in a packed type. One not here is taken for the
+ *  largest there is. */
+const CHANNELS: Record<number, number> = {
+  0x1903: 1, // RED
+  0x1906: 1, // ALPHA
+  0x1909: 1, // LUMINANCE
+  0x8d94: 1, // RED_INTEGER
+  0x190a: 2, // LUMINANCE_ALPHA
+  0x8227: 2, // RG
+  0x8228: 2, // RG_INTEGER
+  0x1907: 3, // RGB
+  0x8d98: 3, // RGB_INTEGER
+};
+const TYPE_BYTES: Record<number, number> = {
+  0x1400: 1, // BYTE
+  0x1401: 1, // UNSIGNED_BYTE
+  0x1402: 2, // SHORT
+  0x1403: 2, // UNSIGNED_SHORT
+  0x140b: 2, // HALF_FLOAT
+  0x8d61: 2, // HALF_FLOAT_OES
+};
+const PACKED_TYPES: Record<number, number> = {
+  0x8033: 2, // UNSIGNED_SHORT_4_4_4_4
+  0x8034: 2, // UNSIGNED_SHORT_5_5_5_1
+  0x8363: 2, // UNSIGNED_SHORT_5_6_5
+  0x8368: 4, // UNSIGNED_INT_2_10_10_10_REV
+  0x8c3b: 4, // UNSIGNED_INT_10F_11F_11F_REV
+  0x8c3e: 4, // UNSIGNED_INT_5_9_9_9_REV
 };
 
 /** What a core profile has for the formats it lost: the format and sized
@@ -214,6 +256,10 @@ class GpuContext implements HtmlGLContext {
   private _read: Uint8Array;
   /** What the page has bound, which `present` has to put back. */
   private _drawBound = 0;
+  /** How the page has a read's rows laid out, and the buffer it has bound
+   *  for its reads to go into. */
+  private readonly _pack = new Map<number, number>();
+  private _packBuffer = 0;
   private _readBound = 0;
   /** What stands for WebGL's default vertex array, where GL has none. */
   private _vertexArray = 0;
@@ -420,6 +466,15 @@ class GpuContext implements HtmlGLContext {
         return undefined;
       case 'shaderSource':
         return this._call(name, a[0], desktopGlsl(a[1] as string, this._core));
+      case 'bindBuffer':
+        if (a[0] === GL.PIXEL_PACK_BUFFER) {
+          this._packBuffer = (a[1] as number) || 0;
+        }
+        return this._call(name, ...a);
+      case 'deleteBuffer':
+        // one deleted is bound no more
+        if (a[0] === this._packBuffer) this._packBuffer = 0;
+        return this._call(name, ...a);
       case 'bindFramebuffer': {
         const bound = (a[1] as number) || this._fbo;
         if (a[0] !== GL.READ_FRAMEBUFFER) this._drawBound = bound;
@@ -460,10 +515,21 @@ class GpuContext implements HtmlGLContext {
         );
       case 'clearDepth':
         return this._call('clearDepthf', a[0]);
-      case 'pixelStorei':
-        return (a[0] as number) < GL.WEBGL_PIXEL_STORE
-          ? this._call(name, a[0], a[1])
-          : undefined;
+      case 'pixelStorei': {
+        const key = Number(a[0]) | 0;
+        const value = Number(a[1]) | 0;
+        if (key >= GL.WEBGL_PIXEL_STORE) return undefined;
+        // what a driver turns down is not kept, and it stands as it was
+        if (
+          PACKS.has(key) &&
+          (key === GL.PACK_ALIGNMENT
+            ? [1, 2, 4, 8].includes(value)
+            : value >= 0)
+        ) {
+          this._pack.set(key, value);
+        }
+        return this._call(name, key, value);
+      }
       case 'uniform1fv':
       case 'uniform2fv':
       case 'uniform3fv':
@@ -512,7 +578,15 @@ class GpuContext implements HtmlGLContext {
           number,
         ];
         const into = new Uint8Array(bytes);
-        this._reading(() => this._call(name, x, y, w, h, format, type, into));
+        const wide = Number(w) | 0;
+        const high = Number(h) | 0;
+        // the driver knows nothing of how long `into` is, and lays the rows
+        // out as the page set them: a read that would go past its end is none
+        if (this._packed(wide, high, format, type) <= into.length) {
+          this._reading(() =>
+            this._call(name, x, y, wide, high, format, type, into),
+          );
+        }
         return Buffer.from(
           into.buffer,
           into.byteOffset,
@@ -644,10 +718,7 @@ class GpuContext implements HtmlGLContext {
         const { width, height } = layer;
         const rows = new Uint8Array(width * height * 4);
         this._call('bindFramebuffer', GL.READ_FRAMEBUFFER, source);
-        this._call(
-          'readPixels',
-          ...[0, 0, width, height, GL.RGBA, GL.UNSIGNED_BYTE, rows],
-        );
+        this._readTight(width, height, rows);
         this._rebind();
         const out = new Uint8ClampedArray(rows.length);
         const row = width * 4;
@@ -659,6 +730,44 @@ class GpuContext implements HtmlGLContext {
         return out;
       },
     };
+  }
+
+  /** How many bytes from its start a read of a size reaches, as the page has
+   *  its rows laid out (`PACK_…`, GLES 3.0, 4.3.2). */
+  private _packed(w: number, h: number, format: unknown, type: unknown) {
+    if (w <= 0 || h <= 0) return 0;
+    const pack = (key: number, initial = 0): number =>
+      this._pack.get(key) ?? initial;
+    const pixel =
+      PACKED_TYPES[Number(type)] ??
+      (CHANNELS[Number(format)] ?? 4) * (TYPE_BYTES[Number(type)] ?? 4);
+    const align = pack(GL.PACK_ALIGNMENT, 4);
+    const row =
+      Math.ceil(((pack(GL.PACK_ROW_LENGTH) || w) * pixel) / align) * align;
+    return (
+      (pack(GL.PACK_SKIP_ROWS) + h - 1) * row +
+      (pack(GL.PACK_SKIP_PIXELS) + w) * pixel
+    );
+  }
+
+  /** The framebuffer bound to be read, for this side, into an array of just
+   *  its size: with none of the page's own layout of rows, which wrote past
+   *  the array's end, nor into a buffer it has bound for its reads. */
+  private _readTight(width: number, height: number, into: Bytes | Uint8Array) {
+    const set = [...this._pack].filter(([key, value]) =>
+      key === GL.PACK_ALIGNMENT ? value > 4 : value,
+    );
+    for (const [key] of set) {
+      this._call('pixelStorei', key, key === GL.PACK_ALIGNMENT ? 4 : 0);
+    }
+    const buffer = this._packBuffer;
+    if (buffer) this._call('bindBuffer', GL.PIXEL_PACK_BUFFER, 0);
+    this._call(
+      'readPixels',
+      ...[0, 0, width, height, GL.RGBA, GL.UNSIGNED_BYTE, into],
+    );
+    if (buffer) this._call('bindBuffer', GL.PIXEL_PACK_BUFFER, buffer);
+    for (const [key, value] of set) this._call('pixelStorei', key, value);
   }
 
   /** `read`, a read of the framebuffer bound to be read: of the default one,
@@ -752,7 +861,7 @@ class GpuContext implements HtmlGLContext {
     );
     if (scissored) gl('enable', GL.SCISSOR_TEST);
     gl('bindFramebuffer', GL.READ_FRAMEBUFFER, this._flip.fbo);
-    gl('readPixels', 0, 0, width, height, GL.RGBA, GL.UNSIGNED_BYTE, into);
+    this._readTight(width, height, into);
   }
 
   present(into: Uint8ClampedArray): void {
@@ -778,7 +887,7 @@ class GpuContext implements HtmlGLContext {
     }
     gl('bindFramebuffer', GL.READ_FRAMEBUFFER, source);
     const read = this._read;
-    gl('readPixels', 0, 0, width, height, GL.RGBA, GL.UNSIGNED_BYTE, read);
+    this._readTight(width, height, read);
     gl('bindFramebuffer', GL.READ_FRAMEBUFFER, this._readBound);
     gl('bindFramebuffer', GL.DRAW_FRAMEBUFFER, this._drawBound);
     const stride = width * 4;
