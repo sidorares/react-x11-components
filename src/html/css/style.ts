@@ -55,6 +55,7 @@ import {
   COLOR_SOURCES,
 } from './values.js';
 import type { FontSizeBasis, Len, Pct, UnitContext } from './values.js';
+import { paintKeyOf } from './paint-image.js';
 import { firstOf, mapList, ruleInset, ruleList, single } from './gap-rule.js';
 import type { RuleInset, RuleList } from './gap-rule.js';
 import { cornerShapeOf } from './corner-shape.js';
@@ -9398,6 +9399,17 @@ function backgroundImageOf(
   const v = text.trim();
   if (IMAGE_SET.test(v)) return imageSetOf(v, ctx);
   const lower = v.toLowerCase();
+  if (lower.startsWith('paint(')) {
+    // a painter's name, and what it is handed (CSS Painting API 1, 5)
+    const end = closingParen(v, 6);
+    if (end >= 0 && end < v.length - 1) return undefined;
+    const args = splitCommas(v.slice(6, end < 0 ? undefined : end));
+    return /^-?[a-z_\u0080-\uffff][\w\u0080-\uffff-]*$/i.test(
+      args[0]?.trim() ?? '',
+    ) && args.every((a) => a.trim())
+      ? paintKeyOf(args)
+      : undefined;
+  }
   if (IMAGE_FUNCTION.test(lower)) {
     // a gradient written as none is no image, and the declaration goes
     if (gradientSyntax(v) === false || crossFadeSyntax(lower) === false) {

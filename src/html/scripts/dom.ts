@@ -75,6 +75,7 @@ import type { installResourceTiming } from './resource-timing.js';
 import type { installWebGPU } from './webgpu.js';
 import type { installIdbKeys } from './idb-codec.js';
 import type { installCsp } from './csp-page.js';
+import type { installPaintImages } from './paint-images.js';
 import type { installWorklets } from './worklets.js';
 import type { installTrustedTypes } from './trusted-types.js';
 import type { installSanitizer } from './sanitizer.js';
@@ -138,6 +139,7 @@ export function installDom(
   storageManagerApi: typeof installStorageManager,
   pathDataApi: typeof installPathData,
   workletsApi: typeof installWorklets,
+  paintImagesApi: typeof installPaintImages,
   trustedTypesApi: typeof installTrustedTypes,
   sanitizerApi: typeof installSanitizer,
   resourceTimingApi: typeof installResourceTiming,
@@ -5873,11 +5875,16 @@ export function installDom(
    *  anything else a value as written. Whether it is registered, and by
    *  which syntax, is the document's (`registeredMatch`): an `@property`
    *  rule registers one as much as `CSS.registerProperty` does. */
-  const reifyCustom = (el: Any, name: string, text: string): Any[] => {
-    const json =
+  const reifyCustom = (el: Any, name: string, text: string): Any[] =>
+    reifyMatched(
       el instanceof Element
         ? str(call('registeredMatch', el._id, name, text))
-        : '';
+        : '',
+      text,
+    );
+  /** What a value matched of a syntax, reified; none is a token
+   *  sequence. */
+  const reifyMatched = (json: string, text: string): Any[] => {
     if (!json) return [unparsedOf(text)];
     const [type, items] = JSON.parse(json) as [string, string[]];
     return items.map((item) => {
@@ -78048,6 +78055,7 @@ export function installDom(
   // worklet's modules are fetched and run by the host, in a global scope of
   // their own (`worklet-host.ts`). A window's: a worker has none.
   let worklets: Any = null;
+  let paintImages: ReturnType<typeof installPaintImages> | null = null;
   if (!inWorker) {
     worklets = workletsApi({
       host: call,
@@ -78076,6 +78084,48 @@ export function installDom(
     define('Worklet', worklets.interfaces.Worklet);
     define('AudioWorklet', worklets.interfaces.AudioWorklet);
     let paint: Any = null;
+    paintImages = paintImagesApi({
+      host: call,
+      scopeOf: (name) => (paint ? worklets.scopeOf(paint, name) : 0),
+      values: (el: Any, pseudo, name) => {
+        if (!pseudo) return el.computedStyleMap().getAll(name);
+        const text = getComputedStyle(el, pseudo).getPropertyValue(name);
+        if (name.startsWith('--')) {
+          return text ? reifyCustom(el, name, text.trim()) : [];
+        }
+        return reifyComputedOf(name, text);
+      },
+      argument: (text, syntax) => {
+        const json = str(call('syntaxMatch', syntax, text));
+        return json || syntax.trim() === '*' ? reifyMatched(json, text) : null;
+      },
+      canvas: (width, height, alpha) => {
+        const canvas = new OffscreenCanvas(width, height);
+        const state = canvasState(canvas);
+        // drawn in this realm, whose pixels are what is handed over
+        state.captured = true;
+        const context = contextFor(canvas, '2d', { alpha });
+        return {
+          context,
+          pixels: () =>
+            base64OfBytes(
+              new Uint8Array(
+                state.data.buffer,
+                state.data.byteOffset,
+                state.data.length,
+              ),
+            ),
+        };
+      },
+      Path2D: G.Path2D,
+      Matrix: G.DOMMatrix,
+      image: (url, loaded) => {
+        const image = document.createElement('img');
+        image.onload = loaded;
+        image.src = url;
+        return image;
+      },
+    });
     Object.defineProperty(cssNamespace, 'paintWorklet', {
       get: () => (paint ??= worklets.make('paint')),
       configurable: true,
@@ -83026,6 +83076,21 @@ export function installDom(
   entry('__workletAdded', () => {
     const [ask, status, names] = input();
     worklets?.added(Number(ask), str(status), str(names));
+    return null;
+  });
+  // a `paint()` image `<Html>` asks for (`paint-images.ts`)
+  entry('__paintImage', () => {
+    const [id, pseudo, name, args, width, height, scale, from] = input();
+    paintImages?.paint(
+      wrap(id),
+      str(pseudo),
+      str(name),
+      JSON.parse(str(args)),
+      Number(width),
+      Number(height),
+      Number(scale),
+      str(from),
+    );
     return null;
   });
   // what a worklet's scope posted to its ports, what it has registered, and

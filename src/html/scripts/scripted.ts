@@ -1108,6 +1108,8 @@ export interface InternalHtmlProps extends HtmlProps {
   /** Whether an `<object>` or an `<embed>` shows its document as it stands,
    *  over its box (`HtmlViewProps.framed`). */
   _framed?: ScriptProps['framed'];
+  /** The page's `paint()` images (`DomHost.paintImage`). */
+  _paintImage?: ScriptProps['paintImage'];
 }
 
 /** What the element `<Html>` draws with is, for the defaults: a node of
@@ -1793,6 +1795,7 @@ export function useScriptedHtml(
     _takesPreload: scripts._takesPreload,
     _parserCustom: scripts._parserCustom,
     _framed: scripts.framed,
+    _paintImage: scripts.paintImage,
     _movesHeard: movesHeard,
     ...(config.clipboard && {
       _readClipboard: () => latest.current.config.clipboard!.read(),

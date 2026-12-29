@@ -13,6 +13,7 @@
 // these requests", which an application cannot audit and a user did not ask
 // for. The host already knows its proxy, its cache, its offline policy and
 // whether this document is trusted; this does not.
+import { paintOf } from './css/paint-image.js';
 import type { VideoFrames } from 'react-x11';
 import * as ntk from 'react-x11/ntk';
 import { decodeStylesheet } from './css/decode.js';
@@ -590,7 +591,8 @@ export class ResourceStore {
     paintOnly = false,
     how: boolean | 'lazily' | 'preload' = false,
   ): void {
-    if (this._destroyed || !request.url) return;
+    // a `paint()` is the page's to draw, and no address
+    if (this._destroyed || !request.url || paintOf(request.url)) return;
     const url = this._key(request.url);
     const lazily = how === 'lazily';
     const preload = how === 'preload';

@@ -14009,6 +14009,25 @@ that is yet to be read, or that gave up what it noted and changed again. An
 `<svg>` in a `<foreignObject>`'s HTML is in no `facts().drawings`, and is not
 reached this way.
 
+**A `paint()` image is a drawing of no size whose picture the page's painter
+makes once the paint is over** (`painted.ts`, `scripts/paint-scope.ts`,
+`scripts/paint-images.ts`, CSS Painting API 1). The cascade keeps one as a url
+no url can be (`css/paint-image.ts`), so every path that draws an image finds
+it where it looks a url up, and `backgroundImageFor` answers with a
+`PaintedImage`, an `SvgDrawing` that asks for its picture as it is drawn and
+draws the one it has. The painter runs in its worklet's context over a 2d
+context that writes its calls down, and the page's realm draws the list on a
+canvas of its own. Four things are load-bearing. **A painter never runs in a
+paint** (`_askPainter`): it is a page's code, and making its picture reads
+computed styles. **What is asked for again is by the box's style object**, so
+a style changed in a custom property alone, which draws nothing for any other
+box, is ink for one that draws a `paint()` (`drawsPaint` in `hoverChange`).
+**Nothing but strings crosses from the scope**, as from any worklet's: a call's
+arguments, an object of the context's by its number, a value by its text. And
+**an image a painter draws is the realm's `<img>`**, so another origin's is
+drawn as nothing, as on any canvas. A page with no `paint()` pays a test of a
+name an image parsed.
+
 **An animated image is the document's to play, and a frame is a repaint
 of the boxes that drew the one before** (`animated.ts`, `_gifFrame`). It is
 here and not in core's `<image>` because `<Html>` draws its own images, so

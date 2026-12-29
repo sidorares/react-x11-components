@@ -21,6 +21,7 @@ import {
 const PASSIVE_NAMES = Object.keys(PASSIVE);
 /** The passive properties whose value is a colour, which read as one. */
 const PASSIVE_COLORS = new Set(['accent-color', 'text-emphasis-color']);
+import { paintOf } from './css/paint-image.js';
 import { insetEdges } from './css/basic-shape.js';
 import type { BasicShape, Radius } from './css/basic-shape.js';
 import type { ObjectViewBox } from './css/object-view-box.js';
@@ -988,6 +989,8 @@ function emphasisStyleText(value: string, style: ComputedStyle): string {
 
 /** A URL as CSSOM serializes one: a `url()` of a string. */
 function urlText(url: string): string {
+  const paint = paintOf(url);
+  if (paint) return `paint(${[paint.name, ...paint.args].join(', ')})`;
   const escaped = url
     .replace(/[\\"]/g, '\\$&')
     .replace(/[\n\r\f]/g, (c) => `\\${c.charCodeAt(0).toString(16)} `);

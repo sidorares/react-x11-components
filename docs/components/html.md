@@ -2450,9 +2450,24 @@ them, and to another peer the host can reach.
   `Blob`), is the node's `processorerror`, an `ErrorEvent` with where an
   Error was thrown; a thrown string has no place to tell.
   The node is silent.
-  No processor's `process` runs, since nothing renders, and no `paint()` image is drawn,
-  which the cascade reads none of; `CSS.layoutWorklet` and
-  `CSS.animationWorklet` are not there, as no browser ships them.
+  `CSS.layoutWorklet` and `CSS.animationWorklet` are not there, as no browser
+  ships them.
+- **A `paint()` image is a painter's** (CSS Painting API 1): a class a module
+  added to `CSS.paintWorklet` registered with `registerPaint`, drawn as a
+  background, a border image or a mask of no size of its own.
+  Its `paint` is handed the 2d context, the size in CSS pixels, a style map of
+  its `inputProperties` and its arguments, each by the syntax `inputArguments`
+  gives it, and `devicePixelRatio` is the display's.
+  A painter that throws, one nobody registered and arguments that are not what
+  it takes draw nothing.
+  It runs once the paint that wanted it is over, so a new size or a changed
+  property shows a frame late, the picture before standing until then.
+  Its context writes down what is drawn, which the page's canvas code draws
+  again, so gradients, filters and shadows are a `<canvas>`'s.
+  What a property reads back is what was set, and `getTransform`,
+  `isPointInPath` and `isPointInStroke` are not there.
+  An image `drawImage` is handed from the style map is drawn where the page
+  could read it, and otherwise not.
 - **A canvas's text is drawn in the document's fonts**: `fillText`,
   `strokeText` and `measureText`, with `textAlign`, `textBaseline`,
   `direction`, `fontStretch`, `letterSpacing`, `wordSpacing` and `maxWidth`,
