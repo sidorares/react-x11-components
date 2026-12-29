@@ -697,6 +697,7 @@ import { decodeJxl } from '../jxl-image.js';
 import type { JxlPixels } from '../jxl-image.js';
 import type {
   AbortControllerClass,
+  AbortControllerLike,
   AbortSignalLike,
   BufferClass,
   ClearTimeout,

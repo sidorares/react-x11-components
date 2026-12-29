@@ -54037,6 +54037,7 @@ export function installDom(
   /** What a page's window has that a worker's global does not
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
+    'PaymentManager',
     // the DOM's nodes and what is made of them, and what HTML has of a
     // document, a media element, a form and a history: a script tells a
     // worker by asking for one
@@ -79612,6 +79613,7 @@ export function installDom(
         string,
         Any,
       ][]) {
+        if (WINDOW_ONLY.has(n)) continue;
         if (
           !Object.prototype.hasOwnProperty.call(
             value.prototype,

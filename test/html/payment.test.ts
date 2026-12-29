@@ -19,12 +19,13 @@ import type {
 import { defaultApplications, paymentApps } from '../../src/html/payments.js';
 import type { ManifestFetch } from '../../src/html/payments.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { h } from './harness.js';
+import { FONTS, h } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
 
 const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
+const pressing = FONTS ? test : nodeTest.skip;
 
 async function page(
   markup: string,
@@ -44,7 +45,10 @@ async function page(
           void logs.push(`${level}: ${text}`),
       },
     }),
-    { backend: 'mock' },
+    // a press needs a server to come from
+    devices && FONTS
+      ? { width: 300, height: 200, fonts: FONTS }
+      : { backend: 'mock' },
   );
   return {
     press: () =>
@@ -162,11 +166,13 @@ const platform = () =>
     isUserVerified: true,
   });
 
-test('a payment the host confirms with its user is signed over what they were shown', async () => {
-  const asked: HtmlPaymentTransaction[] = [];
-  const a = platform();
-  const shown = await page(
-    `<script>${CONFIRM}
+pressing(
+  'a payment the host confirms with its user is signed over what they were shown',
+  async () => {
+    const asked: HtmlPaymentTransaction[] = [];
+    const a = platform();
+    const shown = await page(
+      `<script>${CONFIRM}
     enrol().then(async (c) => {
       const pressed = press();
       const r = new PaymentRequest(spc(c.rawId), total('1.00'));
@@ -185,78 +191,81 @@ test('a payment the host confirms with its user is signed over what they were sh
       got.complete().catch((e) => console.log('again', e.name));
     }).catch((e) => console.log('paid', e.name, e.message));
   </script>`,
-    undefined,
-    {
-      authenticators: () => [a],
-      payments: {
-        confirm: async (transaction) => {
-          asked.push(transaction);
-          return 'accept';
+      undefined,
+      {
+        authenticators: () => [a],
+        payments: {
+          confirm: async (transaction) => {
+            asked.push(transaction);
+            return 'accept';
+          },
         },
       },
-    },
-  );
-  assert.equal(await shown.until('ready'), 'true');
-  await shown.press();
-  assert.equal(
-    await shown.until('paid'),
-    'true secure-payment-confirmation true true true payment.get _w {"value":"2.50","currency":"AUD"} https://shop.test example.test https://example.test false',
-  );
-  assert.equal(await shown.until('bound'), 'true true');
-  assert.equal(await shown.until('again'), 'InvalidStateError');
-  assert.equal(asked.length, 1);
-  const [t] = asked;
-  assert.deepEqual(t.total, { currency: 'AUD', value: '2.50' });
-  assert.equal(t.payeeName, 'Shop');
-  assert.equal(t.credential, true);
-  assert.ok(t.instrument.icon!.bytes.length > 0);
-});
-
-test('what the user does not accept signs nothing, and a page cannot tell a credential nobody holds', async () => {
-  const cases: [string, HtmlPaymentAnswer, string, string][] = [
-    ['cancelled', 'cancel', '{}', 'AbortError'],
-    ['another way', 'another-way', '{}', 'NotAllowedError'],
-    ['opted out', 'opt-out', '{}', 'OptOutError'],
-    ['no opting out', 'opt-out', '{ showOptOut: false }', 'AbortError'],
-    [
-      'not held',
-      'accept',
-      '{ credentialIds: [new Uint8Array([9])] }',
-      'NotAllowedError',
-    ],
-    // a credential not made to pay signs for its own domain alone
-    ['another domain', 'accept', "{ rpId: 'bank.test' }", 'NotAllowedError'],
-    // and nobody is asked of what cannot be shown
-    [
-      'no icon',
-      'accept',
-      "{ instrument: { displayName: 'X', icon: 'data:image/png;base64,AAAA' } }",
-      'NotSupportedError',
-    ],
-  ];
-  for (const [label, answer, data, expected] of cases) {
-    const a = platform();
-    let asked = 0;
-    const plain = await a.makeCredential(
-      {
-        rpId: 'bank.test',
-        user: { id: new Uint8Array([1]), name: 'n', displayName: 'N' },
-        clientDataJSON: new Uint8Array(0),
-        algorithms: [-7],
-        exclude: [],
-        attachment: null,
-        residentKey: 'required',
-        userVerification: 'required',
-        attestation: 'none',
-        extensions: {},
-      },
-      true,
-      true,
     );
-    const signs = () =>
-      a.credentials().reduce((n, c) => n + Number(c.signCount), 0);
-    const shown = await page(
-      `<script>${CONFIRM}
+    assert.equal(await shown.until('ready'), 'true');
+    await shown.press();
+    assert.equal(
+      await shown.until('paid'),
+      'true secure-payment-confirmation true true true payment.get _w {"value":"2.50","currency":"AUD"} https://shop.test example.test https://example.test false',
+    );
+    assert.equal(await shown.until('bound'), 'true true');
+    assert.equal(await shown.until('again'), 'InvalidStateError');
+    assert.equal(asked.length, 1);
+    const [t] = asked;
+    assert.deepEqual(t.total, { currency: 'AUD', value: '2.50' });
+    assert.equal(t.payeeName, 'Shop');
+    assert.equal(t.credential, true);
+    assert.ok(t.instrument.icon!.bytes.length > 0);
+  },
+);
+
+pressing(
+  'what the user does not accept signs nothing, and a page cannot tell a credential nobody holds',
+  async () => {
+    const cases: [string, HtmlPaymentAnswer, string, string][] = [
+      ['cancelled', 'cancel', '{}', 'AbortError'],
+      ['another way', 'another-way', '{}', 'NotAllowedError'],
+      ['opted out', 'opt-out', '{}', 'OptOutError'],
+      ['no opting out', 'opt-out', '{ showOptOut: false }', 'AbortError'],
+      [
+        'not held',
+        'accept',
+        '{ credentialIds: [new Uint8Array([9])] }',
+        'NotAllowedError',
+      ],
+      // a credential not made to pay signs for its own domain alone
+      ['another domain', 'accept', "{ rpId: 'bank.test' }", 'NotAllowedError'],
+      // and nobody is asked of what cannot be shown
+      [
+        'no icon',
+        'accept',
+        "{ instrument: { displayName: 'X', icon: 'data:image/png;base64,AAAA' } }",
+        'NotSupportedError',
+      ],
+    ];
+    for (const [label, answer, data, expected] of cases) {
+      const a = platform();
+      let asked = 0;
+      const plain = await a.makeCredential(
+        {
+          rpId: 'bank.test',
+          user: { id: new Uint8Array([1]), name: 'n', displayName: 'N' },
+          clientDataJSON: new Uint8Array(0),
+          algorithms: [-7],
+          exclude: [],
+          attachment: null,
+          residentKey: 'required',
+          userVerification: 'required',
+          attestation: 'none',
+          extensions: {},
+        },
+        true,
+        true,
+      );
+      const signs = () =>
+        a.credentials().reduce((n, c) => n + Number(c.signCount), 0);
+      const shown = await page(
+        `<script>${CONFIRM}
       enrol().then(async (c) => {
         const pressed = press();
         console.log('ready', '');
@@ -266,34 +275,37 @@ test('what the user does not accept signs nothing, and a page cannot tell a cred
         console.log('shown', 'signed');
       }).catch((e) => console.log('shown', e.name));
     </script>`,
-      undefined,
-      {
-        authenticators: () => [a],
-        payments: {
-          confirm: async () => {
-            asked += 1;
-            return answer;
+        undefined,
+        {
+          authenticators: () => [a],
+          payments: {
+            confirm: async () => {
+              asked += 1;
+              return answer;
+            },
           },
         },
-      },
-    );
-    await shown.until('ready');
-    await shown.press();
-    assert.equal(await shown.until('shown'), expected, label);
-    assert.equal(asked, label === 'no icon' ? 0 : 1, label);
-    assert.equal(signs(), 0, label);
-    cleanup();
-  }
-});
+      );
+      await shown.until('ready');
+      await shown.press();
+      assert.equal(await shown.until('shown'), expected, label);
+      assert.equal(asked, label === 'no icon' ? 0 : 1, label);
+      assert.equal(signs(), 0, label);
+      cleanup();
+    }
+  },
+);
 
-test('an abort takes a confirmation back from the host, and with no seam none is supported', async () => {
-  let aborted = false;
-  let asked = () => {};
-  const waiting = new Promise<void>((go) => {
-    asked = go;
-  });
-  const a = platform();
-  const markup = (then: string) => `<script>${CONFIRM}
+pressing(
+  'an abort takes a confirmation back from the host, and with no seam none is supported',
+  async () => {
+    let aborted = false;
+    let asked = () => {};
+    const waiting = new Promise<void>((go) => {
+      asked = go;
+    });
+    const a = platform();
+    const markup = (then: string) => `<script>${CONFIRM}
     enrol().then(async (c) => {
       const pressed = press();
       const r = new PaymentRequest(spc(c.rawId), total('1.00'));
@@ -304,39 +316,42 @@ test('an abort takes a confirmation back from the host, and with no seam none is
       ${then}
     });
   </script>`;
-  const shown = await page(
-    markup(`document.addEventListener('mouseup', () => r.abort());`),
-    undefined,
-    {
-      authenticators: () => [a],
-      payments: {
-        confirm: (_, signal) =>
-          new Promise(() => {
-            (
-              signal as unknown as {
-                addEventListener(type: string, fn: () => void): void;
-              }
-            ).addEventListener('abort', () => {
-              aborted = true;
-            });
-            asked();
-          }),
+    const shown = await page(
+      markup(`document.addEventListener('mouseup', () => r.abort());`),
+      undefined,
+      {
+        authenticators: () => [a],
+        payments: {
+          confirm: (_, signal) =>
+            new Promise(() => {
+              (
+                signal as unknown as {
+                  addEventListener(type: string, fn: () => void): void;
+                }
+              ).addEventListener('abort', () => {
+                aborted = true;
+              });
+              asked();
+            }),
+        },
       },
-    },
-  );
-  assert.equal(await shown.until('ready'), 'true');
-  await shown.press();
-  await act(() => waiting);
-  await shown.press();
-  assert.equal(await shown.until('shown'), 'AbortError');
-  assert.equal(aborted, true);
-  cleanup();
+    );
+    assert.equal(await shown.until('ready'), 'true');
+    await shown.press();
+    await act(() => waiting);
+    await shown.press();
+    assert.equal(await shown.until('shown'), 'AbortError');
+    assert.equal(aborted, true);
+    cleanup();
 
-  const none = await page(markup(''), undefined, { authenticators: () => [a] });
-  assert.equal(await none.until('ready'), 'false');
-  await none.press();
-  assert.equal(await none.until('shown'), 'NotSupportedError');
-});
+    const none = await page(markup(''), undefined, {
+      authenticators: () => [a],
+    });
+    assert.equal(await none.until('ready'), 'false');
+    await none.press();
+    assert.equal(await none.until('shown'), 'NotSupportedError');
+  },
+);
 
 nodeTest(
   'a payment method’s apps are found by its Link header and its manifest, all of which has to be valid',
