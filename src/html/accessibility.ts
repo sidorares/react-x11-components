@@ -25,6 +25,7 @@ import {
   attr,
   flatChildrenOf,
   flatParentOf,
+  isCheckable,
   isElement,
   isText,
   namespaceOf,
@@ -38,7 +39,12 @@ import {
   focusGroupOf,
   focusGroupOwnerOf,
 } from './focusgroup.js';
-import { inputType, optionLabel, selectedOptions } from './form.js';
+import {
+  inputType,
+  isIndeterminate,
+  optionLabel,
+  selectedOptions,
+} from './form.js';
 
 /** An ARIA attribute as the element has it, or, where it has none, what its
  *  `ElementInternals` were given for it (HTML 4.13.7.6, a custom element's
@@ -72,6 +78,56 @@ export interface AccessibleElement {
   role: string;
   /** Its accessible name, `''` where it has none. */
   name: string;
+  /** Whether what can be checked is, and `mixed` where it is in part:
+   *  absent for a role that has no such state. */
+  checked?: 'true' | 'false' | 'mixed';
+  /** Whether a toggle button is down: absent for one that is no toggle. */
+  pressed?: 'true' | 'false' | 'mixed';
+}
+
+/** The roles `aria-checked` is a state of (WAI-ARIA 1.3, 6.6). */
+const CHECKED_ROLES = new Set([
+  'checkbox',
+  'menuitemcheckbox',
+  'menuitemradio',
+  'option',
+  'radio',
+  'switch',
+  'treeitem',
+]);
+/** Those of them it is required of, which are unchecked where nothing says
+ *  otherwise. */
+const CHECKED_REQUIRED = new Set([
+  'checkbox',
+  'menuitemcheckbox',
+  'menuitemradio',
+  'radio',
+  'switch',
+]);
+
+/** An element's checked and pressed states: a box's or a radio button's own,
+ *  which no attribute overrides, and otherwise what ARIA's say. */
+function statesOf(
+  el: Element,
+  role: string,
+): Pick<AccessibleElement, 'checked' | 'pressed'> {
+  const tristate = (name: string): 'true' | 'false' | 'mixed' | undefined => {
+    const v = aria(el, name)?.trim().toLowerCase();
+    return v === 'true' || v === 'false' || v === 'mixed' ? v : undefined;
+  };
+  if (CHECKED_ROLES.has(role)) {
+    const own = isCheckable(el)
+      ? isIndeterminate(el)
+        ? 'mixed'
+        : attr(el, 'checked') !== undefined
+          ? 'true'
+          : 'false'
+      : tristate('aria-checked');
+    const checked = own ?? (CHECKED_REQUIRED.has(role) ? 'false' : undefined);
+    return checked ? { checked } : {};
+  }
+  const pressed = role === 'button' ? tristate('aria-pressed') : undefined;
+  return pressed ? { pressed } : {};
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -1118,7 +1174,7 @@ export function accessibleElement(
   seams: AccessibilitySeams,
 ): AccessibleElement {
   const role = hiddenFromAll(el, seams) ? 'none' : computedRole(el, seams);
-  return { role, name: accessibleName(el, seams) };
+  return { role, name: accessibleName(el, seams), ...statesOf(el, role) };
 }
 
 /** The roles a control embedded in another's name stands in it for by its

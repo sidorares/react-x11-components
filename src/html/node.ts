@@ -768,6 +768,7 @@ import {
   outlineGrowth,
   outsideShapedBorder,
   coverersAfter,
+  coverersOver,
   drawnAtViewport,
   scaleAround,
   drawnInkOf,
@@ -14983,6 +14984,51 @@ export class HtmlViewNode extends Node {
       return { rect, shown, laid };
     });
     return { root: rootRect, targets };
+  }
+
+  /**
+   * Whether all of an element is seen as it is (Intersection Observer 2,
+   * 3.2.9): nothing painted after it over its border box, and nothing that
+   * fades, filters, turns or shrinks it, its own or of what is around it.
+   * No where that cannot be said, as the specification has it: a page asks
+   * this to know a press on it was meant.
+   */
+  unoccluded(element: Element): boolean {
+    this._prepare(this._width);
+    this._followViewport();
+    const box = this._tree && this._firstBoxesOf(this._tree).get(element);
+    if (!box || box.style.visibility !== 'visible') return false;
+    // an inline box is its fragments, on the lines of the block it is in
+    const extent = this._borderRect(box);
+    if (!(extent.width > 0 && extent.height > 0)) return false;
+    for (let at: Box | null = box; at; at = at.parent) {
+      const s = at.style;
+      if (s.opacity < 1 || s.filter || s.mixBlendMode !== 'normal')
+        return false;
+      const m = placedMatrix(at);
+      if (!m) continue;
+      if (m.length !== 6) return false;
+      const [a, b, c, d] = m;
+      if (b || c || a < 1 || Math.abs(a - d) > 1e-6) return false;
+    }
+    // a box fixed to the viewport is laid out at the document's top, where
+    // what the scroll has under it is not
+    const shift = fixedToViewport(box) ? null : this._pageShift();
+    const fixed = shift
+      ? { ...extent, x: extent.x - shift.x, y: extent.y - shift.y }
+      : extent;
+    let painted = box;
+    while (painted.kind === 'inline' && painted.parent) {
+      painted = painted.parent;
+    }
+    const over = coverersOver(painted, extent, fixed);
+    // what it holds covers none of it
+    const own = (later: Box): boolean => {
+      let at: Box | null = later;
+      while (at && at !== box) at = at.parent;
+      return at === box;
+    };
+    return !!over && over.every(own);
   }
 
   /** What `clips` leave of a rectangle, each through the matrices around
