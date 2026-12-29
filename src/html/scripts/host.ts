@@ -3272,8 +3272,24 @@ const NODE_READS = new Set([
   'vtRemaining',
 ]);
 
-/** Those that move the focus or ask who has it (`DomHost._viewOfNode`). */
-const FOCUS_OPS = new Set(['active', 'blur', 'focus']);
+/** Those that move the focus or ask who has it, and those a form's state
+ *  answers, which is by element and any mounted view's to change: what one
+ *  that no window draws has neither of (`DomHost._viewOfNode`). */
+const MOUNTED_OPS = new Set([
+  'active',
+  'blur',
+  'focus',
+  'activate',
+  'pickFiles',
+  'reset',
+  'selection',
+  'setSelection',
+  'setValue',
+  'showPicker',
+  'submit',
+  'validate',
+  'value',
+]);
 
 /** The properties a block's declarations are held to the grammars of as
  *  CSSOM reads them, and the shorthands it writes back from their
@@ -11104,8 +11120,8 @@ export class DomHost {
     // so until the frame's view mounts the page's holds it (WPT's
     // shadow-dom/untriaged/events, which focus in a frame just made)
     const doc = treeRootOf(node) as Document;
-    if (!FOCUS_OPS.has(op)) this._sizeFrame(doc);
-    const view = FOCUS_OPS.has(op)
+    if (!MOUNTED_OPS.has(op)) this._sizeFrame(doc);
+    const view = MOUNTED_OPS.has(op)
       ? (this._s.drawn.get(doc) ?? null)
       : this._drawing(node);
     return view && view !== this._seams.handle ? view : null;

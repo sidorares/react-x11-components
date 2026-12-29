@@ -31,6 +31,9 @@ export const MIXED_PASSIVE_INHERITED: ReadonlySet<string> = new Set([
   'dynamic-range-limit',
   // a mix of the two palettes (CSS Fonts 4, 9.1)
   'font-palette',
+  // a percentage, a keyword going over whole (CSS Mobile Text Size
+  // Adjustment 1)
+  'text-size-adjust',
 ]);
 
 /** `dynamic-range-limit`'s keywords, in the order its computed mix names
@@ -254,6 +257,13 @@ function mixEntry(
     }
     case 'font-palette':
       return mixFontPalettes(a, b, q);
+    case 'text-size-adjust': {
+      const x = PCT.exec(a);
+      const y = PCT.exec(b);
+      if (!x || !y) return undefined;
+      const from = Number(x[1]);
+      return `${num(Math.max(0, from + (Number(y[1]) - from) * q))}%`;
+    }
     case 'interest-delay-start':
     case 'interest-delay-end': {
       const x = seconds(a);
@@ -296,6 +306,11 @@ function addEntry(
   value: string,
 ): string | undefined {
   switch (name) {
+    case 'text-size-adjust': {
+      const x = PCT.exec(under);
+      const y = PCT.exec(value);
+      return x && y ? `${num(Number(x[1]) + Number(y[1]))}%` : undefined;
+    }
     case 'hyphenate-limit-chars':
       return limitCountsWith(under, value, (x, y) => x + y);
     case 'offset-distance': {
@@ -514,6 +529,7 @@ const INITIAL: Record_ = {
   'interest-delay-end': 'normal',
   'hyphenate-limit-chars': 'auto',
   'font-palette': 'normal',
+  'text-size-adjust': 'auto',
 };
 
 /** A passive record `q` of the way from `a` to `b`: every entry that is
