@@ -1081,6 +1081,9 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       get notifications() {
         return latest().notifications;
       },
+      get deviceMemory() {
+        return latest().deviceMemory;
+      },
       permissions: () => latest().permissions?.() ?? {},
       log: (level, text) => latest().log?.(level, text),
       get userAgent() {
@@ -1247,6 +1250,74 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         .map((c) => ({ name: c.name, value: c.value })),
       deleted: [...batch.deleted.values()].map((c) => ({ name: c.name })),
     });
+  }
+
+  /** The one-off syncs of each registration that are still to come to
+   *  something, by tag. */
+  private readonly _syncs = new Map<Registration, Map<string, SyncState>>();
+
+  /**
+   * A one-off sync asked for (Web Background Synchronization, 3.3): its
+   * worker hears `sync` at once, the application having a network while it
+   * runs, and where what the event waited on failed, twice more, later each
+   * time. One asked for again while it is told is told once more after.
+   */
+  private _askSync(registration: Registration, tag: string): void {
+    let tags = this._syncs.get(registration);
+    if (!tags) this._syncs.set(registration, (tags = new Map()));
+    const had = tags.get(tag);
+    if (had?.firing) {
+      had.again = true;
+      return;
+    }
+    clearTimeout(had?.timer);
+    const sync: SyncState = { tries: 0, firing: false, again: false };
+    tags.set(tag, sync);
+    void this._fireSync(registration, tag, sync);
+  }
+
+  private async _fireSync(
+    registration: Registration,
+    tag: string,
+    sync: SyncState,
+  ): Promise<void> {
+    const over = () => {
+      const tags = this._syncs.get(registration);
+      tags?.delete(tag);
+      if (!tags?.size) this._syncs.delete(registration);
+    };
+    const version = registration.active;
+    if (
+      !version ||
+      registration.uninstalling ||
+      this._registrations.get(slotOf(registration)) !== registration
+    ) {
+      over();
+      return;
+    }
+    sync.firing = true;
+    sync.tries += 1;
+    const ok = await this._extendable(version, 'sync', {
+      tag,
+      lastChance: sync.tries >= SYNC_TRIES,
+    });
+    sync.firing = false;
+    if (sync.again) {
+      sync.again = false;
+      sync.tries = 0;
+      void this._fireSync(registration, tag, sync);
+      return;
+    }
+    if (ok || sync.tries >= SYNC_TRIES) {
+      over();
+      return;
+    }
+    const timer = setTimeout(
+      () => void this._fireSync(registration, tag, sync),
+      SYNC_RETRY_MS * 3 ** (sync.tries - 1),
+    );
+    timer.unref?.();
+    sync.timer = timer;
   }
 
   /** `caches`, for a worker with a page to go by or none. */
@@ -2724,6 +2795,28 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         answer({ state: registration.preload });
         return null;
       }
+      // `registration.sync` (Web Background Synchronization)
+      case 'sync': {
+        const registration = this._byId(m.registration, origin);
+        if (m.what === 'tags') {
+          const tags = registration && this._syncs.get(registration);
+          answer({ tags: tags ? [...tags.keys()] : [] });
+          return null;
+        }
+        if (!registration?.active) {
+          answer({
+            error: {
+              name: 'InvalidStateError',
+              message:
+                "Failed to execute 'register' on 'SyncManager': Registration failed - no active Service Worker",
+            },
+          });
+          return null;
+        }
+        this._askSync(registration, String(m.tag));
+        answer({});
+        return null;
+      }
       // `registration.cookies` (Cookie Store API): the realm parsed each
       // subscription, and its URL is held here to the scope again
       case 'cookieSubscriptions': {
@@ -3051,10 +3144,28 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
 
   /** Every thread let go, as the keeper's host goes. */
   dispose(): void {
+    for (const tags of this._syncs.values()) {
+      for (const sync of tags.values()) clearTimeout(sync.timer);
+    }
+    this._syncs.clear();
     this._threads?.dispose();
     this._threads = null;
     this._byThread.clear();
   }
+}
+
+/** How often a one-off sync is tried, and how long after the first failure
+ *  it is tried again: three times that after the second, as Chrome has it. */
+const SYNC_TRIES = 3;
+const SYNC_RETRY_MS = 5 * 60 * 1000;
+
+/** A one-off sync under way. */
+interface SyncState {
+  tries: number;
+  firing: boolean;
+  /** Asked for again while it was being told. */
+  again: boolean;
+  timer?: unknown;
 }
 
 interface PendingFetch {
@@ -3078,6 +3189,13 @@ type CommonAsk =
       registration: string;
       what: 'get' | 'enable' | 'disable' | 'header';
       value?: string;
+    }
+  | {
+      op: 'sync';
+      n: number;
+      registration: string;
+      what: 'register' | 'tags';
+      tag: string;
     }
   | {
       op: 'cookieSubscriptions';

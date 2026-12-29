@@ -695,6 +695,7 @@ import type {
   HtmlPressureSource,
   HtmlSensorType,
 } from '../devices.js';
+import { deviceMemoryOf } from '../devices.js';
 import type { HtmlPictureInPicture } from '../picture-in-picture.js';
 import * as ntk from 'react-x11/ntk';
 import { decodeGif } from '../gif.js';
@@ -31449,6 +31450,10 @@ export class DomHost {
       case 'battery': {
         const status = devices?.battery?.() ?? null;
         return status ? JSON.stringify(status) : null;
+      }
+      case 'deviceMemory': {
+        const memory = deviceMemoryOf(devices);
+        return memory === null ? null : JSON.stringify(memory);
       }
       case 'keyboardLayout':
         return JSON.stringify(devices?.keyboardLayout?.() ?? {});

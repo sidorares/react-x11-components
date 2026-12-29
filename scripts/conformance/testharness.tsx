@@ -1200,6 +1200,8 @@ function Tab(props: {
       // a screen that does not fold, until `set_device_posture` emulates one
       // through `display`
       devices: {
+        // a machine's, which a browser on one tells
+        deviceMemory: () => 8,
         ...page.fake.devices,
         watch: (listener) => {
           page.deviceWatchers.add(listener);

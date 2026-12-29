@@ -56,6 +56,7 @@ import {
 } from '../dom.js';
 import type { ParserCustom } from '../dom.js';
 import { holdAnimationClock, releaseAnimationClock } from '../node.js';
+import { deviceMemoryOf } from '../devices.js';
 import type { BounceTracking } from '../bounce-tracking.js';
 import { encodingOf } from '../encoding.js';
 import type { MediaEventKind } from '../media.js';
@@ -986,6 +987,9 @@ export class ScriptRunner {
             get pressure() {
               return _options.devices?.pressure;
             },
+            get deviceMemory() {
+              return deviceMemoryOf(_options.devices);
+            },
             get devices() {
               return _options.devices;
             },
@@ -1249,6 +1253,7 @@ export class ScriptRunner {
           webnn: options.webnn,
           canvasText: () => options.handle.canvasText?.() ?? null,
           notifications: options.notifications,
+          deviceMemory: deviceMemoryOf(options.devices),
           permissions: () => this.host.permissionStates(),
           log: (level, text) => options.log(level, text),
           userAgent: options.userAgent,

@@ -2996,10 +2996,24 @@ has `PushEvent`, `PushMessageData` and `onpush`, which nothing fires.
 A page that found no `PushManager` took a path no browser takes, which is
 `Notification`'s rule too.
 
-**What is not here.** Background Sync and Periodic Sync: `SyncManager` and
-`PeriodicSyncManager` are not on `window`, and a registration has no `sync` or
-`periodicSync`, which is what a site that feature-detects them looks for, and
-the answer it has from a browser with none.
+**A one-off sync runs, and a periodic one and a background fetch are refused.**
+`registration.sync.register(tag)` tells the worker `sync` at once, since the
+application has a network while it runs, and where what the event waited on
+failed, again five minutes later and fifteen after that, the last with
+`lastChance`.
+A sync is this process's: one still waiting as it ends is not told.
+`registration.periodicSync.register()` and `registration.backgroundFetch.fetch()`
+check what they are handed and then reject with `NotAllowedError`, as Chrome's do
+for a site its user has not installed or has refused, so a page goes on as it
+does there.
+
+**Private state tokens are there, turned off.**
+`document.hasPrivateToken()` and `hasRedemptionRecord()` answer `false`, a
+request whose `privateToken` would ask an issuer for a token or redeem one
+rejects with `NotAllowedError`, and one that would send a record goes with none.
+No issuer is told anything.
+
+**What is not here.**
 A `<video>`'s and an `<audio>`'s source is the player's to open, so a worker does
 not hear it. A navigation's redirects are followed by the network, so a worker
 hears the first request of one and not each hop. `clients.openWindow` and `focus`
@@ -6133,6 +6147,8 @@ answers what a machine with nothing behind it answers, as its specification
 has it (`navigator-apis.ts`), until a host's `scripts.devices` says more.
 
 - `navigator.cpuPerformance` (CPU Performance, WICG): 0, the tier that says nothing is known of the processor.
+- `navigator.deviceMemory` (Device Memory API), in a worker too: `devices.deviceMemory`, in GiB, told as the nearest power of two from 0.25 to 8. It says something of the machine to every page that asks, so with nothing handed over there is no such attribute, as in Firefox and Safari.
+- `navigator.getInstalledRelatedApps()` (WICG): none, since nothing installs here, and `InvalidStateError` in a frame.
 - `navigator.vibrate()` (Vibration API): there is nothing to vibrate, so a valid pattern answers `true`.
 - `navigator.getAutoplayPolicy()` (Autoplay Policy Detection): `allowed`, since a media element and an audio context start here with no gesture.
 - `navigator.audioSession` (Audio Session, W3C draft): `auto` and `inactive`, a type the page sets kept.
@@ -6412,8 +6428,6 @@ none, after the checks its specification makes first (`peripheral-apis.ts`).
 - **Ink API** (tentative): a presenter checks the event and the style it is handed and draws no trail, which is a compositor's to draw ahead of the pointer.
 - **Region Capture**: `CropTarget.fromElement()` makes a token for each element, which only a captured tab's track would crop to.
 - **Capture Handle**: `setCaptureHandleConfig()` checks and keeps a configuration for a capturer nothing here is. It does not yet tell a frame's `mediaDevices` from the page's, so it throws for neither.
-
-Periodic Background Sync is left out: a page that finds `registration.periodicSync` registers tags it waits on, and nothing here would fire one.
 
 ### Downloads
 

@@ -83,6 +83,7 @@ import { installResourceTiming } from './resource-timing.js';
 import { installWebGPU } from './webgpu.js';
 import { installIdbKeys } from './idb-codec.js';
 import { installMediaCapabilities } from './media-capabilities.js';
+import { installBackgroundApis } from './background.js';
 import { installNavigatorApis } from './navigator-apis.js';
 import { installMachineApis } from './machine-apis.js';
 import { installPeripheralApis } from './peripheral-apis.js';
@@ -90,6 +91,7 @@ import { installSensors } from './sensors.js';
 import { installPressure } from './pressure.js';
 import { installCredentials } from './credentials.js';
 import { installPayment } from './payment.js';
+import { installPrivateTokens } from './private-tokens.js';
 import { installSpeech } from './speech.js';
 import { installWebNN } from './webnn.js';
 import { webnnOperations } from './webnn-ops.js';
@@ -566,6 +568,8 @@ const INSTALL = `(function () {
   const credentials = (${installCredentials.toString()});
   const payment = (${installPayment.toString()});
   const speech = (${installSpeech.toString()});
+  const background = (${installBackgroundApis.toString()});
+  const privateTokens = (${installPrivateTokens.toString()});
   const webnn = (${installWebNN.toString()});
   const webnnOps = (${webnnOperations.toString()});
   const bridge = globalThis.__bridge;
@@ -574,7 +578,7 @@ const INSTALL = `(function () {
   delete globalThis.__bridge;
   delete globalThis.__named;
   delete globalThis.__worker;
-  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, trackStreams, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, machineApis, sensors, pressure, mediaRecorder, credentials, payment, speech, webnn, webnnOps, named, worker, stackNatives);
+  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, trackStreams, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, machineApis, sensors, pressure, mediaRecorder, credentials, payment, speech, background, privateTokens, webnn, webnnOps, named, worker, stackNatives);
 })()`;
 
 /**
