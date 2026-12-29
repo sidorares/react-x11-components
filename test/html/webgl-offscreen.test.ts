@@ -278,3 +278,35 @@ test('a fence a worker makes on its WebGL context is signaled by the GPU, and po
   );
   assert.equal(await p.until('fence|'), 'true,true,true,false');
 });
+
+test('a clearBuffer call alone shows, its values an array, and a source’s rows are packed whatever UNPACK_ALIGNMENT says', async () => {
+  const p = await glPage(
+    '<canvas id="c" width="4" height="2"></canvas><script>' +
+      'const gl = document.getElementById("c").getContext("webgl2");' +
+      'const source = document.createElement("canvas");' +
+      'source.width = 1; source.height = 2;' +
+      'const ctx = source.getContext("2d");' +
+      'ctx.fillStyle = "rgb(255, 0, 0)"; ctx.fillRect(0, 0, 1, 1);' +
+      'ctx.fillStyle = "rgb(0, 255, 0)"; ctx.fillRect(0, 1, 1, 1);' +
+      // a row of RGB is three bytes, which an alignment of 4 pads
+      'const read = (flip) => {' +
+      ' const texture = gl.createTexture();' +
+      ' gl.bindTexture(gl.TEXTURE_2D, texture);' +
+      ' gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flip);' +
+      ' gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB8, 1, 2, 0, gl.RGB, gl.UNSIGNED_BYTE, source);' +
+      ' gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());' +
+      ' gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);' +
+      ' const out = new Uint8Array(8);' +
+      ' gl.readPixels(0, 0, 1, 2, gl.RGBA, gl.UNSIGNED_BYTE, out);' +
+      ' return [...out.slice(0, 3), ...out.slice(4, 7)];' +
+      '};' +
+      'console.log("rows|" + read(false) + "|" + read(true) + "|" + gl.getParameter(gl.UNPACK_ALIGNMENT));' +
+      'gl.bindFramebuffer(gl.FRAMEBUFFER, null);' +
+      'gl.clearBufferfv(gl.COLOR, 0, [0, 1, 0, 1]);' +
+      '</script>',
+  );
+  assert.equal(await p.until('rows|'), '255,0,0,0,255,0|0,255,0,255,0,0|4');
+  await waitForPixel(p.result.ctx, 40, 20, '#00ff00', {
+    message: 'the canvas, cleared green by clearBufferfv alone',
+  });
+});
