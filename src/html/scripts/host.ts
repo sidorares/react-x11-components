@@ -548,7 +548,11 @@ import {
 import type { Hop } from './fetch-hops.js';
 import { integrityViolation } from './integrity-policy.js';
 import type { IntegrityPolicy } from './integrity-policy.js';
-import { integrityMatches } from './integrity.js';
+import {
+  integrityMatches,
+  unencodedDigestHolds,
+  unencodedDigests,
+} from './integrity.js';
 import { readDataUrl } from '../network.js';
 import {
   SB_AUTOMATIC,
@@ -1128,6 +1132,9 @@ export interface FetchResponse {
   /** What an embedder policy asks of an opaque one, which a service worker
    *  answered with or a cache kept: the host's alone, told to no realm. */
   corp?: OpaqueCorp;
+  /** What its `Unencoded-Digest` says its body is, where the header itself
+   *  is none a page may read: the host's alone, told to no realm. */
+  digests?: Map<string, string>;
   /** Where the network answered it from, where that is a cache, a 304's
    *  answer to one it asked about among them: what a page's resource timing
    *  entry says. */
@@ -3000,16 +3007,23 @@ function release(response: FetchResponse): void {
  * chunk at a time comes whole, as it has to be read before a page sees it.
  */
 async function checkedIntegrity(
-  request: { integrity?: string },
+  request: { integrity?: string; method?: string },
   value: FetchResponse,
 ): Promise<FetchResponse> {
   const metadata = (request.integrity ?? '').trim();
+  const opaque = value.type === 'opaque' || value.type === 'opaqueredirect';
+  // and what the response itself says its body is, where a page may know
+  // and there is one: a HEAD's has none to hold
+  const digests =
+    opaque || request.method === 'HEAD'
+      ? null
+      : (value.digests ?? unencodedDigests(value.headers));
   // empty, or naming no hash this knows (which holds of anything, eligible
   // or not): nothing to hold it to
-  if (!metadata || integrityMatches(metadata, new Uint8Array(0), false)) {
-    return value;
-  }
-  if (value.type === 'opaque' || value.type === 'opaqueredirect') {
+  const named =
+    !!metadata && !integrityMatches(metadata, new Uint8Array(0), false);
+  if (!named && !digests) return value;
+  if (opaque) {
     release(value);
     throw new TypeError('Failed to fetch: integrity on an opaque response.');
   }
@@ -3028,12 +3042,15 @@ async function checkedIntegrity(
       at += part.length;
     }
   }
-  if (!integrityMatches(metadata, bytes, true)) {
+  if (
+    (named && !integrityMatches(metadata, bytes, true)) ||
+    (digests && !unencodedDigestHolds(digests, bytes))
+  ) {
     throw new TypeError(
       'Failed to fetch: the body is not what its integrity says.',
     );
   }
-  const { chunks: _chunks, ...rest } = value;
+  const { chunks: _chunks, digests: _digests, ...rest } = value;
   return { ...rest, body: '', bytes };
 }
 
@@ -34588,8 +34605,12 @@ export class DomHost {
         headerOf(response.headers, 'access-control-expose-headers'),
       ) ?? new Set<string>();
     const all = exposed.has('*') && !include;
+    // read before what the page may not see goes: its body is held to it
+    // all the same (`checkedIntegrity`)
+    const digests = unencodedDigests(response.headers);
     return {
       ...response,
+      ...(digests && { digests }),
       headers: readable(response.headers).filter(
         ([k]) =>
           all ||

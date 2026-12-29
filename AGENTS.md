@@ -1386,6 +1386,13 @@ any (`_preloadLink`, in CORS, told by its `load` or `error`): what it
 brought is a dictionary only where the network keeps it as one, so nothing
 in the realm says what a dictionary is.
 
+`src/html/network-error-logging.ts` is Network Error Logging, which
+`HtmlNetwork` makes only where a host turns it on: a report tells an address a
+server chose when a reader's machine reached it. Every hop goes past it in
+`_sendNoted`, and its own reports go through `_sendNow`, past it. **Anything
+new that has the network tell a server of its reader's machine or habits is an
+option of the network's that is off by default**, as this one is.
+
 `src/html/lenient-http.ts` is what reads a response the runtime's `fetch`
 cannot: llhttp, under Node's and Bun's, refuses a line that ends in a bare
 LF, a control byte in a header's value and a `Content-Length` given twice,
@@ -4083,6 +4090,12 @@ says otherwise**: a decode that comes to another size, or fails, is told as
 from the header is told as `'sized'`**, which takes sizes in place and
 paints nothing; the pixels' arrival is the `'image'` it always was. A test
 holds the decode through `imageDecoder`, as it holds a clock.
+
+**Nor where its response's `Content-DPR` does** (`ResourceStore.imageSize`,
+`contentDensity`): the size is over it as it is read, and it stands for the
+density the image was chosen at. **Anything new that puts an image's size over
+the density it was chosen at asks `contentDensity` first**, as `_imageSize`
+does.
 
 **An image's natural size is not its pixels' where its EXIF says a
 density** (`exifResolution`, `densityCorrected`, `naturalSize`; HTML's

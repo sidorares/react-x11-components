@@ -357,6 +357,75 @@ test("a page's fetch with integrity fails where the body is not what it says, an
   );
 });
 
+test("a body that is not what its own Unencoded-Digest says is a network error, a fetch's and a script's", async () => {
+  const digest = (body: string) =>
+    `sha-256=:${createHash('sha256').update(body).digest('base64')}:`;
+  const body = "console.log('ran', document.currentScript.id);";
+  const right: [string, string][] = [['Unencoded-Digest', digest(body)]];
+  const wrong: [string, string][] = [
+    ['unencoded-digest', `${digest(body)}, ${digest('other')}`],
+  ];
+  const unknown: [string, string][] = [['unencoded-digest', 'md5=:AAAA:']];
+  const cors: [string, string] = ['access-control-allow-origin', '*'];
+  const { logs } = await scene(
+    `
+    (async () => {
+      for (const [name, url, init] of [
+        ['right', '${APP}right'], ['wrong', '${APP}wrong'],
+        ['unknown', '${APP}unknown'],
+        ['head', '${APP}wrong', { method: 'HEAD' }],
+        ['opaque', '${OTHER}wrong', { mode: 'no-cors' }],
+        ['cors', '${OTHER}wrong'],
+      ]) {
+        await fetch(url, init).then(
+          (r) => console.log(name, r.type), (e) => console.log(name, e.name));
+      }
+      for (const id of ['right', 'wrong', 'unknown']) {
+        await new Promise((go) => {
+          const s = document.createElement('script');
+          s.id = id;
+          s.src = '${APP}' + id + '.js';
+          s.onload = () => go(console.log(id, 'load'));
+          s.onerror = () => go(console.log(id, 'error'));
+          document.body.append(s);
+        });
+      }
+      console.log('done');
+    })();
+    `,
+    {
+      pages: {
+        [`${APP}right`]: { body, headers: right },
+        [`${APP}wrong`]: { body, headers: wrong },
+        [`${APP}unknown`]: { body, headers: unknown },
+        [`${OTHER}wrong`]: { body, headers: [...wrong, cors] },
+      },
+      sources: {
+        [`${APP}right.js`]: { text: body, headers: right },
+        [`${APP}wrong.js`]: { text: body, headers: wrong },
+        [`${APP}unknown.js`]: { text: body, headers: unknown },
+      },
+    },
+  );
+  await seen(logs, 'done');
+  assert.deepEqual(
+    logs.filter((l) => l.startsWith('log: ') && l !== 'log: done'),
+    [
+      'log: right basic',
+      'log: wrong TypeError',
+      'log: unknown basic',
+      'log: head basic',
+      'log: opaque opaque',
+      'log: cors TypeError',
+      'log: ran right',
+      'log: right load',
+      'log: wrong error',
+      'log: ran unknown',
+      'log: unknown load',
+    ],
+  );
+});
+
 test('a request made from another has a body stream of its own, and the old one keeps its own, used', async () => {
   // Fetch 6.3: the new request's body is a proxy of the old one's. WPT's
   // request-disturbed found the very stream the old one had handed out
