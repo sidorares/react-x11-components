@@ -8705,7 +8705,9 @@ closes a way out a DOM binding opens by accident:
   realm round, with the layout the driver says it has and never one kept
   here. So **anything new that hands GL an array and a size of the page's asks
   `pixelReach` first**, and what this side reads for itself goes through
-  `_readTight`. A draw past the end of a buffer is the driver's own to bound.
+  `_readTight`. **A draw past the end of a buffer is not bounded yet**, and on
+  macOS it reads other buffers, another context's of the process among them
+  (`docs/upstream-waits.md`).
   **A call with
   WebGL 2's `srcOffset` and `srcLength` crosses as the range they name**
   (`windowed` in `scripts/webgl.ts`), the host taking WebGL 1's form:
