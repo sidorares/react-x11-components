@@ -3710,7 +3710,10 @@ takes, a transform list its components. A value with a `var()` in it is a
 `attributeStyleMap` and a rule's `styleMap` are its `style` as a map, which
 set a value only where the property takes it — a numeric value's type held
 to the property's through a `calc()` of it, which is also what keeps one out
-of the property's range — and append only to a list-valued property. What numbers a property takes as all of its value, and which of them its
+of the property's range — and append only to a list-valued property.
+What was set is what the map reads back, `opacity`'s `50%` and `step-start` as
+they were, where the block writes `0.5` and `steps(1, start)`.
+What numbers a property takes as all of its value, and which of them its
 range holds below nought, is a table of the properties Typed OM 1 knows
 (`typed-om-numbers.ts`): a number of a kind a property does not take is a
 TypeError, as a time on `backdrop-filter` is. A CSS-wide keyword reads as a
@@ -3729,6 +3732,8 @@ anything else a `CSSStyleValue` that reads as written. They are computed
 values where `getComputedStyle` has resolved ones, so an inset of `auto` on a
 positioned box is `auto`, a margin of `10%` is `10%`, and an inset `anchor()`
 the length its layout came to.
+So a `line-height` of a number is the number, and a border's width what it says
+whatever its style.
 A custom property's value is a `CSSUnparsedValue` where it is not
 registered, or is registered as `*`, and otherwise each item of what its
 syntax matches is reified as that component's type is, a `<length>` a

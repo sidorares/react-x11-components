@@ -1102,7 +1102,7 @@ export function transitionLonghandsOf(
 
 /** A time as CSSOM writes it, in seconds. */
 export function secondsText(ms: number): string {
-  const r = Math.round(ms) / 1000;
+  const r = Number((ms / 1000).toFixed(6));
   return `${Object.is(r, -0) ? 0 : r}s`;
 }
 

@@ -8,7 +8,7 @@ const CLASSES = ['ideograph-alpha', 'ideograph-numeric', 'punctuation'];
 /**
  * A `text-autospace` value as it computes: `normal`, `auto` or
  * `no-autospace` alone, or the classes it names in the order CSS Text 4
- * lists them, then `insert` or `replace`. Undefined for anything else.
+ * lists them, then `insert` or `replace`, which may be alone. Undefined for anything else.
  */
 export function parseTextAutospace(value: string): string | undefined {
   const words = value.trim().toLowerCase().split(/\s+/);
@@ -26,7 +26,7 @@ export function parseTextAutospace(value: string): string | undefined {
       mode = word;
     } else return undefined;
   }
-  if (!classes.size) return undefined;
+  if (!classes.size && !mode) return undefined;
   const out = CLASSES.filter((c) => classes.has(c));
   if (mode) out.push(mode);
   return out.join(' ');
