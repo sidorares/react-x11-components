@@ -10875,6 +10875,8 @@ export class HtmlViewNode extends Node {
     const url = this._imageUrl(el) ?? '';
     const size = this._resources.imageSize(url, stored);
     if (!size || !choosesSource(el)) return size;
+    // over what its response said it is at, where it said
+    if (this._resources.contentDensity(url)) return size;
     const shown = this._images.shown(el);
     return shown && atDensity(size, shown.density);
   }

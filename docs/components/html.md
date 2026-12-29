@@ -5509,6 +5509,21 @@ page asks from, since the facade runs where a page can replace what it calls.
   and a `.catch()` that a script of another origin attaches, which HTML keeps
   from `rejectionhandled`.
 
+**Servers are sent the reports they ask for only where a host says so**
+(`HtmlNetwork({ networkErrorLogging: true })`, Network Error Logging).
+A secure origin's `NEL` header asks to be told of the requests made of it, what
+each came to and how long it took, at the endpoint its `Report-To` names.
+That says when a reader's machine reached a server, to an address of the
+server's choosing, so it is off by default, and then no `NEL` header is read.
+A policy is kept in memory; a subdomain it covers is reported only where its
+name comes to nothing; and a collector of another origin has to let the report
+through by CORS.
+
+**A response's `Content-DPR` is its image's density**, over whatever `srcset` or
+`image-set()` chose it at, and **a body that is not what its own
+`Unencoded-Digest` says is a network error**, a script's and a page's `fetch`'s,
+where the page may read what it holds.
+
 **A document's cookies are the jar's** (`scripts.cookies`):
 `document.cookie` reads the document's cookies but its `HttpOnly` ones and
 writes one, a document not on the web or made by a page reads `''`, and the
