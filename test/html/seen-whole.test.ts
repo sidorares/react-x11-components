@@ -41,6 +41,22 @@ test('an observer that tracks visibility says what covers, fades or turns its ta
   assert.equal(await p.until('told2|'), 'covered:true:true');
 });
 
+test('an observer that tracks visibility sees an inline box by its fragments', async () => {
+  const p = await scriptedPage(
+    '<div>This is the <span id="t">target</span>.</div><div id="o">This is what covers it.</div>' +
+      '<script>var told = 0;' +
+      'new IntersectionObserver(function (list) { told += 1;' +
+      '  console.log("told" + told + "|" + list[0].isVisible);' +
+      '  if (told === 1) document.getElementById("o").style.marginTop = "-10px";' +
+      '  if (told === 2) document.getElementById("o").style.opacity = "0";' +
+      '}, { trackVisibility: true, delay: 100 }).observe(document.getElementById("t"));</script>',
+    15000,
+  );
+  assert.equal(await p.until('told1|'), 'true');
+  assert.equal(await p.until('told2|'), 'false');
+  assert.equal(await p.until('told3|'), 'true');
+});
+
 test('a document no window shows is hidden, and a page’s visibility is an entry from its start', async () => {
   const p = await scriptedPage(
     '<script>var d = document.implementation.createHTMLDocument("");' +
