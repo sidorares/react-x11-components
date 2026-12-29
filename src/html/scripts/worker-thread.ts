@@ -8,7 +8,12 @@ import { trustworthy } from '../fetch-metadata.js';
 import { determineReferrer, referrerPolicyOf } from '../referrer.js';
 import { Document } from 'domhandler';
 
-import type { HtmlPressure, HtmlPressureState } from '../devices.js';
+import type {
+  HtmlIdle,
+  HtmlIdleState,
+  HtmlPressure,
+  HtmlPressureState,
+} from '../devices.js';
 import type { HtmlHandle } from '../index.js';
 import { ScriptEngine } from './engine.js';
 import { DomHost } from './host.js';
@@ -105,6 +110,7 @@ const {
   permissions,
   notifies,
   deviceMemory,
+  tellsIdle,
   gpu,
   gpuLock,
   gpuInflight,
@@ -318,6 +324,21 @@ const pressureThrough: HtmlPressure = {
   },
 };
 
+/** Whether the page's user is there, for this worker's idle detectors. */
+const idleListeners = new Map<number, (state: HtmlIdleState) => void>();
+let nextIdle = 1;
+const idleThrough: HtmlIdle = {
+  watch(threshold, listener) {
+    const id = nextIdle++;
+    idleListeners.set(id, listener);
+    tell({ kind: 'idle', id, threshold });
+    return () => {
+      idleListeners.delete(id);
+      tell({ kind: 'idle', id, threshold: null });
+    };
+  },
+};
+
 /** What this worker's `caches` asked, across the thread: its store is the
  *  page's. */
 const cacheAsks = new Map<number, (answer: HtmlCacheAnswer) => void>();
@@ -366,6 +387,8 @@ const seams: HostSeams = {
   devices: {
     pressure: pressureThrough,
     ...(deviceMemory !== null && { deviceMemory: () => deviceMemory }),
+    ...(tellsIdle && { idle: idleThrough }),
+    badge: (badge) => tell({ kind: 'badge', badge }),
   },
   userAgent,
   language,
@@ -1138,6 +1161,8 @@ port.on('message', (m: ToWorker) => {
     heardNotification(m.id, m.told);
   } else if (m.kind === 'pressure') {
     pressureListeners.get(m.id)?.(m.state as HtmlPressureState, m.time);
+  } else if (m.kind === 'idle') {
+    idleListeners.get(m.id)?.(m.state);
   } else if (m.kind === 'suspended') {
     followPage();
   } else if (m.kind === 'lock') {

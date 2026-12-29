@@ -85,6 +85,7 @@ import { installIdbKeys } from './idb-codec.js';
 import { installMediaCapabilities } from './media-capabilities.js';
 import { installBackgroundApis } from './background.js';
 import { installNavigatorApis } from './navigator-apis.js';
+import { installMachineApis } from './machine-apis.js';
 import { installPeripheralApis } from './peripheral-apis.js';
 import { installSensors } from './sensors.js';
 import { installPressure } from './pressure.js';
@@ -557,6 +558,7 @@ const INSTALL = `(function () {
   const mediaCapabilities = (${installMediaCapabilities.toString()});
   const navigatorApis = (${installNavigatorApis.toString()});
   const peripheralApis = (${installPeripheralApis.toString()});
+  const machineApis = (${installMachineApis.toString()});
   const sensors = (${installSensors.toString()});
   const pressure = (${installPressure.toString()});
   const mediaRecorder = (${installMediaRecorder.toString()});
@@ -573,7 +575,7 @@ const INSTALL = `(function () {
   delete globalThis.__bridge;
   delete globalThis.__named;
   delete globalThis.__worker;
-  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, trackStreams, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, sensors, pressure, mediaRecorder, credentials, payment, speech, background, privateTokens, webnn, webnnOps, named, worker, stackNatives);
+  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, trackStreams, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, machineApis, sensors, pressure, mediaRecorder, credentials, payment, speech, background, privateTokens, webnn, webnnOps, named, worker, stackNatives);
 })()`;
 
 /**

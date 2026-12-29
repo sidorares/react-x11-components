@@ -385,7 +385,7 @@ export function installPointers(deps: PointerDeps): PointerInternals {
   };
   const atMouse = (Kind: Any, type: string, at: At, more: Any = undefined) => {
     const i = at.init;
-    return told(
+    const event = told(
       Kind,
       type,
       {
@@ -399,6 +399,9 @@ export function installPointers(deps: PointerDeps): PointerInternals {
       Math.floor(at.pageX),
       Math.floor(at.pageY),
     );
+    // one a finger's tap is compatible with (`sourceCapabilities`)
+    if (state.touch) event._fromTouch = true;
+    return event;
   };
   const atPointer = (type: string, at: At, more: Any) =>
     told(

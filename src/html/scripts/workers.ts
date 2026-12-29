@@ -69,7 +69,12 @@ import type {
   HtmlNotifications,
   HtmlShownNotification,
 } from '../notifications.js';
-import type { HtmlPressure, HtmlPressureSource } from '../devices.js';
+import type {
+  HtmlDevices,
+  HtmlIdleState,
+  HtmlPressure,
+  HtmlPressureSource,
+} from '../devices.js';
 import type { ChannelRelay } from './peers.js';
 import { answerDatabases } from './idb-remote.js';
 import type { DatabasesAsk } from './idb-remote.js';
@@ -143,6 +148,8 @@ export interface PageWorkersSeams {
   readonly pressure?: HtmlPressure;
   /** The machine's memory as a page is told it (`deviceMemoryOf`). */
   readonly deviceMemory?: number | null;
+  /** What a worker's `IdleDetector` and its badge reach: the page's. */
+  readonly devices?: HtmlDevices;
   /** Where each permission stands for the page, handed to a worker as it
    *  starts. */
   permissions?(): Record<string, string>;
@@ -217,6 +224,8 @@ export interface WorkerThreadData {
   notifies: boolean;
   /** `navigator.deviceMemory`, or null where the page's host says nothing. */
   deviceMemory: number | null;
+  /** Whether the page can tell whether its user is there. */
+  tellsIdle: boolean;
   /** Whether the page has a GPU, which the thread may open one of its own
    *  on (`gpuWebGL`): its contexts then draw here, where the page's thread
    *  is not held up by a glass panel's frames. */
@@ -259,6 +268,9 @@ export type FromWorker =
   /** A worker's pressure connection, over the page's seam. */
   | { kind: 'pressure'; id: number; source: string }
   | { kind: 'pressure'; id: number; stop: true }
+  /** A worker's idle detector, and one that stopped. */
+  | { kind: 'idle'; id: number; threshold: number | null }
+  | { kind: 'badge'; badge: number | 'flag' | null }
   /** A blob URL the worker made, with what it names, or revoked. */
   | { kind: 'blob'; url: string; type?: string; base64?: string }
   | { kind: 'message'; data: string; memory?: Beside }
@@ -324,6 +336,8 @@ export type ToWorker =
   | { kind: 'notification'; id: number; told: string }
   /** A pressure source's state, for one of the worker's connections. */
   | { kind: 'pressure'; id: number; state: string; time: number }
+  /** Whether the user is there, for one of its idle detectors. */
+  | { kind: 'idle'; id: number; state: HtmlIdleState }
   /** What a codec of the platform's came to (`CodecRelay`). */
   | { kind: 'codec'; id: number; said: string; what: unknown }
   /** What another channel of the worker's channel's posted. */
@@ -479,6 +493,8 @@ interface Running {
   shown: Map<number, HtmlShownNotification | null>;
   /** Its pressure connections, by its number for each. */
   pressure: Map<number, () => void>;
+  /** Its idle detectors, the same. */
+  idle: Map<number, () => void>;
   /** Its WebGL contexts, made on the page's GPU as it opens them. */
   gl: Map<number, HtmlGLContext>;
   /** What its canvases set text in: the page's engine and its own faces,
@@ -911,6 +927,7 @@ export class PageWorkers implements PageWorkersLike {
       databases: databases && { blobs: !!databases.blobs },
       notifies: !!this._seams.notifications,
       deviceMemory: this._seams.deviceMemory ?? null,
+      tellsIdle: !!this._seams.devices?.idle,
       gpu: !!this._seams.webgl,
       webnn: mlInit(this._seams.webnn),
       gpuLock: gpuLockBuffer(),
@@ -934,6 +951,7 @@ export class PageWorkers implements PageWorkersLike {
       fetches: new Map(),
       shown: new Map(),
       pressure: new Map(),
+      idle: new Map(),
       gl: new Map(),
       text: null,
       transports: null,
@@ -1265,6 +1283,8 @@ export class PageWorkers implements PageWorkersLike {
     for (const shown of running.shown.values()) closeNotification(shown);
     for (const stop of running.pressure.values()) stop();
     running.pressure.clear();
+    for (const stop of running.idle.values()) stop();
+    running.idle.clear();
     if (running.gpu) {
       // a context of its own is let go of by the thread that made it, and
       // the thread ended once it has, or after a moment where it cannot
@@ -1955,6 +1975,24 @@ export class PageWorkers implements PageWorkersLike {
         if (stop) running.pressure.set(m.id, stop);
         return;
       }
+      case 'idle': {
+        running.idle.get(m.id)?.();
+        running.idle.delete(m.id);
+        if (m.threshold === null) return;
+        const stop = this._seams.devices?.idle?.watch(m.threshold, (state) => {
+          if (this._running.get(id) !== running) return;
+          running.thread.postMessage({
+            kind: 'idle',
+            id: m.id,
+            state,
+          } satisfies ToWorker);
+        });
+        if (stop) running.idle.set(m.id, stop);
+        return;
+      }
+      case 'badge':
+        this._seams.devices?.badge?.(m.badge, originOf(running.url));
+        return;
       case 'bc':
         this._broadcast(id, running, m);
         return;
