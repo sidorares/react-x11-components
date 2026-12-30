@@ -335,6 +335,7 @@ import {
 } from './css/parse.js';
 import type {
   Declaration,
+  FontFaceInit,
   ImportLayer,
   ImportStep,
   Keyframe,
@@ -15927,7 +15928,16 @@ export class HtmlViewNode extends Node {
   /** A face a page's script made joined the document's, or left: as a
    *  sheet with an `@font-face` is, it changes what every family reads. */
   scriptFontsChanged(id: number, added: boolean): void {
-    if (!this._webFonts.addFace(id, added)) return;
+    if (this._webFonts.addFace(id, added)) this._scriptFontsMoved();
+  }
+
+  /** What a page's script set on a face it made, which changes what its
+   *  family reads where the face is among the document's. */
+  scriptFontSet(id: number, family: string, init: FontFaceInit): void {
+    if (this._webFonts.setFace(id, family, init)) this._scriptFontsMoved();
+  }
+
+  private _scriptFontsMoved(): void {
     const only = this._onlyFaces || this._stale === Stale.Nothing;
     this._sheetsRead = null;
     this._invalidate(Stale.Everything);

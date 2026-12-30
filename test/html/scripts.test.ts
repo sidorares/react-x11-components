@@ -26881,6 +26881,57 @@ metric(
 );
 
 metric(
+  'text goes over to the other face as a page swaps the styles of two that are loaded',
+  async () => {
+    // WPT's fontface-descriptor-updates-2: nothing told the document that a
+    // face among its own had changed, and the text stayed as it was
+    const files: Record<string, Uint8Array> = {
+      'one.ttf': new Uint8Array(readFileSync(FONTS!.monospace)),
+      'two.ttf': new Uint8Array(readFileSync(FONTS!['sans-serif'])),
+    };
+    const doc = await hosted(
+      `<p><span id=probe style="font: 20px serif">illicit</span></p>
+       <script>
+         (async () => {
+           const one = new FontFace('Swapped', 'url(one.ttf)', { style: 'normal' });
+           const two = new FontFace('Swapped', 'url(two.ttf)', { style: 'italic' });
+           document.fonts.add(one);
+           document.fonts.add(two);
+           await Promise.all([one.load(), two.load()]);
+           const el = document.getElementById('probe');
+           const width = (style) => {
+             el.style.fontStyle = style;
+             return el.offsetWidth;
+           };
+           el.style.fontFamily = 'Swapped';
+           const a = width('normal');
+           const b = width('italic');
+           one.style = 'italic';
+           two.style = 'normal';
+           const c = width('normal');
+           const d = width('italic');
+           one.family = 'Renamed';
+           el.style.fontFamily = 'Renamed';
+           console.log('swap', a !== b, a === d, b === c, width('italic') === a);
+         })().catch((e) => console.log('swap failed ' + e));
+       </script>`,
+      { fonts: files },
+    );
+    await waitFor(() =>
+      assert.ok(
+        doc.logs.some((l) => l.startsWith('log: swap')),
+        doc.logs.join(),
+      ),
+    );
+    assert.strictEqual(
+      doc.logs.find((l) => l.startsWith('log: swap')),
+      'log: swap true true true true',
+    );
+    doc.result.unmount();
+  },
+);
+
+metric(
   "a FontFace's family and unicode-range a page sets after making it are what text is set in it by",
   async () => {
     // WPT's fontface-descriptor-updates: a family or a range set after the

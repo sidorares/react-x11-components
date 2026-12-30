@@ -111,7 +111,10 @@ import type {
   MatchedRule as HtmlMatchedRule,
   ViewportOverflow,
 } from './css/cascade.js';
-import type { SheetSource as HtmlSheetSource } from './css/parse.js';
+import type {
+  FontFaceInit,
+  SheetSource as HtmlSheetSource,
+} from './css/parse.js';
 import type { ControlRect } from './controls.js';
 import type { ElementScroll } from './layout/scroll.js';
 import type { FieldSelection, FormSubmission, SubmittedEntry } from './form.js';
@@ -2688,6 +2691,8 @@ export function makeHtmlHandle(
     scriptFonts: () => nodeRef.current?.scriptFonts() ?? null,
     scriptFontsChanged: (id: number, added: boolean) =>
       nodeRef.current?.scriptFontsChanged(id, added),
+    scriptFontSet: (id: number, family: string, init: FontFaceInit) =>
+      nodeRef.current?.scriptFontSet(id, family, init),
     svgMeasure: () => nodeRef.current?.svgMeasure() ?? null,
     svgComputed: (el: Element) => nodeRef.current?.svgComputed(el) ?? null,
     canvasText: () => nodeRef.current?.canvasText() ?? null,

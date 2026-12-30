@@ -11977,6 +11977,11 @@ to `arrivals`** (`_fail`), or text that waited for it stays in the fallback.
 And **what tells two faces of a family apart is in the name they are
 registered under** (`nameKey`): two obliques of other angles had one name, and
 the engine set text in whichever came first.
+A name so changes as a family's faces do, and with it a face that was in is to
+be registered again: `_takeScripted` does for every font a page handed over,
+and **a canvas asks for its face before it reads its list** (`_want` before
+`_style`), or the first string after a second `FontFace` is set in the
+fallback (WPT's canvas.2d.fontStretch).
 
 **A face is asked for an instance before it is registered.** ntk sets a
 variable face at the weight and the size a style asks for by cutting an

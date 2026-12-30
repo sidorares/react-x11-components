@@ -20,6 +20,7 @@ import { Element } from './dom.js';
 import { fileBaselines } from './font-baselines.js';
 import type { BaseFace } from './font-baselines.js';
 import type { WebFonts } from './fonts.js';
+import { fontAxes } from './layout/axes.js';
 import { SMALL_CAPS_SCALE, fontOf, hasSmallCaps } from './layout/inline.js';
 import { openTypeLanguage } from './layout/opentype-language.js';
 import type { FontsLike } from './layout/inline.js';
@@ -214,8 +215,19 @@ export class CanvasText {
   forWorker(): CanvasText {
     const host = this._host;
     const faces = host.webFonts.apart();
+    // the page's engine knows how the document's faces are set, and none of
+    // these: which of a family's names a width goes to, and its axes
+    let over: FontsLike | null = null;
+    let engine: FontsLike | null = null;
     return new CanvasText({
-      fonts: () => host.fonts(),
+      fonts: () => {
+        const under = host.fonts();
+        if (under !== over) {
+          over = under;
+          engine = under && fontAxes(under, faces);
+        }
+        return engine;
+      },
       cascade: () => host.cascade(),
       styleOf: () => null,
       webFonts: faces,
@@ -381,10 +393,11 @@ export class CanvasText {
     text: string,
     setting: TextSetting,
   ): (FontLengths & { width: number }) | null {
+    // a face that is in as it is asked for sets this very string
+    this._want(font, text);
     const fonts = this._host.fonts();
     const style = this._style(font);
     if (!fonts || !style) return null;
-    this._want(font, text);
     const size = style.fontSize;
     const lengths = this._lengths(fonts, style, size);
     if (!text) return { ...lengths, width: 0 };
@@ -452,10 +465,11 @@ export class CanvasText {
       }));
       return this._rasters(font, each, size, stroke);
     }
+    // a face that is in as it is asked for sets this very string
+    this._want(font, text);
     const fonts = this._host.fonts();
     const style = this._style(font);
     if (!fonts || !style) return null;
-    this._want(font, text);
     const layout = this._layout(fonts, style, text, size, setting);
     let pad = Math.ceil(size / 2 + stroke) + 2;
     let covered = layout.coverage?.({ pad });

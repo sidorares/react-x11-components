@@ -1475,13 +1475,14 @@ export class WebFonts implements FontFamilies {
   /** What a page set on a face after making it — its family, how it is
    *  matched, its `unicode-range` — which it is set by from then on (CSS
    *  Font Loading 3, 2.1). A value that is none is left out, as nothing can
-   *  match it. */
-  setFace(id: number, family: string, init: FontFaceInit): void {
+   *  match it. Whether that changed the document's faces. */
+  setFace(id: number, family: string, init: FontFaceInit): boolean {
     const face = this._scripted.get(id);
     const rule = face && faceUpdated(face.rule, family, init);
-    if (!face || !rule) return;
+    if (!face || !rule) return false;
     face.rule = rule;
-    if (face.added) this._takeScripted(id);
+    if (face.added) this._takeScripted();
+    return face.added;
   }
 
   /**
@@ -1510,7 +1511,7 @@ export class WebFonts implements FontFamilies {
       const font = bytes && (await this._readable(bytes));
       if (!font || this._destroyed) continue;
       face.rule = { ...face.rule, sources: [{ bytes: font }] };
-      if (face.added) this._takeScripted(id);
+      if (face.added) this._takeScripted();
       return true;
     }
     return false;
@@ -1522,17 +1523,19 @@ export class WebFonts implements FontFamilies {
     const face = this._scripted.get(id);
     if (!face || face.added === added) return false;
     face.added = added;
-    this._takeScripted(id);
+    this._takeScripted();
     return true;
   }
 
-  /** The faces as a script left them, and a font it has handed over
-   *  registered at once: nothing is left to wait for. */
-  private _takeScripted(id: number): void {
+  /** The faces as a script left them, and every font it has handed over
+   *  registered at once: nothing is left to wait for. A face beside another
+   *  may come to be registered under another name, which leaves the ones that
+   *  were in to be registered again too. */
+  private _takeScripted(): void {
     this.setFaces(this._sheetFaces);
     for (const face of this._faces) {
       if (
-        face.script === id &&
+        face.script !== undefined &&
         face.state === 'idle' &&
         'bytes' in face.rule.sources[0]
       ) {
