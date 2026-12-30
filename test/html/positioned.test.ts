@@ -1,7 +1,14 @@
 // <Html> — positioned boxes, stacking and translation.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
-import { act, cleanup, pixelAt, renderX11, screen } from 'react-x11/test';
+import {
+  act,
+  cleanup,
+  expectPixel,
+  pixelAt,
+  renderX11,
+  screen,
+} from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 import { Html, useHtmlHandle } from '../../src/index.js';
 import {
@@ -3873,7 +3880,7 @@ async function paned(source: string) {
       'data-testname': 'doc',
     });
   }
-  await renderX11(
+  const result = await renderX11(
     h(
       'box',
       {
@@ -3894,17 +3901,147 @@ async function paned(source: string) {
     await act(async () => pane.scrollTo(y));
     await act();
   };
-  /** Set an element's `style` attribute, and tell the document so. */
-  const styled = async (id: string, style: string) => {
-    const target = findById(el.document, id)!;
-    target.attribs.style = style;
-    await act(() =>
-      handle!.refresh([{ type: 'attributes', target, attributeName: 'style' }]),
-    );
+  /** Set elements' `style` attributes, and tell the document so at once. */
+  const restyled = async (styles: Record<string, string>) => {
+    const changes = Object.entries(styles).map(([id, style]) => {
+      const target = findById(el.document, id)!;
+      target.attribs.style = style;
+      return { type: 'attributes' as const, target, attributeName: 'style' };
+    });
+    await act(() => handle!.refresh(changes));
     await act();
   };
-  return { el, rect, scrolled, styled };
+  const styled = (id: string, style: string) => restyled({ [id]: style });
+  return { el, rect, scrolled, styled, restyled, result };
 }
+
+/** A page tall enough to scroll by 100 past a wrapper `#c` at its top, with
+ *  `#f` fixed at the viewport's corner, and a marker `#m` the scroll brings
+ *  to (110, 90): read first, a frame that never followed the scroll shows. */
+const BEHIND = (css: string, body: string) =>
+  '<!doctype html><style>body{margin:0;height:900px;background:#fff}' +
+  '#f{position:fixed;top:0;left:0;width:50px;height:40px;background:#c00}' +
+  '#m{position:absolute;top:180px;left:100px;width:20px;height:20px;' +
+  `background:#0c0}${css}</style>${body}<div id="m"></div>`;
+
+const WRAPPED = '<div id="c"><div id="f"></div></div>';
+
+metric(
+  'a box fixed to the viewport in a wrapper that makes a stacking context is painted once the page has scrolled past the wrapper',
+  async () => {
+    // the wrapper's ink was laid out with the viewport at the document's
+    // top, so a paint of the viewport scrolled past it passed it over, and
+    // the box with it. An opacity is half red over the white behind it
+    const half = '#e68080';
+    const cases: [string, string, string][] = [
+      ['#c{opacity:.5}', WRAPPED, half],
+      ['#c{position:relative;z-index:1}', WRAPPED, '#cc0000'],
+      ['#c{isolation:isolate}', WRAPPED, '#cc0000'],
+      ['#c{mix-blend-mode:multiply}', WRAPPED, '#cc0000'],
+      ['#c{will-change:opacity}', WRAPPED, '#cc0000'],
+      ['#c{position:sticky;top:0}', WRAPPED, '#cc0000'],
+      // cut to nothing by a box the fixed box is not in
+      [
+        '#o{overflow:hidden;height:20px}#c{position:relative;z-index:1}',
+        `<div id="o">${WRAPPED}</div>`,
+        '#cc0000',
+      ],
+      // two of them, one in the other
+      [
+        '#c{opacity:.5}#d{position:relative;z-index:1}',
+        '<div id="c"><div id="d"><div id="f"></div></div></div>',
+        half,
+      ],
+      // and a wrapper that is no block of the flow
+      ['#c{opacity:.5}', '<span id="c">x<div id="f"></div></span>', half],
+      ['#c{opacity:.5;float:left}', WRAPPED, half],
+      [
+        '#o{display:flex}#c{z-index:1}',
+        `<div id="o">${WRAPPED}</div>`,
+        '#cc0000',
+      ],
+    ];
+    for (const [css, body, colour] of cases) {
+      const { scrolled, result } = await paned(BEHIND(css, body));
+      await expectPixel(result.ctx, 10, 10, colour, {
+        tolerance: 2,
+        message: `${css}: before the scroll`,
+      });
+      await scrolled(100);
+      await expectPixel(result.ctx, 110, 90, '#00cc00', {
+        message: `${css}: the page scrolled`,
+      });
+      await expectPixel(result.ctx, 10, 10, colour, {
+        tolerance: 2,
+        message: `${css}: the fixed box`,
+      });
+      cleanup();
+    }
+  },
+);
+
+metric(
+  'a wrapper restyled once the page has scrolled past it paints the box fixed to the viewport in it again',
+  async () => {
+    // the claim of the wrapper's ink reached nothing of the box, which was
+    // left as the last paint had it
+    const over =
+      '#o{position:fixed;top:0;left:0;width:30px;height:30px;' +
+      'background:#00c;z-index:2}';
+    for (const [css, body, styles, was, now] of [
+      // in place: faded less, and drawn over a box beside it
+      [
+        '#c{opacity:.5}',
+        WRAPPED,
+        { c: 'opacity:.9' },
+        [10, 10, '#e68080'],
+        [[10, 10, '#d11a1a']],
+      ],
+      [
+        `#c{position:relative;z-index:1}${over}`,
+        `${WRAPPED}<div id="o"></div>`,
+        { c: 'z-index:3' },
+        [10, 10, '#0000cc'],
+        [[10, 10, '#cc0000']],
+      ],
+      // and laid out again, the wrapper reshaped and the box moved with it
+      [
+        '#c{position:relative;z-index:1}',
+        WRAPPED,
+        { c: 'height:30px', f: 'left:100px' },
+        [10, 10, '#cc0000'],
+        [
+          [10, 10, '#ffffff'],
+          [110, 10, '#cc0000'],
+        ],
+      ],
+    ] as [
+      string,
+      string,
+      Record<string, string>,
+      [number, number, string],
+      [number, number, string][],
+    ][]) {
+      const { scrolled, restyled, result } = await paned(BEHIND(css, body));
+      await scrolled(100);
+      await expectPixel(result.ctx, 110, 90, '#00cc00', {
+        message: `${css}: the page scrolled`,
+      });
+      await expectPixel(result.ctx, was[0], was[1], was[2], {
+        tolerance: 2,
+        message: `${css}: before`,
+      });
+      await restyled(styles);
+      for (const [x, y, colour] of now) {
+        await expectPixel(result.ctx, x, y, colour, {
+          tolerance: 2,
+          message: `${css}, ${JSON.stringify(styles)}: at (${x}, ${y})`,
+        });
+      }
+      cleanup();
+    }
+  },
+);
 
 test('a filter on the root element, a backdrop filter or either named in will-change, holds no box out of the flow, where on any other box it holds them all', async () => {
   // Filter Effects 1, 2: "unless the element it applies to is document
