@@ -23,6 +23,7 @@ import type { Primitive } from './dom.js';
 import type { FromWorker, ToWorker, WorkerThreadData } from './workers.js';
 import { TransportProxy } from './transport-relay.js';
 import { SocketProxy } from './socket-relay.js';
+import { relayedUsb } from './usb.js';
 import { MLProxy } from './ml-relay.js';
 import { addKeySecret } from './subtle.js';
 import { remoteDatabases } from './idb-remote.js';
@@ -232,6 +233,7 @@ for (const secret of init.keySecrets) addKeySecret(secret);
 const transports = new TransportProxy((m) => tell(m));
 /** And its WebSockets (`socket-relay.ts`). */
 const sockets = new SocketProxy((m) => tell(m));
+const usbDevices = relayedUsb((m) => tell(m));
 /** And its WebNN, on the page's engine (`ml-relay.ts`). */
 const ml = webnn ? new MLProxy(webnn, (m) => tell(m)) : undefined;
 
@@ -381,6 +383,7 @@ const seams: HostSeams = {
   fetch: fetchThrough,
   webTransport: transports,
   webSocket: sockets,
+  usbConnect: usbDevices.connect,
   webnn: ml,
   caches: cachesThrough,
   permissions: permissionsCopied,
@@ -1202,6 +1205,8 @@ port.on('message', (m: ToWorker) => {
     transports.heard(m);
   } else if (m.kind === 'ws') {
     sockets.heard(m);
+  } else if (m.kind === 'usb') {
+    usbDevices.heard(m);
   } else if (m.kind === 'ml') {
     ml?.heard(m);
   } else if (m.kind === 'rtc') {

@@ -54,6 +54,7 @@ import type { HtmlWebTransport } from '../transport.js';
 import { TransportRelay } from './transport-relay.js';
 import type { TransportAsk, TransportTell } from './transport-relay.js';
 import { SocketRelay } from './socket-relay.js';
+import type { UsbAsk, UsbMessage, UsbPort, UsbTell } from './usb.js';
 import { PageCodecs } from './codecs.js';
 import type { CodecRelay } from './codecs.js';
 import { MLRelay, mlInit } from './ml-relay.js';
@@ -115,6 +116,8 @@ export interface PageWorkersSeams {
     signal: AbortSignalLike,
     id?: number,
   ): Promise<FetchResponse>;
+  /** A port to the page's USB devices for a worker (`usb.ts`). */
+  usb?(tell: (message: UsbMessage) => void): UsbPort;
   /** What a worker's WebTransport sessions are carried over: the page's
    *  own seam, read as each session opens. */
   readonly webTransport?: HtmlWebTransport;
@@ -318,6 +321,7 @@ export type FromWorker =
   | { kind: 'codec'; op: CodecRelay }
   | TransportAsk
   | SocketAsk
+  | UsbAsk
   | MLAsk
   | ChannelRelay;
 
@@ -325,6 +329,7 @@ export type FromWorker =
  *  names beside it (`shared-memory.ts`), both ways. */
 export type ToWorker =
   | { kind: 'message'; data: string; memory?: Beside }
+  | UsbTell
   /** Let go of the GPU contexts: it is to end. */
   | { kind: 'releaseGpu' }
   /** What a service worker's registry says to its realm. */
@@ -509,6 +514,8 @@ interface Running {
   channels: Map<number, { key: string; end: ChannelEnd }>;
   /** The platform's codecs the worker has open. */
   codecs: PageCodecs | null;
+  /** Its ports to the page's USB devices, by the number it knows each by. */
+  usb: Map<number, UsbPort>;
   nested: {
     workers: PageWorkers;
     ids: Map<number, number>;
@@ -961,6 +968,7 @@ export class PageWorkers implements PageWorkersLike {
       lockClients: new Map(),
       channels: new Map(),
       codecs: null,
+      usb: new Map(),
     };
     this._running.set(id, running);
     if (index) {
@@ -1004,6 +1012,8 @@ export class PageWorkers implements PageWorkersLike {
       running.transports?.dispose();
       running.sockets?.dispose();
       running.ml?.dispose();
+      for (const port of running.usb.values()) port.dispose();
+      running.usb.clear();
       port1.close();
     });
     if (this._background) thread.unref();
@@ -1280,6 +1290,8 @@ export class PageWorkers implements PageWorkersLike {
     running.sockets?.dispose();
     running.ml?.dispose();
     running.codecs?.dispose();
+    for (const port of running.usb.values()) port.dispose();
+    running.usb.clear();
     for (const shown of running.shown.values()) closeNotification(shown);
     for (const stop of running.pressure.values()) stop();
     running.pressure.clear();
@@ -1470,7 +1482,11 @@ export class PageWorkers implements PageWorkersLike {
    *  cannot make, and a data channel it is handed stays the page's. */
   get connected(): boolean {
     for (const running of this._running.values()) {
-      if (running.sockets?.open || running.nested?.workers.connected) {
+      if (
+        running.sockets?.open ||
+        [...running.usb.values()].some((port) => port.open) ||
+        running.nested?.workers.connected
+      ) {
         return true;
       }
     }
@@ -2032,6 +2048,30 @@ export class PageWorkers implements PageWorkersLike {
         if (m.op === 'connect' && this._kept) running.transports.refuse(m.s);
         else running.transports.heard(m);
         return;
+      case 'usb': {
+        // its USB devices are the page process's, as its page's are
+        let port = running.usb.get(m.p);
+        if (m.what === null) {
+          port?.dispose();
+          running.usb.delete(m.p);
+          return;
+        }
+        if (!port) {
+          port = this._seams.usb?.((message) => {
+            if (this._running.get(id) === running) {
+              running.thread.postMessage({
+                kind: 'usb',
+                p: m.p,
+                message,
+              } satisfies ToWorker);
+            }
+          });
+          if (!port) return;
+          running.usb.set(m.p, port);
+        }
+        port.op(m.what, m.id, m.given);
+        return;
+      }
       case 'ws':
         // a WebSocket's, over the page's own seam
         if (this._refused(m)) return;

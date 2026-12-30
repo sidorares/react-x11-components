@@ -138,6 +138,24 @@ asks EGL for robust buffer access and says in `gpu.robustAccess` whether it was
 granted. **Once released**, the check may be skipped on Linux where it says so.
 macOS has nothing to ask for, and keeps it.
 
+### usb: no isochronous transfers, a stall thrown, a timeout on control
+
+`usb` 3.3.1, the Rust rewrite over nusb (`nodeUsb()`, `src/html/node-usb.ts`).
+Not filed yet.
+
+**What we see.** `isochronousTransferIn` and `Out` are "method not
+implemented". A stalled transfer rejects (`transferIn error: Stall`,
+`controlTransferIn error: endpoint stalled`), where its own wrapper expects a
+null and would report `stall`. A control transfer takes a timeout in
+milliseconds, and `close()` does not cancel one under way.
+
+**Meanwhile.** A connection has no isochronous methods, so a page is told
+`NotSupportedError`. A message with "stall" in it is a `stall` status. A
+control transfer is given 30 seconds.
+
+**Once fixed.** Add the two isochronous methods; drop the stall match where the
+package returns a result; drop the timeout where 0 means none.
+
 ## Shipped, and still worked around
 
 A fix in our own stack that is out, where the code around it stays until an
