@@ -592,7 +592,10 @@ import {
   scrollBarHit,
   scrollBarsOf,
   barStrips,
+  autoBarsWanted,
   classicBarsIn,
+  sameThumbs,
+  thumbRect,
   viewportGutter,
   viewportReserve,
   anchoredAcross,
@@ -19634,6 +19637,9 @@ export class HtmlViewNode extends Node {
     // a container whose snap type changed, which may have to come to rest
     // at a snap position it was not at (`_resnap`)
     let snapTyped = false;
+    // what the scroll containers around a box a transform moves show, as
+    // they are now: how far each reaches moves with it, which no layout says
+    const barred = this._barsAround(restyled);
     // what was kept of the sizes of a box at other lengths, and of every
     // box it is in, which take it in
     for (const box of resizedBoxes) forgetLayout(box);
@@ -19648,14 +19654,7 @@ export class HtmlViewNode extends Node {
       }
       // a transform is where the box reaches for the scroll containers
       // around it (`reachOf`), and no layout says so
-      if (
-        style.transform !== was.transform ||
-        style.translate !== was.translate ||
-        style.rotate !== was.rotate ||
-        style.scale !== was.scale ||
-        style.transformOrigin !== was.transformOrigin ||
-        style.motion !== was.motion
-      ) {
+      if (reachesElsewhere(was, style)) {
         forgetExtentsAround(box);
         // and a scroll container it reached past may be scrolled past
         // where what it holds ends now: clamped once the restyle is done
@@ -19789,6 +19788,20 @@ export class HtmlViewNode extends Node {
         this._askScrollStates();
       }
     }
+    // a thumb shows how far what its container holds reaches, so one that
+    // came, went or changed length is drawn again, though no box's ink says
+    // so. Only the thumbs: the strips a bar can be in are every edge of the
+    // container, whole rects core paints it all over for. A classic bar that
+    // comes or goes takes or gives room, which only a layout does
+    const thumbs: Rect[] = [];
+    const laysOut = !!tree.classicBars && !this._followingLifted;
+    for (const [scroller, held] of barred ?? []) {
+      if (laysOut && autoBarsWanted(scroller) !== held.wanted) {
+        forgetLayout(scroller);
+        relayout = true;
+      }
+      thumbs.push(...this._thumbsMoved(scroller, held.bars));
+    }
     // how far the boxes' ink reaches, and the order their layers paint in,
     // as layout leaves them (`layoutDocument`) — but where boxes only moved:
     // those and the boxes around them, as far as they have to grow, and no
@@ -19858,6 +19871,8 @@ export class HtmlViewNode extends Node {
     // `position-visibility` keeps to it (CSS Anchor Positioning 1, 5.4)
     if (tree.anchors) this._revisit(tree, inks);
     this._repaintInk(inks);
+    // apart from the boxes', which past a handful are painted as one rect
+    this._repaintInk(thumbs);
     // a scroll offset what it holds no longer reaches is kept within it
     // (CSSOM View 7): a transform that took a box back in shrinks the
     // scrollable overflow with no layout to clamp it (WPT's scroll-clamp-
@@ -29750,6 +29765,56 @@ export class HtmlViewNode extends Node {
     }
   }
 
+  /** The scroll containers around what `restyled` moves by a transform,
+   *  each with the bars it shows now and, where they are classic, those it
+   *  would ask a layout for. Null where there are none. */
+  private _barsAround(
+    restyled: readonly (readonly [Box, ComputedStyle])[],
+  ): Map<Box, { bars: ScrollBar[]; wanted: number | null }> | null {
+    let found: Map<Box, { bars: ScrollBar[]; wanted: number | null }> | null =
+      null;
+    for (const [box, style] of restyled) {
+      if (!reachesElsewhere(box.style, style)) continue;
+      // one found already has all that is around it found with it
+      for (let at = box.parent; at && !found?.has(at); at = at.parent) {
+        // and one no user scrolls draws no bar, however much it holds
+        if (!isScroller(at)) continue;
+        if (!wheelScrolls(at, 'x') && !wheelScrolls(at, 'y')) continue;
+        (found ??= new Map()).set(at, {
+          bars: this._barsOf(at),
+          wanted: this._tree?.classicBars ? autoBarsWanted(at) : null,
+        });
+      }
+    }
+    return found;
+  }
+
+  /** Where `scroller`'s thumbs are to be painted again, having shown `was`:
+   *  each where it was and where it is, in the document's coordinates, and
+   *  nothing where they are as they were. */
+  private _thumbsMoved(scroller: Box, was: readonly ScrollBar[]): Rect[] {
+    const now = this._barsOf(scroller);
+    if (sameThumbs(was, now)) return [];
+    // a surface kept around it has them as they were
+    this._dropSprites(scroller, true);
+    const shift = drawnAtViewport(scroller) ? this._fixedShift() : null;
+    const out: Rect[] = [];
+    for (const axis of ['x', 'y'] as const) {
+      let both: Rect | null = null;
+      for (const bar of [...was, ...now]) {
+        if (bar.axis !== axis) continue;
+        const thumb = thumbRect(bar);
+        both = both ? unionRect(both, thumb) : thumb;
+      }
+      if (!both) continue;
+      const ink = throughTransforms(both, scroller);
+      out.push(
+        shift ? { ...ink, x: ink.x + shift.x, y: ink.y + shift.y } : ink,
+      );
+    }
+    return out;
+  }
+
   /** Each scroll container scrolled past how far it can go now, scrolled
    *  back to as far as it can (`scrollContent` clamps). */
   private _clampScrolls(boxes: ReadonlySet<Box>): void {
@@ -39261,6 +39326,19 @@ function holdsPoint(rect: Rect, at: { x: number; y: number }): boolean {
     at.y >= rect.y &&
     at.x <= rect.x + rect.width &&
     at.y <= rect.y + rect.height
+  );
+}
+
+/** Whether two styles of a box put it elsewhere for the scroll containers
+ *  around it, by a transform. */
+function reachesElsewhere(was: ComputedStyle, now: ComputedStyle): boolean {
+  return (
+    now.transform !== was.transform ||
+    now.translate !== was.translate ||
+    now.rotate !== was.rotate ||
+    now.scale !== was.scale ||
+    now.transformOrigin !== was.transformOrigin ||
+    now.motion !== was.motion
   );
 }
 
