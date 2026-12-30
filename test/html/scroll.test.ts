@@ -3414,6 +3414,43 @@ metric(
   },
 );
 
+metric(
+  'a scroll container fixed to the viewport draws its thumb and its scroll where the viewport has it, on a page scrolled past the box around it',
+  async () => {
+    // the walks for the bars passed over a box whose ink the damage missed,
+    // and a wrapper's takes the fixed box in where it was laid out, up with
+    // the document: no thumb at any paint. Its own scroll claimed it there as
+    // well, and nothing of it was painted again
+    const { el: node, result } = await renderScrolled(
+      '<style>body{margin:0;height:900px}#s{position:fixed;top:0;left:0;' +
+        'width:100px;height:40px;overflow:auto}.a{height:20px;' +
+        'background:#ff0000}.b{height:40px;background:#00ff00}' +
+        '#mark{position:absolute;top:100px;left:200px;width:20px;' +
+        'height:20px;background:#0000ff}</style>' +
+        '<div><div id="s"><div class="a"></div><div class="b"></div></div>' +
+        '</div><div id="mark"></div>',
+      200,
+    );
+    const pane = paneOf(node) as unknown as {
+      scrollTo(to: { y: number }): void;
+    };
+    await act(() => pane.scrollTo({ y: 100 }));
+    await act();
+    await expectPixel(result.ctx, 210, 10, '#0000ff', { message: 'scrolled' });
+    // 27px of thumb in 40 of track, at its top: 40 of 60 shows
+    await expectPixel(result.ctx, 95, 4, '#bf0000', { message: 'the thumb' });
+    await expectPixel(result.ctx, 95, 35, '#00ff00', { message: 'its track' });
+    node.scrollElementTo(el(node, 's'), { y: 20 });
+    await act();
+    await act();
+    await expectPixel(result.ctx, 5, 5, '#00ff00', { message: 'scrolled it' });
+    await expectPixel(result.ctx, 95, 4, '#00ff00', { message: 'thumb gone' });
+    await expectPixel(result.ctx, 95, 35, '#00bf00', {
+      message: 'thumb there',
+    });
+  },
+);
+
 test('a script focusing what is fixed to the viewport scrolls the pane for none of it, and for a fixed box anchored in the document as far as its anchor shows it', async () => {
   // WPT css-anchor-position/scroll-to-anchored-fixed-000 and -001: no
   // scroll moves a fixed box, so a link in one that hangs past the
