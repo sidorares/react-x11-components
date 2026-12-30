@@ -1313,6 +1313,12 @@ devDependency, loaded the first time a host asks for the list and handed
 to a `CookieJar` as `publicSuffix`. Absent, a jar takes the last label of
 a host for its suffix, which refuses `Domain=com` and not `Domain=co.uk`.
 
+`src/html/node-usb.ts` is the same shape for `navigator.usb`: `usb`, node-usb's
+3.x, a Rust addon with a prebuilt binary a platform, is an **optional peer**
+and a devDependency, loaded the first time a page asks for a device, its
+types written out. It is the one of these an application reaches by name
+(`nodeUsb()`), since the chooser is the application's.
+
 `src/html/undici.ts` is the fifth: `undici`, which offers HTTP/2 as an https
 connection is made, is an **optional peer** and a devDependency, loaded the
 first time `HtmlNetwork` sends over https, its types written out. Neither
@@ -10477,11 +10483,25 @@ a `DataCloneError`.
   (`machineOperations`), or one held from a frame that is gone is asked in
   the page. **An interface few pages ask for is made as a page first touches
   it** (`lateInterfaces` in `dom.ts`, for these and WebHID's and WebUSB's):
-  a class costs a realm some eight kilobytes. So a name added to either
-  module joins `MACHINE_INTERFACES` or `LATE`, and what the module takes of
+  a class costs a realm some eight kilobytes. So a name added to one of
+  these modules joins `MACHINE_INTERFACES`, `USB_INTERFACES` or `LATE`, and what the module takes of
   the realm is captured before a page can have replaced it. WPT's mocks of these are the runner's (`fake-devices.ts`), and
   tell it what a test set by a line on the console, which is heard before
   the page's next statement.
+- **WebUSB's devices are the host's, and everything a browser decides about
+  them is the host half's** (`scripts/usb.ts` over `HtmlDevices.usb`, the
+  page's classes in `usb-apis.ts`). The seam says which devices are attached,
+  asks the user, and does what a connection is told; which origin sees which
+  device, the filters, the state checks, the protected interface classes and
+  the security-key blocklist are `PageUsb`'s, so **a new way for a page to
+  reach a device goes through `_visible`** and a new call through `_device`.
+  Three things are load-bearing. **With no `choose` a page is given no
+  device**: never fall back to picking one, which the `usb` package's own
+  `requestDevice()` does and why `nodeUsb()` never calls it. The realm keeps
+  the calls that change a state too (`changes`), because a worker's cross a
+  thread one at a time, and by the time the host hears the second the first
+  is done. And a grant is kept by the seam object and the top-level page's
+  origin, so every `<Html>` handed one seam shares it.
 - **A payment request reaches no payment handler** (`scripts/payment.ts`):
   what it is made of is checked, and then no method is supported.
   `show()` decides that a task after it returns, once any update it was

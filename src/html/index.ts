@@ -302,6 +302,27 @@ export type {
   HtmlScreen,
 } from './devices.js';
 export type {
+  HtmlUsb,
+  HtmlUsbAlternate,
+  HtmlUsbConfiguration,
+  HtmlUsbConnection,
+  HtmlUsbDevice,
+  HtmlUsbDeviceDescriptor,
+  HtmlUsbEndpoint,
+  HtmlUsbFilter,
+  HtmlUsbInResult,
+  HtmlUsbInterface,
+  HtmlUsbIsochronousInResult,
+  HtmlUsbIsochronousOutResult,
+  HtmlUsbOutResult,
+  HtmlUsbRequest,
+  HtmlUsbSetup,
+  HtmlUsbTransferStatus,
+} from './usb.js';
+// `devices.usb` over the `usb` package, an optional peer
+export { nodeUsb } from './node-usb.js';
+export type { NodeUsbOptions } from './node-usb.js';
+export type {
   HtmlPayments,
   HtmlPaymentAnswer,
   HtmlPaymentApp,

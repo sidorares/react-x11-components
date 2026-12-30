@@ -6462,6 +6462,38 @@ A fraction cast to an integer loses its fraction, a stride or a dilation larger 
 
 Not here: a context made of a `GPUDevice` and a tensor exported to one, which are refused with `NotSupportedError`, and `MLGraph.devices`, which is in the tests and not in the specification's IDL.
 
+### USB devices
+
+```tsx
+import { Html, nodeUsb } from '@react-x11/components/html';
+
+// one for the application: tabs share what the user chose
+const usb = nodeUsb({
+  choose: (devices, { origin, signal }) => askTheUser(devices, origin, signal),
+});
+
+<Html source={source} scripts={{ devices: { usb } }} />;
+```
+
+`navigator.usb` (WebUSB), in a window and a dedicated worker of a secure context, over `scripts.devices.usb` (`HtmlUsb`).
+`nodeUsb()` is that over the [`usb`](https://www.npmjs.com/package/usb) package, an optional peer that an application installs (`npm i usb`); not installed, there is no device.
+The `usb` package is a native addon with prebuilt binaries for Linux, macOS and Windows, and is loaded the first time a page asks.
+
+- **A page is given the device the user picks.** `requestDevice()` needs a user gesture, and then `choose()` is shown the devices the page's filters match, which may be none.
+  With no `choose` it finds none (`NotFoundError`), and so it does where the chooser answers null. The package's own chooser, which takes the first match, is never used.
+- **The choice is kept** for the origin of the top-level page, so a sandboxed or cross-origin frame with leave uses its page's.
+  It lasts while the process runs, and goes on across a replug only for a device with a serial number. `forget()` takes it back.
+  A host may allow some devices for an origin with no chooser (`allowed(device, origin)`), as a managed browser's policy does.
+- **What no page sees**: hubs, and the security keys on [WebUSB's blocklist](https://github.com/WICG/webusb/blob/main/blocklist.txt), which would otherwise be a way round Web Authentication.
+  The protected interface classes (audio, HID, mass storage, smart card, video, audio/video, wireless controller) cannot be claimed (`SecurityError`).
+- **On Linux** a device needs a udev rule that lets the user open it, and an interface a kernel driver holds is taken from it while claimed. On Windows a device needs the WinUSB driver.
+- **Isochronous transfers** are `NotSupportedError` over `nodeUsb()`, since the package has none. A control transfer is given up after 30 seconds, where a browser waits.
+- A `usb` of your own is the whole of the seam: `devices()`, `watch()`, `choose()` and `allowed()`, a device's `open()`, and what a connection does. It may be a device over a network, or a fake for a test (`test/fake-usb.ts`).
+
+The permissions policy feature is `usb`, and a `Permissions-Policy: usb=()` turns the API off.
+A sandboxed frame without `allow-same-origin` that is given `usb` by its `allow` is still refused.
+`npm run examples:html-webusb` is a page that asks for a device and reads it, with a chooser.
+
 ### Hardware there is none of
 
 What a page asks of hardware this engine has none of answers that there is
@@ -6471,7 +6503,6 @@ none, after the checks its specification makes first (`peripheral-apis.ts`).
 - **Web MIDI**: `requestMIDIAccess()` is the `midi` permission's and policy feature's, and resolves with maps of no ports.
 - **Web Serial**: `navigator.serial`, in a window and a dedicated worker of a secure context, is the `serial` policy feature's, which a dedicated worker takes from its owner's document. `getPorts()` answers no ports, and `requestPort()`, once its filters and the user's activation are checked, finds none to pick (`NotFoundError`).
 - **WebHID**: `navigator.hid`, in a window, a dedicated worker and a service worker of a secure context, is the `hid` policy feature's. `getDevices()` answers none, and `requestDevice()`, once its filters and the user's activation are checked, answers none picked, as a chooser that was closed does.
-- **WebUSB**: `navigator.usb`, in a window and a dedicated worker of a secure context, is the `usb` policy feature's, and refused to a page of no origin. `getDevices()` answers none, and `requestDevice()`, once its filters and the user's activation are checked, finds none to pick (`NotFoundError`). What a transfer comes to (`USBInTransferResult` and its kin) can be made; `USBDevice`, its configurations and its interfaces are left out until a host can hand a device over.
 - **Ink API** (tentative): a presenter checks the event and the style it is handed and draws no trail, which is a compositor's to draw ahead of the pointer.
 - **Region Capture**: `CropTarget.fromElement()` makes a token for each element, which only a captured tab's track would crop to.
 - **Capture Handle**: `setCaptureHandleConfig()` checks and keeps a configuration for a capturer nothing here is. It does not yet tell a frame's `mediaDevices` from the page's, so it throws for neither.
