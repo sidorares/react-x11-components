@@ -965,7 +965,7 @@ import type {
   TextPlacer,
 } from './svg.js';
 import { CanvasText } from './canvas-text.js';
-import { WebFonts } from './fonts.js';
+import { HIDDEN_FAMILY, WebFonts } from './fonts.js';
 import type { DeclaredFace, DocumentFontFace, FontMatch } from './fonts.js';
 import { encodingOf } from './encoding.js';
 import {
@@ -40388,6 +40388,17 @@ function reinked(
       ) {
         return lengths & FONT_LENGTHS ? null : false;
       }
+      offset += length;
+      continue;
+    }
+    // a run hidden for a face that has since come, or run out of its block
+    // period, is in a block that owes setting again in the new style
+    // (`_takeFaces`), and draws nothing until then
+    if (
+      box &&
+      run.family?.endsWith(HIDDEN_FAMILY) &&
+      !box.style.fontFamily.endsWith(HIDDEN_FAMILY)
+    ) {
       offset += length;
       continue;
     }

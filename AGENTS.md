@@ -11850,6 +11850,22 @@ no source loads stays `unloaded` and its `loaded` never settles (WPT's
 font-face-reject). **Anything new that loads a face goes through `_load`, or
 tells both**.
 
+**Text waiting on a face draws nothing for the face's block period**
+(`WebFonts._hides`, `BLOCK_MS`, `HIDDEN_FAMILY`, CSS Fonts 4, 4.9.1): three
+seconds for `block` and `auto`, a tenth for `fallback` and `optional`, none
+for `swap`. An icon font's ligatures are words, and without it a page's
+`font-display: block` still flashed `chevron_right` and `light_mode` as they
+loaded. The list is mapped with a name nobody has at its end, which
+`runFor` reads as hidden text: it takes its room in the next family, and the
+caches keyed by a list set it again when the name goes. Four things are
+load-bearing. **Only where nothing earlier in the list could set the text**,
+or a page's `Helvetica, MyFont` goes blank on a Mac. **A period is per family
+and ends by timer** (`fontClock.arm`), so a host that never answers hides
+nothing for good. **Canvases and drawings are handed the list without the
+name** (`map(list, false)`), since they draw no run of the document's. And
+**`reinked` passes over a run that is still hidden** in a block that owes
+setting again, or every restyle of it is a build.
+
 **A face is asked for an instance before it is registered.** ntk sets a
 variable face at the weight and the size a style asks for by cutting an
 instance out of it inside `match`, and fontkit cut none out of a WOFF or a
