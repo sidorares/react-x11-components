@@ -150,6 +150,7 @@ import {
   animateClass,
   classOf,
   drawableCanvasOf,
+  madeByParser,
 } from '../dom.js';
 import { DRAWN_ELEMENT, TAINTED_CANVAS } from '../canvas-content.js';
 import type { CanvasPicture } from '../canvas-content.js';
@@ -679,6 +680,7 @@ import type { HtmlPermissions, HtmlPermissionState } from '../permissions.js';
 import { PERMISSION_NAMES, POLICY_FEATURES } from '../permissions.js';
 import {
   allowlistMatches,
+  delegates,
   containerPolicy,
   defaultAllowlist,
   parsePermissionsPolicy,
@@ -699,6 +701,12 @@ import type {
   HtmlSensorType,
 } from '../devices.js';
 import { deviceMemoryOf } from '../devices.js';
+import {
+  acceptedHints,
+  delegatedHints,
+  userAgentHints,
+} from '../client-hints.js';
+import type { HtmlClientHints } from '../client-hints.js';
 import type { HtmlPictureInPicture } from '../picture-in-picture.js';
 import * as ntk from 'react-x11/ntk';
 import { decodeGif } from '../gif.js';
@@ -887,6 +895,9 @@ export interface FetchRequest {
    * itself, its URL and its response's headers, where the network says.
    */
   nextHop?: (url: string, from?: RedirectHop) => string | null;
+  /** The client hints it carries, asked at each hop
+   *  (`ResourceRequest.clientHints`). */
+  clientHints?: (url: string) => Record<string, string>;
   /** Whether a redirect to an insecure URL is refused, as Mixed Content
    *  holds a blockable request from a secure context at each hop: what a
    *  worker's thread says where no `nextHop` can cross to the page. */
@@ -2145,6 +2156,8 @@ export interface HostSeams {
   language: string;
   /** `navigator.globalPrivacyControl`. */
   globalPrivacyControl?: boolean;
+  /** What servers may be told of the browser (`HtmlScripts.clientHints`). */
+  clientHints?: HtmlClientHints;
   /** The label of the encoding the host decoded the document from. */
   charset?: string;
   /** What a media element's `canPlayType` answers: whether what plays the
@@ -5575,6 +5588,7 @@ const WORKER_FEATURES = [
   'usb',
   'idle-detection',
   'cross-origin-isolated',
+  'ch-ua-high-entropy-values',
 ];
 
 /** Whether a node is a template or in one's content, which is the
@@ -6015,6 +6029,10 @@ export class DomHost {
         );
       }) ?? null;
     this._top = top ?? this.url;
+    // as its site had asked by the time it was shown: what another of the
+    // site's documents asks or clears after is not this one's
+    if (!top && _seams.clientHints)
+      this._askedHints = new Set(_seams.clientHints.granted(this.url));
     // a `<style>`'s text is its policies' to allow, as the scan meets it
     this._styleGate = {
       sheet: (el, text) => this._styleAllowed(el, text, 'style'),
@@ -6738,7 +6756,71 @@ export class DomHost {
     if (this._hasStorageAccess && request.mode !== 'navigate') {
       sent = { ...sent, storageAccess: true };
     }
+    if (this._seams.clientHints) {
+      sent = { clientHints: (to) => this.clientHintsFor(to), ...sent };
+    }
     return this._seams.fetch(sent, signal);
+  }
+  /** Whether its host hands client hints in at all. */
+  get saysHints(): boolean {
+    return !!this._seams.clientHints;
+  }
+  /** The client hints a top-level document's site asked for, its `<meta>`s
+   *  among them, and the origins a `Delegate-CH` names for each feature. */
+  private _askedHints: Set<string> | null = null;
+  private readonly _delegatedHints = new Map<string, string[]>();
+  private readonly _hintMetas = new WeakSet<Element>();
+  /** A `<meta>` that asks for hints, noted as the parser made it: one a
+   *  script put in, or changed, asks for none. */
+  private _noteHints(node: AnyNode): void {
+    if (!this._askedHints || !(node instanceof Element)) return;
+    const equiv = node.attribs['http-equiv']?.trim().toLowerCase();
+    if (equiv !== 'accept-ch' && equiv !== 'delegate-ch') return;
+    if (this._hintMetas.has(node) || !madeByParser(node)) return;
+    this._hintMetas.add(node);
+    const content = node.attribs.content ?? '';
+    if (equiv === 'accept-ch') {
+      for (const hint of acceptedHints(content)) this._askedHints.add(hint);
+      return;
+    }
+    for (const [hint, origins] of delegatedHints(content)) {
+      this._askedHints.add(hint);
+      const there = this._delegatedHints.get(hint) ?? [];
+      this._delegatedHints.set(hint, [...there, ...origins]);
+    }
+  }
+  /**
+   * The client hints a request of this document's to `url` carries: those
+   * the top-level document's site asked for, each only where this document's
+   * Permissions Policy lets that URL's origin be told (Permissions Policy
+   * 9.9), or the top-level document's `Delegate-CH` names it. A document of
+   * no origin is `self` to no request, and tells of itself what its policy
+   * says of others.
+   */
+  clientHintsFor(
+    url: string,
+    /** Those asked for, where they are not the top-level document's. */
+    asked?: readonly string[],
+  ): Record<string, string> {
+    const hints = this._seams.clientHints;
+    const own = this._origin();
+    if (!hints || !trustworthy(url)) return {};
+    if (!this._secureContext()) return {};
+    let root: DomHost = this;
+    while (root.frameParent) root = root.frameParent;
+    root.cspScan();
+    const to = originOf(url);
+    const declared = this._declaredPolicy(this.document);
+    const { width, height, dpr } = this._seams.viewport();
+    return hints.headers(
+      asked ?? root._askedHints ?? [],
+      this._seams.userAgent,
+      { width, height, devicePixelRatio: dpr },
+      (feature, hint) =>
+        this._policyInherited(this.document, feature) &&
+        (delegates(declared.get(feature), feature, to, own) ||
+          (root === this && !!this._delegatedHints.get(hint)?.includes(to))),
+    );
   }
   /** A page's windows, where the host may open any (`./popups.ts`). */
   windows: ReturnType<typeof windowOps> | null = null;
@@ -25626,6 +25708,12 @@ export class DomHost {
               // which each redirect works it out again under
               referrerPolicy:
                 referrerPolicy || 'strict-origin-when-cross-origin',
+              // a document that will have no origin is asked for with no
+              // more said than the `User-Agent` says
+              ...(sandboxed & SB_ORIGIN &&
+                this.saysHints && {
+                  clientHints: (to: string) => this.clientHintsFor(to, []),
+                }),
               // each hop a redirect makes sent securely where the policies
               // upgrade, and asked of them before it is sent
               ...((this.csp.policies.length || mixed || coep) && {
@@ -30023,6 +30111,7 @@ export class DomHost {
     for (const child of head.children) {
       if (stop && child === stop) return;
       this._noteCsp(child);
+      this._noteHints(child);
     }
     this._cspScanned = at;
   }
@@ -31725,11 +31814,9 @@ export class DomHost {
         return doc instanceof Document && !this._s.frameOf.has(doc);
       }
       case 'uaHints': {
-        const arch = (globalThis as { process?: { arch?: string } }).process
-          ?.arch;
         return JSON.stringify({
-          architecture: arch === 'arm64' || arch === 'arm' ? 'arm' : 'x86',
-          bitness: arch === 'ia32' || arch === 'arm' ? '32' : '64',
+          ...userAgentHints(this._seams.userAgent),
+          high: this._featureAllowed('ch-ua-high-entropy-values'),
         });
       }
       case 'share': {

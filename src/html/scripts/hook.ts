@@ -227,10 +227,13 @@ export async function throughWorker(
   // held to the document's policies before it is asked for, and by where it
   // landed after (CSP 3, 4.1.2 and 4.1.3); a `<script>`'s are the runner's
   const doc = policed ?? scripts.runner?.()?.host;
+  if (doc?.saysHints) {
+    request = { ...request, clientHints: (to) => doc.clientHintsFor(to) };
+  }
   const destination = destinationOf(request);
   // what a speculative parse asks for is asked for nowhere a policy holds
   // the document, which the parse's own request is held to and told of
-  if (request.speculative && speculationRefused(doc)) return null;
+  if (request.speculative && speculationRefused(doc, request)) return null;
   if (doc && destination) {
     doc.cspScan(request.element);
     // sent securely where the document's policies upgrade its insecure
@@ -326,8 +329,17 @@ export async function throughWorker(
  * finds the answer in the store and makes none of its own, so the parse's
  * own request is the one held to the policy.
  */
-export function speculationRefused(doc: DomHost | null | undefined): boolean {
-  return !doc || doc.csp.policies.length > 0 || !!doc.csp.upgrades;
+export function speculationRefused(
+  doc: DomHost | null | undefined,
+  request: ResourceRequest,
+): boolean {
+  return (
+    !doc ||
+    doc.csp.policies.length > 0 ||
+    !!doc.csp.upgrades ||
+    // nor one that is to carry client hints a `<meta>` ahead asks for
+    (doc.saysHints && request.speculative === 'hinted')
+  );
 }
 
 /** The destination a resource is fetched as (Fetch 2.2.5), by its kind and
@@ -547,6 +559,9 @@ export function useScripts(
     },
     get bounceTracking() {
       return latest.current.bounceTracking;
+    },
+    get clientHints() {
+      return latest.current.clientHints;
     },
     get workers() {
       return latest.current.workers;

@@ -478,7 +478,7 @@ export function namedAttributeTwice(el: Element): boolean {
   return DUPLICATED.has(el);
 }
 
-/** Whether a document's parser made a `<link>` or a `<style>`. */
+/** Whether a document's parser made a `<link>`, a `<style>` or a `<meta>`. */
 export function madeByParser(el: Element): boolean {
   return PARSER_SHEETS.has(el);
 }
@@ -4548,7 +4548,10 @@ class Handler extends TreeHandler {
       stack.push(made);
     } else super.onopentag(name, attribs);
     const opened = this.tagStack[this.tagStack.length - 1] as Element;
-    if (this.marksSheets && (name === 'link' || name === 'style')) {
+    if (
+      this.marksSheets &&
+      (name === 'link' || name === 'style' || name === 'meta')
+    ) {
       PARSER_SHEETS.add(opened);
     }
     if (this.marksSheets && name === 'script') {
@@ -5209,7 +5212,9 @@ class XmlHandler extends TreeHandler {
     markParsedRegistry(opened);
     if (this.marksSheets) {
       const tag = tagOf(opened);
-      if (tag === 'link' || tag === 'style') PARSER_SHEETS.add(opened);
+      if (tag === 'link' || tag === 'style' || tag === 'meta') {
+        PARSER_SHEETS.add(opened);
+      }
       if (tag === 'script') PARSER_SCRIPTS.set(opened, this.root);
     }
     scopes.push(own);

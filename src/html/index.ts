@@ -485,6 +485,11 @@ export type {
   ResourceKind,
 } from './network.js';
 export { BounceTracking } from './bounce-tracking.js';
+export { HtmlClientHints } from './client-hints.js';
+export type {
+  HtmlClientHintValues,
+  HtmlClientHintsOptions,
+} from './client-hints.js';
 export type { BounceTrackingOptions } from './bounce-tracking.js';
 export {
   CookieJar,

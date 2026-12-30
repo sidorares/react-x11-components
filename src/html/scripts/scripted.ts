@@ -77,6 +77,7 @@ import type { HtmlClipboard, HtmlClipboardData } from '../clipboard.js';
 import type { HtmlNotifications } from '../notifications.js';
 import type { HtmlWakeLock } from '../wake-lock.js';
 import type { BounceTracking } from '../bounce-tracking.js';
+import type { HtmlClientHints } from '../client-hints.js';
 import type { HtmlDevices } from '../devices.js';
 import type { HtmlPictureInPicture } from '../picture-in-picture.js';
 import type { HtmlNavigationSource, HtmlPopup, HtmlPopups } from '../popups.js';
@@ -603,6 +604,13 @@ export interface HtmlScripts {
    * of where a window has been.
    */
   bounceTracking?: BounceTracking;
+  /**
+   * What servers may be told of the browser and its machine where they ask
+   * (`Accept-CH`): the `HtmlClientHints` the host's `HtmlNetwork` was made
+   * with. The document says which of what its site asked for each request
+   * carries, by its Permissions Policy. Default none: nothing is said.
+   */
+  clientHints?: HtmlClientHints;
   /**
    * A script's source by its URL: a `<script src>`'s, with its element, and
    * a module's an import names, with `type` where the import's attributes
@@ -1311,6 +1319,7 @@ export function useScriptedHtml(
     navigationTiming: config.navigationTiming,
     sentBy: config.sentBy,
     bounceTracking: config.bounceTracking,
+    clientHints: config.clientHints,
     popups: config.popups,
     popup: config.popup ?? null,
     close: config.close,
@@ -1643,9 +1652,16 @@ export function useScriptedHtml(
       // service worker would answer it, which would hear of it twice.
       if (request.speculative && request.kind === 'script') {
         const host = scripts.runner?.()?.host;
-        if (speculationRefused(host) || scripts.controlled?.()) return null;
+        if (speculationRefused(host, request) || scripts.controlled?.())
+          return null;
         const asked: ResourceRequest = /^https?:/i.test(host!.url)
-          ? { ...request, client: host!.url }
+          ? {
+              ...request,
+              client: host!.url,
+              ...(host!.saysHints && {
+                clientHints: (to: string) => host!.clientHintsFor(to),
+              }),
+            }
           : request;
         return (latest.current.props.onResource?.(asked) ??
           null) as Promise<ResourceResult | null> | null;
