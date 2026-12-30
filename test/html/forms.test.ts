@@ -7113,3 +7113,73 @@ test('a field under a fixed header, a held one or a fixed foot is cut in the fra
     }
   }
 });
+
+test(
+  'the boxes a script ticks in one task are told to the document together, and each shows it',
+  { skip: !SCRIPTS_CONTAINED },
+  async () => {
+    // TodoMVC's "complete all": a restyle a tick, a hundred times
+    const page = await scriptedPage(
+      '<style>.t{appearance:none;display:block;width:10px;height:10px;margin:0;' +
+        'background:#ff0000} .t:checked{background:#0000ff}</style>' +
+        '<input type="checkbox" class="t"><input type="checkbox" class="t">' +
+        '<input type="checkbox" class="t"><input type="radio" name="r" checked>' +
+        '<input type="radio" name="r" id="other">' +
+        '<form><input type="checkbox" id="w" aria-label="plain">' +
+        '<button type="reset" id="reset">reset</button></form>' +
+        '<div id="go"></div><script>(function wait() {' +
+        '  if (!go.dataset.go) return setTimeout(wait, 10);' +
+        "  for (const box of document.querySelectorAll('input[type=checkbox]'))" +
+        '    box.checked = true;' +
+        "  document.getElementById('other').checked = true;" +
+        "  console.log('ticked ' + document.querySelectorAll(':checked').length);" +
+        '})();</script>',
+    );
+    const el = screen.all(
+      (n) => n.kind === 'htmlview',
+    )[0] as unknown as HtmlViewNode;
+    const told: number[] = [];
+    const touch = el.touchDocument.bind(el);
+    el.touchDocument = (changes) => {
+      const ticks = changes?.filter(
+        (c) => c.type === 'attributes' && c.attributeName === 'checked',
+      );
+      if (ticks?.length) told.push(ticks.length);
+      return touch(changes);
+    };
+    await expectPixel(page.result.ctx, 5, 5, '#ff0000');
+    await act(async () => {
+      findById(el.document, 'go')!.attribs['data-go'] = '1';
+    });
+    assert.strictEqual(await page.until('ticked'), '5');
+    await act();
+    // four boxes and the two radios of a group, in one telling
+    assert.deepStrictEqual(told, [6]);
+    await expectPixel(page.result.ctx, 5, 5, '#0000ff');
+    await expectPixel(page.result.ctx, 5, 25, '#0000ff');
+    const widget = () =>
+      (
+        screen.getAllByRole('checkbox') as (DrawnNode & {
+          props: Record<string, unknown>;
+        })[]
+      ).find((n) => n.props['aria-label'] === 'plain')!;
+    assert.strictEqual(widget().props['aria-checked'], true);
+    // and a reset still knows what the markup said
+    const { server } = page.result as unknown as {
+      server: {
+        injectPointerMove(x: number, y: number): void;
+        injectButton(button: number, down: boolean): void;
+      };
+    };
+    const [x, y] = pointIn(el, 'reset');
+    await act(async () => {
+      server.injectPointerMove(Math.round(x), Math.round(y));
+      server.injectButton(1, true);
+      server.injectButton(1, false);
+      await new Promise((go) => setTimeout(go, 20));
+    });
+    await act();
+    assert.strictEqual(widget().props['aria-checked'], false);
+    page.result.unmount();
+  },
+);

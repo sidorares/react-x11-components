@@ -1390,6 +1390,11 @@ export interface DocumentInteraction {
   pressLanded(at: Element | null): void;
   controlValue(el: Element): string | boolean | null;
   setControlValue(el: Element, value: string | boolean): boolean;
+  setCheckedness(
+    el: Element,
+    checked: boolean,
+    tell: (changes: readonly HtmlChange[]) => void,
+  ): boolean;
   /** A select's widget rendered again, for what no option's change says
    *  (`HandleInternals.showSelection`). */
   showSelection(el: Element): void;
@@ -6463,6 +6468,28 @@ export class HtmlViewNode extends Node {
    * the cascade chose with the rest of the style (`imageSetOf`), and only
    * that one is asked for.
    */
+  /** A box restyled in place with another background image asks for it,
+   *  as the boxes' build asks (`_requestBackgrounds`), and is one of the
+   *  tree's boxes with images from then on. `had`: whether it was one. */
+  private _requestBoxBackgrounds(box: Box, had: boolean): void {
+    const tree = this._tree;
+    const element = box.el ?? GENERATED_FROM.get(box) ?? CUE_VIDEOS.get(box);
+    if (!tree || !element) return;
+    let any = false;
+    for (const image of box.style.backgroundImages ?? [
+      box.style.backgroundImage,
+    ]) {
+      if (image) any = true;
+      const url = urlOf(image);
+      if (url !== null) {
+        this._resources.request({ url, kind: 'image', element }, true);
+      }
+    }
+    if (any && !had && !tree.backgrounds.includes(box)) {
+      tree.backgrounds.push(box);
+    }
+  }
+
   private _requestBackgrounds(tree: BoxTree): void {
     for (const box of tree.backgrounds) {
       // a pseudo-element's are its element's
@@ -20402,6 +20429,15 @@ export class HtmlViewNode extends Node {
     for (const [box, style] of restyled) {
       const was = box.style;
       box.style = style;
+      if (
+        style.backgroundImage !== was.backgroundImage ||
+        style.backgroundImages !== was.backgroundImages
+      ) {
+        this._requestBoxBackgrounds(
+          box,
+          was.backgroundImage !== null || was.backgroundImages !== null,
+        );
+      }
       if (style.scrollSnapType !== was.scrollSnapType) snapTyped = true;
       if (style.scrollInitialTarget !== was.scrollInitialTarget) {
         this._initialTargets = null;
@@ -39562,6 +39598,10 @@ const DRAG_REST_MS = 300;
  * looked, and a background image has to be fetched.
  */
 const PAINT_ONLY = new Set([
+  // an image paints behind its box and sizes nothing; one not asked for yet
+  // is asked for as the box takes it (`_requestBoxBackgrounds`)
+  'backgroundImage',
+  'backgroundImages',
   'color',
   'textFillColor',
   'textStrokeColor',

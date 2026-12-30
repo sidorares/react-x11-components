@@ -2716,6 +2716,13 @@ export function makeHtmlHandle(
       nodeRef.current?.interactive?.controlValue(element) ?? null,
     setControlValue: (element: Element, value: string | boolean) =>
       nodeRef.current?.interactive?.setControlValue(element, value) ?? false,
+    setCheckedness: (
+      element: Element,
+      checked: boolean,
+      tell: (changes: readonly HtmlChange[]) => void,
+    ) =>
+      nodeRef.current?.interactive?.setCheckedness(element, checked, tell) ??
+      false,
     showSelection: (select: Element) =>
       nodeRef.current?.interactive?.showSelection(select),
     controlSelection: (element: Element) =>
@@ -2928,6 +2935,8 @@ function documentInteraction(
     controlValue: (el) => live.current?.forms.value(el) ?? null,
     setControlValue: (el, value) =>
       live.current?.forms.setValue(el, value) ?? false,
+    setCheckedness: (el, checked, tell) =>
+      live.current?.forms.setValue(el, checked, tell) ?? false,
     showSelection: () => live.current?.forms.showSelection(),
     controlSelection: (el) => live.current?.forms.selection(el) ?? null,
     controlIndexAt: (el, x, y) => live.current?.forms.indexAt(el, x, y) ?? null,
