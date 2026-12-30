@@ -4043,6 +4043,93 @@ metric(
   },
 );
 
+metric(
+  'a wrapper that holds a box fixed to the viewport is blended, isolated and faded as the one group it makes',
+  async () => {
+    // a group is a surface the size of its ink, which a box fixed to the
+    // viewport is drawn past, so no group was made: the wrapper's blend,
+    // isolation and opacity were lost or fell on each thing by itself
+    const grey = 'body{background:#808080}';
+    // #c00 over the grey by their difference, and with nothing under it
+    const blended = '#4c8080';
+    const red = '#cc0000';
+    const cases: [
+      string,
+      string,
+      // where, before the scroll and after it
+      [number, number, string][],
+      [number, number, string][],
+    ][] = [
+      [
+        '#c{mix-blend-mode:difference}',
+        WRAPPED,
+        [[10, 10, blended]],
+        [[10, 10, blended]],
+      ],
+      // what blends in it meets the wrapper, not the page behind it
+      [
+        '#c{isolation:isolate}#b{position:absolute;top:110px;left:60px;' +
+          'width:20px;height:20px;background:#ff0;mix-blend-mode:difference}',
+        '<div id="c"><div id="f"></div><div id="b"></div></div>',
+        [[70, 120, '#ffff00']],
+        [[70, 20, '#ffff00']],
+      ],
+      // one group, at half: the blue hides the red it is on
+      [
+        '#c{opacity:.5}#g{width:25px;height:40px;background:#00c}',
+        '<div id="c"><div id="f"><div id="g"></div></div></div>',
+        [[10, 10, '#4040a6']],
+        [[10, 10, '#4040a6']],
+      ],
+      // under a box that clips and does not cut the fixed box
+      [
+        '#o{overflow:hidden;height:20px}#c{mix-blend-mode:difference}',
+        `<div id="o">${WRAPPED}</div>`,
+        [[10, 30, blended]],
+        [[10, 30, blended]],
+      ],
+      // and under one around the stacking context it is in, which holds
+      // what blends in it, so it is its own colour there, and not cut
+      [
+        '#o{overflow:hidden;height:20px}#s{position:relative;z-index:0}' +
+          '#c{mix-blend-mode:difference}',
+        `<div id="o"><div id="s">${WRAPPED}</div></div>`,
+        [[10, 30, red]],
+        [[10, 30, red]],
+      ],
+    ];
+    for (const [css, body, before, after] of cases) {
+      const { scrolled, result } = await paned(BEHIND(grey + css, body));
+      const read = async (at: [number, number, string][], when: string) => {
+        for (const [x, y, colour] of at) {
+          await expectPixel(result.ctx, x, y, colour, {
+            tolerance: 2,
+            message: `${css}, ${when}: at (${x}, ${y})`,
+          });
+        }
+      };
+      await read(before, 'before the scroll');
+      await scrolled(100);
+      await expectPixel(result.ctx, 110, 90, '#00cc00', {
+        message: `${css}: the page scrolled`,
+      });
+      await read(after, 'scrolled');
+      cleanup();
+    }
+
+    // and a part of it painted again is blended again
+    const { scrolled, styled, result } = await paned(
+      BEHIND(grey + '#c{mix-blend-mode:difference}', WRAPPED),
+    );
+    await scrolled(100);
+    await styled('f', 'background:#0c0');
+    await expectPixel(result.ctx, 10, 10, '#804c80', {
+      tolerance: 2,
+      message: 'the fixed box restyled',
+    });
+  },
+);
+
 test('a filter on the root element, a backdrop filter or either named in will-change, holds no box out of the flow, where on any other box it holds them all', async () => {
   // Filter Effects 1, 2: "unless the element it applies to is document
   // root element" (WPT's will-change-fixedpos-cb-003 and -006, whose fixed

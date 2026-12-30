@@ -59,6 +59,7 @@ import {
   sniffXmlEncoding,
 } from './encoding.js';
 import type { CookieJar } from './cookies.js';
+import type { HtmlClientHints, HtmlClientHintValues } from './client-hints.js';
 import { NetworkErrorLog } from './network-error-logging.js';
 import type { NetworkOutcome } from './network-error-logging.js';
 import { determineNosniff, extractMimeType } from './mime.js';
@@ -310,6 +311,14 @@ export interface HtmlNetworkOptions {
    * false: nothing is reported, and a `NEL` header is not read.
    */
   networkErrorLogging?: boolean;
+  /**
+   * What servers may be told of the browser and its machine where they ask
+   * (`Accept-CH`, `Critical-CH`), and which site asked for what. The same
+   * one goes to `<Html scripts={{ clientHints }}>`, whose documents say
+   * which origins their policies let be told. Default none: no request
+   * carries a hint.
+   */
+  clientHints?: HtmlClientHints;
   /**
    * What keeps the service workers of the documents this network loads: a
    * navigation the scope of one holds is that worker's to answer first. The
@@ -1010,6 +1019,25 @@ export class HtmlNetwork {
     if (site(page) === site(url)) this._serviceWorkers?.clear(originOf(url));
   }
 
+  /** What servers may be told of the browser (`clientHints`). */
+  get clientHints(): HtmlClientHints | null {
+    return this._hints;
+  }
+
+  /** The client hints a top-level navigation is sent with, and what its
+   *  responses say of them. */
+  private _navigationHints(
+    viewport: HtmlClientHintValues['viewport'],
+  ): Pick<FetchMetadata, 'hints' | 'learn'> {
+    const hints = this._hints!;
+    const say = (at: string) => hints.navigation(at, this._userAgent, viewport);
+    return {
+      hints: say,
+      learn: (at, field, sent) =>
+        hints.learn(at, field, true, sent, () => say(at)),
+    };
+  }
+
   /** When what is kept under `key` was last cleared: by a hard reload, or
    *  by its origin's `Clear-Site-Data` in its site. */
   private _clearedBefore(key: string): number {
@@ -1079,6 +1107,7 @@ export class HtmlNetwork {
   /** What servers are told of the requests made of them, where a host has
    *  them told (`networkErrorLogging`). */
   private readonly _nel: NetworkErrorLog | null;
+  private readonly _hints: HtmlClientHints | null;
   private readonly _serviceWorkers: HtmlServiceWorkers | null;
   /** Who is told of each request (`observe`), and the last id handed out. */
   private readonly _observers = new Set<
@@ -1105,6 +1134,9 @@ export class HtmlNetwork {
     this._webRTC = options.webRTC !== false;
     this._webSocket = options.webSocket !== false;
     this._cookies = options.cookies ?? null;
+    this._hints = options.clientHints ?? null;
+    // what a site was granted goes as its cookies do
+    if (this._hints) this._cookies?.onClear(this._hints);
     this._nel = options.networkErrorLogging
       ? new NetworkErrorLog(
           (url, init) =>
@@ -1718,6 +1750,10 @@ export class HtmlNetwork {
     /** The URLs before this one, which a request that left the site on
      *  its way is held to as not same-site (6265bis 5.2). */
     const before: string[] = [];
+    /** The client hints the last hop was sent with. */
+    let hints: Record<string, string> = metadata?.hints?.(url) ?? {};
+    /** The origins asked again for a `Critical-CH`: each once a way. */
+    const again = new Set<string>();
     // its referrer, worked out at each hop from what the one before came
     // to, under a policy a redirect may change (Fetch 4.1, "main fetch",
     // step 8; 4.4, "HTTP-redirect fetch")
@@ -1760,6 +1796,12 @@ export class HtmlNetwork {
           delete headers['sec-speculation-tags'];
         } else headers['sec-speculation-tags'] = tags;
       }
+      const hinting = (): void => {
+        for (const name of Object.keys(hints)) delete headers[name];
+        hints = metadata!.hints!(at);
+        Object.assign(headers, hints);
+      };
+      if (metadata?.hints) hinting();
       if (metadata) {
         for (const name of Object.keys(headers)) {
           if (isMetadataHeader(name)) delete headers[name];
@@ -1826,6 +1868,13 @@ export class HtmlNetwork {
       const keep = (got: ResponseLike) => {
         this._clearsCache(got, at, cookies?.site ?? at);
         this._clearsStorage(got, at, cookies?.site ?? at);
+        // a document's own site alone clears what the site was granted
+        if (this._hints && !metadata?.learn) {
+          const field = (name: string) => got.headers.get(name);
+          const own =
+            !!cookies && this._siteOf(cookies.site ?? '') === this._siteOf(at);
+          this._hints.learn(at, field, own, null, () => ({}));
+        }
         if (!sending) return;
         // a secure response that clears its site's cookies keeps none it
         // set either (Clear Site Data, 3.1 and 4.2.2)
@@ -1840,6 +1889,28 @@ export class HtmlNetwork {
       };
       let response = await send(headers);
       keep(response);
+      if (
+        metadata?.learn?.(at, (name) => response.headers.get(name), hints) &&
+        SAFE_METHODS.has(method) &&
+        !again.has(originOf(at))
+      ) {
+        // the hint it cannot do without is sent, and what came without it is
+        // no response at all (Client Hints Reliability, "Critical-CH")
+        again.add(originOf(at));
+        response.body
+          ?.getReader()
+          .cancel()
+          .catch(() => {});
+        if (init.clock) {
+          init.clock.restarted = timingNow();
+          init.clock.hops.length = 0;
+        }
+        hinting();
+        // whose fetch is the second, and starts after it
+        if (init.clock) init.clock.start = timingNow();
+        response = await send(headers);
+        keep(response);
+      }
       // a 401 asks for the URL's credentials, which go again as an
       // `Authorization` once and are kept for where they got past it (Fetch
       // 4.5, step 14, an authentication fetch): never where the response's
@@ -2426,6 +2497,8 @@ export class HtmlNetwork {
     const headers = http
       ? this._headers(kind, url, referrer, cors, module, policy)
       : null;
+    // in them from the start, since a kept response may vary by one
+    if (headers) Object.assign(headers, asker.clientHints?.(url));
     const clock = asker.timing;
     // what the document's 103 had asked for already is this request, on its
     // way or in, and tells of itself as the fetch it was
@@ -2490,6 +2563,7 @@ export class HtmlNetwork {
                 ...(asker.credentialless && !cors
                   ? { credentialless: true }
                   : null),
+                ...(asker.clientHints && { hints: asker.clientHints }),
               },
               asker.nextHop,
               clock,
@@ -2967,8 +3041,16 @@ export class HtmlNetwork {
       /** What a `blob:` URL named as the navigation began
        *  (`HtmlNavigationSource.blob`), which answers it. */
       blob?: { type: string; bytes: Uint8Array };
+      /** Where the document will be shown, for the client hints that say:
+       *  absent, what `HtmlNetworkOptions.clientHints` says of it. */
+      viewport?: HtmlClientHintValues['viewport'];
     } = {},
   ): Promise<DocumentResponse> {
+    // a prefetch is of a page nobody has gone to yet, and says nothing
+    const clientHints =
+      this._hints && !options.prefetch
+        ? this._navigationHints(options.viewport)
+        : null;
     // not where a service worker would hear the navigation now, which the
     // prefetch went past (`serviceWorkers: false`)
     if (!post && options.prefetched?.length) {
@@ -3029,28 +3111,46 @@ export class HtmlNetwork {
       if (options.serviceWorkers === 'bypass') {
         workers.bypassing.add(url.split('#')[0]);
       } else {
-        const answered = await workers.navigation(
-          {
-            url,
-            method: post ? 'POST' : 'GET',
-            headers: post
-              ? [['content-type', post.contentType]]
-              : options.prefetch
-                ? [['sec-purpose', 'prefetch']]
-                : [],
-            body: typeof post?.body === 'string' ? post.body : null,
-            ...(post && typeof post.body !== 'string'
-              ? { bytes: post.body }
-              : {}),
-            mode: 'navigate',
-            destination: 'document',
-            credentials: 'include',
-            referrer: options.initiator ?? post?.from ?? '',
-            reload: !!options.reload,
-            ...(options.prefetch && { prefetch: true }),
-          },
-          signal,
-        );
+        const hints = clientHints?.hints!(url) ?? {};
+        const ask = (hints: Record<string, string>) =>
+          workers.navigation(
+            {
+              url,
+              method: post ? 'POST' : 'GET',
+              headers: [
+                ...Object.entries(hints),
+                ...(post
+                  ? ([['content-type', post.contentType]] as const)
+                  : options.prefetch
+                    ? ([['sec-purpose', 'prefetch']] as const)
+                    : []),
+              ].map(([name, value]): [string, string] => [name, value]),
+              body: typeof post?.body === 'string' ? post.body : null,
+              ...(post && typeof post.body !== 'string'
+                ? { bytes: post.body }
+                : {}),
+              mode: 'navigate',
+              destination: 'document',
+              credentials: 'include',
+              referrer: options.initiator ?? post?.from ?? '',
+              reload: !!options.reload,
+              ...(options.prefetch && { prefetch: true }),
+            },
+            signal,
+          );
+        let answered = await ask(hints);
+        // what its worker's `navigationPreload` brought may name a hint it
+        // cannot do without, as the network's own answer may
+        const said = answered?.headers;
+        const field = (name: string) =>
+          said
+            ?.filter(([key]) => key.toLowerCase() === name)
+            .map(([, value]) => value)
+            .join(', ') || null;
+        if (answered && clientHints?.learn!(url, field, hints) && !post) {
+          void answered!.chunks?.[Symbol.asyncIterator]().return?.();
+          answered = await ask(clientHints.hints!(url));
+        }
         if (answered) return this._fromWorker(answered, url, signal, options);
       }
     }
@@ -3150,6 +3250,7 @@ export class HtmlNetwork {
               referrer: options.referrer,
               referrerPolicy: options.referrerPolicy,
             }),
+          ...clientHints,
         },
       );
     } catch (error) {
@@ -3447,6 +3548,8 @@ export class HtmlNetwork {
       referrerPolicy?: string;
       /** Where a redirect is followed to (`FetchRequest.nextHop`). */
       nextHop?: FetchRequest['nextHop'];
+      /** The client hints it carries (`FetchRequest.clientHints`). */
+      clientHints?: FetchRequest['clientHints'];
       /** The revalidation a stale response's `stale-while-revalidate` set
        *  going behind it: the server is asked, whatever is kept. */
       revalidating?: boolean;
@@ -3515,6 +3618,7 @@ export class HtmlNetwork {
         ? request.referrer
         : determineReferrer(client, request.url, referrerPolicy);
     if (referrer) headers.referer = referrer;
+    Object.assign(headers, request.clientHints?.(request.url));
     // what the HTTP cache may do with it (Fetch 4.6, "HTTP-network-or-cache
     // fetch"): a page that asks a server itself whether what it has holds
     // is answered by the server
@@ -3717,6 +3821,7 @@ export class HtmlNetwork {
             ...(request.referrerPolicy !== undefined
               ? { referrer, referrerPolicy }
               : {}),
+            ...(request.clientHints && { hints: request.clientHints }),
           },
           request.nextHop ?? null,
         );
@@ -3972,6 +4077,8 @@ export class HtmlNetwork {
        *  rest of it never read, and throws a `NetworkError`. A window that may
        *  save nothing (`HtmlPopup.downloads`) refuses what is to be saved. */
       refuse?: (response: DocumentResponse) => boolean;
+      /** Where it will be shown, for the client hints that say. */
+      viewport?: HtmlClientHintValues['viewport'];
     } = {},
   ): Promise<{
     url: string;
@@ -3994,21 +4101,17 @@ export class HtmlNetwork {
         ? AbortSignal.any([options.signal, refused.signal])
         : (options.signal ?? refused?.signal ?? new AbortController().signal);
     const from = options.source;
-    const response = await this.document(
-      url,
-      signal,
-      options.post ?? null,
-      from
-        ? {
-            initiator: from.origin,
-            user: from.user,
-            prefetched: from.prefetched,
-            referrer: from.referrer,
-            referrerPolicy: from.referrerPolicy,
-            ...(from.blob && { blob: from.blob }),
-          }
-        : {},
-    );
+    const response = await this.document(url, signal, options.post ?? null, {
+      viewport: options.viewport,
+      ...(from && {
+        initiator: from.origin,
+        user: from.user,
+        prefetched: from.prefetched,
+        referrer: from.referrer,
+        referrerPolicy: from.referrerPolicy,
+        ...(from.blob && { blob: from.blob }),
+      }),
+    });
     if (refused && options.refuse!(response)) {
       refused.abort();
       throw new NetworkError(`${response.url} was refused.`, 'ERR_ABORTED');

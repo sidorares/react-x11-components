@@ -508,6 +508,11 @@ export type {
   ResourceKind,
 } from './network.js';
 export { BounceTracking } from './bounce-tracking.js';
+export { HtmlClientHints } from './client-hints.js';
+export type {
+  HtmlClientHintValues,
+  HtmlClientHintsOptions,
+} from './client-hints.js';
 export type { BounceTrackingOptions } from './bounce-tracking.js';
 export {
   CookieJar,
@@ -3587,6 +3592,10 @@ function useDocumentEvents(
         })
       ) {
         ev.preventDefault();
+        // and no menu of the application's around the document either, as a
+        // browser shows none of its own: core's `<ContextMenu>` opens from
+        // the bubble, whether or not the press was cancelled
+        ev.stopPropagation();
       }
     },
     onMouseUpCapture: (ev: X11MouseEvent<DrawnNode>) => {

@@ -3239,6 +3239,9 @@ export class ScriptRunner {
         referrerPolicyOf(referring?.attribs.referrerpolicy) ||
         this.host.documentReferrerPolicy(),
       ...(imported?.referrer && { referrer: imported.referrer }),
+      ...(this._options.clientHints && {
+        clientHints: (to: string) => this.host.clientHintsFor(to),
+      }),
     };
     // sent securely where the document's policies upgrade its insecure
     // requests (Upgrade Insecure Requests, 4.1)

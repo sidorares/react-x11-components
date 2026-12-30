@@ -51016,6 +51016,7 @@ export function installDom(
         type: navigationTypeOf(arrived),
         redirectCount: 0,
         activationStart: 0,
+        criticalCHRestart: 0,
       });
       navigationTimings.set(doc, entry);
       documentOfNavigation.set(entry, doc);
@@ -55261,12 +55262,14 @@ export function installDom(
     // a prefetch's `Sec-Purpose`, which the user agent puts in the
     // request's header list before a worker hears it (Speculation Rules)
     // and no page may set, is the request's all the same: the guard is a
-    // page's. What else it adds, it adds after the worker (Fetch 4.6)
+    // page's. So are a navigation's client hints. What else it adds, it adds
+    // after the worker (Fetch 4.6)
     const list = request._headers._list as [string, string][];
     for (const [name, value] of (wire.headers ?? []) as [string, string][]) {
+      const key = name.toLowerCase();
       if (
-        name.toLowerCase() === 'sec-purpose' &&
-        !list.some(([had]) => had.toLowerCase() === 'sec-purpose')
+        /^sec-(purpose$|ch-)/.test(key) &&
+        !list.some(([had]) => had.toLowerCase() === key)
       ) {
         list.push([name, value]);
       }
@@ -76996,7 +76999,6 @@ export function installDom(
     isAudioContext: (value: Any) =>
       typeof G.BaseAudioContext === 'function' &&
       value instanceof G.BaseAudioContext,
-    userAgent,
   });
   /** The navigator's members of `navigator-apis.ts`, on the prototype the
    *  navigator has now, and its interfaces on the global, as the realm is a

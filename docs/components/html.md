@@ -5662,6 +5662,39 @@ A policy is kept in memory; a subdomain it covers is reported only where its
 name comes to nothing; and a collector of another origin has to let the report
 through by CORS.
 
+**`HtmlClientHints` tells a server what it asks of the browser**, and a host
+that hands none in tells nobody anything.
+
+```js
+const cookies = new CookieJar();
+const clientHints = new HtmlClientHints({
+  // what the host has to say, each left out where it says nothing
+  values: () => ({ deviceMemory: 8, colorScheme: 'dark' }),
+});
+const network = new HtmlNetwork({ cookies, clientHints });
+<Html scripts={{ cookies, clientHints }} />;
+```
+
+- `Accept-CH` in the response of a top-level navigation over a secure
+  connection, or a `<meta http-equiv="Accept-CH">` or `Delegate-CH` the parser
+  met in the head, asks for hints: the `Sec-CH-UA` family, device memory, the
+  viewport's size and density, the colour scheme and the reduced motion and
+  transparency preferences, and `RTT`, `Downlink` and `ECT`.
+- `Critical-CH` names a hint the page cannot do without: a navigation that did
+  not send it is made again with it, once an origin.
+- The brands, the platform and whether it is a phone are sent unasked to every
+  secure origin, and say what the `User-Agent` header does already.
+
+**A hint goes to another origin only where the page's `Permissions-Policy`
+delegates it** (`ch-dpr=(self "https://img.example")`), or its `Delegate-CH`
+names the origin, asked again at each redirect.
+A request over HTTP and a prefetch carry none, and nor does what a service
+worker asks for itself; a sandboxed document's say no more than the `User-Agent`.
+**What a site asked for is kept in memory and goes with its data**:
+`Clear-Site-Data` of `"clientHints"`, `"cookies"`, `"cache"` or `"*"`, and the
+cookie jar's `clear()`, each forget it.
+`Sec-CH-Width` is not sent, nor any hint with a synchronous request.
+
 **A response's `Content-DPR` is its image's density**, over whatever `srcset` or
 `image-set()` chose it at, and **a body that is not what its own
 `Unencoded-Digest` says is a network error**, a script's and a page's `fetch`'s,
@@ -7272,6 +7305,10 @@ scroll moves over a video is painted over its player in the same frame.
 under a fixed or a held header is cut in the frame the pane scrolls, its focus
 ring with it.
 
+**A form control is cut the same way.** A field, a select or a button passing
+under a fixed or a held header is cut in the frame the pane scrolls, its focus
+ring with it.
+
 **An element in a sticky box goes with the box.** Where the box is one the
 viewport keeps, the rect is where the flow has the element, with `held` set,
 and what is mounted is moved by as far as the box is held, in the frame the
@@ -7740,7 +7777,7 @@ moves the focus, since nothing cancelled it.
 | `mouseleave`                                              | The pointer left the document                                                                            | —                                                |
 | `mousemove`                                               | The pointer moved over the element, with the `buttons` held                                              | —                                                |
 | `wheel`                                                   | The wheel turned over the element, its `deltaX` and `deltaY` in pixels                                   | the pane the document is in does not scroll      |
-| `contextmenu`                                             | A secondary press, after its `mousedown`, as X11 and macOS ask on the press                              | the press starts nothing                         |
+| `contextmenu`                                             | A secondary press, after its `mousedown`, as X11 and macOS ask on the press                              | no menu opens, the application’s included        |
 | `keydown`, `keyup`                                        | A key, at the control or the stop with the focus, or the `<body>`                                        | the key is not typed, nor does Tab move          |
 | `compositionstart`, `compositionupdate`, `compositionend` | What a dead key, the Compose key or an input method is typing, as `data`                                 | the first: none of it is typed                   |
 | `input`                                                   | A field typed into, a box ticked, an option chosen                                                       | —                                                |
@@ -15055,11 +15092,27 @@ text a selection can start in and the arrow elsewhere, as Blink's
 `ShouldShowIBeamForNode` has them: over `user-select: none` text and
 generated content, the arrow. Core asks the
 element for the point as the pointer moves (`cursorAt`, react-x11#757): a
-document is one node with a cursor for each part of it. A `url()` cursor
-is not loaded, and falls back on the keyword its list ends with, which CSS
-UI 4 requires: a `cursor` with no keyword after its images, or one no list
-names (`cursor: bogus`), is dropped, as a browser drops it, and the cursor
-before it stands.
+document is one node with a cursor for each part of it.
+
+**A `url()` cursor is the image.**
+
+- The first of the list's images that is in is shown, at the hot spot written
+  after it, or its top left corner. `image-set()` chooses by the display's
+  density, and `light-dark()` by the element's colour scheme.
+- Until one is in, and where none can be shown, the keyword the list ends with
+  is, which CSS UI 4 requires: a `cursor` with no keyword after its images, or
+  one no list names (`cursor: bogus`), is dropped, as a browser drops it, and
+  the cursor before it stands.
+- An image over 128 CSS pixels wide or tall is no cursor, as in every browser.
+- A `.cur` or `.ico` image is not decoded, and a widget mounted for a control
+  shows the keyword rather than the image.
+- It takes a react-x11 that shows pictures, one with `Node.cursorChanged`.
+  An older one is handed the keyword.
+
+While a button is held, the cursor goes on following what is under the pointer.
+An element with the page's pointer capture names it wherever the pointer is, and
+a press that is selecting text keeps the I-beam.
+
 `getComputedStyle` writes each of its images as `background-image` writes
 one, a `url()` as a string, `url()` itself as `url("")`.
 

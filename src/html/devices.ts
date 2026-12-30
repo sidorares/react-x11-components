@@ -130,7 +130,10 @@ export interface HtmlDevices {
  *  nearest power of two, held between 0.25 and 8 so that an uncommon machine
  *  says no more of itself; null where its host says nothing. */
 export function deviceMemoryOf(devices?: HtmlDevices): number | null {
-  const gib = devices?.deviceMemory?.();
+  return roundedMemory(devices?.deviceMemory?.());
+}
+
+export function roundedMemory(gib: number | undefined): number | null {
   if (gib === undefined || !(gib > 0)) return null;
   const below = 2 ** Math.floor(Math.log2(gib));
   const nearest = gib - below < below * 2 - gib ? below : below * 2;

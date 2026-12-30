@@ -167,6 +167,11 @@ export interface ResourceRequest {
    *  `HtmlNetwork` asks it; a host that cannot is held to where the
    *  resource landed, by its `url` and `redirects`. */
   nextHop?: (url: string) => string | null;
+  /** The client hints a request of the document's to a URL carries, asked at
+   *  each hop: what its site asked for and its policy lets that URL's origin
+   *  be told. Present only where the host hands client hints in
+   *  (`HtmlScripts.clientHints`). `HtmlNetwork` sends them. */
+  clientHints?: (url: string) => Record<string, string>;
   /**
    * Where a host that times its fetches says how this one went, on the
    * clock a page reads (`performance.now()`): when each request on its
@@ -183,8 +188,9 @@ export interface ResourceRequest {
   /** Asked for by a speculative parse (`speculate.ts`), for an element the
    *  parse has yet to make, `element` standing in for it: its arrival
    *  changes nothing until the element asks for it too, and a policy that
-   *  refuses it tells nobody, since the element will be refused again. */
-  speculative?: boolean;
+   *  refuses it tells nobody, since the element will be refused again.
+   *  `'hinted'` past a `<meta>` that asks for client hints. */
+  speculative?: boolean | 'hinted';
   /** For a speculative request, whether an element has asked for it since,
    *  and so takes what it comes to, a failure included: the store keeps
    *  that failure for the element, which asks no second time, so the
@@ -195,7 +201,8 @@ export interface ResourceRequest {
 
 /** Who asked for a resource, where that is not the document the host was
  *  handed (`ResourceRequest.client`, `opaqueOrigin`), under what policy
- *  (`referrerPolicy`), and where it may be redirected to (`nextHop`). */
+ *  (`referrerPolicy`), where it may be redirected to (`nextHop`), and what
+ *  it is told of the browser (`clientHints`). */
 export type ResourceAsker = Pick<
   ResourceRequest,
   | 'client'
@@ -206,6 +213,7 @@ export type ResourceAsker = Pick<
   | 'requireCorp'
   | 'referrerPolicy'
   | 'nextHop'
+  | 'clientHints'
   | 'timing'
   | 'destination'
 > &

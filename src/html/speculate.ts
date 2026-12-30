@@ -78,6 +78,9 @@ export interface Speculated {
   /** The policies of the `<meta http-equiv=Content-Security-Policy>`s
    *  before it. */
   policies: readonly CspPolicyEntry[];
+  /** Whether a `<meta>` before it asks for client hints, which its request
+   *  would carry and nothing has read yet. */
+  hinted: boolean;
 }
 
 /** What the parse is in where it waits, which the speculative parse starts
@@ -356,11 +359,13 @@ class SpeculativeParser extends Parser {
       base: this._base,
       referrerPolicy: this._referrer,
       policies: this._policies,
+      hinted: this._hinted,
     });
   }
 
   /** A `<meta>` in the `<head>` that changes how what comes after it is
    *  fetched: its policy, or its referrer policy. */
+  private _hinted = false;
   private _meta(attribs: Record<string, string>): void {
     const content = attribs.content;
     if (content === undefined) return;
@@ -370,6 +375,7 @@ class SpeculativeParser extends Parser {
       if (more.length) this._policies = [...this._policies, ...more];
       return;
     }
+    if (equiv === 'accept-ch' || equiv === 'delegate-ch') this._hinted = true;
     if ((attribs.name ?? '').trim().toLowerCase() === 'referrer') {
       this._referrer = referrerPolicyOfMeta(content) || this._referrer;
     }
@@ -414,6 +420,7 @@ class SpeculativeParser extends Parser {
         base: this._base,
         referrerPolicy: this._referrer,
         policies: this._policies,
+        hinted: this._hinted,
       });
     }
   }
