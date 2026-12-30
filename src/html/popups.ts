@@ -66,7 +66,8 @@ export interface HtmlPopup {
   /** A number no other window of this process has: a key to mount it by. */
   readonly id: number;
   /** The address it goes to, absolute: `about:blank` where the page named
-   *  none. A page may send its first document elsewhere before the host
+   *  none. A page may send its first document elsewhere, or stop it
+   *  (`window.stop()`, which makes this `about:blank`), before the host
    *  loads this, so it is read as the host loads it. */
   readonly url: string;
   /** Its name, which a later `window.open` or a link's `target` finds it

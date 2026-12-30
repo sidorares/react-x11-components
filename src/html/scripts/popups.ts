@@ -1120,11 +1120,20 @@ export class Popup implements HtmlPopup {
         }
       }
     };
+    // `window.stop()` aborts the navigation the window was opened with (HTML
+    // 7.2.6.10), and it keeps its `about:blank`, with what its opener put
+    // there. A host that shows it already has asked for the document
+    const stopWindow = (): void => {
+      if (this._views.length || ABOUT_BLANK.test(this._url)) return;
+      this._url = 'about:blank';
+      this.post = null;
+    };
     return new Proxy({} as RunnerSeams, {
       get: (_, key) => {
         if (key === 'handle') return handle;
         if (key === 'adopt') return adopt;
         if (key === 'navigate') return navigate;
+        if (key === 'stopWindow') return stopWindow;
         if (key === 'popup') return this;
         if (key === 'session') return null;
         if (key === 'unshown') return !this._views.length;

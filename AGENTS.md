@@ -7809,7 +7809,10 @@ closes a way out a DOM binding opens by accident:
   a window goes to still takes the referrer `takeReferrer` hands it. And
   **a group is
   kept out of the back-forward cache** (`salvageable`): a window another reaches
-  stays where it can be reached. A host answers `popups.open`, and shows a window
+  stays where it can be reached. Until
+  a host shows the window, where it goes is only what `HtmlPopup.url` says, so
+  its `stop()` gives that up (`stopWindow`) and the host finds `about:blank`;
+  once shown, the host has asked, and no seam takes a request back. A host answers `popups.open`, and shows a window
   by mounting `<Html>`
   with `scripts.popup` for each of its documents, the first `source=""` at
   `about:blank`, which `useScriptedHtml` turns into the document `window.open`
