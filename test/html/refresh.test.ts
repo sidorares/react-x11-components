@@ -7656,6 +7656,61 @@ test('a change to a radio’s group restyles the fieldset around each radio in i
   assert.strictEqual(colour(), valid, 'a radio checked');
 });
 
+test('a fieldset disabled, or given another first legend, reaches a form elsewhere that owns a control in it', async () => {
+  // a form's validity goes by what it owns, wherever that is, so a control
+  // that names it with `form` moves it with nothing of the change around it
+  const { node } = await render(
+    '<style>form:invalid > b { color: #ff0000 }</style>' +
+      '<form id="f"><b id="b">b</b></form><form id="g"><b id="c">c</b></form>' +
+      '<fieldset id="s"><legend id="l"><input required form="f"></legend>' +
+      '<input required form="g"></fieldset>',
+    320,
+  );
+  const el = view(node);
+  await act();
+  const red = (id: string) =>
+    el.computedStyle(byId(el, id))?.color === 'rgb(255, 0, 0)';
+  const invalid = () => [red('b'), red('c')];
+  assert.deepStrictEqual(invalid(), [true, true], 'two required fields');
+  const fieldset = byId(el, 's');
+  fieldset.attribs.disabled = '';
+  el.touchDocument([
+    {
+      type: 'attributes',
+      target: fieldset,
+      attributeName: 'disabled',
+      oldValue: null,
+    },
+  ]);
+  assert.deepStrictEqual(invalid(), [true, false], 'its first legend is live');
+  // an empty legend takes the first place, and the field in the other is
+  // barred as well
+  const legend = createElement('legend', {});
+  const first = byId(el, 'l');
+  DomUtils.prepend(first, legend);
+  el.touchDocument([
+    {
+      type: 'childList',
+      target: fieldset,
+      addedNodes: [legend],
+      removedNodes: [],
+      previousSibling: null,
+      nextSibling: first,
+    },
+  ]);
+  assert.deepStrictEqual(invalid(), [false, false], 'another first legend');
+  delete fieldset.attribs.disabled;
+  el.touchDocument([
+    {
+      type: 'attributes',
+      target: fieldset,
+      attributeName: 'disabled',
+      oldValue: '',
+    },
+  ]);
+  assert.deepStrictEqual(invalid(), [true, true], 'the fieldset enabled');
+});
+
 test('a control put in what holds no form tells nothing of what is there, whatever a rule below a form names', async () => {
   // what a form answers for from what is in it reaches what is in the
   // form: a `<div>` no selector answers for from what it holds is no form
@@ -8674,11 +8729,14 @@ async function refreshesAgree(
         );
         const after = await picture();
         // as far as both reach: core takes the document's new height a pass
-        // after what is in it
+        // after what is in it. A drawing drawn a second time is copied from
+        // a raster of it, so one side may be a copy and the other its paths,
+        // which round up to two levels apart where two soft edges cross;
+        // what a change left undrawn is far more
         const shared = Math.min(drawn!.length, after.length);
         assert.ok(
           levelsApart(drawn!.subarray(0, shared), after.subarray(0, shared)) <=
-            1,
+            2,
           `seed ${seed}, step ${step}: what is drawn\nrules\n${css}\n` +
             `changes ${told()}\nin ${source}`,
         );

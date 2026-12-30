@@ -2871,7 +2871,10 @@ there too. Seven things are load-bearing.
   for a radio in it wherever its group changed (`togetherIn`). So each
   change is widened, in `_changeScope`, to
   a change of `-rx-form` on the elements it can reach, only where a rule reads
-  one (`readsControls`). **Anything new one of these reads of another element
+  one (`readsControls`). A form answers for what it owns wherever that is, so
+  a fieldset disabled, or given another first legend, reaches the forms that
+  own a control in it as well as those around it (`fieldsetReached`).
+  **Anything new one of these reads of another element
   joins `controlsReached`**; `in a document of form controls` in
   `test/html/refresh.test.ts` finds what is missed, and `CONTROL_SEEDS` and
   `CONTROL_FROM` sweep more of it. Only what answers from what it holds is
