@@ -2719,6 +2719,22 @@ function togetherIn(root: AnyNode, into: Set<Element>): void {
   }
 }
 
+/** What a fieldset coming to be disabled for what it holds, or ceasing to,
+ *  moves: what answers from around it, and the forms that own a control in
+ *  it from anywhere, by its `form`, which answer by whether it is barred. */
+function fieldsetReached(fieldset: Element, into: Set<Element>): void {
+  holdersOf(fieldset, into);
+  const held = (control: Element): boolean => {
+    for (let at = control.parent; at && isElement(at); at = at.parent) {
+      if (at === fieldset) return true;
+    }
+    return false;
+  };
+  for (const [form, controls] of controlIndex(rootOf(fieldset)).owned) {
+    if (form && controls.some(held)) into.add(form);
+  }
+}
+
 /** Whether what came or went is, or holds, what a form reads. */
 function holdsControl(node: AnyNode): boolean {
   if (!isElement(node)) return false;
@@ -2770,6 +2786,7 @@ export function controlsReached(change: HtmlChange, into: Set<Element>): void {
     if (!CONTROL_ATTRIBUTE.test(name)) return;
     holdersOf(el, into);
     const tag = tagOf(el);
+    if (name === 'disabled' && tag === 'fieldset') fieldsetReached(el, into);
     if (
       name === 'type' ||
       name === 'form' ||
@@ -2790,6 +2807,10 @@ export function controlsReached(change: HtmlChange, into: Set<Element>): void {
   }
   if (change.type !== 'childList') return;
   const target = change.target;
+  // an empty legend put first holds nothing, and disables what the one it
+  // took the place of holds
+  const legend = legendMovedIn(change);
+  if (legend) fieldsetReached(legend, into);
   const held =
     change.addedNodes.some(holdsControl) ||
     change.removedNodes.some(holdsControl);

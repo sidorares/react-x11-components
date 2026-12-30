@@ -80,7 +80,8 @@ export interface HtmlPopup {
    *  from: absent from a host's own windows. */
   readonly source?: HtmlNavigationSource;
   /** The form the first document is to be posted from, where a form's
-   *  `target` opened it. */
+   *  `target` opened it, or found it before the host loaded anything: read
+   *  as `url` is. */
   readonly post: {
     body: string | Uint8Array;
     contentType: string;

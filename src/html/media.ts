@@ -181,6 +181,14 @@ export interface MediaRect {
   /** The radius of `clip`'s corners, where a box with round corners around
    *  the video is what cuts it. */
   clipRadius?: number;
+  /**
+   * Set where boxes fixed to the viewport, or sticky ones the viewport
+   * holds, can cut the player: where its mount goes, as the document laid
+   * it out, and whether it shows nothing for another reason. The mount cuts
+   * itself in the pass a scroll runs (`CUT_AT_VIEWPORT`), where `clip` and
+   * `hidden`, which say the same, are told a frame later.
+   */
+  cuts?: { port: Rect; hidden?: true };
   /** How opaque it is drawn, where that is less than 1: its own `opacity`
    *  times every ancestor's. */
   opacity?: number;
@@ -549,6 +557,7 @@ export interface EmbeddedRect {
   radius?: number;
   clip?: Rect;
   clipRadius?: number;
+  cuts?: { port: Rect; hidden?: true };
   opacity?: number;
   hidden?: boolean;
   /**

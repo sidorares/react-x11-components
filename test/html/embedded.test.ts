@@ -104,10 +104,15 @@ function byId(node: Element, id: string): Element {
 }
 
 /** The box a mount shows through: the host's node is in the box that
- *  carries its scale, which is in the frame, which is in the port. */
-const portOf = (node: DrawnNode): DrawnNode =>
-  (node as unknown as { parent: { parent: { parent: DrawnNode } } }).parent
-    .parent.parent;
+ *  carries its scale, which is in the frame, which is in the four boxes
+ *  that cut it as a pane scrolls (`cutMount`), which are in the port. */
+const portOf = (node: DrawnNode): DrawnNode => {
+  let at = node;
+  for (let i = 0; i < 7; i += 1) {
+    at = (at as unknown as { parent: DrawnNode }).parent;
+  }
+  return at;
+};
 
 const mounted = (id: string): DrawnNode | null => {
   try {
@@ -3265,3 +3270,90 @@ scripted(
     await until('navigated Other');
   },
 );
+
+test('a frame under a fixed header is cut in the frame that scrolls it there, and still pressed, at 1x and 2x', async () => {
+  // developer.chrome.com's header over an article's video frame: the cut was
+  // told to React after the paint, and the frame that scrolled drew the
+  // mount over the header. Core cuts it in its own pass (`cutMount`)
+  const source =
+    '<style>body{margin:0}iframe{border:0;display:block}' +
+    'header{position:fixed;top:0;left:0;right:0;height:40px;background:#00f}' +
+    '</style><header></header><div style="height:60px"></div>' +
+    '<iframe id="f" width="120" height="100"></iframe>' +
+    '<div style="height:2000px"></div>';
+  for (const scale of [1, 2]) {
+    let pane: (DrawnNode & { scrollTo(y: number): void }) | null = null;
+    let presses = 0;
+    const result = await renderX11(
+      h(
+        'box',
+        {
+          ref: (node: typeof pane) => {
+            pane = node;
+          },
+          style: { width: 300, height: 200, overflow: 'scroll' },
+        },
+        h(Html, {
+          source,
+          partial: false,
+          'data-testname': 'doc',
+          renderEmbedded: () => {
+            return h('box', {
+              'data-testname': 'in-f',
+              onClick: () => {
+                presses += 1;
+              },
+              style: { flexGrow: 1, backgroundColor: '#ff0000' },
+            });
+          },
+        }),
+      ),
+      { width: 340, height: 240, scale, ...(FONTS && { fonts: FONTS }) },
+    );
+    await act();
+    const el = view(screen.getByTestName('doc') as DrawnNode);
+    // where the mount shows at every paint, which the frame a scroll draws
+    // has before anything can be told of it
+    const node = mounted('f')!;
+    const shown = (): [number, number] => {
+      let top = node.abs.y;
+      let bottom = node.abs.y + node.abs.height;
+      for (let at = node.parent; at; at = at.parent) {
+        const { style } = at as unknown as { style?: { overflow?: string } };
+        const overflow = style?.overflow;
+        if (overflow !== 'hidden' && overflow !== 'scroll') continue;
+        top = Math.max(top, at.abs.y);
+        bottom = Math.min(bottom, at.abs.y + at.abs.height);
+      }
+      return [top / scale, Math.max(0, bottom - top) / scale];
+    };
+    const paint = el.paint;
+    let drawn: [number, number][] = [];
+    el.paint = function (this: HtmlViewNode, ctx) {
+      drawn.push(shown());
+      return paint.call(this, ctx);
+    };
+    // down under the header, and back up off it
+    for (const y of [20, 40, 80, 100, 60, 30, 0]) {
+      drawn = [];
+      await act(async () => pane!.scrollTo(y));
+      // the frame is 60px down and 100 tall, under a header 40px tall
+      const top = Math.max(60 - y, 40);
+      assert.ok(drawn.length > 0, `painted at ${y}, ${scale}x`);
+      assert.deepStrictEqual(
+        drawn[0],
+        [top, Math.max(0, 160 - y - top)],
+        `the frame that scrolled to ${y}, ${scale}x`,
+      );
+      await expectPixel(result.ctx, 10 * scale, 10 * scale, '#0000ff', {
+        message: `the header at ${y}, ${scale}x`,
+      });
+    }
+    el.paint = paint;
+    await act(async () => pane!.scrollTo(40));
+    await act();
+    await userEvent.click(mounted('f')!);
+    assert.strictEqual(presses, 1, `pressed through the windows, ${scale}x`);
+    await result.unmount();
+  }
+});

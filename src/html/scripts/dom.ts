@@ -44,6 +44,7 @@ import type { installBackgroundApis } from './background.js';
 import type { installNavigatorApis } from './navigator-apis.js';
 import type { installMachineApis } from './machine-apis.js';
 import type { installPeripheralApis } from './peripheral-apis.js';
+import type { installUsbApis } from './usb-apis.js';
 import type { installSensors } from './sensors.js';
 import type { installPressure } from './pressure.js';
 import type { installCredentials } from './credentials.js';
@@ -151,6 +152,7 @@ export function installDom(
   navigatorApisApi: typeof installNavigatorApis,
   peripheralApisApi: typeof installPeripheralApis,
   machineApisApi: typeof installMachineApis,
+  usbApisApi: typeof installUsbApis,
   sensorsApi: typeof installSensors,
   pressureApi: typeof installPressure,
   mediaRecorderApi: typeof installMediaRecorder,
@@ -77251,6 +77253,105 @@ export function installDom(
   };
   placeMachineApis();
 
+  // --- WebUSB -----------------------------------------------------------------
+  //
+  // `usb-apis.ts`: `navigator.usb` over the host's devices (the `usb` op and
+  // `__usb` entry), in a window and a dedicated worker of a secure context.
+  const UsbPromise = Promise;
+  const UsbBytes = Uint8Array;
+  const UsbView = DataView;
+  const usbIsView = ArrayBuffer.isView;
+  const usbStringify = JSON.stringify;
+  let usbMade: ReturnType<typeof installUsbApis> | null = null;
+  const usbApis = (): Any =>
+    (usbMade ??= usbApisApi({
+      call: call as Any,
+      EventTarget,
+      Event,
+      DOMException,
+      Promise: UsbPromise,
+      Map,
+      Uint8Array: UsbBytes,
+      DataView: UsbView,
+      isView: usbIsView,
+      stringify: usbStringify,
+      idlAttributes,
+      handlerProperty,
+      fire: (target: Any, event: Any) => {
+        dispatch(target, asTrusted(event));
+      },
+      docOf: (nav: Any) => {
+        const of = NAVIGATOR_DOCS.get(nav);
+        return of ? (of() ?? null) : undefined;
+      },
+      active: (doc: Any) =>
+        !!doc &&
+        !doc._unloaded &&
+        (doc === document
+          ? call('fullyActive') !== false
+          : activeToTheTop(doc)),
+      allowed: (feature: string, doc: Any) =>
+        call(
+          'featureAllowed',
+          feature,
+          !doc || doc === document ? undefined : idOf(doc),
+        ) === true,
+      docId: (doc: Any) => (doc ? idOf(doc) : undefined),
+      hasTransientActivation: () => hasTransientActivation(),
+      bytesOfBase64,
+      base64OfBytes,
+      worker: workerGlobal,
+    }));
+  // nothing the page has touched, nothing to tell it of
+  navigatorEntries.push([
+    '__usb',
+    () => {
+      const message = input();
+      usbMade?.told(message);
+    },
+  ]);
+  const USB_INTERFACES = [
+    'USB',
+    'USBDevice',
+    'USBConfiguration',
+    'USBInterface',
+    'USBAlternateInterface',
+    'USBEndpoint',
+    'USBConnectionEvent',
+    'USBInTransferResult',
+    'USBOutTransferResult',
+    'USBIsochronousInTransferPacket',
+    'USBIsochronousOutTransferPacket',
+    'USBIsochronousInTransferResult',
+    'USBIsochronousOutTransferResult',
+  ];
+  /** `navigator.usb` and its interfaces, a secure context's alone, which a
+   *  service worker has none of. */
+  const placeUsbApis = (service = false): void => {
+    const secure = call('secureContext') === true;
+    const own = Object.getPrototypeOf(navigator);
+    const proto = own === Object.prototype ? navigator : own;
+    const parent = workerGlobal ? Object.getPrototypeOf(proto) : null;
+    delete proto.usb;
+    if (parent && parent !== Object.prototype) delete parent.usb;
+    for (const name of USB_INTERFACES) delete G[name];
+    if (!secure || service) return;
+    const get = function (this: Any): Any {
+      if (NAVIGATOR_DOCS.get(this) === undefined) {
+        throw new TypeError('Illegal invocation');
+      }
+      return usbApis().usb(this);
+    };
+    Object.defineProperty(get, 'name', { value: 'get usb' });
+    Object.defineProperty(proto, 'usb', {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+    lateInterfaces(USB_INTERFACES, () => usbApis().classes);
+  };
+  placeUsbApis();
+
   // --- a device's motion and environment sensors ---------------------------------
   //
   // `sensors.ts`: the Generic Sensor API and its concrete sensors, read
@@ -80828,6 +80929,7 @@ export function installDom(
       placeNavigatorApis();
       placePeripheralApis(service);
       placeMachineApis(!shared && !service);
+      placeUsbApis(service);
       // a dedicated worker's alone of the workers' (Generic Sensor,
       // `[Exposed=(DedicatedWorker, Window)]`)
       if (service || shared) {

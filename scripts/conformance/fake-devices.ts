@@ -2,8 +2,8 @@
 // up: what `testharness.tsx` hands the page as `scripts.devices`, and the
 // modules by which WPT's tests say what it is.
 //
-// Chromium's tests of a battery, an idle user, contacts and a managed
-// configuration drive mocks of its own (`/resources/chromium/mock-*.js`),
+// Chromium's tests of a battery, an idle user, contacts, a managed
+// configuration and USB devices drive mocks of its own (`/resources/chromium/mock-*.js`),
 // which take the browser's process's place behind Mojo, and say that another
 // engine brings its own. These are they: the same objects, answered at the
 // same addresses for a page of one of those directories (`mockAt`), which
@@ -15,13 +15,17 @@ import type {
   HtmlDevices,
   HtmlIdleState,
   HtmlLocalFont,
+  HtmlUsbDevice,
+  HtmlUsbDeviceDescriptor,
+  HtmlUsbRequest,
 } from '../../src/html/index.js';
+import { FakeUsb } from '../../test/fake-usb.js';
 
 /** What a line of a mock's starts with. */
 export const FAKE = '\u0001FAKE';
 
 /** The tests whose mocks are here, by their directory. */
-const MOCKED = /^\/(?:battery-status|idle-detection|contacts|managed)\//;
+const MOCKED = /^\/(?:battery-status|idle-detection|contacts|managed|webusb)\//;
 
 const SAY = `const say = (o) => console.log(${JSON.stringify(FAKE)} + JSON.stringify(o));`;
 
@@ -72,6 +76,69 @@ const MOCKS: Record<string, string> = {
         }))).then((contacts) => say({ contacts }));
       }
     };`,
+  // WebUSB's test API (https://wicg.github.io/webusb/test/), whose devices
+  // are the runner's: a chooser and a closed connection are told to the page
+  // as it asks for the next
+  // the runner has one set of devices, so a frame only says it is loaded
+  'webusb-child-test.js': `if (self.window && parent !== self) {
+      // once its scripts listen, and before its frame's \`load\`
+      addEventListener('DOMContentLoaded', () => parent.postMessage({ type: 'ReadyForAttachment' }, '*'));
+    }`,
+  'webusb-test.js': `${SAY}
+    (() => {
+      let next = 0;
+      let listening = false;
+      const fakes = new Map();
+      const listen = async () => {
+        for (;;) {
+          const r = await fetch('/__testdriver__/usb-event', { method: 'POST', body: '{}' });
+          const event = await r.json();
+          if (event.closed !== undefined) {
+            fakes.get(event.closed)?.onclose?.();
+            continue;
+          }
+          const { choose, filters, exclusionFilters } = event;
+          const answer = (device) => say({ usb: 'chose', choose, id: device?.id ?? null });
+          const handler = navigator.usb.test.onrequestdevice;
+          if (!handler) { answer(null); continue; }
+          handler({ filters, exclusionFilters, respondWith: (value) =>
+            Promise.resolve(value).then(answer, () => answer(null)) });
+        }
+      };
+      navigator.usb.test = {
+        onrequestdevice: undefined,
+        async initialize() {
+          if (!listening) { listening = true; listen().catch(() => {}); }
+          await navigator.usb.getDevices();
+        },
+        attachToContext(context) {
+          if (context.constructor.name === 'Worker') return Promise.resolve();
+          return new Promise((resolve) => {
+            const ready = (event) => {
+              if (event.data?.type !== 'ReadyForAttachment') return;
+              removeEventListener('message', ready);
+              resolve();
+            };
+            addEventListener('message', ready);
+          });
+        },
+        addFakeDevice(init) {
+          const id = 'fake' + next++;
+          const fake = { id, onclose: null, disconnect() {
+            setTimeout(() => say({ usb: 'remove', id }), 0);
+          } };
+          fakes.set(id, fake);
+          setTimeout(() => say({ usb: 'add', id, init }), 0);
+          return fake;
+        },
+        reset() {
+          return new Promise((resolve) => setTimeout(() => {
+            say({ usb: 'reset' });
+            resolve();
+          }, 0));
+        },
+      };
+    })();`,
   // a page's \`navigator.managed\` hears its host from when it is made
   'mock-managed-config.js': `${SAY}
     self.ManagedConfigTest = class {
@@ -108,8 +175,90 @@ const FONTS: [platform: RegExp, name: string, full: string, family: string][] =
     [/Linux/, 'Ahem', 'Ahem', 'Ahem'],
   ];
 
+/** WPT's fake USB devices, and the chooser the page's test answers. */
+class RunnerUsb extends FakeUsb {
+  private readonly _ids = new Set<string>();
+  private readonly _events: object[] = [];
+  private _waiting: ((event: object) => void) | null = null;
+  private readonly _choosing = new Map<
+    number,
+    (device: HtmlUsbDevice | null) => void
+  >();
+  private _nextChoice = 1;
+  private readonly _devicesNow = (): Promise<HtmlUsbDevice[]> => this.devices();
+
+  constructor() {
+    super();
+    // every device is the page's, as Chromium's mocks have it
+    this.managed = true;
+    this.onClosed = (id) => this._push({ closed: id });
+  }
+
+  private _push(event: object): void {
+    if (this._waiting) {
+      this._waiting(event);
+      this._waiting = null;
+    } else this._events.push(event);
+  }
+
+  nextEvent(): Promise<object> {
+    const event = this._events.shift();
+    if (event) return Promise.resolve(event);
+    return new Promise((resolve) => (this._waiting = resolve));
+  }
+
+  override choose(
+    _devices: readonly HtmlUsbDevice[],
+    request: HtmlUsbRequest,
+  ): Promise<HtmlUsbDevice | null> {
+    const choose = this._nextChoice++;
+    this._push({
+      choose,
+      filters: request.filters,
+      exclusionFilters: request.exclusionFilters,
+    });
+    return new Promise((resolve) => this._choosing.set(choose, resolve));
+  }
+
+  async said(said: {
+    usb: 'add' | 'remove' | 'reset' | 'chose';
+    id?: string | null;
+    choose?: number;
+    init?: Record<string, unknown>;
+  }): Promise<void> {
+    switch (said.usb) {
+      case 'add': {
+        const init = said.init as unknown as HtmlUsbDeviceDescriptor & {
+          activeConfigurationValue: number;
+        };
+        this._ids.add(said.id!);
+        this.attach(said.id!, {
+          ...init,
+          configurationValue: init.activeConfigurationValue || null,
+        });
+        return;
+      }
+      case 'remove':
+        this._ids.delete(said.id!);
+        this.detach(said.id!);
+        return;
+      case 'reset':
+        for (const id of this._ids) this.detach(id);
+        this._ids.clear();
+        return;
+      case 'chose': {
+        const chosen = (await this._devicesNow()).find((d) => d.id === said.id);
+        this._choosing.get(said.choose!)?.(chosen ?? null);
+        this._choosing.delete(said.choose!);
+      }
+    }
+  }
+}
+
 /** The machine one test is shown on. */
 export class FakeDevices {
+  readonly usb = new RunnerUsb();
+
   private _battery: HtmlBatteryStatus | null = null;
   private _idle: 'here' | 'mocked' = 'here';
   private readonly _monitors = new Map<
@@ -133,6 +282,7 @@ export class FakeDevices {
   /** A line of a mock's, once it is known for one. */
   heard(text: string): void {
     const said = JSON.parse(text.slice(FAKE.length)) as {
+      usb?: 'add' | 'remove' | 'reset' | 'chose';
       battery?: HtmlBatteryStatus | null;
       idle?: 'mocked' | number;
       state?: HtmlIdleState;
@@ -144,7 +294,9 @@ export class FakeDevices {
           })[];
       managed?: Record<string, unknown> | null;
     };
-    if (said.battery !== undefined) {
+    if (said.usb !== undefined) {
+      void this.usb.said(said as Parameters<RunnerUsb['said']>[0]);
+    } else if (said.battery !== undefined) {
       this._battery = said.battery;
       if (said.battery) this._moved('battery');
     } else if (said.idle === 'mocked') this._idle = 'mocked';

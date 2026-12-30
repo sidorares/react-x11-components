@@ -55,7 +55,7 @@ import type {
 import type { Style } from 'react-x11/style';
 
 import { hx } from './hx.js';
-import { keptMount } from './widgets.js';
+import { cutMount, keptMount } from './widgets.js';
 import type { Element } from './dom.js';
 import type { EmbeddedRect, MediaEventKind, MediaRect } from './media.js';
 import { MediaControls } from './media-controls.js';
@@ -331,8 +331,11 @@ function renderVideo(
   // again in logical ones, a rect at 2x moved a device pixel off the box,
   // and the document's background showed in the row it left
   const { x: left, y: top, width, height } = rect;
-  const port = rect.clip ?? { x: left, y: top, width, height };
-  const opacity = rect.hidden ? 0 : rect.opacity;
+  // where boxes fixed or held can cut it, the mount cuts itself
+  // (`cutMount`), and goes where the document laid it out
+  const cuts = rect.cuts;
+  const port = cuts?.port ?? rect.clip ?? { x: left, y: top, width, height };
+  const opacity = (cuts ? cuts.hidden : rect.hidden) ? 0 : rect.opacity;
   const stream = 'stream' in rect.source ? rect.source.stream : null;
   const source =
     'stream' in rect.source
@@ -364,7 +367,7 @@ function renderVideo(
         top: port.y,
         width: port.width,
         height: port.height,
-        ...(rect.clip && { overflow: 'hidden' }),
+        ...((rect.clip || cuts) && { overflow: 'hidden' }),
         ...(rect.clipRadius && { borderRadius: rect.clipRadius }),
         ...(opacity !== undefined && { opacity }),
         pointerEvents: rect.controls && !rect.passedOver ? 'box-none' : 'none',
@@ -375,72 +378,85 @@ function renderVideo(
         onMouseLeave: () => view.current?.playback.rest(el),
       }),
     },
-    hx(
-      'box',
-      {
-        selectable: false,
-        style: {
-          position: 'absolute',
-          left: left - port.x,
-          top: top - port.y,
-          width,
-          height,
-          ...(rect.radius && {
-            borderRadius: rect.radius,
-            overflow: 'hidden',
-          }),
-        },
-      },
-      playerOf(stream, {
-        ...source,
-        ref,
-        autoPlay: rect.autoPlay,
-        loop: rect.loop,
-        muted: rect.muted,
-        // controlled once something said, and left to `autoPlay` until
-        ...(rect.paused !== undefined && { paused: rect.paused }),
-        ...(rect.volume !== undefined && { volume: rect.volume }),
-        ...(rect.playbackRate !== undefined && {
-          playbackRate: rect.playbackRate,
-        }),
-        style,
-        ...(rect.label && { 'aria-label': rect.label }),
-        onLoadedMetadata: (ev) => {
-          view.current?.mediaLoaded(el, ev.width, ev.height);
-          tell('metadata', `${ev.duration}`);
-        },
-        onTimeUpdate: ({ currentTime }: { currentTime: number }) =>
-          tell('time', `${currentTime}`),
-        onEnded: () => tell('ended'),
-        // a `MediaSource`'s stream: a failure is the host's to start again
-        onError: (err: Error | null) => {
-          if (rect.reports) tell('error', err?.message);
-          else view.current?.mediaFailed(el, rect.url);
-        },
-        ...(rect.controls && {
-          onClick: (ev: { currentTarget: VideoNode | null }) => {
-            const node = ev.currentTarget;
-            if (!node) return;
-            // at once, which plays an ended video from its start, and kept
-            // as what the player was last told: a script's `pause()` after
-            // a press that played it changes the prop again
-            const paused = !node.paused;
-            if (paused) node.pause();
-            else node.play();
-            view.current?.controlMedia(el, { paused });
+    cutMount(
+      rect,
+      port.width,
+      port.height,
+      // the player and its bar, which a header that cuts one cuts the other
+      React.createElement(
+        React.Fragment,
+        null,
+        hx(
+          'box',
+          {
+            key: 'frame',
+            selectable: false,
+            style: {
+              position: 'absolute',
+              left: left - port.x,
+              top: top - port.y,
+              width,
+              height,
+              ...(rect.radius && {
+                borderRadius: rect.radius,
+                overflow: 'hidden',
+              }),
+            },
           },
-        }),
-      }),
+          playerOf(stream, {
+            ...source,
+            ref,
+            autoPlay: rect.autoPlay,
+            loop: rect.loop,
+            muted: rect.muted,
+            // controlled once something said, and left to `autoPlay` until
+            ...(rect.paused !== undefined && { paused: rect.paused }),
+            ...(rect.volume !== undefined && { volume: rect.volume }),
+            ...(rect.playbackRate !== undefined && {
+              playbackRate: rect.playbackRate,
+            }),
+            style,
+            ...(rect.label && { 'aria-label': rect.label }),
+            onLoadedMetadata: (ev) => {
+              view.current?.mediaLoaded(el, ev.width, ev.height);
+              tell('metadata', `${ev.duration}`);
+            },
+            onTimeUpdate: ({ currentTime }: { currentTime: number }) =>
+              tell('time', `${currentTime}`),
+            onEnded: () => tell('ended'),
+            // a `MediaSource`'s stream: a failure is the host's to start
+            // again
+            onError: (err: Error | null) => {
+              if (rect.reports) tell('error', err?.message);
+              else view.current?.mediaFailed(el, rect.url);
+            },
+            ...(rect.controls && {
+              onClick: (ev: { currentTarget: VideoNode | null }) => {
+                const node = ev.currentTarget;
+                if (!node) return;
+                // at once, which plays an ended video from its start, and
+                // kept as what the player was last told: a script's
+                // `pause()` after a press that played it changes the prop
+                // again
+                const paused = !node.paused;
+                if (paused) node.pause();
+                else node.play();
+                view.current?.controlMedia(el, { paused });
+              },
+            }),
+          }),
+        ),
+        rect.controls
+          ? renderBar(rect, view, {
+              video: true,
+              left: left - port.x,
+              top: top - port.y,
+              width,
+              height,
+            })
+          : null,
+      ),
     ),
-    rect.controls
-      ? renderBar(rect, view, {
-          video: true,
-          left: left - port.x,
-          top: top - port.y,
-          width,
-          height,
-        })
-      : null,
   );
 }
 
@@ -478,8 +494,9 @@ function renderAudioBar(
   id: string,
   view: { readonly current: HtmlViewNode | null },
 ): ReactNode {
-  if (rect.hidden) return null;
-  const port = rect.clip ?? rect;
+  const cuts = rect.cuts;
+  if (cuts ? cuts.hidden : rect.hidden) return null;
+  const port = cuts?.port ?? rect.clip ?? rect;
   return hx(
     'box',
     {
@@ -491,19 +508,24 @@ function renderAudioBar(
         top: port.y,
         width: port.width,
         height: port.height,
-        ...(rect.clip && { overflow: 'hidden' }),
+        ...((rect.clip || cuts) && { overflow: 'hidden' }),
         ...(rect.clipRadius && { borderRadius: rect.clipRadius }),
         ...(rect.opacity !== undefined && { opacity: rect.opacity }),
         pointerEvents: rect.passedOver ? 'none' : 'box-none',
       },
     },
-    renderBar(rect, view, {
-      video: false,
-      left: rect.x - port.x,
-      top: rect.y - port.y,
-      width: rect.width,
-      height: rect.height,
-    }),
+    cutMount(
+      rect,
+      port.width,
+      port.height,
+      renderBar(rect, view, {
+        video: false,
+        left: rect.x - port.x,
+        top: rect.y - port.y,
+        width: rect.width,
+        height: rect.height,
+      }),
+    ),
   );
 }
 

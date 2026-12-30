@@ -346,3 +346,14 @@ test('the arrows and m work a media element’s controls from the keyboard', asy
   );
   assert.equal(all('audio')[0].props.muted, true);
 });
+
+test('a video’s bar is inside the boxes that cut its player under a header', async () => {
+  await mount(`<video src="a.mp4" controls ${VIDEO}></video>`);
+  type Held = { parent: unknown };
+  const [video] = all('video') as unknown as { parent: Held }[];
+  // the player is in its frame box, and the bar beside that box
+  assert.equal(
+    (need('Video controls') as unknown as Held).parent,
+    video.parent.parent,
+  );
+});

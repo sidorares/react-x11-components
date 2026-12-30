@@ -882,7 +882,8 @@ export class Popup implements HtmlPopup {
   readonly name: string;
   readonly features: HtmlPopupFeatures;
   readonly referrer: string | null;
-  readonly post: FramePost | null;
+  /** What it is sent there with, which moves with `url`. */
+  post: FramePost | null;
   /** What opened it, which its `about:blank` is the origin and the base of. */
   readonly creator: string;
   /** The host of the document that opened it, its one permitted sandboxed
@@ -1111,6 +1112,7 @@ export class Popup implements HtmlPopup {
         current().navigate(to, how, post, name, source);
       } else {
         this._url = to;
+        this.post = post ?? null;
         if (source) this._source = source;
         // to `about:blank`, which no host loads where the window shows it
         if (ABOUT_BLANK.test(to)) {

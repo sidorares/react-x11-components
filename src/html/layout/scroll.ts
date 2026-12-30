@@ -1875,6 +1875,72 @@ function barNeeded(
   return shows && !drops;
 }
 
+/** Which bars an `auto` box that shows `was` of them shows for what it
+ *  holds, 1 across and 2 down: the ones that overflow, on either axis, and
+ *  not one that is there only because the other is. One that shows goes
+ *  only where `drops` is true. */
+function autoBarsFor(box: Box, was: number, drops: boolean): number {
+  const state = scrollStateOf(box);
+  const gutter = GUTTERS.get(box) ?? NO_GUTTER;
+  const autoX = box.style.overflowX === 'auto';
+  const autoY = box.style.overflowY === 'auto';
+  // and none on a box of no size across from it, whose contents nobody
+  // sees: a bar would make it one (Blink's `ComputeScrollbarExistence`;
+  // WPT's scrollbar-empty-002)
+  let x =
+    autoX &&
+    state.clientHeight + gutter.top + gutter.bottom > 0 &&
+    barNeeded((was & 1) !== 0, state.width, state.clientWidth, drops);
+  let y =
+    autoY &&
+    state.clientWidth + gutter.left + gutter.right > 0 &&
+    barNeeded((was & 2) !== 0, state.height, state.clientHeight, drops);
+  if (
+    was === 3 &&
+    drops &&
+    state.width <= state.clientWidth + gutter.left + gutter.right + 0.5 &&
+    state.height <= state.clientHeight + gutter.top + gutter.bottom + 0.5
+  ) {
+    x = false;
+    y = false;
+  }
+  return (x ? 1 : 0) | (y ? 2 : 0);
+}
+
+/**
+ * The classic bars an `auto` box's content asks for as it stands, or null
+ * for a box a layout asks none of (`takeGutter`). What moves in it with no
+ * layout, by a transform taken in place, is compared by this: a bar that
+ * comes or goes takes or gives room, which only a layout does.
+ */
+export function autoBarsWanted(box: Box): number | null {
+  const style = box.style;
+  if (style.overflowX !== 'auto' && style.overflowY !== 'auto') return null;
+  if (style.scrollbarWidth === 'none' || box.kind === 'replaced') return null;
+  if (!isScroller(box)) return null;
+  return autoBarsFor(box, AUTO_BARS.get(scrollElementOf(box)!) ?? 0, true);
+}
+
+/** Whether two readings of a container's bars draw the same thumbs. */
+export function sameThumbs(
+  a: readonly ScrollBar[],
+  b: readonly ScrollBar[],
+): boolean {
+  return (
+    a.length === b.length &&
+    a.every((bar, i) => {
+      const to = b[i];
+      return (
+        bar.axis === to.axis &&
+        bar.thumbStart === to.thumbStart &&
+        bar.thumbLength === to.thumbLength &&
+        bar.crossStart === to.crossStart &&
+        bar.thickness === to.thickness
+      );
+    })
+  );
+}
+
 /**
  * Work out again which bars the boxes the last pass laid out show, and the
  * viewport, where their `overflow` is `auto`: the ones that overflow, on
@@ -1894,32 +1960,8 @@ export function settleBars(
   const decided = tree.classicBars?.decided;
   for (const box of seen) {
     if (decided && box.el === decided) continue;
-    const state = scrollStateOf(box);
-    const gutter = GUTTERS.get(box) ?? NO_GUTTER;
     const was = AUTO_BARS.get(scrollElementOf(box)!) ?? 0;
-    const autoX = box.style.overflowX === 'auto';
-    const autoY = box.style.overflowY === 'auto';
-    // and none on a box of no size across from it, whose contents nobody
-    // sees: a bar would make it one (Blink's `ComputeScrollbarExistence`;
-    // WPT's scrollbar-empty-002)
-    let x =
-      autoX &&
-      state.clientHeight + gutter.top + gutter.bottom > 0 &&
-      barNeeded((was & 1) !== 0, state.width, state.clientWidth, drops);
-    let y =
-      autoY &&
-      state.clientWidth + gutter.left + gutter.right > 0 &&
-      barNeeded((was & 2) !== 0, state.height, state.clientHeight, drops);
-    if (
-      was === 3 &&
-      drops &&
-      state.width <= state.clientWidth + gutter.left + gutter.right + 0.5 &&
-      state.height <= state.clientHeight + gutter.top + gutter.bottom + 0.5
-    ) {
-      x = false;
-      y = false;
-    }
-    const now = (x ? 1 : 0) | (y ? 2 : 0);
+    const now = autoBarsFor(box, was, drops);
     if (now === was) continue;
     AUTO_BARS.set(scrollElementOf(box)!, now);
     moved.push(box);
