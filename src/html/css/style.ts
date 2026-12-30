@@ -9639,6 +9639,20 @@ function imageSetOf(
     : image;
 }
 
+/** The URL an `image-set()` chooses at a display's `scale` and its
+ *  density; null where it is none, or chooses no URL. For what reads one
+ *  outside a style's computation, a `cursor`'s images. */
+export function imageSetUrl(
+  text: string,
+  scale: number,
+): { url: string; density: number } | null {
+  if (!IMAGE_SET.test(text)) return null;
+  const image = imageSetOf(text, { scale } as UnitContext);
+  if (image === undefined) return null;
+  const url = urlOf(image);
+  return url === null ? null : { url, density: densityOf(image) };
+}
+
 /** An `image-set()` option, `[ <image> | <string> ] [ <resolution> ||
  *  type(<string>) ]?`; null where it is none. */
 function imageSetOption(text: string, ctx: UnitContext): ImageSetOption | null {
