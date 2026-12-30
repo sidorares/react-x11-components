@@ -11943,6 +11943,9 @@ that came too late for its `font-display` leaves its text where it was, and
 one that failed gives way to the next best of its family, as CSS Fonts 4, 5.2
 has it, where the engines go to the next family. **A face that failed is told
 to `arrivals`** (`_fail`), or text that waited for it stays in the fallback.
+And **what tells two faces of a family apart is in the name they are
+registered under** (`nameKey`): two obliques of other angles had one name, and
+the engine set text in whichever came first.
 
 **A face is asked for an instance before it is registered.** ntk sets a
 variable face at the weight and the size a style asks for by cutting an

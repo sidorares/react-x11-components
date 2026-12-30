@@ -537,7 +537,7 @@ export class WebFonts implements FontFamilies {
           members.some((m) => m.rule.weight[0] < m.rule.weight[1]) &&
           new Set(members.map((m) => m.rule.weight.join('-'))).size > 1;
         const nameKey = (rule: FontFaceRule) =>
-          (sloped ? `${widthKey(rule)}/${slantKind(rule)}` : widthKey(rule)) +
+          (sloped ? `${widthKey(rule)}/${slantKey(rule)}` : widthKey(rule)) +
           (weighed ? `/${rule.weight.join('-')}` : '');
         const widths = new Map<string, string>();
         for (const m of members) widths.set(nameKey(m.rule), name);
@@ -2549,7 +2549,7 @@ function faceSignature(rule: FontFaceRule): string {
         ? `bytes(${serialOf(s.bytes)})`
         : s.url,
   );
-  return `${sources.join(' ')}@${rule.weight.join('-')}${slantKind(rule)}~${widthKey(rule)}#${range}`;
+  return `${sources.join(' ')}@${rule.weight.join('-')}${slantKey(rule)}~${widthKey(rule)}#${range}`;
 }
 
 /** What is asked of a font manager to find a `local()`: a match, and the
@@ -2836,7 +2836,7 @@ function orderedGroups(family: Family): Group[] {
 /** What CSS matches a face by: its widths, its slant and its weights. */
 function matchedAs(rule: FontFaceRule): string {
   return `${rule.stretch?.join('-') ?? 'auto'}|${rule.style}|${
-    rule.oblique ? 'oblique' : ''
+    rule.oblique ? slantKey(rule) : ''
   }|${rule.weight.join('-')}`;
 }
 
@@ -2922,6 +2922,14 @@ export function slantOf(style: ComputedStyle): Slant {
   return style.passiveInherited['font-synthesis-style'] === 'oblique-only'
     ? 'italic-only'
     : 'italic';
+}
+
+/** What tells a face's slant from another's: its kind, and the angles of an
+ *  oblique, since an engine tells two obliques under one name apart by the
+ *  order they came in. */
+function slantKey(rule: FontFaceRule): string {
+  const kind = slantKind(rule);
+  return kind === 'oblique' ? `oblique ${angleRange(rule).join('-')}` : kind;
 }
 
 /** What a face's rule declares it: upright, italic or oblique. */

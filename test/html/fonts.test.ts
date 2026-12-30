@@ -1913,3 +1913,55 @@ metric(
     assert.ok((await ink(40)) > 50, 'and is drawn once its period is over');
   },
 );
+
+metric(
+  'of two oblique faces the nearer angle sets the text, whichever came first',
+  async () => {
+    const files: Record<string, Uint8Array> = {
+      'near.ttf': new Uint8Array(
+        readFileSync('node_modules/katex/dist/fonts/KaTeX_Main-Regular.ttf'),
+      ),
+      'far.ttf': new Uint8Array(readFileSync(FONTS!.monospace)),
+    };
+    for (const first of ['near', 'far']) {
+      const held = new Map<string, () => void>();
+      const { node } = await render(
+        '<style>' +
+          `@font-face { font-family: O; src: url(near.ttf#${first}); font-style: oblique 20deg }` +
+          `@font-face { font-family: O; src: url(far.ttf#${first}); font-style: oblique 30deg 60deg }` +
+          `@font-face { font-family: N; src: url(near.ttf) }` +
+          'span { font: 20px O } #n { font-family: N }</style>' +
+          '<p><span id="a" style="font-style: oblique 20deg">milliwatts</span>' +
+          '<p><span id="b" style="font-style: oblique 40deg">milliwatts</span>' +
+          '<p><span id="n">milliwatts</span>',
+        400,
+        {
+          onResource: ({ kind, url }: { kind: string; url: string }) => {
+            if (kind !== 'font') return null;
+            const [name, hold] = url.split('#');
+            const answer = { kind: 'font', bytes: files[name] };
+            if (!hold) return answer;
+            return new Promise((resolve) => {
+              held.set(name, () => resolve(answer));
+            });
+          },
+        },
+      );
+      const width = (id: string) => {
+        const el = view(node);
+        return el.elementRect(findById(el.document, id)!)!.width;
+      };
+      await waitFor(() => assert.strictEqual(held.size, 2, 'both asked for'));
+      const second = first === 'near' ? 'far' : 'near';
+      for (const name of [first, second]) {
+        await act(() => held.get(`${name}.ttf`)!());
+        await act();
+      }
+      await waitFor(() =>
+        assert.strictEqual(width('a'), width('n'), `${first} first: 20deg`),
+      );
+      assert.notStrictEqual(width('b'), width('n'), `${first} first: 40deg`);
+      await cleanup();
+    }
+  },
+);
