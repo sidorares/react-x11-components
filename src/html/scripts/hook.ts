@@ -527,6 +527,7 @@ export function useScripts(
           text: answered.text,
           url: answered.url,
           headers: answered.headers,
+          type: answered.type,
         };
       }
       // a JSON or a text module is UTF-8, whatever the response names
@@ -538,6 +539,7 @@ export function useScripts(
           : decodeText(answered.bytes, charset ?? null),
         url: answered.url,
         headers: answered.headers,
+        type: answered.type,
       };
     },
     onTimeout: () => latest.current.onTimeout(),

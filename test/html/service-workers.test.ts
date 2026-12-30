@@ -3,7 +3,7 @@
 // `HtmlServiceWorkers` as a browser's tab holds them, and each worker a real
 // thread. A test takes the server away to see what a worker kept.
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -28,6 +28,7 @@ import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
 import { MemoryIndexedDB } from '../../src/html/scripts/idb-memory.js';
 import { defaultStorage } from '../../src/html/storage.js';
+import { FONTS } from './harness.js';
 
 const h = React.createElement;
 const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
@@ -146,6 +147,8 @@ async function show(
   extra: HtmlScripts = {},
   /** Whether more of it may come, so that its parse never ends. */
   partial = true,
+  /** What it is rendered on: a mock, which registers no font. */
+  on: Parameters<typeof renderX11>[1] = { backend: 'mock' },
 ): Promise<Shown> {
   const doc = await network.html(url);
   const logs: string[] = [];
@@ -168,7 +171,7 @@ async function show(
       } as HtmlScripts,
     });
   }
-  await renderX11(h(Page), { backend: 'mock', width: 400, height: 300 });
+  await renderX11(h(Page), { width: 400, height: 300, ...on });
   return {
     get handle() {
       return shownHandle;
@@ -310,6 +313,68 @@ test("a worker's answer takes the network's place, and one it leaves alone goes 
   assert.equal(await page.text('out'), 'the worker: cors  a client');
   assert.ok(!site.asked.includes('/made'), 'the network never heard');
 });
+
+(FONTS ? test : nodeTest.skip)(
+  "another origin's font and module script a worker answers with are the page's, though their headers no longer say so",
+  async (t) => {
+    // a worker's answer carries the headers a page may read, and
+    // `Access-Control-Allow-Origin` is none of them: the CORS check was the
+    // worker's fetch's, and made again here it refused every such font
+    const allow = { 'access-control-allow-origin': '*' };
+    const face = readFileSync(
+      new URL(
+        '../../node_modules/katex/dist/fonts/KaTeX_Main-Regular.ttf',
+        import.meta.url,
+      ),
+    );
+    const other = await serve(
+      {
+        '/f.ttf': ['font/ttf', face, allow],
+        '/m.js': [
+          'text/javascript',
+          "document.getElementById('out').textContent = 'module ran';",
+          allow,
+        ],
+        '/c.js': [
+          'text/javascript',
+          "document.getElementById('classic').textContent = 'classic ran';",
+          allow,
+        ],
+      },
+      t,
+    );
+    const site = await serve(
+      {
+        '/register': REGISTER,
+        '/page':
+          '<!doctype html><p id="out"></p><p id="classic"></p><p id="face"></p>' +
+          `<style>@font-face { font-family: F; src: url(${other.url('/f.ttf')}) }</style>` +
+          `<script>document.fonts.load('16px F').then(function (faces) {
+           document.getElementById('face').textContent = 'face ' + faces.map(function (f) { return f.status; });
+         }, function (e) { document.getElementById('face').textContent = 'face ' + e.name; });</script>` +
+          `<script crossorigin src="${other.url('/c.js')}"></script>` +
+          `<script type="module" src="${other.url('/m.js')}"></script>`,
+        '/sw.js': `self.addEventListener('fetch', function (e) {
+        if (new URL(e.request.url).origin !== self.location.origin) {
+          e.respondWith(fetch(e.request));
+        }
+      });`,
+      },
+      t,
+    );
+    const keeper = new HtmlServiceWorkers();
+    const network = new HtmlNetwork({ serviceWorkers: keeper });
+    await installed(site, keeper, network);
+    // parsed to its end, which a module waits for, and on a display that
+    // registers fonts
+    const page = await show(site.url('/page'), network, keeper, {}, false, {
+      fonts: FONTS!,
+    });
+    assert.equal(await page.text('classic'), 'classic ran');
+    assert.equal(await page.text('out'), 'module ran');
+    assert.equal(await page.text('face'), 'face loaded');
+  },
+);
 
 test("a navigation preload is the worker's at its head, its redirect opaque and followed by the navigation, and its fetch an entry of the worker's", async (t) => {
   // WPT's navigation-preload: a redirect was followed out of the worker's
@@ -1022,6 +1087,8 @@ test("a navigation's fetch event names no client, a reload's says so and asks th
             e.request.cache,
             'reload ' + e.request.isReloadNavigation,
             'keepalive ' + e.request.keepalive,
+            // a navigation's alone, which a worker tells one by
+            'upgrade ' + e.request.headers.get('upgrade-insecure-requests'),
           ].join(' '), { headers: { 'content-type': 'text/html' } }));
         };`,
     },
@@ -1033,9 +1100,9 @@ test("a navigation's fetch event names no client, a reload's says so and asks th
   const page = await show(site.url('/page'), network, keeper);
   assert.equal(
     await page.text('out'),
-    '/inner text/html no client default reload false keepalive false; ' +
-      '/inner text/html no client no-cache reload true keepalive false; ' +
-      '/made */* a client only-if-cached reload false keepalive true',
+    '/inner text/html no client default reload false keepalive false upgrade 1; ' +
+      '/inner text/html no client no-cache reload true keepalive false upgrade 1; ' +
+      '/made */* a client only-if-cached reload false keepalive true upgrade null',
     page.logs.join('\n'),
   );
 });

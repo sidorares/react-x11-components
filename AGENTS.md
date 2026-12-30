@@ -10265,6 +10265,19 @@ scroll at a document's load does not yet.
   dispatching; a context runs them as an entry ends, which is after the dispatch.
   So `_dispatching` stays on until the next entry, or `respondWith` from a
   microtask throws, and whether a `fetch` fell through is decided there.
+- **A navigation tells a worker what a browser's does**
+  (`navigationHeaders`): the document's `Accept`, and
+  `Upgrade-Insecure-Requests: 1`, which Chrome gives a worker on every
+  navigation and on no `fetch`. developer.chrome.com's sends a request with
+  both to the network and answers any other from its cache; without the
+  second, a visit within a minute of the last got its app shell, which has no
+  scripts, and stayed blank.
+- **What a worker answers with says its type, which its headers no longer
+  do** (`ScriptOrigin.type`). A CORS answer's headers are cut to what a page
+  may read, so a CORS check made again on them refused every font and every
+  script of another origin, and the YouTube player in a page whose fonts were
+  so lost asked for its video at a fractional height and was refused.
+  **Anything new that judges a worker's answer by CORS reads `type` first.**
 - **What a thread is told it hears as a task, and a thread keeps no process
   alive.** `PageWorkers`' `background` unrefs a service worker's thread: it has no
   page to answer for it, and held the process 30 seconds past its last client.

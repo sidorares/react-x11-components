@@ -20,6 +20,13 @@ interface CameFrom {
   url?: string;
   headers?: [string, string][];
   redirects?: string[];
+  type?: 'basic' | 'cors' | 'opaque';
+}
+
+/** Whether what came is a response already judged: a service worker's, its
+ *  headers cut to what a page may read. */
+function readable(came: CameFrom): boolean {
+  return came.type === 'basic' || came.type === 'cors';
 }
 
 /** A script's source as a host hands it over (`HtmlScripts.load`), with what
@@ -63,7 +70,7 @@ export function fontAllowed(
   /** As a stylesheet whose link says `crossorigin` is (HTML 4.6.7.17). */
   credentials: 'same-origin' | 'include' = 'same-origin',
 ): boolean {
-  if (!came.headers) return true;
+  if (readable(came) || !came.headers) return true;
   const way = wayOf(asked, came);
   if (cameOwn(way, origin)) return true;
   const named = redirectTainted(way, origin) ? 'null' : origin;
@@ -222,6 +229,7 @@ export function judgeScript(
     typeof loaded === 'string' ? { text: loaded } : loaded;
   const { text, headers } = came;
   if (blockedByType(headers, module, type)) return null;
+  if (readable(came)) return { text, muted: false };
   // what no network answered is the document's own, and what came by
   // another origin's address is no longer, wherever it landed
   const way = wayOf(asked, came);
