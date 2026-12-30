@@ -29,9 +29,10 @@
 // the slant, then the nearest weight in the direction the spec prefers, and
 // a face that fails to load is passed over for the next.
 //
-// **Until a face has loaded, its family is not in the list.** The text is set
-// in the next family the author named, and the list changes when the face
-// arrives — which is what tells every cache keyed by a family list, the text
+// **Until a face has loaded, its family is not in the list** of the text that
+// asks for it (`mapFor`), whichever other faces of the family are in. The text
+// is set in the next family the author named, and the list changes when the
+// face arrives — which is what tells every cache keyed by a family list, the text
 // layouts', the metrics', ntk's, that the text has to be set again. **For a
 // face's block period that text draws nothing** (`BLOCK_MS`,
 // `HIDDEN_FAMILY`): an icon font's ligatures are words, and `font-display:
@@ -134,9 +135,12 @@ declare const performance: { now(): number };
 /** What the cascade asks of the document's families (`Cascade`). */
 export interface FontFamilies {
   /** A computed `font-family` list, as the text engine should see it. */
-  /** With `hides` false, a list for text the document does not draw, which
-   *  no block period hides (`HIDDEN_FAMILY`). */
-  map(list: string, hides?: boolean): string;
+  map(list: string): string;
+  /** The list a style's text is set in, by the face its weight, slant and
+   *  width ask for: `map`'s, less each family whose face for it is on its
+   *  way. With `hides` false, for text the document does not draw, which no
+   *  block period hides (`HIDDEN_FAMILY`). */
+  mapFor?(style: ComputedStyle, hides?: boolean): string;
   /** A style was computed: its family, weight and slant are wanted. */
   note(style: ComputedStyle): void;
   /** A list `map` came to is wanted upright at the regular weight: what a
@@ -272,6 +276,25 @@ interface Registry {
   warned: boolean;
 }
 
+/** The families of the document's a list names, and whether every face of
+ *  theirs has settled, so that the list is the same whatever a style asks. */
+interface UsedFamilies {
+  families: Family[];
+  settled: boolean;
+}
+
+/** What a family has for what a style asks of it (`wantOf`): the ranges
+ *  whose face for it is not here, and the face its text is hidden for. */
+interface Selection {
+  name: string;
+  family: Family;
+  want: string;
+  waits: Set<Group>;
+  hides: Face | null;
+  /** The two, to tell one answer from another by. */
+  sign: string;
+}
+
 const REGISTRIES = new WeakMap<object, Registry>();
 
 function registryOf(app: object): Registry {
@@ -377,6 +400,15 @@ export class WebFonts implements FontFamilies {
    *  been told shown (`arrivals`), each with the timer that ends its block
    *  period. */
   private _hidden = new Map<string, unknown>();
+  /** What `mapFor` came to, by a list and what a style asks of its faces. */
+  private _memoFor = new Map<string, Map<string, string>>();
+  /** The document's families in a list, by the list as written. */
+  private _usedIn = new Map<string, UsedFamilies>();
+  /** What each of them has for what a style asks (`_select`). */
+  private _selected = new Map<string, Selection>();
+  /** The faces that failed since `arrivals` was asked, where text goes
+   *  over to another for it. */
+  private _failed: Face[] = [];
   /** The families whose block period is over: the document's from then on. */
   private _blockOver = new Set<string>();
   /** What the sheets declare, and what a page's scripts made. */
@@ -505,7 +537,7 @@ export class WebFonts implements FontFamilies {
           members.some((m) => m.rule.weight[0] < m.rule.weight[1]) &&
           new Set(members.map((m) => m.rule.weight.join('-'))).size > 1;
         const nameKey = (rule: FontFaceRule) =>
-          (sloped ? `${widthKey(rule)}/${slantKind(rule)}` : widthKey(rule)) +
+          (sloped ? `${widthKey(rule)}/${slantKey(rule)}` : widthKey(rule)) +
           (weighed ? `/${rule.weight.join('-')}` : '');
         const widths = new Map<string, string>();
         for (const m of members) widths.set(nameKey(m.rule), name);
@@ -573,10 +605,114 @@ export class WebFonts implements FontFamilies {
     return false;
   }
 
-  map(list: string, hides = true): string {
+  map(list: string): string {
     if (!this._families.size) return withoutQuotedGenerics(list);
-    const known = this._memo.get(list);
-    if (known !== undefined) return hides ? known : unhidden(known);
+    let mapped = this._memo.get(list);
+    if (mapped === undefined) {
+      mapped = this._mapList(list, null);
+      this._memo.set(list, mapped);
+    }
+    return mapped;
+  }
+
+  /**
+   * The list a style's text is set in. The face is matched among all a
+   * family declares, whichever of them are in, and while the one matched is
+   * on its way the family sets none of the text: it goes to the next family
+   * of the list, and is hidden for the face's block period (CSS Fonts 4,
+   * 4.9). A family's regular is no stand-in for its bold, in any engine. One
+   * that failed is no face of the family (5.2), and the next best is
+   * matched; one that came too late for its `font-display` leaves the text
+   * where it was.
+   */
+  mapFor(style: ComputedStyle, hides = true): string {
+    const list = style.familyWritten;
+    if (!list || !this._families.size) return style.fontFamily;
+    const used = this._used(list);
+    if (used.settled) return this.map(list);
+    const want = wantOf(style);
+    let known = this._memoFor.get(list);
+    if (!known) this._memoFor.set(list, (known = new Map()));
+    let mapped = known.get(want);
+    if (mapped === undefined) {
+      mapped = this._mapList(list, want);
+      known.set(want, mapped);
+    }
+    return hides ? mapped : unhidden(mapped);
+  }
+
+  /** The document's families a list names. */
+  private _used(list: string): UsedFamilies {
+    let used = this._usedIn.get(list);
+    if (!used) {
+      used = { families: [], settled: true };
+      for (const raw of list.split(',')) {
+        const family = this._families.get(raw.trim().toLowerCase());
+        if (!family) continue;
+        used.families.push(family);
+        used.settled &&= family.groups.every((g) =>
+          g.faces.every((f) => isReady(f) || f.state === 'failed'),
+        );
+      }
+      this._usedIn.set(list, used);
+    }
+    return used;
+  }
+
+  /** What a family has for a style's text (`Selection`). */
+  private _select(name: string, family: Family, want: string): Selection {
+    const key = `${name}\u0001${want}`;
+    let known = this._selected.get(key);
+    if (!known) {
+      known = this._selection(name, family, want);
+      this._selected.set(key, known);
+    }
+    return known;
+  }
+
+  private _selection(name: string, family: Family, want: string): Selection {
+    const all = family.groups.flatMap((g) => g.faces);
+    const best = matchWant(all.filter(present), want);
+    const waits = new Set<Group>();
+    let hides: Face | null = null;
+    if (best) {
+      const matched = matchedAs(best.rule);
+      for (const group of family.groups) {
+        const face = matchWant(
+          group.faces.filter(
+            (f) => present(f) && matchedAs(f.rule) === matched,
+          ),
+          want,
+        );
+        if (!face || isReady(face)) continue;
+        waits.add(group);
+        if (
+          !face.late &&
+          blockMs(face.rule) > 0 &&
+          (this._text === null || group.coverage > 0)
+        ) {
+          hides ??= face;
+        }
+      }
+      // the text is drawn in the next family once its own face has failed,
+      // whatever is asked for after it; and a range of the family that is in
+      // sets its characters, and cannot be told from one that is not here
+      if (
+        hides &&
+        (this._blockOver.has(blockKey(name, hides)) ||
+          matchWant(all, want)?.state === 'failed' ||
+          family.groups.some((g) => !waits.has(g) && g.faces.some(isReady)))
+      ) {
+        hides = null;
+      }
+    }
+    const sign = `${family.groups.map((g) => (waits.has(g) ? 1 : 0)).join('')}${
+      hides ? matchedAs(hides.rule) : ''
+    }`;
+    return { name, family, want, waits, hides, sign };
+  }
+
+  private _mapList(list: string, want: string | null): string {
     const out: string[] = [];
     const used: Family[] = [];
     // the system's families in it that stand for a face as it is, which is
@@ -596,12 +732,14 @@ export class WebFonts implements FontFamilies {
         continue;
       }
       used.push(family);
+      const selection = want === null ? null : this._select(key, family, want);
       // only where nothing ahead of it in the list could set the text
-      if (!out.length && this._hides(key, family)) {
+      if (!out.length && selection?.hides) {
         hidden = true;
-        this._block(key, family);
+        this._block(blockKey(key, selection.hides), selection.hides);
       }
       for (const group of orderedGroups(family)) {
+        if (selection?.waits.has(group)) continue;
         // the names its files are registered under, the width nearest the
         // normal one first, then the families its `local()`s came to
         const ready = group.faces.filter(isReady);
@@ -625,96 +763,106 @@ export class WebFonts implements FontFamilies {
     let mapped = out.length ? out.join(', ') : this._fallback;
     // A list with a family of the document's in it stands apart from the
     // generic `monospace` alone while that family loads, though both come to
-    // the same face: `note` finds the families a style wants by the list it
-    // came to, and the bare generic, the UA sheet's code as often as not, is
-    // no reason to load a face of the document's. `monospace, monospace` is
-    // that face, normalize.css's spelling of it. The size the generic alone
-    // is set at goes by the list as written (`genericMonospace`), so it does
-    // not change as the family arrives.
+    // the same face: `want` finds the families a drawing's text wants by the
+    // list it came to, and the bare generic, the UA sheet's code as often as
+    // not, is no reason to load a face of the document's. `monospace,
+    // monospace` is that face, normalize.css's spelling of it. The size the
+    // generic alone is set at goes by the list as written
+    // (`genericMonospace`), so it does not change as the family arrives.
     if (used.length && /^monospace$/i.test(mapped)) {
       mapped = 'monospace, monospace';
     }
-    if (hidden) mapped = `${mapped}, ${HIDDEN_FAMILY}`;
-    this._memo.set(list, mapped);
-    if (used.length) {
-      for (const name of hidden ? [mapped, unhidden(mapped)] : [mapped]) {
-        const sources = this._sources.get(name);
-        if (!sources) this._sources.set(name, [...used]);
-        else for (const f of used) if (!sources.includes(f)) sources.push(f);
-      }
+    if (used.length && want === null) {
+      const sources = this._sources.get(mapped);
+      if (!sources) this._sources.set(mapped, [...used]);
+      else for (const f of used) if (!sources.includes(f)) sources.push(f);
     }
-    return hides ? mapped : unhidden(mapped);
+    return hidden ? `${mapped}, ${HIDDEN_FAMILY}` : mapped;
   }
 
   /**
    * What the faces that came since this was last asked change, where any
    * did: a question to ask of each style that text is set in. Yes where a
    * face that came is the one CSS matches for it in its range (CSS Fonts 4,
-   * 5.2) — the first of its range, which is the list changing, or a nearer
-   * weight, slant or width under the same list. A family's bold coming
-   * changes no paragraph of its regular, and the Guardian's eleven faces
-   * come one after another.
+   * 5.2), or one that failed was. A family's bold coming changes no
+   * paragraph of its regular, and its regular none of its bold, and the
+   * Guardian's eleven faces come one after another.
    */
   arrivals(): ((style: ComputedStyle) => boolean) | null {
-    const arrived = this._arrived;
-    // and the families whose text is to be drawn now, whatever came of them
+    const arrived = [...this._arrived, ...this._failed];
+    // and the faces whose text is to be drawn now, whatever came of them
     const shown = new Set<string>();
-    for (const [name, timer] of this._hidden) {
-      const family = this._families.get(name);
-      if (family && this._hides(name, family)) continue;
+    for (const [key, timer] of this._hidden) {
+      const over = this._blockOver.has(key);
+      if (!over && this._waited(key)) continue;
       fontClock.disarm(timer);
-      this._hidden.delete(name);
-      shown.add(name);
+      this._hidden.delete(key);
+      if (over) shown.add(key);
     }
     if (!arrived.length && !shown.size) return null;
     this._arrived = [];
+    this._failed = [];
     const known = new Map<string, boolean>();
     return (style) => {
       const list = style.familyWritten;
       if (!list) return false;
-      if (
-        shown.size &&
-        list.split(',').some((n) => shown.has(n.trim().toLowerCase()))
-      ) {
-        return true;
-      }
-      const slant = slantOf(style);
-      const angle = slant === 'oblique' ? style.fontStyleAngle : null;
-      const key = `${style.fontWeight}|${slant}|${style.fontStretch}|${angle}|${list}`;
+      const want = wantOf(style);
+      const key = `${want}|${list}`;
       let answer = known.get(key);
       if (answer === undefined) {
-        answer = this._nearest(
-          list,
-          arrived,
-          style.fontWeight,
-          slant,
-          style.fontStretch,
-          angle,
-        );
+        answer = this._nearest(list, arrived, shown, want);
         known.set(key, answer);
       }
       return answer;
     };
   }
 
-  /** Whether one of `faces` is the one matched in its range, in a family
-   *  of `list`, at a weight, slant and width. */
+  /** Whether one of `faces`, which came or failed, is the one matched in
+   *  its range for what a style asks of a family of `list`, or the face
+   *  matched is one whose block period is over (`shown`). */
   private _nearest(
     list: string,
     faces: readonly Face[],
-    weight: number,
-    italic: Slant,
-    stretch: number,
-    angle: number | null,
+    shown: ReadonlySet<string>,
+    want: string,
   ): boolean {
     for (const raw of list.split(',')) {
-      const family = this._families.get(raw.trim().toLowerCase());
+      const name = raw.trim().toLowerCase();
+      const family = this._families.get(name);
       if (!family) continue;
+      const all = family.groups.flatMap((g) => g.faces);
+      if (shown.size) {
+        const best = matchWant(all.filter(present), want);
+        if (best && shown.has(blockKey(name, best))) return true;
+      }
       for (const face of faces) {
         if (face.family !== family) continue;
-        const ready = face.group.faces.filter(isReady);
-        if (bestFace(ready, weight, italic, stretch, angle) === face) {
-          return true;
+        const was = (f: Face): boolean => f === face || present(f);
+        const best = matchWant(all.filter(was), want)!;
+        const matched = matchedAs(best.rule);
+        const here = face.group.faces;
+        const pool = here.some((f) => was(f) && matchedAs(f.rule) === matched)
+          ? here.filter(was)
+          : // a range with no face as the family's best is: any that is in
+            here.filter((f) => f === face || isReady(f));
+        if (matchWant(pool, want) === face) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Whether the text hidden for a face (`blockKey`) still waits for it. */
+  private _waited(key: string): boolean {
+    for (const [name, family] of this._families) {
+      for (const group of family.groups) {
+        for (const face of group.faces) {
+          if (
+            (face.state === 'loading' ||
+              (face.state === 'idle' && group.coverage > 0)) &&
+            blockKey(name, face) === key
+          ) {
+            return true;
+          }
         }
       }
     }
@@ -747,12 +895,10 @@ export class WebFonts implements FontFamilies {
   private _wantAsked = false;
 
   note(style: ComputedStyle): void {
-    const families = this._sources.get(style.fontFamily);
-    if (!families) return;
-    const slant = slantOf(style);
-    // and the angle an oblique asks, which picks among oblique faces
-    const angle = slant === 'oblique' ? (style.fontStyleAngle ?? '') : '';
-    const want = `${style.fontWeight}|${slant}|${style.fontStretch}|${angle}`;
+    if (!style.familyWritten || !this._families.size) return;
+    const { families } = this._used(style.familyWritten);
+    if (!families.length) return;
+    const want = wantOf(style);
     for (const family of families) family.wants.add(want);
   }
 
@@ -1219,56 +1365,26 @@ export class WebFonts implements FontFamilies {
         }
       }
     }
-    // a family mapped hidden that has nothing to wait for after all — no
-    // character of the document is in its ranges — has its lists made again
-    for (const name of this._hidden.keys()) {
-      const family = this._families.get(name);
-      if (!family || !this._hides(name, family)) stale = true;
+    // a list made for a face that has failed since, or hidden for one no
+    // character of the document is in the range of, is made again
+    for (const { name, family, want, sign } of this._selected.values()) {
+      if (this._selection(name, family, want).sign !== sign) stale = true;
     }
     if (stale) this._forget();
     return stale;
   }
 
-  /**
-   * Whether the text of a family draws nothing: none of its faces sets text
-   * yet, and one that has a block period is on its way, or is about to be
-   * asked for — and the family's period is not over.
-   */
-  private _hides(name: string, family: Family): boolean {
-    if (this._blockOver.has(name)) return false;
-    let asked = false;
-    let loading = false;
-    let idle = false;
-    for (const group of family.groups) {
-      for (const face of group.faces) {
-        if (isReady(face)) return false;
-        const waits = blockMs(face.rule) > 0;
-        if (face.state !== 'idle') {
-          asked = true;
-          loading ||= face.state === 'loading' && waits;
-        } else if (waits && (this._text === null || group.coverage > 0)) {
-          idle = true;
-        }
-      }
-    }
-    return asked ? loading : idle;
-  }
-
-  /** Start a family's block period, the longest of its faces', where none
-   *  runs: from when its text is first set without it. */
-  private _block(name: string, family: Family): void {
-    if (this._hidden.has(name)) return;
-    let ms = 0;
-    for (const group of family.groups) {
-      for (const face of group.faces) ms = Math.max(ms, blockMs(face.rule));
-    }
+  /** Start a face's block period, where it does not run already: from when
+   *  text is first set without it. */
+  private _block(key: string, face: Face): void {
+    if (this._hidden.has(key)) return;
     const over = (): void => {
       if (this._destroyed) return;
-      this._blockOver.add(name);
+      this._blockOver.add(key);
       this._forget();
       this._changed();
     };
-    this._hidden.set(name, fontClock.arm(over, ms));
+    this._hidden.set(key, fontClock.arm(over, blockMs(face.rule)));
   }
 
   /**
@@ -1559,6 +1675,9 @@ export class WebFonts implements FontFamilies {
   private _forget(): void {
     this.generation += 1;
     this._memo.clear();
+    this._memoFor.clear();
+    this._usedIn.clear();
+    this._selected.clear();
     this._sources.clear();
     this._settings.clear();
     this._active = null;
@@ -1694,6 +1813,13 @@ export class WebFonts implements FontFamilies {
     if (!face.late) this._arrived.push(face);
   }
 
+  /** A face came to nothing: text that waited for it goes to the best of
+   *  the others. */
+  private _fail(face: Face): void {
+    face.state = 'failed';
+    this._failed.push(face);
+  }
+
   /** Load a face, trying its sources in order: registered before this
    *  returned, waiting on the host, or failed with nothing left to try. */
   private _load(face: Face): 'ready' | 'loading' | 'failed' {
@@ -1823,7 +1949,7 @@ export class WebFonts implements FontFamilies {
     sync = false;
     if (outcome === 'none') {
       finish(false);
-      face.state = 'failed';
+      this._fail(face);
       scripted?.done(false);
       return 'failed';
     }
@@ -1937,7 +2063,7 @@ export class WebFonts implements FontFamilies {
   private _settled(face: Face, ok: boolean): void {
     if (this._destroyed) return;
     if (ok && this._app) this._arrive(face, registryOf(this._app));
-    else face.state = 'failed';
+    else this._fail(face);
     if (!ok) face.family.asked.clear();
     if (face.script !== undefined) this._scripted.get(face.script)?.done(ok);
     else this._ruleTold(face)?.done(ok);
@@ -2423,7 +2549,7 @@ function faceSignature(rule: FontFaceRule): string {
         ? `bytes(${serialOf(s.bytes)})`
         : s.url,
   );
-  return `${sources.join(' ')}@${rule.weight.join('-')}${slantKind(rule)}~${widthKey(rule)}#${range}`;
+  return `${sources.join(' ')}@${rule.weight.join('-')}${slantKey(rule)}~${widthKey(rule)}#${range}`;
 }
 
 /** What is asked of a font manager to find a `local()`: a match, and the
@@ -2710,7 +2836,7 @@ function orderedGroups(family: Family): Group[] {
 /** What CSS matches a face by: its widths, its slant and its weights. */
 function matchedAs(rule: FontFaceRule): string {
   return `${rule.stretch?.join('-') ?? 'auto'}|${rule.style}|${
-    rule.oblique ? 'oblique' : ''
+    rule.oblique ? slantKey(rule) : ''
   }|${rule.weight.join('-')}`;
 }
 
@@ -2750,6 +2876,37 @@ export function bestFace<T extends { rule: FontFaceRule }>(
 
 const NORMAL: [number, number] = [100, 100];
 
+/** What a style asks of a family's faces: its weight, slant and width, and
+ *  the angle of an oblique, which picks among oblique faces. */
+function wantOf(style: ComputedStyle): string {
+  const slant = slantOf(style);
+  const angle = slant === 'oblique' ? (style.fontStyleAngle ?? '') : '';
+  return `${style.fontWeight}|${slant}|${style.fontStretch}|${angle}`;
+}
+
+/** The face of `faces` that is matched for it. */
+function matchWant(faces: Face[], want: string): Face | null {
+  const [weight, slant, stretch, angle] = want.split('|');
+  return bestFace(
+    faces,
+    Number(weight),
+    slant as Slant,
+    Number(stretch),
+    angle ? Number(angle) : null,
+  );
+}
+
+/** Whether a face is one of its family's to match: not one that failed. */
+function present(face: Face): boolean {
+  return face.state !== 'failed';
+}
+
+/** What a face's block period is kept by, whatever its sheets do to the
+ *  face after. */
+function blockKey(name: string, face: Face): string {
+  return `${name}\u0001${matchedAs(face.rule)}`;
+}
+
 /**
  * How text is slanted, as matching a face goes by it: `font-style`, and for
  * an italic whether `font-synthesis-style: oblique-only` keeps it off an
@@ -2765,6 +2922,14 @@ export function slantOf(style: ComputedStyle): Slant {
   return style.passiveInherited['font-synthesis-style'] === 'oblique-only'
     ? 'italic-only'
     : 'italic';
+}
+
+/** What tells a face's slant from another's: its kind, and the angles of an
+ *  oblique, since an engine tells two obliques under one name apart by the
+ *  order they came in. */
+function slantKey(rule: FontFaceRule): string {
+  const kind = slantKind(rule);
+  return kind === 'oblique' ? `oblique ${angleRange(rule).join('-')}` : kind;
 }
 
 /** What a face's rule declares it: upright, italic or oblique. */
@@ -2786,9 +2951,10 @@ function slantKind(rule: FontFaceRule): 'normal' | 'italic' | 'oblique' {
  * before the italic ones.
  *
  * An oblique of 11deg or more tries the faces whose angles hold it, then
- * the steeper ones, the least steep first, then the shallower down to
- * 0deg; one of less than 11deg the shallower first, then the steeper;
- * either then the obliques the other way, and last the italic faces. A
+ * the steeper ones, the least steep first, then the shallower; one of
+ * less than 11deg the shallower first, then the steeper. Only positive
+ * angles are among those, so either goes next to 0deg, which is an upright
+ * face's, and the obliques the other way, and last to the italic faces. A
  * negative angle is the same with the angles negated. An italic tries the
  * italic faces, then the obliques as an oblique of 14deg would, which every
  * engine sets an italic at where it has none, its italics left out; an
@@ -2827,14 +2993,15 @@ function angleRange(rule: FontFaceRule): [number, number] {
 /** An oblique face's tier and distance for an angle asked (`slantDistance`):
  *  0 for the angles holding it, 1 and 2 for those on its side of 0deg,
  *  steeper and shallower in the order its steepness puts them, and 3 for
- *  the other side, nearest 0deg first. The italic faces are 4. */
+ *  0deg and the other side, nearest 0deg first. The italic faces are 4. */
 function obliqueDistance(
   [lo, hi]: [number, number],
   asked: number,
 ): [number, number] {
   if (asked < 0) return obliqueDistance([-hi, -lo], -asked);
   if (lo <= asked && asked <= hi) return [0, 0];
-  if (hi < 0) return [3, -hi];
+  // only positive angles are tried before those of 0deg and below
+  if (hi <= 0) return [3, -hi];
   const steeper = lo > asked;
   const by = steeper ? lo - asked : asked - hi;
   return [asked >= 11 === steeper ? 1 : 2, by];

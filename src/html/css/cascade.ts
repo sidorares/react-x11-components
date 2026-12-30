@@ -7137,7 +7137,7 @@ export class Cascade {
     // never asked for
     this._shapeFamilies = families
       ? (list: string) => {
-          const mapped = families.map(list, false);
+          const mapped = families.map(list);
           families.want?.(mapped);
           return mapped;
         }
@@ -10845,8 +10845,8 @@ export class Cascade {
       initial: this.initial,
       fallbackFamily: () => this.initial.fontFamily,
       families: families
-        ? (list) => families.map(list, false)
-        : (list) => this._families?.map(list, false) ?? list,
+        ? (list) => families.map(list)
+        : (list) => this._families?.map(list) ?? list,
     });
     // a canvas with no style to go by takes `math` as `medium`, as every
     // engine does, where the context's 10px is only what its relative units
@@ -10856,6 +10856,8 @@ export class Cascade {
         keywordFontSize('medium', above.fontSize, this.initial.fontSize) ??
         style.fontSize;
     }
+    const faces = families ?? this._families;
+    if (faces?.mapFor) style.fontFamily = faces.mapFor(style, false);
     style.lineHeight = 'normal';
     style.lineHeightIsLength = false;
     return style;
@@ -13668,6 +13670,10 @@ export class Cascade {
     // which faces of the document's own families this family, weight and
     // slant ask for — known only now, with all three computed
     this._families?.note(style);
+    // and which list its text is set in while they come
+    if (this._families?.mapFor) {
+      style.fontFamily = this._families.mapFor(style);
+    }
     if (svgSteps.length && target !== 'marker') noteSvgSteps(style, svgSteps);
     return style;
   }
@@ -14282,6 +14288,9 @@ export class Cascade {
     // style passes through the fonts of every rule on the way: read from
     // it, the `10ex` in `div { font-family: foo; width: 10ex }` was `foo`'s
     // under an inline `font-family: Ahem` that came after it.
+    if (this._families?.mapFor) {
+      style.fontFamily = this._families.mapFor(style);
+    }
     const face: FaceSource = rolling?.face ?? {
       fontFamily: style.fontFamily,
       fontSize: style.fontSize,

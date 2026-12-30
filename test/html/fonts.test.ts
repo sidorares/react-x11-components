@@ -13,7 +13,8 @@ import {
   runFor,
 } from '../../src/html/layout/inline.js';
 import { fontAxes } from '../../src/html/layout/axes.js';
-import { fontClock } from '../../src/html/fonts.js';
+import { bestFace, fontClock } from '../../src/html/fonts.js';
+import type { FontFaceRule } from '../../src/html/css/parse.js';
 import { holdClock } from '../held-clock.js';
 import { parseStylesheet } from '../../src/html/css/parse.js';
 import type { FontsLike } from '../../src/html/layout/inline.js';
@@ -1797,3 +1798,199 @@ metric(
     }
   },
 );
+
+metric(
+  'text waits for its own face in the next family, and not in another face of its family',
+  async (t) => {
+    // which file each face is, told apart by the widths they give a word
+    const regular = new Uint8Array(
+      readFileSync('node_modules/katex/dist/fonts/KaTeX_Main-Regular.ttf'),
+    );
+    const bold = new Uint8Array(readFileSync(FONTS!.monospace));
+    for (const [display, late, came, own] of [
+      ['swap', 0, bold, 'bold'],
+      ['block', 0, bold, 'bold'],
+      // one that fails is no face of the family, and the next best sets it
+      ['swap', 0, null, 'regular'],
+      // and one that comes after its swap period leaves the text where it is
+      ['fallback', 4000, bold, 'next'],
+    ] as const) {
+      const clock = holdClock(t, fontClock);
+      let answer!: (bytes: Uint8Array | null) => void;
+      const word = 'milliwatts';
+      const { node } = await render(
+        '<style>' +
+          `@font-face { font-family: F; src: url(r.ttf); font-weight: 400; font-display: ${display} }` +
+          `@font-face { font-family: F; src: url(b.ttf); font-weight: 700; font-display: ${display} }` +
+          '@font-face { font-family: B; src: url(all.ttf) }' +
+          'span { font: 20px F, sans-serif } .b { font-weight: 700 }</style>' +
+          `<p><span id="r">${word}</span></p>` +
+          `<p><span id="b" class="b">${word}</span></p>` +
+          `<p><span id="own" class="b" style="font-family: B">${word}</span></p>` +
+          `<p><span id="next" class="b" style="font-family: sans-serif">${word}</span></p>`,
+        400,
+        {
+          onResource: ({ kind, url }: { kind: string; url: string }) => {
+            if (kind !== 'font') return null;
+            if (url !== 'b.ttf') {
+              return { kind: 'font', bytes: url === 'r.ttf' ? regular : bold };
+            }
+            return new Promise((resolve) => {
+              answer = (bytes) =>
+                resolve(bytes ? { kind: 'font', bytes } : null);
+            });
+          },
+        },
+      );
+      const widths = () => {
+        const el = view(node);
+        const w = (id: string) =>
+          el.elementRect(findById(el.document, id)!)!.width;
+        return {
+          regular: w('r'),
+          text: w('b'),
+          bold: w('own'),
+          next: w('next'),
+        };
+      };
+      await act();
+      await act();
+      const held = widths();
+      const what = `${display}, ${late}ms, then the ${own}`;
+      assert.notStrictEqual(held.regular, held.next, `${what}: told apart`);
+      assert.notStrictEqual(held.bold, held.next, `${what}: told apart`);
+      assert.strictEqual(held.text, held.next, `${what}: held`);
+      clock.pass(late);
+      answer(came);
+      await waitFor(() => {
+        const now = widths();
+        assert.strictEqual(now.text, now[own], what);
+      });
+      assert.strictEqual(widths().regular, held.regular, `${what}: regular`);
+      await cleanup();
+    }
+  },
+);
+
+metric(
+  "a face's block period hides the text that waits for it, and none of its family's other text",
+  async (t) => {
+    const file = new Uint8Array(readFileSync(FONTS!.monospace));
+    const clock = holdClock(t, fontClock);
+    const { result } = await render(
+      '<style>@font-face { font-family: F; src: url(r.ttf); font-weight: 400 }' +
+        '@font-face { font-family: F; src: url(b.ttf); font-weight: 700 }' +
+        'body { margin: 0; background: white; color: black }' +
+        'div { font: 20px F; height: 40px }</style>' +
+        '<div>regular</div><div style="font-weight: 700">bold</div>',
+      400,
+      {
+        onResource: ({ kind, url }: { kind: string; url: string }) =>
+          kind !== 'font'
+            ? null
+            : url === 'r.ttf'
+              ? { kind: 'font', bytes: file }
+              : new Promise(() => {}),
+      },
+    );
+    const ink = async (y: number) => {
+      const data = await pixelsIn(result.ctx, {
+        x: 0,
+        y,
+        width: 400,
+        height: 40,
+      });
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] < 128) count += 1;
+      return count;
+    };
+    await act();
+    await act();
+    assert.ok((await ink(0)) > 50, 'the regular is drawn');
+    assert.strictEqual(await ink(40), 0, 'the bold is hidden');
+    clock.pass(3000);
+    await clock.frame();
+    await act();
+    assert.ok((await ink(40)) > 50, 'and is drawn once its period is over');
+  },
+);
+
+metric(
+  'of two oblique faces the nearer angle sets the text, whichever came first',
+  async () => {
+    const files: Record<string, Uint8Array> = {
+      'near.ttf': new Uint8Array(
+        readFileSync('node_modules/katex/dist/fonts/KaTeX_Main-Regular.ttf'),
+      ),
+      'far.ttf': new Uint8Array(readFileSync(FONTS!.monospace)),
+    };
+    for (const first of ['near', 'far']) {
+      const held = new Map<string, () => void>();
+      const { node } = await render(
+        '<style>' +
+          `@font-face { font-family: O; src: url(near.ttf#${first}); font-style: oblique 20deg }` +
+          `@font-face { font-family: O; src: url(far.ttf#${first}); font-style: oblique 30deg 60deg }` +
+          `@font-face { font-family: N; src: url(near.ttf) }` +
+          'span { font: 20px O } #n { font-family: N }</style>' +
+          '<p><span id="a" style="font-style: oblique 20deg">milliwatts</span>' +
+          '<p><span id="b" style="font-style: oblique 40deg">milliwatts</span>' +
+          '<p><span id="n">milliwatts</span>',
+        400,
+        {
+          onResource: ({ kind, url }: { kind: string; url: string }) => {
+            if (kind !== 'font') return null;
+            const [name, hold] = url.split('#');
+            const answer = { kind: 'font', bytes: files[name] };
+            if (!hold) return answer;
+            return new Promise((resolve) => {
+              held.set(name, () => resolve(answer));
+            });
+          },
+        },
+      );
+      const width = (id: string) => {
+        const el = view(node);
+        return el.elementRect(findById(el.document, id)!)!.width;
+      };
+      await waitFor(() => assert.strictEqual(held.size, 2, 'both asked for'));
+      const second = first === 'near' ? 'far' : 'near';
+      for (const name of [first, second]) {
+        await act(() => held.get(`${name}.ttf`)!());
+        await act();
+      }
+      await waitFor(() =>
+        assert.strictEqual(width('a'), width('n'), `${first} first: 20deg`),
+      );
+      assert.notStrictEqual(width('b'), width('n'), `${first} first: 40deg`);
+      await cleanup();
+    }
+  },
+);
+
+test('an oblique goes to a steeper face before one of no angle its way', () => {
+  const face = (style: string) => ({
+    rule: {
+      weight: [400, 400],
+      stretch: null,
+      style: 'italic',
+      oblique: true,
+      written: { style },
+    } as unknown as FontFaceRule,
+  });
+  for (const [angle, near, far] of [
+    [10, 'oblique 40deg 50deg', 'oblique 0deg'],
+    [-10, 'oblique -50deg -40deg', 'oblique 0deg 10deg'],
+    [10, 'oblique 5deg', 'oblique 15deg 20deg'],
+    [20, 'oblique 10deg', 'oblique 0deg'],
+    [20, 'oblique 0deg', 'oblique -20deg'],
+  ] as const) {
+    const [a, b] = [face(near), face(far)];
+    for (const faces of [
+      [a, b],
+      [b, a],
+    ]) {
+      const best = bestFace(faces, 400, 'oblique', 100, angle);
+      assert.strictEqual(best, a, `${angle}deg: ${near} over ${far}`);
+    }
+  }
+});

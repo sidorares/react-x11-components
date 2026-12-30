@@ -950,6 +950,8 @@ such a source is one that did not load.
 
 Until a face has loaded its family is left out of the list, and the text is
 set in the next family the author named.
+That goes for the face the text asks for: bold text waits for its family's
+bold in the next family, as in every browser, whether or not the regular is in.
 For the face's block period that text takes its room and draws nothing, as in
 a browser: three seconds for `block` and `auto` (a rule with no
 `font-display`), a tenth of a second for `fallback` and `optional`, none

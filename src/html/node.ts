@@ -3629,8 +3629,7 @@ export class HtmlViewNode extends Node {
     const take = (style: ComputedStyle): void => {
       if (seen.has(style)) return;
       seen.add(style);
-      if (style.familyWritten)
-        style.fontFamily = fonts.map(style.familyWritten);
+      style.fontFamily = fonts.mapFor(style);
     };
     const readers = new Set<Element>();
     const parents = new Map<Element, ComputedStyle | undefined>();

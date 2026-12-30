@@ -11918,7 +11918,7 @@ font-face-reject). **Anything new that loads a face goes through `_load`, or
 tells both**.
 
 **Text waiting on a face draws nothing for the face's block period**
-(`WebFonts._hides`, `BLOCK_MS`, `HIDDEN_FAMILY`, CSS Fonts 4, 4.9.1): three
+(`WebFonts._selection`, `BLOCK_MS`, `HIDDEN_FAMILY`, CSS Fonts 4, 4.9.1): three
 seconds for `block` and `auto`, a tenth for `fallback` and `optional`, none
 for `swap`. An icon font's ligatures are words, and without it a page's
 `font-display: block` still flashed `chevron_right` and `light_mode` as they
@@ -11926,12 +11926,32 @@ loaded. The list is mapped with a name nobody has at its end, which
 `runFor` reads as hidden text: it takes its room in the next family, and the
 caches keyed by a list set it again when the name goes. Four things are
 load-bearing. **Only where nothing earlier in the list could set the text**,
-or a page's `Helvetica, MyFont` goes blank on a Mac. **A period is per family
-and ends by timer** (`fontClock.arm`), so a host that never answers hides
-nothing for good. **Canvases and drawings are handed the list without the
-name** (`map(list, false)`), since they draw no run of the document's. And
+or a page's `Helvetica, MyFont` goes blank on a Mac. **A period is per face
+and ends by timer** (`fontClock.arm`, `blockKey`), so a host that never
+answers hides nothing for good. **Canvases and drawings are handed the list
+without the name** (`mapFor(style, false)`, `map`), since they draw no run of
+the document's. And
 **`reinked` passes over a run that is still hidden** in a block that owes
 setting again, or every restyle of it is a build.
+
+**A style's list is mapped for the face the style asks for**
+(`WebFonts.mapFor`, `_select`). The face is matched among all a family
+declares that have not failed, and while it is on its way the family sets
+none of that text, in all three engines: bold text goes to the next family
+of the list, or is hidden, and not to the family's regular. Set in the
+regular, as it was, the text's width moved before its face was in, and a page
+that waits for a font by its width was told too soon (WPT's
+at-font-face-font-matching). So one written list comes to several, by weight,
+slant and width, and **anything new that sets text from a style reads its
+`fontFamily`, never `map` of what was written**, which is the list with every
+face that is in, for what has no style to go by (a drawing's rule). A face
+that came too late for its `font-display` leaves its text where it was, and
+one that failed gives way to the next best of its family, as CSS Fonts 4, 5.2
+has it, where the engines go to the next family. **A face that failed is told
+to `arrivals`** (`_fail`), or text that waited for it stays in the fallback.
+And **what tells two faces of a family apart is in the name they are
+registered under** (`nameKey`): two obliques of other angles had one name, and
+the engine set text in whichever came first.
 
 **A face is asked for an instance before it is registered.** ntk sets a
 variable face at the weight and the size a style asks for by cutting an
