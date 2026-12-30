@@ -2575,6 +2575,8 @@ export class HtmlViewNode extends Node {
     made?: ReadonlySet<Box>;
     /** What the build took boxes out of, whose children paint indexes. */
     parents?: readonly Box[];
+    /** The tree the build made `tree` of, which the last layout was of. */
+    from?: BoxTree;
   } | null = null;
   /** The boxes whose sizes, and those of what holds them, a build of
    *  subtrees left to be forgotten by a layout of the whole document, which
@@ -9618,6 +9620,7 @@ export class HtmlViewNode extends Node {
                 },
                 owed.made,
                 owed.parents,
+                owed.from,
               )
             : null;
         if (result) {
@@ -24674,8 +24677,10 @@ export class HtmlViewNode extends Node {
         const style = before.styles.get(at)?.style;
         const box = beforeBoxes.get(at);
         if (!style || !box || !outOfFlow(style)) continue;
+        const inks: Rect[] = [];
+        this._inksOf(box, inks);
         drew.set(box, {
-          ink: this._inkOf(box),
+          inks,
           bounds: {
             x: box.boundsX,
             y: box.boundsY,
@@ -24727,10 +24732,9 @@ export class HtmlViewNode extends Node {
       }
       const inks: Rect[] = [];
       for (const { was, now, drew: kept } of shown) {
-        const old = kept ? kept.ink : was && this._inkOf(was);
-        if (old) inks.push(old);
-        const ink = now && this._inkOf(now);
-        if (ink) inks.push(ink);
+        if (kept) inks.push(...kept.inks);
+        else if (was) this._inksOf(was, inks);
+        if (now) this._inksOf(now, inks);
       }
       this._repaintInk(inks, reason);
       return;
@@ -25919,6 +25923,7 @@ export class HtmlViewNode extends Node {
     if (apart) {
       this._apartOwed = {
         tree: built.tree,
+        from: tree,
         roots: apart,
         made: new Set(apart),
         parents: built.parents,
@@ -26573,10 +26578,19 @@ export class HtmlViewNode extends Node {
       if (this._staleness !== Stale.Nothing) return false;
       // where each box was, what it reached and in what style
       const was = new ComparedBoxes();
+      // and which are drawn at the viewport, and hold one that is: a build
+      // takes what it replaces out of the tree, and nothing above it says
+      // so after
+      const fixed = FIXED_BOXES.get(before);
+      const pinned = fixed ? new Set<Box>(fixed) : null;
       const stack: Box[] = [before.root];
       while (stack.length) {
         const box = stack.pop()!;
         was.add(box);
+        // what holds it was added before it
+        if (pinned && box.parent && !box.topLayer && pinned.has(box.parent)) {
+          pinned.add(box);
+        }
         if (was.size > COMPARED_BUILD_MOST) return false;
         for (let i = box.children.length - 1; i >= 0; i -= 1) {
           stack.push(box.children[i]);
@@ -26587,6 +26601,8 @@ export class HtmlViewNode extends Node {
         was,
         width: this._laidOutWidth,
         size: [this._documentWidth, this._documentHeight],
+        pinned,
+        held: fixed ? fixedHeld(fixed) : null,
       };
     } else if (this._compared.before !== before && !across) {
       return false;
@@ -26640,13 +26656,21 @@ export class HtmlViewNode extends Node {
       return;
     }
     const inks: Rect[] = [];
+    // where the viewport is, for what is fixed to it, before the build or
+    // after: the new tree may have no such box left
+    const fixed = FIXED_BOXES.get(after);
+    const viewport = fixed || compared.pinned ? this._viewport() : null;
+    const shift = viewport && {
+      x: viewport.x - this.abs.x,
+      y: viewport.y - this.abs.y,
+    };
     // what a box drew and draws, where it is drawn: its bounds through the
     // matrices around it, which are what they were, since no box around one
     // claimed here changed
     const drawnFrom = (
-      box: Box,
       at: ComparedBox | Box,
       parent: Box | null,
+      atViewport: boolean,
     ): Rect | null => {
       if (at.boundsY === Infinity) return null;
       if (!(at.boundsWidth > 0 && at.boundsHeight > 0)) return null;
@@ -26669,9 +26693,28 @@ export class HtmlViewNode extends Node {
         width: ink.width + 2 * pad,
         height: ink.height + 2 * pad,
       };
-      const shift = this._fixedShift();
-      if (!shift || !drawnAtViewport(box)) return padded;
+      if (!shift || !atViewport) return padded;
       return { ...padded, x: padded.x + shift.x, y: padded.y + shift.y };
+    };
+    /** The box as it was, by its `row`, where it was drawn. */
+    const drew = (box: Box, row: number): Rect | null => {
+      const old = was.at(row);
+      return drawnFrom(old, old.parent, !!compared.pinned?.has(box));
+    };
+    /** The boxes fixed to the viewport that a claimed box held and holds,
+     *  which its own ink does not take in once the pane has scrolled
+     *  (`_heldFixed`): what it holds is not walked into. */
+    const claimHeld = (box: Box): void => {
+      if (!shift || (!shift.x && !shift.y)) return;
+      for (const held of compared.held?.get(box) ?? NO_BOXES) {
+        const row = was.rowOf(held);
+        const ink = row >= 0 && drew(held, row);
+        if (ink) inks.push(ink);
+      }
+      for (const held of (fixed && fixedHeld(fixed).get(box)) ?? NO_BOXES) {
+        const ink = drawnFrom(held, held.parent, true);
+        if (ink) inks.push(ink);
+      }
     };
     // the boxes claimed, and what held what went, whose scroll containers'
     // bars a change in them may show or take away (`_claimBarsAround`)
@@ -26694,12 +26737,12 @@ export class HtmlViewNode extends Node {
       }
       const row = was.rowOf(at);
       if (row >= 0) {
-        const old = was.at(row);
-        const ink = drawnFrom(at, old, old.parent);
+        const ink = drew(at, row);
         if (ink) inks.push(ink);
       }
-      const ink = drawnFrom(at, at, at.parent);
+      const ink = drawnFrom(at, at.parent, drawnAtViewport(at));
       if (ink) inks.push(ink);
+      claimHeld(at);
       claimed.push(at);
       return inks.length <= COMPARED_INKS_MOST;
     };
@@ -26728,9 +26771,9 @@ export class HtmlViewNode extends Node {
       const parent = was.parents[row];
       if (!parent || parent.compareVisit !== pass + 1) continue;
       if (parent.compareStamp !== was.stamp) continue;
-      const old = was.at(row);
-      const ink = drawnFrom(box, old, old.parent);
+      const ink = drew(box, row);
       if (ink) inks.push(ink);
+      claimHeld(box);
       claimed.push(parent);
       if (inks.length > COMPARED_INKS_MOST) {
         whole();
@@ -37803,6 +37846,12 @@ interface PendingCompare {
   was: ComparedBoxes;
   width: number;
   size: [number, number];
+  /** The boxes of `before` that were drawn at the viewport, noted while
+   *  they are still in it; null where none was. */
+  pinned: ReadonlySet<Box> | null;
+  /** And each box of it around a fixed one, with those it held
+   *  (`fixedHeld`). */
+  held: ReadonlyMap<Box, readonly Box[]> | null;
 }
 
 /** The compares made, which tells one's rows from another's on a box. */
@@ -39877,10 +39926,11 @@ interface OutOfFlowChange {
   drew?: KeptInk;
 }
 
-/** What a box drew before a layout that may move it: its ink as a repaint
- *  takes it (`_inkOf`), and its bounds. */
+/** What a box drew before a layout that may move it: its ink, and that of
+ *  the boxes fixed to the viewport in it, as a repaint takes them
+ *  (`_inksOf`), and its bounds. */
 interface KeptInk {
-  ink: Rect | null;
+  inks: Rect[];
   bounds: Rect;
 }
 

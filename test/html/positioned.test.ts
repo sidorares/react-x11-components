@@ -15,7 +15,9 @@ import {
   appendChild,
   createHtmlElement as createElement,
   createText,
+  removeNode,
 } from '../../src/html/index.js';
+import type { HtmlChange } from '../../src/html/dom.js';
 import { setModal } from '../../src/html/dom.js';
 import { parseColor } from '../../src/html/css/values.js';
 import { CLAMPED } from '../../src/html/layout/boxes.js';
@@ -63,6 +65,7 @@ import {
   windingAt,
 } from './harness.js';
 import type { LaidBox, PaintOp } from './harness.js';
+import type { HtmlViewNode } from '../../src/html/node.js';
 
 afterEach(cleanup);
 
@@ -3912,7 +3915,63 @@ async function paned(source: string) {
     await act();
   };
   const styled = (id: string, style: string) => restyled({ [id]: style });
-  return { el, rect, scrolled, styled, restyled, result };
+  /** Tell the document what was changed in it. */
+  const told = async (changes: HtmlChange[]) => {
+    await act(() => handle!.refresh(changes));
+    await act();
+  };
+  return { el, rect, scrolled, styled, restyled, told, result };
+}
+
+/** The pane's pixels, as the window has them. */
+async function paneShot(
+  result: Awaited<ReturnType<typeof render>>['result'],
+): Promise<Uint8ClampedArray> {
+  await act();
+  return new Promise((ok, fail) =>
+    (
+      result.ctx as unknown as {
+        getImageData(
+          x: number,
+          y: number,
+          w: number,
+          h: number,
+          cb: (e: unknown, d: { data: Uint8ClampedArray }) => void,
+        ): void;
+      }
+    ).getImageData(0, 0, 400, 200, (e, d) => (e ? fail(e) : ok(d.data))),
+  );
+}
+
+/** `paneShot` once the document is built again and painted whole. */
+async function paneRebuilt(
+  result: Awaited<ReturnType<typeof render>>['result'],
+  el: HtmlViewNode,
+): Promise<Uint8ClampedArray> {
+  (el as unknown as { _invalidate(stale: number): void })._invalidate(2);
+  return paneShot(result);
+}
+
+/** Set the first text in an element, and the record of it. */
+function written(el: HtmlViewNode, id: string, text: string): HtmlChange {
+  const node = findById(el.document, id)!.children[0] as unknown as {
+    data: string;
+  };
+  node.data = text;
+  return {
+    type: 'characterData',
+    target: node as unknown as Extract<
+      HtmlChange,
+      { type: 'characterData' }
+    >['target'],
+  };
+}
+
+/** Set an element's `style` attribute, and the record of it. */
+function styledSo(el: HtmlViewNode, id: string, style: string): HtmlChange {
+  const target = findById(el.document, id)!;
+  target.attribs.style = style;
+  return { type: 'attributes', target, attributeName: 'style' };
 }
 
 /** A page tall enough to scroll by 100 past a wrapper `#c` at its top, with
@@ -4038,6 +4097,134 @@ metric(
           message: `${css}, ${JSON.stringify(styles)}: at (${x}, ${y})`,
         });
       }
+      cleanup();
+    }
+  },
+);
+
+metric(
+  'a change that builds the boxes again once the page has scrolled repaints the box fixed to the viewport where it was drawn',
+  async () => {
+    // the build takes what it replaces out of the tree, and nothing above
+    // it says it was fixed; and what is claimed is not walked into, so the
+    // fixed box in it was left as the last paint had it
+    const glyphs = '<div id="f">WWWWWWWW</div>';
+    const beside = `<div id="c">t${glyphs}</div>`;
+    const above = `<div id="c">${glyphs}<div id="s" style="height:10px"></div></div>`;
+    // a box out of the flow, claimed whole where it is built again alone
+    // (`_rebuildFrame`), and what is fixed in it, drawn low in the viewport
+    const wrapper =
+      '#c{position:absolute;top:100px;left:300px;width:60px;height:20px}';
+    const smaller = (el: HtmlViewNode) => styledSo(el, 'c', 'font-size:6px');
+    const text = (el: HtmlViewNode) => written(el, 'f', 'x');
+    const both = (el: HtmlViewNode) => [
+      text(el),
+      styledSo(el, 's', 'height:20px'),
+    ];
+    const removed = (el: HtmlViewNode, id = 'f'): HtmlChange => {
+      const gone = findById(el.document, id)!;
+      const target = gone.parent!;
+      removeNode(gone);
+      return {
+        type: 'childList',
+        target,
+        addedNodes: [],
+        removedNodes: [gone],
+      };
+    };
+    const cases: [
+      string,
+      string,
+      string,
+      (el: HtmlViewNode) => HtmlChange | HtmlChange[],
+    ][] = [
+      ['its text, laid out alone', '', glyphs, text],
+      ['its text, beside lines', '', beside, text],
+      ['its text and a box beside it', '', above, both],
+      [
+        'its text and a box beside it, in a stacking context',
+        '#c{position:relative;z-index:1}',
+        above,
+        both,
+      ],
+      ['taken out', '', beside, (el) => removed(el)],
+      [
+        'its wrapper, taken out',
+        '#o{height:50px}',
+        `<div id="o">${beside}</div>`,
+        (el) => removed(el, 'c'),
+      ],
+      [
+        'in a box out of the flow, restyled',
+        wrapper + '#f{top:150px}',
+        `<div id="c">abc${glyphs}</div>`,
+        smaller,
+      ],
+      [
+        'a ::before in a box out of the flow, restyled',
+        wrapper +
+          '#c::before{content:"WWWWWWWW";position:fixed;top:150px;left:0;' +
+          'white-space:nowrap}',
+        '<div id="c">abc</div>',
+        smaller,
+      ],
+    ];
+    for (const [name, css, body, change] of cases) {
+      const { el, scrolled, told, result } = await paned(
+        BEHIND(
+          '#f{width:60px;white-space:nowrap;background:none;color:#000}' + css,
+          body,
+        ),
+      );
+      await scrolled(100);
+      await expectPixel(result.ctx, 110, 90, '#00cc00', {
+        message: `${name}: the page scrolled`,
+      });
+      const before = await paneShot(result);
+      await told([change(el)].flat());
+      const drawn = await paneShot(result);
+      const want = await paneRebuilt(result, el);
+      assert.ok(bytesApart(before, want) > 0, `${name}: the change shows`);
+      assert.strictEqual(bytesApart(drawn, want), 0, name);
+      cleanup();
+    }
+  },
+);
+
+metric(
+  'a layout of a box out of the flow alone leaves the boxes fixed to the viewport and the sticky ones it holds where they were for the next scroll',
+  async () => {
+    // the build made a new tree, which kept none of the last layout's, so
+    // the scroll's blit dragged a fixed box and left a sticky one behind
+    const cases: [string, string, string, string][] = [
+      ['a fixed box', '', '<div id="f">WWWWWWWW</div>', 'f'],
+      [
+        'a sticky one',
+        '#s{position:sticky;top:0;height:30px;background:#00c}',
+        '<div id="s"></div><div id="d" style="position:absolute;top:150px;' +
+          'left:200px;width:60px;height:20px">WW</div>',
+        'd',
+      ],
+    ];
+    for (const [name, css, body, id] of cases) {
+      const { el, scrolled, told, result } = await paned(
+        BEHIND(
+          '#f{width:60px;white-space:nowrap;background:none;color:#000}' + css,
+          body,
+        ),
+      );
+      await scrolled(100);
+      await expectPixel(result.ctx, 110, 90, '#00cc00', {
+        message: `${name}: the page scrolled`,
+      });
+      await told([written(el, id, 'x')]);
+      await scrolled(130);
+      await expectPixel(result.ctx, 110, 60, '#00cc00', {
+        message: `${name}: scrolled on`,
+      });
+      const drawn = await paneShot(result);
+      const want = await paneRebuilt(result, el);
+      assert.strictEqual(bytesApart(drawn, want), 0, name);
       cleanup();
     }
   },
