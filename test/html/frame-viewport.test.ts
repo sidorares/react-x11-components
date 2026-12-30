@@ -34,6 +34,32 @@ test("a frame's viewport is its CSS size, whatever its zoom or a transform draws
   assert.equal(await page.until('sizes'), '80 40 80 true 60 30');
 });
 
+test("a frame's viewport reads in whole pixels where its box is a fraction of one", async () => {
+  // CSSOM View's `long`: YouTube sends its frame's `innerHeight` on as an
+  // integer, and its API refused the player's request for `485.5`
+  const page = await scriptedPage(
+    ['', '<script>1</script>']
+      .map(
+        (script, i) =>
+          `<iframe id="f${i}" srcdoc="<p>z</p>${script}" style="border:0;` +
+          'width:80.75px;height:40.25px"></iframe>',
+      )
+      .join('') +
+      '<script>onload = function () {' +
+      '  console.log("sizes " + ["f0", "f1"].map(function (id) {' +
+      '    var w = document.getElementById(id).contentWindow;' +
+      '    var root = w.document.documentElement;' +
+      '    return [w.innerWidth, w.innerHeight, w.outerWidth, w.outerHeight,' +
+      '      root.clientWidth, root.clientHeight].join(" ");' +
+      '  }).join(", "));' +
+      '};</script>',
+  );
+  assert.equal(
+    await page.until('sizes'),
+    '81 40 81 40 81 40, 81 40 81 40 81 40',
+  );
+});
+
 test("a frame's devicePixelRatio is its window's by the frame's zoom, and a change of it is a resize", async () => {
   // CSS Viewport 1, 5.4; css-viewport/zoom/zoom-iframe-dynamic and
   // srcset/select-an-image-source-zoom. A transform changes neither

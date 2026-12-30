@@ -118,6 +118,19 @@ const DESTINATIONS: Record<ResourceKind, string> = {
   script: 'script',
 };
 
+/** A navigation's headers: what the document asks for, and that it would
+ *  rather be sent securely (Upgrade Insecure Requests, 3.2.1), where the
+ *  request says neither. */
+function navigationHeaders(headers: [string, string][]): [string, string][] {
+  const said = new Set(headers.map(([name]) => name.toLowerCase()));
+  const more: [string, string][] = [];
+  if (!said.has('accept')) more.push(['accept', ACCEPT.document]);
+  if (!said.has('upgrade-insecure-requests')) {
+    more.push(['upgrade-insecure-requests', '1']);
+  }
+  return [...more, ...headers];
+}
+
 /** What a response's type comes to for a canvas an image of it is drawn on
  *  (HTML's "CORS-same-origin"): another origin's that no CORS let through
  *  taints it, and anything the worker made, or had of its own origin, does
@@ -627,9 +640,10 @@ export class ServiceClient {
 
   /** A subresource `<Html>` asked for, as it takes one back: undefined where
    *  the network is to answer, and null for nothing there. `cors` is the
-   *  mode its element asks by CORS in, where it does. An image says what
-   *  type of response the worker gave, which is what a canvas it is drawn on
-   *  is tainted by, wherever it says it came from (`ImageOrigin`). */
+   *  mode its element asks by CORS in, where it does. What it answers says
+   *  what type of response the worker gave (`ScriptOrigin`): a canvas an
+   *  image is drawn on is tainted by it, and a font's or a script's CORS
+   *  is judged by it. */
   async resource(
     url: string,
     kind: ResourceKind,
@@ -692,6 +706,11 @@ export class ServiceClient {
     }
     // an opaque response has no status to read, and is drawn as it is
     const opaque = response.type === 'opaque';
+    // and is no answer to a CORS request (Fetch 4.4, "HTTP fetch")
+    if (opaque && mode) {
+      void response.chunks?.[Symbol.asyncIterator]().return?.();
+      return null;
+    }
     if (!opaque && (response.status < 200 || response.status > 299)) {
       void response.chunks?.[Symbol.asyncIterator]().return?.();
       return null;
@@ -711,7 +730,12 @@ export class ServiceClient {
       },
       kind,
     );
-    return result?.kind === 'image' || result?.kind === 'stylesheet'
+    // what it is, which its headers no longer say: a CORS answer's are cut
+    // to what a page may read, and `Access-Control-Allow-Origin` is not one
+    return result?.kind === 'image' ||
+      result?.kind === 'stylesheet' ||
+      result?.kind === 'font' ||
+      result?.kind === 'script'
       ? { ...result, type: tainting(response.type) }
       : result;
   }
@@ -2222,9 +2246,11 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       {
         ...asked,
         redirect: 'manual',
-        headers: request.headers.some(([k]) => k.toLowerCase() === 'accept')
-          ? request.headers
-          : [['accept', ACCEPT.document], ...request.headers],
+        // what a browser's navigation says of itself, and a worker tells one
+        // by: developer.chrome.com's sends a request with this `Accept` and
+        // `Upgrade-Insecure-Requests` to the network, and answers any other
+        // for a page from its cache, with a shell that has no scripts
+        headers: navigationHeaders(request.headers),
         // no client's: a navigation's is the one it makes, which is its
         // `resultingClientId` (WPT's fetch-event)
         clientId: '',
@@ -2540,9 +2566,6 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
           method: request.method,
           headers: [
             ...request.headers,
-            // a navigation's says it would rather be sent securely (Upgrade
-            // Insecure Requests, 3.2.1)
-            ['upgrade-insecure-requests', '1'],
             ['service-worker-navigation-preload', registration.preload.header],
           ],
           body: request.body,

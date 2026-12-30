@@ -291,6 +291,11 @@ export interface ScriptOrigin {
   /** The addresses it was asked for at before `url`, where redirects took
    *  it on: a way through another origin is asked for in nobody's name. */
   redirects?: string[];
+  /** A response's type where something made one, a service worker's answer:
+   *  its `headers` are then only the ones a page may read, and CORS was held
+   *  where it was asked for, so `'basic'` and `'cors'` are the page's to
+   *  read whatever the headers say. */
+  type?: 'basic' | 'cors' | 'opaque';
 }
 
 /**
@@ -304,9 +309,7 @@ export interface ScriptOrigin {
  * `'basic'` or `'cors'` taints none. Absent, an image is held to the address
  * it was asked for.
  */
-export interface ImageOrigin extends ScriptOrigin {
-  type?: 'basic' | 'cors' | 'opaque';
-}
+export type ImageOrigin = ScriptOrigin;
 
 /** What a page may know of the response an image was drawn from: the URL it
  *  came from in the end, and its type where that is known (`ImageOrigin`),

@@ -15845,7 +15845,9 @@ export function installDom(
       const s = scrollStateOf(this);
       if (s) return Math.round(s[4]);
       if (this._viewport()) {
-        return this._ownViewport().width - barRoom(this.ownerDocument)[0];
+        return Math.round(
+          this._ownViewport().width - barRoom(this.ownerDocument)[0],
+        );
       }
       return Math.round(clientBoxOf(this)?.[0] ?? 0);
     }
@@ -15853,7 +15855,9 @@ export function installDom(
       const s = scrollStateOf(this);
       if (s) return Math.round(s[5]);
       if (this._viewport()) {
-        return this._ownViewport().height - barRoom(this.ownerDocument)[1];
+        return Math.round(
+          this._ownViewport().height - barRoom(this.ownerDocument)[1],
+        );
       }
       return Math.round(clientBoxOf(this)?.[1] ?? 0);
     }
@@ -23157,10 +23161,11 @@ export function installDom(
       document: () => current,
       closed: () => !frame.isConnected,
       length: () => childFramesOf(current).length,
-      innerWidth: () => size()[0],
-      innerHeight: () => size()[1],
-      outerWidth: () => size()[0],
-      outerHeight: () => size()[1],
+      // whole pixels, as the IDL's `long` has them
+      innerWidth: () => Math.round(size()[0]),
+      innerHeight: () => Math.round(size()[1]),
+      outerWidth: () => Math.round(size()[0]),
+      outerHeight: () => Math.round(size()[1]),
       scrollX: () => pageScrollX(frameViewport(current)),
       scrollY: () => pageScrollY(frameViewport(current)),
       pageXOffset: () => pageScrollX(frameViewport(current)),
@@ -75730,10 +75735,17 @@ export function installDom(
       configurable: true,
     });
   }
-  getter('innerWidth', () => windowSize?.[0] ?? viewport().width);
-  getter('innerHeight', () => windowSize?.[1] ?? viewport().height);
-  getter('outerWidth', () => windowSize?.[0] ?? viewport().width);
-  getter('outerHeight', () => windowSize?.[1] ?? viewport().height);
+  // whole pixels (CSSOM View's `long`), where a frame's box is often a
+  // fraction: YouTube sends its `innerHeight` on as an integer, and its API
+  // refused the player's request for `485.5`
+  const windowSide = (side: 0 | 1): number =>
+    Math.round(
+      windowSize?.[side] ?? (side ? viewport().height : viewport().width),
+    );
+  getter('innerWidth', () => windowSide(0));
+  getter('innerHeight', () => windowSide(1));
+  getter('outerWidth', () => windowSide(0));
+  getter('outerHeight', () => windowSide(1));
   getter('scrollX', () => pageScrollX(viewport(true)));
   getter('scrollY', () => pageScrollY(viewport(true)));
   getter('pageXOffset', () => pageScrollX(viewport(true)));
