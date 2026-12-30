@@ -16005,6 +16005,14 @@ refused such a box, so a wrapper with a fixed box in it was drawn with no
 blend. A fixed box a clip around the group's context would cut is still
 painted once the clip ends, out of the group.
 
+A claim after a build asks as much (`_claimCompared`, `_rebuildFrame`), and
+cannot ask the old box: the build takes it out of the tree, so which boxes
+were at the viewport, and which held a fixed one, are noted before it. And a
+layout of boxes out of the flow alone lays out a new tree object, which has
+nothing the last layout kept by its tree: **anything new a layout keeps by its
+tree is handed on by `carryLayout`**, or the pane's next scroll drags a fixed
+box with the text and leaves a sticky one behind.
+
 **A widget in a sticky box the viewport keeps goes with the box the same
 way** (`HELD_AT_VIEWPORT`, `ControlRect.held`). The pane's scroll holds such
 a box while the text goes, and lays nothing out, so a widget at the box's

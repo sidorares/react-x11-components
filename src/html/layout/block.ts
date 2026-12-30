@@ -2690,6 +2690,9 @@ export function layoutApart(
   made?: ReadonlySet<Box>,
   /** The boxes that build took boxes out of. */
   parents?: readonly Box[],
+  /** The tree that build made `tree` of, whose layout this one goes on
+   *  from (`carryLayout`). */
+  from?: BoxTree,
 ): LayoutResult | null {
   if (
     tree.anchors ||
@@ -2830,6 +2833,7 @@ export function layoutApart(
     if ((beforeRight.get(box) ?? -Infinity) > across) return null;
     if (reachAcross(box) > across) return null;
   }
+  if (from && from !== tree) carryLayout(from, tree, ctx.positioned);
   const read = ctx.readViewportHeight === true || was.readsViewportHeight;
   return {
     width: was.width,
@@ -2837,6 +2841,39 @@ export function layoutApart(
     readsViewportHeight: read,
     partial: false,
   };
+}
+
+/**
+ * Hand on what a layout keeps by its tree, from the tree `from` to `tree`,
+ * which a build of subtrees made of it and whose new boxes alone were laid
+ * out (`layoutApart`): where the canvas is painted to, the sticky boxes the
+ * viewport keeps and the boxes fixed to it, `placed` among them. A new tree
+ * had none of it, so a box fixed to the viewport was claimed as though the
+ * pane had not scrolled, the pane's next scroll dragged it along with the
+ * text, and a sticky header stayed where it was.
+ */
+function carryLayout(
+  from: BoxTree,
+  tree: BoxTree,
+  placed: readonly { box: Box }[],
+): void {
+  // what the build took out has no way up to the root
+  const stays = (box: Box): boolean => {
+    let at = box;
+    while (at.parent?.children.includes(at)) at = at.parent;
+    return at === tree.root;
+  };
+  const flow = DOCUMENT_FLOW.get(from);
+  if (flow) DOCUMENT_FLOW.set(tree, flow);
+  const sticky = VIEWPORT_STICKY.get(from)?.filter(stays);
+  if (sticky?.length) VIEWPORT_STICKY.set(tree, sticky);
+  // a new list, as each layout makes (`fixedHeld`)
+  const fixed = FIXED_BOXES.get(from)?.filter(stays) ?? [];
+  for (const { box } of placed) {
+    if (box.style.position !== 'fixed' || !fixedToViewport(box)) continue;
+    if (!fixed.includes(box)) fixed.push(box);
+  }
+  if (fixed.length) FIXED_BOXES.set(tree, fixed);
 }
 
 /**
