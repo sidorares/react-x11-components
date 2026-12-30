@@ -14981,13 +14981,17 @@ browser gives every box with a 3D transform a layer anyway. One a scroll
 or a view drives goes over the same way (`scrollLiftOf`): the document
 restyles it, and the layer takes the matrix of that restyle; it stays out
 of `_liftedTargets`, so its frames are the clock's. A part out of the
-plane is cut to the pane, and to the side of a sticky header painted
-over it (`_cutTiltedPart`): the header is as wide as the pane and meets
-its scrollbar, which a part keeps clear of, so the presenter turns the
-header down and with it every earlier part the header overlaps. Cut to
-below the header, chrome.dev's teaser cards stay on a layer while they
-pass under the site header. The cut leaves a few device pixels, so the
-padded extents the presenter tests do not meet. A live
+plane is cut to the pane, and to the side of an opaque band a later box
+lays across where it shows, a sticky header's (`_cutTiltedPart`): the header
+is as wide as the pane and meets its scrollbar, which a part keeps clear of,
+so the presenter turns the header down and with it every earlier part the
+header overlaps. Cut to below the header, chrome.dev's teaser cards stay on a
+layer while they pass under the site header. The cut leaves a few device
+pixels, so the padded extents the presenter tests do not meet. **What a cut
+leaves out has to be what the cover hides**, and a cover is asked for where
+the part shows, not over its clip: cut to the largest rectangle beside any
+box's ink, 219's sidebar lost all of itself above a header that did not touch
+it. A live
 ancestor refuses a lift, but one whose animation a scroll drives does
 not: the stack of those cards stays live for as long as a scroll can
 still turn them. Three
@@ -15013,8 +15017,10 @@ painted after such a part and within its reach would keep it in the
 document, so it is made a part of its own with no animation (`overLiftOf`)
 and its layer stands over the other's, as Chrome gives an overlapping box
 a layer: 219's preamble hangs over a corner of the sidebar
-(`coverersAfter`, the walk `paintedAfter` shares). All of what is over it
-or none, no more than `MAX_OVER_PARTS`, none larger than what shows the
+(`coverersAfter`, the walk `paintedAfter` shares). And what is painted over
+those is made a part too, since left in the bitmap it takes the cover off its
+layer and the part with it. All of what is over it or
+none, no more than `MAX_OVER_PARTS`, none larger than what shows the
 document, which would be a raster as large, and never for a part in the plane,
 which the document draws as cheaply as what is over it — the badge over a
 fading card stays the document's — but for one a scroll drives (below). And a part's `version`, which a
