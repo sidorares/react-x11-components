@@ -58,6 +58,7 @@ import {
   render,
   renderScrolled,
   snapshot,
+  solidPng,
   treeOf,
   view,
   withForeignObjects,
@@ -183,6 +184,48 @@ metric(
     assert.ok(treeOf(el) === tree, 'the boxes were built again');
     assert.ok(computed > 0 && computed < 5, `${computed} styles worked out`);
     assert.ok(damage.length > 0 && !damage.includes(el), 'all of it repainted');
+    const drawn = await snapshot(result, el);
+    assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
+  },
+);
+
+metric(
+  'a class that swaps a background image repaints the box in place, and asks for an image no box had',
+  async () => {
+    // a tick box drawn with an image, an icon that turns: each swap built
+    // the boxes around it again
+    const images: Record<string, Uint8Array> = {
+      'red.png': solidPng(10, 10, [255, 0, 0]),
+      'blue.png': solidPng(10, 10, [0, 0, 255]),
+    };
+    const asked: string[] = [];
+    const { result, node } = await render(
+      '<style>body{margin:0} div{width:10px;height:10px}' +
+        ' #t{background-image:url(red.png)} #t.on{background-image:url(blue.png)}' +
+        ' #u.on{background-image:url(blue.png)}</style>' +
+        '<div id="t"></div><div id="u"></div>',
+      100,
+      {
+        onResource: ({ url }: ResourceRequest): ResourceResult | null => {
+          asked.push(url);
+          return images[url] ? { kind: 'image', bytes: images[url] } : null;
+        },
+      },
+    );
+    const el = view(node);
+    await expectPixel(result.ctx, 5, 5, '#ff0000');
+    const tree = treeOf(el);
+    assert.ok(!asked.includes('blue.png'), 'asked before any box had it');
+    // one box swaps its image and one with none takes it
+    await act(() =>
+      el.touchDocument([
+        setClass(byId(el, 't'), 'on'),
+        setClass(byId(el, 'u'), 'on'),
+      ]),
+    );
+    assert.ok(treeOf(el) === tree, 'the boxes were built again');
+    await expectPixel(result.ctx, 5, 5, '#0000ff');
+    await expectPixel(result.ctx, 5, 15, '#0000ff');
     const drawn = await snapshot(result, el);
     assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
   },

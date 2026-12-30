@@ -1291,6 +1291,14 @@ interface PreflightEntry {
  * around it.
  */
 export interface HandleInternals {
+  /** `setControlValue` of a checkbox or a radio button for a page's script:
+   *  what it changed is handed to `tell`, to be said with the rest of the
+   *  task's changes, where `setControlValue` tells the document at once. */
+  setCheckedness(
+    element: Element,
+    checked: boolean,
+    tell: (changes: readonly HtmlChange[]) => void,
+  ): boolean;
   /** The names of an element's custom properties that have a value, as a
    *  page enumerates its computed style (`HtmlViewNode.customPropertyNames`). */
   customPropertyNames(element: Element, pseudo: string | null): string[];
@@ -18627,10 +18635,16 @@ export class DomHost {
         ) {
           this._checkedDefaults.set(el, el.attribs.checked ?? null);
         }
-        const set = this._handle.setControlValue(
-          el,
-          typeof b === 'boolean' ? b : text(b),
-        );
+        // a tick is told with the task's other changes: told as each was
+        // made, a page that ticked a hundred boxes was restyled a hundred
+        // times
+        const handle = this._handle;
+        const set =
+          typeof b === 'boolean' && handle.setCheckedness
+            ? handle.setCheckedness(el, b, (changes) => {
+                for (const change of changes) this._tell(change.target, change);
+              })
+            : handle.setControlValue(el, typeof b === 'boolean' ? b : text(b));
         if (el.name === 'select') this._selectedChanged(el);
         return set;
       },

@@ -294,7 +294,13 @@ export interface Forms {
   /** Set what a control holds as a script sets it: no event, and a field's
    *  widget shows it where it is, caret and focus kept. False for what is
    *  no control. */
-  setValue(el: Element, value: string | boolean): boolean;
+  setValue(
+    el: Element,
+    value: string | boolean,
+    /** Takes what a tick changed, for the caller to say; without it the
+     *  document is told at once. */
+    tell?: (changes: readonly HtmlChange[]) => void,
+  ): boolean;
   /** The widgets rendered again, for a select left with no option selected
    *  or showing its first again, which no option's change says. */
   showSelection(): void;
@@ -1538,7 +1544,7 @@ export function useForms(options: FormsOptions): Forms {
     controlOf: (node) => widgets.elementOf(node),
     value: (el) => controlState(el, forms),
     showSelection: () => setShown((n) => n + 1),
-    setValue: (el, value) => {
+    setValue: (el, value, tell) => {
       const tag = tagOf(el);
       const type = tag === 'input' ? inputType(el) : '';
       if (type === 'checkbox' || type === 'radio') {
@@ -1548,7 +1554,8 @@ export function useForms(options: FormsOptions): Forms {
             ? radioGroup(el).map((other) => tick(other, false))
             : [];
         ticked.push(tick(el, on));
-        touch(ticked);
+        if (tell) tell(ticked);
+        else touch(ticked);
         return true;
       }
       // a boolean is a checkedness, which no other control shows: never
