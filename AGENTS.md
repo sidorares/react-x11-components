@@ -437,8 +437,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^3.19.0` — what a consumer must supply.
-- `devDependencies.react-x11` is `^3.19.0` — what the suite runs against.
+- `peerDependencies.react-x11` is `^3.20.1` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.20.1` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -1061,6 +1061,18 @@ it up. **The floor is a running one and moves often** — every move since
   (react-x11#1158), which needed no change here: in a font with a gap of
   twice its size, the text area of eieio.games/shellvetica, the caret was
   three times too tall. A `<textarea>`'s view still follows the caret's line.
+- `^3.20.1` — a long paragraph in a variable face on a Mac keeps its font's
+  rules (react-x11#1162), which needs ntk 8.34.1 to shape a face with large
+  reverse chaining lookups in the memory a tab has (sidorares/ntk#693).
+  glyphs.maxbridgland.com/neuron/harbor is one line of 12,000 units in a
+  42 MB variable font, and drew nothing: CoreText applies no rules to a text
+  that long. No seam here changed for it; the floor moves for what a Mac
+  draws. 3.20.1 admits ntk 8.34.0, which runs the pane out of memory on that
+  page, so the lockfile holds 8.34.1. It is also the first core on which
+  `<Html>`'s picture cursors show on every backend: 3.20.0 shows a cursor
+  that is a picture and asks `capturedCursorAt` (react-x11#1159), which
+  `<Html>` had asked for at run time (#4813), and 3.20.1 takes the bridges
+  and ntk that show one on a Mac and on Windows (react-x11#1161).
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.

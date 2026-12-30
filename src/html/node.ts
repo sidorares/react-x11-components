@@ -18892,7 +18892,7 @@ export class HtmlViewNode extends Node {
    * names it wherever the pointer is, and with none it is what is under the
    * pointer, as with no button held.
    */
-  capturedCursorAt(x: number, y: number): string | null {
+  override capturedCursorAt(x: number, y: number): string | null {
     return this._cursorFor(x, y, this._capturing) as string | null;
   }
 
