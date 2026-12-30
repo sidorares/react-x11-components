@@ -1475,13 +1475,14 @@ export class WebFonts implements FontFamilies {
   /** What a page set on a face after making it — its family, how it is
    *  matched, its `unicode-range` — which it is set by from then on (CSS
    *  Font Loading 3, 2.1). A value that is none is left out, as nothing can
-   *  match it. */
-  setFace(id: number, family: string, init: FontFaceInit): void {
+   *  match it. Whether that changed the document's faces. */
+  setFace(id: number, family: string, init: FontFaceInit): boolean {
     const face = this._scripted.get(id);
     const rule = face && faceUpdated(face.rule, family, init);
-    if (!face || !rule) return;
+    if (!face || !rule) return false;
     face.rule = rule;
     if (face.added) this._takeScripted();
+    return face.added;
   }
 
   /**

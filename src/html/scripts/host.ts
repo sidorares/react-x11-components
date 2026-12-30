@@ -1472,6 +1472,7 @@ export interface HandleInternals {
   scriptFonts(): WebFonts | null;
   /** A face a page's script made joined the document's, or left. */
   scriptFontsChanged(id: number, added: boolean): void;
+  scriptFontSet(id: number, family: string, init: FontFaceInit): void;
   /** What `svg-geometry.ts` asks of the document. */
   svgMeasure(): SvgMeasure | null;
   /** SVG's properties of an element as `getComputedStyle` reads them. */
@@ -18037,9 +18038,7 @@ export class DomHost {
         const { family, ...init } = JSON.parse(text(c)) as FontFaceInit & {
           family: string;
         };
-        this._fontsOf(a)
-          ?.scriptFonts?.()
-          ?.setFace(Number(b), String(family), init);
+        this._fontsOf(a)?.scriptFontSet?.(Number(b), String(family), init);
         return null;
       },
     ],
