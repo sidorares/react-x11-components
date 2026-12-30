@@ -2,7 +2,9 @@
 // change can reach is styled again, and nothing else is.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
-import { act, cleanup, expectPixel } from 'react-x11/test';
+import { act, cleanup, expectPixel, renderX11, screen } from 'react-x11/test';
+import { ThemeProvider } from 'react-x11';
+import type { DrawnNode } from 'react-x11';
 import { Comment, Document } from 'domhandler';
 import * as DomUtils from 'domutils';
 import {
@@ -9132,3 +9134,40 @@ test('a clamped block shown again draws its ellipsis, which is set in its style'
   assert.ok(treeOf(el) === tree, 'the boxes were built again');
   assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
 });
+
+metric(
+  'a theme made again with the values it had restyles nothing',
+  async () => {
+    // a provider given a literal makes its palette anew at each render, as a
+    // frame's pane does at each update from its host, and each restyled and
+    // laid out every document under it
+    const themed = (accent: string) =>
+      h(
+        'box',
+        { style: { width: 200, flexDirection: 'column' } },
+        h(
+          ThemeProvider,
+          { value: { accent } },
+          h(Html, {
+            source: '<p>Text and <a href="#x">a link</a></p>',
+            partial: false,
+            'data-testname': 'doc',
+          }),
+        ),
+      );
+    const result = await renderX11(themed('#cc0000'), {
+      width: 240,
+      height: 120,
+      fonts: FONTS!,
+    });
+    await act();
+    const el = view(screen.getByTestName('doc') as DrawnNode);
+    const tree = treeOf(el);
+    await act(() => result.rerender(themed('#cc0000')));
+    await act();
+    assert.ok(treeOf(el) === tree, 'built again for the theme it had');
+    await act(() => result.rerender(themed('#00cc00')));
+    await act();
+    assert.ok(treeOf(el) !== tree, 'not built again for another accent');
+  },
+);

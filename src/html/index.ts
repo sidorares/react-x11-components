@@ -1446,6 +1446,16 @@ export interface HtmlHandle {
 
 // --- the look ---------------------------------------------------------------
 
+/** Whether two looks say the same: each value is a string, a number or a
+ *  boolean. */
+function sameLook(a: RootLook, b: RootLook): boolean {
+  const keys = Object.keys(a) as (keyof RootLook)[];
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => a[key] === b[key])
+  );
+}
+
 function deriveLook(
   theme: Record<string, unknown>,
   props: HtmlProps,
@@ -1784,7 +1794,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     [outerRef, interactive],
   );
 
-  const look = React.useMemo(
+  const derived = React.useMemo(
     () => deriveLook(theme, props),
     [
       theme,
@@ -1797,6 +1807,11 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       props.preferredColorScheme,
     ],
   );
+  // the same object for the same look: a theme made anew at each render, as
+  // a provider given a literal makes it, would restyle the whole document
+  const held = React.useRef(derived);
+  if (!sameLook(held.current, derived)) held.current = derived;
+  const look = held.current;
   // a document with code in it sets that code in the mono family, and its
   // render is the head start its first layout would otherwise wait on the
   // system's font matcher for (`useFontPrewarm`)
