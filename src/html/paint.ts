@@ -198,6 +198,7 @@ import {
   frameOf,
   offPage,
   onPage,
+  heldOnPage,
   frameTurn,
   framed,
   pageSides,
@@ -4975,6 +4976,8 @@ export function paintLiftedBox(
  * document's are, and where the viewport is, where it is fixed to it or in
  * a box that is — the controls over a player in a fixed box.
  * Nothing culls it, and nothing around it clips it but what the caller has.
+ * One the frames around it turn level again is painted where they move it
+ * (`turnedBack`).
  */
 export function paintCover(
   ctx: PaintContext,
@@ -4986,8 +4989,11 @@ export function paintCover(
   framed.any = tree.vertical;
   if (tree.mathml) mathml.any = true;
   brokenZIndex.any = tree.positionedInline;
+  const back = turnedBack(box, false);
   const inner: PaintOptions = {
     ...options,
+    originX: options.originX + (back?.x ?? 0),
+    originY: options.originY + (back?.y ?? 0),
     damage: null,
     clips: [],
     lifted: null,
@@ -13877,14 +13883,16 @@ export function clipsOverflow(box: Box): boolean {
  * a scale the same both ways and a move (`media.ts`): it answers, for a
  * box, the factor and the move that what the box draws is drawn through,
  * its own matrix's and every one's above it, and each clip edge goes
- * through them to where it is drawn, as `extent` already has.
+ * through them to where it is drawn, as `extent` already has. Where it is
+ * `'page'`, through the turns of the frames of writing modes around it
+ * (`turnedBack`).
  */
 export function clipFor(
   box: Box,
   extent: Rect,
   scale: number,
   within: Box | null = null,
-  zoomFrom: ((at: Box) => Zoom) | null = null,
+  zoomFrom: ((at: Box) => Zoom) | 'page' | null = null,
   rectangular = false,
 ): { rect: Rect; radius: number } | null | undefined {
   const space: ClipSpace = { originX: 0, originY: 0, scale, damage: null };
@@ -13894,6 +13902,10 @@ export function clipFor(
     r: { x: number; y: number; w: number; h: number },
     at: Box,
   ): { x: number; y: number; w: number; h: number; k: number } => {
+    if (zoomFrom === 'page') {
+      const on = heldOnPage(at, { ...r, width: r.w, height: r.h });
+      return { x: on.x, y: on.y, w: on.width, h: on.height, k: 1 };
+    }
     const z = zoomFrom?.(at);
     if (!z || (z.k === 1 && z.x === 0 && z.y === 0)) return { ...r, k: 1 };
     return {
@@ -14052,6 +14064,30 @@ export function zoomBetween(from: Box, to: Box | null = null): Zoom | null {
     if (at.topLayer) break;
   }
   return z;
+}
+
+/**
+ * The move a box in the frames of writing modes is drawn through where they
+ * turn it level again — a horizontal block in a vertical flow, whose frame
+ * turns back what the flow's turned — and nothing else around it, nor on it
+ * unless `own` is false, has a matrix. Null for any other box, one in no
+ * frame among them. What is mounted beside the document can stand for such a
+ * box, whose places are the page's by `onPage`.
+ */
+export function turnedBack(
+  box: Box,
+  own = true,
+): { x: number; y: number } | null {
+  if (!framed.any || !frameOf(box) || quarterTurnsOf(box) !== 0) return null;
+  for (
+    let at: Box | null = own ? box : box.parent;
+    at;
+    at = at.topLayer ? null : at.parent
+  ) {
+    if (!FRAME_ROOTS.has(at) && placedMatrix(at)) return null;
+  }
+  const { x, y } = onPage(box, { x: 0, y: 0, width: 0, height: 0 });
+  return { x, y };
 }
 
 /** How large a move of `box` in the coordinates it is laid out in is drawn:
@@ -17210,10 +17246,12 @@ function flowLayerOf(box: Box): Box | null {
  * over it too.
  */
 function flowMeets(layer: Box, box: Box, extent: Rect): boolean {
+  // `extent` is on the page, and a box in a frame laid out across it
+  const there = (at: Box): Rect => (framed.any ? offPage(at, extent) : extent);
   const path = new Set<Box>();
   for (let at: Box | null = box; at; at = at.parent) {
     path.add(at);
-    if (outlineMeets(at, extent)) return true;
+    if (outlineMeets(at, there(at))) return true;
     if (at === layer) break;
   }
   // A block-level replaced box's content is painted with its flow's lines,
@@ -17254,9 +17292,9 @@ function flowMeets(layer: Box, box: Box, extent: Rect): boolean {
       continue;
     }
     if (!content) {
-      if (inkMeets(at, extent, apartFromFlow)) return true;
+      if (inkMeets(at, there(at), apartFromFlow)) return true;
     } else if (
-      later ? afterContentMeets(at, extent) : outlinesMeet(at, extent)
+      later ? afterContentMeets(at, there(at)) : outlinesMeet(at, there(at))
     ) {
       return true;
     }
@@ -17360,7 +17398,7 @@ function walkPaintedAfter(
   // a layer of a vertical flow is laid out across the page, where the
   // extent of a box in the flow is on it (`layersOver`)
   const page = extent;
-  const turned = framed.any && flow === true;
+  const turned = framed.any && !zoomed;
   const over = (later: Box): boolean => {
     if (turned) extent = offPage(later, page);
     // a layer of its own over this one's, with all it holds (`above`)
@@ -17411,7 +17449,15 @@ function walkPaintedAfter(
       if (!z) return null;
       extent = zoomRect(z, extent);
     }
-    const inFlow = flow === true || (flow === 'once' && item === box);
+    let inFlow = flow === true || (flow === 'once' && item === box);
+    // a writing mode's frame is a context and no layer of the one around it
+    // (`layered`): it is painted with what it is in, whose flow is asked what
+    // it draws there before what is painted after it is
+    if (!inFlow && turned && item !== box && FRAME_ROOTS.has(item)) {
+      const layer = flowLayerOf(item);
+      if (!layer || flowMeets(layer, item, page)) return null;
+      inFlow = true;
+    }
     // no box above paints layers: nothing is painted over it but its flow
     if (!context && inFlow) break;
     const list = context ? STACKED.get(context)! : null;

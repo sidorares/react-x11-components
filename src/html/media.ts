@@ -100,6 +100,7 @@ import {
 } from './layout/block.js';
 import type { Box, BoxTree } from './layout/boxes.js';
 import { containmentApplies } from './layout/boxes.js';
+import { framed, frameOf, heldOffPage, onPage } from './layout/writing.js';
 import {
   clipFor,
   contentCorners,
@@ -115,6 +116,7 @@ import {
   paintedAfter,
   paintOrderOf,
   planesAround,
+  turnedBack,
   unzoomRect,
   scaleAround,
   zoomBetween,
@@ -433,6 +435,7 @@ export function mediaRectsOf(
   opaque: (el: Element) => boolean = () => false,
 ): MediaRect[] {
   const out: MediaRect[] = [];
+  framed.any = tree.vertical;
   const inert = inertTest();
   for (const box of tree.media) {
     if (skipsPicture(box)) continue;
@@ -516,6 +519,7 @@ export function audioBarsOf(
   covering: Map<Element, Cover[]>,
 ): MediaRect[] {
   const out: MediaRect[] = [];
+  framed.any = tree.vertical;
   const inert = inertTest();
   for (const box of audio) {
     const over: Cover[] = [];
@@ -660,6 +664,7 @@ export function embeddedRectsOf(
   pictured?: Set<Element>,
 ): EmbeddedRect[] {
   const out: EmbeddedRect[] = [];
+  framed.any = tree.vertical;
   const inert = inertTest();
   for (const box of tree.embedded) {
     if (skipsPicture(box)) continue;
@@ -920,9 +925,13 @@ function placementOf(
   if (atViewport && !fixed) return null;
   if (!mountable(box, !filtersAside)) return null;
   // what it is drawn through: a scale and a move, or nothing
-  const zoom = zoomBetween(box);
+  // — or a move alone, where the frames of writing modes around it turn it
+  // level again (`turnedBack`), and all of this is asked on the page
+  const back = turnedBack(box);
+  if (back && atViewport) return null;
+  const zoom = back ? { k: 1, ...back } : zoomBetween(box);
   if (!zoom) return null;
-  const zoomed = zoom !== NO_ZOOM;
+  const zoomed = !back && zoom !== NO_ZOOM;
   // the planes of a 3D rendering context it is in, which are over it by how
   // near they are and not by where they stand
   const planes = planesAround(box);
@@ -939,7 +948,7 @@ function placementOf(
     picture,
     scale,
     null,
-    zoomed ? (at) => zoomBetween(at) ?? NO_ZOOM : null,
+    back ? 'page' : zoomed ? (at) => zoomBetween(at) ?? NO_ZOOM : null,
   );
   if (cut === null) return null;
   const clip = cut?.rect;
@@ -1013,7 +1022,7 @@ function placementOf(
           tree,
           box,
           reach,
-          null,
+          back ? (parent) => heldOffPage(parent, reach) : null,
           bands.length || moving.length
             ? new Set([...(held ?? []), ...bands, ...moving])
             : held,
@@ -1034,7 +1043,9 @@ function placementOf(
       if (after === null) {
         const inside = zoomed
           ? (parent: Box): Rect => unzoomRect(zoomBetween(parent)!, reach)
-          : null;
+          : back
+            ? (parent: Box): Rect => heldOffPage(parent, reach)
+            : null;
         reached = crowded(tree, box, reach, inside, held);
       }
       if (reached) {
@@ -1059,6 +1070,8 @@ function placementOf(
     opacity *= at.style.opacity;
   }
   const heldBy = heldShift(tree, box, scaleAround);
+  // which moves it in the axes of the frame it is held in
+  if (back && heldBy) return null;
   return {
     element: el,
     colorScheme: box.style.colorScheme,
@@ -1103,11 +1116,17 @@ function hides(
       return false;
     }
     if (box.replaced === 'frame' && box.el && opaque(box.el)) {
+      const { x, y, width, height } = onPage(box, {
+        x: box.contentX,
+        y: box.contentY,
+        width: box.contentWidth,
+        height: box.contentHeight,
+      });
       return (
-        box.contentX <= shows.x &&
-        box.contentY <= shows.y &&
-        box.contentX + box.contentWidth >= shows.x + shows.width &&
-        box.contentY + box.contentHeight >= shows.y + shows.height
+        x <= shows.x &&
+        y <= shows.y &&
+        x + width >= shows.x + shows.width &&
+        y + height >= shows.y + shows.height
       );
     }
     return box.children.some(see);
@@ -1217,6 +1236,8 @@ function coverable(tree: BoxTree, box: Box): boolean {
   if (!(box.boundsWidth > 0 && box.boundsHeight > 0)) return false;
   const z = box.style.zIndex;
   if (typeof z === 'number' && z < 0) return false;
+  // nor in a frame of a writing mode, where a scroll moves it across
+  if (framed.any && frameOf(box)) return false;
   return !heldBack(tree, box) && !groupedAround(box);
 }
 
@@ -1308,13 +1329,13 @@ function coversOf(
     }
     // where it is drawn: its own bounds are through its own matrix, as no
     // box's inside it are (`computePaintBounds`)
-    const ink = {
+    const ink = onPage(cover, {
       x: cover.boundsX,
       y: cover.boundsY,
       width: cover.boundsWidth,
       height: cover.boundsHeight,
-    };
-    const cut = clipFor(cover, ink, scale);
+    });
+    const cut = clipFor(cover, ink, scale, null, framed.any ? 'page' : null);
     if (cut === null || (cut && cut.radius > 0 && !sameClip(cut, own))) {
       return null;
     }
@@ -1347,8 +1368,10 @@ function sameClip(
 
 /** Whether a box around a cover fades, turns, filters, masks or cuts to a
  *  path what it holds, which a sibling over the player cannot do for it
- *  (`coversOf`). */
+ *  (`coversOf`). The frames of writing modes that turn it level again only
+ *  move it, which `paintCover` does. */
 function groupedAround(cover: Box): boolean {
+  const back = turnedBack(cover, false);
   for (
     let at = cover.topLayer ? null : cover.parent;
     at;
@@ -1356,7 +1379,7 @@ function groupedAround(cover: Box): boolean {
   ) {
     const style = at.style;
     if (
-      placedMatrix(at) ||
+      (!back && placedMatrix(at)) ||
       style.filter !== null ||
       style.clipPath ||
       masked(style) ||
@@ -1631,17 +1654,19 @@ function inset(rect: Rect, by: number): Rect {
 /**
  * Whether a sibling over the document can stand for the video: no matrix
  * the document draws it through, on it or around it, but a scale the same
- * across as down — its translation is layout's and moves the box — no
+ * across as down — its translation is layout's and moves the box — or the
+ * frames of writing modes that turn it level again (`turnedBack`), no
  * `clip-path` or mask, which cut it to
  * what a rectangle is not, no filter, which is run over the pixels the
  * document draws. (Fixed to the viewport, it is mounted where the viewport
  * is, `placementOf`'s `fixed`.)
  */
 function mountable(box: Box, filters = true): boolean {
+  const back = turnedBack(box);
   for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
     // but a scale the same both ways, which a rectangle still follows
     const matrix = placedMatrix(at);
-    if (matrix && evenScaleOf(matrix) === null) return false;
+    if (matrix && !back && evenScaleOf(matrix) === null) return false;
     if (at.style.clipPath || masked(at.style)) return false;
     // a filter is run over the pixels the document draws, which a player
     // over them is not, and so is a blend with what is under it (WPT's

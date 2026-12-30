@@ -31,7 +31,7 @@ import {
 import { preloadHtmlScripts, useScripts } from '../../src/html/scripts/hook.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import type { ScriptsOptions } from '../../src/html/scripts/runner.js';
-import { FONTS, findById, h } from './harness.js';
+import { FONTS, findById, h, pixelsIn } from './harness.js';
 
 afterEach(cleanup);
 
@@ -144,7 +144,7 @@ async function mount(
       } as object),
     });
   }
-  await renderX11(
+  const { ctx } = await renderX11(
     h('box', { style: { width: 600, flexDirection: 'column' } }, h(Page)),
     { width: 640, height: 480, ...(FONTS && { fonts: FONTS }) },
   );
@@ -152,6 +152,7 @@ async function mount(
   const byId = (id: string) => findById(out.handle.document, id) as DocElement;
   return {
     players: players!,
+    pixels: () => pixelsIn(ctx, { x: 0, y: 0, width: 600, height: 240 }),
     handle: () => out.handle,
     byId,
     text: (id: string) => textOf(byId(id) as never),
@@ -248,6 +249,98 @@ test('where no script runs, a video’s bar makes it fullscreen and Escape ends 
   await settle();
   assert.ok(named('Full screen'));
   assert.ok(doc.byId('v'));
+});
+
+/** A horizontal block at the right of its container: of a vertical flow, whose
+ *  turn the block's own turns back, or of a plain one. */
+const blockIn = (mode: string, held: string, style = '') =>
+  '<!doctype html><style>body{margin:0}.v{width:500px;height:120px}' +
+  '.h{position:relative;width:360px;height:120px;writing-mode:horizontal-tb;' +
+  style +
+  '}audio,video{display:block}.over{position:absolute;left:40px;top:20px;width:90px;height:20px;background:#c00;color:#fff}</style>' +
+  `<div class="v" style="writing-mode:${mode}"><div class="h"` +
+  (mode === 'horizontal-tb' ? ' style="margin-left:140px"' : '') +
+  `>${held}</div></div>`;
+
+test('a media element in a horizontal block of a vertical flow has its bar, where it is on the page', async () => {
+  const doc = await mount(
+    blockIn(
+      'vertical-rl',
+      `<audio id="a" src="voice.mp3" controls></audio><video id="v" src="a.mp4" controls style="width:300px;height:64px"></video>`,
+    ),
+  );
+  for (const [id, label] of [
+    ['a', 'Audio controls'],
+    ['v', 'Video controls'],
+  ]) {
+    const at = need(label).getClientRects()[0];
+    const el = doc.handle().elementRect(doc.byId(id))!;
+    assert.deepEqual([at.x, at.width], [el.x, el.width], id);
+    assert.equal(at.y + at.height, el.y + el.height, id);
+  }
+  assert.ok(barTexts().includes('0:00'));
+  // the audio's of the two
+  const bar = need('Audio controls').getClientRects()[0];
+  const play = all('box').find((n) => {
+    const at = n.getClientRects()[0];
+    return (
+      n.props['aria-label'] === 'Play' &&
+      at.y >= bar.y &&
+      at.y + at.height <= bar.y + bar.height
+    );
+  });
+  await act(async () => fireEvent.click(play!));
+  await until(() => all('audio').length === 1);
+  assert.equal(all('audio')[0].props.paused, false);
+});
+
+test('and is drawn as in a plain flow, with what the page paints over it and what cuts it', async () => {
+  const audio = '<audio src="voice.mp3" controls></audio>';
+  const cases: [name: string, held: string, style?: string][] = [
+    ['alone', audio],
+    ['under a box', `${audio}<div class="over">over</div>`],
+    [
+      'under a block of the flow after it',
+      `${audio}<p style="margin:-30px 0 0 60px;width:80px;background:#0a0">text</p>`,
+    ],
+    ['cut', audio, 'overflow:hidden;width:200px;'],
+  ];
+  // where the block is across the page: at the flow's start
+  for (const [mode, left] of [
+    ['vertical-rl', 140],
+    ['vertical-lr', 0],
+    ['sideways-lr', 0],
+  ] as const) {
+    for (const [name, held, style = ''] of cases) {
+      const shots: Uint8ClampedArray[] = [];
+      for (const source of [
+        blockIn(mode, held, style),
+        blockIn('horizontal-tb', held, style).replace(
+          'margin-left:140px',
+          `margin-left:${left && name === 'cut' ? 300 : left}px`,
+        ),
+      ]) {
+        const doc = await mount(source);
+        // a block of its own flow over it leaves the document's drawing
+        assert.equal(
+          !!named('Audio controls'),
+          !name.startsWith('under a block'),
+          `${name}, ${mode}`,
+        );
+        shots.push(await doc.pixels());
+        await cleanup();
+      }
+      const off = shots[0].filter((v, k) => v !== shots[1][k]).length;
+      assert.equal(off, 0, `${name}, ${mode}`);
+    }
+  }
+});
+
+test('a media element a vertical flow turns keeps the document’s drawing', async () => {
+  await mount(
+    '<div style="writing-mode:vertical-rl"><audio src="voice.mp3" controls></audio></div>',
+  );
+  assert.equal(named('Audio controls'), undefined);
 });
 
 test('an audio’s bar plays it, and plays it again after its end', async () => {
