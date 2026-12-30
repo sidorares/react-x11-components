@@ -20456,12 +20456,6 @@ export class DomHost {
         return null;
       },
     ],
-    [
-      'cacheUsage',
-      function (op, a, b, c, d) {
-        return this._cacheUsage();
-      },
-    ],
     // the script a page's code is in now, which a string it hands a timer is
     // run as (HTML 8.6, the timer initialization steps' "initiating script")
     [
@@ -32799,14 +32793,16 @@ export class DomHost {
   }
 
   /**
-   * The origin private file system (`opfs.ts`), by origin, its locks held by
+   * The origin private file system (`opfs.ts`), by storage key, its locks held by
    * this document's `_lockClient` until it goes. A sandbox has none: every
    * opaque origin would be the one tree of `null` (File System, 3.4,
    * "locate an entry" over a storage bucket an opaque origin has not got).
    */
   private _opfs(op: string, a: string, b: string, c: string): Primitive {
     if (op === 'opaque') return this.originless;
-    if (op === 'origin') return this.originless ? 'null' : this._origin();
+    // a handle's clone names the tree it is of, which no other key's realm
+    // makes a handle to
+    if (op === 'origin') return this.originless ? 'null' : this.storageKey();
     if (this.originless) {
       throw new DomError(
         'SecurityError',
@@ -32815,8 +32811,8 @@ export class DomHost {
     }
     try {
       return this._seams.opfs
-        ? this._seams.opfs(this._origin(), op, a, b, c)
-        : opfsOp(this._origin(), this._lockClient, op, a, b, c);
+        ? this._seams.opfs(this.storageKey(), op, a, b, c)
+        : opfsOp(this.storageKey(), this._lockClient, op, a, b, c);
     } catch (error) {
       if (error instanceof FsError)
         throw new DomError(error.kind, error.message);
@@ -34820,24 +34816,12 @@ export class DomHost {
   }
 
   /** What a worker's `caches` ask, in this page's store. */
-  /** What the Cache API holds for this origin, in bytes, for
-   *  `navigator.storage.estimate()`: a worker's caches are its page's, a
-   *  thread away, and count nothing here. */
-  private _cacheUsage(): number {
-    if (this._seams.caches || this.originless) return 0;
-    const store = this._cacheStore();
-    const origin = this._origin();
-    let size = 0;
-    for (const name of store.names(origin)) {
-      for (const entry of store.entries(origin, name)) {
-        size += store.body(origin, name, entry.id)?.length ?? 0;
-      }
-    }
-    return size;
-  }
-
   askCaches(origin: string, ask: HtmlCacheAsk): HtmlCacheAnswer {
-    return askCaches(this._cacheStore(), origin, ask);
+    const answer = askCaches(this._cacheStore(), origin, ask);
+    // and what else `estimate()` counts that only this process knows
+    const kept = answer.usage && this.serviceClient?.registrationUsage(origin);
+    if (kept) answer.usage!.serviceWorkerRegistrations = kept;
+    return answer;
   }
 
   /** The bodies a page's `put` and `addAll` handed over, by the number the

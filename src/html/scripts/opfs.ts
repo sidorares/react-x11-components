@@ -1,5 +1,5 @@
 // The origin private file system (WHATWG File System), the host's half: one
-// tree of directories and files an origin, held in this process's memory, and
+// tree of directories and files a storage key, held in this process's memory, and
 // the locks a writable stream and a sync access handle take on a file.
 //
 // **Nothing is stored by construction** (AGENTS.md): what a page writes here

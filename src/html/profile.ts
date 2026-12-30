@@ -54,10 +54,11 @@ import type {
   HtmlStorageChange,
 } from './storage.js';
 import type { HtmlPermissionState } from './permissions.js';
-import { cacheUrlKey } from './cache-storage.js';
+import { cacheUrlKey, countedSize } from './cache-storage.js';
 import type {
   HtmlCacheAddition,
   HtmlCacheEntry,
+  HtmlCacheResponse,
   HtmlCacheStore,
 } from './cache-storage.js';
 import type {
@@ -91,7 +92,7 @@ const CACHE_VERSION = 1;
 /** What a page's workers and its `caches` keep, a third file beside them,
  *  and the schema it is in. */
 export const WORKERS_FILE = 'workers.sqlite';
-const WORKERS_VERSION = 1;
+const WORKERS_VERSION = 2;
 
 /** The bytes of the blobs IndexedDB records hold, a fourth file, and the
  *  schema it is in. */
@@ -674,6 +675,21 @@ CREATE TABLE IF NOT EXISTS cache_entries (
 CREATE INDEX IF NOT EXISTS cache_entries_key ON cache_entries (cache, key);
 `;
 
+/** Each opaque response's `size` made what it counts for. */
+function countOpaque(db: Database): void {
+  const set = db.prepare('UPDATE cache_entries SET size = ? WHERE id = ?');
+  const rows = db
+    .prepare(
+      `SELECT id, response, size FROM cache_entries
+         WHERE response LIKE '%"opaque%'`,
+    )
+    .all();
+  for (const row of rows) {
+    const response = JSON.parse(String(row.response)) as HtmlCacheResponse;
+    set.run(countedSize(response, Number(row.size)), row.id as number);
+  }
+}
+
 /** A record's worker as a row keeps it: its scripts are rows of their own. */
 type KeptVersion = Omit<HtmlServiceWorkerVersion, 'scripts'>;
 type KeptRecord = Omit<HtmlServiceWorkerRecord, 'active' | 'waiting'> & {
@@ -739,6 +755,8 @@ class ProfileWorkers implements HtmlServiceWorkerStore, HtmlCacheStore {
       if (version < WORKERS_VERSION) {
         db.exec('BEGIN IMMEDIATE');
         db.exec(WORKERS_SCHEMA);
+        // version 1 kept an opaque response's true size
+        if (version === 1) countOpaque(db);
         db.exec(`PRAGMA user_version = ${WORKERS_VERSION}`);
         db.exec('COMMIT');
       }
@@ -902,6 +920,10 @@ class ProfileWorkers implements HtmlServiceWorkerStore, HtmlCacheStore {
     return this._cacheNames.all(origin).map((row) => String(row.name));
   }
 
+  usage(origin: string): number {
+    return Number(this._used.get(origin)?.used ?? 0);
+  }
+
   has(origin: string, name: string): boolean {
     return this._id(origin, name) !== null;
   }
@@ -954,14 +976,15 @@ class ProfileWorkers implements HtmlServiceWorkerStore, HtmlCacheStore {
       for (const entry of remove) this._dropEntry.run(entry, id);
       let size = 0;
       for (const item of add) {
-        size += item.bytes.length;
+        const counted = countedSize(item.response, item.bytes.length);
+        size += counted;
         this._addEntry.run(
           id,
           cacheUrlKey(item.request.url),
           JSON.stringify(item.request),
           JSON.stringify(item.response),
           item.bytes,
-          item.bytes.length,
+          counted,
         );
       }
       if (size > 0 && Number(this._used.get(origin)?.used ?? 0) > this._quota) {
