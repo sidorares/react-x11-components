@@ -13,7 +13,8 @@ import {
   runFor,
 } from '../../src/html/layout/inline.js';
 import { fontAxes } from '../../src/html/layout/axes.js';
-import { fontClock } from '../../src/html/fonts.js';
+import { bestFace, fontClock } from '../../src/html/fonts.js';
+import type { FontFaceRule } from '../../src/html/css/parse.js';
 import { holdClock } from '../held-clock.js';
 import { parseStylesheet } from '../../src/html/css/parse.js';
 import type { FontsLike } from '../../src/html/layout/inline.js';
@@ -1965,3 +1966,31 @@ metric(
     }
   },
 );
+
+test('an oblique goes to a steeper face before one of no angle its way', () => {
+  const face = (style: string) => ({
+    rule: {
+      weight: [400, 400],
+      stretch: null,
+      style: 'italic',
+      oblique: true,
+      written: { style },
+    } as unknown as FontFaceRule,
+  });
+  for (const [angle, near, far] of [
+    [10, 'oblique 40deg 50deg', 'oblique 0deg'],
+    [-10, 'oblique -50deg -40deg', 'oblique 0deg 10deg'],
+    [10, 'oblique 5deg', 'oblique 15deg 20deg'],
+    [20, 'oblique 10deg', 'oblique 0deg'],
+    [20, 'oblique 0deg', 'oblique -20deg'],
+  ] as const) {
+    const [a, b] = [face(near), face(far)];
+    for (const faces of [
+      [a, b],
+      [b, a],
+    ]) {
+      const best = bestFace(faces, 400, 'oblique', 100, angle);
+      assert.strictEqual(best, a, `${angle}deg: ${near} over ${far}`);
+    }
+  }
+});

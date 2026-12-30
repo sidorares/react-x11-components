@@ -2992,14 +2992,15 @@ function angleRange(rule: FontFaceRule): [number, number] {
 /** An oblique face's tier and distance for an angle asked (`slantDistance`):
  *  0 for the angles holding it, 1 and 2 for those on its side of 0deg,
  *  steeper and shallower in the order its steepness puts them, and 3 for
- *  the other side, nearest 0deg first. The italic faces are 4. */
+ *  0deg and the other side, nearest 0deg first. The italic faces are 4. */
 function obliqueDistance(
   [lo, hi]: [number, number],
   asked: number,
 ): [number, number] {
   if (asked < 0) return obliqueDistance([-hi, -lo], -asked);
   if (lo <= asked && asked <= hi) return [0, 0];
-  if (hi < 0) return [3, -hi];
+  // only positive angles are tried before those of 0deg and below
+  if (hi <= 0) return [3, -hi];
   const steeper = lo > asked;
   const by = steeper ? lo - asked : asked - hi;
   return [asked >= 11 === steeper ? 1 : 2, by];
