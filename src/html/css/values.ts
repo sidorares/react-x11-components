@@ -628,12 +628,14 @@ export function fourSides<T>(parts: T[]): [T, T, T, T] {
 /** A colour as it is about to be used: `currentColor` resolved against the
  *  element's own ink, everything else passed through. */
 /**
- * The keyword a computed `cursor` ends on, which is what is shown: none of
- * the images a list names is loaded here, so it falls back as it does on
- * images that failed. `auto` where it says nothing.
+ * The keyword a computed `cursor` ends on, which is what is shown where none
+ * of its images is (`cursor-picture.ts`), by the name a window is handed:
+ * `-webkit-grab` is `grab`. `auto` where it says nothing.
  */
 export function cursorKeyword(list: string | null): string {
-  return list ? list.slice(list.lastIndexOf(',') + 1).trim() : 'auto';
+  if (!list) return 'auto';
+  const keyword = list.slice(list.lastIndexOf(',') + 1).trim();
+  return keyword.startsWith('-webkit-') ? keyword.slice(8) : keyword;
 }
 
 export function inkColor(color: string, current: string): string {

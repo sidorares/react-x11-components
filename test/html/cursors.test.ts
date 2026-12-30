@@ -4,11 +4,20 @@
 // core's, and core shows the deepest node's cursor.
 import assert from 'node:assert/strict';
 import test, { afterEach } from 'node:test';
-import { act, cleanup, fireEvent } from 'react-x11/test';
+import { act, cleanup, fireEvent, screen } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
+import { Node } from 'react-x11/node';
 
 import type { HtmlChange } from '../../src/html/index.js';
-import { findById, pointIn, render, scriptedPage, view } from './harness.js';
+import {
+  findById,
+  metric,
+  pointIn,
+  render,
+  scriptedPage,
+  solidPng,
+  view,
+} from './harness.js';
 import { CHROME_CURSORS, CURSOR_DOCUMENT } from './cursors.js';
 
 const BUTTON = '::file-selector-button';
@@ -250,3 +259,232 @@ test('the images a cursor names are asked for as the style applies, each value o
     'https://a.test/d.png',
   ]);
 });
+
+// Pictures are shown by a core that has `cursorChanged`; an older one is
+// handed the keyword, and these have nothing to ask it.
+const pictured =
+  'cursorChanged' in (Node.prototype as object) ? metric : test.skip;
+
+const dataUrl = (bytes: Uint8Array) =>
+  `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`;
+
+/** Nothing is fetched but what the host answers, a `data:` URL included. */
+const dataImage = ({ url }: { url: string }) =>
+  url.startsWith('data:')
+    ? {
+        kind: 'image' as const,
+        bytes: Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'),
+      }
+    : null;
+
+type Shown = string | null | Record<string, unknown>;
+
+/** What a document's window is handed, names and pictures in turn, and the
+ *  pointer moved about it. */
+function watch(node: DrawnNode) {
+  const el = view(node);
+  const drawn = el as unknown as DrawnNode;
+  const wnd = (
+    drawn as unknown as {
+      root: {
+        window: {
+          setCursor(name: string | null): void;
+          setCursorImage?(image: Record<string, unknown>): void;
+        };
+      };
+    }
+  ).root.window;
+  const shown: Shown[] = [];
+  const set = wnd.setCursor.bind(wnd);
+  wnd.setCursor = (name) => {
+    shown.push(name);
+    set(name);
+  };
+  wnd.setCursorImage = (image) => void shown.push(image);
+  const at = (id: string) => {
+    const [x, y] = pointIn(el, id);
+    const { abs } = drawn;
+    return {
+      dx: x - (abs.x + abs.width / 2),
+      dy: y - (abs.y + abs.height / 2),
+    };
+  };
+  const pointer = async (
+    kind: 'mouseMove' | 'mouseDown' | 'mouseUp',
+    id: string,
+  ) => {
+    fireEvent[kind](drawn, at(id));
+    await act();
+    await act();
+    return shown.at(-1);
+  };
+  /** Wait for what the window is handed to be `want`, the pointer still. */
+  const until = async (want: (last: Shown | undefined) => boolean) => {
+    for (let i = 0; i < 200 && !want(shown.at(-1)); i += 1) {
+      await act();
+      await new Promise((done) => setTimeout(done, 5));
+    }
+    return shown.at(-1);
+  };
+  return { el, shown, pointer, until };
+}
+
+const isPicture = (s: Shown | undefined): s is Record<string, unknown> =>
+  typeof s === 'object' && s !== null;
+
+pictured(
+  "a url() cursor is the image's picture, at its hot spot and density, and the keyword where it cannot be one",
+  async () => {
+    const red = dataUrl(solidPng(16, 16, [255, 0, 0]));
+    const big = dataUrl(solidPng(129, 8, [255, 0, 0]));
+    const { node } = await render(
+      '<style>body{margin:0} div{height:20px}' +
+        `#a{cursor:url(${red}) 4 6, crosshair}` +
+        `#set{cursor:image-set(url(${red}) 2x) 3 3, help}` +
+        `#big{cursor:url(${big}), move}` +
+        `#next{cursor:url(missing.png), url(${red}), wait}` +
+        '#grab{cursor:-webkit-grab}</style>' +
+        '<div id="a"></div><div id="set"></div><div id="big"></div>' +
+        '<div id="next"></div><div id="grab"></div>',
+      300,
+      { onResource: dataImage },
+    );
+    await act();
+    const { pointer, until } = watch(node);
+    const over = async (id: string) => {
+      await pointer('mouseMove', id);
+      return until((s) => s !== undefined);
+    };
+    await pointer('mouseMove', 'a');
+    const a = await until(isPicture);
+    assert.ok(isPicture(a));
+    assert.deepStrictEqual(
+      [a.width, a.height, a.hotX, a.hotY, a.scale, a.fallback],
+      [16, 16, 4, 6, 1, 'crosshair'],
+    );
+    assert.deepStrictEqual(
+      [...(a.data as Uint8Array).slice(0, 4)],
+      [255, 0, 0, 255],
+    );
+    await pointer('mouseMove', 'set');
+    const set = await until((s) => isPicture(s) && s !== a);
+    assert.ok(isPicture(set));
+    // the spot is in CSS pixels, and the picture's own are two to each
+    assert.deepStrictEqual(
+      [set.width, set.scale, set.hotX, set.hotY],
+      [16, 2, 6, 6],
+    );
+    assert.strictEqual(await over('big'), 'move', 'larger than 128px');
+    await pointer('mouseMove', 'next');
+    const next = await until(isPicture);
+    assert.ok(isPicture(next), 'the image after the one that failed');
+    assert.strictEqual(next.fallback, 'wait');
+    assert.strictEqual(await over('grab'), 'grab');
+    assert.strictEqual(await over('a'), a, 'the same image, the same object');
+  },
+);
+
+pictured(
+  'a picture that arrives under a still pointer is shown as it does',
+  async () => {
+    let arrive: (value: unknown) => void = () => {};
+    const { node } = await render(
+      '<style>body{margin:0} div{height:20px} #a{cursor:url(c.png), crosshair}</style>' +
+        '<div id="a"></div><div id="b"></div>',
+      300,
+      {
+        baseUrl: 'https://a.test/',
+        onResource: () => new Promise((done) => (arrive = done)),
+      },
+    );
+    await act();
+    const { pointer, until } = watch(node);
+    await pointer('mouseMove', 'b');
+    assert.strictEqual(await pointer('mouseMove', 'a'), 'crosshair');
+    arrive({ kind: 'image', bytes: solidPng(8, 8, [0, 0, 255]) });
+    const got = await until(isPicture);
+    assert.ok(isPicture(got));
+    assert.strictEqual(got.width, 8);
+  },
+);
+
+pictured(
+  'with a press held on a document a page listens to, the cursor follows what is under the pointer',
+  async () => {
+    const { node } = await render(
+      '<style>body{margin:0} div{height:30px}' +
+        '#a{cursor:crosshair} #a:active{cursor:wait} #b{cursor:move}</style>' +
+        '<div id="a"></div><div id="b"></div>',
+      300,
+      { onDomEvent: () => true },
+    );
+    await act();
+    const { pointer } = watch(node);
+    await pointer('mouseMove', 'b');
+    await pointer('mouseMove', 'a');
+    await pointer('mouseDown', 'a');
+    assert.strictEqual(await pointer('mouseMove', 'a'), 'wait');
+    assert.strictEqual(await pointer('mouseMove', 'b'), 'move');
+    await pointer('mouseUp', 'b');
+  },
+);
+
+pictured(
+  'a press that selects text keeps the I-beam as it is dragged off it',
+  async () => {
+    const { node } = await render(
+      '<style>body{margin:0} div{height:40px}</style>' +
+        '<div id="t">some words to select here</div><div id="e"></div>',
+      300,
+      { onDomEvent: () => true },
+    );
+    await act();
+    const { pointer } = watch(node);
+    await pointer('mouseMove', 'e');
+    await pointer('mouseMove', 't');
+    await pointer('mouseDown', 't');
+    assert.strictEqual(await pointer('mouseMove', 'e'), 'text');
+    await pointer('mouseUp', 'e');
+  },
+);
+
+pictured(
+  "a page's script changes the cursor under a still pointer, and keeps the capture's",
+  async () => {
+    const { logs, until } = await scriptedPage(
+      '<div id="a" style="cursor:crosshair;height:40px"></div>' +
+        '<div id="b" style="cursor:move;height:40px"></div>' +
+        '<script>' +
+        'var a = document.getElementById("a");' +
+        'a.addEventListener("pointerdown", function (e) {' +
+        '  a.setPointerCapture(e.pointerId); console.log("down"); });' +
+        'a.addEventListener("pointerup", function () {' +
+        '  setTimeout(function () { a.style.cursor = "help"; console.log("changed"); }, 20); });' +
+        'console.log("ready");' +
+        '</script>',
+      5000,
+      {},
+      1,
+      '<!doctype html>',
+      {},
+      { 'data-testname': 'doc' },
+    );
+    await until('ready');
+    await act();
+    const page = watch(screen.getByTestName('doc') as DrawnNode);
+    await page.pointer('mouseMove', 'b');
+    assert.strictEqual(await page.pointer('mouseMove', 'a'), 'crosshair');
+    await page.pointer('mouseDown', 'a');
+    await until('down');
+    assert.strictEqual(
+      await page.pointer('mouseMove', 'b'),
+      'crosshair',
+      "the captured element's, wherever the pointer is",
+    );
+    await page.pointer('mouseMove', 'a');
+    await page.pointer('mouseUp', 'a');
+    await until('changed');
+    assert.strictEqual(await page.until((s) => s === 'help'), 'help');
+    assert.ok(logs.length);
+  },
+);

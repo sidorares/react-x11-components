@@ -260,7 +260,6 @@ import {
   cursorKeyword,
   inkColor,
   isTransparent,
-  splitCommas,
 } from './css/values.js';
 import type { Len } from './css/values.js';
 import {
@@ -331,7 +330,6 @@ import {
   parseDeclarations,
   parseMediaQuery,
   parseStylesheet,
-  parseUrl,
   rankLayer,
   readIdent,
 } from './css/parse.js';
@@ -379,6 +377,14 @@ import type {
 import { AUTO, resolve as resolveLen } from './css/values.js';
 import { ScriptAnimations, readEffect } from './css/scripted.js';
 import { usedColorScheme } from './css/color.js';
+import {
+  CURSOR_MOST,
+  cursorPicture,
+  cursorSources,
+  type CursorPicture,
+  type CursorSource,
+} from './cursor-picture.js';
+import { domButtons } from './dom-events.js';
 import { paintImages, paintOf } from './css/paint-image.js';
 import { PaintedImage } from './painted.js';
 import type { PaintAnswer, PaintAsk } from './painted.js';
@@ -2038,6 +2044,18 @@ const PICTURES_KEPT = 4;
  *  (`_svgRasterFor`): a raster is kept for the document's life. */
 const SVG_RASTER_MOST = 2048 * 2048;
 
+/** How many cursor pictures a document keeps. */
+const CURSOR_PICTURES = 64;
+
+/** A decoded image's pixels, where they are ours to read. */
+function rasterPixels(image: unknown): DrawingRaster | null {
+  const raster = image as Partial<DrawingRaster> | null;
+  if (!raster || typeof raster !== 'object') return null;
+  const { width, height, data } = raster;
+  if (!width || !height || data?.length !== width * height * 4) return null;
+  return { width, height, data };
+}
+
 /** An SVG image's drawing as pixels, straight RGBA. */
 interface DrawingRaster {
   width: number;
@@ -2934,6 +2952,10 @@ export class HtmlViewNode extends Node {
         // A video's source changes no box: a player goes over one. A sheet
         // declined that late changes no style either, but the first
         // rendering may be held for it.
+        if (this._cursorWaiting && (what === 'image' || what === 'resized')) {
+          this._cursorWaiting = false;
+          this._tellCursor();
+        }
         if (what === 'video') this._reportMedia();
         else if (what === 'audio') this._publishSounds();
         // a sheet only a `<link rel=preload>` asked for: nothing reads it
@@ -6499,15 +6521,9 @@ export class HtmlViewNode extends Node {
       const cursor = style.cursor;
       if (!cursor || this._cursorsAsked.has(cursor)) continue;
       this._cursorsAsked.add(cursor);
-      if (!/url\(/i.test(cursor)) continue;
-      for (const item of splitCommas(cursor).slice(0, -1)) {
-        const at = /^\s*(url\(.*\))/is.exec(item);
-        const url = at
-          ? parseUrl(at[1].replace(/\)\s+[-+\d.\s]+$/, ')'))
-          : null;
-        if (url && url[0] !== '#') {
-          this._resources.request({ url, kind: 'image', element }, true);
-        }
+      const dark = style.colorScheme === 'dark';
+      for (const { url } of cursorSources(cursor, this._scale, dark)) {
+        this._resources.request({ url, kind: 'image', element }, true);
       }
     }
   }
@@ -8501,6 +8517,7 @@ export class HtmlViewNode extends Node {
    * paint or a commit: a host runs a page's scripts from them.
    */
   private _lifecycle(): void {
+    this._recheckCursor();
     if (this.destroyed) return;
     this._looked?.();
     const complete = this._source.complete;
@@ -14043,6 +14060,7 @@ export class HtmlViewNode extends Node {
    *  paragraph a double or a triple click is on, where core would take the
    *  letters up to white space, across blocks, and the whole document. */
   private _pressSelects(ev: X11MouseEvent): void {
+    this._selectingPress = !!this._placeOf(ev);
     this._clickedUnit = null;
     this._hostCaret = null;
     this._selectingIn = this._hostAt(ev.x, ev.y);
@@ -18178,6 +18196,8 @@ export class HtmlViewNode extends Node {
   /** What holds the pointer's capture, which `:hover` goes with. */
   private _capturing: Element | null = null;
   hoverOn(element: Element | null): void {
+    // the move that handed the capture over asked for the cursor first
+    if (element !== this._capturing) this._tellCursor();
     this._capturing = element;
     this.hoverAgain();
   }
@@ -18719,18 +18739,42 @@ export class HtmlViewNode extends Node {
    * rather than left to null: null lets core fall through to the element's
    * `defaultCursor`, which is the I-beam on a selectable surface, and every
    * `<Html>` is one.
+   *
+   * A `url()` cursor is a picture where core shows one, and the keyword its
+   * list ends with until the image is in, or where it cannot be one. Core
+   * before pictures declares a name, so a picture goes out as one.
    */
   override cursorAt(x: number, y: number): string | null {
+    return this._cursorFor(x, y, null) as string | null;
+  }
+
+  /**
+   * The cursor while this holds the pointer's capture, as it does for a
+   * press on a document a page listens to: what has the page's capture
+   * names it wherever the pointer is, and with none it is what is under the
+   * pointer, as with no button held.
+   */
+  capturedCursorAt(x: number, y: number): string | null {
+    return this._cursorFor(x, y, this._capturing) as string | null;
+  }
+
+  private _cursorFor(
+    x: number,
+    y: number,
+    over: Element | null,
+  ): string | CursorPicture | null {
     this._followViewport();
     this._followLifted();
     const tree = this._tree;
     if (!tree) return null;
+    // a scroll bar's thumb in hand: the arrow, wherever it is dragged
+    if (this._barDrag) return 'default';
     const s = this._scale;
     const corner = this._cornerAt(x / s, y / s);
     if (corner) return cornerCursor(corner.how);
     const hit = { text: false };
     const at = selectionHit({ x: x - this.abs.x, y: y - this.abs.y });
-    const el = deepestAt(
+    const under = deepestAt(
       tree,
       at.x,
       at.y,
@@ -18741,13 +18785,148 @@ export class HtmlViewNode extends Node {
       undefined,
       this._fonts(),
     );
-    const cursor = cursorKeyword(
-      (el && tree.styles.get(el)?.style.cursor) ?? null,
-    );
-    if (cursor !== 'auto') return cursor;
-    return hit.text && !withinRuns(tree.unselectable, at.run)
-      ? 'text'
-      : 'default';
+    const el = over ?? under;
+    const style = (el && tree.styles.get(el)?.style) ?? null;
+    this._cursorNoted = el && { el, cursor: style?.cursor ?? null };
+    let keyword = cursorKeyword(style?.cursor ?? null);
+    if (keyword === 'auto') {
+      // and the I-beam stays with a press that is selecting text
+      keyword =
+        this._selectingPress ||
+        (hit.text && !withinRuns(tree.unselectable, at.run))
+          ? 'text'
+          : 'default';
+    }
+    if (el && style?.cursor && this._showsPictures) {
+      const dark = style.colorScheme === 'dark';
+      for (const source of cursorSources(style.cursor, s, dark)) {
+        const picture = this._cursorPictureOf(source, keyword, el);
+        if (picture) return picture;
+      }
+    }
+    return keyword;
+  }
+
+  /** Whether core shows a cursor that is a picture, which came with
+   *  `cursorChanged`: before it a picture would be taken for a name. */
+  private get _showsPictures(): boolean {
+    return typeof this._coreCursorChanged() === 'function';
+  }
+
+  private _coreCursorChanged(): (() => void) | undefined {
+    return (this as unknown as { cursorChanged?(): void }).cursorChanged;
+  }
+
+  /** Whether a press held on text is selecting (`capturedCursorAt`). */
+  private _selectingPress = false;
+
+  /** What the last cursor was read from, to ask again where it changes. */
+  private _cursorNoted: { el: Element; cursor: string | null } | null = null;
+
+  /** Whether a `cursor`'s image was still on its way when it was asked. */
+  private _cursorWaiting = false;
+
+  /** The pictures made, by source and keyword: core caches a native cursor by
+   *  the object, so the same image is the same one. */
+  private readonly _cursorPictures = new Map<string, CursorPicture>();
+
+  /** The SVG images drawn for a cursor, by URL and size: the pixels, or
+   *  null while they are read back or where none can be. */
+  private readonly _cursorRasters = new Map<string, DrawingRaster | null>();
+
+  /**
+   * The picture of one of a `cursor`'s images, or null while it is on its
+   * way or where it is no cursor: failed, too large, or of no pixels here.
+   * An image nothing has asked for, a style's that a page's script just set,
+   * is asked for now.
+   */
+  private _cursorPictureOf(
+    { url, density, spot }: CursorSource,
+    fallback: string,
+    element: Element,
+  ): CursorPicture | null {
+    const store = this._resources;
+    if (store.state(url) === null) {
+      store.request({ url, kind: 'image', element }, true, true);
+    }
+    const state = store.state(url);
+    if (state === 'pending') this._cursorWaiting = true;
+    if (state !== 'ready') return null;
+    const size = store.imageSize(url);
+    // a drawing that says no size of its own is no cursor
+    if (!size?.width || !size.height) return null;
+    const width = size.width / density;
+    const height = size.height / density;
+    if (width > CURSOR_MOST || height > CURSOR_MOST) return null;
+    const image = store.image(url);
+    const pixels =
+      image instanceof SvgDrawing
+        ? this._cursorRaster(url, image, width, height)
+        : rasterPixels(image);
+    if (!pixels) return null;
+    const key = `${url}\n${density}\n${spot?.join(' ') ?? ''}\n${fallback}`;
+    let picture = this._cursorPictures.get(key);
+    if (!picture || picture.data !== pixels.data) {
+      const made = cursorPicture(pixels, width, height, spot, fallback);
+      if (!made) return null;
+      picture = made;
+    }
+    // the young end, so the one on screen is the last to go
+    this._cursorPictures.delete(key);
+    this._cursorPictures.set(key, picture);
+    if (this._cursorPictures.size > CURSOR_PICTURES) {
+      this._cursorPictures.delete(this._cursorPictures.keys().next().value!);
+    }
+    return picture;
+  }
+
+  /** A drawing at the display's pixels, read back, which may take a round
+   *  trip: null until then, and the cursor is asked again. */
+  private _cursorRaster(
+    url: string,
+    drawing: SvgDrawing,
+    width: number,
+    height: number,
+  ): DrawingRaster | null {
+    const w = Math.round(width * this._scale);
+    const h = Math.round(height * this._scale);
+    const key = `${url}\n${w}x${h}`;
+    const have = this._cursorRasters.get(key);
+    if (have !== undefined) return have;
+    const answer = this._drawingRaster(drawing, w, h);
+    if (!(answer instanceof Promise)) {
+      this._cursorRasters.set(key, answer);
+      return answer;
+    }
+    this._cursorRasters.set(key, null);
+    void answer.then((raster) => {
+      this._cursorRasters.set(key, raster);
+      this._tellCursor();
+    });
+    return null;
+  }
+
+  /** Have core ask for the cursor again, once, after what is running: the
+   *  answer changed and the pointer may not move to ask. */
+  private _tellCursor(): void {
+    if (this._cursorTelling || !this._showsPictures) return;
+    this._cursorTelling = true;
+    void Promise.resolve().then(() => {
+      this._cursorTelling = false;
+      if (!this.destroyed) this._coreCursorChanged()?.call(this);
+    });
+  }
+  private _cursorTelling = false;
+
+  /** A restyle may have given what the cursor was read from another: a
+   *  page's script sets `cursor` with the pointer still. */
+  private _recheckCursor(): void {
+    const noted = this._cursorNoted;
+    if (!noted) return;
+    const now = this._tree?.styles.get(noted.el)?.style.cursor ?? null;
+    if (now === noted.cursor) return;
+    noted.cursor = now;
+    this._tellCursor();
   }
 
   /**
@@ -30908,6 +31087,9 @@ export class HtmlViewNode extends Node {
   }
 
   override defaultMouseUp(ev: X11MouseEvent): void {
+    this._selectingPress = false;
+    // the gesture is over, and what the pointer is on may name another
+    this._tellCursor();
     const drag = this._barDrag;
     if (drag) {
       this._barDrag = null;
@@ -30933,6 +31115,10 @@ export class HtmlViewNode extends Node {
   pointerMoved(ev: X11MouseEvent): void {
     if (this._moveSeen === ev) return;
     this._moveSeen = ev;
+    // a release a drag took is never told here
+    if (ev.nativeEvent && !domButtons(ev.nativeEvent.buttons ?? 0)) {
+      this._selectingPress = false;
+    }
     const at = this._pointerAt;
     if (at !== null && at.x === ev.x && at.y === ev.y) {
       this._holdHover();

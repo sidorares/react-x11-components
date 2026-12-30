@@ -15085,11 +15085,27 @@ text a selection can start in and the arrow elsewhere, as Blink's
 `ShouldShowIBeamForNode` has them: over `user-select: none` text and
 generated content, the arrow. Core asks the
 element for the point as the pointer moves (`cursorAt`, react-x11#757): a
-document is one node with a cursor for each part of it. A `url()` cursor
-is not loaded, and falls back on the keyword its list ends with, which CSS
-UI 4 requires: a `cursor` with no keyword after its images, or one no list
-names (`cursor: bogus`), is dropped, as a browser drops it, and the cursor
-before it stands.
+document is one node with a cursor for each part of it.
+
+**A `url()` cursor is the image.**
+
+- The first of the list's images that is in is shown, at the hot spot written
+  after it, or its top left corner. `image-set()` chooses by the display's
+  density, and `light-dark()` by the element's colour scheme.
+- Until one is in, and where none can be shown, the keyword the list ends with
+  is, which CSS UI 4 requires: a `cursor` with no keyword after its images, or
+  one no list names (`cursor: bogus`), is dropped, as a browser drops it, and
+  the cursor before it stands.
+- An image over 128 CSS pixels wide or tall is no cursor, as in every browser.
+- A `.cur` or `.ico` image is not decoded, and a widget mounted for a control
+  shows the keyword rather than the image.
+- It takes a react-x11 that shows pictures, one with `Node.cursorChanged`.
+  An older one is handed the keyword.
+
+While a button is held, the cursor goes on following what is under the pointer.
+An element with the page's pointer capture names it wherever the pointer is, and
+a press that is selecting text keeps the I-beam.
+
 `getComputedStyle` writes each of its images as `background-image` writes
 one, a `url()` as a string, `url()` itself as `url("")`.
 
