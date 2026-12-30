@@ -15983,7 +15983,13 @@ or a layout of lengths claims what it holds as well (`_heldFixed`), all from
 one list of which boxes hold which (`fixedHeld`). Culled by its ink, a
 wrapper that makes a stacking context — a `relative z-50` around a fixed
 nav — took the nav off the screen at the first scroll. **Anything new that
-culls or claims by a box's ink asks `fixedHeld`.**
+culls or claims by a box's ink asks `fixedHeld`**, and so does what sizes a
+surface by it: the group of an opacity, a blend or an isolation is drawn
+over the fixed boxes it holds as well, where the viewport has them
+(`groupArea`), and keeps no surface from one paint to the next. It had
+refused such a box, so a wrapper with a fixed box in it was drawn with no
+blend. A fixed box a clip around the group's context would cut is still
+painted once the clip ends, out of the group.
 
 A claim after a build asks as much (`_claimCompared`, `_rebuildFrame`), and
 cannot ask the old box: the build takes it out of the tree, so which boxes

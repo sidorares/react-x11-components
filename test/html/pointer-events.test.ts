@@ -27,12 +27,17 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** A page in a window of 400 by 300, what its `console.log` says, and the
  *  server's pointer and keys. */
-async function page(source: string, baseUrl = 'https://example.test/') {
+async function page(
+  source: string,
+  baseUrl = 'https://example.test/',
+  /** More of the box around `<Html>`: an application's handlers. */
+  around: Record<string, unknown> = {},
+) {
   const log: string[] = [];
   const result = await renderX11(
     React.createElement(
       'box',
-      { style: { width: 400, height: 300 } },
+      { style: { width: 400, height: 300 }, ...around },
       React.createElement(Html, {
         source: `<!DOCTYPE html><html><body>${source}</body></html>`,
         baseUrl,
@@ -471,6 +476,26 @@ test('a click takes its own button’s press, whatever was pressed since, and th
     'contextmenu,2,2,0,1,mouse,PointerEvent',
     'auxclick,2,0,1,1,mouse,PointerEvent',
   ]);
+});
+
+test('a page that cancels contextmenu keeps an application’s menu around it from opening', async () => {
+  // what core's `<ContextMenu>` opens from: the bubble on a box around the
+  // document, whether or not the press was cancelled
+  const asked: number[] = [];
+  const p = await page(
+    BOXES + '<script>a.oncontextmenu = (e) => e.preventDefault();</script>',
+    undefined,
+    { onContextMenu: () => asked.push(1) },
+  );
+  await p.move(75, 75);
+  await p.press(3);
+  await p.release(3);
+  assert.equal(asked.length, 0);
+  await wait(500);
+  await p.move(50, 150);
+  await p.press(3);
+  await p.release(3);
+  assert.equal(asked.length, 1, 'a page that lets it be leaves the menu');
 });
 
 test('what a press counts is in its events, and a double click is told after its click', async () => {
