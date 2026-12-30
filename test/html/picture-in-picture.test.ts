@@ -203,6 +203,103 @@ test('a host’s window shows the video itself, and the document gets it back as
   );
 });
 
+test('the window shows all of a video a fixed header could cut in the document', async () => {
+  const { usePictureInPictureWindow } = await import('../../src/html/index.js');
+  const logs: string[] = [];
+  function Root() {
+    const pip = usePictureInPictureWindow({ width: 200 });
+    return React.createElement(
+      React.Fragment,
+      null,
+      h(Html, {
+        // the header is fixed over the pane's top, so the document's player
+        // is in boxes that cut it as the pane scrolls
+        source: `<!doctype html><style>body{margin:0}</style>
+          <div style="position:fixed;top:0;left:0;right:0;height:30px;
+            background:#00f"></div>
+          <canvas id=c width=160 height=90 style="display:none"></canvas>
+          <div style="height:120px"></div>
+          <video id=v muted style="display:block;width:160px"></video><script>
+          const ctx = c.getContext('2d');
+          ctx.fillRect(0, 0, 160, 90);
+          v.srcObject = c.captureStream();
+          v.onloadedmetadata = () => console.log('ready');
+          v.play();
+          setInterval(() => ctx.fillRect(0, 0, 160, 90), 20);
+          v.onenterpictureinpicture = () => console.log('entered');
+          document.addEventListener('mouseup', () =>
+            v.requestPictureInPicture());
+        </script>`,
+        partial: false,
+        baseUrl: 'https://example.test/page.html',
+        'data-testname': 'doc',
+        scripts: {
+          pictureInPicture: pip.pictureInPicture,
+          log: (_level: string, text: string) => void logs.push(text),
+        },
+      }),
+      pip.window,
+    );
+  }
+  const result = await renderX11(
+    React.createElement(Root),
+    FONTS ? { width: 300, height: 300, fonts: FONTS } : { backend: 'mock' },
+  );
+  const until = async (found: () => boolean, what: string): Promise<void> => {
+    const end = Date.now() + 5000;
+    while (!found() && Date.now() < end) {
+      await act(() => new Promise((r) => setTimeout(r, 5)));
+    }
+    assert.ok(found(), `no ${what} in:\n${logs.join('\n')}`);
+  };
+  await until(() => logs.includes('ready'), 'metadata');
+  const doc = screen.getByTestName('doc');
+  await act(async () => {
+    fireEvent.mouseDown(doc, {});
+    fireEvent.mouseUp(doc, {});
+  });
+  await until(() => logs.includes('entered'), 'window');
+
+  type Walked = {
+    kind?: string;
+    props?: Record<string, unknown>;
+    style?: { overflow?: string };
+    abs: { x: number; y: number; width: number; height: number };
+    parent?: Walked;
+    children?: Walked[];
+  };
+  const inWindow = (node: Walked, inside = false): Walked | null => {
+    const here =
+      inside ||
+      (node.kind === 'window' && node.props?.title === 'Picture in picture');
+    if (node.kind === 'video' && here) return node;
+    for (const child of node.children ?? []) {
+      const found = inWindow(child, here);
+      if (found) return found;
+    }
+    return null;
+  };
+  /** What every box around the window's player that clips leaves of it. */
+  const shown = (): string => {
+    const video = inWindow(result.windowNode as unknown as Walked);
+    if (!video) return 'no player';
+    let { x: left, y: top } = video.abs;
+    let right = left + video.abs.width;
+    let bottom = top + video.abs.height;
+    for (let at = video.parent; at; at = at.parent) {
+      if (at.style?.overflow !== 'hidden') continue;
+      left = Math.max(left, at.abs.x);
+      top = Math.max(top, at.abs.y);
+      right = Math.min(right, at.abs.x + at.abs.width);
+      bottom = Math.min(bottom, at.abs.y + at.abs.height);
+    }
+    return `${left} ${top} ${right - left} ${bottom - top}`;
+  };
+  await until(() => shown() !== 'no player', 'player in the window');
+  await act(() => new Promise((r) => setTimeout(r, 50)));
+  assert.equal(shown(), '0 0 200 113');
+});
+
 test('a document Picture-in-Picture window is asked for only after its checks, and with no windows is refused', async () => {
   const shown = await page(`<iframe srcdoc="x"></iframe><script>
     const pip = documentPictureInPicture;
