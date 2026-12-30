@@ -7162,6 +7162,13 @@ it and painted after it keeps it from being mounted. A video fixed to the
 viewport is mounted the same way, and what is painted over it is painted
 over its player again (see [Video](#video)).
 
+**A mount is cut where a fixed or a held box is over it**, in the frame the
+pane scrolls, so a frame or a video passing under a fixed header never draws
+over it. The mount is placed at the rect's uncut box and cuts itself, while
+the rect's `clip`, which says the same, reaches `renderEmbedded` a frame
+later. What the document paints over a player again is still placed from the
+rect.
+
 **An element in a sticky box goes with the box.** Where the box is one the
 viewport keeps, the rect is where the flow has the element, with `held` set,
 and what is mounted is moved by as far as the box is held, in the frame the

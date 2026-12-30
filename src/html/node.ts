@@ -844,6 +844,7 @@ import type {
 } from './paint.js';
 import {
   AT_VIEWPORT,
+  CUT_AT_VIEWPORT,
   FOLLOWS_CONTROL,
   HELD_AT_VIEWPORT,
   SIZES_CONTROL,
@@ -1439,6 +1440,16 @@ export function registerHtmlView(): void {
       place: placeHeld,
     });
   }
+  if (!registeredPositions().includes(CUT_AT_VIEWPORT)) {
+    registerPosition(CUT_AT_VIEWPORT, {
+      options: {
+        element: { type: 'any' },
+        far: { type: 'boolean' },
+        back: { type: 'boolean' },
+      },
+      place: placeCut,
+    });
+  }
   if (!registeredPositions().includes(FOLLOWS_CONTROL)) {
     registerPosition(FOLLOWS_CONTROL, {
       options: {
@@ -1540,6 +1551,20 @@ function placeHeld(
   const element = positionElement(context);
   if (!element) return null;
   return viewAround(node)?.heldShiftOf(element, node, drawn) ?? null;
+}
+
+/**
+ * How far to move a window of a mount's (`CUT_AT_VIEWPORT`) from where
+ * layout put it, asked as `placeAtViewport` is.
+ */
+function placeCut(
+  node: Node,
+  context: PositionContext,
+): { x: number; y: number } | null {
+  const { far, back } = context.options;
+  const element = positionElement(context);
+  if (!element) return null;
+  return viewAround(node)?.cutShiftOf(element, node, far, back) ?? null;
 }
 
 /**
@@ -11570,6 +11595,7 @@ export class HtmlViewNode extends Node {
       const asked = this._mediaAsked.get(rect.element);
       return asked ? { ...rect, ...asked } : rect;
     });
+    this._followCuts();
     if (sameMedia(rects, this._media)) return;
     this._media = rects;
     report(rects);
@@ -11845,6 +11871,7 @@ export class HtmlViewNode extends Node {
     const held = this._vt
       ? rects.map((r) => ({ ...r, veiled: true as const }))
       : rects;
+    this._followCuts();
     if (sameEmbedded(held, this._embedded)) return;
     this._embedded = held;
     report(held);
@@ -11957,7 +11984,29 @@ export class HtmlViewNode extends Node {
       );
       if (cut === 'hidden') r = { ...laid, hidden: true };
       else if (!sameClip(cut, shows)) r = { ...laid, clip: cut };
-    }
+      // and the mount cuts itself by the same boxes as the pane scrolls,
+      // but for those painted over the player again
+      const covered = new Set(
+        this._fixedCovers.get(laid.element)?.map((c) => c.box),
+      );
+      this._cutMounts.set(laid.element, {
+        laid,
+        fixed: (fixed ?? NO_BOXES).filter((box) => !covered.has(box)),
+        held,
+      });
+      r = {
+        ...r,
+        cuts: {
+          port: {
+            x: shows.x,
+            y: shows.y,
+            width: shows.width,
+            height: shows.height,
+          },
+          ...(laid.hidden && { hidden: true as const }),
+        },
+      };
+    } else this._cutMounts.delete(laid.element);
     if (over) r = { ...r, over };
     // and in a sticky box the viewport keeps, where the flow has it, which
     // core moves it from with the box (`HELD_AT_VIEWPORT`)
@@ -11965,6 +12014,9 @@ export class HtmlViewNode extends Node {
     if (by) {
       r = heldAtRest(r, by);
       if ('over' in r && r.over) r = { ...r, over: shiftedBack(r.over, by) };
+      if (r.cuts) {
+        r = { ...r, cuts: { ...r.cuts, port: shiftedBack(r.cuts.port, by) } };
+      }
     }
     const s = this._scale;
     if (s === 1) return r;
@@ -11976,6 +12028,17 @@ export class HtmlViewNode extends Node {
       height: r.height / s,
       ...(r.radius !== undefined && { radius: r.radius / s }),
       ...(r.clipRadius !== undefined && { clipRadius: r.clipRadius / s }),
+      ...(r.cuts && {
+        cuts: {
+          ...r.cuts,
+          port: {
+            x: r.cuts.port.x / s,
+            y: r.cuts.port.y / s,
+            width: r.cuts.port.width / s,
+            height: r.cuts.port.height / s,
+          },
+        },
+      }),
       ...(r.clip && {
         clip: {
           x: r.clip.x / s,
@@ -18151,6 +18214,99 @@ export class HtmlViewNode extends Node {
       width: Math.round(width / s) * s,
       height: Math.round(height / s) * s,
     };
+  }
+
+  /**
+   * How far a window of `element`'s mount is moved (`CUT_AT_VIEWPORT`), in
+   * device pixels, with the pane where it is now: the near window's corner
+   * to the top left of what the fixed and held boxes leave showing, or the
+   * far one's to its bottom right. `back` is the box inside a window that
+   * moves what it holds back to where it was. Null where nothing moves.
+   */
+  cutShiftOf(
+    element: Element,
+    node: Node,
+    far: boolean,
+    back: boolean,
+  ): { x: number; y: number } | null {
+    if (!this._cutMounts.get(element)) {
+      this._cutPlaced.delete(node);
+      return null;
+    }
+    this._placeAgainstPane();
+    const shift = this._cutNow(element, far);
+    this._cutPlaced.set(node, { element, far, shift });
+    return shift && back ? { x: -shift.x, y: -shift.y } : shift;
+  }
+
+  private _cutNow(
+    element: Element,
+    far: boolean,
+  ): { x: number; y: number } | null {
+    const mount = this._cutMounts.get(element);
+    if (!mount) return null;
+    const { laid, fixed, held } = mount;
+    let shows: Rect = laid.clip ?? laid;
+    // one in a sticky box was laid out where the box was held then
+    const by = HELD_BY.get(laid);
+    if (by) {
+      const now = this._heldNow(element, true) ?? by;
+      shows = {
+        ...shows,
+        x: shows.x - by.x + now.x,
+        y: shows.y - by.y + now.y,
+      };
+    }
+    const cut = cutByFixed(
+      shows,
+      fixed,
+      this._fixedShift(),
+      held,
+      this._viewportInDocument(),
+    );
+    // the near window moved clear of the mount leaves none of it
+    if (cut === 'hidden') {
+      return far ? null : { x: Math.ceil(shows.width) + 1, y: 0 };
+    }
+    const x = Math.round(
+      far ? cut.x + cut.width - shows.x - shows.width : cut.x - shows.x,
+    );
+    const y = Math.round(
+      far ? cut.y + cut.height - shows.y - shows.height : cut.y - shows.y,
+    );
+    return x || y ? { x, y } : null;
+  }
+
+  /** What can cut each mounted element, as the last report found it. */
+  private readonly _cutMounts = new WeakMap<
+    Element,
+    {
+      laid: EmbeddedRect | MediaRect;
+      fixed: readonly Box[];
+      held: readonly Box[];
+    }
+  >();
+
+  /** Where `cutShiftOf` last had core put each box it was asked about. */
+  private readonly _cutPlaced = new Map<
+    Node,
+    { element: Element; far: boolean; shift: { x: number; y: number } | null }
+  >();
+
+  /** Ask for a pass over the mounts' windows where what cuts them moved with
+   *  no scroll (`_followHeld`). */
+  private _followCuts(): void {
+    for (const [node, { element, far, shift }] of this._cutPlaced) {
+      if (node.destroyed) {
+        this._cutPlaced.delete(node);
+        continue;
+      }
+      const now = this._cutNow(element, far);
+      if (now?.x === shift?.x && now?.y === shift?.y) continue;
+      void Promise.resolve().then(() =>
+        node.invalidate(true, node, 'position'),
+      );
+    }
   }
 
   /** Where `heldShiftOf` last had core put each box it was asked about. */
@@ -34898,6 +35054,8 @@ function sameMedia(a: MediaRect[], b: MediaRect[]): boolean {
     const p = a[i];
     const q = b[i];
     if (
+      p.cuts?.hidden !== q.cuts?.hidden ||
+      !sameClip(p.cuts?.port, q.cuts?.port) ||
       p.element !== q.element ||
       p.passedOver !== q.passedOver ||
       p.source !== q.source ||
@@ -34943,6 +35101,8 @@ function sameEmbedded(a: EmbeddedRect[], b: EmbeddedRect[]): boolean {
     const p = a[i];
     const q = b[i];
     if (
+      p.cuts?.hidden !== q.cuts?.hidden ||
+      !sameClip(p.cuts?.port, q.cuts?.port) ||
       p.element !== q.element ||
       p.passedOver !== q.passedOver ||
       p.colorScheme !== q.colorScheme ||

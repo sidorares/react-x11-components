@@ -16002,6 +16002,22 @@ the pane shows** (`cutByFixed`'s `viewport`): a frame scrolled half away
 above its pane has the header across its middle, and hiding it for that hid
 the half that shows, under a fixed header as much as a held one.
 
+**And a mount cuts itself in the pass a scroll runs** (`cutMount`,
+`CUT_AT_VIEWPORT`, `cutShiftOf`). The rect's `clip` is told to React after
+the paint, so the frame a scroll drew had the mount at its new place with the
+last step's cut, over a fixed header — developer.chrome.com's, on every step
+of a flick. A frame's or a player's mount is in two windows that core moves as
+it places boxes: the near one's corner to where the fixed and held boxes leave
+it showing, the far one's to where they stop, each with a box inside that
+moves what it holds back. Three things are load-bearing. **The mount goes
+where the document laid it out** (`EmbeddedRect.cuts`), not at the cut
+rect, or a scroll back up shows a strip the last cut took. **The boxes are
+always there**, or a mount that comes to be cut is a new node, and a new
+document in an `<iframe>`. And **what is painted over a player again
+(`coversOf`) is still a render late**: it is a canvas placed from React, for
+a box that leaves no rectangle. A widget cut by what the document paints over
+it is too, and is not moved by these yet.
+
 **What a mask makes transparent is no ink** (`maskShows`, in `walkInk` and
 `drawnInk`). A masked box shows itself and what it holds only in its
 border box, and only where some layer of its mask is not transparent: a
