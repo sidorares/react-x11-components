@@ -6796,6 +6796,23 @@ and in its layout, which is what leaves a scroll and a transform out: anything
 new that moves a box after its layout is taken off in `shownBoxes`' `dx` and
 `dy`, or a page is told of a shift for it.
 
+**A long animation frame is put together on the host, from notes nobody makes
+until a page observes one** (`LongFrames`, `ScriptRunner.noteFrames`). The
+engine tells it each task and each script it runs, the facade each callback
+(`noteFrom` and `noteScript` around the call) and where a rendering update has
+got to (`frameAt`), and the view its style and layout (`timeWork`). A frame
+ends with its update, or with a task that asked for none.
+**Anything new that calls a function of the page's from a task goes between
+`noteFrom` and `noteScript`**, or its time is told as a promise's reactions.
+Unobserved, each of these is a look at one flag, and has to stay so.
+**And an observer changes nothing a page can see**: no note lays anything
+out, or runs a getter or a proxy's trap of the page's to name a callback.
+A layout made in the update for its times styled the document ahead of the
+resize observers, where a style they undo starts a transition.
+A callback's file and position are not told, since the runtime says neither of
+a function, and no function is named once another origin's script has run with
+no CORS, which any of them may be from (`ranMuted`).
+
 **A user's event is timed where it is dispatched, and ended by the next
 rendering update** (`timedDispatch`, `finishEventTimings` in `dom.ts`,
 Event Timing 1). `dispatch` hands a trusted event of a kind it times

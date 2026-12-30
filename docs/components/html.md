@@ -367,6 +367,14 @@ when:
     A page that observes none has none of its boxes looked at, so `buffered`
     answers what came since a page first observed them, where a browser has
     them from the page's start.
+  - **Long animation frames** (`long-animation-frame`) are told of from the first
+    observer on too: a rendering update and the tasks before it that took 50 ms
+    or more, with each script of 5 ms or more, what called it, and the style and
+    layout it forced.
+    A script file has its URL; a callback has its function's name and no
+    `sourceURL`, since the runtime does not say where a function is from.
+    What the window does after the update, its paint and any style and layout
+    nothing asked for before then, is not in it.
   - **`performance.measureUserAgentSpecificMemory()` is there only where the host
     measures** (`scripts.measureMemory`), for a cross-origin isolated page.
     It answers one sum with no attribution.

@@ -2389,6 +2389,7 @@ export function makeHtmlHandle(
     rememberSizes: () => nodeRef.current?.rememberSizes(),
     paintTiming: () => nodeRef.current?.paintTiming() ?? null,
     layoutShift: () => nodeRef.current?.layoutShift() ?? null,
+    timeWork: (told) => nodeRef.current?.timeWork(told),
     contentCandidates: () => nodeRef.current?.contentCandidates() ?? [],
     contentKey: () => nodeRef.current?.contentKey() ?? '',
     layoutPending: () => nodeRef.current?.layoutPending() ?? false,

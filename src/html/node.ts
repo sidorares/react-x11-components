@@ -8279,7 +8279,7 @@ export class HtmlViewNode extends Node {
       return;
     }
     try {
-      this._counted(() => this._update(target, true));
+      this._counted(() => this._updateTimed(target, true));
       this._failedAt = -1;
     } catch (error) {
       this._fail(error, target);
@@ -8301,7 +8301,7 @@ export class HtmlViewNode extends Node {
       return;
     }
     try {
-      this._counted(() => this._update(target));
+      this._counted(() => this._updateTimed(target));
       this._failedAt = -1;
     } catch (error) {
       this._fail(error, target);
@@ -8783,6 +8783,33 @@ export class HtmlViewNode extends Node {
    * (`_work`): a layout, a build, a frame of the animations, the sprites
    * offered and the paint, each once where one reaches another.
    */
+  /** Who is told of the style and the layout as they are done, a page that
+   *  observes long animation frames; null for none. */
+  private _workTold:
+    ((from: number, style: number, layout: number) => void) | null = null;
+  /** The layout of the update being timed, -1 for none. */
+  private _layoutTook = -1;
+  timeWork(told: (from: number, style: number, layout: number) => void): void {
+    this._workTold = told;
+  }
+  private _updateTimed(target: number, boxesOnly = false): void {
+    // one inside another is that one's time
+    if (!this._workTold || this._layoutTook >= 0) {
+      return this._update(target, boxesOnly);
+    }
+    const from = frameClock.now();
+    this._layoutTook = 0;
+    try {
+      this._update(target, boxesOnly);
+    } finally {
+      const took = frameClock.now() - from;
+      const layout = Math.min(took, this._layoutTook);
+      this._layoutTook = -1;
+      // an update that found nothing to do is no style
+      if (took > 0.05) this._workTold(from, took - layout, layout);
+    }
+  }
+
   private _counted<T>(work: () => T): T {
     if (this._timing) return work();
     this._timing = true;
@@ -9507,6 +9534,7 @@ export class HtmlViewNode extends Node {
         // the path down to them, which grows with the page.
         const owed = this._apartOwed;
         this._apartOwed = null;
+        const laidFrom = this._workTold ? frameClock.now() : 0;
         let result =
           owed &&
           owed.tree === this._tree &&
@@ -9552,6 +9580,7 @@ export class HtmlViewNode extends Node {
             stop?.reach,
           );
         }
+        if (laidFrom) this._layoutTook += frameClock.now() - laidFrom;
         this._questioned = question;
         this._sizedTree = question ? null : this._tree;
         // the sticky boxes the viewport keeps, where the pane is scrolled to
