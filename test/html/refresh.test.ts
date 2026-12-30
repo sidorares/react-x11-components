@@ -12,6 +12,7 @@ import {
   removeNode,
   shadowRootOf,
 } from '../../src/html/index.js';
+import { directionOf } from '../../src/html/direction.js';
 import { attachShadow } from '../../src/html/dom.js';
 import {
   FormState,
@@ -1632,6 +1633,54 @@ metric(
     const drawn = await snapshot(result, el);
     assert.ok(bytesApart(drawn, was) > 0, 'drawn as it was');
     assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
+  },
+);
+
+metric(
+  'a change in one drawing that a selector carries to a paint server there redraws the drawings that paint with it',
+  async () => {
+    // a class on what is beside a gradient, or around it, and a child that
+    // moves it from first are at no name the other drawing looked for
+    const { result, node } = await render(
+      '<style>body{margin:0} svg{display:block}' +
+        '#g stop{stop-color:#ff0000}' +
+        '.on ~ #g stop{stop-color:#0000ff}' +
+        '.in #g stop{stop-color:#00aa00}' +
+        '#g:first-child stop{stop-color:#aa00aa}</style>' +
+        '<svg style="display:none"><defs id="around"><g id="beside"></g>' +
+        '<linearGradient id="g"><stop/></linearGradient></defs></svg>' +
+        drawing('d', '<rect width="24" height="24" fill="url(#g)"/>'),
+      300,
+    );
+    const el = view(node);
+    await snapshot(result, el);
+    await snapshot(result, el);
+    const beside = byId(el, 'beside');
+    await toldAsBuilt(result, el, [set(beside, 'class', 'on')], 'beside');
+    await toldAsBuilt(
+      result,
+      el,
+      [set(byId(el, 'around'), 'class', 'in')],
+      'around',
+    );
+    const around = byId(el, 'around');
+    const gradient = byId(el, 'g');
+    DomUtils.removeElement(beside);
+    await toldAsBuilt(
+      result,
+      el,
+      [
+        {
+          type: 'childList',
+          target: around,
+          addedNodes: [],
+          removedNodes: [beside],
+          previousSibling: null,
+          nextSibling: gradient,
+        },
+      ],
+      'taken out',
+    );
   },
 );
 
@@ -7446,8 +7495,16 @@ function controlChangeFor(
     return [{ type: 'attributes', target, attributeName, oldValue }];
   }
   if (kind === 4) {
+    // told as the widget tells it: a `dir=auto` field whose text turned
+    // its direction says so beside what its state came to
+    const auto = target.attribs.dir?.toLowerCase() === 'auto';
+    const before = auto ? directionOf(target) : null;
     forms.setTyped(target, pick(['', 'x', '3', '30', 'مرحبا']));
-    return [controlChange(target)];
+    const turned: HtmlChange[] =
+      auto && directionOf(target) !== before
+        ? [{ type: 'attributes', target, attributeName: '-rx-dir' }]
+        : [];
+    return [controlChange(target), ...turned];
   }
   if (kind === 5) {
     const moved = pick([

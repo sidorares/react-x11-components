@@ -12650,7 +12650,10 @@ drawing. Each drawing they are in, and a root the change reached, asks
 again, and is drawn again only for another answer (`_askShapes`): most of
 what a subject can reach comes to what it was. **What a drawing names by a
 `url(#…)` is drawn by whichever names it** (`NAMED_TAGS`), which no selector
-says, so a reach into one asks every drawing. A rule a sheet adds or a
+says, so a reach into one asks every drawing. **And a change inside a drawing
+asks again each that paints with anything in it** (`namersInto`): a selector
+reaches a paint server there from a sibling or an element around it, at no
+name the change says. A rule a sheet adds or a
 breakpoint turns on is told of by no record, so it reaches a drawing by what
 the drawing last read (`Named`): what is at or in what it names (`namersOf`),
 and asked after the build, whose cascade and copies are what a kept box is
