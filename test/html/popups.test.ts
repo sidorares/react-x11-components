@@ -448,6 +448,25 @@ test('an image a page makes in the window it just opened loads, though no view d
   );
 });
 
+test('a window stopped before its host shows it keeps its about:blank, and asks for nothing', async () => {
+  // WPT's content-security-policy/inheritance/auxiliary-blank-document,
+  // whose image was lost with the document that `/next` took the place of
+  const s = await scene(
+    pressed(`
+      const w = open('/next');
+      w.stop();
+      w.document.body.textContent = 'kept';
+      setTimeout(() => console.log('after ' + w.document.URL + ' ' + w.document.body.textContent), 150);
+    `),
+    { [`${APP}next`]: page('') },
+    { late: 20 },
+  );
+  await s.press();
+  assert.equal(await s.until('after '), 'about:blank kept');
+  assert.deepEqual(s.requests, []);
+  assert.deepEqual(s.shown(), [APP, 'about:blank']);
+});
+
 test('a form sent to a window its host has not shown yet is posted there', async () => {
   const s = await scene(
     page(`addEventListener('message', (e) => console.log('heard ' + e.data));
