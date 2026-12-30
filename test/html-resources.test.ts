@@ -737,8 +737,13 @@ test('an oblique is matched by its angle: the faces that hold it, then the steep
   assert.strictEqual(pick(all, 'oblique', 50), 'oblique 45deg 60deg');
   // 20deg is past 11deg: the steeper first, whatever the weight
   assert.strictEqual(pick(all, 'oblique', 20), 'oblique 45deg 60deg');
-  // 3deg is not: the shallower down to 0deg first
-  assert.strictEqual(pick([steep, shallow, upright], 'oblique', 3), 'normal');
+  // 3deg is not: the shallower first, but of the positive angles alone, so an
+  // upright's 0deg comes after the steeper (WPT's at-font-face-font-matching,
+  // as Firefox has it; Chromium and WebKit take the upright)
+  assert.strictEqual(
+    pick([steep, shallow, upright], 'oblique', 3),
+    'oblique 5deg 8deg',
+  );
   // and with none below it, the steeper nearest it
   assert.strictEqual(pick([steep, shallow], 'oblique', 3), 'oblique 5deg 8deg');
   assert.strictEqual(pick([steep, shallow], 'oblique', 9), 'oblique 5deg 8deg');

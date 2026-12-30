@@ -2951,9 +2951,10 @@ function slantKind(rule: FontFaceRule): 'normal' | 'italic' | 'oblique' {
  * before the italic ones.
  *
  * An oblique of 11deg or more tries the faces whose angles hold it, then
- * the steeper ones, the least steep first, then the shallower down to
- * 0deg; one of less than 11deg the shallower first, then the steeper;
- * either then the obliques the other way, and last the italic faces. A
+ * the steeper ones, the least steep first, then the shallower; one of
+ * less than 11deg the shallower first, then the steeper. Only positive
+ * angles are among those, so either goes next to 0deg, which is an upright
+ * face's, and the obliques the other way, and last to the italic faces. A
  * negative angle is the same with the angles negated. An italic tries the
  * italic faces, then the obliques as an oblique of 14deg would, which every
  * engine sets an italic at where it has none, its italics left out; an
