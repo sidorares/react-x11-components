@@ -694,9 +694,14 @@ scripted(
   },
 );
 
-scripted(
-  "a change's paint event comes before what the page set to run after its frame, though the pixels are a round trip off, and none comes for no change",
-  async () => {
+/** What a page hears of its canvas's `paint`, a step at a time: a frame, and
+ *  what the page set to run after it. `now` is the time the wait for a
+ *  frame's pictures is measured by (`picturesClock`). */
+async function paintSteps(steps: string, now: () => number): Promise<string[]> {
+  const { picturesClock } = await import('../../src/html/scripts/host.js');
+  const real = picturesClock.now;
+  picturesClock.now = now;
+  try {
     const { out } = await ran(
       '<!doctype html><style>[drawable]{width:20px;height:20px;background:#00f}.on{background:#0f0}#f{filter:invert(1)}</style>' +
         '<canvas id="c" content="drawable"><div id="a" drawable></div><div id="f" drawable></div></canvas>' +
@@ -704,20 +709,35 @@ scripted(
         'var frame = function () { return new Promise(function (go) { requestAnimationFrame(function () { setTimeout(go, 0) }) }) };' +
         'var c = $("c"), log = [], heard = [];' +
         'var step = async function (name, change) { heard.length = 0; if (change) change(); await frame(); log.push(name + ":" + heard.join("/")) };' +
-        '(async function () { await frame();' +
+        '(async function () { await new Promise(function (ok) { c.onpaint = ok }); await frame();' +
         '  c.onpaint = function (e) { heard.push(e.changedElements.map(function (x) { return x.id }).join("+") || "none") };' +
-        '  await step("still");' +
+        steps +
+        '  say(log) })();' +
+        '</script>',
+    );
+    return out.split(' ');
+  } finally {
+    picturesClock.now = real;
+  }
+}
+
+scripted(
+  "a change's paint event comes before what the page set to run after its frame, though the pixels are a round trip off, and none comes for no change",
+  async () => {
+    // held: a runner slow enough to spend the wait's 50ms in one frame has
+    // the event a frame late, which the test after this holds
+    const heard = await paintSteps(
+      '  await step("still");' +
         '  await step("changed", function () { $("a").className = "on" });' +
         '  await step("after");' +
         '  await step("filtered", function () { $("f").className = "on" });' +
         '  var a = $("a"); await step("gone", function () { a.remove() });' +
         '  await step("back-and-gone", function () { c.append(a); a.remove() });' +
         '  await step("back", function () { c.append(a) });' +
-        '  await step("off", function () { c.removeAttribute("content") });' +
-        '  say(log) })();' +
-        '</script>',
+        '  await step("off", function () { c.removeAttribute("content") });',
+      () => 0,
     );
-    assert.deepStrictEqual(out.split(' '), [
+    assert.deepStrictEqual(heard, [
       'still:',
       'changed:a',
       'after:',
@@ -727,6 +747,21 @@ scripted(
       'back:a',
       'off:',
     ]);
+  },
+);
+
+scripted(
+  'pictures that come too late to wait for hold the page up no longer, and are told in a later frame',
+  async () => {
+    // every look at the time finds the wait over
+    let time = 0;
+    const heard = await paintSteps(
+      '  await step("changed", function () { $("a").className = "on" });' +
+        '  while (!heard.length) await frame();' +
+        '  log.push("later:" + heard.join("/"));',
+      () => (time += 100),
+    );
+    assert.deepStrictEqual(heard, ['changed:', 'later:a']);
   },
 );
 

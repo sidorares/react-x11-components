@@ -5522,6 +5522,11 @@ interface DueTask {
 /** How long a frame waits for the pixels of its canvas pictures. */
 const PICTURES_MS = 50;
 
+/** The time that wait is measured by, exported for a test to hold, as
+ *  `timerClock` is: a runner that spent the whole wait in one frame told the
+ *  page of its pictures a frame late, as it is meant to. */
+export const picturesClock = { now: (): number => performance.now() };
+
 /** How many of the scheduler's urgent tasks go ahead of the timers in one
  *  turn of the clock (`_runUrgent`). */
 const URGENT_RUNS = 64;
@@ -9297,14 +9302,14 @@ export class DomHost {
     if (this._picturesLate) return;
     this._pictureTasks = [];
     // one wait a frame, however many reads what is filtered takes
-    const until = this._picturesUntil || performance.now() + PICTURES_MS;
+    const until = this._picturesUntil || picturesClock.now() + PICTURES_MS;
     const look = (): void => {
       if (!this._pictureTasks) return;
       if (this._disposed || this._paused) {
         this._pictureTasks = null;
         return;
       }
-      const late = performance.now() >= until;
+      const late = picturesClock.now() >= until;
       if (!late && this._handle.canvasPictures?.()?.pixels) {
         setTimeout(look, 1);
         return;
