@@ -447,6 +447,40 @@ test('a radio button group is one stop: its checked button, else its first, whic
   assert.strictEqual(id(stepFrom(stops, byId.get('d')!, true)), 'c');
 });
 
+test("a checkbox ticked lists the page's focus stops no again, and a radio ticked does, which moves its group's stop", async () => {
+  const { node } = await render(
+    '<a href="#x">x</a><input type="checkbox" id="c">' +
+      '<input type="radio" name="g" id="a" checked><input type="radio" name="g" id="b">',
+    400,
+    { onDomEvent: () => true },
+  );
+  const doc = view(node);
+  // every focusable of the page is walked again where its stops are listed
+  // again: TodoMVC's "complete all" did that a hundred times over
+  const listed = () =>
+    (doc as unknown as { _candidates: object | null })._candidates;
+  const tick = async (id: string) => {
+    const el = findById(doc.document, id)!;
+    el.attribs.checked = '';
+    await act(async () => {
+      doc.touchDocument([
+        {
+          type: 'attributes',
+          target: el,
+          attributeName: 'checked',
+          oldValue: null,
+        },
+      ]);
+    });
+  };
+  const before = listed();
+  assert.ok(before, 'the stops have been listed');
+  await tick('c');
+  assert.ok(listed() === before, 'a checkbox lists no stops again');
+  await tick('b');
+  assert.ok(listed() !== before, 'a radio lists them again');
+});
+
 /** A node with the props it was mounted with, which core's type leaves to
  *  the element. */
 type Mounted = DrawnNode & {

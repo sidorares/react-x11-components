@@ -25926,7 +25926,16 @@ export class HtmlViewNode extends Node {
       const stops =
         (name === 'tabindex' && tabindexStays(el, change.oldValue)) ||
         name === 'checked';
-      if (stops) scope.stops = true;
+      // a checkbox's says nothing of Tab's order, and listing the stops
+      // again walks every focusable area of the page: TodoMVC's "complete
+      // all" did that at each of its hundred ticks
+      if (
+        stops &&
+        (name !== 'checked' ||
+          (tagOf(el) === 'input' && inputType(el) === 'radio'))
+      ) {
+        scope.stops = true;
+      }
       // a direction a text turned, which a hint gives the element and all
       // in it inherit (`autoDirected`)
       const turned = name === '-rx-dir' && cascade.directionHinted;
