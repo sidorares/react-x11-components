@@ -1313,6 +1313,12 @@ devDependency, loaded the first time a host asks for the list and handed
 to a `CookieJar` as `publicSuffix`. Absent, a jar takes the last label of
 a host for its suffix, which refuses `Domain=com` and not `Domain=co.uk`.
 
+`src/html/node-usb.ts` is the same shape for `navigator.usb`: `usb`, node-usb's
+3.x, a Rust addon with a prebuilt binary a platform, is an **optional peer**
+and a devDependency, loaded the first time a page asks for a device, its
+types written out. It is the one of these an application reaches by name
+(`nodeUsb()`), since the chooser is the application's.
+
 `src/html/undici.ts` is the fifth: `undici`, which offers HTTP/2 as an https
 connection is made, is an **optional peer** and a devDependency, loaded the
 first time `HtmlNetwork` sends over https, its types written out. Neither
@@ -2879,7 +2885,10 @@ there too. Seven things are load-bearing.
   for a radio in it wherever its group changed (`togetherIn`). So each
   change is widened, in `_changeScope`, to
   a change of `-rx-form` on the elements it can reach, only where a rule reads
-  one (`readsControls`). **Anything new one of these reads of another element
+  one (`readsControls`). A form answers for what it owns wherever that is, so
+  a fieldset disabled, or given another first legend, reaches the forms that
+  own a control in it as well as those around it (`fieldsetReached`).
+  **Anything new one of these reads of another element
   joins `controlsReached`**; `in a document of form controls` in
   `test/html/refresh.test.ts` finds what is missed, and `CONTROL_SEEDS` and
   `CONTROL_FROM` sweep more of it. Only what answers from what it holds is
@@ -6810,6 +6819,23 @@ and in its layout, which is what leaves a scroll and a transform out: anything
 new that moves a box after its layout is taken off in `shownBoxes`' `dx` and
 `dy`, or a page is told of a shift for it.
 
+**A long animation frame is put together on the host, from notes nobody makes
+until a page observes one** (`LongFrames`, `ScriptRunner.noteFrames`). The
+engine tells it each task and each script it runs, the facade each callback
+(`noteFrom` and `noteScript` around the call) and where a rendering update has
+got to (`frameAt`), and the view its style and layout (`timeWork`). A frame
+ends with its update, or with a task that asked for none.
+**Anything new that calls a function of the page's from a task goes between
+`noteFrom` and `noteScript`**, or its time is told as a promise's reactions.
+Unobserved, each of these is a look at one flag, and has to stay so.
+**And an observer changes nothing a page can see**: no note lays anything
+out, or runs a getter or a proxy's trap of the page's to name a callback.
+A layout made in the update for its times styled the document ahead of the
+resize observers, where a style they undo starts a transition.
+A callback's file and position are not told, since the runtime says neither of
+a function, and no function is named once another origin's script has run with
+no CORS, which any of them may be from (`ranMuted`).
+
 **A user's event is timed where it is dispatched, and ended by the next
 rendering update** (`timedDispatch`, `finishEventTimings` in `dom.ts`,
 Event Timing 1). `dispatch` hands a trusted event of a kind it times
@@ -10474,11 +10500,25 @@ a `DataCloneError`.
   (`machineOperations`), or one held from a frame that is gone is asked in
   the page. **An interface few pages ask for is made as a page first touches
   it** (`lateInterfaces` in `dom.ts`, for these and WebHID's and WebUSB's):
-  a class costs a realm some eight kilobytes. So a name added to either
-  module joins `MACHINE_INTERFACES` or `LATE`, and what the module takes of
+  a class costs a realm some eight kilobytes. So a name added to one of
+  these modules joins `MACHINE_INTERFACES`, `USB_INTERFACES` or `LATE`, and what the module takes of
   the realm is captured before a page can have replaced it. WPT's mocks of these are the runner's (`fake-devices.ts`), and
   tell it what a test set by a line on the console, which is heard before
   the page's next statement.
+- **WebUSB's devices are the host's, and everything a browser decides about
+  them is the host half's** (`scripts/usb.ts` over `HtmlDevices.usb`, the
+  page's classes in `usb-apis.ts`). The seam says which devices are attached,
+  asks the user, and does what a connection is told; which origin sees which
+  device, the filters, the state checks, the protected interface classes and
+  the security-key blocklist are `PageUsb`'s, so **a new way for a page to
+  reach a device goes through `_visible`** and a new call through `_device`.
+  Three things are load-bearing. **With no `choose` a page is given no
+  device**: never fall back to picking one, which the `usb` package's own
+  `requestDevice()` does and why `nodeUsb()` never calls it. The realm keeps
+  the calls that change a state too (`changes`), because a worker's cross a
+  thread one at a time, and by the time the host hears the second the first
+  is done. And a grant is kept by the seam object and the top-level page's
+  origin, so every `<Html>` handed one seam shares it.
 - **A payment request reaches no payment handler** (`scripts/payment.ts`):
   what it is made of is checked, and then no method is supported.
   `show()` decides that a task after it returns, once any update it was
@@ -11871,6 +11911,22 @@ no source loads stays `unloaded` and its `loaded` never settles (WPT's
 font-face-reject). **Anything new that loads a face goes through `_load`, or
 tells both**.
 
+**Text waiting on a face draws nothing for the face's block period**
+(`WebFonts._hides`, `BLOCK_MS`, `HIDDEN_FAMILY`, CSS Fonts 4, 4.9.1): three
+seconds for `block` and `auto`, a tenth for `fallback` and `optional`, none
+for `swap`. An icon font's ligatures are words, and without it a page's
+`font-display: block` still flashed `chevron_right` and `light_mode` as they
+loaded. The list is mapped with a name nobody has at its end, which
+`runFor` reads as hidden text: it takes its room in the next family, and the
+caches keyed by a list set it again when the name goes. Four things are
+load-bearing. **Only where nothing earlier in the list could set the text**,
+or a page's `Helvetica, MyFont` goes blank on a Mac. **A period is per family
+and ends by timer** (`fontClock.arm`), so a host that never answers hides
+nothing for good. **Canvases and drawings are handed the list without the
+name** (`map(list, false)`), since they draw no run of the document's. And
+**`reinked` passes over a run that is still hidden** in a block that owes
+setting again, or every restyle of it is a build.
+
 **A face is asked for an instance before it is registered.** ntk sets a
 variable face at the weight and the size a style asks for by cutting an
 instance out of it inside `match`, and fontkit cut none out of a WOFF or a
@@ -12608,7 +12664,10 @@ drawing. Each drawing they are in, and a root the change reached, asks
 again, and is drawn again only for another answer (`_askShapes`): most of
 what a subject can reach comes to what it was. **What a drawing names by a
 `url(#…)` is drawn by whichever names it** (`NAMED_TAGS`), which no selector
-says, so a reach into one asks every drawing. A rule a sheet adds or a
+says, so a reach into one asks every drawing. **And a change inside a drawing
+asks again each that paints with anything in it** (`namersInto`): a selector
+reaches a paint server there from a sibling or an element around it, at no
+name the change says. A rule a sheet adds or a
 breakpoint turns on is told of by no record, so it reaches a drawing by what
 the drawing last read (`Named`): what is at or in what it names (`namersOf`),
 and asked after the build, whose cascade and copies are what a kept box is
@@ -16007,6 +16066,22 @@ the pane shows** (`cutByFixed`'s `viewport`): a frame scrolled half away
 above its pane has the header across its middle, and hiding it for that hid
 the half that shows, under a fixed header as much as a held one.
 
+**And a mount cuts itself in the pass a scroll runs** (`cutMount`,
+`CUT_AT_VIEWPORT`, `cutShiftOf`). The rect's `clip` is told to React after
+the paint, so the frame a scroll drew had the mount at its new place with the
+last step's cut, over a fixed header — developer.chrome.com's, on every step
+of a flick. A frame's or a player's mount is in two windows that core moves as
+it places boxes: the near one's corner to where the fixed and held boxes leave
+it showing, the far one's to where they stop, each with a box inside that
+moves what it holds back. Three things are load-bearing. **The mount goes
+where the document laid it out** (`EmbeddedRect.cuts`), not at the cut
+rect, or a scroll back up shows a strip the last cut took. **The boxes are
+always there**, or a mount that comes to be cut is a new node, and a new
+document in an `<iframe>`. And **what is painted over a player again
+(`coversOf`) is still a render late**: it is a canvas placed from React, for
+a box that leaves no rectangle. A widget cut by what the document paints over
+it is too, and is not moved by these yet.
+
 **What a mask makes transparent is no ink** (`maskShows`, in `walkInk` and
 `drawnInk`). A masked box shows itself and what it holds only in its
 border box, and only where some layer of its mask is not transparent: a
@@ -16593,6 +16668,15 @@ layout, so **anything new that changes a transform without one calls
 where the box was drawn before, and places the sticky boxes of the
 containers around it again (`restickWithin`), which reach no further than
 what a container holds.
+**A thumb shows that reach, and is in no box's ink** (`_barsAround`,
+`_thumbsMoved`): a restyle in place notes what the containers around what it
+moves show, and claims each thumb that came out otherwise, where it was and
+where it is, dropping the surfaces kept around that container. Not the strips
+`_claimBarsAround` takes, which are every edge of the container, so core
+paints all of it, at every frame of an animation in a list. And a classic
+`auto` bar that comes or goes takes or gives room, so the document is laid
+out again (`autoBarsWanted`). **Anything new that changes how far a
+container reaches with no layout claims its thumbs the same way.**
 And **only a scroll container has in-flow bounds** (`reachOf`'s `inflow`,
 CSS Overflow 3, 2.2, as Blink unites them): its children's margin boxes,
 a child's with no area as much as one's with one, the end padding past them

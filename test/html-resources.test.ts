@@ -2439,7 +2439,11 @@ withFonts(
     const d = boxOf(node, 'd').style;
     // Not `monospace` alone, which the cascade sets at 13/16: the list the
     // author wrote is not that one, and the text would jump when Doc came.
-    assert.strictEqual(p.fontFamily, 'monospace, monospace');
+    // and, the face being in its block period, the name that hides the text
+    assert.strictEqual(
+      p.fontFamily,
+      'monospace, monospace, html webfont-hidden',
+    );
     assert.strictEqual(p.fontSize, d.fontSize, 'the size the list has');
   },
 );
@@ -2578,10 +2582,13 @@ withFonts(
     );
     // and the list ends in the document's own family, having no generic —
     // the system's, and after it the name that marks it as the face whose
-    // metrics its rule adjusts, which no engine has
+    // metrics its rule adjusts, which no engine has. The text draws nothing
+    // meanwhile, `Doc` being first in the list and in its block period
     assert.match(
       boxOf(node, 'p').style.fontFamily,
-      new RegExp(`^${LOCAL}, html webfont [a-z]+, sans-serif$`),
+      new RegExp(
+        `^${LOCAL}, html webfont [a-z]+, sans-serif, html webfont-hidden$`,
+      ),
     );
     arrive({ kind: 'font', bytes: REGULAR! });
     await settle(node);

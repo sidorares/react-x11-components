@@ -7137,7 +7137,7 @@ export class Cascade {
     // never asked for
     this._shapeFamilies = families
       ? (list: string) => {
-          const mapped = families.map(list);
+          const mapped = families.map(list, false);
           families.want?.(mapped);
           return mapped;
         }
@@ -10844,7 +10844,9 @@ export class Cascade {
       scale: 1,
       initial: this.initial,
       fallbackFamily: () => this.initial.fontFamily,
-      families: families ? (list) => families.map(list) : this._mapFamilies,
+      families: families
+        ? (list) => families.map(list, false)
+        : (list) => this._families?.map(list, false) ?? list,
     });
     // a canvas with no style to go by takes `math` as `medium`, as every
     // engine does, where the context's 10px is only what its relative units

@@ -18,6 +18,7 @@
 // `storage` keeps it — memory, gone with the process, unless the host keeps
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
+import type { LongFrames } from './long-frames.js';
 import { clampLonghands, collapseClamps } from '../css/line-clamp.js';
 import { collapseMasks, maskLonghands } from '../css/mask-shorthand.js';
 import { orientationAngle } from '../display.js';
@@ -617,6 +618,12 @@ import type { HtmlWebGPU } from '../webgpu.js';
 import type { HtmlWebNN } from '../webnn.js';
 import { PageML } from './ml.js';
 import { PageMachine } from './machine.js';
+import {
+  usbConnect,
+  type UsbConnect,
+  type UsbMessage,
+  type UsbPort,
+} from './usb.js';
 import { PagePeers } from './peers.js';
 import type { ChannelRelay } from './peers.js';
 import { PageTransports } from './transports.js';
@@ -1854,6 +1861,9 @@ export interface HandleInternals {
   /** How the boxes shifted since it was last asked
    *  (`HtmlViewNode.layoutShift`). */
   layoutShift?(): LayoutShift | null;
+  /** The view's style and layout timed from here on, each told as it is
+   *  done (Long Animation Frames). */
+  timeWork?(told: (from: number, style: number, layout: number) => void): void;
   contentKey?(): string;
   /** Whether a layout is owed, which the next frame's paint does
    *  (`HtmlViewNode.layoutPending`); nothing is laid out to answer. */
@@ -2196,6 +2206,9 @@ export interface HostSeams {
    *  (`HtmlScripts`' `devices`). Absent, a page is told what a machine with
    *  none of them answers. */
   devices?: HtmlDevices;
+  /** A worker thread's way to its page's USB devices, which are the page
+   *  process's: the page's own host makes a port over `devices.usb`. */
+  usbConnect?: UsbConnect;
   /** What shows a page's video in a window of its own (`HtmlScripts`'
    *  `pictureInPicture`). Absent, a request is refused. */
   pictureInPicture?: HtmlPictureInPicture;
@@ -5031,6 +5044,8 @@ export interface Entries {
   /** The page told now of those among the first `upTo` it has yet to hear
    *  of, and whether there were any (`ScriptEngine.tellRejections`). */
   tellRejections?(upTo: number): boolean;
+  /** Whether a script whose errors are muted has run (`ScriptEngine`). */
+  ranMuted?(): boolean;
   /** Whether any of the first `upTo` is yet to be told. */
   rejectionsOwed?(upTo: number): boolean;
   /** Whether the realm is in the back-forward cache (`ScriptEngine.frozen`). */
@@ -9025,6 +9040,16 @@ export class DomHost {
    *  then what `contentKey` was as the boxes were last looked at. Nothing
    *  of it runs for a page that does not (`shiftPainted`). */
   private _shiftsAt: string | null = null;
+  /** Long Animation Frames: null until a page observes them, and then what
+   *  the frame under way has come to (`ScriptRunner.noteFrames`). */
+  longFrames: LongFrames | null = null;
+  timeWork(): void {
+    this._handle.timeWork?.((from, style, layout) =>
+      this.longFrames?.worked(from, style, layout),
+    );
+  }
+  /** The page observes them, told of its runner. */
+  watchFrames: (() => void) | null = null;
   /** When the user last pressed or typed: a shift within half a second of
    *  one is theirs (2.2, `hadRecentInput`). */
   private _inputAt = 0;
@@ -10304,6 +10329,57 @@ export class DomHost {
     return this.socketsOpen || this.heldBeside;
   }
 
+  /** A port to the USB devices for this document, or for a worker it
+   *  runs (`usb.ts`). */
+  usbPort(tell: (message: UsbMessage) => void): UsbPort {
+    const connect =
+      this._seams.usbConnect ??
+      usbConnect(() => this._seams.devices?.usb, base64Of, bytesOf);
+    return connect(this._usbOrigin() ?? '', tell);
+  }
+
+  /** What the user's choices of USB devices are kept for: the top-level
+   *  page's origin, a sandboxed frame's page's, and none for a page that is
+   *  of no origin. */
+  private _usbOrigin(): string | null {
+    const top = originOf(this.top);
+    if (top && top !== 'null') return top;
+    return /^file:/i.test(this.top) ? 'file://' : null;
+  }
+
+  /** The `usb` op (`usb-apis.ts`), checked again here since a page can talk
+   *  its realm round: the policy, the secure context and the gesture. */
+  private _usbOp(what: string, id: number, given: string): void {
+    const args = JSON.parse(given || '{}') as { doc?: number };
+    const doc = args.doc === undefined ? this.document : this._node(args.doc);
+    const refused =
+      !(doc instanceof Document) ||
+      this._usbOrigin() === null ||
+      !this._secureContext() ||
+      !this._featureAllowed('usb', doc) ||
+      (what === 'request' && !this._transientlyActive());
+    if (refused) {
+      // told as every answer is, once the op is over
+      if (what !== 'watch') {
+        void Promise.resolve().then(() =>
+          this._usbTell({
+            id,
+            error: 'SecurityError',
+            message: 'Access to the WebUSB API is denied.',
+          }),
+        );
+      }
+      return;
+    }
+    this._usb ??= this.usbPort((message) => this._usbTell(message));
+    this._usb.op(what, id, given);
+  }
+
+  private _usbTell(message: UsbMessage): void {
+    if (!this._disposed) this.entries?.call('__usb', message);
+  }
+  private _usb: UsbPort | null = null;
+
   /** Whether it has a WebSocket of its own open, which its `pagehide` may
    *  close (`ScriptRunner.freeze`). */
   get socketsOpen(): boolean {
@@ -10312,7 +10388,9 @@ export class DomHost {
 
   /** Whether a connection but its own WebSockets is open. */
   get heldBeside(): boolean {
-    return !!this._peersMade?.open || !!this.workers?.connected;
+    return (
+      !!this._peersMade?.open || !!this._usb?.open || !!this.workers?.connected
+    );
   }
 
   dispose(): void {
@@ -10341,6 +10419,8 @@ export class DomHost {
     for (const stop of this._pressureWatches.values()) stop();
     this._pressureWatches.clear();
     this._machine.dispose();
+    this._usb?.dispose();
+    this._usb = null;
     for (const c of this._confirmations.values()) c.abort();
     this._confirmations.clear();
     this._geoWatch?.();
@@ -17720,6 +17800,46 @@ export class DomHost {
         return null;
       },
     ],
+    // a page observes long animation frames: they are noted from now
+    [
+      'watchFrames',
+      function (op, a, b, c, d) {
+        this.watchFrames?.();
+        return null;
+      },
+    ],
+    // where a frame has got to, in a document whose frames are noted, and a
+    // callback of its page's that ran (`LongFrames`)
+    [
+      'frameAt',
+      function (op, a, b, c, d) {
+        const what = text(a);
+        if (what === 'rejects') this.longFrames?.rejects();
+        else this.longFrames?.at(what, Number(b));
+        // each view times its own work, and one may be new
+        if (what === 'render') this.timeWork();
+        return null;
+      },
+    ],
+    [
+      'scriptRan',
+      function (op, a, b, c, d) {
+        if (!this.longFrames) return null;
+        const [start, end] = text(c).split(' ').map(Number);
+        this.longFrames.note({
+          type: text(a),
+          invoker: text(b),
+          start,
+          end,
+          execution: start,
+          url: '',
+          // a function says nothing of the script it came from, so where one
+          // of another origin's with no CORS has run, no name is told
+          fn: this.entries?.ranMuted?.() ? '' : text(d),
+        });
+        return null;
+      },
+    ],
     // a page observes layout shifts: what moves from here on is looked for
     [
       'watchShifts',
@@ -20958,6 +21078,14 @@ export class DomHost {
       'navigatorApi',
       function (op, a, b, c, d) {
         return this._navigatorApi(text(a), b, c);
+      },
+    ],
+    // and what `usb-apis.ts` asks of its USB devices (`HtmlDevices.usb`)
+    [
+      'usb',
+      function (op, a, b, c, d) {
+        this._usbOp(text(a), Number(b), text(c));
+        return null;
       },
     ],
     // and what `machine-apis.ts` asks of it and of its user
@@ -33287,6 +33415,7 @@ export class DomHost {
     // on the next line finds it, and a full buffer is told of a task later
     const mark = (): void => {
       clock.end = performance.now();
+      this.longFrames?.paused(clock.start, clock.end - clock.start);
       const context = request && timingOf(request);
       if (context) this._markTiming(clock, context);
     };

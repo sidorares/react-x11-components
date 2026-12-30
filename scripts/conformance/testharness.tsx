@@ -1231,6 +1231,7 @@ function Tab(props: {
         // a machine's, which a browser on one tells
         deviceMemory: () => 8,
         ...page.fake.devices,
+        usb: page.fake.usb,
         watch: (listener) => {
           page.deviceWatchers.add(listener);
           return () => page.deviceWatchers.delete(listener);
@@ -1343,6 +1344,33 @@ function Tab(props: {
               type: 'basic' as const,
             }));
         }
+        // a worker's `importScripts` of a mock is a request of the page's
+        const mock = mockAt(path.split('?')[0], doc.baseUrl);
+        if (mock !== null) {
+          return Promise.resolve({
+            url: request.url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: [['content-type', 'text/javascript']] as [
+              string,
+              string,
+            ][],
+            body: mock,
+            type: 'basic' as const,
+          });
+        }
+        if (path.split('?')[0] === '/resources/test-only-api.js') {
+          return Promise.resolve(fetcher(request, signal)).then((own) => ({
+            ...own,
+            body: testOnlyApi(
+              '/resources/test-only-api.js',
+              doc.baseUrl,
+              own.bytes ? Buffer.from(own.bytes).toString() : own.body,
+            ),
+            bytes: undefined,
+          }));
+        }
         return fetcher(request, signal);
       },
       log: (level, text) => {
@@ -1354,8 +1382,12 @@ function Tab(props: {
         }
         if (page.headsets.heard(text)) return;
         if (page !== current) return;
-        if (text.startsWith(FAKE)) {
-          page.fake.heard(text);
+        // a worker's line says which worker it is of first
+        const said = text.startsWith('[worker ')
+          ? text.slice(text.indexOf('] ') + 2)
+          : text;
+        if (said.startsWith(FAKE)) {
+          page.fake.heard(said);
           return;
         }
         // a harness in a window the test opened is that window's
@@ -1867,6 +1899,10 @@ async function driver(
     const entries = current?.calls ?? [];
     if (current) current.calls = [];
     return JSON.stringify({ entries });
+  }
+  if (what === 'usb-event') {
+    if (!current) throw new Error('no document');
+    return JSON.stringify(await current.fake.usb.nextEvent());
   }
   if (what === 'idle-monitor') {
     if (!current) throw new Error('no document');

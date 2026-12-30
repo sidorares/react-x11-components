@@ -3852,6 +3852,36 @@ export function namersOf(
   }
 }
 
+/**
+ * Which of `drawings` draw from something inside `drawing`, put in `reached`:
+ * what a selector reaches there from a change beside it or around it — a
+ * gradient's stop, after an element whose class changed — is drawn by
+ * whichever names it, which no name in the change says (`drawingsNaming`).
+ * They keep what they noted, as `namersOf`'s do.
+ */
+export function namersInto(
+  drawing: Element,
+  drawings: readonly Element[],
+  reached: Set<Element>,
+): void {
+  const inside = (node: AnyNode): boolean => {
+    for (let at: AnyNode | null = node; at; at = at.parent) {
+      if (at === drawing) return true;
+    }
+    return false;
+  };
+  for (const root of drawings) {
+    const named = reached.has(root) ? undefined : NAMED.get(root);
+    if (!named) continue;
+    for (const el of named.values()) {
+      if (el && inside(el)) {
+        reached.add(root);
+        break;
+      }
+    }
+  }
+}
+
 /** A node and all that holds it, into `within`, which stops at what is in
  *  there already. */
 function holders(node: AnyNode, within: Set<AnyNode>): void {

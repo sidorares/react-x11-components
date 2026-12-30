@@ -127,7 +127,14 @@ type Mounted = DrawnNode & {
 };
 
 /** The box a video is mounted in, which its port is. */
-const portOf = (video: DrawnNode): Mounted => (video as Mounted).parent.parent;
+/** The box a player shows through: the player is in the frame box, which
+ *  is in the four boxes that cut it as a pane scrolls (`cutMount`), which
+ *  are in the port. */
+const portOf = (video: DrawnNode): Mounted => {
+  let at = video as Mounted;
+  for (let i = 0; i < 6; i += 1) at = at.parent;
+  return at;
+};
 
 /** The box a video fills, its content box. */
 const frameOf = (video: DrawnNode): Mounted => (video as Mounted).parent;
@@ -1386,20 +1393,44 @@ test('a box fixed to the viewport cuts the player where the scroll brings it ove
   );
   const [video] = videos();
   assert.ok(video);
-  assert.strictEqual(portOf(video).abs.height, 50, 'clear of the header');
-  // the header's 30px over the video's top 10
+  assert.strictEqual(shownOf(video)[1], 50, 'clear of the header');
+  // the header's 30px over the video's top 10, in the frame that scrolled
+  // there, which nothing has been told of yet
+  const paint = el.paint;
+  const drawn: [number, number][] = [];
+  el.paint = function (this: typeof el, ctx) {
+    drawn.push(shownOf(video));
+    return paint.call(this, ctx);
+  };
   await act(async () => pane.current!.scrollTo(40));
+  el.paint = paint;
+  assert.deepStrictEqual(drawn[0], [30, 40], 'cut under the header');
   await act();
-  await waitFor(() => {
-    const port = portOf(videos()[0]);
-    assert.deepStrictEqual(
-      [port.abs.height, port.style.overflow],
-      [40, 'hidden'],
-    );
-  });
+  assert.deepStrictEqual(shownOf(videos()[0]), [30, 40]);
   assert.strictEqual(videos()[0], video, 'the same player');
+  await act(async () => pane.current!.scrollTo(0));
+  assert.deepStrictEqual(shownOf(video), [60, 50], 'clear again');
   assert.strictEqual(boxOf(el, 'v').height, 50);
 });
+
+/** Where a node shows, its top and height: what every box around it that
+ *  clips leaves of it. */
+function shownOf(node: DrawnNode): [number, number] {
+  let top = node.abs.y;
+  let bottom = node.abs.y + node.abs.height;
+  for (
+    let at = (node as unknown as Mounted).parent;
+    at;
+    at = at.parent as Mounted
+  ) {
+    if (at.style?.overflow !== 'hidden' && at.style?.overflow !== 'scroll') {
+      continue;
+    }
+    top = Math.max(top, at.abs.y);
+    bottom = Math.min(bottom, at.abs.y + at.abs.height);
+  }
+  return [top, Math.max(0, bottom - top)];
+}
 
 /** A green video 100 by 60 at the document's corner, with `over` in the
  *  document after it, and what its rect says. */

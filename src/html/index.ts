@@ -302,6 +302,27 @@ export type {
   HtmlScreen,
 } from './devices.js';
 export type {
+  HtmlUsb,
+  HtmlUsbAlternate,
+  HtmlUsbConfiguration,
+  HtmlUsbConnection,
+  HtmlUsbDevice,
+  HtmlUsbDeviceDescriptor,
+  HtmlUsbEndpoint,
+  HtmlUsbFilter,
+  HtmlUsbInResult,
+  HtmlUsbInterface,
+  HtmlUsbIsochronousInResult,
+  HtmlUsbIsochronousOutResult,
+  HtmlUsbOutResult,
+  HtmlUsbRequest,
+  HtmlUsbSetup,
+  HtmlUsbTransferStatus,
+} from './usb.js';
+// `devices.usb` over the `usb` package, an optional peer
+export { nodeUsb } from './node-usb.js';
+export type { NodeUsbOptions } from './node-usb.js';
+export type {
   HtmlPayments,
   HtmlPaymentAnswer,
   HtmlPaymentApp,
@@ -2394,6 +2415,7 @@ export function makeHtmlHandle(
     rememberSizes: () => nodeRef.current?.rememberSizes(),
     paintTiming: () => nodeRef.current?.paintTiming() ?? null,
     layoutShift: () => nodeRef.current?.layoutShift() ?? null,
+    timeWork: (told) => nodeRef.current?.timeWork(told),
     contentCandidates: () => nodeRef.current?.contentCandidates() ?? [],
     contentKey: () => nodeRef.current?.contentKey() ?? '',
     layoutPending: () => nodeRef.current?.layoutPending() ?? false,

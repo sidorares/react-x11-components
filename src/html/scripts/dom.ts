@@ -44,6 +44,7 @@ import type { installBackgroundApis } from './background.js';
 import type { installNavigatorApis } from './navigator-apis.js';
 import type { installMachineApis } from './machine-apis.js';
 import type { installPeripheralApis } from './peripheral-apis.js';
+import type { installUsbApis } from './usb-apis.js';
 import type { installSensors } from './sensors.js';
 import type { installPressure } from './pressure.js';
 import type { installCredentials } from './credentials.js';
@@ -151,6 +152,7 @@ export function installDom(
   navigatorApisApi: typeof installNavigatorApis,
   peripheralApisApi: typeof installPeripheralApis,
   machineApisApi: typeof installMachineApis,
+  usbApisApi: typeof installUsbApis,
   sensorsApi: typeof installSensors,
   pressureApi: typeof installPressure,
   mediaRecorderApi: typeof installMediaRecorder,
@@ -3246,7 +3248,13 @@ export function installDom(
         : callbackWindow(handlerOf(target, event._type));
       const was = where === undefined ? undefined : handles(where, event);
       const by = enteredBy(where);
-      if (runHandler(target, self, event) && top) call('microtaskCheckpoint');
+      const from = noteFrom();
+      const ran = runHandler(target, self, event);
+      if (ran && top) call('microtaskCheckpoint');
+      if (ran && noting) {
+        const invoker = listenerInvoker(self, event._type);
+        noteScript(from, invoker, null, 'event-listener');
+      }
       callbackGlobal = by;
       if (where !== undefined) handles(where, was);
       if (event._stopNow) {
@@ -3268,6 +3276,7 @@ export function installDom(
         : callbackWindow(l.handler ? handlerOf(target, event._type) : l.fn);
       const was = where === undefined ? undefined : handles(where, event);
       const by = enteredBy(where);
+      const from = noteFrom();
       if (l.handler) {
         if (!runHandler(target, self, event)) {
           callbackGlobal = by;
@@ -3301,6 +3310,17 @@ export function installDom(
       }
       // the callback's own, so `window.event` is still the event in it
       if (top) call('microtaskCheckpoint');
+      if (noting) {
+        if (event.isTrusted && event instanceof UIEvent) {
+          call('frameAt', 'event', event._timeStamp);
+        }
+        noteScript(
+          from,
+          listenerInvoker(self, event._type),
+          l.handler ? null : l.fn,
+          'event-listener',
+        );
+      }
       callbackGlobal = by;
       if (where !== undefined) handles(where, was);
       event._passive = false;
@@ -8736,7 +8756,69 @@ export function installDom(
    *  tells the canvases' `paint` (made with `HTMLCanvasElement`). */
   let paintCanvases: () => void = () => {};
   const wantFrame = (): void => {
-    if (!frameTimer) frameTimer = setTimer(runFrame, 16, [], false);
+    if (frameTimer) return;
+    frameTimer = setTimer(runFrame, 16, [], false);
+    if (noting) call('frameAt', 'owed');
+  };
+  /**
+   * Long Animation Frames: whether a page observes them, here or around a
+   * frame of this realm's. Until one does nothing is noted, and a callback
+   * costs a look at this. `noteFrom` says when one starts, -1 where nothing
+   * is noted yet, and `noteScript` what it was once it has run: a call within
+   * one is its time, which the host sees (`LongFrames.note`), and one a page
+   * first observed them in began with its task.
+   */
+  let noting = false;
+  const noteFrom = (): number => (noting ? now() : -1);
+  const functionSource = Function.prototype.toString;
+  const ownDescriptor = Object.getOwnPropertyDescriptor;
+  const prototypeOf = Object.getPrototypeOf;
+  const noteScript = (
+    from: number,
+    invoker: string,
+    fn: Any,
+    type = 'user-callback',
+  ): void => {
+    const end = now();
+    let name = '';
+    if (typeof fn === 'function') {
+      // nothing of the page's runs for it: its own `name` and no getter's,
+      // and none of what reads as native, which a proxy does and so may
+      // answer for itself, and a bound function too
+      const source = reflectApply(functionSource, fn, []);
+      if (source.slice(-17) !== '{ [native code] }') {
+        const own = ownDescriptor(fn, 'name')?.value;
+        if (typeof own === 'string') name = own;
+      }
+    }
+    call('scriptRan', type, invoker, `${from} ${end}`, name);
+  };
+  /** An event listener's invoker: its target, by its id or its source where
+   *  it is an element, and the event. */
+  const listenerInvoker = (target: Any, type: string): string => {
+    let name = 'EventTarget';
+    if (target === window) name = 'Window';
+    else if (target instanceof Element) {
+      const id = call('attr', target._id, 'id');
+      const src = id ? null : call('attr', target._id, 'src');
+      // its tag's name as `nodeName` has it, which a page may have replaced
+      const html = target._ns === undefined || target._ns === HTML_NS;
+      const tag = html ? asciiUpper(target._name) : target._name;
+      name = tag + (id ? `#${id}` : src ? `[src="${src}"]` : '');
+    } else {
+      // the interface's, off the prototype it is written on
+      for (let at = target; at; at = prototypeOf(at)) {
+        const tag = ownDescriptor(at, Symbol.toStringTag);
+        if (!tag) continue;
+        if (typeof tag.value === 'string') name = tag.value;
+        break;
+      }
+    }
+    return `${name}.on${type}`;
+  };
+  /** The page observes them: noted from here on. */
+  const watchFrames = (): void => {
+    if (!workerGlobal) call('watchFrames');
   };
   /** What runs at the end of the next frame, after its callbacks: a view
    *  transition's "handle transition frame" (CSS View Transitions 1, 7.9),
@@ -9095,6 +9177,8 @@ export function installDom(
   /** Long Tasks 1: the tasks of this page's documents that took 50 ms or
    *  more, as the host found them (`ScriptRunner`), 200 kept. */
   const longTasks: Any[] = [];
+  /** Long Animation Frames, 200 kept, from when a page first observed them. */
+  const longFrames: Any[] = [];
   /** Layout Instability 1's entries since a page first observed them, 150
    *  kept: before that nothing looks for one. */
   const layoutShifts: Any[] = [];
@@ -9174,6 +9258,7 @@ export function installDom(
     // one rendering update, one time: a first contentful paint and the
     // largest painted with it are marked at the same
     const paintTime = now();
+    if (noting) call('frameAt', 'render', paintTime);
     notePaints(paintTime);
     noteLargestPaint(paintTime);
     // and the user's events timed since the last one end at this update
@@ -9359,17 +9444,25 @@ export function installDom(
               const fn = taken.get(id);
               if (!fn) continue;
               taken.delete(id);
+              const from = noteFrom();
               try {
                 fn(time);
               } catch (error) {
                 reportFor(fn, error);
               }
+              if (noting) {
+                // one that first observed them is in an update already
+                if (from < 0) call('frameAt', 'render', paintTime);
+                noteScript(from, 'FrameRequestCallback', fn);
+              }
             }
+            if (noting) call('frameAt', 'style', now());
             updateResizeObservers();
             focusFixup();
             updateIntersections(time);
             paintCanvases();
             runAfterFrame();
+            if (noting) call('frameAt', 'done', now());
             nextFrame();
           },
           0,
@@ -9390,11 +9483,13 @@ export function installDom(
       return;
     }
     frameTimer = 0;
+    if (noting) call('frameAt', 'style', now());
     updateResizeObservers();
     focusFixup();
     updateIntersections(time);
     paintCanvases();
     runAfterFrame();
+    if (noting) call('frameAt', 'done', now());
     nextFrame();
   };
   /** The focus fixup of a rendering update (HTML 8.1.7.3): a focused
@@ -45544,6 +45639,7 @@ export function installDom(
     // with no this, as Web IDL invokes a callback function, and at
     // background priority, which a `yield` in it inherits
     const [state, id] = idleScheduling(schedulerFor(request.owner));
+    const from = noteFrom();
     try {
       withScheduling(state, id, () =>
         reflectApply(request.fn, undefined, [argument]),
@@ -45551,6 +45647,7 @@ export function installDom(
     } catch (error) {
       report(error);
     }
+    if (noting) noteScript(from, 'IdleRequestCallback', request.fn);
   };
   /** When the next idle period starts: a task soon, which looks again. */
   const wantIdle = (): void => {
@@ -50998,6 +51095,7 @@ export function installDom(
       'first-input',
       'largest-contentful-paint',
       'layout-shift',
+      'long-animation-frame',
       'longtask',
       'mark',
       'measure',
@@ -51071,6 +51169,7 @@ export function installDom(
         if (types.includes('event')) countsRead();
         if (types.includes('element')) call('timeElements');
         if (types.includes('layout-shift')) call('watchShifts');
+        if (types.includes('long-animation-frame')) watchFrames();
         this._mode = mode;
         this._owesDropped = true;
         this._types = new Set(types);
@@ -51085,6 +51184,7 @@ export function installDom(
       if (type === 'event') countsRead();
       if (type === 'element') call('timeElements');
       if (type === 'layout-shift') call('watchShifts');
+      if (type === 'long-animation-frame') watchFrames();
       if (type === 'event' && options.durationThreshold !== undefined) {
         this._threshold = Math.max(16, Number(options.durationThreshold) || 0);
       }
@@ -51104,6 +51204,7 @@ export function installDom(
           ...lcpEntries,
           ...elementEntries,
           ...longTasks,
+          ...longFrames,
           ...layoutShifts,
           ...resourceTiming.internals.buffer(),
         ];
@@ -51145,11 +51246,13 @@ export function installDom(
         }
         options.droppedEntriesCount = count;
       }
+      const from = noteFrom();
       try {
         this._fn.call(this, entryList(list), this, options);
       } catch (e) {
         report(e);
       }
+      if (noting) noteScript(from, 'PerformanceObserverCallback', this._fn);
     }
   }
   for (const name of ['observe', 'disconnect', 'takeRecords']) {
@@ -54402,6 +54505,8 @@ export function installDom(
     'TaskAttributionTiming',
     'LayoutShift',
     'LayoutShiftAttribution',
+    'PerformanceLongAnimationFrameTiming',
+    'PerformanceScriptTiming',
     // Navigation Timing 2's entry and its legacy timing
     // (`[Exposed=Window]`)
     'PerformanceTiming',
@@ -59782,6 +59887,7 @@ export function installDom(
             run() {
               // a removed frame's document runs no task of its own
               if (owner && !owner.live()) return;
+              const from = noteFrom();
               withScheduling(state, id, () => {
                 try {
                   resolve(callback());
@@ -59789,6 +59895,9 @@ export function installDom(
                   reject(error);
                 }
               });
+              if (noting) {
+                noteScript(from, 'SchedulerPostTaskCallback', callback);
+              }
             },
           });
         };
@@ -60895,10 +61004,14 @@ export function installDom(
         for (const observer of owed) {
           const entries = observer.takeRecords();
           if (!entries.length) continue;
+          const from = noteFrom();
           try {
             observer._fn.call(observer, entries, observer);
           } catch (e) {
             reportFor(observer._fn, e);
+          }
+          if (noting) {
+            noteScript(from, 'IntersectionObserverCallback', observer._fn);
           }
         }
       },
@@ -61318,6 +61431,7 @@ export function installDom(
         entries.push(new ResizeObserverEntry(RESIZE_MADE, el, sizes));
         shallowest = Math.min(shallowest, flatDepthOf(el));
       }
+      const from = noteFrom();
       try {
         this._fn.call(this, entries, this);
       } catch (e) {
@@ -61325,6 +61439,7 @@ export function installDom(
         // another window's (`reportFor`)
         reportFor(this._fn, e);
       }
+      if (noting) noteScript(from, 'ResizeObserverCallback', this._fn);
       return shallowest;
     }
   }
@@ -75080,6 +75195,7 @@ export function installDom(
     ...byStartTime([
       ...visibilities(),
       ...entries,
+      ...longFrames,
       ...resourceTiming.internals.buffer(),
     ]),
   ];
@@ -75205,6 +75321,8 @@ export function installDom(
     getEntries: () => pageEntries(),
     getEntriesByType(type: Any) {
       entryArguments(this, 'getEntriesByType', arguments.length);
+      // a page that asks for them by type polls where another observes
+      if (type === 'long-animation-frame') watchFrames();
       return entryList(pageEntries()).getEntriesByType(type);
     },
     getEntriesByName(name: Any, type: Any = undefined) {
@@ -77118,6 +77236,105 @@ export function installDom(
     });
   };
   placeMachineApis();
+
+  // --- WebUSB -----------------------------------------------------------------
+  //
+  // `usb-apis.ts`: `navigator.usb` over the host's devices (the `usb` op and
+  // `__usb` entry), in a window and a dedicated worker of a secure context.
+  const UsbPromise = Promise;
+  const UsbBytes = Uint8Array;
+  const UsbView = DataView;
+  const usbIsView = ArrayBuffer.isView;
+  const usbStringify = JSON.stringify;
+  let usbMade: ReturnType<typeof installUsbApis> | null = null;
+  const usbApis = (): Any =>
+    (usbMade ??= usbApisApi({
+      call: call as Any,
+      EventTarget,
+      Event,
+      DOMException,
+      Promise: UsbPromise,
+      Map,
+      Uint8Array: UsbBytes,
+      DataView: UsbView,
+      isView: usbIsView,
+      stringify: usbStringify,
+      idlAttributes,
+      handlerProperty,
+      fire: (target: Any, event: Any) => {
+        dispatch(target, asTrusted(event));
+      },
+      docOf: (nav: Any) => {
+        const of = NAVIGATOR_DOCS.get(nav);
+        return of ? (of() ?? null) : undefined;
+      },
+      active: (doc: Any) =>
+        !!doc &&
+        !doc._unloaded &&
+        (doc === document
+          ? call('fullyActive') !== false
+          : activeToTheTop(doc)),
+      allowed: (feature: string, doc: Any) =>
+        call(
+          'featureAllowed',
+          feature,
+          !doc || doc === document ? undefined : idOf(doc),
+        ) === true,
+      docId: (doc: Any) => (doc ? idOf(doc) : undefined),
+      hasTransientActivation: () => hasTransientActivation(),
+      bytesOfBase64,
+      base64OfBytes,
+      worker: workerGlobal,
+    }));
+  // nothing the page has touched, nothing to tell it of
+  navigatorEntries.push([
+    '__usb',
+    () => {
+      const message = input();
+      usbMade?.told(message);
+    },
+  ]);
+  const USB_INTERFACES = [
+    'USB',
+    'USBDevice',
+    'USBConfiguration',
+    'USBInterface',
+    'USBAlternateInterface',
+    'USBEndpoint',
+    'USBConnectionEvent',
+    'USBInTransferResult',
+    'USBOutTransferResult',
+    'USBIsochronousInTransferPacket',
+    'USBIsochronousOutTransferPacket',
+    'USBIsochronousInTransferResult',
+    'USBIsochronousOutTransferResult',
+  ];
+  /** `navigator.usb` and its interfaces, a secure context's alone, which a
+   *  service worker has none of. */
+  const placeUsbApis = (service = false): void => {
+    const secure = call('secureContext') === true;
+    const own = Object.getPrototypeOf(navigator);
+    const proto = own === Object.prototype ? navigator : own;
+    const parent = workerGlobal ? Object.getPrototypeOf(proto) : null;
+    delete proto.usb;
+    if (parent && parent !== Object.prototype) delete parent.usb;
+    for (const name of USB_INTERFACES) delete G[name];
+    if (!secure || service) return;
+    const get = function (this: Any): Any {
+      if (NAVIGATOR_DOCS.get(this) === undefined) {
+        throw new TypeError('Illegal invocation');
+      }
+      return usbApis().usb(this);
+    };
+    Object.defineProperty(get, 'name', { value: 'get usb' });
+    Object.defineProperty(proto, 'usb', {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+    lateInterfaces(USB_INTERFACES, () => usbApis().classes);
+  };
+  placeUsbApis();
 
   // --- a device's motion and environment sensors ---------------------------------
   //
@@ -80161,10 +80378,15 @@ export function installDom(
     const outer = timerLevel;
     timerLevel = timer.level;
     if (timer.repeat && timer.page) timer.level += 1;
+    const from = noteFrom();
     try {
       runTimer(timer);
     } finally {
       timerLevel = outer;
+      if (noting && timer.page) {
+        const invoker = timer.repeat ? 'setInterval' : 'setTimeout';
+        noteScript(from, `TimerHandler:${invoker}`, timer.fn);
+      }
     }
     return true;
   });
@@ -80691,6 +80913,7 @@ export function installDom(
       placeNavigatorApis();
       placePeripheralApis(service);
       placeMachineApis(!shared && !service);
+      placeUsbApis(service);
       // a dedicated worker's alone of the workers' (Generic Sensor,
       // `[Exposed=(DedicatedWorker, Window)]`)
       if (service || shared) {
@@ -81139,6 +81362,7 @@ export function installDom(
     if (typeof answer === 'string') {
       const error = new TypeError(answer);
       if (refused) CORS_REFUSED.add(error);
+      if (noting) call('frameAt', 'rejects');
       pending.reject(error);
     } else if (pending.streamed && answer.status === 401) {
       // and a body on its way is let go
@@ -82243,6 +82467,22 @@ export function installDom(
   entry('__longTask', () => {
     const entry = resourceTiming.internals.longTask(input());
     keepEntry(longTasks, 200, entry);
+    queueEntry(entry);
+  });
+  entry('__noteScripts', () => {
+    noting = true;
+    if (frameTimer) call('frameAt', 'owed');
+  });
+  entry('__longFrame', () => {
+    const { whose, frame, ...record } = input();
+    // a page nobody can see draws no frame that is late
+    if (document.hidden) return;
+    const held = frame ? wrap(frame) : null;
+    const entry = resourceTiming.internals.longFrame(record, whose, () => {
+      if (whose === 'self') return window;
+      return held?.isConnected ? held.contentWindow : null;
+    });
+    keepEntry(longFrames, 200, entry);
     queueEntry(entry);
   });
   entry('__layoutShift', () => {

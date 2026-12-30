@@ -1,6 +1,7 @@
 // <Html> — fonts: the font properties, families, features, and what a face is
 // asked for.
 import { afterEach, test } from 'node:test';
+import type { TestContext } from 'node:test';
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { act, cleanup, renderX11, screen, waitFor } from 'react-x11/test';
@@ -12,6 +13,8 @@ import {
   runFor,
 } from '../../src/html/layout/inline.js';
 import { fontAxes } from '../../src/html/layout/axes.js';
+import { fontClock } from '../../src/html/fonts.js';
+import { holdClock } from '../held-clock.js';
 import { parseStylesheet } from '../../src/html/css/parse.js';
 import type { FontsLike } from '../../src/html/layout/inline.js';
 import { fontQuery } from '../../src/html/css/style.js';
@@ -24,6 +27,7 @@ import {
   linesOf,
   metric,
   render,
+  pixelsIn,
   render2x,
   renderWithBytes,
   view,
@@ -1659,5 +1663,137 @@ metric(
     };
     assert.deepStrictEqual(await at('Straße', 5), await at('Strasse', 6));
     assert.deepStrictEqual(await at('Oﬃce', 3), await at('Office', 5));
+  },
+);
+
+// What a page draws while its face is held: how many pixels of the first line
+// are not the page's white, before the face comes and after `come`.
+async function inkAround(
+  t: TestContext,
+  css: string,
+  family: string,
+  come: (held: (bytes: Uint8Array | null) => void) => void | Promise<void>,
+) {
+  holdClock(t, fontClock);
+  let answer!: (bytes: Uint8Array | null) => void;
+  const { result } = await render(
+    `<style>@font-face { font-family: Icons; src: url(icons.ttf); ${css} }` +
+      `body { margin: 0; background: white; color: black }</style>` +
+      `<div style="font: 20px ${family}">chevron_right</div>`,
+    400,
+    {
+      onResource: ({ kind }: { kind: string }) =>
+        kind === 'font'
+          ? new Promise((resolve) => {
+              answer = (bytes) =>
+                resolve(bytes ? { kind: 'font', bytes } : null);
+            })
+          : null,
+    },
+  );
+  const ink = async () => {
+    await act();
+    await act();
+    const data = await pixelsIn(result.ctx, {
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 40,
+    });
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i] < 128) count += 1;
+    return count;
+  };
+  const before = await ink();
+  await come((bytes) => answer(bytes));
+  return { before, after: await ink() };
+}
+
+const iconsFile = () => new Uint8Array(readFileSync(FONTS!.monospace));
+
+metric(
+  'text waiting on a face in its block period draws nothing until the face comes',
+  async (t) => {
+    // a page's icon font: the words are its ligatures, and `block` is how it
+    // keeps them off the screen (CSS Fonts 4, 4.9.1). `auto` is the same
+    for (const css of [
+      'font-display: block',
+      'font-display: auto',
+      'font-weight: 400',
+    ]) {
+      const { before, after } = await inkAround(t, css, 'Icons', (answer) =>
+        answer(iconsFile()),
+      );
+      assert.strictEqual(before, 0, `${css}: held`);
+      assert.ok(after > 50, `${css}: in, ${after}`);
+      await cleanup();
+    }
+  },
+);
+
+metric(
+  'text waiting on a swap face, or with a family ahead of it, is drawn at once',
+  async (t) => {
+    for (const [css, family] of [
+      ['font-display: swap', 'Icons'],
+      ['font-display: block', 'sans-serif, Icons'],
+    ]) {
+      const { before } = await inkAround(t, css, family, () => {});
+      assert.ok(before > 50, `${css} ${family}: ${before}`);
+      await cleanup();
+    }
+  },
+);
+
+metric(
+  'a block period that runs out, or a face that fails, has the text drawn in the next family',
+  async (t) => {
+    const failed = await inkAround(
+      t,
+      'font-display: block',
+      'Icons',
+      (answer) => answer(null),
+    );
+    assert.strictEqual(failed.before, 0);
+    assert.ok(failed.after > 50, `failed: ${failed.after}`);
+    await cleanup();
+    for (const [css, ms] of [
+      ['font-display: block', 3000],
+      ['font-display: fallback', 100],
+    ] as const) {
+      const clock = holdClock(t, fontClock);
+      const { result } = await render(
+        `<style>@font-face { font-family: Icons; src: url(icons.ttf); ${css} }` +
+          'body { margin: 0; background: white; color: black }</style>' +
+          '<div style="font: 20px Icons">chevron_right</div>',
+        400,
+        {
+          onResource: ({ kind }: { kind: string }) =>
+            kind === 'font' ? new Promise(() => {}) : null,
+        },
+      );
+      const ink = async () => {
+        await act();
+        await act();
+        const data = await pixelsIn(result.ctx, {
+          x: 0,
+          y: 0,
+          width: 400,
+          height: 40,
+        });
+        let count = 0;
+        for (let i = 0; i < data.length; i += 4) if (data[i] < 128) count += 1;
+        return count;
+      };
+      assert.strictEqual(await ink(), 0, `${css}: held`);
+      // a held frame is 16ms: short of the period, then past it
+      clock.pass(ms - 40);
+      await clock.frame();
+      assert.strictEqual(await ink(), 0, `${css}: still held`);
+      clock.pass(20);
+      await clock.frame();
+      assert.ok((await ink()) > 50, `${css}: over`);
+      await cleanup();
+    }
   },
 );

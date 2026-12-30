@@ -592,7 +592,10 @@ import {
   scrollBarHit,
   scrollBarsOf,
   barStrips,
+  autoBarsWanted,
   classicBarsIn,
+  sameThumbs,
+  thumbRect,
   viewportGutter,
   viewportReserve,
   anchoredAcross,
@@ -844,6 +847,7 @@ import type {
 } from './paint.js';
 import {
   AT_VIEWPORT,
+  CUT_AT_VIEWPORT,
   FOLLOWS_CONTROL,
   HELD_AT_VIEWPORT,
   SIZES_CONTROL,
@@ -917,6 +921,7 @@ import {
   foreignObjectsUnder,
   forgetDrawings,
   namedBy,
+  namersInto,
   namersOf,
   SvgDrawing,
   svgIntrinsics,
@@ -965,7 +970,7 @@ import type {
   TextPlacer,
 } from './svg.js';
 import { CanvasText } from './canvas-text.js';
-import { WebFonts } from './fonts.js';
+import { HIDDEN_FAMILY, WebFonts } from './fonts.js';
 import type { DeclaredFace, DocumentFontFace, FontMatch } from './fonts.js';
 import { encodingOf } from './encoding.js';
 import {
@@ -1439,6 +1444,16 @@ export function registerHtmlView(): void {
       place: placeHeld,
     });
   }
+  if (!registeredPositions().includes(CUT_AT_VIEWPORT)) {
+    registerPosition(CUT_AT_VIEWPORT, {
+      options: {
+        element: { type: 'any' },
+        far: { type: 'boolean' },
+        back: { type: 'boolean' },
+      },
+      place: placeCut,
+    });
+  }
   if (!registeredPositions().includes(FOLLOWS_CONTROL)) {
     registerPosition(FOLLOWS_CONTROL, {
       options: {
@@ -1540,6 +1555,20 @@ function placeHeld(
   const element = positionElement(context);
   if (!element) return null;
   return viewAround(node)?.heldShiftOf(element, node, drawn) ?? null;
+}
+
+/**
+ * How far to move a window of a mount's (`CUT_AT_VIEWPORT`) from where
+ * layout put it, asked as `placeAtViewport` is.
+ */
+function placeCut(
+  node: Node,
+  context: PositionContext,
+): { x: number; y: number } | null {
+  const { far, back } = context.options;
+  const element = positionElement(context);
+  if (!element) return null;
+  return viewAround(node)?.cutShiftOf(element, node, far, back) ?? null;
 }
 
 /**
@@ -8279,7 +8308,7 @@ export class HtmlViewNode extends Node {
       return;
     }
     try {
-      this._counted(() => this._update(target, true));
+      this._counted(() => this._updateTimed(target, true));
       this._failedAt = -1;
     } catch (error) {
       this._fail(error, target);
@@ -8301,7 +8330,7 @@ export class HtmlViewNode extends Node {
       return;
     }
     try {
-      this._counted(() => this._update(target));
+      this._counted(() => this._updateTimed(target));
       this._failedAt = -1;
     } catch (error) {
       this._fail(error, target);
@@ -8783,6 +8812,33 @@ export class HtmlViewNode extends Node {
    * (`_work`): a layout, a build, a frame of the animations, the sprites
    * offered and the paint, each once where one reaches another.
    */
+  /** Who is told of the style and the layout as they are done, a page that
+   *  observes long animation frames; null for none. */
+  private _workTold:
+    ((from: number, style: number, layout: number) => void) | null = null;
+  /** The layout of the update being timed, -1 for none. */
+  private _layoutTook = -1;
+  timeWork(told: (from: number, style: number, layout: number) => void): void {
+    this._workTold = told;
+  }
+  private _updateTimed(target: number, boxesOnly = false): void {
+    // one inside another is that one's time
+    if (!this._workTold || this._layoutTook >= 0) {
+      return this._update(target, boxesOnly);
+    }
+    const from = frameClock.now();
+    this._layoutTook = 0;
+    try {
+      this._update(target, boxesOnly);
+    } finally {
+      const took = frameClock.now() - from;
+      const layout = Math.min(took, this._layoutTook);
+      this._layoutTook = -1;
+      // an update that found nothing to do is no style
+      if (took > 0.05) this._workTold(from, took - layout, layout);
+    }
+  }
+
   private _counted<T>(work: () => T): T {
     if (this._timing) return work();
     this._timing = true;
@@ -9507,6 +9563,7 @@ export class HtmlViewNode extends Node {
         // the path down to them, which grows with the page.
         const owed = this._apartOwed;
         this._apartOwed = null;
+        const laidFrom = this._workTold ? frameClock.now() : 0;
         let result =
           owed &&
           owed.tree === this._tree &&
@@ -9552,6 +9609,7 @@ export class HtmlViewNode extends Node {
             stop?.reach,
           );
         }
+        if (laidFrom) this._layoutTook += frameClock.now() - laidFrom;
         this._questioned = question;
         this._sizedTree = question ? null : this._tree;
         // the sticky boxes the viewport keeps, where the pane is scrolled to
@@ -11570,6 +11628,7 @@ export class HtmlViewNode extends Node {
       const asked = this._mediaAsked.get(rect.element);
       return asked ? { ...rect, ...asked } : rect;
     });
+    this._followCuts();
     if (sameMedia(rects, this._media)) return;
     this._media = rects;
     report(rects);
@@ -11845,6 +11904,7 @@ export class HtmlViewNode extends Node {
     const held = this._vt
       ? rects.map((r) => ({ ...r, veiled: true as const }))
       : rects;
+    this._followCuts();
     if (sameEmbedded(held, this._embedded)) return;
     this._embedded = held;
     report(held);
@@ -11957,7 +12017,29 @@ export class HtmlViewNode extends Node {
       );
       if (cut === 'hidden') r = { ...laid, hidden: true };
       else if (!sameClip(cut, shows)) r = { ...laid, clip: cut };
-    }
+      // and the mount cuts itself by the same boxes as the pane scrolls,
+      // but for those painted over the player again
+      const covered = new Set(
+        this._fixedCovers.get(laid.element)?.map((c) => c.box),
+      );
+      this._cutMounts.set(laid.element, {
+        laid,
+        fixed: (fixed ?? NO_BOXES).filter((box) => !covered.has(box)),
+        held,
+      });
+      r = {
+        ...r,
+        cuts: {
+          port: {
+            x: shows.x,
+            y: shows.y,
+            width: shows.width,
+            height: shows.height,
+          },
+          ...(laid.hidden && { hidden: true as const }),
+        },
+      };
+    } else this._cutMounts.delete(laid.element);
     if (over) r = { ...r, over };
     // and in a sticky box the viewport keeps, where the flow has it, which
     // core moves it from with the box (`HELD_AT_VIEWPORT`)
@@ -11965,6 +12047,9 @@ export class HtmlViewNode extends Node {
     if (by) {
       r = heldAtRest(r, by);
       if ('over' in r && r.over) r = { ...r, over: shiftedBack(r.over, by) };
+      if (r.cuts) {
+        r = { ...r, cuts: { ...r.cuts, port: shiftedBack(r.cuts.port, by) } };
+      }
     }
     const s = this._scale;
     if (s === 1) return r;
@@ -11976,6 +12061,17 @@ export class HtmlViewNode extends Node {
       height: r.height / s,
       ...(r.radius !== undefined && { radius: r.radius / s }),
       ...(r.clipRadius !== undefined && { clipRadius: r.clipRadius / s }),
+      ...(r.cuts && {
+        cuts: {
+          ...r.cuts,
+          port: {
+            x: r.cuts.port.x / s,
+            y: r.cuts.port.y / s,
+            width: r.cuts.port.width / s,
+            height: r.cuts.port.height / s,
+          },
+        },
+      }),
       ...(r.clip && {
         clip: {
           x: r.clip.x / s,
@@ -18153,6 +18249,99 @@ export class HtmlViewNode extends Node {
     };
   }
 
+  /**
+   * How far a window of `element`'s mount is moved (`CUT_AT_VIEWPORT`), in
+   * device pixels, with the pane where it is now: the near window's corner
+   * to the top left of what the fixed and held boxes leave showing, or the
+   * far one's to its bottom right. `back` is the box inside a window that
+   * moves what it holds back to where it was. Null where nothing moves.
+   */
+  cutShiftOf(
+    element: Element,
+    node: Node,
+    far: boolean,
+    back: boolean,
+  ): { x: number; y: number } | null {
+    if (!this._cutMounts.get(element)) {
+      this._cutPlaced.delete(node);
+      return null;
+    }
+    this._placeAgainstPane();
+    const shift = this._cutNow(element, far);
+    this._cutPlaced.set(node, { element, far, shift });
+    return shift && back ? { x: -shift.x, y: -shift.y } : shift;
+  }
+
+  private _cutNow(
+    element: Element,
+    far: boolean,
+  ): { x: number; y: number } | null {
+    const mount = this._cutMounts.get(element);
+    if (!mount) return null;
+    const { laid, fixed, held } = mount;
+    let shows: Rect = laid.clip ?? laid;
+    // one in a sticky box was laid out where the box was held then
+    const by = HELD_BY.get(laid);
+    if (by) {
+      const now = this._heldNow(element, true) ?? by;
+      shows = {
+        ...shows,
+        x: shows.x - by.x + now.x,
+        y: shows.y - by.y + now.y,
+      };
+    }
+    const cut = cutByFixed(
+      shows,
+      fixed,
+      this._fixedShift(),
+      held,
+      this._viewportInDocument(),
+    );
+    // the near window moved clear of the mount leaves none of it
+    if (cut === 'hidden') {
+      return far ? null : { x: Math.ceil(shows.width) + 1, y: 0 };
+    }
+    const x = Math.round(
+      far ? cut.x + cut.width - shows.x - shows.width : cut.x - shows.x,
+    );
+    const y = Math.round(
+      far ? cut.y + cut.height - shows.y - shows.height : cut.y - shows.y,
+    );
+    return x || y ? { x, y } : null;
+  }
+
+  /** What can cut each mounted element, as the last report found it. */
+  private readonly _cutMounts = new WeakMap<
+    Element,
+    {
+      laid: EmbeddedRect | MediaRect;
+      fixed: readonly Box[];
+      held: readonly Box[];
+    }
+  >();
+
+  /** Where `cutShiftOf` last had core put each box it was asked about. */
+  private readonly _cutPlaced = new Map<
+    Node,
+    { element: Element; far: boolean; shift: { x: number; y: number } | null }
+  >();
+
+  /** Ask for a pass over the mounts' windows where what cuts them moved with
+   *  no scroll (`_followHeld`). */
+  private _followCuts(): void {
+    for (const [node, { element, far, shift }] of this._cutPlaced) {
+      if (node.destroyed) {
+        this._cutPlaced.delete(node);
+        continue;
+      }
+      const now = this._cutNow(element, far);
+      if (now?.x === shift?.x && now?.y === shift?.y) continue;
+      void Promise.resolve().then(() =>
+        node.invalidate(true, node, 'position'),
+      );
+    }
+  }
+
   /** Where `heldShiftOf` last had core put each box it was asked about. */
   private readonly _heldPlaced = new Map<
     Node,
@@ -19605,6 +19794,9 @@ export class HtmlViewNode extends Node {
     // a container whose snap type changed, which may have to come to rest
     // at a snap position it was not at (`_resnap`)
     let snapTyped = false;
+    // what the scroll containers around a box a transform moves show, as
+    // they are now: how far each reaches moves with it, which no layout says
+    const barred = this._barsAround(restyled);
     // what was kept of the sizes of a box at other lengths, and of every
     // box it is in, which take it in
     for (const box of resizedBoxes) forgetLayout(box);
@@ -19619,14 +19811,7 @@ export class HtmlViewNode extends Node {
       }
       // a transform is where the box reaches for the scroll containers
       // around it (`reachOf`), and no layout says so
-      if (
-        style.transform !== was.transform ||
-        style.translate !== was.translate ||
-        style.rotate !== was.rotate ||
-        style.scale !== was.scale ||
-        style.transformOrigin !== was.transformOrigin ||
-        style.motion !== was.motion
-      ) {
+      if (reachesElsewhere(was, style)) {
         forgetExtentsAround(box);
         // and a scroll container it reached past may be scrolled past
         // where what it holds ends now: clamped once the restyle is done
@@ -19760,6 +19945,20 @@ export class HtmlViewNode extends Node {
         this._askScrollStates();
       }
     }
+    // a thumb shows how far what its container holds reaches, so one that
+    // came, went or changed length is drawn again, though no box's ink says
+    // so. Only the thumbs: the strips a bar can be in are every edge of the
+    // container, whole rects core paints it all over for. A classic bar that
+    // comes or goes takes or gives room, which only a layout does
+    const thumbs: Rect[] = [];
+    const laysOut = !!tree.classicBars && !this._followingLifted;
+    for (const [scroller, held] of barred ?? []) {
+      if (laysOut && autoBarsWanted(scroller) !== held.wanted) {
+        forgetLayout(scroller);
+        relayout = true;
+      }
+      thumbs.push(...this._thumbsMoved(scroller, held.bars));
+    }
     // how far the boxes' ink reaches, and the order their layers paint in,
     // as layout leaves them (`layoutDocument`) — but where boxes only moved:
     // those and the boxes around them, as far as they have to grow, and no
@@ -19829,6 +20028,8 @@ export class HtmlViewNode extends Node {
     // `position-visibility` keeps to it (CSS Anchor Positioning 1, 5.4)
     if (tree.anchors) this._revisit(tree, inks);
     this._repaintInk(inks);
+    // apart from the boxes', which past a handful are painted as one rect
+    this._repaintInk(thumbs);
     // a scroll offset what it holds no longer reaches is kept within it
     // (CSSOM View 7): a transform that took a box back in shrinks the
     // scrollable overflow with no layout to clamp it (WPT's scroll-clamp-
@@ -24863,7 +25064,7 @@ export class HtmlViewNode extends Node {
   private _shapesReached(scope: ChangeScope, tree: BoxTree): void {
     const foreign = tree.foreign;
     let named = false;
-    const asks = (scope.shapes = new Set<Element>());
+    const asks = (scope.shapes ??= new Set<Element>());
     for (const el of scope.own) {
       // only what is around a `<foreignObject>` has both a style and a
       // drawing; a root is restyled, and gives its shapes what no style holds
@@ -25010,6 +25211,10 @@ export class HtmlViewNode extends Node {
     // sheet wherever it stands, one exported in a drawing among them
     if (!this._cascadeChanged(change, scope)) return false;
     if (drawing) {
+      // and each that paints with what is in it: a selector reaches a paint
+      // server from what is beside or around it, not only from in it
+      const facts = this._source.facts();
+      namersInto(drawing, facts.drawings, (scope.shapes ??= new Set()));
       if (change.type === 'childList') {
         for (const node of change.addedNodes) {
           if (isElement(node) && tree.styles.has(node)) {
@@ -29721,6 +29926,56 @@ export class HtmlViewNode extends Node {
     }
   }
 
+  /** The scroll containers around what `restyled` moves by a transform,
+   *  each with the bars it shows now and, where they are classic, those it
+   *  would ask a layout for. Null where there are none. */
+  private _barsAround(
+    restyled: readonly (readonly [Box, ComputedStyle])[],
+  ): Map<Box, { bars: ScrollBar[]; wanted: number | null }> | null {
+    let found: Map<Box, { bars: ScrollBar[]; wanted: number | null }> | null =
+      null;
+    for (const [box, style] of restyled) {
+      if (!reachesElsewhere(box.style, style)) continue;
+      // one found already has all that is around it found with it
+      for (let at = box.parent; at && !found?.has(at); at = at.parent) {
+        // and one no user scrolls draws no bar, however much it holds
+        if (!isScroller(at)) continue;
+        if (!wheelScrolls(at, 'x') && !wheelScrolls(at, 'y')) continue;
+        (found ??= new Map()).set(at, {
+          bars: this._barsOf(at),
+          wanted: this._tree?.classicBars ? autoBarsWanted(at) : null,
+        });
+      }
+    }
+    return found;
+  }
+
+  /** Where `scroller`'s thumbs are to be painted again, having shown `was`:
+   *  each where it was and where it is, in the document's coordinates, and
+   *  nothing where they are as they were. */
+  private _thumbsMoved(scroller: Box, was: readonly ScrollBar[]): Rect[] {
+    const now = this._barsOf(scroller);
+    if (sameThumbs(was, now)) return [];
+    // a surface kept around it has them as they were
+    this._dropSprites(scroller, true);
+    const shift = drawnAtViewport(scroller) ? this._fixedShift() : null;
+    const out: Rect[] = [];
+    for (const axis of ['x', 'y'] as const) {
+      let both: Rect | null = null;
+      for (const bar of [...was, ...now]) {
+        if (bar.axis !== axis) continue;
+        const thumb = thumbRect(bar);
+        both = both ? unionRect(both, thumb) : thumb;
+      }
+      if (!both) continue;
+      const ink = throughTransforms(both, scroller);
+      out.push(
+        shift ? { ...ink, x: ink.x + shift.x, y: ink.y + shift.y } : ink,
+      );
+    }
+    return out;
+  }
+
   /** Each scroll container scrolled past how far it can go now, scrolled
    *  back to as far as it can (`scrollContent` clamps). */
   private _clampScrolls(boxes: ReadonlySet<Box>): void {
@@ -29810,11 +30065,14 @@ export class HtmlViewNode extends Node {
     this.spritesChanged();
     const after = anchored.map((b) => this._inkOf(b));
     const gutter = (gutters.any && GUTTERS.get(box)) || NO_GUTTER;
+    // a box fixed to the viewport, or in one, is drawn where the pane has the
+    // viewport now, and not where it was laid out (`_inkOf`)
+    const shift = drawnAtViewport(box) ? this._fixedShift() : null;
     this._repaintInk([
       {
         // with the classic bars beside what shows its content
-        x: box.x + box.borderLeft - gutter.left,
-        y: box.y + box.borderTop - gutter.top,
+        x: box.x + box.borderLeft - gutter.left + (shift?.x ?? 0),
+        y: box.y + box.borderTop - gutter.top + (shift?.y ?? 0),
         width: was.clientWidth + gutter.left + gutter.right,
         height: was.clientHeight + gutter.top + gutter.bottom,
       },
@@ -34898,6 +35156,8 @@ function sameMedia(a: MediaRect[], b: MediaRect[]): boolean {
     const p = a[i];
     const q = b[i];
     if (
+      p.cuts?.hidden !== q.cuts?.hidden ||
+      !sameClip(p.cuts?.port, q.cuts?.port) ||
       p.element !== q.element ||
       p.passedOver !== q.passedOver ||
       p.source !== q.source ||
@@ -34943,6 +35203,8 @@ function sameEmbedded(a: EmbeddedRect[], b: EmbeddedRect[]): boolean {
     const p = a[i];
     const q = b[i];
     if (
+      p.cuts?.hidden !== q.cuts?.hidden ||
+      !sameClip(p.cuts?.port, q.cuts?.port) ||
       p.element !== q.element ||
       p.passedOver !== q.passedOver ||
       p.colorScheme !== q.colorScheme ||
@@ -39235,6 +39497,19 @@ function holdsPoint(rect: Rect, at: { x: number; y: number }): boolean {
   );
 }
 
+/** Whether two styles of a box put it elsewhere for the scroll containers
+ *  around it, by a transform. */
+function reachesElsewhere(was: ComputedStyle, now: ComputedStyle): boolean {
+  return (
+    now.transform !== was.transform ||
+    now.translate !== was.translate ||
+    now.rotate !== was.rotate ||
+    now.scale !== was.scale ||
+    now.transformOrigin !== was.transformOrigin ||
+    now.motion !== was.motion
+  );
+}
+
 /**
  * Whether a box can take a new translation where it is: a box of its own
  * rather than an inline one, whose text is what moves. A transform the box
@@ -40388,6 +40663,17 @@ function reinked(
       ) {
         return lengths & FONT_LENGTHS ? null : false;
       }
+      offset += length;
+      continue;
+    }
+    // a run hidden for a face that has since come, or run out of its block
+    // period, is in a block that owes setting again in the new style
+    // (`_takeFaces`), and draws nothing until then
+    if (
+      box &&
+      run.family?.endsWith(HIDDEN_FAMILY) &&
+      !box.style.fontFamily.endsWith(HIDDEN_FAMILY)
+    ) {
       offset += length;
       continue;
     }

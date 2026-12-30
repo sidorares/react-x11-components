@@ -32,13 +32,20 @@ import { extentWalked } from '../../src/html/layout/scroll.js';
 import {
   FONTS,
   boxOf,
+  bytesApart,
+  damageOf,
   fillsOf,
   findById,
   h,
   linesOf,
   metric,
+  paneOf,
+  pixelsIn,
+  rebuilt,
   render,
   renderScrolled,
+  snapshot,
+  treeOf,
   view,
 } from './harness.js';
 
@@ -60,15 +67,6 @@ const LIST =
 
 const el = (node: HtmlViewNode, id: string) => findById(node.document, id)!;
 type El = ReturnType<typeof el>;
-
-/** The pane around the document: what scrolls it. */
-function paneOf(node: HtmlViewNode): { scrollY: number } {
-  type Up = { parent: Up | null; props?: { style?: { overflow?: string } } };
-  let at = (node as unknown as Up).parent;
-  while (at && at.props?.style?.overflow !== 'scroll') at = at.parent;
-  assert.ok(at, 'a pane');
-  return at as unknown as { scrollY: number };
-}
 
 /** A turn of the wheel at a point in the document, in notches down. */
 async function wheel(node: HtmlViewNode, x: number, y: number, notches = 1) {
@@ -316,6 +314,171 @@ metric(
     await act();
     assert.equal(node.scrollStateOf(c)?.height, 300);
     assert.deepEqual(await thumbAt(), [255, 255, 255], 'and none after');
+  },
+);
+
+/** A row of two boxes in a scroll container, `#t` styled `from`. */
+const MOVED = (css: string, from = '') =>
+  '<style>body{margin:0}#s{display:flex;overflow:auto;width:200px;' +
+  'height:40px}#s>div{flex:none;width:60px;height:36px;margin:2px;' +
+  `background:#cccccc}${css}</style><div id="c"><div id="s">` +
+  `<div id="t" style="${from}"></div><div></div></div></div>`;
+
+const styled = (node: HtmlViewNode, style: string) => {
+  const target = el(node, 't');
+  target.attribs.style = style;
+  return [{ type: 'attributes', target, attributeName: 'style' } as const];
+};
+
+/** Two blocks of words in `MOVED`'s container, as wide as it lets them. */
+const WORDS =
+  '#s{display:block;height:90px}#s>div{width:auto;height:auto;margin:0}' +
+  '#s>div::after{content:"words enough to break where a bar takes its room"}';
+
+metric(
+  'a transform taken in place draws the thumb of the scroll container around it again, where what it holds comes to reach further or less far',
+  async () => {
+    // the box is restyled where it is, with no layout, and how far the
+    // container reaches moves with it (CSS Overflow 3, 2.2): only the box's
+    // own ink was claimed, and the thumb stayed drawn as it was
+    const classic = { scrollbars: 'classic' };
+    type Case = [string, string, string, string, Record<string, unknown>?];
+    const cases: Case[] = [
+      ['a thumb down the side comes', '', '', 'translate:0 10px'],
+      ['and goes', '', 'transform:translateY(10px)', ''],
+      ['and gets shorter', '#s>div{height:60px}', '', 'translate:0 10px'],
+      ['one along the bottom comes', '', '', 'transform:translateX(160px)'],
+      ['and goes', '', 'transform:translateX(160px)', ''],
+      ['by a scale', '', '', 'scale:1.5'],
+      [
+        'in a classic track, which is there already',
+        '#s{overflow:scroll;height:60px}',
+        '',
+        'translate:0 40px',
+        classic,
+      ],
+      ['a classic bar takes its room', '', '', 'translate:0 10px', classic],
+      ['and gives it back', '', 'translate:0 10px', '', classic],
+      // a cell kept from the layout before has to be told to look again
+      [
+        'a classic bar comes to a container in a table cell',
+        '#c{display:table-cell}',
+        '',
+        'translate:0 10px',
+        classic,
+      ],
+      [
+        'on a surface kept of a faded box around the container',
+        '#c{opacity:.5;height:80px}',
+        '',
+        'translate:0 10px',
+      ],
+      [
+        'in the classic track of a container that is turned',
+        '#s{overflow:scroll;height:60px;margin:30px;transform:rotate(8deg)}',
+        '',
+        'translate:0 40px',
+        classic,
+      ],
+      [
+        'on a surface kept of the container itself, faded',
+        '#s{opacity:.6}',
+        '',
+        'translate:0 10px',
+      ],
+      [
+        'in the classic track of a container that is scaled',
+        '#s{overflow:scroll;height:60px;margin-left:40px;' +
+          'transform:scale(.8);transform-origin:0 0}',
+        '',
+        'translate:0 40px',
+        classic,
+      ],
+      // what it holds is narrower by the bar, so its words break elsewhere
+      [
+        'a classic bar takes its room from words that wrap',
+        WORDS,
+        '',
+        'translate:0 60px',
+        classic,
+      ],
+      ['and gives it back to them', WORDS, 'translate:0 60px', '', classic],
+    ];
+    for (const [what, css, from, to, props] of cases) {
+      const { result, node } = await render(MOVED(css, from), 300, props);
+      const v = view(node);
+      await snapshot(result, v);
+      const reach = () => {
+        const at = v.scrollStateOf(el(v, 's'))!;
+        return [at.width, at.height, at.clientWidth, at.clientHeight];
+      };
+      const was = reach();
+      const tree = treeOf(v);
+      await act(() => v.touchDocument(styled(v, to)));
+      assert.ok(treeOf(v) === tree, `${what}: the boxes were built again`);
+      assert.notDeepEqual(reach(), was, `${what}: it reaches as it did`);
+      const drawn = await snapshot(result, v);
+      assert.strictEqual(bytesApart(drawn, await rebuilt(result, v)), 0, what);
+      await cleanup();
+    }
+  },
+);
+
+metric(
+  'a transform taken in place draws the thumb of a scroll container fixed to the viewport where the pane has it',
+  async () => {
+    // classic bars: an overlay one of a fixed box is not drawn on a scrolled
+    // page yet
+    const { el: node, result } = await renderScrolled(
+      MOVED(
+        '#s{position:fixed;top:0;left:0;overflow:scroll;height:60px}' +
+          'body{height:900px}',
+      ),
+      200,
+      300,
+      { scrollbars: 'classic' },
+    );
+    paneOf(node).scrollTo({ y: 100 });
+    await act();
+    // the window, since the element starts above it now
+    const shown = async () => {
+      await act();
+      return pixelsIn(result.ctx, { x: 0, y: 0, width: 300, height: 200 });
+    };
+    await shown();
+    const tree = treeOf(node);
+    await act(() => node.touchDocument(styled(node, 'translate:0 40px')));
+    assert.ok(treeOf(node) === tree, 'the boxes were built again');
+    const drawn = await shown();
+    await rebuilt(result, node);
+    assert.strictEqual(bytesApart(drawn, await shown()), 0);
+  },
+);
+
+metric(
+  'a transform that leaves how far a scroll container reaches as it was claims nothing of its thumbs',
+  async () => {
+    // a thumb that is where it was is not painted again: the strips a bar
+    // can be in are every edge of the container, which core would paint as
+    // the whole of it, at every frame of a spinner in a list
+    const { result, node } = await render(
+      '<style>body{margin:0}#s{overflow:auto;width:200px;height:100px}' +
+        '#s>div{width:40px;height:40px;background:#cccccc}#s>#f{height:400px}' +
+        '</style><div id="s"><div id="t"></div><div id="f"></div></div>',
+      300,
+    );
+    const v = view(node);
+    await snapshot(result, v);
+    const damage = await damageOf(v, () =>
+      v.touchDocument(styled(v, 'translate:10px')),
+    );
+    assert.ok(damage.length > 0 && !damage.includes(v), 'all of it repainted');
+    for (const rect of damage as { x: number; width: number }[]) {
+      assert.ok(
+        rect.x + rect.width < v.abs.x + 100,
+        `claimed to ${rect.x + rect.width - v.abs.x}`,
+      );
+    }
   },
 );
 
@@ -3248,6 +3411,43 @@ metric(
       damage: { x: 0, y: 540, width: 400, height: 20 },
     });
     assert.equal(asked, 1, 'where it is drawn');
+  },
+);
+
+metric(
+  'a scroll container fixed to the viewport draws its thumb and its scroll where the viewport has it, on a page scrolled past the box around it',
+  async () => {
+    // the walks for the bars passed over a box whose ink the damage missed,
+    // and a wrapper's takes the fixed box in where it was laid out, up with
+    // the document: no thumb at any paint. Its own scroll claimed it there as
+    // well, and nothing of it was painted again
+    const { el: node, result } = await renderScrolled(
+      '<style>body{margin:0;height:900px}#s{position:fixed;top:0;left:0;' +
+        'width:100px;height:40px;overflow:auto}.a{height:20px;' +
+        'background:#ff0000}.b{height:40px;background:#00ff00}' +
+        '#mark{position:absolute;top:100px;left:200px;width:20px;' +
+        'height:20px;background:#0000ff}</style>' +
+        '<div><div id="s"><div class="a"></div><div class="b"></div></div>' +
+        '</div><div id="mark"></div>',
+      200,
+    );
+    const pane = paneOf(node) as unknown as {
+      scrollTo(to: { y: number }): void;
+    };
+    await act(() => pane.scrollTo({ y: 100 }));
+    await act();
+    await expectPixel(result.ctx, 210, 10, '#0000ff', { message: 'scrolled' });
+    // 27px of thumb in 40 of track, at its top: 40 of 60 shows
+    await expectPixel(result.ctx, 95, 4, '#bf0000', { message: 'the thumb' });
+    await expectPixel(result.ctx, 95, 35, '#00ff00', { message: 'its track' });
+    node.scrollElementTo(el(node, 's'), { y: 20 });
+    await act();
+    await act();
+    await expectPixel(result.ctx, 5, 5, '#00ff00', { message: 'scrolled it' });
+    await expectPixel(result.ctx, 95, 4, '#00ff00', { message: 'thumb gone' });
+    await expectPixel(result.ctx, 95, 35, '#00bf00', {
+      message: 'thumb there',
+    });
   },
 );
 

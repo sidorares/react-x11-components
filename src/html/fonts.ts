@@ -30,10 +30,13 @@
 // a face that fails to load is passed over for the next.
 //
 // **Until a face has loaded, its family is not in the list.** The text is set
-// in the next family the author named, as `font-display: swap` has it, and
-// the list changes when the face arrives — which is what tells every cache
-// keyed by a family list, the text layouts', the metrics', ntk's, that the
-// text has to be set again.
+// in the next family the author named, and the list changes when the face
+// arrives — which is what tells every cache keyed by a family list, the text
+// layouts', the metrics', ntk's, that the text has to be set again. **For a
+// face's block period that text draws nothing** (`BLOCK_MS`,
+// `HIDDEN_FAMILY`): an icon font's ligatures are words, and `font-display:
+// block` is how a page keeps `chevron_right` off the screen until the face
+// that makes it a chevron is in.
 //
 // **A face the text engine cannot set is not registered.** A face is drawn by
 // the engine, and an engine can read a file it cannot draw every weight of:
@@ -131,7 +134,9 @@ declare const performance: { now(): number };
 /** What the cascade asks of the document's families (`Cascade`). */
 export interface FontFamilies {
   /** A computed `font-family` list, as the text engine should see it. */
-  map(list: string): string;
+  /** With `hides` false, a list for text the document does not draw, which
+   *  no block period hides (`HIDDEN_FAMILY`). */
+  map(list: string, hides?: boolean): string;
   /** A style was computed: its family, weight and slant are wanted. */
   note(style: ComputedStyle): void;
   /** A list `map` came to is wanted upright at the regular weight: what a
@@ -368,6 +373,12 @@ export class WebFonts implements FontFamilies {
   private _waiting: (() => void)[] = [];
   /** The faces that came since `arrivals` was last asked. */
   private _arrived: Face[] = [];
+  /** The families, by name, whose lists were mapped hidden and have not
+   *  been told shown (`arrivals`), each with the timer that ends its block
+   *  period. */
+  private _hidden = new Map<string, unknown>();
+  /** The families whose block period is over: the document's from then on. */
+  private _blockOver = new Set<string>();
   /** What the sheets declare, and what a page's scripts made. */
   private _sheetFaces: DeclaredFace[] = [];
   private _scripted = new Map<number, ScriptFace>();
@@ -562,20 +573,22 @@ export class WebFonts implements FontFamilies {
     return false;
   }
 
-  map(list: string): string {
+  map(list: string, hides = true): string {
     if (!this._families.size) return withoutQuotedGenerics(list);
     const known = this._memo.get(list);
-    if (known !== undefined) return known;
+    if (known !== undefined) return hides ? known : unhidden(known);
     const out: string[] = [];
     const used: Family[] = [];
     // the system's families in it that stand for a face as it is, which is
     // every character of theirs: one marked below is a face's at another
     // size or for a range, and the same family after it is there again
     const whole = new Set<string>();
+    let hidden = false;
     for (const raw of list.split(',')) {
       const name = raw.trim();
       if (!name) continue;
-      const family = this._families.get(name.toLowerCase());
+      const key = name.toLowerCase();
+      const family = this._families.get(key);
       if (!family) {
         // a generic family's name a string gave, which no face of the
         // document's takes, is a name nobody has (`QUOTED_GENERIC`)
@@ -583,6 +596,11 @@ export class WebFonts implements FontFamilies {
         continue;
       }
       used.push(family);
+      // only where nothing ahead of it in the list could set the text
+      if (!out.length && this._hides(key, family)) {
+        hidden = true;
+        this._block(key, family);
+      }
       for (const group of orderedGroups(family)) {
         // the names its files are registered under, the width nearest the
         // normal one first, then the families its `local()`s came to
@@ -616,13 +634,16 @@ export class WebFonts implements FontFamilies {
     if (used.length && /^monospace$/i.test(mapped)) {
       mapped = 'monospace, monospace';
     }
+    if (hidden) mapped = `${mapped}, ${HIDDEN_FAMILY}`;
     this._memo.set(list, mapped);
     if (used.length) {
-      const sources = this._sources.get(mapped);
-      if (!sources) this._sources.set(mapped, used);
-      else for (const f of used) if (!sources.includes(f)) sources.push(f);
+      for (const name of hidden ? [mapped, unhidden(mapped)] : [mapped]) {
+        const sources = this._sources.get(name);
+        if (!sources) this._sources.set(name, [...used]);
+        else for (const f of used) if (!sources.includes(f)) sources.push(f);
+      }
     }
-    return mapped;
+    return hides ? mapped : unhidden(mapped);
   }
 
   /**
@@ -636,12 +657,27 @@ export class WebFonts implements FontFamilies {
    */
   arrivals(): ((style: ComputedStyle) => boolean) | null {
     const arrived = this._arrived;
-    if (!arrived.length) return null;
+    // and the families whose text is to be drawn now, whatever came of them
+    const shown = new Set<string>();
+    for (const [name, timer] of this._hidden) {
+      const family = this._families.get(name);
+      if (family && this._hides(name, family)) continue;
+      fontClock.disarm(timer);
+      this._hidden.delete(name);
+      shown.add(name);
+    }
+    if (!arrived.length && !shown.size) return null;
     this._arrived = [];
     const known = new Map<string, boolean>();
     return (style) => {
       const list = style.familyWritten;
       if (!list) return false;
+      if (
+        shown.size &&
+        list.split(',').some((n) => shown.has(n.trim().toLowerCase()))
+      ) {
+        return true;
+      }
       const slant = slantOf(style);
       const angle = slant === 'oblique' ? style.fontStyleAngle : null;
       const key = `${style.fontWeight}|${slant}|${style.fontStretch}|${angle}|${list}`;
@@ -1183,8 +1219,56 @@ export class WebFonts implements FontFamilies {
         }
       }
     }
+    // a family mapped hidden that has nothing to wait for after all — no
+    // character of the document is in its ranges — has its lists made again
+    for (const name of this._hidden.keys()) {
+      const family = this._families.get(name);
+      if (!family || !this._hides(name, family)) stale = true;
+    }
     if (stale) this._forget();
     return stale;
+  }
+
+  /**
+   * Whether the text of a family draws nothing: none of its faces sets text
+   * yet, and one that has a block period is on its way, or is about to be
+   * asked for — and the family's period is not over.
+   */
+  private _hides(name: string, family: Family): boolean {
+    if (this._blockOver.has(name)) return false;
+    let asked = false;
+    let loading = false;
+    let idle = false;
+    for (const group of family.groups) {
+      for (const face of group.faces) {
+        if (isReady(face)) return false;
+        const waits = blockMs(face.rule) > 0;
+        if (face.state !== 'idle') {
+          asked = true;
+          loading ||= face.state === 'loading' && waits;
+        } else if (waits && (this._text === null || group.coverage > 0)) {
+          idle = true;
+        }
+      }
+    }
+    return asked ? loading : idle;
+  }
+
+  /** Start a family's block period, the longest of its faces', where none
+   *  runs: from when its text is first set without it. */
+  private _block(name: string, family: Family): void {
+    if (this._hidden.has(name)) return;
+    let ms = 0;
+    for (const group of family.groups) {
+      for (const face of group.faces) ms = Math.max(ms, blockMs(face.rule));
+    }
+    const over = (): void => {
+      if (this._destroyed) return;
+      this._blockOver.add(name);
+      this._forget();
+      this._changed();
+    };
+    this._hidden.set(name, fontClock.arm(over, ms));
   }
 
   /**
@@ -1458,6 +1542,8 @@ export class WebFonts implements FontFamilies {
 
   destroy(): void {
     this._destroyed = true;
+    for (const timer of this._hidden.values()) fontClock.disarm(timer);
+    this._hidden.clear();
     this._families.clear();
     this._groups.clear();
     this._forget();
@@ -1929,6 +2015,12 @@ function codePoints(text: string): number[] {
 function swapMs(rule: FontFaceRule): number {
   const display = rule.written?.display?.trim().toLowerCase();
   return (display && SWAP_MS[display]) || Infinity;
+}
+
+/** A rule's block period (`BLOCK_MS`). */
+function blockMs(rule: FontFaceRule): number {
+  const display = rule.written?.display?.trim().toLowerCase();
+  return (display ? BLOCK_MS[display] : undefined) ?? BLOCK_MS.auto;
 }
 
 /** A registered face is the document's to use: what the connection knows
@@ -2541,8 +2633,50 @@ const SWAP_MS: Readonly<Record<string, number>> = {
   fallback: 3100,
 };
 
-/** The clock a face's arrival is timed by, which a test holds. */
-export const fontClock = { now: (): number => performance.now() };
+/**
+ * How long a face may be on its way before the text waiting on it is drawn in
+ * the next family, by its `font-display` (CSS Fonts 4, 4.9.1): the block
+ * period, in which that text takes its room and draws nothing. `auto`, which
+ * a rule with no descriptor is, is `block`, as every browser has it.
+ */
+const BLOCK_MS: Readonly<Record<string, number>> = {
+  auto: 3000,
+  block: 3000,
+  fallback: 100,
+  optional: 100,
+  swap: 0,
+};
+
+/** A name no face and no system has, at the end of a list whose text is to
+ *  draw nothing (`runFor`). Never first, where an engine would answer it with
+ *  a guess. */
+export const HIDDEN_FAMILY = 'html webfont-hidden';
+
+/** A mapped list without the name that hides its text: what a canvas and a
+ *  drawing, which draw no run of the document's, are handed. */
+const unhidden = (list: string): string =>
+  list.endsWith(HIDDEN_FAMILY)
+    ? list.slice(0, -HIDDEN_FAMILY.length - 2)
+    : list;
+
+/** The clock a face's arrival is timed by, which a test holds. Through
+ *  `globalThis`, and unref'd, as `owedClock` is. */
+export const fontClock = {
+  now: (): number => performance.now(),
+  arm(step: () => void, ms: number): unknown {
+    const handle = timers.setTimeout?.(step, ms) ?? null;
+    (handle as { unref?(): void } | null)?.unref?.();
+    return handle;
+  },
+  disarm(handle: unknown): void {
+    timers.clearTimeout?.(handle);
+  },
+};
+
+const timers = globalThis as {
+  setTimeout?(fn: () => void, ms: number): unknown;
+  clearTimeout?(id: unknown): void;
+};
 
 /** Whether a group's faces are for the space among their characters: no
  *  `unicode-range` at all, or one U+0020 is in. */

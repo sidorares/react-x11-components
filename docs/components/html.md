@@ -367,6 +367,14 @@ when:
     A page that observes none has none of its boxes looked at, so `buffered`
     answers what came since a page first observed them, where a browser has
     them from the page's start.
+  - **Long animation frames** (`long-animation-frame`) are told of from the first
+    observer on too: a rendering update and the tasks before it that took 50 ms
+    or more, with each script of 5 ms or more, what called it, and the style and
+    layout it forced.
+    A script file has its URL; a callback has its function's name and no
+    `sourceURL`, since the runtime does not say where a function is from.
+    What the window does after the update, its paint and any style and layout
+    nothing asked for before then, is not in it.
   - **`performance.measureUserAgentSpecificMemory()` is there only where the host
     measures** (`scripts.measureMemory`), for a cross-origin isolated page.
     It answers one sum with no attribution.
@@ -941,7 +949,13 @@ anything on a runtime with no Brotli — node and Bun both have one — and
 such a source is one that did not load.
 
 Until a face has loaded its family is left out of the list, and the text is
-set in the next family the author named, as `font-display: swap` has it.
+set in the next family the author named.
+For the face's block period that text takes its room and draws nothing, as in
+a browser: three seconds for `block` and `auto` (a rule with no
+`font-display`), a tenth of a second for `fallback` and `optional`, none
+for `swap`.
+It is what keeps an icon font's ligature names, `chevron_right` or
+`light_mode`, off the screen while the font is on its way.
 When it arrives, the text that can be seen is set in it at the next frame,
 and the rest a slice at a time, nearest first, once nothing is being scrolled
 or typed, so a face never holds up what is under the pointer for text nobody
@@ -950,8 +964,8 @@ A `font-display` of `optional` or `fallback` says how long the text waits: a
 face that comes more than a tenth of a second after its text first wants it,
 or three seconds more for `fallback`, sets nothing in that document, which
 keeps the family it has been read in, and is there for the next one that asks.
-`block` hides no text while its face is on its way: it is set in the next
-family, as `swap`'s is.
+Text is hidden only where the loading family is the first in its list that
+could set it, and a canvas's and a drawing's text is not hidden.
 
 **A family is no face for a character its `unicode-range` leaves out.** A
 text engine knows a file and not its rule, and sets any character the file
@@ -6487,6 +6501,38 @@ A fraction cast to an integer loses its fraction, a stride or a dilation larger 
 
 Not here: a context made of a `GPUDevice` and a tensor exported to one, which are refused with `NotSupportedError`, and `MLGraph.devices`, which is in the tests and not in the specification's IDL.
 
+### USB devices
+
+```tsx
+import { Html, nodeUsb } from '@react-x11/components/html';
+
+// one for the application: tabs share what the user chose
+const usb = nodeUsb({
+  choose: (devices, { origin, signal }) => askTheUser(devices, origin, signal),
+});
+
+<Html source={source} scripts={{ devices: { usb } }} />;
+```
+
+`navigator.usb` (WebUSB), in a window and a dedicated worker of a secure context, over `scripts.devices.usb` (`HtmlUsb`).
+`nodeUsb()` is that over the [`usb`](https://www.npmjs.com/package/usb) package, an optional peer that an application installs (`npm i usb`); not installed, there is no device.
+The `usb` package is a native addon with prebuilt binaries for Linux, macOS and Windows, and is loaded the first time a page asks.
+
+- **A page is given the device the user picks.** `requestDevice()` needs a user gesture, and then `choose()` is shown the devices the page's filters match, which may be none.
+  With no `choose` it finds none (`NotFoundError`), and so it does where the chooser answers null. The package's own chooser, which takes the first match, is never used.
+- **The choice is kept** for the origin of the top-level page, so a sandboxed or cross-origin frame with leave uses its page's.
+  It lasts while the process runs, and goes on across a replug only for a device with a serial number. `forget()` takes it back.
+  A host may allow some devices for an origin with no chooser (`allowed(device, origin)`), as a managed browser's policy does.
+- **What no page sees**: hubs, and the security keys on [WebUSB's blocklist](https://github.com/WICG/webusb/blob/main/blocklist.txt), which would otherwise be a way round Web Authentication.
+  The protected interface classes (audio, HID, mass storage, smart card, video, audio/video, wireless controller) cannot be claimed (`SecurityError`).
+- **On Linux** a device needs a udev rule that lets the user open it, and an interface a kernel driver holds is taken from it while claimed. On Windows a device needs the WinUSB driver.
+- **Isochronous transfers** are `NotSupportedError` over `nodeUsb()`, since the package has none. A control transfer is given up after 30 seconds, where a browser waits.
+- A `usb` of your own is the whole of the seam: `devices()`, `watch()`, `choose()` and `allowed()`, a device's `open()`, and what a connection does. It may be a device over a network, or a fake for a test (`test/fake-usb.ts`).
+
+The permissions policy feature is `usb`, and a `Permissions-Policy: usb=()` turns the API off.
+A sandboxed frame without `allow-same-origin` that is given `usb` by its `allow` is still refused.
+`npm run examples:html-webusb` is a page that asks for a device and reads it, with a chooser.
+
 ### Hardware there is none of
 
 What a page asks of hardware this engine has none of answers that there is
@@ -6496,7 +6542,6 @@ none, after the checks its specification makes first (`peripheral-apis.ts`).
 - **Web MIDI**: `requestMIDIAccess()` is the `midi` permission's and policy feature's, and resolves with maps of no ports.
 - **Web Serial**: `navigator.serial`, in a window and a dedicated worker of a secure context, is the `serial` policy feature's, which a dedicated worker takes from its owner's document. `getPorts()` answers no ports, and `requestPort()`, once its filters and the user's activation are checked, finds none to pick (`NotFoundError`).
 - **WebHID**: `navigator.hid`, in a window, a dedicated worker and a service worker of a secure context, is the `hid` policy feature's. `getDevices()` answers none, and `requestDevice()`, once its filters and the user's activation are checked, answers none picked, as a chooser that was closed does.
-- **WebUSB**: `navigator.usb`, in a window and a dedicated worker of a secure context, is the `usb` policy feature's, and refused to a page of no origin. `getDevices()` answers none, and `requestDevice()`, once its filters and the user's activation are checked, finds none to pick (`NotFoundError`). What a transfer comes to (`USBInTransferResult` and its kin) can be made; `USBDevice`, its configurations and its interfaces are left out until a host can hand a device over.
 - **Ink API** (tentative): a presenter checks the event and the style it is handed and draws no trail, which is a compositor's to draw ahead of the pointer.
 - **Region Capture**: `CropTarget.fromElement()` makes a token for each element, which only a captured tab's track would crop to.
 - **Capture Handle**: `setCaptureHandleConfig()` checks and keeps a configuration for a capturer nothing here is. It does not yet tell a frame's `mediaDevices` from the page's, so it throws for neither.
@@ -7194,6 +7239,13 @@ cut it, since the scroll moves neither against the other; one fixed over
 it and painted after it keeps it from being mounted. A video fixed to the
 viewport is mounted the same way, and what is painted over it is painted
 over its player again (see [Video](#video)).
+
+**A mount is cut where a fixed or a held box is over it**, in the frame the
+pane scrolls, so a frame or a video passing under a fixed header never draws
+over it. The mount is placed at the rect's uncut box and cuts itself, while
+the rect's `clip`, which says the same, reaches `renderEmbedded` a frame
+later. What the document paints over a player again is still placed from the
+rect.
 
 **An element in a sticky box goes with the box.** Where the box is one the
 viewport keeps, the rect is where the flow has the element, with `held` set,

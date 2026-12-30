@@ -99,6 +99,17 @@ export const AT_VIEWPORT = 'react-x11-components-html-viewport';
 export const HELD_AT_VIEWPORT = 'react-x11-components-html-held';
 
 /**
+ * The position of the windows a frame's or a player's mount is cut by where
+ * boxes fixed to the viewport, or sticky ones it holds, can pass over it
+ * (`EmbeddedRect.cuts`), registered with core by `registerHtmlView`: core
+ * moves them after every layout pass, the pass a scroll runs included, to
+ * where those boxes leave the mount showing (`HtmlViewNode.cutShiftOf`).
+ * The rect's `clip` says the same a render later, which a scroll showed as
+ * the mount drawn over a fixed header for a frame.
+ */
+export const CUT_AT_VIEWPORT = 'react-x11-components-html-cut';
+
+/**
  * The position a control's widget goes in, registered with core by
  * `registerHtmlView`: a box core moves after every layout pass by as far as
  * the box the widget follows was laid out from where it was when the rect

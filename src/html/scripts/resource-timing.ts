@@ -46,6 +46,7 @@ export interface ResourceTimingDeps {
   error(message: string, name: string): unknown;
 }
 
+import type { LongFrame } from './long-frames.js';
 export function installResourceTiming(D: ResourceTimingDeps): {
   interfaces: Record<string, unknown>;
   internals: {
@@ -132,6 +133,9 @@ export function installResourceTiming(D: ResourceTimingDeps): {
         currentRect: unknown;
       }[];
     }): unknown;
+    /** A long animation frame's, as the host found it (`LongFrame`), with
+     *  whose its scripts are to this document and their window. */
+    longFrame(record: LongFrame, whose: string, window: () => unknown): unknown;
     /** A number and a navigation id for an entry that is not made here. */
     numbered(): { id: number; navigationId: number };
     /** A response's `Server-Timing` metrics as an entry hands them out. */
@@ -650,6 +654,66 @@ export function installResourceTiming(D: ResourceTimingDeps): {
   }
   tag(LayoutShiftAttribution.prototype, 'LayoutShiftAttribution');
   Object.defineProperty(LayoutShiftAttribution, 'length', { value: 0 });
+  /** Long Animation Frames: what a page's tasks since its last rendering
+   *  update took, with the update they came before, and the scripts in it. */
+  class PerformanceLongAnimationFrameTiming extends PerformanceEntry {
+    constructor(token?: Any) {
+      super(token);
+    }
+    override toJSON(this: Any): Any {
+      const json = super.toJSON();
+      const proto = PerformanceLongAnimationFrameTiming.prototype;
+      return withFields(proto, this, json);
+    }
+  }
+  entryInterface(
+    PerformanceLongAnimationFrameTiming,
+    'PerformanceLongAnimationFrameTiming',
+    [
+      'renderStart',
+      'styleAndLayoutStart',
+      'styleDuration',
+      'layoutDuration',
+      'blockingDuration',
+      'firstUIEventTimestamp',
+      'scripts',
+      'paintTime',
+      'presentationTime',
+    ],
+  );
+  class PerformanceScriptTiming extends PerformanceEntry {
+    constructor(token?: Any) {
+      super(token);
+    }
+    get window(): Any {
+      return slotOf(this, 'window').window();
+    }
+    override toJSON(this: Any): Any {
+      const json = super.toJSON();
+      return withFields(PerformanceScriptTiming.prototype, this, json);
+    }
+  }
+  entryInterface(
+    PerformanceScriptTiming,
+    'PerformanceScriptTiming',
+    [
+      'invokerType',
+      'invoker',
+      'executionStart',
+      'sourceURL',
+      'sourceFunctionName',
+      'sourceCharPosition',
+      'sourceLine',
+      'sourceColumn',
+      'pauseDuration',
+      'forcedStyleAndLayoutDuration',
+      'forcedStyleDuration',
+      'forcedLayoutDuration',
+      'window',
+      'windowAttribution',
+    ],
+    ['window'],
+  );
   class TaskAttributionTiming extends PerformanceEntry {
     constructor(token?: Any) {
       super(token);
@@ -939,6 +1003,8 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       PerformanceElementTiming,
       PerformanceLongTaskTiming,
       TaskAttributionTiming,
+      PerformanceLongAnimationFrameTiming,
+      PerformanceScriptTiming,
       LayoutShift,
       LayoutShiftAttribution,
       PerformanceEventTiming,
@@ -1009,6 +1075,52 @@ export function installResourceTiming(D: ResourceTimingDeps): {
           startTime: record.renderTime,
           duration: 0,
           paintTime: record.renderTime,
+          presentationTime: null,
+        });
+        return entry;
+      },
+      longFrame(record, whose, window) {
+        const scripts = record.scripts.map((one) => {
+          const entry = new PerformanceScriptTiming(KEY);
+          // a file starts at its first character, and where a function does
+          // the runtime does not say
+          const at = one.url ? 1 : -1;
+          slots.set(entry, {
+            name: 'script',
+            entryType: 'script',
+            startTime: one.start,
+            duration: one.end - one.start + (one.extra ?? 0),
+            invokerType: one.type,
+            invoker: one.invoker,
+            executionStart: one.execution,
+            sourceURL: one.url,
+            sourceFunctionName: one.fn,
+            sourceCharPosition: one.url ? 0 : -1,
+            sourceLine: at,
+            sourceColumn: at,
+            pauseDuration: one.pause,
+            forcedStyleAndLayoutDuration: one.style + one.layout,
+            forcedStyleDuration: one.style,
+            forcedLayoutDuration: one.layout,
+            window,
+            windowAttribution: whose,
+          });
+          return entry;
+        });
+        const entry = new PerformanceLongAnimationFrameTiming(KEY);
+        slots.set(entry, {
+          name: 'long-animation-frame',
+          entryType: 'long-animation-frame',
+          startTime: record.start,
+          duration: record.duration,
+          renderStart: record.renderStart,
+          styleAndLayoutStart: record.styleStart,
+          styleDuration: record.style,
+          layoutDuration: record.layout,
+          blockingDuration: record.blocking,
+          firstUIEventTimestamp: record.uiEvent,
+          scripts: Object.freeze(scripts),
+          paintTime: record.renderStart ? record.start + record.duration : 0,
           presentationTime: null,
         });
         return entry;

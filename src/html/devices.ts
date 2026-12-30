@@ -3,7 +3,7 @@
 // `navigator.getBattery()`, `navigator.keyboard.getLayoutMap()` and
 // `navigator.share()` (`scripts/navigator-apis.ts`), and for what tells a page
 // of the machine or its user: idleness, fonts, contacts, screens
-// (`scripts/machine-apis.ts`).
+// (`scripts/machine-apis.ts`), and its USB devices (`scripts/usb-apis.ts`).
 //
 // Nothing here is a default a host gets without asking: with no
 // `scripts.devices` a page is told what a machine with none of these answers
@@ -13,6 +13,7 @@
 // that: each member is optional, and one left out is that thing unknown.
 
 import type { HtmlPayments } from './payments.js';
+import type { HtmlUsb } from './usb.js';
 import type { HtmlXR } from './webxr.js';
 import type { VirtualAuthenticator } from './webauthn.js';
 
@@ -116,6 +117,10 @@ export interface HtmlDevices {
    *  apps a method names (`payments.ts`). Absent, a page's `PaymentRequest`
    *  supports no method. Nothing here charges anyone. */
   payments?: HtmlPayments;
+  /** The USB devices attached and the chooser that hands a page one (WebUSB,
+   *  `usb.ts`), which `nodeUsb()` is over the `usb` package. Absent, a page
+   *  finds no device. */
+  usb?: HtmlUsb;
   /** The headset, or what stands for one (WebXR). Absent, a page has no
    *  `navigator.xr`. */
   xr?: HtmlXR;
