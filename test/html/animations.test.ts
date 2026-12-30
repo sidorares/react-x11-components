@@ -3019,6 +3019,76 @@ test('a tilted box under a sticky header is offered cut to below the header, so 
   );
 });
 
+/** Whether a sprite's layer shows the whole of `id` as the document draws
+ *  it, cut by nothing: every corner inside its clip. */
+function uncut(
+  sprite: DocumentSprite,
+  el: Parameters<typeof drawnCorners>[0],
+  id: string,
+): boolean {
+  const clip = sprite.clip;
+  return drawnCorners(el, id).every(
+    ([x, y]) =>
+      !clip ||
+      (x >= clip.x - 0.5 &&
+        x <= clip.x + clip.width + 0.5 &&
+        y >= clip.y - 0.5 &&
+        y <= clip.y + clip.height + 0.5),
+  );
+}
+
+test('a tilted box is not cut by a box that lies over the clip around it and nowhere near it', async (t) => {
+  // Zen Garden 219's header, hovered, cut the whole of its tilted sidebar
+  // above the header's foot, which no one then drew
+  const doc = await running(
+    t,
+    '<style>body { margin: 0 }' +
+      '#w { overflow: hidden; width: 400px; height: 200px;' +
+      ' position: relative }' +
+      '#s { perspective: 400px; padding-top: 30px }' +
+      '#p { width: 120px; height: 120px; margin-left: 20px;' +
+      ' background: red; transform: rotateY(30deg) }' +
+      '#h { position: absolute; z-index: 5; left: 170px; top: 0;' +
+      ' width: 230px; height: 60px; background: white }</style>' +
+      '<div id="w"><div id="s"><div id="p"></div></div>' +
+      '<div id="h"></div></div>',
+    400,
+    inPane,
+  );
+  await act();
+  const sprites = (doc.el.sprites() ?? []) as DocumentSprite[];
+  const tilted = sprites.find((p) => p.transform.length === 16);
+  assert.ok(tilted, 'the tilted box is a part');
+  assert.ok(
+    uncut(tilted!, doc.el, 'p'),
+    `whole: ${JSON.stringify({ clip: tilted!.clip, at: drawnCorners(doc.el, 'p') })}`,
+  );
+});
+
+test('what is painted over a box over a tilted one is a layer as well, so that all of them can be', async (t) => {
+  // 219's `.summary` overlaps its header, which lies over the sidebar
+  const doc = await running(
+    t,
+    '<style>body { margin: 0 }' +
+      '#s { perspective: 400px; height: 180px }' +
+      '#p { width: 120px; height: 120px; margin: 20px; background: red;' +
+      ' transform: rotateY(30deg) }' +
+      '#a { position: absolute; z-index: 5; left: 100px; top: 20px;' +
+      ' width: 100px; height: 40px; background: green }' +
+      '#b { position: absolute; z-index: 6; left: 180px; top: 30px;' +
+      ' width: 60px; height: 40px; background: blue }</style>' +
+      '<div id="s"><div id="p"></div></div>' +
+      '<div id="a"></div><div id="b"></div>',
+    400,
+    inPane,
+  );
+  await act();
+  const sprites = (doc.el.sprites() ?? []) as DocumentSprite[];
+  assert.strictEqual(sprites.length, 3, 'the tilted box and the two over it');
+  assert.strictEqual(sprites[0].transform.length, 16, 'painted first');
+  assert.ok(uncut(sprites[0], doc.el, 'p'), 'whole, under the layers over it');
+});
+
 /** `inPane`, on a display at twice the scale. */
 /** The part a scroll moves in a sticky box the viewport holds, which is a
  *  part of its own with the other's layer in it (`heldLiftOf`): asserted

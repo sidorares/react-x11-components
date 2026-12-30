@@ -24223,8 +24223,11 @@ export class HtmlViewNode extends Node {
     // could go on no layer at all, and be drawn a tile at a time at every
     // paint: Zen Garden 219's preamble hangs over a corner of the tilted
     // sidebar. A browser gives a box a layer for the same reason. Only what
-    // is over such a part, all of it or none, and no more than a few in
-    // all: a layer is a raster to keep. A part in the plane the document
+    // is over such a part, and over that in turn, all of it or none, and no
+    // more than a few in all: a layer is a raster to keep. Left in the
+    // bitmap, what is over a layer of these takes it off again, and the part
+    // under it: 219's `.summary` overlaps its header, which hovered comes
+    // down over the sidebar. A part in the plane the document
     // draws as cheaply as anything over it, and is left to it — but for
     // one a scroll drives, whose every frame the document would repaint:
     // chrome.dev's narrative comes up over its hero's pictures. And one
@@ -24242,8 +24245,15 @@ export class HtmlViewNode extends Node {
         holdsTop.add(at);
       }
     }
-    const shownArea =
-      (viewport ?? this.abs).width * (viewport ?? this.abs).height;
+    const pane = viewport ?? this.abs;
+    const shownArea = pane.width * pane.height;
+    // the pane, in the document's coordinates
+    const shownRect = {
+      x: pane.x - this.abs.x,
+      y: pane.y - this.abs.y,
+      width: pane.width,
+      height: pane.height,
+    };
     let overArea = 2 * shownArea;
     for (const entry of made.slice()) {
       if (entry.parent || room === 0) continue;
@@ -24266,7 +24276,11 @@ export class HtmlViewNode extends Node {
       // no layer of a raster larger than what shows the document
       const most = shownArea;
       let area = 0;
-      for (const box of over) {
+      // the boxes over it, and after them the boxes over those
+      const stack = over.slice();
+      const asked = new Set(stack);
+      for (let i = 0; i < stack.length && covers.length <= room; i += 1) {
+        const box = stack[i];
         if (madeBoxes.has(box)) continue;
         // its raster: what it draws as laid out, before its own matrix, and
         // none of what it holds in the top layer, which its ink bounds take
@@ -24293,6 +24307,28 @@ export class HtmlViewNode extends Node {
           break;
         }
         covers.push(apart ? { ...lift, bound: apart } : lift);
+        // and what is over it, where the pane shows it, which is all of it
+        // a layer keeps
+        const shows = rectWithin(
+          {
+            x: box.boundsX,
+            y: box.boundsY,
+            width: box.boundsWidth,
+            height: box.boundsHeight,
+          },
+          shownRect,
+        );
+        if (!shows) continue;
+        const more = coverersAfter(box, shows);
+        if (!more) {
+          covers.length = 0;
+          break;
+        }
+        for (const next of more) {
+          if (asked.has(next)) continue;
+          asked.add(next);
+          stack.push(next);
+        }
       }
       if (!covers.length || covers.length > room) continue;
       if (clock && area > overArea) continue;
@@ -24325,8 +24361,8 @@ export class HtmlViewNode extends Node {
       // a part a scroll drives is a layer over this one, which the
       // presenter takes, cut to the pane: cut by them, chrome.dev's tilted
       // "wrapped" banner was cut beside each picture over it, to nothing.
-      // What else covers it is cut by, the header among them, whose layer
-      // the presenter turns down where it meets the pane's scrollbar.
+      // What else lies across it is cut by, the header among them, whose
+      // layer the presenter turns down where it meets the pane's scrollbar.
       const layers = new Set(
         made.filter((m) => m.lift.id === 'scroll').map((m) => m.lift.box),
       );
@@ -24689,11 +24725,14 @@ export class HtmlViewNode extends Node {
     if (part.fixedOver) part.fixedOver = part.extent;
   }
 
-  /** Cut a part out of the plane to `shown`, the pane in the document's
-   *  coordinates, and to the largest rectangle of that which no later
-   *  coverer meets where the coverer takes an edge of it — or, `flat`, a
-   *  part in the plane, to what is left of it beside an opaque band of a
-   *  coverer (`bandCut`). Not by `layers`, which are layers over it. */
+  /** Cut a part's layer to `shown`, the pane in the document's coordinates,
+   *  and to the side of each band that an opaque fill of a later coverer
+   *  lays across where the part shows (`bandCut`): what a cut leaves out
+   *  has to be what the cover hides, or it is a hole nobody paints. A
+   *  cover that lies across no side of it cuts nothing, and the part is a
+   *  layer under the cover's or no layer at all (`coveredAfter`). Out of
+   *  the plane, not `flat`, the cut goes `PRESENTER_PAD` past the band. Not by
+   *  `layers`, which are layers over it. */
   private _cutTiltedPart(
     part: Part,
     shown: Rect,
@@ -24729,44 +24768,35 @@ export class HtmlViewNode extends Node {
       return;
     }
     let clip = start;
-    for (let n = 0; n < 4; n += 1) {
-      const over = coverersAfter(part.lift.box, clip, part.fixedOver, layers);
+    const pad = flat ? 0 : PRESENTER_PAD;
+    // where it shows, which the clip may reach far past: a box that meets
+    // the clip there covers nothing of the part
+    let shows = rectWithin(part.over, clip);
+    for (let n = 0; n < 4 && shows; n += 1) {
+      const near = grown(shows, pad);
+      const over = coverersAfter(part.lift.box, near, part.fixedOver, layers);
       if (!over?.length) break;
       let cut = false;
       for (const box of over) {
-        if (flat) {
-          // only what an opaque fill of it hides, and only a band of it
-          // across the part (`bandCut`): what a cut leaves out has to be
-          // what the cover hides, or it is a hole nobody paints
-          for (const filled of opaqueWithin(box, clip)) {
-            const next = bandCut(clip, filled);
-            if (!next || sameRect(next, clip)) continue;
-            clip = next;
-            cut = true;
-          }
-          continue;
+        for (const filled of opaqueWithin(box, near)) {
+          if (!shows) break;
+          const left = bandCut(shows, grown(filled, pad));
+          if (!left || sameRect(left, shows)) continue;
+          clip = trimmed(clip, shows, left);
+          shows = left;
+          cut = true;
         }
-        const ink = this._inkOf(box, true);
-        // the presenter pads a part's reach out to whole pixels and two
-        // device pixels past that for antialiasing, so a clip that only
-        // meets the header at an edge still overlaps it there
-        const padded = ink && {
-          x: ink.x - 4,
-          y: ink.y - 4,
-          width: ink.width + 8,
-          height: ink.height + 8,
-        };
-        const next = padded && cutAway(clip, padded);
-        if (!next || sameRect(next, clip)) continue;
-        clip = next;
-        cut = true;
       }
       if (!cut) break;
     }
     part.clip = fromDoc(clip);
     part.clipRadius = 0;
-    part.over = clip;
-    part.extent = rectWithin(part.extent, fromDoc(clip)) ?? fromDoc(clip);
+    part.over = rectWithin(part.over, clip) ?? {
+      ...clip,
+      width: 0,
+      height: 0,
+    };
+    part.extent = rectWithin(part.extent, fromDoc(clip)) ?? fromDoc(part.over);
   }
 
   /** The boxes `tree` turns out of the plane, an element's or a
@@ -34829,57 +34859,40 @@ function unionRect(a: Rect, b: Rect): Rect {
   };
 }
 
-/** The largest piece of `rect` that `cover` does not meet, where `cover`
- *  takes an edge of it. Null where `cover` sits in the middle and no one
- *  rectangle is left, and `rect` itself where they do not meet. */
-function cutAway(rect: Rect, cover: Rect): Rect | null {
-  if (!rectWithin(rect, cover)) return rect;
-  const pieces: Rect[] = [];
-  if (cover.y > rect.y) {
-    pieces.push({
-      x: rect.x,
-      y: rect.y,
-      width: rect.width,
-      height: cover.y - rect.y,
-    });
+/** How far past what hides it a part out of the plane is cut, in device
+ *  pixels: the presenter pads a layer's reach out to whole pixels and two
+ *  more for antialiasing, so one cut to a header's edge still meets the
+ *  header's layer there. */
+const PRESENTER_PAD = 4;
+
+function grown(r: Rect, by: number): Rect {
+  return {
+    x: r.x - by,
+    y: r.y - by,
+    width: r.width + 2 * by,
+    height: r.height + 2 * by,
+  };
+}
+
+/** `clip` with each side that `left` took off `from` taken off it too. */
+function trimmed(clip: Rect, from: Rect, left: Rect): Rect {
+  let { x, y } = clip;
+  let right = x + clip.width;
+  let bottom = y + clip.height;
+  if (left.x > from.x) x = Math.max(x, left.x);
+  if (left.y > from.y) y = Math.max(y, left.y);
+  if (left.x + left.width < from.x + from.width) {
+    right = Math.min(right, left.x + left.width);
   }
-  const coverBottom = cover.y + cover.height;
-  const rectBottom = rect.y + rect.height;
-  if (coverBottom < rectBottom) {
-    pieces.push({
-      x: rect.x,
-      y: coverBottom,
-      width: rect.width,
-      height: rectBottom - coverBottom,
-    });
+  if (left.y + left.height < from.y + from.height) {
+    bottom = Math.min(bottom, left.y + left.height);
   }
-  if (cover.x > rect.x) {
-    pieces.push({
-      x: rect.x,
-      y: rect.y,
-      width: cover.x - rect.x,
-      height: rect.height,
-    });
-  }
-  const coverRight = cover.x + cover.width;
-  const rectRight = rect.x + rect.width;
-  if (coverRight < rectRight) {
-    pieces.push({
-      x: coverRight,
-      y: rect.y,
-      width: rectRight - coverRight,
-      height: rect.height,
-    });
-  }
-  let best: Rect | null = null;
-  for (const piece of pieces) {
-    if (!(piece.width > 0 && piece.height > 0)) continue;
-    if (rectWithin(piece, cover)) continue;
-    if (!best || piece.width * piece.height > best.width * best.height) {
-      best = piece;
-    }
-  }
-  return best;
+  return {
+    x,
+    y,
+    width: Math.max(0, right - x),
+    height: Math.max(0, bottom - y),
+  };
 }
 
 /**
