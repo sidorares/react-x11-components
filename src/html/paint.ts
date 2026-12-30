@@ -6082,18 +6082,10 @@ export function drawsAgainstViewport(box: Box): boolean {
   return false;
 }
 
-/** Whether a box holds one fixed to the viewport, which is drawn where the
- *  viewport is now — past the ink the box was laid out with, once the
- *  document scrolls — and so is no part of a surface the size of that ink.
- *  A transform holds the fixed boxes in it, and an opacity does not. */
-function holdsViewportFixed(box: Box, options: PaintOptions): boolean {
-  return !!options.fixed && fixedHeld(options.fixed).has(box);
-}
-
-/** `holdsViewportFixed` for a walk that culls by ink: the boxes it goes into
- *  whatever their ink meets, since that takes a fixed box in where it was
- *  laid out and not where it is drawn. Null where nothing is drawn apart from
- *  where it was laid out. */
+/** The boxes that hold one fixed to the viewport, for a walk that culls by
+ *  ink: it goes into them whatever their ink meets, since that takes a fixed
+ *  box in where it was laid out and not where it is drawn. Null where nothing
+ *  is drawn apart from where it was laid out. */
 function viewportFixedHolders(options: PaintOptions): Set<Box> | null {
   if (!options.viewport || !options.fixed) return null;
   const holders = new Set<Box>();
@@ -6112,7 +6104,8 @@ function viewportFixedHolders(options: PaintOptions): Set<Box> | null {
  * surface drawn at its opacity: the group CSS Color 4 (3.2) makes it, where
  * fading each thing it draws on its own showed the one under it through it —
  * a card's background through its text, a header through the badge over
- * it. The surface is the part of the box's ink the damage reaches; while
+ * it. The surface is the part of the box's ink the damage reaches, and of
+ * the boxes fixed to the viewport that it holds (`groupArea`); while
  * the box's opacity animates, all of it, kept from one frame to the next
  * (`paintSprite`), so a frame of a fade draws the surface at another
  * opacity and paints nothing. A clip around it that a positioned box in it
@@ -6120,8 +6113,7 @@ function viewportFixedHolders(options: PaintOptions): Set<Box> | null {
  * True where the box is drawn so; false where there is no surface to be
  * had — the headless mock — or a part too large for one, where nothing
  * it draws can fall on anything else it draws (`drawsOverItself`), which
- * fading each thing does as well, where it holds a box fixed to the
- * viewport (`holdsViewportFixed`), or where the context is a native one
+ * fading each thing does as well, or where the context is a native one
  * (`groupsOnSurfaces`), and the caller fades each.
  */
 function paintGroup(
@@ -6142,44 +6134,33 @@ function paintGroup(
   if (!options.surface || !(blends ? ctx.drawImage : groupsOnSurfaces(ctx))) {
     return false;
   }
-  if (
-    (!blends && !drawsOverItself(ctx, box, options)) ||
-    holdsViewportFixed(box, options)
-  ) {
-    return false;
-  }
+  if (!blends && !drawsOverItself(ctx, box, options)) return false;
+  const held = options.fixed ? fixedHeld(options.fixed).get(box) : undefined;
   if (
     !blends &&
     options.sprites &&
-    // one with clips around what it holds draws what they show of it now
+    // one with clips around what it holds draws what they show of it now,
+    // and one with a fixed box in it what the viewport has there now
     options.within?.box !== box &&
+    !held &&
     paintSprite(ctx, box, options, null, opacity)
   ) {
     return true;
   }
-  const ink = groupInk(box);
-  let x0 = Math.floor(ink.x + options.originX);
-  let y0 = Math.floor(ink.y + options.originY);
-  let x1 = Math.ceil(ink.x + ink.width + options.originX);
-  let y1 = Math.ceil(ink.y + ink.height + options.originY);
-  const damage = options.damage;
-  if (damage) {
-    x0 = Math.max(x0, Math.floor(damage.x));
-    y0 = Math.max(y0, Math.floor(damage.y));
-    x1 = Math.min(x1, Math.ceil(damage.x + damage.width));
-    y1 = Math.min(y1, Math.ceil(damage.y + damage.height));
-  }
-  const w = x1 - x0;
-  const h = y1 - y0;
+  const { x0, y0, w, h } = groupArea(box, held, options);
   if (!(w > 0 && h > 0)) return true;
   if (w > RASTER_SIDE || h > RASTER_SIDE || w * h > RASTER_LIMIT) return false;
   const surface = options.surface(w, h);
   if (!surface) return false;
   try {
+    // A fixed box a clip around the context would cut is put off until
+    // that clip ends (`paintPositioned`), out of the group and unblended:
+    // painted on the surface, the clip would cut it where the surface is
+    // drawn.
     paintUnfaded(
       surface.getContext('2d') as PaintContext,
       box,
-      blends
+      blends && !(held && options.clips?.length)
         ? onSurface(options, x0, y0, w, h)
         : inGroup(options, x0, y0, w, h),
     );
@@ -6188,6 +6169,48 @@ function paintGroup(
   } finally {
     surface.destroy?.();
   }
+}
+
+/**
+ * The part of the context a group is painted on: its ink, and that of each
+ * box fixed to the viewport that it holds, which is drawn where the viewport
+ * is now (`atViewport`) and not where the ink was laid out, each cut to the
+ * damage.
+ */
+function groupArea(
+  box: Box,
+  held: readonly Box[] | undefined,
+  options: PaintOptions,
+): { x0: number; y0: number; w: number; h: number } {
+  const damage = options.damage;
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  const add = (ink: Rect, at: PaintOptions): void => {
+    let left = Math.floor(ink.x + at.originX);
+    let top = Math.floor(ink.y + at.originY);
+    let right = Math.ceil(ink.x + ink.width + at.originX);
+    let bottom = Math.ceil(ink.y + ink.height + at.originY);
+    if (damage) {
+      left = Math.max(left, Math.floor(damage.x));
+      top = Math.max(top, Math.floor(damage.y));
+      right = Math.min(right, Math.ceil(damage.x + damage.width));
+      bottom = Math.min(bottom, Math.ceil(damage.y + damage.height));
+    }
+    // none of it, and none of a box that draws nothing, whose ink is at
+    // infinity
+    if (!(right > left && bottom > top)) return;
+    x0 = Math.min(x0, left);
+    y0 = Math.min(y0, top);
+    x1 = Math.max(x1, right);
+    y1 = Math.max(y1, bottom);
+  };
+  add(groupInk(box), options);
+  for (const fixed of held ?? []) {
+    add(groupInk(fixed), atViewport(fixed, options));
+  }
+  return { x0, y0, w: x1 - x0, h: y1 - y0 };
 }
 
 /**
