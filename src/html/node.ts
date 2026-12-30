@@ -8797,12 +8797,12 @@ export class HtmlViewNode extends Node {
     if (!this._workTold || this._layoutTook >= 0) {
       return this._update(target, boxesOnly);
     }
-    const from = performance.now();
+    const from = frameClock.now();
     this._layoutTook = 0;
     try {
       this._update(target, boxesOnly);
     } finally {
-      const took = performance.now() - from;
+      const took = frameClock.now() - from;
       const layout = Math.min(took, this._layoutTook);
       this._layoutTook = -1;
       // an update that found nothing to do is no style
@@ -9534,7 +9534,7 @@ export class HtmlViewNode extends Node {
         // the path down to them, which grows with the page.
         const owed = this._apartOwed;
         this._apartOwed = null;
-        const laidFrom = this._workTold ? performance.now() : 0;
+        const laidFrom = this._workTold ? frameClock.now() : 0;
         let result =
           owed &&
           owed.tree === this._tree &&
@@ -9580,7 +9580,7 @@ export class HtmlViewNode extends Node {
             stop?.reach,
           );
         }
-        if (laidFrom) this._layoutTook += performance.now() - laidFrom;
+        if (laidFrom) this._layoutTook += frameClock.now() - laidFrom;
         this._questioned = question;
         this._sizedTree = question ? null : this._tree;
         // the sticky boxes the viewport keeps, where the pane is scrolled to
