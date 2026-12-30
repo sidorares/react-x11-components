@@ -1061,14 +1061,18 @@ it up. **The floor is a running one and moves often** — every move since
   (react-x11#1158), which needed no change here: in a font with a gap of
   twice its size, the text area of eieio.games/shellvetica, the caret was
   three times too tall. A `<textarea>`'s view still follows the caret's line.
-- `^3.20.1` — picture cursors (react-x11#1159): an element's `cursorAt` may
-  answer an image with its hot spot, and an element holding the pointer under
-  a press is asked for the cursor as the pointer moves. `<Html>` hands a
-  `url()` cursor's image to it, where a page's own cursor showed its keyword.
-  3.20.0 shows one on X11 and Wayland; 3.20.1 (react-x11#1161) admits
-  @windowkit/appkit 0.42.0 and @windowkit/win32 0.0.10, which show one on a
-  Mac and on Windows. Read at run time, so an older core is handed the
-  keyword; the floor moves for what a page's cursor looks like.
+- `^3.20.1` — a long paragraph in a variable face on a Mac keeps its font's
+  rules (react-x11#1162), which needs ntk 8.34.1 to shape a face with large
+  reverse chaining lookups in the memory a tab has (sidorares/ntk#693).
+  glyphs.maxbridgland.com/neuron/harbor is one line of 12,000 units in a
+  42 MB variable font, and drew nothing: CoreText applies no rules to a text
+  that long. No seam here changed for it; the floor moves for what a Mac
+  draws. 3.20.1 admits ntk 8.34.0, which runs the pane out of memory on that
+  page, so the lockfile holds 8.34.1. It is also the first core on which
+  `<Html>`'s picture cursors show on every backend: 3.20.0 shows a cursor
+  that is a picture and asks `capturedCursorAt` (react-x11#1159), which
+  `<Html>` had asked for at run time (#4813), and 3.20.1 takes the bridges
+  and ntk that show one on a Mac and on Windows (react-x11#1161).
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.
