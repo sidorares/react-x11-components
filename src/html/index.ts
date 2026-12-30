@@ -2708,8 +2708,10 @@ export function makeHtmlHandle(
       nodeRef.current?.interactive?.dropHere(drop) ?? Promise.resolve(false),
     setFiles: (element: Element, files: readonly HtmlFile[]) =>
       nodeRef.current?.interactive?.setFiles(element, files),
-    focus: (element: Element, visible?: boolean) =>
-      nodeRef.current?.interactive?.focus(element, visible) ?? false,
+    // `placed` is the script host's, and no application's: the page's
+    // `focus()` scrolls to the element itself
+    focus: (element: Element, visible?: boolean, placed?: boolean) =>
+      nodeRef.current?.interactive?.focus(element, visible, placed) ?? false,
     toldFocus: (element: Element) =>
       nodeRef.current?.interactive?.told(element),
     focusOutside: () => nodeRef.current?.interactive?.focusOutside() ?? false,
@@ -2904,11 +2906,11 @@ function documentInteraction(
     dropHere: (drop) => live.current?.drag.drop(drop) ?? Promise.resolve(false),
     pickFiles: (el) => live.current?.forms.pickFiles(el),
     setFiles: (el, files) => live.current?.forms.setFiles(el, files),
-    focus: (el, visible) => {
+    focus: (el, visible, placed) => {
       const now = live.current;
       if (!now) return false;
       const had = view.current?.focusedElement === el;
-      now.forms.scriptFocus(el, visible);
+      now.forms.scriptFocus(el, visible, placed);
       const took = now.forms.focusControl(el) || now.stops.focus(el);
       // one that has the focus already is told nothing, and has it
       // indicated where the page says to all the same (HTML 6.6.3, the

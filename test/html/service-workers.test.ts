@@ -2154,6 +2154,67 @@ test("a frame of another site's page finds none of its origin's first-party regi
   assert.equal(keeper.store.scopes(new URL(site.url('/')).origin).length, 1);
 });
 
+test("estimate() counts a storage key's caches, registrations and files, in a page as in its worker, and none of them in a third party's frame", async (t) => {
+  // WPT's storage/estimate-usage-details-* and partitioned-estimate-*: a
+  // worker's caches counted nothing, registrations were not counted, and
+  // caches and the file system were an origin's whoever was around its frame
+  const ESTIMATE = `function details() {
+    return navigator.storage.estimate().then(function (e) {
+      var d = e.usageDetails;
+      var sum = 0;
+      for (var k in d) sum += d[k];
+      return [d.caches, d.serviceWorkerRegistrations > 0, d.fileSystem, sum === e.usage].join(',');
+    });
+  }`;
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/sw.js': '',
+      '/estimate.js': ESTIMATE,
+      '/worker.js': `importScripts('/estimate.js');
+        details().then(function (d) { postMessage(d); });`,
+      '/first': `<!doctype html><p id="out"></p><script src="/estimate.js"></script><script>
+        caches.open('c').then(function (c) {
+          return c.put('/kept', new Response('x'.repeat(1000)));
+        }).then(function () {
+          return navigator.storage.getDirectory();
+        }).then(function (root) {
+          return root.getFileHandle('f', { create: true });
+        }).then(function (file) {
+          return file.createWritable();
+        }).then(function (w) {
+          return w.write('12345').then(function () { return w.close(); });
+        }).then(details).then(function (mine) {
+          new Worker('/worker.js').onmessage = function (e) {
+            document.getElementById('out').textContent = mine + ' | ' + e.data;
+          };
+        });
+        </script>`,
+      '/top': `<!doctype html><p id="out"></p><script>
+        onmessage = function (e) {
+          document.getElementById('out').textContent = e.data;
+        };
+        var f = document.createElement('iframe');
+        f.src = 'http://localhost:' + location.port + '/third';
+        document.body.appendChild(f);
+        </script>`,
+      '/third': `<!doctype html><script src="/estimate.js"></script><script>
+        details().then(function (d) { parent.postMessage(d, '*'); });
+        </script>`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const first = await show(site.url('/first'), network, keeper);
+  assert.equal(await first.text('out'), '1000,true,5,true | 1000,true,5,true');
+  cleanup();
+  const top = site.url('/top').replace('//localhost:', '//127.0.0.1:');
+  const page = await show(top, network, keeper);
+  assert.equal(await page.text('out'), ',false,,true');
+});
+
 test("a client's url is the address its document was created at, which a pushState, a replaceState and a fragment leave it at", async (t) => {
   const site = await serve(
     {
