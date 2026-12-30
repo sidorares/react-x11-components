@@ -1727,6 +1727,10 @@ export class AnimationTimeline {
     // names (CSS Transitions 2, 3.1, "transition generation")
     let generation = 0;
     for (const [field, index] of fields) {
+      // most fields of most styles are what they were, and a number or a
+      // word that is starts no transition: asked first, since `all` names
+      // every field, a couple of hundred for each element styled
+      if (was !== null && unmoved(field, a[field], was[field])) continue;
       if (running.has(field) || completed.has(field)) continue;
       if (animated?.has(field)) continue;
       if (!wasNow()) break;
@@ -2994,6 +2998,19 @@ function fieldOf(
   return isCustom(field)
     ? ((style.custom as CustomProps | null)?.get(field) ?? null)
     : colorEnd(style, field);
+}
+
+/** Whether a field's value is a number, a flag or a word it already was,
+ *  which reads as itself at both ends (`fieldOf`): `currentColor` runs as the
+ *  element's colour, and a `null` may stand for another field. */
+function unmoved(field: string, now: unknown, was: unknown): boolean {
+  if (now !== was) return false;
+  return (
+    typeof now === 'number' ||
+    typeof now === 'boolean' ||
+    (typeof now === 'string' && now !== 'currentColor') ||
+    (now === null && field !== 'borderRadiusY')
+  );
 }
 
 /** Whether a field is the keyword `currentColor` in both styles, which is
