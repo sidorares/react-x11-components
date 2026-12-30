@@ -54,7 +54,7 @@ import type {
 import type { Style } from 'react-x11/style';
 
 import { hx } from './hx.js';
-import { cutWindows, keptMount } from './widgets.js';
+import { coverPosition, cutWindows, keptMount } from './widgets.js';
 import type { Element } from './dom.js';
 import type { EmbeddedRect, MediaRect } from './media.js';
 import type { MediaVideoFrame, ShownSource } from './media-devices.js';
@@ -212,20 +212,23 @@ export function renderCovers(
   // in the pass a scroll runs: placed by the rect's `clip`, which arrives a
   // render later, it drew a play button over a header for a frame
   const cuts = rect.cuts;
-  if (!rect.over || (cuts ? cuts.hidden : rect.hidden)) return null;
+  const movers = 'movers' in rect ? rect.movers : undefined;
+  if ((!rect.over && !movers) || (cuts ? cuts.hidden : rect.hidden)) {
+    return null;
+  }
   const el = rect.element;
   const port = cuts?.port ?? rect.clip ?? rect;
-  const x = Math.max(rect.over.x, port.x);
-  const y = Math.max(rect.over.y, port.y);
-  const width =
-    Math.min(rect.over.x + rect.over.width, port.x + port.width) - x;
-  const height =
-    Math.min(rect.over.y + rect.over.height, port.y + port.height) - y;
-  if (!(width > 0 && height > 0)) return null;
+  const over = rect.over ?? port;
+  const x = Math.max(over.x, port.x);
+  const y = Math.max(over.y, port.y);
+  const width = Math.min(over.x + over.width, port.x + port.width) - x;
+  const height = Math.min(over.y + over.height, port.y + port.height) - y;
+  const still = !!rect.over && width > 0 && height > 0;
+  if (!still && !movers) return null;
   // in a port as round as the player's, where a rounded box cuts both: a
   // cover is let through only where it is that box that rounds it
   const round = 'clipRadius' in rect ? rect.clipRadius : undefined;
-  const boxed = !!round || !!cuts;
+  const boxed = !!round || !!cuts || !!movers;
   const from = boxed ? port : { x: 0, y: 0 };
   const canvas = hx('canvas', {
     key: `over:${id}`,
@@ -241,6 +244,60 @@ export function renderCovers(
     onDraw: (ctx, info) => view.current?.paintCovers(el, ctx, info.node.abs),
   });
   if (!boxed) return canvas;
+  // what the scroll moves against the player, each on a canvas its own size,
+  // which core moves with it (`MOVES_COVER`) and the port cuts
+  const inside = movers
+    ? hx(
+        'box',
+        {
+          selectable: false,
+          style: {
+            width: port.width,
+            height: port.height,
+            pointerEvents: 'box-none',
+          },
+        },
+        still ? canvas : null,
+        ...movers.map((mover, i) =>
+          hx(
+            'box',
+            {
+              key: `mover:${i}`,
+              selectable: false,
+              style: {
+                position: 'absolute',
+                left: mover.x - port.x,
+                top: mover.y - port.y,
+                width: mover.width,
+                height: mover.height,
+                pointerEvents: 'box-none',
+              },
+            },
+            hx(
+              'box',
+              {
+                selectable: false,
+                style: {
+                  position: coverPosition(el, mover.box),
+                  width: mover.width,
+                  height: mover.height,
+                  pointerEvents: 'box-none',
+                },
+              },
+              hx('canvas', {
+                style: {
+                  width: mover.width,
+                  height: mover.height,
+                  pointerEvents: 'none',
+                },
+                onDraw: (ctx, info) =>
+                  view.current?.paintCovers(el, ctx, info.node.abs, mover.box),
+              }),
+            ),
+          ),
+        ),
+      )
+    : canvas;
   return hx(
     'box',
     {
@@ -263,9 +320,9 @@ export function renderCovers(
           true,
           0,
           { width: port.width, height: port.height },
-          canvas,
+          inside,
         )
-      : canvas,
+      : inside,
   );
 }
 

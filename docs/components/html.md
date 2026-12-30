@@ -7214,8 +7214,8 @@ the rect's `clip`, which says the same, reaches `renderEmbedded` a frame
 later. A play button or a caption painted over a player again is cut with
 it, and a header stuck by `position: sticky` at the top or the bottom cuts a
 video as a fixed one does, where it is opaque across the picture.
-A translucent header over a video, or a sticky one with a shadow, is painted
-over the player instead, and is still a frame behind a scroll.
+A translucent or a shadowed header, a floating button and whatever else a
+scroll moves over a video is painted over its player in the same frame.
 
 **A form control is cut the same way.** A field, a select or a button passing
 under a fixed or a held header is cut in the frame the pane scrolls, its focus

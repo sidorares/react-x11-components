@@ -110,6 +110,13 @@ export const HELD_AT_VIEWPORT = 'react-x11-components-html-held';
 export const CUT_AT_VIEWPORT = 'react-x11-components-html-cut';
 
 /**
+ * The position of the canvas a box is painted on over a player: moved as far
+ * as the pane's scroll moves the box against the player, in the pass the
+ * scroll runs (`HtmlViewNode.coverShiftOf`).
+ */
+export const MOVES_COVER = 'react-x11-components-html-mover';
+
+/**
  * The position a control's widget goes in, registered with core by
  * `registerHtmlView`: a box core moves after every layout pass by as far as
  * the box the widget follows was laid out from where it was when the rect
