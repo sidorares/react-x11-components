@@ -52,6 +52,7 @@ async function renderVideo(
     wrap = (doc) => doc,
     canvasOpaque,
     handleTo,
+    scripting = true,
   }: {
     width?: number;
     height?: number;
@@ -61,6 +62,9 @@ async function renderVideo(
     canvasOpaque?: () => boolean;
     /** Told the document's handle. */
     handleTo?: (handle: HtmlHandle) => void;
+    /** Whether the host runs the document's scripts, without which every
+     *  video shows its controls. */
+    scripting?: boolean;
   } = {},
 ) {
   function Host() {
@@ -72,6 +76,7 @@ async function renderVideo(
       partial: false,
       'data-testname': 'doc',
       canvasOpaque,
+      scripting,
       ref: handle.ref,
       onResource: (request: ResourceRequest) => {
         if (request.kind !== 'video') return null;

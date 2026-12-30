@@ -56,6 +56,7 @@ import {
   isDrawable,
   drawableCanvasOf,
   isDrawableCanvas,
+  showsMediaControls,
 } from '../dom.js';
 import { XML_DOCUMENTS } from '../dom.js';
 import type { CueNode, ShownCue } from '../dom.js';
@@ -1663,6 +1664,9 @@ export interface BoxTree {
   /** Every `<video>`'s box, in document order: what a player may be
    *  mounted over (`media.ts`). */
   media: Box[];
+  /** Every `<audio>`'s box that shows its controls, in document order, for
+   *  their bar (`audioBarsOf`). */
+  audio: Box[];
   /** Every `<iframe>`'s, `<canvas>`'s and `<embed>`'s box, in document
    *  order: what a host may mount its own content over (`renderEmbedded`,
    *  `media.ts`). */
@@ -1991,6 +1995,7 @@ interface SubtreeBuild {
   styles: Map<Element, StyleEntry>;
   controls: Box[];
   media: Box[];
+  audio: Box[];
   embedded: Box[];
   links: Box[];
   focusables: Box[];
@@ -3088,6 +3093,7 @@ export function buildSubtrees(
     styles,
     controls: boxList(tree.controls, (b) => b.controls),
     media: boxList(tree.media, (b) => b.media),
+    audio: boxList(tree.audio, (b) => b.audio),
     embedded: boxList(tree.embedded, (b) => b.embedded),
     links: boxList(tree.links, (b) => b.links),
     focusables: boxList(tree.focusables, (b) => b.focusables),
@@ -4699,6 +4705,7 @@ class Builder {
   private _lastTextStyle: ComputedStyle | null = null;
   private _controls: Box[] = [];
   private _media: Box[] = [];
+  private _audio: Box[] = [];
   private _embedded: Box[] = [];
   private _links: Box[] = [];
   private _focusables: Box[] = [];
@@ -5171,6 +5178,7 @@ class Builder {
       styles: this._styles,
       controls: this._controls,
       media: this._media,
+      audio: this._audio,
       embedded: this._embedded,
       links: this._links,
       focusables: this._focusables,
@@ -5266,6 +5274,7 @@ class Builder {
       styles: this._styles,
       controls: this._controls,
       media: this._media,
+      audio: this._audio,
       embedded: this._embedded,
       links: this._links,
       focusables: this._focusables,
@@ -6485,6 +6494,7 @@ class Builder {
     box.replaced = replaced;
     into.append(box);
     if (tag === 'video') this._media.push(box);
+    else if (box.replaced === 'audio') this._audio.push(box);
     else if (replaced === 'frame') this._embedded.push(box);
     if (replaced === 'svg' || focusableElement(el, tag)) {
       this._focusables.push(box);
@@ -9552,7 +9562,7 @@ function replacedKind(el: Element, tag: string): ReplacedKind {
     case 'textarea':
       return 'textarea';
     case 'audio':
-      return attr(el, 'controls') === undefined ? 'none' : 'audio';
+      return showsMediaControls(el, 'audio') ? 'audio' : 'none';
     case 'meter':
     case 'progress':
       return 'gauge';

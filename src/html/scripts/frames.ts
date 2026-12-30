@@ -797,6 +797,7 @@ function FrameDocument({
         _onImage: scripts.imageSettled,
         _onHeaderLink: scripts.headerLink,
         _onMediaEvent: scripts.mediaEvent,
+        _onMediaControl: scripts.mediaControl,
         ...(context.seams.clipboard && {
           _readClipboard: () => context.seams.clipboard!.read(),
         }),

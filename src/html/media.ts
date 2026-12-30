@@ -81,7 +81,7 @@
 import type { Element } from 'domhandler';
 
 import { covers, passedOver, shownBy } from './controls.js';
-import { attr, isElement, tagOf } from './dom.js';
+import { attr, isElement, showsMediaControls, tagOf } from './dom.js';
 import { inertTest } from './focus.js';
 import type { ComputedStyle } from './css/style.js';
 import { CONTAIN_SIZE, masked } from './css/style.js';
@@ -101,7 +101,9 @@ import {
   drawnAtViewport,
   evenScaleOf,
   FIXED_BOXES,
+  inkMeets,
   inkWithin,
+  topLayerBoxes,
   NO_ZOOM,
   opaqueWithin,
   paintedAfter,
@@ -223,8 +225,18 @@ export interface MediaRect {
   autoPlay: boolean;
   loop: boolean;
   muted: boolean;
-  /** Whether the page asked for controls: a press plays and pauses. */
+  /** Whether it shows a bar of controls (`media-controls.ts`): the page
+   *  asked for them, or runs no script. */
   controls: boolean;
+  /** Which buttons the bar has, by `controlslist` and
+   *  `disablepictureinpicture`. */
+  fullscreen?: boolean;
+  pictureInPicture?: boolean;
+  /** An `<audio>`'s bar, which has no player of its own here
+   *  (`sounds.ts`): `source` and `url` are empty. */
+  audio?: true;
+  /** Its element's used colour scheme, which an audio's bar is drawn in. */
+  colorScheme?: 'light' | 'dark';
   /** What an assistive technology names it: `aria-label`, or `title`. */
   label?: string;
   /**
@@ -287,10 +299,10 @@ export interface Sound extends MediaAsked {
   loop: boolean;
 }
 
-/** What a player with no picture says, as `<Html>` tells it on
+/** What a player says, as `<Html>` tells it on
  *  (`HtmlViewProps.onMediaEvent`): the item's length, how far it has got,
- *  its end, or a failure. */
-export type MediaEventKind = 'metadata' | 'time' | 'ended' | 'error';
+ *  its end, a failure, or that the player is no longer there. */
+export type MediaEventKind = 'metadata' | 'time' | 'ended' | 'error' | 'gone';
 
 /** Told what a player with no picture said: its element, its source
  *  resolved, what it said and a value as a string — the length, or the
@@ -438,7 +450,74 @@ export function mediaRectsOf(
       autoPlay: attr(el, 'autoplay') !== undefined,
       loop: attr(el, 'loop') !== undefined,
       muted: attr(el, 'muted') !== undefined,
-      controls: attr(el, 'controls') !== undefined,
+      controls: showsMediaControls(el, 'video'),
+      ...barButtons(el),
+      ...(passedOver(box, inert) && { passedOver: true as const }),
+      ...(label && { label }),
+    };
+    FIXED_OVER.set(rect, fixedOver(tree, box));
+    if (heldBy) HELD_BY.set(rect, heldBy);
+    out.push(rect);
+  }
+  return out;
+}
+
+/** The box in the top layer that `box` is or is in, or null. */
+function topOf(box: Box): Box | null {
+  for (let at: Box | null = box; at; at = at.parent) {
+    if (at.topLayer) return at;
+  }
+  return null;
+}
+
+/** Which of a media element's buttons its page leaves in its bar. */
+function barButtons(el: Element): {
+  fullscreen: boolean;
+  pictureInPicture: boolean;
+} {
+  const listed = (attr(el, 'controlslist') ?? '').toLowerCase().split(/\s+/);
+  return {
+    fullscreen: !listed.includes('nofullscreen'),
+    pictureInPicture: attr(el, 'disablepictureinpicture') === undefined,
+  };
+}
+
+/**
+ * Where an `<audio>`'s bar goes, over the box the document draws it in, held
+ * to what a player is (`placementOf`): one a sibling over the document cannot
+ * stand for keeps the document's drawing, which a press still plays.
+ */
+export function audioBarsOf(
+  tree: BoxTree,
+  audio: readonly Box[],
+  scale: number,
+  covering: Map<Element, Cover[]>,
+): MediaRect[] {
+  const out: MediaRect[] = [];
+  const inert = inertTest();
+  for (const box of audio) {
+    const over: Cover[] = [];
+    const placed = placementOf(tree, box, scale, over, true);
+    // under something in the top layer, the document's drawing is what
+    // belongs there: a bar mounted over it would be over that too
+    if (!placed || over.some((cover) => topOf(cover.box))) continue;
+    const el = placed.element;
+    if (over.length) covering.set(el, over);
+    const label = attr(el, 'aria-label') || attr(el, 'title');
+    const { zoom: _zoom, heldBy, ...at } = placed;
+    const rect: MediaRect = {
+      ...at,
+      ...(over.length && { over: around(over.map((c) => c.rect)) }),
+      audio: true,
+      source: { kind: 'video', src: '' },
+      url: '',
+      fit: 'contain',
+      autoPlay: false,
+      loop: false,
+      muted: false,
+      controls: true,
+      fullscreen: false,
+      pictureInPicture: false,
       ...(passedOver(box, inert) && { passedOver: true as const }),
       ...(label && { label }),
     };
@@ -794,7 +873,14 @@ function placementOf(
     const held = planes?.under.size
       ? new Set([...(sticky ?? []), ...planes.under])
       : sticky;
-    if (drawnOver && !zoomed) {
+    const top = topOf(box);
+    if (top) {
+      // one in the top layer is under what that layer paints after it, and
+      // under nothing else: a video made fullscreen is over the page
+      const layers = topLayerBoxes(tree.root);
+      const above = layers.slice(layers.indexOf(top) + 1);
+      if (above.some((later) => inkMeets(later, reach))) return null;
+    } else if (drawnOver && !zoomed) {
       // what the document paints after it, where a sibling after the
       // player can paint it again — from the box it is painted with, where
       // it is in a layer's flow (`coverersOver`); what is painted over it

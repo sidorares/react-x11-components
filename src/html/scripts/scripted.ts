@@ -84,6 +84,7 @@ import type { HtmlPermissions } from '../permissions.js';
 import type { HtmlDocumentCookies } from '../cookies.js';
 import type { HtmlStorage } from '../storage.js';
 import type { MediaEventHandler } from '../media.js';
+import type { MediaAction } from '../media-controls.js';
 import type { ImageOutcome } from '../parsed.js';
 import { expectsNoLinkedResources } from '../speculate.js';
 import { speculationRefused, throughWorker, useScripts } from './hook.js';
@@ -1066,6 +1067,10 @@ export interface InternalHtmlProps extends HtmlProps {
   /** What a player with no picture said, for the page that played it
    *  (`HtmlViewProps.onMediaEvent`). */
   _onMediaEvent?: MediaEventHandler;
+  /** A press in a media element's bar (`HtmlViewProps.onMediaControl`). */
+  _onMediaControl?: (element: Element, action: MediaAction) => boolean;
+  /** Whether a video's bar offers picture-in-picture. */
+  _mediaPictureInPicture?: boolean;
   /** Whether the document may be left, as its scripts answer: what the
    *  handle's `beforeUnload` asks. */
   _unloadCheck?: () => boolean;
@@ -1784,6 +1789,8 @@ export function useScriptedHtml(
     ...(scripts.imageSettled && { _onImage: onImage }),
     _onHeaderLink: scripts.headerLink,
     _onMediaEvent: scripts.mediaEvent,
+    _onMediaControl: scripts.mediaControl,
+    _mediaPictureInPicture: !!config.pictureInPicture,
     _unloadCheck: unloadCheck,
     _evaluate: evaluate,
     _inspectValue: inspectValue,
