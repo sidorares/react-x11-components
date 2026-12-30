@@ -99,3 +99,39 @@ test('a script a written document’s parser ends runs only where it is still in
   );
   assert.deepEqual(logs, ['1,4,6']);
 });
+
+test('an import map written into a frame holds for the script after it, before any view draws the frame', async () => {
+  // WPT's import-maps/import-maps-base-url: the map waited for the view of
+  // the frame to mount, and a script that ran before then found none.
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source: `<!doctype html><html><body><script>
+        const end = '</' + 'script>', f = document.body.appendChild(document.createElement('iframe'));
+        const d = f.contentDocument;
+        d.write('<script type=importmap>' + end + '<script>document.head.append(Object.assign(document.createElement("base"), { href: "/lib/" }));' + end);
+        d.write('<script type=importmap>{"imports": {"bare": ');
+        d.write('"./a.js"}}' + end + '<script>const s = document.createElement("script");' +
+          's.textContent = "import(\\\\"bare\\\\").then((m) => parent.console.log(m.default), (e) => parent.console.log(String(e)))";' +
+          'document.head.append(s);' + end);
+        d.close();
+      </script></body></html>`,
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      onResource: (request) =>
+        request.kind === 'script'
+          ? { kind: 'script', text: `export default 'from ${request.url}'` }
+          : null,
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.length && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(logs, ['from https://example.test/lib/a.js']);
+});

@@ -26890,6 +26890,7 @@ export class DomHost {
         source,
         text: '',
         running: [],
+        maps: [],
         waiting: false,
         driving: false,
       };
@@ -27001,6 +27002,7 @@ export class DomHost {
     }
     if (!made.length) {
       tellGrown(Infinity);
+      this._writtenMaps(parser);
       return;
     }
     // a script a page's script puts in the realm's own document is the
@@ -27009,6 +27011,8 @@ export class DomHost {
     for (const node of made) {
       if (node instanceof Element && tagOf(node) === 'script') {
         this._frameParserMade.add(node);
+        if (doc === this.document && MAP_TYPES.has(scriptTypeOf(node)))
+          parser.maps.push(node);
       }
     }
     const told = new Set<AnyNode>(made);
@@ -27021,6 +27025,31 @@ export class DomHost {
       this._connected([node], parent);
     }
     tellGrown(Infinity);
+    this._writtenMaps(parser);
+  }
+
+  /**
+   * The import maps and speculation rules a written document's parser has
+   * ended, registered in their place: before the script after them, which
+   * the parser runs itself (`_frameDrive`). Left for a view of the document
+   * to hand the runner, one was registered as the view mounted, and an
+   * `import()` that ran first found no map.
+   */
+  private _writtenMaps(parser: FrameParser): void {
+    for (const el of parser.maps.slice()) {
+      const text = scriptTextOf(el);
+      const src = scriptUrlOf(el);
+      // its end tag not read yet, or nothing in it to register
+      if (!text && src === null) continue;
+      parser.maps.splice(parser.maps.indexOf(el), 1);
+      if (!this._inDocument(el)) continue;
+      this.scriptConnected?.({
+        type: scriptTypeOf(el),
+        src: src && this._resolve(src),
+        text,
+        element: el,
+      });
+    }
   }
 
   /** The parse of a frame's document goes on through each script it waits
@@ -35333,6 +35362,9 @@ function urlJson(href: string, base: string): string {
   }
 }
 
+/** The types of the scripts that hold data the runner registers. */
+const MAP_TYPES = new Set(['importmap', 'speculationrules']);
+
 /** A frame's document a script opened, and the parser that reads what is
  *  written to it (`DomHost._frameWrite`). */
 interface FrameParser {
@@ -35341,6 +35373,9 @@ interface FrameParser {
   text: string;
   /** Its scripts that are running, the innermost last. */
   running: Element[];
+  /** Its import maps and speculation rules yet to be registered, each as its
+   *  end tag is read (`_writtenMaps`). */
+  maps: Element[];
   /** Whether it waits for a script's source. */
   waiting: boolean;
   /** Whether `_frameDrive` is under way, which a write inside it leaves. */
