@@ -8,6 +8,7 @@ import { cleanup } from 'react-x11/test';
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import { HtmlViewNode } from '../../src/html/node.js';
+import { animationClock } from '../../src/html/animation-clock.js';
 import { DomHost } from '../../src/html/scripts/host.js';
 import { LongFrames } from '../../src/html/scripts/long-frames.js';
 import type { LongFrame } from '../../src/html/scripts/long-frames.js';
@@ -139,7 +140,12 @@ test('a page that observes none has nothing noted', async () => {
   assert.deepEqual([calls, seen.every((f) => f === null)], [0, true]);
 });
 
-test("a page's callbacks, their order and its transitions are the same observed and not, and naming a callback runs none of its code", async () => {
+test("a page's callbacks, their order and its transitions are the same observed and not, and naming a callback runs none of its code", async (t) => {
+  // the transition's clock is held, and moves on past its end once it has
+  // started: a runner whose next frame came 50 ms late told its start and its
+  // end in one frame, and the run beside it in two
+  let time = Date.now();
+  t.mock.method(animationClock, 'now', () => time);
   const run = async (observe: string): Promise<string> => {
     const page = await scriptedPage(
       `<style>#t { transition: opacity 50ms; opacity: 1 } #t.on { opacity: 0 }</style>
@@ -153,15 +159,21 @@ test("a page's callbacks, their order and its transitions are the same observed 
        made.addEventListener('go', say('go'));
        var trapped = new Proxy(say('proxy'), { getOwnPropertyDescriptor: function (f, k) { log.push('trap'); return Reflect.getOwnPropertyDescriptor(f, k); }, get: function (f, k) { log.push('get'); return f[k]; } });
        var ready = false;
-       new ResizeObserver(function () { if (!ready) return; say('resize')(); t.className = ''; }).observe(r);
-       new IntersectionObserver(say('intersection')).observe(r);
-       setTimeout(function () {
+       t.addEventListener('transitionstart', function () { console.log('started'); });
+       t.addEventListener('transitionend', function () { setTimeout(function () { console.log('out ' + log.join(' ')); }, 0); });
+       // once the page has loaded and each observer has told where it starts
+       var loaded = new Promise(function (ok) { addEventListener('load', ok); });
+       var sized = new Promise(function (ok) { new ResizeObserver(function () { ok(); if (!ready) return; say('resize')(); t.className = ''; }).observe(r); });
+       var seen = new Promise(function (ok) { new IntersectionObserver(function () { ok(); say('intersection')(); }).observe(r); });
+       Promise.all([loaded, sized, seen]).then(function () { setTimeout(function () {
          ready = true; log.length = 0;
          setTimeout(trapped, 0); made.dispatchEvent(new Event('go'));
          requestAnimationFrame(function () { say('raf')(); busy(60); t.className = 'on'; r.style.width = '20px';
-           requestAnimationFrame(function () { say('raf2')(); setTimeout(function () { t.className = 'on'; }, 30); setTimeout(function () { console.log('out ' + log.join(' ')); }, 400); }); });
-       }, 150);</script>`,
+           requestAnimationFrame(function () { say('raf2')(); setTimeout(function () { t.className = 'on'; }, 30); }); });
+       }, 0); });</script>`,
     );
+    await page.until('started');
+    time += 100;
     const out = await page.until('out ');
     page.result.unmount();
     return out;
