@@ -32,6 +32,7 @@ afterEach(cleanup);
 interface MediaRectLike {
   hidden?: boolean;
   over?: unknown;
+  movers?: unknown[];
 }
 
 type Answer = (
@@ -913,7 +914,9 @@ test('a filtered box over a video is painted over its player through its filter,
 });
 
 test('a sticky box the viewport holds over a video is painted over its player where the scroll has it', async () => {
-  // diabrowser.com's dock, held at the foot of the viewport over the hero
+  // diabrowser.com's dock, held at the foot of the viewport over the hero:
+  // narrower than the video, so it takes no band off it, which would cut the
+  // player (`heldBands`), and has to be painted over it
   const pane = { current: null as null | { scrollTo(y: number): void } };
   const { result } = await renderVideo(
     '<style>body{margin:0;background:#fff}</style>' +
@@ -922,7 +925,7 @@ test('a sticky box the viewport holds over a video is painted over its player wh
       '<video src="a.mp4" style="display:block;width:80px;height:300px">' +
       '</video></div></div>' +
       '<div style="position:sticky;bottom:0;z-index:3;margin-top:-40px;' +
-      'width:80px;height:40px;background:#f00"></div>' +
+      'width:60px;height:40px;background:#f00"></div>' +
       '<div style="height:600px"></div>',
     (_, app) => ({ kind: 'video', frames: solid(app, 8, 30, [0, 255, 0]) }),
     {
@@ -1418,6 +1421,214 @@ test('a box fixed to the viewport cuts the player where the scroll brings it ove
   assert.strictEqual(boxOf(el, 'v').height, 50);
 });
 
+test('a play button over a video under a fixed or a stuck header is cut in the frame that scrolls it there, at 1x and 2x', async () => {
+  // the player was cut in the scroll's pass, and the canvas the button is
+  // painted on again only as React was told, so the button was drawn over
+  // a fixed header for a frame. A stuck one was painted on that canvas over
+  // the player, a frame late, and the video showed over it
+  const video =
+    '<video src="a.mp4" style="display:block;width:100px;height:60px">' +
+    '</video>';
+  const button =
+    '<div style="position:absolute;left:0;top:0;width:20px;height:20px;' +
+    'background:#f00"></div>';
+  const cases = [
+    ['a fixed header', 'fixed', ''],
+    ['a sticky header', 'sticky', ''],
+    ['a sticky header', 'sticky', ''],
+    // the canvas in a port as round as the player's
+    ['a rounded player', 'fixed', 'border-radius:6px;overflow:hidden;'],
+  ] as const;
+  for (const [name, position, round] of cases) {
+    for (const scale of [1, 2]) {
+      const pane = { current: null as null | { scrollTo(y: number): void } };
+      const { el, result } = await renderVideo(
+        '<style>body{margin:0}</style>' +
+          `<div style="position:${position};top:0;left:0;right:0;height:30px;z-index:1;` +
+          'background:#00f"></div><div style="height:60px"></div>' +
+          `<div style="position:relative;width:100px;${round}">` +
+          video +
+          button +
+          '</div><div style="height:600px"></div>',
+        (_, app) => ({
+          kind: 'video',
+          frames: solid(app, 10, 6, [0, 255, 0]),
+        }),
+        {
+          height: 200,
+          scale,
+          wrap: (doc) =>
+            h(
+              'box',
+              {
+                style: { flexGrow: 1, overflow: 'scroll' },
+                ref: (node: unknown) => {
+                  pane.current = node as typeof pane.current;
+                },
+              },
+              doc,
+            ),
+        },
+      );
+      await waitFor(() => assert.equal(videos().length, 1));
+      await act();
+      const shown = (): [number, number] => {
+        const [canvas] = screen.all((n) => n.kind === 'canvas');
+        const [top, tall] = shownOf(canvas!);
+        return [top / scale, tall / scale];
+      };
+      // the button's 20px, from where the video starts, less the header's
+      // 30: a sticky header is in the flow, over what follows it
+      const start = position === 'sticky' ? 90 : 60;
+      const expected = (y: number): [number, number] => {
+        const top = Math.max(start - y, 30);
+        return [top, start - y + 20 - top];
+      };
+      assert.deepStrictEqual(shown(), expected(0), `${name} at rest`);
+      const paint = el.paint;
+      let drawn: [number, number][] = [];
+      el.paint = function (this: typeof el, ctx) {
+        drawn.push(shown());
+        return paint.call(this, ctx);
+      };
+      // and the header's own pixel, over the video, as each frame has it
+      let window = el as unknown as { parent: unknown; flush(): void };
+      while (window.parent) window = window.parent as typeof window;
+      const flush = window.flush;
+      let pixels: ReturnType<typeof pixelAt>[] = [];
+      window.flush = function (this: typeof window) {
+        flush.call(this);
+        pixels.push(pixelAt(result.ctx, 50 * scale, 25 * scale));
+      };
+      for (const y of [start - 20, start - 15, start - 25, start - 40]) {
+        drawn = [];
+        pixels = [];
+        await act(async () => pane.current!.scrollTo(y));
+        assert.deepStrictEqual(
+          drawn[0],
+          expected(y),
+          `${name}, at ${y}, ${scale}x`,
+        );
+        await act();
+        for (const [r, g, b] of await Promise.all(pixels)) {
+          assert.deepStrictEqual(
+            [r, g, b],
+            [0, 0, 255],
+            `${name}, at ${y}, ${scale}x: the header in every frame`,
+          );
+        }
+      }
+      el.paint = paint;
+      window.flush = flush;
+      await expectPixel(
+        result.ctx,
+        10 * scale,
+        (start - (start - 40) + 10) * scale,
+        '#ff0000',
+        {
+          message: `${name}: and it is painted there, ${scale}x`,
+        },
+      );
+      cleanup();
+    }
+  }
+});
+
+test('what a scroll moves against a video is right in every frame it paints, at 1x and 2x', async () => {
+  // a translucent or a shadowed header, a floating box, and a play button
+  // under or over a header: painted on a canvas over the player, which was
+  // placed by React a frame after the scroll, so the video showed over them
+  const head = (position: string, extra: string) =>
+    `<div style="position:${position};top:0;left:0;right:0;height:30px;` +
+    `z-index:2;${extra}"></div>`;
+  const see = 'background:rgba(0,0,255,.5)';
+  const cast = 'background:#00f;box-shadow:0 4px 8px rgba(0,0,0,.6)';
+  const button = (z: number) =>
+    '<div style="position:absolute;left:0;top:60px;width:20px;height:20px;' +
+    `z-index:${z};background:#f00"></div>`;
+  const floating = (css: string) =>
+    `<div style="position:fixed;width:20px;height:20px;${css}"></div>`;
+  const cases = [
+    ['a translucent fixed header', head('fixed', see)],
+    ['a translucent sticky header', head('sticky', see)],
+    ['a shadowed sticky header', head('sticky', cast)],
+    ['a button under a header', head('fixed', see) + button(1)],
+    ['a button over a header', head('sticky', see) + button(3)],
+    [
+      'two floating boxes',
+      floating('left:10px;top:40px;background:#f00') +
+        floating('left:20px;top:50px;background:rgba(0,0,0,.5)'),
+    ],
+  ] as const;
+  for (const [name, html] of cases) {
+    for (const scale of [1, 2]) {
+      const pane = { current: null as null | { scrollTo(y: number): void } };
+      const { el, result } = await renderVideo(
+        '<style>body{margin:0;background:#fff}</style>' +
+          html +
+          '<div style="height:60px"></div>' +
+          '<video src="a.mp4" style="display:block;width:100px;height:60px">' +
+          '</video><div style="height:600px"></div>',
+        (_, app) => ({
+          kind: 'video',
+          frames: solid(app, 10, 6, [0, 255, 0]),
+        }),
+        {
+          height: 200,
+          scale,
+          wrap: (doc) =>
+            h(
+              'box',
+              {
+                style: { flexGrow: 1, overflow: 'scroll' },
+                ref: (node: unknown) => {
+                  pane.current = node as typeof pane.current;
+                },
+              },
+              doc,
+            ),
+        },
+      );
+      await waitFor(() => assert.equal(videos().length, 1));
+      await act();
+      const sample = () => {
+        const points: ReturnType<typeof pixelAt>[] = [];
+        for (const x of [5, 25, 50, 90]) {
+          for (let y = 2; y < 150; y += 6) {
+            points.push(pixelAt(result.ctx, x * scale, y * scale));
+          }
+        }
+        return Promise.all(points).then((all) =>
+          all.map((c) => c.slice(0, 3).join()),
+        );
+      };
+      let window = el as unknown as { parent: unknown; flush(): void };
+      while (window.parent) window = window.parent as typeof window;
+      const flush = window.flush;
+      let frames: ReturnType<typeof sample>[] = [];
+      window.flush = function (this: typeof window) {
+        flush.call(this);
+        frames.push(sample());
+      };
+      for (const y of [20, 50, 70, 90, 60, 30, 0]) {
+        frames = [];
+        await act(async () => pane.current!.scrollTo(y));
+        await act();
+        const painted = await Promise.all(frames);
+        const settled = await sample();
+        assert.ok(painted.length > 0, `${name}: painted at ${y}`);
+        assert.deepStrictEqual(
+          painted[0],
+          settled,
+          `${name}: the first frame at ${y}, ${scale}x`,
+        );
+      }
+      window.flush = flush;
+      cleanup();
+    }
+  }
+});
+
 /** Where a node shows, its top and height: what every box around it that
  *  clips leaves of it. */
 function shownOf(node: DrawnNode): [number, number] {
@@ -1483,7 +1694,7 @@ test('a translucent box fixed over all of a video lets it show, where it was cut
     '<div style="position:fixed;inset:0;background:rgba(0,0,0,0.5)"></div>',
   );
   assert.equal(rect().hidden, undefined);
-  assert.ok(rect().over, 'it is painted over the player');
+  assert.ok(rect().movers?.length, 'it is painted over the player');
   const clip = (rect() as { clip?: { height: number } }).clip;
   assert.equal(clip, undefined, 'and takes nothing off it');
   await expectPixel(result.ctx, 50, 30, '#008000', {

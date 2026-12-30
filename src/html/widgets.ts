@@ -84,6 +84,7 @@ import type { RootLook } from './css/style.js';
 import {
   AT_VIEWPORT,
   CUT_AT_VIEWPORT,
+  MOVES_COVER,
   RING_REACH,
   FOLLOWS_CONTROL,
   HELD_AT_VIEWPORT,
@@ -3044,6 +3045,32 @@ const CUT_LAYERS = [
   [false, true],
   [false, false],
 ] as const;
+
+/** The position of the canvas a box is painted on over an element's player
+ *  (`MOVES_COVER`): one object for the two, as `heldPosition`'s is for an
+ *  element. */
+export function coverPosition(
+  element: Element,
+  box: object,
+): Style['position'] {
+  let of = COVER_POSITIONS.get(box);
+  if (!of) COVER_POSITIONS.set(box, (of = new WeakMap()));
+  let position = of.get(element);
+  if (!position) {
+    position = {
+      name: MOVES_COVER,
+      element: heldWeakly(element),
+      box: new WeakRef(box),
+    } as unknown as Style['position'];
+    of.set(element, position);
+  }
+  return position;
+}
+
+const COVER_POSITIONS = new WeakMap<
+  object,
+  WeakMap<Element, Style['position']>
+>();
 
 /** One object for an element's window, as `heldPosition`'s is. */
 function cutPosition(

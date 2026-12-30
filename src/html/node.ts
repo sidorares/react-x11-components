@@ -859,6 +859,7 @@ import type {
 import {
   AT_VIEWPORT,
   CUT_AT_VIEWPORT,
+  MOVES_COVER,
   FOLLOWS_CONTROL,
   HELD_AT_VIEWPORT,
   SIZES_CONTROL,
@@ -950,7 +951,10 @@ import {
   fixedCoversOf,
   FIXED_OVER,
   HELD_BY,
+  HELD_MOVERS,
   HELD_OVER,
+  moversOf,
+  paintedAfterOf,
   inPaintOrder,
   MAX_COVERS,
   mediaRectsOf,
@@ -963,6 +967,7 @@ import type { MediaAction } from './media-controls.js';
 import { PlaybackStore } from './media-playback.js';
 import type {
   Cover,
+  Mover,
   EmbeddedRect,
   MediaAsked,
   MediaEventHandler,
@@ -1478,6 +1483,12 @@ export function registerHtmlView(): void {
       place: placeCut,
     });
   }
+  if (!registeredPositions().includes(MOVES_COVER)) {
+    registerPosition(MOVES_COVER, {
+      options: { element: { type: 'any' }, box: { type: 'any' } },
+      place: placeCover,
+    });
+  }
   if (!registeredPositions().includes(FOLLOWS_CONTROL)) {
     registerPosition(FOLLOWS_CONTROL, {
       options: {
@@ -1593,6 +1604,18 @@ function placeCut(
   const element = positionElement(context);
   if (!element) return null;
   return viewAround(node)?.cutShiftOf(element, node, far, back) ?? null;
+}
+
+/** How far to move the canvas a box is painted on over a player
+ *  (`MOVES_COVER`), asked as `placeAtViewport` is. */
+function placeCover(
+  node: Node,
+  context: PositionContext,
+): { x: number; y: number } | null {
+  const element = positionElement(context);
+  const box = (context.options.box as WeakRef<Box> | undefined)?.deref();
+  if (!element || !box) return null;
+  return viewAround(node)?.coverShiftOf(element, box, node) ?? null;
 }
 
 /**
@@ -11695,6 +11718,7 @@ export class HtmlViewNode extends Node {
     const report = this._props().onMedia;
     if (!tree || !report) return;
     const fixed = FIXED_BOXES.get(tree);
+    const s = this._scale;
     // an element made fullscreen covers every player and bar not in it,
     // which a sibling over the document would be drawn over
     const full = topLayerBoxes(tree.root).find(
@@ -11705,25 +11729,118 @@ export class HtmlViewNode extends Node {
         return this._viewportRect({ ...laid, hidden: true }, NO_BOXES);
       }
       const over = FIXED_OVER.get(laid) ?? fixed;
-      const drawn = this._fixedOver(tree, laid, over);
+      const moving = this._moversOver(tree, laid, over);
       const rect = this._viewportRect(
         laid,
-        drawn?.cutting ?? over,
-        NO_BOXES,
-        drawn?.over,
+        moving?.cutting ?? over,
+        HELD_OVER.get(laid),
       );
+      const movers = moving?.movers.length
+        ? {
+            movers:
+              s === 1
+                ? moving.movers
+                : moving.movers.map((m) => ({
+                    box: m.box,
+                    x: m.x / s,
+                    y: m.y / s,
+                    width: m.width / s,
+                    height: m.height / s,
+                  })),
+          }
+        : null;
       const asked = this._mediaAsked.get(rect.element);
-      return asked ? { ...rect, ...asked } : rect;
+      return movers || asked ? { ...rect, ...movers, ...asked } : rect;
     });
     this._followCuts();
+    this._followCovers();
     if (sameMedia(rects, this._media)) return;
     this._media = rects;
     report(rects);
   }
 
-  /** Which of the boxes fixed over a player are painted over it again
-   *  (`fixedCoversOf`), noted for `paintCovers`: where it paints over the
-   *  player with them, and what is left to cut it. Null where none is. */
+  /** What a scroll moves against a player that is painted over it on a
+   *  canvas of its own, and what is left to cut it (`moversOf`). Null for a
+   *  player nothing moves against, or that shows nothing. */
+  private _moversOver(
+    tree: BoxTree,
+    laid: MediaRect,
+    fixed: readonly Box[] | undefined,
+  ): { movers: Mover[]; cutting: Box[] } | null {
+    const held = HELD_MOVERS.get(laid);
+    if ((!fixed?.length && !held) || laid.atViewport || laid.hidden) {
+      return null;
+    }
+    return moversOf(
+      tree,
+      laid.clip ?? laid,
+      fixed ?? NO_BOXES,
+      held ?? NO_BOXES,
+      this._fixedShift(),
+      this._scale,
+      MAX_COVERS -
+        separateCovers(
+          (this._covers.get(laid.element) ?? NO_COVERS).map((c) => c.box),
+        ),
+    );
+  }
+
+  /** How far the pane's scroll has moved `box` against the player of
+   *  `element`, which its canvas is moved by (`MOVES_COVER`). */
+  private _coverNow(
+    element: Element,
+    box: Box,
+  ): { x: number; y: number } | null {
+    const tree = this._tree;
+    const video = tree && this._boxOf(tree, element);
+    if (!tree || !video) return null;
+    // where the pane has scrolled to, ahead of the paint that would
+    this._placeAgainstPane();
+    const own = heldShift(tree, box);
+    const by = heldShift(tree, video);
+    const fixed = fixedToViewport(box) ? this._fixedShift() : null;
+    const x = Math.round((own?.x ?? 0) + (fixed?.x ?? 0) - (by?.x ?? 0));
+    const y = Math.round((own?.y ?? 0) + (fixed?.y ?? 0) - (by?.y ?? 0));
+    return x || y ? { x, y } : null;
+  }
+
+  /** Where `coverShiftOf` last had core put each canvas it was asked
+   *  about. */
+  private readonly _coversPlaced = new Map<
+    Node,
+    { element: Element; box: Box; shift: { x: number; y: number } | null }
+  >();
+
+  /** `MOVES_COVER`'s placement, asked by core after every layout pass. */
+  coverShiftOf(
+    element: Element,
+    box: Box,
+    node: Node,
+  ): { x: number; y: number } | null {
+    const shift = this._coverNow(element, box);
+    this._coversPlaced.set(node, { element, box, shift });
+    return shift;
+  }
+
+  /** Ask for a pass over the canvases a box moved from since core placed
+   *  them, with no scroll to run one (`_followCuts`). */
+  private _followCovers(): void {
+    for (const [node, { element, box, shift }] of this._coversPlaced) {
+      if (node.destroyed) {
+        this._coversPlaced.delete(node);
+        continue;
+      }
+      const now = this._coverNow(element, box);
+      if (now?.x === shift?.x && now?.y === shift?.y) continue;
+      void Promise.resolve().then(() =>
+        node.invalidate(true, node, 'position'),
+      );
+    }
+  }
+
+  /** Which of the boxes fixed over a mounted element are painted over it
+   *  again (`fixedCoversOf`), noted for `paintCovers`: where it paints over
+   *  the mount with them, and what is left to cut it. Null where none is. */
   private _fixedOver(
     tree: BoxTree,
     laid: MediaRect | EmbeddedRect,
@@ -12191,15 +12308,33 @@ export class HtmlViewNode extends Node {
     element: Element,
     ctx: unknown,
     at: { x: number; y: number },
+    /** A canvas of a box the scroll moves against the player
+     *  (`Mover.box`): that box, and what is painted over it. */
+    moved?: object,
   ): void {
+    const mover = moved as Box | undefined;
     const tree = this._tree;
     const laid = this._covers.get(element) ?? this._embeddedCovers.get(element);
     const fixed = this._fixedCovers.get(element);
-    const covers = fixed ? inPaintOrder([...(laid ?? []), ...fixed]) : laid;
+    let covers: readonly Cover[] | undefined = fixed
+      ? inPaintOrder([...(laid ?? []), ...fixed])
+      : laid;
     const c = ctx as PaintContext;
-    if (!tree || !covers || !c.save || !c.beginPath || !c.rect || !c.clip) {
-      return;
+    // the held boxes where the pane has them now, as the document paints.
+    // A mover's canvas draws it, and over it what the document paints after
+    // it, which its own canvas would else be over
+    if (mover) {
+      this._followViewport();
+      const after = new Set(
+        paintedAfterOf(
+          (covers ?? []).map((cover) => cover.box),
+          mover,
+        ),
+      );
+      covers = (covers ?? []).filter((cover) => after.has(cover.box));
     }
+    if (!tree || (!covers && !mover)) return;
+    if (!c.save || !c.beginPath || !c.rect || !c.clip) return;
     const options: PaintOptions = {
       ...this._paintOptions(this.selectionRange, null),
       originX: this.abs.x - at.x,
@@ -12214,7 +12349,8 @@ export class HtmlViewNode extends Node {
         y: options.viewport.y - at.y,
       };
     }
-    for (const { box, rect, atViewport } of covers) {
+    if (mover) paintCover(c, tree, mover, options);
+    for (const { box, rect, atViewport } of covers ?? []) {
       // a player's at the viewport is laid out at the document's top, and
       // drawn from where the viewport is, as the box over it is
       const from = (atViewport && options.viewport) || {
@@ -35724,7 +35860,11 @@ function sameMedia(a: MediaRect[], b: MediaRect[]): boolean {
       p.playbackRate !== q.playbackRate ||
       p.seek?.count !== q.seek?.count ||
       !sameClip(p.clip, q.clip) ||
-      !sameClip(p.over, q.over)
+      !sameClip(p.over, q.over) ||
+      p.movers?.length !== q.movers?.length ||
+      p.movers?.some(
+        (m, j) => m.box !== q.movers![j].box || !sameClip(m, q.movers![j]),
+      )
     ) {
       return false;
     }

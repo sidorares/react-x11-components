@@ -16122,8 +16122,23 @@ moves what it holds back. Three things are load-bearing. **The mount goes
 where the document laid it out** (`EmbeddedRect.cuts`), not at the cut
 rect, or a scroll back up shows a strip the last cut took. **The boxes are
 always there**, or a mount that comes to be cut is a new node, and a new
-document in an `<iframe>`. And **what is painted over a player again
-(`coversOf`) is still a render late**: it is a canvas placed from React.
+document in an `<iframe>`. And **the canvas of what is painted over a
+player again is in the same windows** (`renderCovers`): placed by the rect's
+`clip`, it drew a play button over a header for a frame.
+
+**What a scroll moves against a player has a canvas of its own**
+(`moversOf`, `MOVES_COVER`): a fixed box, or a held one that is no band
+(`edgeBand`). Painted on the player's one canvas, its place reached React a
+frame after the scroll, and the video showed over a translucent or a shadowed
+header. Three things are load-bearing. **The canvas is the box's size**, never
+the player's: core keeps a video on a layer of its own only while nothing is
+painted over it, so a canvas over all of one has it copied into the window at
+every frame. **Its rect is where layout put the box**, with nothing scrolled or
+held, so no scroll changes it, and `coverShiftOf` moves it from there. And
+**it places the held boxes first** (`_placeAgainstPane`): core asks ahead of
+the paint that would, and a sticky header was a step behind on the first frame
+it moved. What is painted over an embedded element is still on one canvas, a
+render behind.
 
 **A control's widget cuts itself the same way** (`ControlRect.cuts`,
 `ControlCut`). The rect's `cuts.clip` is what stays cut wherever the pane is,
