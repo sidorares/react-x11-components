@@ -428,8 +428,11 @@ interface Entry {
 }
 
 /** The most elements an image keeps as what its arrival repaints, past
- *  which it repaints the document. */
-const PAINTERS_KEPT = 16;
+ *  which it repaints the document. A list draws each row's icon with one
+ *  image, so this is as many as a long one shows: repainting a row past
+ *  sixteen cost the whole window. They are held only while the image is on
+ *  its way. */
+const PAINTERS_KEPT = 1024;
 
 /** Note `element` among those that show an image (`Entry.painters`). */
 function notePainter(entry: Entry, element: Element | undefined): void {

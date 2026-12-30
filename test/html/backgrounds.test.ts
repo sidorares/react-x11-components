@@ -3750,6 +3750,63 @@ metric(
 );
 
 metric(
+  'an icon a hundred rows share repaints the rows as it arrives, and not the document around them',
+  async () => {
+    // TodoMVC draws each row's tick box with one image: past sixteen boxes
+    // its arrival repainted the whole window
+    let release: (() => void) | null = null;
+    const result = await renderX11(
+      h(
+        'box',
+        { style: { width: 300, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            '<style>body{margin:0}p{margin:0}li{display:block;height:4px;' +
+            'background:url(bg.png) no-repeat}ul{margin:0;padding:0}</style>' +
+            '<p>Above the list</p><ul>' +
+            '<li></li>'.repeat(100) +
+            '</ul>' +
+            '<p>Below the list</p>'.repeat(10),
+          partial: false,
+          'data-testname': 'doc',
+          onResource: (r: ResourceRequest) =>
+            r.kind !== 'image'
+              ? null
+              : new Promise<ResourceResult>((answer) => {
+                  release = () => answer({ kind: 'image', bytes: RED_PNG });
+                }),
+        }),
+      ),
+      { width: 340, height: 700, fonts: FONTS! },
+    );
+    await act();
+    const el = view(screen.getByTestName('doc') as DrawnNode);
+    await waitFor(() => assert.ok(release, 'not asked for'));
+    await snapshot(result, el);
+    const damage: unknown[] = [];
+    const invalidate = el.invalidate.bind(el);
+    el.invalidate = ((
+      layout?: boolean,
+      rect?: unknown,
+      reason?: Parameters<typeof el.invalidate>[2],
+    ) => {
+      damage.push(rect);
+      return invalidate(layout, rect as never, reason);
+    }) as typeof el.invalidate;
+    release!();
+    await imagesIn(el);
+    delete (el as { invalidate?: unknown }).invalidate;
+    assert.ok(damage.length > 0, 'nothing repainted');
+    assert.ok(!damage.includes(el), 'the whole document repainted');
+    assert.strictEqual(
+      bytesApart(await snapshot(result, el), await rebuilt(result, el)),
+      0,
+      'as a build of the whole document draws it',
+    );
+  },
+);
+
+metric(
   'an image painted only, under glass or in a box scaled as a menu opens, repaints its box and not the document',
   async () => {
     // glisse's menus are glass, and grow into place while the rim written for
