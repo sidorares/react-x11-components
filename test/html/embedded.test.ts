@@ -3319,7 +3319,8 @@ test('a frame under a fixed header is cut in the frame that scrolls it there, an
       let top = node.abs.y;
       let bottom = node.abs.y + node.abs.height;
       for (let at = node.parent; at; at = at.parent) {
-        const overflow = (at as DrawnNode).style?.overflow;
+        const { style } = at as unknown as { style?: { overflow?: string } };
+        const overflow = style?.overflow;
         if (overflow !== 'hidden' && overflow !== 'scroll') continue;
         top = Math.max(top, at.abs.y);
         bottom = Math.min(bottom, at.abs.y + at.abs.height);
