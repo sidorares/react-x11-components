@@ -1,5 +1,57 @@
 # Changelog
 
+## [0.89.0](https://github.com/sidorares/react-x11-components/compare/v0.88.0...v0.89.0) (2026-12-30)
+
+
+### Features
+
+* **html:** a server is told the client hints it asks for, and another origin only those the page's policy delegates ([#4810](https://github.com/sidorares/react-x11-components/issues/4810)) ([5b1f275](https://github.com/sidorares/react-x11-components/commit/5b1f275c2f17427e7c67348cf91ce06e9aaa5b68))
+* **html:** long animation frames are told to a page that observes them ([0be63ef](https://github.com/sidorares/react-x11-components/commit/0be63ef2b85894b48056f5fd2fb5d24d9b9d969c))
+* **html:** long animation frames, for a page that observes them ([#4798](https://github.com/sidorares/react-x11-components/issues/4798)) ([0be63ef](https://github.com/sidorares/react-x11-components/commit/0be63ef2b85894b48056f5fd2fb5d24d9b9d969c))
+* **html:** navigator.usb reaches the devices a host gives a page, with nodeUsb over the usb package ([#4800](https://github.com/sidorares/react-x11-components/issues/4800)) ([fcc4522](https://github.com/sidorares/react-x11-components/commit/fcc45228ba0db6d28eb3138afa75b6408ee1af29))
+* **html:** video and audio elements have a control bar ([#4801](https://github.com/sidorares/react-x11-components/issues/4801)) ([6585975](https://github.com/sidorares/react-x11-components/commit/6585975ab2369d7ed4a80eac3542a2a7ed5871f0))
+
+
+### Bug Fixes
+
+* **html:** a change in a drawing reaches the drawings that paint with what is in it ([#4805](https://github.com/sidorares/react-x11-components/issues/4805)) ([5f1b15d](https://github.com/sidorares/react-x11-components/commit/5f1b15d506e95bea2c692b824ef38741470bb2ff))
+* **html:** a change or a window drag leaves the document as a whole build has it ([#4792](https://github.com/sidorares/react-x11-components/issues/4792)) ([bd17331](https://github.com/sidorares/react-x11-components/commit/bd173314849f534ecf6ab7a5a02ccad0b3ee2281))
+* **html:** a child put in or taken out reaches past only the siblings a test before a combinator turned for ([#4791](https://github.com/sidorares/react-x11-components/issues/4791)) ([e50ff3f](https://github.com/sidorares/react-x11-components/commit/e50ff3fda6b070493cddb1bc998b9870dd5f3aca))
+* **html:** a child put in or taken out restyles only the siblings it can turn a position test for ([#4785](https://github.com/sidorares/react-x11-components/issues/4785)) ([47016a2](https://github.com/sidorares/react-x11-components/commit/47016a25d545f3941d76da9aec3772add98a32f5))
+* **html:** a fieldset disabled reaches the forms elsewhere that own what it holds ([#4802](https://github.com/sidorares/react-x11-components/issues/4802)) ([c71006b](https://github.com/sidorares/react-x11-components/commit/c71006b445b2dfb2c729c107cb9fe2a732b02963))
+* **html:** a fixed scroll container draws its thumb and its scroll on a scrolled page ([#4806](https://github.com/sidorares/react-x11-components/issues/4806)) ([2b3ca46](https://github.com/sidorares/react-x11-components/commit/2b3ca46b7ee8873c354648f3b9128c5597a62283))
+* **html:** a form control under a fixed header is cut in the frame that scrolls it there ([#4807](https://github.com/sidorares/react-x11-components/issues/4807)) ([02bc381](https://github.com/sidorares/react-x11-components/commit/02bc381a401e7ec63115187ad0275740dc617ac8))
+* **html:** a form sent to a window its host has not shown yet is posted ([#4799](https://github.com/sidorares/react-x11-components/issues/4799)) ([f315119](https://github.com/sidorares/react-x11-components/commit/f3151192c1c9196e3434815d19c837029f433e8e))
+* **html:** a page is not scrolled after a box anchored to its sticky header ([#4781](https://github.com/sidorares/react-x11-components/issues/4781)) ([1036c01](https://github.com/sidorares/react-x11-components/commit/1036c016e246aa2c5f684abfb6fef36446bc44ec))
+* **html:** a page that cancels contextmenu keeps the application's menu around it from opening ([#4812](https://github.com/sidorares/react-x11-components/issues/4812)) ([ff7400d](https://github.com/sidorares/react-x11-components/commit/ff7400d05c9e4f51a95299cef2bcc1ee84acc2b5))
+* **html:** a page's focus() is scrolled to once, and a box whose position-area spans an axis whole does not follow its anchor along it ([#4796](https://github.com/sidorares/react-x11-components/issues/4796)) ([54b5013](https://github.com/sidorares/react-x11-components/commit/54b5013fefd76ed4334e33a0f1ee511d0bb9ccaa))
+* **html:** a page's own `readPixels` into a short array is an `INVALID_OPERATION` ([8b46944](https://github.com/sidorares/react-x11-components/commit/8b469444b0e5e0b5aa3e2c372dda33b598c02dd1))
+* **html:** a prefetch redirected home through another site carries its Sec-Speculation-Tags ([#4794](https://github.com/sidorares/react-x11-components/issues/4794)) ([1939ede](https://github.com/sidorares/react-x11-components/commit/1939ededc520c0293dacf80d83b44858e4de2fee))
+* **html:** a transform taken in place draws its scroll container's thumb again ([#4803](https://github.com/sidorares/react-x11-components/issues/4803)) ([7d75b08](https://github.com/sidorares/react-x11-components/commit/7d75b08ec6c19e3485cb6c1acc1dda695045530d))
+* **html:** a url() cursor is its image, and the cursor follows the pointer while a button is held ([#4813](https://github.com/sidorares/react-x11-components/issues/4813)) ([62a8b6d](https://github.com/sidorares/react-x11-components/commit/62a8b6dd94b997ece1ca0ddf1f40f5529769ab6f))
+* **html:** a WebGL call reads and writes no further than the array a page gave it ([#4784](https://github.com/sidorares/react-x11-components/issues/4784)) ([8b46944](https://github.com/sidorares/react-x11-components/commit/8b469444b0e5e0b5aa3e2c372dda33b598c02dd1))
+* **html:** a WebGL draw past the end of a buffer is an `INVALID_OPERATION` and reaches no driver ([88edcc1](https://github.com/sidorares/react-x11-components/commit/88edcc1b4419b4d46ce129195ff6794ec568fc75))
+* **html:** a WebGL draw past the end of a buffer is turned down, and reaches no driver ([#4788](https://github.com/sidorares/react-x11-components/issues/4788)) ([88edcc1](https://github.com/sidorares/react-x11-components/commit/88edcc1b4419b4d46ce129195ff6794ec568fc75))
+* **html:** a WebGL offset with no buffer bound is no address ([8b46944](https://github.com/sidorares/react-x11-components/commit/8b469444b0e5e0b5aa3e2c372dda33b598c02dd1))
+* **html:** a WebGL texture or renderbuffer a page never wrote is cleared as it is made ([14bcd2e](https://github.com/sidorares/react-x11-components/commit/14bcd2e3d8e0b8bbea6cea576e3c2e7e98b86efb))
+* **html:** a WebGL upload from an array shorter than its size reads none of this process's memory ([8b46944](https://github.com/sidorares/react-x11-components/commit/8b469444b0e5e0b5aa3e2c372dda33b598c02dd1))
+* **html:** a wrapper that holds a fixed box is blended and faded as one group ([#4811](https://github.com/sidorares/react-x11-components/issues/4811)) ([8898d9a](https://github.com/sidorares/react-x11-components/commit/8898d9a5c08cf67afd786a402d476191078d92f4))
+* **html:** an arriving image repaints what shows it, not the document ([#4790](https://github.com/sidorares/react-x11-components/issues/4790)) ([3f35d99](https://github.com/sidorares/react-x11-components/commit/3f35d99928b10cb1824613ba4e1b015d6038b38e))
+* **html:** an estimate and a cache's quota say nothing of the size of another origin's response ([1485b87](https://github.com/sidorares/react-x11-components/commit/1485b870edbd2399fb8975a72eabfdee882ecfa8))
+* **html:** an estimate counts what is kept under the document's storage key ([1485b87](https://github.com/sidorares/react-x11-components/commit/1485b870edbd2399fb8975a72eabfdee882ecfa8))
+* **html:** an index in a WebGL shader reaches nothing outside what it indexes ([fc48906](https://github.com/sidorares/react-x11-components/commit/fc48906a9cae73318c0fa06db8718e8c6533f908))
+* **html:** an index in a WebGL shader reaches nothing outside what it indexes ([#4793](https://github.com/sidorares/react-x11-components/issues/4793)) ([fc48906](https://github.com/sidorares/react-x11-components/commit/fc48906a9cae73318c0fa06db8718e8c6533f908))
+* **html:** estimate() counts registrations and a worker's caches, by storage key, and tells no other origin's sizes ([#4797](https://github.com/sidorares/react-x11-components/issues/4797)) ([1485b87](https://github.com/sidorares/react-x11-components/commit/1485b870edbd2399fb8975a72eabfdee882ecfa8))
+* **html:** navigator.storage.estimate() counts service worker registrations, and a worker's caches ([1485b87](https://github.com/sidorares/react-x11-components/commit/1485b870edbd2399fb8975a72eabfdee882ecfa8))
+* **html:** paint a fixed box in a stacking wrapper once the page scrolls ([#4808](https://github.com/sidorares/react-x11-components/issues/4808)) ([0ba67d4](https://github.com/sidorares/react-x11-components/commit/0ba67d44066712587f921bb155f0bcb51e791f88))
+* **html:** repaint a fixed box on a scrolled page after a change builds the boxes again ([#4814](https://github.com/sidorares/react-x11-components/issues/4814)) ([508cfea](https://github.com/sidorares/react-x11-components/commit/508cfea9e38ae9609495c3f48dc8a6f9e6cd23fa))
+* **html:** the origin private file system is kept by storage key ([1485b87](https://github.com/sidorares/react-x11-components/commit/1485b870edbd2399fb8975a72eabfdee882ecfa8))
+* **html:** two shapes of shader that end a Mac's process are kept from its compiler ([79d6e1e](https://github.com/sidorares/react-x11-components/commit/79d6e1e211b2bd66b19aff79bca3290909896a96))
+* **html:** two shapes of shader that end a Mac's process are kept from its compiler ([#4795](https://github.com/sidorares/react-x11-components/issues/4795)) ([79d6e1e](https://github.com/sidorares/react-x11-components/commit/79d6e1e211b2bd66b19aff79bca3290909896a96))
+* **html:** web font text is hidden while it loads, and frames are cut under a fixed header as they scroll ([#4804](https://github.com/sidorares/react-x11-components/issues/4804)) ([596a290](https://github.com/sidorares/react-x11-components/commit/596a2906642057dd5355bb22ce7fffb858a4201c))
+* **html:** WebGL textures and renderbuffers a page never wrote are cleared as they are made ([#4787](https://github.com/sidorares/react-x11-components/issues/4787)) ([14bcd2e](https://github.com/sidorares/react-x11-components/commit/14bcd2e3d8e0b8bbea6cea576e3c2e7e98b86efb))
+* **html:** what a scroll moves against a video is right in the frame that paints it ([#4809](https://github.com/sidorares/react-x11-components/issues/4809)) ([aaf17ab](https://github.com/sidorares/react-x11-components/commit/aaf17ab791e7ac6b5d1565a135dcf84efed1ee25))
+
 ## [0.88.0](https://github.com/sidorares/react-x11-components/compare/v0.87.0...v0.88.0) (2026-12-29)
 
 
