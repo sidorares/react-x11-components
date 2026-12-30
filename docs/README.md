@@ -243,6 +243,11 @@ parts.
   ceiling that was the real bug (react-x11#631), and the two places where a
   graph is _not_ a map — a node body that is somebody else's React subtree,
   and labels whose size follows the zoom continuously.
+- [Making `<Html>` much faster on Speedometer](design-html-performance.md) —
+  design, nothing built: where Speedometer 3.1's time goes against Chrome, how
+  far each kind of work could take the score, eight changes of shape with the
+  cheapest spike that would prove or kill each, and what was tried and did not
+  pay.
 - [The September 2026 performance sweep](perf-sweep-2026-09.md) — one long
   round across this package, react-x11, ntk and node-x11: the probes in
   `scripts/bench/sweep/`, the ways a benchmark lies, every fix with its
