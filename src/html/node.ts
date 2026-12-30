@@ -29839,11 +29839,14 @@ export class HtmlViewNode extends Node {
     this.spritesChanged();
     const after = anchored.map((b) => this._inkOf(b));
     const gutter = (gutters.any && GUTTERS.get(box)) || NO_GUTTER;
+    // a box fixed to the viewport, or in one, is drawn where the pane has the
+    // viewport now, and not where it was laid out (`_inkOf`)
+    const shift = drawnAtViewport(box) ? this._fixedShift() : null;
     this._repaintInk([
       {
         // with the classic bars beside what shows its content
-        x: box.x + box.borderLeft - gutter.left,
-        y: box.y + box.borderTop - gutter.top,
+        x: box.x + box.borderLeft - gutter.left + (shift?.x ?? 0),
+        y: box.y + box.borderTop - gutter.top + (shift?.y ?? 0),
         width: was.clientWidth + gutter.left + gutter.right,
         height: was.clientHeight + gutter.top + gutter.bottom,
       },

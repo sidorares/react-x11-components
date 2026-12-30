@@ -6094,6 +6094,23 @@ function holdsViewportFixed(box: Box, options: PaintOptions): boolean {
   return false;
 }
 
+/** `holdsViewportFixed` for a walk that culls by ink: the boxes it goes into
+ *  whatever their ink meets, since that takes a fixed box in where it was
+ *  laid out and not where it is drawn. Null where nothing is drawn apart from
+ *  where it was laid out. */
+function viewportFixedHolders(options: PaintOptions): Set<Box> | null {
+  if (!options.viewport || !options.fixed) return null;
+  const holders = new Set<Box>();
+  for (const fixed of options.fixed) {
+    let at = fixed.parent;
+    while (at && !holders.has(at)) {
+      holders.add(at);
+      at = at.parent;
+    }
+  }
+  return holders;
+}
+
 /**
  * A box under full opacity painted whole on a surface of its own, and the
  * surface drawn at its opacity: the group CSS Color 4 (3.2) makes it, where
@@ -9059,6 +9076,7 @@ function arrangeBars(tree: BoxTree, options: PaintOptions): BarsOrder | null {
   // the walk `paintScrollBars` makes, through the boxes whose ink meets the
   // damage, where the viewport has a box fixed to it; what a container's
   // bars are is asked as they are painted, and only then
+  const holders = viewportFixedHolders(options);
   const stack: [Box, number, number, boolean][] = [
     [tree.root, options.originX, options.originY, false],
   ];
@@ -9074,6 +9092,7 @@ function arrangeBars(tree: BoxTree, options: PaintOptions): BarsOrder | null {
     if (box.boundsY === Infinity) continue;
     if (framed.any && FRAME_ROOTS.has(box)) continue;
     if (
+      !holders?.has(box) &&
       !inDamage(
         box.boundsX + ox,
         box.boundsY + oy,
@@ -9236,6 +9255,7 @@ function paintScrollBars(
       !options.lifted?.has(context)
     );
   };
+  const holders = viewportFixedHolders(options);
   while (stack.length) {
     const entry = stack.pop()!;
     const box = entry[0];
@@ -9253,6 +9273,7 @@ function paintScrollBars(
     if (box.style.opacity <= 0) continue;
     if (
       !turned &&
+      !holders?.has(box) &&
       !inDamage(
         box.boundsX + ox,
         box.boundsY + oy,
