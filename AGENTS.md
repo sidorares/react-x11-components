@@ -437,8 +437,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^3.20.1` — what a consumer must supply.
-- `devDependencies.react-x11` is `^3.20.1` — what the suite runs against.
+- `peerDependencies.react-x11` is `^3.21.1` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.21.1` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -1073,6 +1073,13 @@ it up. **The floor is a running one and moves often** — every move since
   that is a picture and asks `capturedCursorAt` (react-x11#1159), which
   `<Html>` had asked for at run time (#4813), and 3.20.1 takes the bridges
   and ntk that show one on a Mac and on Windows (react-x11#1161).
+- `^3.21.1` — `<window titleBar="overlay">`, `useTitleBar()` and the
+  `windowDrag` style (react-x11#1164, over windowkit/appkit#175), with which
+  the example browser's tab strip is the window's title bar on macOS. No
+  component reads them: the floor moves for the example, which is typechecked
+  against these ranges and published as `bradawl` with them. 3.21.0 has the
+  API and asks for a bridge without the verbs, so a window there keeps the
+  system's bar (react-x11#1166).
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.
