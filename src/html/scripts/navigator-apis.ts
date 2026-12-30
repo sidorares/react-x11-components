@@ -83,7 +83,6 @@ export interface NavigatorApiDeps {
   /** Bytes as base64, which is how they cross. */
   base64OfBytes(bytes: Uint8Array): string;
   isAudioContext(value: unknown): boolean;
-  userAgent: string;
 }
 
 /** Where each lives: a window's, a worker's or both, and whether only a
@@ -141,7 +140,6 @@ export function installNavigatorApis(
   const active: Any = D.active;
   const allowed: Any = D.allowed;
   const resolve: Any = D.resolve;
-  const userAgent: string = D.userAgent;
 
   const P: Any = Promise;
   const freeze: Any = Object.freeze;
@@ -393,91 +391,33 @@ export function installNavigatorApis(
 
   // --- User-Agent Client Hints -----------------------------------------------
 
-  /** The products the user agent string names, as brands (User-Agent
-   *  Client Hints, 6.1): Chrome's as Chromium's and Google Chrome's, as
-   *  Chrome sends them, and otherwise each `Name/version` that is not one of
-   *  the compatibility tokens every browser's string carries, or the first
-   *  bare product after the system comment, with the version it has. */
-  const COMPAT =
-    /^(Mozilla|AppleWebKit|Safari|Gecko|KHTML|Version|Mobile|like)$/;
-  const products = ((): { name: string; version: string }[] => {
-    const chromeAt = /Chrome\/([\d.]+)/.exec(userAgent);
-    if (chromeAt) {
-      const edge = /Edg\/([\d.]+)/.exec(userAgent);
-      return [
-        { name: 'Chromium', version: chromeAt[1] },
-        edge
-          ? { name: 'Microsoft Edge', version: edge[1] }
-          : { name: 'Google Chrome', version: chromeAt[1] },
-      ];
-    }
-    const found: { name: string; version: string }[] = [];
-    const rest = userAgent.replace(/\([^)]*\)/g, ' ');
-    for (const m of rest.matchAll(/([A-Za-z][\w.-]*)(?:\/([\d.]+))?/g)) {
-      if (COMPAT.test(m[1])) continue;
-      found.push({ name: m[1], version: m[2] ?? '' });
-      if (!m[2]) break;
-    }
-    return found.slice(0, 2);
-  })();
-  const major = (version: string): string => version.split('.')[0];
-  const uaFull = products[0]?.version ?? '';
-  const uaPlatform = /Windows/.test(userAgent)
-    ? 'Windows'
-    : /Android/.test(userAgent)
-      ? 'Android'
-      : /Macintosh|Mac OS X/.test(userAgent)
-        ? 'macOS'
-        : /CrOS/.test(userAgent)
-          ? 'Chrome OS'
-          : /Linux|X11/.test(userAgent)
-            ? 'Linux'
-            : '';
-  const uaMobile = /Mobile/.test(userAgent);
-  /** The brands, with the GREASE brand (6.2) Chromium's algorithm makes of
-   *  the first product's major version, each at its major version or at
-   *  its full one. */
-  const brandList = (full: boolean): Any[] => {
-    const n = Number(major(uaFull)) || 0;
-    const chars = [' ', '(', ':', '-', '.', '/', ')', ';', '=', '?', '_'];
-    const versions = ['8', '99', '24'];
-    const greaseVersion = versions[n % versions.length];
-    const brands = [
-      ...products.map((p) => ({
-        brand: p.name,
-        version: full ? p.version : major(p.version),
-      })),
-      {
-        brand: `Not${chars[n % chars.length]}A${chars[(n + 1) % chars.length]}Brand`,
-        version: full ? `${greaseVersion}.0.0.0` : greaseVersion,
-      },
-    ];
-    // in an order of its version's, so a server cannot read a position
-    const shift = n % brands.length;
-    return [...brands.slice(shift), ...brands.slice(0, shift)].map((b) =>
-      freeze(b),
-    );
-  };
+  /** What the user agent string says, as the host reads it for a request's
+   *  `Sec-CH-UA` as well (`client-hints.ts`), asked for once. */
+  let saidOfAgent: Any = null;
+  const agent = (): Any => (saidOfAgent ??= ask('uaHints') ?? {});
   const lowEntropy = (s: Any): Any => ({
     brands: s.brands.map((b: Any) => ({ brand: b.brand, version: b.version })),
-    mobile: uaMobile,
-    platform: uaPlatform,
+    mobile: agent().mobile,
+    platform: agent().platform,
   });
   class NavigatorUAData {
     constructor() {
       illegal();
-      slots.set(this, { kind: 'uadata', brands: freeze(brandList(false)) });
+      slots.set(this, {
+        kind: 'uadata',
+        brands: freeze(agent().brands.map((b: Any) => freeze(b))),
+      });
     }
     get brands(): Any {
       return slot(this, 'uadata').brands;
     }
     get mobile(): boolean {
       slot(this, 'uadata');
-      return uaMobile;
+      return agent().mobile;
     }
     get platform(): string {
       slot(this, 'uadata');
-      return uaPlatform;
+      return agent().platform;
     }
     getHighEntropyValues(hints: Any): Any {
       let s: Any;
@@ -502,10 +442,11 @@ export function installNavigatorApis(
           );
         }
         const asked = Array.from(hints as Iterable<Any>, (h) => `${h}`);
-        // what the host knows of the machine the page runs on
-        const machine = ask('uaHints') ?? {};
+        // what the host knows of the machine the page runs on, where the
+        // document's policy lets it be told (User-Agent Client Hints, 4.1.6)
+        const machine = agent();
         const values: Any = lowEntropy(s);
-        for (const hint of asked) {
+        for (const hint of machine.high ? asked : []) {
           switch (hint) {
             case 'architecture':
               values.architecture = `${machine.architecture ?? ''}`;
@@ -514,13 +455,15 @@ export function installNavigatorApis(
               values.bitness = `${machine.bitness ?? ''}`;
               break;
             case 'formFactors':
-              values.formFactors = [uaMobile ? 'Mobile' : 'Desktop'];
+              values.formFactors = [machine.mobile ? 'Mobile' : 'Desktop'];
               break;
             case 'fullVersionList':
-              values.fullVersionList = brandList(true).map((b) => ({
-                brand: b.brand,
-                version: b.version,
-              }));
+              values.fullVersionList = machine.fullVersionList.map(
+                (b: Any) => ({
+                  brand: b.brand,
+                  version: b.version,
+                }),
+              );
               break;
             case 'model':
               values.model = '';
@@ -530,7 +473,7 @@ export function installNavigatorApis(
               values.platformVersion = `${machine.platformVersion ?? ''}`;
               break;
             case 'uaFullVersion':
-              values.uaFullVersion = uaFull;
+              values.uaFullVersion = machine.fullVersion;
               break;
             case 'wow64':
               values.wow64 = false;

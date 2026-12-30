@@ -24,6 +24,10 @@ export type DefaultAllowlist = '*' | 'self';
 const ANYWHERE: ReadonlySet<string> = new Set([
   'attribution-reporting',
   'browsing-topics',
+  'ch-ua',
+  'ch-ua-high-entropy-values',
+  'ch-ua-mobile',
+  'ch-ua-platform',
   'deferred-fetch-minimal',
   'focus-without-user-activation',
   'gamepad',
@@ -46,6 +50,24 @@ const SELF: ReadonlySet<string> = new Set([
   'bluetooth',
   'camera',
   'captured-surface-control',
+  'ch-device-memory',
+  'ch-downlink',
+  'ch-dpr',
+  'ch-ect',
+  'ch-prefers-color-scheme',
+  'ch-prefers-reduced-motion',
+  'ch-prefers-reduced-transparency',
+  'ch-rtt',
+  'ch-ua-arch',
+  'ch-ua-bitness',
+  'ch-ua-form-factors',
+  'ch-ua-full-version',
+  'ch-ua-full-version-list',
+  'ch-ua-model',
+  'ch-ua-platform-version',
+  'ch-ua-wow64',
+  'ch-viewport-height',
+  'ch-viewport-width',
   'clipboard-read',
   'clipboard-write',
   'compute-pressure',
@@ -243,6 +265,19 @@ export function parsePermissionsPolicy(
     out.set(feature, { all: false, self, src: null, origins });
   }
   return out;
+}
+
+/** Whether a document lets a request to `origin` say something of a feature
+ *  (9.9, "should request be allowed to use feature?"): by what its response
+ *  declared, else by the feature's default. */
+export function delegates(
+  declared: Allowlist | undefined,
+  feature: string,
+  origin: string,
+  own: string,
+): boolean {
+  if (declared) return allowlistMatches(declared, origin, origin === own);
+  return defaultAllowlist(feature) === '*' || origin === own;
 }
 
 /** A header's permissions-source-expression (5.1), serialized: an origin,

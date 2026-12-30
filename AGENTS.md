@@ -1399,6 +1399,20 @@ server chose when a reader's machine reached it. Every hop goes past it in
 new that has the network tell a server of its reader's machine or habits is an
 option of the network's that is off by default**, as this one is.
 
+`src/html/client-hints.ts` is client hints, off as that is until a host hands
+one `HtmlClientHints` to its network and its documents alike. The two halves
+decide different things: the network what a site asked for, from a top-level
+navigation's responses alone (`FetchMetadata.learn`), and the document what
+each of its requests may say to the origin it goes to
+(`DomHost.clientHintsFor`), by its Permissions Policy. So **anything new that
+sends a document's request hands on its `clientHints`**, a function asked again
+at each hop, and never headers worked out once, or a redirect hands another
+origin what its policy kept from it. **A new hint is a row of `FEATURES` and
+its `ch-*` name in `permissions-policy.ts`**, held to `self` unless the
+`User-Agent` says as much. A document's set is its top-level document's as it
+was shown, so what another tab clears or asks for changes nothing under a page.
+And what lets a site's data go calls `CookieJar.clear`, which tells the hints.
+
 `src/html/lenient-http.ts` is what reads a response the runtime's `fetch`
 cannot: llhttp, under Node's and Bun's, refuses a line that ends in a bare
 LF, a control byte in a header's value and a `Content-Length` given twice,

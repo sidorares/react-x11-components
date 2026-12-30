@@ -525,10 +525,17 @@ export class CookieJar implements HtmlDocumentCookies {
     return out;
   }
 
+  /** What else of a site goes where its cookies do: told of each `clear`. */
+  onClear(other: { clear(host?: string): void }): void {
+    this._clearedToo.add(other);
+  }
+  private readonly _clearedToo = new Set<{ clear(host?: string): void }>();
+
   /** Forget every cookie, or every one whose domain is `host` or under
    *  it. */
   clear(host?: string): void {
     this._fresh();
+    for (const other of this._clearedToo) other.clear(host);
     const gone: HtmlCookie[] = [];
     for (const [domain, list] of this._byDomain) {
       if (host && !domainMatch(domain, host)) continue;

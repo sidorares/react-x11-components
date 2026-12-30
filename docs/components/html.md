@@ -5662,6 +5662,39 @@ A policy is kept in memory; a subdomain it covers is reported only where its
 name comes to nothing; and a collector of another origin has to let the report
 through by CORS.
 
+**`HtmlClientHints` tells a server what it asks of the browser**, and a host
+that hands none in tells nobody anything.
+
+```js
+const cookies = new CookieJar();
+const clientHints = new HtmlClientHints({
+  // what the host has to say, each left out where it says nothing
+  values: () => ({ deviceMemory: 8, colorScheme: 'dark' }),
+});
+const network = new HtmlNetwork({ cookies, clientHints });
+<Html scripts={{ cookies, clientHints }} />;
+```
+
+- `Accept-CH` in the response of a top-level navigation over a secure
+  connection, or a `<meta http-equiv="Accept-CH">` or `Delegate-CH` the parser
+  met in the head, asks for hints: the `Sec-CH-UA` family, device memory, the
+  viewport's size and density, the colour scheme and the reduced motion and
+  transparency preferences, and `RTT`, `Downlink` and `ECT`.
+- `Critical-CH` names a hint the page cannot do without: a navigation that did
+  not send it is made again with it, once an origin.
+- The brands, the platform and whether it is a phone are sent unasked to every
+  secure origin, and say what the `User-Agent` header does already.
+
+**A hint goes to another origin only where the page's `Permissions-Policy`
+delegates it** (`ch-dpr=(self "https://img.example")`), or its `Delegate-CH`
+names the origin, asked again at each redirect.
+A request over HTTP and a prefetch carry none, and nor does what a service
+worker asks for itself; a sandboxed document's say no more than the `User-Agent`.
+**What a site asked for is kept in memory and goes with its data**:
+`Clear-Site-Data` of `"clientHints"`, `"cookies"`, `"cache"` or `"*"`, and the
+cookie jar's `clear()`, each forget it.
+`Sec-CH-Width` is not sent, nor any hint with a synchronous request.
+
 **A response's `Content-DPR` is its image's density**, over whatever `srcset` or
 `image-set()` chose it at, and **a body that is not what its own
 `Unencoded-Digest` says is a network error**, a script's and a page's `fetch`'s,

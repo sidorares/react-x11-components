@@ -4473,7 +4473,7 @@ export class HtmlViewNode extends Node {
       url: keyed,
       kind,
       element: el,
-      speculative: true,
+      speculative: found.hinted ? 'hinted' : true,
       ...(referrerPolicy && { referrerPolicy }),
       ...(cors && { cors }),
     };

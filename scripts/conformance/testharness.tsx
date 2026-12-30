@@ -88,6 +88,7 @@ import * as DomUtils from 'domutils';
 import { videoToolbox } from '../../test/videotoolbox.js';
 import {
   BounceTracking,
+  HtmlClientHints,
   CookieJar,
   Html,
   HtmlNetwork,
@@ -193,6 +194,18 @@ const HEIGHT = 600;
 /** The user agent a page reads and its requests send: one string, as a
  *  browser has it, since a test compares `navigator.userAgent` with the
  *  `User-Agent` its server was sent. */
+/** A machine's client hints, as a browser on one says them. */
+const CLIENT_HINTS = () =>
+  new HtmlClientHints({
+    values: () => ({
+      deviceMemory: 8,
+      viewport: { width: WIDTH, height: HEIGHT, devicePixelRatio: 1 },
+      colorScheme: 'light',
+      reducedMotion: false,
+      reducedTransparency: false,
+      connection: { rtt: 50, downlink: 10, effectiveType: '4g' },
+    }),
+  });
 const USER_AGENT =
   'Mozilla/5.0 (X11; Linux x86_64) react-x11-components (wpt runner)';
 
@@ -975,6 +988,13 @@ function Tab(props: {
         : network.html(url, {
             post: post ? { ...post, from: session.current?.url ?? url } : null,
             source,
+            ...(popup && {
+              viewport: {
+                width: popup.width || popup.features.width || WIDTH,
+                height: popup.height || popup.features.height || HEIGHT,
+                devicePixelRatio: 1,
+              },
+            }),
             ...(popup?.downloads === false && {
               refuse: (response) =>
                 (cancelled = dispositionOf(response.disposition).attachment),
@@ -1189,6 +1209,7 @@ function Tab(props: {
       // the process is the test's alone
       measureMemory: () => process.memoryUsage().rss,
       bounceTracking: page.bounces,
+      clientHints: network.clientHints ?? undefined,
       // a browser keeps a screen on, which here is nobody's to keep
       wakeLock: async () => () => {},
       // a Picture-in-Picture window, as a browser wptrunner drives opens
@@ -2641,6 +2662,7 @@ async function render(
     threadSetup: THREAD_SETUP,
     userAgent: USER_AGENT,
     networkErrorLogging: true,
+    clientHints: CLIENT_HINTS(),
   });
   const page: Current = {
     url,
@@ -2890,6 +2912,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     threadSetup: THREAD_SETUP,
     userAgent: USER_AGENT,
     networkErrorLogging: true,
+    clientHints: CLIENT_HINTS(),
   });
   const url = urlFor(test);
   const page: Current = {

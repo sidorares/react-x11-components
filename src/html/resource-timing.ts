@@ -41,6 +41,9 @@ export interface ResourceHop {
 export interface ResourceClock {
   start: number;
   hops: ResourceHop[];
+  /** When a navigation was made again for a `Critical-CH` hint, with no hop
+   *  before it kept. */
+  restarted?: number;
   /** When the last of the body came, or the fetch failed. */
   end?: number;
   /** How many bytes of body came, decoded. */
@@ -515,7 +518,7 @@ export type NavigationFields = Pick<
   | 'responseStatus'
   | 'contentType'
   | 'contentEncoding'
-> & { redirectCount: number };
+> & { redirectCount: number; criticalCHRestart: number };
 
 /**
  * A document's navigation entry's times and sizes, from the clock its own
@@ -554,6 +557,7 @@ export function navigationFields(
     redirectEnd: own
       ? Math.max(hops.at(-2)!.answered ?? last.sent, clock.start)
       : 0,
+    criticalCHRestart: clock.restarted ?? 0,
     fetchStart: final.fetchStart,
     domainLookupStart: final.domainLookupStart,
     domainLookupEnd: final.domainLookupEnd,
