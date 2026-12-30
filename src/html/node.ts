@@ -786,6 +786,7 @@ import {
   drawnInkOf,
   drawsNothing,
   FIXED_BOXES,
+  fixedHeld,
   fixedToViewport,
   forgetCasts,
   forgetDecoratedAncestors,
@@ -4108,6 +4109,15 @@ export class HtmlViewNode extends Node {
         inks.push(
           shift ? { ...ink, x: ink.x + shift.x, y: ink.y + shift.y } : ink,
         );
+      }
+      // and the boxes fixed to the viewport in it, which its ink does not
+      // take in, where each was and is
+      for (const held of this._heldFixed(box)) {
+        const at = this._fixedShift()!;
+        for (const bounds of [shapes.boxes.get(held)?.ink, boundsOf(held)]) {
+          if (!bounds) continue;
+          inks.push({ ...bounds, x: bounds.x + at.x, y: bounds.y + at.y });
+        }
       }
     }
     this._claimBarsAround(changed, inks);
@@ -19782,8 +19792,7 @@ export class HtmlViewNode extends Node {
         unseen.add(box);
         continue;
       }
-      const ink = this._inkOf(box);
-      if (ink) inks.push(ink);
+      this._inksOf(box, inks);
     }
 
     // and only now, all of it
@@ -20011,8 +20020,7 @@ export class HtmlViewNode extends Node {
     }
     for (const box of inked) {
       if (unseen.has(box) && drawsNothing(box)) continue;
-      const ink = this._inkOf(box);
-      if (ink) inks.push(ink);
+      this._inksOf(box, inks);
     }
     // a player or a frame over what moved, faded or came over it, or a
     // box of one that moved: where nothing the restyle repainted meets one
@@ -21394,6 +21402,33 @@ export class HtmlViewNode extends Node {
     const shift = ink && this._fixedShift();
     if (!ink || !shift || !drawnAtViewport(box)) return ink;
     return { ...ink, x: ink.x + shift.x, y: ink.y + shift.y };
+  }
+
+  /**
+   * The boxes fixed to the viewport that `box` holds and that are drawn
+   * somewhere its ink does not take in: none of them where the viewport is
+   * where the document laid them out, or `box` is drawn at it as they are.
+   * A claim of `box` has to claim these too, or a wrapper faded, stacked
+   * otherwise or reshaped left a fixed bar in it as it was.
+   */
+  private _heldFixed(box: Box): readonly Box[] {
+    const fixed = this._tree && FIXED_BOXES.get(this._tree);
+    const shift = fixed && this._fixedShift();
+    if (!shift || (!shift.x && !shift.y) || drawnAtViewport(box)) {
+      return NO_BOXES;
+    }
+    return fixedHeld(fixed).get(box) ?? NO_BOXES;
+  }
+
+  /** `_inkOf` a box and of the boxes fixed to the viewport in it
+   *  (`_heldFixed`), into `inks`. */
+  private _inksOf(box: Box, inks: Rect[]): void {
+    const ink = this._inkOf(box);
+    if (ink) inks.push(ink);
+    for (const held of this._heldFixed(box)) {
+      const at = this._inkOf(held);
+      if (at) inks.push(at);
+    }
   }
 
   /**
@@ -36643,7 +36678,10 @@ function deepestAt(
   // hidden` list with no height of its own, and not one of them could be
   // hovered or pressed.
   let atViewport = false;
-  const aroundFixed = fixedShift ? boxesAroundFixed(tree) : null;
+  // the boxes around one fixed to the viewport, walked into past their
+  // reach once the viewport has scrolled
+  const fixedList = fixedShift ? FIXED_BOXES.get(tree) : undefined;
+  const aroundFixed = fixedList ? fixedHeld(fixedList) : null;
   // how many boxes painted whole in their turn the walk has entered —
   // floats, the ones painted with the positioned boxes, and an atomic or a
   // flex item among the lines — and texts it has asked, which is their
@@ -37325,28 +37363,6 @@ function grownBy(
     height: r.height + t + b,
   };
 }
-
-/** The boxes a tree's boxes fixed to the viewport are in, from their
- *  parents up: what a hit test walks into past their reach once the
- *  viewport has scrolled (`deepestAt`). Kept by the list, which a layout
- *  makes again. */
-function boxesAroundFixed(tree: BoxTree): Set<Box> | null {
-  const fixed = FIXED_BOXES.get(tree);
-  if (!fixed) return null;
-  let around = AROUND_FIXED.get(fixed);
-  if (!around) {
-    around = new Set();
-    for (const box of fixed) {
-      for (let at = box.parent; at && !around.has(at); at = at.parent) {
-        around.add(at);
-      }
-    }
-    AROUND_FIXED.set(fixed, around);
-  }
-  return around;
-}
-
-const AROUND_FIXED = new WeakMap<readonly Box[], Set<Box>>();
 
 /** Paint order between two hits' layers, outermost first: negative where
  *  `a` was painted under `b`. */

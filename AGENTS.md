@@ -15954,6 +15954,17 @@ past its end to the widget. An embedded element in a box fixed to the
 viewport is mounted in the same box (`EmbeddedRect.atViewport`), and the
 fixed boxes the scroll moves the others under do not cut it.
 
+**A box fixed to the viewport is drawn past the ink of the boxes around
+it** once the pane scrolls: it was laid out with the viewport at the
+document's top, and only paint moves it (`atViewport`). So none of them may
+be passed over by its own ink. A paint asks `reaches` of a box and not
+`intersects`, the hit test walks into it, and a claim of it after a restyle
+or a layout of lengths claims what it holds as well (`_heldFixed`), all from
+one list of which boxes hold which (`fixedHeld`). Culled by its ink, a
+wrapper that makes a stacking context — a `relative z-50` around a fixed
+nav — took the nav off the screen at the first scroll. **Anything new that
+culls or claims by a box's ink asks `fixedHeld`.**
+
 **A widget in a sticky box the viewport keeps goes with the box the same
 way** (`HELD_AT_VIEWPORT`, `ControlRect.held`). The pane's scroll holds such
 a box while the text goes, and lays nothing out, so a widget at the box's
