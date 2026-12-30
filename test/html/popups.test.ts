@@ -448,6 +448,26 @@ test('an image a page makes in the window it just opened loads, though no view d
   );
 });
 
+test('a form sent to a window its host has not shown yet is posted there', async () => {
+  const s = await scene(
+    page(`addEventListener('message', (e) => console.log('heard ' + e.data));
+      addEventListener('mousedown', () => {
+        open('/first', 'win');
+        const form = document.body.appendChild(document.createElement('form'));
+        Object.assign(form, { method: 'post', action: '/form', target: 'win' });
+        form.submit();
+      });`),
+    {
+      [`${APP}first`]: page(`opener.postMessage('first', '*');`),
+      [`${APP}form`]: page(`opener.postMessage('form', '*');`),
+    },
+    { late: 100 },
+  );
+  await s.press();
+  assert.equal(await s.until('heard '), 'form');
+  assert.deepEqual(s.requests, [`POST ${APP}form`]);
+});
+
 test('a document sandboxed from scripts sends no window to a javascript: URL, though the window may run scripts', async () => {
   // its popups escape the sandbox, and the URL ran in the popup (WPT's
   // sandbox-disallow-scripts-via-unsandboxed-popup)
