@@ -4950,7 +4950,7 @@ export function faceMatching(
   init: FontFaceInit,
 ): Pick<
   FontFaceRule,
-  'weight' | 'weightUnset' | 'style' | 'oblique' | 'stretch'
+  'weight' | 'weightUnset' | 'style' | 'oblique' | 'stretch' | 'written'
 > | null {
   const weight = faceWeight(init.weight ?? 'normal');
   const stretch = init.stretch === undefined ? null : faceStretch(init.stretch);
@@ -4963,7 +4963,11 @@ export function faceMatching(
     weight,
     ...(init.weight === undefined && { weightUnset: true as const }),
     style: slant === 'normal' ? 'normal' : 'italic',
-    ...(/^oblique\b/.test(slant) && { oblique: true as const }),
+    // and its angles, which it is matched by among the obliques
+    ...(/^oblique\b/.test(slant) && {
+      oblique: true as const,
+      written: { style: slant },
+    }),
     stretch,
   };
 }
@@ -4985,7 +4989,7 @@ export function faceUpdated(
   const unicodeRange =
     init.unicodeRange === undefined ? null : unicodeRanges(init.unicodeRange);
   if (init.unicodeRange !== undefined && !unicodeRange) return null;
-  const { weightUnset: _unset, ...rest } = rule;
+  const { weightUnset: _unset, oblique: _was, written: _said, ...rest } = rule;
   return {
     ...rest,
     family: faceFamily(name) ?? name,

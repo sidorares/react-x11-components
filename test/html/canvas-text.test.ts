@@ -365,6 +365,62 @@ test("the context's fontStretch chooses a face as a font-stretch does", async ()
   assert.strictEqual(e, b, 'and a family that reads like one is a family');
 });
 
+for (const where of ['a page', 'a worker']) {
+  test(`${where}'s canvas is set in the face it asks for, however the faces of the family came`, async () => {
+    // a second face of a family has its faces registered under other names,
+    // which left the one that was in out, and the first string drawn after it
+    // was set in the fallback (WPT's canvas.2d.fontStretch.*)
+    const { readFileSync } = await import('node:fs');
+    const file = (path: string) => readFileSync(path).toString('base64');
+    const script =
+      'var bytes = function (b) { return Uint8Array.from(atob(b), function (c) { return c.charCodeAt(0); }).buffer; };' +
+      `var one = bytes("${file(FONTS!.monospace)}"), two = bytes("${file(FONTS!['sans-serif'])}");` +
+      // what each asks, the face that is for it and the one that is not
+      'var cases = [' +
+      '  ["", "condensed", { stretch: "condensed" }, {}],' +
+      '  ["italic", "", { style: "italic" }, {}],' +
+      '  ["oblique 30deg", "", { style: "oblique 20deg 40deg" }, { style: "oblique 5deg" }],' +
+      '  ["700", "", { weight: "600 800" }, { weight: "400" }],' +
+      '  ["700", "", { weight: "700" }, { weight: "400" }]];' +
+      'var made = [], add = function (family, data, init) {' +
+      '  var f = new FontFace(family, data, init); made.push(f.load());' +
+      '  (self.document ? document.fonts : self.fonts).add(f); };' +
+      'add("Alone", one, {}); add("Other", two, {});' +
+      'cases.forEach(function (c, i) {' +
+      '  add("A" + i, one, c[2]); add("A" + i, two, c[3]);' +
+      '  add("B" + i, two, c[3]); add("B" + i, one, c[2]); });' +
+      'var width = function (font, stretch) {' +
+      '  var x = new OffscreenCanvas(300, 100).getContext("2d");' +
+      '  x.font = font; if (stretch) x.fontStretch = stretch;' +
+      '  return x.measureText("iiii").width.toFixed(2); };' +
+      'Promise.all(made).then(function () {' +
+      '  return (self.document ? document.fonts : self.fonts).ready;' +
+      '}).then(function () {' +
+      '  var out = [width("30px Alone"), width("30px Other")];' +
+      '  cases.forEach(function (c, i) {' +
+      '    out.push(width(c[0] + " 30px A" + i, c[1]), width(c[0] + " 30px B" + i, c[1])); });' +
+      '  tell(out.join());' +
+      '}).catch(function (e) { tell("failed " + e); });';
+    const p = await scriptedPage(
+      where === 'a page'
+        ? `<script>var tell = function (m) { console.log("out " + m); };${script}</script>`
+        : '<script>var w = new Worker(URL.createObjectURL(new Blob([' +
+            JSON.stringify(`var tell = postMessage;${script}`) +
+            '])));' +
+            'w.onmessage = function (e) { console.log("out " + e.data); };</script>',
+      20000,
+    );
+    const [alone, other, ...widths] = (await p.until('out')).split(',');
+    assert.notStrictEqual(alone, other, 'the two are told apart');
+    assert.deepEqual(
+      widths,
+      widths.map(() => alone),
+      `width, italic, oblique, a range of weights and bold; ${other} is the other face`,
+    );
+    assert.strictEqual(widths.length, 10);
+  });
+}
+
 test('a string of two directions is drawn as its runs are, each by itself from the left', async () => {
   // WPT's fillText-bidi-ltr and fillText-bidi-rtl: in one raster the runs
   // after the first were set at a fraction of its pixel, a shade apart
