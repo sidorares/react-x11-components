@@ -55,7 +55,7 @@ import type {
 import type { Style } from 'react-x11/style';
 
 import { hx } from './hx.js';
-import { cutMount, keptMount } from './widgets.js';
+import { cutWindows, keptMount } from './widgets.js';
 import type { Element } from './dom.js';
 import type { EmbeddedRect, MediaEventKind, MediaRect } from './media.js';
 import { MediaControls } from './media-controls.js';
@@ -332,7 +332,7 @@ function renderVideo(
   // and the document's background showed in the row it left
   const { x: left, y: top, width, height } = rect;
   // where boxes fixed or held can cut it, the mount cuts itself
-  // (`cutMount`), and goes where the document laid it out
+  // (`cutWindows`), and goes where the document laid it out
   const cuts = rect.cuts;
   const port = cuts?.port ?? rect.clip ?? { x: left, y: top, width, height };
   const opacity = (cuts ? cuts.hidden : rect.hidden) ? 0 : rect.opacity;
@@ -378,10 +378,11 @@ function renderVideo(
         onMouseLeave: () => view.current?.playback.rest(el),
       }),
     },
-    cutMount(
-      rect,
-      port.width,
-      port.height,
+    cutWindows(
+      rect.element,
+      !!cuts,
+      0,
+      { width: port.width, height: port.height },
       // the player and its bar, which a header that cuts one cuts the other
       React.createElement(
         React.Fragment,
@@ -514,10 +515,11 @@ function renderAudioBar(
         pointerEvents: rect.passedOver ? 'none' : 'box-none',
       },
     },
-    cutMount(
-      rect,
-      port.width,
-      port.height,
+    cutWindows(
+      rect.element,
+      !!cuts,
+      0,
+      { width: port.width, height: port.height },
       renderBar(rect, view, {
         video: false,
         left: rect.x - port.x,

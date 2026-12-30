@@ -16103,7 +16103,7 @@ the pane shows** (`cutByFixed`'s `viewport`): a frame scrolled half away
 above its pane has the header across its middle, and hiding it for that hid
 the half that shows, under a fixed header as much as a held one.
 
-**And a mount cuts itself in the pass a scroll runs** (`cutMount`,
+**And a mount cuts itself in the pass a scroll runs** (`cutWindows`,
 `CUT_AT_VIEWPORT`, `cutShiftOf`). The rect's `clip` is told to React after
 the paint, so the frame a scroll drew had the mount at its new place with the
 last step's cut, over a fixed header — developer.chrome.com's, on every step
@@ -16115,9 +16115,22 @@ where the document laid it out** (`EmbeddedRect.cuts`), not at the cut
 rect, or a scroll back up shows a strip the last cut took. **The boxes are
 always there**, or a mount that comes to be cut is a new node, and a new
 document in an `<iframe>`. And **what is painted over a player again
-(`coversOf`) is still a render late**: it is a canvas placed from React, for
-a box that leaves no rectangle. A widget cut by what the document paints over
-it is too, and is not moved by these yet.
+(`coversOf`) is still a render late**: it is a canvas placed from React.
+
+**A control's widget cuts itself the same way** (`ControlRect.cuts`,
+`ControlCut`). The rect's `cuts.clip` is what stays cut wherever the pane is,
+`uncovered` asked of all but the boxes the pane's scroll moves over the
+control, and those are asked again as core places the windows
+(`coveredAsScrolled`). Three things are load-bearing. **The windows stand a
+ring's reach past the widget's box** (`RING_REACH`), and take a ring with them
+only where they cut. **In a long form, only a control a scroll can reach
+before the next report cuts itself** (`_reachOfScroll`, past
+`CUT_ALL_CONTROLS`: what the pane shows and as much again on each side): core
+places every registered box at every pass, and four a control made a step over
+300 of them 10 ms longer. A short one cuts them all, so that no scroll tells
+its widgets anything, and neither does the first one. And **what was found is
+kept by where the pane is** (`ControlCut.asked`), not by the fixed boxes'
+shift, which a page with only sticky ones has none of.
 
 **What a mask makes transparent is no ink** (`maskShows`, in `walkInk` and
 `drawnInk`). A masked box shows itself and what it holds only in its

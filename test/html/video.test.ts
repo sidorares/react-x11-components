@@ -133,7 +133,7 @@ type Mounted = DrawnNode & {
 
 /** The box a video is mounted in, which its port is. */
 /** The box a player shows through: the player is in the frame box, which
- *  is in the four boxes that cut it as a pane scrolls (`cutMount`), which
+ *  is in the four boxes that cut it as a pane scrolls (`cutWindows`), which
  *  are in the port. */
 const portOf = (video: DrawnNode): Mounted => {
   let at = video as Mounted;

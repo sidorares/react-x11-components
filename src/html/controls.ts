@@ -297,6 +297,14 @@ export interface ControlRect {
    */
   clip?: { x: number; y: number; width: number; height: number };
   /**
+   * Set where boxes fixed to the viewport, or sticky ones it holds, can
+   * pass over the control: what the document cuts it to whatever the pane
+   * has scrolled to. The widget goes by that, and cuts itself by those
+   * boxes in the pass a scroll runs (`CUT_AT_VIEWPORT`), where `clip`,
+   * which says both, is told a frame later.
+   */
+  cuts?: { clip?: Rect };
+  /**
    * A text field's: the colour its `placeholder` is drawn in, its
    * `::placeholder`'s colour faded by its opacity (`placeholderInk`). Set
    * where the field has a placeholder to draw.
@@ -473,6 +481,10 @@ export function controlRectsOf(
   /** What a field's line is measured in (`BareField.lineHeight`). */
   fonts: FontsLike | null = null,
   partOf?: PartStyles,
+  /** Where a pane scrolls the document with boxes fixed or held over it
+   *  (`ControlRect.cuts`), what a scroll can bring under one before the
+   *  next report: null where nothing does. */
+  moving: Rect | null = null,
 ): ControlRect[] {
   const out: ControlRect[] = [];
   framed.any = tree.vertical;
@@ -586,13 +598,29 @@ export function controlRectsOf(
     // and by what the document paints after it over it, which a widget
     // over the document would be drawn over
     const shows = rect.clip ? between(rect.clip, shown) : shown;
+    // and, where the pane's scroll moves boxes over it, what stays cut
+    // wherever that has come to
+    let cut: Omit<ControlCut, 'port' | 'by'> | null = null;
     if (!rect.atViewport) {
-      const kept = near && !meets(near, shows) && covered?.get(box.el);
-      const left =
-        kept && sameRect(kept.shows, shows)
-          ? kept.left
-          : uncovered(box, shows, scale, fixedShift);
-      covered?.set(box.el, { shows, left });
+      // core places each widget that cuts itself at every pass, so only
+      // those a scroll can reach before they are asked again
+      const soon = !!moving && meets(moving, shows);
+      const found = near && !meets(near, shows) && covered?.get(box.el);
+      const kept = found && sameRect(found.shows, shows) ? found : null;
+      const left = kept ? kept.left : uncovered(box, shows, scale, fixedShift);
+      // nothing over it at all is nothing over it wherever the pane is
+      let still = kept ? kept.still : undefined;
+      if (soon && still === undefined) {
+        still =
+          left &&
+          uncovered(box, shows, scale, fixedShift, { tree, moved: false });
+      }
+      covered?.set(box.el, { shows, left, still });
+      if (soon) {
+        const clip = still ?? rect.clip;
+        rect.cuts = clip ? { clip } : {};
+        cut = { box, shows: still ?? shows, scale };
+      }
       if (left) rect.clip = left;
     }
     // a range and a file input are always in their content box, the
@@ -725,11 +753,24 @@ export function controlRectsOf(
       const at = anchor.el && !anchor.pseudo ? anchor : box;
       rect.follow = { element: at.el!, x: at.x, y: at.y };
     }
+    let told = rect;
     if (held) {
-      const atRest = heldAtRest(rect, held);
-      if (atRest.bare) atRest.bare = shiftedBack(atRest.bare, held);
-      out.push(atRest);
-    } else out.push(rect);
+      told = heldAtRest(rect, held);
+      if (told.bare) told.bare = shiftedBack(told.bare, held);
+      if (told.cuts?.clip) {
+        told.cuts = { clip: shiftedBack(told.cuts.clip, held) };
+      }
+    }
+    if (cut) {
+      // where the widget is put, with the pane where it is now
+      const at = rect.bare ?? rect;
+      const clip = rect.cuts!.clip;
+      const port = clip
+        ? between(clip, grown(at, RING_REACH * scale))
+        : { x: at.x, y: at.y, width: at.width, height: at.height };
+      CONTROL_CUTS.set(told, { ...cut, port, by: held });
+    }
+    out.push(told);
   }
   return out;
 }
@@ -917,6 +958,10 @@ function uncovered(
   shows: Rect,
   scale: number,
   shift: { x: number; y: number } | null,
+  /** Asked of only the boxes the pane's scroll moves over the control
+   *  (`moved`), or of all but those: fixed to the viewport, or in a
+   *  sticky box it holds. Of all of them where left out. */
+  only: { tree: BoxTree; moved: boolean } | null = null,
 ): Rect | null {
   const reach = {
     x: shows.x + OVERLAP,
@@ -932,12 +977,19 @@ function uncovered(
     y: reach.y - shift.y,
   };
   const filled: Rect[] = [];
-  for (const fill of inlineFillsAfter(box)) {
+  for (const fill of only?.moved ? [] : inlineFillsAfter(box)) {
     const r = between(reach, framed.any ? onPage(box, fill) : fill);
     if (r.width > 0 && r.height > 0) filled.push(r);
   }
   for (const layer of layersOver(box, reach, fixedReach) ?? []) {
     if (seenThrough(layer)) continue;
+    if (
+      only &&
+      only.moved !==
+        (drawnAtViewport(layer) || heldShift(only.tree, layer) !== null)
+    ) {
+      continue;
+    }
     const fixed = !!fixedReach && fixedToViewport(layer);
     const around = clipAround(layer, scale);
     const within = fixed ? fixedReach : reach;
@@ -996,6 +1048,55 @@ function uncovered(
 export interface CoverAnswer {
   shows: Rect;
   left: Rect | null;
+  /** The same of the boxes no scroll of the pane moves over it, where it
+   *  was asked. */
+  still?: Rect | null;
+}
+
+/** What a widget's cut windows are placed by (`ControlRect.cuts`), in
+ *  device pixels, with the pane where the report found it. */
+export interface ControlCut {
+  box: Box;
+  /** What of the control shows before the scroll moves anything over it. */
+  shows: Rect;
+  /** Where the widget's clip box is: `shows`, with the room for its ring. */
+  port: Rect;
+  /** How far a sticky box held the control then. */
+  by: { x: number; y: number } | null;
+  scale: number;
+  /** What was last found over it, and with the pane where: asked once a
+   *  scroll step, for the boxes that cut one widget. */
+  asked?: { at: string; left: Rect | null };
+}
+
+/** By the rect each was reported with. */
+export const CONTROL_CUTS = new WeakMap<ControlRect, ControlCut>();
+
+/**
+ * What of `shows` the boxes the pane's scroll moves over a control leave,
+ * with the pane where it is now, `shift` from the document's top; null
+ * where none is over it.
+ */
+export function coveredAsScrolled(
+  tree: BoxTree,
+  cut: ControlCut,
+  shows: Rect,
+  shift: { x: number; y: number } | null,
+): Rect | null {
+  return uncovered(cut.box, shows, cut.scale, shift, { tree, moved: true });
+}
+
+/** How far past its box a control's widget draws its focus ring, in CSS
+ *  pixels. */
+export const RING_REACH = 8;
+
+function grown(rect: Rect, by: number): Rect {
+  return {
+    x: rect.x - by,
+    y: rect.y - by,
+    width: rect.width + 2 * by,
+    height: rect.height + 2 * by,
+  };
 }
 
 function sameRect(a: Rect, b: Rect): boolean {

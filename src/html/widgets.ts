@@ -84,6 +84,7 @@ import type { RootLook } from './css/style.js';
 import {
   AT_VIEWPORT,
   CUT_AT_VIEWPORT,
+  RING_REACH,
   FOLLOWS_CONTROL,
   HELD_AT_VIEWPORT,
   SIZES_CONTROL,
@@ -2258,9 +2259,12 @@ function renderControl(
   // What the widget shows through: its own rectangle, or where the
   // document cuts the element, what the cut leaves of it — out to where a
   // focus ring reaches, which a clip around the element cuts as it cuts
-  // the element, and one that leaves the box whole does not.
-  const port = rect.clip
-    ? between(rect.clip, {
+  // the element, and one that leaves the box whole does not. Where a
+  // scroll moves boxes over it, the document's cut alone: the widget cuts
+  // itself by those (`cutWindows`).
+  const clip = rect.cuts ? rect.cuts.clip : rect.clip;
+  const port = clip
+    ? between(clip, {
         x: left - RING_REACH,
         y: top - RING_REACH,
         width: width + 2 * RING_REACH,
@@ -2270,13 +2274,20 @@ function renderControl(
   // Whether the widget shows through all of its box, which is then laid
   // out at the size the control's box has in the document's layout, in the
   // pass that laid it out (`SIZES_CONTROL`). A cut one is the rect's size.
-  const sized = !rect.clip && (!!rect.follow || !!rect.held);
+  const sized = !clip && (!!rect.follow || !!rect.held);
+  // the windows that cut it reach past its box as far as its ring does,
+  // and take a ring with them only where they cut
+  const reach = rect.cuts ? RING_REACH : 0;
   const frame: Style = {
     position: 'absolute',
-    left: left - port.x,
-    top: top - port.y,
-    width: sized ? '100%' : width,
-    height: sized ? '100%' : height,
+    ...(sized
+      ? { left: reach, top: reach, right: reach, bottom: reach }
+      : {
+          left: left - port.x + reach,
+          top: top - port.y + reach,
+          width,
+          height,
+        }),
     // The face and the size the box was measured in, the element's: the
     // palette's from the UA sheet, or the page's where it set its own. A
     // field inherits them, and so does a `<Button>`'s or a `<Select>`'s
@@ -2748,33 +2759,39 @@ function renderControl(
           position: controlPosition(rect),
           // cut to it, and nothing itself: a press beside the widget is the
           // document's
-          ...(rect.clip && { overflow: 'hidden', pointerEvents: 'box-none' }),
+          ...(clip && { overflow: 'hidden', pointerEvents: 'box-none' }),
           ...(rect.passedOver && { pointerEvents: 'none' }),
         },
       },
-      hx(
-        'box',
-        {
-          ref: ctx.widgets.refOf(el),
-          style: frame,
-          selectable: false,
-          // a control the page keeps from assistive technology is kept from
-          // it here: core leaves the node, and the widget in it, out of the
-          // accessibility tree
-          ...(ariaHidden(el) && { 'aria-hidden': true }),
-        },
-        browser || rect.accent
-          ? h(
-              ThemeProvider,
-              {
-                value: accented(browser && BROWSER_CONTROLS[browser], rect),
-                ...(browser && { colorScheme: browser }),
-                style: FILL,
-              },
-              widget,
-            )
-          : widget,
-        rect.corner && cornerMark(rect.corner),
+      cutWindows(
+        el,
+        !!rect.cuts,
+        reach,
+        { flexGrow: 1 },
+        hx(
+          'box',
+          {
+            ref: ctx.widgets.refOf(el),
+            style: frame,
+            selectable: false,
+            // a control the page keeps from assistive technology is kept from
+            // it here: core leaves the node, and the widget in it, out of the
+            // accessibility tree
+            ...(ariaHidden(el) && { 'aria-hidden': true }),
+          },
+          browser || rect.accent
+            ? h(
+                ThemeProvider,
+                {
+                  value: accented(browser && BROWSER_CONTROLS[browser], rect),
+                  ...(browser && { colorScheme: browser }),
+                  style: FILL,
+                },
+                widget,
+              )
+            : widget,
+          rect.corner && cornerMark(rect.corner),
+        ),
       ),
     ),
   );
@@ -2984,17 +3001,20 @@ export function keptMount(
 }
 
 /**
- * A frame's or a player's mount cut in the pass a scroll runs by the boxes
- * fixed to the viewport and the sticky ones it holds (`CUT_AT_VIEWPORT`):
- * a window whose top left moves to what they leave showing, and one whose
- * bottom right does, each with a box inside moving what it holds back. The
- * boxes are always there, as `keptMount`'s are, so a mount that comes to
- * be cut is no new node; where nothing cuts it they are in the flow.
+ * What is mounted for an element — a frame, a player, a control's widget —
+ * cut in the pass a scroll runs by the boxes fixed to the viewport and the
+ * sticky ones it holds (`CUT_AT_VIEWPORT`): a window whose top left moves
+ * to what they leave showing, and one whose bottom right does, each with a
+ * box inside moving what it holds back. The boxes are always there, as
+ * `keptMount`'s are, so a mount that comes to be cut is no new node; where
+ * nothing can cut it they are in the flow and clip nothing. `reach` is how
+ * far past `size` the windows stand, for a focus ring.
  */
-export function cutMount(
-  rect: { element: Element; cuts?: object },
-  width: number,
-  height: number,
+export function cutWindows(
+  element: Element,
+  cuts: boolean,
+  reach: number,
+  size: Style,
   node: ReactNode,
 ): ReactElement {
   let out = node;
@@ -3005,12 +3025,10 @@ export function cutMount(
       {
         selectable: false,
         style: {
-          position: rect.cuts
-            ? cutPosition(rect.element, far, back)
-            : 'relative',
-          width,
-          height,
-          ...(!back && { overflow: 'hidden' as const }),
+          position: cuts ? cutPosition(element, far, back) : 'relative',
+          ...size,
+          ...(!far && !back && reach && { margin: -reach }),
+          ...(cuts && !back && { overflow: 'hidden' as const }),
           pointerEvents: 'box-none',
         },
       },
@@ -3205,7 +3223,6 @@ function ariaHidden(el: Element): boolean {
 const RADIO_WELL = 16;
 
 /** How far past its box a widget's focus ring is drawn, and then some. */
-const RING_REACH = 8;
 /** Where a text field nothing has selected in has its caret. */
 const AT_START: FieldSelection = { start: 0, end: 0, direction: 'none' };
 /** The text fields something selected in, focused, or gave a new value:

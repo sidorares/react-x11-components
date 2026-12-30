@@ -105,7 +105,7 @@ function byId(node: Element, id: string): Element {
 
 /** The box a mount shows through: the host's node is in the box that
  *  carries its scale, which is in the frame, which is in the four boxes
- *  that cut it as a pane scrolls (`cutMount`), which are in the port. */
+ *  that cut it as a pane scrolls (`cutWindows`), which are in the port. */
 const portOf = (node: DrawnNode): DrawnNode => {
   let at = node;
   for (let i = 0; i < 7; i += 1) {
@@ -3274,7 +3274,7 @@ scripted(
 test('a frame under a fixed header is cut in the frame that scrolls it there, and still pressed, at 1x and 2x', async () => {
   // developer.chrome.com's header over an article's video frame: the cut was
   // told to React after the paint, and the frame that scrolled drew the
-  // mount over the header. Core cuts it in its own pass (`cutMount`)
+  // mount over the header. Core cuts it in its own pass (`cutWindows`)
   const source =
     '<style>body{margin:0}iframe{border:0;display:block}' +
     'header{position:fixed;top:0;left:0;right:0;height:40px;background:#00f}' +
