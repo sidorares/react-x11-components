@@ -31014,6 +31014,15 @@ export function installDom(
   ): void => {
     const ask = askOf(el);
     if (ask.src && ask.src !== src) return;
+    // the player went: the clock goes on by itself from where it was
+    if (kind === 'gone') {
+      if (ask.player && ask.since !== null) {
+        ask.time = mediaTime(ask);
+        ask.since = now();
+      }
+      ask.player = false;
+      return;
+    }
     ask.player = true;
     if (kind === 'metadata') {
       const duration = Number(value);
@@ -31033,8 +31042,17 @@ export function installDom(
       if (ask.seeking || ask.ended) return;
       const time = Number(value);
       if (!Number.isFinite(time)) return;
+      // a looping player back at its start has sought there
+      const looped =
+        el.hasAttribute('loop') &&
+        time < ask.time &&
+        ask.duration - ask.time < 1;
       ask.time = time;
       if (ask.since !== null) ask.since = now();
+      if (looped) {
+        mediaTask(() => fireMedia(el, 'seeking'), el);
+        mediaTask(() => fireMedia(el, 'seeked'), el);
+      }
     } else if (kind === 'ended') {
       if (!ask.ended && !el.hasAttribute('loop')) mediaEnd(el);
     } else if (kind === 'error') {
@@ -81510,6 +81528,42 @@ export function installDom(
     const [id, load, kind, a, b, c, d] = input();
     const el = wrap(id);
     if (el) mediaHeard(el, Number(load), String(kind), a, b, c, d);
+    return true;
+  });
+
+  // what a press in a media element's bar does, by the element's own
+  // methods as they are before a page can replace them
+  const MEDIA = Object.getOwnPropertyDescriptors(HTMLMediaElement.prototype);
+  const REQUEST_FULLSCREEN = (Element.prototype as Any).requestFullscreen;
+  const EXIT_FULLSCREEN = (Document.prototype as Any).exitFullscreen;
+  const REQUEST_PICTURE = (HTMLVideoElement.prototype as Any)
+    .requestPictureInPicture;
+  /**
+   * The user's press in a bar: a gesture, and done as the element's own
+   * method does it, so that the page hears `play`, `pause`, `seeked` and
+   * `volumechange` of it. What it is refused is nobody's to hear.
+   */
+  const mediaControlled = (el: Any, action: Any): void => {
+    activatedWindows([0]);
+    const quietly = (done: Any): void => void done?.catch(() => {});
+    if (action.paused === false) quietly(MEDIA.play.value!.call(el));
+    else if (action.paused === true) MEDIA.pause.value!.call(el);
+    else if ('currentTime' in action) {
+      MEDIA.currentTime.set!.call(el, action.currentTime);
+    } else if ('volume' in action) MEDIA.volume.set!.call(el, action.volume);
+    else if ('muted' in action) MEDIA.muted.set!.call(el, action.muted);
+    else if (action.fullscreen === true) quietly(REQUEST_FULLSCREEN.call(el));
+    else if (action.fullscreen === false) {
+      quietly(EXIT_FULLSCREEN.call(el.ownerDocument));
+    } else if (action.pictureInPicture) {
+      quietly(REQUEST_PICTURE.call(el));
+    }
+  };
+  // a press in the bar of one of its media elements (`media-controls.ts`)
+  entry('__mediaControl', () => {
+    const [id, action] = input();
+    const el = wrap(id);
+    if (el) mediaControlled(el, action);
     return true;
   });
 

@@ -9099,13 +9099,24 @@ function fitsIn(parent: ParentNode, node: ChildNode): boolean {
  *  (`HtmlViewNode.setMediaState`). */
 export const PLAYING_AUDIO = new WeakSet<Element>();
 
-/** Whether an element is a media element that shows its controls, which a
- *  press plays and pauses. */
+/** The documents drawn where no script runs, whose media elements show
+ *  their controls whether or not they ask for them (HTML 4.8.11.13). */
+const UNSCRIPTED = new WeakSet<ParentNode>();
+
+export function noteScripting(document: ParentNode, scripting: boolean): void {
+  if (scripting) UNSCRIPTED.delete(document);
+  else UNSCRIPTED.add(document);
+}
+
+/** Whether an element is a media element that shows its controls: it has
+ *  `controls`, or its document runs no script. */
 export function showsMediaControls(
   el: Element,
   tag: string = tagOf(el),
 ): boolean {
-  return (
-    (tag === 'audio' || tag === 'video') && attr(el, 'controls') !== undefined
-  );
+  if (tag !== 'audio' && tag !== 'video') return false;
+  if (attr(el, 'controls') !== undefined) return true;
+  let top: AnyNode = outermostHost(el);
+  while (top.parent) top = top.parent;
+  return UNSCRIPTED.has(top as ParentNode);
 }

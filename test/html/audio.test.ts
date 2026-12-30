@@ -68,8 +68,15 @@ async function mount(
   source: string,
   {
     scripts = false,
+    scripting = true,
     answer = (url: string): string | null => url,
-  }: { scripts?: boolean; answer?: (url: string) => string | null } = {},
+  }: {
+    scripts?: boolean;
+    /** Whether the host runs the document's scripts, without which every
+     *  `<audio>` shows its controls. */
+    scripting?: boolean;
+    answer?: (url: string) => string | null;
+  } = {},
 ) {
   const app = createMockApp();
   const players = fakeMediaPlayers(app);
@@ -120,6 +127,7 @@ async function mount(
         return src === null ? null : { kind: 'audio', src };
       },
       ...run,
+      scripting: scripts || scripting,
       // as `useScriptedHtml` hands it to `<Html>`, an internal prop
       ...({ _onMediaEvent: run.mediaEvent } as object),
     });

@@ -26,9 +26,10 @@
 // the video is in one (`MediaRect.held`, `keptMount` in `widgets.ts`).
 //
 // A press goes through to the document — a drag across a video selects the
-// text around it — unless the page asked for `controls`. There is no bar of
-// them: a press plays and pauses, as a browser's video does, and the rest is
-// an application's to draw, around the document. A video that takes the
+// text around it — unless it shows controls (`MediaRect.controls`): a press
+// plays and pauses then, as a browser's video does, and its bar
+// (`media-controls.ts`) is mounted in the port after it. An `<audio>`'s bar
+// is mounted here too, with no player under it. A video that takes the
 // press shows the arrow over it, as a browser's does: the boxes it is in say
 // nothing, and the document's root, a selectable surface, would have it
 // show the I-beam.
@@ -56,7 +57,9 @@ import type { Style } from 'react-x11/style';
 import { hx } from './hx.js';
 import { coverPosition, cutWindows, keptMount } from './widgets.js';
 import type { Element } from './dom.js';
-import type { EmbeddedRect, MediaRect } from './media.js';
+import type { EmbeddedRect, MediaEventKind, MediaRect } from './media.js';
+import { MediaControls } from './media-controls.js';
+import type { MediaAction } from './media-controls.js';
 import type { MediaVideoFrame, ShownSource } from './media-devices.js';
 import type {
   HtmlPictureInPicturePicture,
@@ -112,17 +115,37 @@ export function useVideos(view: {
   // the time a player was at as its picture moved to a window or back,
   // which the player mounted in its place is sought to
   const handoff = React.useRef(new WeakMap<Element, number>()).current;
-  const playerOf = (el: Element) => (node: VideoNode | null) => {
-    if (!node) {
-      players.delete(el);
-      return;
+  // one ref an element, so that it hears a player go only when one does
+  const refs = React.useRef(
+    new WeakMap<Element, (node: VideoNode | null) => void>(),
+  ).current;
+  const urls = React.useRef(new WeakMap<Element, string>()).current;
+  const playerOf = (el: Element) => {
+    let ref = refs.get(el);
+    if (!ref) {
+      ref = (node: VideoNode | null) => {
+        if (!node) {
+          players.delete(el);
+          const url = urls.get(el);
+          // told once the commit is over, since it runs the page's code,
+          // and not where another player took its place in it
+          if (url !== undefined) {
+            void Promise.resolve().then(() => {
+              if (!players.has(el)) view.current?.playerGone(el, url);
+            });
+          }
+          return;
+        }
+        players.set(el, node);
+        const at = handoff.get(el);
+        if (at !== undefined) {
+          handoff.delete(el);
+          node.seek(at);
+        }
+      };
+      refs.set(el, ref);
     }
-    players.set(el, node);
-    const at = handoff.get(el);
-    if (at !== undefined) {
-      handoff.delete(el);
-      node.seek(at);
-    }
+    return ref;
   };
   const pictures = React.useRef(new Map<Element, Picture>()).current;
   const [, setMoved] = React.useState(0);
@@ -176,6 +199,17 @@ export function useVideos(view: {
     render: () =>
       rects.flatMap((rect) => {
         const id = `${idOf(rect.element)}`;
+        if (rect.audio) {
+          return keptMount(
+            rect,
+            `audio-bar:${id}`,
+            renderAudioBar(rect, id, view),
+            renderCovers(rect, id, view),
+          );
+        }
+        // a `MediaSource`'s stream has its own way of going (`showClip`)
+        if (rect.reports || !('src' in rect.source)) urls.delete(rect.element);
+        else urls.set(rect.element, rect.url);
         // a video shown in a window of its own is shown there alone, and
         // the document says where it went, as a browser's does
         if (pictures.has(rect.element)) {
@@ -357,6 +391,12 @@ function renderVideo(
   ref: (node: VideoNode | null) => void,
 ): ReactNode {
   const el = rect.element;
+  // a stream's clock and a sink's frames are not a player's to say: the
+  // page hears a `src`'s player alone, and the bar shows any
+  const tell = (kind: MediaEventKind, value = '') =>
+    'src' in rect.source
+      ? view.current?.videoEvent(el, rect.url, kind, value, !!rect.reports)
+      : view.current?.playerShows(el, kind, value);
   // on the device pixels the document drew the box on already: rounded
   // again in logical ones, a rect at 2x moved a device pixel off the box,
   // and the document's background showed in the row it left
@@ -378,6 +418,11 @@ function renderVideo(
     height,
     objectFit: rect.fit,
     ...(rect.controls && { cursor: 'default' }),
+    // the bars beside a fullscreen picture are the player's to fill: left to
+    // what is under it, a repaint of part of one showed the window's ground
+    ...(view.current?.playback.get(el).fullscreen && {
+      backgroundColor: '#000',
+    }),
   };
   return hx(
     'box',
@@ -397,75 +442,161 @@ function renderVideo(
         ...(opacity !== undefined && { opacity }),
         pointerEvents: rect.controls && !rect.passedOver ? 'box-none' : 'none',
       },
+      ...(rect.controls && {
+        // the bar shows while the pointer is over the video, or its bar
+        onMouseMove: () => view.current?.playback.poke(el),
+        onMouseLeave: () => view.current?.playback.rest(el),
+      }),
     },
     cutWindows(
       rect.element,
       !!cuts,
       0,
       { width: port.width, height: port.height },
-      hx(
-        'box',
-        {
-          selectable: false,
-          style: {
-            position: 'absolute',
-            left: left - port.x,
-            top: top - port.y,
-            width,
-            height,
-            ...(rect.radius && {
-              borderRadius: rect.radius,
-              overflow: 'hidden',
-            }),
-          },
-        },
-        playerOf(stream, {
-          ...source,
-          ref,
-          autoPlay: rect.autoPlay,
-          loop: rect.loop,
-          muted: rect.muted,
-          // controlled once something said, and left to `autoPlay` until
-          ...(rect.paused !== undefined && { paused: rect.paused }),
-          ...(rect.volume !== undefined && { volume: rect.volume }),
-          ...(rect.playbackRate !== undefined && {
-            playbackRate: rect.playbackRate,
-          }),
-          style,
-          ...(rect.label && { 'aria-label': rect.label }),
-          onLoadedMetadata: (ev) =>
-            view.current?.mediaLoaded(el, ev.width, ev.height),
-          // a `MediaSource`'s stream: what its player says is the page's
-          // clock, and a failure is the host's to start again
-          ...(rect.reports
-            ? {
-                onTimeUpdate: ({ currentTime }: { currentTime: number }) =>
-                  view.current?.videoEvent(
-                    el,
-                    rect.url,
-                    'time',
-                    `${currentTime}`,
-                  ),
-                onEnded: () => view.current?.videoEvent(el, rect.url, 'ended'),
-                onError: (err: Error | null) =>
-                  view.current?.videoEvent(el, rect.url, 'error', err?.message),
-              }
-            : { onError: () => view.current?.mediaFailed(el, rect.url) }),
-          ...(rect.controls && {
-            onClick: (ev: { currentTarget: VideoNode | null }) => {
-              const node = ev.currentTarget;
-              if (!node) return;
-              // at once, which plays an ended video from its start, and kept
-              // as what the player was last told: a script's `pause()` after
-              // a press that played it changes the prop again
-              const paused = !node.paused;
-              if (paused) node.pause();
-              else node.play();
-              view.current?.setMediaState(el, { paused });
+      // the player and its bar, which a header that cuts one cuts the other
+      React.createElement(
+        React.Fragment,
+        null,
+        hx(
+          'box',
+          {
+            key: 'frame',
+            selectable: false,
+            style: {
+              position: 'absolute',
+              left: left - port.x,
+              top: top - port.y,
+              width,
+              height,
+              ...(rect.radius && {
+                borderRadius: rect.radius,
+                overflow: 'hidden',
+              }),
             },
+          },
+          playerOf(stream, {
+            ...source,
+            ref,
+            autoPlay: rect.autoPlay,
+            loop: rect.loop,
+            muted: rect.muted,
+            // controlled once something said, and left to `autoPlay` until
+            ...(rect.paused !== undefined && { paused: rect.paused }),
+            ...(rect.volume !== undefined && { volume: rect.volume }),
+            ...(rect.playbackRate !== undefined && {
+              playbackRate: rect.playbackRate,
+            }),
+            style,
+            ...(rect.label && { 'aria-label': rect.label }),
+            onLoadedMetadata: (ev) => {
+              view.current?.mediaLoaded(el, ev.width, ev.height);
+              tell('metadata', `${ev.duration}`);
+            },
+            onTimeUpdate: ({ currentTime }: { currentTime: number }) =>
+              tell('time', `${currentTime}`),
+            onEnded: () => tell('ended'),
+            // a `MediaSource`'s stream: a failure is the host's to start
+            // again
+            onError: (err: Error | null) => {
+              if (rect.reports) tell('error', err?.message);
+              else view.current?.mediaFailed(el, rect.url);
+            },
+            ...(rect.controls && {
+              onClick: (ev: { currentTarget: VideoNode | null }) => {
+                const node = ev.currentTarget;
+                if (!node) return;
+                // at once, which plays an ended video from its start, and
+                // kept as what the player was last told: a script's
+                // `pause()` after a press that played it changes the prop
+                // again
+                const paused = !node.paused;
+                if (paused) node.pause();
+                else node.play();
+                view.current?.controlMedia(el, { paused });
+              },
+            }),
           }),
-        }),
+        ),
+        rect.controls
+          ? renderBar(rect, view, {
+              video: true,
+              left: left - port.x,
+              top: top - port.y,
+              width,
+              height,
+            })
+          : null,
       ),
+    ),
+  );
+}
+
+/** A media element's bar, at `at` in the box it is mounted in. */
+function renderBar(
+  rect: MediaRect,
+  view: { readonly current: HtmlViewNode | null },
+  at: {
+    video: boolean;
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  },
+): ReactNode {
+  const node = view.current;
+  if (!node) return null;
+  const el = rect.element;
+  return React.createElement(MediaControls, {
+    key: 'bar',
+    store: node.playback,
+    element: el,
+    ...at,
+    dark: rect.colorScheme === 'dark',
+    fullscreen: !!rect.fullscreen,
+    pictureInPicture: !!rect.pictureInPicture && node.offersPictureInPicture,
+    act: (action: MediaAction) => view.current?.controlMedia(el, action),
+  });
+}
+
+/** An `<audio>`'s bar, over the box the document drew for it: its player is
+ *  `sounds.ts`'s. */
+function renderAudioBar(
+  rect: MediaRect,
+  id: string,
+  view: { readonly current: HtmlViewNode | null },
+): ReactNode {
+  const cuts = rect.cuts;
+  if (cuts ? cuts.hidden : rect.hidden) return null;
+  const port = cuts?.port ?? rect.clip ?? rect;
+  return hx(
+    'box',
+    {
+      key: `audio-bar:${id}`,
+      selectable: false,
+      style: {
+        position: 'absolute',
+        left: port.x,
+        top: port.y,
+        width: port.width,
+        height: port.height,
+        ...((rect.clip || cuts) && { overflow: 'hidden' }),
+        ...(rect.clipRadius && { borderRadius: rect.clipRadius }),
+        ...(rect.opacity !== undefined && { opacity: rect.opacity }),
+        pointerEvents: rect.passedOver ? 'none' : 'box-none',
+      },
+    },
+    cutWindows(
+      rect.element,
+      !!cuts,
+      0,
+      { width: port.width, height: port.height },
+      renderBar(rect, view, {
+        video: false,
+        left: rect.x - port.x,
+        top: rect.y - port.y,
+        width: rect.width,
+        height: rect.height,
+      }),
     ),
   );
 }
@@ -529,6 +660,8 @@ function renderPicture(
       hidden: false,
       // a press in the window plays and pauses, as a browser's does
       controls: true,
+      fullscreen: false,
+      pictureInPicture: false,
     },
     `${id}:pip`,
     view,
