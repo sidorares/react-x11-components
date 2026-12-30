@@ -437,8 +437,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^3.19.0` — what a consumer must supply.
-- `devDependencies.react-x11` is `^3.19.0` — what the suite runs against.
+- `peerDependencies.react-x11` is `^3.20.1` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.20.1` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -1061,6 +1061,14 @@ it up. **The floor is a running one and moves often** — every move since
   (react-x11#1158), which needed no change here: in a font with a gap of
   twice its size, the text area of eieio.games/shellvetica, the caret was
   three times too tall. A `<textarea>`'s view still follows the caret's line.
+- `^3.20.1` — picture cursors (react-x11#1159): an element's `cursorAt` may
+  answer an image with its hot spot, and an element holding the pointer under
+  a press is asked for the cursor as the pointer moves. `<Html>` hands a
+  `url()` cursor's image to it, where a page's own cursor showed its keyword.
+  3.20.0 shows one on X11 and Wayland; 3.20.1 (react-x11#1161) admits
+  @windowkit/appkit 0.42.0 and @windowkit/win32 0.0.10, which show one on a
+  Mac and on Windows. Read at run time, so an older core is handed the
+  keyword; the floor moves for what a page's cursor looks like.
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.

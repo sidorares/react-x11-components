@@ -6,7 +6,6 @@ import assert from 'node:assert/strict';
 import test, { afterEach } from 'node:test';
 import { act, cleanup, fireEvent, screen } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
-import { Node } from 'react-x11/node';
 
 import type { HtmlChange } from '../../src/html/index.js';
 import {
@@ -260,11 +259,6 @@ test('the images a cursor names are asked for as the style applies, each value o
   ]);
 });
 
-// Pictures are shown by a core that has `cursorChanged`; an older one is
-// handed the keyword, and these have nothing to ask it.
-const pictured =
-  'cursorChanged' in (Node.prototype as object) ? metric : test.skip;
-
 const dataUrl = (bytes: Uint8Array) =>
   `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`;
 
@@ -332,7 +326,7 @@ function watch(node: DrawnNode) {
 const isPicture = (s: Shown | undefined): s is Record<string, unknown> =>
   typeof s === 'object' && s !== null;
 
-pictured(
+metric(
   "a url() cursor is the image's picture, at its hot spot and density, and the keyword where it cannot be one",
   async () => {
     const red = dataUrl(solidPng(16, 16, [255, 0, 0]));
@@ -384,7 +378,7 @@ pictured(
   },
 );
 
-pictured(
+metric(
   'a picture that arrives under a still pointer is shown as it does',
   async () => {
     let arrive: (value: unknown) => void = () => {};
@@ -408,7 +402,7 @@ pictured(
   },
 );
 
-pictured(
+metric(
   'with a press held on a document a page listens to, the cursor follows what is under the pointer',
   async () => {
     const { node } = await render(
@@ -429,7 +423,7 @@ pictured(
   },
 );
 
-pictured(
+metric(
   'a press that selects text keeps the I-beam as it is dragged off it',
   async () => {
     const { node } = await render(
@@ -448,7 +442,7 @@ pictured(
   },
 );
 
-pictured(
+metric(
   "a page's script changes the cursor under a still pointer, and keeps the capture's",
   async () => {
     const { logs, until } = await scriptedPage(
