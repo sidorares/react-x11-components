@@ -180,6 +180,34 @@ test('an iframe, a canvas and an embed are each given what the host returns, at 
   assert.strictEqual(mounted('declined'), null, 'nothing for a null');
 });
 
+test('an iframe in a horizontal block of a vertical flow, which turns back what the flow turned, is mounted where it is on the page', async () => {
+  const { result, asked } = await renderEmbedded(
+    '<style>body{margin:0}#v{writing-mode:vertical-rl;width:300px}' +
+      '#h{writing-mode:horizontal-tb;position:relative;width:200px;height:100px;overflow:hidden}' +
+      'iframe{display:block;border:0}#n{position:absolute;left:10px;top:20px;width:30px;height:30px;background:#0000ff}</style>' +
+      '<div id="v"><div id="h"><iframe id="f" width="120" height="160"></iframe><div id="n"></div></div></div>',
+  );
+  const frame = asked.at(-1)!;
+  assert.deepStrictEqual(
+    [frame.x, frame.y, frame.width, frame.height, frame.veiled],
+    [100, 0, 120, 160, undefined],
+  );
+  assert.deepStrictEqual(
+    frame.clip,
+    { x: 100, y: 0, width: 120, height: 100 },
+    'cut by the block around it',
+  );
+  for (const [x, y, color, message] of [
+    [105, 5, '#ff0000', 'its document'],
+    [215, 95, '#ff0000', 'to its far corner'],
+    [125, 35, '#0000ff', 'under the box the page paints over it'],
+    [145, 35, '#ff0000', 'and beside that box'],
+    [105, 105, '#ffffff', 'and past the clip'],
+  ] as const) {
+    await expectPixel(result.ctx, x, y, color, { message });
+  }
+});
+
 test('a mount is cut where the document clips the element', async () => {
   const { asked } = await renderEmbedded(
     '<style>body{margin:0}#clip{overflow:hidden;width:80px;height:200px}</style>' +

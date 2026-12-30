@@ -16262,6 +16262,20 @@ skew, a flip, two factors and a projection still refuse; a widget is not
 held to any of this, since `controls.ts` mounts it where the box was laid
 out.
 
+**A mount in frames that turn it level again is placed, clipped and covered
+on the page** (`turnedBack`). A horizontal block in a vertical flow is in two
+frames of writing modes, whose turns come to a move, and an `<audio>`'s bar,
+a player and an `<iframe>` there were refused for the turns (#4801's bar
+showed it). Every place in `placementOf` is the page's there: the content
+box by the move, a clip edge by `heldOnPage` (`clipFor`'s `'page'`), a cover's
+ink by `onPage`, and `paintCover` paints the cover moved. The walks of what is
+painted after a box keep the extent on the page and ask each later box in its
+own frame's axes (`offPage`), so **anything new they ask of a box goes
+through `offPage`**, never the extent as it came. And a frame is painted in
+the flow of what it is in, being no layer, so a walk up through one asks that
+flow first (`flowMeets`). One turn alone still refuses, and the document's
+drawing stays.
+
 **A box in the top layer is reached by nothing around it**
 (`Box.topLayer`, CSS Position 4): a dialog a page's scripts opened with
 `showModal()`, which the cascade gives `overlay: auto` (`isModal`), and

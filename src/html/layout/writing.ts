@@ -1400,6 +1400,21 @@ export function offPage(box: Box, rect: FrameRect): FrameRect {
   return out;
 }
 
+/** A rectangle in what `box` holds as the page has it: `onPage`, through
+ *  the box's own turn too where it is a frame. */
+export function heldOnPage(box: Box, rect: FrameRect): FrameRect {
+  return onPage(
+    box,
+    FRAME_ROOTS.has(box) ? pageRectOf(box, rect, frameTurn(box)) : rect,
+  );
+}
+
+/** A rectangle of the page in what `box` holds: `heldOnPage`, undone. */
+export function heldOffPage(box: Box, rect: FrameRect): FrameRect {
+  const out = offPage(box, rect);
+  return FRAME_ROOTS.has(box) ? frameRectOf(box, out, frameTurn(box)) : out;
+}
+
 /** How many quarter turns clockwise the frames around a box turn it on the
  *  page, 0 to 3: 0 for a box in none, or in a frame that turns back what
  *  the frame around it turned. */

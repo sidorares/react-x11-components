@@ -7134,6 +7134,8 @@ A bar cannot be restyled: no browser's standard says how, and a page that
 wants its own leaves out `controls` and draws one with the media API, where
 it runs its scripts. A video a player cannot be mounted over — turned, or
 cut to a shape — keeps its poster, and has no bar.
+One in a horizontal block of a vertical flow is not turned, and has both; an
+`<audio>` or a `<video>` a vertical flow turns itself has neither.
 
 **Its size is its box's from its metadata on.** Where a page's scripts load
 the source, the size its container says is the video's natural size as
