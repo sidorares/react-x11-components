@@ -4974,19 +4974,19 @@ The first `<Html>` is `source=""` at `about:blank`, which draws the document
 React has heard of the window. A `session` makes the window's documents one
 history, as a tab's, and keeps its `opener` across them.
 
-| `HtmlPopup`   | What it is                                                                                    |
-| ------------- | --------------------------------------------------------------------------------------------- |
-| `id`          | A key to mount it by.                                                                         |
-| `url`         | Where it goes, absolute, or `about:blank`. Read it as you load: a page may send it elsewhere. |
-| `name`        | What a later `window.open` or a `target` finds it by.                                         |
-| `features`    | `popup`, HTML's "is a popup window requested", and `width`, `height`, `left`, `top`.          |
-| `referrer`    | The address of what opened it, or null with `noreferrer`.                                     |
-| `post`        | The form to post, where a form's `target` opened it.                                          |
-| `closed`      | Whether it has closed or is closing.                                                          |
-| `downloads`   | Whether it may save a file. Where not, `HtmlNetwork.html`'s `refuse` gives up an attachment.  |
-| `close()`     | The user closed it: its document unloads, and the page's `closed` reads true.                 |
-| `onClose(fn)` | The page closed it. Stop showing it.                                                          |
-| `onFocus(fn)` | A script asked for it to come to the front.                                                   |
+| `HtmlPopup`   | What it is                                                                                                |
+| ------------- | --------------------------------------------------------------------------------------------------------- |
+| `id`          | A key to mount it by.                                                                                     |
+| `url`         | Where it goes, absolute, or `about:blank`. Read it as you load: a page may send it elsewhere, or stop it. |
+| `name`        | What a later `window.open` or a `target` finds it by.                                                     |
+| `features`    | `popup`, HTML's "is a popup window requested", and `width`, `height`, `left`, `top`.                      |
+| `referrer`    | The address of what opened it, or null with `noreferrer`.                                                 |
+| `post`        | The form to post, where a form's `target` opened it.                                                      |
+| `closed`      | Whether it has closed or is closing.                                                                      |
+| `downloads`   | Whether it may save a file. Where not, `HtmlNetwork.html`'s `refuse` gives up an attachment.              |
+| `close()`     | The user closed it: its document unloads, and the page's `closed` reads true.                             |
+| `onClose(fn)` | The page closed it. Stop showing it.                                                                      |
+| `onFocus(fn)` | A script asked for it to come to the front.                                                               |
 
 **What has no opener is a tab.** `noopener`, `noreferrer` and a plain
 `target=_blank` go to `navigate(url, 'tab')` or `onLink`, and `window.open`
