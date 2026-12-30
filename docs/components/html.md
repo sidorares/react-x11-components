@@ -15108,8 +15108,6 @@ document is one node with a cursor for each part of it.
 - An image over 128 CSS pixels wide or tall is no cursor, as in every browser.
 - A `.cur` or `.ico` image is not decoded, and a widget mounted for a control
   shows the keyword rather than the image.
-- It takes a react-x11 that shows pictures, one with `Node.cursorChanged`.
-  An older one is handed the keyword.
 
 While a button is held, the cursor goes on following what is under the pointer.
 An element with the page's pointer capture names it wherever the pointer is, and
