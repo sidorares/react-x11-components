@@ -7214,6 +7214,10 @@ the rect's `clip`, which says the same, reaches `renderEmbedded` a frame
 later. What the document paints over a player again is still placed from the
 rect.
 
+**A form control is cut the same way.** A field, a select or a button passing
+under a fixed or a held header is cut in the frame the pane scrolls, its focus
+ring with it.
+
 **An element in a sticky box goes with the box.** Where the box is one the
 viewport keeps, the rect is where the flow has the element, with `held` set,
 and what is mounted is moved by as far as the box is held, in the frame the

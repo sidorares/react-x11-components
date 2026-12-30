@@ -505,6 +505,7 @@ import {
   forgetLayout,
   forgetSizes,
   heldBack,
+  heldSet,
   heldShift,
   laidWhole,
   layoutAsks,
@@ -852,6 +853,9 @@ import {
   HELD_AT_VIEWPORT,
   SIZES_CONTROL,
   controlRectsOf,
+  CONTROL_CUTS,
+  coveredAsScrolled,
+  RING_REACH,
   fieldOverflow,
   heldAtRest,
   measureControl,
@@ -887,6 +891,7 @@ import type { FocusPlace, FocusStop } from './focus.js';
 import { inReadingOrder } from './reading.js';
 import type {
   BareField,
+  ControlCut,
   ControlRect,
   CoverAnswer,
   FieldHighlightLook,
@@ -11375,6 +11380,7 @@ export class HtmlViewNode extends Node {
     // the fixed boxes fill (`fixedGround`)
     if (!near) {
       FIXED_GROUND.delete(tree);
+      HELD_GROUND.delete(tree);
       this._covered.clear();
     }
     const rects = controlRectsOf(
@@ -11386,8 +11392,12 @@ export class HtmlViewNode extends Node {
       this._covered,
       this._fonts(),
       this._partOf,
-    ).map((r) =>
-      s === 1
+      this._reachOfScroll(tree),
+    ).map((r) => {
+      const cut = CONTROL_CUTS.get(r);
+      if (cut) this._cutMounts.set(r.element, cut);
+      else this._cutMounts.delete(r.element);
+      return s === 1
         ? r
         : {
             ...r,
@@ -11431,8 +11441,21 @@ export class HtmlViewNode extends Node {
                 fontSize: r.bare.fontSize / s,
               },
             }),
-          },
-    );
+            ...(r.cuts && {
+              cuts: r.cuts.clip
+                ? {
+                    clip: {
+                      x: r.cuts.clip.x / s,
+                      y: r.cuts.clip.y / s,
+                      width: r.cuts.clip.width / s,
+                      height: r.cuts.clip.height / s,
+                    },
+                  }
+                : {},
+            }),
+          };
+    });
+    this._followCuts();
     // and what the page's custom highlights draw in each field's widget
     const lit = this._fieldHighlights(tree);
     if (lit) {
@@ -18272,12 +18295,83 @@ export class HtmlViewNode extends Node {
     return shift && back ? { x: -shift.x, y: -shift.y } : shift;
   }
 
+  /** How far a window goes from a port's edge to where what is left of
+   *  `shows` ends: nothing on a side nothing cut. `reach` is how far past
+   *  the port the windows stand (`cutWindows`). */
+  private _cutShift(
+    port: Rect,
+    reach: number,
+    shows: Rect,
+    left: Rect,
+    far: boolean,
+  ): { x: number; y: number } | null {
+    // none of it: the near window moved clear of the mount
+    if (!(left.width > 0 && left.height > 0)) {
+      return far ? null : { x: Math.ceil(port.width + 2 * reach) + 1, y: 0 };
+    }
+    let x = 0;
+    let y = 0;
+    if (far) {
+      const right = left.x + left.width;
+      const bottom = left.y + left.height;
+      if (right < shows.x + shows.width) {
+        x = right - (port.x + port.width + reach);
+      }
+      if (bottom < shows.y + shows.height) {
+        y = bottom - (port.y + port.height + reach);
+      }
+    } else {
+      if (left.x > shows.x) x = left.x - (port.x - reach);
+      if (left.y > shows.y) y = left.y - (port.y - reach);
+    }
+    x = Math.round(x);
+    y = Math.round(y);
+    return x || y ? { x, y } : null;
+  }
+
+  private _cutControl(
+    cut: ControlCut,
+    far: boolean,
+  ): { x: number; y: number } | null {
+    const tree = this._tree;
+    if (!tree) return null;
+    let { shows, port } = cut;
+    const reach = RING_REACH * cut.scale;
+    // one in a sticky box was reported where the box was held then
+    if (cut.by) {
+      const now = heldShift(tree, cut.box) ?? cut.by;
+      const dx = now.x - cut.by.x;
+      const dy = now.y - cut.by.y;
+      shows = { ...shows, x: shows.x + dx, y: shows.y + dy };
+      port = { ...port, x: port.x + dx, y: port.y + dy };
+    }
+    // out of the pane, nothing over it is seen
+    const seen = this._viewportInDocument();
+    if (
+      seen &&
+      (shows.y > seen.y + seen.height + reach ||
+        shows.y + shows.height < seen.y - reach ||
+        shows.x > seen.x + seen.width + reach ||
+        shows.x + shows.width < seen.x - reach)
+    ) {
+      return null;
+    }
+    const shift = this._fixedShift();
+    const at = `${seen?.x},${seen?.y},${shows.x},${shows.y}`;
+    if (cut.asked?.at !== at) {
+      cut.asked = { at, left: coveredAsScrolled(tree, cut, shows, shift) };
+    }
+    const left = cut.asked.left;
+    return left ? this._cutShift(port, reach, shows, left, far) : null;
+  }
+
   private _cutNow(
     element: Element,
     far: boolean,
   ): { x: number; y: number } | null {
     const mount = this._cutMounts.get(element);
     if (!mount) return null;
+    if ('box' in mount) return this._cutControl(mount, far);
     const { laid, fixed, held } = mount;
     let shows: Rect = laid.clip ?? laid;
     // one in a sticky box was laid out where the box was held then
@@ -18297,27 +18391,24 @@ export class HtmlViewNode extends Node {
       held,
       this._viewportInDocument(),
     );
-    // the near window moved clear of the mount leaves none of it
-    if (cut === 'hidden') {
-      return far ? null : { x: Math.ceil(shows.width) + 1, y: 0 };
-    }
-    const x = Math.round(
-      far ? cut.x + cut.width - shows.x - shows.width : cut.x - shows.x,
+    return this._cutShift(
+      shows,
+      0,
+      shows,
+      cut === 'hidden' ? { ...shows, width: 0, height: 0 } : cut,
+      far,
     );
-    const y = Math.round(
-      far ? cut.y + cut.height - shows.y - shows.height : cut.y - shows.y,
-    );
-    return x || y ? { x, y } : null;
   }
 
   /** What can cut each mounted element, as the last report found it. */
   private readonly _cutMounts = new WeakMap<
     Element,
-    {
-      laid: EmbeddedRect | MediaRect;
-      fixed: readonly Box[];
-      held: readonly Box[];
-    }
+    | {
+        laid: EmbeddedRect | MediaRect;
+        fixed: readonly Box[];
+        held: readonly Box[];
+      }
+    | ControlCut
   >();
 
   /** Where `cutShiftOf` last had core put each box it was asked about. */
@@ -18394,6 +18485,26 @@ export class HtmlViewNode extends Node {
       y: viewport.y - this.abs.y,
       width: viewport.width,
       height: viewport.height,
+    };
+  }
+
+  /** What of the document a scroll can bring under a box fixed or held
+   *  over it before the controls are reported again, for those to cut
+   *  themselves (`ControlRect.cuts`): all of it, but in a form so long that
+   *  core placing each of its widgets at every pass would show, where it is
+   *  what the pane shows and as much again on each side, which a page down
+   *  does not pass. Null where no scroll moves a box over them. */
+  private _reachOfScroll(tree: BoxTree): Rect | null {
+    if (!this._pane() || (!fixedGround(tree) && !heldGround(tree))) return null;
+    // a pane not laid out yet has nothing to show, and may show any of it
+    const view =
+      tree.controls.length > CUT_ALL_CONTROLS && this._viewportInDocument();
+    if (!view) return EVERYWHERE;
+    return {
+      x: view.x - view.width,
+      y: view.y - view.height,
+      width: 3 * view.width,
+      height: 3 * view.height,
     };
   }
 
@@ -35103,6 +35214,8 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
     const p = a[i];
     const q = b[i];
     if (
+      !p.cuts !== !q.cuts ||
+      !sameClip(p.cuts?.clip, q.cuts?.clip) ||
       p.element !== q.element ||
       p.x !== q.x ||
       p.y !== q.y ||
@@ -39135,6 +39248,13 @@ function spriteChange(was: ComputedStyle, now: ComputedStyle): SpriteChange {
   return change;
 }
 
+/** The most controls all of which cut themselves (`_reachOfScroll`): some
+ *  2 ms of a scroll step, at four boxes a widget. */
+const CUT_ALL_CONTROLS = 64;
+
+/** Every rectangle of a document meets it. */
+const EVERYWHERE: Rect = { x: -1e9, y: -1e9, width: 2e9, height: 2e9 };
+
 /** Whether a box fixed to the viewport fills anything with an opaque
  *  ground (`opaqueWithin`), and so may come over a widget as the page
  *  scrolls: once a tree. */
@@ -39143,22 +39263,35 @@ const FIXED_GROUND = new WeakMap<BoxTree, boolean>();
 function fixedGround(tree: BoxTree): boolean {
   let known = FIXED_GROUND.get(tree);
   if (known === undefined) {
-    known = false;
-    for (const box of FIXED_BOXES.get(tree) ?? NO_BOXES) {
-      const all = {
-        x: box.boundsX,
-        y: box.boundsY,
-        width: box.boundsWidth,
-        height: box.boundsHeight,
-      };
-      if (opaqueWithin(box, all).length) {
-        known = true;
-        break;
-      }
-    }
+    known = fillsGround(FIXED_BOXES.get(tree) ?? NO_BOXES);
     FIXED_GROUND.set(tree, known);
   }
   return known;
+}
+
+/** The same of the sticky boxes the viewport holds. */
+const HELD_GROUND = new WeakMap<BoxTree, boolean>();
+
+function heldGround(tree: BoxTree): boolean {
+  let known = HELD_GROUND.get(tree);
+  if (known === undefined) {
+    known = fillsGround(heldSet(tree) ?? NO_BOXES);
+    HELD_GROUND.set(tree, known);
+  }
+  return known;
+}
+
+function fillsGround(boxes: Iterable<Box>): boolean {
+  for (const box of boxes) {
+    const all = {
+      x: box.boundsX,
+      y: box.boundsY,
+      width: box.boundsWidth,
+      height: box.boundsHeight,
+    };
+    if (opaqueWithin(box, all).length) return true;
+  }
+  return false;
 }
 
 /**

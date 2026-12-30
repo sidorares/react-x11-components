@@ -54,7 +54,7 @@ import type {
 import type { Style } from 'react-x11/style';
 
 import { hx } from './hx.js';
-import { cutMount, keptMount } from './widgets.js';
+import { cutWindows, keptMount } from './widgets.js';
 import type { Element } from './dom.js';
 import type { EmbeddedRect, MediaRect } from './media.js';
 import type { MediaVideoFrame, ShownSource } from './media-devices.js';
@@ -292,7 +292,7 @@ function renderVideo(
   // and the document's background showed in the row it left
   const { x: left, y: top, width, height } = rect;
   // where boxes fixed or held can cut it, the mount cuts itself
-  // (`cutMount`), and goes where the document laid it out
+  // (`cutWindows`), and goes where the document laid it out
   const cuts = rect.cuts;
   const port = cuts?.port ?? rect.clip ?? { x: left, y: top, width, height };
   const opacity = (cuts ? cuts.hidden : rect.hidden) ? 0 : rect.opacity;
@@ -328,10 +328,11 @@ function renderVideo(
         pointerEvents: rect.controls && !rect.passedOver ? 'box-none' : 'none',
       },
     },
-    cutMount(
-      rect,
-      port.width,
-      port.height,
+    cutWindows(
+      rect.element,
+      !!cuts,
+      0,
+      { width: port.width, height: port.height },
       hx(
         'box',
         {

@@ -3625,11 +3625,14 @@ function clipsOf(node: DrawnNode): Record<string, unknown> {
   );
 }
 
-/** The box a control's widget shows through: around the element's. */
+/** The box a control's widget shows through: around the widget's frame and
+ *  the four boxes that cut it as a pane scrolls (`cutWindows`). */
 function portOf(
   widget: DrawnNode,
 ): DrawnNode & { style: { overflow?: string } } {
-  return widget.parent!.parent as DrawnNode & { style: { overflow?: string } };
+  let at = widget;
+  for (let i = 0; i < 6; i += 1) at = at.parent as DrawnNode;
+  return at as DrawnNode & { style: { overflow?: string } };
 }
 
 metric(
@@ -6989,4 +6992,124 @@ test('a radio button takes a press anywhere in the box the page gives it', async
   await act();
   const second = findById(view(node).document, 'second')!;
   assert.strictEqual(second.attribs.checked, '');
+});
+
+test('a field under a fixed header, a held one or a fixed foot is cut in the frame that scrolls it there, at 1x and 2x', async () => {
+  // the frames' cut, for a control's widget: it was told to React after the
+  // paint, so the frame a scroll drew had the field over the header
+  const fixed = 'header{position:fixed;top:0;';
+  const held = 'header{position:sticky;top:0;';
+  const cases = [
+    ['a fixed header', fixed, 'top', 100, [50, 70, 90, 120, 80, 40, 0]],
+    ['a sticky header', held, 'top', 100, [50, 70, 90, 120, 80, 40, 0]],
+    [
+      'a fixed foot',
+      'header{position:fixed;bottom:0;',
+      'bottom',
+      100,
+      [0, 10, 40, 60, 20, 0],
+    ],
+    // one far below what the pane shows, reached a step at a time, alone
+    // and in a form long enough that only what a scroll can reach cuts
+    // itself
+    ['a field far down', fixed, 'top', 900, [190, 380, 570, 750, 850, 880]],
+    ['in a long form', fixed, 'top', 900, [190, 380, 570, 750, 850, 880], 70],
+    ['under a held header', held, 'top', 900, [190, 380, 570, 910], 70],
+  ] as const;
+  for (const [name, place, side, down, scrolls, more = 0] of cases) {
+    for (const scale of [1, 2]) {
+      let pane: (DrawnNode & { scrollTo(y: number): void }) | null = null;
+      const result = await renderX11(
+        h(
+          'box',
+          {
+            ref: (node: typeof pane) => {
+              pane = node;
+            },
+            style: { width: 300, height: 200, overflow: 'scroll' },
+          },
+          h(Html, {
+            partial: false,
+            'data-testname': 'doc',
+            source:
+              `<style>body{margin:0}${place}left:0;right:0;height:40px;` +
+              'background:#00f}input{display:block;width:120px;height:30px;' +
+              'box-sizing:border-box;margin:0}</style>' +
+              `<header></header><div style="height:${down}px"></div>` +
+              '<input id="f" value="a"><div style="height:2000px"></div>' +
+              '<input>'.repeat(more),
+          }),
+        ),
+        { width: 340, height: 240, scale, ...(FONTS && { fonts: FONTS }) },
+      );
+      await act();
+      const el = view(screen.getByTestName('doc') as DrawnNode);
+      const [field] = screen.getAllByRole('textbox') as DrawnNode[];
+      // where the field shows: what every box around it that clips leaves
+      const shown = (): [number, number] => {
+        let top = field!.abs.y;
+        let bottom = field!.abs.y + field!.abs.height;
+        let left = field!.abs.x;
+        let right = field!.abs.x + field!.abs.width;
+        for (let at = field!.parent; at; at = at.parent) {
+          const overflow = (at as unknown as { style?: { overflow?: string } })
+            .style?.overflow;
+          if (overflow !== 'hidden' && overflow !== 'scroll') continue;
+          top = Math.max(top, at.abs.y);
+          bottom = Math.min(bottom, at.abs.y + at.abs.height);
+          left = Math.max(left, at.abs.x);
+          right = Math.min(right, at.abs.x + at.abs.width);
+        }
+        // a field none of which shows is moved aside, not down
+        const tall = right > left ? Math.max(0, bottom - top) : 0;
+        return [top / scale, tall / scale];
+      };
+      // where the document leaves it showing, the field 30px tall and, with
+      // a sticky header in the flow, 40px further down
+      const expected = (y: number): [number, number] => {
+        // a sticky header is in the flow, over what follows it
+        const at = down + (place === held ? 40 : 0) - y;
+        const from = Math.max(at, side === 'top' ? 40 : 0);
+        const to = Math.min(at + 30, side === 'bottom' ? 160 : 200);
+        return [from, Math.max(0, to - from)];
+      };
+      // the first paint of each scroll, before anything is told of it
+      const paint = el.paint;
+      let drawn: [number, number][] = [];
+      el.paint = function (this: HtmlViewNode, ctx) {
+        drawn.push(shown());
+        return paint.call(this, ctx);
+      };
+      let last = 0;
+      for (const y of scrolls) {
+        if (y === last) continue;
+        last = y;
+        drawn = [];
+        await act(async () => pane!.scrollTo(y));
+        const [from, height] = expected(y);
+        assert.ok(drawn.length > 0, `${name}: painted at ${y}, ${scale}x`);
+        const [top, tall] = drawn[0]!;
+        assert.strictEqual(tall, height, `${name}: height at ${y}, ${scale}x`);
+        if (height) {
+          assert.strictEqual(top, from, `${name}: top at ${y}, ${scale}x`);
+        }
+      }
+      el.paint = paint;
+      // past the reach of a scroll, a long form's widgets cut nothing, as of
+      // the report a scroll made
+      const told = (el as unknown as { _controls: { cuts?: object }[] })
+        ._controls;
+      assert.strictEqual(!!told.at(-1)!.cuts, !more, `${name}, ${scale}x`);
+      // and it is still the field there: a press takes the focus
+      const back = side === 'top' ? down - 80 : 0;
+      await act(async () => pane!.scrollTo(back));
+      await act();
+      await userEvent.type(field!, 'b');
+      assert.ok(
+        String((field as unknown as { value: string }).value).includes('b'),
+        `${name}: typed into, ${scale}x`,
+      );
+      await result.unmount();
+    }
+  }
 });
