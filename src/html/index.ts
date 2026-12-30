@@ -3587,6 +3587,10 @@ function useDocumentEvents(
         })
       ) {
         ev.preventDefault();
+        // and no menu of the application's around the document either, as a
+        // browser shows none of its own: core's `<ContextMenu>` opens from
+        // the bubble, whether or not the press was cancelled
+        ev.stopPropagation();
       }
     },
     onMouseUpCapture: (ev: X11MouseEvent<DrawnNode>) => {
