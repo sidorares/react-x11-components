@@ -15721,6 +15721,26 @@ before it against the clock: **anything new a `::cue()` pseudo-class reads
 is carried in the JSON the same way**, since what `renderCues` hands over
 changes, and so is drawn again, only as that JSON does.
 
+**A media element's controls are nodes beside the document, and a press in
+them is done by the page's element** (`media-controls.ts`,
+`media-playback.ts`). A video has them where it has `controls` or no script
+runs (`showsMediaControls`, which `noteScripting` tells of the document:
+**anything that asks whether a media element shows controls asks it, never
+the attribute**, but for HTML's interactive content, which goes by the
+attribute). Five things are load-bearing. **A press goes to
+`controlMedia`**, which hands it to the realm where scripts run
+(`onMediaControl`), so that the page hears `play`, `pause`, `seeked` and
+`volumechange` and nothing is applied twice: **anything new a bar does is a
+`MediaAction` the realm answers in `mediaControlled`**. **What a bar shows is
+`PlaybackStore`'s**, by element, apart from the rects, since a player says
+where it is four times a second. **The page hears nothing of a press in a
+bar** (`playback.elementOf`, asked in the root's capture handlers), so
+anything new the root does with a pointer asks it, as it asks
+`embedded.contains`. **A video's bar is unmounted when it rests**, not faded:
+core draws a video with anything over it into the window. And **a video's
+player tells the page its time now**, so a player that goes says so
+(`playerGone`), or the page's clock waits for it for good.
+
 **A video is core's `<video>`, mounted over the box, and never drawn
 here** (`media.ts`, `videos.ts`; core's `docs/architecture/video.md`, 8.2).
 The control rule again — a drawn video is a picture of a video — and the
@@ -15953,6 +15973,17 @@ the element it sat at the document's foot and the page scrolled that much
 past its end to the widget. An embedded element in a box fixed to the
 viewport is mounted in the same box (`EmbeddedRect.atViewport`), and the
 fixed boxes the scroll moves the others under do not cut it.
+
+**A box fixed to the viewport is drawn past the ink of the boxes around
+it** once the pane scrolls: it was laid out with the viewport at the
+document's top, and only paint moves it (`atViewport`). So none of them may
+be passed over by its own ink. A paint asks `reaches` of a box and not
+`intersects`, the hit test walks into it, and a claim of it after a restyle
+or a layout of lengths claims what it holds as well (`_heldFixed`), all from
+one list of which boxes hold which (`fixedHeld`). Culled by its ink, a
+wrapper that makes a stacking context — a `relative z-50` around a fixed
+nav — took the nav off the screen at the first scroll. **Anything new that
+culls or claims by a box's ink asks `fixedHeld`.**
 
 **A widget in a sticky box the viewport keeps goes with the box the same
 way** (`HELD_AT_VIEWPORT`, `ControlRect.held`). The pane's scroll holds such

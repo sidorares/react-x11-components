@@ -3333,7 +3333,7 @@ function paintOwnBox(ctx: PaintContext, box: Box, options: PaintOptions): void {
   const group = CLAMPED.has(box) && escapeGroup(box);
   if (
     options.lifted?.has(box) ||
-    (!group && !intersects(box, options)) ||
+    (!group && !reaches(box, options)) ||
     COLLAPSED_CELLS.has(box) ||
     (CLAMPED.has(box) && !group)
   ) {
@@ -6087,11 +6087,7 @@ export function drawsAgainstViewport(box: Box): boolean {
  *  document scrolls — and so is no part of a surface the size of that ink.
  *  A transform holds the fixed boxes in it, and an opacity does not. */
 function holdsViewportFixed(box: Box, options: PaintOptions): boolean {
-  if (!options.fixed) return false;
-  for (const fixed of options.fixed) {
-    for (let at = fixed.parent; at; at = at.parent) if (at === box) return true;
-  }
-  return false;
+  return !!options.fixed && fixedHeld(options.fixed).has(box);
 }
 
 /** `holdsViewportFixed` for a walk that culls by ink: the boxes it goes into
@@ -13269,6 +13265,40 @@ function atViewport(box: Box, options: PaintOptions): PaintOptions {
  *  blit with (`HtmlViewNode.viewportFixedRects`). */
 export const FIXED_BOXES = new WeakMap<object, Box[]>();
 
+/** Per list of a tree's boxes fixed to the viewport, each box around one
+ *  with those it holds: a new list each layout (`FIXED_BOXES`), so what is
+ *  worked out from it stands as long as it does. */
+const HELD_FIXED = new WeakMap<
+  readonly Box[],
+  ReadonlyMap<Box, readonly Box[]>
+>();
+
+/**
+ * The boxes that hold a box fixed to the viewport, each with those it holds.
+ * Such a box is drawn where the viewport is now, past the ink the boxes
+ * around it were laid out with once the document scrolls, so none of them
+ * may be passed over by its own ink. Nothing around a box in the top layer
+ * paints it or what it holds, so the walk up stops there.
+ */
+export function fixedHeld(
+  fixed: readonly Box[],
+): ReadonlyMap<Box, readonly Box[]> {
+  let held = HELD_FIXED.get(fixed) as Map<Box, Box[]> | undefined;
+  if (!held) {
+    held = new Map();
+    for (const box of fixed) {
+      for (let at = box; !at.topLayer && at.parent;) {
+        at = at.parent;
+        const list = held.get(at);
+        if (list) list.push(box);
+        else held.set(at, [box]);
+      }
+    }
+    HELD_FIXED.set(fixed, held);
+  }
+  return held;
+}
+
 /** Per tree, the initial containing block as far down as the document's
  *  flow reaches, the root element's margin box and the floats in it: the
  *  canvas, where the host gives it no size (`canvasArea`), and the box of
@@ -17707,7 +17737,7 @@ function paintStackedBox(
   // escapes it says itself what it meets (`escapeGroup`); and the root of
   // a 3D rendering context draws what it holds through matrices of their
   // own, which its bounds, taken through its own plane, need not hold
-  if (!intersects(box, options) && !escapeGroup(box) && !threeDRoot(box)) {
+  if (!reaches(box, options) && !escapeGroup(box) && !threeDRoot(box)) {
     return;
   }
   const between = CLIPS_BETWEEN.get(box);
@@ -17945,6 +17975,22 @@ function intersects(box: Box, options: PaintOptions): boolean {
     y < damage.y + damage.height &&
     y + box.boundsHeight > damage.y
   );
+}
+
+/**
+ * `intersects`, or a box this one holds that is fixed to the viewport meets
+ * the damage, drawn where the viewport is (`atViewport`). Its ink was laid
+ * out with the viewport at the document's top, so what holds it reaches
+ * nothing of it once the pane has scrolled: a wrapper that makes a stacking
+ * context, passed over by its ink, took a fixed bar in it off the screen.
+ */
+function reaches(box: Box, options: PaintOptions): boolean {
+  if (intersects(box, options)) return true;
+  // where the box is drawn at the viewport, so is what it holds
+  const { fixed, viewport } = options;
+  if (!fixed || !viewport || options.atViewport) return false;
+  const held = fixedHeld(fixed).get(box);
+  return !!held?.some((at) => intersects(at, atViewport(at, options)));
 }
 
 /**

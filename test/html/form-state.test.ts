@@ -307,7 +307,17 @@ test('an <audio controls> is a bar of a size, which a press plays and pauses', a
   const node = screen.all((n) => n.kind === 'htmlview')[0] as DrawnNode;
   const el = node as unknown as HtmlViewNode;
   const audio = findById(el.document, 'a')! as unknown as Element;
-  const click = () => fireEvent.click(node, { dx: -60, dy: -20 });
+  // its bar's button, which says what a press does
+  const click = () => {
+    const button = screen.all((n) =>
+      ['Play', 'Pause'].includes(
+        (n as unknown as { props: Record<string, string> }).props?.[
+          'aria-label'
+        ],
+      ),
+    )[0] as DrawnNode;
+    return fireEvent.click(button);
+  };
   const seen = [];
   for (let i = 0; i < 2; i++) {
     await act(async () => click());

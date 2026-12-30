@@ -7044,12 +7044,61 @@ The picture is fitted by the video's `object-fit` — `contain`, from HTML's
 style sheet — and centred whatever `object-position` says. The opacity the
 document fades it by fades the player.
 
-**There are no `controls` drawn.** A press on a video with `controls` plays
-and pauses it, as one in a browser does, and the pointer over it is the
-arrow rather than the document's I-beam; a press on one without goes to the
-document, so a drag across it selects the text around it. A transport bar
-is an application's to draw, around the document. An `<audio>` is not a
-video: see [Audio](#audio).
+**A video has its controls where it has `controls`, or where no script
+runs** (HTML 4.8.11.13), which is `<Html>` without [`scripts`](#scripts) or
+`scripting`. A press on the picture plays or pauses it, the pointer over it
+is the arrow rather than the document's I-beam, and a bar lies over the
+foot of the picture; a press on a video without them goes to the document,
+so a drag across it selects the text around it. See [Controls](#controls).
+An `<audio>` is not a video: see [Audio](#audio).
+
+## Controls
+
+A bar with:
+
+- play and pause,
+- the time and the length, and a line to seek along,
+- mute, and a line for the volume,
+- picture-in-picture, where scripts run and the host has
+  `scripts.pictureInPicture`, unless the element says
+  `disablepictureinpicture`,
+- full screen, unless its `controlslist` says `nofullscreen`. A video only.
+
+A narrow bar drops the time, the lines and then the buttons.
+A video under 100 by 60 pixels has no bar, only the press.
+
+**A video's bar comes and goes.** It shows while the video is paused, while
+the pointer has moved over it in the last two and a half seconds, and while
+one of its lines is held. It is taken out of the window when it goes, not
+faded: on macOS a video with something drawn over it is painted into the
+window at every frame, and a video with nothing over it has a layer of its
+own. An `<audio>`'s bar is all there is of it, and stays.
+
+**Where scripts run, a press in a bar is done by the page's element**, as its
+own `play()`, `pause()`, `currentTime`, `volume` or `requestFullscreen()`
+would, and as a user's gesture: the page hears `play`, `pause`, `seeked`,
+`volumechange` and `fullscreenchange`. It hears nothing of the press itself,
+no `click` and no `mousedown`, as HTML has it. A video's player says where it
+is, so the element's `currentTime` follows the picture.
+
+**With the media element focused**, Space plays and pauses, Left and Right
+seek five seconds, Up and Down change the volume, `m` mutes and `f` makes a
+video full screen. A press in a bar moves no focus, so Tab is how a keyboard
+gets there.
+
+**Full screen is the document's**: the video fills `<Html>`'s viewport, and
+Escape or the button ends it. The window is the application's.
+
+**On macOS an `<audio>`'s bar has no length.** The platform's player says an
+audio file's time and never how long it is, so the bar counts up and its
+line does not seek. A video's says both.
+
+Not there: captions and track menus, playback rate, download and casting.
+`controlslist`'s `nodownload` and `noremoteplayback` have nothing to remove.
+A bar cannot be restyled: no browser's standard says how, and a page that
+wants its own leaves out `controls` and draws one with the media API, where
+it runs its scripts. A video a player cannot be mounted over — turned, or
+cut to a shape — keeps its poster, and has no bar.
 
 **Its size is its box's from its metadata on.** Where a page's scripts load
 the source, the size its container says is the video's natural size as
@@ -7079,7 +7128,9 @@ const plays = useSupports('mediaPlayback');
 AVFoundation on macOS, and a `<Frame>` pane's host for a pane. One is
 mounted for each audio element a page's script plays, in the document or
 made with `new Audio()` and never put in it, as a child of `<Html>` that
-takes no room. HTML's `<audio>` without `controls` is `display: none`.
+takes no room. HTML's `<audio>` without `controls` is `display: none`, where
+scripts run. With `controls`, or with no script, it is 300 by 54 pixels of
+[controls](#controls), and a press on its button is what asks for it.
 One with `controls` is a bar the document draws, 300 by 54 as Chromium's is:
 a button that plays and pauses it, and a track.
 Tab reaches it, and a press or Space on it plays or pauses.

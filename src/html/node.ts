@@ -36,6 +36,7 @@
 // What is reused from `<richtext>` is everything that was not about the
 // element: the `TextRun` vocabulary, the per-run decoration painter, and the
 // bidi-correct selection bands. See `src/richtext/runs.ts`.
+import { XK_DOWN, XK_LEFT, XK_RIGHT, XK_UP } from 'react-x11/keysyms';
 import {
   cornerCursor,
   cornerOf,
@@ -60,6 +61,8 @@ import { connected as elementConnected } from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
 import {
   PLAYING_AUDIO,
+  noteScripting,
+  setFullscreen,
   isInputButton,
   isMathMLElement,
   localNameOf,
@@ -787,6 +790,7 @@ import {
   drawnInkOf,
   drawsNothing,
   FIXED_BOXES,
+  fixedHeld,
   fixedToViewport,
   forgetCasts,
   forgetDecoratedAncestors,
@@ -934,6 +938,7 @@ import {
 import {
   around,
   askMedia,
+  audioBarsOf,
   cutByFixed,
   embeddedRectsOf,
   fixedCoversOf,
@@ -948,6 +953,8 @@ import {
   videoCandidates,
   videoSignature,
 } from './media.js';
+import type { MediaAction } from './media-controls.js';
+import { PlaybackStore } from './media-playback.js';
 import type {
   Cover,
   EmbeddedRect,
@@ -1100,6 +1107,12 @@ export interface HtmlViewProps {
   /** What a player with no picture said (`soundEvent`), for the page that
    *  played it. */
   onMediaEvent?: MediaEventHandler;
+  /** A press in a media element's bar (`media-controls.ts`), where a page's
+   *  scripts run: true where the page's element does it, as its own method
+   *  would, and tells the player what follows. */
+  onMediaControl?: (element: Element, action: MediaAction) => boolean;
+  /** Whether a video's bar offers picture-in-picture. */
+  mediaPictureInPicture?: boolean;
   /**
    * Where an `<iframe>`, a `<canvas>` or an `<embed>` is, for what a host
    * mounts over it (`renderEmbedded`), in the same space and at the same
@@ -2747,6 +2760,12 @@ export class HtmlViewNode extends Node {
    *  for the paint. */
   private _mediaLaid: MediaRect[] = [];
   private _media: MediaRect[] = [];
+  /** The `<audio>`s' bars, placed as players are (`audioBarsOf`). */
+  private _barsLaid: MediaRect[] = [];
+  /** What each media element's bar shows (`media-controls.ts`). */
+  readonly playback = new PlaybackStore();
+  /** The media element a bar made fullscreen where no script runs. */
+  private _fullscreenMedia: Element | null = null;
   /** What the document paints over each player, as the last layout left
    *  it (`coversOf`, `paintCovers`). */
   private _covers = new Map<Element, Cover[]>();
@@ -4113,6 +4132,15 @@ export class HtmlViewNode extends Node {
         inks.push(
           shift ? { ...ink, x: ink.x + shift.x, y: ink.y + shift.y } : ink,
         );
+      }
+      // and the boxes fixed to the viewport in it, which its ink does not
+      // take in, where each was and is
+      for (const held of this._heldFixed(box)) {
+        const at = this._fixedShift()!;
+        for (const bounds of [shapes.boxes.get(held)?.ink, boundsOf(held)]) {
+          if (!bounds) continue;
+          inks.push({ ...bounds, x: bounds.x + at.x, y: bounds.y + at.y });
+        }
       }
     }
     this._claimBarsAround(changed, inks);
@@ -7302,6 +7330,8 @@ export class HtmlViewNode extends Node {
     this._cascade.displaySource = props.foldingScreen ?? null;
     const scripting = props.scripting ?? false;
     this._cascade.scripting = scripting;
+    // and a document no script runs in shows its media elements' controls
+    noteScripting(this._source.document, scripting);
     this._cascade.canvasContent = scripting && !!props.canvasContent;
     this._cascade.styleGate = scripting
       ? styleGateOf(this._source.document)
@@ -11504,6 +11534,12 @@ export class HtmlViewNode extends Node {
         )
       : [];
     const mounted = new Set(this._mediaLaid.map((r) => r.element));
+    this._barsLaid = tree.audio.length
+      ? audioBarsOf(tree, tree.audio, this._scale, this._covers)
+      : [];
+    for (const { element } of [...this._mediaLaid, ...this._barsLaid]) {
+      this._notePlayback(element);
+    }
     if (!sameElements(mounted, this._mounted)) {
       // the frame a video with no poster is drawn in goes, or comes back
       this._mounted = mounted;
@@ -11639,7 +11675,15 @@ export class HtmlViewNode extends Node {
     const report = this._props().onMedia;
     if (!tree || !report) return;
     const fixed = FIXED_BOXES.get(tree);
-    const rects = this._mediaLaid.map((laid) => {
+    // an element made fullscreen covers every player and bar not in it,
+    // which a sibling over the document would be drawn over
+    const full = topLayerBoxes(tree.root).find(
+      (box) => box.el && isFullscreen(box.el),
+    )?.el;
+    const rects = [...this._mediaLaid, ...this._barsLaid].map((laid) => {
+      if (full && !holdsElement(full, laid.element)) {
+        return this._viewportRect({ ...laid, hidden: true }, NO_BOXES);
+      }
       const over = FIXED_OVER.get(laid) ?? fixed;
       const drawn = this._fixedOver(tree, laid, over);
       const rect = this._viewportRect(
@@ -12299,17 +12343,105 @@ export class HtmlViewNode extends Node {
   }
 
   /**
-   * What the player of a `<video>` whose stream is a `MediaSource`'s said
-   * (`videos.ts`, `MediaRect.reports`), told to the page, whose clock
-   * follows it, as a sound's is (`soundEvent`).
+   * What the player of a `<video>` said (`videos.ts`): shown by its bar, and
+   * told to the page, whose clock follows it, as a sound's is
+   * (`soundEvent`). One whose stream is a `MediaSource`'s (`reports`) is
+   * told by the URL it was handed, and the page's own seconds are what its
+   * bar ends up showing (`playerShows`).
    */
   videoEvent(
     element: Element,
     url: string,
     kind: MediaEventKind,
     value = '',
+    reports = false,
   ): void {
-    this._props().onMediaEvent?.(element, url, kind, value);
+    this.playerShows(element, kind, value);
+    if (kind === 'ended' && attr(element, 'loop') === undefined) {
+      this.setMediaState(element, { paused: true });
+    }
+    this._props().onMediaEvent?.(
+      element,
+      reports ? url : this._resources.keyOf(url),
+      kind,
+      value,
+    );
+  }
+
+  /** Whether a video's bar offers picture-in-picture: a host of its
+   *  windows is there to ask (`onMediaControl` does it). */
+  get offersPictureInPicture(): boolean {
+    return !!this._props().mediaPictureInPicture;
+  }
+
+  /** A player went: the clock of the page's element goes on by itself. */
+  playerGone(element: Element, url: string): void {
+    this._props().onMediaEvent?.(
+      element,
+      this._resources.keyOf(url),
+      'gone',
+      '',
+    );
+  }
+
+  /** What a media element's bar shows of what its player said. */
+  playerShows(element: Element, kind: MediaEventKind, value: string): void {
+    const at = Number(value);
+    if (kind === 'metadata' && at > 0) {
+      this.playback.set(element, { duration: at });
+    } else if (kind === 'time' && Number.isFinite(at)) {
+      this.playback.set(element, { time: at });
+    } else if (kind === 'ended') {
+      const { duration } = this.playback.get(element);
+      if (Number.isFinite(duration)) {
+        this.playback.set(element, { time: duration });
+      }
+    }
+  }
+
+  /** What a media element was asked, or its markup says, as its bar shows
+   *  it. */
+  private _notePlayback(element: Element): void {
+    const asked = this._mediaAsked.get(element);
+    this.playback.set(element, {
+      paused:
+        tagOf(element) === 'audio'
+          ? !PLAYING_AUDIO.has(element)
+          : (asked?.paused ?? attr(element, 'autoplay') === undefined),
+      muted: asked?.muted ?? attr(element, 'muted') !== undefined,
+      volume: asked?.volume ?? 1,
+      fullscreen: isFullscreen(element),
+    });
+  }
+
+  /**
+   * A press in a media element's bar, or on the element: done by the page's
+   * element where scripts run (`onMediaControl`), so that the page hears
+   * `play`, `pause`, `seeked` and `volumechange` of it, and by the player
+   * alone where none does.
+   */
+  controlMedia(element: Element, action: MediaAction): void {
+    if (this._props().onMediaControl?.(element, action) === true) return;
+    if ('pictureInPicture' in action) return;
+    if (!('fullscreen' in action)) {
+      this.setMediaState(element, action);
+      return;
+    }
+    if (!setFullscreen(element, action.fullscreen)) return;
+    this._fullscreenMedia = action.fullscreen ? element : null;
+    this.touchDocument([
+      { type: 'attributes', target: element, attributeName: '-rx-fullscreen' },
+    ]);
+    this.playback.set(element, { fullscreen: action.fullscreen });
+  }
+
+  /** A close request (Escape): the fullscreen a bar made, where no script
+   *  runs, ends. False where there is none. */
+  leaveMediaFullscreen(): boolean {
+    const element = this._fullscreenMedia;
+    if (!element || !isFullscreen(element)) return false;
+    this.controlMedia(element, { fullscreen: false });
+    return true;
   }
 
   /**
@@ -12326,6 +12458,10 @@ export class HtmlViewNode extends Node {
       element,
       askMedia(this._mediaAsked.get(element), state),
     );
+    this._notePlayback(element);
+    if (state.currentTime !== undefined) {
+      this.playback.set(element, { time: state.currentTime });
+    }
     if (this._mediaLaid.some((r) => r.element === element)) {
       this._publishMedia();
     }
@@ -12343,6 +12479,7 @@ export class HtmlViewNode extends Node {
     if (PLAYING_AUDIO.has(element) === plays) return;
     if (plays) PLAYING_AUDIO.add(element);
     else PLAYING_AUDIO.delete(element);
+    this.playback.set(element, { paused: !plays });
     const box =
       this._tree && this._firstBoxesOf(this._tree).get(element as Element);
     if (!box || box.replaced !== 'audio') return;
@@ -12351,13 +12488,40 @@ export class HtmlViewNode extends Node {
     if (ink) this._repaintInk([ink]);
   }
 
+  /**
+   * A key on a media element that shows its controls, as a browser's takes
+   * them: the arrows seek five seconds and turn the sound up and down, `m`
+   * mutes and `f` is fullscreen. False for any other key.
+   */
+  mediaKey(element: Element, keysym: number | undefined): boolean {
+    this._notePlayback(element);
+    const at = this.playback.get(element);
+    if (keysym === XK_LEFT || keysym === XK_RIGHT) {
+      if (!(at.duration > 0)) return true;
+      const to = at.time + (keysym === XK_LEFT ? -5 : 5);
+      this.controlMedia(element, {
+        currentTime: Math.min(Math.max(0, to), at.duration),
+      });
+    } else if (keysym === XK_UP || keysym === XK_DOWN) {
+      const to = at.volume + (keysym === XK_UP ? 0.1 : -0.1);
+      this.controlMedia(element, {
+        volume: Math.round(Math.min(1, Math.max(0, to)) * 10) / 10,
+      });
+    } else if (keysym === 0x6d) {
+      this.controlMedia(element, { muted: !at.muted });
+    } else if (keysym === 0x66 && tagOf(element) === 'video') {
+      this.controlMedia(element, { fullscreen: !at.fullscreen });
+    } else return false;
+    // the bar shows what the key did
+    this.playback.poke(element);
+    return true;
+  }
+
   /** A press on the controls of a media element, or Space on them: played
    *  where it is paused, and paused where it plays. */
   togglePlayback(element: Element): void {
-    const paused =
-      this._mediaAsked.get(element)?.paused ??
-      attr(element, 'autoplay') === undefined;
-    this.setMediaState(element, { paused: !paused });
+    this._notePlayback(element);
+    this.controlMedia(element, { paused: !this.playback.get(element).paused });
   }
 
   /**
@@ -12411,8 +12575,14 @@ export class HtmlViewNode extends Node {
     value = '',
   ): void {
     if (kind === 'error') this._resources.failMedia('audio', url);
+    this.playerShows(element, kind, value);
     if (kind === 'ended') {
       this._sounding.delete(element);
+      // and paused from now, so that the next press plays it again
+      this._mediaAsked.set(
+        element,
+        askMedia(this._mediaAsked.get(element), { paused: true }),
+      );
       this._audioPlays(element, false);
     }
     this._props().onMediaEvent?.(
@@ -19893,8 +20063,7 @@ export class HtmlViewNode extends Node {
         unseen.add(box);
         continue;
       }
-      const ink = this._inkOf(box);
-      if (ink) inks.push(ink);
+      this._inksOf(box, inks);
     }
 
     // and only now, all of it
@@ -20122,8 +20291,7 @@ export class HtmlViewNode extends Node {
     }
     for (const box of inked) {
       if (unseen.has(box) && drawsNothing(box)) continue;
-      const ink = this._inkOf(box);
-      if (ink) inks.push(ink);
+      this._inksOf(box, inks);
     }
     // a player or a frame over what moved, faded or came over it, or a
     // box of one that moved: where nothing the restyle repainted meets one
@@ -21505,6 +21673,33 @@ export class HtmlViewNode extends Node {
     const shift = ink && this._fixedShift();
     if (!ink || !shift || !drawnAtViewport(box)) return ink;
     return { ...ink, x: ink.x + shift.x, y: ink.y + shift.y };
+  }
+
+  /**
+   * The boxes fixed to the viewport that `box` holds and that are drawn
+   * somewhere its ink does not take in: none of them where the viewport is
+   * where the document laid them out, or `box` is drawn at it as they are.
+   * A claim of `box` has to claim these too, or a wrapper faded, stacked
+   * otherwise or reshaped left a fixed bar in it as it was.
+   */
+  private _heldFixed(box: Box): readonly Box[] {
+    const fixed = this._tree && FIXED_BOXES.get(this._tree);
+    const shift = fixed && this._fixedShift();
+    if (!shift || (!shift.x && !shift.y) || drawnAtViewport(box)) {
+      return NO_BOXES;
+    }
+    return fixedHeld(fixed).get(box) ?? NO_BOXES;
+  }
+
+  /** `_inkOf` a box and of the boxes fixed to the viewport in it
+   *  (`_heldFixed`), into `inks`. */
+  private _inksOf(box: Box, inks: Rect[]): void {
+    const ink = this._inkOf(box);
+    if (ink) inks.push(ink);
+    for (const held of this._heldFixed(box)) {
+      const at = this._inkOf(held);
+      if (at) inks.push(at);
+    }
   }
 
   /**
@@ -35290,6 +35485,10 @@ function sameMedia(a: MediaRect[], b: MediaRect[]): boolean {
       p.loop !== q.loop ||
       p.muted !== q.muted ||
       p.controls !== q.controls ||
+      p.fullscreen !== q.fullscreen ||
+      p.pictureInPicture !== q.pictureInPicture ||
+      p.audio !== q.audio ||
+      p.colorScheme !== q.colorScheme ||
       p.label !== q.label ||
       p.paused !== q.paused ||
       p.volume !== q.volume ||
@@ -36756,7 +36955,10 @@ function deepestAt(
   // hidden` list with no height of its own, and not one of them could be
   // hovered or pressed.
   let atViewport = false;
-  const aroundFixed = fixedShift ? boxesAroundFixed(tree) : null;
+  // the boxes around one fixed to the viewport, walked into past their
+  // reach once the viewport has scrolled
+  const fixedList = fixedShift ? FIXED_BOXES.get(tree) : undefined;
+  const aroundFixed = fixedList ? fixedHeld(fixedList) : null;
   // how many boxes painted whole in their turn the walk has entered —
   // floats, the ones painted with the positioned boxes, and an atomic or a
   // flex item among the lines — and texts it has asked, which is their
@@ -37438,28 +37640,6 @@ function grownBy(
     height: r.height + t + b,
   };
 }
-
-/** The boxes a tree's boxes fixed to the viewport are in, from their
- *  parents up: what a hit test walks into past their reach once the
- *  viewport has scrolled (`deepestAt`). Kept by the list, which a layout
- *  makes again. */
-function boxesAroundFixed(tree: BoxTree): Set<Box> | null {
-  const fixed = FIXED_BOXES.get(tree);
-  if (!fixed) return null;
-  let around = AROUND_FIXED.get(fixed);
-  if (!around) {
-    around = new Set();
-    for (const box of fixed) {
-      for (let at = box.parent; at && !around.has(at); at = at.parent) {
-        around.add(at);
-      }
-    }
-    AROUND_FIXED.set(fixed, around);
-  }
-  return around;
-}
-
-const AROUND_FIXED = new WeakMap<readonly Box[], Set<Box>>();
 
 /** Paint order between two hits' layers, outermost first: negative where
  *  `a` was painted under `b`. */

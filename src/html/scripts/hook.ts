@@ -31,6 +31,7 @@ import type {
   ScriptRequest,
 } from '../index.js';
 import type { MediaEventHandler } from '../media.js';
+import type { MediaAction } from '../media-controls.js';
 import type { ImageOutcome } from '../parsed.js';
 import type { DomHost, FramePost } from './host.js';
 import type {
@@ -171,6 +172,8 @@ export interface ScriptProps {
   /** What a player with no picture said, which the page's media element
    *  hears (`HtmlViewProps.onMediaEvent`). */
   mediaEvent?: MediaEventHandler;
+  /** A press in a media element's bar: true where the engine does it. */
+  mediaControl?: (element: Element, action: MediaAction) => boolean;
   /** `<Html>`'s `canvasImage`: what a page's script drew on a canvas. */
   canvasImage?: (element: Element) => unknown | null;
   /** `<Html>`'s `paint()` images (`DomHost.paintImage`). */
@@ -951,6 +954,11 @@ export function useScripts(
       runner.current?.mediaEvent(element, src, kind, value),
     [],
   );
+  const mediaControl = useCallback(
+    (element: Element, action: MediaAction) =>
+      runner.current?.mediaControl(element, action) ?? false,
+    [],
+  );
   const getRunner = useCallback(() => runner.current, []);
 
   // the engine, fetched the first time scripts are on; what the document
@@ -1066,6 +1074,7 @@ export function useScripts(
     imageSettled,
     headerLink,
     mediaEvent,
+    mediaControl,
     canvasContent: latest.current.htmlInCanvas === true,
     canvasImage,
     paintImage,
