@@ -427,31 +427,37 @@ metric(
 metric(
   'a transform taken in place draws the thumb of a scroll container fixed to the viewport where the pane has it',
   async () => {
-    // classic bars: an overlay one of a fixed box is not drawn on a scrolled
-    // page yet
-    const { el: node, result } = await renderScrolled(
-      MOVED(
-        '#s{position:fixed;top:0;left:0;overflow:scroll;height:60px}' +
-          'body{height:900px}',
-      ),
-      200,
-      300,
-      { scrollbars: 'classic' },
-    );
-    paneOf(node).scrollTo({ y: 100 });
-    await act();
-    // the window, since the element starts above it now
-    const shown = async () => {
+    for (const scrollbars of ['classic', 'overlay']) {
+      cleanup();
+      const { el: node, result } = await renderScrolled(
+        MOVED(
+          '#s{position:fixed;top:0;left:0;overflow:scroll;height:60px}' +
+            'body{height:900px}',
+        ),
+        200,
+        300,
+        { scrollbars },
+      );
+      paneOf(node).scrollTo({ y: 100 });
       await act();
-      return pixelsIn(result.ctx, { x: 0, y: 0, width: 300, height: 200 });
-    };
-    await shown();
-    const tree = treeOf(node);
-    await act(() => node.touchDocument(styled(node, 'translate:0 40px')));
-    assert.ok(treeOf(node) === tree, 'the boxes were built again');
-    const drawn = await shown();
-    await rebuilt(result, node);
-    assert.strictEqual(bytesApart(drawn, await shown()), 0);
+      // the window, since the element starts above it now
+      const shown = async () => {
+        await act();
+        return pixelsIn(result.ctx, { x: 0, y: 0, width: 300, height: 200 });
+      };
+      await shown();
+      const tree = treeOf(node);
+      await act(() => node.touchDocument(styled(node, 'translate:0 40px')));
+      assert.ok(treeOf(node) === tree, 'the boxes were built again');
+      const drawn = await shown();
+      // nothing overflowed before, so an overlay bar has its thumb only now:
+      // without one here, the two below would agree with neither drawn
+      if (scrollbars === 'overlay') {
+        await expectPixel(result.ctx, 195, 5, '#bfbfbf', { message: 'thumb' });
+      }
+      await rebuilt(result, node);
+      assert.strictEqual(bytesApart(drawn, await shown()), 0, scrollbars);
+    }
   },
 );
 

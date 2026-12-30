@@ -658,6 +658,10 @@ function renderPicture(
       radius: undefined,
       opacity: undefined,
       hidden: false,
+      // nothing of the document is over the window: no box fixed there cuts
+      // its player, and no press passes it over
+      cuts: undefined,
+      passedOver: undefined,
       // a press in the window plays and pauses, as a browser's does
       controls: true,
       fullscreen: false,
