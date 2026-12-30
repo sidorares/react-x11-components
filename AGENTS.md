@@ -7028,8 +7028,11 @@ each styled all of the page again. Six things are load-bearing:
   nothing that parser owns**: no classic script it made (`madeByWriting`)
   and no end before its own (`writingOwn`); taken from the view, a script
   with a source was marked started and fetched again, and the parser went
-  on past it to an inline script that needed it. A module and an import map
-  are the runner's still. And **its seams before a view are the frame's**
+  on past it to an inline script that needed it. A module is the
+  runner's still, and so is an import map, but this parser hands it over as
+  it ends (`_writtenMaps`): left for the view to report, it was registered as
+  the view mounted, and an `import()` that ran before then had no map. And
+  **its seams before a view are the frame's**
   (`frameSeams`, which `FrameDocument` takes too), never the page's: handed
   the page's `navigate`, the frame's `location` sent the page away.
   And **a view rendered before the realm was made takes the document for
