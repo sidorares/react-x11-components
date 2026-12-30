@@ -46,6 +46,7 @@ import {
   FONTS,
   boxOf,
   bytesApart,
+  damageOf,
   drawnText,
   findById,
   h,
@@ -82,32 +83,6 @@ async function stylesComputed(
     delete cascade._computeStyle;
   }
   return n;
-}
-
-/** The repaints `run` asks for: rects, and the element itself for all of
- *  it. */
-async function damageOf(el: HtmlViewNode, run: () => unknown) {
-  const damage: unknown[] = [];
-  const invalidate = el.invalidate.bind(el);
-  el.invalidate = ((
-    layout?: boolean,
-    rect?: unknown,
-    reason?: Parameters<typeof el.invalidate>[2],
-  ) => {
-    // core's own word for a measure that claims nothing
-    // (`invalidateMeasure` with `claim: false`) is no damage
-    if (typeof rect !== 'symbol') damage.push(rect);
-    return invalidate(layout, rect as never, reason);
-  }) as typeof el.invalidate;
-  try {
-    await run();
-    // and the frame after it, whose layout pass a build owed to it is made
-    // in and claims what it changed (`_buildCompared`)
-    await act();
-  } finally {
-    delete (el as { invalidate?: unknown }).invalidate;
-  }
-  return damage;
 }
 
 /** What a test asks of the cascade in force about its indexes. */

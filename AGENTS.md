@@ -16619,6 +16619,15 @@ layout, so **anything new that changes a transform without one calls
 where the box was drawn before, and places the sticky boxes of the
 containers around it again (`restickWithin`), which reach no further than
 what a container holds.
+**A thumb shows that reach, and is in no box's ink** (`_barsAround`,
+`_thumbsMoved`): a restyle in place notes what the containers around what it
+moves show, and claims each thumb that came out otherwise, where it was and
+where it is, dropping the surfaces kept around that container. Not the strips
+`_claimBarsAround` takes, which are every edge of the container, so core
+paints all of it, at every frame of an animation in a list. And a classic
+`auto` bar that comes or goes takes or gives room, so the document is laid
+out again (`autoBarsWanted`). **Anything new that changes how far a
+container reaches with no layout claims its thumbs the same way.**
 And **only a scroll container has in-flow bounds** (`reachOf`'s `inflow`,
 CSS Overflow 3, 2.2, as Blink unites them): its children's margin boxes,
 a child's with no area as much as one's with one, the end padding past them
