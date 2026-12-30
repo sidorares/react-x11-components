@@ -2058,6 +2058,9 @@ export interface HostSeams {
    *  opener's until one does (`Popup.seams`), and is no size it was shown
    *  at. */
   unshown?: boolean;
+  /** Its own document's loading is stopped (`window.stop`): what the window
+   *  was opened to go to is given up, where no host has read it yet. */
+  stopWindow?: () => void;
   /** The pane the document is shown in, in CSS pixels — its size and its
    *  scroll — with the page's zoom and the device's scale, and where its
    *  top left is in the window, in logical pixels. */
@@ -15949,6 +15952,7 @@ export class DomHost {
           this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);
           this._frameDone(frame);
         }
+        if (doc === this.document) this._seams.stopWindow?.();
         return null;
       },
     ],
