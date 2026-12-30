@@ -917,6 +917,7 @@ import {
   foreignObjectsUnder,
   forgetDrawings,
   namedBy,
+  namersInto,
   namersOf,
   SvgDrawing,
   svgIntrinsics,
@@ -24892,7 +24893,7 @@ export class HtmlViewNode extends Node {
   private _shapesReached(scope: ChangeScope, tree: BoxTree): void {
     const foreign = tree.foreign;
     let named = false;
-    const asks = (scope.shapes = new Set<Element>());
+    const asks = (scope.shapes ??= new Set<Element>());
     for (const el of scope.own) {
       // only what is around a `<foreignObject>` has both a style and a
       // drawing; a root is restyled, and gives its shapes what no style holds
@@ -25039,6 +25040,10 @@ export class HtmlViewNode extends Node {
     // sheet wherever it stands, one exported in a drawing among them
     if (!this._cascadeChanged(change, scope)) return false;
     if (drawing) {
+      // and each that paints with what is in it: a selector reaches a paint
+      // server from what is beside or around it, not only from in it
+      const facts = this._source.facts();
+      namersInto(drawing, facts.drawings, (scope.shapes ??= new Set()));
       if (change.type === 'childList') {
         for (const node of change.addedNodes) {
           if (isElement(node) && tree.styles.has(node)) {
