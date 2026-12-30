@@ -949,7 +949,13 @@ anything on a runtime with no Brotli — node and Bun both have one — and
 such a source is one that did not load.
 
 Until a face has loaded its family is left out of the list, and the text is
-set in the next family the author named, as `font-display: swap` has it.
+set in the next family the author named.
+For the face's block period that text takes its room and draws nothing, as in
+a browser: three seconds for `block` and `auto` (a rule with no
+`font-display`), a tenth of a second for `fallback` and `optional`, none
+for `swap`.
+It is what keeps an icon font's ligature names, `chevron_right` or
+`light_mode`, off the screen while the font is on its way.
 When it arrives, the text that can be seen is set in it at the next frame,
 and the rest a slice at a time, nearest first, once nothing is being scrolled
 or typed, so a face never holds up what is under the pointer for text nobody
@@ -958,8 +964,8 @@ A `font-display` of `optional` or `fallback` says how long the text waits: a
 face that comes more than a tenth of a second after its text first wants it,
 or three seconds more for `fallback`, sets nothing in that document, which
 keeps the family it has been read in, and is there for the next one that asks.
-`block` hides no text while its face is on its way: it is set in the next
-family, as `swap`'s is.
+Text is hidden only where the loading family is the first in its list that
+could set it, and a canvas's and a drawing's text is not hidden.
 
 **A family is no face for a character its `unicode-range` leaves out.** A
 text engine knows a file and not its rule, and sets any character the file
@@ -7200,6 +7206,13 @@ cut it, since the scroll moves neither against the other; one fixed over
 it and painted after it keeps it from being mounted. A video fixed to the
 viewport is mounted the same way, and what is painted over it is painted
 over its player again (see [Video](#video)).
+
+**A mount is cut where a fixed or a held box is over it**, in the frame the
+pane scrolls, so a frame or a video passing under a fixed header never draws
+over it. The mount is placed at the rect's uncut box and cuts itself, while
+the rect's `clip`, which says the same, reaches `renderEmbedded` a frame
+later. What the document paints over a player again is still placed from the
+rect.
 
 **An element in a sticky box goes with the box.** Where the box is one the
 viewport keeps, the rect is where the flow has the element, with `held` set,

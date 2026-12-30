@@ -83,6 +83,7 @@ import { browserSystemColor, rgbaOf } from './css/color.js';
 import type { RootLook } from './css/style.js';
 import {
   AT_VIEWPORT,
+  CUT_AT_VIEWPORT,
   FOLLOWS_CONTROL,
   HELD_AT_VIEWPORT,
   SIZES_CONTROL,
@@ -2981,6 +2982,74 @@ export function keptMount(
       : 'relative';
   return placed(position, key, ...nodes);
 }
+
+/**
+ * A frame's or a player's mount cut in the pass a scroll runs by the boxes
+ * fixed to the viewport and the sticky ones it holds (`CUT_AT_VIEWPORT`):
+ * a window whose top left moves to what they leave showing, and one whose
+ * bottom right does, each with a box inside moving what it holds back. The
+ * boxes are always there, as `keptMount`'s are, so a mount that comes to
+ * be cut is no new node; where nothing cuts it they are in the flow.
+ */
+export function cutMount(
+  rect: { element: Element; cuts?: object },
+  width: number,
+  height: number,
+  node: ReactNode,
+): ReactElement {
+  let out = node;
+  // from the inside: the far window's box back, the window, the near one's
+  for (const [far, back] of CUT_LAYERS) {
+    out = hx(
+      'box',
+      {
+        selectable: false,
+        style: {
+          position: rect.cuts
+            ? cutPosition(rect.element, far, back)
+            : 'relative',
+          width,
+          height,
+          ...(!back && { overflow: 'hidden' as const }),
+          pointerEvents: 'box-none',
+        },
+      },
+      out,
+    );
+  }
+  return out as ReactElement;
+}
+
+const CUT_LAYERS = [
+  [true, true],
+  [true, false],
+  [false, true],
+  [false, false],
+] as const;
+
+/** One object for an element's window, as `heldPosition`'s is. */
+function cutPosition(
+  element: Element,
+  far: boolean,
+  back: boolean,
+): Style['position'] {
+  let positions = CUT_POSITIONS.get(element);
+  if (!positions) CUT_POSITIONS.set(element, (positions = new Map()));
+  const key = (far ? 2 : 0) + (back ? 1 : 0);
+  let position = positions.get(key);
+  if (!position) {
+    position = {
+      name: CUT_AT_VIEWPORT,
+      element: heldWeakly(element),
+      far,
+      back,
+    } as unknown as Style['position'];
+    positions.set(key, position);
+  }
+  return position;
+}
+
+const CUT_POSITIONS = new WeakMap<Element, Map<number, Style['position']>>();
 
 /** The position that keeps a mount with its sticky box. `drawn` says it is
  *  placed where the document draws its element, which a scale around the

@@ -34,7 +34,7 @@ import type { Node } from 'react-x11/node';
 import { markFrameViewport } from './frame-viewport.js';
 import { hx } from './hx.js';
 import { renderCovers } from './videos.js';
-import { keptMount } from './widgets.js';
+import { cutMount, keptMount } from './widgets.js';
 import type { Element } from './dom.js';
 import type { EmbeddedRect } from './media.js';
 import type { HtmlViewNode } from './node.js';
@@ -166,9 +166,13 @@ function mount(
   over: ReactNode,
 ): ReactNode {
   const { x: left, y: top, width, height } = rect;
-  const port = rect.clip ?? { x: left, y: top, width, height };
+  // where boxes fixed or held can cut it, the mount cuts itself
+  // (`cutMount`), and goes where the document laid it out
+  const cuts = rect.cuts;
+  const port = cuts?.port ?? rect.clip ?? { x: left, y: top, width, height };
+  const hidden = cuts ? cuts.hidden : rect.hidden;
   // a frame a view transition holds shows nothing, and is still pressed
-  const opacity = rect.hidden || rect.veiled ? 0 : rect.opacity;
+  const opacity = hidden || rect.veiled ? 0 : rect.opacity;
   const zoom = rect.zoom ?? 1;
   const node = hx(
     'box',
@@ -182,51 +186,56 @@ function mount(
         top: port.y,
         width: port.width,
         height: port.height,
-        ...(rect.clip && { overflow: 'hidden' }),
+        ...((rect.clip || cuts) && { overflow: 'hidden' }),
         ...(rect.clipRadius && { borderRadius: rect.clipRadius }),
         ...(opacity !== undefined && { opacity }),
         // a mount nothing of shows takes no input either
-        pointerEvents: rect.hidden || rect.passedOver ? 'none' : 'box-none',
+        pointerEvents: hidden || rect.passedOver ? 'none' : 'box-none',
       },
     },
-    hx(
-      'box',
-      {
-        selectable: false,
-        style: {
-          position: 'absolute',
-          left: left - port.x,
-          top: top - port.y,
-          width,
-          height,
-          // a frame's document is cut to the frame, its viewport, whatever
-          // it draws past it (CSS 2.1, 11.1.1): a box a frame's page
-          // translates out of it was drawn over the page around it
-          overflow: 'hidden',
-          ...(rect.radius && { borderRadius: rect.radius }),
-          // what takes the pointer is what the host mounted: a canvas's
-          // picture lets it through to the element in the document, which
-          // the page hears of
-          pointerEvents: 'box-none',
-        },
-      },
-      // always there, so a mount whose scale comes or goes is the same
-      // node, and an `<iframe>`'s document is not started again
+    cutMount(
+      rect,
+      port.width,
+      port.height,
       hx(
         'box',
         {
           selectable: false,
-          scale: zoom,
-          // the frame's viewport, which a `vh` in its document is of
-          ref: markFrameViewport,
-          // sized in the unit it establishes, so it fills the frame
           style: {
-            width: width / zoom,
-            height: height / zoom,
+            position: 'absolute',
+            left: left - port.x,
+            top: top - port.y,
+            width,
+            height,
+            // a frame's document is cut to the frame, its viewport, whatever
+            // it draws past it (CSS 2.1, 11.1.1): a box a frame's page
+            // translates out of it was drawn over the page around it
+            overflow: 'hidden',
+            ...(rect.radius && { borderRadius: rect.radius }),
+            // what takes the pointer is what the host mounted: a canvas's
+            // picture lets it through to the element in the document, which
+            // the page hears of
             pointerEvents: 'box-none',
           },
         },
-        content,
+        // always there, so a mount whose scale comes or goes is the same
+        // node, and an `<iframe>`'s document is not started again
+        hx(
+          'box',
+          {
+            selectable: false,
+            scale: zoom,
+            // the frame's viewport, which a `vh` in its document is of
+            ref: markFrameViewport,
+            // sized in the unit it establishes, so it fills the frame
+            style: {
+              width: width / zoom,
+              height: height / zoom,
+              pointerEvents: 'box-none',
+            },
+          },
+          content,
+        ),
       ),
     ),
   );

@@ -54,7 +54,7 @@ import type {
 import type { Style } from 'react-x11/style';
 
 import { hx } from './hx.js';
-import { keptMount } from './widgets.js';
+import { cutMount, keptMount } from './widgets.js';
 import type { Element } from './dom.js';
 import type { EmbeddedRect, MediaRect } from './media.js';
 import type { MediaVideoFrame, ShownSource } from './media-devices.js';
@@ -291,8 +291,11 @@ function renderVideo(
   // again in logical ones, a rect at 2x moved a device pixel off the box,
   // and the document's background showed in the row it left
   const { x: left, y: top, width, height } = rect;
-  const port = rect.clip ?? { x: left, y: top, width, height };
-  const opacity = rect.hidden ? 0 : rect.opacity;
+  // where boxes fixed or held can cut it, the mount cuts itself
+  // (`cutMount`), and goes where the document laid it out
+  const cuts = rect.cuts;
+  const port = cuts?.port ?? rect.clip ?? { x: left, y: top, width, height };
+  const opacity = (cuts ? cuts.hidden : rect.hidden) ? 0 : rect.opacity;
   const stream = 'stream' in rect.source ? rect.source.stream : null;
   const source =
     'stream' in rect.source
@@ -319,74 +322,79 @@ function renderVideo(
         top: port.y,
         width: port.width,
         height: port.height,
-        ...(rect.clip && { overflow: 'hidden' }),
+        ...((rect.clip || cuts) && { overflow: 'hidden' }),
         ...(rect.clipRadius && { borderRadius: rect.clipRadius }),
         ...(opacity !== undefined && { opacity }),
         pointerEvents: rect.controls && !rect.passedOver ? 'box-none' : 'none',
       },
     },
-    hx(
-      'box',
-      {
-        selectable: false,
-        style: {
-          position: 'absolute',
-          left: left - port.x,
-          top: top - port.y,
-          width,
-          height,
-          ...(rect.radius && {
-            borderRadius: rect.radius,
-            overflow: 'hidden',
-          }),
-        },
-      },
-      playerOf(stream, {
-        ...source,
-        ref,
-        autoPlay: rect.autoPlay,
-        loop: rect.loop,
-        muted: rect.muted,
-        // controlled once something said, and left to `autoPlay` until
-        ...(rect.paused !== undefined && { paused: rect.paused }),
-        ...(rect.volume !== undefined && { volume: rect.volume }),
-        ...(rect.playbackRate !== undefined && {
-          playbackRate: rect.playbackRate,
-        }),
-        style,
-        ...(rect.label && { 'aria-label': rect.label }),
-        onLoadedMetadata: (ev) =>
-          view.current?.mediaLoaded(el, ev.width, ev.height),
-        // a `MediaSource`'s stream: what its player says is the page's
-        // clock, and a failure is the host's to start again
-        ...(rect.reports
-          ? {
-              onTimeUpdate: ({ currentTime }: { currentTime: number }) =>
-                view.current?.videoEvent(
-                  el,
-                  rect.url,
-                  'time',
-                  `${currentTime}`,
-                ),
-              onEnded: () => view.current?.videoEvent(el, rect.url, 'ended'),
-              onError: (err: Error | null) =>
-                view.current?.videoEvent(el, rect.url, 'error', err?.message),
-            }
-          : { onError: () => view.current?.mediaFailed(el, rect.url) }),
-        ...(rect.controls && {
-          onClick: (ev: { currentTarget: VideoNode | null }) => {
-            const node = ev.currentTarget;
-            if (!node) return;
-            // at once, which plays an ended video from its start, and kept
-            // as what the player was last told: a script's `pause()` after
-            // a press that played it changes the prop again
-            const paused = !node.paused;
-            if (paused) node.pause();
-            else node.play();
-            view.current?.setMediaState(el, { paused });
+    cutMount(
+      rect,
+      port.width,
+      port.height,
+      hx(
+        'box',
+        {
+          selectable: false,
+          style: {
+            position: 'absolute',
+            left: left - port.x,
+            top: top - port.y,
+            width,
+            height,
+            ...(rect.radius && {
+              borderRadius: rect.radius,
+              overflow: 'hidden',
+            }),
           },
+        },
+        playerOf(stream, {
+          ...source,
+          ref,
+          autoPlay: rect.autoPlay,
+          loop: rect.loop,
+          muted: rect.muted,
+          // controlled once something said, and left to `autoPlay` until
+          ...(rect.paused !== undefined && { paused: rect.paused }),
+          ...(rect.volume !== undefined && { volume: rect.volume }),
+          ...(rect.playbackRate !== undefined && {
+            playbackRate: rect.playbackRate,
+          }),
+          style,
+          ...(rect.label && { 'aria-label': rect.label }),
+          onLoadedMetadata: (ev) =>
+            view.current?.mediaLoaded(el, ev.width, ev.height),
+          // a `MediaSource`'s stream: what its player says is the page's
+          // clock, and a failure is the host's to start again
+          ...(rect.reports
+            ? {
+                onTimeUpdate: ({ currentTime }: { currentTime: number }) =>
+                  view.current?.videoEvent(
+                    el,
+                    rect.url,
+                    'time',
+                    `${currentTime}`,
+                  ),
+                onEnded: () => view.current?.videoEvent(el, rect.url, 'ended'),
+                onError: (err: Error | null) =>
+                  view.current?.videoEvent(el, rect.url, 'error', err?.message),
+              }
+            : { onError: () => view.current?.mediaFailed(el, rect.url) }),
+          ...(rect.controls && {
+            onClick: (ev: { currentTarget: VideoNode | null }) => {
+              const node = ev.currentTarget;
+              if (!node) return;
+              // at once, which plays an ended video from its start, and kept
+              // as what the player was last told: a script's `pause()` after
+              // a press that played it changes the prop again
+              const paused = !node.paused;
+              if (paused) node.pause();
+              else node.play();
+              view.current?.setMediaState(el, { paused });
+            },
+          }),
         }),
-      }),
+      ),
     ),
   );
 }
