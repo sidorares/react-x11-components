@@ -483,7 +483,8 @@ that injects a reporter into Speedometer, a launcher for the example browser
 (pane mode, `BROWSER_SCRIPTS=1`, a temporary profile), and profile readers
 that keep only the samples inside Speedometer's `performance.measure`
 windows. The ceilings are computed from one Node 24 profile of all suites, 3
-iterations, the first left out, from 17.5 s of measured windows.
+iterations, the first left out, from 17.5 s of measured windows
+(`round-2026-12-30/ceil.mjs` in the rig).
 
 A run of 3 iterations moves by 10–15% on a busy machine. A change under about
 5% of the score needs many interleaved runs to show, so judge a spike on the
