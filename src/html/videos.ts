@@ -208,9 +208,13 @@ export function renderCovers(
    *  close button a press through the canvas would never reach. */
   takesPresses = false,
 ): ReactNode {
-  if (!rect.over || rect.hidden) return null;
+  // where boxes fixed or held can cut the mount, the canvas is cut with it,
+  // in the pass a scroll runs: placed by the rect's `clip`, which arrives a
+  // render later, it drew a play button over a header for a frame
+  const cuts = rect.cuts;
+  if (!rect.over || (cuts ? cuts.hidden : rect.hidden)) return null;
   const el = rect.element;
-  const port = rect.clip ?? rect;
+  const port = cuts?.port ?? rect.clip ?? rect;
   const x = Math.max(rect.over.x, port.x);
   const y = Math.max(rect.over.y, port.y);
   const width =
@@ -221,7 +225,8 @@ export function renderCovers(
   // in a port as round as the player's, where a rounded box cuts both: a
   // cover is let through only where it is that box that rounds it
   const round = 'clipRadius' in rect ? rect.clipRadius : undefined;
-  const from = round ? port : { x: 0, y: 0 };
+  const boxed = !!round || !!cuts;
+  const from = boxed ? port : { x: 0, y: 0 };
   const canvas = hx('canvas', {
     key: `over:${id}`,
     ref: takesPresses ? (node: Cover | null) => coverOf(node, view) : undefined,
@@ -235,7 +240,7 @@ export function renderCovers(
     },
     onDraw: (ctx, info) => view.current?.paintCovers(el, ctx, info.node.abs),
   });
-  if (!round) return canvas;
+  if (!boxed) return canvas;
   return hx(
     'box',
     {
@@ -247,12 +252,20 @@ export function renderCovers(
         top: port.y,
         width: port.width,
         height: port.height,
-        borderRadius: round,
+        ...(round && { borderRadius: round }),
         overflow: 'hidden',
         pointerEvents: 'box-none',
       },
     },
-    canvas,
+    cuts
+      ? cutWindows(
+          el,
+          true,
+          0,
+          { width: port.width, height: port.height },
+          canvas,
+        )
+      : canvas,
   );
 }
 

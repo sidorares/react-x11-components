@@ -11645,7 +11645,7 @@ export class HtmlViewNode extends Node {
       const rect = this._viewportRect(
         laid,
         drawn?.cutting ?? over,
-        NO_BOXES,
+        HELD_OVER.get(laid),
         drawn?.over,
       );
       const asked = this._mediaAsked.get(rect.element);

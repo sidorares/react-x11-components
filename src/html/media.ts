@@ -48,9 +48,10 @@
 //    be hides it, the poster drawn there in the meantime and the video
 //    playing on.
 //    A sticky box the viewport holds (`VIEWPORT_STICKY`), which the pane's
-//    scroll moves over the document as it moves a fixed one, is painted
-//    over a player again where it is held (`coversOf`), and cuts what is
-//    mounted for an embedded element as a fixed box does: joshwcomeau.com's
+//    scroll moves over the document as it moves a fixed one, cuts a player
+//    where it is an opaque band held at the top or the bottom (`heldBands`),
+//    and else is painted over it again where it is held (`coversOf`). It
+//    cuts what is mounted for an embedded element as a fixed box does: joshwcomeau.com's
 //    header is one, and a playground's frame that scrolled up under it was
 //    mounted nowhere. What is mounted for an element in such a box goes
 //    with it, in the pass a scroll runs (`MediaRect.held`).
@@ -416,7 +417,18 @@ export function mediaRectsOf(
   for (const box of tree.media) {
     if (skipsPicture(box)) continue;
     const over: Cover[] = [];
-    const placed = placementOf(tree, box, scale, over, true, opaque);
+    const banded: Box[] = [];
+    const placed = placementOf(
+      tree,
+      box,
+      scale,
+      over,
+      true,
+      opaque,
+      null,
+      false,
+      banded,
+    );
     if (!placed) continue;
     const el = placed.element;
     // asked last, and only of what can be mounted: a host is not asked for
@@ -443,6 +455,7 @@ export function mediaRectsOf(
       ...(label && { label }),
     };
     FIXED_OVER.set(rect, fixedOver(tree, box));
+    if (banded.length) HELD_OVER.set(rect, banded);
     if (heldBy) HELD_BY.set(rect, heldBy);
     out.push(rect);
   }
@@ -600,8 +613,48 @@ export const FIXED_OVER = new WeakMap<EmbeddedRect | MediaRect, Box[]>();
 
 /** And the sticky boxes the viewport holds that the document paints after
  *  each embedded element (`heldOver`), which its rect is cut by where the
- *  pane's scroll has put them (`cutByFixed`'s `held`). */
-export const HELD_OVER = new WeakMap<EmbeddedRect, readonly Box[]>();
+ *  pane's scroll has put them (`cutByFixed`'s `held`). Of a player's, the
+ *  bands alone (`heldBands`). */
+export const HELD_OVER = new WeakMap<
+  EmbeddedRect | MediaRect,
+  readonly Box[]
+>();
+
+/**
+ * Of the sticky boxes the viewport holds after a video, the headers and
+ * footers that cut its player: each held against the top or the bottom edge
+ * of the viewport, and opaque all across the picture, so that wherever a
+ * scroll brings it over the player it takes a band off one side of what
+ * shows. The player is cut by it in the scroll's own pass, as by a fixed
+ * one. Painted over the player, as other held boxes are, it was told a
+ * frame late, and the video showed over it for that frame. One held further
+ * in could be in the middle of the picture, where a cut would take the
+ * picture away.
+ */
+function heldBands(tree: BoxTree, box: Box, shows: Rect): readonly Box[] {
+  return heldOver(tree, box).filter((held) => {
+    const { top, bottom } = held.style;
+    if (top !== 0 && bottom !== 0) return false;
+    const band = {
+      x: shows.x,
+      y: held.boundsY,
+      width: shows.width,
+      height: held.boundsHeight,
+    };
+    return opaqueWithin(held, band).some((filled) => covers(filled, band));
+  });
+}
+
+/** Whether a box is a band, or in one and drawing nothing outside it: what
+ *  a cut by the band leaves to the document. */
+function withinBands(bands: readonly Box[], box: Box): boolean {
+  return bands.some(
+    (band) =>
+      holds(band, box) &&
+      box.boundsY >= band.boundsY - EDGE &&
+      box.boundsY + box.boundsHeight <= band.boundsY + band.boundsHeight + EDGE,
+  );
+}
 
 /** How far the sticky boxes the viewport keeps hold each laid-out rect from
  *  where the flow has it (`heldShift`), for what is told of it to leave out
@@ -729,6 +782,9 @@ function placementOf(
   /** Whether the filters around it are left out of what keeps it from
    *  being mounted (`embeddedRectsOf`'s `filtered`). */
   filtersAside = false,
+  /** Where given, filled with the sticky bands a player is cut by rather
+   *  than painted over with (`heldBands`). */
+  banded: Box[] | null = null,
 ): {
   element: Element;
   colorScheme: 'light' | 'dark';
@@ -794,6 +850,9 @@ function placementOf(
     const held = planes?.under.size
       ? new Set([...(sticky ?? []), ...planes.under])
       : sticky;
+    const bands =
+      banded && !atViewport && !zoomed ? heldBands(tree, box, shows) : NO_BOXES;
+    banded?.push(...bands);
     if (drawnOver && !zoomed) {
       // what the document paints after it, where a sibling after the
       // player can paint it again — from the box it is painted with, where
@@ -806,7 +865,7 @@ function placementOf(
       // controls m.youtube.com lays over its player in the fixed box it
       // keeps it in, and a header fixed over that
       const found = coverersOver(box, reach, atViewport ? reach : null)?.filter(
-        (later) => !held?.has(later),
+        (later) => !held?.has(later) && !withinBands(bands, later),
       );
       if (found) {
         // nothing of it shows, so nothing need be painted over it again:
@@ -819,7 +878,17 @@ function placementOf(
           : coversOf(tree, found, shows, scale, atViewport, cut);
         if (!over) return null;
         drawnOver.push(...over);
-      } else if (crowded(tree, box, reach, null, held)) return null;
+      } else if (
+        crowded(
+          tree,
+          box,
+          reach,
+          null,
+          bands.length ? new Set([...(held ?? []), ...bands]) : held,
+        )
+      ) {
+        return null;
+      }
     } else {
       // asked in the box's own coordinates where a scale is around it,
       // which the walk takes up through each context's

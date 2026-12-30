@@ -16063,8 +16063,13 @@ moves what it holds back. Three things are load-bearing. **The mount goes
 where the document laid it out** (`EmbeddedRect.cuts`), not at the cut
 rect, or a scroll back up shows a strip the last cut took. **The boxes are
 always there**, or a mount that comes to be cut is a new node, and a new
-document in an `<iframe>`. And **what is painted over a player again
-(`coversOf`) is still a render late**: it is a canvas placed from React.
+document in an `<iframe>`. And **the canvas of what is painted over a
+player again is in the same windows** (`renderCovers`): placed by the rect's
+`clip`, it drew a play button over a header for a frame. **What a player
+paints over is still told a render late**, so a box the scroll moves against
+the video is wrong for a frame where it is painted rather than cut. A stuck
+opaque header or footer is cut for that reason (`heldBands`); a translucent
+fixed or sticky box, and a sticky one with a shadow, are not yet.
 
 **A control's widget cuts itself the same way** (`ControlRect.cuts`,
 `ControlCut`). The rect's `cuts.clip` is what stays cut wherever the pane is,
