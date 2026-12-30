@@ -61,6 +61,7 @@ import { deviceMemoryOf } from '../devices.js';
 import type { BounceTracking } from '../bounce-tracking.js';
 import { encodingOf } from '../encoding.js';
 import type { MediaEventKind } from '../media.js';
+import type { MediaAction } from '../media-controls.js';
 import type { ResourceAsker, ResourceCors } from '../resources.js';
 import { ScriptEngine } from './engine.js';
 import {
@@ -2442,6 +2443,12 @@ export class ScriptRunner {
       this._cssWake = null;
       if (!this._disposed) this.engine.call('__cssOwed', null);
     }, 0);
+  }
+
+  /** A press in a media element's bar (`HtmlViewProps.onMediaControl`). */
+  mediaControl(element: Element, action: MediaAction): boolean {
+    if (this._disposed) return false;
+    return this.host.mediaControl(element, action);
   }
 
   /** What a player with no picture said (`HtmlViewProps.onMediaEvent`),

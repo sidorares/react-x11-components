@@ -130,6 +130,7 @@ import { animationClock } from '../animation-clock.js';
 import type { MarginLength } from '../paint.js';
 import type { ImageResponse } from '../resources.js';
 import type { MediaEventKind } from '../media.js';
+import type { MediaAction } from '../media-controls.js';
 import {
   CONTENT_HOSTS,
   PLACEHOLDER_SIZE,
@@ -1786,6 +1787,9 @@ export interface HandleInternals {
    *  URL of a feed (`feeds.ts`), whose player says what it does
    *  (`reports`). */
   showClip(element: Element, file: string | null, reports?: boolean): void;
+  /** What a media element's bar shows of what its player said, where the
+   *  page's seconds are not the player's (a `MediaSource`'s stream). */
+  playerShows?(element: Element, kind: MediaEventKind, value: string): void;
   /** What a point of the window is on in this view's document
    *  (`HtmlViewNode.atWindow`). */
   atWindow?(
@@ -9833,6 +9837,12 @@ export class DomHost {
       // a feed's player, in its session's seconds, as the page hears it
       const said = feed.playerSaid(src, kind, value);
       if (!said) return;
+      // the bar's seconds are the page's too
+      this._seams.handle.playerShows?.(
+        el,
+        said.kind as MediaEventKind,
+        said.value,
+      );
       this.entries.call('__player', [
         this.idOf(el),
         feed.pageSrc,
@@ -9842,6 +9852,14 @@ export class DomHost {
       return;
     }
     this.entries.call('__player', [this.idOf(el), src, kind, value]);
+  }
+
+  /** A press in the bar of one of the page's media elements
+   *  (`mediaControlled`, in `dom.ts`): false where no realm is up to do it. */
+  mediaControl(el: Element, action: MediaAction): boolean {
+    if (this._disposed || !this.entries) return false;
+    this.entries.call('__mediaControl', [this.idOf(el), action]);
+    return true;
   }
 
   /** The player of `element` handed a feed's stream, or null for nothing,

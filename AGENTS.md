@@ -15679,6 +15679,26 @@ before it against the clock: **anything new a `::cue()` pseudo-class reads
 is carried in the JSON the same way**, since what `renderCues` hands over
 changes, and so is drawn again, only as that JSON does.
 
+**A media element's controls are nodes beside the document, and a press in
+them is done by the page's element** (`media-controls.ts`,
+`media-playback.ts`). A video has them where it has `controls` or no script
+runs (`showsMediaControls`, which `noteScripting` tells of the document:
+**anything that asks whether a media element shows controls asks it, never
+the attribute**, but for HTML's interactive content, which goes by the
+attribute). Five things are load-bearing. **A press goes to
+`controlMedia`**, which hands it to the realm where scripts run
+(`onMediaControl`), so that the page hears `play`, `pause`, `seeked` and
+`volumechange` and nothing is applied twice: **anything new a bar does is a
+`MediaAction` the realm answers in `mediaControlled`**. **What a bar shows is
+`PlaybackStore`'s**, by element, apart from the rects, since a player says
+where it is four times a second. **The page hears nothing of a press in a
+bar** (`playback.elementOf`, asked in the root's capture handlers), so
+anything new the root does with a pointer asks it, as it asks
+`embedded.contains`. **A video's bar is unmounted when it rests**, not faded:
+core draws a video with anything over it into the window. And **a video's
+player tells the page its time now**, so a player that goes says so
+(`playerGone`), or the page's clock waits for it for good.
+
 **A video is core's `<video>`, mounted over the box, and never drawn
 here** (`media.ts`, `videos.ts`; core's `docs/architecture/video.md`, 8.2).
 The control rule again — a drawn video is a picture of a video — and the

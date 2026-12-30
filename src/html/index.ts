@@ -59,6 +59,7 @@ import {
   isXmlType,
   shadowRootOf,
   tagOf,
+  showsMediaControls,
 } from './dom.js';
 import {
   focusableElement,
@@ -119,6 +120,7 @@ import { CLICK_SLOP, madeUpByCore, useForms } from './widgets.js';
 import { useVideos } from './videos.js';
 import { useSounds } from './sounds.js';
 import type { MediaState } from './media.js';
+import type { MediaEventKind } from './media.js';
 import type { StreamShown } from './media-devices.js';
 import { useEmbedded } from './embedded.js';
 import type { Embedded, RenderEmbedded } from './embedded.js';
@@ -1983,6 +1985,8 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onMedia: videos.onMedia,
     onSounds: sounds.onSounds,
     onMediaEvent: props._onMediaEvent,
+    onMediaControl: props._onMediaControl,
+    mediaPictureInPicture: props._mediaPictureInPicture,
     onEmbedded: props.renderEmbedded ? embedded.onEmbedded : undefined,
     embeddedView: props.renderEmbedded ? embedded.viewOf : undefined,
     onFocusStops: stops.onFocusStops,
@@ -2171,6 +2175,22 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       onKeyDown: (ev: X11KeyboardEvent<DrawnNode>) => {
         stops.onKeyDown(ev);
         if (ev.defaultPrevented) return;
+        // a media element's keys, where it shows its controls and has the
+        // focus, and Escape out of the fullscreen its bar made
+        const focused = stops.elementOf(ev.target as DrawnNode);
+        const media =
+          focused && showsMediaControls(focused) ? focused : undefined;
+        if (
+          !ev.ctrlKey &&
+          !ev.metaKey &&
+          !ev.altKey &&
+          ((media && viewNode.current?.mediaKey(media, ev.keysym)) ||
+            (ev.keysym === XK_ESCAPE &&
+              viewNode.current?.leaveMediaFullscreen()))
+        ) {
+          ev.preventDefault();
+          return;
+        }
         // Escape is a close request at the last popover or dialog shown
         // (HTML 7.7.2), where the document's markup is what shows them
         if (
@@ -2363,6 +2383,8 @@ export function makeHtmlHandle(
       ],
     scrollMoves: (scroller: Element, element: Element) =>
       nodeRef.current?.scrollMoves(scroller, element) ?? false,
+    playerShows: (element: Element, kind: MediaEventKind, value: string) =>
+      nodeRef.current?.playerShows(element, kind, value),
     showClip: (element: Element, file: string | null, reports?: boolean) =>
       nodeRef.current?.showClip(element, file, reports),
     atWindow: (x: number, y: number) => nodeRef.current?.atWindow(x, y) ?? null,
@@ -3435,6 +3457,9 @@ function useDocumentEvents(
 
   return {
     onMouseDownCapture: (ev: X11MouseEvent<DrawnNode>) => {
+      // what is done in a media element's controls is the user agent's,
+      // and no page hears it (HTML 4.8.11.13)
+      if (view.current?.playback.elementOf(ev.target)) return;
       forms.userInput('pointer');
       pressed.current = null;
       panned.current = false;
@@ -3545,6 +3570,7 @@ function useDocumentEvents(
     },
     onMouseUpCapture: (ev: X11MouseEvent<DrawnNode>) => {
       released.current = null;
+      if (view.current?.playback.elementOf(ev.target)) return;
       if (cornerPress.current) {
         cornerPress.current = false;
         view.current?.resizeEnds();
@@ -3628,11 +3654,13 @@ function useDocumentEvents(
       if (node && ev.target === (node as unknown)) node.pointerMoved(ev);
       else if (node) {
         const target = ev.target as DrawnNode;
+        const bar = node.playback.elementOf(target);
         node.pointerBeside(
           ev.x,
           ev.y,
-          forms.controlOf(target) ?? embedded.elementOf(target),
+          bar ?? forms.controlOf(target) ?? embedded.elementOf(target),
         );
+        if (bar) return;
       }
       // a move nothing listens for costs the hit test nothing, and lays
       // nothing out: `elementAtPoint` settles what is owed. A finger's may
