@@ -4,6 +4,7 @@
 // object at every read. WPT's xhr/responsexml-* and response-data-* are the
 // check.
 import { afterEach, test as nodeTest } from 'node:test';
+import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { act, cleanup, renderX11 } from 'react-x11/test';
@@ -11,6 +12,7 @@ import { act, cleanup, renderX11 } from 'react-x11/test';
 import { Html } from '../../src/html/index.js';
 import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { DomHost } from '../../src/html/scripts/host.js';
 import type {
   FetchRequest,
   FetchResponse,
@@ -331,5 +333,118 @@ test("a DOMParser's document is at its global's document's URL, not its base, an
       'complete',
       'https://example.test/elsewhere/',
     ].join('|'),
+  );
+});
+
+/** The bytes the host is handed to decode from here to the end of the test,
+ *  whole and a chunk at a time alike: what a body's decoding costs, counted
+ *  and not timed. */
+function hostDecodes(t: TestContext): { bytes: number } {
+  type Op = (...args: unknown[]) => unknown;
+  const ops = (DomHost as unknown as { _ops: Map<string, Op> })._ops;
+  const count = { bytes: 0 };
+  for (const [name, at] of [
+    ['decodeResponse', 1],
+    ['textDecode', 3],
+  ] as const) {
+    const real = ops.get(name)!;
+    ops.set(name, function (this: unknown, ...args: unknown[]) {
+      count.bytes += Buffer.from(String(args[at]), 'base64').length;
+      return real.apply(this, args);
+    });
+    t.after(() => void ops.set(name, real));
+  }
+  return count;
+}
+
+/** Runs a page's script over a network that hands `chunks` over as a body
+ *  still arriving, `gapMs` apart, and gives back what it logged. */
+async function streamed(
+  script: string,
+  type: string,
+  chunks: number[][],
+  gapMs: number,
+): Promise<string> {
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source: `<!doctype html><html><body><script>${script}</script></body></html>`,
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+        fetch: async (request: FetchRequest): Promise<FetchResponse> => ({
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [['content-type', type]],
+          body: '',
+          chunks: (async function* () {
+            for (const chunk of chunks) {
+              await new Promise((r) => setTimeout(r, gapMs));
+              yield new Uint8Array(chunk);
+            }
+          })(),
+        }),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 10000;
+  while (!logs.length && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  return logs[0] ?? '';
+}
+
+// The old way to read bytes, which a DOS emulator in a page still takes: each
+// chunk that came decoded all of the body so far again, and a 6 MB game held
+// the page's thread past the 15 seconds a browser waits for it.
+test('a body is decoded once however many chunks it came in, where nothing reads it as it loads', async (t) => {
+  const decoded = hostDecodes(t);
+  const chunks = Array.from({ length: 40 }, (_, i) =>
+    Array<number>(500).fill(i + 0x70),
+  );
+  const got = await streamed(
+    'var x = new XMLHttpRequest(); x.open("GET", "game");' +
+      'x.overrideMimeType("text/plain; charset=x-user-defined");' +
+      'var told = 0; x.onprogress = function (e) { told = e.loaded };' +
+      'x.onload = function () { var s = x.responseText;' +
+      '  console.log([told, s.length, s.charCodeAt(0), s.charCodeAt(s.length - 1), s === x.response].join(" ")) };' +
+      'x.send();',
+    'application/zip',
+    chunks,
+    2,
+  );
+  assert.equal(got, `20000 20000 ${0x70} ${0xf780 + 0x97 - 0x80} true`);
+  assert.equal(decoded.bytes, 20000);
+});
+
+test('responseText read as the body loads is what has come of it, a character split across chunks with it', async (t) => {
+  const decoded = hostDecodes(t);
+  // 'あ' is 82 A0 in Shift_JIS: cut in two at the end of every chunk
+  const body = [...Array(4000)].flatMap(() => [0x82, 0xa0]);
+  const chunks = [body.slice(0, 1201)];
+  for (let at = 1201; at < body.length; at += 1700) {
+    chunks.push(body.slice(at, at + 1700));
+  }
+  const got = await streamed(
+    'var x = new XMLHttpRequest(); x.open("GET", "lines");' +
+      'var seen = []; x.onprogress = function () { seen.push(x.responseText) };' +
+      'x.onload = function () { var all = "\\u3042".repeat(4000);' +
+      '  console.log([x.responseText === all, seen.length > 2,' +
+      '    seen.every(function (s) { return all.indexOf(s) === 0 && s.length })].join(" ")) };' +
+      'x.send();',
+    'text/plain;charset=shift_jis',
+    chunks,
+    70,
+  );
+  assert.equal(got, 'true true true');
+  // the start of the body, what each read found new, and the whole at the end
+  assert.ok(
+    decoded.bytes < body.length * 3,
+    `decoded ${decoded.bytes} bytes of ${body.length}`,
   );
 });

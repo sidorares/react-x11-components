@@ -8937,6 +8937,14 @@ closes a way out a DOM binding opens by accident:
   `responseXML` answer the same object, a failure's `null` as much as a
   document, until the next `open()` or answer. **Anything that sets
   `_response` clears `_made`**, or a read answers the last request's object.
+- **And its text is decoded as it is read, never as its bytes come**
+  (`_text`, `_textSoFar`). While it loads, its chunks are kept, a read of
+  `responseText` decodes the ones no read has, and the whole is joined and
+  decoded once, at the end. Joined and decoded at each chunk, a body cost
+  its own length times its chunks: a Doom page's 6 MB game, read as
+  `x-user-defined`, which the host decodes, held its tab past the 15 s a
+  `<Frame>` pane is ended at. **Anything new that reads a body while it
+  loads takes what is new in it**, never all of it again.
 - **A request's header names go on the wire in the case the page gave
   them** (`HEADER_CASE`, `casedHeaders` in `network.ts`; `_asSent` on the
   facade's `Headers`). HTTP/1.1 keeps the case it is sent in and a server

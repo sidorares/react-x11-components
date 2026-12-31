@@ -49245,6 +49245,9 @@ export function installDom(
   /** How long after `send()` an XMLHttpRequest's request may leave before
    *  its timeout counts from when it left (`_armTimeout`). */
   const XHR_HELD_MS = 10;
+  /** How much of a body still loading says its encoding, an XML declaration
+   *  included: once this much is in, one decoder reads the rest. */
+  const XHR_HEAD = 1024;
   class XMLHttpRequestEventTarget extends EventTarget {
     constructor() {
       super();
@@ -49383,7 +49386,62 @@ export function installDom(
     _url = '';
     _headers = new Headers();
     _response: Any = null;
-    _text = '';
+    /** The body as text: all of it once done, and what has come of it while
+     *  it loads. Decoded as it is asked for, never as the bytes come: decoded
+     *  whole at each chunk, a 6 MB body was decoded a gigabyte over, and a
+     *  page's `progress` waited on it. */
+    get _text(): string {
+      if (this._readyState !== 4) return this._textSoFar();
+      this._wholeText ??= this._decode(this._raw);
+      return this._wholeText;
+    }
+    _wholeText: string | null = null;
+    /** The chunks of a body still loading, and how many bytes they hold. */
+    _chunks: Uint8Array[] = [];
+    _received = 0;
+    /** The streaming decode of a body still loading: its decoder, what it
+     *  made of the first `read` chunks, and they are not decoded again. */
+    _loadingText: { decoder: Any; text: string; read: number } | null = null;
+    _textSoFar(): string {
+      if (!this._received) return '';
+      let at = this._loadingText;
+      if (!at) {
+        // its encoding is told by its start, a byte order mark or an XML
+        // declaration (XHR 3.6.9), so one is settled on once that is all in
+        const head: Uint8Array[] = [];
+        let length = 0;
+        for (const chunk of this._chunks) {
+          if (length >= XHR_HEAD) break;
+          head.push(chunk);
+          length += chunk.length;
+        }
+        this._decode(joinBytes(head).subarray(0, XHR_HEAD));
+        // `replacement` is no `TextDecoder`'s, and makes one U+FFFD of any body
+        if (this._encoding === 'replacement') return '\ufffd';
+        at = { decoder: new TextDecoder(this._encoding), text: '', read: 0 };
+      }
+      while (at.read < this._chunks.length) {
+        at.text += at.decoder.decode(this._chunks[at.read++], { stream: true });
+      }
+      if (this._received >= XHR_HEAD) this._loadingText = at;
+      // the host keeps a legacy decoder's state until its stream is ended
+      else at.decoder.decode();
+      return at.text;
+    }
+    /** What has come of a body still loading is let go of, its decoder's
+     *  state on the host with it. */
+    _endLoading(): void {
+      this._loadingText?.decoder.decode();
+      this._loadingText = null;
+      this._chunks = [];
+      this._received = 0;
+    }
+    /** No body: a request opened again, or one that failed. */
+    _noBody(): void {
+      this._endLoading();
+      this._raw = new Uint8Array(0);
+      this._wholeText = null;
+    }
     _sent = false;
     /** Which `send()` is under way: one an `abort()` or an `open()` left
      *  behind answers nothing. */
@@ -49482,8 +49540,7 @@ export function installDom(
       this._headers = new Headers();
       this._response = null;
       this._made = null;
-      this._text = '';
-      this._raw = new Uint8Array(0);
+      this._noBody();
       this._sent = false;
       this._token = null;
       xhrsUnderWay.delete(this);
@@ -49696,7 +49753,6 @@ export function installDom(
             ended();
             return undefined;
           }
-          const chunks: Uint8Array[] = [];
           let lastChunkAt = -Infinity;
           const pump = (): Any =>
             reader.read().then(
@@ -49706,12 +49762,12 @@ export function installDom(
                   return undefined;
                 }
                 if (done) {
+                  this._raw = joinBytes(this._chunks);
                   ended();
                   return undefined;
                 }
-                chunks.push(value);
-                this._raw = joinBytes(chunks);
-                this._text = this._decode(this._raw);
+                this._chunks.push(value);
+                this._received += value.length;
                 // a chunk is told at most every 50ms or so ("process
                 // response body chunk")
                 const at = now();
@@ -49720,10 +49776,10 @@ export function installDom(
                   if (this.readyState === 2) this._readyState = 3;
                   this._state(3);
                   if (attempt !== this._attempt) return undefined;
-                  this._toldLoaded = this._raw.length;
+                  this._toldLoaded = this._received;
                   this._progress('progress', {
                     lengthComputable: total > 0,
-                    loaded: this._raw.length,
+                    loaded: this._received,
                     total,
                   });
                   if (attempt !== this._attempt) return undefined;
@@ -49819,6 +49875,7 @@ export function installDom(
       this._sent = false;
       this._controller = null;
       xhrsUnderWay.delete(this);
+      this._endLoading();
       this._state(4);
       if (attempt !== this._attempt) return;
       this._progress('load', size);
@@ -49913,7 +49970,7 @@ export function installDom(
       this._statusText = response.statusText;
       this._responseURL = response.url;
       this._raw = response._raw ?? new Uint8Array(0);
-      this._text = this._decode(this._raw);
+      this._wholeText = null;
       this._sent = false;
       const size = {
         lengthComputable: true,
@@ -50135,8 +50192,10 @@ export function installDom(
       if (html && this.responseType === '') return null;
       let made: Any;
       if (html) {
+        // read first: decoding it is what says its encoding
+        const text = this._text;
         made = wrap(
-          Number(call('parseDocument', this._text, undefined, this._encoding)),
+          Number(call('parseDocument', text, undefined, this._encoding)),
         );
       } else {
         const id = call('parseXml', this._text, essence, 'strict');
@@ -50167,8 +50226,7 @@ export function installDom(
       this._responseURL = '';
       this._response = null;
       this._made = null;
-      this._text = '';
-      this._raw = new Uint8Array(0);
+      this._noBody();
       this._state(4);
       if (!this._uploadDone) {
         this._uploadDone = true;
