@@ -7,7 +7,7 @@
 // a host of its own. A worker's thread has this module to itself, and a tab
 // is a process, so neither reaches another: a lock is held across the realms
 // of a tab, and `docs/components/html.md` says so.
-import { nodeModule } from './platform.js';
+import { builtinModule } from './platform.js';
 
 /** A `BroadcastChannel` of a realm: told what another posts. */
 export interface ChannelEnd {
@@ -217,7 +217,7 @@ interface ZlibModule {
   createInflateRaw(): ZlibStream;
   createBrotliDecompress(): ZlibStream;
 }
-const zlib = await nodeModule<ZlibModule>('zlib');
+const zlib = builtinModule<ZlibModule>('zlib');
 
 const MAKERS: Record<string, () => ZlibStream> = {
   'compress gzip': zlib.createGzip,

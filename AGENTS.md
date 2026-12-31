@@ -11488,10 +11488,15 @@ and hears no `load` and no `pageshow`. Three more things:
 
 - **The engine's Node is written out** (`scripts/platform.ts`): `node:vm`,
   `node:util` and `node:worker_threads` are loaded with a specifier the
-  compiler cannot see, at the top of the module that needs them — top-level
-  `await`, which only the lazy chunk has — and the globals each module
+  compiler cannot see, at the top of the module that needs them
+  (`builtinModule`, which is at once), and the globals each module
   uses are `declare const` in that module, never in a declaration file,
   which would declare them for every component the build compiles.
+  **No module a thread's entry imports has a top-level `await`**: V8 ends the
+  process where a thread is stopped while a module runs that waited for an
+  async one, and a process that exits stops the threads it does not hold
+  open, a spare still loading among them. The entry itself may await, since
+  nothing waits for it, and `test/treeshake.test.ts` holds the rest to it.
 - **`dom.ts`, `raster.ts` and `webgl.ts` declare page globals, not host
   ones**: they run in the page's context by `toString()`, so a
   `queueMicrotask` or a `DOMException` there is the context's, and an

@@ -13,7 +13,7 @@
 // "concrete" (HTML 7.1.2.1) has none, so it can neither leave a value here nor
 // take one. What a value was left by is kept with it, and only a realm of that
 // cluster takes it, whatever text it was handed.
-import { nodeModule } from './platform.js';
+import { builtinModule } from './platform.js';
 import type {
   MessagePortLike,
   UtilModule,
@@ -21,9 +21,9 @@ import type {
   WorkerThreadsModule,
 } from './platform.js';
 
-const { types } = await nodeModule<UtilModule>('util');
-const threads = await nodeModule<WorkerThreadsModule>('worker_threads');
-const { randomBytes } = await nodeModule<{
+const { types } = builtinModule<UtilModule>('util');
+const threads = builtinModule<WorkerThreadsModule>('worker_threads');
+const { randomBytes } = builtinModule<{
   randomBytes(size: number): { toString(encoding: 'hex'): string };
 }>('crypto');
 

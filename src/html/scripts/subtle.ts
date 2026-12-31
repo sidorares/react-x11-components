@@ -23,7 +23,7 @@
 // where the runtime allows it, since that is what lets it be sealed: the
 // `extractable` a page sees is the record's, and is enforced here.
 // `docs/prd-webcrypto.md` has the alternatives.
-import { nodeModule } from './platform.js';
+import { builtinModule } from './platform.js';
 import type { BufferClass } from './platform.js';
 import type { Primitive } from './dom.js';
 
@@ -63,7 +63,7 @@ interface CryptoModule {
   createDecipheriv(name: string, key: Uint8Array, iv: Uint8Array): Cipher;
 }
 const { createCipheriv, createDecipheriv } =
-  await nodeModule<CryptoModule>('crypto');
+  builtinModule<CryptoModule>('crypto');
 
 /** What a key is, sealed. */
 interface KeyRecord {

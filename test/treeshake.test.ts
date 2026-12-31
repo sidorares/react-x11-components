@@ -533,3 +533,56 @@ test("a worker's thread loads none of the renderer", () => {
     );
   }
 });
+
+/**
+ * V8 fails a check, and ends the process, where a thread is stopped while a
+ * module runs that waited for one with a top-level `await`: by `terminate()`,
+ * or as the process exits, which stops a thread it does not hold open
+ * wherever it is. CI had it as a test file ended with a spare worker thread
+ * still loading. So a thread's entry alone may await. esbuild says where each
+ * is as it refuses them in a CommonJS bundle, packages included; what is
+ * imported with `import()` is a graph of its own.
+ */
+test('nothing a thread loads before its entry has a top-level await', async () => {
+  const entries = [
+    'html/scripts/worker-thread.js',
+    'html/scripts/sync-fetch-thread.js',
+    'html/media-codec-thread.js',
+    'html/onnx-thread.js',
+    'pdf/worker-thread.js',
+    'maps/gl/build-worker.js',
+  ].map((name) => path.join(ROOT, 'dist', name));
+  for (const entry of entries) {
+    assert.ok(existsSync(entry), entry);
+    const result = await esbuild
+      .build({
+        entryPoints: [entry],
+        bundle: true,
+        write: false,
+        platform: 'node',
+        format: 'cjs',
+        logLevel: 'silent',
+        logLimit: 0,
+        plugins: [
+          {
+            name: 'static-imports-alone',
+            setup(build) {
+              build.onResolve({ filter: /./ }, ({ kind, path: id }) =>
+                kind === 'dynamic-import' ? { path: id, external: true } : null,
+              );
+            },
+          },
+        ],
+      })
+      .catch((failure: esbuild.BuildFailure) => failure);
+    const awaits = result.errors.map(
+      ({ text, location }) => `${location?.file}:${location?.line} ${text}`,
+    );
+    const own = path.relative(process.cwd(), entry);
+    assert.deepEqual(
+      awaits.filter((at) => !at.startsWith(`${own}:`)),
+      [],
+      `what ${own} imports`,
+    );
+  }
+});

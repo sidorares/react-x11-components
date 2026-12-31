@@ -34,7 +34,7 @@ import {
   judgeScript,
   type ValueModule,
 } from './script-origin.js';
-import { nodeModule } from './platform.js';
+import { builtinModule } from './platform.js';
 import type {
   AbortControllerClass,
   AbortSignalLike,
@@ -66,7 +66,7 @@ declare const crypto: { randomUUID(): string };
 declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
 
 const { parentPort, receiveMessageOnPort, workerData } =
-  await nodeModule<WorkerThreadsModule>('worker_threads');
+  builtinModule<WorkerThreadsModule>('worker_threads');
 
 /** How long a worker's own code may run in one task. Longer than a page's:
  *  a worker is where a page puts work that takes a while, and its thread

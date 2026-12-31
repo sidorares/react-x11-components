@@ -45,7 +45,7 @@
 // PRD's threat model says what is: the process, which is a weak one today.
 // This is why scripts are off unless a switch turns them on.
 import { installDom } from './dom.js';
-import { isBun, nodeModule, runtimeProcess } from './platform.js';
+import { isBun, builtinModule, runtimeProcess } from './platform.js';
 import type {
   SetTimeout,
   UrlClass,
@@ -139,8 +139,8 @@ export const taskClock = {
 
 // The runtime's `vm` and `util`, loaded as this module is: it is reached
 // only once a document's scripts are turned on (`./load.ts`).
-const vm = await nodeModule<VmModule>('vm');
-const { types } = await nodeModule<UtilModule>('util');
+const vm = builtinModule<VmModule>('vm');
+const { types } = builtinModule<UtilModule>('util');
 
 /** The runtime's promise hooks, where it has them: Node's `v8` does, and
  *  Bun's has none. What tells a promise the page handled in its own
@@ -150,10 +150,8 @@ interface PromiseHooksLike {
 }
 const promiseHooks = isBun()
   ? null
-  : await nodeModule<{ promiseHooks?: PromiseHooksLike }>('v8').then(
-      (v8) => v8.promiseHooks ?? null,
-      () => null,
-    );
+  : (builtinModule<{ promiseHooks?: PromiseHooksLike }>('v8').promiseHooks ??
+    null);
 
 /**
  * WebAssembly's JavaScript Promise Integration (`WebAssembly.Suspending`
@@ -164,14 +162,12 @@ const promiseHooks = isBun()
  * nothing else. Only where the runtime has the flag and not the API; Bun's
  * JavaScriptCore has neither.
  */
-async function enableJspi(): Promise<void> {
+function enableJspi(): void {
   const wasm = (globalThis as { WebAssembly?: { Suspending?: unknown } })
     .WebAssembly;
   if (!wasm || typeof wasm.Suspending === 'function' || isBun()) return;
   try {
-    const v8 = await nodeModule<{ setFlagsFromString(flags: string): void }>(
-      'v8',
-    );
+    const v8 = builtinModule<{ setFlagsFromString(flags: string): void }>('v8');
     v8.setFlagsFromString('--experimental-wasm-jspi');
     // Node 20's and 22's V8 have an earlier proposal behind the flag —
     // `WebAssembly.Function` and a `Suspender` — which no browser ships and
@@ -187,7 +183,7 @@ async function enableJspi(): Promise<void> {
     // a runtime with no such flag runs pages without it
   }
 }
-await enableJspi();
+enableJspi();
 
 /**
  * V8 keeps what an indirect `eval` and the `Function` constructors compile by
@@ -207,12 +203,10 @@ await enableJspi();
  * worker's thread is an isolate of its own, which shares no cache with its
  * page. Bun's JavaScriptCore keeps none, and is left alone.
  */
-async function keepCompiledApart(): Promise<void> {
+function keepCompiledApart(): void {
   if (isBun()) return;
   try {
-    const v8 = await nodeModule<{ setFlagsFromString(flags: string): void }>(
-      'v8',
-    );
+    const v8 = builtinModule<{ setFlagsFromString(flags: string): void }>('v8');
     v8.setFlagsFromString('--no-compilation-cache');
     // and a regular expression that goes back over its text for ever, a
     // page's or a field's `pattern`, is finished by V8's other engine, as
@@ -224,7 +218,7 @@ async function keepCompiledApart(): Promise<void> {
     // a runtime with no such flag has no such cache to turn off
   }
 }
-await keepCompiledApart();
+keepCompiledApart();
 
 /**
  * The scheduling state a page's task runs with, carried to what descends
@@ -249,13 +243,12 @@ interface AsyncStore<T> {
   getStore(): T | undefined;
   enterWith(store: T | undefined): void;
 }
-const schedulingStore = await nodeModule<{
+const { AsyncLocalStorage } = builtinModule<{
   AsyncLocalStorage?: new <T>() => AsyncStore<T>;
-}>('async_hooks').then(
-  (hooks) =>
-    hooks.AsyncLocalStorage ? new hooks.AsyncLocalStorage<string>() : null,
-  () => null,
-);
+}>('async_hooks');
+const schedulingStore = AsyncLocalStorage
+  ? new AsyncLocalStorage<string>()
+  : null;
 
 export interface EngineOptions {
   /** How long the page's own code may run in one task — an entry, and

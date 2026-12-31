@@ -9,7 +9,7 @@
 import { onnxModel } from './onnx-model.js';
 import type { OnnxModel, OnnxType } from './onnx-model.js';
 import type { FromOnnxThread, ToOnnxThread } from './onnx.js';
-import { nodeModule } from './scripts/platform.js';
+import { builtinModule } from './scripts/platform.js';
 import type { WorkerThreadsModule } from './scripts/platform.js';
 
 /** The slice of `onnxruntime-node` used here. */
@@ -34,7 +34,7 @@ interface OrtModule {
   };
 }
 
-const { parentPort } = await nodeModule<WorkerThreadsModule>('worker_threads');
+const { parentPort } = builtinModule<WorkerThreadsModule>('worker_threads');
 const port = parentPort!;
 
 const tell = (m: FromOnnxThread, transfer: ArrayBufferLike[] = []): void =>

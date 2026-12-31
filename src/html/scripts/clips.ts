@@ -17,7 +17,7 @@
 import type { Element } from 'domhandler';
 
 import { vp9Mp4 } from './mp4.js';
-import { nodeModule } from './platform.js';
+import { builtinModule } from './platform.js';
 import { WebmReader } from './webm.js';
 import type { WebmPacket } from './webm.js';
 
@@ -34,9 +34,9 @@ interface FsPromises {
   ): Promise<void>;
 }
 
-const fs = await nodeModule<FsPromises>('fs/promises');
-const { tmpdir } = await nodeModule<{ tmpdir(): string }>('os');
-const { dirname, join } = await nodeModule<{
+const fs = builtinModule<FsPromises>('fs/promises');
+const { tmpdir } = builtinModule<{ tmpdir(): string }>('os');
+const { dirname, join } = builtinModule<{
   dirname(path: string): string;
   join(...parts: string[]): string;
 }>('path');

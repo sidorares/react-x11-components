@@ -3,14 +3,14 @@
 // what a feed's segments are cut from has to be H.264 and AAC again, since
 // the platform's player is handed no key (`feeds.ts`).
 
-import { nodeModule } from './platform.js';
+import { builtinModule } from './platform.js';
 import type { SampleCrypt } from './fmp4.js';
 
 interface Decipher {
   update(data: Uint8Array): Uint8Array;
   setAutoPadding(on: boolean): void;
 }
-const { createDecipheriv } = await nodeModule<{
+const { createDecipheriv } = builtinModule<{
   createDecipheriv(name: string, key: Uint8Array, iv: Uint8Array): Decipher;
 }>('crypto');
 

@@ -26,7 +26,7 @@
 //     `TypeError`.
 
 import type { VmContext, VmModule, VmScript } from './platform.js';
-import { nodeModule } from './platform.js';
+import { builtinModule } from './platform.js';
 import { paintScope } from './paint-scope.js';
 import { FACADE, lockStacks } from './stacks.js';
 import { workletScope } from './worklet-scope.js';
@@ -47,7 +47,7 @@ const STACKS = `(function () {
 
 declare const URL: new (url: string, base?: string) => { href: string };
 
-const vm = await nodeModule<VmModule>('vm');
+const vm = builtinModule<VmModule>('vm');
 
 /** A module of a worklet's, as the runtime has it (`vm.SourceTextModule`). */
 interface WorkletModule {
