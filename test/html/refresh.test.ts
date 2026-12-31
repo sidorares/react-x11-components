@@ -65,6 +65,8 @@ import {
   view,
   withForeignObjects,
 } from './harness.js';
+import { holdClock } from '../held-clock.js';
+import { animationClock } from '../../src/html/animation-clock.js';
 
 afterEach(cleanup);
 
@@ -288,6 +290,42 @@ metric(
         `${name}: not as a build draws it`,
       );
     }
+  },
+);
+
+metric(
+  'a theme that fades its colours is restyled in place, and every element of it runs',
+  async (t) => {
+    const clock = holdClock(t, animationClock);
+    const rows = Array.from(
+      { length: PAST_THE_CAP },
+      (_, i) => `<p${i ? '' : ' id="first"'}>Paragraph ${i}</p>`,
+    ).join('');
+    const { result, node } = await render(
+      '<!doctype html><html><head><style>' +
+        ':root{--fg:#111111} .dark{--fg:#dd0000} body{margin:0}' +
+        'p{margin:0;color:var(--fg);transition:color 160ms linear}' +
+        '</style></head><body>' +
+        rows +
+        '</body></html>',
+      300,
+    );
+    const el = view(node);
+    const was = await snapshot(result, el);
+    const tree = treeOf(el);
+    const body = byId(el, 'first').parent as unknown as Element;
+    const html = body.parent as unknown as Element;
+    el.touchDocument([setClass(html, 'dark')]);
+    await snapshot(result, el);
+    assert.ok(treeOf(el) === tree, 'the boxes were built again');
+    // and the frames after are the animation's, which keep their own limit
+    for (let i = 0; i < 5; i++) await clock.frame();
+    const between = await snapshot(result, el);
+    await clock.finish();
+    const after = await snapshot(result, el);
+    assert.ok(bytesApart(between, was) > 0, 'nothing ran');
+    assert.ok(bytesApart(between, after) > 0, 'it went there at once');
+    assert.strictEqual(bytesApart(after, await rebuilt(result, el)), 0);
   },
 );
 
