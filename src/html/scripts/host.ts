@@ -457,6 +457,7 @@ import {
 import type { SpeculationRuleSet } from './speculation-rules.js';
 import type { AgentCluster } from './agent-cluster.js';
 import {
+  ELEMENT_INITIATORS,
   ENTRY_TIMES,
   navigationFields,
   resourceEntry,
@@ -633,6 +634,7 @@ import {
   PageCsp,
   cspNonceOf,
   reportEndpointsOf,
+  callingScript,
   runningScriptAt,
 } from './csp-host.js';
 import { FrameStylePolicies } from './frame-styles.js';
@@ -845,6 +847,9 @@ export interface FetchRequest {
   /** The body's bytes, where it is not text — a stream read to its end, a
    *  `Blob`, an `ArrayBuffer`, a multipart form — sent as they are. */
   bytes?: Uint8Array;
+  /** A worker's module's importer, by its URL, for its resource timing
+   *  entry: the page's runner's to read, and no host's. */
+  importer?: string;
   /**
    * Whether the body was a page's `ReadableStream`, read to its end before
    * it was handed over: a body whose source is null (Fetch 2.2.5), which
@@ -1204,6 +1209,8 @@ interface PageRequest extends FetchRequest {
   /** What made it, which its resource timing entry says: `fetch`,
    *  `xmlhttprequest`, `beacon`, `other`. */
   initiator?: string;
+  /** The script that made it, for that entry (`DomHost.initiatorUrl`). */
+  initiatorUrl?: string | null;
   /** The element that made it, which a policy's violation is told at: a
    *  media element's CORS request. Never the page's to say. */
   element?: Element;
@@ -1253,6 +1260,28 @@ const LINK_FETCH_ATTRIBUTES = new Set([
   'crossorigin',
 ]);
 
+/** The elements whose own resource `<Html>` asks for after the script that
+ *  named it has gone on, and the attributes that name it. */
+const SOURCE_ELEMENTS = new Set([
+  'embed',
+  'image',
+  'img',
+  'input',
+  'link',
+  'object',
+  'script',
+  'video',
+]);
+const NAMES_SOURCE = new Set([
+  'data',
+  'href',
+  'poster',
+  'rel',
+  'src',
+  'srcset',
+  'xlink:href',
+]);
+
 /** A request's preload key (HTML 4.6.7.12): what a preload and the request
  *  that consumes it agree on. */
 const preloadKey = (request: PageRequest): string =>
@@ -1262,6 +1291,7 @@ const preloadKey = (request: PageRequest): string =>
 const timingOf = (request: PageRequest): Omit<ResourceContext, 'origin'> => ({
   name: request.url,
   initiatorType: request.initiator ?? 'fetch',
+  initiatorUrl: request.initiatorUrl,
   mode: request.mode,
 });
 
@@ -5052,6 +5082,8 @@ export interface Entries {
   /** Whether this realm's code is running (`ScriptEngine.running`): where
    *  it is not, what calls into it is another realm's. */
   readonly running?: boolean;
+  /** The classic script running at its top level (`ScriptEngine.scriptUrl`). */
+  readonly scriptUrl?: string | null;
   /** Run now what a task owed the realms it reached, before the next task
    *  (`ScriptEngine.drainOwed`). */
   drainOwed?(): void;
@@ -20686,6 +20718,7 @@ export class DomHost {
               ? 'page'
               : false;
         const page = !!(bits & 2);
+        const by = page ? this._callerKnown() : null;
         // what the page's realm clamped already, by the timer's nesting
         // level (HTML 8.6), and an interval's repeats past five levels
         const ms = Math.max(0, Number(b) || 0);
@@ -20706,7 +20739,12 @@ export class DomHost {
             this._timers.delete(id);
             this._due.delete(id);
           }
-          this.entries?.call('__timer', [id]);
+          this._timerBy = by;
+          try {
+            this.entries?.call('__timer', [id]);
+          } finally {
+            this._timerBy = null;
+          }
         };
         this._arm(id, fire, ms, urgent, page);
         return null;
@@ -21942,6 +21980,14 @@ export class DomHost {
   ): void {
     if (type === 'characterData') this._styleBlockChanged(target.parent);
     if (type === 'attributes') {
+      if (
+        name &&
+        NAMES_SOURCE.has(name) &&
+        target instanceof Element &&
+        SOURCE_ELEMENTS.has(target.name)
+      ) {
+        this._noteInitiator([target]);
+      }
       // and as the attribute is set on one in the document
       if (
         name === 'style' &&
@@ -25818,6 +25864,7 @@ export class DomHost {
     const clock: ResourceClock | null = /^https?:/i.test(src)
       ? { start: performance.now(), hops: [] }
       : null;
+    const initiatorUrl = clock && this.initiatorUrl();
     // the redirects it goes by, which its container's embedder policies are
     // asked of as its response is (`_embedderRefuses`)
     const redirects: RedirectHop[] = [];
@@ -25948,6 +25995,7 @@ export class DomHost {
           if (!clock?.hops.length || !told || saved) return;
           this._markTiming(clock, {
             name: asked,
+            initiatorUrl,
             initiatorType: frame.name,
             mode: 'navigate',
           });
@@ -27758,17 +27806,29 @@ export class DomHost {
         this._selectedUpdate(select);
       return;
     }
-    const found = DomUtils.findAll(
-      (el) =>
+    // what a script put in is its to have asked for, one it named the
+    // source of before among it
+    const sourced: Element[] = [];
+    const running = !!this.entries?.running;
+    const found = DomUtils.findAll((el) => {
+      if (
+        running &&
+        SOURCE_ELEMENTS.has(el.name) &&
+        !ELEMENT_INITIATORS.has(el)
+      ) {
+        sourced.push(el);
+      }
+      return (
         !!atSteps?.has(el) ||
         el.name === 'script' ||
         el.name === 'link' ||
         el.name === 'style' ||
         el.name === 'details' ||
         el.name === 'meta' ||
-        FRAME_TAGS.has(el.name),
-      nodes as AnyNode[],
-    );
+        FRAME_TAGS.has(el.name)
+      );
+    }, nodes as AnyNode[]);
+    this._noteInitiator(sourced);
     // each blocks the document's rendering where it may still be added to
     // what does (HTML 3.1.6), whatever its preparing does next
     if (found.length) {
@@ -28561,6 +28621,7 @@ export class DomHost {
   /** A request the document makes for a link, timed as a page's `fetch`
    *  is, so the page reads its resource timing entry (`_markTiming`). */
   private _timedFetch(request: PageRequest): Promise<FetchResponse> {
+    request = { ...request, initiatorUrl: this.initiatorUrl() };
     // no network has a blob URL: it is what it names as the request is made,
     // which a page may revoke straight after (Fetch 4.2, "blob")
     if (/^blob:/i.test(request.url)) {
@@ -33139,22 +33200,19 @@ export class DomHost {
         headers.push(['ping-from', document]);
       }
       headers.push(['ping-to', target]);
-      this._fetchFor(
-        {
-          url,
-          method: 'POST',
-          headers,
-          body: 'PING',
-          mode: 'no-cors',
-          credentials: 'include',
-          redirect: 'follow',
-          uaHeaders: headers.map(([k]) => k),
-          referrerSource: 'no-referrer',
-          destination: '',
-          initiator: 'ping',
-        },
-        new AbortController().signal,
-      ).then(release, () => {});
+      this._timedFetch({
+        url,
+        method: 'POST',
+        headers,
+        body: 'PING',
+        mode: 'no-cors',
+        credentials: 'include',
+        redirect: 'follow',
+        uaHeaders: headers.map(([k]) => k),
+        referrerSource: 'no-referrer',
+        destination: '',
+        initiator: 'ping',
+      }).then(release, () => {});
     }
   }
 
@@ -33207,7 +33265,10 @@ export class DomHost {
     };
     let request: PageRequest;
     try {
-      request = this._pageRequest(json);
+      request = {
+        ...this._pageRequest(json),
+        initiatorUrl: this.initiatorUrl(),
+      };
     } catch {
       return;
     }
@@ -33357,12 +33418,42 @@ export class DomHost {
     try {
       const record = resourceEntry(clock, {
         ...context,
+        initiatorUrl: context.initiatorUrl ?? this._documentUrl(doc),
         origin: this._originOfDocument(doc),
       });
       if (record) this._entryMade(record, 0, doc);
     } catch (error) {
       this._seams.log('warn', `A resource timing entry was not made: ${error}`);
     }
+  }
+
+  /** The script whose top level set the page's timer now running, by its
+   *  URL. */
+  private _timerBy: string | null = null;
+
+  /** The script that called for what runs now, where that is known with no
+   *  look at the stack: a classic script at its top level, or what set the
+   *  timer whose task this is. */
+  private _callerKnown(): string | null {
+    return this.entries?.running
+      ? (this.entries.scriptUrl ?? this._timerBy)
+      : null;
+  }
+
+  /** The script that asks for a resource now, by its URL (Resource Timing,
+   *  `initiatorUrl`), or null where none runs and it is the document's own:
+   *  the one the task under way began in, and not a library it called, and
+   *  for a timer the one that set it, whose callback may be another's. */
+  initiatorUrl(): string | null {
+    if (!this.entries?.running) return null;
+    return this._callerKnown() ?? callingScript();
+  }
+
+  /** The script running notes itself as what an element's resource is asked
+   *  for by (`ELEMENT_INITIATORS`). */
+  private _noteInitiator(els: readonly Element[]): void {
+    const url = els.length ? this.initiatorUrl() : null;
+    if (url) for (const el of els) ELEMENT_INITIATORS.set(el, url);
   }
 
   /** Where the realm's `performance.now()` counts from on this thread's
@@ -33489,7 +33580,10 @@ export class DomHost {
       if (context) this._markTiming(clock, context);
     };
     try {
-      request = this._pageRequest(json);
+      request = {
+        ...this._pageRequest(json),
+        initiatorUrl: this.initiatorUrl(),
+      };
       const {
         bytes,
         chunks: _chunks,
@@ -33782,6 +33876,7 @@ export class DomHost {
       // a resource timing entry of the element's, told once the body is
       // in, or as the fetch ends short of it (Resource Timing 2, 4.2.1)
       const clock: ResourceClock = { start: performance.now(), hops: [] };
+      const initiatorUrl = this.initiatorUrl();
       let timed = false;
       const timeIt = (failed = false): void => {
         if (timed) return;
@@ -33790,6 +33885,7 @@ export class DomHost {
         if (failed) clock.failed = true;
         this._markTiming(clock, {
           name: first,
+          initiatorUrl,
           initiatorType: tagOf(el),
           mode: cors ? 'cors' : 'no-cors',
         });

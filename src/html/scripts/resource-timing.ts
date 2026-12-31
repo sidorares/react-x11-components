@@ -261,6 +261,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     'renderBlockingStatus',
     'contentType',
     'contentEncoding',
+    'initiatorUrl',
   ];
 
   class PerformanceResourceTiming extends PerformanceEntry {

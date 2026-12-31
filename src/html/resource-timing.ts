@@ -74,7 +74,16 @@ export interface ResourceContext {
    *  by CORS, `navigate` for a frame's document. */
   mode: 'cors' | 'no-cors' | 'same-origin' | 'navigate';
   renderBlocking?: boolean;
+  /** The script or the stylesheet that asked for it, by its URL; null or
+   *  absent for its document. */
+  initiatorUrl?: string | null;
 }
+
+/** The script that put an element in, or last named what it shows, by the
+ *  script's URL (Resource Timing, `initiatorUrl`): what a request for the
+ *  element says asked for it, since that is made later, as `<Html>` next
+ *  reads the tree. None for what the parser made. */
+export const ELEMENT_INITIATORS = new WeakMap<object, string>();
 
 /** The attributes of a `PerformanceResourceTiming`, as they cross into a
  *  page's realm. */
@@ -106,6 +115,8 @@ export interface ResourceEntryRecord {
   renderBlockingStatus: string;
   contentType: string;
   contentEncoding: string;
+  /** The document, the script or the stylesheet that asked for it. */
+  initiatorUrl: string;
   serverTiming: { name: string; duration: number; description: string }[];
 }
 
@@ -190,6 +201,12 @@ const essenceOf = (value: string): string | null => {
   return `${type}/${subtype}`.toLowerCase();
 };
 
+/** Whether a response names `origin`, or any, as one that may read it. */
+const corsAllowed = (headers: [string, string][], origin: string): boolean => {
+  const allow = field(headers, 'access-control-allow-origin');
+  return allow === '*' || allow === origin || allow === 'null';
+};
+
 /** A header's values, split at the commas outside quotes (Fetch 2.2.2,
  *  "get, decode, and split"). */
 const splitValues = (value: string): string[] => {
@@ -257,6 +274,7 @@ const SUPPORTED = new Set([
   'text/event-stream',
   'image/png',
   'image/jpeg',
+  'image/jpg',
   'image/gif',
   'image/webp',
   'image/avif',
@@ -397,7 +415,15 @@ export function resourceEntry(
   // an element's request of another origin, and a frame's document of one,
   // is answered with
   const opaque =
-    !!clock.failed || (!sameOrigin && (context.mode === 'no-cors' || navigate));
+    !!clock.failed ||
+    (!sameOrigin &&
+      (context.mode === 'no-cors' ||
+        navigate ||
+        // and one CORS keeps from the page, a font's or an image's
+        (context.mode === 'cors' &&
+          !!last?.headers?.length &&
+          !last.worker &&
+          !corsAllowed(last.headers, origin))));
   const headers = last?.headers;
   const cached = !!clock.cache;
   const status = opaque ? 0 : (last?.status ?? (cached ? 200 : 0));
@@ -414,9 +440,10 @@ export function resourceEntry(
     startTime: clock.start,
     duration: end - clock.start,
     initiatorType: context.initiatorType,
+    initiatorUrl: context.initiatorUrl ?? '',
     // a cached body a 304 let be used again as much as one used as it was
-    // (Resource Timing 2, `deliveryType`)
-    deliveryType: cached || clock.revalidated ? 'cache' : '',
+    // (Resource Timing 2, `deliveryType`), told where the timing is
+    deliveryType: allowed && (cached || clock.revalidated) ? 'cache' : '',
     nextHopProtocol: '',
     workerStart: 0,
     redirectStart: 0,
