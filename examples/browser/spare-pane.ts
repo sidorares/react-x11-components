@@ -39,7 +39,12 @@ interface Launch {
 }
 
 const CHILD = fileURLToPath(import.meta.resolve('react-x11/frame/child'));
-const PRELOAD = fileURLToPath(new URL('./pane-preload.ts', import.meta.url));
+const PRELOAD = fileURLToPath(
+  new URL(
+    import.meta.url.endsWith('.ts') ? './pane-preload.ts' : './pane-preload.js',
+    import.meta.url,
+  ),
+);
 
 /** How long after the browser starts, or a spare is taken, the next one is
  *  started: past the first frame of the tab that took it. */

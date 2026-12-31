@@ -1,0 +1,89 @@
+{
+  "name": "bradawl",
+  "version": "0.0.0",
+  "private": true,
+  "description": "An experimental web browser that draws every page itself, built on react-x11. No Chromium, no WebKit.",
+  "type": "module",
+  "bin": {
+    "bradawl": "bin.js"
+  },
+  "files": [
+    "bin.js",
+    "lib"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@embedpdf/pdfium": "*",
+    "bidi-js": "*",
+    "css-select": "*",
+    "domhandler": "*",
+    "domutils": "*",
+    "htmlparser2": "*",
+    "image-in-browser": "*",
+    "jpeg-js": "*",
+    "linebreak": "*",
+    "react": "*",
+    "react-x11": "*",
+    "tldts": "*",
+    "undici": "*"
+  },
+  "optionalDependencies": {
+    "x11-dri": "*"
+  },
+  "peerDependencies": {
+    "@lezer/highlight": "*",
+    "@libav.js/variant-av1-opus": "*",
+    "@libav.js/variant-webm-vp9": "*",
+    "hyphen": "*",
+    "jxl-oxide-wasm": "*",
+    "onnxruntime-node": "*",
+    "quico": "*",
+    "webgpu": "*",
+    "werift": "*"
+  },
+  "peerDependenciesMeta": {
+    "@lezer/highlight": {
+      "optional": true
+    },
+    "@libav.js/variant-av1-opus": {
+      "optional": true
+    },
+    "@libav.js/variant-webm-vp9": {
+      "optional": true
+    },
+    "hyphen": {
+      "optional": true
+    },
+    "jxl-oxide-wasm": {
+      "optional": true
+    },
+    "onnxruntime-node": {
+      "optional": true
+    },
+    "quico": {
+      "optional": true
+    },
+    "webgpu": {
+      "optional": true
+    },
+    "werift": {
+      "optional": true
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sidorares/react-x11-components.git",
+    "directory": "packages/browser"
+  },
+  "homepage": "https://github.com/sidorares/react-x11-components/tree/master/packages/browser",
+  "keywords": [
+    "browser",
+    "react",
+    "react-x11",
+    "x11"
+  ],
+  "author": "Andrey Sidorov",
+  "license": "MIT"
+}
