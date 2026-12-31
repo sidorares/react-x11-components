@@ -14961,7 +14961,11 @@ transition does. A transition is never changed but replaced, and its
 `serial` is the track's id, so one turned back is a new animation on the
 layer from where the old one had come to. The restyle that turns it back
 is in place: the opacity is named in `will-change` on both sides of 1, and
-the paint order is what it was (`hoverChange`).
+the paint order is what it was (`hoverChange`). One on a field no layer
+carries, still in its delay, keeps nothing off a layer where it begins no
+sooner than every track ends: the render server's word that they ended has
+the element offered again, and turned down for the field, before the field
+moves. A `visibility` that jumps at the end of a delay is one of these.
 
 **A box's shadows in transition go on a layer of their own, and the box
 stays the document's** (`shadowLiftOf`, `shadowPartOf`, react-x11's

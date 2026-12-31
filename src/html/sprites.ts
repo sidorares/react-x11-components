@@ -338,7 +338,7 @@ export function liftOf(
       transform: moves,
     });
   }
-  // the earliest `visibility` jump a transition makes after a delay
+  // the earliest start of a transition no layer carries, still in its delay
   let jumps = Infinity;
   // A transition is one iteration from where it starts to where it ends,
   // holding its start through its delay, as the layer does while it waits
@@ -355,18 +355,25 @@ export function liftOf(
       // nor one a page gave an effect, which the document draws
       if (run.effect !== undefined) return null;
       if (host.now >= run.start + run.duration) continue;
-      // A `visibility` that jumps at the end of a delay, as a fade out that
-      // hides what it faded says it does (`transition: opacity .4s,
-      // visibility 0s .6s`), is the document's to make once the layer is
-      // given back: allowed where it jumps no sooner than every track
-      // ends. A deck's slide going out was turned down for it, and painted
-      // by the document at every frame of its slide and fade.
-      if (field === 'visibility' && !(run.duration > 0)) {
+      // One on what a layer does not carry, still in its delay, is the
+      // document's to run once the layer is given back, which the render
+      // server's word that every track ended brings: allowed where it
+      // begins no sooner than they do. The box holds where it starts until
+      // then, as the raster draws it. A fade out that hides what it faded
+      // says so (`transition: opacity .4s, visibility 0s .6s`), and a
+      // deck's slide going out was painted by the document at every frame;
+      // Zen Garden 219's sidebar flattens in a second and then moves down,
+      // and was drawn in perspective tiles for all of it.
+      if (
+        !LIFTABLE.has(field) ||
+        (field === 'visibility' && !(run.duration > 0))
+      ) {
+        if (host.now >= run.start) return null;
         jumps = Math.min(jumps, run.start);
         continue;
       }
       // a jump at the end of a delay has no frames to run
-      if (!LIFTABLE.has(field) || !(run.duration > 0)) return null;
+      if (!(run.duration > 0)) return null;
       if (field === 'opacity') (fade ??= []).push([field, run]);
       else (turn ??= []).push([field, run]);
     }
