@@ -10801,7 +10801,11 @@ compositor:
   delay — a transition goes over in its delay as well, its layer holding
   where it starts, as the transition does — so a fade and a turn on one
   element go over as two animations on its layer, each with its own
-  timing. An element and its pseudo-elements each go on a layer of their
+  timing.
+  A transition on something else still in its delay keeps nothing off a
+  layer, where it begins no sooner than those on the layer end: the element
+  is the document's again by then. Zen Garden 219's sidebar turns flat on a
+  layer in a second, and the document then moves it down by its `top`. An element and its pseudo-elements each go on a layer of their
   own, a `::before`'s or an `::after`'s inside its element's where both
   animate: a button that pulses with a spinner drawn by its `::before` is
   two layers;

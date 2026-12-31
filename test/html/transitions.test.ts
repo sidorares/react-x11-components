@@ -1068,6 +1068,36 @@ test('a fade out that hides what it faded once it ends is offered as a sprite: t
   assert.strictEqual(early.el.sprites(), null, 'hidden before it has faded');
 });
 
+test('a turn beside a transition no layer carries, which begins once the turn is over, is offered as a sprite, and given back when the layer says it ended; one that begins sooner keeps it on the document’s clock', async (t) => {
+  // Zen Garden 219's sidebar flattens in a second and then moves down
+  const OUT = (delay: string) =>
+    '<style>body { margin: 0 } #a { position: absolute; top: 0; width: 40px;' +
+    ' height: 20px; background: red; transition: transform 160ms linear,' +
+    ` top 160ms linear ${delay} }` +
+    ' #a:hover { transform: rotate(90deg); top: 40px }</style>' +
+    '<div id="a"></div>';
+  const doc = await holding(t, OUT('160ms'));
+  doc.hover('a');
+  await act();
+  const sprites = doc.el.sprites();
+  assert.strictEqual(sprites?.length, 1, 'offered while `top` waits');
+  const [turn] = sprites!;
+  assert.deepStrictEqual(
+    turn.animations.map((a) => a.property),
+    ['transform'],
+  );
+  doc.el.spritesLifted(new Set([turn.key]));
+  doc.el.spriteAnimationEnded(turn.key, turn.animations[0].id, true);
+  assert.strictEqual(doc.el.sprites(), null, 'given back');
+  doc.el.spritesLifted(new Set());
+  await doc.at(240);
+  assert.strictEqual(boxOf(doc.el, 'a').y, 20, 'moved by the document');
+  const early = await holding(t, OUT('64ms'));
+  early.hover('a');
+  await act();
+  assert.strictEqual(early.el.sprites(), null, 'moves before it has turned');
+});
+
 test('a part a frame turns down for a moment keeps the frames sampled for it: offered again, it takes them as they are', async (t) => {
   // A deck's title slide fades as the next slide comes in, and the tokens
   // floating on it were no part for the frames between: offered again
