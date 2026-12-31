@@ -2184,7 +2184,7 @@ export function Browser({
   return (
     <window
       ref={windowRef}
-      title={`${title} — react-x11 browser`}
+      title={title}
       width={windowSize.width}
       height={windowSize.height}
       onKeyDown={onKeyDown}

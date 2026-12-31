@@ -52,9 +52,9 @@ Turn scripts on for a site, or for all sites, in the **Develop** menu.
 | `BROWSER_DEBUG=1`             | log requests and page console output          |
 
 The profile, with cookies, storage, history and cache, is in
-`~/Library/Application Support/react-x11-browser` on macOS,
-`%LOCALAPPDATA%\react-x11-browser` on Windows and
-`~/.local/share/react-x11-browser` on Linux.
+`~/Library/Application Support/bradawl` on macOS,
+`%LOCALAPPDATA%\bradawl` on Windows and
+`~/.local/share/bradawl` on Linux.
 
 ## Optional features
 
