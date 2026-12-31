@@ -5931,6 +5931,10 @@ shown, hidden or faded in over it, and as a scroll moves a fixed or sticky
 box over it. A translucent veil leaves the widget whole, drawn over it
 rather than seen through it, and so does a box wholly inside the field — an
 icon the page sets in it, which is drawn under the widget.
+A `filter` that leaves a box as opaque as it was — `drop-shadow()`, as a
+speech bubble casts, or a colour function — covers as the box does.
+One that fades it, `blur()`, an `opacity()` below 1 or a `url()`, leaves the
+widget whole.
 A label that a negative margin pulls back over the control before it on its
 line covers it the same way.
 In a vertical flow a widget is placed and cut where the page draws its box.
