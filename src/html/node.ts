@@ -3974,7 +3974,11 @@ export class HtmlViewNode extends Node {
    * plays, and each compared all 10,000 boxes of the page twice, and then
    * moved every block beside the path down to the bar.
    */
-  private _layoutOwed(resized: readonly Box[]): void {
+  private _layoutOwed(
+    resized: readonly Box[],
+    /** What claims the repaint (`_rebuildFrame`). */
+    reason: InvalidateReason = 'content',
+  ): void {
     const width = this._laidOutWidth;
     const tree = this._tree;
     if (this._stale !== Stale.Nothing || !tree || width < 0) {
@@ -3992,9 +3996,19 @@ export class HtmlViewNode extends Node {
     } finally {
       this._apartOwed = null;
     }
-    if (!this._claimLaidOut(shapes, new Set(resized))) {
+    if (!this._claimLaidOut(shapes, new Set(resized), reason)) {
+      // what moved is not said, so what is kept of a box laid out otherwise
+      // goes, and every layer is painted again
+      this._sprites?.relaid((box, shape) =>
+        shapesEqual(shape, layoutShape(box as Box)),
+      );
+      this._filtered?.staleAll();
+      if (this._lifted.size) {
+        this._spriteGen += 1;
+        this.spritesChanged();
+      }
       this.invalidateMeasure('content');
-      this.invalidate(true, this, 'content');
+      this.invalidate(true, this, reason);
     }
   }
 
@@ -4123,13 +4137,15 @@ export class HtmlViewNode extends Node {
    * it moved, resized or set other lines in, and each of the `resized`,
    * whose own lengths may draw it otherwise where it is — a background
    * from its content box, after a padding — and nothing for the rest.
-   * False where that cannot be said, for the whole element to be: another
-   * tree, another width or height of the document, a box out of the plane
-   * around what changed, or more changes than a few rects hold.
+   * A box on a layer, or in one, is its layer's to paint again, and claims
+   * nothing of the document. False where that cannot be said, for the whole
+   * element to be: another tree, another width or height of the document,
+   * or more changes than a few rects hold.
    */
   private _claimLaidOut(
     shapes: LaidShapes | null,
     resized: ReadonlySet<Box>,
+    reason: InvalidateReason,
   ): boolean {
     const tree = this._tree;
     if (
@@ -4147,6 +4163,7 @@ export class HtmlViewNode extends Node {
     }
     const inks: Rect[] = [];
     const changed: Box[] = [];
+    let onLayer = false;
     const stack: Box[] = [...shapes.roots];
     while (stack.length) {
       const box = stack.pop()!;
@@ -4157,17 +4174,31 @@ export class HtmlViewNode extends Node {
         for (const child of box.children) stack.push(child);
         continue;
       }
+      changed.push(box);
+      this._staleLaid(box, was.ink);
+      const layer = this._lifted.size ? this._liftedAround(box) : null;
+      if (layer) {
+        onLayer = true;
+        // a box that only moved with its own layer paints what it painted:
+        // where it is is in its part's stamp
+        if (
+          resized.has(box) ||
+          this._liftedBoxCache!.targets.get(box) !== layer ||
+          box.width !== was.width ||
+          box.height !== was.height
+        ) {
+          this._bumpPart(this._partGens, layer);
+        }
+        continue;
+      }
       // Its bounds are in the coordinates of the box it is in, which the
       // matrices around it draw elsewhere, before as after: nothing around
       // it was laid out other than it was, or it would be the one claimed,
-      // and a matrix of the plane is its box's style and its rect. One out
-      // of the plane is seen in a perspective, which is not said so.
-      // Given up at any matrix, a `left` YouTube writes on a bar of its
-      // player, in a list it scales by `scaleY(.6)`, repainted the window.
-      for (let at: Box | null = box; at; at = at.parent) {
-        if (drawnThrough(at.style) && outOfPlane(at.style)) return false;
-      }
-      changed.push(box);
+      // and a matrix, a projection among them, is its box's style and rect
+      // and, of a perspective, its parent's. Given up at a matrix, a `left`
+      // YouTube writes on a bar of its player, in a list it scales by
+      // `scaleY(.6)`, repainted the window; at one out of the plane, so did
+      // each frame of a marquee in Zen Garden 219's tilted sidebar.
       const shift = drawnAtViewport(box) ? this._fixedShift() : null;
       const around = box.parent;
       // where its container draws rules in its gaps, they are drawn by
@@ -4197,9 +4228,7 @@ export class HtmlViewNode extends Node {
     }
     this._claimBarsAround(changed, inks);
     // a lifted box's pixels are its layer's, painted again in a frame
-    if (this._lifted.size && changed.some((box) => this._insideLifted(box))) {
-      this.spritesChanged();
-    }
+    if (onLayer) this.spritesChanged();
     // what the pane shows of each, which is all that is drawn: one far
     // down the document, made one rect with the rest, stretched it down to
     // the viewport's foot. What a scroll brings into view is painted then.
@@ -4212,7 +4241,7 @@ export class HtmlViewNode extends Node {
     // and the ones that meet as one: a box's ink before and after are
     // most of each other, which core keeps as pieces apart and paints a
     // pass a piece — a pane and its neighbour were six passes a step
-    this._repaintInk(mergeMeeting(seen));
+    this._repaintInk(mergeMeeting(seen), reason);
     return true;
   }
 
@@ -9298,7 +9327,7 @@ export class HtmlViewNode extends Node {
           pseudo,
           limit,
           reach ? null : seen,
-          BOX_LENGTHS | FONT_LENGTHS,
+          BOX_LENGTHS | FONT_LENGTHS | INDENT_LENGTHS,
         )
       ) {
         if (held) {
@@ -19778,7 +19807,8 @@ export class HtmlViewNode extends Node {
      *  root reaches is everything, and what it changes, mostly nothing. */
     from: ReadonlySet<Element> | null = null,
     /** Which changes of lengths alone a layout follows, as one does at a
-     *  new width (`BOX_LENGTHS`, `FONT_LENGTHS`): a block's width, its
+     *  new width (`BOX_LENGTHS`, `FONT_LENGTHS`, `INDENT_LENGTHS`): a
+     *  block's width, its
      *  margins, its offsets — or its text's size — taken in place, and laid
      *  out again from them, where they build the boxes otherwise. */
     lengths = 0,
@@ -20141,9 +20171,10 @@ export class HtmlViewNode extends Node {
         if (diff.lengths) {
           if (
             box.replaced !== 'none' ||
-            (diff.lengths & FONT_LENGTHS && tree.firstLine) ||
+            (diff.lengths & (FONT_LENGTHS | INDENT_LENGTHS) &&
+              tree.firstLine) ||
             (box.kind === 'inline'
-              ? diff.lengths !== FONT_LENGTHS
+              ? diff.lengths & BOX_LENGTHS
               : box.kind !== 'block' && box.kind !== 'flex')
           ) {
             return false;
@@ -20265,12 +20296,14 @@ export class HtmlViewNode extends Node {
           if (box.replaced !== 'none') return false;
           if (
             box.kind === 'inline'
-              ? change !== FONT_LENGTHS
+              ? change & BOX_LENGTHS
               : box.kind !== 'block' && box.kind !== 'flex'
           ) {
             return false;
           }
-          if (change & FONT_LENGTHS && tree.firstLine) return false;
+          if (change & (FONT_LENGTHS | INDENT_LENGTHS) && tree.firstLine) {
+            return false;
+          }
           resizedBoxes.push(box);
         }
         // a control the page took to drawing, or stopped, is drawn by the
@@ -22165,10 +22198,10 @@ export class HtmlViewNode extends Node {
    * filter-effects/backdrop-filter-boundary). What a card holds is over its
    * own backdrop and no part of it.
    */
-  private _staleBehind(box: Box): void {
+  private _staleBehind(box: Box, drew: Rect | null = null): void {
     const filtered = this._filtered;
     if (!filtered?.size) return;
-    let ink: Rect | null | undefined;
+    let ink: Rect | null | undefined = drew ?? undefined;
     filtered.staleBackdrops((over) => {
       for (let at: Box | null = box; at; at = at.parent) {
         if (at === over) return false;
@@ -22212,7 +22245,7 @@ export class HtmlViewNode extends Node {
     if (change === SpriteChange.Drawn) {
       sprites?.drop(box);
       filtered?.stale(box.el ?? box, box.pseudo ?? '', false);
-      this._staleAround(box, true);
+      this._staleAround(box, true, !indentsBack(was) && !indentsBack(now));
     } else if (
       change === SpriteChange.Placed &&
       box.kind !== 'text' &&
@@ -22236,10 +22269,24 @@ export class HtmlViewNode extends Node {
    * of is dropped. `first` is the restyle's first look, before its ink
    * moved, after which it is looked at again (`_staleAfter`).
    */
-  private _staleAround(box: Box, first: boolean): void {
+  private _staleAround(box: Box, first: boolean, byBlock = false): void {
     const sprites = this._sprites?.size ? this._sprites : null;
     const filtered = this._filtered?.size ? this._filtered : null;
     if (!sprites && !filtered) return;
+    // a text is drawn by the lines of the block it is in, whose ink is what
+    // is painted again, and the block's own surface with it — where that
+    // ink holds the text (`byBlock`), which a text no `text-indent` set
+    // back does
+    let drawn: Box = box;
+    while (
+      byBlock &&
+      (drawn.kind === 'text' || drawn.kind === 'break') &&
+      drawn.parent
+    ) {
+      drawn = drawn.parent;
+    }
+    if (drawn !== box) sprites?.drop(drawn);
+    box = drawn;
     const rect =
       box.kind === 'inline' || box.kind === 'text' || box.kind === 'break'
         ? null
@@ -22264,6 +22311,47 @@ export class HtmlViewNode extends Node {
       if (placedMatrix(at)) turned = true;
     }
     if (first && held) this._staleAfter.push(box);
+  }
+
+  /**
+   * Marks what an owed layout reshaped (`_claimLaidOut`) out of date on what
+   * is kept of it: the surfaces of the box and of what it holds are given
+   * up, and on each surface around it, what it drew (`was`) and what it
+   * draws now is painted again, as a frame's build marks it
+   * (`_carrySprites`). A restyle marks what a box drew as it was restyled,
+   * before the layout that says what it draws.
+   */
+  private _staleLaid(box: Box, was: Rect | null): void {
+    const sprites = this._sprites?.size ? this._sprites : null;
+    const filtered = this._filtered?.size ? this._filtered : null;
+    if (!sprites && !filtered) return;
+    const held: Box[] = [box];
+    while (held.length) {
+      const at = held.pop()!;
+      sprites?.drop(at);
+      filtered?.stale(at.el ?? at, at.pseudo ?? '', false);
+      for (const child of at.children) held.push(child);
+    }
+    const now = boundsOf(box);
+    // an inline box has no rectangle a surface around it can be told of
+    const whole =
+      box.kind === 'inline' || box.kind === 'text' || box.kind === 'break';
+    let turned = false;
+    for (let at = box.parent; at; at = at.parent) {
+      filtered?.stale(at.el ?? at, at.pseudo ?? '', false);
+      if (sprites?.has(at)) {
+        // nor does a box's ink hold the text its indent set back
+        if (whole || turned || indentsBack(box.style)) {
+          sprites.drop(at);
+        } else {
+          if (was) sprites.markStale(at, was);
+          if (now) sprites.markStale(at, now);
+        }
+      }
+      if (placedMatrix(at)) turned = true;
+    }
+    this._staleBehind(box);
+    if (was) this._staleBehind(box, throughTransforms(was, box.parent));
   }
 
   // --- animations ----------------------------------------------------------
@@ -25035,6 +25123,12 @@ export class HtmlViewNode extends Node {
             generated ? HOVER_PSEUDO_GENERATED : HOVER_PSEUDO_NONE,
             limit,
             grown ? null : own,
+            // what an animation moves boxes and their lines by, taken in
+            // place and laid out again (`_layoutOwed`): Zen Garden 219's
+            // links run a marquee by their `text-indent`, and every frame
+            // of it built them again, and painted and compared what the
+            // build made
+            BOX_LENGTHS | INDENT_LENGTHS,
           )
         ) {
           // the pane's scroll blit in this frame keeps what it can, and a
@@ -25047,7 +25141,12 @@ export class HtmlViewNode extends Node {
             this._frameDeferred = false;
             this._rebuildFrame(reach);
           }
-        } else this._frameDeferred = false;
+        } else {
+          this._frameDeferred = false;
+          if (this._resizedInPlace.length) {
+            this._layoutOwed(this._resizedInPlace, 'animation');
+          }
+        }
       }
       // an animated marker is drawn in its item's box, built again
       if (markers.size) this._invalidate(Stale.Boxes, markers, true, markers);
@@ -39728,8 +39827,8 @@ interface HoverChange {
    *  and the floats in it took when the boxes were built (`lendFilter`). */
   lends: boolean;
   /** Which lengths changed besides, of those it was told to take
-   *  (`BOX_LENGTHS`, `FONT_LENGTHS`), which the layout that follows lays
-   *  out. */
+   *  (`BOX_LENGTHS`, `FONT_LENGTHS`, `INDENT_LENGTHS`), which the layout
+   *  that follows lays out. */
   lengths: number;
   /** Whether what `will-change` names, or what the element's running
    *  animations and transitions make of it, changed: what that decides is
@@ -40044,14 +40143,19 @@ function laidOutDiffers(was: ComputedStyle, now: ComputedStyle): boolean {
 
 /** A difference in `LENGTH_FIELDS` (`lengthKind`). */
 const BOX_LENGTHS = 1;
-/** A difference in `FONT_FIELDS`. */
+/** A difference in `FONT_FIELDS`, but for the indent. */
 const FONT_LENGTHS = 2;
+/** A difference in the first line's indent, which is one of the text's and
+ *  the one nothing else is measured in: a frame of an animation takes it in
+ *  place, and no other of the text's (`_makeFrame`). */
+const INDENT_LENGTHS = 4;
 
-/** Which lengths a field of a style is: `BOX_LENGTHS`, `FONT_LENGTHS`, or 0
- *  for none. */
+/** Which lengths a field of a style is: `BOX_LENGTHS`, `FONT_LENGTHS`,
+ *  `INDENT_LENGTHS`, or 0 for none. */
 function lengthKind(key: string): number {
   if (LENGTH_FIELDS.has(key)) return BOX_LENGTHS;
-  return FONT_FIELDS.has(key) ? FONT_LENGTHS : 0;
+  if (!FONT_FIELDS.has(key)) return 0;
+  return key === 'textIndent' ? INDENT_LENGTHS : FONT_LENGTHS;
 }
 
 /** Which lengths two styles of one element differ in, whatever else they
@@ -40073,7 +40177,8 @@ function lengthsThatDiffer(was: ComputedStyle, now: ComputedStyle): number {
  * visibility, or a transform — none of which moves anything but the box
  * and what it holds (CSS Transforms 1: a transform does not affect layout)
  * — and false where anything else differs. Where a layout follows, the
- * kinds of length in `lengths` (`BOX_LENGTHS`, `FONT_LENGTHS`) are taken as
+ * kinds of length in `lengths` (`BOX_LENGTHS`, `FONT_LENGTHS`,
+ * `INDENT_LENGTHS`) are taken as
  * well, beside any of that, and said in `HoverChange.lengths`: Apple's
  * gallery draws a slide's `::after` `width` in `vw`, turned by a `translate`
  * in `vw`, and each step of a drag built the boxes for the two together.
@@ -41098,6 +41203,16 @@ function apartRoots(resized: readonly Box[], tree: BoxTree): Box[] | null {
  *  element is claimed: their inks are one rect round them all by then
  *  (`_repaintInk`). */
 const CLAIMED_SHAPES = 64;
+
+/** Whether a style's `text-indent` may set text before where its line
+ *  starts, outside the ink of the block the line is in: of a length or a
+ *  percentage below zero, or a calculation, which may come to either. */
+function indentsBack(style: ComputedStyle): boolean {
+  const indent = style.textIndent;
+  if (typeof indent === 'number') return indent < 0;
+  if (indent === AUTO) return false;
+  return indent.px !== undefined || !!indent.of || indent.pct < 0;
+}
 
 /** A box's ink bounds, in the coordinates of the box it is in: null where
  *  it draws nothing. */
