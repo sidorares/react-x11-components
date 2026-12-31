@@ -3950,6 +3950,94 @@ metric(
 );
 
 metric(
+  'a box a filter leaves opaque cuts a field’s widget, as a bubble with a drop shadow does',
+  async () => {
+    // joshwcomeau.com's speech bubble casts `drop-shadow()`s and covers the
+    // newsletter field in the footer: the field's placeholder was drawn
+    // over it. A filter that leaves the alpha alone keeps the box as opaque
+    // as it was; one that fades or blurs it lets the field show through
+    const field = (id: string) => `<input id="${id}">`;
+    const over = (top: number, filter: string) =>
+      `<div class="over" style="top:${top}px;filter:${filter}"></div>`;
+    const { node } = await render(
+      '<style>body{margin:0;background:#fff}' +
+        'input{display:block;margin:0 0 10px;width:200px;height:40px;' +
+        'box-sizing:border-box}' +
+        '.over{position:absolute;left:0;width:300px;height:30px;' +
+        'background:#fff}</style>' +
+        ['shadow', 'colour', 'around', 'faded', 'blurred'].map(field).join('') +
+        // the field and what covers it in one filtered card
+        `<div style="filter:drop-shadow(0 1px 2px #000);height:50px">` +
+        `${field('within')}<div class="over" style="top:0"></div></div>` +
+        over(
+          0,
+          'drop-shadow(0 1px 4px rgba(0,0,0,.12)) ' +
+            'drop-shadow(0 8px 32px rgba(0,0,0,.12))',
+        ) +
+        over(50, 'brightness(.9) grayscale(1) opacity(1)') +
+        // a filtered box around what covers
+        '<div style="position:absolute;left:0;top:100px;' +
+        'filter:drop-shadow(0 1px 2px #000)">' +
+        '<div style="width:300px;height:30px;background:#fff"></div></div>' +
+        over(150, 'opacity(.5)') +
+        over(200, 'blur(2px)'),
+    );
+    await act();
+    const cut = (y: number) => ({ x: 0, y: y + 30, width: 200, height: 10 });
+    assert.deepStrictEqual(clipsOf(node), {
+      shadow: cut(0),
+      colour: cut(50),
+      around: cut(100),
+      faded: null,
+      blurred: null,
+      within: cut(250),
+    });
+  },
+);
+
+metric(
+  'a filter a restyle turns from one that fades to one that does not cuts the widget',
+  async () => {
+    const { node } = await render(
+      '<style>body{margin:0;background:#fff}' +
+        'input{display:block;margin:20px 0 0;width:200px;height:40px}' +
+        '.menu{position:absolute;top:0;left:0;width:300px;height:100px;' +
+        'background:#fff;filter:opacity(.5)}' +
+        '.menu.open{filter:drop-shadow(0 1px 2px #000)}' +
+        '</style><div class="menu" id="m"></div><input id="f">',
+    );
+    await act();
+    const el = view(node);
+    assert.strictEqual(clipsOf(node).f, null);
+    const menu = findById(el.document, 'm')!;
+    const toggle = async (value: string) => {
+      const oldValue = menu.attribs.class;
+      menu.attribs.class = value;
+      await act(async () =>
+        el.touchDocument([
+          {
+            type: 'attributes',
+            target: menu,
+            attributeName: 'class',
+            oldValue,
+          },
+        ]),
+      );
+      await act();
+    };
+    await toggle('menu open');
+    assert.deepStrictEqual(clipsOf(node).f, {
+      x: 0,
+      y: 20,
+      width: 0,
+      height: 0,
+    });
+    await toggle('menu');
+    assert.strictEqual(clipsOf(node).f, null);
+  },
+);
+
+metric(
   'a control with a negative tabindex takes the focus and is no Tab stop',
   async () => {
     // HTML 6.6.3: a negative `tabindex` is focusable and not reached by

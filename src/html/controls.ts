@@ -50,6 +50,7 @@ import type {
 } from './date-fields.js';
 import { browserSystemColor, fadeColor, rgbaOf } from './css/color.js';
 import { cursorKeyword, inkColor, parseColor, resolve } from './css/values.js';
+import { keepsOpaque } from './css/filter.js';
 import { drawnShadows, CONTAIN_SIZE, verticalMode } from './css/style.js';
 import type { ComputedStyle } from './css/style.js';
 import type { WidgetPart } from './css/cascade.js';
@@ -1126,7 +1127,7 @@ function meets(a: Rect, b: Rect): boolean {
 function seenThrough(layer: Box): boolean {
   if (layer.topLayer) return false;
   for (let at = layer.parent; at; at = at.topLayer ? null : at.parent) {
-    if (at.style.opacity < 1 || at.style.filter !== null) return true;
+    if (at.style.opacity < 1 || !keepsOpaque(at.style.filter)) return true;
     // but a vertical flow's turn, which its rects are taken through
     if (placedMatrix(at) && !FRAME_ROOTS.has(at)) return true;
   }

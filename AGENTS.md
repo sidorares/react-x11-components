@@ -2961,7 +2961,10 @@ across the page, and everything here compares rectangles on it** (`onPage`,
 every flow's turn around it, or a box it is nowhere near hides it. **What is
 translucent, or wholly inside the field, does not count**: a veil would
 take every field under a dimmed page away, and an icon a page sets in a
-field would take the field. And **anything new that can put a box over a
+field would take the field. A filter counts as translucent only where it can
+fade what it is run over (`keepsOpaque`): taken for that whatever it was, a
+`drop-shadow()` speech bubble had a field's placeholder drawn over it. And
+**anything new that can put a box over a
 control without a layout reports the controls again**, as a restyle in
 place that shows, hides, fades in or grounds a box does (`coverChange`),
 a scroll that moves a fixed box does at paint (`_controlsShift`), and one

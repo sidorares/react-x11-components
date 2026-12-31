@@ -348,6 +348,7 @@ import type {
 import type { ShapeStyles } from './css/shapes.js';
 import { urlDocuments } from './css/shapes.js';
 import { uaStylesheet } from './css/ua.js';
+import { keepsOpaque } from './css/filter.js';
 import { AnimationTimeline, animatedFieldsOf } from './css/timeline.js';
 import {
   NO_ANIMATIONS,
@@ -40051,8 +40052,8 @@ function fillsGround(boxes: Iterable<Box>): boolean {
  * Whether a restyle in place may have put a box over a control's widget,
  * or taken one from over it, which only a box that fills it with an opaque
  * background does (`controlRectsOf`): shown or hidden, faded or brought to
- * full opacity, given an opaque background or a translucent one, or moved
- * among its layers. A fade between two opacities below 1 is none of them,
+ * full opacity, filtered so that it fades or no longer, given an opaque
+ * background or a translucent one, or moved among its layers. A fade between two opacities below 1 is none of them,
  * so an animation's frames ask nothing.
  */
 function coverChange(was: ComputedStyle, now: ComputedStyle): boolean {
@@ -40060,6 +40061,7 @@ function coverChange(was: ComputedStyle, now: ComputedStyle): boolean {
   return (
     was.visibility !== now.visibility ||
     was.opacity >= 1 !== now.opacity >= 1 ||
+    keepsOpaque(was.filter) !== keepsOpaque(now.filter) ||
     was.zIndex !== now.zIndex ||
     (was.backgroundColor !== now.backgroundColor &&
       opaqueGround(was) !== opaqueGround(now))

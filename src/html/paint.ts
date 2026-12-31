@@ -346,6 +346,7 @@ import {
   blurPixels,
   colourFilter,
   filterOutsets,
+  keepsOpaque,
   runsOverPixels,
   stepsKey,
 } from './css/filter.js';
@@ -13521,9 +13522,10 @@ function walkInk(
  * background, in the document's coordinates: what nothing under it shows
  * through — a menu's panel, a dialog's card — cut by the boxes in it that
  * clip what they hold. Nothing under an opacity below 1 counts, nor what is
- * drawn through a matrix, a filter, a clip path or a mask, whose rects are
- * not where it draws, nor a picture or text, which may let what is under
- * them show. Its corners are taken square.
+ * drawn through a matrix, a clip path or a mask, whose rects are not where
+ * it draws, nor through a filter that fades it (`keepsOpaque`), nor a
+ * picture or text, which may let what is under them show. Its corners are
+ * taken square.
  */
 export function opaqueWithin(root: Box, extent: Rect): Rect[] {
   const out: Rect[] = [];
@@ -13536,7 +13538,7 @@ export function opaqueWithin(root: Box, extent: Rect): Rect[] {
     if (style.opacity < 1) continue;
     if (
       placedMatrix(at) ||
-      style.filter !== null ||
+      !keepsOpaque(style.filter) ||
       style.clipPath ||
       masked(style)
     ) {
