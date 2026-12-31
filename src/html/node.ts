@@ -23395,6 +23395,7 @@ export class HtmlViewNode extends Node {
     tree: BoxTree,
     element: Element,
     pseudos: readonly string[],
+    stays: (field: string) => boolean = drawsInPlace,
   ): boolean {
     for (const pseudo of pseudos) {
       // a `::backdrop` or a marker is not found by its element's ink
@@ -23406,11 +23407,11 @@ export class HtmlViewNode extends Node {
             : null;
       if (!style) return false;
       for (const field of animatedFieldsOf(style) ?? []) {
-        if (!drawsInPlace(field)) return false;
+        if (!stays(field)) return false;
       }
       const transits = this._timeline.transitsOf(element, pseudo);
       for (const field of transits?.keys() ?? []) {
-        if (!drawsInPlace(field)) return false;
+        if (!stays(field)) return false;
       }
     }
     return true;
@@ -23430,12 +23431,18 @@ export class HtmlViewNode extends Node {
     own: Set<Element>;
     generated: boolean;
     markers: Set<Element>;
+    /** Whether all that runs on them changes only what a paint reads
+     *  (`PAINT_ONLY`), as a fade between two colours does. */
+    recolours: boolean;
   } {
     const reach = new Set<Element>();
     const own = new Set<Element>();
     const markers = new Set<Element>();
     let generated = false;
-    if (!this._animating()) return { reach, own, generated, markers };
+    let recolours = true;
+    if (!this._animating()) {
+      return { reach, own, generated, markers, recolours };
+    }
     // what a frame tells the page comes of its frames, so where a page
     // hears CSS events nothing out of the viewport is skipped, as nothing
     // that draws nothing is (`_drawsNothing`)
@@ -23490,6 +23497,7 @@ export class HtmlViewNode extends Node {
       }
       this._unsampled.delete(element);
       generated ||= pseudo;
+      recolours &&= this._animatesInPlace(tree, element, targets, onlyPaints);
       own.add(element);
       // and, where what changes is not inherited, the children that take
       // a property of theirs as `inherit` (`INHERITS_EXPLICITLY`), down
@@ -23515,7 +23523,7 @@ export class HtmlViewNode extends Node {
         }
       }
     }
-    return { reach, own, generated, markers };
+    return { reach, own, generated, markers, recolours };
   }
 
   /** Where the document and its pane were as a page's frame last asked
@@ -25028,7 +25036,8 @@ export class HtmlViewNode extends Node {
     // layout, which places them where the transitions have come to
     if (this._anchoredTimeline.live().length) this._invalidate(Stale.Layout);
     const claims = this._claims;
-    const { reach, own, generated, markers } = this._animationReach(tree);
+    const { reach, own, generated, markers, recolours } =
+      this._animationReach(tree);
     // the one pass whose scroll-driven timelines are where the layout has
     // them, which decides what their animations owe the page
     this._timeline.framing = true;
@@ -25059,6 +25068,11 @@ export class HtmlViewNode extends Node {
             generated ? HOVER_PSEUDO_GENERATED : HOVER_PSEUDO_NONE,
             limit,
             grown ? null : own,
+            0,
+            // and however many it fades, where all that runs is colours:
+            // one that also moves a box builds past `limit`, and found so
+            // before the rest are styled for it
+            recolours,
           )
         ) {
           // the pane's scroll blit in this frame keeps what it can, and a
@@ -39046,6 +39060,12 @@ function addFlatSubtree(el: Element, into: Set<Element>): void {
  *  taken to move something. */
 function drawsInPlace(field: string): boolean {
   return field === 'opacity' || field === 'visibility' || PAINT_ONLY.has(field);
+}
+
+/** Whether an animation of `field` changes only what a paint reads, which a
+ *  restyle in place takes of any number of elements (`onlyRedraws`). */
+function onlyPaints(field: string): boolean {
+  return PAINT_ONLY.has(field);
 }
 
 /** Whether nothing of `box`'s ink is in `shown`. Out, and not only sharing

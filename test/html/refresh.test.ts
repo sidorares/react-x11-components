@@ -294,7 +294,7 @@ metric(
 );
 
 metric(
-  'a theme that fades its colours is restyled in place, and every element of it runs',
+  'a theme that fades its colours is restyled in place, frame by frame, and every element of it runs',
   async (t) => {
     const clock = holdClock(t, animationClock);
     const rows = Array.from(
@@ -318,14 +318,79 @@ metric(
     el.touchDocument([setClass(html, 'dark')]);
     await snapshot(result, el);
     assert.ok(treeOf(el) === tree, 'the boxes were built again');
-    // and the frames after are the animation's, which keep their own limit
     for (let i = 0; i < 5; i++) await clock.frame();
     const between = await snapshot(result, el);
+    assert.ok(treeOf(el) === tree, 'a frame built the boxes again');
+    assert.strictEqual(
+      bytesApart(between, await rebuilt(result, el)),
+      0,
+      'a frame is not as a build draws it',
+    );
     await clock.finish();
     const after = await snapshot(result, el);
     assert.ok(bytesApart(between, was) > 0, 'nothing ran');
     assert.ok(bytesApart(between, after) > 0, 'it went there at once');
     assert.strictEqual(bytesApart(after, await rebuilt(result, el)), 0);
+  },
+);
+
+metric(
+  'rows fading in step share what they hold, and rows heading apart do not',
+  async (t) => {
+    const clock = holdClock(t, animationClock);
+    const rows = Array.from(
+      { length: PAST_THE_CAP },
+      (_, i) =>
+        `<p${i ? '' : ' id="first"'}>row <b>bold</b> <span>late</span></p>`,
+    ).join('');
+    const { result, node } = await render(
+      '<!doctype html><html><head><style>' +
+        'body{margin:0} p{margin:0;color:#111111;transition:color 160ms linear}' +
+        // one still on its way once its row has arrived
+        'span{transition:color 320ms linear}' +
+        // every row one way first, and then half of them another
+        '.dark p{color:#dd0000} .dark.two p:nth-child(odd){color:#00aa00}' +
+        '</style></head><body>' +
+        rows +
+        '</body></html>',
+      300,
+    );
+    const el = view(node);
+    await snapshot(result, el);
+    const body = byId(el, 'first').parent as unknown as Element;
+    const html = body.parent as unknown as Element;
+    // the first row, alone among the odd ones by its `id`, and another odd
+    // one, which is like every other row until the change
+    const [own, , like] = body.children.filter(
+      (n): n is Element => (n as Element).name === 'p',
+    );
+    const span = (p: Element): string =>
+      el.computedStyle(
+        p.children.find((n) => (n as Element).name === 'span') as Element,
+      )!.color as string;
+    el.touchDocument([setClass(html, 'dark')]);
+    await snapshot(result, el);
+    for (let i = 0; i < 4; i++) await clock.frame();
+    await snapshot(result, el);
+    // between two frames, where the rows still look alike and head apart
+    clock.pass(8);
+    el.touchDocument([setClass(html, 'dark two')]);
+    await snapshot(result, el);
+    for (let step = 0; step < 4; step++) {
+      const tree = treeOf(el);
+      for (let i = 0; i < 4; i++) await clock.frame();
+      const drawn = await snapshot(result, el);
+      assert.ok(
+        treeOf(el) === tree,
+        `step ${step}: the boxes were built again`,
+      );
+      assert.strictEqual(span(like), span(own), `step ${step}: led astray`);
+      assert.strictEqual(
+        bytesApart(drawn, await rebuilt(result, el)),
+        0,
+        `step ${step}: not as a build draws it`,
+      );
+    }
   },
 );
 

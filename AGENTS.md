@@ -13765,7 +13765,13 @@ only where the property inherits, so `height: inherit` under a parent whose
 height ran kept the height it started at, after the end too. A frame
 restyles in place up to an eighth of the document, as a viewport restyle
 does (`_makeFrame`): a scroll-driven custom property on a list of 320
-reached every child, and 300 was a rebuild of every box of the page. One
+reached every child, and 300 was a rebuild of every box of the page. Past
+that it goes on in place only where all that runs changes what a paint reads
+(`onlyPaints`), which a fade between two colours is, and elements that had
+one style and fade in step share the one they come to, so what is in them is
+styled once (`restyleSharing`, `alikeDrawn`): **anything new a style notes
+beside its fields that a child reads joins `alikeDrawn`**, as where it is
+heading does (`settledOf`). One
 whose ink is out of the pane, that hands nothing on and that changes only
 what is drawn there (`drawsInPlace`) waits until a scroll brings it back.
 **Out of the pane, not of no area in it**: an empty `<div>`'s ink has

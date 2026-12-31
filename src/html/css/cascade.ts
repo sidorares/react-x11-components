@@ -4163,6 +4163,15 @@ function ancestorKeys(selector: string): string[] {
 const NO_NAMES: ReadonlySet<string> = new Set();
 const NO_ELEMENTS: ReadonlySet<Element> = new Set();
 
+/** Whether two styles drawn in a fade are one: what they show, and where it
+ *  is going, which what is in them goes to (`settledOf`). */
+function alikeDrawn(a: ComputedStyle, b: ComputedStyle): boolean {
+  const to = settledOf(a);
+  const other = settledOf(b);
+  if ((to === null) !== (other === null)) return false;
+  return sameStyle(a, b) && (to === null || sameStyle(to, other!));
+}
+
 /** The element a selector's ancestor is matched against: the parent, where
  *  that is an element — not the document, nor a shadow tree's root, as the
  *  matcher's own climb stops there. */
@@ -11427,6 +11436,16 @@ export class Cascade {
    */
   restyleSharing(): RestyleSharing {
     const keys = new Map<Element | null, number>();
+    const keyOf = (el: Element | null): number => {
+      let key = keys.get(el);
+      if (key === undefined) keys.set(el, (key = this._nextShareKey++));
+      return key;
+    };
+    // of those worked out each for itself, by the style each had
+    const alike = new Map<
+      ComputedStyle,
+      { parentKey: number; style: ComputedStyle; key: number }[]
+    >();
     const end = (): void => {
       this._shared.clear();
       this._sharedByMatch.clear();
@@ -11438,16 +11457,39 @@ export class Cascade {
         // timeline keeps, is worked out from its own style before and at
         // its own time
         const timeline = this.timeline;
+        const parentKey = keyOf(parent);
         if (
           was.transitions !== NO_TRANSITIONS ||
           (timeline && (timeline.animates(el) || timeline.transiting(el)))
         ) {
-          keys.delete(el);
-          return this.styleFor(el, parentStyle, inFlexContainer);
-        }
-        let parentKey = keys.get(parent);
-        if (parentKey === undefined) {
-          keys.set(parent, (parentKey = this._nextShareKey++));
+          const style = this.styleFor(el, parentStyle, inFlexContainer);
+          // those that had one style, under parents alike, and come to one
+          // again are alike still: a fade runs a list's rows in step, and
+          // what they hold is then worked out once for all of them. Not one
+          // an animation runs, which is noted of its style, and only those
+          // with something in them to share
+          if (
+            (!el.children.some(isTag) && !shadowRootOf(el)) ||
+            this.scripts?.has(el) ||
+            style.animations !== NO_ANIMATIONS
+          ) {
+            keys.delete(el);
+            return style;
+          }
+          let group = alike.get(was);
+          if (!group) alike.set(was, (group = []));
+          for (const one of group) {
+            if (one.parentKey !== parentKey || !alikeDrawn(one.style, style)) {
+              continue;
+            }
+            keys.set(el, one.key);
+            return one.style;
+          }
+          const key = this._nextShareKey++;
+          keys.set(el, key);
+          // a few: an element none is in step with is not looked for
+          if (group.length < 8) group.push({ parentKey, style, key });
+          return style;
         }
         const shared = this._styleToShare(
           el,
