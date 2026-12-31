@@ -19782,6 +19782,11 @@ export class HtmlViewNode extends Node {
      *  margins, its offsets — or its text's size — taken in place, and laid
      *  out again from them, where they build the boxes otherwise. */
     lengths = 0,
+    /** Past `limit`, go on for as long as what changes is only drawn again
+     *  (`onlyRedraws`): a class that recolours a list's rows is styles and
+     *  ink however many there are, where a build of a thousand of them cost
+     *  five times as much, and grew faster than the rows. */
+    redrawnPast = false,
   ): boolean {
     this._geometry += 1;
     this._resizedInPlace = [];
@@ -19790,7 +19795,8 @@ export class HtmlViewNode extends Node {
     const layouts = this._layouts;
     if (!cascade || !tree || !layouts) return false;
     if (this._stale !== Stale.Nothing || this._laidOutWidth < 0) return false;
-    if ((from ?? given).size > limit) return false;
+    let over = (from ?? given).size > limit;
+    if (over && !redrawnPast) return false;
     // what a `<foreignObject>` holds is a tree of its own, which nothing
     // here restyles: a change in it builds the boxes
     if (tree.foreign && inForeignObject(tree.foreign, from ?? given)) {
@@ -19819,6 +19825,9 @@ export class HtmlViewNode extends Node {
      *  of it (`childrenReadNoneOf`). */
     const unreadByChildren = new Set<Element>();
     const changed = new Map<Element, ComputedStyle>();
+    /** Whether anything found is more than drawn again, or is the canvas's
+     *  element: past `limit`, that is a build's (`redrawnPast`). */
+    let remade = false;
     // the ones whose ink is what it was: only their custom properties
     // changed, which the elements under them read
     const quiet = new Set<Element>();
@@ -19925,6 +19934,13 @@ export class HtmlViewNode extends Node {
         else if (diff) {
           style = made;
           changed.set(el, made);
+          const tag = tagOf(el);
+          // and an `<html>` or a `<body>` a build takes, below, unless its
+          // lengths moved: found here, before the rest are styled for it
+          if (!onlyRedraws(diff) || tag === 'html' || tag === 'body') {
+            remade = true;
+          }
+          if (over && remade) refused = true;
           if (childrenReadNoneOf(kept.style, made)) unreadByChildren.add(el);
           // what is laid out next lays it out at these lengths: where it
           // moves is the layout's to say, and only what else changed is ink
@@ -19970,7 +19986,10 @@ export class HtmlViewNode extends Node {
         const visit = (el: Element, parentChanged: boolean): void => {
           if (parentChanged || from.has(el)) {
             grown.add(el);
-            if (grown.size > limit) refused = true;
+            if (grown.size > limit) {
+              over = true;
+              if (!redrawnPast || remade) refused = true;
+            }
           }
           if (refused) return;
           const style = styleOf(el);
@@ -26975,6 +26994,8 @@ export class HtmlViewNode extends Node {
           // a box's lengths, and not a text's size: a root's is every
           // `rem`'s, which a build follows (`_rootMoved`)
           BOX_LENGTHS,
+          // and however many a change that only redraws reaches
+          true,
         )
       ) {
         // a change of lengths alone keeps the boxes, and is laid out again
@@ -39726,6 +39747,22 @@ interface HoverChange {
    *  move among its context's layers only where the box is a stacking
    *  context both times (`takesInPlace`). */
   stacks: boolean;
+}
+
+/** Whether a change is one of what is drawn and of custom properties
+ *  alone: nothing a layout follows, and nothing asked of the paint order or
+ *  of a box one at a time. How far a box's ink reaches may move, which one
+ *  walk settles at the end. */
+function onlyRedraws(diff: HoverChange): boolean {
+  return (
+    !diff.lengths &&
+    !diff.order &&
+    !diff.move &&
+    !diff.fade &&
+    !diff.lends &&
+    !diff.wills &&
+    !diff.stacks
+  );
 }
 
 /** A `HoverChange` of nothing yet, which `hoverChange` copies and fills. */

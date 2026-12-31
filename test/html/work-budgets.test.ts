@@ -206,6 +206,22 @@ const CHANGES: {
     budget: { styles: 8, matches: 70, texts: 1, paints: 1, area: 12000 },
   },
   {
+    // three in every five elements of the page: past what a restyle in place
+    // once took, the list was built and laid out again for a colour
+    name: 'a class on the list that recolours every row',
+    css: '.all span{color:#993333}',
+    change: (el) => [setAttribute(byId(el, 'list'), 'class', 'list all')],
+    budget: {
+      styles: 800,
+      matches: 10000,
+      texts: 200,
+      paints: 1,
+      area: 160000,
+      pixmaps: 3,
+      uploads: 3,
+    },
+  },
+  {
     name: 'a data attribute on the body that nothing tests',
     css: ALL,
     change: (el) => [setAttribute(tag(el, 'body'), 'data-state', 'open')],

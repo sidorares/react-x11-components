@@ -4391,7 +4391,12 @@ elements a change reaches and all they hold are more than it takes
 above them, a parent before its children, and on below an element only
 where its style moved. A `:root:has(…)` puts the root among what a
 `<script>` put in the `<head>` reaches, and each was a build of the whole
-document on Next.js. Three things are load-bearing. **A
+document on Next.js. And what only redraws is restyled in place however
+many elements it reaches (`onlyRedraws`): past that limit the first change
+of a length, the paint order or a movement, or of the `<html>` or the
+`<body>`, still builds, so **anything new a `HoverChange` says that a
+layout or the paint order has to follow joins `onlyRedraws`**. Three things
+are load-bearing. **A
 pseudo-class css-select knows is in `PSEUDO_READS` with what it reads**:
 one missing there reads nothing, which is right only for one css-select
 refuses, since that drops the rule. **An attribute anything but the

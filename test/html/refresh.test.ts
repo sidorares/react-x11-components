@@ -191,6 +191,79 @@ metric(
   },
 );
 
+/** More elements than a restyle in place takes of a change that is more than
+ *  a redraw. */
+const PAST_THE_CAP = 400;
+
+metric(
+  'a change that only redraws is restyled in place, however many elements it reaches',
+  async () => {
+    const paragraphs = Array.from(
+      { length: PAST_THE_CAP },
+      (_, i) => `<p>Paragraph ${i}</p>`,
+    ).join('');
+    const { result, node } = await render(
+      '<style>body{margin:0} p{margin:0;color:var(--ink,#000000)}' +
+        ' .on p{background:#ffff00} .dark{--ink:#0000ff}</style>' +
+        `<div id="list">${paragraphs}</div>`,
+      300,
+    );
+    const el = view(node);
+    await snapshot(result, el);
+    const list = byId(el, 'list');
+    // by a rule under a class, and by a custom property they all inherit
+    for (const [value, name] of [
+      ['on', 'a class'],
+      ['on dark', 'a custom property'],
+    ]) {
+      const laid = boxLayoutsMade();
+      await toldAsBuilt(result, el, [setClass(list, value)], name);
+      // `toldAsBuilt` lays the document out once more, to compare
+      const tree = treeOf(el);
+      const computed = await stylesComputed(el, async () => {
+        el.touchDocument([setClass(list, '')]);
+        await snapshot(result, el);
+      });
+      assert.ok(computed >= PAST_THE_CAP, `${name}: ${computed} styles`);
+      assert.ok(treeOf(el) === tree, `${name}: the boxes were built again`);
+      assert.ok(boxLayoutsMade() > laid, 'the comparison laid nothing out');
+    }
+  },
+);
+
+metric(
+  'past what a restyle in place takes, a change that is more than a redraw builds',
+  async () => {
+    const paragraphs = Array.from(
+      { length: PAST_THE_CAP },
+      (_, i) => `<p>Paragraph ${i}</p>`,
+    ).join('');
+    const { result, node } = await render(
+      '<!doctype html><style>body{margin:0} p{margin:0}' +
+        // every one moves; or every one is recoloured and the last of them
+        // that shows moves too; or the canvas is recoloured with them
+        ' .wide p{padding-left:8px}' +
+        ' .late p{color:#ff0000} .late p:nth-child(8){padding-left:8px}' +
+        ' body.canvas{background:#00ff00} .canvas p{color:#ff0000}</style>' +
+        `<body><div id="list">${paragraphs}</div></body>`,
+      300,
+    );
+    const el = view(node);
+    await snapshot(result, el);
+    const list = byId(el, 'list');
+    const body = list.parent as unknown as Element;
+    for (const [target, value, name] of [
+      [list, 'wide', 'lengths on all'],
+      [list, 'late', 'a length on one, after recolouring'],
+      [body, 'canvas', 'the canvas'],
+    ] as const) {
+      await toldAsBuilt(result, el, [setClass(target, value)], name);
+      el.touchDocument([setClass(target, '')]);
+      await snapshot(result, el);
+    }
+  },
+);
+
 metric(
   'a class that swaps a background image repaints the box in place, and asks for an image no box had',
   async () => {
