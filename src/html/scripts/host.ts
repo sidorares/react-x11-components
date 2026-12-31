@@ -18125,18 +18125,35 @@ export class DomHost {
         return answer ? JSON.stringify(answer) : null;
       },
     ],
+    [
+      'canvasShape',
+      function (op, a, b, c, d) {
+        const shaped = this._canvasFonts(a)?.shape(
+          text(b),
+          text(c),
+          textSetting(text(d).split(',')),
+        );
+        return shaped ? JSON.stringify(shaped) : null;
+      },
+    ],
     // the bytes as a string of one byte a character, which crosses
     // uncopied, where base64 would be a third more to decode
     [
       'canvasRaster',
       function (op, a, b, c, d) {
-        const [size, stroke, ...setting] = text(d).split(',');
+        const [size, pen, ...setting] = text(d).split(',');
+        // a pen's width, and the ranges of the text that are drawn, if not all
+        const [stroke, ranges] = pen.split('@');
+        const only = ranges
+          ?.split(' ')
+          .map((range) => range.split('-').map(Number) as [number, number]);
         const raster = this._canvasFonts(a)?.raster(
           text(b),
           text(c),
           Number(size),
           textSetting(setting),
           Number(stroke),
+          only,
         );
         if (!raster) return null;
         const { data, ...head } = raster;

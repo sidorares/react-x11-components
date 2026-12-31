@@ -43,6 +43,7 @@ import type { installMediaCapabilities } from './media-capabilities.js';
 import type { installBackgroundApis } from './background.js';
 import type { installNavigatorApis } from './navigator-apis.js';
 import type { installMachineApis } from './machine-apis.js';
+import type { installShapedText } from './shaped-text.js';
 import type { installPeripheralApis } from './peripheral-apis.js';
 import type { installUsbApis } from './usb-apis.js';
 import type { installSensors } from './sensors.js';
@@ -152,6 +153,7 @@ export function installDom(
   navigatorApisApi: typeof installNavigatorApis,
   peripheralApisApi: typeof installPeripheralApis,
   machineApisApi: typeof installMachineApis,
+  shapedTextApi: typeof installShapedText,
   usbApisApi: typeof installUsbApis,
   sensorsApi: typeof installSensors,
   pressureApi: typeof installPressure,
@@ -26314,8 +26316,11 @@ export function installDom(
     stroke: number,
     setting: string,
     generation: string,
+    /** The ranges of the string that are drawn, `0-2 5-6`, or '' for all. */
+    only = '',
   ): Any => {
-    const key = `${generation}\0${font}\0${size}\0${stroke}\0${setting}\0${chars}`;
+    const pen = only ? `${stroke}@${only}` : stroke;
+    const key = `${generation}\0${font}\0${size}\0${pen}\0${setting}\0${chars}`;
     let raster = textRasters.get(key);
     if (raster !== undefined) {
       // the last used stays the longest
@@ -26328,7 +26333,7 @@ export function installDom(
       owner,
       font,
       chars,
-      `${size},${stroke},${setting}`,
+      `${size},${pen},${setting}`,
     );
     raster = null;
     if (typeof raw === 'string') {
@@ -28064,7 +28069,7 @@ export function installDom(
         }
       }
       const how = this._drawOf(stroke ? state.strokeStyle : state.fillStyle);
-      const [a, b, c, d, e, f] = this._matrix;
+      const [a, b, c, d] = this._matrix;
       const scale = Math.max(Math.hypot(a, b), Math.hypot(c, d));
       const now = this._textNow();
       if (!how || !now || !(scale > 0) || !chars.trim()) return;
@@ -28087,7 +28092,41 @@ export function installDom(
         nativeDirty(this._canvas);
         return;
       }
-      const fontSize = state[FONT_SIZE];
+      this._drawSet(this._textSpec(chars, now), left, top, most, stroke);
+    }
+    /** A string with all it is set from, as the context has it now. */
+    _textSpec(chars: string, now: Any): Any {
+      const state = this._state;
+      const setting = this._textSetting(now?.direction ?? 'ltr', now?.language);
+      return {
+        chars,
+        owner: now?.owner,
+        generation: now?.generation,
+        font: this._textFont(),
+        fontSize: state[FONT_SIZE],
+        setting,
+        direction: setting.split(',')[0],
+        align: state.textAlign,
+        baseline: state.textBaseline,
+      };
+    }
+    /** A string drawn at its anchor, or the ranges `only` names of it, each
+     *  where the whole has it. */
+    _drawSet(
+      spec: Any,
+      left: number,
+      top: number,
+      most: number,
+      stroke: boolean,
+      only = '',
+    ): void {
+      const state = this._state;
+      const { chars, fontSize } = spec;
+      const [a, b, c, d, e, f] = this._matrix;
+      const scale = Math.max(Math.hypot(a, b), Math.hypot(c, d));
+      const how = this._drawOf(stroke ? state.strokeStyle : state.fillStyle);
+      if (!how || !(scale > 0)) return;
+      const nstate = canvasState(this._canvas);
       const device = fontSize * scale;
       const size = Math.max(
         1,
@@ -28099,15 +28138,15 @@ export function installDom(
         ),
       );
       const perUnit = size / fontSize;
-      const setting = this._textSetting(now.direction, now.language);
       const raster = canvasRaster(
-        now.owner,
-        this._textFont(),
+        spec.owner,
+        spec.font,
         chars,
         size,
         stroke ? state.lineWidth * perUnit : 0,
-        setting,
-        now.generation,
+        spec.setting,
+        spec.generation,
+        only,
       );
       if (!raster?.ink) return;
       // what a `maxWidth` is short of the text is taken off across it, and
@@ -28118,14 +28157,14 @@ export function installDom(
       const sy = 1 / perUnit;
       const ux =
         left -
-        alignOffset(width * across, state.textAlign, setting.split(',')[0]) -
+        alignOffset(width * across, spec.align, spec.direction) -
         raster.x * sx;
       const uy =
-        top + baselineOffset(raster, state.textBaseline) * sy - raster.y * sy;
+        top + baselineOffset(raster, spec.baseline) * sy - raster.y * sy;
       if (nstate.rec) {
-        // the outline's coverage as an image of the stroke colour, drawn on
+        // the coverage as an image of the colour it is drawn in, drawn on
         // the host's context under the transform the text was drawn under
-        const rgba = colourOf(state.strokeStyle);
+        const rgba = colourOf(stroke ? state.strokeStyle : state.fillStyle);
         const [u0, v0, u1, v1] = raster.ink;
         const w = u1 - u0;
         const h = v1 - v0;
@@ -28197,74 +28236,67 @@ export function installDom(
     }
     measureText(text: Any): Any {
       const chars = str(text).replace(TEXT_SPACES, ' ');
+      return textMetricsOf(this._textSpec(chars, this._textNow()));
+    }
+    /** A string shaped as the context is set now, to be measured and drawn
+     *  a cluster at a time (`shaped-text.ts`). */
+    shapeText(text: Any): Any {
+      if (!arguments.length) throw canvasArguments('shapeText', 1, 0);
+      const chars = str(text).replace(TEXT_SPACES, ' ');
+      return shapedTexts().shaped(this._textSpec(chars, this._textNow()));
+    }
+    fillGlyphRun(run: Any, x: Any, y: Any): void {
+      this._drawRuns('fillGlyphRun', arguments, () => [run], x, y, false);
+    }
+    strokeGlyphRun(run: Any, x: Any, y: Any): void {
+      this._drawRuns('strokeGlyphRun', arguments, () => [run], x, y, true);
+    }
+    fillGlyphRuns(runs: Any, x: Any, y: Any): void {
+      this._drawRuns('fillGlyphRuns', arguments, () => [...runs], x, y, false);
+    }
+    strokeGlyphRuns(runs: Any, x: Any, y: Any): void {
+      this._drawRuns('strokeGlyphRuns', arguments, () => [...runs], x, y, true);
+    }
+    /** Runs drawn from one anchor: those of one string that follow each
+     *  other as one shape, so that a shadow is cast of them together. */
+    _drawRuns(
+      name: string,
+      given: Any,
+      runs: () => Any[],
+      x: Any,
+      y: Any,
+      stroke: boolean,
+    ): void {
+      if (given.length < 3) throw canvasArguments(name, 3, given.length);
+      const drawn = runs().map((run) => {
+        const of = shapedTexts().runOf(run);
+        if (of) return of;
+        throw new TypeError(
+          `Failed to execute '${name}' on 'CanvasRenderingContext2D': The provided value is not of type 'GlyphRun'.`,
+        );
+      });
+      const left = Number(x);
+      const top = Number(y);
+      if (!Number.isFinite(left) || !Number.isFinite(top)) return;
       const state = this._state;
-      const size = state[FONT_SIZE];
-      const now = this._textNow();
-      const setting = this._textSetting(now?.direction ?? 'ltr', now?.language);
-      const raw =
-        now &&
-        call('canvasMeasure', now.owner, this._textFont(), chars, setting);
-      // where there is no text engine, a sans-serif's average character
-      const lengths =
-        typeof raw === 'string'
-          ? JSON.parse(raw)
-          : {
-              width: chars.length * size * 0.55,
-              ascent: size * 0.9,
-              descent: size * 0.25,
-              emAscent: size * 0.8,
-              emDescent: size * 0.2,
-            };
-      const down = baselineOffset(lengths, state.textBaseline);
-      const across = alignOffset(
-        lengths.width,
-        state.textAlign,
-        setting.split(',')[0],
-      );
-      const metrics = new TextMetrics(CANVAS_KEY);
-      metrics._width = lengths.width;
-      metrics._font = [lengths.ascent - down, lengths.descent + down];
-      metrics._em = [lengths.emAscent - down, lengths.emDescent + down];
-      metrics._baselines = [
-        hangingOf(lengths) - down,
-        -down,
-        ideographicOf(lengths) - down,
-      ];
-      // read off a raster only if a page asks: a page measures far more
-      // strings than it reads the ink of
-      metrics._read = (): number[] => {
-        const fine = Math.max(1, Math.round(size * 4));
-        const raster =
-          chars.trim() && now
-            ? canvasRaster(
-                now.owner,
-                this._textFont(),
-                chars,
-                fine,
-                0,
-                setting,
-                now.generation,
-              )
-            : null;
-        const perUnit = fine / size;
-        const ink = raster?.ink;
-        return !raster
-          ? [
-              across,
-              lengths.width - across,
-              size * 0.8 - down,
-              size * 0.2 + down,
-            ]
-          : !ink
-            ? [0, 0, 0, 0]
-            : [
-                (raster.x - ink[0]) / perUnit + across,
-                (ink[2] - raster.x) / perUnit - across,
-                (raster.y - ink[1]) / perUnit - down,
-                (ink[3] - raster.y) / perUnit + down,
-              ];
-      };
-      return metrics;
+      const nstate = canvasState(this._canvas);
+      if (
+        nstate.rec &&
+        (typeof (stroke ? state.strokeStyle : state.fillStyle) !== 'string' ||
+          state.shadowBlur > 0 ||
+          state.shadowOffsetX !== 0 ||
+          state.shadowOffsetY !== 0)
+      ) {
+        nativeBail(this._canvas, nstate);
+      }
+      for (let i = 0; i < drawn.length;) {
+        const { spec } = drawn[i];
+        const ranges: string[] = [];
+        while (i < drawn.length && drawn[i].spec === spec) {
+          ranges.push(drawn[i++].range);
+        }
+        this._drawSet(spec, left, top, Infinity, stroke, ranges.join(' '));
+      }
     }
     setLineDash(segments: Any): void {
       // a value that is not finite, or below 0, leaves the dash as it was,
@@ -28448,6 +28480,100 @@ export function installDom(
       return this._baselines[2];
     }
   }
+
+  /**
+   * What `measureText` answers of a string, or of the ranges `only` names of
+   * it, whose width and ink are then `of` wide and from `start` right of the
+   * string's left edge.
+   */
+  const textMetricsOf = (
+    spec: Any,
+    only = '',
+    of?: number,
+    start?: number,
+  ): Any => {
+    const { chars, owner, setting, fontSize: size } = spec;
+    const raw =
+      owner !== undefined &&
+      call('canvasMeasure', owner, spec.font, chars, setting);
+    // where there is no text engine, a sans-serif's average character
+    const lengths =
+      typeof raw === 'string'
+        ? JSON.parse(raw)
+        : {
+            width: chars.length * size * 0.55,
+            ascent: size * 0.9,
+            descent: size * 0.25,
+            emAscent: size * 0.8,
+            emDescent: size * 0.2,
+          };
+    const down = baselineOffset(lengths, spec.baseline);
+    const width = of ?? lengths.width;
+    const across = start ?? alignOffset(width, spec.align, spec.direction);
+    const metrics = new TextMetrics(CANVAS_KEY);
+    metrics._width = width;
+    metrics._font = [lengths.ascent - down, lengths.descent + down];
+    metrics._em = [lengths.emAscent - down, lengths.emDescent + down];
+    metrics._baselines = [
+      hangingOf(lengths) - down,
+      -down,
+      ideographicOf(lengths) - down,
+    ];
+    // read off a raster only if a page asks: a page measures far more
+    // strings than it reads the ink of
+    metrics._read = (): number[] => {
+      const fine = Math.max(1, Math.round(size * 4));
+      const raster =
+        chars.trim() && owner !== undefined
+          ? canvasRaster(
+              owner,
+              spec.font,
+              chars,
+              fine,
+              0,
+              setting,
+              spec.generation,
+              only,
+            )
+          : null;
+      const perUnit = fine / size;
+      const ink = raster?.ink;
+      return !raster
+        ? [across, width - across, size * 0.8 - down, size * 0.2 + down]
+        : !ink
+          ? [0, 0, 0, 0]
+          : [
+              (raster.x - ink[0]) / perUnit + across,
+              (ink[2] - raster.x) / perUnit - across,
+              (raster.y - ink[1]) / perUnit - down,
+              (ink[3] - raster.y) / perUnit + down,
+            ];
+    };
+    return metrics;
+  };
+
+  /** A canvas's method called with too few arguments. */
+  const canvasArguments = (name: string, needs: number, given: number): Any =>
+    new TypeError(
+      `Failed to execute '${name}' on 'CanvasRenderingContext2D': ${needs} argument${needs > 1 ? 's' : ''} required, but only ${given} present.`,
+    );
+  let shapedMade: ReturnType<typeof installShapedText> | null = null;
+  const shapedTexts = (): ReturnType<typeof installShapedText> =>
+    (shapedMade ??= shapedTextApi({
+      DOMException,
+      DOMRectReadOnly,
+      idlAttributes,
+      idlOperations,
+      shape: (spec: Any) => {
+        const raw =
+          spec.owner !== undefined &&
+          call('canvasShape', spec.owner, spec.font, spec.chars, spec.setting);
+        return typeof raw === 'string' ? JSON.parse(raw) : null;
+      },
+      offset: alignOffset,
+      metrics: textMetricsOf,
+    }));
+  lateInterfaces(['GlyphRun', 'ShapedText'], () => shapedTexts().classes);
 
   for (const name of Object.keys(CONTEXT_STATE)) {
     Object.defineProperty(CanvasRenderingContext2D.prototype, name, {

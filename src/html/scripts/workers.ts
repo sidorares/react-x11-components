@@ -456,7 +456,16 @@ export type TextAsk =
   | ['now']
   | ['font', string]
   | ['measure', string, string, TextSetting]
-  | ['raster', string, string, number, TextSetting, number]
+  | ['shape', string, string, TextSetting]
+  | [
+      'raster',
+      string,
+      string,
+      number,
+      TextSetting,
+      number,
+      (readonly [number, number][])?,
+    ]
   | ['face', number, string, FontFaceInit, Uint8Array | null];
 
 /** What a text ask comes to, for the thread asleep on it. */
@@ -1831,9 +1840,11 @@ export class PageWorkers implements PageWorkersLike {
           return { value: fonts.font(ask[1], null) };
         case 'measure':
           return { value: fonts.measure(ask[1], ask[2], ask[3]) };
+        case 'shape':
+          return { value: fonts.shape(ask[1], ask[2], ask[3]) };
         case 'raster':
           return {
-            value: fonts.raster(ask[1], ask[2], ask[3], ask[4], ask[5]),
+            value: fonts.raster(ask[1], ask[2], ask[3], ask[4], ask[5], ask[6]),
           };
       }
     } catch (error) {
