@@ -30231,7 +30231,7 @@ export class DomHost {
       this._socketsMade = new PageSockets({
         connector: () => this._seams.webSocket,
         origin: () => this._origin(),
-        address: () => this.url,
+        prohibitsMixedContent: () => this.prohibitsMixedContent(),
         policies: () => this._cspPolicies(),
         // `ws:` as `wss:` where the document's policies upgrade insecure
         // requests

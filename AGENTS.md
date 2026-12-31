@@ -7426,6 +7426,9 @@ A worker is held to it by its owner, whatever its own address
 `data:` or a blob URL asked for `http:` at a redirect and was let through.
 **Anything new a worker inherits of its owner's settings travels in
 `WorkerInit`.**
+So a WebSocket asks `prohibitsMixedContent`, not its realm's address, which a
+`data:` worker's or frame's says nothing by: **anything new that holds a
+connection to Mixed Content asks the host that**.
 
 **What a fetched stylesheet names is referred by the sheet** (CSS Values 4,
 "fetch a style resource"; `_sheetNamed`, `_noteSheet`): an image, a font or

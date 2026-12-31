@@ -44,15 +44,14 @@ export const SEND_BUFFER = 64 * 1024 * 1024;
 const LOOPBACK = /^(localhost|127(\.\d{1,3}){3}|\[::1\]|::1|.*\.localhost)$/i;
 
 /**
- * Whether a connection to `url` from a document of `origin` is mixed
- * content, which is blocked: a `ws:` endpoint not on this machine, from a
- * page that came over a secure connection (Mixed Content, 4.3). The
+ * Whether a connection to `url` is mixed content where the document or the
+ * worker that asks prohibits it, which is blocked: a `ws:` endpoint not on
+ * this machine (Mixed Content, 4.3). The
  * standard fails such a socket, and WPT's `mixed-content.https.any.js`
  * holds it to `error` and `close`; Chrome and Firefox throw a
  * `SecurityError` from the constructor instead.
  */
-export function mixedContent(url: string, from: string): boolean {
-  if (!/^https:/i.test(from)) return false;
+export function mixedContent(url: string): boolean {
   try {
     const u = new URL(url);
     return u.protocol === 'ws:' && !LOOPBACK.test(u.hostname);
@@ -133,9 +132,10 @@ export interface SocketSeams {
   connector(): HtmlWebSocket | undefined;
   /** The origin of the document, or the worker, the sockets are of. */
   origin(): string;
-  /** Its address, which says whether it came securely where an opaque
-   *  origin does not. */
-  address(): string;
+  /** Whether it prohibits mixed content: it, a document it is framed in or
+   *  an owner of the worker it is came securely, whatever its own address,
+   *  which a `data:` one says nothing by. */
+  prohibitsMixedContent(): boolean;
   /** The document's Content Security Policies, which a socket is held to
    *  (`connect-src`). Absent, none. */
   policies?(): CspPolicy[];
@@ -360,7 +360,7 @@ export class PageSockets {
       this._fail(s, 'the Content Security Policy refused it.');
       return;
     }
-    if (mixedContent(url, this._seams.address())) {
+    if (this._seams.prohibitsMixedContent() && mixedContent(url)) {
       this._seams.log?.(
         'error',
         `Mixed Content: The page at '${origin}' was loaded over HTTPS, but attempted to connect to the insecure WebSocket endpoint '${url}'. This request has been blocked; this endpoint must be available over WSS.`,
