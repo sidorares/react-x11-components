@@ -62,7 +62,9 @@ a document's scripts do; without it none run.
 
 The quickest look at most of them is the example browser, which hands a page
 whatever is installed: WebGPU, WebNN, WebGL, WebRTC, WebTransport, HTTP/2, the
-Public Suffix List, JPEG XL and hyphenation.
+Public Suffix List, JPEG XL and hyphenation. It is on npm as `bradawl`, and
+[its README](../packages/browser/README.md) says how to add one of these
+packages to an `npx` run. From a clone:
 
 ```bash
 npm run examples:browser -- https://example.com

@@ -163,7 +163,12 @@ import type { PageStart } from './tab-start.js';
 const TAKES_FROM_OUTSIDE = ['files', 'uris', 'text'];
 
 /** The pane each tab's page runs in: `page.tsx`'s default export. */
-const PAGE = new URL('./page.tsx', import.meta.url);
+// as source under `tsx`, and compiled in the `bradawl` package
+// (`packages/browser/`), where the file beside this one is `.js`
+const PAGE = new URL(
+  import.meta.url.endsWith('.tsx') ? './page.tsx' : './page.js',
+  import.meta.url,
+);
 
 /**
  * How a page's process is started, after the browser's own flags, so these
@@ -2179,7 +2184,7 @@ export function Browser({
   return (
     <window
       ref={windowRef}
-      title={`${title} — react-x11 browser`}
+      title={title}
       width={windowSize.width}
       height={windowSize.height}
       onKeyDown={onKeyDown}

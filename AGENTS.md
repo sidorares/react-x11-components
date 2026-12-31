@@ -18556,6 +18556,18 @@ release-please on `master` opens the release PR; merging it tags, and the
 workflow publishes with npm trusted publishing (OIDC), so there is no token
 secret in this repo.
 
+**The same job publishes `bradawl`, the example browser**, at the same version
+(`packages/browser/`). `scripts/browser-package.mjs` compiles
+`examples/browser/` and what it reaches of `src/` with `tsc`, one file for one,
+and takes each dependency's range from the root `package.json`. Three things
+are load-bearing. **A file named by a string and not imported** — a thread's
+entry, a pane's module — has to be compiled and to say `.js` where the source
+says `.ts`: a `*thread*.ts` is picked up by name, and anything else joins
+`packages/browser/tsconfig.json`. **A new package the browser's code imports
+joins `packages/browser/package.json`**, as `"*"`. And **nothing bundles it**,
+since threads are found beside the module that starts them. The script fails on
+the first two, and CI installs the tarball and runs it.
+
 It runs in **manifest mode**: the strategy is in `release-please-config.json`
 and the current version in `.release-please-manifest.json`, not in the
 workflow. `release-please-action@v5` accepts no per-package inputs — pass

@@ -108,6 +108,34 @@ jobs:
       # find in the middle of `npm publish` output.
       - run: npm run build
         if: steps.target.outputs.publish == 'true'
-      # A scoped package defaults to restricted; this one is public.
-      - run: npm publish --access public
+      # A scoped package defaults to restricted; this one is public. A version
+      # already on the registry is left alone, so that dispatching a tag
+      # again reaches the step after this one.
+      - name: Publish @react-x11/components
         if: steps.target.outputs.publish == 'true'
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ -n "$(npm view "@react-x11/components@$version" version 2>/dev/null)" ]; then
+            echo "$version is already published"
+          else
+            npm publish --access public
+          fi
+      # `bradawl`, the example browser (packages/browser/), at the same
+      # version. It is not a release-please package of its own: that goes by
+      # path, so a fix under src/ would not release it. npm has this file as
+      # its trusted publisher too, and its first version was published by
+      # hand.
+      - name: Publish bradawl
+        if: steps.target.outputs.publish == 'true'
+        run: |
+          if [ ! -f scripts/browser-package.mjs ]; then
+            echo "this release is older than bradawl"
+            exit 0
+          fi
+          npm run build:browser
+          version="$(node -p "require('./package.json').version")"
+          if [ -n "$(npm view "bradawl@$version" version 2>/dev/null)" ]; then
+            echo "$version is already published"
+          else
+            npm publish ./packages/browser/dist
+          fi

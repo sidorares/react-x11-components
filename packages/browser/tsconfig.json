@@ -1,0 +1,24 @@
+// `bradawl`, compiled: the example browser and the files of `src/` it reaches,
+// one `.js` for each `.ts`. Built by `scripts/browser-package.mjs`.
+//
+// No bundler. Threads and panes are started from files found beside the
+// module that starts them, and joining modules moves them apart.
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": "../..",
+    "outDir": "dist/lib",
+    "removeComments": true
+  },
+  "include": [
+    "../../examples/browser/**/*.ts",
+    "../../examples/browser/**/*.tsx",
+    "../../src/**/*.d.ts",
+    // Thread entries are named by URL and never imported, so nothing else
+    // would bring them in.
+    "../../src/**/*thread*.ts"
+  ],
+  // it builds a macOS app around the source, run with `tsx`
+  "exclude": ["../../examples/browser/mac-app.ts"]
+}

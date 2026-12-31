@@ -121,6 +121,25 @@ jobs:
       - run: npm run build
       - run: npm run check:package
       - run: npm pack --dry-run
+      # `bradawl` (packages/browser/) is installed from its tarball into an
+      # empty folder and run: a run inside the repository has every package,
+      # so only this finds one the manifest leaves out.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm run build:browser
+      - name: Install bradawl from its tarball
+        run: |
+          npm pack ./packages/browser/dist --pack-destination "$RUNNER_TEMP"
+          mkdir "$RUNNER_TEMP/bradawl"
+          cd "$RUNNER_TEMP/bradawl"
+          npm init --yes > /dev/null
+          npm install --no-audit --no-fund "$RUNNER_TEMP"/bradawl-*.tgz
+      - name: Run it
+        run: |
+          command -v xvfb-run || { sudo apt-get update && sudo apt-get install -y xvfb; }
+          xvfb-run -a node scripts/browser-package-smoke.mjs "$RUNNER_TEMP/bradawl/node_modules/.bin/bradawl"
 
   # The site renders docs/ rather than restating it, and its config sets
   # `onBrokenLinks: throw` — so this job is what turns a heading renamed in
