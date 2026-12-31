@@ -2235,8 +2235,14 @@ export function Browser({
                 moves the window, and the tabs keep their presses. */}
             <TabsList
               style={{
-                paddingLeft: titleBar.insetLeft || 6,
-                paddingRight: titleBar.insetRight || 6,
+                // past the window buttons; elsewhere the strip's own room
+                // for the feet of the tabs at its ends
+                ...(titleBar.insetLeft > 0 && {
+                  paddingLeft: titleBar.insetLeft,
+                }),
+                ...(titleBar.insetRight > 0 && {
+                  paddingRight: titleBar.insetRight,
+                }),
                 paddingTop: 6,
                 backgroundColor: '$surfaceHover',
               }}
