@@ -709,6 +709,7 @@ import {
   fixedLiftOf,
   canvasLiftOf,
   clockedLiftOf,
+  croppedPart,
   partOf,
   shadowLiftOf,
   shadowPartOf,
@@ -24499,11 +24500,52 @@ export class HtmlViewNode extends Node {
     kept.reverse();
     let options: PaintOptions | null = null;
     let out: (DocumentSprite | DocumentShadowSprite)[] | null = null;
+    // What a still part's cut can show, with none of its own parts inside it
+    // (`croppedPart`). Where the pane around the document has nothing to
+    // scroll, that is what it shows; where it has, only what the document's
+    // own boxes cut it to, or every step of a scroll painted it again.
+    const scroller = this._pane();
+    const fits =
+      viewport !== null &&
+      scroller !== null &&
+      scroller.contentWidth <= scroller.abs.width + 0.5 &&
+      scroller.contentHeight <= scroller.abs.height + 0.5;
+    const cropped = (entry: Made): Part | null => {
+      const { part } = entry;
+      if (entry.parent || part.atViewport) return null;
+      // the cut the document's own boxes make, before the pane's
+      const was = uncut.find((u) => u.part === part);
+      const clip = fits
+        ? part.clip
+          ? rectWithin(part.clip, shownRect)
+          : shownRect
+        : was
+          ? was.clip
+          : part.clip;
+      return clip ? croppedPart(part, clip) : null;
+    };
     let cornerNow: { x: number; y: number } | null = null;
     // each top part in the order it is painted, and the parts inside it
     // after it — a parent ahead of what is in its layer
     const offer = (entry: Made): void => {
-      const { lift, key, part, parent } = entry;
+      const { lift, key, parent } = entry;
+      // the parts in its layer, asked as the top ones are, from the last
+      // painted to the first: one is a layer over those painted before it.
+      // Asked in the order they were made, a picture of chrome.dev's hero
+      // stage painted under another kept neither on a layer.
+      const kids = entry.kids
+        .map((kid) => ({ kid, order: paintOrderOf(kid.lift.box) }))
+        .sort((a, b) =>
+          a.order && b.order ? byPaintOrder(b.order, a.order) : 0,
+        );
+      const keptKids: Made[] = [];
+      for (const { kid } of kids) {
+        if (coveredAfter(tree, kid.part, above)) continue;
+        above.add(kid.lift.box);
+        keptKids.push(kid);
+      }
+      const crop = keptKids.length ? null : cropped(entry);
+      const part = crop ?? entry.part;
       this._offered.set(key, {
         el: lift.el,
         pseudo: lift.pseudo,
@@ -24521,7 +24563,8 @@ export class HtmlViewNode extends Node {
       const sprite = describe(
         part,
         key,
-        entry.version,
+        // a cropped part's area is part of what it paints
+        crop ? `${entry.version}|${rectKey(crop.reach)}` : entry.version,
         origin.x,
         origin.y,
         now,
@@ -24546,21 +24589,6 @@ export class HtmlViewNode extends Node {
         delete (sprite as { animations?: unknown }).animations;
       }
       (out ??= []).push(sprite);
-      // the parts in its layer, asked as the top ones are, from the last
-      // painted to the first: one is a layer over those painted before it.
-      // Asked in the order they were made, a picture of chrome.dev's hero
-      // stage painted under another kept neither on a layer.
-      const kids = entry.kids
-        .map((kid) => ({ kid, order: paintOrderOf(kid.lift.box) }))
-        .sort((a, b) =>
-          a.order && b.order ? byPaintOrder(b.order, a.order) : 0,
-        );
-      const keptKids: Made[] = [];
-      for (const { kid } of kids) {
-        if (coveredAfter(tree, kid.part, above)) continue;
-        above.add(kid.lift.box);
-        keptKids.push(kid);
-      }
       for (let i = keptKids.length - 1; i >= 0; i -= 1) offer(keptKids[i]);
     };
     for (const top of kept) {
@@ -40630,6 +40658,11 @@ function repaints(roots: Iterable<Element>, el: Element): boolean {
     }
   }
   return false;
+}
+
+/** A rect written out, to tell one from another. */
+function rectKey(r: Rect): string {
+  return `${r.x},${r.y},${r.width},${r.height}`;
 }
 
 /** Paint order, as `paintOrderOf` keys it: negative where `a` is painted

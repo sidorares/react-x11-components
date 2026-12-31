@@ -15043,6 +15043,19 @@ inside a lifted part claims nothing of the document's — its ink is a hole
 records it the same way**, or every part on a layer is painted again with
 each build.
 
+**A still part's raster holds what of it can show** (`croppedPart`). Zen
+Garden 219's tilted sidebar reached a thousand device pixels above the window,
+with its art at the top, and was painted and copied whole at every frame of its
+marquees. The crop is the clip taken back through the part's matrix, out to a
+grid, and it is part of the raster's version: core paints a raster again only
+for a new version or size, and a change of the matrix alone moves what shows.
+Three things are load-bearing. **The pane is a clip only where it has nothing
+to scroll**, or a part cropped to it would be painted again at every step.
+**Only a part with no animation and nothing in its layer is cropped**: an
+animation takes it elsewhere, and a part inside it is held to its raster.
+And **the clip is the one the document's boxes make where the pane scrolls**,
+not the one the pane already cut it to (`uncut`).
+
 **A part the clock runs is asked about where what it draws can go, and what
 is painted over it goes on layers too** (`inkPieces`, `turningDisc`, the
 over-parts' `clock` in `_offerSprites`). A turning box's extent through its
