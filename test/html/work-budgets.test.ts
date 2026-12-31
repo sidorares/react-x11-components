@@ -222,6 +222,37 @@ const CHANGES: {
     },
   },
   {
+    // a theme: every element inherits it, and a style is worked out for each
+    // kind of element and not each element
+    name: 'a property set on the root that recolours every row',
+    css: ':root{--ink:#222222}.dark{--ink:#993333}.cell{color:var(--ink)}',
+    change: (el) => [setAttribute(tag(el, 'html'), 'class', 'dark')],
+    // a style an element here, since no two rows are alike, and no box
+    budget: {
+      styles: 1010,
+      matches: 6500,
+      texts: 200,
+      paints: 1,
+      area: 160000,
+      pixmaps: 3,
+      uploads: 3,
+    },
+  },
+  {
+    // the canvas's, which it had built the document for
+    name: 'a class on the body that changes its background',
+    css: 'body.dark{background:#111111}',
+    change: (el) => [setAttribute(tag(el, 'body'), 'class', 'dark')],
+    budget: {
+      styles: 3,
+      matches: 10,
+      paints: 1,
+      area: 250000,
+      pixmaps: 3,
+      uploads: 3,
+    },
+  },
+  {
     name: 'a data attribute on the body that nothing tests',
     css: ALL,
     change: (el) => [setAttribute(tag(el, 'body'), 'data-state', 'open')],

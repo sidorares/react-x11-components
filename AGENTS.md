@@ -4392,11 +4392,17 @@ above them, a parent before its children, and on below an element only
 where its style moved. A `:root:has(…)` puts the root among what a
 `<script>` put in the `<head>` reaches, and each was a build of the whole
 document on Next.js. And what only redraws is restyled in place however
-many elements it reaches (`onlyRedraws`): past that limit the first change
-of a length, the paint order or a movement, or of the `<html>` or the
-`<body>`, still builds, so **anything new a `HoverChange` says that a
-layout or the paint order has to follow joins `onlyRedraws`**. Three things
-are load-bearing. **A
+many elements it reaches (`onlyRedraws`), elements alike styled once as a
+build styles them (`Cascade.restyleSharing`, over the build's own
+`_styleToShare`): past that limit the first change of a length, the paint
+order or a movement still builds, as does more than a redraw of the `<html>`
+or the `<body>` at any count, but for lengths. Their background and scheme
+are the canvas's, so the whole element is repainted where `canvasPaint`
+moved. So **anything new a `HoverChange` says that a layout or the paint
+order has to follow joins `onlyRedraws`, anything new the canvas is painted
+by joins `canvasPaint`, and anything new that makes a style an element's
+alone is asked in `_styleToShare`**, which a restyle and a build both go by.
+Three things are load-bearing. **A
 pseudo-class css-select knows is in `PSEUDO_READS` with what it reads**:
 one missing there reads nothing, which is right only for one css-select
 refuses, since that drops the rule. **An attribute anything but the

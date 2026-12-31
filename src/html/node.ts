@@ -316,6 +316,7 @@ import type {
   MatchedRule,
   MetricFace,
   OwnScrollbars,
+  RestyleSharing,
   ShadowSheets,
   SiblingPair,
   SiblingReach,
@@ -19785,7 +19786,9 @@ export class HtmlViewNode extends Node {
     /** Past `limit`, go on for as long as what changes is only drawn again
      *  (`onlyRedraws`): a class that recolours a list's rows is styles and
      *  ink however many there are, where a build of a thousand of them cost
-     *  five times as much, and grew faster than the rows. */
+     *  five times as much, and grew faster than the rows. Elements alike
+     *  are styled once, as a build styles them
+     *  (`Cascade.restyleSharing`). */
     redrawnPast = false,
   ): boolean {
     this._geometry += 1;
@@ -19825,9 +19828,12 @@ export class HtmlViewNode extends Node {
      *  of it (`childrenReadNoneOf`). */
     const unreadByChildren = new Set<Element>();
     const changed = new Map<Element, ComputedStyle>();
-    /** Whether anything found is more than drawn again, or is the canvas's
-     *  element: past `limit`, that is a build's (`redrawnPast`). */
+    /** Whether anything found is more than drawn again: past `limit`, that
+     *  is a build's (`redrawnPast`). */
     let remade = false;
+    // past `limit`, elements alike are one style, as a build has them
+    const sharing: RestyleSharing | null =
+      redrawnPast && from ? cascade.restyleSharing() : null;
     // the ones whose ink is what it was: only their custom properties
     // changed, which the elements under them read
     const quiet = new Set<Element>();
@@ -19917,11 +19923,15 @@ export class HtmlViewNode extends Node {
           !cascade.readsAContainer(el)
         );
       if (parentMoved || flipped(el)) {
-        const made = cascade.styleFor(
+        const under = slotStyleAbove(
+          cascade,
           el,
-          slotStyleAbove(cascade, el, parentStyle, this._drawnPicker),
-          kept.inFlex,
+          parentStyle,
+          this._drawnPicker,
         );
+        const made = sharing
+          ? sharing.styleFor(el, parent, under, kept.inFlex, kept.style)
+          : cascade.styleFor(el, under, kept.inFlex);
         const diff = hoverChange(kept.style, made, lengths);
         // under `display: none` before and after, a change of any kind
         // draws nothing: Node's API pages hold a hidden picker
@@ -19934,11 +19944,15 @@ export class HtmlViewNode extends Node {
         else if (diff) {
           style = made;
           changed.set(el, made);
-          const tag = tagOf(el);
-          // and an `<html>` or a `<body>` a build takes, below, unless its
-          // lengths moved: found here, before the rest are styled for it
-          if (!onlyRedraws(diff) || tag === 'html' || tag === 'body') {
+          if (!onlyRedraws(diff)) {
             remade = true;
+            // and more than a redraw of an `<html>` or a `<body>` is a
+            // build's at any count, but for lengths, which move nothing on
+            // the canvas: Next.js's `body` is `max-width` in `vw`
+            const tag = tagOf(el);
+            if (!diff.lengths && (tag === 'html' || tag === 'body')) {
+              refused = true;
+            }
           }
           if (over && remade) refused = true;
           if (childrenReadNoneOf(kept.style, made)) unreadByChildren.add(el);
@@ -20019,6 +20033,7 @@ export class HtmlViewNode extends Node {
       }
     } finally {
       cascade.stylesOf = builtStyles;
+      sharing?.end();
     }
     // The drawings the move reached. What the rules give the shapes in one
     // is no box's style (`BoxTree.shapeStyler`), so it is asked for again:
@@ -20054,12 +20069,25 @@ export class HtmlViewNode extends Node {
       this._repaintInk(redraw());
       return true;
     }
+    // Whether the root element or the body changed, whose background and
+    // scheme the canvas is painted from, all of the element
+    let grounded = false;
     for (const el of changed.keys()) {
       const tag = tagOf(el);
-      // their backgrounds are the canvas's, which lengths do not change:
-      // Next.js's `body` is `max-width` in `vw`
-      if ((tag === 'html' || tag === 'body') && !resized.has(el)) return false;
+      if (tag !== 'html' && tag !== 'body') continue;
+      // a fragment's `<html>` is implied, and styled by a build alone,
+      // which a change of its body may reach (`:root:has()`), and in quirks
+      // mode a table reads its `<body>`'s colour from however far down
+      // (`_quirkColor`), where this follows what inherits
+      if (
+        (tree.impliedHtml || tree.impliedRoot || tree.quirks) &&
+        !resized.has(el)
+      ) {
+        return false;
+      }
+      grounded = true;
     }
+    const canvasWas = grounded ? canvasPaint(tree) : null;
 
     // The boxes, each under its parent: what a box takes depends on what
     // the box it is in took.
@@ -20665,6 +20693,10 @@ export class HtmlViewNode extends Node {
     // which areas are visible, and where the watched ones are
     this._reportStops();
     if (reoffer) this.spritesChanged();
+    // the canvas is all of the element, which no box's ink says
+    if (canvasWas && !sameCanvasPaint(canvasWas, tree)) {
+      this.invalidate(false, this.abs, 'content');
+    }
     // A lifted element only followed to where its layer has it changes no
     // height a reader sees: its own restyle, when it is given back, does.
     if (relayout && !this._followingLifted) {
@@ -39653,6 +39685,12 @@ const PAINT_ONLY = new Set([
   'outlineColor',
   // drawn only where an editing host's caret is (`_paintCaret`)
   'caretColor',
+  // the colours it picks are in their own fields by now, and what is left of
+  // it is read as a box is painted or a widget, a player or a frame reported
+  // (`sameRects`): a theme's switch sets it on the `<html>`, which hands it
+  // to every element
+  'colorScheme',
+  'colorSchemeKeywords',
   // what `getComputedStyle` reads a colour field in, which draws nothing
   ...COLOR_SOURCE_FIELDS,
   // and the images and families as written, whose drawing is the fields
@@ -39747,6 +39785,39 @@ interface HoverChange {
    *  move among its context's layers only where the box is a stacking
    *  context both times (`takesInPlace`). */
   stacks: boolean;
+}
+
+/** What a paint takes of the canvas, all of the element and no box's ink:
+ *  the background it has from the root element or the body, and the scheme
+ *  under it. */
+function canvasPaint(tree: BoxTree) {
+  const canvas = canvasBackground(tree);
+  return {
+    source: canvas?.source ?? null,
+    style: canvas?.style ?? null,
+    scheme: rootScheme(tree),
+  };
+}
+
+/** Whether the canvas is painted as `was` has it. */
+function sameCanvasPaint(
+  was: ReturnType<typeof canvasPaint>,
+  tree: BoxTree,
+): boolean {
+  const now = canvasPaint(tree);
+  if (was.source !== now.source || was.scheme !== now.scheme) return false;
+  const a = was.style as unknown as Record<string, unknown> | null;
+  const b = now.style as unknown as Record<string, unknown> | null;
+  if (!a || !b) return a === b;
+  // the background, the colour its `currentColor` is, and whether it shows
+  return Object.keys(b).every(
+    (key) =>
+      !(
+        key.startsWith('background') ||
+        key === 'color' ||
+        key === 'visibility'
+      ) || sameValue(a[key], b[key]),
+  );
 }
 
 /** Whether a change is one of what is drawn and of custom properties

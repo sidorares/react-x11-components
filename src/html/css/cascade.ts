@@ -647,6 +647,20 @@ export interface SharedStyle {
   key: number;
 }
 
+/** A restyle in place's sharing (`Cascade.restyleSharing`). */
+export interface RestyleSharing {
+  /** An element's style, from its parent's as this restyle has it: `was` is
+   *  the one it had. */
+  styleFor(
+    el: Element,
+    parent: Element | null,
+    parentStyle: ComputedStyle,
+    inFlexContainer: boolean,
+    was: ComputedStyle,
+  ): ComputedStyle;
+  end(): void;
+}
+
 /**
  * The styles of the build before, for a build that only some elements'
  * styles can differ in (`Cascade.beginSharing`): what each element's came
@@ -11400,6 +11414,52 @@ export class Cascade {
       true,
       inDocument ? '' : null,
     );
+  }
+
+  /**
+   * Styles for a restyle in place, shared as a build shares them
+   * (`_styleToShare`): elements alike under parents alike come to one style,
+   * worked out once, so a class that recolours a thousand rows, or a custom
+   * property set on the root, works out no more styles than a build of them
+   * would. A key stands for an element's ancestors, so what an element not
+   * restyled here holds is shared among its own children alone. `end` once
+   * the restyle is over.
+   */
+  restyleSharing(): RestyleSharing {
+    const keys = new Map<Element | null, number>();
+    const end = (): void => {
+      this._shared.clear();
+      this._sharedByMatch.clear();
+    };
+    end();
+    return {
+      styleFor: (el, parent, parentStyle, inFlexContainer, was) => {
+        // one in transition, or that could start one, or whose animation a
+        // timeline keeps, is worked out from its own style before and at
+        // its own time
+        const timeline = this.timeline;
+        if (
+          was.transitions !== NO_TRANSITIONS ||
+          (timeline && (timeline.animates(el) || timeline.transiting(el)))
+        ) {
+          keys.delete(el);
+          return this.styleFor(el, parentStyle, inFlexContainer);
+        }
+        let parentKey = keys.get(parent);
+        if (parentKey === undefined) {
+          keys.set(parent, (parentKey = this._nextShareKey++));
+        }
+        const shared = this._styleToShare(
+          el,
+          parentStyle,
+          parentKey,
+          inFlexContainer,
+        );
+        keys.set(el, shared.key);
+        return shared.style;
+      },
+      end,
+    };
   }
 
   /**
