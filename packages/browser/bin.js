@@ -32,5 +32,20 @@ if (args.includes('-h') || args.includes('--help')) {
   // environment, by each tab's.
   const { directory } = enableCompileCache();
   if (directory) process.env.NODE_COMPILE_CACHE ??= directory;
+  // On macOS AppKit holds the main thread while a window is resized and a menu
+  // is open, so react-x11 moves an app onto a worker. It does so by itself
+  // only for an entry that imports it statically, which this one, reading its
+  // options first, does not: asked for by name here, or the page is stretched
+  // until the mouse is let go.
+  const { REACT_X11_BACKEND: backend, REACT_X11_THREADED: threaded } =
+    process.env;
+  if (
+    process.platform === 'darwin' &&
+    threaded !== '0' &&
+    (!backend || backend === 'cocoa')
+  ) {
+    // It throws only where there is no AppKit bridge to move the app with
+    await import('react-x11/cocoa-main').catch(() => {});
+  }
   await import('./lib/examples/browser/browser.js');
 }
