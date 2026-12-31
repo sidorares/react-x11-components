@@ -18606,6 +18606,16 @@ joins `packages/browser/package.json`**, as `"*"`. And **nothing bundles it**,
 since threads are found beside the module that starts them. The script fails on
 the first two, and CI installs the tarball and runs it.
 
+**`packages/browser/bin.js` asks for react-x11's worker by name on macOS**
+(`react-x11/cocoa-main`), ahead of the browser. react-x11 moves an app off the
+main thread by itself only where the entry imports it statically, and the
+launcher reads its options first: left to that, `npx bradawl` ran on the main
+thread, which AppKit holds while a window's edge is dragged, and a page was
+stretched until the mouse was let go, while `bun examples/browser/browser.tsx`
+laid it out at every step. So **a fault seen in the package and not from a
+clone starts at the launcher**, and anything new that starts the browser by an
+`import()` asks for the worker first.
+
 It runs in **manifest mode**: the strategy is in `release-please-config.json`
 and the current version in `.release-please-manifest.json`, not in the
 workflow. `release-please-action@v5` accepts no per-package inputs — pass
