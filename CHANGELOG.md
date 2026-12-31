@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.90.1](https://github.com/sidorares/react-x11-components/compare/v0.90.0...v0.90.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **browser:** bradawl lays a page out while its window is resized on macOS ([#4846](https://github.com/sidorares/react-x11-components/issues/4846)) ([0c334db](https://github.com/sidorares/react-x11-components/commit/0c334db159d4651ad2cda9c1d9f7a369cd86c808))
+* **html:** an XMLHttpRequest's text is decoded as it is read, not at every chunk ([#4847](https://github.com/sidorares/react-x11-components/issues/4847)) ([5ebc7a7](https://github.com/sidorares/react-x11-components/commit/5ebc7a7aadb287ca90b4ad4194118dfd1d9d0153))
+
 ## [0.90.0](https://github.com/sidorares/react-x11-components/compare/v0.89.0...v0.90.0) (2026-12-31)
 
 
