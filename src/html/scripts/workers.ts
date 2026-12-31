@@ -31,7 +31,7 @@ import {
   type EmbedderReporting,
 } from './coop.js';
 import { reportEndpointsOf } from './csp-host.js';
-import { nodeModule, threadEntry } from './platform.js';
+import { builtinModule, threadEntry } from './platform.js';
 import type {
   AbortControllerClass,
   AbortSignalLike,
@@ -106,7 +106,7 @@ declare const AbortController: AbortControllerClass;
 type AbortController = InstanceType<AbortControllerClass>;
 
 const { MessageChannel, Worker: Thread } =
-  await nodeModule<WorkerThreadsModule>('worker_threads');
+  builtinModule<WorkerThreadsModule>('worker_threads');
 
 /** What a page's workers are given by the page they are the workers of. */
 export interface PageWorkersSeams {

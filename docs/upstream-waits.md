@@ -215,6 +215,13 @@ listed here so this page is the one index.
   says its modules are in. Go back to terminating at once when `engines`
   leaves out 24.14–24.18, 25.7–25.9 and 26.0–26.3. See "A worker is a
   thread".
+- **Node** (not filed): a worker thread stopped, by `terminate()` or as the
+  process exits, while a module runs that waited for one with a top-level
+  `await` fails a check in V8's `SourceTextModule::ExecuteAsyncModule` or
+  `AsyncModuleExecutionFulfilled`, which ends the process with a SIGTRAP.
+  Seen on 22, 24 and 26, and not on 20. So no module a thread's entry imports
+  has a top-level `await` (`builtinModule`). See "The engine's Node is written
+  out".
 - **undici** nodejs/undici#5169, #5751, #5873: before 8.3.0 undici's
   `fetch` over HTTP/2 never ended a request whose body it knew was empty,
   and before 8.11.2 a WebSocket over HTTP/2 that the server refused hung

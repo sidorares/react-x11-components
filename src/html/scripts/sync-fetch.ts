@@ -21,7 +21,7 @@
 import type { HtmlCookie } from '../cookies.js';
 import type { HtmlNetworkOptions, HtmlSyncNetwork } from '../network.js';
 import type { FetchRequest, FetchResponse } from './host.js';
-import { nodeModule, threadEntry } from './platform.js';
+import { builtinModule, threadEntry } from './platform.js';
 import type {
   MessagePortLike,
   WorkerLike,
@@ -31,7 +31,7 @@ import type {
 declare const performance: { now(): number };
 
 const { MessageChannel, Worker, receiveMessageOnPort } =
-  await nodeModule<WorkerThreadsModule>('worker_threads');
+  builtinModule<WorkerThreadsModule>('worker_threads');
 
 const ENTRY = threadEntry(
   (import.meta as { url: string }).url,

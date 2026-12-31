@@ -1,7 +1,7 @@
 // Subresource Integrity (SRI 3.3): whether what a `<script integrity>`
 // fetched is what its metadata says. A script that is not is a network
 // error, and runs nothing. Pure but for the digest, which is node's.
-import { nodeModule } from './platform.js';
+import { builtinModule } from './platform.js';
 import { SRI_ALGORITHMS, sriDigestMatches, sriHashes } from '../sri.js';
 
 interface CryptoModule {
@@ -12,7 +12,7 @@ interface CryptoModule {
     ): { digest(enc: 'base64'): string };
   };
 }
-const { createHash } = await nodeModule<CryptoModule>('crypto');
+const { createHash } = builtinModule<CryptoModule>('crypto');
 
 /** A body's digest under `algorithm`, as SRI and CSP write one: base64,
  *  of its text as UTF-8, or of its bytes. */

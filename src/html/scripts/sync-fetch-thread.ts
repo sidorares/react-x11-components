@@ -11,13 +11,13 @@
 import { CookieJar, publicSuffixList } from '../cookies.js';
 import type { HtmlCookie, HtmlCookieStore } from '../cookies.js';
 import { HtmlNetwork } from '../network.js';
-import { nodeModule } from './platform.js';
+import { builtinModule } from './platform.js';
 import type { AbortControllerClass, WorkerThreadsModule } from './platform.js';
 import type { SyncFetchData, SyncJob, SyncAnswer } from './sync-fetch.js';
 
 declare const AbortController: AbortControllerClass;
 
-const { workerData } = await nodeModule<WorkerThreadsModule>('worker_threads');
+const { workerData } = builtinModule<WorkerThreadsModule>('worker_threads');
 const { port, flag, setup } = workerData as SyncFetchData;
 // what a host wants done on a thread it does not otherwise reach
 if (setup) await import(/* @vite-ignore */ setup);
