@@ -13410,19 +13410,28 @@ tree's keyframes seeming to leak to the page. Three things are load-bearing. A
 style an animation runs in is that element's alone, since its animations
 started when it did, so `sharedStyleFor` shares none. A frame restyles
 the animated elements through the hover's path (`_restyleInPlace`) — which
-is why an opacity and a visibility are changes it makes in place — and
-builds the boxes again around kept styles where layout reads what changed;
+is why an opacity and a visibility are changes it makes in place — and takes
+the lengths that move boxes and lines, a box's and a `text-indent`, in place
+too (`BOX_LENGTHS`, `INDENT_LENGTHS`, `_layoutOwed`), building the boxes
+again around kept styles only where layout reads something else, a border's
+width or a font's size;
 `test/html/animations.test.ts` holds a frame made in place to the pixels a
 build of the whole document draws, which is how the `::before` a frame
 never reached was found. And a transform keeps what each of its functions
 was (`Primitive`): a matrix cannot tell a full turn from none. Layout's
-per-box caches assume a box's style never changes (only the `vw` path
-drops them yet, through `forgetSizes`), so a frame that changes a length
-builds the subtrees it reached rather than restyling them and laying out
-again, keeping every other box (`_rebuildFrame`, `_buildSeeds`) — at once,
-so that where everything it changed is positioned out of the flow, or is
-inside a box that is, and no other box moved, it repaints only those
-boxes' ink. Compare where a box is laid out there, not how far it
+per-box caches assume a box's style never changes, so a frame that takes a
+length in place forgets them for that box and every box it is in
+(`forgetLayout`) and lays the document out again at once, and
+`_claimLaidOut` says what moved — through any matrix, and not for what a
+layer shows, which its part paints again. **A text box restyled in place
+marks its block's ink stale on the surfaces around it** (`_staleAround`),
+or a text's change drops them all and repaints the whole of Zen Garden
+219's turned sidebar at every frame of its marquees; and **a box a layout
+moves is marked there again** (`_staleLaid`), since the restyle marked only
+where it was. A frame that has to build the boxes (`_rebuildFrame`,
+`_buildSeeds`) does so at once as well, so that where everything it changed
+is positioned out of the flow, or is inside a box that is, and no other box
+moved, it repaints only those boxes' ink. Compare where a box is laid out there, not how far it
 draws: an ancestor's ink bounds take in the marquee scrolling inside it.
 **The boxes a frame's build kept are the same boxes after it**, which its
 layout moves, so where each was laid out, and what the boxes out of the

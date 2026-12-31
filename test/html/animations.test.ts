@@ -1288,7 +1288,8 @@ metric(
     const doc = await running(
       t,
       '<style>body { margin: 0; font: 14px sans-serif }' +
-        '@keyframes m { from { text-indent: 100% } to { text-indent: -100% } }' +
+        // a letter's spacing is set as the boxes are built
+        '@keyframes m { from { letter-spacing: 0 } to { letter-spacing: 8px } }' +
         '#page { position: relative; height: 100px; background: #eeeeee }' +
         '#a { position: absolute; top: 30px; width: 150px; height: 20px;' +
         ' overflow: hidden; white-space: nowrap; background: #333333;' +
@@ -1754,102 +1755,148 @@ metric(
   },
 );
 
-metric(
-  'a box turned in a perspective keeps its surface across the frames of an animation inside it, painting again only what moved, to the pixels a build draws',
-  async (t) => {
-    // Zen Garden 219's sidebar: a panel turned in a perspective, larger
-    // than a still surface is kept for, with marquees in it that build the
-    // document at every frame; and a box outside it moving too
-    const doc = await running(
-      t,
-      '<style>body { margin: 0; font: 14px sans-serif }' +
-        '@keyframes m { from { text-indent: 100% } to { text-indent: -100% } }' +
-        '@keyframes s { from { left: 0 } to { left: 100px } }' +
-        '#s { position: relative; width: 600px; height: 380px;' +
-        ' perspective: 800px }' +
-        '#w { position: absolute; left: 40px; top: 30px; width: 500px;' +
-        ' height: 300px; background: #224466; transform: rotateY(30deg) }' +
-        '#a { position: absolute; left: 20px; top: 40px; width: 300px;' +
-        ' height: 24px; overflow: hidden; white-space: nowrap;' +
-        ' color: #ffffff; background: #333333;' +
-        ' animation: m 160ms linear infinite }' +
-        '#c { position: absolute; left: 20px; top: 200px; width: 200px;' +
-        ' height: 40px; background: #aa0000 }' +
-        '#b { position: absolute; top: 360px; width: 30px; height: 15px;' +
-        ' background: #00aa00; animation: s 160ms linear infinite }</style>' +
-        '<div id="s"><div id="w"><div id="a">a marquee name</div>' +
-        '<div id="c"></div></div><div id="b"></div></div>',
-      640,
-    );
-    // a surface made for one paint, as the panel was painted at every frame
-    const fresh = t.mock.method(
-      doc.el as unknown as { _surface(w: number, h: number): unknown },
-      '_surface',
-    );
-    const carried = t.mock.method(SpriteStore.prototype, 'carry');
-    const { frames } = await framesAgainstBuilds(doc, [48, 96, 144]);
-    assert.ok(
-      frames[0].some((v, i) => v !== frames[1][i]),
-      'it moved',
-    );
-    assert.ok(carried.mock.callCount() > 0, 'its surface was carried');
-    assert.strictEqual(
-      fresh.mock.callCount(),
-      0,
-      'and no surface made for a paint alone',
-    );
-  },
-);
+/** What moves a marquee in the panel below: its indent, which a frame lays
+ *  out again where it is, and its letters' spacing, which it builds. */
+const MARQUEES: [string, string][] = [
+  [
+    'laid out again',
+    '@keyframes m { from { text-indent: 100% } to { text-indent: -100% } }',
+  ],
+  [
+    'built again',
+    '@keyframes m { from { letter-spacing: 0 } to { letter-spacing: 8px } }',
+  ],
+];
 
-metric(
-  'a surface kept across the frames of an animation is drawn through one context, however many frames paint it again',
-  async (t) => {
-    // the panel and marquee above: each frame paints what moved on the kept
-    // surface again, and each used to make a context that stayed on the
-    // surface's pixmap — three listeners apiece, and node's
-    // MaxListenersExceededWarning by the eleventh
-    const doc = await running(
-      t,
-      '<style>body { margin: 0; font: 14px sans-serif }' +
-        '@keyframes m { from { text-indent: 100% } to { text-indent: -100% } }' +
-        '#s { position: relative; width: 600px; height: 380px;' +
-        ' perspective: 800px }' +
-        '#w { position: absolute; left: 40px; top: 30px; width: 500px;' +
-        ' height: 300px; background: #224466; transform: rotateY(30deg) }' +
-        '#a { position: absolute; left: 20px; top: 40px; width: 300px;' +
-        ' height: 24px; overflow: hidden; white-space: nowrap;' +
-        ' color: #ffffff; background: #333333;' +
-        ' animation: m 160ms linear infinite }</style>' +
-        '<div id="s"><div id="w"><div id="a">a marquee name</div></div></div>',
-      640,
-    );
-    const carried = t.mock.method(SpriteStore.prototype, 'carry');
-    await framesAgainstBuilds(doc, [24, 48, 72, 96, 120, 144]);
-    assert.ok(carried.mock.callCount() > 0, 'its surface was carried');
-    const kept = (
-      doc.el as unknown as {
-        _sprites: {
-          kept: Map<
-            object,
-            {
-              surface: {
-                pixmap: { listenerCount(name: string): number };
-              };
-            }
-          >;
-        };
-      }
-    )._sprites.kept;
-    assert.ok(kept.size > 0, 'a surface is kept');
-    for (const { surface } of kept.values()) {
-      assert.strictEqual(
-        surface.pixmap.listenerCount('_backing'),
-        1,
-        'one context on the surface',
-      );
+/** What `doc` keeps of its boxes, each a surface and what drew it: another
+ *  where one was dropped and made again, though the surface itself is taken
+ *  up again. */
+const keptSurfaces = (doc: Awaited<ReturnType<typeof running>>) => [
+  ...(
+    doc.el as unknown as {
+      _sprites: {
+        kept: Map<
+          object,
+          { surface: { pixmap: { listenerCount(name: string): number } } }
+        >;
+      };
     }
-  },
-);
+  )._sprites.kept.values(),
+];
+
+for (const [how, keyframes] of MARQUEES) {
+  metric(
+    `a box turned in a perspective keeps its surface across the frames of an animation inside it that is ${how}, painting again only what moved, to the pixels a build draws`,
+    async (t) => {
+      // Zen Garden 219's sidebar: a panel turned in a perspective, larger
+      // than a still surface is kept for, with marquees in it; a box in it
+      // moving by a length, and one outside it too
+      const doc = await running(
+        t,
+        '<style>body { margin: 0; font: 14px sans-serif }' +
+          keyframes +
+          '@keyframes s { from { left: 0 } to { left: 100px } }' +
+          '#s { position: relative; width: 600px; height: 380px;' +
+          ' perspective: 800px }' +
+          '#w { position: absolute; left: 40px; top: 30px; width: 500px;' +
+          ' height: 300px; background: #224466; transform: rotateY(30deg) }' +
+          '#a { position: absolute; left: 20px; top: 40px; width: 300px;' +
+          ' height: 24px; overflow: hidden; white-space: nowrap;' +
+          ' color: #ffffff; background: #333333;' +
+          ' animation: m 160ms linear infinite }' +
+          // a box the frame moves and does not restyle: the one after it, as
+          // it grows, in a box out of the flow
+          '#g { position: absolute; top: 80px; left: 0; width: 440px }' +
+          '#d { width: 40px; height: 20px; margin-left: 300px;' +
+          ' background: #ffcc00; animation: h 160ms linear infinite }' +
+          '@keyframes h { from { height: 10px } to { height: 90px } }' +
+          '#e { width: 40px; height: 20px; margin-left: 380px;' +
+          ' background: #00ccff }' +
+          '#c { position: absolute; left: 20px; top: 200px; width: 200px;' +
+          ' height: 40px; background: #aa0000 }' +
+          '#b { position: absolute; top: 360px; width: 30px; height: 15px;' +
+          ' background: #00aa00; animation: s 160ms linear infinite }</style>' +
+          '<div id="s"><div id="w"><div id="a">a marquee name</div>' +
+          '<div id="c"></div><div id="g"><div id="d"></div><div id="e">' +
+          '</div></div></div><div id="b"></div></div>',
+        640,
+      );
+      // a surface made for one paint, as the panel was painted at every frame
+      const fresh = t.mock.method(
+        doc.el as unknown as { _surface(w: number, h: number): unknown },
+        '_surface',
+      );
+      await framesAgainstBuilds(doc, [24]);
+      assert.ok(keptSurfaces(doc).length, 'a surface is kept');
+      // the check builds the document, which drops it; the next frames'
+      // come from the paint of each
+      (doc.el as unknown as { _invalidate(stale: number): void })._invalidate(
+        2,
+      );
+      await snapshot(doc.result, doc.el);
+      const [first] = keptSurfaces(doc);
+      const made = fresh.mock.callCount();
+      const frames: Uint8ClampedArray[] = [];
+      for (const ms of [48, 96]) {
+        await doc.at(ms);
+        frames.push(await snapshot(doc.result, doc.el));
+        assert.strictEqual(keptSurfaces(doc)[0], first, 'its surface is kept');
+      }
+      assert.ok(
+        frames[0].some((v, i) => v !== frames[1][i]),
+        'it moved',
+      );
+      assert.strictEqual(
+        fresh.mock.callCount(),
+        made,
+        'and no surface made for a paint alone',
+      );
+      // and frames on the kept surface are the pixels a build draws, the
+      // box that moves gone round to the other end too, far from where it
+      // was
+      await framesAgainstBuilds(doc, [144, 176]);
+    },
+  );
+
+  metric(
+    `a surface kept across the frames of an animation that is ${how} is drawn through one context, however many frames paint it again`,
+    async (t) => {
+      // the panel and marquee above: each frame paints what moved on the
+      // kept surface again, and each used to make a context that stayed on
+      // the surface's pixmap — three listeners apiece, and node's
+      // MaxListenersExceededWarning by the eleventh
+      const doc = await running(
+        t,
+        '<style>body { margin: 0; font: 14px sans-serif }' +
+          keyframes +
+          '#s { position: relative; width: 600px; height: 380px;' +
+          ' perspective: 800px }' +
+          '#w { position: absolute; left: 40px; top: 30px; width: 500px;' +
+          ' height: 300px; background: #224466; transform: rotateY(30deg) }' +
+          '#a { position: absolute; left: 20px; top: 40px; width: 300px;' +
+          ' height: 24px; overflow: hidden; white-space: nowrap;' +
+          ' color: #ffffff; background: #333333;' +
+          ' animation: m 160ms linear infinite }</style>' +
+          '<div id="s"><div id="w"><div id="a">a marquee name</div></div></div>',
+        640,
+      );
+      await snapshot(doc.result, doc.el);
+      for (const ms of [24, 48, 72, 96, 120, 144]) {
+        await doc.at(ms);
+        await snapshot(doc.result, doc.el);
+      }
+      const surfaces = keptSurfaces(doc);
+      assert.ok(surfaces.length > 0, 'a surface is kept');
+      for (const { surface } of surfaces) {
+        assert.strictEqual(
+          surface.pixmap.listenerCount('_backing'),
+          1,
+          'one context on the surface',
+        );
+      }
+    },
+  );
+}
 
 metric(
   'a faded box drawn through its matrix keeps its group across the frames of an animation inside it, painting it again where they changed it, to the pixels a build draws',
@@ -1893,10 +1940,11 @@ metric(
       300,
     );
     const el = doc.el as unknown as {
-      _rebuildFrame(reach: unknown): void;
+      _restyleInPlace(...rest: unknown[]): boolean;
       paint(ctx: unknown): void;
     };
-    const built = t.mock.method(el, '_rebuildFrame');
+    // a frame restyles the marquee, whatever it does after
+    const built = t.mock.method(el, '_restyleInPlace');
     // a window that paints nothing: a server slower than the clock
     const paint = t.mock.method(el, 'paint', () => {});
     await doc.at(16);
@@ -1929,19 +1977,56 @@ metric(
 );
 
 metric(
-  'a frame that lays out a box in the flow again repaints the document',
+  'a frame that builds a box in the flow again repaints the document',
+  async (t) => {
+    // a border's width is no length taken in place
+    const doc = await running(
+      t,
+      '<style>body { margin: 0; font: 14px sans-serif }' +
+        '@keyframes s { from { border-left-width: 0 }' +
+        ' to { border-left-width: 100px } }' +
+        '#a { width: 30px; height: 20px; background: #aa0000;' +
+        ' border-left: 0 solid #0000aa; animation: s 160ms linear infinite }' +
+        '</style><div id="a"></div><p>text after it</p>',
+      300,
+    );
+    const { repainted } = await framesAgainstBuilds(doc, [48, 96]);
+    assert.ok(repainted.includes(doc.el), 'the document was repainted');
+  },
+);
+
+metric(
+  'a frame that moves a box in the flow by a length lays it out again where it is, and repaints what moved, to the pixels a build draws',
   async (t) => {
     const doc = await running(
       t,
       '<style>body { margin: 0; font: 14px sans-serif }' +
         '@keyframes s { from { margin-left: 0 } to { margin-left: 100px } }' +
+        '@keyframes h { from { height: 10px } to { height: 60px } }' +
         '#a { width: 30px; height: 20px; background: #aa0000;' +
-        ' animation: s 160ms linear infinite }</style>' +
-        '<div id="a"></div><p>text after it</p>',
+        ' animation: s 160ms linear infinite }' +
+        '#room { height: 120px }' +
+        '#b { width: 30px; background: #0000aa;' +
+        ' animation: h 160ms linear infinite }</style>' +
+        '<div id="a"></div><div id="room"><div id="b"></div><p>text after' +
+        ' it, pushed down as the box above grows</p></div>',
       300,
     );
-    const { repainted } = await framesAgainstBuilds(doc, [48, 96]);
-    assert.ok(repainted.includes(doc.el), 'the document was repainted');
+    const rebuilt = t.mock.method(
+      doc.el as unknown as { _rebuildFrame(reach: unknown): void },
+      '_rebuildFrame',
+    );
+    const { repainted, frames } = await framesAgainstBuilds(doc, [48, 96]);
+    assert.strictEqual(rebuilt.mock.callCount(), 0, 'laid out again');
+    assert.ok(repainted.length > 0, 'something was repainted');
+    assert.ok(
+      repainted.every((r) => r !== doc.el),
+      'only what moved was repainted',
+    );
+    assert.ok(
+      frames[0].some((v, i) => v !== frames[1][i]),
+      'it moved',
+    );
   },
 );
 
@@ -3756,45 +3841,65 @@ test('what the document paints over a box turned out of the plane goes on a laye
   assert.strictEqual(huge.sprites(), null);
 });
 
-test('a part is painted again only where what it holds changed: a build a frame makes for a box laid out apart beside it keeps its version, and one inside it changes it, and asks for the frame that paints its layer while the hole repaints nothing', async (t) => {
-  const page = (inside: boolean) =>
-    '<style>@keyframes slide { to { left: 100px } }' +
-    TILTED +
-    '#m { position: absolute; left: 0; width: 10px; height: 10px;' +
-    ` background: blue; top: ${inside ? 5 : 300}px;` +
-    ' animation: slide 160ms linear infinite }</style>' +
-    '<div id="s"><div id="p">' +
-    (inside ? '<div id="m"></div>' : '') +
-    '</div></div>' +
-    (inside ? '' : '<div id="m"></div>');
-  const panelOf = (doc: Awaited<ReturnType<typeof running>>) =>
-    (doc.el.sprites() as DocumentSprite[]).find(
-      (p) => p.transform.length === 16,
-    )!;
-  const tree = (doc: Awaited<ReturnType<typeof running>>) =>
-    (doc.el as unknown as { _tree: object })._tree;
-  const beside = await running(t, page(false));
-  await beside.at(16);
-  const before = panelOf(beside);
-  const built = tree(beside);
-  await beside.at(32);
-  assert.ok(tree(beside) !== built, 'built again');
-  assert.strictEqual(panelOf(beside).version, before.version, 'the same');
-  const inside = await running(t, page(true));
-  await inside.at(16);
-  const first = panelOf(inside);
-  await inside.at(32);
-  const next = panelOf(inside);
-  assert.notStrictEqual(next.version, first.version, 'painted again');
-  // lifted, the slide inside it claims nothing of the document's, and asks
-  // for the frame that paints the layer
-  inside.el.spritesLifted(new Set([next.key]));
-  const claims = t.mock.method(inside.el, 'invalidate');
-  const asked = t.mock.method(inside.el, 'spritesChanged');
-  await inside.at(48);
-  assert.ok(asked.mock.callCount() > 0, 'a frame asked for');
-  assert.strictEqual(claims.mock.callCount(), 0, 'no hole repainted');
-});
+/** What moves a box out of the flow: its `left`, which a frame lays out
+ *  again where it is, and a border's width, which it builds. */
+const SLIDES: [string, string][] = [
+  ['lays out', '@keyframes slide { to { left: 100px } }'],
+  [
+    'builds',
+    '@keyframes slide { to { border-left-width: 100px } }' +
+      '#m { border-left: 0 solid red }',
+  ],
+];
+
+for (const [how, keyframes] of SLIDES) {
+  test(`a part is painted again only where what it holds changed: a frame that ${how} a box out of the flow beside it keeps its version, and one inside it changes it, and asks for the frame that paints its layer while the hole repaints nothing`, async (t) => {
+    const page = (inside: boolean) =>
+      '<style>' +
+      keyframes +
+      TILTED +
+      '#m { position: absolute; left: 0; width: 10px; height: 10px;' +
+      ` background: blue; top: ${inside ? 5 : 300}px;` +
+      ' animation: slide 160ms linear infinite }</style>' +
+      '<div id="s"><div id="p">' +
+      (inside ? '<div id="m"></div>' : '') +
+      '</div></div>' +
+      (inside ? '' : '<div id="m"></div>');
+    const panelOf = (doc: Awaited<ReturnType<typeof running>>) =>
+      (doc.el.sprites() as DocumentSprite[]).find(
+        (p) => p.transform.length === 16,
+      )!;
+    const tree = (doc: Awaited<ReturnType<typeof running>>) =>
+      (doc.el as unknown as { _tree: object })._tree;
+    const beside = await running(t, page(false));
+    await beside.at(16);
+    const before = panelOf(beside);
+    const built = tree(beside);
+    await beside.at(32);
+    assert.strictEqual(
+      tree(beside) !== built,
+      how === 'builds',
+      'built again, or laid out',
+    );
+    assert.strictEqual(panelOf(beside).version, before.version, 'the same');
+    const inside = await running(t, page(true));
+    await inside.at(16);
+    const first = panelOf(inside);
+    // lifted, so that its raster is one to paint again
+    inside.el.spritesLifted(new Set([first.key]));
+    await inside.at(32);
+    const next = panelOf(inside);
+    assert.notStrictEqual(next.version, first.version, 'painted again');
+    // lifted, the slide inside it claims nothing of the document's, and asks
+    // for the frame that paints the layer
+    inside.el.spritesLifted(new Set([next.key]));
+    const claims = t.mock.method(inside.el, 'invalidate');
+    const asked = t.mock.method(inside.el, 'spritesChanged');
+    await inside.at(48);
+    assert.ok(asked.mock.callCount() > 0, 'a frame asked for');
+    assert.strictEqual(claims.mock.callCount(), 0, 'no hole repainted');
+  });
+}
 
 metric(
   'a lifted part is painted again for a told change to what a drawing in it names',
@@ -3824,12 +3929,14 @@ test('the frames of a lifted part are kept through a build a frame makes beside 
   const doc = await running(
     t,
     '<style>@keyframes fade { from { opacity: .2 } to { opacity: 1 } }' +
-      '@keyframes slide { to { left: 100px } }' +
+      // a border's width, which the frame builds
+      '@keyframes slide { to { border-left-width: 100px } }' +
       'body { margin: 0 } #a { width: 40px; height: 20px; background: red;' +
       ' animation: fade 160ms linear infinite }' +
       '#m { position: absolute; top: 200px; left: 0; width: 10px;' +
-      ' height: 10px; background: blue; animation: slide 160ms linear' +
-      ' infinite }</style><div id="a"></div><div id="m"></div>',
+      ' height: 10px; background: blue; border-left: 0 solid red;' +
+      ' animation: slide 160ms linear infinite }</style>' +
+      '<div id="a"></div><div id="m"></div>',
   );
   const [fade] = doc.el.sprites()!;
   doc.el.spritesLifted(new Set([fade.key]));
