@@ -7491,7 +7491,7 @@ tab's (`SavedTab.title`) and the strip shows it until the page says one.
 **`<Html scripts>` runs a page's scripts in a context of their own, and
 what keeps them there is a few rules** (`src/html/scripts/`,
 docs/prd-html-scripts.md). The engine is a `node:vm` context a document —
-the example browser's, which runs it behind the toolbar's JS switch, and
+the example browser's, which runs it behind Develop › JavaScript, and
 which moved here so that a document's scripts are one prop. Each rule
 closes a way out a DOM binding opens by accident:
 

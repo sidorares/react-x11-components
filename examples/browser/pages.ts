@@ -13,8 +13,9 @@ export const BLANK = 'about:blank';
  *  its document is only its title. */
 export const HISTORY = 'about:history';
 
-/** The sites the start page offers — ones that read well with no script
- *  running, which is most of what this browser is. */
+/** The sites the start page offers, a row of three at a time: documents,
+ *  then what takes a script engine and WebAssembly, then fonts that run
+ *  programs. */
 const SITES: { name: string; url: string; note: string }[] = [
   {
     name: 'Hacker News',
@@ -27,38 +28,44 @@ const SITES: { name: string; url: string; note: string }[] = [
     note: 'a long article, floats, infoboxes',
   },
   {
-    name: 'DuckDuckGo Lite',
-    url: 'https://lite.duckduckgo.com/lite/',
-    note: 'search, with no script at all',
-  },
-  {
     name: 'CSS Zen Garden',
     url: 'https://www.csszengarden.com/',
     note: 'one document, all CSS',
   },
   {
-    name: 'NPR text',
-    url: 'https://text.npr.org/',
-    note: 'news, text only',
+    name: 'The future of CSS',
+    url: 'https://www.joshwcomeau.com/css/interop-2027/',
+    note: 'new CSS, with live demos',
   },
   {
-    name: 'CNN Lite',
-    url: 'https://lite.cnn.com/',
-    note: 'news, lightweight',
+    name: 'Windows 3.1',
+    url: 'https://john-leitch.github.io/win31.html',
+    note: 'the real one, on an emulated PC',
   },
   {
-    name: 'Components docs',
-    url: 'https://sidorares.github.io/react-x11-components/',
-    note: 'the documentation for this',
+    name: 'unkernel',
+    url: 'https://unkernel.dev/',
+    note: 'Linux, in WebAssembly',
   },
   {
-    name: 'Example Domain',
-    url: 'https://example.com/',
-    note: 'the smallest page there is',
+    name: 'Moonotype',
+    url: 'https://moonotype.jross.dev/',
+    note: 'a font that runs Lua',
+  },
+  {
+    name: 'Shellvetica',
+    url: 'https://eieio.games/shellvetica/',
+    note: 'a Unix-like shell in a font',
+  },
+  {
+    name: 'TexFont',
+    url: 'https://theblazehen.github.io/texfont/',
+    note: 'a font that typesets LaTeX',
   },
 ];
 
 const PAGE_STYLE = `
+  :root { color-scheme: light dark; }
   body { margin: 0; font: 15px/1.5 sans-serif; }
   main { max-width: 720px; margin: 0 auto; padding: 56px 32px; }
   h1 { font-size: 30px; font-weight: 600; margin: 0 0 6px; }
@@ -95,13 +102,15 @@ export function homePage(cocoa: boolean): string {
   return `<!doctype html><html><head><meta charset="utf-8">
 <title>New Tab</title><style>${PAGE_STYLE}</style></head><body><main>
 <h1>A browser in react-x11</h1>
-<p class="lead">Every page here is drawn by <code>&lt;Html&gt;</code> and
-fetched by the example that hosts it: the document, its stylesheets, its
-images and its fonts. Nothing on a page runs — there is no script engine.</p>
+<p class="lead">Every page here is drawn by <code>&lt;Html&gt;</code>, with no
+Chromium and no WebKit. A page's scripts are off until you turn them on, in
+<b>Develop › JavaScript</b>.</p>
 <div class="grid">
 ${cards}
 </div>
 <footer>
+<p>Some of these need scripts. Scripts run with your account's rights, so
+turn them on only for sites you trust.</p>
 <p>Type an address or a search into the bar above.
 ${key('T')} opens a tab, ${key('W')} closes one, ${key('L')} goes to the
 address bar, ${key('R')} reloads, and ${key(cocoa ? '+' : 'Plus')} and

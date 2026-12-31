@@ -16094,7 +16094,7 @@ a step of the history that Reload sends again. A tab shows the page's
 `<title>` and its icon; Ctrl+T (⌘T on macOS) opens one. It is where the
 component's policy — nothing fetched, nothing
 run — meets an application's: the browser fetches what a page asks for, and
-runs a page's scripts only where its toolbar's **JS** switch is on for the
+runs a page's scripts only where **Develop › JavaScript** is on for the
 site, every site with `BROWSER_SCRIPTS=1` — `<Html scripts>`, with the
 browser's own seams for each of [Scripts](#scripts)' defaults it fills in:
 its network, its history, its title and its chords. Its network is
