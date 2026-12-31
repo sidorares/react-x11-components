@@ -10951,6 +10951,10 @@ is under it is the document's until it stops.
 A layer's raster is painted again only where what it holds changed: a frame of
 an animation that lays out again a box laid out apart — 219's marquees, moved
 by `text-indent` — paints again the layer that box is in, and no other.
+A box held still on a layer is painted no further than what of it can show,
+where the pane around the document has nothing to scroll and no other layer is
+inside its own: 219's sidebar, its cable art far above the window, was
+painted a thousand device pixels taller than anything that showed.
 
 A box whose outer `box-shadow` is in transition, beside what no layer carries
 — a colour, a border — puts its shadows alone on a layer, as a part that is

@@ -3017,6 +3017,72 @@ test('a box turned out of the plane and seen in a perspective is a part with no 
   assert.strictEqual(still?.length, 1, 'drawn at rest');
 });
 
+test('a part that holds still is painted no further than what its matrix takes into a pane with nothing to scroll, and all of it where the pane scrolls', async () => {
+  // Zen Garden 219's tilted sidebar reached a thousand device pixels above
+  // the window, and was painted and copied at every frame of its marquees
+  const page = (under: string) =>
+    '<style>body { margin: 0 } #s { perspective: 400px; padding: 20px }' +
+    '#p { width: 120px; height: 600px; margin-top: -450px; background: red;' +
+    ' transform: rotateY(40deg); transform-origin: 30% 60% }</style>' +
+    '<div id="s"><div id="p"></div></div>' +
+    under;
+  const el = view((await inPane(page(''))).node);
+  const [part] = el.sprites()! as DocumentSprite[];
+  const pane = (screen.getByTestName('pane') as DrawnNode).abs;
+  const { rect } = part;
+  const reach = part.reach!;
+  assert.ok(reach.height < rect.height / 2, `held ${reach.height}px of it`);
+  // all of the box its matrix puts in the pane is in its raster
+  for (let x = rect.x; x <= rect.x + rect.width; x += 4) {
+    for (let y = rect.y; y <= rect.y + rect.height; y += 4) {
+      const [[qx, qy]] = layerCorners({
+        ...part,
+        rect: { x, y, width: 0, height: 0 },
+      });
+      const shown =
+        qx > pane.x &&
+        qx < pane.x + pane.width &&
+        qy > pane.y &&
+        qy < pane.y + pane.height;
+      assert.ok(
+        !shown ||
+          (x >= reach.x &&
+            x <= reach.x + reach.width &&
+            y >= reach.y &&
+            y <= reach.y + reach.height),
+        `(${x}, ${y}) shows at (${qx}, ${qy}), out of the raster`,
+      );
+    }
+  }
+  cleanup();
+  // a scroll would paint the raster again at every step
+  const long = view(
+    (await inPane(page('<div style="height: 1000px"></div>'))).node,
+  );
+  const [whole] = long.sprites()! as DocumentSprite[];
+  assert.deepStrictEqual(whole.reach, whole.rect);
+});
+
+test('a part cut to what shows is painted again where a change of its matrix alone moves what of it shows', async () => {
+  // the same size of raster, so nothing but its version has core paint it
+  const page =
+    '<style>body { margin: 0 } #w { height: 200px; overflow: hidden }' +
+    '#s { perspective: 400px; padding: 20px }' +
+    '#p { width: 120px; height: 600px; margin-top: -250px; background: red;' +
+    ' transform: rotateY(40deg) }' +
+    '#p:hover { transform: translateY(-64px) rotateY(40deg) }</style>' +
+    '<div id="w"><div id="s"><div id="p"></div></div></div>';
+  const el = view((await inPane(page)).node);
+  const [before] = el.sprites()! as DocumentSprite[];
+  const abs = (el as unknown as DrawnNode).abs;
+  el.setHover(abs.x + 80, abs.y + 100);
+  await act();
+  const [after] = el.sprites()! as DocumentSprite[];
+  assert.strictEqual(after.reach!.height, before.reach!.height, 'as large');
+  assert.strictEqual(after.reach!.y - before.reach!.y, 64, 'lower down');
+  assert.notStrictEqual(after.version, before.version);
+});
+
 test('a box a scroll turns out of the plane is a part with no animation, whose matrix follows the scroll and whose raster stays', async (t) => {
   const doc = await running(
     t,
