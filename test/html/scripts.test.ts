@@ -4796,12 +4796,16 @@ function slowLayouts(
   return () => void (left = 0);
 }
 
-test('the host’s time in an op is not the page’s: a getComputedStyle whose layout takes longer than the script may run reads the style, and the script goes on', async () => {
+test('the host’s time in an op is not the page’s: a getComputedStyle whose layout takes longer than the script may run reads the style, and the script goes on', async (t) => {
+  // the engine's clock held, and moved on by the layout alone, so that no
+  // pause of the runner's is the page's time
+  let now = 0;
+  t.mock.method(taskClock, 'now', () => now);
   const doc = await hosted('<p id="out">-</p><p id="p">text</p>', {
     timeout: 200,
   });
   // twice the page's time, and well short of the ceiling
-  slowLayouts(doc.view, 400);
+  slowLayouts(doc.view, 400, 1, (ms) => void (now += ms));
   doc.run(
     "var p = document.getElementById('p'); p.style.color = 'rgb(1, 2, 3)';" +
       'var color = getComputedStyle(p).color;' +
@@ -4812,10 +4816,18 @@ test('the host’s time in an op is not the page’s: a getComputedStyle whose l
   assert.equal(doc.text('out'), 'rgb(1, 2, 3)');
 });
 
-test('a script that runs past its own time is thrown a TimeoutError at what it next asks of the document, and the next task runs', async () => {
+test('a script that runs past its own time is thrown a TimeoutError at what it next asks of the document, and the next task runs', async (t) => {
+  // the engine's clock held, and moved on by ten milliseconds each time it
+  // is read, which is as each op begins and as it ends. On the wall clock
+  // the loop was some million ops long, and a pause of the runner's long
+  // enough to reach the ceiling had the watchdog cut it with no catch run
+  let now = 0;
+  let tick = 10;
+  t.mock.method(taskClock, 'now', () => (now += tick));
   const doc = await hosted('<p id="out">-</p><p id="p"></p>', {
-    timeout: 200,
+    timeout: 2000,
   });
+  now = 0;
   doc.run(
     "var n = 0; var p = document.getElementById('p');" +
       'try { for (;;) p.setAttribute("data-n", ++n); }' +
@@ -4823,6 +4835,10 @@ test('a script that runs past its own time is thrown a TimeoutError at what it n
       'catch (e) { window.caught = e.name; try { p.id; } catch (again) { window.caught += " " + again.name; } }',
   );
   assert.equal(doc.timeouts, 1);
+  // for its own time, half of what passed, and well before the refusal for
+  // being near the ceiling, at 8000
+  assert.ok(now > 4000 && now < 6000, `refused at ${now}`);
+  tick = 0;
   doc.run("document.getElementById('out').textContent = caught;");
   await settle();
   assert.equal(doc.text('out'), 'TimeoutError TimeoutError');
