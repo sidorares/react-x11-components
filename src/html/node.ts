@@ -3493,7 +3493,9 @@ export class HtmlViewNode extends Node {
     if (stale > this._staleness) this._staleness = stale;
     if (!claim) {
       // measured in the frame's layout pass, which claims what moved
+      const claims = this._claims;
       this.invalidateMeasure('content', { claim: false });
+      this._comparedClaims += this._claims - claims;
       return;
     }
     // all of it is repainted: there is nothing to compare
@@ -8469,7 +8471,10 @@ export class HtmlViewNode extends Node {
     } catch (error) {
       this._fail(error, target);
     }
-    if (compared) this._claimCompared(compared);
+    if (compared) {
+      this._claimCompared(compared);
+      this._scheduleFrame();
+    }
     if (this._caretOwed && !this._compared) {
       this._caretOwed = false;
       this._repaintCaret();
@@ -23604,15 +23609,24 @@ export class HtmlViewNode extends Node {
 
   /** A timer for the next frame an animation wants, where one does and no
    *  timer already waits for it. */
-  private _scheduleFrame(): void {
+  private _scheduleFrame(inFrame = false): void {
     if (this.destroyed) return;
-    // what was made since the last paint starts now where nothing waits to
-    // be painted: the window shows each as it starts already, and no paint
-    // is coming to start it — a transition turned back from where it was
-    // drawn, a fade out from what the element looks like
-    if (this._claims === this._claimsPainted && !this._suppressed()) {
-      this._timeline.startPending(animationClock.now());
-      this._anchoredTimeline.startPending(animationClock.now());
+    // what was made since the last paint starts with no paint where nothing
+    // waits to be painted: the window shows each as it starts already, and
+    // no paint is coming to start it — a transition turned back from where
+    // it was drawn, a fade out from what the element looks like. At the
+    // next frame, as a browser starts one, and not in the read or the
+    // change that made it, after which a page still finds it `pending`.
+    if (
+      this._claims === this._claimsPainted &&
+      (this._timeline.pendingSince < Infinity ||
+        this._anchoredTimeline.pendingSince < Infinity) &&
+      !this._suppressed()
+    ) {
+      if (inFrame) {
+        this._timeline.startPending(animationClock.now());
+        this._anchoredTimeline.startPending(animationClock.now());
+      } else this._startsAtFrame = true;
     }
     this._shapeMotion.oweChanged();
     // the surfaces kept for an animation that is over: a box drawn on one
@@ -23648,6 +23662,10 @@ export class HtmlViewNode extends Node {
     ) {
       next = nextOf(next, waits + PAINT_WAIT_MS);
     }
+    // the frame that starts what waits for no paint stays due
+    if (this._startsAtFrame && this._animating() && !this._cheap) {
+      next = nextOf(next, animationClock.now() + FRAME_SOON_MS);
+    }
     if (next === null) {
       this._disarmFrame();
       return;
@@ -23660,6 +23678,10 @@ export class HtmlViewNode extends Node {
       Math.max(1, next - animationClock.now()),
     );
   }
+
+  /** Whether what waits for a paint starts at the next frame, and at no
+   *  read before it (`_scheduleFrame`). */
+  private _startsAtFrame = false;
 
   private _disarmFrame(): void {
     if (this._frameTimer === null) return;
@@ -25074,6 +25096,7 @@ export class HtmlViewNode extends Node {
   private readonly _frame = (): void => {
     this._frameTimer = null;
     this._frameAt = Infinity;
+    this._startsAtFrame = false;
     if (this.destroyed || !this._animating() || this._cheap) return;
     this._counted(() => this._makeFrame());
   };
@@ -25185,7 +25208,7 @@ export class HtmlViewNode extends Node {
     if (this._claims !== claims && this._owedSince < 0) {
       this._owedSince = animationClock.now();
     }
-    this._scheduleFrame();
+    this._scheduleFrame(true);
   };
 
   /**
@@ -25218,6 +25241,9 @@ export class HtmlViewNode extends Node {
   private _waitingForPaint = false;
   /** Repaints asked for, which a frame compares across its work. */
   private _claims = 0;
+  /** How many of them asked for a compared build, and are no repaint: taken
+   *  off once it says what it changed (`_claimCompared`). */
+  private _comparedClaims = 0;
   /** How many had been asked for at the last paint, -1 before the first:
    *  where it is all of them, nothing waits to be painted
    *  (`_scheduleFrame`). */
@@ -27268,6 +27294,10 @@ export class HtmlViewNode extends Node {
    * where the element was before the pass, and core moves them with it.
    */
   private _claimCompared(compared: PendingCompare): void {
+    // what asked for the build is no repaint waited for: what it changed is
+    // claimed here, which may be nothing
+    this._claims -= this._comparedClaims;
+    this._comparedClaims = 0;
     const { before, was, width, size } = compared;
     const after = this._tree;
     const whole = (): void => {
@@ -31618,6 +31648,8 @@ export class HtmlViewNode extends Node {
     // the animations this paint is the first to show start now, and run
     // from here (`AnimationTimeline.startsAtPaint`)
     this._claimsPainted = this._claims;
+    this._comparedClaims = 0;
+    this._startsAtFrame = false;
     this._anchoredTimeline.startPending(animationClock.now());
     if (this._timeline.startPending(animationClock.now())) {
       this._scheduleFrame();
@@ -39416,6 +39448,10 @@ const PAINT_LATE_MS = 32;
 /** How long a frame of the animations waits for an owed paint before it is
  *  made anyway (`_frame`). */
 const PAINT_WAIT_MS = 250;
+
+/** How soon a frame comes for an animation no paint will start
+ *  (`_scheduleFrame`). */
+const FRAME_SOON_MS = 16;
 
 /** How often a document that draws a frame as a picture looks for the
  *  frame's view (`_linkPictured`). */
