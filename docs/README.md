@@ -163,6 +163,11 @@ parts.
   layer, and the three parts of them that could. Then a plugin system in
   two halves for network and in-document blocking, automation, MCP and
   base styles, the six seams `<Html>` would grow for it, and the phases.
+- [Chrome extensions in the example browser](prd-chrome-extensions.md) —
+  draft design: MV3 extensions run unpacked and unmodified; a broker in the
+  browser process, a process per extension, content scripts as extra engines
+  over a document's one host and what such a world costs, the
+  `chrome-extension:` origin, the seams, the phases and the trust it asks.
 - [A browser profile](prd-browser-profile.md) — implemented: Chrome's
   profile formats part by part and why this is not one of them; cookies
   after RFC 6265bis, `localStorage`, `sessionStorage` and IndexedDB in one

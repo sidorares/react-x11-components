@@ -29,6 +29,7 @@ export default [
     ignores: [
       '.claude/**',
       'dist/**',
+      'packages/*/dist/**',
       'website/node_modules/**',
       'website/build/**',
       'website/.docusaurus/**',

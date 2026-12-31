@@ -708,6 +708,38 @@ metric('work budget: one frame of one box turning', async (t) => {
   });
 });
 
+// Zen Garden 219's marquees: a name out of the flow run across its box by
+// `text-indent`, which built its box again at every frame
+metric('work budget: one frame of a marquee', async (t) => {
+  const clock = holdClock(t, animationClock);
+  const source = listPage(
+    ROWS,
+    '@keyframes m{from{text-indent:100%}to{text-indent:-100%}}' +
+      '.name{position:absolute;width:80px;height:14px;white-space:nowrap;' +
+      'overflow:hidden;background:#333;color:#fff;' +
+      'animation:m 1s linear infinite}',
+  ).replace(
+    '<div id="list"',
+    '<div style="position:relative;height:14px">' +
+      '<div class="name">a marquee</div></div><div id="list"',
+  );
+  const { el, result } = await open(source);
+  for (let i = 0; i < 3; i += 1) await clock.frame();
+  await act();
+  const work = await workOf(el, result.app, () => clock.frame());
+  // the name is styled and laid out again where it is, and no box is built
+  within(t, work, {
+    styles: 1,
+    matches: 6,
+    laid: 1,
+    ink: 3,
+    paints: 1,
+    area: 2500,
+    pixmaps: 3,
+    uploads: 5,
+  });
+});
+
 /** Animations a page runs all the time, which the compositor can run. */
 const LIFTABLE: Record<string, string> = {
   'a fade':

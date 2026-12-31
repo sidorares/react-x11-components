@@ -11,7 +11,9 @@ system would give its users five things instead:
 - base styles of their own.
 
 Status: investigation, 2026-10-26. Nothing is built. The code it cites is
-as of `46778e99`.
+as of `46778e99`, and several gaps it names have closed since:
+[Chrome extensions in the example browser](prd-chrome-extensions.md) lists
+them, and designs the extension support this page advises against promising.
 
 ## The answer, short
 

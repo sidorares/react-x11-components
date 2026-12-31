@@ -18,9 +18,9 @@
 //                           session cookies and its `sessionStorage`
 //
 // Unset, the profile is the platform's place for an application's data:
-// `~/Library/Application Support/react-x11-browser` on a Mac,
-// `%LOCALAPPDATA%\react-x11-browser` on Windows, and
-// `$XDG_DATA_HOME/react-x11-browser` (`~/.local/share/…`) elsewhere.
+// `~/Library/Application Support/bradawl` on a Mac,
+// `%LOCALAPPDATA%\bradawl` on Windows, and
+// `$XDG_DATA_HOME/bradawl` (`~/.local/share/…`) elsewhere.
 //
 // The browser works the directory out as it starts and hands it to each
 // tab's process as `BROWSER_PROFILE_DIR`. The tab's own key, which its
@@ -55,7 +55,7 @@ export const PROFILE_DIR: string = (() => {
   let dir: string;
   if (asked === 'none') dir = '';
   else if (asked === 'temp') {
-    dir = mkdtempSync(join(tmpdir(), 'react-x11-browser-'));
+    dir = mkdtempSync(join(tmpdir(), 'bradawl-'));
     process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
   } else dir = asked || defaultDir();
   // what each tab's process starts with (`PANE_ENV` keeps `BROWSER_*`)
@@ -69,7 +69,7 @@ export const THROWAWAY =
   process.env.BROWSER_PROFILE === 'temp';
 
 function defaultDir(): string {
-  const name = 'react-x11-browser';
+  const name = 'bradawl';
   if (process.platform === 'darwin') {
     return join(homedir(), 'Library', 'Application Support', name);
   }

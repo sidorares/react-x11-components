@@ -13421,19 +13421,28 @@ tree's keyframes seeming to leak to the page. Three things are load-bearing. A
 style an animation runs in is that element's alone, since its animations
 started when it did, so `sharedStyleFor` shares none. A frame restyles
 the animated elements through the hover's path (`_restyleInPlace`) — which
-is why an opacity and a visibility are changes it makes in place — and
-builds the boxes again around kept styles where layout reads what changed;
+is why an opacity and a visibility are changes it makes in place — and takes
+the lengths that move boxes and lines, a box's and a `text-indent`, in place
+too (`BOX_LENGTHS`, `INDENT_LENGTHS`, `_layoutOwed`), building the boxes
+again around kept styles only where layout reads something else, a border's
+width or a font's size;
 `test/html/animations.test.ts` holds a frame made in place to the pixels a
 build of the whole document draws, which is how the `::before` a frame
 never reached was found. And a transform keeps what each of its functions
 was (`Primitive`): a matrix cannot tell a full turn from none. Layout's
-per-box caches assume a box's style never changes (only the `vw` path
-drops them yet, through `forgetSizes`), so a frame that changes a length
-builds the subtrees it reached rather than restyling them and laying out
-again, keeping every other box (`_rebuildFrame`, `_buildSeeds`) — at once,
-so that where everything it changed is positioned out of the flow, or is
-inside a box that is, and no other box moved, it repaints only those
-boxes' ink. Compare where a box is laid out there, not how far it
+per-box caches assume a box's style never changes, so a frame that takes a
+length in place forgets them for that box and every box it is in
+(`forgetLayout`) and lays the document out again at once, and
+`_claimLaidOut` says what moved — through any matrix, and not for what a
+layer shows, which its part paints again. **A text box restyled in place
+marks its block's ink stale on the surfaces around it** (`_staleAround`),
+or a text's change drops them all and repaints the whole of Zen Garden
+219's turned sidebar at every frame of its marquees; and **a box a layout
+moves is marked there again** (`_staleLaid`), since the restyle marked only
+where it was. A frame that has to build the boxes (`_rebuildFrame`,
+`_buildSeeds`) does so at once as well, so that where everything it changed
+is positioned out of the flow, or is inside a box that is, and no other box
+moved, it repaints only those boxes' ink. Compare where a box is laid out there, not how far it
 draws: an ancestor's ink bounds take in the marquee scrolling inside it.
 **The boxes a frame's build kept are the same boxes after it**, which its
 layout moves, so where each was laid out, and what the boxes out of the
@@ -14998,13 +15007,17 @@ browser gives every box with a 3D transform a layer anyway. One a scroll
 or a view drives goes over the same way (`scrollLiftOf`): the document
 restyles it, and the layer takes the matrix of that restyle; it stays out
 of `_liftedTargets`, so its frames are the clock's. A part out of the
-plane is cut to the pane, and to the side of a sticky header painted
-over it (`_cutTiltedPart`): the header is as wide as the pane and meets
-its scrollbar, which a part keeps clear of, so the presenter turns the
-header down and with it every earlier part the header overlaps. Cut to
-below the header, chrome.dev's teaser cards stay on a layer while they
-pass under the site header. The cut leaves a few device pixels, so the
-padded extents the presenter tests do not meet. A live
+plane is cut to the pane, and to the side of an opaque band a later box
+lays across where it shows, a sticky header's (`_cutTiltedPart`): the header
+is as wide as the pane and meets its scrollbar, which a part keeps clear of,
+so the presenter turns the header down and with it every earlier part the
+header overlaps. Cut to below the header, chrome.dev's teaser cards stay on a
+layer while they pass under the site header. The cut leaves a few device
+pixels, so the padded extents the presenter tests do not meet. **What a cut
+leaves out has to be what the cover hides**, and a cover is asked for where
+the part shows, not over its clip: cut to the largest rectangle beside any
+box's ink, 219's sidebar lost all of itself above a header that did not touch
+it. A live
 ancestor refuses a lift, but one whose animation a scroll drives does
 not: the stack of those cards stays live for as long as a scroll can
 still turn them. Three
@@ -15030,8 +15043,10 @@ painted after such a part and within its reach would keep it in the
 document, so it is made a part of its own with no animation (`overLiftOf`)
 and its layer stands over the other's, as Chrome gives an overlapping box
 a layer: 219's preamble hangs over a corner of the sidebar
-(`coverersAfter`, the walk `paintedAfter` shares). All of what is over it
-or none, no more than `MAX_OVER_PARTS`, none larger than what shows the
+(`coverersAfter`, the walk `paintedAfter` shares). And what is painted over
+those is made a part too, since left in the bitmap it takes the cover off its
+layer and the part with it. All of what is over it or
+none, no more than `MAX_OVER_PARTS`, none larger than what shows the
 document, which would be a raster as large, and never for a part in the plane,
 which the document draws as cheaply as what is over it — the badge over a
 fading card stays the document's — but for one a scroll drives (below). And a part's `version`, which a
@@ -18566,6 +18581,18 @@ same finding is not reported twice.
 release-please on `master` opens the release PR; merging it tags, and the
 workflow publishes with npm trusted publishing (OIDC), so there is no token
 secret in this repo.
+
+**The same job publishes `bradawl`, the example browser**, at the same version
+(`packages/browser/`). `scripts/browser-package.mjs` compiles
+`examples/browser/` and what it reaches of `src/` with `tsc`, one file for one,
+and takes each dependency's range from the root `package.json`. Three things
+are load-bearing. **A file named by a string and not imported** — a thread's
+entry, a pane's module — has to be compiled and to say `.js` where the source
+says `.ts`: a `*thread*.ts` is picked up by name, and anything else joins
+`packages/browser/tsconfig.json`. **A new package the browser's code imports
+joins `packages/browser/package.json`**, as `"*"`. And **nothing bundles it**,
+since threads are found beside the module that starts them. The script fails on
+the first two, and CI installs the tarball and runs it.
 
 It runs in **manifest mode**: the strategy is in `release-please-config.json`
 and the current version in `.release-please-manifest.json`, not in the

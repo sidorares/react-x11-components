@@ -3975,7 +3975,11 @@ export class HtmlViewNode extends Node {
    * plays, and each compared all 10,000 boxes of the page twice, and then
    * moved every block beside the path down to the bar.
    */
-  private _layoutOwed(resized: readonly Box[]): void {
+  private _layoutOwed(
+    resized: readonly Box[],
+    /** What claims the repaint (`_rebuildFrame`). */
+    reason: InvalidateReason = 'content',
+  ): void {
     const width = this._laidOutWidth;
     const tree = this._tree;
     if (this._stale !== Stale.Nothing || !tree || width < 0) {
@@ -3993,9 +3997,19 @@ export class HtmlViewNode extends Node {
     } finally {
       this._apartOwed = null;
     }
-    if (!this._claimLaidOut(shapes, new Set(resized))) {
+    if (!this._claimLaidOut(shapes, new Set(resized), reason)) {
+      // what moved is not said, so what is kept of a box laid out otherwise
+      // goes, and every layer is painted again
+      this._sprites?.relaid((box, shape) =>
+        shapesEqual(shape, layoutShape(box as Box)),
+      );
+      this._filtered?.staleAll();
+      if (this._lifted.size) {
+        this._spriteGen += 1;
+        this.spritesChanged();
+      }
       this.invalidateMeasure('content');
-      this.invalidate(true, this, 'content');
+      this.invalidate(true, this, reason);
     }
   }
 
@@ -4124,13 +4138,15 @@ export class HtmlViewNode extends Node {
    * it moved, resized or set other lines in, and each of the `resized`,
    * whose own lengths may draw it otherwise where it is — a background
    * from its content box, after a padding — and nothing for the rest.
-   * False where that cannot be said, for the whole element to be: another
-   * tree, another width or height of the document, a box out of the plane
-   * around what changed, or more changes than a few rects hold.
+   * A box on a layer, or in one, is its layer's to paint again, and claims
+   * nothing of the document. False where that cannot be said, for the whole
+   * element to be: another tree, another width or height of the document,
+   * or more changes than a few rects hold.
    */
   private _claimLaidOut(
     shapes: LaidShapes | null,
     resized: ReadonlySet<Box>,
+    reason: InvalidateReason,
   ): boolean {
     const tree = this._tree;
     if (
@@ -4148,6 +4164,7 @@ export class HtmlViewNode extends Node {
     }
     const inks: Rect[] = [];
     const changed: Box[] = [];
+    let onLayer = false;
     const stack: Box[] = [...shapes.roots];
     while (stack.length) {
       const box = stack.pop()!;
@@ -4158,17 +4175,31 @@ export class HtmlViewNode extends Node {
         for (const child of box.children) stack.push(child);
         continue;
       }
+      changed.push(box);
+      this._staleLaid(box, was.ink);
+      const layer = this._lifted.size ? this._liftedAround(box) : null;
+      if (layer) {
+        onLayer = true;
+        // a box that only moved with its own layer paints what it painted:
+        // where it is is in its part's stamp
+        if (
+          resized.has(box) ||
+          this._liftedBoxCache!.targets.get(box) !== layer ||
+          box.width !== was.width ||
+          box.height !== was.height
+        ) {
+          this._bumpPart(this._partGens, layer);
+        }
+        continue;
+      }
       // Its bounds are in the coordinates of the box it is in, which the
       // matrices around it draw elsewhere, before as after: nothing around
       // it was laid out other than it was, or it would be the one claimed,
-      // and a matrix of the plane is its box's style and its rect. One out
-      // of the plane is seen in a perspective, which is not said so.
-      // Given up at any matrix, a `left` YouTube writes on a bar of its
-      // player, in a list it scales by `scaleY(.6)`, repainted the window.
-      for (let at: Box | null = box; at; at = at.parent) {
-        if (drawnThrough(at.style) && outOfPlane(at.style)) return false;
-      }
-      changed.push(box);
+      // and a matrix, a projection among them, is its box's style and rect
+      // and, of a perspective, its parent's. Given up at a matrix, a `left`
+      // YouTube writes on a bar of its player, in a list it scales by
+      // `scaleY(.6)`, repainted the window; at one out of the plane, so did
+      // each frame of a marquee in Zen Garden 219's tilted sidebar.
       const shift = drawnAtViewport(box) ? this._fixedShift() : null;
       const around = box.parent;
       // where its container draws rules in its gaps, they are drawn by
@@ -4198,9 +4229,7 @@ export class HtmlViewNode extends Node {
     }
     this._claimBarsAround(changed, inks);
     // a lifted box's pixels are its layer's, painted again in a frame
-    if (this._lifted.size && changed.some((box) => this._insideLifted(box))) {
-      this.spritesChanged();
-    }
+    if (onLayer) this.spritesChanged();
     // what the pane shows of each, which is all that is drawn: one far
     // down the document, made one rect with the rest, stretched it down to
     // the viewport's foot. What a scroll brings into view is painted then.
@@ -4213,7 +4242,7 @@ export class HtmlViewNode extends Node {
     // and the ones that meet as one: a box's ink before and after are
     // most of each other, which core keeps as pieces apart and paints a
     // pass a piece — a pane and its neighbour were six passes a step
-    this._repaintInk(mergeMeeting(seen));
+    this._repaintInk(mergeMeeting(seen), reason);
     return true;
   }
 
@@ -9299,7 +9328,7 @@ export class HtmlViewNode extends Node {
           pseudo,
           limit,
           reach ? null : seen,
-          BOX_LENGTHS | FONT_LENGTHS,
+          BOX_LENGTHS | FONT_LENGTHS | INDENT_LENGTHS,
         )
       ) {
         if (held) {
@@ -19779,7 +19808,8 @@ export class HtmlViewNode extends Node {
      *  root reaches is everything, and what it changes, mostly nothing. */
     from: ReadonlySet<Element> | null = null,
     /** Which changes of lengths alone a layout follows, as one does at a
-     *  new width (`BOX_LENGTHS`, `FONT_LENGTHS`): a block's width, its
+     *  new width (`BOX_LENGTHS`, `FONT_LENGTHS`, `INDENT_LENGTHS`): a
+     *  block's width, its
      *  margins, its offsets — or its text's size — taken in place, and laid
      *  out again from them, where they build the boxes otherwise. */
     lengths = 0,
@@ -20188,9 +20218,10 @@ export class HtmlViewNode extends Node {
         if (diff.lengths) {
           if (
             box.replaced !== 'none' ||
-            (diff.lengths & FONT_LENGTHS && tree.firstLine) ||
+            (diff.lengths & (FONT_LENGTHS | INDENT_LENGTHS) &&
+              tree.firstLine) ||
             (box.kind === 'inline'
-              ? diff.lengths !== FONT_LENGTHS
+              ? diff.lengths & BOX_LENGTHS
               : box.kind !== 'block' && box.kind !== 'flex')
           ) {
             return false;
@@ -20312,12 +20343,14 @@ export class HtmlViewNode extends Node {
           if (box.replaced !== 'none') return false;
           if (
             box.kind === 'inline'
-              ? change !== FONT_LENGTHS
+              ? change & BOX_LENGTHS
               : box.kind !== 'block' && box.kind !== 'flex'
           ) {
             return false;
           }
-          if (change & FONT_LENGTHS && tree.firstLine) return false;
+          if (change & (FONT_LENGTHS | INDENT_LENGTHS) && tree.firstLine) {
+            return false;
+          }
           resizedBoxes.push(box);
         }
         // a control the page took to drawing, or stopped, is drawn by the
@@ -22219,10 +22252,10 @@ export class HtmlViewNode extends Node {
    * filter-effects/backdrop-filter-boundary). What a card holds is over its
    * own backdrop and no part of it.
    */
-  private _staleBehind(box: Box): void {
+  private _staleBehind(box: Box, drew: Rect | null = null): void {
     const filtered = this._filtered;
     if (!filtered?.size) return;
-    let ink: Rect | null | undefined;
+    let ink: Rect | null | undefined = drew ?? undefined;
     filtered.staleBackdrops((over) => {
       for (let at: Box | null = box; at; at = at.parent) {
         if (at === over) return false;
@@ -22266,7 +22299,7 @@ export class HtmlViewNode extends Node {
     if (change === SpriteChange.Drawn) {
       sprites?.drop(box);
       filtered?.stale(box.el ?? box, box.pseudo ?? '', false);
-      this._staleAround(box, true);
+      this._staleAround(box, true, !indentsBack(was) && !indentsBack(now));
     } else if (
       change === SpriteChange.Placed &&
       box.kind !== 'text' &&
@@ -22290,10 +22323,24 @@ export class HtmlViewNode extends Node {
    * of is dropped. `first` is the restyle's first look, before its ink
    * moved, after which it is looked at again (`_staleAfter`).
    */
-  private _staleAround(box: Box, first: boolean): void {
+  private _staleAround(box: Box, first: boolean, byBlock = false): void {
     const sprites = this._sprites?.size ? this._sprites : null;
     const filtered = this._filtered?.size ? this._filtered : null;
     if (!sprites && !filtered) return;
+    // a text is drawn by the lines of the block it is in, whose ink is what
+    // is painted again, and the block's own surface with it — where that
+    // ink holds the text (`byBlock`), which a text no `text-indent` set
+    // back does
+    let drawn: Box = box;
+    while (
+      byBlock &&
+      (drawn.kind === 'text' || drawn.kind === 'break') &&
+      drawn.parent
+    ) {
+      drawn = drawn.parent;
+    }
+    if (drawn !== box) sprites?.drop(drawn);
+    box = drawn;
     const rect =
       box.kind === 'inline' || box.kind === 'text' || box.kind === 'break'
         ? null
@@ -22318,6 +22365,47 @@ export class HtmlViewNode extends Node {
       if (placedMatrix(at)) turned = true;
     }
     if (first && held) this._staleAfter.push(box);
+  }
+
+  /**
+   * Marks what an owed layout reshaped (`_claimLaidOut`) out of date on what
+   * is kept of it: the surfaces of the box and of what it holds are given
+   * up, and on each surface around it, what it drew (`was`) and what it
+   * draws now is painted again, as a frame's build marks it
+   * (`_carrySprites`). A restyle marks what a box drew as it was restyled,
+   * before the layout that says what it draws.
+   */
+  private _staleLaid(box: Box, was: Rect | null): void {
+    const sprites = this._sprites?.size ? this._sprites : null;
+    const filtered = this._filtered?.size ? this._filtered : null;
+    if (!sprites && !filtered) return;
+    const held: Box[] = [box];
+    while (held.length) {
+      const at = held.pop()!;
+      sprites?.drop(at);
+      filtered?.stale(at.el ?? at, at.pseudo ?? '', false);
+      for (const child of at.children) held.push(child);
+    }
+    const now = boundsOf(box);
+    // an inline box has no rectangle a surface around it can be told of
+    const whole =
+      box.kind === 'inline' || box.kind === 'text' || box.kind === 'break';
+    let turned = false;
+    for (let at = box.parent; at; at = at.parent) {
+      filtered?.stale(at.el ?? at, at.pseudo ?? '', false);
+      if (sprites?.has(at)) {
+        // nor does a box's ink hold the text its indent set back
+        if (whole || turned || indentsBack(box.style)) {
+          sprites.drop(at);
+        } else {
+          if (was) sprites.markStale(at, was);
+          if (now) sprites.markStale(at, now);
+        }
+      }
+      if (placedMatrix(at)) turned = true;
+    }
+    this._staleBehind(box);
+    if (was) this._staleBehind(box, throughTransforms(was, box.parent));
   }
 
   // --- animations ----------------------------------------------------------
@@ -24285,8 +24373,11 @@ export class HtmlViewNode extends Node {
     // could go on no layer at all, and be drawn a tile at a time at every
     // paint: Zen Garden 219's preamble hangs over a corner of the tilted
     // sidebar. A browser gives a box a layer for the same reason. Only what
-    // is over such a part, all of it or none, and no more than a few in
-    // all: a layer is a raster to keep. A part in the plane the document
+    // is over such a part, and over that in turn, all of it or none, and no
+    // more than a few in all: a layer is a raster to keep. Left in the
+    // bitmap, what is over a layer of these takes it off again, and the part
+    // under it: 219's `.summary` overlaps its header, which hovered comes
+    // down over the sidebar. A part in the plane the document
     // draws as cheaply as anything over it, and is left to it — but for
     // one a scroll drives, whose every frame the document would repaint:
     // chrome.dev's narrative comes up over its hero's pictures. And one
@@ -24304,8 +24395,15 @@ export class HtmlViewNode extends Node {
         holdsTop.add(at);
       }
     }
-    const shownArea =
-      (viewport ?? this.abs).width * (viewport ?? this.abs).height;
+    const pane = viewport ?? this.abs;
+    const shownArea = pane.width * pane.height;
+    // the pane, in the document's coordinates
+    const shownRect = {
+      x: pane.x - this.abs.x,
+      y: pane.y - this.abs.y,
+      width: pane.width,
+      height: pane.height,
+    };
     let overArea = 2 * shownArea;
     for (const entry of made.slice()) {
       if (entry.parent || room === 0) continue;
@@ -24328,7 +24426,11 @@ export class HtmlViewNode extends Node {
       // no layer of a raster larger than what shows the document
       const most = shownArea;
       let area = 0;
-      for (const box of over) {
+      // the boxes over it, and after them the boxes over those
+      const stack = over.slice();
+      const asked = new Set(stack);
+      for (let i = 0; i < stack.length && covers.length <= room; i += 1) {
+        const box = stack[i];
         if (madeBoxes.has(box)) continue;
         // its raster: what it draws as laid out, before its own matrix, and
         // none of what it holds in the top layer, which its ink bounds take
@@ -24355,6 +24457,28 @@ export class HtmlViewNode extends Node {
           break;
         }
         covers.push(apart ? { ...lift, bound: apart } : lift);
+        // and what is over it, where the pane shows it, which is all of it
+        // a layer keeps
+        const shows = rectWithin(
+          {
+            x: box.boundsX,
+            y: box.boundsY,
+            width: box.boundsWidth,
+            height: box.boundsHeight,
+          },
+          shownRect,
+        );
+        if (!shows) continue;
+        const more = coverersAfter(box, shows);
+        if (!more) {
+          covers.length = 0;
+          break;
+        }
+        for (const next of more) {
+          if (asked.has(next)) continue;
+          asked.add(next);
+          stack.push(next);
+        }
       }
       if (!covers.length || covers.length > room) continue;
       if (clock && area > overArea) continue;
@@ -24387,8 +24511,8 @@ export class HtmlViewNode extends Node {
       // a part a scroll drives is a layer over this one, which the
       // presenter takes, cut to the pane: cut by them, chrome.dev's tilted
       // "wrapped" banner was cut beside each picture over it, to nothing.
-      // What else covers it is cut by, the header among them, whose layer
-      // the presenter turns down where it meets the pane's scrollbar.
+      // What else lies across it is cut by, the header among them, whose
+      // layer the presenter turns down where it meets the pane's scrollbar.
       const layers = new Set(
         made.filter((m) => m.lift.id === 'scroll').map((m) => m.lift.box),
       );
@@ -24751,11 +24875,14 @@ export class HtmlViewNode extends Node {
     if (part.fixedOver) part.fixedOver = part.extent;
   }
 
-  /** Cut a part out of the plane to `shown`, the pane in the document's
-   *  coordinates, and to the largest rectangle of that which no later
-   *  coverer meets where the coverer takes an edge of it — or, `flat`, a
-   *  part in the plane, to what is left of it beside an opaque band of a
-   *  coverer (`bandCut`). Not by `layers`, which are layers over it. */
+  /** Cut a part's layer to `shown`, the pane in the document's coordinates,
+   *  and to the side of each band that an opaque fill of a later coverer
+   *  lays across where the part shows (`bandCut`): what a cut leaves out
+   *  has to be what the cover hides, or it is a hole nobody paints. A
+   *  cover that lies across no side of it cuts nothing, and the part is a
+   *  layer under the cover's or no layer at all (`coveredAfter`). Out of
+   *  the plane, not `flat`, the cut goes `PRESENTER_PAD` past the band. Not by
+   *  `layers`, which are layers over it. */
   private _cutTiltedPart(
     part: Part,
     shown: Rect,
@@ -24791,44 +24918,35 @@ export class HtmlViewNode extends Node {
       return;
     }
     let clip = start;
-    for (let n = 0; n < 4; n += 1) {
-      const over = coverersAfter(part.lift.box, clip, part.fixedOver, layers);
+    const pad = flat ? 0 : PRESENTER_PAD;
+    // where it shows, which the clip may reach far past: a box that meets
+    // the clip there covers nothing of the part
+    let shows = rectWithin(part.over, clip);
+    for (let n = 0; n < 4 && shows; n += 1) {
+      const near = grown(shows, pad);
+      const over = coverersAfter(part.lift.box, near, part.fixedOver, layers);
       if (!over?.length) break;
       let cut = false;
       for (const box of over) {
-        if (flat) {
-          // only what an opaque fill of it hides, and only a band of it
-          // across the part (`bandCut`): what a cut leaves out has to be
-          // what the cover hides, or it is a hole nobody paints
-          for (const filled of opaqueWithin(box, clip)) {
-            const next = bandCut(clip, filled);
-            if (!next || sameRect(next, clip)) continue;
-            clip = next;
-            cut = true;
-          }
-          continue;
+        for (const filled of opaqueWithin(box, near)) {
+          if (!shows) break;
+          const left = bandCut(shows, grown(filled, pad));
+          if (!left || sameRect(left, shows)) continue;
+          clip = trimmed(clip, shows, left);
+          shows = left;
+          cut = true;
         }
-        const ink = this._inkOf(box, true);
-        // the presenter pads a part's reach out to whole pixels and two
-        // device pixels past that for antialiasing, so a clip that only
-        // meets the header at an edge still overlaps it there
-        const padded = ink && {
-          x: ink.x - 4,
-          y: ink.y - 4,
-          width: ink.width + 8,
-          height: ink.height + 8,
-        };
-        const next = padded && cutAway(clip, padded);
-        if (!next || sameRect(next, clip)) continue;
-        clip = next;
-        cut = true;
       }
       if (!cut) break;
     }
     part.clip = fromDoc(clip);
     part.clipRadius = 0;
-    part.over = clip;
-    part.extent = rectWithin(part.extent, fromDoc(clip)) ?? fromDoc(clip);
+    part.over = rectWithin(part.over, clip) ?? {
+      ...clip,
+      width: 0,
+      height: 0,
+    };
+    part.extent = rectWithin(part.extent, fromDoc(clip)) ?? fromDoc(part.over);
   }
 
   /** The boxes `tree` turns out of the plane, an element's or a
@@ -25068,7 +25186,12 @@ export class HtmlViewNode extends Node {
             generated ? HOVER_PSEUDO_GENERATED : HOVER_PSEUDO_NONE,
             limit,
             grown ? null : own,
-            0,
+            // what an animation moves boxes and their lines by, taken in
+            // place and laid out again (`_layoutOwed`): Zen Garden 219's
+            // links run a marquee by their `text-indent`, and every frame
+            // of it built them again, and painted and compared what the
+            // build made
+            BOX_LENGTHS | INDENT_LENGTHS,
             // and however many it fades, where all that runs is colours:
             // one that also moves a box builds past `limit`, and found so
             // before the rest are styled for it
@@ -25085,7 +25208,12 @@ export class HtmlViewNode extends Node {
             this._frameDeferred = false;
             this._rebuildFrame(reach);
           }
-        } else this._frameDeferred = false;
+        } else {
+          this._frameDeferred = false;
+          if (this._resizedInPlace.length) {
+            this._layoutOwed(this._resizedInPlace, 'animation');
+          }
+        }
       }
       // an animated marker is drawn in its item's box, built again
       if (markers.size) this._invalidate(Stale.Boxes, markers, true, markers);
@@ -34899,57 +35027,40 @@ function unionRect(a: Rect, b: Rect): Rect {
   };
 }
 
-/** The largest piece of `rect` that `cover` does not meet, where `cover`
- *  takes an edge of it. Null where `cover` sits in the middle and no one
- *  rectangle is left, and `rect` itself where they do not meet. */
-function cutAway(rect: Rect, cover: Rect): Rect | null {
-  if (!rectWithin(rect, cover)) return rect;
-  const pieces: Rect[] = [];
-  if (cover.y > rect.y) {
-    pieces.push({
-      x: rect.x,
-      y: rect.y,
-      width: rect.width,
-      height: cover.y - rect.y,
-    });
+/** How far past what hides it a part out of the plane is cut, in device
+ *  pixels: the presenter pads a layer's reach out to whole pixels and two
+ *  more for antialiasing, so one cut to a header's edge still meets the
+ *  header's layer there. */
+const PRESENTER_PAD = 4;
+
+function grown(r: Rect, by: number): Rect {
+  return {
+    x: r.x - by,
+    y: r.y - by,
+    width: r.width + 2 * by,
+    height: r.height + 2 * by,
+  };
+}
+
+/** `clip` with each side that `left` took off `from` taken off it too. */
+function trimmed(clip: Rect, from: Rect, left: Rect): Rect {
+  let { x, y } = clip;
+  let right = x + clip.width;
+  let bottom = y + clip.height;
+  if (left.x > from.x) x = Math.max(x, left.x);
+  if (left.y > from.y) y = Math.max(y, left.y);
+  if (left.x + left.width < from.x + from.width) {
+    right = Math.min(right, left.x + left.width);
   }
-  const coverBottom = cover.y + cover.height;
-  const rectBottom = rect.y + rect.height;
-  if (coverBottom < rectBottom) {
-    pieces.push({
-      x: rect.x,
-      y: coverBottom,
-      width: rect.width,
-      height: rectBottom - coverBottom,
-    });
+  if (left.y + left.height < from.y + from.height) {
+    bottom = Math.min(bottom, left.y + left.height);
   }
-  if (cover.x > rect.x) {
-    pieces.push({
-      x: rect.x,
-      y: rect.y,
-      width: cover.x - rect.x,
-      height: rect.height,
-    });
-  }
-  const coverRight = cover.x + cover.width;
-  const rectRight = rect.x + rect.width;
-  if (coverRight < rectRight) {
-    pieces.push({
-      x: coverRight,
-      y: rect.y,
-      width: rectRight - coverRight,
-      height: rect.height,
-    });
-  }
-  let best: Rect | null = null;
-  for (const piece of pieces) {
-    if (!(piece.width > 0 && piece.height > 0)) continue;
-    if (rectWithin(piece, cover)) continue;
-    if (!best || piece.width * piece.height > best.width * best.height) {
-      best = piece;
-    }
-  }
-  return best;
+  return {
+    x,
+    y,
+    width: Math.max(0, right - x),
+    height: Math.max(0, bottom - y),
+  };
 }
 
 /**
@@ -39797,8 +39908,8 @@ interface HoverChange {
    *  and the floats in it took when the boxes were built (`lendFilter`). */
   lends: boolean;
   /** Which lengths changed besides, of those it was told to take
-   *  (`BOX_LENGTHS`, `FONT_LENGTHS`), which the layout that follows lays
-   *  out. */
+   *  (`BOX_LENGTHS`, `FONT_LENGTHS`, `INDENT_LENGTHS`), which the layout
+   *  that follows lays out. */
   lengths: number;
   /** Whether what `will-change` names, or what the element's running
    *  animations and transitions make of it, changed: what that decides is
@@ -40162,14 +40273,19 @@ function laidOutDiffers(was: ComputedStyle, now: ComputedStyle): boolean {
 
 /** A difference in `LENGTH_FIELDS` (`lengthKind`). */
 const BOX_LENGTHS = 1;
-/** A difference in `FONT_FIELDS`. */
+/** A difference in `FONT_FIELDS`, but for the indent. */
 const FONT_LENGTHS = 2;
+/** A difference in the first line's indent, which is one of the text's and
+ *  the one nothing else is measured in: a frame of an animation takes it in
+ *  place, and no other of the text's (`_makeFrame`). */
+const INDENT_LENGTHS = 4;
 
-/** Which lengths a field of a style is: `BOX_LENGTHS`, `FONT_LENGTHS`, or 0
- *  for none. */
+/** Which lengths a field of a style is: `BOX_LENGTHS`, `FONT_LENGTHS`,
+ *  `INDENT_LENGTHS`, or 0 for none. */
 function lengthKind(key: string): number {
   if (LENGTH_FIELDS.has(key)) return BOX_LENGTHS;
-  return FONT_FIELDS.has(key) ? FONT_LENGTHS : 0;
+  if (!FONT_FIELDS.has(key)) return 0;
+  return key === 'textIndent' ? INDENT_LENGTHS : FONT_LENGTHS;
 }
 
 /** Which lengths two styles of one element differ in, whatever else they
@@ -40191,7 +40307,8 @@ function lengthsThatDiffer(was: ComputedStyle, now: ComputedStyle): number {
  * visibility, or a transform — none of which moves anything but the box
  * and what it holds (CSS Transforms 1: a transform does not affect layout)
  * — and false where anything else differs. Where a layout follows, the
- * kinds of length in `lengths` (`BOX_LENGTHS`, `FONT_LENGTHS`) are taken as
+ * kinds of length in `lengths` (`BOX_LENGTHS`, `FONT_LENGTHS`,
+ * `INDENT_LENGTHS`) are taken as
  * well, beside any of that, and said in `HoverChange.lengths`: Apple's
  * gallery draws a slide's `::after` `width` in `vw`, turned by a `translate`
  * in `vw`, and each step of a drag built the boxes for the two together.
@@ -41216,6 +41333,16 @@ function apartRoots(resized: readonly Box[], tree: BoxTree): Box[] | null {
  *  element is claimed: their inks are one rect round them all by then
  *  (`_repaintInk`). */
 const CLAIMED_SHAPES = 64;
+
+/** Whether a style's `text-indent` may set text before where its line
+ *  starts, outside the ink of the block the line is in: of a length or a
+ *  percentage below zero, or a calculation, which may come to either. */
+function indentsBack(style: ComputedStyle): boolean {
+  const indent = style.textIndent;
+  if (typeof indent === 'number') return indent < 0;
+  if (indent === AUTO) return false;
+  return indent.px !== undefined || !!indent.of || indent.pct < 0;
+}
 
 /** A box's ink bounds, in the coordinates of the box it is in: null where
  *  it draws nothing. */

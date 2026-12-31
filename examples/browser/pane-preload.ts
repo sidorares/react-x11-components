@@ -16,7 +16,9 @@
 // `page.tsx` fails the same way, and reports it as a pane that could not
 // load.
 // the same URL `browser.tsx` hands the pane (`PAGE`), so it is the same module
-void import(new URL('./page.tsx', import.meta.url).href)
+const PAGE = import.meta.url.endsWith('.ts') ? './page.tsx' : './page.js';
+
+void import(new URL(PAGE, import.meta.url).href)
   .then(async () => {
     if (process.env.BROWSER_PRELOAD_SCRIPTS !== '1') return;
     const { preloadHtmlScripts } = await import('../../src/html/index.js');

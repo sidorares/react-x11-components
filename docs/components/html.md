@@ -10568,18 +10568,26 @@ scroll brings it back.
 A box of no area in the pane is in it, and where the page listens for CSS
 events nothing waits, since what it tells comes of the frames.
 A box turned out of the plane is offered as a layer cut to the pane, and to
-below a sticky header painted over it, so the header can stay in the bitmap
-and the card stay on its layer while it passes under the header. The cut
-leaves a few device pixels, so the padded extents a layer is tested at do
-not meet.
+below a sticky header with an opaque background painted across it, so the
+header can stay in the bitmap and the card stay on its layer while it passes
+under the header.
+The cut leaves a few device pixels, so the padded extents a layer is tested at
+do not meet.
+Nothing else is cut away: a box painted over only part of it goes on a layer
+over it, or the box out of the plane stays the document's.
 Where all it changes is what a hover may change in place — a colour, an
 opacity, a visibility, a transform, a `z-index` — it repaints their ink and
 nothing else, an element's box and a `::before`'s or an `::after`'s alike.
-Anything else, a length that moves something, builds the boxes again around
-every other element's kept style and lays the document out; where each element
-that changed is positioned absolutely or fixed, or inside one that is, as a
-marquee or a slideshow's panel is, nothing around it moved, and only what
-those boxes drew before and draw now is repainted.
+A length that moves boxes and lines, a width, a height, a margin, an offset or
+a `text-indent`, is taken in place as well: the boxes are kept, what it moves
+is laid out again, and only what moved or set other lines is repainted.
+A box out of the flow is laid out alone, so a marquee running its name across
+by `text-indent` costs that box.
+Anything else, a border's width, a font's size or a letter's spacing, builds
+the boxes again around every other element's kept style and lays the document
+out; where each element that changed is positioned absolutely or fixed, or
+inside one that is, nothing around it moved, and only what those boxes drew
+before and draw now is repainted.
 Nothing ticks while nothing changes: a frame is asked for while an animation
 is under way, at the end of a delay, and not at all once each is over or
 paused.
@@ -10934,13 +10942,15 @@ front mirrored.
 An element animating inside a still one goes in its layer, as in any other's.
 What the document paints over a box out of the plane goes on a layer of its
 own too, with no animation, so that both can — as a browser gives an
-overlapping box a layer — where all of it can, up to four such boxes and none
-larger than what shows the document: Zen Garden 219's preamble hangs over a
-corner of its tilted sidebar.
+overlapping box a layer — and so does what it paints over those, where all of
+it can, up to eight such boxes and none larger than what shows the document:
+Zen Garden 219's preamble hangs over a corner of its tilted sidebar, and its
+summary over a corner of the header that comes down on it.
+A box in a transition no layer carries is no such box while it moves, so what
+is under it is the document's until it stops.
 A layer's raster is painted again only where what it holds changed: a frame of
-an animation that builds the document again for a box laid out apart — 219's
-marquees, moved by `text-indent` — paints again the layer that box is in, and
-no other.
+an animation that lays out again a box laid out apart — 219's marquees, moved
+by `text-indent` — paints again the layer that box is in, and no other.
 
 A box whose outer `box-shadow` is in transition, beside what no layer carries
 — a colour, a border — puts its shadows alone on a layer, as a part that is
