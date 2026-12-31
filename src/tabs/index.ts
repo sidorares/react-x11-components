@@ -77,8 +77,9 @@ const RULE = 1;
 const TRIGGER_GAP = 6;
 /** Between a strip and its panel. */
 const PANEL_GAP = 8;
-/** The `enclosed` strip's chip, and an `outline` tab's shoulders — one
- *  radius, so the two variants agree about how round this notebook is. */
+/** The `enclosed` strip's chip, and an `outline` tab's shoulders and feet
+ *  unless `radius` says otherwise — one radius, so the two variants agree about
+ *  how round this notebook is. */
 const CORNER = 6;
 
 /** The rounding on everything that is a wash rather than a tab: the `subtle`
@@ -146,6 +147,12 @@ interface TriggerEntry {
 interface TabsLook {
   variant: TabsVariant;
   vertical: boolean;
+  /** Which side a vertical strip's panel is on: the left one, in RTL. */
+  rtl: boolean;
+  /** An `outline` strip draws its 1px line. */
+  bordered: boolean;
+  /** How round an `outline` tab's shoulders and feet are. */
+  radius: number;
   manual: boolean;
   fitted: boolean;
   justify: 'start' | 'center' | 'end' | undefined;
@@ -325,6 +332,113 @@ function railGap(look: TabsLook): number {
   return look.vertical ? look.px : look.py;
 }
 
+/** What of the 2d context an `outline` tab is drawn with. The mock backend's
+ *  has no paths, and draws none. */
+interface PathContext {
+  beginPath?(): void;
+  moveTo(x: number, y: number): void;
+  lineTo(x: number, y: number): void;
+  bezierCurveTo?(
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+    x: number,
+    y: number,
+  ): void;
+  closePath(): void;
+  fill(): void;
+  stroke(): void;
+  fillStyle: unknown;
+  lineWidth: number;
+}
+
+/** A quarter circle as one cubic: how far its controls are along the sides. */
+const ARC = 0.5523;
+
+/**
+ * The selected `outline` tab, as a browser draws one: rounded shoulders, and
+ * feet that curve out into the panel. `side` is where the panel is.
+ *
+ * The path is written once, in the strip's own axes — `u` along the strip, `v`
+ * from the outer edge to the panel — and mapped onto the canvas, which reaches
+ * `radius` past the trigger on both sides for the feet. Its sizes are device
+ * pixels. A `bordered` tab's stroke is one logical pixel inside the shape, its
+ * tips on the row the strip's rule is drawn in.
+ */
+function drawOutlineTab(
+  ctx: PathContext,
+  box: { width: number; height: number; scale: number },
+  tab: {
+    ground: string;
+    side: 'bottom' | 'right' | 'left';
+    bordered: boolean;
+    /** In logical pixels, as a style length is. */
+    radius: number;
+  },
+): void {
+  if (!ctx.beginPath || !ctx.bezierCurveTo) return;
+  const { width, height, scale } = box;
+  const { ground, side, bordered, radius } = tab;
+  const along = side === 'bottom' ? width : height;
+  const deep = side === 'bottom' ? height : width;
+  const at = (u: number, v: number): [number, number] =>
+    side === 'bottom' ? [u, v] : side === 'right' ? [v, u] : [width - v, u];
+  const r = radius * scale;
+  // half the stroke, or nothing where the fill is the whole shape
+  const half = bordered ? scale / 2 : 0;
+  const k = r * ARC;
+  const shoulder = r - half;
+  const s = shoulder * ARC;
+  // the side walls, the outer edge and the row the feet come to rest in
+  const near = r + half;
+  const far = along - r - half;
+  const top = half;
+  const foot = deep - half;
+  const curve = (...p: [number, number, number, number, number, number]) =>
+    ctx.bezierCurveTo!(...at(p[0], p[1]), ...at(p[2], p[3]), ...at(p[4], p[5]));
+  const outline = () => {
+    ctx.beginPath!();
+    ctx.moveTo(...at(near - r, foot));
+    curve(near - r + k, foot, near, foot - r + k, near, foot - r);
+    ctx.lineTo(...at(near, top + shoulder));
+    curve(
+      near,
+      top + shoulder - s,
+      near + shoulder - s,
+      top,
+      near + shoulder,
+      top,
+    );
+    ctx.lineTo(...at(far - shoulder, top));
+    curve(
+      far - shoulder + s,
+      top,
+      far,
+      top + shoulder - s,
+      far,
+      top + shoulder,
+    );
+    ctx.lineTo(...at(far, foot - r));
+    curve(far, foot - r + k, far + r - k, foot, far + r, foot);
+  };
+
+  outline();
+  // the fill runs on to the panel's edge, over the strip's rule
+  ctx.lineTo(...at(far + r, deep));
+  ctx.lineTo(...at(near - r, deep));
+  ctx.closePath();
+  const ink = ctx.fillStyle;
+  ctx.fillStyle = ground;
+  ctx.fill();
+  ctx.fillStyle = ink;
+  if (!bordered) return;
+  // and the stroke is left open there, which is what joins tab and panel
+  outline();
+  ctx.lineWidth = scale;
+  ctx.stroke();
+}
+
 /** What a stop on the strip is, as far as its looks are concerned. */
 interface TabState {
   selected: boolean;
@@ -400,18 +514,9 @@ function tabChrome(
       else Object.assign(hover, { ':hover': { color: '$text' } });
       break;
     case 'outline':
-      if (selected)
-        variantStyle.push({
-          // The fill is the ground, so the tab and its panel read as one
-          // surface — and it is what covers the strip's rule underneath.
-          // Rounded so the fill stays inside the frame's shoulders, but
-          // deliberately **borderless**: this renderer paints a node's
-          // border *after* its children (`Node.paint` — children, then
-          // `_paintBorder`), so a border here could never be opened by a
-          // child laid over it. The frame below carries the stroke instead.
-          backgroundColor: look.ground,
-          borderRadius: CORNER,
-        });
+      // The fill and the stroke are the canvas's. Raised over its neighbours,
+      // so a hovered one cannot paint over a foot.
+      if (selected) variantStyle.push({ zIndex: 1 });
       else
         Object.assign(hover, {
           ':hover': { backgroundColor: '$surfaceHover' },
@@ -424,59 +529,35 @@ function tabChrome(
   const wash =
     look.variant === 'line' && hovered && !disabled ? hoverWash(look) : null;
 
-  // The `outline` tab's shape, from two stacked children — a shape the style
-  // vocabulary cannot say in one box. `borderRadius` is one number and
-  // requires a uniform border, so "rounded shoulders, open bottom" is drawn
-  // as: a *frame* (inset-0 box carrying the full rounded border) and, after
-  // it, a *skirt* (a strip of ground over the frame's panel edge, covering
-  // the border and the two corners that would curl toward the panel, and
-  // redrawing the straight side walls over itself). The skirt can cover the
-  // frame only because they are siblings — a node's own border paints over
-  // its children, which is why the frame is not the trigger's border.
+  // The `outline` tab's shape: rounded shoulders, and feet that curve out
+  // into the panel. No box style says a corner that turns the other way, and
+  // the feet reach past the trigger, so one canvas draws the whole tab: its
+  // fill, and under `bordered` the stroke that carries the strip's rule
+  // round it.
   const outlineShape =
     look.variant === 'outline' && selected
-      ? [
-          hx('box', {
-            key: 'frame',
-            style: {
-              position: 'absolute',
-              top: 0,
-              bottom: 0,
-              start: 0,
-              end: 0,
-              borderWidth: 1,
-              borderColor: '$border',
-              borderRadius: CORNER,
-            },
-          }),
-          hx('box', {
-            key: 'skirt',
-            style: [
-              {
-                position: 'absolute',
-                backgroundColor: look.ground,
-                borderColor: '$border',
-              },
-              vertical
-                ? {
-                    top: 0,
-                    bottom: 0,
-                    end: 0,
-                    width: CORNER + 1,
-                    borderTopWidth: 1,
-                    borderBottomWidth: 1,
-                  }
-                : {
-                    start: 0,
-                    end: 0,
-                    bottom: 0,
-                    height: CORNER + 1,
-                    borderStartWidth: 1,
-                    borderEndWidth: 1,
-                  },
-            ],
-          }),
-        ]
+      ? hx('canvas', {
+          key: 'shape',
+          // the stroke's ink: `$border`, as a `theme` prop above has it
+          mono: true,
+          style: {
+            position: 'absolute',
+            pointerEvents: 'none',
+            color: '$border',
+            // under a `<TabsIndicator>`, which is at -1
+            zIndex: -2,
+            ...(vertical
+              ? { top: -look.radius, bottom: -look.radius, start: 0, end: 0 }
+              : { top: 0, bottom: 0, start: -look.radius, end: -look.radius }),
+          },
+          onDraw: (ctx, size) =>
+            drawOutlineTab(ctx, size, {
+              ground: look.ground,
+              side: vertical ? (look.rtl ? 'left' : 'right') : 'bottom',
+              bordered: look.bordered,
+              radius: look.radius,
+            }),
+        })
       : null;
 
   // The selected marker in the `line` variant: a 2px box riding the panel
@@ -622,6 +703,18 @@ export interface TabsProps {
    * Default `$background`; tabs on a card want `'$surface'`.
    */
   ground?: string;
+  /**
+   * Whether an `outline` strip draws its 1px line: along the strip, and round
+   * the selected tab. `false` sets the tab apart by its fill alone, as a
+   * browser does. Default `true`.
+   */
+  bordered?: boolean;
+  /**
+   * How round an `outline` tab is, at its shoulders and at the feet that
+   * curve into the panel, in logical pixels. The strip keeps as much clear at
+   * each end. Default 6.
+   */
+  radius?: number;
   /** The root `<box>`'s style — width, padding, `flexGrow`. */
   style?: StyleInput;
   'data-testname'?: string;
@@ -650,6 +743,9 @@ export function Tabs(props: TabsProps): ReactElement {
   const [focused, setFocused] = React.useState<string | null>(null);
   const selected = props.value ?? uncontrolled;
   const vertical = props.orientation === 'vertical';
+  const rtl = useDirection() === 'rtl';
+  const bordered = props.bordered ?? true;
+  const radius = props.radius ?? CORNER;
   const variant = props.variant ?? 'line';
   const size = SIZES[props.size ?? 'md'] ?? SIZES.md;
   const accent = resolveColor(props.accent, theme, String(theme.accent));
@@ -682,6 +778,9 @@ export function Tabs(props: TabsProps): ReactElement {
     () => ({
       variant,
       vertical,
+      rtl,
+      bordered,
+      radius,
       manual: props.activationMode === 'manual',
       fitted: props.fitted ?? false,
       justify: props.justify,
@@ -704,6 +803,9 @@ export function Tabs(props: TabsProps): ReactElement {
     [
       variant,
       vertical,
+      rtl,
+      bordered,
+      radius,
       props.activationMode,
       props.fitted,
       props.justify,
@@ -1444,7 +1546,7 @@ export function TabsList(props: TabsListProps): ReactElement {
   // `zIndex: -1` paints it under the triggers, so a selected `outline`
   // trigger's opaque fill is what cuts it.
   const rule =
-    look.variant === 'line' || look.variant === 'outline'
+    look.variant === 'line' || (look.variant === 'outline' && look.bordered)
       ? hx('box', {
           style: [
             { position: 'absolute', backgroundColor: '$border', zIndex: -1 },
@@ -1465,7 +1567,16 @@ export function TabsList(props: TabsListProps): ReactElement {
           padding: 3,
           gap: 2,
         }
-      : { gap: stripGap(look.variant) };
+      : {
+          gap: stripGap(look.variant),
+          // Room for the feet of the first and the last tab, which a strip
+          // that clips its overflow would cut off. Physical sides: a logical
+          // one would override an app's `paddingLeft`.
+          ...(look.variant === 'outline' &&
+            (vertical
+              ? { paddingTop: look.radius, paddingBottom: look.radius }
+              : { paddingLeft: look.radius, paddingRight: look.radius })),
+        };
 
   return h(
     StripContext.Provider,

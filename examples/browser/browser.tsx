@@ -2214,6 +2214,8 @@ export function Browser({
             value={active.id}
             onValueChange={(e) => dispatch({ type: 'select', id: e.value })}
             variant="outline"
+            bordered={false}
+            radius={10}
             size="sm"
             ground="$surface"
             // the strip and the toolbar; the page below takes the rest

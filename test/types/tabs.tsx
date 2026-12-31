@@ -47,6 +47,8 @@ export const configured = (
     unmountOnExit
     accent="$success"
     ground="$surface"
+    bordered={false}
+    radius={10}
     style={{ width: 480 }}
     data-testname="tabs"
   >

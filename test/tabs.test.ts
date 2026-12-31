@@ -383,75 +383,147 @@ test('enclosed: the strip is a chip, the selected trigger is the ground', async 
   );
 });
 
-test('outline: rounded shoulders, open toward the panel', async () => {
+test('outline: rounded shoulders, and feet that curve into the panel', async () => {
+  // a ground of its own, so the tab's fill can be told from the strip's
+  const GROUND = [255, 224, 224];
   const { ctx } = await mount(
-    view({ defaultValue: 'members', variant: 'outline' }),
+    view({ defaultValue: 'members', variant: 'outline', ground: '#ffe0e0' }),
   );
+  const pixel = (x: number, y: number) =>
+    pixelAt(ctx as never, Math.round(x), Math.round(y));
+  const WHITE = [255, 255, 255];
 
-  // The trigger itself is deliberately borderless — a node's own border
-  // paints *after* its children, so a border here could never be opened.
-  // The stroke lives on the frame child; the skirt after it is what covers
-  // the frame's panel edge and the two corners that would curl toward it.
-  const selected = retained(tab('members'));
-  assert.strictEqual(selected.style.borderWidth, undefined);
-  assert.strictEqual(selected.style.borderRadius, 6, 'the fill rounds too');
+  const check = async (value: string) => {
+    const selected = retained(tab(value));
+    const { x, y, width, height } = selected.abs;
+    const bottom = y + height;
+    const middle = x + width / 2;
+    // one drawing is the whole tab, and it reaches past the trigger
+    const shape = selected.children.find(
+      (c) => c.kind === 'canvas',
+    ) as RetainedNode;
+    assert.strictEqual(shape.abs.x, x - 6);
+    assert.strictEqual(shape.abs.width, width + 12);
 
-  const boxes = selected.children.filter((c) => c.kind === 'box');
-  const frame = boxes.find((c) => c.style.borderWidth === 1) as RetainedNode;
-  const skirt = boxes.find(
-    (c) => c.style.borderStartWidth === 1,
-  ) as RetainedNode;
-  assert.ok(frame, 'the frame carries the rounded border');
-  assert.strictEqual(frame.style.borderRadius, 6);
-  assert.ok(skirt, 'and the skirt opens it');
-  assert.ok(
-    boxes.indexOf(skirt) > boxes.indexOf(frame),
-    'the skirt can only cover a sibling painted before it',
-  );
-  assert.strictEqual(skirt.abs.width, selected.abs.width);
+    assert.ok((await pixel(middle, y))[0] < 250, 'the top edge is stroked');
+    assert.deepStrictEqual(await pixel(middle, y + 3), GROUND);
+    assert.deepStrictEqual(
+      await pixel(middle, bottom - 1),
+      GROUND,
+      'open at the bottom: no stroke and no rule',
+    );
+    // each foot: ground outside the trigger's box near the panel, and the
+    // strip above the curve
+    for (const [inside, outside] of [
+      [x - 1, x - 4],
+      [x + width, x + width + 3],
+    ]) {
+      // the panel's own row, where the fill also covers the strip's rule
+      assert.deepStrictEqual(await pixel(inside!, bottom - 1), GROUND);
+      // above the curve is the strip, or a hovered neighbour: not the tab
+      assert.notDeepStrictEqual(await pixel(outside!, bottom - 8), GROUND);
+    }
+  };
+
+  // the first tab's left foot is inside a strip that clips its overflow
+  await check('members');
   assert.strictEqual(
-    skirt.abs.y + skirt.abs.height,
-    selected.abs.y + selected.abs.height,
-    'flush with the panel edge',
-  );
-
-  // What the eye actually checks, checked in pixels: the shoulder line is
-  // there and the panel edge is not. (This is the assertion that caught the
-  // border-over-children paint order — the retained tree looked right while
-  // the tab painted closed.)
-  const cx = Math.round(selected.abs.x + selected.abs.width / 2);
-  const top = await pixelAt(ctx as never, cx, selected.abs.y);
-  const bottom = await pixelAt(
-    ctx as never,
-    cx,
-    selected.abs.y + selected.abs.height - 1,
-  );
-  assert.ok(
-    top[0] < 250,
-    `the top edge carries the frame's stroke, got rgb(${top.join()})`,
-  );
-  assert.deepStrictEqual(
-    bottom,
-    [255, 255, 255],
-    'the bottom edge is open — pure ground, no stroke and no rule',
-  );
-
-  assert.strictEqual(
-    retained(tab('projects')).style.borderWidth,
+    retained(tab('projects')).children.find((c) => c.kind === 'canvas'),
     undefined,
-    'unselected triggers carry no border',
+    'unselected triggers draw no tab',
   );
 
-  // …and the same holds after the shape moves to a clicked tab, which is
-  // the path the eye first caught it on.
+  // a hovered neighbour is painted under the foot, not over it
+  await userEvent.hover(tab('projects'));
+  await check('members');
+
+  // …and the shape moves to a clicked tab, leaving none behind
+  const before = retained(tab('members')).abs;
   await userEvent.click(tab('projects'));
-  const next = retained(tab('projects'));
-  const nx = Math.round(next.abs.x + next.abs.width / 2);
+  await check('projects');
   assert.deepStrictEqual(
-    await pixelAt(ctx as never, nx, next.abs.y + next.abs.height - 1),
-    [255, 255, 255],
-    'open at the bottom on the re-render path too',
+    await pixel(before.x - 1, before.y + before.height - 2),
+    WHITE,
+    'the old left foot is repainted',
   );
+});
+
+test('outline: bordered={false} is the fill alone, with no line anywhere', async () => {
+  const GROUND = [255, 224, 224];
+  const WHITE = [255, 255, 255];
+  const { ctx } = await mount(
+    view({
+      defaultValue: 'members',
+      variant: 'outline',
+      bordered: false,
+      ground: '#ffe0e0',
+    }),
+  );
+  const pixel = (x: number, y: number) =>
+    pixelAt(ctx as never, Math.round(x), Math.round(y));
+  const selected = retained(tab('members')).abs;
+  const bottom = selected.y + selected.height;
+
+  assert.deepStrictEqual(
+    await pixel(selected.x + selected.width / 2, selected.y),
+    GROUND,
+    'the fill runs to the top edge',
+  );
+  assert.deepStrictEqual(await pixel(selected.x - 1, bottom - 1), GROUND);
+  const list = retained(screen.getByTestName('list')).abs;
+  assert.deepStrictEqual(
+    await pixel(list.x + list.width - 2, bottom - 1),
+    WHITE,
+    'no rule along the strip',
+  );
+});
+
+test('outline: radius sets the shoulders, the feet and the room for them', async () => {
+  await mount(
+    view({ defaultValue: 'members', variant: 'outline', radius: 12 }),
+  );
+  const selected = retained(tab('members'));
+  const shape = selected.children.find(
+    (c) => c.kind === 'canvas',
+  ) as RetainedNode;
+  assert.strictEqual(shape.abs.x, selected.abs.x - 12);
+  assert.strictEqual(shape.abs.width, selected.abs.width + 24);
+  const list = retained(screen.getByTestName('list'));
+  assert.strictEqual(selected.abs.x, list.abs.x + 12);
+});
+
+test('outline: a vertical strip turns its feet to the panel, on either side', async () => {
+  const GROUND = [255, 224, 224];
+  for (const direction of ['ltr', 'rtl']) {
+    const { ctx } = await mount(
+      view(
+        {
+          defaultValue: 'projects',
+          variant: 'outline',
+          orientation: 'vertical',
+          ground: '#ffe0e0',
+        },
+        THREE,
+        { direction },
+      ),
+    );
+    const pixel = (x: number, y: number) =>
+      pixelAt(ctx as never, Math.round(x), Math.round(y));
+    const { x, y, width, height } = retained(tab('projects')).abs;
+    // the column against the panel, and the one away from it
+    const panel = direction === 'rtl' ? x : x + width - 1;
+    const outer = direction === 'rtl' ? x + width - 1 : x;
+    const middle = y + height / 2;
+
+    assert.deepStrictEqual(await pixel(panel, middle), GROUND, direction);
+    assert.notDeepStrictEqual(await pixel(outer, middle), GROUND, direction);
+    // a foot above the tab and one below it, on the panel's side only
+    for (const row of [y - 1, y + height]) {
+      assert.deepStrictEqual(await pixel(panel, row), GROUND, direction);
+      assert.notDeepStrictEqual(await pixel(outer, row), GROUND, direction);
+    }
+    await cleanup();
+  }
 });
 
 test('subtle: an opaque wash of the accent behind the selected label', async () => {
