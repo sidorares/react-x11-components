@@ -20693,9 +20693,12 @@ export class HtmlViewNode extends Node {
     // which areas are visible, and where the watched ones are
     this._reportStops();
     if (reoffer) this.spritesChanged();
-    // the canvas is all of the element, which no box's ink says
+    // the canvas is all of the element, which no box's ink says: claimed as
+    // the element, which a document with nothing in it, no pixels tall, is
+    // painted by too, and what reads behind a box is read again
     if (canvasWas && !sameCanvasPaint(canvasWas, tree)) {
-      this.invalidate(false, this.abs, 'content');
+      this._filtered?.staleAll();
+      this.invalidate(false, this, 'content');
     }
     // A lifted element only followed to where its layer has it changes no
     // height a reader sees: its own restyle, when it is given back, does.
