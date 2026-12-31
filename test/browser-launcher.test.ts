@@ -55,6 +55,9 @@ function launch(
     ],
     {
       encoding: 'utf8',
+      // told it is on Windows, Node names its compile cache as Windows would,
+      // which is a relative path here
+      cwd: dir,
       env: {
         ...process.env,
         REACT_X11_BACKEND: '',
