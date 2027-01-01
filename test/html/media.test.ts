@@ -256,6 +256,10 @@ test('a range of an aspect ratio, a resolution or a number is read', () => {
     ['(grid > 0)', false],
     ['(grid = 0)', false],
     ['(1 < grid)', false],
+    // a part nobody knows is none of what the rest decides, a function
+    // first as much as one in parentheses (Media Queries 4, 3.2)
+    ['not (unknown(width) and (height < 1px))', true],
+    ['not (unknown(width) and (height))', false],
   ] as const) {
     assert.strictEqual(
       mediaMatches([parseMediaQuery(query)], 800, 'light', 513, 1),

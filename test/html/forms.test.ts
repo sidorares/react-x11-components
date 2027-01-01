@@ -36,6 +36,8 @@ import {
 } from 'domutils';
 import type { Element } from 'domhandler';
 import { rgbaOf } from '../../src/html/css/color.js';
+import { controlRectsOf } from '../../src/html/controls.js';
+import type { BoxTree } from '../../src/html/layout/boxes.js';
 import {
   ATTRIBUTE_SPACES,
   HtmlSource,
@@ -7363,4 +7365,27 @@ test('a form of a document sandboxed from forms is not submitted at all: no form
     );
     page.result.unmount();
   }
+});
+
+test('a control under a mask is mounted only where the mask shows it', async () => {
+  // WPT mask-image-on-themed-element: a transparent layer intersected with
+  // the rest hides all of it, its widget as much as what the document draws
+  const { node } = await render(
+    '<style>body{margin:0}input{display:block;margin:0;width:200px;' +
+      'height:40px}</style>' +
+      '<input id="a" style="mask:linear-gradient(#000,#000),' +
+      'linear-gradient(transparent,transparent);mask-composite:intersect">' +
+      '<div style="mask:linear-gradient(90deg,#000 100px,transparent 0)">' +
+      '<input id="b"></div><input id="c">',
+  );
+  const rects = controlRectsOf(
+    (view(node) as unknown as { _tree: BoxTree })._tree,
+    1,
+  );
+  const clip = (id: string) =>
+    rects.find((r) => r.element.attribs.id === id)?.clip;
+  const a = clip('a');
+  assert.ok(a && a.width * a.height === 0, 'none of the first');
+  assert.strictEqual(clip('b')?.width, 100, 'half of the second');
+  assert.strictEqual(clip('c'), undefined);
 });

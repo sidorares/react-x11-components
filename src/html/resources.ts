@@ -1888,8 +1888,47 @@ function turnedBy(image: ImageLike, orientation: number): ImageLike {
   }
 }
 
+/** What a `zTXt` chunk that holds EXIF is named. */
+const RAW_EXIF = 'Raw profile type exif\0\0';
+
 /**
- * A PNG's EXIF Orientation, by its `eXIf` chunk where that comes before its
+ * The EXIF in a PNG's `zTXt` chunk, as ImageMagick wrote it before PNG had a
+ * chunk for it: a name, its length and its bytes in hex, all compressed
+ * (WPT's `image-orientation-exif-png`). Null for any other text, and where
+ * the runtime has no zlib to read it with at once.
+ */
+function rawExif(data: Uint8Array): Uint8Array | null {
+  const named = String.fromCharCode(...data.subarray(0, RAW_EXIF.length));
+  if (named !== RAW_EXIF) return null;
+  const { process } = globalThis as unknown as {
+    process?: {
+      getBuiltinModule?(name: string): {
+        inflateSync(
+          data: Uint8Array,
+          options: { maxOutputLength: number },
+        ): Uint8Array;
+      };
+    };
+  };
+  try {
+    const text = process!.getBuiltinModule!('node:zlib').inflateSync(
+      data.subarray(RAW_EXIF.length),
+      { maxOutputLength: 1 << 20 },
+    );
+    let written = '';
+    for (const byte of text) written += String.fromCharCode(byte);
+    const [, hex] = /^\s*\w+\s+\d+\s([\da-f\s]+)$/i.exec(written) ?? [];
+    const digits = hex?.replace(/\s+/g, '').replace(/^457869660000/, '');
+    if (!digits) return null;
+    return Uint8Array.from(digits.match(/../g) ?? [], (d) => parseInt(d, 16));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A PNG's EXIF Orientation, by its `eXIf` chunk, or the text one older tools
+ * wrote it in (`rawExif`), where that comes before its
  * image data; one after it is ignored, as CSS Images 3 has metadata that
  * follows an image's data ignored and as Chrome, Firefox and Safari do
  * (WPT's `image-orientation-exif-png-2`). 1 where it says none.
@@ -1901,16 +1940,22 @@ function pngOrientation(bytes: Uint8Array): number {
     const length = view.getUint32(at);
     const type = String.fromCharCode(...bytes.subarray(at + 4, at + 8));
     if (type === 'IDAT' || type === 'IEND') return 1;
-    if (type === 'eXIf') {
-      if (length > 0xfff0 || at + 8 + length > bytes.length) return 1;
-      // as a JPEG carries one, in an APP1 segment, which is what ntk reads
-      const jpeg = new Uint8Array(14 + length);
-      jpeg.set([0xff, 0xd8, 0xff, 0xe1, (length + 8) >> 8, (length + 8) & 255]);
-      jpeg.set([0x45, 0x78, 0x69, 0x66, 0, 0], 6);
-      jpeg.set(bytes.subarray(at + 8, at + 8 + length), 12);
-      jpeg.set([0xff, 0xd9], 12 + length);
-      const orientation = exifOrientation(jpeg);
-      return orientation >= 1 && orientation <= 8 ? orientation : 1;
+    if (type === 'eXIf' || type === 'zTXt') {
+      if (at + 8 + length > bytes.length) return 1;
+      const data = bytes.subarray(at + 8, at + 8 + length);
+      const exif = type === 'eXIf' ? data : rawExif(data);
+      if (exif) {
+        if (exif.length > 0xfff0) return 1;
+        // as a JPEG carries one, in an APP1 segment, which is what ntk reads
+        const size = exif.length + 8;
+        const jpeg = new Uint8Array(6 + size);
+        jpeg.set([0xff, 0xd8, 0xff, 0xe1, size >> 8, size & 255]);
+        jpeg.set([0x45, 0x78, 0x69, 0x66, 0, 0], 6);
+        jpeg.set(exif, 12);
+        jpeg.set([0xff, 0xd9], 4 + size);
+        const orientation = exifOrientation(jpeg);
+        return orientation >= 1 && orientation <= 8 ? orientation : 1;
+      }
     }
     at += 12 + length;
   }

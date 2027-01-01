@@ -1795,6 +1795,7 @@ nodeTest(
       ['screen and (foo: layer(bar))', 'screen and (foo: layer(bar))'],
       ['(0px : width : 0px)', '(0px : width : 0px)'],
       ['foo(bar)', 'foo(bar)'],
+      ['(prefers-bold-text: BOLD)', '(prefers-bold-text: bold)'],
     ];
     assert.deepEqual(
       rows.map(([query]) => [query, mediaListText(query)]),
