@@ -550,10 +550,14 @@ export function useFocusStops(options: StopsOptions): Stops {
     onMouseDown,
     hasStops,
     focus: (el) => {
-      // one the last render had not heard of is a stop all the same
+      // a scroll control the last render had not heard of is a stop all the
+      // same: the press on it lit it. Any other element's focus is owed until
+      // its stop comes, which one taken out meanwhile loses
       const stop =
         order[index.get(el) ?? -1] ??
-        view.current?.stopsNow().find((s) => s.element === el);
+        (markerPlace(el)
+          ? view.current?.stopsNow().find((s) => s.element === el)
+          : undefined);
       if (stop) {
         // a stop whose box is still to be mounted has the document told
         // now, as a browser's `focus()` tells it before it returns, and
