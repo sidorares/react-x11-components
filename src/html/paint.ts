@@ -19,6 +19,8 @@
 // unchanged: the runs handed to ntk were richtext's `TextRun`s, so what comes
 // back on the laid-out lines is exactly what that module already knows how to
 // draw.
+import { cutRun, lastOver, onlyOf } from './text-cut.js';
+import type { LaidOutRun, NtkGlyph } from './text-cut.js';
 import { cornerOf, drawCorner, resizesOf } from './resizer.js';
 import type { MarkContext, Resizes } from './resizer.js';
 import { recordFills } from './layout/float-shape.js';
@@ -30085,74 +30087,6 @@ function ownLayout(layout: LineText['layout']): boolean {
   return typeof NtkLayout === 'function' && layout instanceof NtkLayout;
 }
 
-/** A glyph of ntk's, as much of it as `cutRun` reads. */
-interface NtkGlyph {
-  ax: number;
-  codePoints: readonly number[];
-}
-
-type LaidOutRun = LineText['layout']['lines'][number]['runs'][number];
-
-/**
- * A run of ntk's layout cut where `keyAt` changes, by the first code unit
- * of each glyph's cluster — in logical order from the run's start, or from
- * its end where the glyphs are in visual order right to left — each piece
- * the run's glyphs from one to the next, from where its first glyph is in
- * the run, with the key it is cut for. A run with no glyphs to cut is one
- * piece, of its start's key.
- */
-function cutRun<K>(
-  r: LaidOutRun,
-  keyAt: (at: number) => K | null,
-): { run: LaidOutRun; key: K | null }[] {
-  const glyphs = (r.run as { glyphs?: readonly NtkGlyph[] } | undefined)
-    ?.glyphs;
-  if (!glyphs) return [{ run: r, key: keyAt(r.start) }];
-  const rtl = r.run!.direction === 'rtl';
-  let at = rtl ? r.end : r.start;
-  let last: K | null = null;
-  const of = glyphs.map((g) => {
-    let units = 0;
-    for (const cp of g.codePoints) units += cp > 0xffff ? 2 : 1;
-    if (!units) return last;
-    if (rtl) at -= units;
-    last = keyAt(at);
-    if (!rtl) at += units;
-    return last;
-  });
-  const out: { run: LaidOutRun; key: K | null }[] = [];
-  let from = 0;
-  let x = r.x;
-  for (let i = 1; i <= glyphs.length; i += 1) {
-    if (i < glyphs.length && of[i] === of[from]) continue;
-    let width = 0;
-    for (let k = from; k < i; k += 1) width += glyphs[k].ax;
-    out.push({
-      run: {
-        ...r,
-        x,
-        width,
-        run: { ...r.run!, glyphs: glyphs.slice(from, i) } as typeof r.run,
-      },
-      key: of[from],
-    });
-    x += width;
-    from = i;
-  }
-  return out;
-}
-
-/** The last of some stretches of a layout's text over a code unit. */
-function lastOver<T extends { from: number; to: number }>(
-  stretches: readonly T[],
-  at: number,
-): T | null {
-  for (let i = stretches.length - 1; i >= 0; i -= 1) {
-    if (stretches[i].from <= at && at < stretches[i].to) return stretches[i];
-  }
-  return null;
-}
-
 /**
  * ntk's layout with its lit text in the colour of the band over it, the
  * last band over a character the one it takes: the same lines and glyphs,
@@ -30203,25 +30137,6 @@ function inColour(layout: LineText['layout'], color: string): typeof layout {
     ...line,
     runs: line.runs.map((run) => ({ ...run, span: { ...run.span!, color } })),
   }));
-  return Object.create(layout, { lines: { value: lines } });
-}
-
-/** ntk's layout with only the text of some stretches of it: the glyphs
- *  where the layout has them, for a highlight's shadow to be cast from. */
-function onlyOf(
-  layout: LineText['layout'],
-  stretches: readonly { from: number; to: number }[],
-): LineText['layout'] {
-  const lines = layout.lines.map((line) => {
-    const runs: LaidOutRun[] = [];
-    for (const r of line.runs) {
-      if (!stretches.some((p) => p.from < r.end && p.to > r.start)) continue;
-      for (const { run, key } of cutRun(r, (at) => lastOver(stretches, at))) {
-        if (key) runs.push(run);
-      }
-    }
-    return { ...line, runs };
-  });
   return Object.create(layout, { lines: { value: lines } });
 }
 

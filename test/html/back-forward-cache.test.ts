@@ -375,6 +375,36 @@ function page(name: string, extra = ''): string {
   );
 }
 
+test('what a document deferred with fetchLater is sent as it is kept, and once', async () => {
+  const sent: string[] = [];
+  const doc = await tab(
+    {
+      'a.html': page(
+        'a',
+        'fetchLater("/left"); fetchLater("/long", { activateAfter: 1e7 });' +
+          'addEventListener("pagehide", function () { fetchLater("/hiding"); });',
+      ),
+      'b.html': page('b'),
+    },
+    `${SITE}a.html`,
+    3,
+    undefined,
+    undefined,
+    async (request) => {
+      sent.push(new URL(request.url).pathname);
+      throw new Error('no network');
+    },
+  );
+  await until(doc, 'a pageshow false 1');
+  assert.deepEqual(sent, []);
+  doc.run('window.mark = 41; location.href = "b.html";');
+  await until(doc, 'b pageshow false 1');
+  assert.deepEqual(sent, ['/left', '/long', '/hiding']);
+  doc.run('history.back();');
+  await until(doc, 'a pageshow true 41');
+  assert.equal(sent.length, 3);
+});
+
 test('a document left is kept, and a step back shows it again as it was, told pageshow with persisted true, and never unloads, though it listens for it', async () => {
   const doc = await tab(
     {

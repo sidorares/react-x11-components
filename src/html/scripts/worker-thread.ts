@@ -607,7 +607,11 @@ const pageText = (() => {
       size: number,
       setting: unknown,
       stroke: number,
-    ) => ask(['raster', font, string, size, setting as never, stroke]).value,
+      only?: readonly [number, number][],
+    ) =>
+      ask(['raster', font, string, size, setting as never, stroke, only]).value,
+    shape: (font: string, string: string, setting: unknown) =>
+      ask(['shape', font, string, setting as never]).value,
     // a face of this worker's `fonts`, registered in the page's engine
     // before the thread wakes
     face: (
@@ -863,6 +867,7 @@ const importScript = (
       embedder?: EmbedderPolicy;
       reporting?: EmbedderReporting;
       endpoints?: [string, string][];
+      permissions?: [string, string][];
       url?: string;
       status?: number;
       headers?: [string, string][];
@@ -889,7 +894,12 @@ const importScript = (
         end,
         bytes: answer.source?.length ?? 0,
       },
-      { name: url, initiatorType: 'other', mode: 'no-cors' },
+      {
+        name: url,
+        initiatorType: 'other',
+        initiatorUrl: host.initiatorUrl(),
+        mode: 'no-cors',
+      },
     );
   }
   // what the worker's own script's response says its requests' referrers
@@ -898,6 +908,8 @@ const importScript = (
   if (own) {
     host.referrerPolicy = referrerPolicyOf(answer?.policy);
     if (!/^(blob|data):/i.test(url)) host.csp.addHeaders(answer?.csp ?? []);
+    // and its Permissions Policy, which takes from what its owner gave it
+    host.documentHeaders = answer?.permissions ?? [];
     // and its embedder policy, its response's, where a dedicated worker's
     // owner under a policy refuses one that sets none (HTML 10.2.4, "run a
     // worker": "check a global object's embedder policy")
@@ -1003,6 +1015,7 @@ const engine = new ScriptEngine(host.bridge, {
     if (mixed && /^(http|ws):/i.test(asked) && !trustworthy(asked)) {
       return null;
     }
+    const start = performance.now();
     try {
       const response = await fetchThrough(
         {
@@ -1022,10 +1035,40 @@ const engine = new ScriptEngine(host.bridge, {
           // a script, which Mixed Content blocks at each hop a redirect
           // makes from a worker of a secure context (Mixed Content 2, 4.3)
           ...(mixed && { blockInsecureHops: true }),
-          ...(from && importReferrer(asked, from.url, dynamic)),
+          ...(from && {
+            ...importReferrer(asked, from.url, dynamic),
+            importer: from.url,
+          }),
         },
         new AbortController().signal,
       );
+      // an `import()` is the worker's own fetch, and its entry the worker's,
+      // where its graph's are its owner's
+      if (dynamic && /^https?:/i.test(asked)) {
+        const end = performance.now();
+        host.resourceTimed(
+          {
+            start,
+            hops: [
+              {
+                url: response.url || asked,
+                sent: start,
+                answered: end,
+                status: response.status,
+                headers: response.headers,
+              },
+            ],
+            end,
+            bytes: response.bytes?.length ?? response.body?.length ?? 0,
+          },
+          {
+            name: asked,
+            initiatorType: 'script',
+            initiatorUrl: from?.url,
+            mode: 'cors',
+          },
+        );
+      }
       if (response.status < 200 || response.status >= 300) return null;
       // a `data:` module is read whoever imports it (Fetch 4.1, main fetch:
       // a data: URL goes to its scheme fetch before its mode is asked), by

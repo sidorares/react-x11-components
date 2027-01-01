@@ -184,6 +184,38 @@ const WAITS =
   '<p id="first">first</p><script src="held.js"></script><p id="last">last</p>';
 const HELD = 'https://example.test/dir/held.js';
 
+for (const [what, open, close] of [
+  ['an element with the id', '<div id="fold">', '</div>'],
+  ['an anchor of the name', '<a name="fold">', '</a>'],
+]) {
+  test(`an expect link holds frames until ${what} has its end tag, and no longer`, async () => {
+    // WPT's element-render-blocking-030 and -032: the element was found, and
+    // the frames let go, as the parse waited at a script inside it
+    const held = new Held();
+    const inner = 'https://example.test/dir/inner.js';
+    const doc = await hosted(
+      '<html id="root"><head><script>' +
+        NOTE +
+        '</script><link rel="expect" href="#fold" blocking="render"><script>' +
+        "requestAnimationFrame(function () { note('raf:' + !!document.getElementById('second') + ':' + !!document.getElementById('last')) });" +
+        `</script></head><body>${open}<script src="inner.js"></script>` +
+        `<p id="second">second</p>${close}` +
+        '<script src="held.js"></script><p id="last">last</p></body></html>',
+      { held, heldUrls: [inner, HELD] },
+    );
+    await settle(100);
+    assert.equal(doc.log(), '', 'no frame while #fold is open');
+    await held.release(inner);
+    // the parse waits at held.js, after the end tag
+    assert.equal(
+      await logOf(doc, (l) => l.includes('raf')),
+      'raf:true:false',
+      doc.logs.join('\n'),
+    );
+    await held.release(HELD);
+  });
+}
+
 test('an expect link the parser meets in the body blocks nothing', async () => {
   const held = new Held();
   const doc = await hosted(

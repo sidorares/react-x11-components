@@ -956,10 +956,13 @@ export class ScriptRunner {
             databases: () => this.host.databases(),
             started: (id, init) => {
               if (init.sameSiteCookies) this._crossSiteWorkers.add(id);
+              const by = this.host.initiatorUrl();
+              if (by) this._workersBy.set(id, by);
               this._workerClient(id, init);
             },
             exited: (id) => {
               this._crossSiteWorkers.delete(id);
+              this._workersBy.delete(id);
               const { workerBlobs } = this.host.shared;
               const of = this._workerNumber(id);
               for (const [url, made] of workerBlobs) {
@@ -1363,6 +1366,8 @@ export class ScriptRunner {
   /** The shared workers whose requests have `SameSite=None` cookies alone
    *  (`WorkerInit.sameSiteCookies`), by number. */
   private readonly _crossSiteWorkers = new Set<number>();
+  /** The script that made each worker, by its URL (`initiatorUrl`). */
+  private readonly _workersBy = new Map<number, string>();
 
   /** What a worker of this document asks for: its controller's first, as the
    *  document's own requests are. */
@@ -1375,6 +1380,8 @@ export class ScriptRunner {
     // the document that started it (HTML 8.1.5.1, "fetch a module worker
     // script graph": its outside settings), so its policies hold them to
     // `worker-src`, and tell what they refuse here
+    const { importer, ...rest } = request;
+    request = rest;
     const destination = request.destination ?? '';
     const asked = request.url;
     if (destination === 'worker' || destination === 'sharedworker') {
@@ -1523,6 +1530,10 @@ export class ScriptRunner {
         },
         {
           name: request.url,
+          initiatorUrl:
+            importer ??
+            (id === undefined ? null : this._workersBy.get(id)) ??
+            null,
           initiatorType:
             request.module || request.mode === 'cors' ? 'script' : 'other',
           mode: request.mode === 'cors' ? 'cors' : 'same-origin',

@@ -51,6 +51,8 @@ export interface RenderBlockingHost {
   scriptMade(el: Element): boolean;
   /** Whether an element is in the document. */
   connected(el: Element): boolean;
+  /** Whether an element is on the parser's stack of open elements. */
+  open(el: Element): boolean;
 }
 
 /** The script types the runner runs, which settle by running or failing. */
@@ -205,13 +207,15 @@ export class RenderBlocking {
   }
 
   /** Whether an expect link's expectation is over: the element its href
-   *  names is in the document, or the parse ended without it. */
+   *  names is in the document and the parser is done with it (HTML
+   *  4.6.7.7, "process internal resource link": one still on the stack of
+   *  open elements waits for its end tag), or the parse ended without it. */
   private _expected(el: Element): boolean {
     if (this._over) return true;
     const fragment = this._fragment(el);
-    return (
-      !fragment || indicatedElement(this._host.document(), fragment) !== null
-    );
+    if (!fragment) return true;
+    const found = indicatedElement(this._host.document(), fragment);
+    return found !== null && !this._host.open(found);
   }
 
   private _isExpect(el: Element): boolean {

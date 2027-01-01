@@ -142,6 +142,8 @@ import {
   applyPatchesIn,
   shadowRootOf,
   adoptedBy,
+  adoptsDeclared,
+  declareAdopts,
   setAdoptedBy,
   streamingFragment,
   notePreferredSet,
@@ -461,6 +463,7 @@ import { ContainerTiming } from './container-timing.js';
 import { containerRootsOf } from '../paint-timing.js';
 import type { AgentCluster } from './agent-cluster.js';
 import {
+  ELEMENT_INITIATORS,
   ENTRY_TIMES,
   navigationFields,
   resourceEntry,
@@ -562,7 +565,7 @@ import {
   unencodedDigestHolds,
   unencodedDigests,
 } from './integrity.js';
-import { readDataUrl } from '../network.js';
+import { decodeText, readDataUrl } from '../network.js';
 import {
   SB_AUTOMATIC,
   SB_DOWNLOADS,
@@ -637,6 +640,7 @@ import {
   PageCsp,
   cspNonceOf,
   reportEndpointsOf,
+  callingScript,
   runningScriptAt,
 } from './csp-host.js';
 import { FrameStylePolicies } from './frame-styles.js';
@@ -696,6 +700,7 @@ import {
   delegates,
   containerPolicy,
   defaultAllowlist,
+  parseAllowAttribute,
   parsePermissionsPolicy,
   supportedFeatures,
 } from '../permissions-policy.js';
@@ -851,6 +856,9 @@ export interface FetchRequest {
   /** The body's bytes, where it is not text — a stream read to its end, a
    *  `Blob`, an `ArrayBuffer`, a multipart form — sent as they are. */
   bytes?: Uint8Array;
+  /** A worker's module's importer, by its URL, for its resource timing
+   *  entry: the page's runner's to read, and no host's. */
+  importer?: string;
   /**
    * Whether the body was a page's `ReadableStream`, read to its end before
    * it was handed over: a body whose source is null (Fetch 2.2.5), which
@@ -861,6 +869,9 @@ export interface FetchRequest {
    * runtime's `fetch` such a body as a stream, which it sends once.
    */
   streamedBody?: boolean;
+  /** Whether no service worker hears it (Fetch 2.2.5, a request's
+   *  service-workers mode of "none"): a `fetchLater()`'s. */
+  noWorker?: boolean;
   /** Whether the caller takes the response's body as it arrives
    *  (`FetchResponse.chunks`), as a page's `fetch` does. A host may answer
    *  it whole all the same. */
@@ -1028,6 +1039,8 @@ export interface WorkerInit {
    *  owner's document may not: a dedicated worker's policy is its owner's
    *  (Permissions Policy, 9.10). */
   refused?: string[];
+  /** What the page has the worker allowed (`WorkerOptions.allow`). */
+  allow?: string;
   /** A shared worker's (HTML 10.2.6.4), whose global takes connections
    *  rather than messages of its own. */
   shared?: boolean;
@@ -1210,6 +1223,8 @@ interface PageRequest extends FetchRequest {
   /** What made it, which its resource timing entry says: `fetch`,
    *  `xmlhttprequest`, `beacon`, `other`. */
   initiator?: string;
+  /** The script that made it, for that entry (`DomHost.initiatorUrl`). */
+  initiatorUrl?: string | null;
   /** The element that made it, which a policy's violation is told at: a
    *  media element's CORS request. Never the page's to say. */
   element?: Element;
@@ -1259,6 +1274,28 @@ const LINK_FETCH_ATTRIBUTES = new Set([
   'crossorigin',
 ]);
 
+/** The elements whose own resource `<Html>` asks for after the script that
+ *  named it has gone on, and the attributes that name it. */
+const SOURCE_ELEMENTS = new Set([
+  'embed',
+  'image',
+  'img',
+  'input',
+  'link',
+  'object',
+  'script',
+  'video',
+]);
+const NAMES_SOURCE = new Set([
+  'data',
+  'href',
+  'poster',
+  'rel',
+  'src',
+  'srcset',
+  'xlink:href',
+]);
+
 /** A request's preload key (HTML 4.6.7.12): what a preload and the request
  *  that consumes it agree on. */
 const preloadKey = (request: PageRequest): string =>
@@ -1268,6 +1305,7 @@ const preloadKey = (request: PageRequest): string =>
 const timingOf = (request: PageRequest): Omit<ResourceContext, 'origin'> => ({
   name: request.url,
   initiatorType: request.initiator ?? 'fetch',
+  initiatorUrl: request.initiatorUrl,
   mode: request.mode,
 });
 
@@ -4584,6 +4622,14 @@ function shadowIncludingRoot(node: AnyNode): AnyNode {
   }
 }
 
+/** The deferred-fetch quotas, in bytes (Fetch 4.12.1): a top-level
+ *  document's, what it keeps for `deferred-fetch-minimal`, and the two a
+ *  frame may be given. */
+const DEFERRED_TOTAL = 640 * 1024;
+const DEFERRED_KEPT = 128 * 1024;
+const DEFERRED_NORMAL = 64 * 1024;
+const DEFERRED_MINIMAL = 8 * 1024;
+
 export { trustworthy };
 
 /** Whether a URL is one Mixed Content holds back from a secure document:
@@ -4831,6 +4877,9 @@ function withShadowTemplates(
       attribs.shadowrootslotassignment = 'manual';
     }
     if (root.clonable) attribs.shadowrootclonable = '';
+    if (root.adopts !== null) {
+      attribs.shadowrootadoptedstylesheets = root.adopts;
+    }
     if (ownRegistry.has(root)) attribs.shadowrootcustomelementregistry = '';
     return new Element('template', attribs, root.children.map(copy));
   };
@@ -5061,6 +5110,8 @@ export interface Entries {
   /** Whether this realm's code is running (`ScriptEngine.running`): where
    *  it is not, what calls into it is another realm's. */
   readonly running?: boolean;
+  /** The classic script running at its top level (`ScriptEngine.scriptUrl`). */
+  readonly scriptUrl?: string | null;
   /** Run now what a task owed the realms it reached, before the next task
    *  (`ScriptEngine.drainOwed`). */
   drainOwed?(): void;
@@ -5082,6 +5133,17 @@ export interface Entries {
     type?: ModuleType,
     options?: ModuleOptions,
   ): Promise<boolean>;
+  /** The CSS modules a declarative shadow root adopts (`ScriptEngine`). */
+  adoptModules?(
+    root: number,
+    specifiers: readonly string[],
+    base: string,
+    at: {
+      options: ModuleOptions;
+      now: (url: string) => string | null;
+      live: () => boolean;
+    },
+  ): void;
 }
 
 /**
@@ -5467,6 +5529,14 @@ export class DomShared {
    *  changes nothing of it. */
   readonly startedFramePolicies = new WeakMap<Element, string>();
   readonly framePolicies = new WeakMap<Document, string>();
+  /** The `fetchLater()` requests not yet sent, by number, whichever realm of
+   *  the tree asked: the documents of an origin share a quota
+   *  (`DomHost._deferredQuota`). */
+  readonly deferredFetches = new Map<
+    number,
+    { readonly doc: Document; readonly origin: string; readonly size: number }
+  >();
+  deferredSeq = 0;
   /** Each document's inherited policy (Permissions Policy 9.5), a feature
    *  at a time as it is first asked, and its declared policy (9.6). */
   readonly inheritedPolicies = new WeakMap<Document, Map<string, boolean>>();
@@ -8212,6 +8282,7 @@ export class DomHost {
     this._renderBlocking.parsed();
     const replaced = this._seams.handle.parserReplaced?.() ?? [];
     const made = this._seams.handle.parserMade?.();
+    this._adoptDeclared();
     this._noteAutofocus(made ?? [], false);
     if (made?.length && this._policed(this.document)) this._judgeMade(made);
     // and the first time, what the parser made before the page's scripts
@@ -8424,6 +8495,11 @@ export class DomHost {
     },
     scriptMade: (el) => this._forceAsync.has(el),
     connected: (el) => documentHolding(el) === this.document,
+    // a frame's document has its parse kept by it, and a page's its view
+    open: (el) =>
+      parseOf(this.document)?.isOpen(el) ??
+      this._handle.parserOpen?.(el) ??
+      false,
   });
 
   /** What an element fetches settled, or the script ran: it holds the
@@ -10572,6 +10648,8 @@ export class DomHost {
     }
     this._fetches.clear();
     this._keepalive.clear();
+    for (const id of this._deferredIds) this._s.deferredFetches.delete(id);
+    this._deferredIds.clear();
     for (const fetch of this._mediaFetches.values()) fetch.abort();
     this._mediaFetches.clear();
     this._clips.dispose();
@@ -10793,6 +10871,72 @@ export class DomHost {
       target: el,
       attributeName: '-rx-adopted',
     });
+  }
+
+  private _adoptsSeen = 0;
+  /**
+   * What the declarative shadow roots in `from`, or in the document, adopt:
+   * the CSS modules `shadowrootadoptedstylesheets` names, by the import map
+   * and the base there are as the root is made (whatwg/html's
+   * declarative CSS modules). A root of a document nothing shows adopts
+   * none, as in Chrome. Walked only where a root has named any since, and
+   * as far as an import map the parser has met and nothing has registered
+   * yet, which what comes after it is resolved by.
+   */
+  private _adoptDeclared(from: AnyNode = this.document): void {
+    const made = adoptsDeclared();
+    if (made === this._adoptsSeen) return;
+    let waits = false;
+    const adopt = (root: ShadowRoot): void => {
+      root.adoptsOwed = false;
+      const names = new Set((root.adopts ?? '').match(/[^\t\n\f\r ]+/g));
+      const doc = this._ownerOf(root);
+      if (!names.size || !this._inShownDocument(doc)) return;
+      const own = doc === this.document;
+      this.entries?.adoptModules?.(
+        this.idOf(root),
+        [...names],
+        (own ? null : this._resolve('.', root.host)) ?? this.documentBaseUrl(),
+        {
+          options: { element: null, policy: '' },
+          // a `data:` module is there at once, but where a policy is to be
+          // asked of it
+          now: (url) => {
+            const read = this.csp.policies.length ? null : readDataUrl(url);
+            return read && /^text\/css$/i.test(read.type)
+              ? decodeText(read.bytes, 'utf-8')
+              : null;
+          },
+          live: () => !this._disposed && this._inShownDocument(doc),
+        },
+      );
+    };
+    const visit = (node: AnyNode): void => {
+      if (waits) return;
+      if (node instanceof Element) {
+        if (
+          node.name === 'script' &&
+          node.attribs.type?.toLowerCase() === 'importmap' &&
+          node.children.length &&
+          !this.inert.has(node)
+        ) {
+          waits = true;
+          return;
+        }
+        // a template's are its content's, in a document nothing shows
+        if (node.name === 'template' && node !== from) return;
+        const root = shadowRootOf(node);
+        if (root) {
+          if (root.adoptsOwed) adopt(root);
+          visit(root);
+        }
+      }
+      for (const kid of (node as { children?: AnyNode[] }).children ?? []) {
+        visit(kid);
+      }
+    };
+    visit(from);
+    if (from === this.document && !waits) this._adoptsSeen = made;
   }
 
   /** The document whose constructed sheets a document's trees may adopt:
@@ -11073,6 +11217,7 @@ export class DomHost {
         });
         if (made) {
           made.registryNull = root.registryNull;
+          if (root.adopts !== null) declareAdopts(made, root.adopts);
           for (const child of root.children) {
             DomUtils.appendChild(made, this._clone(child, true));
           }
@@ -12281,6 +12426,7 @@ export class DomHost {
         const clone = this._clone(node, !!b);
         this._adopt(clone, this._node(c) as Document);
         if (this._custom) this._customMade(clone);
+        this._adoptDeclared(clone);
         return this.idOf(clone);
       },
     ],
@@ -12703,6 +12849,7 @@ export class DomHost {
         const node = this._node(a);
         const clone = this._clone(node, !!b);
         if (this._custom && !this._inTemplate(node)) this._customMade(clone);
+        this._adoptDeclared(clone);
         return this.idOf(clone);
       },
     ],
@@ -14025,6 +14172,7 @@ export class DomHost {
           kids,
         );
         if (!this._inDocument(parent)) this._imagesMade(parent.children);
+        if (c) this._adoptDeclared(parent);
         return null;
       },
     ],
@@ -14792,6 +14940,17 @@ export class DomHost {
             return id;
           }
         }
+        // and so is one handed a feature this document may not use, or not
+        // hand on (`WorkerOptions.allow`)
+        const handed = this._workerPolicy(init.allow ?? '', String(init.url));
+        if (handed.beyond) {
+          const id = this.workers.refuse?.() ?? -1;
+          setTimeout(() => {
+            if (this._disposed) return;
+            this.entries?.call('__workerError', [id, '', '', 0, 0, true]);
+          }, 0);
+          return id;
+        }
         return this.workers.start({
           ...init,
           source: typeof b === 'string' ? b : null,
@@ -14817,9 +14976,11 @@ export class DomHost {
           ...(this.csp.upgrades && { upgrades: true }),
           ...(this.prohibitsMixedContent() && { mixed: true }),
           embedder: this.embedderPolicy,
-          ...(!init.shared && {
-            refused: WORKER_FEATURES.filter((f) => !this._featureAllowed(f)),
-          }),
+          refused: init.shared
+            ? handed.withheld
+            : WORKER_FEATURES.filter(
+                (f) => !this._featureAllowed(f) || handed.withheld.includes(f),
+              ),
         });
       },
     ],
@@ -18182,18 +18343,35 @@ export class DomHost {
         return answer ? JSON.stringify(answer) : null;
       },
     ],
+    [
+      'canvasShape',
+      function (op, a, b, c, d) {
+        const shaped = this._canvasFonts(a)?.shape(
+          text(b),
+          text(c),
+          textSetting(text(d).split(',')),
+        );
+        return shaped ? JSON.stringify(shaped) : null;
+      },
+    ],
     // the bytes as a string of one byte a character, which crosses
     // uncopied, where base64 would be a third more to decode
     [
       'canvasRaster',
       function (op, a, b, c, d) {
-        const [size, stroke, ...setting] = text(d).split(',');
+        const [size, pen, ...setting] = text(d).split(',');
+        // a pen's width, and the ranges of the text that are drawn, if not all
+        const [stroke, ranges] = pen.split('@');
+        const only = ranges
+          ?.split(' ')
+          .map((range) => range.split('-').map(Number) as [number, number]);
         const raster = this._canvasFonts(a)?.raster(
           text(b),
           text(c),
           Number(size),
           textSetting(setting),
           Number(stroke),
+          only,
         );
         if (!raster) return null;
         const { data, ...head } = raster;
@@ -18963,6 +19141,7 @@ export class DomHost {
         // the focusing steps leave the focus where it was (HTML 6.6.3, 6.3)
         if (!this._isDocument(shadowIncludingRoot(el))) return null;
         if (isInert(el)) return null;
+        if (!this._mayFocus()) return null;
         this.focusedFrame = el.name === 'iframe' ? el : null;
         // a frame focused hands the focus to its document (HTML 6.6.3, the
         // focusing steps' "navigable container"), and anything else has it
@@ -19887,6 +20066,7 @@ export class DomHost {
     [
       'windowFocus',
       function (op, a, b, c, d) {
+        if (!this._mayFocus()) return null;
         this.windows?.focus(Number(a));
         if (!Number(a)) this.focusWindowOf(this.document);
         return null;
@@ -19898,7 +20078,7 @@ export class DomHost {
       'focusDocument',
       function (op, a, b, c, d) {
         const doc = this._s.frames.get(this._element(a));
-        if (doc) this.focusWindowOf(doc);
+        if (doc && this._mayFocus()) this.focusWindowOf(doc);
         return null;
       },
     ],
@@ -20752,6 +20932,7 @@ export class DomHost {
               ? 'page'
               : false;
         const page = !!(bits & 2);
+        const by = page ? this._callerKnown() : null;
         // what the page's realm clamped already, by the timer's nesting
         // level (HTML 8.6), and an interval's repeats past five levels
         const ms = Math.max(0, Number(b) || 0);
@@ -20772,7 +20953,12 @@ export class DomHost {
             this._timers.delete(id);
             this._due.delete(id);
           }
-          this.entries?.call('__timer', [id]);
+          this._timerBy = by;
+          try {
+            this.entries?.call('__timer', [id]);
+          } finally {
+            this._timerBy = null;
+          }
         };
         this._arm(id, fire, ms, urgent, page);
         return null;
@@ -21296,6 +21482,34 @@ export class DomHost {
         if (b === undefined || b === null) return this._featureAllowed(text(a));
         const doc = this._node(b);
         return doc instanceof Document && this._featureAllowed(text(a), doc);
+      },
+    ],
+    // a `fetchLater()` request held against its document's quota: its
+    // number, 0 for a URL that is not potentially trustworthy, and where it
+    // is over the quota, -1 less what the quota has left
+    [
+      'deferFetch',
+      function (op, a, b, c, d) {
+        const doc = this._node(a);
+        const url = text(b);
+        if (!(doc instanceof Document) || !trustworthy(url)) return 0;
+        const origin = originOf(url);
+        const size = Number(c);
+        const left = this._deferredQuota(doc, origin);
+        if (!(size <= left)) return -1 - left;
+        const id = ++this._s.deferredSeq;
+        this._s.deferredFetches.set(id, { doc, origin, size });
+        this._deferredIds.add(id);
+        return id;
+      },
+    ],
+    // and sent, or aborted
+    [
+      'deferredDone',
+      function (op, a, b, c, d) {
+        const id = Number(a);
+        if (this._deferredIds.delete(id)) this._s.deferredFetches.delete(id);
+        return true;
       },
     ],
     // the same as the page uses it, which reports what a policy refuses
@@ -22033,6 +22247,14 @@ export class DomHost {
   ): void {
     if (type === 'characterData') this._styleBlockChanged(target.parent);
     if (type === 'attributes') {
+      if (
+        name &&
+        NAMES_SOURCE.has(name) &&
+        target instanceof Element &&
+        SOURCE_ELEMENTS.has(target.name)
+      ) {
+        this._noteInitiator([target]);
+      }
       if (name === 'containertiming' && target instanceof Element) {
         this._timesElements = true;
         this._containers ??= new ContainerTiming();
@@ -26026,6 +26248,7 @@ export class DomHost {
     const clock: ResourceClock | null = /^https?:/i.test(src)
       ? { start: performance.now(), hops: [] }
       : null;
+    const initiatorUrl = clock && this.initiatorUrl();
     // the redirects it goes by, which its container's embedder policies are
     // asked of as its response is (`_embedderRefuses`)
     const redirects: RedirectHop[] = [];
@@ -26156,6 +26379,7 @@ export class DomHost {
           if (!clock?.hops.length || !told || saved) return;
           this._markTiming(clock, {
             name: asked,
+            initiatorUrl,
             initiatorType: frame.name,
             mode: 'navigate',
           });
@@ -27961,17 +28185,29 @@ export class DomHost {
     // keeps its document, and what blocked rendering still does
     if (this._moving) return;
     const selects = anySelectedContent();
-    const found = DomUtils.findAll(
-      (el) =>
+    // what a script put in is its to have asked for, one it named the
+    // source of before among it
+    const sourced: Element[] = [];
+    const running = !!this.entries?.running;
+    const found = DomUtils.findAll((el) => {
+      if (
+        running &&
+        SOURCE_ELEMENTS.has(el.name) &&
+        !ELEMENT_INITIATORS.has(el)
+      ) {
+        sourced.push(el);
+      }
+      return (
         (selects && (el.name === 'option' || el.name === 'selectedcontent')) ||
         el.name === 'script' ||
         el.name === 'link' ||
         el.name === 'style' ||
         el.name === 'details' ||
         el.name === 'meta' ||
-        FRAME_TAGS.has(el.name),
-      nodes as AnyNode[],
-    );
+        FRAME_TAGS.has(el.name)
+      );
+    }, nodes as AnyNode[]);
+    this._noteInitiator(sourced);
     // each blocks the document's rendering where it may still be added to
     // what does (HTML 3.1.6), whatever its preparing does next
     if (found.length) {
@@ -28226,6 +28462,9 @@ export class DomHost {
    *  to this one, with no target element in it or in a document between. */
   private _autofocusIn(doc: Document): boolean {
     if (this._topOf(doc) !== this.document) return false;
+    if (!this._featureValue(doc, 'focus-without-user-activation', null)) {
+      return false;
+    }
     for (
       let at: Document | null = doc;
       at && at !== this.document;
@@ -28763,6 +29002,7 @@ export class DomHost {
   /** A request the document makes for a link, timed as a page's `fetch`
    *  is, so the page reads its resource timing entry (`_markTiming`). */
   private _timedFetch(request: PageRequest): Promise<FetchResponse> {
+    request = { ...request, initiatorUrl: this.initiatorUrl() };
     // no network has a blob URL: it is what it names as the request is made,
     // which a page may revoke straight after (Fetch 4.2, "blob")
     if (/^blob:/i.test(request.url)) {
@@ -32468,6 +32708,49 @@ export class DomHost {
     }
   }
 
+  /** What a worker's `allow` comes to: the features it says the worker has
+   *  not, and whether it hands one over this document may not use, or whose
+   *  declared allowlist has none for a `data:` URL's opaque origin. */
+  private _workerPolicy(
+    allow: string,
+    url: string,
+  ): { withheld: string[]; beyond: boolean } {
+    const withheld: string[] = [];
+    if (!allow) return { withheld, beyond: false };
+    const own = this._docOrigin(this.document);
+    const apart = /^data:/i.test(url);
+    const origin = apart ? 'null' : own;
+    let beyond = false;
+    for (const [feature, list] of parseAllowAttribute(allow, own, origin)) {
+      // `'src'`, and a feature with no allowlist, are the worker itself
+      if (list.src === null && !allowlistMatches(list, origin, !apart)) {
+        withheld.push(feature);
+      } else if (
+        !this._featureAllowed(feature) ||
+        (apart && !this._featureValue(this.document, feature, origin))
+      ) {
+        beyond = true;
+      }
+    }
+    return { withheld, beyond };
+  }
+
+  /**
+   * HTML 6.6.3, "allow focus steps", of a `focus()` the page calls, by the
+   * document whose code calls it and not the one focused: it has the
+   * `focus-without-user-activation` feature, or a user's activation, or the
+   * focus already, in it or in a frame under it.
+   */
+  private _mayFocus(): boolean {
+    const by = runningHost() ?? this;
+    return (
+      by._disposed ||
+      by._featureAllowed('focus-without-user-activation') ||
+      by._transientlyActive() ||
+      by._holdsFocus(by.document)
+    );
+  }
+
   /** One of those two reports. */
   private _policyReport(
     doc: Document,
@@ -32639,6 +32922,105 @@ export class DomHost {
     if (!map) this._s.inheritedPolicies.set(doc, (map = new Map()));
     map.set(feature, value);
     return value;
+  }
+
+  /** The numbers of this realm's `fetchLater()` requests not yet sent, which
+   *  give back their quota as the realm goes. */
+  private readonly _deferredIds = new Set<number>();
+
+  /** The document whose quota a document's deferred fetches count against
+   *  (Fetch 4.12.1, "deferred-fetch control document"): itself, or the
+   *  furthest up of an unbroken run of its origin. */
+  private _deferredControl(doc: Document): Document {
+    const origin = this._docOrigin(doc);
+    if (origin === 'null') return doc;
+    for (let at = doc; ;) {
+      const parent = this._frameParent(at);
+      if (!parent || this._docOrigin(parent) !== origin) return at;
+      at = parent;
+    }
+  }
+
+  /**
+   * The deferred-fetch quota a control document has in all, before what is
+   * held against it, and what it reserves for each frame under it that is
+   * sent to another origin (Fetch 4.12.1): 640 KiB for a top-level document,
+   * 128 of them kept for frames by `deferred-fetch-minimal`, and for a frame
+   * what the document around it reserved.
+   *
+   * Worked out as a page asks, from where the document around each frame
+   * sent it, where Fetch reserves as each frame is navigated: a page that
+   * defers no fetch has nothing worked out. The frames are taken in the
+   * order they were made.
+   */
+  private _deferredShare(control: Document): {
+    quota: number;
+    frames: Map<Element, number>;
+  } {
+    const frame = this._s.frameOf.get(control);
+    const allowed = this._featureAllowed('deferred-fetch', control);
+    const minimal = this._featureAllowed('deferred-fetch-minimal', control);
+    let quota = 0;
+    if (!frame) {
+      quota = !allowed
+        ? 0
+        : minimal
+          ? DEFERRED_TOTAL - DEFERRED_KEPT
+          : DEFERRED_TOTAL;
+    } else {
+      const parent = this._frameParent(control);
+      const reserved = parent
+        ? (this._deferredShare(this._deferredControl(parent)).frames.get(
+            frame,
+          ) ?? 0)
+        : 0;
+      if (
+        (allowed && reserved === DEFERRED_NORMAL) ||
+        (minimal && reserved === DEFERRED_MINIMAL)
+      ) {
+        quota = reserved;
+      }
+    }
+    const frames = new Map<Element, number>();
+    let left = DEFERRED_KEPT / DEFERRED_MINIMAL;
+    for (const child of this._s.frameList) {
+      const doc = this._s.frames.get(child);
+      const parent = doc && this._frameParent(doc);
+      if (!parent || this._deferredControl(parent) !== control) continue;
+      const realm = this._realmOf(parent);
+      if (!realm) continue;
+      const container =
+        this._s.containers.get(doc) ?? realm._containerAttributes(child);
+      const sent = container.declared;
+      // one of its own origin shares what its parent has
+      if (sent !== 'null' && sent === this._docOrigin(parent)) continue;
+      const policy = containerPolicy(container, realm._docOrigin(parent));
+      const hands = (feature: string): boolean =>
+        // `'src'` is the very document asked about: where the frame was sent
+        realm._containerValue(parent, feature, sent, policy, true);
+      if (quota >= DEFERRED_NORMAL && hands('deferred-fetch')) {
+        frames.set(child, DEFERRED_NORMAL);
+        quota -= DEFERRED_NORMAL;
+      } else if (!frame && left > 0 && hands('deferred-fetch-minimal')) {
+        frames.set(child, DEFERRED_MINIMAL);
+        left -= 1;
+      }
+    }
+    return { quota, frames };
+  }
+
+  /** What a document may still defer to an origin, in bytes (Fetch 4.12.1,
+   *  "available deferred-fetch quota"). */
+  private _deferredQuota(doc: Document, origin: string): number {
+    const control = this._deferredControl(doc);
+    let { quota } = this._deferredShare(control);
+    let toOrigin = DEFERRED_NORMAL;
+    for (const held of this._s.deferredFetches.values()) {
+      if (this._deferredControl(held.doc) !== control) continue;
+      quota -= held.size;
+      if (held.origin === origin) toOrigin -= held.size;
+    }
+    return Math.max(0, Math.min(quota, toOrigin));
   }
 
   /** What a document hands the frame its container policy is of, for an
@@ -32923,6 +33305,9 @@ export class DomHost {
       } else if (/^https?:/i.test(url)) {
         sandboxed = url;
       }
+    } else if (iframe && boxed && frame.attribs.srcdoc !== undefined) {
+      // its `srcdoc`'s, which no document but that one is at
+      sandboxed = 'about:srcdoc';
     }
     return {
       iframe,
@@ -33536,22 +33921,19 @@ export class DomHost {
         headers.push(['ping-from', document]);
       }
       headers.push(['ping-to', target]);
-      this._fetchFor(
-        {
-          url,
-          method: 'POST',
-          headers,
-          body: 'PING',
-          mode: 'no-cors',
-          credentials: 'include',
-          redirect: 'follow',
-          uaHeaders: headers.map(([k]) => k),
-          referrerSource: 'no-referrer',
-          destination: '',
-          initiator: 'ping',
-        },
-        new AbortController().signal,
-      ).then(release, () => {});
+      this._timedFetch({
+        url,
+        method: 'POST',
+        headers,
+        body: 'PING',
+        mode: 'no-cors',
+        credentials: 'include',
+        redirect: 'follow',
+        uaHeaders: headers.map(([k]) => k),
+        referrerSource: 'no-referrer',
+        destination: '',
+        initiator: 'ping',
+      }).then(release, () => {});
     }
   }
 
@@ -33604,7 +33986,10 @@ export class DomHost {
     };
     let request: PageRequest;
     try {
-      request = this._pageRequest(json);
+      request = {
+        ...this._pageRequest(json),
+        initiatorUrl: this.initiatorUrl(),
+      };
     } catch {
       return;
     }
@@ -33691,6 +34076,7 @@ export class DomHost {
       ...(raw.stream === true ? { stream: true } : {}),
       ...(agent ? { uaHeaders: agent } : {}),
       ...(raw.streamedBody === true ? { streamedBody: true } : {}),
+      ...(raw.noWorker === true ? { noWorker: true } : {}),
       ...(typeof (raw as { base64?: unknown }).base64 === 'string'
         ? {
             bytes: new Uint8Array(
@@ -33754,12 +34140,42 @@ export class DomHost {
     try {
       const record = resourceEntry(clock, {
         ...context,
+        initiatorUrl: context.initiatorUrl ?? this._documentUrl(doc),
         origin: this._originOfDocument(doc),
       });
       if (record) this._entryMade(record, 0, doc);
     } catch (error) {
       this._seams.log('warn', `A resource timing entry was not made: ${error}`);
     }
+  }
+
+  /** The script whose top level set the page's timer now running, by its
+   *  URL. */
+  private _timerBy: string | null = null;
+
+  /** The script that called for what runs now, where that is known with no
+   *  look at the stack: a classic script at its top level, or what set the
+   *  timer whose task this is. */
+  private _callerKnown(): string | null {
+    return this.entries?.running
+      ? (this.entries.scriptUrl ?? this._timerBy)
+      : null;
+  }
+
+  /** The script that asks for a resource now, by its URL (Resource Timing,
+   *  `initiatorUrl`), or null where none runs and it is the document's own:
+   *  the one the task under way began in, and not a library it called, and
+   *  for a timer the one that set it, whose callback may be another's. */
+  initiatorUrl(): string | null {
+    if (!this.entries?.running) return null;
+    return this._callerKnown() ?? callingScript();
+  }
+
+  /** The script running notes itself as what an element's resource is asked
+   *  for by (`ELEMENT_INITIATORS`). */
+  private _noteInitiator(els: readonly Element[]): void {
+    const url = els.length ? this.initiatorUrl() : null;
+    if (url) for (const el of els) ELEMENT_INITIATORS.set(el, url);
   }
 
   /** Where the realm's `performance.now()` counts from on this thread's
@@ -33886,7 +34302,10 @@ export class DomHost {
       if (context) this._markTiming(clock, context);
     };
     try {
-      request = this._pageRequest(json);
+      request = {
+        ...this._pageRequest(json),
+        initiatorUrl: this.initiatorUrl(),
+      };
       const {
         bytes,
         chunks: _chunks,
@@ -34179,6 +34598,7 @@ export class DomHost {
       // a resource timing entry of the element's, told once the body is
       // in, or as the fetch ends short of it (Resource Timing 2, 4.2.1)
       const clock: ResourceClock = { start: performance.now(), hops: [] };
+      const initiatorUrl = this.initiatorUrl();
       let timed = false;
       const timeIt = (failed = false): void => {
         if (timed) return;
@@ -34187,6 +34607,7 @@ export class DomHost {
         if (failed) clock.failed = true;
         this._markTiming(clock, {
           name: first,
+          initiatorUrl,
           initiatorType: tagOf(el),
           mode: cors ? 'cors' : 'no-cors',
         });
@@ -34495,7 +34916,11 @@ export class DomHost {
     }
     // a controlled client's request goes to its worker before CORS asks
     // anything of it (Fetch 4.3, "HTTP fetch")
-    if (this.serviceClient?.controlled && /^https?:/i.test(request.url)) {
+    if (
+      this.serviceClient?.controlled &&
+      !request.noWorker &&
+      /^https?:/i.test(request.url)
+    ) {
       if (clock) clock.worker = performance.now();
       // held to the document's policies before a worker hears of it, as at
       // each hop after (Fetch 4.1, "main fetch", step 7)

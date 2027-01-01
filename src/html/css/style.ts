@@ -2017,6 +2017,9 @@ export interface ComputedStyle {
     | 'grid-rows'
     | 'grid-columns'
     | 'grid-order'
+    | 'grid-lanes-track'
+    | 'grid-lanes-flow'
+    | 'grid-lanes-order'
     | 'source-order';
   /** Where an item of a container a `reading-flow` reorders comes in it,
    *  before its others: lower first, and in their order among equals. */
@@ -5572,11 +5575,6 @@ export function applyDeclaration(
       }
       return;
     }
-    case 'reading-order': {
-      const n = parseNumber(value);
-      if (n !== null && Number.isInteger(n)) style.readingOrder = n;
-      return;
-    }
     case 'interpolate-size': {
       const v = value.trim().toLowerCase();
       if (v === 'numeric-only' || v === 'allow-keywords') {
@@ -7156,6 +7154,7 @@ export function applyDeclaration(
       if (basis) setFlexBasis(style, basis);
       return;
     }
+    case 'reading-order':
     case 'order': {
       // an integer (CSS Flexbox 5.4), which a calculation is rounded to and
       // kept to the 32 bits Blink holds one in: Tailwind's `order-first` is
@@ -7167,7 +7166,7 @@ export function applyDeclaration(
           ? parseMathNumberWith(v.toLowerCase(), lengthIn(ctx), LARGEST_INTEGER)
           : null;
       if (n === null) return;
-      style.order = Math.min(
+      style[name === 'order' ? 'order' : 'readingOrder'] = Math.min(
         LARGEST_INTEGER,
         Math.max(-LARGEST_INTEGER - 1, Math.round(n)),
       );
@@ -10631,6 +10630,9 @@ const READING_FLOWS = new Set([
   'grid-rows',
   'grid-columns',
   'grid-order',
+  'grid-lanes-track',
+  'grid-lanes-flow',
+  'grid-lanes-order',
   'source-order',
 ]);
 
