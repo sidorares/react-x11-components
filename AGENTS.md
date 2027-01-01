@@ -3413,7 +3413,8 @@ out of the flow keeps the collapse state the line had before them.
 (`_sizeInitialLetter`, `initialIn`, CSS Inline 3, 7). The style a letter is
 laid out in has the font size its lines come to, a `normal` line height and a
 `float`; `standInitial` then sets its margins so that a float at the first
-line's top has its baseline on the line it sinks to, and what is over the
+line's top has its baseline on the line it sinks to, or its middle in the
+middle of its lines where theirs is the central one, and what is over the
 first line is the block's `lead`, which its lines start below. Two things are
 load-bearing. **A page reads the style as written** (`firstLetterStyle`'s
 `asRead`), so anything new that answers a page from a letter's style passes
