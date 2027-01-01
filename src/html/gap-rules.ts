@@ -3,7 +3,7 @@
 // another gap, or the container's edge — and which gap it is, which a list
 // of rules gives a value by. Drawing them is `paint.ts`'s.
 import type { GapRule } from './css/style.js';
-import { Box, COLUMN_BOXES, GRID_TRACKS } from './layout/boxes.js';
+import { Box, COLUMN_BOXES, FLEX_LINES, GRID_TRACKS } from './layout/boxes.js';
 import type { ColumnRow } from './layout/boxes.js';
 import { ROWS_MIRRORED } from './layout/writing.js';
 import { lanesAreRows } from './layout/css-grid.js';
@@ -38,6 +38,10 @@ export interface RuleSegment {
    *  rule: a break that falls anywhere in it takes the rule away (CSS Gap
    *  Decorations 1, 3.6), not only one that falls in the rule's width. */
   span?: readonly [number, number];
+  /** For a rule between two items on a flex box's line, how far down the
+   *  one after it on the page reaches: a column the line goes on in has the
+   *  rule where that item is in it. */
+  beside?: readonly [number, number];
 }
 
 /** Whether a gap's rule draws anything: a style that is drawn, and a
@@ -54,7 +58,7 @@ export function drawsGapRules(box: Box): boolean {
   return ruled(box.style.columnRule) || ruled(box.style.rowRule);
 }
 
-const CAP: RuleEnd = { junction: false, size: 0, cross: -1, crossOf: 0 };
+export const CAP: RuleEnd = { junction: false, size: 0, cross: -1, crossOf: 0 };
 
 /** A piece's end at a gap crossing it, or a cap where there is none. */
 function junction(
@@ -728,33 +732,37 @@ function gridOfRows(
   return { lanes, tracks, areas };
 }
 
-/**
- * The pieces of a flex container's rules (3.1): its lines found from where
- * its items are — a new one where an item starts past every item of the one
- * before across the main axis — a rule between each two items on a line, as
- * tall as the line, and one between each two lines, as long as the
- * container's content box. In a row the rules between items are its column
- * rules and those between lines its row rules; in a column, the other way
- * round. A container of one line has that line as tall as its content box.
- * The gaps are counted from the main start of each line and the cross start
- * of the lines, on through every line (4.6), and an end of a rule between
- * items that meets a gap between lines is a junction there, as is a piece
- * of a rule between lines that `intersection` breaks at a gap between items.
- */
 /** Where a flex container's content box is, and each item, where they are
  *  not where the boxes say: a container columns broke, whose items stand
  *  in the columns, worked out back to where they are in the container. */
 export interface FlexFrame {
   contentX: number;
   contentY: number;
+  contentWidth: number;
+  contentHeight: number;
   place: (item: Box) => [number, number, number, number];
 }
 
+/**
+ * The pieces of a flex container's rules (3.1): a rule between each two
+ * items on a line, as tall as the line, and one between each two lines, as
+ * long as the container's content box. In a row the rules between items are
+ * its column rules and those between lines its row rules; in a column, the
+ * other way round. The lines are the layout's (`FLEX_LINES`), each where
+ * its items put it; the one line of a container that does not wrap is as
+ * large across as its content box. The gaps are counted from the main start
+ * of each line and the cross start of the lines, on through every line
+ * (4.6), and an end of a rule between items that meets a gap between lines
+ * is a junction there, as is a piece of a rule between lines that
+ * `intersection` breaks at a gap between items.
+ */
 function flexRuleSegments(
   box: Box,
   frame: FlexFrame = {
     contentX: box.contentX,
     contentY: box.contentY,
+    contentWidth: box.contentWidth,
+    contentHeight: box.contentHeight,
     place: (b) => [b.x, b.y, b.width, b.height],
   },
 ): {
@@ -763,74 +771,71 @@ function flexRuleSegments(
 } {
   const style = box.style;
   const row = !style.flexDirection.startsWith('column');
-  const mainReversed =
-    style.flexDirection.endsWith('-reverse') !==
-    (row && style.direction === 'rtl');
-  const crossReversed = style.flexWrap === 'wrap-reverse';
-  const items = box.children.filter(
-    (child) => !child.outOfFlow && child.kind !== 'text',
-  );
-  type Span = {
+  const noted = FLEX_LINES.get(box);
+  if (!noted) return { columns: [], rows: [] };
+  type Item = {
     start: number;
     end: number;
-    crossStart: number;
-    crossEnd: number;
+    at: number;
+    across: readonly [number, number];
   };
-  const spanOf = (b: Box): Span => {
-    const [x, y, width, height] = frame.place(b);
-    return row
-      ? {
-          start: x - b.marginLeft,
-          end: x + width + b.marginRight,
-          crossStart: y - b.marginTop,
-          crossEnd: y + height + b.marginBottom,
-        }
-      : {
-          start: y - b.marginTop,
-          end: y + height + b.marginBottom,
-          crossStart: x - b.marginLeft,
-          crossEnd: x + width + b.marginRight,
-        };
-  };
-  const spans = items.map(spanOf).sort((a, b) => a.crossStart - b.crossStart);
-  const lines: { items: Span[]; crossStart: number; crossEnd: number }[] = [];
-  for (const span of spans) {
-    const line = lines[lines.length - 1];
-    if (line && span.crossStart < line.crossEnd - 0.01) {
-      line.items.push(span);
-      line.crossStart = Math.min(line.crossStart, span.crossStart);
-      line.crossEnd = Math.max(line.crossEnd, span.crossEnd);
-    } else {
-      lines.push({
-        items: [span],
-        crossStart: span.crossStart,
-        crossEnd: span.crossEnd,
-      });
-    }
-  }
+  // the lines in the order they are counted, each with its items' extents
+  // along it in theirs
+  const lines = noted.map((line) => {
+    let crossStart = Infinity;
+    let past = -Infinity;
+    const items = line.items.map((b, i): Item => {
+      const [x, y, width, height] = frame.place(b);
+      const across = row ? y - b.marginTop : x - b.marginLeft;
+      crossStart = Math.min(crossStart, across - line.leads[i]);
+      past = Math.max(
+        past,
+        row ? y + height + b.marginBottom : x + width + b.marginRight,
+      );
+      return row
+        ? {
+            start: x - b.marginLeft,
+            end: x + width + b.marginRight,
+            at: x,
+            across: [y, y + height],
+          }
+        : {
+            start: y - b.marginTop,
+            end: y + height + b.marginBottom,
+            at: y,
+            across: [x, x + width],
+          };
+    });
+    return {
+      items,
+      crossStart,
+      crossEnd: Math.max(crossStart + line.size, past),
+    };
+  });
   const mainStart = row ? frame.contentX : frame.contentY;
-  const mainEnd = mainStart + (row ? box.contentWidth : box.contentHeight);
-  if (lines.length === 1) {
+  const mainEnd = mainStart + (row ? frame.contentWidth : frame.contentHeight);
+  if (style.flexWrap === 'nowrap') {
     lines[0].crossStart = row ? frame.contentY : frame.contentX;
     lines[0].crossEnd =
-      lines[0].crossStart + (row ? box.contentHeight : box.contentWidth);
+      lines[0].crossStart + (row ? frame.contentHeight : frame.contentWidth);
   }
-  // lines in the order they are counted, and each line's gaps
-  const ordered = crossReversed ? lines.slice().reverse() : lines;
-  const betweenOf = ordered.map((line) => {
-    const sorted = line.items.slice().sort((a, b) => a.start - b.start);
+  // whether the lines, and a line's items, are laid out from the far side
+  const crossReversed =
+    lines.length > 1 && lines[1].crossStart < lines[0].crossStart;
+  const betweenOf = lines.map(({ items }) => {
     const gaps: [number, number][] = [];
-    for (let k = 0; k + 1 < sorted.length; k += 1) {
-      gaps.push([sorted[k].end, sorted[k + 1].start]);
+    for (let k = 0; k + 1 < items.length; k += 1) {
+      const [a, b] = [items[k], items[k + 1]];
+      gaps.push(b.at < a.at ? [b.end, a.start] : [a.end, b.start]);
     }
-    return mainReversed ? gaps.reverse() : gaps;
+    return gaps;
   });
   const total = betweenOf.reduce((n, g) => n + g.length, 0);
   const lineGaps = lines.length - 1;
   // the gap between line `i` and the next, in counted order
   const lineGap = (i: number): [number, number] => {
-    const a = ordered[i];
-    const b = ordered[i + 1];
+    const a = lines[i];
+    const b = lines[i + 1];
     return crossReversed
       ? [b.crossEnd, a.crossStart]
       : [a.crossEnd, b.crossStart];
@@ -839,13 +844,13 @@ function flexRuleSegments(
   const across: RuleSegment[] = [];
   let index = 0;
   const firstOfLine: number[] = [];
-  ordered.forEach((line, i) => {
+  lines.forEach((line, i) => {
     firstOfLine.push(index);
     // the line's cross start and end, and the gaps between lines there
     const low = crossReversed ? i + 1 : i - 1;
     const high = crossReversed ? i - 1 : i + 1;
     const near = (other: number, before: boolean): RuleEnd => {
-      if (other < 0 || other >= ordered.length) return CAP;
+      if (other < 0 || other >= lines.length) return CAP;
       const g = before
         ? crossReversed
           ? i
@@ -856,8 +861,12 @@ function flexRuleSegments(
       const [a, b] = lineGap(g);
       return junction(true, b - a, g, lineGaps);
     };
-    for (const [a, b] of betweenOf[i]) {
+    for (const [k, [a, b]] of betweenOf[i].entries()) {
+      const [one, two] = [line.items[k], line.items[k + 1]];
+      const after = two.at < one.at ? one : two;
       between.push({
+        beside: row ? after.across : [after.start, after.end],
+        ...(!row && { span: [a, b] as const }),
         at: (a + b) / 2,
         from: line.crossStart,
         to: line.crossEnd,

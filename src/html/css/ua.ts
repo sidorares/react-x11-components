@@ -279,7 +279,7 @@ q::after { content: close-quote; }
    pointer moves, and a rule that changes nothing (the link is already
    underlined) would make every plain document pay that. An 'a' with no
    'href' is an anchor, not a link, and is drawn as the text around it. */
-a[href] { color: ${inScheme(look.linkColor, 'link')}; text-decoration: underline; cursor: pointer; }
+a[href], ::scroll-marker { color: ${inScheme(look.linkColor, 'link')}; text-decoration: underline; cursor: pointer; }
 
 /* HTML's rendering of a rule (15.3.11): a grey box an inset border's
    height, of no content, beside the floats around it as anything that hides

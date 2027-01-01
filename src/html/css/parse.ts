@@ -2304,6 +2304,12 @@ function isSelector(s: string, supports = false): boolean {
                 /^:(?:is|where|not)\(\s*:(?:hover|active|focus|focus-visible|focus-within)\s*\)/i.test(
                   s.slice(i),
                 )) ||
+              // and a scroll control's, in the same
+              (shadowed === null &&
+                /^scroll-(?:button|marker|marker-group)$/.test(endedBy ?? '') &&
+                /^:(?:is|where|not)\(\s*:(?:hover|active|focus|focus-visible|focus-within|enabled|disabled|target-current|target-before|target-after)\s*\)/i.test(
+                  s.slice(i),
+                )) ||
               // a scroll button's state (CSS Overflow 5, 4.1)
               (endedBy === 'scroll-button' &&
                 /^(?:enabled|disabled)$/i.test(readIdent(s, i + 1).value)) ||

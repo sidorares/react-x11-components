@@ -3063,9 +3063,9 @@ process.exit(0);
 /**
  * The links a page in a browser finds visited: its own address, which the
  * browser has in its history from the moment it shows the page, and
- * nothing else. WPT's `:visited` tests link to `""` for that reason.
+ * nothing else, `#` after it another address. WPT's `:visited` tests link
+ * to `""` for that reason.
  */
 function ownPageVisited(page: string): (url: string) => boolean {
-  const own = page.split('#')[0];
-  return (url) => url.split('#')[0] === own;
+  return (url) => url === page;
 }

@@ -345,7 +345,7 @@ export interface GridAreas {
 /** One of a `box-shadow`'s shadows, in device pixels. */
 /** `scroll-snap-type`'s axes and strictness, `mandatory` or not. */
 export interface ScrollSnapType {
-  axis: 'x' | 'y' | 'block' | 'inline' | 'both';
+  axis: 'x' | 'y' | 'block' | 'inline' | 'both' | 'pair';
   mandatory: boolean;
 }
 
@@ -993,6 +993,9 @@ export interface GapRule {
   widths?: RuleList<number>;
   styles?: RuleList<BorderStyle>;
   colors?: RuleList<string>;
+  /** What each colour that is no legacy sRGB colour was written as, by the
+   *  colour it is drawn in, for a page to read (`COLOR_SOURCES`). */
+  colorTexts?: Readonly<Record<string, string>>;
   break: 'none' | 'normal' | 'intersection';
   inset: readonly [RuleInset, RuleInset, RuleInset, RuleInset];
   visibility: 'normal' | 'all' | 'around' | 'between';
@@ -8228,6 +8231,13 @@ export function settleOverflow(style: ComputedStyle): void {
  *  computes to `hidden` beside one that scrolls (`settleOverflow`). */
 const CLIPPED_AXIS = new WeakMap<ComputedStyle, 'x' | 'y'>();
 
+/** Note the axis a style clips on for its copy turned a quarter, whose
+ *  axes are the other way round. */
+export function turnClippedAxis(from: ComputedStyle, to: ComputedStyle): void {
+  const axis = CLIPPED_AXIS.get(from);
+  if (axis) CLIPPED_AXIS.set(to, axis === 'x' ? 'y' : 'x');
+}
+
 /**
  * Whether a scroll container scrolls along an axis for an anonymous scroll
  * or view timeline looking for its source (CSS Scroll-driven Animations 1,
@@ -12849,6 +12859,7 @@ function noRule(medium: number): GapRule {
     widths: undefined,
     styles: undefined,
     colors: undefined,
+    colorTexts: undefined,
     break: 'normal',
     inset: NO_INSET,
     visibility: 'normal',
@@ -12889,8 +12900,13 @@ function applyGapRule(
     const lower = p.trim().toLowerCase();
     return BORDER_STYLES.has(lower) ? (lower as BorderStyle) : null;
   };
-  const colorOf = (p: string) =>
-    /^repeat\(/i.test(p.trim()) ? null : parseColor(p);
+  let texts: Record<string, string> | undefined;
+  const colorOf = (p: string) => {
+    const color = /^repeat\(/i.test(p.trim()) ? null : parseColor(p);
+    const text = color && keptColorText(p.trim(), color);
+    if (text) (texts ??= {})[color] = text;
+    return color;
+  };
   switch (part) {
     case '': {
       const list = ruleList(value, (entry) => {
@@ -12911,7 +12927,7 @@ function applyGapRule(
             seen.add('w');
             continue;
           }
-          const c = parseColor(p);
+          const c = colorOf(p);
           if (c === null || seen.has('c')) return null;
           color = c;
           seen.add('c');
@@ -12935,6 +12951,7 @@ function applyGapRule(
           'colors',
           mapList(list, (r) => r.color),
         ),
+        colorTexts: texts,
       };
       break;
     }
@@ -12950,7 +12967,9 @@ function applyGapRule(
     }
     case 'color': {
       const list = ruleList(value, colorOf);
-      if (list) change = listed('color', 'colors', list);
+      if (list) {
+        change = { ...listed('color', 'colors', list), colorTexts: texts };
+      }
       break;
     }
     case 'break':
@@ -16266,7 +16285,8 @@ function parseSnapType(value: string): ScrollSnapType | null | undefined {
     axis !== 'y' &&
     axis !== 'block' &&
     axis !== 'inline' &&
-    axis !== 'both'
+    axis !== 'both' &&
+    axis !== 'pair'
   ) {
     return undefined;
   }

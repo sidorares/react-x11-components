@@ -211,6 +211,13 @@ interface Parallel {
   /** In a row of a flex box, the bottom margin of each lane's item: the row
    *  is as tall as what a break grew the item to and that. */
   margins?: number[];
+  /** Where each gap between the rows of a grid starts and ends down the
+   *  strip: one a break falls in is dropped there, and the rows after it
+   *  start the next column, whatever item goes on beside them. */
+  gaps?: [number, number][];
+  /** Whether a subgrid is among its items: an item of the rows around it as
+   *  tall as they are, which a gap dropped inside it makes no shorter. */
+  subgrid?: boolean;
 }
 
 /** Where `fill` set a unit of a lane: the columns it starts and ends in,
@@ -222,6 +229,10 @@ interface LanePlace {
   tops: Map<number, number>;
   set: Parallel;
   end: number;
+  /** How far down the column they end in the row does, and the rows of a
+   *  subgrid in it do (`Parallel.subgrid`). */
+  reach?: number;
+  within?: number;
 }
 
 interface Group {
@@ -1273,12 +1284,11 @@ function flexRoom(into: Gathered, from: number, box: Box): Unit | null {
  *  where the gutters between them are truncated as margins are. */
 function gridRooms(box: Box, from: number, into: Gathered): Unit[] {
   const tracks = GRID_TRACKS.get(box);
-  if (!tracks || tracks.lanes.stack || rowSubgrid(box)) return [];
+  if (!tracks || tracks.lanes.stack) return [];
   const covers = into.units
     .slice(from)
     .filter((u) => u.bottom > u.top + EPS)
     .map((u): [number, number] => [u.top, u.bottom]);
-  if (!covers.length) return [];
   // an item is all of its box: a margin between what it holds is none of
   // the grid's room, and a break drops it (WPT's css-break/
   // soft-break-before-margin-001)
@@ -1304,6 +1314,19 @@ function gridRooms(box: Box, from: number, into: Gathered): Unit[] {
     if (end > at + EPS) rooms.push(space(at, end, box, into));
   }
   return rooms;
+}
+
+/** The gaps between a grid's rows, down the strip (`Parallel.gaps`). */
+function rowGaps(box: Box): [number, number][] | undefined {
+  const tracks = GRID_TRACKS.get(box);
+  if (!tracks || tracks.lanes.stack) return undefined;
+  const { rows } = tracks.lanes;
+  return rows
+    .slice(1)
+    .map(([start], i): [number, number] => [
+      box.contentY + rows[i][1],
+      box.contentY + start,
+    ]);
 }
 
 /** Where each item of a grid starts and ends its area down the strip, the
@@ -1504,6 +1527,8 @@ function laneSets(
         forces: breaks,
         margins,
         foot,
+        gaps: parent ? rowGaps(parent) : undefined,
+        subgrid: row.some((item) => rowSubgrid(item.box)),
       });
     }
     row = [];
@@ -2368,7 +2393,14 @@ function fill(
           ) {
             on(set.top);
           }
-          while (unit.top >= top + tall(column) - EPS) on(top + tall(column));
+          while (unit.top >= top + tall(column) - EPS) {
+            const foot = top + tall(column);
+            const gap = set.gaps?.find(
+              ([from, to]) =>
+                from <= foot + EPS && to > foot && to <= unit.top + EPS,
+            );
+            on(gap ? gap[1] : foot);
+          }
           const first = column;
           while (unit.bottom - top > tall(column) + EPS) {
             on(top + tall(column));
@@ -2507,12 +2539,6 @@ function fill(
         ),
       );
     }
-    for (const own of placed) {
-      for (const [unit, place] of own) {
-        place.end = end;
-        lanes.set(unit, place);
-      }
-    }
     // the columns the row makes: where down the strip each starts is where
     // its lanes' parts start, but for the last, which what follows the row
     // goes on in, under the lane that reaches furthest down it
@@ -2522,6 +2548,16 @@ function fill(
     // css-break/flexbox/single-line-row-flex-fragmentation-043)
     let used = columnTop;
     for (let c = k; c < end; c += 1) used += tall(c);
+    const within = reach;
+    if (set.subgrid) reach = Math.max(reach, set.bottom - used);
+    for (const own of placed) {
+      for (const [unit, place] of own) {
+        place.end = end;
+        place.reach = reach;
+        place.within = within;
+        lanes.set(unit, place);
+      }
+    }
     const held = set.foot !== undefined && set.foot > used + EPS;
     for (let c = k + 1; c <= end; c += 1) {
       let from = Infinity;
@@ -6059,6 +6095,24 @@ function outerColumnsFrom(box: Box, from: Box): void {
   }
 }
 
+/** Whether a box is a grid's subgrid in its rows, or an item of one. */
+function inSubgrid(box: Box): boolean {
+  return rowSubgrid(box) || (!!box.parent && rowSubgrid(box.parent));
+}
+
+/** Make an item that starts its column with its row as tall as the row came
+ *  to there, where a gap dropped before the row left an item beside it that
+ *  spans the gap longer than it (`Parallel.gaps`). */
+function growToRow(box: Box, lane: LanePlace, top: number): void {
+  const from = box.y - Math.max(0, box.marginTop);
+  if (!lane.set.gaps?.some(([, to]) => Math.abs(to - from) <= EPS)) return;
+  const reach = inSubgrid(box) ? lane.within : lane.reach;
+  const by = (reach ?? 0) - (box.y + box.height + box.marginBottom - top);
+  if (!(by > EPS)) return;
+  box.height += by;
+  box.layoutSerial = -Math.abs(box.layoutSerial);
+}
+
 /**
  * Move what a box holds to its columns: the container's content, with no
  * `span`, or that of a box a break falls inside, which is then its pieces.
@@ -6168,6 +6222,9 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
       const foot = to.room(first);
       const end = box.y + box.height;
       const top = box.y;
+      if (stretched && laned.set.gaps && first === laned.end) {
+        growToRow(box, laned, to.tops[first]);
+      }
       shift(box, first, to);
       if (
         tail &&
@@ -6309,7 +6366,12 @@ function place(box: Box, span: [Unit, Unit] | null, to: Placing): void {
     // terms, which an earlier column's are not
     const toRowEnd = stretched && laned !== undefined && last === laned.end;
     if (toRowEnd) {
-      end = laned.set.bottom - (to.base ?? to).tops[last] + to.tops[last];
+      // — and a subgrid where its own last row does, which a gap a break
+      // dropped between its rows brings up, and not the rows around it
+      end =
+        laned.set.subgrid && laned.within !== undefined && inSubgrid(box)
+          ? laned.within + to.tops[last]
+          : laned.set.bottom - (to.base ?? to).tops[last] + to.tops[last];
     }
     const clone = box.style.boxDecorationBreak === 'clone';
     /** The edges of the boxes a break clones that are this one or inside
