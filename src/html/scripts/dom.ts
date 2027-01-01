@@ -21429,11 +21429,9 @@ export function installDom(
     /** What had the focus as the first popover of a stack was shown,
      *  given back as it is hidden. */
     previous: Any;
-    /** The state its pending `toggle` started from, while one is. */
-    toggleFrom: string | null;
-    /** What the last change before that `toggle` was made by: the
-     *  invoker that showed or hid it, or null. */
-    toggleSource: Any;
+    /** Its pending `toggle`: the state it started from, the last it came
+     *  to, and the invoker that made that change, or null. */
+    toggle: { from: string; to: string; source: Any } | null;
     /** Its place on its window's close watchers, while it is showing as
      *  an auto or hint popover (HTML's popover close watcher). */
     watcher: CloseWatcherRecord | null;
@@ -21447,8 +21445,7 @@ export function installDom(
         mode: null,
         trigger: null,
         previous: null,
-        toggleFrom: null,
-        toggleSource: null,
+        toggle: null,
         watcher: null,
       };
       popoverStates.set(el, state);
@@ -21462,10 +21459,14 @@ export function installDom(
   /** The auto popover the showing hints hang off, where they do (HTML's
    *  hint stack parent). */
   let hintStackParent: Any = null;
-  /** A popover being shown, and how many are being hidden: no popover is
-   *  shown meanwhile. */
-  let showingPopover = false;
-  let hidingPopovers = 0;
+  /** How many of a document's popovers are being shown or hidden: no
+   *  popover of it is shown meanwhile. */
+  const popoversBusy = new Map<Any, number>();
+  const popoverBusy = (doc: Any, by: number): void => {
+    const n = (popoversBusy.get(doc) ?? 0) + by;
+    if (n) popoversBusy.set(doc, n);
+    else popoversBusy.delete(doc);
+  };
   /** `popover`'s state: `auto` for an empty or `auto` value, `hint`, and
    *  `manual` for any other; null for none. */
   const popoverType = (el: Any): string | null => {
@@ -21677,20 +21678,22 @@ export function installDom(
    *  last (HTML's "queue a popover toggle event task"). */
   const queuePopoverToggle = (el: Any, from: string, source: Any): void => {
     const state = popoverState(el);
-    state.toggleSource = source;
-    if (state.toggleFrom !== null) return;
-    state.toggleFrom = from;
+    const to = from === 'open' ? 'closed' : 'open';
+    if (state.toggle) {
+      state.toggle.to = to;
+      state.toggle.source = source;
+      return;
+    }
+    const task = { from, to, source };
+    // one that is no popover any more starts over if it comes to be one
+    if (popoverType(el) !== null) state.toggle = task;
     setTimer(
       () => {
-        const old = state.toggleFrom ?? from;
-        const by = state.toggleSource;
-        state.toggleFrom = null;
-        state.toggleSource = null;
-        const now = popoverShowing(el) ? 'open' : 'closed';
+        if (state.toggle === task) state.toggle = null;
         const ev = new ToggleEvent('toggle', {
-          oldState: old,
-          newState: now,
-          source: by,
+          oldState: task.from,
+          newState: task.to,
+          source: task.source,
         });
         ev.isTrusted = true;
         dispatch(el, ev);
@@ -21704,7 +21707,7 @@ export function installDom(
    *  auto popover in a hint made a hint, the popover put in the top layer
    *  and on its stack, and the focus given to what in it is `autofocus`. */
   const showPopoverOf = (el: Any, raise: boolean, source: Any): void => {
-    if (showingPopover || hidingPopovers) {
+    if (popoversBusy.has(el.ownerDocument)) {
       if (raise) {
         throw new DOMException(
           'A popover cannot be shown while another is being shown or hidden.',
@@ -21715,7 +21718,7 @@ export function installDom(
     }
     if (!popoverValid(el, false, raise)) return;
     const doc = el.ownerDocument;
-    showingPopover = true;
+    popoverBusy(doc, 1);
     try {
       if (!beforeToggle(el, 'closed', 'open', source)) return;
       if (!popoverValid(el, false, raise, doc)) return;
@@ -21800,7 +21803,7 @@ export function installDom(
       state.previous = restore ? focused : null;
       queuePopoverToggle(el, 'closed', source);
     } finally {
-      showingPopover = false;
+      popoverBusy(doc, -1);
     }
   };
   /** The popovers being hidden for a change of their type: one whose
@@ -21834,7 +21837,8 @@ export function installDom(
     const nested = state.hiding;
     state.hiding = true;
     if (nested) fireEvents = false;
-    hidingPopovers += 1;
+    const doc = el.ownerDocument;
+    popoverBusy(doc, 1);
     try {
       const inAuto = prune(autoPopovers).includes(el);
       const inHint = prune(hintPopovers).includes(el);
@@ -21844,15 +21848,15 @@ export function installDom(
           hideStackUntil(null, 'hint', focusPrevious, fireEvents);
         }
         if (inAuto) hideStackUntil(el, 'auto', focusPrevious, fireEvents);
-        if (!popoverValid(el, true, raise)) return;
+        if (!popoverValid(el, true, raise, doc)) return;
       }
       if (fireEvents) {
         beforeToggle(el, 'open', 'closed', source);
-        if (!popoverValid(el, true, raise)) return;
+        if (!popoverValid(el, true, raise, doc)) return;
       }
       if (interests.size) {
         loseInterestIn(el, fireEvents);
-        if (!popoverValid(el, true, raise)) return;
+        if (!popoverValid(el, true, raise, doc)) return;
       }
       call('popoverOpen', el._id, false);
       if (state.watcher) destroyCloseWatcher(state.watcher);
@@ -21884,7 +21888,7 @@ export function installDom(
       }
     } finally {
       if (!nested) state.hiding = false;
-      hidingPopovers -= 1;
+      popoverBusy(doc, -1);
     }
   };
   /** HTML's popover removing steps, for what is above one in its stack:

@@ -62,6 +62,7 @@ import {
   snapshot,
   treeOf,
   view,
+  solidPng,
 } from './harness.js';
 import type { LaidBox } from './harness.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
@@ -2460,6 +2461,91 @@ metric(
       await page.until('out'),
       'false true x 2 1 NotFoundError NotFoundError TypeError true',
     );
+    page.result.unmount();
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a popover attribute taken away as its popover shows tells both toggles, and a popover moved to another document as it hides stays shown there',
+  async () => {
+    // WPT's popover-events and popover-move-documents-during-hide
+    const page = await scriptedPage(
+      `<div id="p" popover><input id="i" autofocus></div><div id="m" popover>m</div><iframe id="f"></iframe><script>
+       var out = [], el = function (id) { return document.getElementById(id); };
+       el('p').addEventListener('toggle', function (e) { out.push(e.oldState + '>' + e.newState); });
+       el('i').addEventListener('focus', function () { el('p').removeAttribute('popover'); }, { once: true });
+       el('p').showPopover();
+       setTimeout(function () {
+         var m = el('m'), other = el('f').contentDocument;
+         m.showPopover();
+         m.addEventListener('beforetoggle', function () { other.body.append(m); m.showPopover(); }, { once: true });
+         try { m.hidePopover(); } catch (e) { out.push(e.name); }
+         out.push(m.ownerDocument === other, m.matches(':popover-open'));
+         console.log('out ' + out.join(' '));
+       }, 0);
+       </script>`,
+    );
+    assert.strictEqual(
+      await page.until('out'),
+      'open>closed closed>open InvalidStateError true true',
+    );
+    page.result.unmount();
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'Tab goes on from where setSequentialFocusStartingPoint() says, and Enter on a box submits its form and ticks nothing',
+  async () => {
+    // WPT's setSequentialFocusStartingPoint and implicit-submission
+    const page = await scriptedPage(
+      `<button id="a">a</button><div id="d">d</div><form id="f"><input id="c" type="checkbox"><button id="s">s</button></form><p id="p" style="position:absolute;top:0;left:150px;margin:0;width:40px;height:20px"></p><script>
+       var el = function (id) { return document.getElementById(id); };
+       el('p').onclick = function () { document.setSequentialFocusStartingPoint(el('d').firstChild); console.log('clicked'); };
+       var refused; try { document.setSequentialFocusStartingPoint(null); } catch (e) { refused = e.name; }
+       el('f').onsubmit = function (e) { e.preventDefault(); console.log('submit ' + (e.submitter && e.submitter.id) + el('c').checked); };
+       el('c').onfocus = function () { console.log('focus c'); };
+       console.log('out ' + refused + (document.activeElement === document.body));
+       </script>`,
+    );
+    assert.strictEqual(await page.until('out'), 'TypeErrortrue');
+    const [node] = screen.all((n) => n.kind === 'htmlview') as DrawnNode[];
+    const at = boxOf(node as unknown as HtmlViewNode, 'p');
+    const from = {
+      dx: at.x + 20 - node.abs.width / 2,
+      dy: at.y + 10 - node.abs.height / 2,
+    };
+    await act(async () => {
+      fireEvent.mouseDown(node, from);
+      fireEvent.mouseUp(node, from);
+    });
+    await page.until('clicked');
+    await userEvent.tab();
+    await page.until('focus');
+    await userEvent.key(XK_RETURN);
+    assert.strictEqual(await page.until('submit'), 'sfalse');
+    page.result.unmount();
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a canvas reset after another origin’s image was drawn on it is read again',
+  async () => {
+    // WPT's security.reset.cross
+    const url = 'https://elsewhere.example/a.png';
+    const page = await scriptedPage(
+      `<img id="i" src="${url}"><canvas id="c" width="4" height="4"></canvas><script>
+       onload = function () {
+         var c = document.getElementById('c'), x = c.getContext('2d'), out = [];
+         var read = function () { try { c.toDataURL(); return 'read'; } catch (e) { return e.name; } };
+         x.drawImage(document.getElementById('i'), 0, 0); out.push(read());
+         x.reset(); out.push(read());
+         console.log('out ' + out.join(' '));
+       };
+       </script>`,
+      5000,
+      { [url]: solidPng(2, 2, [0, 0, 0]) },
+    );
+    assert.strictEqual(await page.until('out'), 'SecurityError read');
     page.result.unmount();
   },
 );
