@@ -10554,7 +10554,7 @@ export class HtmlViewNode extends Node {
     if (box && tree.vertical && frameOfBox(box)) return null;
     // a snap container snaps again to what it was snapped to after a
     // layout (`_resnap`), which is its own way of keeping what it shows
-    if (box ? box.style.scrollSnapType : this._viewportSnap()) return null;
+    if (this._snapsAgain(scroller)) return null;
     const port = this._anchorPort(box);
     const root = box ?? tree.root;
     const { across, rl } = this._blockAxis(tree, box);
@@ -10829,6 +10829,8 @@ export class HtmlViewNode extends Node {
         ? this._scrollerOf(anchor.scroller)
         : null;
       if (anchor.scroller && !scroller) continue;
+      // one that came to snap since is where its snap put it
+      if (this._snapsAgain(anchor.scroller)) continue;
       const box = this._anchorAgain(tree, anchor);
       if (!box) continue;
       // `overflow-anchor: none` put on the anchor, on what it is in or on
@@ -10877,6 +10879,16 @@ export class HtmlViewNode extends Node {
         this._anchorViewportBy(dx, dy);
       }
     }
+  }
+
+  /** Whether a scroller, or the viewport for null, snaps to anything after
+   *  a layout: a snap container with no area it may line up keeps what it
+   *  shows by its anchor, as any scroller does. */
+  private _snapsAgain(scroller: Element | null): boolean {
+    const box = scroller ? this._scrollerOf(scroller) : null;
+    if (box && !box.style.scrollSnapType) return false;
+    const snap = box ? this._snapContainerOf(box) : this._viewportSnap();
+    return !!snap?.areas.length;
   }
 
   /** An anchor's box in the tree as it is now. */

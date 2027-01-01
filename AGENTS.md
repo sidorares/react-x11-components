@@ -14293,7 +14293,9 @@ anchor is found again as its element's nth text box, anything else by its
 element. **A snap container, and a scroll container only a layout scrolled
 — to its `scroll-initial-target` — take no anchor**: the layout puts them
 where they are to be (`_resnap`, `_toInitialTargets`), and anchoring would
-undo it. **What moves the
+undo it. So one that came to snap since its anchor was taken keeps none either,
+and a snap container is one only while it has an area it may line up
+(`_snapsAgain`). **What moves the
 anchor itself is no anchoring's** (2.4, `suppressionKeys`): a change to the
 position, offsets, margins, padding, size or transform of a box from the
 anchor up to its scroller, or to how many of the elements beside one are out

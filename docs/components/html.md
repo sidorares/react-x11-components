@@ -13853,7 +13853,7 @@ what scrolls it; it holds neither at rest where the flow has it nor for a box
 not sticky.
 `scrollable` holds for an edge a scroll container can still be scrolled
 towards — or `x` and `y` for either side — and for the root element, the pane
-the document is in; `scrolled` for the way it was scrolled last, so a header
+the document is in — on an axis whose `overflow` lets a user scroll it, so not on one that is `hidden`, which a script alone scrolls; `scrolled` for the way it was scrolled last, so a header
 can hide as a page scrolls down and come back as it scrolls up.
 A scroll to a place goes no way, and leaves it as it was: `scrollTo()` and
 `scrollTop`, an element brought into view, the Home and End keys, and a scroll
