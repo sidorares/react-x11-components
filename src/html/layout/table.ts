@@ -963,9 +963,13 @@ function placeRows(
     let offset = lift[i];
     const va = cellAlign(cell.box.style);
     const content = natural[i];
-    const room = Math.max(height, inner);
-    if (va === 'middle') offset = Math.max(0, (room - content) / 2);
-    else if (va === 'bottom') offset = Math.max(0, room - content);
+    // — past its top where it is asked to be, `unsafe`, in a cell a collapsed
+    // row left shorter than what it holds (WPT's align-content-table-cell-004)
+    const unsafe = cell.box.style.alignContentText.startsWith('unsafe ');
+    const room = unsafe ? height : Math.max(height, inner);
+    const least = unsafe ? -Infinity : 0;
+    if (va === 'middle') offset = Math.max(least, (room - content) / 2);
+    else if (va === 'bottom') offset = Math.max(least, room - content);
     moveTo(cell.box, placeX, rowTop[cell.row]);
     moveContent(cell.box, offset);
     cell.box.x = boxX;

@@ -6412,7 +6412,8 @@ function layoutBoxAt(
  * `stretch` fall back to the start and `space-around` and `space-evenly`
  * to a safe centre, one box of content being one thing to distribute. Not
  * a flex box's or a grid's, which align their lines and tracks, nor a
- * table's, nor in a vertical writing mode, whose frame turns the axis.
+ * table's, nor an orthogonal flow's root's or its frame's, which
+ * `layoutFramed` moves what it holds down.
  */
 export function contentAlignment(
   box: Box,
@@ -6427,8 +6428,14 @@ export function contentAlignment(
   ) {
     return null;
   }
-  if (box.style.writingMode !== 'horizontal-tb') return null;
+  if (box.style.writingMode !== 'horizontal-tb' && !framed.any) return null;
   if (framed.any && (FRAMES.has(box) || FRAME_ROOTS.has(box))) return null;
+  return alignmentSaid(text);
+}
+
+/** What an `align-content` that is not `normal` does to one box of content
+ *  (`contentAlignment`). */
+function alignmentSaid(text: string): { along: number; unsafe: boolean } {
   const unsafe = text.startsWith('unsafe ');
   const word = text.replace(/^(?:safe|unsafe) /, '');
   const along =
@@ -6506,6 +6513,16 @@ function layoutFramed(box: Box, frame: Box, ctx: LayoutContext): void {
       room = frame.height;
       box.width = room + box.horizontalExtra;
     }
+  }
+  // and its `align-content` moves what it holds down the flow, floats and
+  // static positions with it, before a flow that runs left to right is put
+  // back across (CSS Box Alignment 3, 5.1; WPT's css-align/blocks/
+  // align-content-block-float-vertical)
+  const said = box.style.alignContentText;
+  if (said && said !== 'normal' && frame.kind === 'block') {
+    const { along, unsafe } = alignmentSaid(said);
+    const down = (room - frame.height) * along;
+    if (Number.isFinite(down) && (unsafe || down > 0)) moveContent(frame, down);
   }
   if (turnsUp(mode)) {
     // where the root ends, to the fraction: what the frame holds is snapped
@@ -6957,6 +6974,30 @@ function acrossDefinite(box: Box): boolean {
 /** `frameInlineSize` from what the frame holds: at its widest within the
  *  room, and no narrower than at its narrowest. */
 function measuredInlineSize(
+  box: Box,
+  frame: Box,
+  ctx: LayoutContext,
+  available: number,
+): number {
+  // a grid whose columns are a `repeat()` of what fits counts them against
+  // the greatest size its root has along them (CSS Grid 1, 7.2.3.2;
+  // `repeatsWithin`), which may be another each time
+  const most =
+    frame.style.grid && frame.style.gridColumns?.repeat
+      ? clampHeight(box, Infinity) - box.verticalExtra
+      : Infinity;
+  if (Number.isFinite(most)) {
+    frame.intrinsicMaxContent = frame.intrinsicMinContent = -1;
+    GREATEST_ACROSS.set(frame, most + frame.horizontalExtra);
+  }
+  try {
+    return inlineSizeMeasured(box, frame, ctx, available);
+  } finally {
+    GREATEST_ACROSS.delete(frame);
+  }
+}
+
+function inlineSizeMeasured(
   box: Box,
   frame: Box,
   ctx: LayoutContext,
@@ -10881,8 +10922,18 @@ function itemWithin(
   let floor = Math.max(
     edges,
     style.minWidth === AUTO ? 0 : resolve(style.minWidth, 0) + extra,
-    ofContent(style.minWidthKeyword, style.minWidthSize, compressed, 'least') ??
-      0,
+    // — but for its widest, which a percentage takes nothing of (WPT's
+    // css-sizing/replaced-percent-min-width-max-content), a control's aside
+    ofContent(
+      style.minWidthKeyword,
+      style.minWidthSize,
+      compressed &&
+        !(
+          style.minWidthKeyword === 'max-content' &&
+          !COMPRESSED.has(child.replaced)
+        ),
+      'least',
+    ) ?? 0,
   );
   if (table) {
     const narrowest = least();
@@ -14917,13 +14968,27 @@ function positionedIn(
         : rtl
           ? cbX + cbWidth - (at.from.x + at.right)
           : at.from.x + at.x - cbX));
+  // aligned about its static position in a block's flow by its own
+  // `justify-self` and `align-self`, in a rectangle as wide as the line, or
+  // a point of one as tall as it is (CSS Position 3, 4.4)
+  const selfAt = at && !at.inside ? staticSelf(box, at.from) : null;
   // one centred about its static position has twice the room there is to
   // the nearer side, and one at its end all there is before it (CSS
   // Position 3, 4.1)
   const along =
     room && left === null && right === null && !alignX
       ? staticRoom(room.x - cbX, room.width, room.across, cbWidth, rtl)
-      : null;
+      : at && selfAt?.across && left === null && right === null && !alignX
+        ? // and one its own `justify-self` aligns in a block's flow (WPT's
+          // css-align/abspos/justify-self-static-position-auto-width)
+          staticRoom(
+            at.from.x + (at.line !== undefined && rtl ? at.right : at.x) - cbX,
+            at.line !== undefined ? 0 : at.right - at.x,
+            selfAt.across.along,
+            cbWidth,
+            rtl,
+          )
+        : null;
   // and down, which the lines of an orthogonal flow run along
   if (framed.any && FRAMES.has(box)) {
     STATIC_GIVES.delete(box);
@@ -14974,7 +15039,7 @@ function positionedIn(
   // its containing block, an `auto` one none — or from its static
   // position, where it has neither (CSS Position 3, 4.1)
   const insetRoom =
-    cbWidth - (left ?? (right === null ? offset : 0)) - (right ?? 0);
+    cbWidth - (left ?? (right === null ? (along ?? offset) : 0)) - (right ?? 0);
   STRETCH_ROOM.set(box, insetRoom);
   let width: number;
   let stretched = NaN;
@@ -14984,7 +15049,7 @@ function positionedIn(
     // what its offsets and margins leave of its containing block — an
     // `auto` offset leaving all it has, but where both are, the start is
     // its static position (CSS Position 3, 4.1)
-    const start = left ?? (right === null ? offset : 0);
+    const start = left ?? (right === null ? (along ?? offset) : 0);
     const room =
       cbWidth - start - (right ?? 0) - box.marginLeft - box.marginRight;
     width = clampWidth(
@@ -15147,11 +15212,7 @@ function positionedIn(
     if (across) STRETCHED_ACROSS.delete(box);
   }
 
-  // aligned about its static position in a block's flow by its own
-  // `justify-self` and `align-self`, in a rectangle as wide as the line, or
-  // a point of one as tall as it is (CSS Position 3, 4.4)
   const tall = at?.line ?? 0;
-  const selfAt = at && !at.inside ? staticSelf(box, at.from) : null;
   const outerWidth = box.width + box.marginLeft + box.marginRight;
   let x: number;
   if (alignX) {
