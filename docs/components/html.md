@@ -8353,8 +8353,10 @@ An `inline list-item` counts too, and has its marker inside it, at the start
 of its text, whatever `list-style-position` says.
 A `list-style-type` is any counter style of CSS Counter Styles 3 — the numeric
 ones of twenty-odd scripts, the kana, the Chinese, Japanese and Korean
-longhands to 10¹⁶, `ethiopic-numeric` — one an `@counter-style` rule defines, over
-them or extending them, or `symbols()`; the marker is the style's prefix,
+longhands to 10¹⁶, `ethiopic-numeric`, `nko-ordinal` — one of the W3C's
+[Ready-made Counter Styles](https://w3c.github.io/predefined-counter-styles/),
+134 more for the scripts and languages of the world, one an `@counter-style`
+rule defines, over them or extending them, or `symbols()`; the marker is the style's prefix,
 number and suffix, set off by the suffix's space in its own face, or against
 the text where the suffix has none, as `、` does, and its direction is its own.
 A `@counter-style`'s integers may be calculations, a relative length in one of
@@ -14898,6 +14900,8 @@ Its button is the page's own `<button>`, where its first child is one, which
 the UA sheet makes `display: contents` and a press on which is a press on
 the select, a `<selectedcontent>` in it showing a copy of the selected
 option; or else the selected option's label.
+In a select that takes many a `<selectedcontent>` holds a copy of every
+option, and shows those selected.
 A press opens its picker as the button goes down, and so do an arrow key,
 Enter and Space while it has the focus: a box in the top layer anchored to it, below it and as wide
 at least by `position-area` and its fallbacks, framed, holding its options
