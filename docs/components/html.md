@@ -8779,6 +8779,8 @@ Its first header group and its first footer group, where they say
 a break inside it reaches, the body taking the room that leaves, as Blink
 repeats them (CSS Tables 3, 9.4); not where a box between the table and the
 columns clips, since that box's height would not count the room.
+What is positioned in one goes with each copy, but not a box placed against
+something outside it.
 A box with a height and nothing in it, a float among them, is cut wherever a
 column ends and goes on at the head of the next.
 A block that is a formatting context of its own, a `flow-root` say, breaks as
@@ -8794,6 +8796,11 @@ A break `break-before` or `break-after` avoids (`avoid`, `avoid-column`), on a
 box or on what is about it, a flex item's included, goes to the last break
 before it in the column that is not avoided and has something with a height
 before it, and falls where it would where there is none.
+Each line of a column flex box that wraps is broken on its own, by the rules
+of its own items; a break forced or avoided after a line's last item is one
+after the flex box.
+An item that starts a column after a forced break keeps its margin above it, a
+negative one too.
 A box taller than its content, by a height of its own or one a column flex box
 gave it, that a break falls inside uses up the rest of that column, as Blink
 counts it: its height is not pushed on by what the break left at the column's
@@ -8805,6 +8812,7 @@ does — the content's height shared out between the columns, no less than the
 tallest thing that cannot break, then as much taller as lets the next line or
 box into a column, until they hold it all — so a page breaks where Chrome
 breaks it.
+What overflows a flex item past a forced break counts as content there.
 What is absolutely positioned in the columns, against a box in their flow, is
 shared out with the content, but for a box no break may fall inside:
 positioned boxes are laid out after the columns are set, so the container

@@ -880,6 +880,13 @@ function gather(
     box.kind === 'table' &&
     !box.children.some((c) => flows(c) && c.kind !== 'table-caption');
   let under = box.contentY;
+  // where a column flex box's line is across, and the rules its lines but
+  // the last end with, which are the box's own (CSS Flexbox 1, 10: a break
+  // after the last item of any line is one after the box; WPT's css-break/flexbox/
+  // multi-line-column-flex-fragmentation-024 and -026)
+  let lineAt: number | null = null;
+  let endsForced = false;
+  let endsShunned = false;
   const gridRoom = (to: number): void => {
     if (to - under > EPS) {
       const room = space(under, to, null, into);
@@ -950,6 +957,21 @@ function gather(
       COLUMN_PIECES.delete(child);
       REPEATED.delete(child);
     }
+    const newLine = lined && lineAt !== null && Math.round(child.x) !== lineAt;
+    if (lined) lineAt = Math.round(child.x);
+    if (newLine) {
+      endsForced ||= pending;
+      endsShunned ||= shunning;
+      pending = false;
+      pendingBelow = -Infinity;
+      shunning = false;
+      // and a break avoided before a line's first item is avoided before the
+      // box (-023)
+      const start = first as Unit | null;
+      if (start && avoids(child.style.passive['break-before'])) {
+        start.avoid = true;
+      }
+    }
     const takes = pending && (!beside || child.y >= pendingBelow - EPS);
     // — and the first box's in one that goes whole, which it propagates to
     // that box whatever is broken in there (CSS Fragmentation 3, 3.1.1): a
@@ -977,7 +999,14 @@ function gather(
       // and none past where a box around it is clipped, which makes no
       // column (WPT's css-break/overflow-clip-005)
       if (before && child.y - Math.max(0, child.marginTop) < clip - EPS) {
-        const at = child.y - Math.max(0, child.marginTop);
+        // — a negative one too of a flex box's or a grid's item, which draws
+        // the item up out of its column (WPT's css-break/flexbox/
+        // multi-line-column-flex-fragmentation-032)
+        const at =
+          child.y -
+          (box.kind === 'flex'
+            ? child.marginTop
+            : Math.max(0, child.marginTop));
         unit.forced = Math.min(unit.forced ?? Infinity, at);
       }
       if (
@@ -1244,8 +1273,8 @@ function gather(
     if (!first || room.top < first.top - EPS) first = room;
     if (!last || room.bottom > last.bottom + EPS) last = room;
   }
-  into.after = pending;
-  into.avoidAfter = shunning;
+  into.after = pending || endsForced;
+  into.avoidAfter = shunning || endsShunned;
   return first && last ? [first, last] : null;
 }
 
@@ -1394,16 +1423,17 @@ function laneSets(
     // lanes, which its lane weighs itself (`laneFill`; WPT's css-break/
     // grid/grid-lanes/column-early-breaks-001)
     const rules = box.style.passive;
-    const lanesOwn = box.parent?.style.gridLanes ?? false;
+    const lanesOwn = lines || (box.parent?.style.gridLanes ?? false);
     for (const side of ['break-before', 'break-after'] as const) {
       const v = rules[side];
+      if (lines) continue;
       if (v !== undefined && v !== 'auto' && !(lanesOwn && avoids(v))) return;
     }
     // and so does one whose content starts with a forced break, which is
     // the row's to take (CSS Fragmentation 3, 3.1: a forced break at an
     // item's start goes out to the row; WPT's css-break/table/
     // break-before-table-cell-child). One later in it is its lane's own
-    if (startsWithForcedBreak(box)) return;
+    if (!lines && startsWithForcedBreak(box)) return;
     items.push({ box, units: into.units.slice(from, to) });
   }
   if (lines) {
@@ -1442,6 +1472,9 @@ function laneSets(
       lanes,
       stretched: lanes.map(() => false),
       lines: true,
+      forces: lanes.some((lane) =>
+        lane.some((unit, k) => k > 0 && unit.forced !== undefined),
+      ),
       held: held.size ? held : undefined,
     });
     return;
@@ -2345,6 +2378,16 @@ function fill(
         tops.set(column, top);
         has = false;
       };
+      /** The unit ahead of the `n`th to break before instead: the nearest
+       *  no rule keeps with the one before it, where that is in this column
+       *  too, and else the one just ahead. */
+      const instead = (n: number): Unit => {
+        for (let j = n - 1; j > 0; j -= 1) {
+          if (own.get(sorted[j - 1])?.last !== column) break;
+          if (!sorted[j].avoid) return sorted[j];
+        }
+        return sorted[n - 1];
+      };
       for (const [n, unit] of sorted.entries()) {
         if (column - k >= MOST_COLUMNS) return null;
         if (n >= content) {
@@ -2373,7 +2416,8 @@ function fill(
           (unit.forced !== undefined || force.has(unit)) &&
           (has || (column === k && before))
         ) {
-          on(Math.min(unit.forced ?? unit.top, unit.top));
+          const at = unit.forced ?? unit.top;
+          on(set.lines ? at : Math.min(at, unit.top));
         }
         if (unit.bottom - top <= tall(column) + EPS || unit.size <= EPS) {
           put(unit, column);
@@ -2392,6 +2436,21 @@ function fill(
             unit.top >= set.top - EPS
           ) {
             on(set.top);
+          }
+          // a break avoided before it, where it starts at the column's foot,
+          // goes before the unit ahead of it in its lane (CSS Fragmentation
+          // 3, 4.4; WPT's css-break/flexbox/
+          // multi-line-column-flex-fragmentation-018)
+          const ahead = n > 0 ? sorted[n - 1] : undefined;
+          if (
+            unit.avoid &&
+            ahead &&
+            unit.top >= top + tall(column) - EPS &&
+            own.get(ahead)?.first === column &&
+            !force.has(ahead) &&
+            (n > 1 || column > k || before)
+          ) {
+            return { own, column, top, bottom, instead: instead(n) };
           }
           while (unit.top >= top + tall(column) - EPS) {
             const foot = top + tall(column);
@@ -2481,7 +2540,7 @@ function fill(
             !force.has(ahead) &&
             (n > 1 || column > k || before)
           ) {
-            return { own, column, top, bottom, instead: ahead };
+            return { own, column, top, bottom, instead: instead(n) };
           }
         }
         on(unit.top);
@@ -2639,8 +2698,24 @@ function fill(
       starts.length < MOST_COLUMNS
     ) {
       // a forced break: the next column, whatever room is left in this one
-      next(i, Math.min(group.forced, group.top), false);
+      next(i, group.forced, false);
       continue;
+    }
+    // a row that starts at the column's foot, where a break before it is
+    // avoided: the break goes before what it is to be kept with (WPT's
+    // css-break/flexbox/multi-line-column-flex-fragmentation-023)
+    if (
+      group.parallel &&
+      group.avoid &&
+      i !== head &&
+      group.top >= columnTop + height - EPS &&
+      starts.length < MOST_COLUMNS
+    ) {
+      const at = shunned(i);
+      if (at !== i && at > head) {
+        next(at, groups[at].top, false);
+        continue;
+      }
     }
     if (
       group.parallel &&
@@ -2939,10 +3014,34 @@ function forcedLeast(
   count: number,
 ): number {
   const at: number[] = [];
+  let lines = 0;
   for (let i = 1; i < groups.length; i += 1) {
     const forced = groups[i].forced;
     if (forced !== undefined) at.push(Math.min(forced, groups[i].top));
   }
+  // and those in each line of a column flex box, which breaks on its own
+  for (const group of groups) {
+    if (!group.parallel?.lines || !group.parallel.forces) continue;
+    for (const lane of group.parallel.lanes) {
+      const own: number[] = [];
+      let end = -Infinity;
+      for (const unit of lane) {
+        if (unit.forced !== undefined) own.push(unit.forced);
+        end = Math.max(end, unit.below ?? unit.bottom);
+      }
+      lines = Math.max(lines, leastFor(own, from, end - from, count));
+    }
+  }
+  return Math.max(lines, leastFor(at, from, strip, count));
+}
+
+/** The same for one run of the strip and where it is broken. */
+function leastFor(
+  at: number[],
+  from: number,
+  strip: number,
+  count: number,
+): number {
   if (!at.length) return 0;
   const runs: number[] = [];
   let start = from;
@@ -3609,6 +3708,15 @@ export function layoutColumns(
     const tried =
       columnsTried.current?.box === box && !row ? columnsTried.current : null;
     const at = tried ? tried.height : NaN;
+    // what overflows a box that ends it sooner for the breaks goes on in the
+    // columns too, past the last forced break as the flow does (WPT's
+    // css-break/flexbox/single-line-column-flex-fragmentation-032 and -039)
+    let overrun = strip;
+    for (const unit of gathered.units) {
+      if (unit.below !== undefined && !unit.stays) {
+        overrun = Math.max(overrun, unit.below - from);
+      }
+    }
     height = Math.min(
       limit,
       Number.isNaN(at)
@@ -3616,7 +3724,7 @@ export function layoutColumns(
             strip / columns.count,
             tallestOf(groups),
             uncut,
-            forcedLeast(groups, from, strip, columns.count),
+            forcedLeast(groups, from, overrun, columns.count),
           )
         : at,
     );
