@@ -395,6 +395,7 @@ import {
   absoluteUrls,
   anPlusBValid,
   blockParts,
+  functionSignature,
   cssInput,
   importHead,
   modifiedUrlText,
@@ -4304,6 +4305,88 @@ function withFaceDescriptor(
     });
   }
   return serializeDeclarations(kept);
+}
+
+/** The blocks whose declarations are read by a grammar of their own. */
+const BLOCK_KINDS: Record<
+  string,
+  | ((
+      block: string | null | undefined,
+    ) => { prop: string; value: string; important: boolean }[])
+  | undefined
+> = {
+  'font-face': faceDeclarations,
+  page: pageDeclarations,
+  function: functionDeclarations,
+};
+
+/** A `@function` body's declarations as its `CSSFunctionDescriptors` has
+ *  them (CSS Mixins 1, 7): its locals and its `result`, the last of each,
+ *  and no `!important` one. */
+function functionDeclarations(
+  block: string | null | undefined,
+): { prop: string; value: string; important: boolean }[] {
+  const out = new Map<
+    string,
+    { prop: string; value: string; important: boolean }
+  >();
+  for (const d of block ? parseDeclarations(block) : []) {
+    if (d.important || !(d.custom || d.prop === 'result')) continue;
+    out.delete(d.prop);
+    out.set(d.prop, { prop: d.prop, value: d.value, important: false });
+  }
+  return [...out.values()];
+}
+
+/** That body with a local or its `result` set, or taken out by an empty
+ *  value; null where it takes none of it. */
+function withFunctionDeclaration(
+  block: string | null | undefined,
+  name: string,
+  value: string,
+  priority: Primitive,
+): string | null {
+  const custom = name.startsWith('--');
+  const prop = custom ? name : name.toLowerCase();
+  if ((!custom && prop !== 'result') || priority === 'important') return null;
+  const decls = functionDeclarations(block);
+  const at = decls.findIndex((d) => d.prop === prop);
+  if (value.trim()) {
+    // whatever a custom property takes
+    const taken = withDeclaration('', '--x', value, '');
+    const said = taken === null ? undefined : functionDeclarations(taken)[0];
+    if (!said) return null;
+    decls.splice(at < 0 ? decls.length : at, at < 0 ? 0 : 1, { ...said, prop });
+  } else if (at >= 0) decls.splice(at, 1);
+  return serializeDeclarations(decls);
+}
+
+/** A `@function`'s prelude as its `CSSFunctionRule` has it — its name, its
+ *  parameters, the type it returns and its text — or null for none. */
+function functionRuleParts(prelude: string): {
+  name: string;
+  parameters: { name: string; type: string; defaultValue?: string }[];
+  returnType: string;
+  prelude: string;
+} | null {
+  const rule = functionSignature(prelude);
+  if (!rule) return null;
+  const typed = (syntax: string): string =>
+    syntax.includes('|') ? `type(${syntax})` : syntax;
+  const params = rule.params.map(
+    (p) =>
+      `${serializeIdent(p.name)}${p.syntax === null ? '' : ` ${typed(p.syntax)}`}${p.fallback === null ? '' : `: ${p.fallback}`}`,
+  );
+  return {
+    name: rule.name,
+    parameters: rule.params.map((p) => ({
+      name: p.name,
+      type: p.syntax ?? '*',
+      ...(p.fallback === null ? null : { defaultValue: p.fallback }),
+    })),
+    returnType: rule.returns ?? '*',
+    prelude: `@function ${serializeIdent(rule.name)}(${params.join(', ')})${rule.returns === null ? '' : ` returns ${typed(rule.returns)}`}`,
+  };
 }
 
 /** The page sizes `size` names (CSS Paged Media 3, 7.2.1). */
@@ -13348,7 +13431,10 @@ export class DomHost {
           ? faceDeclarationValue(text(a), text(b))
           : c === 'page'
             ? pageDeclarationValue(text(a), text(b))
-            : readValue(text(a), text(b));
+            : c === 'function'
+              ? (functionDeclarations(text(a)).find((d) => d.prop === b)
+                  ?.value ?? '')
+              : readValue(text(a), text(b));
       },
     ],
     [
@@ -13368,8 +13454,9 @@ export class DomHost {
     [
       'blockNames',
       function (op, a, b, c, d) {
-        return b === 'font-face' || b === 'page'
-          ? (b === 'page' ? pageDeclarations : faceDeclarations)(text(a))
+        const own = BLOCK_KINDS[text(b)];
+        return own
+          ? own(text(a))
               .map((d) => d.prop)
               .join(',')
           : declarationNames(text(a));
@@ -13396,10 +13483,9 @@ export class DomHost {
     [
       'blockText',
       function (op, a, b, c, d) {
-        return b === 'font-face' || b === 'page'
-          ? serializeDeclarations(
-              (b === 'page' ? pageDeclarations : faceDeclarations)(text(a)),
-            )
+        const own = BLOCK_KINDS[text(b)];
+        return own
+          ? serializeDeclarations(own(text(a)))
           : declarationText(text(a), b === 'style');
       },
     ],
@@ -13407,6 +13493,20 @@ export class DomHost {
       'pageBlockSet',
       function (op, a, b, c, d) {
         return withPageDeclaration(text(a), text(b), text(c), d);
+      },
+    ],
+    [
+      'functionBlockSet',
+      function (op, a, b, c, d) {
+        return withFunctionDeclaration(text(a), text(b), text(c), d);
+      },
+    ],
+    // a `@function`'s prelude, as JSON, or '' where it is none
+    [
+      'functionRule',
+      function (op, a, b, c, d) {
+        const rule = functionRuleParts(text(a));
+        return rule ? JSON.stringify(rule) : '';
       },
     ],
     [
