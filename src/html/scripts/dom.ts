@@ -54745,6 +54745,11 @@ export function installDom(
         across.send(JSON.stringify({ q: wire, d }));
         for (const go of later) go();
       },
+      /** What was sent here on its way across could not be made here: the
+       *  port across it hears the `messageerror`. */
+      _refused(): void {
+        across.send(JSON.stringify({ q: wire, e: 1 }));
+      },
     };
     wires.set(`${across.key} ${wire}`, end);
     return end;
@@ -54767,6 +54772,7 @@ export function installDom(
     // offscreencanvas.transfercontrol.to.offscreen.w)
     const canvasesMoved: Any[] = [];
     try {
+      if (wrapper.e) throw new Error('refused on its way');
       made = deserializeWith(str(wrapper.d), across, canvasesMoved);
     } catch {
       // what could not be made again is the port's `messageerror`, or the
@@ -54777,7 +54783,7 @@ export function installDom(
         const ev = new MessageEvent('messageerror', {});
         ev.isTrusted = true;
         dispatch(to, ev);
-      }
+      } else to._refused?.();
       return true;
     }
     to._deliver(made.data, [...made.ports, ...canvasesMoved]);

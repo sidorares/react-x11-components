@@ -1001,6 +1001,15 @@ test('a pen covers all its width along a straight edge, a space an override ends
     row.every((v, x) => (x >= 7 && x < 13 ? v > 240 : v < 15)),
     row.join(),
   );
+  // and a wide one all of its own, where a byte of its distances was a third
+  // of a pixel
+  const big = new Uint8Array(200 * 200);
+  for (let y = 50; y < 150; y += 1) big.fill(255, y * 200 + 50, y * 200 + 150);
+  const wide = strokeOf(big, 200, 200, 48).subarray(100 * 200, 100 * 200 + 100);
+  assert.deepEqual(
+    [25, 26, 73, 74].map((x) => wide[x]),
+    [0, 255, 255, 0],
+  );
   const p = await scriptedPage(
     '<script>' +
       SHAPED +

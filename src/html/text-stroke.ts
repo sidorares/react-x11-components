@@ -18,10 +18,12 @@ export function strokeOf(
   // a field reaches a quarter as far inside as out, and each has to reach
   // past the pen's edge
   const radius = (half + 1) / SDF_CUTOFF;
-  const field = distanceField(alpha, width, height, radius, 1, 0);
+  // as they are: a byte of a wide pen's field is a third of a texel
+  const exact = new Float32Array(width * height).fill(Infinity);
+  const field = distanceField(alpha, width, height, radius, 1, 0, exact);
   const out = new Uint8Array(width * height);
   for (let i = 0; i < out.length; i += 1) {
-    const distance = Math.abs(radius * (1 - field[i] / 255 - SDF_CUTOFF));
+    const distance = Math.abs(exact[i]);
     let reach = half + 0.5 - distance;
     if (reach < 1 && reach > -1 && sharp(alpha, field, width, i, distance)) {
       reach += 0.5;

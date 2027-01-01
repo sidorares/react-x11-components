@@ -118,6 +118,8 @@ async function page(
   body: string,
   frames: Record<string, [string, string][]>,
   headers: [string, string][] = [],
+  /** How long a line may take: a worker's first is its thread's too. */
+  wait = 5000,
 ): Promise<{ until(prefix: string): Promise<string> }> {
   const logs: string[] = [];
   const fetch = async (request: FetchRequest): Promise<FetchResponse> => {
@@ -151,7 +153,7 @@ async function page(
   );
   return {
     async until(prefix) {
-      const end = Date.now() + 5000;
+      const end = Date.now() + wait;
       for (;;) {
         const line = logs.find((l) => l.startsWith(`log: ${prefix}`));
         if (line) return line.slice(`log: ${prefix}`.length).trim();
@@ -263,6 +265,28 @@ test('an OffscreenCanvas and a bitmap go to a frame of the page’s own cluster,
     assert.equal(await s.until('shows'), '0,255,0,255', src);
     await cleanup();
   }
+});
+
+test('a canvas that goes by a port through another agent cluster is a messageerror at the port it was sent to', async () => {
+  // the shared worker between the two cannot make it, and told nobody
+  const s = await page(
+    `<script>
+      const inner = 'onmessage = (e) => { const p = e.ports[0]; p.onmessage = () => p.postMessage("message"); p.onmessageerror = () => p.postMessage("messageerror"); p.postMessage("ready"); };';
+      const shared = 'onconnect = (c) => { const p = c.ports[0]; p.onmessage = (e) => { const w = new Worker(URL.createObjectURL(new Blob([' + JSON.stringify(inner) + ']))); w.postMessage(null, [e.ports[0]]); }; };';
+      const w = new SharedWorker(URL.createObjectURL(new Blob([shared])));
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = (e) => {
+        if (e.data !== 'ready') { console.log('relayed ' + e.data); return; }
+        const oc = new OffscreenCanvas(4, 2);
+        port1.postMessage(oc, [oc]);
+      };
+      w.port.postMessage(null, [port2]);
+    </script>`,
+    {},
+    [],
+    20000,
+  );
+  assert.equal(await s.until('relayed'), 'messageerror');
 });
 
 test("an OffscreenCanvas sent to another cluster's frame is a messageerror there", async () => {
