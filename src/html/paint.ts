@@ -24966,10 +24966,11 @@ function paintMaskStack(
 function drawingImagePainter(box: Box, options: PaintOptions): PicturePainter {
   return (picture, on, object) => {
     const ctx = on as unknown as PaintContext;
-    const said = imageUrlOf(picture.element);
-    if (!said) return;
     // one in another document names its image from there
-    const url = picture.from ? urlFrom(picture.from, said) : said;
+    const { element, from } = picture;
+    const href = element.attribs.href ?? element.attribs['xlink:href'] ?? '';
+    const url = from ? urlFrom(from, href.trim()) : imageUrlOf(element);
+    if (!url) return;
     const loaded = options.backgroundImageFor?.(url, box);
     if (!loaded) {
       options.askImage?.(url, box);
