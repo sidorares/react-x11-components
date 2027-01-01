@@ -28257,6 +28257,47 @@ export function installDom(
     strokeGlyphRuns(runs: Any, x: Any, y: Any): void {
       this._drawRuns('strokeGlyphRuns', arguments, () => [...runs], x, y, true);
     }
+    fillTextCluster(cluster: Any, x: Any, y: Any, options?: Any): void {
+      this._drawCluster('fillTextCluster', cluster, x, y, options, false);
+    }
+    strokeTextCluster(cluster: Any, x: Any, y: Any, options?: Any): void {
+      this._drawCluster('strokeTextCluster', cluster, x, y, options, true);
+    }
+    _drawCluster(
+      name: string,
+      cluster: Any,
+      x: Any,
+      y: Any,
+      options: Any,
+      stroke: boolean,
+    ): void {
+      const of = shapedTexts().clusterOf(cluster, options);
+      if (!of) {
+        throw new TypeError(
+          `Failed to execute '${name}' on 'CanvasRenderingContext2D': parameter 1 is not of type 'TextCluster'.`,
+        );
+      }
+      const left = Number(x) + of.x;
+      const top = Number(y) + of.y;
+      if (!Number.isFinite(left) || !Number.isFinite(top)) return;
+      this._forRuns(stroke);
+      this._drawSet(of.spec, left, top, Infinity, stroke, of.range);
+    }
+    /** What the host's own context has no way to draw a part of a string in
+     *  takes the canvas off it. */
+    _forRuns(stroke: boolean): void {
+      const state = this._state;
+      const nstate = canvasState(this._canvas);
+      if (
+        nstate.rec &&
+        (typeof (stroke ? state.strokeStyle : state.fillStyle) !== 'string' ||
+          state.shadowBlur > 0 ||
+          state.shadowOffsetX !== 0 ||
+          state.shadowOffsetY !== 0)
+      ) {
+        nativeBail(this._canvas, nstate);
+      }
+    }
     /** Runs drawn from one anchor: those of one string that follow each
      *  other as one shape, so that a shadow is cast of them together. */
     _drawRuns(
@@ -28278,17 +28319,7 @@ export function installDom(
       const left = Number(x);
       const top = Number(y);
       if (!Number.isFinite(left) || !Number.isFinite(top)) return;
-      const state = this._state;
-      const nstate = canvasState(this._canvas);
-      if (
-        nstate.rec &&
-        (typeof (stroke ? state.strokeStyle : state.fillStyle) !== 'string' ||
-          state.shadowBlur > 0 ||
-          state.shadowOffsetX !== 0 ||
-          state.shadowOffsetY !== 0)
-      ) {
-        nativeBail(this._canvas, nstate);
-      }
+      this._forRuns(stroke);
       for (let i = 0; i < drawn.length;) {
         const { spec } = drawn[i];
         const ranges: string[] = [];
@@ -28436,8 +28467,31 @@ export function installDom(
     _baselines = [0, 0, 0];
     _read: () => number[] = () => [0, 0, 0, 0];
     _ink: number[] | null = null;
+    _spec: Any = null;
     constructor(key?: Any) {
       if (key !== CANVAS_KEY) throw new TypeError('Illegal constructor');
+    }
+    // `shapeText()`'s answers under the names they first had
+    getTextClusters(...given: Any[]): Any {
+      return shapedTexts().clustersOf(this._spec, given);
+    }
+    getSelectionRects(start: Any, end: Any): Any {
+      return (shapedTexts().shaped(this._spec) as Any).selectionRects(
+        start,
+        end,
+      );
+    }
+    getActualBoundingBox(...given: Any[]): Any {
+      const text = shapedTexts().shaped(this._spec) as Any;
+      return text.actualBoundingBox(
+        given[0] ?? 0,
+        given[1] ?? this._spec.chars.length,
+      );
+    }
+    getIndexFromOffset(offset: Any): Any {
+      return (shapedTexts().shaped(this._spec) as Any).advanceToPosition(
+        offset,
+      );
     }
     get width(): number {
       return this._width;
@@ -28511,6 +28565,7 @@ export function installDom(
     const width = of ?? lengths.width;
     const across = start ?? alignOffset(width, spec.align, spec.direction);
     const metrics = new TextMetrics(CANVAS_KEY);
+    metrics._spec = spec;
     metrics._width = width;
     metrics._font = [lengths.ascent - down, lengths.descent + down];
     metrics._em = [lengths.emAscent - down, lengths.emDescent + down];
@@ -28571,9 +28626,13 @@ export function installDom(
         return typeof raw === 'string' ? JSON.parse(raw) : null;
       },
       offset: alignOffset,
+      down: (spec: Any) => -textMetricsOf(spec).alphabeticBaseline,
       metrics: textMetricsOf,
     }));
-  lateInterfaces(['GlyphRun', 'ShapedText'], () => shapedTexts().classes);
+  lateInterfaces(
+    ['GlyphRun', 'ShapedText', 'TextCluster'],
+    () => shapedTexts().classes,
+  );
 
   for (const name of Object.keys(CONTEXT_STATE)) {
     Object.defineProperty(CanvasRenderingContext2D.prototype, name, {
