@@ -68,6 +68,7 @@ import {
   isMathMLElement,
   localNameOf,
   modalBlockerOf,
+  inTopLayer,
   topLayerOf,
   classOf,
   drawableCanvasOf,
@@ -13211,7 +13212,11 @@ export class HtmlViewNode extends Node {
       const kept = this._styleOf(at);
       const now = kept && this._styledNow(at);
       if (!kept || !now) continue;
-      if (laidOutDiffers(kept, now) || kept.custom !== now.custom) {
+      if (
+        laidOutDiffers(kept, now) ||
+        kept.custom !== now.custom ||
+        kept.contentVisibility !== now.contentVisibility
+      ) {
         (moved ??= new Set()).add(at);
       }
     }
@@ -16570,7 +16575,19 @@ export class HtmlViewNode extends Node {
    *  where a drawing was laid out, in CSS pixels. */
   svgMeasure(): SvgMeasure {
     this._prepare(this._width);
-    return this._svgMeasureNow();
+    const measure = this._svgMeasureNow();
+    return {
+      ...measure,
+      // and of a drawing a `content-visibility` skips, as its skipped
+      // layout has it (`_measuredBoxOf`)
+      shape: (el) => {
+        const own = measure.shape?.(el) ?? null;
+        const svg = own ? null : outermostSvg(el);
+        if (!svg || svg === el || !this._tree) return own;
+        const found = this._measuredBoxOf(this._tree, svg);
+        return found?.tree.shapeStyler?.(found.box)?.of.get(el) ?? null;
+      },
+    };
   }
 
   /** `BoxTree.inClip`: the point in the box's user space, which its border
@@ -21515,6 +21532,27 @@ export class HtmlViewNode extends Node {
     this.updateContentVisibility();
   }
 
+  /** The `content-visibility: auto` elements `_keptRelevant` last held. */
+  private _autoKept = new Set<Element>();
+
+  /** Every element around what is relevant to the user wherever it is: the
+   *  focus, each element of the top layer and each a view transition draws
+   *  (CSS Containment 2, 4.1.1). */
+  private _keptRelevant(): Set<Element> {
+    const out = new Set<Element>();
+    const add = (node: Element | null): void => {
+      for (let at = node; at && !out.has(at); at = flatParentOf(at)) {
+        out.add(at);
+      }
+    };
+    add(this._focus.element);
+    for (const top of topLayerOf(this.document)) add(top);
+    for (const run of this._runs()) {
+      for (const entry of run.entries.values()) add(entry.el);
+    }
+    return out;
+  }
+
   /**
    * Decide which `content-visibility: auto` elements are relevant to the
    * user (CSS Containment 2, 4.1.1): near the viewport — within half of
@@ -21542,6 +21580,7 @@ export class HtmlViewNode extends Node {
     const shown = viewport ?? top?.abs ?? this.abs;
     const width = shown.width / s;
     const height = shown.height / s;
+    const kept = this._keptRelevant();
     for (const el of this._autoElements) {
       const box = this._boxOf(tree, el);
       if (!box || box.style.contentVisibility !== 'auto') {
@@ -21551,11 +21590,21 @@ export class HtmlViewNode extends Node {
           this._autoElements.delete(el);
           this._autoStates.delete(el);
         }
+        this._autoKept.delete(el);
         continue;
       }
       const was = this._autoStates.get(el);
-      if (initial && was !== undefined) continue;
-      const skipped = !this._relevantToUser(el, box, scroll, width, height);
+      // one decided already is asked again in a layout only where what keeps
+      // it relevant wherever it is has come into it or gone: the focus, an
+      // element of the top layer or one a view transition draws, moved by a
+      // script that reads what the section shows straight after
+      const keeps = kept.has(el);
+      if (this._autoKept.has(el) !== keeps) {
+        if (keeps) this._autoKept.add(el);
+        else this._autoKept.delete(el);
+      } else if (initial && was !== undefined) continue;
+      const skipped =
+        !keeps && !this._relevantToUser(el, box, scroll, width, height);
       if (was === skipped) continue;
       this._autoStates.set(el, skipped);
       this._autoEvents.push({ el, skipped });
@@ -21603,9 +21652,7 @@ export class HtmlViewNode extends Node {
       }
       return false;
     };
-    if (within(this._focus.element)) return true;
     if (this._selectionReaches(el)) return true;
-    for (const top of topLayerOf(el)) if (within(top)) return true;
     // and while it holds an anchor a box outside it was last placed by,
     // which skipping it would take away (`anchorsFoundIn`)
     if (this._holdsAnchorInUse(el, within)) return true;
@@ -22203,6 +22250,12 @@ export class HtmlViewNode extends Node {
     const own = this._ownBoxOf(tree, element);
     if (own) return { tree, box: own };
     if (this._boxedAsContents(element)) return null;
+    // what is in the top layer is not laid out for a read: its box is the
+    // viewport's and not the skipping box's
+    for (let at: Element | null = element; at; at = flatParentOf(at)) {
+      if (this._ownBoxOf(tree, at)) break;
+      if (inTopLayer(at)) return null;
+    }
     return this._skippedBoxOf(tree, element);
   }
 
@@ -28539,6 +28592,8 @@ export class HtmlViewNode extends Node {
     if (!this._unaffectedByOwed(element)) {
       this._prepareBoxes(this._width);
     }
+    // and where a page sought or ended an animation around it
+    this._settleSoughtAround(element);
     const tree = this._tree;
     const style = this._styledNow(element);
     if (!tree || !style) return false;

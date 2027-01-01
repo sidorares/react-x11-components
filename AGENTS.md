@@ -3041,6 +3041,13 @@ went, and the box with it. **Anything new that finds an anchor for a box
 goes through `referencedAnchor` or calls `noteAnchorFound`**, or a section
 holding that anchor is skipped from under it.
 
+**And what keeps it relevant wherever it is, is asked at each layout that
+moved it** (`_keptRelevant`, in `_relevanceMoved`): the focus, the top layer
+and what a view transition draws. The rest is the rendering update's, since
+only it may go by the viewport. So **anything new that keeps a section drawn
+off screen joins `_keptRelevant`**, or a script that moves it in reads the
+section as skipped until the next frame.
+
 **But what a page measures in it is laid out for the read**, as a browser
 lays skipped content out when a script asks (`_skippedBoxOf`): a tree of
 its own (`buildSkipped`), of the hidden element with the skipping taken

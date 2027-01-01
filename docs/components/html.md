@@ -11193,6 +11193,11 @@ Any containment on `<html>` or `<body>` keeps the body's background and
 laid out, no text to select, nothing to press or focus and no widget — where
 size containment applies to it, as it does not to an inline box (CSS
 Containment 2, 4.1).
+An `auto` one that the focus, an open popover or a view transition's element
+is moved into shows at the next read, far off or not, and is skipped again as
+they leave.
+What a page measures in a skipped one is laid out for the read, but for a
+popover or a dialog in it, which has no box.
 What animates in what it skips is not updated, as Chromium has it: a CSS
 animation's or transition's events wait, and its `finished` holds, until the
 box is shown again, while a seek and `getComputedStyle` still answer for it.
