@@ -68,6 +68,7 @@ import {
   isInputButton,
   inActiveTransition,
   isModal,
+  hasSlotted,
   holdModalPlacement,
   leavingModal,
   leftTopLayer,
@@ -1309,6 +1310,8 @@ type PseudoElement =
   // selector in its parentheses, which a node is matched against
   | 'cue-node'
   | 'scroll-marker'
+  // a `::column::scroll-marker`, by the multicol container
+  | 'column-marker'
   | 'scroll-marker-group'
   | ScrollButton
   | 'details-content'
@@ -1981,6 +1984,18 @@ function splitPseudoElement(rule: StyleRule): {
           ':hover:not(:has(> summary:first-of-type:hover))',
       },
     };
+  }
+  // a column's scroll marker is filed as its container's, apart from the
+  // container's own (CSS Overflow 5, 5.1)
+  const column = /::column(?=::scroll-marker(?![\w-]))/i.exec(rule.selector);
+  if (column) {
+    const selector =
+      rule.selector.slice(0, column.index) +
+      rule.selector.slice(column.index + '::column'.length);
+    const of = splitPseudoElement({ ...rule, selector });
+    return of?.which === 'scroll-marker'
+      ? { ...of, which: 'column-marker' }
+      : null;
   }
   const m = PSEUDO_ELEMENT.exec(rule.selector);
   if (!m) return null;
@@ -2656,23 +2671,6 @@ function readPart(
 }
 const PART_AT = /^::part\(/i;
 const PART_NAME = /^-?[_a-zA-Z\u0080-\uffff][-\w\u0080-\uffff]*$/;
-
-/** Whether a slot of a shadow tree has anything assigned to it, after
- *  flattening: a slot assigned to it counts by what it has, assigned or
- *  its fallback (DOM 4.2.2.3, "find flattened slottables"). */
-function hasSlotted(slot: Element, nested = false): boolean {
-  const root = shadowRootAround(slot);
-  // a `<slot>` outside a shadow tree is no slot, and assigned as it is
-  if (!root) return nested;
-  const assigned = root.assignedTo(slot);
-  const nodes = assigned.length || !nested ? assigned : slot.children;
-  for (const node of nodes) {
-    if (!isElement(node) || node.name !== 'slot') {
-      if (isElement(node) || node.type === 'text') return true;
-    } else if (hasSlotted(node, true)) return true;
-  }
-  return false;
-}
 
 /** The parent of an element in the shadow-including tree: the host for the
  *  top of a shadow tree. */
@@ -4978,7 +4976,8 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   // the document's mode, which nothing changes but a document made anew
   '-rx-quirks': [],
   '-rx-html-document': [],
-  'has-slotted': [],
+  // told of each slot a change of what is assigned reaches (`slotsReached`)
+  'has-slotted': ['a:-rx-slotted'],
   // what the URL's fragment names, which an `id` or a link's `name` is
   target: ['a:id', 'a:name'],
   checked: ['a:checked', 'a:selected', 'a:type'],
@@ -6371,6 +6370,7 @@ export class Cascade {
     cue: new RuleIndex(true),
     'cue-node': new RuleIndex(true),
     'scroll-marker': new RuleIndex(true),
+    'column-marker': new RuleIndex(true),
     'scroll-marker-group': new RuleIndex(true),
     'scroll-button-block-start': new RuleIndex(true),
     'scroll-button-inline-start': new RuleIndex(true),
@@ -7941,6 +7941,7 @@ export class Cascade {
     return (
       SCROLL_BUTTONS.some((which) => this._pseudo[which].partsPointed) ||
       this._pseudo['scroll-marker'].partsPointed ||
+      this._pseudo['column-marker'].partsPointed ||
       this._pseudo['scroll-marker-group'].partsPointed
     );
   }
@@ -8288,6 +8289,11 @@ export class Cascade {
    *  in a field restyles nothing. */
   get readsControls(): boolean {
     return this._reads('a:-rx-form');
+  }
+
+  /** Whether a rule reads what a slot has (`slotsReached`). */
+  get readsSlotted(): boolean {
+    return this._reads('a:-rx-slotted');
   }
 
   /** Whether a rule reads a direction a text can turn (`directionHolder`),
@@ -11872,6 +11878,12 @@ export class Cascade {
     return this._pseudo.column.size > 0;
   }
 
+  /** Whether any rule styles a `::column::scroll-marker`: what a layout asks
+   *  before it counts any columns (`HtmlViewNode._columnsMoved`). */
+  get markedColumns(): boolean {
+    return this._pseudo['column-marker'].size > 0;
+  }
+
   /**
    * A multicol container's `::column` style (CSS Overflow 5, 5.1): what its
    * columns take, of which only the scroll snapping properties do anything
@@ -11881,6 +11893,8 @@ export class Cascade {
   columnStyleFor(
     el: Element,
     elementStyle: ComputedStyle,
+    /** Whether it is made where no rule styles one too. */
+    made = false,
   ): ComputedStyle | null {
     const index = this._pseudo.column;
     const candidates: Candidate[] = [];
@@ -11890,7 +11904,7 @@ export class Cascade {
     if (this._scoped && this._scopedPseudos.has('column')) {
       this._scopedInto(el, 'column', candidates);
     }
-    if (!candidates.length) return null;
+    if (!candidates.length && !made) return null;
     candidates.sort(byCascade);
     return this._computeStyle(el, elementStyle, false, candidates, false, null);
   }
@@ -11905,19 +11919,21 @@ export class Cascade {
    */
   scrollMarkerStyleFor(
     el: Element,
-    which: 'scroll-marker' | 'scroll-marker-group',
+    which: 'scroll-marker' | 'scroll-marker-group' | 'column-marker',
     elementStyle: ComputedStyle,
     /** Whether a page asks (`getComputedStyle`), which is answered of a
      *  marker no `content` makes a box of too. */
     read = false,
   ): ComputedStyle | null {
     const make = () => this._scrollMarkerStyle(el, which, elementStyle, read);
-    return which === 'scroll-marker' ? make() : this._styledBeside(el, make);
+    return which === 'scroll-marker-group'
+      ? this._styledBeside(el, make)
+      : make();
   }
 
   private _scrollMarkerStyle(
     el: Element,
-    which: 'scroll-marker' | 'scroll-marker-group',
+    which: 'scroll-marker' | 'scroll-marker-group' | 'column-marker',
     elementStyle: ComputedStyle,
     read: boolean,
   ): ComputedStyle | null {
@@ -11932,7 +11948,7 @@ export class Cascade {
     // the group is made whether or not a rule styles it, of the initial
     // style, blockified (WPT's scroll-marker-group-015); a marker only where
     // a rule gives it a `content`
-    if (which === 'scroll-marker' && !read) {
+    if (which !== 'scroll-marker-group' && !read) {
       if (!candidates.length || !candidates.some(setsContent)) return null;
     }
     candidates.sort(byCascade);
@@ -11944,7 +11960,7 @@ export class Cascade {
       false,
       null,
     );
-    if (which === 'scroll-marker') {
+    if (which !== 'scroll-marker-group') {
       if (read) return style;
       if (style.content === 'normal' || style.content === 'none') return null;
       // text a stylesheet made up, as a `::before`'s (`_pseudoStyle`)
@@ -17182,6 +17198,7 @@ const TREE_SCOPED = new Set([
   'animation-timeline',
   'view-transition-name',
   'view-transition-class',
+  'view-transition-group',
   'anchor-name',
   'position-anchor',
   'anchor-scope',
@@ -17259,6 +17276,9 @@ function noteTree(
       if (style.viewTransitionName !== 'none') {
         style.viewTransitionNameTree = tree;
       }
+      return;
+    case 'view-transition-group':
+      style.viewTransitionGroupTree = tree;
       return;
     case 'view-transition-class':
       style.viewTransitionClassTree = tree;

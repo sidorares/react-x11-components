@@ -42,6 +42,7 @@ import type { installEme } from './eme.js';
 import type { installMediaCapabilities } from './media-capabilities.js';
 import type { installBackgroundApis } from './background.js';
 import type { installObservable } from './observable.js';
+import type { installBoxQuads } from './box-quads.js';
 import type { installNavigatorApis } from './navigator-apis.js';
 import type { installMachineApis } from './machine-apis.js';
 import type { installShapedText } from './shaped-text.js';
@@ -165,6 +166,7 @@ export function installDom(
   backgroundApi: typeof installBackgroundApis,
   privateTokensApi: typeof installPrivateTokens,
   observableApi: typeof installObservable,
+  boxQuadsApi: typeof installBoxQuads,
   webnnApi: typeof installWebNN,
   webnnOps: typeof webnnOperations,
   namedAccess: boolean,
@@ -411,6 +413,7 @@ export function installDom(
       op !== 'fieldText' &&
       op !== 'optionText' &&
       op !== 'styleBlock' &&
+      op !== 'linkSheet' &&
       op !== 'fontFaces' &&
       op !== 'fontsWatch' &&
       op !== 'fontDescriptor' &&
@@ -674,6 +677,7 @@ export function installDom(
     'canvasColor',
     'supports',
     'rect',
+    'boxSpace',
     'rects',
     'svg',
     'svgLength',
@@ -745,6 +749,7 @@ export function installDom(
     'fontDescriptor',
     'fontMatch',
     'sheets',
+    'linkSheet',
     'importedCss',
     'renderBlocked',
     'renderUnblock',
@@ -4804,6 +4809,17 @@ export function installDom(
   };
   /** The geometry interfaces, which are made after these. */
   const geom = (): Any => GEOMETRY.classes;
+  /** `box-quads.ts`, made as a page first calls one of its methods. */
+  let boxQuadsMade: ReturnType<typeof installBoxQuads> | null = null;
+  const boxQuads = (): Any =>
+    (boxQuadsMade ??= boxQuadsApi({
+      // a node of a linked realm answers by its own
+      space: (node: Any) => node._boxSpace(),
+      frameOf: (doc: Any) => doc._frameAround(),
+      classes: geom,
+      isNode: (value: Any) => typeof value?._boxSpace === 'function',
+      error: (message, name) => new DOMException(message, name),
+    }));
   const newMatrix = (init?: Any): Any =>
     init === undefined
       ? new (geom().DOMMatrix)()
@@ -7609,7 +7625,7 @@ export function installDom(
       super();
       if (target instanceof KeyframeEffect) {
         this._target = target.target;
-        this._pseudo = target.pseudoElement;
+        this._pseudo = target._pseudo;
         this._frames = target._frames.map((f: Any) => ({ ...f }));
         this._timing = timingOf({}, target._timing);
         this._composite = target._composite;
@@ -7662,7 +7678,11 @@ export function installDom(
       this._animation?._changed();
     }
     get pseudoElement(): string | null {
-      return this._pseudo;
+      // a name an element's identity or `id` made is no name of the page's
+      // (CSS View Transitions 2, 3.1)
+      return this._pseudo?.startsWith('::view-transition-')
+        ? this._pseudo.replace(/\(-ua-(?:element|id)-.*\)$/, '(match-element)')
+        : this._pseudo;
     }
     set pseudoElement(pseudo: Any) {
       this._pseudo = pseudo === null ? null : pseudoSelector(pseudo);
@@ -8926,8 +8946,73 @@ export function installDom(
    * Each moves a step a frame, eased, from where it was to where it goes,
    * and a scroll of the same thing that is not one of its steps ends it.
    */
-  const smoothRuns = new Map<Any, { token: number; to: [number, number] }>();
+  const smoothRuns = new Map<
+    Any,
+    {
+      token: number;
+      to: [number, number];
+      /** What waits for it: told whether another scroll ended it. */
+      done: ((interrupted: boolean) => void)[];
+    }
+  >();
   let smoothSeq = 0;
+  const endSmooth = (key: Any, interrupted: boolean): void => {
+    const run = smoothRuns.get(key);
+    if (!run) return;
+    smoothRuns.delete(key);
+    for (const tell of run.done) tell(interrupted);
+  };
+  /** The smooth scrolls the call under way waits for, or null outside one. */
+  let awaited: ((tell: (interrupted: boolean) => void) => void)[] | null = null;
+  /** What a scroll method answers (CSSOM View 4, "scroll completion"): a
+   *  promise of whether another scroll interrupted it, settled once every
+   *  scroll it started is over, and at once where each was. */
+  const scrollDone = (scroll: () => void): Promise<Any> => {
+    const around = awaited;
+    const own = (awaited = [] as NonNullable<typeof awaited>);
+    try {
+      scroll();
+    } catch (error) {
+      return Promise.reject(error);
+    } finally {
+      awaited = around;
+    }
+    return new Promise((settle) => {
+      let left = own.length;
+      let interrupted = false;
+      if (!left) settle({ interrupted });
+      for (const wait of own) {
+        wait((cut) => {
+          interrupted ||= cut;
+          if (!--left) settle({ interrupted });
+        });
+      }
+    });
+  };
+  /** A scroll method's arguments, as Web IDL's overloads take them: two
+   *  numbers, or none or one dictionary. */
+  const scrollArguments = (
+    args: readonly Any[],
+    where: string,
+  ): { left?: Any; top?: Any; behavior?: Any } => {
+    if (args.length > 1) return { left: args[0], top: args[1] };
+    const options = args[0] ?? {};
+    if (typeof options !== 'object' && typeof options !== 'function') {
+      throw new TypeError(
+        `${where}: The provided value is not of type 'ScrollToOptions'.`,
+      );
+    }
+    const { behavior, left, top } = options;
+    return { left, top, behavior: scrollBehaviorOf(behavior, where) };
+  };
+  const scrollBehaviorOf = (behavior: Any, where: string): Any => {
+    if (behavior === undefined) return undefined;
+    const word = str(behavior);
+    if (word === 'auto' || word === 'instant' || word === 'smooth') return word;
+    throw new TypeError(
+      `${where}: The provided value '${word}' is not a valid enum value of type ScrollBehavior.`,
+    );
+  };
   /** Whether a scroll asked with `behavior` is smooth: as it says, or, for
    *  `auto`, as the scroller's `scroll-behavior` says. One that snaps goes
    *  at once, since each step would snap. */
@@ -8948,6 +9033,29 @@ export function installDom(
       str(style.getPropertyValue?.('scroll-behavior') ?? 'auto') === 'smooth'
     );
   };
+  /** `scroll()`, `scrollTo()` and `scrollBy()` of an element. */
+  const elementScroll = (
+    el: Any,
+    args: Any[],
+    name: string,
+    by: boolean,
+  ): Promise<Any> =>
+    scrollDone(() => {
+      const to = scrollArguments(
+        args,
+        `Failed to execute '${name}' on 'Element'`,
+      );
+      if (el._quirksRoot()) return;
+      const at = (v: Any, from: number): number | undefined => {
+        if (!by) return v === undefined ? undefined : Number(v);
+        const moved = Number(v ?? 0);
+        return from + (Number.isFinite(moved) ? moved : 0);
+      };
+      const left = at(to.left, by ? el.scrollLeft : 0);
+      const top = at(to.top, by ? el.scrollTop : 0);
+      if (left === undefined && top === undefined) return;
+      el._scrollTo(left, top, by, to.behavior);
+    });
   /** The scrollers whose `scrollend` a smooth scroll held back, which they
    *  are owed once it is over. */
   const scrollendOwed = new Set<Any>();
@@ -8977,9 +9085,15 @@ export function installDom(
     // one going there already goes on: a page that asks again at every
     // turn of a timer would otherwise start it again for good
     const going = smoothRuns.get(key);
-    if (going && going.to[0] === to[0] && going.to[1] === to[1]) return;
+    if (going && going.to[0] === to[0] && going.to[1] === to[1]) {
+      awaited?.push((tell) => going.done.push(tell));
+      return;
+    }
+    endSmooth(key, true);
     const token = ++smoothSeq;
-    smoothRuns.set(key, { token, to });
+    const done: ((interrupted: boolean) => void)[] = [];
+    smoothRuns.set(key, { token, to, done });
+    awaited?.push((tell) => done.push(tell));
     const distance = Math.hypot(to[0] - from[0], to[1] - from[1]);
     // longer for a longer way, within what a browser takes
     const duration = Math.min(700, Math.max(250, distance / 4));
@@ -8990,6 +9104,7 @@ export function installDom(
       const t = Math.min(1, (now - start) / duration);
       const eased = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
       const last = t >= 1;
+      const ended = last ? smoothRuns.get(key) : null;
       if (last) {
         smoothRuns.delete(key);
         smoothEnded(key);
@@ -9002,6 +9117,7 @@ export function installDom(
         last,
       );
       if (!last) requestFrame(tick);
+      for (const tell of ended?.done ?? []) tell(false);
     };
     requestFrame(tick);
   };
@@ -9014,7 +9130,7 @@ export function installDom(
     const doc = target.nodeType === 9 ? target : target.ownerDocument;
     for (const key of [...smoothRuns.keys()]) {
       if (key !== doc?.documentElement && !key.contains?.(target)) continue;
-      smoothRuns.delete(key);
+      endSmooth(key, true);
       smoothEnded(key);
     }
   };
@@ -9712,7 +9828,7 @@ export function installDom(
       const target = a._effect.target;
       let byPseudo = groups.get(target);
       if (!byPseudo) groups.set(target, (byPseudo = new Map()));
-      const pseudo = a._effect.pseudoElement ?? null;
+      const pseudo = a._effect._pseudo ?? null;
       let list = byPseudo.get(pseudo);
       if (!list) byPseudo.set(pseudo, (list = []));
       list.push(a);
@@ -10788,7 +10904,7 @@ export function installDom(
   /** Whether an effect is of the element, and the pseudo-element, whose
    *  style runs a CSS animation or transition. */
   const ownTarget = (a: Any, effect: Any): boolean =>
-    effect.target === a._on && effect.pseudoElement === a._onPseudo;
+    effect.target === a._on && effect._pseudo === a._onPseudo;
   /** What the cascade is told a CSS animation or transition draws: nothing
    *  for what its style says, `null` for nothing at all, and otherwise the
    *  effect a page gave it (`_hostEffect`). */
@@ -11241,6 +11357,16 @@ export function installDom(
   ];
   /** Each CSS animation's object, by its run's key. */
   const cssAnimationObjects = new Map<number, Any>();
+  /** The animations' and the transitions' objects let go of since their
+   *  events were last told, by their lists: the cancel that is still to tell
+   *  names its own (`dispatchCssEvents`). */
+  const cssObjectsGone = new Map<Any, Map<number, Any>>();
+  const letGoOf = (objects: Map<number, Any>, key: number): void => {
+    let gone = cssObjectsGone.get(objects);
+    if (!gone) cssObjectsGone.set(objects, (gone = new Map()));
+    gone.set(key, objects.get(key));
+    objects.delete(key);
+  };
   /** The CSS animations a page's script did something to, which are none
    *  of `liveAnimations`, the list of a script's own. */
   const heldCssAnimations = new Set<Any>();
@@ -11552,7 +11678,7 @@ export function installDom(
         // no animation of a rule's, which a subtree that is skipped holds
         // back (`skippedNow`)
         if (cssAnimationObjects.get(a._key) === a) {
-          cssAnimationObjects.delete(a._key);
+          letGoOf(cssAnimationObjects, a._key);
         }
         return;
       }
@@ -11574,7 +11700,7 @@ export function installDom(
     for (const [key, a] of [...objects]) {
       const on = a._on ?? a._effect?._target;
       if (!keys.has(key) && (on?.ownerDocument ?? document) === doc) {
-        objects.delete(key);
+        letGoOf(objects, key);
       }
     }
   };
@@ -11619,7 +11745,7 @@ export function installDom(
         };
         a = new CSSAnimation(effect, cssTimelineOf(info.timeline, el));
         a._on = el;
-        a._onPseudo = effect.pseudoElement;
+        a._onPseudo = effect._pseudo;
         a._made = effect;
         a._name = info.name;
         a._key = info.key;
@@ -11911,7 +12037,7 @@ export function installDom(
         t._key = info.key;
         t._made = effect;
         t._on = effect.target;
-        t._onPseudo = effect.pseudoElement;
+        t._onPseudo = effect._pseudo;
         cssTransitionObjects.set(info.key, t);
       }
       // one waiting is started at a frame (`followTransition`), and one a
@@ -13567,6 +13693,20 @@ export function installDom(
     splitText(offset: Any): Any {
       return wrap(Number(call('splitText', this._id, Number(offset) >>> 0)));
     }
+    /** Its lines as a range measures them, with no edges, from the first's
+     *  corner (`box-quads.ts`): bounds, where a transform turns them. */
+    _boxSpace(): Any {
+      const range = new Range();
+      range.selectNodeContents(this);
+      const lines = Array.from(range.getClientRects()) as Any[];
+      if (!lines.length || !this.data) return null;
+      const { x, y } = lines[0];
+      const box = lines.flatMap((r) => [r.x - x, r.y - y, r.width, r.height]);
+      return {
+        map: [1, 0, x, 0, 1, y, 0, 0, 1],
+        boxes: { margin: box, border: box, padding: box, content: box },
+      };
+    }
   }
   Object.defineProperty(Text.prototype, 'nodeType', nodeTypeOf(3));
   class Comment extends CharacterData {
@@ -14005,10 +14145,7 @@ export function installDom(
           StyleSheetList,
           [],
           // none while the tree is in no document (CSSOM 6.2)
-          () =>
-            this.host?.isConnected
-              ? wrapAll(call('sheets', this._id)).map((el) => sheetOf(el))
-              : [],
+          () => (this.host?.isConnected ? sheetsIn(this) : []),
           true,
           null,
         ),
@@ -15950,6 +16087,34 @@ export function installDom(
       const v = scrollAround(this);
       return GEOMETRY.laid(r[0] - v.scrollX, r[1] - v.scrollY, r[2], r[3]);
     }
+    /** Its boxes in a space of its own, and the map to its viewport
+     *  (`box-quads.ts`). */
+    _boxSpace(): Any {
+      const flat = String(call('boxSpace', this._id) ?? '');
+      if (flat) {
+        const [map, margin, border, padding, content] = flat
+          .split('|')
+          .map((part) => part.split(',').map(Number));
+        const v = scrollAround(this);
+        for (let i = 0; i < 3; i += 1) {
+          map[i] -= v.scrollX * map[6 + i];
+          map[3 + i] -= v.scrollY * map[6 + i];
+        }
+        return { map, boxes: { margin, border, padding, content } };
+      }
+      // what an `<svg>` holds has one box, its own, through its matrix
+      const at = this as Any;
+      const m = at.ownerSVGElement && at.getScreenCTM?.();
+      if (!m || !at.getClientRects().length) return null;
+      const b = at.getBBox();
+      const x = m.a * b.x + m.c * b.y + m.e;
+      const y = m.b * b.x + m.d * b.y + m.f;
+      const box = [0, 0, b.width, b.height];
+      return {
+        map: [m.a, m.c, x, m.b, m.d, y, 0, 0, 1],
+        boxes: { margin: box, border: box, padding: box, content: box },
+      };
+    }
     getClientRects(): Any {
       // a rectangle a fragment: each piece columns broke a box into, each
       // line an inline box is on (CSSOM View 6.1)
@@ -16189,7 +16354,7 @@ export function installDom(
       const ok = (v: number | undefined) =>
         v !== undefined && Number.isFinite(v);
       if (behavior !== 'step') {
-        if (!scrollsSmoothly(this, behavior)) smoothRuns.delete(this);
+        if (!scrollsSmoothly(this, behavior)) endSmooth(this, true);
         else {
           // a viewport's reach is the host's to clamp to, which a frame's
           // root does not read back, and where it is is the window's to
@@ -16215,7 +16380,7 @@ export function installDom(
             );
           } else {
             // where it is already: one under way elsewhere stops
-            smoothRuns.delete(this);
+            endSmooth(this, true);
           }
           return;
         }
@@ -16252,32 +16417,14 @@ export function installDom(
         relative,
       );
     }
-    scroll(a?: Any, b?: Any): void {
-      this.scrollTo(a, b);
+    scroll(...args: Any[]): Promise<Any> {
+      return elementScroll(this, args, 'scroll', false);
     }
-    scrollTo(a?: Any, b?: Any): void {
-      if (this._quirksRoot()) return;
-      if (a && typeof a === 'object') {
-        this._scrollTo(
-          a.left === undefined ? undefined : Number(a.left),
-          a.top === undefined ? undefined : Number(a.top),
-          false,
-          a.behavior,
-        );
-      } else if (a !== undefined) this._scrollTo(Number(a), Number(b));
+    scrollTo(...args: Any[]): Promise<Any> {
+      return elementScroll(this, args, 'scrollTo', false);
     }
-    scrollBy(a?: Any, b?: Any): void {
-      if (this._quirksRoot()) return;
-      const by =
-        a && typeof a === 'object'
-          ? { x: Number(a.left ?? 0), y: Number(a.top ?? 0) }
-          : { x: Number(a ?? 0), y: Number(b ?? 0) };
-      this._scrollTo(
-        this.scrollLeft + (Number.isFinite(by.x) ? by.x : 0),
-        this.scrollTop + (Number.isFinite(by.y) ? by.y : 0),
-        true,
-        a && typeof a === 'object' ? a.behavior : undefined,
-      );
+    scrollBy(...args: Any[]): Promise<Any> {
+      return elementScroll(this, args, 'scrollBy', true);
     }
     /** Brought into view through every scroll container around it whose
      *  scroll moves it, the innermost first, and then the viewport (CSSOM
@@ -16296,7 +16443,17 @@ export function installDom(
      *  up as its `scroll-snap-align` says where it is one of its areas
      *  (CSS Scroll Snap 1, "choosing snap positions"), and a container
      *  that does not snap too. */
-    scrollIntoView(arg?: Any): void {
+    scrollIntoView(arg?: Any): Promise<Any> {
+      return scrollDone(() => this._scrollIntoView(arg));
+    }
+    _scrollIntoView(arg?: Any): void {
+      const behavior =
+        arg && typeof arg === 'object'
+          ? scrollBehaviorOf(
+              arg.behavior,
+              "Failed to execute 'scrollIntoView' on 'Element'",
+            )
+          : undefined;
       const block =
         arg && typeof arg === 'object'
           ? str(arg.block ?? 'start')
@@ -16311,7 +16468,7 @@ export function installDom(
         block,
         inline,
         false,
-        arg && typeof arg === 'object' ? arg.behavior : undefined,
+        behavior,
         // an alignment the page names is the one it is brought in with,
         // its `scroll-snap-align` aside (CSS Scroll Snap 1, 6.2)
         !!(
@@ -16323,6 +16480,35 @@ export function installDom(
         !!(arg && typeof arg === 'object') &&
           str(arg.container ?? 'all') === 'nearest',
       );
+    }
+    /** The scroll container that scrolls this (CSSOM View 7.1): the nearest
+     *  on its containing blocks that it can see, past one in a shadow tree
+     *  it is not in; else what scrolls the viewport, but for what is fixed
+     *  to it. */
+    scrollParent(): Any {
+      const own = this.ownerDocument;
+      const page = own?.scrollingElement ?? null;
+      if (
+        this === own?.documentElement ||
+        (this === own?.body && this === page) ||
+        !docRect(this)
+      ) {
+        return null;
+      }
+      const seen = new Set<Any>();
+      for (
+        let root = this.getRootNode();
+        root;
+        root = root.host?.getRootNode()
+      ) {
+        seen.add(root);
+      }
+      for (let at = flatParentNode(this); at; at = flatParentNode(at)) {
+        if (!(at instanceof Element) || at === own.documentElement) continue;
+        if (!seen.has(at.getRootNode()) || !scrollStateOf(at)) continue;
+        if (call('scrollMoves', at._id, this._id) === true) return at;
+      }
+      return call('atViewport', this._id) === '' ? null : page;
     }
     /** WebKit's, which Chrome and Firefox have and pages call: nothing
      *  where the element shows in each container around it already, and
@@ -16564,7 +16750,7 @@ export function installDom(
           if (nearest) return;
           continue;
         }
-        smoothRuns.delete(at);
+        endSmooth(at, true);
         call(
           'scrollElement',
           at._id,
@@ -16640,7 +16826,7 @@ export function installDom(
         // lined up where the glide is going
         return onward(v.scrollX + byX, v.scrollY + byY);
       }
-      if (page) smoothRuns.delete(page);
+      if (page) endSmooth(page, true);
       if (own !== document) {
         call(
           'viewScrollTo',
@@ -19085,6 +19271,11 @@ export function installDom(
         .find((t: string) => [...t].length === 1);
       if (!token || token.toLowerCase() !== want) continue;
       if (el.closest('[hidden]') || el.disabled) continue;
+      // an option is chosen where it is, its select or its picker shut
+      if (el instanceof HTMLOptionElement) {
+        if (call('commandOption', el._id)) return true;
+        continue;
+      }
       el.focus({ focusVisible: true });
       if (
         el.matches(
@@ -37885,8 +38076,10 @@ export function installDom(
       if (this._gone || !this._owner?.isConnected) return null;
       // a `<link>` given `disabled` has no sheet, and the one it had is
       // let go of (HTML 4.6.7.12, the `disabled` attribute)
-      if (this._owner instanceof HTMLLinkElement && linkDisabled(this._owner)) {
-        return null;
+      if (this._owner instanceof HTMLLinkElement) {
+        if (linkDisabled(this._owner)) return null;
+        // nor has one that came to be a module's
+        if (attrValue(this._owner, 'import') !== null) return null;
       }
       // an `<?xml-stylesheet?>`'s sheet is the instruction's, which the
       // host stands a `<link>` for
@@ -37932,7 +38125,10 @@ export function installDom(
           this._owner ? (this._owner.getAttribute('media') ?? '') : this._media,
         (text) => {
           if (this._owner) this._owner.setAttribute('media', text);
-          else this._media = text;
+          else {
+            this._media = text;
+            if (this._constructed) readopt(this);
+          }
         },
       ));
     }
@@ -38357,7 +38553,29 @@ export function installDom(
    *  sheet it names loads (WPT's
    *  stylesheet-not-removed-until-next-stylesheet-loads). */
   const loadedFrom = new WeakMap<object, string>();
+  /** The CSS modules' sheets, by the number the host has each by. */
+  const linkedModules = new Map<number, Any>();
+  /** The engine made a CSS module's sheet, for the URL the module map has it
+   *  at: taken by the engine, and off the global, before page code runs. */
+  G.__moduleSheetMade = (sheet: Any, url: string): void => {
+    tellSheet(sheet);
+    linkedModules.set(sheet._adopted, sheet);
+    call('moduleSheet', url, sheet._adopted);
+  };
   const sheetOf = (el: Any): Any => {
+    // a `<link import>`'s is its module's, one for every link of it
+    if (el instanceof HTMLLinkElement) {
+      const number = Number(call('linkSheet', el._id));
+      if (attrValue(el, 'import') !== null) {
+        linkLetGo(el);
+        loadedFrom.delete(el);
+        return linkedModules.get(number) ?? null;
+      }
+      // and an `href`'s has none until it comes, but the one before it
+      if (attrValue(el, 'href') === null || (!number && !loadedFrom.has(el))) {
+        return null;
+      }
+    }
     let sheet = ownedSheets.get(el);
     // a `<style>` whose children changed has another sheet (HTML 4.2.6,
     // "update a style block"), its old one owned by nothing; asked of the
@@ -38385,17 +38603,22 @@ export function installDom(
     }
     return sheet;
   };
+  /** A tree's sheets, in order, those that have come. */
+  const sheetsIn = (root: Any): Any[] =>
+    wrapAll(call('sheets', root._id)).map(sheetOf).filter(Boolean);
   /** Whether a `<link>` has `disabled`, which takes its sheet away (HTML
    *  4.6.7.12): the sheet it had is owned by nothing from then on, and the
    *  one a load after the attribute goes brings in is another. */
   const linkDisabled = (el: Any): boolean => {
     if (!el.hasAttribute('disabled')) return false;
-    const sheet = ownedSheets.get(el);
-    if (sheet) {
-      sheet._gone = true;
-      ownedSheets.delete(el);
-    }
+    linkLetGo(el);
     return true;
+  };
+  const linkLetGo = (el: Any): void => {
+    const sheet = ownedSheets.get(el);
+    if (!sheet) return;
+    sheet._gone = true;
+    ownedSheets.delete(el);
   };
   /** A `<link>`'s sheet loaded from where its `href` is now: one made for
    *  another address is let go of, and the next is this one's. */
@@ -38549,7 +38772,9 @@ export function installDom(
    *  one (CSSOM 6.1.2's `baseURL`), as a CSS module's is the module's, and
    *  the rules a page reads back as it wrote them. */
   const hostSheetText = (sheet: Any): string => {
-    const text = (sheet._rules as string[]).join('\n');
+    const rules = (sheet._rules as string[]).join('\n');
+    // its own media is over all of it, wherever it is used
+    const text = sheet._media ? `@media ${sheet._media} {\n${rules}\n}` : rules;
     return sheet._base ? String(call('cssAbsolute', text, sheet._base)) : text;
   };
   /** `document.adoptedStyleSheets`: the sheets, and the array a page
@@ -40114,13 +40339,7 @@ export function installDom(
     }
     get styleSheets(): Any {
       return heldList(this, 'styleSheets', () =>
-        listMade(
-          StyleSheetList,
-          [],
-          () => wrapAll(call('sheets', this._id)).map((el) => sheetOf(el)),
-          true,
-          null,
-        ),
+        listMade(StyleSheetList, [], () => sheetsIn(this), true, null),
       );
     }
     get currentScript(): Any {
@@ -40318,6 +40537,24 @@ export function installDom(
     }
     // the root, or in quirks mode the body where it scrolls nothing of
     // its own, and else nothing (CSSOM View 7)
+    /** The element that shows this document in the one around it. */
+    _frameAround(): Any {
+      return this === document
+        ? frameElementNow()
+        : wrap(Number(call('frameElement', this._id)));
+    }
+    /** Its viewport, whichever box is asked for (`box-quads.ts`). */
+    _boxSpace(): Any {
+      const root = this.documentElement;
+      if (!root || (this !== document && !this.defaultView)) return null;
+      const v = this === document ? viewport() : (frameViewport(this) as Any);
+      const [barX, barY] = barRoom(this);
+      const box = [0, 0, v.width - barX, v.height - barY];
+      return {
+        map: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        boxes: { margin: box, border: box, padding: box, content: box },
+      };
+    }
     get scrollingElement(): Any {
       if (!call('quirks', this._id)) return this.documentElement;
       const body = this.body;
@@ -43259,7 +43496,14 @@ export function installDom(
   /** A transition's step, asked of the view that draws its document, for
    *  the element it was started on where it was. */
   const transitionOp = (vt: Any, op: string): Any =>
-    call(op, vt._doc._id, vt._scope ? vt._scope._id : null);
+    call(
+      op,
+      vt._doc._id,
+      vt._scope ? vt._scope._id : null,
+      op === 'vtOld' && vt._roots.length
+        ? JSON.stringify(vt._roots.map((root: Any) => root._id))
+        : null,
+    );
 
   /** How long an update callback may take before the transition is
    *  skipped (7.4, "implementation-defined"): Chrome's four seconds. */
@@ -43274,6 +43518,9 @@ export function installDom(
     /** The element it was started on (CSS View Transitions 2, 2.2), or
      *  null for the document's. */
     _scope: Any = null;
+    /** The shadow roots whose rules name what it captures, as it was started
+     *  with (`shadowRoots`). */
+    _roots: Any[] = [];
     _callback: Any;
     /** Whether `callUpdate` has already run (7.5), or a cross-document
      *  transition that has no update callback to call. */
@@ -44185,6 +44432,29 @@ export function installDom(
     const shown = frame ? frameDocumentOf(frame) : null;
     return !!shown && shown !== doc;
   };
+  /** `StartViewTransitionOptions.shadowRoots`, a `sequence<ShadowRoot>`
+   *  (WPT's css-view-transitions/scoped/shadow-roots-*), read once. */
+  const transitionRoots = (given: Any): Any[] => {
+    if (given === undefined) return [];
+    const wrong = (): never => {
+      throw new TypeError(
+        "Failed to read the 'shadowRoots' property from 'StartViewTransitionOptions': The provided value is not a sequence of ShadowRoot.",
+      );
+    };
+    if (
+      given === null ||
+      (typeof given !== 'object' && typeof given !== 'function') ||
+      typeof given[Symbol.iterator] !== 'function'
+    ) {
+      return wrong();
+    }
+    const roots = new Set<Any>();
+    for (const root of given) {
+      if (!(root instanceof ShadowRoot)) return wrong();
+      roots.add(root);
+    }
+    return [...roots];
+  };
   /** `document.startViewTransition()` (7.2), of the document asked. */
   const startViewTransition = (
     options: Any,
@@ -44197,9 +44467,14 @@ export function installDom(
         : options && typeof options === 'object'
           ? (options.update ?? null)
           : null;
+    const roots =
+      options && typeof options === 'object'
+        ? transitionRoots(options.shadowRoots)
+        : [];
     const vt = new ViewTransition(callback, TRANSITION_KEY);
     vt._doc = doc;
     vt._scope = scope;
+    vt._roots = roots;
     if (options && typeof options === 'object' && options.types) {
       for (const t of options.types) vt._types.add(t);
     }
@@ -45847,6 +46122,31 @@ export function installDom(
       fits: fits === 1,
     };
   };
+  // CSSOM View's GeometryUtils, on each interface that has the mixin
+  for (const Interface of [Element, Text, Document] as Any[]) {
+    const utils = {
+      getBoxQuads(options: Any = undefined): Any {
+        return boxQuads().quads(this, options);
+      },
+      convertQuadFromNode(quad: Any, from: Any, options: Any = undefined): Any {
+        return boxQuads().convert(this, 'Quad', quad, from, options);
+      },
+      convertRectFromNode(rect: Any, from: Any, options: Any = undefined): Any {
+        return boxQuads().convert(this, 'Rect', rect, from, options);
+      },
+      convertPointFromNode(
+        point: Any,
+        from: Any,
+        options: Any = undefined,
+      ): Any {
+        return boxQuads().convert(this, 'Point', point, from, options);
+      },
+    };
+    Object.defineProperties(
+      Interface.prototype,
+      Object.getOwnPropertyDescriptors(utils),
+    );
+  }
   /** The viewport of a frame's document of this realm's, which has no realm
    *  of its own: its frame's content box, scrolled as its view has it. */
   const frameViewport = (
@@ -48565,7 +48865,11 @@ export function installDom(
           // one and `text/plain` (WPT's fetch/content-type/response)
           (bytes: Uint8Array) => {
             const mime = extractMime(this.headers.get('content-type') ?? null);
-            return new Blob([bytes], { type: mime ? serializeMime(mime) : '' });
+            const blob = new Blob([bytes]);
+            // its parameters in the case they were sent in, which a type a
+            // page gives a blob is not kept in
+            if (mime) blob._type = serializeMime(mime);
+            return blob;
           },
         );
       },
@@ -52728,6 +53032,9 @@ export function installDom(
       const units: number[] = [];
       const bad = (): void => {
         if (this.fatal) {
+          // the next call starts anew, what is left of this one dropped
+          // (Encoding 7.3, `decode()`, step 5)
+          this._started = false;
           throw new TypeError(
             "Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.",
           );
@@ -52813,6 +53120,7 @@ export function installDom(
         (stream ? 1 : 0) | (this.fatal ? 2 : 0),
       );
       if (text === null) {
+        this._started = false;
         throw new TypeError(
           "Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.",
         );
@@ -53087,6 +53395,7 @@ export function installDom(
               lastModified: value.lastModified,
             })
           : new Blob([value], { type: value.type });
+      out._type = value.type;
       seen.set(value, out);
       return out;
     }
@@ -54050,6 +54359,10 @@ export function installDom(
           ...(v instanceof File && { fn: v.name, fm: v.lastModified }),
         };
       }
+      // a file list, its files with it (File API 5)
+      if (v instanceof FileList) {
+        return { i: index, t: 'FL', f: Array.from(v as Any, walk) };
+      }
       if (v instanceof ImageData) {
         return {
           i: index,
@@ -54512,6 +54825,12 @@ export function installDom(
                   type: v.y,
                   lastModified: v.fm,
                 });
+          // as it was, whose case a body's type keeps
+          out._type = str(v.y);
+          break;
+        case 'FL':
+          made[v.i] = null;
+          out = listMade(FileList, v.f.map(make), null, false, null);
           break;
         case 'Z': {
           const bytes = bytesOfBase64(v.b);
@@ -55119,8 +55438,6 @@ export function installDom(
     }
     return out;
   };
-  /** A `Blob`'s type as File API has it: nothing past printable ASCII,
-   *  lowercase. */
   const blobType = (type: string): string =>
     /^[\x20-\x7e]*$/.test(type) ? type.toLowerCase() : '';
   /** A `BlobPart` (File API 3.1), converted as Web IDL converts the union
@@ -60067,7 +60384,13 @@ export function installDom(
           return;
         }
         // a max age of no more than nothing deletes it, as `Max-Age` does
-        const expires = maxAge !== null ? Date.now() + maxAge * 1000 : given;
+        // whatever its size, where a date has a least and a greatest
+        const expires =
+          maxAge === null
+            ? given
+            : maxAge > 0
+              ? Math.min(Date.now() + maxAge * 1000, 8.64e15)
+              : 0;
         const sameSite = str(init.sameSite ?? 'strict');
         if (!['strict', 'lax', 'none'].includes(sameSite)) {
           fail(new TypeError(`'${sameSite}' is not a SameSite value.`));
@@ -63419,11 +63742,22 @@ export function installDom(
             `Failed to execute 'request' on 'WakeLock': The provided value '${kind}' is not a valid enum value of type WakeLockType.`,
           );
         }
-        const refused = (why: string): Any =>
+        const refused = (why: string, name = 'NotAllowedError'): Any =>
           new DOMException(
             `Failed to execute 'request' on 'WakeLock': ${why}`,
-            'NotAllowedError',
+            name,
           );
+        /** What a document no screen is kept on for is refused with: one not
+         *  fully active, or hidden (Screen Wake Lock, 7.2.1). */
+        const notShown = (): Any =>
+          !active()
+            ? refused('The document is not fully active.', 'InvalidStateError')
+            : hidden()
+              ? refused(
+                  'The requesting page is not visible.',
+                  'InvalidStateError',
+                )
+              : null;
         const active = (): boolean =>
           !!doc &&
           !doc._unloaded &&
@@ -63431,7 +63765,7 @@ export function installDom(
             ? call('fullyActive') !== false
             : activeToTheTop(doc));
         const hidden = (): boolean => doc?.visibilityState === 'hidden';
-        if (!active()) throw refused('The document is not fully active.');
+        if (!active()) throw notShown();
         if (call('featureUsed', 'screen-wake-lock') !== true) {
           throw refused(
             'Access to the feature "screen-wake-lock" is disallowed by permissions policy.',
@@ -63440,7 +63774,7 @@ export function installDom(
         if (call('wakeLock', 'supported') !== true) {
           throw refused('Wake Lock is not supported.');
         }
-        if (hidden()) throw refused('The requesting page is not visible.');
+        if (hidden()) throw notShown();
         const decided = (state: string): void => {
           if (state !== 'granted') {
             reject(refused('Wake Lock permission request denied.'));
@@ -63449,12 +63783,9 @@ export function installDom(
           // in a task, where the document may have gone or been hidden
           setTimer(
             () => {
-              if (!active()) {
-                reject(refused('The document is not fully active.'));
-                return;
-              }
-              if (hidden()) {
-                reject(refused('The requesting page is not visible.'));
+              const why = notShown();
+              if (why) {
+                reject(why);
                 return;
               }
               // the host asks everything again, and counts what it lets
@@ -67003,6 +67334,10 @@ export function installDom(
     if (!form.isConnected || !documentFullyActive(form.ownerDocument)) return;
     // nothing while its entry list is being made (HTML 4.10.21.3, step 4)
     if (constructingEntryList.has(form)) return;
+    // nor from a document sandboxed from forms, a dialog's as much (step 3)
+    const sandboxed = (): boolean =>
+      call('formsSandboxed', form.ownerDocument._id) === true;
+    if (sandboxed()) return;
     // with the entry list the page made, where it made one, which its
     // `formdata` listeners may have added to (HTML 4.10.21.4)
     const submit = (made?: Any) =>
@@ -67095,19 +67430,22 @@ export function installDom(
     // document's is, its script run in it as a link's (`navigateTo`)
     const javascript = JAVASCRIPT_URL.test(url);
     if (!self && !framed) {
-      // its entry list as it is now, where it is held: what a listener sets
-      // after its submit() is in no entry of it. An image button's point is
-      // the host's to add.
-      const held =
-        heldSubmissions.has(form._id) &&
-        !(submitter instanceof HTMLInputElement && submitter.type === 'image')
-          ? submittedEntries(
-              form,
-              submitter && isSubmitButton(submitter) && submitter.form === form
-                ? submitter
-                : null,
-            )
-          : undefined;
+      // its entry list as it is now, its `formdata` told before `submit()`
+      // returns: what a listener sets after is in no entry of it. An image
+      // button's point is the host's to add.
+      const held = !(
+        submitter instanceof HTMLInputElement && submitter.type === 'image'
+      )
+        ? submittedEntries(
+            form,
+            submitter && isSubmitButton(submitter) && submitter.form === form
+              ? submitter
+              : null,
+          )
+        : undefined;
+      // a `formdata` listener may have taken the form out, or to a document
+      // that sends none
+      if (!form.isConnected || sandboxed()) return;
       go(() => {
         // a new window is made for one to `_blank`, which spends the
         // activation of the window the form is in, as a popup does
@@ -67133,8 +67471,8 @@ export function installDom(
       formData.append(submitter.name, submitter.value ?? '');
     }
     // a `formdata` listener may have taken the form out (HTML 4.10.21.3,
-    // step 9), which then goes nowhere
-    if (!form.isConnected) return;
+    // step 9), or to a document that sends none, and it goes nowhere
+    if (!form.isConnected || sandboxed()) return;
     const post = method === 'post';
     // the action as it is for a `javascript:` URL, GET or POST (HTML
     // 4.10.21.3, its scheme's "plan to navigate to parsed action")
@@ -76988,26 +77326,28 @@ export function installDom(
   define('Audio', Audio);
   // the root's scroll, which is the viewport's, smooth where it is asked
   // to be or the root's `scroll-behavior` says (`_scrollTo`)
-  define('scrollTo', (x: Any, y?: Any) => {
-    const to = typeof x === 'object' && x ? x : { left: x, top: y };
-    const v = viewport();
-    const left = Number(to.left ?? pageScrollX(v)) || 0;
-    const top = Number(to.top ?? pageScrollY(v)) || 0;
-    const root = document.documentElement;
-    if (root) root._scrollTo(left, top, false, to.behavior);
-    else call('scrollTo', left, top);
-  });
-  define('scroll', G.scrollTo);
-  define('scrollBy', (x: Any, y?: Any) => {
-    const by = typeof x === 'object' && x ? x : { left: x, top: y };
-    const v = viewport();
-    const left = pageScrollX(v) + (Number(by.left) || 0);
-    const top = pageScrollY(v) + (Number(by.top) || 0);
-    const root = document.documentElement;
-    // a relative scroll, which a snapping root snaps the way it went
-    if (root) root._scrollTo(left, top, true, by.behavior);
-    else call('scrollTo', left, top, undefined, true);
-  });
+  const windowScroll = (args: Any[], name: string): Promise<Any> =>
+    scrollDone(() => {
+      const to = scrollArguments(
+        args,
+        `Failed to execute '${name}' on 'Window'`,
+      );
+      const v = viewport();
+      const by = name === 'scrollBy';
+      const left = by
+        ? pageScrollX(v) + (Number(to.left) || 0)
+        : Number(to.left ?? pageScrollX(v)) || 0;
+      const top = by
+        ? pageScrollY(v) + (Number(to.top) || 0)
+        : Number(to.top ?? pageScrollY(v)) || 0;
+      const root = document.documentElement;
+      // a relative scroll, which a snapping root snaps the way it went
+      if (root) root._scrollTo(left, top, by, to.behavior);
+      else call('scrollTo', left, top, undefined, by || undefined);
+    });
+  define('scrollTo', (...args: Any[]) => windowScroll(args, 'scrollTo'));
+  define('scroll', (...args: Any[]) => windowScroll(args, 'scroll'));
+  define('scrollBy', (...args: Any[]) => windowScroll(args, 'scrollBy'));
   // a string handed to one is compiled as script, which a policy without
   // `'unsafe-eval'` refuses: the timer is then never set, and its handle is
   // 0, with nothing reported but the violation (HTML 8.6, the timer
@@ -79557,6 +79897,12 @@ export function installDom(
       secure,
       MessageChannel,
       activated: () => hasTransientActivation(),
+      activation: {
+        spend: consumeActivation,
+        restore: () => {
+          lastActivation = now();
+        },
+      },
       active: () => activeToTheTop(document),
       later: (fn: () => void) => setTimer(fn, 0, [], false),
       frames: () => trackStreams!.codec,
@@ -81237,7 +81583,7 @@ export function installDom(
           const text = key === 'Enter' ? '\r' : key;
           if ([...text].length === 1 && key !== '\u007f') {
             const charCode = text.codePointAt(0)!;
-            go = dispatchTask(
+            const pressed = dispatchTask(
               target,
               trusted(
                 new KeyboardEvent('keypress', {
@@ -81248,6 +81594,8 @@ export function installDom(
                 }),
               ),
             );
+            // an option is chosen by the `keydown`, which the page let be
+            go = pressed || target instanceof HTMLOptionElement;
           }
         }
         if (!go) return false;
@@ -84826,6 +85174,9 @@ export function installDom(
           ev instanceof AnimationEvent
             ? cssAnimationObjects
             : cssTransitionObjects;
+        // one a style took away, let go of before its cancel was told
+        const gone = cssObjectsGone.get(objects)?.get(e.key);
+        if (gone) return gone;
         if (!objects.has(e.key)) {
           if (ev instanceof AnimationEvent) cssAnimationsOf(target, false);
           else cssTransitionsOf(target, false);
@@ -84844,6 +85195,7 @@ export function installDom(
       ev.isTrusted = true;
       dispatch(target, ev);
     }
+    cssObjectsGone.clear();
   };
   // a document this realm runs owes CSS events, which its next rendering
   // update takes (`ScriptRunner.cssEventsOwed`)

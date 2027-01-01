@@ -513,6 +513,7 @@ drawing(
         does('clear', gl.COLOR_BUFFER_BIT);
         does('framebufferRenderbuffer', gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, null);
         does('deleteFramebuffer', framebuffer);
+        does('invalidateFramebuffer', gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0]);
         errors.push(gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_UNSUPPORTED);
         await frames(session, 1, () => {
           errors.push(gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE);
@@ -534,7 +535,7 @@ drawing(
     );
     await until('ready');
     await press();
-    assert.equal(await until('errors'), '506 502 502 true true 0 0 true');
+    assert.equal(await until('errors'), '506 502 502 506 true true 0 0 true');
     const clear = [0, 0, 0, 0];
     const red = [255, 0, 0, 255];
     // three pixels a frame: up left, up right, down left

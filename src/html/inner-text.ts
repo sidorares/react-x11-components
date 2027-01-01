@@ -130,6 +130,13 @@ function sourcesOf(tree: BoxTree): Map<Text, TextSource[]> {
   return map;
 }
 
+/** How long a text node is once its white space is collapsed and what it ends
+ *  in is taken back, with the space it starts in where `text` has one. */
+function drawnLength(data: string, text: string): number {
+  const own = data.replace(/[ \t\n\r\f]+/g, ' ').replace(/ $/, '');
+  return text[0] === ' ' ? own.length : own.replace(/^ /, '').length;
+}
+
 /** What the document draws of a text node: its slices of the document's
  *  text, white space collapsed and a `text-transform` applied, or null
  *  where it came to none — what an accessible name reads of it. */
@@ -146,7 +153,7 @@ export function drawnTextOf(tree: BoxTree, node: Text): string | null {
     text &&
     /[ \t\n\r\f]$/.test(node.data) &&
     text[text.length - 1] !== ' ' &&
-    text.length > node.data.replace(/[ \t\n\r\f]+/g, ' ').trim().length
+    text.length > drawnLength(node.data, text)
   ) {
     text = text.slice(0, -1);
   }
@@ -341,7 +348,7 @@ export function renderedText(
           !(
             style?.whiteSpace === 'pre-line' && /\n[ \t\r\f]*$/.test(node.data)
           ) &&
-          text.length > node.data.replace(/[ \t\n\r\f]+/g, ' ').trim().length
+          text.length > drawnLength(node.data, text)
         ) {
           text = text.slice(0, -1);
         }

@@ -345,7 +345,7 @@ export interface GridAreas {
 /** One of a `box-shadow`'s shadows, in device pixels. */
 /** `scroll-snap-type`'s axes and strictness, `mandatory` or not. */
 export interface ScrollSnapType {
-  axis: 'x' | 'y' | 'block' | 'inline' | 'both';
+  axis: 'x' | 'y' | 'block' | 'inline' | 'both' | 'pair';
   mandatory: boolean;
 }
 
@@ -1883,6 +1883,7 @@ export interface ComputedStyle {
    *  tree (`Cascade._noteTree`). */
   viewTransitionNameTree: object | null;
   viewTransitionClassTree: object | null;
+  viewTransitionGroupTree: object | null;
   /** `view-transition-scope` (CSS View Transitions 2, 4): `all` keeps the
    *  names in the element out of a transition started outside it; an
    *  element a transition is started on has it for the transition's
@@ -2901,6 +2902,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     viewTransitionName: 'none',
     viewTransitionNameTree: null,
     viewTransitionClassTree: null,
+    viewTransitionGroupTree: null,
     viewTransitionClass: 'none',
     viewTransitionScope: 'none',
     viewTransitionGroup: '',
@@ -8228,6 +8230,13 @@ export function settleOverflow(style: ComputedStyle): void {
 /** The axis a scroll container's style was written to `clip` on, which
  *  computes to `hidden` beside one that scrolls (`settleOverflow`). */
 const CLIPPED_AXIS = new WeakMap<ComputedStyle, 'x' | 'y'>();
+
+/** Note the axis a style clips on for its copy turned a quarter, whose
+ *  axes are the other way round. */
+export function turnClippedAxis(from: ComputedStyle, to: ComputedStyle): void {
+  const axis = CLIPPED_AXIS.get(from);
+  if (axis) CLIPPED_AXIS.set(to, axis === 'x' ? 'y' : 'x');
+}
 
 /**
  * Whether a scroll container scrolls along an axis for an anonymous scroll
@@ -16278,7 +16287,8 @@ function parseSnapType(value: string): ScrollSnapType | null | undefined {
     axis !== 'y' &&
     axis !== 'block' &&
     axis !== 'inline' &&
-    axis !== 'both'
+    axis !== 'both' &&
+    axis !== 'pair'
   ) {
     return undefined;
   }

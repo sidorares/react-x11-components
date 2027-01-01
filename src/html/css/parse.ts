@@ -614,6 +614,8 @@ export type ImportStep =
       conditions: MediaCondition[] | null | false;
       /** `layer(name)`'s name, null for a bare `layer`, false for none. */
       layer: string | null | false;
+      /** `scope(…)`'s prelude, as an `@scope` rule's, or null for none. */
+      scope: string | null;
     };
 
 /**
@@ -668,10 +670,12 @@ export function importHead(text: string, base: string | null): ImportStep[] {
     }
     const url = importUrl(at.prelude);
     if (!url) continue;
+    const after = importLayerOf(importTarget(at.prelude)?.rest ?? '');
     steps.push({
       url: resolveUrl(url, base),
       conditions: importConditions(at.prelude),
-      layer: importLayerOf(importTarget(at.prelude)?.rest ?? '').layer,
+      layer: after.layer,
+      scope: importScopeOf(after.rest).scope,
     });
   }
   return steps;
@@ -696,6 +700,9 @@ export function parseStylesheet(
   /** The layer the whole sheet is in, where an `@import` put it in one: its
    *  rules are in it, and the layers it names inside it. */
   outer: ImportLayer | null = null,
+  /** The preludes of the scopes the whole sheet is in, outermost first: its
+   *  import's `scope()`, and those of the imports around that. */
+  within: readonly string[] | null = null,
 ): Stylesheet {
   const cuts: number[] = [];
   // a byte order mark a host left on the text is no part of it, as CSS's
@@ -1299,6 +1306,7 @@ export function parseStylesheet(
   };
 
   if (outer) sheet.layered = true;
+  for (const prelude of within ?? []) scopes = scopeLevels(prelude, null);
   walk(text, under, outer?.ranks ?? null, outer?.path ?? '');
   sheet.breakpoints = [...breakpoints].sort((a, b) => a - b);
   return sheet;
@@ -2323,6 +2331,9 @@ function isSelector(s: string, supports = false): boolean {
                 endedBy === 'after' ||
                 endedBy === 'details-content') &&
                 followsElement(endedBy, readIdent(s, i + 2).value)) ||
+              // a column's scroll marker (CSS Overflow 5, 5.1)
+              (endedBy === 'column' &&
+                /^scroll-marker$/i.test(readIdent(s, i + 2).value)) ||
               // what is in a customizable select's picker, and a picker's
               // own (CSS Forms 1, the ::picker() pseudo-element)
               (endedBy === 'picker' &&
@@ -2395,7 +2406,13 @@ function isSelector(s: string, supports = false): boolean {
           return false;
         }
         if (element || LEGACY_PSEUDO_ELEMENTS.test(lower)) {
-          endedBy = ended && endedBy !== 'picker' ? endedBy : lower;
+          endedBy =
+            ended &&
+            lower !== 'column' &&
+            endedBy !== 'picker' &&
+            endedBy !== 'column'
+              ? endedBy
+              : lower;
           // a pseudo-element of a part or a slotted element is the last
           shadowed =
             element && !ended && (lower === 'part' || lower === 'slotted')
@@ -2895,11 +2912,13 @@ const HIGHLIGHTS =
   /^(?:selection|target-text|spelling-error|grammar-error|highlight|search-text)$/i;
 
 /** What `selector()` lets follow a pseudo-element: a `::marker` of a
- *  `::before` or an `::after`, and what is in the box of a
+ *  `::before` or an `::after`, its `::column`s, and what is in the box of a
  *  `::details-content` (CSS Pseudo 4, 4.2). */
 function followsElement(by: string, next: string): boolean {
   const name = asciiLower(next);
-  if (by === 'before' || by === 'after') return name === 'marker';
+  if (by === 'before' || by === 'after') {
+    return name === 'marker' || name === 'column';
+  }
   if (by === 'details-content') {
     return /^(?:before|after|marker|first-line|first-letter|placeholder|selection)$/.test(
       name,
@@ -4344,6 +4363,33 @@ export function importLayerOf(afterUrl: string): {
 }
 
 /**
+ * An `@import`'s `scope(…)` (CSS Cascade 6, 2.1) and the rest of what follows
+ * its layer: what an `@scope` rule's prelude would say, a start alone with
+ * no brackets of its own as well, and nothing in it an implicit scope. One
+ * that is none is left to the media list, where it never holds.
+ */
+function importScopeOf(afterLayer: string): {
+  scope: string | null;
+  rest: string;
+} {
+  const none = { scope: null, rest: afterLayer };
+  const m = /^(\s*(?:supports\()?)/i.exec(afterLayer)!;
+  // `supports()` may stand ahead of it
+  const from = /supports/i.test(m[1])
+    ? blockEnd(afterLayer, m[1].length - 1)
+    : 0;
+  const open = /^\s*scope\(/i.exec(afterLayer.slice(from));
+  if (!open) return none;
+  const start = from + open[0].length - 1;
+  const end = blockEnd(afterLayer, start);
+  if (afterLayer[end - 1] !== ')') return none;
+  let scope = afterLayer.slice(start + 1, end - 1).trim();
+  if (scope && !/^(?:\(|to\s*\()/i.test(scope)) scope = `(${scope})`;
+  if (!scopeRuleParts(scope, false)) return none;
+  return { scope, rest: afterLayer.slice(0, from) + afterLayer.slice(end) };
+}
+
+/**
  * An `@import`'s media query list, the rest of its prelude after the URL,
  * any `layer(…)` and any `supports(…)`: null where it has none, and false where no query in
  * it can ever hold here — a list that only names other media, `print` or
@@ -4357,7 +4403,8 @@ export function importLayerOf(afterUrl: string): {
  * once.
  */
 function importConditions(prelude: string): MediaCondition[] | null | false {
-  let { rest } = importLayerOf(importTarget(prelude)?.rest ?? '');
+  const after = importLayerOf(importTarget(prelude)?.rest ?? '');
+  let { rest } = importScopeOf(after.rest);
   // `supports()` is a condition, or a declaration with no brackets of its
   // own (CSS Cascade 5, 2.1), ahead of the media
   const supports = /^\s*supports\(/i.exec(rest);

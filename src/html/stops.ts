@@ -275,7 +275,7 @@ export function useFocusStops(options: StopsOptions): Stops {
     // as the document stands now, since a Tab straight after a page's script
     // changed it comes before the next report: it went nowhere, and from
     // there out of the document
-    const current = node.stopsNow();
+    let current = node.stopsNow();
     if (!current.length) return;
     const target = ev.target as DrawnNode;
     let from: Element | FocusPlace | null =
@@ -303,6 +303,13 @@ export function useFocusStops(options: StopsOptions): Stops {
       // script's blur, or its taking out or disabling what had it
       // (`HtmlViewNode.startingPoint`)
       from = node.startingPoint;
+    }
+    // on an option of a picker, which Tab shuts: on from its select, as the
+    // document stands with the options gone
+    const select = from && !isPlace(from) ? forms.pickerTab(from) : null;
+    if (select) {
+      from = select;
+      current = node.stopsNow();
     }
     const next = stepFrom(current, from, ev.shiftKey);
     // off the end: the window's order takes it on out of the document
@@ -349,9 +356,10 @@ export function useFocusStops(options: StopsOptions): Stops {
       ev.preventDefault();
       return;
     }
-    // an option of an open customizable drop-down: the arrows, Home and
-    // End walk the picker, Enter and Space choose it, Escape shuts it
-    if (el && forms.pickerKey(el, ev.keysym ?? 0, enter || space)) {
+    // in an open customizable drop-down's picker: the arrows, Page Up and
+    // Down, Home, End and what is typed walk its options, Enter and Space
+    // choose one, Escape shuts it
+    if (el && forms.pickerKey(el, ev, enter || space)) {
       ev.preventDefault();
       return;
     }
@@ -361,7 +369,10 @@ export function useFocusStops(options: StopsOptions): Stops {
       const to =
         ev.keysym === XK_ESCAPE
           ? 'close'
-          : ev.keysym === XK_DOWN || ev.keysym === XK_UP
+          : ev.keysym === XK_DOWN ||
+              ev.keysym === XK_UP ||
+              ev.keysym === XK_LEFT ||
+              ev.keysym === XK_RIGHT
             ? 'open'
             : enter || space
               ? 'toggle'
