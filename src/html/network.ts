@@ -4396,6 +4396,7 @@ function splitSetCookie(joined: string | null | undefined): string[] {
  *  the `{ protocols, headers }` its constructor takes in Node's undici and
  *  in Bun, which a browser's does not. */
 interface RuntimeWebSocket {
+  readonly readyState: number;
   binaryType: string;
   readonly protocol: string;
   readonly extensions: string;
@@ -4545,6 +4546,9 @@ export function addressSpaceOf(
   return 'public';
 }
 
+/** A runtime's socket in its closing handshake (`readyState`). */
+const CLOSING = 2;
+
 function runtimeSocket(
   request: WebSocketConnectRequest,
   events: WebSocketEvents,
@@ -4602,6 +4606,12 @@ function runtimeSocket(
 
   const turn = socketTurn(options.turns, request.url);
   let ws: RuntimeWebSocket | null = null;
+  /** The page has closed it. */
+  let closed = false;
+  /** What was waiting to go as the server closed, which reads no more of it:
+   *  the runtime goes on writing it, and says nothing of it. Such a close is
+   *  not clean, and none of this is sent. */
+  let cut = 0;
   /** Abandoned before the runtime's socket was made. */
   let abandoned = false;
   let done = false;
@@ -4632,9 +4642,12 @@ function runtimeSocket(
     socket.binaryType = 'arraybuffer';
     socket.onopen = () => {
       turn.done();
-      // undici publishes the handshake's answer just after `open`
+      // undici publishes the handshake's answer just after `open`, and reads
+      // what came in the packet with it after that: a close frame there is
+      // the server's, and answered as one, before a page that closes as it
+      // hears `open` says a word
       held = [];
-      void Promise.resolve().then(() => {
+      setTimeout(() => {
         const answered = handshakes?.get(socket)?.['set-cookie'];
         if (jar && answered) {
           const fields = Array.isArray(answered)
@@ -4653,7 +4666,7 @@ function runtimeSocket(
           if (done) break;
           fn();
         }
-      });
+      }, 0);
     };
     socket.onmessage = (event) =>
       inOrder(() => {
@@ -4684,7 +4697,7 @@ function runtimeSocket(
         events.closed(
           Number(event?.code ?? 1006),
           String(event?.reason ?? ''),
-          event?.wasClean === true,
+          event?.wasClean === true && !cut,
         );
       });
   };
@@ -4723,12 +4736,17 @@ function runtimeSocket(
     send(data) {
       ws?.send(data);
     },
-    bufferedAmount: () => ws?.bufferedAmount ?? 0,
+    bufferedAmount() {
+      const waiting = ws?.bufferedAmount ?? 0;
+      if (!closed && waiting && ws!.readyState === CLOSING) cut ||= waiting;
+      return cut || waiting;
+    },
     close(code, reason) {
       if (!ws) {
         abandoned = true;
         return;
       }
+      closed = true;
       try {
         if (code === null) ws.close();
         else ws.close(code, reason);
