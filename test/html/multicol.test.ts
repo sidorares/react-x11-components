@@ -8466,7 +8466,7 @@ async function piecesIn(html: string): Promise<string[]> {
     if (name === 'c') {
       at = box;
       found.push('');
-    } else if (name === 't' && at) {
+    } else if (name === 't' && at && !/text|break/.test(box.kind)) {
       const said = (COLUMN_PIECES.get(box) ?? [box])
         .filter((p, i) => i === 0 || p.height > 0)
         .map((p) => [p.x - at!.x, p.y - at!.y, p.height].map(Math.round).join())
@@ -8626,6 +8626,39 @@ test('content under a margin it does not fit a column with starts the next one',
       )
       .join(''),
   );
+  assert.deepStrictEqual(
+    found,
+    cases.map(([, said]) => said),
+  );
+});
+
+test('a line of what is out of the flow is cut by no column, and keeps its orphans and widows', async () => {
+  // every rectangle is Chrome's, in columns of 20 by 100; css-break/
+  // out-of-flow-in-multicolumn-093 is a list's bullet so
+  const box = (top: number, style: string, held: string) =>
+    '<div class="c" style="columns:5;column-gap:0;column-fill:auto;width:100px;height:100px">' +
+    '<div style="position:relative;height:200px"><div class="t" style="position:absolute;' +
+    `top:${top}px;width:18px;font-size:10px;line-height:20px;${style}">${held}</div></div></div>`;
+  const text = (n: number) => Array(n).fill('x').join('<br>');
+  const cases: [string, string][] = [
+    // a first line that does not fit goes on, and its box is as much taller
+    [box(95, '', text(1)), '0,95,5 20,0,20'],
+    [box(185, '', text(2)), '20,85,15 40,0,40'],
+    // of six, two go to the column after
+    [box(0, '', text(6)), '0,0,100 20,0,40'],
+    [box(0, 'orphans:1;widows:1', text(6)), '0,0,100 20,0,20'],
+    [box(185, '', text(6)), '20,85,15 40,0,100 60,0,40'],
+    // and what is on a line, in the second column as in the first
+    [
+      box(
+        185,
+        'font-size:0',
+        '<i class="t" style="display:inline-block;width:8px;height:20px;vertical-align:top"></i>',
+      ),
+      '20,85,15 40,0,20 | 40,0,20',
+    ],
+  ];
+  const found = await piecesIn(cases.map(([html]) => html).join(''));
   assert.deepStrictEqual(
     found,
     cases.map(([, said]) => said),

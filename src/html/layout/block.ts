@@ -4804,12 +4804,17 @@ function escapingClamp(hidden: Box): Box[] | null {
  *  block ends, where it is in the columns: what the positioned box holds
  *  past that is overflow (`cutIntoColumns`), as Blink fragments it (WPT's
  *  css-break/tall-content-inside-constrained-block-004). Infinity for one
- *  in none of them. */
+ *  in none of them, or in several. */
 function overflowAt(containing: Box): number {
   const strip = stripOf(containing);
   if (!strip) return Infinity;
   const held = heldStrip(containing, strip);
-  return held.y + held.height;
+  const end = held.y + held.height;
+  // one in more columns than one holds nothing of it in the last
+  const broken = strip.geometry.tops.some(
+    (top) => top > held.y + 1e-6 && top < end - 1e-6,
+  );
+  return broken ? Infinity : end;
 }
 
 /** Where down a multicol container's strip the nearest box from a

@@ -5657,6 +5657,54 @@ function runningOn(to: Placing, c: number): ColumnGeometry {
   };
 }
 
+/** How far down the strip each of a block's lines of text goes, where columns
+ *  cut it (`cutIntoColumns`): none is cut itself, so one that a column's foot
+ *  falls in starts the next column, and those after it follow. */
+function linePushes(
+  box: Box,
+  topOf: (column: number) => number,
+  endOf: (column: number) => number,
+  held: (y: number) => number,
+  clip: number,
+  /** Whether the first stays in the column it starts in. */
+  pinned: boolean,
+): number[] {
+  const lines = box.lines ?? [];
+  const pushes: number[] = [];
+  const orphans = Math.min(box.style.orphans, lines.length);
+  const widows = Math.min(box.style.widows, lines.length);
+  let by = 0;
+  // the column the lines are in, and the first of them in it
+  let column = -1;
+  let head = 0;
+  for (let n = 0; n < lines.length; n += 1) {
+    const { height } = lines[n];
+    const y = lines[n].y + by;
+    let k = 0;
+    while (k + 1 < MOST_COLUMNS && topOf(k + 1) <= held(y) + EPS) k += 1;
+    pushes[n] = by;
+    const cut =
+      k + 1 < MOST_COLUMNS &&
+      y + height > endOf(k) + EPS &&
+      y > topOf(k) + EPS &&
+      y + height <= clip + EPS &&
+      height <= endOf(k + 1) - topOf(k + 1) + EPS &&
+      (n > 0 || !pinned);
+    const broken = cut || (n > 0 && k > column);
+    column = cut ? k + 1 : k;
+    if (!broken) continue;
+    let at = n;
+    if (head === 0 && n < orphans && !pinned) at = 0;
+    else if (lines.length - n < widows) {
+      at = Math.min(n, Math.max(head + 1, orphans, lines.length - widows));
+    }
+    by += topOf(column) - (lines[at].y + by);
+    for (let m = at; m <= n; m += 1) pushes[m] = by;
+    head = at;
+  }
+  return pushes;
+}
+
 /** Drops the pieces a box, and what it holds in its flow, were cut into. */
 function forgetPieces(box: Box): void {
   COLUMN_PIECES.delete(box);
@@ -5805,19 +5853,6 @@ export function cutIntoColumns(
   // a layout is drawn whole from its first line otherwise, and its lines
   // in a later column with it (WPT's anchor-position-inline-004)
   const lines = nested ? [] : (box.lines ?? []);
-  const columnOf = new Map<LineBox, number>();
-  for (const line of lines) {
-    let k = 0;
-    while (k + 1 < MOST_COLUMNS && topOf(k + 1) <= held(line.y) + EPS) {
-      k += 1;
-    }
-    columnOf.set(line, k);
-    shiftLine(line, geometry.dx(k), geometry.dy(k));
-  }
-  if (new Set(columnOf.values()).size > 1) {
-    COLUMN_LINES.add(lines);
-    rowsIn(lines, (line) => columnOf.get(line));
-  }
   // what cannot break and does not fit in what is left of its column goes on
   // whole at the next column's top, pushing what comes after it, and hangs
   // out of that column where it is taller; and what comes after it starts
@@ -5830,6 +5865,27 @@ export function cutIntoColumns(
     constrained(box) ? was.y + was.height : Infinity,
   );
   const pinned = pin <= endOf(c) + EPS;
+  const columnOf = new Map<LineBox, number>();
+  // and so does a line of text, by as much as those after it with it: no
+  // line is cut (WPT's css-break/out-of-flow-in-multicolumn-093)
+  // — with as many of those before it as `orphans` and `widows` ask for
+  // (CSS Fragmentation 3, 4.3)
+  const pushes = lines.some((line) => line.atomics.length)
+    ? null
+    : linePushes(box, topOf, endOf, held, clip, pinned);
+  for (const [n, line] of lines.entries()) {
+    const down = pushes?.[n] ?? 0;
+    let k = 0;
+    while (k + 1 < MOST_COLUMNS && topOf(k + 1) <= held(line.y + down) + EPS) {
+      k += 1;
+    }
+    columnOf.set(line, k);
+    shiftLine(line, geometry.dx(k), geometry.dy(k) + down);
+  }
+  if (new Set(columnOf.values()).size > 1) {
+    COLUMN_LINES.add(lines);
+    rowsIn(lines, (line) => columnOf.get(line));
+  }
   let led = false;
   let lift = 0;
   // where each child ended down the strip, and how far what a break pushed
@@ -5884,6 +5940,7 @@ export function cutIntoColumns(
     if (child.height > 0) led = true;
     pushed.push({ y: ended, by: -lift });
   }
+  lift -= pushes?.[pushes.length - 1] ?? 0;
   // and a box whose content sets its height ends where its content does,
   // which what hung out of its columns lifted (WPT's css-break/
   // tall-content-inside-constrained-block-004)
