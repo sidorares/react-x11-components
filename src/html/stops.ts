@@ -66,6 +66,7 @@ import {
   focusGroupOf,
   focusGroupStep,
   focusGroupsOf,
+  gridStep,
   takesArrows,
 } from './focusgroup.js';
 import type { ArrowKey } from './focusgroup.js';
@@ -252,8 +253,34 @@ export function useFocusStops(options: StopsOptions): Stops {
     let move: 'forward' | 'backward' | 'first' | 'last';
     if (arrow) {
       if (takesArrows(el, arrow, node.userScrollAxes(el))) return;
-      const step = arrowStep(arrow, node.flowOf(owner));
+      // by the way the focused item reads, which may not be its owner's
+      const step = arrowStep(arrow, node.flowOf(el));
       if (!group[step.axis]) return;
+      if (group.edges) {
+        const cells = node.gridCellsOf(owner);
+        const items = current.filter(
+          (s) =>
+            groups.owners.get(s) === owner && s.tabbable && !radios?.has(s),
+        );
+        const cellOf = (item: Element) =>
+          cells.find((c) => c.element === item || holds(c.element, item));
+        const cell = cellOf(el);
+        const next =
+          cell &&
+          gridStep(
+            cells,
+            cell,
+            step.axis,
+            step.forward,
+            group.edges[step.axis],
+            (c) => items.find((s) => cellOf(s.element) === c)?.element ?? null,
+          );
+        const stop = next && items.find((s) => s.element === next);
+        if (!stop) return;
+        ev.preventDefault();
+        go(stop);
+        return;
+      }
       move = step.forward ? 'forward' : 'backward';
     } else {
       // a field's Home and End are its own

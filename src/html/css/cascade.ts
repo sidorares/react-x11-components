@@ -159,7 +159,12 @@ import {
   startsIdent,
   supportsCondition,
 } from './parse.js';
-import type { MediaCondition, PropertyRule, SheetSource } from './parse.js';
+import type {
+  MediaCondition,
+  PropertyRule,
+  ReaderPreferences,
+  SheetSource,
+} from './parse.js';
 import {
   displayKey,
   displayShape,
@@ -327,7 +332,10 @@ import {
   hasVar,
   substitute,
   resolveIdentFunctions,
+  ANIMATION_TAINT,
+  ATTR_TAINT,
   substituteIn,
+  substituteUnmoved,
   customReadsOf,
   validVars,
 } from './vars.js';
@@ -774,6 +782,10 @@ function mediaText(media: readonly (readonly MediaCondition[])[]): string {
       parts.push(`(max-device-height: ${c.maxDeviceHeight}px)`);
     if (c.scheme) parts.push(`(prefers-color-scheme: ${c.scheme})`);
     if (c.motion) parts.push(`(prefers-reduced-motion: ${c.motion})`);
+    for (const [name, values] of Object.entries(c.reader ?? {})) {
+      const feature = name.replace(/[A-Z]/g, (l) => `-${l.toLowerCase()}`);
+      parts.push(values.map((v) => `(prefers-${feature}: ${v})`).join(' or '));
+    }
     if (c.scripting) parts.push(`(scripting: ${c.scripting})`);
     return parts.join(' and ') || '(…)';
   };
@@ -6716,7 +6728,7 @@ export class Cascade {
    *  `prefers-reduced-motion` is answered from: set before a restyle, as
    *  the viewport is, so a change of it restyles over the sheets as they
    *  were parsed. */
-  reducedMotion = false;
+  reader: boolean | ReaderPreferences = false;
   /** Whether the host runs the document's scripts: what a `scripting`
    *  media query is answered from (`<Html scripting>`). */
   scripting = false;
@@ -7124,7 +7136,7 @@ export class Cascade {
         this.preferredScheme,
         this.viewportHeight / this.scale,
         this.scale,
-        this.reducedMotion,
+        this.reader,
         this.scripting,
         this.screen,
         this.display,
@@ -7653,7 +7665,7 @@ export class Cascade {
       this.preferredScheme,
       this.viewportHeight / this.scale,
       this.scale,
-      this.reducedMotion,
+      this.reader,
       this.scripting,
       this.screen,
       this.display,
@@ -8981,7 +8993,7 @@ export class Cascade {
             this.preferredScheme,
             height,
             this.scale,
-            this.reducedMotion,
+            this.reader,
             this.scripting,
             this.screen,
             this.display,
@@ -9074,7 +9086,7 @@ export class Cascade {
         this.preferredScheme,
         height / this.scale,
         this.scale,
-        this.reducedMotion,
+        this.reader,
         this.scripting,
         this.screen,
         this.display,
@@ -9237,7 +9249,7 @@ export class Cascade {
         this.preferredScheme,
         height / this.scale,
         this.scale,
-        this.reducedMotion,
+        this.reader,
         this.scripting,
         this.screen,
         display,
@@ -9310,7 +9322,7 @@ export class Cascade {
           this.preferredScheme,
           height,
           this.scale,
-          this.reducedMotion,
+          this.reader,
           this.scripting,
           this.screen,
           this.display,
@@ -9350,7 +9362,7 @@ export class Cascade {
             this.preferredScheme,
             this.viewportHeight / this.scale,
             this.scale,
-            this.reducedMotion,
+            this.reader,
             this.scripting,
             this.screen,
             this.display,
@@ -10158,7 +10170,7 @@ export class Cascade {
         this.preferredScheme,
         this.viewportHeight / this.scale,
         this.scale,
-        this.reducedMotion,
+        this.reader,
         this.scripting,
         this.screen,
         this.display,
@@ -10870,8 +10882,9 @@ export class Cascade {
     const hit = attributes || items ? undefined : this._customs.get(key);
     if (hit) return hit;
     const own = new Map<string, string>();
-    // what a transition run from an attr()-tainted value set (`tainted`)
-    let tainted: Set<string> | null = null;
+    // what a transition or an animation set, tainted (`Declaration.tainted`,
+    // `animated`)
+    let tainted: Map<string, number> | null = null;
     // what a `revert-layer` and a `revert-rule` a fallback comes to roll
     // back to, by property (`customProperties`' `reverts`)
     let reverts: Map<string, CustomReverts> | null = null;
@@ -10892,7 +10905,9 @@ export class Cascade {
         }
         if (!REVERT_LAYER.test(d.value)) {
           own.set(d.prop, d.value);
-          if (d.tainted) (tainted ??= new Set()).add(d.prop);
+          const marks =
+            (d.tainted ? ATTR_TAINT : 0) | (d.animated ? ANIMATION_TAINT : 0);
+          if (marks) (tainted ??= new Map()).set(d.prop, marks);
           else tainted?.delete(d.prop);
           // a `var()` whose fallback may come to a `revert-layer` or a
           // `revert-rule` rolls back as one written there does, which only
@@ -12445,7 +12460,7 @@ export class Cascade {
             this.preferredScheme,
             height,
             this.scale,
-            this.reducedMotion,
+            this.reader,
             this.scripting,
             this.screen,
             this.display,
@@ -14104,15 +14119,6 @@ export class Cascade {
     customUnder: ReadonlyMap<string, string>,
     lastFrame: Keyframe | null,
   ): string | null {
-    // what an `attr()` made stays tainted, which a value mixed from it
-    // here would not say (CSS Values 5, 8.7.2): such a property goes over
-    // as an unregistered one does, its frames substituted where they apply
-    if (!customUnder.has(prop) && styleAt(null).custom?.tainted(prop)) {
-      return null;
-    }
-    for (const at of [span.from, span.to]) {
-      if (at?.frame && styleAt(at.frame).custom?.tainted(prop)) return null;
-    }
     const underValue =
       customUnder.get(prop) ?? styleAt(null).custom?.read(prop) ?? null;
     const end = (
@@ -14205,6 +14211,11 @@ export class Cascade {
         : (base as unknown as Record<string, unknown>)[key];
     // and each registered custom property's, as its text
     const customUnder = new Map<string, string>();
+    // and whether each custom property's is attr()-tainted, which what is
+    // made from it is all the way (CSS Values 5, 8.7.2)
+    const taintUnder = new Map<string, boolean>();
+    const taintedUnder = (prop: string): boolean =>
+      taintUnder.get(prop) ?? !!base.custom?.tainted(prop);
     for (const sample of samples) {
       const { rule, progress, easing } = sample;
       const declarations: Declaration[] = [];
@@ -14232,9 +14243,23 @@ export class Cascade {
         }
         // a registered custom property of a type that interpolates runs
         // as that type (`registered-mix.ts`)
-        const syntax = prop.startsWith('--')
-          ? this._registered?.get(prop)?.syntax
-          : undefined;
+        const custom = prop.startsWith('--');
+        const taintedAt = (at: typeof from): boolean => {
+          if (!at?.frame) return taintedUnder(prop);
+          const mode = at.frame.composite ?? sample.composite ?? 'replace';
+          return (
+            !!styleAt(at.frame).custom?.tainted(prop) ||
+            (mode !== 'replace' && taintedUnder(prop))
+          );
+        };
+        const marks: Pick<Declaration, 'tainted' | 'animated'> = {};
+        if (custom) {
+          marks.animated = true;
+          const tainted = taintedAt(from) || taintedAt(to);
+          if (tainted) marks.tainted = true;
+          taintUnder.set(prop, tainted);
+        }
+        const syntax = custom ? this._registered?.get(prop)?.syntax : undefined;
         if (syntax && mixesRegistered(syntax)) {
           const mixed = this._mixRegistered(
             prop,
@@ -14251,6 +14276,7 @@ export class Cascade {
               value: mixed,
               important: false,
               custom: true,
+              ...marks,
             });
             customUnder.set(prop, mixed);
             unchanged = 0;
@@ -14270,7 +14296,11 @@ export class Cascade {
           // a property whose values this cannot read goes over half-way,
           // as its declaration: the element's own, where that end is it
           const at = discrete(from, to, q);
-          if (at) declarations.push(at.declaration);
+          if (at) {
+            declarations.push(
+              custom ? { ...at.declaration, ...marks } : at.declaration,
+            );
+          }
           unchanged = 0;
           continue;
         }
@@ -14739,11 +14769,17 @@ export class Cascade {
       ch: () => this._chIn(style, face),
       ic: () => this._icIn(style, face),
       lh: () => this._lineHeightOf(line ?? style),
+      // and an `rlh` from its own line
+      ...(root && { rlh: () => this._lineHeightOf(line ?? style) }),
     };
     // an `lh` in `line-height` is the parent's line height, as an `em` in
     // `font-size` is its size (CSS Values 4, 6.1.1): read as the element's,
     // `line-height: 2lh` doubled itself in each pass that set it
-    const ctxLine: UnitContext = { ...ctx, lh: ctxParent.lh };
+    const ctxLine: UnitContext = {
+      ...ctx,
+      lh: ctxParent.lh,
+      rlh: ctxParent.rlh,
+    };
     // and a font-relative length in what picks the face, a weight, a slant,
     // a width, an adjustment or a feature's value, is the parent's, or its
     // face would be measured in itself (CSS Properties and Values 1, 6.1,
@@ -14755,6 +14791,7 @@ export class Cascade {
       cap: ctxParent.cap,
       ch: ctxParent.ch,
       ic: ctxParent.ic,
+      rlh: ctxParent.rlh,
     };
     // the line height, which an `lh` in any other declaration reads, ahead
     // of them — a `font` sets one too — and read as it is then, for the
@@ -15368,7 +15405,8 @@ export class Cascade {
       if (OFFSET_PATH_SET.has(d.prop)) computeOffsetShape(style, ctx);
       return;
     }
-    let value = substituteIn(
+    const moves = style.custom && /^(?:-webkit-)?animation(?:-|$)/.test(d.prop);
+    let value = (moves ? substituteUnmoved : substituteIn)(
       d.value,
       style.custom,
       this._declarationEnv(d, parentStyle),
@@ -16755,7 +16793,7 @@ export class Cascade {
             this.preferredScheme,
             height,
             this.scale,
-            this.reducedMotion,
+            this.reader,
             this.scripting,
             this.screen,
             this.display,
@@ -18317,7 +18355,7 @@ const DECLARED = new WeakMap<
     own: ReadonlyMap<string, string>;
     parent: CustomProps | null;
     env: IfEnvironment | null;
-    tainted: ReadonlySet<string> | null;
+    tainted: ReadonlyMap<string, number> | null;
     reverts: ReadonlyMap<string, CustomReverts> | null;
   }
 >();

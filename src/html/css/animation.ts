@@ -422,7 +422,7 @@ export function parseTransition(
 
 /** A math function anywhere in a value. */
 const MATH_WITHIN =
-  /(?<![\w-])(?:-webkit-)?(?:calc|min|max|clamp|round|mod|rem|a?sin|a?cos|a?tan2?|pow|sqrt|hypot|log|exp|abs|sign|progress)\(/i;
+  /(?<![\w-])(?:-webkit-)?(?:calc(?:-mix)?|min|max|clamp|round|mod|rem|a?sin|a?cos|a?tan2?|pow|sqrt|hypot|log|exp|abs|sign|progress)\(/i;
 
 const PARSED_TRANSITIONS = new Map<string, Transitions | null>();
 

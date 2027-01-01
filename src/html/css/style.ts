@@ -89,7 +89,7 @@ import {
 } from './parse.js';
 import { withLinkParams } from './link-params.js';
 import { corsOfKey, requestKeyed } from '../url.js';
-import { readString } from './grammars.js';
+import { objectFit, readString } from './grammars.js';
 import type { FamilyName } from './parse.js';
 import { decodesImageType } from '../image-types.js';
 import { pick } from '../srcset.js';
@@ -841,7 +841,18 @@ function parseClipPath(
       const m =
         /^url\(\s*(["'])([^"'#]*)#([^"']+)\1\s*\)$/i.exec(part) ??
         /^url\(\s*()([^"')\s#]*)#([^"')\s]+)\s*\)$/i.exec(part);
-      if (!m) return null;
+      // one that names no element clips nothing, and is kept for a page to
+      // read and for the stacking context it makes all the same
+      const bare = m ? null : /^url\(\s*(["']?)(.*?)\1\s*\)$/is.exec(part);
+      if (!m && !bare?.[2]) return null;
+      if (!m) {
+        return {
+          box: 'border-box',
+          ...NO_SHAPE,
+          shape: 'url',
+          url: { id: '', scale: ctx.scale, doc: bare![2] },
+        };
+      }
       return {
         box: 'border-box',
         ...NO_SHAPE,
@@ -1759,7 +1770,8 @@ export interface ComputedStyle {
    *  `auto` alone. Layout never reads it. */
   aspectRatioWritten: { auto: boolean; width: number; height: number } | null;
   /** How an image fills its content box, and where in it. */
-  objectFit: 'fill' | 'contain' | 'cover' | 'none' | 'scale-down';
+  objectFit:
+    'fill' | 'contain' | 'cover' | 'none' | 'scale-down' | 'cover scale-down';
   /** `image-rendering` (CSS Images 3, 6.1), in lower case: how an image
    *  drawn at another size than its own is scaled. */
   imageRendering: string;
@@ -2210,6 +2222,9 @@ export interface ComputedStyle {
    *  replaced whole when any of them changes, and `NO_BORDER_IMAGE` where
    *  nothing sets them. */
   borderImage: BorderImage;
+  /** `mask-border` (CSS Masking 1, 8): a border image that masks the box,
+   *  kept as a border's is; `NO_MASK_BORDER` where there is none. */
+  maskBorder: BorderImage;
   /** `mask-image` and the longhands that place its layers (CSS Masking 1,
    *  7): one object, replaced whole when any of them changes, and
    *  `NO_MASK` where nothing sets them. */
@@ -3064,6 +3079,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     backgroundClips: null,
     backgroundOrigins: null,
     borderImage: NO_BORDER_IMAGE,
+    maskBorder: NO_MASK_BORDER,
     mask: NO_MASK,
     textFillColor: null,
     textStrokeWidth: 0,
@@ -3618,16 +3634,18 @@ export function zoomedBy(style: ComputedStyle, r: number): ComputedStyle {
   if (!style.rowRule.widths) {
     out.rowRule = { ...style.rowRule, width: style.rowRule.width * r };
   }
-  const image = style.borderImage;
-  out.borderImage = {
-    ...image,
-    width: image.width.map((v) =>
-      zoomLen(v as Len, r),
-    ) as unknown as typeof image.width,
-    outset: image.outset.map((v) =>
-      zoomLen(v as Len, r),
-    ) as unknown as typeof image.outset,
-  };
+  for (const key of ['borderImage', 'maskBorder'] as const) {
+    const image = style[key];
+    out[key] = {
+      ...image,
+      width: image.width.map((v) =>
+        zoomLen(v as Len, r),
+      ) as unknown as typeof image.width,
+      outset: image.outset.map((v) =>
+        zoomLen(v as Len, r),
+      ) as unknown as typeof image.outset,
+    };
+  }
   if (style.shapeOutside && typeof style.shapeOutside === 'object') {
     out.shapeOutside = zoomClip(style.shapeOutside, r);
   }
@@ -4619,7 +4637,7 @@ export function applyDeclaration(
       const n = /^\+?\d+$/.test(v)
         ? Number(v)
         : math
-          ? parseNumber(v, LARGEST_INTEGER)
+          ? parseMathNumberWith(v, lengthIn(ctx), LARGEST_INTEGER)
           : null;
       if (n === null || (!math && Math.round(n) < 1)) return;
       style[name] = Math.max(1, Math.round(n));
@@ -4827,7 +4845,7 @@ export function applyDeclaration(
       return;
     }
     case 'object-fit': {
-      const v = value.trim().toLowerCase();
+      const v = (objectFit(value) ?? '').toLowerCase();
       if (OBJECT_FITS.has(v)) style.objectFit = v as ComputedStyle['objectFit'];
       return;
     }
@@ -6101,37 +6119,68 @@ export function applyDeclaration(
       style.backgroundClips = boxes.length > 1 ? boxes : null;
       return;
     }
-    case 'border-image': {
-      const image = readBorderImage(value, ctx);
-      if (image) style.borderImage = image;
+    case 'border-image':
+    case 'mask-border':
+    case '-webkit-mask-box-image': {
+      const field = imageField(name);
+      const image =
+        field === 'maskBorder'
+          ? readMaskBorder(value, ctx, name === '-webkit-mask-box-image')
+          : readBorderImage(value, ctx);
+      if (image) style[field] = image;
       return;
     }
-    case 'border-image-source': {
-      const source = backgroundImageOf(value, ctx);
-      if (source === undefined) return;
+    case 'border-image-source':
+    case 'mask-border-source':
+    case '-webkit-mask-box-image-source': {
+      const field = imageField(name);
+      const image = backgroundImageOf(value, ctx);
+      if (image === undefined) return;
+      // a mask's is asked for by CORS (CSS Masking 1, 6.1)
+      const source =
+        field === 'maskBorder' && image ? imageByCors(image) : image;
       const sourceText =
         source === null ? null : absoluteImageText(value.trim(), ctx);
-      style.borderImage = { ...style.borderImage, source, sourceText };
+      style[field] = { ...style[field], source, sourceText };
       return;
     }
-    case 'border-image-slice': {
+    case 'border-image-slice':
+    case 'mask-border-slice':
+    case '-webkit-mask-box-image-slice': {
+      const field = imageField(name);
       const slice = borderImageSlice(splitValue(value), ctx);
-      if (slice) style.borderImage = { ...style.borderImage, ...slice };
+      if (slice) style[field] = { ...style[field], ...slice };
       return;
     }
-    case 'border-image-width': {
+    case 'border-image-width':
+    case 'mask-border-width':
+    case '-webkit-mask-box-image-width': {
+      const field = imageField(name);
       const width = sidesOf(splitValue(value), (p) => imageWidthOf(p, ctx));
-      if (width) style.borderImage = { ...style.borderImage, width };
+      if (width) style[field] = { ...style[field], width };
       return;
     }
-    case 'border-image-outset': {
+    case 'border-image-outset':
+    case 'mask-border-outset':
+    case '-webkit-mask-box-image-outset': {
+      const field = imageField(name);
       const outset = sidesOf(splitValue(value), (p) => imageOutsetOf(p, ctx));
-      if (outset) style.borderImage = { ...style.borderImage, outset };
+      if (outset) style[field] = { ...style[field], outset };
       return;
     }
-    case 'border-image-repeat': {
+    case 'border-image-repeat':
+    case 'mask-border-repeat':
+    case '-webkit-mask-box-image-repeat': {
+      const field = imageField(name);
       const repeat = imageRepeatOf(splitValue(value.toLowerCase()));
-      if (repeat) style.borderImage = { ...style.borderImage, repeat };
+      if (repeat) style[field] = { ...style[field], repeat };
+      return;
+    }
+    case 'mask-border-mode': {
+      const mode = value.trim().toLowerCase();
+      if (mode === 'alpha' || mode === 'luminance') {
+        style.maskBorder = { ...style.maskBorder, mode };
+      }
       return;
     }
     case 'background-origin': {
@@ -6234,7 +6283,12 @@ export function applyDeclaration(
     case 'mask-composite':
     case '-webkit-mask-composite': {
       const mask = maskPropertyOf(style.mask, name, value, ctx);
-      if (mask) style.mask = mask;
+      if (mask) {
+        style.mask = mask;
+        if (name === 'mask' || name === '-webkit-mask') {
+          style.maskBorder = NO_MASK_BORDER;
+        }
+      }
       return;
     }
 
@@ -6251,6 +6305,7 @@ export function applyDeclaration(
           return url === null ? null : { url, density: densityOf(image) };
         },
         (text) => listGradient(text, ctx),
+        (text) => absoluteImageText(text, ctx),
       );
       if (parsed !== null) style.content = parsed;
       return;
@@ -6477,10 +6532,16 @@ export function applyDeclaration(
         style.lineHeightIsLength = true;
       } else if (math) {
         // a number with a length in it: `calc(10 + sign(2cqw - 10px) * 5)`
-        const n = mathNumberIn(v, ctx);
-        if (n === null) return;
-        style.lineHeight = Math.max(0, n);
-        style.lineHeightIsLength = false;
+        // — a percentage being a length, of the font's size: `10% / 1px`
+        const text = v.replace(
+          /([+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?)%/g,
+          (_, pct) => `${(Number(pct) * ctx.em) / 100 / ctx.scale}px`,
+        );
+        const n = mathNumberIn(text, ctx);
+        const px = n ?? parseLength(text, ctx);
+        if (typeof px !== 'number') return;
+        style.lineHeight = Math.max(0, px);
+        style.lineHeightIsLength = n === null;
       }
       return;
     }
@@ -8539,7 +8600,8 @@ function alignKeyword(value: string): string | null {
   }
 }
 
-const MATH_FUNCTION = /^(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i;
+const MATH_FUNCTION =
+  /^(?:calc(?:-mix)?|min|max|clamp|round|mod|rem|abs|sign)\(/i;
 function borderWidth(value: string, ctx: UnitContext): number | null {
   const kw = BORDER_WIDTH_KEYWORDS[value.trim().toLowerCase()];
   // The keywords are CSS pixels that never pass through `parseLength`, so
@@ -8717,6 +8779,8 @@ export interface BorderImage {
   width: readonly [ImageWidth, ImageWidth, ImageWidth, ImageWidth];
   outset: readonly [ImageOutset, ImageOutset, ImageOutset, ImageOutset];
   repeat: readonly [ImageRepeat, ImageRepeat];
+  /** What of the image masks, of a mask's alone (`mask-border-mode`). */
+  mode?: 'alpha' | 'luminance';
 }
 
 /** A slice's depth: image pixels, or a percentage of the image. */
@@ -8751,6 +8815,20 @@ export const NO_BORDER_IMAGE: BorderImage = {
   outset: [NO_TIMES, NO_TIMES, NO_TIMES, NO_TIMES],
   repeat: ['stretch', 'stretch'],
 };
+
+/** No `mask-border`: each longhand at its initial value, which cuts nothing
+ *  from the image and draws it as wide as it is cut. */
+export const NO_MASK_BORDER: BorderImage = {
+  ...NO_BORDER_IMAGE,
+  slice: [0, 0, 0, 0],
+  width: ['auto', 'auto', 'auto', 'auto'],
+  mode: 'alpha',
+};
+
+/** The field a `border-image` or a `mask-border` property sets. */
+function imageField(name: string): 'borderImage' | 'maskBorder' {
+  return name.startsWith('border-image') ? 'borderImage' : 'maskBorder';
+}
 
 /**
  * An element's mask layers (CSS Masking 1, 7), top first, a list a
@@ -8831,9 +8909,9 @@ function maskCompositeOf(text: string): MaskComposite | null {
 /** Whether a style masks its element: a layer of its mask has an image. */
 export function masked(style: ComputedStyle): boolean {
   const mask = style.mask;
-  if (mask === NO_MASK) return false;
+  if (mask === NO_MASK) return style.maskBorder.source !== null;
   for (const image of mask.images) if (image !== null) return true;
-  return false;
+  return style.maskBorder.source !== null;
 }
 
 /**
@@ -9226,11 +9304,47 @@ export function borderImageTakes(value: string, ctx: UnitContext): boolean {
   return readBorderImage(value, ctx) !== null;
 }
 
-function readBorderImage(value: string, ctx: UnitContext): BorderImage | null {
+/** The `mask-border` shorthand (CSS Masking 1, 8.7): `border-image`'s, and a
+ *  mode. WebKit's `-webkit-mask-box-image` with no slices is all of its
+ *  image over all of the box. */
+function readMaskBorder(
+  value: string,
+  ctx: UnitContext,
+  webkit: boolean,
+): BorderImage | null {
+  let mode: BorderImage['mode'];
+  const rest = splitValue(value).filter((word) => {
+    const v = word.toLowerCase();
+    if (mode || (v !== 'alpha' && v !== 'luminance')) return true;
+    mode = v;
+    return false;
+  });
+  const said: { slice?: boolean } = {};
+  const image = rest.length
+    ? readBorderImage(rest.join(' '), ctx, NO_MASK_BORDER, said)
+    : mode
+      ? NO_MASK_BORDER
+      : null;
+  return (
+    image && {
+      ...image,
+      source: image.source && imageByCors(image.source),
+      ...(webkit && !said.slice && { fill: true }),
+      mode: mode ?? 'alpha',
+    }
+  );
+}
+
+function readBorderImage(
+  value: string,
+  ctx: UnitContext,
+  initial: BorderImage = NO_BORDER_IMAGE,
+  said?: { slice?: boolean },
+): BorderImage | null {
   const parts = splitValue(value).flatMap(splitSlash);
   const image: {
     -readonly [K in keyof BorderImage]: BorderImage[K];
-  } = { ...NO_BORDER_IMAGE };
+  } = { ...initial };
   let seen = 0;
   const once = (bit: number): boolean => {
     if (seen & bit) return false;
@@ -9266,6 +9380,7 @@ function readBorderImage(value: string, ctx: UnitContext): BorderImage | null {
       if (!slice || !once(4)) return null;
       image.slice = slice.slice;
       image.fill = slice.fill;
+      if (said) said.slice = true;
       i = end;
       if (parts[i] !== '/') continue;
       // `/ width`, `/ width / outset` or `/ / outset`
@@ -10317,7 +10432,7 @@ export function gradientInInk(gradient: Gradient, ink: string): Gradient {
 
 /** The math functions a colour's channel may be a calculation of. */
 const CHANNEL_MATH =
-  /\b(?:calc|sign|abs|min|max|clamp|round|mod|rem|sqrt|pow|exp|log|hypot|sin|cos|tan|asin|acos|atan|atan2)\(/gi;
+  /\b(?:calc(?:-mix)?|sign|abs|min|max|clamp|round|mod|rem|sqrt|pow|exp|log|hypot|sin|cos|tan|asin|acos|atan|atan2)\(/gi;
 
 /** A length only an element's style can resolve: one relative to a font,
  *  a line, the viewport or a container. */
@@ -12133,8 +12248,18 @@ export function parseGridTrack(
     return { min: min.min, max: max.max };
   }
   const len = trackLength(token.trim(), ctx);
-  if (len === null) return null;
-  return { min: len, max: len };
+  if (len !== null) return { min: len, max: len };
+  // a calculation of `fr`s, which a length may be in where only its sign or
+  // its ratio to another counts: `calc(3fr + 1fr * sign(1em - 20px))`
+  if (!isMathFunction(t) || !/\dfr\b/.test(t)) return null;
+  const sum = parseMath(
+    t,
+    (part) => (part.endsWith('fr') ? Number(part.slice(0, -2)) : null),
+    null,
+    lengthIn(ctx),
+  );
+  if (typeof sum !== 'number') return null;
+  return { min: 'auto', max: { fr: Math.max(0, sum) } };
 }
 
 /** A track's length or percentage: none below nought as written, where a
@@ -12801,7 +12926,14 @@ export const POINTER_EVENTS: ReadonlySet<string> = new Set([
   'all',
 ]);
 
-const OBJECT_FITS = new Set(['fill', 'contain', 'cover', 'none', 'scale-down']);
+const OBJECT_FITS = new Set([
+  'fill',
+  'contain',
+  'cover',
+  'none',
+  'scale-down',
+  'cover scale-down',
+]);
 
 /** The SVG presentation properties a drawing inherits from the document
  *  around it besides `fill` and `stroke` (SVG 2, 13.5 and 13.6), and the
@@ -14424,7 +14556,7 @@ type FieldPart = (style: ComputedStyle, from: ComputedStyle) => void;
 
 /** The fields that are an object with a member or two for each longhand. */
 type PartedField =
-  'borderImage' | 'columnRule' | 'rowRule' | 'timelineTriggers';
+  'borderImage' | 'maskBorder' | 'columnRule' | 'rowRule' | 'timelineTriggers';
 
 /** `keys` of the object in `field`. */
 function partOf<F extends PartedField>(
@@ -14782,6 +14914,16 @@ const FIELD_PARTS = new Map<string, FieldPart>([
   ['border-image-width', partOf('borderImage', 'width')],
   ['border-image-outset', partOf('borderImage', 'outset')],
   ['border-image-repeat', partOf('borderImage', 'repeat')],
+  ...['mask-border', '-webkit-mask-box-image'].flatMap(
+    (name): [string, FieldPart][] => [
+      [`${name}-source`, partOf('maskBorder', 'source', 'sourceText')],
+      [`${name}-slice`, partOf('maskBorder', 'slice', 'fill')],
+      [`${name}-width`, partOf('maskBorder', 'width')],
+      [`${name}-outset`, partOf('maskBorder', 'outset')],
+      [`${name}-repeat`, partOf('maskBorder', 'repeat')],
+    ],
+  ),
+  ['mask-border-mode', partOf('maskBorder', 'mode')],
   ...ruleParts('width', 'width', 'widths'),
   ...ruleParts('style', 'style', 'styles'),
   ...ruleParts('color', 'color', 'colors'),
@@ -14870,8 +15012,8 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   ],
   'background-origin': ['backgroundOrigin', 'backgroundOrigins'],
   'border-image': ['borderImage'],
-  mask: ['mask'],
-  '-webkit-mask': ['mask'],
+  mask: ['mask', 'maskBorder'],
+  '-webkit-mask': ['mask', 'maskBorder'],
   animation: ['animations'],
   '-webkit-animation': ['animations'],
   'timeline-trigger': ['timelineTriggers'],
@@ -14892,6 +15034,16 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   'border-image-width': ['borderImage'],
   'border-image-outset': ['borderImage'],
   'border-image-repeat': ['borderImage'],
+  ...Object.fromEntries(
+    ['mask-border', '-webkit-mask-box-image'].flatMap((name) =>
+      ['', '-source', '-slice', '-width', '-outset', '-repeat', '-mode'].map(
+        (part): [string, (keyof ComputedStyle)[]] => [
+          name + part,
+          ['maskBorder'],
+        ],
+      ),
+    ),
+  ),
   'font-family': [
     'fontFamily',
     'familyWritten',
@@ -15686,7 +15838,9 @@ function unreadValue(prop: string, value: string): boolean {
   // not
   if (v.includes('\\') || v.includes('/*')) return true;
   if (
-    /(?<![\w-])(?:calc|min|max|clamp|sign|abs|round|mod|rem|progress)\(/.test(v)
+    /(?<![\w-])(?:calc(?:-mix)?|min|max|clamp|sign|abs|round|mod|rem|progress)\(/.test(
+      v,
+    )
   ) {
     return true;
   }
@@ -16402,10 +16556,14 @@ function sameCustom(a: CustomProps, b: CustomProps): boolean {
       }
     }
   }
-  // and the values an `attr()` made are the same ones (`CustomProps.taint`)
+  // and the values an `attr()` or an animation made are the same ones
+  // (`CustomProps.taint`)
   if (same && (a.taint || b.taint)) {
     same = (a.taint?.size ?? 0) === (b.taint?.size ?? 0);
-    if (same) for (const name of a.taint ?? []) same &&= !!b.taint?.has(name);
+    if (same) {
+      for (const [name, by] of a.taint ?? [])
+        same &&= b.taint?.get(name) === by;
+    }
   }
   if (same && a.parent !== b.parent) {
     same = !!a.parent && !!b.parent && sameCustom(a.parent, b.parent);

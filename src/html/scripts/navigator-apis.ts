@@ -33,6 +33,8 @@
 // - `navigator.devicePosture` (Device Posture API): the host's
 //   (`HtmlScripts.devicePosture`), else `continuous`, a screen that does not
 //   fold.
+// - `navigator.preferences` (Media Queries 5, 13): what the reader prefers,
+//   which a page may set for its own document alone; kept nowhere.
 // - `navigator.getBattery()` (Battery Status API): the host's
 //   (`HtmlScripts.battery`), else the default values, which are what a user
 //   agent that cannot tell answers (4.1).
@@ -105,6 +107,9 @@ export interface NavigatorApiInternals {
   /** A window's `viewport` (CSS Viewport 1), whose segments are the
    *  viewport whole while `size` answers it, and null in a frame. */
   viewport(size: () => { width: number; height: number } | null): unknown;
+  /** What the reader prefers may have moved: a `change` at each preference
+   *  a page has that did. */
+  preferencesMoved(): void;
   /** A headset controller's `Gamepad` (WebXR Gamepads Module, 4), and what
    *  sets what it reads as each frame starts, or null once it is gone. */
   gamepad(): {
@@ -688,6 +693,120 @@ export function installNavigatorApis(
       fire(p, new Event('change'));
     }
   });
+
+  // --- Preferences -----------------------------------------------------------
+
+  const PREFERENCES: Record<string, readonly string[]> = {
+    colorScheme: ['light', 'dark'],
+    contrast: ['more', 'less', 'no-preference'],
+    reducedMotion: ['reduce', 'no-preference'],
+    reducedTransparency: ['reduce', 'no-preference'],
+    reducedData: ['reduce', 'no-preference'],
+  };
+  /** Each made, to be told when what the reader prefers moves. */
+  const preferences = new Set<Any>();
+  const changed = (self: Any, s: Any): void => {
+    s.value = call('preference', s.name);
+    if (!s.doc || active(s.doc)) fire(self, new Event('change'));
+  };
+  const clearPreference = (self: Any, s: Any): void => {
+    if (s.override === null) return;
+    s.override = null;
+    call('preference', s.name, '');
+    changed(self, s);
+  };
+  class PreferenceObject extends EventTarget {
+    constructor() {
+      super();
+      illegal();
+      slots.set(this, { kind: 'preference' });
+    }
+    get override(): string | null {
+      return slot(this, 'preference').override;
+    }
+    get value(): string {
+      return call('preference', slot(this, 'preference').name) as string;
+    }
+    get validValues(): Any {
+      return slot(this, 'preference').valid;
+    }
+    clearOverride(): void {
+      clearPreference(this, slot(this, 'preference'));
+    }
+    requestOverride(value: Any): Any {
+      let s: Any;
+      try {
+        s = slot(this, 'preference');
+      } catch {
+        return rejectIllegal('requestOverride', 'PreferenceObject');
+      }
+      return new P((ok: Any) => {
+        if (arguments.length < 1) {
+          throw new TypeError(
+            "Failed to execute 'requestOverride' on 'PreferenceObject': 1 argument required, but only 0 present.",
+          );
+        }
+        const asked =
+          value === null || value === undefined ? '' : `${value as string}`;
+        if (!asked) {
+          clearPreference(this, s);
+        } else if (!s.valid.includes(asked)) {
+          throw new DOMException(
+            `Failed to execute 'requestOverride' on 'PreferenceObject': '${asked}' is not a valid value.`,
+            'TypeError',
+          );
+        } else if (asked !== s.override) {
+          const first = s.override === null;
+          s.override = asked;
+          const was = s.value;
+          s.value = call('preference', s.name, asked);
+          // the first is told whether or not it changes the value
+          if (first || s.value !== was) changed(this, s);
+        }
+        ok(undefined);
+      });
+    }
+  }
+  handlerProperty(PreferenceObject.prototype, 'change');
+  idlAttributes(PreferenceObject);
+  expose(PreferenceObject, WINDOW_SECURE);
+  const preferenceOf = (self: Any, name: string): Any => {
+    const s = slot(self, 'preferences');
+    if (s.made[name]) return s.made[name];
+    const made = make(PreferenceObject);
+    Object.assign(slot(made, 'preference'), {
+      name,
+      doc: s.doc,
+      override: null,
+      value: call('preference', name),
+      valid: Object.freeze([...PREFERENCES[name]]),
+    });
+    preferences.add(made);
+    return (s.made[name] = made);
+  };
+  class PreferenceManager {
+    constructor() {
+      illegal();
+      slots.set(this, { kind: 'preferences', made: Object.create(null) });
+    }
+    get colorScheme(): Any {
+      return preferenceOf(this, 'colorScheme');
+    }
+    get contrast(): Any {
+      return preferenceOf(this, 'contrast');
+    }
+    get reducedMotion(): Any {
+      return preferenceOf(this, 'reducedMotion');
+    }
+    get reducedTransparency(): Any {
+      return preferenceOf(this, 'reducedTransparency');
+    }
+    get reducedData(): Any {
+      return preferenceOf(this, 'reducedData');
+    }
+  }
+  idlAttributes(PreferenceManager);
+  expose(PreferenceManager, WINDOW_SECURE);
 
   // --- Battery Status --------------------------------------------------------
 
@@ -1298,6 +1417,15 @@ export function installNavigatorApis(
       e: WINDOW_SECURE,
       get: (nav) => once(nav, 'devicePosture', () => make(DevicePosture)),
     },
+    preferences: {
+      e: WINDOW_SECURE,
+      get: (nav) =>
+        once(nav, 'preferences', (doc) => {
+          const manager = make(PreferenceManager);
+          slot(manager, 'preferences').doc = doc;
+          return manager;
+        }),
+    },
     getBattery: { e: WINDOW_SECURE, value: getBattery },
     canShare: { e: WINDOW_SECURE, value: canShare },
     share: { e: WINDOW_SECURE, value: share },
@@ -1333,6 +1461,12 @@ export function installNavigatorApis(
         key: '',
       });
       return made;
+    },
+    preferencesMoved(): void {
+      for (const p of preferences) {
+        const s = slot(p, 'preference');
+        if (s.value !== call('preference', s.name)) changed(p, s);
+      }
     },
     gamepad() {
       const gamepad = make(Gamepad);

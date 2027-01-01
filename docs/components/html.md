@@ -842,7 +842,7 @@ Not yet: an `@import` and a `@font-face` `src` read no modifiers.
 
 A JPEG is drawn turned as its EXIF Orientation says, and is as large as it
 is turned: `image-orientation: from-image`, the initial value. So is a PNG
-whose `eXIf` chunk comes before its image data; one that comes after is
+whose `eXIf` chunk, or the `zTXt` chunk older tools wrote one in, comes before its image data; one that comes after is
 ignored, as a browser ignores it. Under
 `image-orientation: none` (CSS Images 3, 5.3), which inherits, an image is
 drawn as its file stores it and is as large as that, on its side for the
@@ -6418,6 +6418,8 @@ has it (`navigator-apis.ts`), until a host's `scripts.devices` says more.
 - `navigator.userAgentData` (User-Agent Client Hints, WICG): its brands are the products the user agent string names, with GREASE, its platform the one it names, and `getHighEntropyValues()` says the machine's architecture and nothing it does not know.
 - `navigator.keyboard` (Keyboard Lock and Keyboard Map, WICG): a lock is registered in the top-level document and holds nothing outside full screen; the layout is `devices.keyboardLayout`'s, else an empty map.
 - `navigator.devicePosture` (Device Posture API): `devices.posture`, else `continuous`.
+- `navigator.preferences` (Media Queries 5, 13): the scheme, the contrast, and less motion, transparency and data, each of which a page may set for its own document with `requestOverride()`.
+  Its `@media` rules and `matchMedia` go by what it set from then on. It is kept nowhere, so a reload starts from what the reader prefers, and a request's client hints still say that.
 - `navigator.getBattery()` (Battery Status API): `devices.battery`, else the specification's default values, what a user agent answers that cannot tell.
 - `navigator.share()` and `canShare()` (Web Share API): `devices.share`, handed the data and each file's bytes after a press of the user's; with none, a share passes every check and is aborted.
 - `navigator.install()` (Web Install, tentative): every check, then aborted, since nothing here installs a web app.
@@ -7555,11 +7557,14 @@ address does nothing, and tells nothing.
 the image's natural size and `object-fit` reaches it, and it is drawn in its
 place in the paint order, as an `<img>` is. A drawing with a script in it, or
 one a page's script has written into, is mounted over its box as a frame is,
-at that same size, from then on: a picture cannot show what either did. The
-difference shows in a drawing with no script that animates or has links,
-which stays still and takes no press, and `object-fit` does not reach one
-that is mounted. And no view lays a picture's document out, so what a page
-reads of its layout, a `getBoundingClientRect` in it, comes to nothing.
+at that same size, from then on: a picture cannot show what either did.
+So is one whose document a page has asked for, by `contentDocument` or
+`getSVGDocument()`, since it may listen in it or measure it.
+`object-fit` and `object-position` place the document as they place the
+picture: the rectangle they come to is its viewport, `innerWidth` and all, and
+the element's content box cuts it, where `overflow: visible` does not.
+The difference shows in a drawing with no script that animates or has links,
+which stays still and takes no press.
 
 **A frame's document has a viewport of its own: its frame's content box.**
 Its window's `innerWidth` and `innerHeight`, `matchMedia`, `visualViewport`
@@ -7762,18 +7767,21 @@ a step past the end wraps:
 - `listbox`: the block axis, no wrap.
 - `menu`: the block axis, wrapping.
 - `feed`: the block axis, never wrapping.
+- `grid`, on a table alone, by its `display`: along its rows and its columns.
 
 `inline` and `block` set the axes instead, `wrap` and `nowrap` the wrapping, and `nomemory` stops Tab coming back to the item that last had the focus.
 An attribute with no behavior, or with `none` anywhere in it, owns nothing; `none` opts what its element holds out of the focusgroup around it.
 A focusable element is an item of the nearest owner around it in the flat tree, never of one outside the top layer it is in; a nested owner that takes the focus itself is an item of the outer one, and what it holds is its own.
-Tab reaches one item of each segment, a run of an owner's items with nothing focusable between them that is not one of its items: what opts out, a nested group's items, and an item that takes the arrow keys itself cut the runs.
-The item Tab enters a segment at is the one that last had the focus, else the first with `focusgroupstart`, else the first, and from any item of a segment, a `tabindex="-1"` one too, Tab leaves the segment.
-The arrow keys go through all of an owner's items in the markup's order, past those `tabindex="-1"` keeps from Tab, by the owner's writing mode and direction: in a right-to-left owner Left is forward, and in a vertical one Down is.
+Tab reaches one item of each segment, a run of an owner's items with nothing focusable between them that is not one of its items: what opts out, and a nested group's items or a popover's cut the runs.
+The item Tab enters a segment at is the one that last had the focus, else the first with `focusgroupstart`, else the first, and from any item of a segment, a `tabindex="-1"` one too, Tab leaves the segment; but from one that takes the arrow keys itself it goes to the item beside it.
+An item in the shadow tree of a `tabindex="-1"` host inside the group is reached as any is.
+The arrow keys go through all of an owner's items in the markup's order, past those `tabindex="-1"` keeps from Tab, by the focused item's writing mode and direction: in a right-to-left one Left is forward, and in a vertical one Down is.
+In a grid they go to the next cell with an item, over the places with no cell, a cell that spans standing in each row and column it covers.
+Past its edge `wrap` goes round the same row or column and `flow` on to the next; `rowwrap`, `colwrap`, `rowflow` and `colflow` are of one axis, and two that disagree on an axis leave its edge hard.
 Home and End go to the first and the last.
 A field, a text area, a drop-down, a radio button, what can be edited, and a scroller along an axis it scrolls keep their arrow keys, as they do in Chrome.
 An owner with no role of its own takes its behavior's, and an item with a generic one, or a button, the one that goes in it — `tab`, `radio`, `option`, `menuitem`, a feed's `article` — where the owner's role is the behavior's.
-`focusGroup` is a token list over the attribute and `focusGroupStart` a flag, on HTML, SVG and MathML elements.
-`grid`, whose navigation is in two dimensions, owns no focusgroup yet.
+`focusGroup` is a token list over the attribute and `focusGroupStart` a flag, on HTML, SVG and MathML elements; `focusGroupRow` is a flag on HTML's, and says nothing yet.
 
 An inline `<svg>`'s links and its elements with a `tabindex` are stops too, in
 the markup's order and where they are drawn.
@@ -10353,7 +10361,8 @@ squashed (10.4).
 `object-fit` fits the image to its box — stretched, the default, or at its own
 ratio, within it, over the whole of it (`object-cover`, an avatar's), at its
 own size, or the smaller of those, an SVG with only a `viewBox` sized from its
-ratio — and `object-position` places it on the pixel grid, in the middle
+ratio, `cover scale-down` as `cover` but no larger than the image — and
+`object-position` places it on the pixel grid, in the middle
 unless it says otherwise, and by its lengths even when it is stretched; what
 falls past the box is cut.
 `object-view-box` (CSS Images 5, 6.6) takes a rectangle out of an image, a
@@ -11922,11 +11931,16 @@ An image is asked for by CORS, as every browser asks for a mask's, so another
 origin's that does not let the page have it masks the element away.
 A layer whose image has not arrived is transparent, so an icon is not drawn at
 all until its image is, rather than as a solid square.
-A mask is an image's alpha: `mask-mode: luminance` is read and not honoured,
-and a compositing operator the context has no blend for adds its layer, as all
-of them used to.
-A `url(#id)` naming an SVG `<mask>` element in the document draws the element
-unmasked.
+`mask-border` and its longhands (CSS Masking 1, 8) cut the box by an image
+sliced as a `border-image` is, over the same area with its `mask-border-outset`,
+added to what its mask layers show; `mask-border-mode` says whether it is the
+image's alpha or its luminance.
+`-webkit-mask-box-image` is the same property, and with no slices it is the
+whole image over the whole box, as in WebKit and Chrome.
+`mask` sets it back to `none`.
+A mask is an image's alpha, or its luminance under `mask-mode: luminance`, and
+a compositing operator the context has no blend for adds its layer.
+A `url(#id)` is the SVG `<mask>` element it names in the document.
 Where the backend has no offscreen surface, the element is drawn unmasked.
 A `@supports` test of a mask property answers that it is supported, so the
 background image a page keeps under `not` for an engine without masks is not
@@ -12843,6 +12857,13 @@ One with a percentage in it that layout has yet to work out reads back from
 computed: how far A is from B to C, three values of one type with no more than
 one dimension, held from 0 to 1 but where `no-clamp` before A says, and 0
 where B is C, or with `no-clamp` an infinity the way A lies.
+`calc-mix(A 25%, B 25%, C)` (CSS Values 5, 6.3) is a weighted sum of values of
+one type: a weight left out is an even share of what the others leave of 100%,
+weights past 100% in all are brought down to it, and less stays less.
+A weight is a percentage from 0 to 100, and one that is a calculation is held
+to that.
+NaN goes through `pow()`, `hypot()` and `log()`, and a logarithm to the base 1
+is NaN.
 A zero below nought keeps its sign in any unit, `-0em` as much as `-0`, so
 `sign(-0em)` is -0 and `1 / sign(-0em)` an infinity below nought.
 
@@ -13179,7 +13200,15 @@ value as or in a `url()`, a `src()`, or the string an `image()` or an
 A tainted value anywhere else stands, beside a URL too:
 `image("a.png", attr(data-c type(<color>)))` is that image, and that colour
 where it does not load.
+Nor may one pick among an `image-set()`'s options, by a resolution or a
+`type()`, though it may colour a gradient in one.
+What an animation or a transition makes of a tainted value is tainted, a frame
+it leaves out being the element's own value.
 A custom property shows what it holds, tainted or not.
+
+A custom property a `@keyframes` rule sets, and one made from it, has no value
+in `animation` and its longhands (CSS Custom Properties 1, 3), where a `var()`
+of it is its fallback.
 
 **`sibling-index()` and `sibling-count()`** (CSS Values 5, 9) are the
 element's place among its parent's element children, from 1, and how many
@@ -15609,6 +15638,24 @@ where Chrome would break it there; so do lines beside a float or around an
 image or an inline-block. An inline box in a font or a line height of its
 own, or a `text-indent`, has its lines made a piece at a time, and they are
 scored and made again with the breaks asked for.
+
+**`hanging-punctuation` hangs quotes, brackets, stops and commas past a
+line.**
+`first` puts an opening bracket or quote, or an ideographic space, ahead of a
+block's first line, and `last` a closing one past its last.
+`force-end` hangs a stop or a comma at any line's end, and `allow-end` one the
+line has no room for where it has room for the rest of its word.
+What hangs takes no room: lines break, are aligned and are justified, and a
+block shrinks to fit, as though it were not there.
+It is drawn and can be scrolled to, and its element's background and rect
+cover it.
+An inline box's border, padding or margin between it and the line's edge keeps
+it in.
+Which stops hang is found a line at a time, each by laying the paragraph out
+again, so a long paragraph under `allow-end` or `force-end` costs a layout for
+each line that ends on one; the other two cost nothing more.
+A box squeezed to its narrowest still counts an `allow-end` stop, where the
+specification leaves it out.
 
 **`text-fit` scales a line's text to fill it, as Chrome 158 does.**
 CSS Text 5's `grow` and `shrink` set each line's text at its size times the

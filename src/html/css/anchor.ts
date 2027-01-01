@@ -147,7 +147,10 @@ export function parseAnchor(value: string, ctx: UnitContext): AnchorRef | null {
       const n = Number(part.slice(0, -1));
       if (!Number.isFinite(n)) return null;
       side = n / 100;
-    } else if (/^(?:calc|min|max|clamp)\(/i.test(lower) && side === null) {
+    } else if (
+      /^(?:calc(?:-mix)?|min|max|clamp)\(/i.test(lower) &&
+      side === null
+    ) {
       // a percentage a math function comes to, `calc(50%)`
       const len = parseLength(part, ctx);
       if (!len || typeof len !== 'object' || len.px || len.of) return null;

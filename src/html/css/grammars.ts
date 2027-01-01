@@ -124,7 +124,7 @@ function inOrder(words: readonly string[], order: readonly string[]): string {
 
 /** `object-fit` (CSS Images 3, 5.5; 4, 5.5): one keyword, or `contain` or
  *  `cover` with `scale-down`, which with `contain` is `scale-down`. */
-function objectFit(word: string): string | null {
+export function objectFit(word: string): string | null {
   const words = keywordsOf(
     word,
     new Set(['fill', 'contain', 'cover', 'none', 'scale-down']),
@@ -225,7 +225,7 @@ export function textDecorationParts(
     } else if (
       lower === 'auto' ||
       lower === 'from-font' ||
-      /^(?:calc|min|max|clamp)\(/.test(lower) ||
+      /^(?:calc(?:-mix)?|min|max|clamp)\(/.test(lower) ||
       /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:[a-z]+|%)$/.test(lower) ||
       lower === '0'
     ) {
@@ -466,7 +466,7 @@ function initialLetter(word: string): string | null {
 
 /** `hanging-punctuation` (CSS Text 3, 8.2): `none`, or `first`, `last`
  *  and one of `force-end` and `allow-end`, each at most once, as written. */
-function hangingPunctuation(word: string): string | null {
+export function hangingPunctuation(word: string): string | null {
   if (/^none$/i.test(word)) return 'none';
   const words = keywordsOf(
     word,

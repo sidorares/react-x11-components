@@ -2450,6 +2450,70 @@ scripted(
 );
 
 scripted(
+  'a drawing in an object whose document a page reaches is a document at the size object-fit gives it',
+  async () => {
+    // WPT's object-fit-svg-pointer-events and -intersection-observer: 100 by 50, 25 down a box of 100 by 100, and
+    // 200 by 100 cut by the box under it
+    const { result, drawn, paints, until } = await framing(
+      `<object id="o" data="two.svg"
+         style="width:100px;height:100px;object-fit:contain"></object>
+       <object id="c" data="two.svg"
+         style="width:100px;height:100px;object-fit:cover"></object>
+       <script>
+       addEventListener('load', () => {
+         const at = (id) => document.getElementById(id);
+         const o = at('o');
+         const doc = o.contentDocument;
+         const size = (el) =>
+           el.contentWindow.innerWidth + 'x' + el.contentWindow.innerHeight;
+         at('c').contentDocument;
+         console.log('sizes ' + size(o) + ' ' + size(at('c')));
+         o.addEventListener('pointerdown', () => console.log('the object'));
+         doc.addEventListener('pointerdown', (e) =>
+           console.log(e.target.id + ' ' + e.clientX + ',' + e.clientY));
+         setTimeout(() => console.log('ready'), 50);
+       });
+     </script>`,
+      {
+        'two.svg': {
+          type: SVG_TYPE,
+          body:
+            `<svg ${SVG} width="16" height="8" viewBox="0 0 16 8">` +
+            '<rect id="a" width="16" height="4" fill="#00ff00"/>' +
+            '<rect id="b" y="4" width="16" height="4" fill="#0000ff"/></svg>',
+        },
+      },
+    );
+    await until('sizes 100x50 200x100');
+    await until('ready');
+    await paints(50, 40, '#00ff00', 'its upper half');
+    await paints(50, 65, '#0000ff', 'its lower half');
+    await paints(50, 10, '#ffffff', 'above what is fitted');
+    await paints(50, 120, '#00ff00', 'what covers the box');
+    await paints(110, 120, '#ffffff', 'cut by it');
+    assert.strictEqual(drawn(), 2, 'each is a document');
+    const { server } = result as unknown as {
+      server: {
+        injectPointerMove(x: number, y: number): void;
+        injectButton(button: number, down: boolean): void;
+      };
+    };
+    const press = async (x: number, y: number) => {
+      server.injectPointerMove(x, y);
+      await act();
+      server.injectButton(1, true);
+      await act();
+      server.injectButton(1, false);
+      await act();
+    };
+    await press(25, 60);
+    await until('b 25,35');
+    await press(25, 10);
+    await until('the object');
+  },
+);
+
+scripted(
   'a drawing that holds HTML, or gives its root a background, is drawn as the document it is in an object',
   async () => {
     // WPT's svg/extensibility/foreignObject/foreign-object-containing-svg-

@@ -2142,6 +2142,12 @@ URL joins `URL_STRINGS`**, and a string alone is no image
 attr(data-token)` would have asked for the attribute's value. And
 **anything new that substitutes a value for a property goes through
 `substituteIn`**, not `substitute`, whose result is not checked.
+What a `@keyframes` rule set is marked the same way (`ANIMATION_TAINT`, in
+the one map of marks), and an `animation-*` property is substituted through
+`substituteUnmoved`, which finds no value there. So **anything new that puts
+a custom property's value in the cascade by itself says what it came of on
+its declaration** (`Declaration.tainted`, `animated`), as `taintedAt` works
+it out for an animation's ends.
 An `attr()` that names no namespace reads only an attribute in none
 (`attributeIn`): one `setAttributeNS` gave a namespace and no prefix is
 kept under its bare name, its namespace in `ATTRIBUTE_SPACES`, and was
@@ -3338,6 +3344,18 @@ in `givePercentBase`): it is its least height, and adds nothing to its row,
 as Blink's `IsRestrictedBlockSizeTableCellChild` has it. Anything new that
 gives a cell's children a percentage base goes through `givePercentBase`,
 or that rule is skipped.
+
+**What `hanging-punctuation` hangs is on its line with its advance taken
+back** (`hungPunctuation`, CSS Text 3, 8.2), and not measured out of it
+afterwards, so the engine's breaks, alignment and justification leave it out
+with no reader knowing. The start's is a part of the first line's indent
+(`HUNG_FIRST`, in `blockIndents`). What has to see it all the same asks:
+`LineText.hung` for its box's background and rect, `hungReach` for what is
+drawn and scrolled to. In a line that ends at its left it is a no-break space
+after it that takes the room back, since a glyph of no advance there is drawn
+over the text before it. **Anything new that says how far a line reaches asks
+`hungReach`.** Which stops hang is a layout for each (`hangEnds`), kept only
+where the stop ends the line it was tried for.
 
 **A line `text-fit` scales is set as though its block's font were the scaled
 one** (`fittedStyle`, CSS Text 5, 2): its strut, what it raises, its boxes'
@@ -5748,6 +5766,13 @@ by joins `MARKER_TAKES`, or its rule is dropped. And **a marker's animations
 run on the `'marker'` target, and a frame builds its item again**
 (`_animationReach`'s `markers`): a marker is no box, so no restyle in place
 reaches it.
+
+**A math function is in three readers, and its name in many tests of text.**
+`math.ts` types and serializes what a page wrote, `calc.ts` comes to the value,
+and `calc-tree.ts` serializes what has `anchor()` or `size` in it. So **a new
+one goes in the first two, with its arithmetic in one place both call**
+(`progressOf`, `mixWeights`, `powOf`), and its name joins every `(?:calc(?:-mix)?|min|…)`
+in `src/html`, or a property that looks for a math function drops it.
 
 **An alignment is two things, what layout reads and what a page reads.**
 `alignItems` and its five kin hold one keyword of each kind, which
@@ -8523,7 +8548,11 @@ closes a way out a DOM binding opens by accident:
   host wakes a realm with no frame coming only where what it answered last
   moved, looked at after each paint (`renderingMoved`) — so **anything new
   a media query is answered from joins `mediaEnvironment`**, or a list
-  hears no `change` when it moves. A list no listener hears, and a frame's
+  hears no `change` when it moves. What the reader prefers, less motion
+  and contrast among it, is one answer, `HtmlViewNode.readerPreferences`,
+  since a page sets it for itself (`navigator.preferences`): read off
+  `props.reducedMotion`, a page's own setting reaches some of its rules and
+  not others. A list no listener hears, and a frame's
   viewport nothing watches, is let go (`_heard`, `watched`): a page that
   listens to a list while a component is mounted makes one at each mount.
 - **What an animation draws follows the timing the page reads, never
@@ -11771,7 +11800,11 @@ not before. Three things are load-bearing:
   not the fetched image's; and the root fills it whatever it says
   (`BuildOptions.rootFills`), as Blink has an SVG document in either. Three
   things are load-bearing. **`live` is no `realms`**: a service worker's client
-  has a realm and no script, and mounted it would lose `object-fit`. **Only a
+  has a realm and no script, and is drawn as well by its picture. **A drawing's
+  document is where `object-fit` has it, and that is its viewport**
+  (`framedDrawingRect`, `DRAWING_FRAMES`): anything new that reads where a
+  frame's document is, or its size, asks it and not the content box, which
+  only cuts it (`framePort`), and in a realm asks `frameFit`. **Only a
   box that is a `'frame'` is in `tree.embedded`**, so a host is never handed an
   element the document draws an image in. And **an `<embed>` holds a document
   only where it is answered one** (`_loadFrame`), and lists no blank one in
@@ -16511,6 +16544,19 @@ a position's options that reaches the document goes through `heldWeakly`**,
 and the test is `scripts.test.ts`'s frames that are collected, whose page has
 a form control in it. react-x11#1153 has core keep no object. **Measure memory without `NODE_ENV` as well**: what
 development keeps is what an application run from a checkout keeps.
+
+**A fixed box goes no further than the clip paths around it, and one behind
+an opaque body shows nowhere** (`fixedPathClip`, `hiddenUnderBody`). A clip
+path cuts a box fixed to the viewport and stays with the document while the
+box stays with the viewport, so what the pane's blit pins, what a restyle or
+a compared build claims and what a paint makes surfaces for are all cut to
+it (`underPathClip` narrows the damage under one). river.ai keeps a masked
+pattern over its footer so, and one behind the page as `html::after`, and
+each scroll step painted both on surfaces the window's size: 7 to 10 frames
+a second. Two things are load-bearing. **Anything new that says where a fixed
+box is drawn asks `fixedPathClip`.** And **the body covers only where the
+root has a background of its own**: with none, the body's goes to the canvas,
+which is under the layers with a negative `z-index` and no cover for them.
 
 **A sticky box the viewport holds cuts a mount as a fixed box does, and
 refuses none** (`heldSet`, `heldOver`, `cutByFixed`'s `held`). The pane's

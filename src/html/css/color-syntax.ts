@@ -75,7 +75,7 @@ const ANGLE =
   /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)$/i;
 /** A math function's name, which a channel may be. */
 const MATH =
-  /^(?:calc|min|max|clamp|round|mod|rem|sin|cos|tan|asin|acos|atan2|atan|pow|sqrt|hypot|log|exp|abs|sign|progress)\(/i;
+  /^(?:calc(?:-mix)?|min|max|clamp|round|mod|rem|sin|cos|tan|asin|acos|atan2|atan|pow|sqrt|hypot|log|exp|abs|sign|progress)\(/i;
 /** `none` anywhere inside a math function, which no calculation takes. */
 const NONE_IN_MATH = /(?<![\w-])none(?![\w(-])/i;
 

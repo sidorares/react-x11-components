@@ -27,7 +27,7 @@ import type { UnitContext } from '../../src/html/css/values.js';
 const UNITS: UnitContext = { em: 16, rem: 16, vw: 800, vh: 600, scale: 1 };
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { scriptedPage } from './harness.js';
+import { boxOf, render, scriptedPage, view } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -473,6 +473,99 @@ test('progress() is a math function as specified: three arguments of one type an
   assert.equal(parseNumber('progress(-10px, 0px, 10px)'), 0);
 });
 
+test('calc-mix() is a weighted sum of values of one type, as specified and as computed', async () => {
+  // CSS Values 5, 6.3 (WPT's calc-mix-invalid, -serialize and -computed)
+  const refused = [
+    'calc-mix()',
+    'calc-mix(1, )',
+    'calc-mix(0,, 0)',
+    'calc-mix(1 50, 3)',
+    'calc-mix(1 150%, 3)',
+    'calc-mix(1 -50%, 3)',
+    'calc-mix(1px 50%, 3px 50%)',
+    'calc-mix(1% 50%, 3 50%)',
+  ];
+  for (const v of refused) assert.equal(specifiedMath('scale', v), null, v);
+  const cases: [string, string, string][] = [
+    ['scale', 'calc-mix(1 25%, 3 25%, 5 50%)', 'calc(3.5)'],
+    // a weight left out is an even share of what the others leave, and
+    // those past 100% are brought down to it
+    ['scale', 'calc-mix(1, 3, 5 50%)', 'calc(3.5)'],
+    ['scale', 'calc-mix(1 75%, 3 75%, 5, 7)', 'calc(2)'],
+    ['scale', 'calc-mix(1 25%, 3 25%)', 'calc(1)'],
+    [
+      'text-indent',
+      'calc-mix(10px 75%, 3em 75%, 5em)',
+      'calc-mix(10px 50%, 3em 50%)',
+    ],
+    ['text-indent', 'calc-mix(1% * sibling-index() 0%, 3px 0%)', 'calc(0%)'],
+    // a weight only the element says leaves the mix as it was written
+    [
+      'scale',
+      'calc-mix(1 calc(50% * sibling-index()), 3)',
+      'calc-mix(1 calc(50% * sibling-index()), 3)',
+    ],
+    ['scale', 'calc-mix(1 calc(150%), 3)', 'calc-mix(1 calc(150%), 3)'],
+  ];
+  for (const [prop, value, want] of cases) {
+    assert.equal(specifiedMath(prop, value), want, value);
+  }
+  const { node } = await render(
+    '<style>body{margin:0;font-size:10px}</style>' +
+      '<div id="a" style="width:calc-mix(10em 50%, 30px 50%)"></div>' +
+      '<div id="b" style="width:calc(10px + calc-mix(10% 50%, 30% 50%))"></div>' +
+      '<div id="c" style="width:calc-mix(100px calc(150%), 300px 100%)"></div>' +
+      '<div id="d" style="width:calc-mix(min(50%, 300px) 25%, 40px)"></div>',
+    400,
+  );
+  const el = view(node);
+  assert.deepEqual(
+    [...'abcd'].map((id) => boxOf(el, id).width),
+    [65, 90, 200, 80],
+  );
+});
+
+test('NaN, a nought below nought and a base of 1 come through the math functions as CSS has them', () => {
+  // CSS Values 4, 10.3.1, 10.6 and 10.9 (WPT's hypot-pow-sqrt-computed,
+  // exp-log-compute and signed-zero)
+  const cases: [string, string][] = [
+    ['pow(NaN, 0)', 'calc(NaN)'],
+    ['hypot(infinity, NaN)', 'calc(NaN)'],
+    ['log(2, 1)', 'calc(NaN)'],
+    ['calc(1 / log(1, 0.5))', 'calc(infinity)'],
+    ['clamp(-1, 1 / sign(mod(-1, -1)), 1)', 'calc(-1)'],
+    ['clamp(-1, 1 / sign(rem(-1, -1)), 1)', 'calc(-1)'],
+  ];
+  for (const [value, want] of cases) {
+    assert.equal(specifiedMath('scale', value), want, value);
+  }
+  for (const v of ['pow(nan, 0)', 'hypot(infinity, nan)', 'log(2, 1)']) {
+    assert.equal(parseNumber(v), 0, v);
+  }
+  // a factor of 1 is kept, as it is written
+  assert.equal(
+    specifiedMath('left', 'calc(0px - 1 * (min(20%, 20px) - 10px))'),
+    'calc(0px - (1 * (-10px + min(20%, 20px))))',
+  );
+});
+
+test("a calculation reads the element's own units in fr, orphans, a line height's percentage and the root's rlh", async () => {
+  const { node } = await render(
+    '<!DOCTYPE html><html><style>:root{line-height:30px;padding-left:2rlh}body{margin:0;font-size:20px}</style>' +
+      '<div style="display:grid;width:300px;grid-template-columns:' +
+      'calc(1fr + 1fr * sign(1em - 10px)) 1fr">' +
+      '<div id="a"></div><div id="b"></div></div>' +
+      // 10% of the font's size over a pixel is 2
+      '<div id="c" style="font-size:20px;line-height:calc(10% / 1px)">x</div>',
+    500,
+  );
+  const el = view(node);
+  assert.equal(boxOf(el, 'a').x, 60);
+  assert.equal(boxOf(el, 'a').width, 200);
+  assert.equal(boxOf(el, 'b').width, 100);
+  assert.equal(boxOf(el, 'c').height, 40);
+});
+
 test('progress() is where a value is between two, held to them, and a border-image-slice takes a math function in its units', async (t) => {
   if (!SCRIPTS_CONTAINED)
     return t.skip('scripts need --experimental-vm-modules');
@@ -505,7 +598,7 @@ test('a zero below nought in a relative unit keeps its sign, as specified and as
   assert.equal(parseMathNumberWith('clamp(-1, 1 / sign(-0em), 1)', em), -1);
   assert.equal(
     specifiedMath('scale', 'clamp(-1, calc(1 / sign(sign(-0em))), 1)'),
-    'clamp(-1, (1 / sign(sign(-0em))), 1)',
+    'clamp(-1, 1 / sign(sign(-0em)), 1)',
   );
   if (!SCRIPTS_CONTAINED)
     return t.skip('scripts need --experimental-vm-modules');

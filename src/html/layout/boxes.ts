@@ -60,6 +60,7 @@ import {
   showsMediaControls,
 } from '../dom.js';
 import { XML_DOCUMENTS } from '../dom.js';
+import { noteFocusGroupTable } from '../focusgroup.js';
 import type { CueNode, ShownCue } from '../dom.js';
 import { MATH_ROLES, holdsMathBoxes, mathRoleOfTag } from './math-boxes.js';
 import { isMultiple, optionShown, selectOf, selectedOptions } from '../form.js';
@@ -918,6 +919,11 @@ export const FIT_FACTORS = new WeakMap<LineBox, number>();
  *  no descendant of its column and inherits nothing from it, so its own
  *  style still says `visible`. */
 export const COLLAPSED_CELLS = new WeakSet<Box>();
+
+/** The boxes of `<object>`s and `<embed>`s that show a drawing as a document:
+ *  frames that `object-fit` fits at the drawing's own size (`framedDrawingRect`),
+ *  where an `<iframe>`'s document has none to be fitted at. */
+export const DRAWING_FRAMES = new WeakSet<Box>();
 /** And the cells spanning into a column or a row taken out: laid out as
  *  they would have been, placed over what is left of their span, and
  *  clipped to it. */
@@ -6167,6 +6173,9 @@ class Builder {
       own.display = 'inline-block';
     }
     const box = new Box(kind, el, own);
+    if (el.attribs.focusgroup !== undefined) {
+      noteFocusGroupTable(el, kind === 'table');
+    }
     // a MathML element of `display: block math` or `inline math` is laid out
     // by MathML's own algorithm for its tag, and an `<mtd>` lays its
     // children out as an anonymous `<mrow>` in its cell (MathML Core, 3.1)
@@ -6738,6 +6747,7 @@ class Builder {
           : null;
       if (drawing) {
         setIntrinsics(box, drawing, scale);
+        DRAWING_FRAMES.add(box);
         return;
       }
       // HTML's default object size, in CSS pixels, or for an `<iframe>`
@@ -10332,6 +10342,7 @@ function namesImages(style: ComputedStyle): boolean {
     urlOf(style.borderImage.source) !== null ||
     urlOf(style.shapeImage) !== null ||
     style.mask !== NO_MASK ||
+    urlOf(style.maskBorder.source) !== null ||
     // what a browser fetches as the style is computed, used or not: a list
     // image on what is no list item, which a list item's marker asks for
     // itself (`_contentImages`)
