@@ -56,9 +56,12 @@ metric(
         `<div id="b" style="width:max-content"><div id="c" style="width:fit-content(50%)">${CELL}</div></div>` +
         `<div id="d" style="width:min-content"><div style="width:200px;max-width:fit-content(50%)">${CELL}</div></div>` +
         `<div id="e" style="width:max-content"><div style="width:200px;max-width:fit-content(50%)">${CELL}</div></div>` +
+        // but no less than the narrowest of the content
+        `<div id="f" style="width:max-content"><div style="width:50px;min-width:fit-content(50%)">${CELL}</div></div>` +
         '</div>',
     );
     const el = view(node);
+    assert.strictEqual(boxOf(el, 'f').width, 60);
     assert.strictEqual(boxOf(el, 'a').width, 90);
     assert.strictEqual(boxOf(el, 'b').width, 120);
     assert.strictEqual(boxOf(el, 'c').width, 60);

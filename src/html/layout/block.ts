@@ -9857,7 +9857,12 @@ export function clampWidth(
       keywordWidth(
         box,
         ctx,
-        style.minWidthKeyword,
+        // one of a percentage of no width known is its content's narrowest
+        typeof style.minWidthKeyword === 'object' &&
+          isPct(style.minWidthKeyword.fit) &&
+          !Number.isFinite(containingWidth)
+          ? 'min-content'
+          : style.minWidthKeyword,
         style.minWidthSize,
         containingWidth,
         room,
@@ -10676,14 +10681,16 @@ function itemWithin(
     size: ContentSize | null,
     sized: SizeOf | null,
     squeezed = compressed,
-    limit = false,
+    limit: 'least' | 'most' | null = null,
   ): number | null => {
     if (size === null || size === 'stretch' || ctx === null) return null;
     if (squeezed) return edges;
     // and one of a percentage, which waits for the width being found, is
-    // the content's: at its widest, and a limit of it at its narrowest too
-    if (typeof size === 'object' && isPct(size.fit) && (widest || limit)) {
-      size = 'max-content';
+    // the content's: its narrowest for a least width, its widest for a
+    // greatest one, and for a width as it is asked
+    if (typeof size === 'object' && isPct(size.fit)) {
+      const most = limit ? limit === 'most' : widest;
+      size = most ? 'max-content' : 'min-content';
     }
     // `fit-content` at its widest has all the room it wants, and needs
     // only the one size of its content
@@ -10715,7 +10722,7 @@ function itemWithin(
     through === null ? transferredWidth(child, width) : width;
   const most = Math.min(
     typeof style.maxWidth === 'number' ? style.maxWidth + extra : Infinity,
-    ofContent(style.maxWidthKeyword, style.maxWidthSize, false, true) ??
+    ofContent(style.maxWidthKeyword, style.maxWidthSize, false, 'most') ??
       Infinity,
   );
   const basis = along ? lengthBasis(style) : null;
@@ -10783,7 +10790,8 @@ function itemWithin(
     } else if (squeezed) {
       start = Math.max(
         base,
-        ofContent(style.minWidthKeyword, style.minWidthSize, false) ?? 0,
+        ofContent(style.minWidthKeyword, style.minWidthSize, false, 'least') ??
+          0,
       );
     }
     if (!style.flexGrow) size = Math.min(size, start);
@@ -10796,7 +10804,8 @@ function itemWithin(
   let floor = Math.max(
     edges,
     style.minWidth === AUTO ? 0 : resolve(style.minWidth, 0) + extra,
-    ofContent(style.minWidthKeyword, style.minWidthSize) ?? 0,
+    ofContent(style.minWidthKeyword, style.minWidthSize, compressed, 'least') ??
+      0,
   );
   if (table) {
     const narrowest = least();
