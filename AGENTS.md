@@ -7494,7 +7494,9 @@ document's. So **a host that answers a stylesheet hands back its `headers`**,
 or every sheet is of the default policy, and **anything new that asks for
 what a sheet names goes through the node's `ask`**, which is the one place
 that looks the URL up. A URL is noted with its fragment and without, since a
-drawing asks for the document a `url(paint.svg#g)` names without it.
+drawing asks for the document a `url(paint.svg#g)` names without it. One of
+another origin that no CORS let through refers them by the address it was
+asked for at, never where its redirects led, which no page may learn.
 
 **The browser runs each tab's page in a `<Frame>`, and two things about a
 pane are worth knowing before the next example makes one.** A pane is a

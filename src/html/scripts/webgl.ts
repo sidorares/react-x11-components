@@ -2171,7 +2171,7 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
   // page with no layer asks none of this.
 
   const OPAQUE = new WeakMap<object, Any>();
-  const XR_DRAWS = /^(?:blit|clear$|clearBuffer|draw(?!Buffers))/;
+  const XR_DRAWS = /^(?:blit|clear$|clearBuffer|draw(?!Buffers)|invalidate)/;
   /** The error a call a layer's framebuffer refuses is turned down with. */
   const layerVetted = (s: Any, name: string, args: Any[]): number => {
     const { FRAMEBUFFER_BINDING: draw, READ_FRAMEBUFFER_BINDING: read } =

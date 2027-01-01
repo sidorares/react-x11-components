@@ -521,7 +521,7 @@ export function applyTimelineTrigger(
           } else break;
           at += 1;
         }
-        if (name === null) return undefined;
+        if (name === null && source === null) return undefined;
         const rest = tokens.slice(at).join(' ');
         const range = rest ? parseRange(rest, ctx) : ([START, END] as const);
         if (!range) return undefined;
@@ -531,7 +531,8 @@ export function applyTimelineTrigger(
           if (!read) return undefined;
           second = read;
         }
-        names.push(name);
+        // no name is `none`, which no animation finds
+        names.push(name ?? '');
         sources.push(source ?? VIEW);
         sourceText.push(sourceWord ?? 'auto');
         activation.push([range[0], range[1]]);

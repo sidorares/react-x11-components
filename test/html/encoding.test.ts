@@ -40,7 +40,7 @@ import type {
   FetchResponse,
   HtmlProps,
 } from '../../src/html/index.js';
-import { FONTS, h } from './harness.js';
+import { FONTS, h, scriptedPage } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -1154,3 +1154,31 @@ scripted(
     );
   },
 );
+
+test('a fatal decoder starts afresh after an error, in the middle of a stream too', async () => {
+  // WPT's encoding/textdecoder-fatal-streaming and textdecoder-mistakes
+  for (const [label, bad] of [
+    ['Shift_JIS', [0x82, 0xff, 0x41]],
+    ['EUC-KR', [0xff, 0x41]],
+    ['gb18030', [0x81, 0xff, 0x41]],
+  ] as const) {
+    const decoder = decoderFor(label)!;
+    assert.equal(decoder.decode(Uint8Array.from(bad), true, true), null, label);
+    assert.equal(decoder.decode(Uint8Array.of(0x42), false, true), 'B', label);
+  }
+  const page = await scriptedPage(
+    `<script>
+    var out = [];
+    for (const label of ['utf-8', 'shift_jis', 'utf-16le']) {
+      var d = new TextDecoder(label, { fatal: true });
+      var bad = label === 'utf-16le' ? [0, 0xdc] : [0xff];
+      try { d.decode(new Uint8Array(bad), { stream: true }); out.push('read'); } catch (e) { out.push(e.name); }
+      // a byte order mark at the start of what follows is one again
+      var next = label === 'utf-8' ? [0xef, 0xbb, 0xbf, 0x42] : label === 'utf-16le' ? [0xff, 0xfe, 0x42, 0] : [0x42];
+      try { out.push(d.decode(new Uint8Array(next)).length); } catch (e) { out.push(e.name); }
+    }
+    console.log('R ' + out);
+    </script>`,
+  );
+  assert.equal(await page.until('R'), 'TypeError,1,TypeError,1,TypeError,1');
+});

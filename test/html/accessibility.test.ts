@@ -441,3 +441,23 @@ test("an image map's area is rendered as its map is, and a link where it has an 
     [],
   );
 });
+
+test("what an element's aria-actions names is no part of its name, however deep or wherever it is read, and a space a text starts in is no end of it", async () => {
+  // WPT's aria-actions-host-accname-descendants
+  assert.deepStrictEqual(
+    await mismatches(`
+      <div id="deep" role="menuitem" tabindex="0" aria-actions="e1" data-name="Save Help End">
+        Save <span><span><button id="e1" data-name="Edit">Edit</button>
+        <button>Help</button></span></span> End
+      </div>
+      <div id="inner" role="menuitem" tabindex="0" aria-actions="e2" data-name="Save Inner Help End">
+        Save <div id="own" role="button" tabindex="0" aria-actions="e3" data-name="Inner Edit">
+          Inner <button id="e2">Edit</button> <button id="e3">Help</button></div> End
+      </div>
+      <div id="by" role="menuitem" tabindex="0" aria-actions="e4" aria-labelledby="cap" data-name="Save End"></div>
+      <span id="cap">Save <span><button id="e4">Edit</button></span> End</span>
+      <label for="field">Save <a id="e5" href="#">Edit</a> End</label>
+      <input id="field" aria-actions="e5" data-name="Save End">`),
+    [],
+  );
+});

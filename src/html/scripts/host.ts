@@ -187,6 +187,7 @@ import {
   inActiveTransition,
   inTopLayer,
   isModal,
+  hasSlotted,
   setActiveTransition,
   isDropDown,
   anyPickerOpen,
@@ -19371,6 +19372,13 @@ export class DomHost {
       },
     ],
     [
+      'formsSandboxed',
+      function (op, a, b, c, d) {
+        const doc = this._node(a) as Document;
+        return ((this._s.sandboxes.get(doc) ?? 0) & SB_FORMS) !== 0;
+      },
+    ],
+    [
       'submit',
       function (op, a, b, c, d) {
         this.flush();
@@ -23497,6 +23505,7 @@ export class DomHost {
       // and the fullscreen element (Selectors 4, 9.5)
       modal: (el) => isModal(el) || isFullscreen(el),
       'popover-open': (el) => isPopoverOpen(el),
+      'has-slotted': (el) => el.name === 'slot' && hasSlotted(el),
       'interest-source': (el) => isInterestSource(el),
       'interest-target': (el) => isInterestTarget(el),
       // what started the navigation going on, as the cascade answers it
@@ -30474,7 +30483,8 @@ export class DomHost {
     if (!decoder) return null;
     const bytes = new Uint8Array(Buffer.from(base64, 'base64'));
     const text = decoder.decode(bytes, stream, (flags & 2) !== 0);
-    if (stream) this._textDecoders.set(id, decoder);
+    // one that failed starts anew, what it had not read dropped
+    if (stream && text !== null) this._textDecoders.set(id, decoder);
     else this._textDecoders.delete(id);
     // marked, since an answer that starts with U+0001 is a host error
     return text === null ? null : `=${text}`;

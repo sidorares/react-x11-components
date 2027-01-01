@@ -185,6 +185,7 @@ import {
   preferredSetOf,
   NON_RENDERED,
   ShadowRoot,
+  slotsReached,
   shadowRootAround,
   shadowRootOf,
   tagOf,
@@ -2933,11 +2934,18 @@ export class HtmlViewNode extends Node {
   }
 
   /** A sheet read from `base`, fetched as `url`: the URLs its rules name
-   *  are noted as named by it. */
-  private _noteSheet(text: string, base: string | null, url: string): void {
+   *  are noted as named by it. One the document may not read (CSSOM 6.1),
+   *  where no CORS let it through, refers them as it was asked for: where
+   *  its redirects led is another origin's, and no page's to learn. */
+  private _noteSheet(
+    text: string,
+    base: string | null,
+    url: string,
+    cors: boolean,
+  ): void {
     if (!base) return;
     const named = {
-      sheet: base,
+      sheet: cors || this._resources.readable(url) ? base : url,
       policy: this._resources.sheetReferrerPolicy(url),
       opaque: !this._ownAddress(base),
     };
@@ -7156,7 +7164,12 @@ export class HtmlViewNode extends Node {
           ? documentBase
           : this._resources.sheetBase(ref.href);
       if (linked && ref.kind !== 'inline') {
-        this._noteSheet(text, base, ref.href);
+        this._noteSheet(
+          text,
+          base,
+          ref.href,
+          ref.kind === 'link' && attr(ref.element, 'crossorigin') !== undefined,
+        );
       }
       read.push({
         text,
@@ -7510,6 +7523,8 @@ export class HtmlViewNode extends Node {
     under: MediaCondition[][] | null = null,
     /** The layer the importing sheet is in, where an import put it in one. */
     outer: ImportLayer | null = null,
+    /** The scopes it is in, by the imports around it. */
+    within: readonly string[] | null = null,
   ): void {
     for (const step of steps) {
       if ('layers' in step) {
@@ -7525,10 +7540,12 @@ export class HtmlViewNode extends Node {
       // what it imports is under its import's media queries, and under
       // the ones the sheet importing it is under
       const media = conditions ? [...(under ?? []), conditions] : under;
+      const scopes =
+        step.scope === null ? within : [...(within ?? []), step.scope];
       this._resources.request({ url, kind: 'stylesheet', element });
       const fetched = this._resources.stylesheet(url, [encoding]);
       const base = this._resources.sheetBase(url);
-      if (fetched?.text) this._noteSheet(fetched.text, base, url);
+      if (fetched?.text) this._noteSheet(fetched.text, base, url, false);
       seen.push({ url, text: fetched?.text ?? null, base });
       const key = base ?? url;
       if (!fetched || depth >= MAX_IMPORT_DEPTH || chain.has(key)) continue;
@@ -7544,6 +7561,7 @@ export class HtmlViewNode extends Node {
         chain,
         media,
         inLayer,
+        scopes,
       );
       chain.delete(key);
       const imported = this._parseSheet(
@@ -7552,6 +7570,7 @@ export class HtmlViewNode extends Node {
         base,
         media,
         inLayer,
+        scopes,
       );
       imported.source = {
         url: base ?? url,
@@ -7580,6 +7599,8 @@ export class HtmlViewNode extends Node {
     under: MediaCondition[][] | null,
     /** The layer an `@import` put it in (`_placeImports`). */
     outer: ImportLayer | null = null,
+    /** And the scopes. */
+    within: readonly string[] | null = null,
   ): Stylesheet {
     const kept = this._parsed.get(text);
     let found: ParsedSheet | null = null;
@@ -7588,6 +7609,7 @@ export class HtmlViewNode extends Node {
         const at = kept[i];
         if (at.base !== base || !sameValue(at.under, under)) continue;
         if (!sameValue(at.outer ?? null, outer)) continue;
+        if (!sameValue(at.within ?? null, within)) continue;
         if (at.layers && !sameNames(at.layers.before, layers)) continue;
         kept.splice(i, 1);
         found = at;
@@ -7600,11 +7622,20 @@ export class HtmlViewNode extends Node {
     }
     if (!found) {
       const before = [...layers.keys()];
-      const sheet = parseStylesheet(text, 0, layers, base, under, outer);
+      const sheet = parseStylesheet(
+        text,
+        0,
+        layers,
+        base,
+        under,
+        outer,
+        within,
+      );
       found = {
         base,
         under,
         outer,
+        within,
         sheet,
         layers: sheet.layered
           ? { before, added: [...layers.keys()].slice(before.length) }
@@ -34636,6 +34667,8 @@ interface ParsedSheet {
   under: MediaCondition[][] | null;
   /** The layer an `@import` parsed it inside, or null. */
   outer?: ImportLayer | null;
+  /** The scopes its imports parsed it in, or null. */
+  within?: readonly string[] | null;
   sheet: Stylesheet;
   /** For a sheet that names a cascade layer, the layers ranked before its
    *  parse, in their order, and the names it ranked after them: a layer's
@@ -39124,11 +39157,14 @@ function derivedChanges(
       disabled.push(told(option, '-rx-option'));
     }
   }
-  if (!controls && !direction) return disabled;
+  const slotted = cascade.readsSlotted;
+  if (!controls && !direction && !slotted) return disabled;
   const reached = new Set<Element>();
   const turned = new Set<Element>();
+  const slots = new Set<Element>();
   for (const change of changes) {
     if (unchanged?.has(change)) continue;
+    if (slotted) slotsReached(change, slots);
     if (controls) controlsReached(change, reached);
     if (direction) {
       const holder = textChangedAt(change);
@@ -39140,6 +39176,7 @@ function derivedChanges(
     ...disabled,
     ...[...reached].map((el) => told(el, '-rx-form')),
     ...[...turned].map((el) => told(el, '-rx-dir')),
+    ...[...slots].map((el) => told(el, '-rx-slotted')),
   ];
 }
 

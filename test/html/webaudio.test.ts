@@ -2115,3 +2115,39 @@ test('nothing is scheduled inside a value curve, and no curve meets another', as
   `);
   assert.deepEqual(r, [Array(6).fill('NotSupportedError'), ['none', 'none']]);
 });
+
+test("an audio worklet's scope has the page's performance clock, which never goes back", async () => {
+  // WPT's hr-time/audioworklet
+  const r = await said(`
+    const ctx = new OfflineAudioContext(1, 1280, 8000);
+    const before = performance.now();
+    await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([\`
+      const loaded = performance.now();
+      registerProcessor('clock', class extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          this.last = loaded; this.back = 0;
+          this.port.postMessage([loaded, performance instanceof WorkletPerformance]);
+        }
+        process() {
+          const t = performance.now();
+          if (t < this.last) this.back += 1;
+          this.last = t;
+          this.port.postMessage([t, this.back]);
+          return true;
+        }
+      });
+    \`], { type: 'text/javascript' })));
+    const node = new AudioWorkletNode(ctx, 'clock');
+    const got = [];
+    const all = new Promise((go) => { node.port.onmessage = (e) => { got.push(e.data); if (got.length === 11) go(); }; });
+    node.connect(ctx.destination);
+    await ctx.startRendering();
+    await all;
+    const after = performance.now();
+    const [loaded, made] = got[0];
+    const [last, back] = got[10];
+    out([loaded >= before, loaded <= last, last <= after, back, made]);
+  `);
+  assert.deepEqual(r, [true, true, true, 0, true]);
+});
