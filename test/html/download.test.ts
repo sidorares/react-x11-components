@@ -411,10 +411,12 @@ metric(
       `<meta name="referrer" content="origin">
        <a id="a" href="a.zip" download referrerpolicy="no-referrer"></a><a id="b" href="b.zip" download></a>
        <script>navigation.onnavigate = () => a.referrerPolicy = 'unsafe-url';
-       a.click(); b.click(); console.log('done');</script>`,
+       a.click(); b.click();</script>`,
       { scripts: {} },
     );
-    await shown.until('done');
+    for (let i = 0; i < 20 && shown.saved.length < 2; i += 1) {
+      await act(() => new Promise((r) => setTimeout(r, 5)));
+    }
     assert.deepEqual(
       shown.saved.map((each) => [each.referrer, each.referrerPolicy]),
       [
