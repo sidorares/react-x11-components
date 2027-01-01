@@ -11,7 +11,8 @@ import { cleanup } from 'react-x11/test';
 
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { scriptedPage, withDensity } from './harness.js';
+import { encodeJpeg } from '../../src/html/scripts/png.js';
+import { PAGE, scriptedPage, withDensity } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -1426,4 +1427,86 @@ test("a canvas's light-dark() is its own scheme's, and one that is no colour is 
   ]);
   assert.ok(Math.abs(mid[0] - 127) <= 3 && Math.abs(mid[1] - 128) <= 3);
   assert.match(String(error), /SyntaxError/);
+});
+
+test("a filter of one drop shadow is exact, and a layer's falls the way the drawing was turned", async () => {
+  // WPT's 2d.layer.opaque-canvas.* and 2d.layer.ctm.layer-filter: the layer
+  // went to the host and back as bytes, a level off once it was drawn
+  const out = (await inPage(
+    `var two = function (y) {
+       y.fillStyle = 'green'; y.fillRect(20, 10, 30, 30);
+       y.globalAlpha = 0.8; y.fillStyle = 'yellow'; y.fillRect(30, 5, 30, 30);
+     };
+     var make = function () {
+       var y = document.createElement('canvas').getContext('2d', { alpha: false });
+       y.fillStyle = 'purple'; y.fillRect(0, 0, 100, 50); return y;
+     };
+     var all = function (y) { return Array.from(y.getImageData(0, 0, 80, 50).data).join(); };
+     var shade = 'rgba(200, 100, 50, 0.5)';
+     var layer = document.createElement('canvas').getContext('2d'); two(layer);
+     var want = make(); want.shadowColor = shade; want.shadowOffsetX = -10; want.shadowOffsetY = 10; want.drawImage(layer.canvas, 0, 0);
+     var css = make(); css.filter = 'drop-shadow(-10px 10px 0 ' + shade + ')'; css.beginLayer(); two(css); css.endLayer();
+     var own = make(); own.beginLayer({ filter: { name: 'dropShadow', dx: -10, dy: 10, stdDeviation: 0, floodColor: shade } }); two(own); own.endLayer();
+     // turned a quarter and doubled, 5 across and 5 down is 10 left and 10 down
+     x.translate(50, 10); x.rotate(Math.PI / 2); x.scale(2, 2);
+     x.beginLayer({ filter: 'drop-shadow(5px 5px 0 #0f0)' }); x.fillRect(0, 0, 5, 5); x.endLayer();
+     return [all(css) === all(want), all(own) === all(want), at(45, 15), at(35, 25), at(55, 25)];`,
+  )) as unknown[];
+  assert.deepEqual(out, [
+    true,
+    true,
+    [0, 0, 0, 255],
+    [0, 255, 0, 255],
+    [0, 0, 0, 0],
+  ]);
+});
+
+test("a canvas with image-orientation: none draws an image as its file has it, and so does a bitmap made with imageOrientation 'none'", async () => {
+  // csswg-drafts#4666, WPT's drawImage-from-element-orientation-none and
+  // createImageBitmap-exif-orientation_none
+  const rgba = new Uint8Array(32 * 16 * 4);
+  for (let i = 0; i < 32 * 16; i += 1) {
+    rgba.set(i % 32 < 16 ? [255, 0, 0, 255] : [0, 0, 255, 255], i * 4);
+  }
+  const jpeg = Buffer.from(encodeJpeg(32, 16, rgba, 1)!);
+  // an APP1 segment whose EXIF says 6, a quarter turn clockwise
+  const exif = Buffer.from(
+    'ffe1002245786966' +
+      '00004d4d002a00000008000101120003000000010006' +
+      '000000000000',
+    'hex',
+  );
+  const turned = Buffer.concat([jpeg.subarray(0, 2), exif, jpeg.subarray(2)]);
+  const page = await scriptedPage(
+    `<img id="i" src="turned.jpg">
+     <canvas id="a" width="32" height="32"></canvas>
+     <canvas id="b" width="32" height="32" style="image-orientation: none"></canvas>
+     <script>
+     var i = document.getElementById('i');
+     i.onload = function () {
+       var draw = function (id, what) {
+         var y = document.getElementById(id).getContext('2d'); y.clearRect(0, 0, 32, 32); y.drawImage(what, 0, 0);
+         return [[4, 4], [28, 4], [4, 28]].map(function (p) {
+           var d = y.getImageData(p[0], p[1], 1, 1).data; return !d[3] ? '-' : d[0] > d[2] ? 'r' : 'b';
+         }).join('');
+       };
+       var drawn = [draw('a', i), draw('b', i)];
+       createImageBitmap(i, { imageOrientation: 'none' }).then(function (none) {
+         return createImageBitmap(i).then(function (own) {
+           console.log('out ' + JSON.stringify(drawn.concat(draw('a', none), draw('a', own), none.width, own.width)));
+         });
+       });
+     };
+     </script>`,
+    5000,
+    { [new URL('turned.jpg', PAGE).href]: turned },
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    'r-b',
+    'rb-',
+    'rb-',
+    'r-b',
+    32,
+    16,
+  ]);
 });

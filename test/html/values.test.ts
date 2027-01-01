@@ -903,11 +903,11 @@ metric(
         '#e { --c: if(style(--mode: dark): var(--blue); else: red); ' +
         '--blue: #0000ff; color: var(--c) }' +
         // not, and, or; media() and supports(); a range — and a `not`
-        // beside an `and` in no brackets is no condition, which makes its
-        // if() none as it is parsed, and the declaration before it stands,
-        // as one of a branch with no `:` does
+        // beside an `and` in no brackets is no condition, which holds
+        // nowhere; a branch with no `:` makes its if() none as it is
+        // parsed, and the declaration before it stands
         '#f { color: if((not style(--one: 2)) and media(width >= 1px): #0000ff; else: red) }' +
-        '#j { color: #0000ff; color: if(not style(--one: 2) and media(width >= 1px): red; else: red) }' +
+        '#j { color: red; color: if(not style(--one: 2) and media(width >= 1px): red; else: #0000ff) }' +
         '#l { color: #0000ff; color: if(style(--one: 1): red; else red) }' +
         '#g { color: if(media(width > 100000px) or style(--n > 4): red; ' +
         'supports(display: grid): #0000ff) }' +
@@ -4952,9 +4952,9 @@ const SHORTHAND_ROWS: readonly (readonly [string, string, string])[] = [
   ['flex-flow', 'flex-direction: row-reverse', 'row-reverse nowrap'],
   ['flex-flow', 'flex-wrap: wrap-reverse', 'row wrap-reverse'],
   ['place-content', 'place-content: center', 'center'],
-  ['place-content', 'place-content: center flex-start', 'center flex-start'],
-  ['place-content', 'justify-content: flex-start', 'normal flex-start'],
-  ['place-content', 'align-content: flex-end', 'flex-end normal'],
+  ['place-content', 'place-content: center flex-start', 'center flow-start'],
+  ['place-content', 'justify-content: flex-start', 'normal flow-start'],
+  ['place-content', 'align-content: flex-end', 'flow-end normal'],
   [
     'place-content',
     'align-content: space-around; justify-content: space-evenly',
@@ -4962,16 +4962,16 @@ const SHORTHAND_ROWS: readonly (readonly [string, string, string])[] = [
   ],
   ['place-content', 'justify-content: left', 'normal left'],
   ['place-items', 'place-items: center', 'center'],
-  ['place-items', 'place-items: center flex-start', 'center flex-start'],
+  ['place-items', 'place-items: center flex-start', 'center flow-start'],
   ['place-items', 'justify-items: stretch', 'normal stretch'],
   ['place-self', 'place-self: center', 'center'],
-  ['place-self', 'place-self: center flex-start', 'center flex-start'],
+  ['place-self', 'place-self: center flex-start', 'center flow-start'],
   ['place-self', 'place-self: auto center', 'auto center'],
   ['place-self', 'align-self: baseline', 'baseline auto'],
   [
     'place-self',
     'align-self: flex-end; justify-self: flex-start',
-    'flex-end flex-start',
+    'flow-end flow-start',
   ],
   ['grid-row', 'grid-row: 1 / 3', '1 / 3'],
   ['grid-row', 'grid-row: span 2', 'span 2'],
@@ -6900,6 +6900,29 @@ const NOT_CHROMIUMS: Record<string, Record<string, string>> = {
   },
 };
 
+/** What Chromium reads of a value since the release these were written from:
+ *  `flex-start` and `flex-end` compute to `flow-start` and `flow-end`, and
+ *  `<overflow-position> normal` is a value of every alignment but the
+ *  content's (WPT's css-align/flow-start-and-end-serialization and
+ *  parsing/align-items-valid). */
+function asReadNow(
+  style: string,
+  expected: Record<string, string>,
+): Record<string, string> {
+  const safe = /^(align|justify)-(items|self):end;.*:(safe normal)$/.exec(
+    style,
+  );
+  const now: Record<string, string> = {};
+  for (const [name, value] of Object.entries(expected)) {
+    now[name] = safe
+      ? value.replace('end', safe[3])
+      : /^(?:align|justify|place)-/.test(name)
+        ? value.replace(/\bflex-(start|end)\b/g, 'flow-$1')
+        : value;
+  }
+  return now;
+}
+
 test('the flex, alignment and other longhands read as Chromium reads them, a value a shorthand cannot read being refused whole', async () => {
   const { node } = await render(COMPUTED_READS_DOCUMENT, 800);
   const el = view(node);
@@ -6907,7 +6930,7 @@ test('the flex, alignment and other longhands read as Chromium reads them, a val
     readsApart(
       style,
       el.computedStyle(findById(el.document, `r${i}`)!)!,
-      NOT_CHROMIUMS[style] ?? expected,
+      NOT_CHROMIUMS[style] ?? asReadNow(style, expected),
     ),
   );
   assert.deepStrictEqual(wrong, []);
@@ -6922,7 +6945,7 @@ metric(
       readsApart(
         style,
         el.computedStyle(findById(el.document, `r${i}`)!)!,
-        NOT_CHROMIUMS[style] ?? expected,
+        NOT_CHROMIUMS[style] ?? asReadNow(style, expected),
       ),
     );
     assert.deepStrictEqual(wrong, []);
@@ -6939,7 +6962,7 @@ test('what settling a box writes over reads as it was written, on a -webkit-box 
         findById(el.document, id)!,
         pseudo ? pseudo.slice(2) : null,
       )!,
-      expected,
+      asReadNow('', expected),
     ),
   );
   assert.deepStrictEqual(wrong, []);

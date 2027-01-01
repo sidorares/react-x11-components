@@ -140,8 +140,6 @@ rtc {
   text-emphasis: none;
   white-space: nowrap;
 }
-/* an annotation in a container is the container's size, not half again */
-rtc > rt { font-size: 100%; }
 rt {
   display: ruby-text;
   font-size: 50%;
@@ -150,6 +148,12 @@ rt {
   text-emphasis: none;
   white-space: nowrap;
 }
+
+/* Chinese centres its annotations, and sets the zhuyin of Taiwan smaller */
+rtc:lang(zh), rt:lang(zh) { ruby-align: center; }
+rtc:lang(zh-TW), rt:lang(zh-TW) { font-size: 30%; }
+/* an annotation in a container is the container's size, not half again */
+rtc > rt, rtc > rt:lang(zh-TW) { font-size: 100%; }
 
 /* …and where the host runs the document's scripts (<Html scripting>) it
    represents nothing, as a browser that runs JavaScript hides it: Chrome's

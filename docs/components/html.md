@@ -9158,7 +9158,8 @@ its `align-self` (CSS Flexbox 1, 4.1), as Chrome, Firefox and Safari set it:
 mode's, which they do not; `space-between` is `flex-start`, `space-around` and
 `space-evenly` centre it; `left` and `right` are the page's sides across it,
 the top and the bottom along a row that runs down, and the start along a
-column that does; `flow-start` and `flow-end` are `flex-start` and `flex-end`;
+column that does; `flow-start` and `flow-end` are `flex-start` and `flex-end`,
+and what those two compute to, wherever they are written;
 `self-start` is the child's own start; and a `safe` alignment sets it at the
 axis's start where it would overflow.
 A flex box in a vertical writing mode is laid out in a frame of its own, as a
@@ -10379,6 +10380,8 @@ ratio, `cover scale-down` as `cover` but no larger than the image — and
 `object-position` places it on the pixel grid, in the middle
 unless it says otherwise, and by its lengths even when it is stretched; what
 falls past the box is cut.
+`object-position` takes the sides a writing mode names, `x-start 10px y-end 0`,
+each the start or the end of whichever of the element's axes runs that way.
 `object-view-box` (CSS Images 5, 6.6) takes a rectangle out of an image, a
 canvas, a video's poster or a drawing in an `<object>` — `inset()`, `rect()`
 or `xywh()`, its percentages of the natural size — and that is then the
@@ -10451,6 +10454,20 @@ of lengths (`size * (1px / 1px)`) and `clamp(none, size, 10px)` are refused;
 `size` and reads `16px + 2px + size`.
 One running in an animation reads the two ends mixed, as in Blink, but for a
 basis that is a `calc-size()` itself, which is written into the calculation.
+
+**`stretch()` and `fit-content()`** (CSS Sizing 4, 6.2): `width`, `height`,
+their `min-` and `max-` limits, `flex-basis` and `flex` take both of a length
+or a percentage.
+`width: stretch(200px)` makes the box's margin box 200px wide, whatever its
+`box-sizing`, an `auto` margin counted as none and given what is left.
+`width: fit-content(200px)` is its content's width, no more than what its
+margins leave of 200px and no less than its narrowest.
+A percentage of a width that waits for the box's own is no limit.
+A height of `fit-content()` is its content's.
+A `stretch()` runs in an animation with another, by its argument, and goes
+over at the half-way point with any other size.
+`size`, `min-size` and `max-size` set a width and a height, and a block
+writes them back as those two.
 
 **Intrinsic sizes:**
 
@@ -12133,6 +12150,9 @@ has its header row at the left with the rows under it.
   make it, and no item of a flex box whatever its `white-space`; a line
   break straight after `<pre>`'s start tag is dropped, as HTML's parser
   drops it) and CSS Text 4's halves of it
+- the other space separators at a line's end, an em space or a thin one as
+  much as an ideographic one, which hang there as white space does, while an
+  ogham space mark there goes
 - `white-space-collapse` and `text-wrap-mode`
 - `white-space-trim`, on its own and in `white-space`, which sets it back to
   `none` where it does not name it: `discard-before` and `discard-after` take
@@ -12466,12 +12486,14 @@ that side and no further than they are wide, so the text beside it closes up.
 White space between two bases or two segments is a space between their
 columns, and any other is dropped.
 A space a base ends in is the line's too, after its column.
+Such a space, and one beside a base's text that no `<rb>` holds, is still the base's: its annotation is centred over it as well, where the line draws it.
 What a ruby holds is inline-level: a block in one is an inline block, and a
 `block ruby` a ruby.
 A base or an annotation outside a ruby is in an anonymous one, with those
 beside it.
 The UA sheet sets an annotation at half its base's size, on a line of
 `line-height: normal`, with `rp` hidden.
+Chinese annotations are centred, and those of `zh-TW` are 30% of their base, as CSS Ruby 1's sheet has them.
 Not here: `inter-character`, which goes over; a base broken between two lines
 with its annotation; the room a spanning annotation is wider than its bases
 by, which goes around them all and not between them; and an annotation's
@@ -13184,6 +13206,9 @@ function of a length, `sign(100vh - 10px)`.
 
 **`attr()`** (CSS Values 5, 7.7) is replaced as a `var()` is, in any property,
 a custom property's included, by the element's attribute.
+In a `::part()` rule it is the host's, which the element is a part of, and there
+`sibling-index()` and `sibling-count()` are 1, since the rule's tree knows no
+siblings of it.
 With no type it is the attribute as a string; with a unit — `attr(data-w px)`,
 `attr(data-p %)` — a number becomes that dimension, and with `number` a
 number; with `type(<syntax>)` the attribute is read as a value, any `var()` in
@@ -13252,6 +13277,9 @@ element's units, `calc(2 * sign(1em - 16px))`, and a name that has to be
 escaped is: `ident(1 x)` is `\31 x`.
 An argument of another kind, math that comes to no number, and a name of
 nothing leave the property as though `unset`.
+One of no argument, a list or a `{}` block is refused as it is parsed.
+A `random()` in one is rounded, and is keyed `ua-early-` and the property, apart
+from the value's own.
 
 **`random()`** (CSS Values 5, 8.2) is a value from its minimum to its maximum,
 `random(1px, 300px)`, a multiple of a step from its minimum where it has one,
@@ -13303,13 +13331,21 @@ A condition is `style()`, `media()` or `supports()`, with `not`, `and` and
 `or` as `@media` has them.
 `style()` asks the element's own custom properties: `--name: value`, which
 compares the value as written but for white space at either end, so `1` is not
-`1.0`; `--name`, set at all; `--name: initial`, set by nothing; and a range,
-`--n > 2`, over numbers or dimensions in one unit.
+`1.0`; `--name`, set at all; and a range, `--n > 2`, over numbers or dimensions
+of one type, in the element's units.
+A registered property's values are compared as they compute, so `--c: green`
+holds of `#008000` and `--l: 2em` of `32px`.
+`--name: inherit`, `unset` and `initial` compare with what the keyword comes to:
+the parent's value, or the initial one.
+A value compared with may count siblings or be a `random()`, and one with a
+`var()` that comes to nothing matches no property, one nothing set included.
 `media()` is answered for the viewport, and a document that asks one is styled
 again when the viewport moves, as one with a `vw` in it is; `supports()` as a
 `@supports` block's condition is.
-A branch that is no condition, or has no `:`, makes the declaration none as it
-is parsed, and the one before it stands.
+A condition may be a `var()`, `else` among what it holds, and one that is no
+condition once it is substituted holds nowhere, so the next branch is asked.
+A branch with no `:`, or with a `!` in it, makes the declaration none as it is
+parsed, and the one before it stands.
 
 **`inherit()`** (CSS Values 5): the value the parent has, replaced when a
 `var()` is.
@@ -13434,6 +13470,9 @@ A `CanvasGradient` has `colorInterpolationMethod` and `hueInterpolationMethod`,
 as Chrome's has, and mixes as a CSS gradient `in` that space does.
 Until a page sets one, legacy colours mix in sRGB and any others in Oklab.
 A `light-dark()` is picked by the canvas's own `color-scheme` as it is set.
+A canvas's own `image-orientation: none` has an image drawn on it as its file
+stores it, with no turn for its EXIF orientation, as in Chrome, and so has
+`createImageBitmap`'s `imageOrientation: 'none'`.
 A colour inside another, a `color-mix()`'s or a relative colour's origin, is
 computed from as it was given, and `el.style` reads a legacy one there as an
 `rgb()` of whole bytes: `hsl(180 0% 50%)` in one reads `rgb(128, 128, 128)`
