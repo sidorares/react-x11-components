@@ -43,11 +43,12 @@ import { corsKeyed } from './url.js';
 import {
   mediaMatches,
   parseMediaQuery,
+  readerKey,
   readIdent,
   splitSelectors,
 } from './css/parse.js';
 import { closeBrackets } from './css/vars.js';
-import type { MediaCondition } from './css/parse.js';
+import type { MediaCondition, ReaderPreferences } from './css/parse.js';
 import { parseLength } from './css/values.js';
 
 /** An image candidate as a `srcset` writes it: a URL and its `w` or `x`
@@ -80,7 +81,7 @@ export interface SourceEnv {
   scheme: 'light' | 'dark';
   /** Whether the desktop has asked for less motion: a `media` query's
    *  `prefers-reduced-motion`. */
-  reducedMotion: boolean;
+  reader: boolean | ReaderPreferences;
   /** Whether the host runs the document's scripts, which a `media` may
    *  ask (`scripting`). */
   scripting: boolean;
@@ -323,7 +324,7 @@ export function sourceSize(
         env.scheme,
         env.height,
         env.scale,
-        env.reducedMotion,
+        env.reader,
         env.scripting,
       )
     ) {
@@ -922,7 +923,7 @@ export class ImageSources {
       env.scheme,
       env.height,
       env.scale,
-      env.reducedMotion,
+      env.reader,
       env.scripting,
     );
   }
@@ -945,5 +946,5 @@ function readsHeight(media: MediaCondition[]): boolean {
 }
 
 function envKey(env: SourceEnv): string {
-  return `${env.width}|${env.height}|${env.scale}|${env.scheme}|${env.reducedMotion}|${env.scripting}`;
+  return `${env.width}|${env.height}|${env.scale}|${env.scheme}|${readerKey(env.reader)}|${env.scripting}`;
 }

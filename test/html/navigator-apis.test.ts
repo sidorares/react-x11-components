@@ -334,3 +334,51 @@ test('a private token is validated, none is had, and a request for one is refuse
     'false false TypeError TypeError NotAllowedError',
   );
 });
+
+test('navigator.preferences sets what the reader prefers for its document', async () => {
+  const shown = await page(`<style>
+    p { color: rgb(1, 1, 1) }
+    @media (prefers-contrast: more) { p { color: rgb(2, 2, 2) } }
+    @media (prefers-contrast) and (not (prefers-contrast: more)) { p { color: rgb(3, 3, 3) } }
+    @media not (prefers-reduced-data: no-preference) { p { color: rgb(4, 4, 4) } }
+  </style><p id="p">x</p><script>
+    const all = navigator.preferences;
+    const ink = () => getComputedStyle(p).color;
+    const holds = (q) => matchMedia(q).matches;
+    (async () => {
+      const { contrast, colorScheme, reducedData, reducedMotion } = all;
+      let told = 0;
+      contrast.onchange = () => told++;
+      console.log('first', all === navigator.preferences, contrast === all.contrast,
+        contrast.override, contrast.value, contrast.validValues.join(), ink());
+      await contrast.requestOverride('no-preference');
+      const same = told;
+      await contrast.requestOverride('more');
+      console.log('more', same, told, contrast.override, contrast.value, holds('(prefers-contrast)'), ink());
+      await contrast.requestOverride('less');
+      console.log('less', holds('(prefers-contrast: more)'), ink());
+      const e = await contrast.requestOverride('custom').catch((e) => e);
+      console.log('refused', e instanceof DOMException, contrast.override);
+      await contrast.requestOverride('');
+      contrast.clearOverride();
+      console.log('cleared', told, contrast.override, contrast.value, ink());
+      await reducedData.requestOverride('reduce');
+      await reducedMotion.requestOverride('reduce');
+      await colorScheme.requestOverride('dark');
+      console.log('rest', ink(), holds('(prefers-reduced-motion)'), holds('(prefers-reduced-transparency)'),
+        holds('(prefers-color-scheme: dark)'), colorScheme.value);
+    })();
+  </script>`);
+  assert.equal(
+    await shown.until('first'),
+    'true true null no-preference more,less,no-preference rgb(1, 1, 1)',
+  );
+  assert.equal(await shown.until('more'), '1 2 more more true rgb(2, 2, 2)');
+  assert.equal(await shown.until('less'), 'false rgb(3, 3, 3)');
+  assert.equal(await shown.until('refused'), 'true less');
+  assert.equal(
+    await shown.until('cleared'),
+    '4 null no-preference rgb(1, 1, 1)',
+  );
+  assert.equal(await shown.until('rest'), 'rgb(4, 4, 4) true false true dark');
+});

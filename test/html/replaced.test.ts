@@ -1476,7 +1476,7 @@ test('sizes: the first entry whose condition holds, past entries that are none, 
     height: 700,
     scale: 1,
     scheme: 'light' as const,
-    reducedMotion: false,
+    reader: false,
     scripting: false,
     decodes: () => true,
   });
