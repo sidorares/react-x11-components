@@ -16,7 +16,7 @@ import type { FontFaceInit } from './css/parse.js';
 import { fontQuery } from './css/style.js';
 import type { Cascade } from './css/cascade.js';
 import type { ComputedStyle } from './css/style.js';
-import { embeddingLevelsOf } from './direction.js';
+import { directionOf, embeddingLevelsOf } from './direction.js';
 import { Element } from './dom.js';
 import { fileBaselines } from './font-baselines.js';
 import type { BaseFace } from './font-baselines.js';
@@ -221,6 +221,8 @@ export class CanvasText {
   direction(element: Element | null): 'ltr' | 'rtl' {
     if (element) this._host.styled?.();
     const style = element && this._host.styleOf(element);
+    // one in no document has no style, and the directionality its `dir` says
+    if (element && !style) return directionOf(element);
     return style?.direction === 'rtl' ? 'rtl' : 'ltr';
   }
 

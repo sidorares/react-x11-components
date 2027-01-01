@@ -1562,3 +1562,20 @@ test("an inner <svg>'s currentTranslate is read only, and a pattern's negative w
     [3, 'NoModificationAllowedError', 0, 0, 1, '-20px'],
   );
 });
+
+test('a shape with no fill is met by its outline, as wide as its stroke, and not by its box', async () => {
+  // WPT's svg-getIntersectionList-005
+  const page = await scriptedPage(
+    '<svg id="s" width="200" height="200">' +
+      '<path id="none" fill="none" stroke="#00f" stroke-width="2" d="M0 100 L100 0"/>' +
+      '<path id="wide" fill="none" stroke="#00f" stroke-width="40" d="M0 100 L100 0"/>' +
+      '<path id="full" d="M0 100 L100 0 L100 100 z"/></svg><script>' +
+      'addEventListener("load", function () { var s = document.getElementById("s");' +
+      'var at = function (x, y) { var r = s.createSVGRect(); r.x = x; r.y = y; r.width = r.height = 10;' +
+      'return Array.from(s.getIntersectionList(r, null)).map(function (e) { return e.id; }).join(); };' +
+      'console.log("out " + [at(45, 45), at(65, 65), at(10, 10)].join(" | ")); });</script>',
+  );
+  const out = await page.until('out');
+  page.result.unmount();
+  assert.equal(out, 'none,wide,full | wide,full | full');
+});
