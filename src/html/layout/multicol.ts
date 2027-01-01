@@ -5906,7 +5906,13 @@ export function cutIntoColumns(
       // at a break it is in the column the break ends (`columnAt`)
       while (k + 1 < MOST_COLUMNS && topOf(k + 1) < y - EPS) k += 1;
     }
-    STRIP_STATIC.set(child, { x: at.x, y: at.y, right: at.right });
+    STRIP_STATIC.set(child, {
+      x: at.x,
+      y: y - was.y,
+      right: at.right,
+      column: k,
+      dy: geometry.dy(k),
+    });
     const width = at.right - at.x;
     at.x = was.x + at.x + geometry.dx(k) - x1;
     at.right = at.x + width;
