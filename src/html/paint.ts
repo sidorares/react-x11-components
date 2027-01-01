@@ -27705,10 +27705,15 @@ function paintClippedText(
     x: number;
     y: number;
     rects: Rect[];
+    /** Its texts with a decoration or an emphasis mark on them, which the
+     *  background shows through as it does the glyphs (CSS Backgrounds 4,
+     *  2.4.1), and where along the line the box's runs are. */
+    dressed: { line: LineBox; text: LineText; from: number; to: number }[];
   }
   // each box's runs, a layout at a time: one draw a layout, clipped to all
   // of them
   const parts = new Map<Box, Map<object, Part>>();
+  let dressing: RuleState | null = null;
   for (const line of lines) {
     for (const text of line.texts) {
       if (skip?.has(text)) continue;
@@ -27745,7 +27750,7 @@ function paintClippedText(
         if (!byLayout) parts.set(clip, (byLayout = new Map()));
         let part = byLayout.get(text.layout);
         if (!part) {
-          part = { layout: text.layout, x, y, rects: [] };
+          part = { layout: text.layout, x, y, rects: [], dressed: [] };
           byLayout.set(text.layout, part);
         }
         const before = run.x <= first ? reach : 1;
@@ -27756,6 +27761,10 @@ function paintClippedText(
           width: run.width + before + after,
           height: bottom - top,
         });
+        if (runDecorated(run) || (annotated.any && EMPHASIS_MARKS.has(text))) {
+          const from = x + natural.x + run.x;
+          part.dressed.push({ line, text, from, to: from + run.width });
+        }
       }
     }
   }
@@ -27886,6 +27895,46 @@ function paintClippedText(
         inkless.draw(ctx, part.x - origin.x, part.y - origin.y);
       } else inkless.draw(ctx, part.x, part.y);
       ctx.restore();
+    }
+    for (const part of list) {
+      for (const { line, text, from, to } of part.dressed) {
+        ctx.save();
+        ctx.beginPath();
+        // a rule ends on whole pixels, past where its run does
+        ctx.rect(
+          Math.floor(from),
+          -COORD_LIMIT,
+          Math.ceil(to) - Math.floor(from),
+          2 * COORD_LIMIT,
+        );
+        ctx.clip();
+        if (origin) ctx.translate!(origin.x, origin.y);
+        const ox = dx - (origin?.x ?? 0);
+        const oy = dy - (origin?.y ?? 0);
+        // a rule is a fill, which takes a gradient as it takes a colour
+        for (const rules of ['under', 'over'] as const) {
+          paintTextRules(
+            ctx,
+            block,
+            lines,
+            line,
+            text,
+            ox,
+            oy,
+            options.scale ?? 1,
+            rules,
+            (dressing ??= ruleState()),
+            fill as string,
+          );
+        }
+        for (const mark of EMPHASIS_MARKS.get(text) ?? []) {
+          const inkless = inklessLayout(mark.layout);
+          if (!inkless || uprightCells(mark.layout)) continue;
+          ctx.fillStyle = fill;
+          inkless.draw(ctx, text.drawX + ox + mark.x, text.drawY + oy + mark.y);
+        }
+        ctx.restore();
+      }
     }
     picture?.surface.destroy?.();
   }
@@ -28635,6 +28684,21 @@ function rulesOf(
   return out;
 }
 
+/** Which spaces a text's decorations leave out
+ *  (`text-decoration-skip-spaces`), and whether it keeps them. */
+function skippedSpaces(style: ComputedStyle): string {
+  return style.passiveInherited
+    ? passiveValue(style.passiveInherited, 'text-decoration-skip-spaces')
+    : 'start end';
+}
+function keepsSpaces({ whiteSpace }: ComputedStyle): boolean {
+  return (
+    whiteSpace !== 'normal' &&
+    whiteSpace !== 'nowrap' &&
+    whiteSpace !== 'pre-line'
+  );
+}
+
 /** One text's run rules, `under` or `over` its glyphs, its draw origin
  *  moved by `dx` and `dy`. */
 function paintTextRules(
@@ -28668,12 +28732,7 @@ function paintTextRules(
           owner as ((r: LaidRun) => Box | null) | undefined,
         )
       : undefined;
-  const spaces = paragraph.style.passiveInherited
-    ? passiveValue(
-        paragraph.style.passiveInherited,
-        'text-decoration-skip-spaces',
-      )
-    : 'start end';
+  const spaces = skippedSpaces(paragraph.style);
   const shifted = SHIFTED_LINES.has(line);
   // the glyphs' ink, where an underline leaves it out: a rule a raise
   // moved is that much further down the glyphs than its line says
@@ -28693,9 +28752,7 @@ function paintTextRules(
             natural,
             spaces,
             lineEnds(line, text),
-            paragraph.style.whiteSpace !== 'normal' &&
-              paragraph.style.whiteSpace !== 'nowrap' &&
-              paragraph.style.whiteSpace !== 'pre-line',
+            keepsSpaces(paragraph.style),
           )
         : whole;
     const paint = (
@@ -29237,6 +29294,24 @@ function skippingSpaces(
   const from = line.start;
   const to = line.end;
   const chars = all.slice(from, to);
+  // and the letter spacing after the line's last letter, which is space too
+  // where all of it is skipped (WPT's text-decoration-skip-spaces-005)
+  const final = skip === 'all' && ends[1] ? line.runs.at(-1) : undefined;
+  const spacing = final?.span?.letterSpacing ?? 0;
+  if (
+    final &&
+    spacing > 0 &&
+    final.end === to &&
+    !SKIPPED_SPACE.test(chars.at(-1) ?? ' ')
+  ) {
+    line = {
+      ...line,
+      runs: [
+        ...line.runs.slice(0, -1),
+        { ...final, width: Math.max(0, final.width - spacing) },
+      ],
+    };
+  }
   if (![...chars].some((ch, k) => skips(ch, k, chars.length))) return line;
   const start = skip === 'all' || (ends[0] && skip.includes('start'));
   const end = skip === 'all' || (ends[1] && skip.includes('end'));
@@ -29535,9 +29610,20 @@ function paintHighlightRules(
                   : null;
               }
             : undefined;
+        // and the spaces the text's own leaves out (`skippingSpaces`; WPT's
+        // text-decoration-skip-spaces-008 and -009)
+        const own = text.spans.boxAt?.(laid.start)?.style;
         paintRunRules(
           ctx,
-          laid,
+          own
+            ? skippingSpaces(
+                text,
+                laid as typeof natural,
+                skippedSpaces(own),
+                lineEnds(line, text),
+                keepsSpaces(own),
+              )
+            : laid,
           text.drawX + dx,
           text.drawY + dy,
           scale,

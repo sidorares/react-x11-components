@@ -10,7 +10,7 @@
 // Float coordinates are absolute for the same reason, which is what lets the
 // inline pass ask "how wide is the line at this y" without knowing whose
 // formatting context it is inside.
-import type { AnyNode, Document, Element } from 'domhandler';
+import type { Element } from 'domhandler';
 import { initialLetterOf, initialLetters } from '../css/initial-letter.js';
 import {
   BASE_SELECTS,
@@ -312,6 +312,7 @@ import {
   offsetMatrix,
   offsetMatrixOf,
   setOffsetMatrix,
+  elementById,
   svgShapeSubpaths,
 } from '../css/motion.js';
 import type { TextRun } from '../../richtext/index.js';
@@ -4084,7 +4085,11 @@ function layoutChildren(
     // parts it too, as Chrome parts it: the box ends at the maximum, and
     // what it holds runs past its bottom with the margin (WPT's
     // `line-clamp-auto-063`'s reference)
-    const natural = height + box.verticalExtra;
+    // one under size containment is as tall as nothing (`finishHeight`), so
+    // any minimum is what sets its height (WPT's css-contain/contain-size-
+    // min-height-margin-001)
+    const natural =
+      (contained(box, CONTAIN_SIZE) ? 0 : height) + box.verticalExtra;
     const limited = clampHeight(box, natural);
     const parted =
       (box.style.minHeight !== AUTO && limited > natural) ||
@@ -18113,28 +18118,6 @@ export function transformFrame(
 /** Device pixels per CSS pixel, of the layout that is placing boxes on
  *  their paths, which a `url()`'s user units are. */
 let motionScale = 1;
-
-/** The element of an id in the document `from` is in, for a `url()`. */
-function elementById(from: Element, id: string): Element | null {
-  let root: Element | Document | null = from;
-  while (root.parent) root = root.parent as Element;
-  const stack: AnyNode[] = [...(root as Element).children];
-  while (stack.length) {
-    const node = stack.pop()!;
-    if (
-      node.type !== 'tag' &&
-      node.type !== 'script' &&
-      node.type !== 'style'
-    ) {
-      continue;
-    }
-    const el = node as Element;
-    if (el.attribs.id === id) return el;
-    for (let i = el.children.length - 1; i >= 0; i -= 1)
-      stack.push(el.children[i]);
-  }
-  return null;
-}
 
 function placeOnPath(
   box: Box,
