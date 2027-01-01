@@ -142,6 +142,7 @@ export function makeFrame(
     : box.style.writingMode;
   const style = copyStyle(frameStyle);
   style.display = 'block';
+  if (!back && setsUpright(box.style)) style.direction = 'ltr';
   style.transform = turnsUp(mode) ? ANTICLOCKWISE : CLOCKWISE;
   style.transformOrigin = [0, 0];
   // a multicol container's columns are its frame's: they run along its
@@ -489,6 +490,18 @@ export function marginsPutBack(
  *  the frame (`float-shape.ts`). */
 export const UNFRAMED = new WeakMap<ComputedStyle, ComputedStyle>();
 
+/** Whether `text-orientation: upright` sets a style's text, which makes its
+ *  used direction `ltr` and its characters all strongly left to right, as
+ *  Gecko has it (CSS Writing Modes 4, 5.1): a table in it runs down the
+ *  page whatever its `direction`. */
+export function setsUpright(style: ComputedStyle): boolean {
+  const mode = style.writingMode;
+  return (
+    style.textOrientation === 'upright' &&
+    (mode === 'vertical-rl' || mode === 'vertical-lr')
+  );
+}
+
 /**
  * A style as the frame of a writing mode lays it out: its physical sides
  * each handed to the side of the frame that is drawn there, its widths to
@@ -502,6 +515,7 @@ export function framedStyle(
 ): ComputedStyle {
   const out = copyStyle(style);
   UNFRAMED.set(out, style);
+  if (setsUpright(style)) out.direction = 'ltr';
   // what was inline-level before it was made absolute still is: its
   // static position is on its line (`staticPositions`), which a mark kept
   // by the style it was made with says

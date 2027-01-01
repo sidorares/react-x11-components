@@ -6683,9 +6683,14 @@ export function applyDeclaration(
     }
     case 'text-combine-upright': {
       const v = value.trim().toLowerCase();
-      const digits = /^digits(?:\s+([234]))?$/.exec(v);
+      const digits = /^digits(?:\s*(?=[+(])|\s+|$)(.*)$/.exec(v);
       if (v === 'none' || v === 'all') style.textCombineUpright = v;
-      else if (digits) style.textCombineUpright = `digits ${digits[1] ?? '2'}`;
+      else if (digits) {
+        // an `<integer>` from 2 to 4, which a calculation may come to
+        const n = digits[1] ? counterIntegers(digits[1].trim(), ctx) : '2';
+        const count = /^\+?0*([234])$/.exec(n ?? '')?.[1];
+        if (count) style.textCombineUpright = `digits ${count}`;
+      }
       return;
     }
     case 'text-autospace-size': {

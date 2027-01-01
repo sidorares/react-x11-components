@@ -27294,6 +27294,18 @@ export class HtmlViewNode extends Node {
     if (!parent || (!root && !atTop && !isElement(parent))) return false;
     if (scope.tails && root) return false;
     let drawn = false;
+    // the root's box is laid out in its first `<body>`'s writing mode
+    // (`_principalStyleOf`), which another that comes or goes may change
+    if (
+      change.type === 'childList' &&
+      isElement(parent) &&
+      isRootElement(parent) &&
+      (change.removedNodes.some(isBody) ||
+        (change.addedNodes.some(isBody) &&
+          parent.children.filter(isBody).length > 1))
+    ) {
+      return false;
+    }
     if (change.type === 'childList') {
       let counted = false;
       for (const nodes of [change.addedNodes, change.removedNodes]) {
@@ -44404,4 +44416,8 @@ function slotStyleAbove(
     }
   }
   return cascade.detailsContentStyleFor(parent, parentStyle);
+}
+
+function isBody(node: unknown): boolean {
+  return isElement(node as AnyNode) && tagOf(node as Element) === 'body';
 }

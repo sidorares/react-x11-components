@@ -133,6 +133,7 @@ import {
   liftOf,
   setHyphenGlyphs,
   setUpright,
+  setsUpright,
   uprightInMixed,
 } from './writing.js';
 import { tableGrid } from './grid.js';
@@ -2393,7 +2394,9 @@ function layLinesOf(
     block.style.unicodeBidi === 'bidi-override' ||
     block.style.unicodeBidi === 'isolate-override'
       ? bidiControls(block.style, true)
-      : null;
+      : overridesUpright(block)
+        ? LTR_OVERRIDE
+        : null;
   if (own) {
     const first = items.find(isText);
     let last: Extract<Item, { kind: 'text' }> | undefined;
@@ -8971,9 +8974,10 @@ function collect(
         const inner = groupFades(child) ? 1 : fade * child.style.opacity;
         // `unicode-bidi` as the controls it stands for, inside the box's
         // edges and around its text, where it has any
-        const controls =
-          child.style.unicodeBidi !== 'normal' &&
-          child.subtreeTextEnd > child.subtreeTextStart
+        const controls = overridesUpright(child)
+          ? LTR_OVERRIDE
+          : child.style.unicodeBidi !== 'normal' &&
+              child.subtreeTextEnd > child.subtreeTextStart
             ? bidiControls(child.style, false)
             : null;
         const from = out.length;
@@ -9534,6 +9538,23 @@ function wrappingStyle(style: ComputedStyle): ComputedStyle {
   const out = copyStyle(style);
   out.whiteSpace = style.whiteSpace === 'pre' ? 'pre-wrap' : 'normal';
   return out;
+}
+
+const LTR_OVERRIDE: [string, string] = ['\u202D', '\u202C'];
+
+/** Whether a box starts text set upright, every character of which is
+ *  strongly left to right (`setsUpright`), and holds any that is not: the
+ *  outermost inline box of it in a line, or the block. */
+function overridesUpright(box: Box): boolean {
+  if (!framed.any || !setsUpright(box.style)) return false;
+  if (box.kind === 'inline' && box.parent && setsUpright(box.parent.style)) {
+    return false;
+  }
+  const turns = (at: Box): boolean =>
+    at.kind === 'text'
+      ? RTL_TEXT.test(at.text)
+      : (at === box || at.kind === 'inline') && at.children.some(turns);
+  return turns(box);
 }
 
 /** The bidi controls `unicode-bidi` stands for, opening and closing (CSS
@@ -12584,7 +12605,14 @@ function combinedItem(
   // WPT's tcy-white-space-processing-003). And so is a line feed that white
   // space keeps, which breaks no line in it (WPT's
   // text-combine-upright-break-inside-001a)
+  // — but white space that collapses goes at either end of it, as at a line's
+  // (WPT's tcy-white-space-processing-001)
   const text = item.run.text.replace(/[ \n]/g, '\u00a0');
+  const shown = /^pre(?:-wrap)?$/.test(item.box.style.whiteSpace)
+    ? text
+    : item.run.text
+        .replace(/^[ \n]+(?=[^ \n])|[ \n]+$/g, '')
+        .replace(/[ \n]/g, '\u00a0');
   const em = item.run.size ?? 16;
   let units = 0;
   for (const ch of text) if (!clings(ch.codePointAt(0)!)) units += 1;
@@ -12605,7 +12633,10 @@ function combinedItem(
     letterSpacing: spacing - HAIR,
     nowrap: item.box,
   };
-  setUpright(run, combinedGlyph(fonts, item.run, text, combinedBidi(item.box)));
+  setUpright(
+    run,
+    combinedGlyph(fonts, item.run, shown || text, combinedBidi(item.box)),
+  );
   return { ...item, run };
 }
 
