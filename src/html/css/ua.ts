@@ -521,14 +521,15 @@ select {
 select[multiple]:not([size="1"]), select[size]:not([size="0"], [size="1"], [size=""]) {
   vertical-align: text-bottom;
 }
-option { display: block; padding-block: 0 1px; padding-inline: 2px; min-block-size: 1.2em; white-space: nowrap; }
+option { display: block; }
+select option { padding-block: 0 1px; padding-inline: 2px; min-block-size: 1.2em; white-space: nowrap; }
 optgroup { display: block; font-weight: bolder; }
 optgroup > option { padding-inline-start: 20px; }
 /* a focused list box's selection colours are the user agent's over a page's
    own option colours, as Chromium forces them (crbug.com/415953695), and
    the page's \`option:checked\` colours stand while it has no focus; a
    customizable select's options are the page's to colour */
-option:checked { background-color: light-dark(#c8c8c8, #545454); }
+select option:checked { background-color: light-dark(#c8c8c8, #545454); }
 select:not(:-rx-base-select):focus option:checked {
   background-color: SelectedItem !important; color: SelectedItemText !important;
 }
