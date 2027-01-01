@@ -393,6 +393,7 @@ export function installDom(
     if (
       op !== 'computed' &&
       op !== 'computedShorthands' &&
+      op !== 'computedPassive' &&
       op !== 'computedSvg' &&
       op !== 'editingStyle' &&
       op !== 'colorText' &&
@@ -711,6 +712,7 @@ export function installDom(
     'offset',
     'computed',
     'computedShorthands',
+    'computedPassive',
     'computedSvg',
     'customProperty',
     'at',
@@ -62264,6 +62266,10 @@ export function installDom(
     return shorthandNames;
   };
 
+  /** The properties a computed style lists and composes as they are read:
+   *  asked for once, as a page first lists one. */
+  let passiveNames: string[] | null = null;
+
   /** SVG's properties, which a computed style answers as a page reads one
    *  (`svg-properties.ts`): asked for once, in either spelling. */
   let svgNames: Set<string> | null = null;
@@ -62353,6 +62359,13 @@ export function installDom(
         // that copies a style item by item, as html2canvas does, would set
         // it over them, or take them all off with a '' it reads
         if (!COMPUTED_SHORTHANDS.has(name)) names.push(name);
+      }
+      if (json) {
+        for (const name of (passiveNames ??= JSON.parse(
+          call('computedPassive'),
+        ) as string[])) {
+          if (!(name in values)) names.push(name);
+        }
       }
       // in lexicographical order, a vendor's after the standard ones, as
       // Chrome, Firefox and WebKit list them (CSSOM 9, `getComputedStyle`)
