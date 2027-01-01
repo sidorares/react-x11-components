@@ -358,7 +358,7 @@ import type {
 import type { ShapeStyles } from './css/shapes.js';
 import { urlDocuments } from './css/shapes.js';
 import { uaStylesheet } from './css/ua.js';
-import { keepsOpaque } from './css/filter.js';
+import { filterDocument, keepsOpaque } from './css/filter.js';
 import { AnimationTimeline, animatedFieldsOf } from './css/timeline.js';
 import {
   NO_ANIMATIONS,
@@ -969,6 +969,7 @@ import {
   namedBy,
   namersInto,
   namersOf,
+  noteExternalDocument,
   SvgDrawing,
   svgIntrinsics,
 } from './svg.js';
@@ -1030,6 +1031,7 @@ import {
   CORS_MARK,
   corsKeyed,
   corsOfKey,
+  requestKeyed,
   resolveUrl,
   UrlResolver,
   isOwnAddress,
@@ -2949,6 +2951,41 @@ export class HtmlViewNode extends Node {
     return origin === 'null' ? '' : origin;
   }
 
+  /** A face's file asked for as its `url()`'s request URL modifiers say
+   *  (`requestKeyed`), and its body held to their `integrity()`. A font is
+   *  asked for by CORS whatever they say, and without credentials until they
+   *  say otherwise. */
+  private _askFont(
+    request: ResourceRequest,
+    ask: (
+      request: ResourceRequest,
+    ) => Promise<ResourceResult | null> | ResourceResult | null,
+  ): Promise<ResourceResult | null> | ResourceResult | null {
+    const { url, mode, integrity, referrerPolicy } = corsOfKey(request.url);
+    if (url === request.url) return ask(request);
+    const answer = ask({
+      ...request,
+      url,
+      ...(mode && {
+        cors: { origin: serializedOrigin(this._documentOrigin()), mode },
+      }),
+      ...(referrerPolicy && {
+        referrerPolicy: referrerPolicy as ReferrerPolicy,
+        policyOfUrl: true,
+      }),
+    });
+    if (!integrity || !answer) return answer;
+    // another origin's is eligible only where the `url()` says how it is
+    // asked for, though a font is always asked for by CORS (WPT's
+    // url-font-integrity-no-cors-negative)
+    const eligible = !!mode || this._ownAddress(url);
+    return Promise.resolve(answer).then(async (result) =>
+      (await sriMatches(integrity, answeredBytes(result), eligible))
+        ? result
+        : null,
+    );
+  }
+
   /** A sheet read from `base`, fetched as `url`: the URLs its rules name
    *  are noted as named by it. One the document may not read (CSSOM 6.1),
    *  where no CORS let it through, refers them as it was asked for: where
@@ -3096,7 +3133,7 @@ export class HtmlViewNode extends Node {
     );
     this._webFonts = new WebFonts(
       app,
-      ask,
+      (request) => this._askFont(request, ask),
       () => {
         // A face arrived, or will not, which has the next one asked for.
         // The frame takes every face that came by then (`_takeFaces`).
@@ -3105,7 +3142,8 @@ export class HtmlViewNode extends Node {
       },
       'sans-serif',
     );
-    this._webFonts.refuses = (url) => {
+    this._webFonts.refuses = (key) => {
+      const { url } = corsOfKey(key);
       const policies = documentPolicies(
         this._source.document,
         this._props().headers,
@@ -4579,7 +4617,7 @@ export class HtmlViewNode extends Node {
     if (!url) return;
     const base = this._speculativeBase(found);
     // the URL as the store keys it, by CORS where an image asks so
-    const { url: written, mode } = corsOfKey(url);
+    const { url: written, ...modifiers } = corsOfKey(url);
     // a query in the document's encoding, as the element's will be: a
     // `<meta charset>` the scan meets is no part of it (HTML 13.2.7)
     const absolute = base
@@ -4594,7 +4632,7 @@ export class HtmlViewNode extends Node {
       parserInserted: true,
     };
     if (!speculationAllowed(found.policies, csp, self)) return;
-    const keyed = corsKeyed(absolute, mode);
+    const keyed = requestKeyed(absolute, modifiers);
     const said = `${kind} ${keyed} ${cors?.mode ?? ''}`;
     if (this._speculated.has(said)) return;
     this._speculated.add(said);
@@ -6634,10 +6672,17 @@ export class HtmlViewNode extends Node {
       // browser fetches as an image (WPT's content-security-policy
       // img-src/css-filter-blocked)
       for (const f of box.style.filter ?? []) {
-        if (f.fn !== 'url' || f.url[0] === '#') continue;
-        const hash = f.url.indexOf('#');
-        const url = hash < 0 ? f.url : f.url.slice(0, hash);
-        this._resources.request({ url, kind: 'image', element }, true);
+        const from = f.fn === 'url' ? filterDocument(f.url) : null;
+        if (!from) continue;
+        const { url } = from;
+        this._resources.request(
+          { url, kind: 'image', element, markup: true },
+          true,
+        );
+        // one in already is there for the layout this build asks for
+        if (this._resources.state(url) === 'pending') {
+          this._filterDocuments.set(url, element);
+        } else this._takeFilterDocument(url, element);
       }
       // and each mask layer's, which is an image as a background's is
       for (const image of box.style.mask.images) {
@@ -6664,6 +6709,35 @@ export class HtmlViewNode extends Node {
       for (const { url } of cursorSources(cursor, this._scale, dark)) {
         this._resources.request({ url, kind: 'image', element }, true);
       }
+    }
+  }
+
+  /** The documents a box's `filter` names a `<filter>` in that are on their
+   *  way, each by an element that names it. */
+  private _filterDocuments = new Map<string, Element>();
+
+  /** A document a `filter` names a `<filter>` in, noted for the document's
+   *  boxes to find it in (`filterIds`). Whether it was news. */
+  private _takeFilterDocument(url: string, element: Element): boolean {
+    const image = this._resources.image(url);
+    return (
+      image instanceof SvgDrawing &&
+      noteExternalDocument(element, url, image, this._resources.readable(url))
+    );
+  }
+
+  /** Those that came since: how far a filter reaches is its box's ink, so the
+   *  boxes' ink is worked out again. */
+  private _takeFilterDocuments(): void {
+    let news = false;
+    for (const [url, element] of this._filterDocuments) {
+      if (this._resources.state(url) === 'pending') continue;
+      this._filterDocuments.delete(url);
+      if (this._takeFilterDocument(url, element)) news = true;
+    }
+    const tree = this._tree;
+    if (news && tree && this._stale === Stale.Nothing) {
+      computePaintBounds(tree.root, tree.movedInline);
     }
   }
 
@@ -6695,6 +6769,7 @@ export class HtmlViewNode extends Node {
      */
     exact = false,
   ): void {
+    if (this._filterDocuments.size) this._takeFilterDocuments();
     if (own) this._picturesMoved();
     const was = this._claimsNoPicture;
     this._claimsNoPicture = !own;
@@ -32719,7 +32794,7 @@ export class HtmlViewNode extends Node {
   importedCss(href: string): string | null {
     const url = this._urls.resolve(href);
     if (!url) return null;
-    return this._resources.stylesheet(url)?.text ?? null;
+    return this._resources.stylesheetAt(url)?.text ?? null;
   }
 
   transitionCaptureOld(

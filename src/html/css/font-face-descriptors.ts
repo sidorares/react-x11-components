@@ -7,7 +7,13 @@
 // It is the grammar a page reads, and the cascade loads faces by its own
 // reading of the rule (`parseFontFace` in `parse.ts`), which takes less.
 import { parseMathChannel, parseMathNumber } from './calc.js';
-import { FONT_FORMATS, namesFormat, readFamilyName } from './parse.js';
+import {
+  FONT_FORMATS,
+  modifiedUrlText,
+  namesFormat,
+  parseModifiedUrl,
+  readFamilyName,
+} from './parse.js';
 import {
   isMathFunction,
   parseNumber,
@@ -336,8 +342,13 @@ function sourceOf(entry: string): string | null {
   }
   if (head.name !== 'url') return null;
   const url = stringOf(head.inner) ?? bareUrl(head.inner);
-  if (url === null) return null;
-  let text = `url(${stringText(url)})`;
+  let text: string;
+  if (url === null) {
+    // a string with request URL modifiers after it
+    const modified = parseModifiedUrl(parts[0]);
+    if (!modified) return null;
+    text = modifiedUrlText(modified.url ?? '', modified.modifiers);
+  } else text = `url(${stringText(url)})`;
   let at = 1;
   const format = parts[at] ? functionOf(parts[at]) : null;
   if (format?.name === 'format') {

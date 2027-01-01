@@ -19,7 +19,7 @@ import type { Element } from 'domhandler';
 import { parseMath, parseMathNumberWith } from './calc.js';
 import { hasRandom, validRandoms } from './random.js';
 import { specifiedValue, unescapeIdent } from './specified.js';
-import { resolveUrl } from '../url.js';
+import { requestKeyed, resolveUrl } from '../url.js';
 import { parseContainerPrelude } from './containers.js';
 import type { ContainerQuery } from './containers.js';
 import {
@@ -431,6 +431,8 @@ export interface FontFaceRule {
 }
 
 export type FontFaceSource =
+  /** Its address with what its `url()`'s request URL modifiers say after it
+   *  (`requestKeyed`). */
   | { url: string; format: string | null }
   /** `local(Arial)`: a face the system has, by name and unquoted. */
   | { local: string }
@@ -608,6 +610,8 @@ export function rankLayer(
 export type ImportStep =
   | { layers: string[] }
   | {
+      /** Resolved, with the request URL modifiers its `url()` says after
+       *  it (`requestKeyed`): an address is `corsOfKey`'s. */
       url: string;
       /** As `Stylesheet.importConditions` has it, `false` where no query
        *  of it can hold, which brings nothing in. */
@@ -668,11 +672,11 @@ export function importHead(text: string, base: string | null): ImportStep[] {
       if (at.block !== null && BLOCK_AT_RULES.has(name)) break;
       continue;
     }
-    const url = importUrl(at.prelude);
+    const url = importUrl(at.prelude, base);
     if (!url) continue;
     const after = importLayerOf(importTarget(at.prelude)?.rest ?? '');
     steps.push({
-      url: resolveUrl(url, base),
+      url,
       conditions: importConditions(at.prelude),
       layer: after.layer,
       scope: importScopeOf(after.rest).scope,
@@ -915,10 +919,10 @@ export function parseStylesheet(
         }
         if (name === 'import') {
           if (importsAllowed && media === under) {
-            const url = importUrl(at.prelude);
+            const url = importUrl(at.prelude, base);
             const conditions = importConditions(at.prelude);
             if (url && conditions !== false) {
-              sheet.imports.push(resolveUrl(url, base));
+              sheet.imports.push(url);
               sheet.importConditions.push(conditions);
             }
           }
@@ -3540,6 +3544,29 @@ export function modifiedUrlText(url: string, modifiers: UrlModifiers): string {
   return `${text})`;
 }
 
+/**
+ * A `url()` resolved against `base`, as the key a store asks for it by:
+ * the url, with what its request URL modifiers say after it
+ * (`requestKeyed`). Null for one of nothing, undefined for a bad one.
+ */
+function resolvedKey(
+  text: string,
+  base: string | null,
+): string | null | undefined {
+  const modified = parseModifiedUrl(text);
+  if (modified === undefined) return undefined;
+  const url = modified ? modified.url : parseUrl(text);
+  if (typeof url !== 'string') return url;
+  const resolved = resolveUrl(url, base);
+  if (!modified) return resolved;
+  const { crossOrigin, integrity, referrerPolicy } = modified.modifiers;
+  return requestKeyed(resolved, {
+    mode: crossOrigin ?? null,
+    integrity,
+    referrerPolicy,
+  });
+}
+
 /** A `url()` as the text it computes to: absolute against `base` where it
  *  is relative, its modifiers in their canonical order. Null where it is
  *  none with modifiers. */
@@ -4314,26 +4341,28 @@ function splitTopLevel(text: string, at: string): string[] {
  */
 function importTarget(
   prelude: string,
+  base: string | null = null,
 ): { url: string | null; rest: string } | null {
   const s = prelude.replace(/^\s+/, '');
   let end: number;
   let url: string | null | undefined;
   if (/^url\(/i.test(s)) {
     end = urlEnd(s, 3);
-    url = parseUrl(s.slice(0, end));
+    url = resolvedKey(s.slice(0, end), base);
   } else if (s[0] === '"' || s[0] === "'") {
     end = stringEnd(s, 0);
     // a newline before its quote makes it a bad string; the end of the
     // sheet closes it (CSS Syntax 3, 4.3.5)
     if (end < s.length && s[end - 1] !== s[0]) return null;
     const closed = end > 1 && s[end - 1] === s[0];
-    url = parseUrl(`url(${s.slice(0, end)}${closed ? '' : s[0]})`);
+    url = resolvedKey(`url(${s.slice(0, end)}${closed ? '' : s[0]})`, base);
   } else return null;
   return url === undefined ? null : { url, rest: s.slice(end) };
 }
 
-function importUrl(prelude: string): string | null {
-  return importTarget(prelude)?.url ?? null;
+/** Its URL against `base`, as `ImportStep` has it. */
+function importUrl(prelude: string, base: string | null): string | null {
+  return importTarget(prelude, base)?.url ?? null;
 }
 
 /**
@@ -4915,7 +4944,7 @@ function faceSources(src: string, base: string | null): FontFaceSource[] {
     }
     if (!/^url\(/i.test(item)) continue;
     const end = urlEnd(item, 3);
-    const url = parseUrl(item.slice(0, end));
+    const url = resolvedKey(item.slice(0, end), base);
     if (typeof url !== 'string') continue;
     // `format("woff2")`, the older `format(woff2)`, or a list of them, of
     // which the first says enough
@@ -4925,7 +4954,7 @@ function faceSources(src: string, base: string | null): FontFaceSource[] {
     const format = hint ? (hint[1] ?? hint[2] ?? hint[3]).toLowerCase() : null;
     // one of no format there is stays out of the list (4.3.4)
     if (format !== null && !namesFormat(format)) continue;
-    sources.push({ url: resolveUrl(url, base), format });
+    sources.push({ url, format });
   }
   return sources;
 }

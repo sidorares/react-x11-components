@@ -1870,6 +1870,51 @@ test('a filter named in a data: URL is run over a block and over an inline box',
   await waitForPixel(result.ctx, 2, 32, '#008000', { message: 'an inline' });
 });
 
+test('a filter named in another document is run over a box once the document may read it, as far as its region reaches', async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  const svg = (color: string) =>
+    "<svg xmlns='http://www.w3.org/2000/svg'><filter id='f' x='0' y='0' " +
+    `width='2' height='1'><feFlood flood-color='${color}'/></filter></svg>`;
+  const asked: string[] = [];
+  const { result } = await render(
+    '<style>body{margin:0} div{width:40px;height:20px;background:#ff0000}' +
+      '#a{filter:url(/own.svg#f)}' +
+      "#b{filter:url('https://b.example/f.svg#f' cross-origin(anonymous))}" +
+      "#c{filter:url('https://b.example/f.svg#f')}</style>" +
+      '<div id="a"></div><div id="b"></div><div id="c"></div>',
+    400,
+    {
+      baseUrl: 'https://a.example/',
+      // as over a network, past the layout that found no filter
+      onResource: async (r: { url: string; cors?: { mode: string } }) => {
+        asked.push(`${r.url} ${r.cors?.mode ?? ''}`);
+        await new Promise((done) => setTimeout(done, 5));
+        const own = r.url.startsWith('https://a.example/');
+        return {
+          kind: 'image',
+          bytes: new TextEncoder().encode(svg(own ? '#008000' : '#0000ff')),
+          url: r.url,
+          headers: [
+            ['Content-Type', 'image/svg+xml'],
+            ['Access-Control-Allow-Origin', '*'],
+          ],
+        };
+      },
+    },
+  );
+  const ctx = result.ctx;
+  await waitForPixel(ctx, 20, 10, '#008000', { message: 'its own' });
+  await waitForPixel(ctx, 70, 10, '#008000', { message: 'past the box' });
+  await waitForPixel(ctx, 70, 30, '#0000ff', { message: 'let through' });
+  // one no CORS let through names no filter, which has the list ignored
+  await waitForPixel(ctx, 20, 50, '#ff0000', { message: 'not let through' });
+  assert.deepStrictEqual(asked.sort(), [
+    'https://a.example/own.svg ',
+    'https://b.example/f.svg ',
+    'https://b.example/f.svg anonymous',
+  ]);
+});
+
 test('a box both filtered and blended blends what its filter made', async (t: TestContext) => {
   if (!FONTS) return t.skip('no font files for the in-process server');
   // CSS Compositing 1, 3.2: the group is blended, after its filter. The

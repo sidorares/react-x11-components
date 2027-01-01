@@ -809,7 +809,8 @@ marker draws the `list-style-type`'s marker, as a gradient
 
 A `url()` of a string takes request URL modifiers after it (CSS Values 5,
 4.5.1.3) wherever an image goes — a background layer, an `image-set()`
-option, a border image, a mask, a list marker:
+option, a border image, a mask, a list marker — and in an `@import` and a
+`@font-face`'s `src`:
 
 - **`cross-origin(anonymous | use-credentials)`:** the image is asked for by
   CORS, as an `<img crossorigin>`'s is, and another origin's answer that
@@ -822,7 +823,14 @@ option, a border image, a mask, a list marker:
 
 Each is said at most once, in any order, and they read back in that order.
 An unquoted `url(` takes none, and a modifier that is none of these drops
-the declaration.
+the declaration, the `@import` or the `src` entry.
+An imported sheet and a font are held to them as an image is, and a font,
+which is always asked for by CORS, is sent cookies under `use-credentials`
+alone.
+So is the document a box's `filter` names a `<filter>` of, which the
+document has to be let read: one of its own origin, or let through by CORS
+under `cross-origin()`.
+Modifiers in a drawing's own `filter` are not read yet.
 
 Not yet: an `@import` and a `@font-face` `src` read no modifiers.
 

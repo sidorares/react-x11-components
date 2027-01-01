@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 
 import {
@@ -9,11 +10,11 @@ import {
 import { HtmlNetwork } from '../../src/html/network.js';
 import type { HtmlTransport } from '../../src/html/network.js';
 import React from 'react';
-import { act, renderX11 } from 'react-x11/test';
+import { act, renderX11, waitFor } from 'react-x11/test';
 import { Html } from '../../src/html/index.js';
 import type { FetchRequest, FetchResponse } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { render } from './harness.js';
+import { findById, render, view } from './harness.js';
 
 const PAGE = 'https://user:pw@a.example/dir/page?q=1#frag';
 
@@ -658,4 +659,74 @@ test('a stylesheet of another origin that was redirected refers what it names as
     asked.get('https://b.example/secret/b.png'),
     'https://b.example/secret/b.css',
   );
+});
+
+test("an @import's and a font's url() modifiers say how each is asked for, and an integrity() that its body is not refuses it", async () => {
+  const asked = new Map<string, { policy?: string; cors?: string }>();
+  const green = 'p { color: rgb(0, 128, 0) }';
+  const hash = (text: string) =>
+    `sha256-${createHash('sha256').update(text).digest('base64')}`;
+  const { node } = await render(
+    '<html><head><style>' +
+      '@import url("https://b.example/a.css" cross-origin(use-credentials) ' +
+      `referrer-policy(origin) integrity("${hash(green)}"));` +
+      `@import url("https://a.example/b.css" integrity("${hash('other')}"));` +
+      '@import url("https://b.example/c.css" cross-origin(anonymous));' +
+      '@font-face { font-family: F; src: url("https://b.example/f.woff" ' +
+      'cross-origin(use-credentials) referrer-policy(no-referrer)) }' +
+      '@font-face { font-family: G; src: url("https://b.example/g.woff" ' +
+      'cross-origin(never)), url("https://b.example/h.woff") }' +
+      '</style></head><body><p id="p">x</p><i style="font-family: F">F</i>' +
+      '<b style="font-family: G">G</b></body></html>',
+    400,
+    {
+      baseUrl: 'https://a.example/',
+      onResource: (r: {
+        url: string;
+        kind: string;
+        referrerPolicy?: string;
+        cors?: { mode: string };
+      }) => {
+        asked.set(r.url, { policy: r.referrerPolicy, cors: r.cors?.mode });
+        const headers = [
+          ['Access-Control-Allow-Origin', 'https://a.example'],
+          ['Access-Control-Allow-Credentials', 'true'],
+        ];
+        if (r.url.endsWith('/a.css')) {
+          return { kind: 'stylesheet', text: green, headers };
+        }
+        if (r.url.endsWith('/b.css')) {
+          return { kind: 'stylesheet', text: 'p { color: red !important }' };
+        }
+        // another origin's that lets nobody have it
+        return r.url.endsWith('/c.css')
+          ? {
+              kind: 'stylesheet',
+              text: 'p { color: blue !important }',
+              headers: [],
+            }
+          : null;
+      },
+    },
+  );
+  const el = view(node);
+  await waitFor(() =>
+    assert.equal(
+      el.computedStyle(findById(el.document, 'p')!)?.color,
+      'rgb(0, 128, 0)',
+      'the sheet whose body is what its integrity() says is in',
+    ),
+  );
+  assert.deepEqual(asked.get('https://b.example/a.css'), {
+    policy: 'origin',
+    cors: 'use-credentials',
+  });
+  assert.equal(asked.get('https://b.example/c.css')?.cors, 'anonymous');
+  assert.deepEqual(asked.get('https://b.example/f.woff'), {
+    policy: 'no-referrer',
+    cors: 'use-credentials',
+  });
+  // a source whose modifiers are none is no source, and the next is tried
+  assert.equal(asked.has('https://b.example/g.woff'), false);
+  assert.equal(asked.get('https://b.example/h.woff')?.cors, 'anonymous');
 });
