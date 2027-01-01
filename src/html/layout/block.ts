@@ -35,6 +35,7 @@ import {
 import type { Len } from '../css/values.js';
 import { sizeAt } from '../css/calc-size.js';
 import { resolveStretch, stretches } from '../css/stretch.js';
+import { OWN_COLOR, ownColors } from '../css/style.js';
 import {
   anchorCalls,
   anchorInset,
@@ -193,6 +194,7 @@ import {
 } from './multicol.js';
 import type { ColumnGeometry, Columns, SpannedRows } from './multicol.js';
 import {
+  symbolMarker,
   END_TRIMMED,
   START_TRIMMED,
   BOX_RAISES,
@@ -4979,7 +4981,8 @@ export function firstLineInk(block: Box, box: Box): string | null {
   const line = firstLineOf(block);
   return line &&
     line.color !== block.style.color &&
-    box.style.color === block.style.color
+    box.style.color === block.style.color &&
+    !(ownColors.any && OWN_COLOR.has(box.style))
     ? line.color
     : null;
 }
@@ -7967,8 +7970,15 @@ function layoutMarker(
         set,
       )
     : plain;
+  // its letters and words spaced as its text is, but for a symbol's
+  const spacing =
+    symbolMarker(style, marker.style) || combined
+      ? { letter: 0, word: 0 }
+      : { letter: set.letterSpacing, word: set.wordSpacing };
   const layout = fonts.layout(
-    combined ? [run] : tabbedMarker(run, set, fonts, face),
+    combined
+      ? [run]
+      : spacedMarker(tabbedMarker(run, set, fonts, face), spacing),
     face,
     {
       lineHeight: lineHeightMultiplier(fonts, style),
@@ -7988,7 +7998,9 @@ function layoutMarker(
     : marker.flush
       ? (/[ \t\n\r\f]*$/.exec(marker.text)?.[0].length ?? 0)
       : 1;
-  const gap = trailing ? trailing * markerGap(fonts, face) : 0;
+  const gap = trailing
+    ? trailing * (markerGap(fonts, face) + spacing.letter + spacing.word)
+    : 0;
   // The marker sits on the first line of the item's *content*, which is not
   // always the item's own: an `<li>` holding a paragraph, or one holding text
   // and a nested list, has its inline content in an anonymous block. Looking
@@ -8024,6 +8036,27 @@ function layoutMarker(
       counted,
     );
   }
+}
+
+/** An outside marker's runs with its `letter-spacing` after each character
+ *  and its `word-spacing` after each space, as a line's text has them. */
+function spacedMarker(
+  runs: TextRun[],
+  spacing: { letter: number; word: number },
+): TextRun[] {
+  if (!spacing.letter && !spacing.word) return runs;
+  const out: TextRun[] = [];
+  for (const run of runs) {
+    for (const text of run.text.match(/ +|[^ ]+/g) ?? []) {
+      const more = spacing.letter + (text[0] === ' ' ? spacing.word : 0);
+      out.push({
+        ...run,
+        text,
+        letterSpacing: (run.letterSpacing ?? 0) + more,
+      });
+    }
+  }
+  return out;
 }
 
 /**

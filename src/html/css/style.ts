@@ -3216,8 +3216,15 @@ export function copyStyle(from: ComputedStyle): ComputedStyle {
 /** A copy of a computed style with what was noted of it as it was worked
  *  out (`CLIPPED_AXIS`, `INLINE_BEFORE_ABSOLUTE`): one a cascade kept, and
  *  hands an element of its own (`Cascade._computedFor`). */
+/** The styles whose element's own rules set its `color`, in a document with
+ *  a `::first-line` rule: on that line it is in its colour and not the
+ *  line's, though the two it might inherit are alike (`firstLineColour`). */
+export const OWN_COLOR = new WeakSet<ComputedStyle>();
+export const ownColors = { any: false };
+
 export function copyComputedStyle(from: ComputedStyle): ComputedStyle {
   const out = copyStyle(from);
+  if (ownColors.any && OWN_COLOR.has(from)) OWN_COLOR.add(out);
   const axis = CLIPPED_AXIS.get(from);
   if (axis) CLIPPED_AXIS.set(out, axis);
   if (INLINE_BEFORE_ABSOLUTE.has(from)) INLINE_BEFORE_ABSOLUTE.add(out);
@@ -14098,7 +14105,9 @@ export function animatedFields(
   // an offset property that runs runs in the passive record, an entry at a
   // time (`passive-mix.ts`)
   if (MIXED_PASSIVE.has(prop) || prop === 'interest-delay') return ['passive'];
-  if (MIXED_PASSIVE_INHERITED.has(prop)) return ['passiveInherited'];
+  if (MIXED_PASSIVE_INHERITED.has(prop) || prop === 'text-emphasis') {
+    return ['passiveInherited'];
+  }
   return INHERIT_TARGETS[prop] ?? null;
 }
 
@@ -16687,7 +16696,11 @@ export function sameStyle(a: ComputedStyle, b: ComputedStyle): boolean {
   for (const key in y) {
     if (key !== 'custom' && !sameValue(x[key], y[key])) return false;
   }
-  return sameComputedOverflow(a, b) && sameVisited(a, b);
+  return (
+    sameComputedOverflow(a, b) &&
+    sameVisited(a, b) &&
+    (!ownColors.any || OWN_COLOR.has(a) === OWN_COLOR.has(b))
+  );
 }
 
 /** Whether two styles are drawn alike under a visited link, which is in no

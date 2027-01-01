@@ -7819,6 +7819,8 @@ export function installDom(
                 ? 'after'
                 : p === '::backdrop' ||
                     p === '::marker' ||
+                    p === '::first-line' ||
+                    p === '::first-letter' ||
                     p === '::checkmark' ||
                     p === '::picker-icon'
                   ? p.slice(2)
