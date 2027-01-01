@@ -607,7 +607,11 @@ const pageText = (() => {
       size: number,
       setting: unknown,
       stroke: number,
-    ) => ask(['raster', font, string, size, setting as never, stroke]).value,
+      only?: readonly [number, number][],
+    ) =>
+      ask(['raster', font, string, size, setting as never, stroke, only]).value,
+    shape: (font: string, string: string, setting: unknown) =>
+      ask(['shape', font, string, setting as never]).value,
     // a face of this worker's `fonts`, registered in the page's engine
     // before the thread wakes
     face: (

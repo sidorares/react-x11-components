@@ -8744,6 +8744,13 @@ closes a way out a DOM binding opens by accident:
   hanging and ideographic baselines of its BASE table, read off the fontkit
   font an ntk face carries; an engine whose faces carry none goes on with
   its own metrics and the guesses.
+  **A part of a string is the whole string's layout with the other glyphs left
+  out** (`shapeText`, `CanvasText.raster`'s `only`, over `onlyOf` in
+  `text-cut.ts`), never the part laid out alone, which would be kerned and
+  joined otherwise and start at another fraction of a pixel. So **anything new
+  that draws some of a string hands `_drawSet` its ranges**. What a page holds
+  is a slot of `shaped-text.ts`, source text a realm compiles as a page first
+  shapes one.
 - **A canvas's pixels are the page realm's** (`CanvasState` in `dom.ts`),
   and the host is told what changed once a task (`markCanvas`,
   `canvasPut`). **So no pixel a page may not read ever enters the realm**:
