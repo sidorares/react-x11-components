@@ -15719,6 +15719,13 @@ no declarations, so what follows it is the run before it still; an `@page`'s
 declarations are read past its margin rules and any other at-rule the same
 way (`pageDeclarations`).
 
+**A counter style's name in a value is read through `counterStyleName`, and a
+rule's own through `ruleName`** (`counter-styles.ts`): a predefined name is
+lower-cased in both, and a legacy alias (`japanese-informal`) is the name it is
+of in a value alone, since an `@counter-style` rule defines the name it says.
+The W3C's ready-made styles are `ready-made-counters.ts`, which
+`scripts/counter-styles.mjs` writes and nobody edits by hand.
+
 **A `CSSCounterStyleRule` reads its descriptors by the OM's grammar, and
 the cascade by the renderer's** (`counterStyleDescriptorText`,
 `counterStyleRule`). The two differ on purpose: an image is a `<symbol>`, so
