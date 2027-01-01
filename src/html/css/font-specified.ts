@@ -515,10 +515,9 @@ function fontVariantParts(value: string): Record<string, string> | null {
 function fontVariantComposed(
   longhand: (name: string) => string | null,
 ): string {
-  const values = FONT_VARIANT_LONGHANDS.map((n) => {
-    const v = longhand(n);
-    return systemFontOf(v) !== null ? 'normal' : v;
-  });
+  const values = FONT_VARIANT_LONGHANDS.map(longhand);
+  // a system font's wait for what it comes to (CSS Fonts 4, 2.8)
+  if (values.some((v) => systemFontOf(v) !== null)) return '';
   if (values.some((v) => v === null)) return '';
   const v = values as string[];
   if (v.some((x) => CSS_WIDE.test(x))) {

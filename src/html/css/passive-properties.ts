@@ -203,10 +203,8 @@ function rotateComputed(taken: string, ctx: UnitContext): string {
     }
   }
   if (auto)
-    return angle === 0 && !/reverse/.test(taken)
-      ? 'auto'
-      : `auto ${num(angle)}deg`;
-  return `${num(angle)}deg`;
+    return angle === 0 && !/reverse/.test(taken) ? 'auto' : `auto ${angle}deg`;
+  return `${angle}deg`;
 }
 
 const COORD_BOXES = /^(?:content|padding|border|margin|fill|stroke|view)-box$/i;
