@@ -4709,8 +4709,15 @@ function runtimeSocket(
       inOrder(() => {
         done = true;
         turn.done();
+        const code = Number(event?.code ?? 1006);
+        // the same of a runtime that says it by its `close` alone, as Node 22
+        // does of a connection the server dropped
+        if (code === 1006 && !(closed && opened)) {
+          events.failed('the connection dropped.');
+          return;
+        }
         events.closed(
-          Number(event?.code ?? 1006),
+          code,
           String(event?.reason ?? ''),
           event?.wasClean === true && !cut,
         );
