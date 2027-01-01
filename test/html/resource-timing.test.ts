@@ -969,6 +969,6 @@ test('the resource timing interfaces are Web IDL’s', async () => {
   );
   assert.match(
     await page.until('idl'),
-    /idl 0 0 true true TypeError TypeError none/,
+    /^0 0 true true TypeError TypeError none$/,
   );
 });

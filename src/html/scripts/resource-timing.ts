@@ -148,6 +148,10 @@ export function installResourceTiming(D: ResourceTimingDeps): {
   const illegal = (): never => {
     throw new TypeError('Illegal constructor');
   };
+  /** What a member called on something else throws (Web IDL 3.7.6). */
+  const notOne = (): never => {
+    throw new TypeError('Illegal invocation');
+  };
   /** Each entry's attributes, kept where no page reaches them. */
   const slots = new WeakMap<object, Record<string, Any>>();
   const slotOf = (self: Any, name: string): Record<string, Any> => {
@@ -850,11 +854,11 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       super();
     }
     clearResourceTimings(): void {
-      if (!(this instanceof Performance)) illegal();
+      if (!(this instanceof Performance)) notOne();
       primary.length = 0;
     }
     setResourceTimingBufferSize(maxSize: Any): void {
-      if (!(this instanceof Performance)) illegal();
+      if (!(this instanceof Performance)) notOne();
       if (arguments.length < 1) {
         throw new TypeError(
           "Failed to execute 'setResourceTimingBufferSize' on 'Performance': 1 argument required, but only 0 present.",
@@ -968,11 +972,11 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       clearOf('measure', measureName);
     }
     get onresourcetimingbufferfull(): Any {
-      if (!(this instanceof Performance)) illegal();
+      if (!(this instanceof Performance)) notOne();
       return D.getHandler(this, 'resourcetimingbufferfull');
     }
     set onresourcetimingbufferfull(value: Any) {
-      if (!(this instanceof Performance)) illegal();
+      if (!(this instanceof Performance)) notOne();
       D.setHandler(this, 'resourcetimingbufferfull', value);
     }
   }
