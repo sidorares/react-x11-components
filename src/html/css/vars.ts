@@ -27,6 +27,7 @@
 
 import { parseMathNumber } from './calc.js';
 import { evaluateCondition, styleQuery } from './conditions.js';
+import type { StyleAsker } from './conditions.js';
 import { environmentValue } from './environment.js';
 import { lengthZero, matchesSyntax, validSyntax } from './syntax.js';
 import {
@@ -312,6 +313,14 @@ export function customProperties(
       if (using?.randomItem && ITEM_CALL.test(raw)) {
         using = { ...using, property: name, randomItems: { n: 0 } };
       }
+      // what an `attr()` brings in is keyed by the property it is of too
+      // and what a `style()` compares with
+      if (
+        (using?.attribute && ATTR_CALL.test(raw)) ||
+        (using?.asker && STYLE_QUERY.test(raw))
+      ) {
+        using = { ...using, property: name, randomsEarly: { n: 0 } };
+      }
       let value = substitute(raw, visit, using);
       // and an `ident()` its substitution brought together, which a custom
       // property computes to the name it comes to, as any property does
@@ -383,7 +392,8 @@ export function substituteIn(
   // what a `media()` answers is the viewport's, which the properties do
   // not say
   // nor what an `inherit()` finds, which is the parent's
-  // nor what an `attr()` reads, which is the element's
+  // nor what an `attr()` reads, which is the element's, as what a
+  // `style()` compares by is
   if (
     !props ||
     (env &&
@@ -391,6 +401,7 @@ export function substituteIn(
         INHERIT_CALL.test(value) ||
         (env.attribute && ATTR_CALL.test(value)) ||
         (env.randomItem && ITEM_CALL.test(value)) ||
+        (env.asker && STYLE_QUERY.test(value)) ||
         (env.environment && SEGMENT_ENV.test(value)) ||
         (env.functionsReadMedia && DASHED_CALL.test(value))))
   ) {
@@ -557,6 +568,10 @@ const SUBSTITUTED = new WeakMap<CustomProps, Map<string, string | null>>();
 
 const MEDIA = /(?:^|[^\w-])media\(/i;
 
+/** An `if()`'s `style()`, which is answered in the units, the types and the
+ *  inheritance of the element it is on. */
+export const STYLE_QUERY = /(?<![\w-])style\(/i;
+
 /** An `env()` of a viewport segment, which the display says and not the
  *  custom properties, so it is no value kept by them. */
 const SEGMENT_ENV = /env\(\s*viewport-segment-/i;
@@ -634,6 +649,51 @@ export function resolveIdentFunctions(
     out += value.slice(from, m.index + m[1].length) + name;
     from = close + 1;
     IDENT_CALL.lastIndex = from;
+  }
+  return out + value.slice(from);
+}
+
+/** Whether each `ident()` in a value is one as it is parsed (CSS Values 5,
+ *  6.2): something, and neither a list nor a `{}` block. What its arguments
+ *  are is known once they are substituted. */
+export function validIdents(value: string): boolean {
+  IDENT_CALL.lastIndex = 0;
+  for (let m = IDENT_CALL.exec(value); m; m = IDENT_CALL.exec(value)) {
+    const open = m.index + m[0].length;
+    const close = closingParen(value, open);
+    const args = value.slice(open, close < 0 ? undefined : close);
+    if (!args.trim() || braceAtTop(args) || topLevelComma(args) >= 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** `value` with each `random()` in an `ident()` keyed early, for `property`
+ *  (`earlyRandoms`): an `ident()` is a substitution function, so they are
+ *  worked out ahead of the value's own, and counted apart from them. */
+export function earlyIdents(
+  value: string,
+  property: string,
+  counter: { n: number },
+): string | null {
+  let out = '';
+  let from = 0;
+  IDENT_CALL.lastIndex = 0;
+  for (let m = IDENT_CALL.exec(value); m; m = IDENT_CALL.exec(value)) {
+    const open = m.index + m[0].length;
+    const close = closingParen(value, open);
+    if (close < 0) break;
+    const args = earlyRandoms(
+      value.slice(open, close),
+      property,
+      counter,
+      true,
+    );
+    if (args === null) return null;
+    out += value.slice(from, open) + args;
+    from = close;
+    IDENT_CALL.lastIndex = close;
   }
   return out + value.slice(from);
 }
@@ -775,6 +835,14 @@ export interface IfEnvironment {
    *  it is null; undefined where it has none. Absent, an `attr()` is
    *  left as it is written, for what reads it to answer (`content`'s). */
   attribute?(name: string, namespace?: string | null): string | undefined;
+  /** What an `if()`'s `style()` reads of the element the value is on: its
+   *  units, what its properties are registered as and what it inherits
+   *  (`STYLE_QUERY`). Absent, values compare as they are written. */
+  asker?: StyleAsker & {
+    /** A value compared with, its tree-counting functions and its
+     *  `random()`s the element's. */
+    settle?(text: string, env: IfEnvironment): string | null;
+  };
   /** How many `random()`s the declaration's typed `attr()`s have brought
    *  in, each keyed early by its place (`earlyRandoms`): one count across
    *  the declaration. */
@@ -843,7 +911,18 @@ export function validVars(value: string): boolean {
       const comma = topLevelComma(inner);
       const head = comma < 0 ? inner : inner.slice(0, comma);
       // a name or a type a substitution gives is read once it has
-      if (hasVar(head) ? !validArguments(head) : !attrHead(head)) return false;
+      // one that is none falls back, as it is an arbitrary substitution's
+      // argument (CSS Values 5, 7.7): only what could be no value is refused
+      if (
+        !head.trim() ||
+        // an `attr()` names one attribute, in one namespace
+        /^\s*\*\|/.test(head) ||
+        unbalanced(head) ||
+        braceAtTop(head) ||
+        !validArguments(head)
+      ) {
+        return false;
+      }
       if (comma >= 0) {
         const fallback = inner.slice(comma + 1);
         if (topLevel(fallback, ';') >= 0 || topLevel(fallback, '!') >= 0) {
@@ -889,6 +968,8 @@ export function validVars(value: string): boolean {
         ? !name || INHERIT_NAME.test(name)
         : kind === 'env' && name !== '' && !/[{}]/.test(name);
     // and a `var()`'s name may be an `ident()`, read as it is substituted
+    // an `inherit()` with a fallback names something
+    if (kind === 'inherit' && !name && comma >= 0) return false;
     const made = kind === 'var' && /^ident\(/i.test(name) && name.endsWith(')');
     if (!named && !made && !given && !NAME.test(name)) return false;
     if (comma >= 0) {
@@ -896,17 +977,12 @@ export function validVars(value: string): boolean {
       if (topLevel(fallback, ';') >= 0 || topLevel(fallback, '!') >= 0) {
         return false;
       }
-      // a bracket in it that nothing closes is no value at all, nor is a
-      // `var()`'s with a `{}` block beside anything else
+      // a bracket in it that nothing closes is no value at all
       if (unbalanced(fallback)) return false;
-      if (
-        kind === 'var' &&
-        fallback.includes('{') &&
-        bracedArgument(fallback) === null
-      ) {
-        return false;
-      }
       if (hasVar(fallback) && !validVars(fallback)) return false;
+      // and a `{}` block in an `inherit()`'s or a `var()`'s is the whole of
+      // it, or nothing
+      if (kind !== 'env' && bracedArgument(fallback) === null) return false;
     }
     i = close + 1;
   }
@@ -1054,11 +1130,12 @@ export function substitute(
       }
       if (replacement === undefined) {
         if (comma < 0) return null;
-        let fallback = inner.slice(comma + 1);
         // one in a `{}` block is what the block holds
-        if (kind === 'var' && fallback.includes('{')) {
-          fallback = bracedArgument(fallback) ?? fallback;
-        }
+        const fallback =
+          kind === 'inherit' || kind === 'var'
+            ? bracedArgument(inner.slice(comma + 1))
+            : inner.slice(comma + 1);
+        if (fallback === null) return null;
         const resolved = hasVar(fallback)
           ? substitute(fallback, get, env, calls)
           : fallback;
@@ -1494,15 +1571,26 @@ function chooseBranch(
 ): string | null {
   const fill = (text: string): string | null =>
     hasVar(text) ? substitute(text, get, env, calls) : text;
+  const { settle, ...asker } = env?.asker ?? {};
+  const style: StyleAsker = {
+    ...asker,
+    strict: true,
+    value: (text) => {
+      const out = fill(text);
+      return out !== null && settle ? settle(out, env!) : out;
+    },
+  };
   for (const branch of topLevelSplit(inner, ';')) {
     if (!branch.trim()) continue;
     const colon = topLevel(branch, ':');
     if (colon < 0) return null;
-    const test = branch.slice(0, colon).trim();
+    let test = branch.slice(0, colon).trim();
+    // the whole of a condition may be a `var()`, `else` among what it is
+    if (/^var\(/i.test(test)) test = fill(test)?.trim() ?? '';
     const holds = /^else$/i.test(test)
       ? true
       : evaluateCondition(test, (name, query) => {
-          if (name === 'style') return styleQuery(query, get, fill);
+          if (name === 'style') return styleQuery(query, get, style);
           if (name === 'media') {
             if (!env) return undefined;
             const condition =
@@ -1521,27 +1609,21 @@ function chooseBranch(
           }
           return undefined;
         });
-    if (holds === null) return null;
+    // what is no condition holds nowhere, and the next is asked
     if (holds) return fill(branch.slice(colon + 1));
   }
   return '';
 }
 
-/** Whether an `if()`'s branches are ones as it is parsed: each a
- *  condition, or `else`, a `:` and a value, and the `var()`s in them
- *  ones. Which branch holds is the element's to say. */
+/** Whether an `if()`'s branches are ones as it is parsed: each something,
+ *  a `:` and a value, with no `!` of its own, and the `var()`s in them ones.
+ *  What is a condition, and which holds, is known once it is substituted. */
 function validIf(inner: string): boolean {
   for (const branch of topLevelSplit(inner, ';')) {
     if (!branch.trim()) continue;
     const colon = topLevel(branch, ':');
-    if (colon < 0) return false;
-    const test = branch.slice(0, colon).trim();
-    if (
-      !/^else$/i.test(test) &&
-      evaluateCondition(test, () => undefined) === null
-    ) {
-      return false;
-    }
+    if (colon < 0 || !branch.slice(0, colon).trim()) return false;
+    if (topLevel(branch, '!') >= 0) return false;
   }
   return !hasVar(inner) || validVars(inner);
 }
@@ -1609,7 +1691,12 @@ function chooseItem(
   const counter = (env.randomItems ??= { n: 0 });
   counter.n += 1;
   const index = counter.n;
-  const key = hasVar(args[0]) ? substitute(args[0], get, env, calls) : args[0];
+  // which a `{}` block may hold
+  const first = bracedArgument(args[0]);
+  const key =
+    first !== null && hasVar(first)
+      ? substitute(first, get, env, calls)
+      : first;
   if (key === null) return null;
   const base = env.randomItem!(key.trim(), env.property ?? '', index);
   if (base === null) return null;

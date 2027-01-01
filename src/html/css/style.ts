@@ -5098,7 +5098,11 @@ export function applyDeclaration(
       return;
     }
     case 'object-position': {
-      const pair = positionPair(splitValue(value), ctx, true);
+      const pair = positionPair(
+        splitValue(value).map((word) => positionSide(word, style)),
+        ctx,
+        true,
+      );
       if (!pair) return;
       style.objectPositionX = pair[0];
       style.objectPositionY = pair[1];
@@ -8677,6 +8681,27 @@ function positionPair(
   const x = keyword(a) ? pct(HORIZONTAL[a]) : positionLength(a, ctx);
   const y = keyword(b) ? pct(VERTICAL[b]) : positionLength(b, ctx);
   return x === null || y === null ? null : [x, y];
+}
+
+/** A side of a `<position>` the writing mode names (CSS Values 5, 4.1),
+ *  `x-start` or `y-end`, as the physical one it is in `style`'s: the start
+ *  of whichever of the two axes runs that way. Any other word as it is. */
+function positionSide(word: string, style: ComputedStyle): string {
+  const m = /^([xy])-(start|end)$/i.exec(word);
+  if (!m) return word;
+  const across = m[1].toLowerCase() === 'x';
+  const mode = style.writingMode;
+  const rtl = style.direction === 'rtl';
+  // the lines run across in a horizontal mode, and stack across in a
+  // vertical one; those of `sideways-lr` run from the bottom
+  const far = across
+    ? mode === 'horizontal-tb'
+      ? rtl
+      : mode === 'vertical-rl' || mode === 'sideways-rl'
+    : mode !== 'horizontal-tb' && rtl !== (mode === 'sideways-lr');
+  const start = m[2].toLowerCase() === 'start';
+  const sides = across ? ['left', 'right'] : ['top', 'bottom'];
+  return sides[start === far ? 1 : 0];
 }
 
 /** One axis of a position (`background-position-x` and `-y`): `center`, a
@@ -15686,7 +15711,7 @@ function cascadeTakesNow(name: string, value: string): boolean | undefined {
     if (
       !v ||
       CSS_WIDE_KEYWORD.test(v) ||
-      /(?<![\w-])(?:var|env|attr|ident|if|random-item|sibling-index|sibling-count)\(/.test(
+      /(?<![\w-])(?:var|env|attr|ident|if|inherit|random-item|sibling-index|sibling-count)\(/.test(
         v,
       )
     ) {
@@ -15703,7 +15728,7 @@ function cascadeTakesNow(name: string, value: string): boolean | undefined {
   const v = value.trim();
   if (
     !v ||
-    /(?<![\w-])(?:var|env|attr|ident|if|random-item|sibling-index|sibling-count)\(/i.test(
+    /(?<![\w-])(?:var|env|attr|ident|if|inherit|random-item|sibling-index|sibling-count)\(/i.test(
       v,
     )
   ) {

@@ -2595,6 +2595,8 @@ export function makeHtmlHandle(
         nodeRef.current?.elementAtPoint(x, y, on)) ?? null,
     documentSize: () =>
       nodeRef.current?.documentSize() ?? { width: 0, height: 0 },
+    viewportReserved: () =>
+      nodeRef.current?.viewportReserved() ?? { width: 0, height: 0 },
     viewportBarRoom: () =>
       nodeRef.current?.viewportBarRoom() ?? { width: 0, height: 0 },
     requestResize: () => nodeRef.current?.requestResize() ?? false,

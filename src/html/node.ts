@@ -13816,6 +13816,15 @@ export class HtmlViewNode extends Node {
     };
   }
 
+  /** What of the viewport its classic bars take whatever the document comes
+   *  to, in CSS pixels, laid out first: what a `vw` and a `vh` leave out. */
+  viewportReserved(): { width: number; height: number } {
+    if (this._props().scrollbars !== 'classic') return { width: 0, height: 0 };
+    this._settle();
+    const { width, height } = this._reserved;
+    return { width: width / this._scale, height: height / this._scale };
+  }
+
   private _reportReach(partial: boolean): void {
     const s = this._scale;
     // what a classic bar beside it takes is past what it reaches
