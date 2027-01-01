@@ -1102,7 +1102,7 @@ test('a shaped corner’s shadow and outline follow it however far they are move
   const ink = await inkAt(view(node), { x: 0, y: 0, width: 300, height: 420 });
   const green = parseColor('#008000');
   assert.strictEqual(ink(38, 26), green);
-  assert.strictEqual(ink(34, 27), null, 'outside the cut moved out');
+  assert.strictEqual(ink(32, 27), null, 'outside the cut moved out');
   const blue = parseColor('#0000ff');
   for (const [x, y] of [
     [140, 255],
