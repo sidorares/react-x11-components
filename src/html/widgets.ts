@@ -224,6 +224,8 @@ export interface Forms {
   /** An arrow key on a radio button: the next one of its group, or the
    *  one before, focused and checked. False where it is no radio's. */
   radioStep(el: Element, forward: boolean): boolean;
+  /** Enter on a control: its form's implicit submission. */
+  submitFrom(el: Element): void;
   /** The control whose widget `node` is, or is in, or null. */
   controlOf(node: DrawnNode | null): Element | null;
   /** Something the document draws, activated from the keyboard: a
@@ -1725,6 +1727,7 @@ export function useForms(options: FormsOptions): Forms {
     // HTML 4.10.5.1.18 leaves the keys to the platform; every engine moves
     // through the group in tree order, wrapping, past what is disabled,
     // and checks what it lands on with a click
+    submitFrom: ctx.submitFrom,
     radioStep: (el, forward) => {
       if (tagOf(el) !== 'input' || inputType(el) !== 'radio') return false;
       const group = radioGroupInOrder(el);
