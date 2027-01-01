@@ -1493,7 +1493,7 @@ test("a canvas with image-orientation: none draws an image as its file has it, a
        var drawn = [draw('a', i), draw('b', i)];
        createImageBitmap(i, { imageOrientation: 'none' }).then(function (none) {
          return createImageBitmap(i).then(function (own) {
-           console.log('out ' + JSON.stringify(drawn.concat(draw('a', none), draw('a', own), none.width, own.width)));
+           console.log('out ' + JSON.stringify(drawn.concat(draw('a', none), draw('a', own), draw('b', own), none.width, own.width)));
          });
        });
      };
@@ -1506,7 +1506,43 @@ test("a canvas with image-orientation: none draws an image as its file has it, a
     'rb-',
     'rb-',
     'r-b',
+    // a bitmap of the image as it is turned, on the canvas that turns none
+    'rb-',
     32,
     16,
+  ]);
+});
+
+test("a canvas's url() filter draws in the colours rules give its primitives, and one that would tell of a visited link taints it", async () => {
+  // Filter Effects 1, 14, and WPT's svg-filter-visited-link-color-taints and
+  // svg-filter-feImage-cross-origin-taint
+  const page = await scriptedPage(
+    `<style>.f { flood-color: #0f0 } a:visited .f { flood-color: #f00 } .g, a:visited .g { flood-color: #00f }</style>
+     <svg width="0" height="0">
+       <filter id="plain" color-interpolation-filters="sRGB"><feFlood class="f"/></filter>
+       <a href="elsewhere"><filter id="link" color-interpolation-filters="sRGB"><feFlood class="f"/></filter>
+         <filter id="same" color-interpolation-filters="sRGB"><feFlood class="g"/></filter></a>
+       <a id="later"><filter id="late" color-interpolation-filters="sRGB"><feFlood class="f"/></filter></a>
+       <filter id="image"><feImage href="https://other.test/a.png"/></filter>
+     </svg>
+     <script>
+     var drawn = function (id) {
+       var y = document.createElement('canvas').getContext('2d');
+       y.filter = 'url(#' + id + ')'; y.fillRect(0, 0, 50, 50);
+       try { return Array.from(y.getImageData(25, 25, 1, 1).data).join(); } catch (e) { return e.name; }
+     };
+     var out = ['plain', 'link', 'same', 'late', 'image'].map(drawn);
+     document.getElementById('later').setAttribute('href', '');
+     out.push(drawn('late'));
+     console.log('out ' + JSON.stringify(out));
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    '0,255,0,255',
+    'SecurityError',
+    '0,0,255,255',
+    '0,255,0,255',
+    'SecurityError',
+    'SecurityError',
   ]);
 });
