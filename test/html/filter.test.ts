@@ -3552,3 +3552,13 @@ test("what a context ran a drawing's <filter> for is kept while the element draw
   await waitForPixel(page.ctx, 25, 40, '#0000ff', { message: 'wider' });
   assert.strictEqual(runs, 2, 'run again');
 });
+
+test('a <filter> that names another by an href takes nothing of it', () => {
+  // Filter Effects 1 has no such attribute any more (WPT's
+  // href-filter-element): with no primitive of its own it draws nothing
+  const { el, lookup } = filterIn(
+    '<filter id="f" href="#g"/><filter id="g"><feFlood/></filter>',
+  );
+  const compiled = compileFilter(el, SPACE, lookup);
+  assert.strictEqual(compiled, 'none');
+});

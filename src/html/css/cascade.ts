@@ -173,6 +173,7 @@ import type {
 } from './parse.js';
 import { lengthZero, matchesSyntax } from './syntax.js';
 import { computeRegistered } from './registered-compute.js';
+import type { RegisteredContext } from './registered-compute.js';
 import { mixAnchored, readsAnchor } from './anchor.js';
 import type { AnchorInset, AnchorSize, InsetSide } from './anchor.js';
 import { computedText, shapeOutsideText } from '../computed.js';
@@ -14226,6 +14227,16 @@ export class Cascade {
     };
   }
 
+  /** What a typed linked parameter (`link-params.ts`) is computed against:
+   *  the units of the element that shows the image, and its colours. */
+  linkUnits(style: ComputedStyle): RegisteredContext {
+    return {
+      ...this._anchorUnits(style),
+      colorScheme: style.colorScheme,
+      systemColors: this._colorsFor(style),
+    };
+  }
+
   /** How long from now the animations `_animatedDeclarations` last worked
    *  out change nothing anyone sees. */
   private _unchangedFor = 0;
@@ -15931,10 +15942,12 @@ export class Cascade {
           let raw = d.vars ? substituted(d) : d.value;
           // a bare number one comes to in an attribute is a length in quirks
           // mode, which reads it as a declaration's (WPT's
-          // css-var-on-length-attributes-quirk)
+          // css-var-on-length-attributes-quirk), and one an `env()` comes to
+          // is one in any, as a linked parameter's is (WPT's link-parameters-
+          // geometry)
           if (
             raw !== null &&
-            this.quirks &&
+            (this.quirks || /\benv\(/i.test(d.value)) &&
             c.origin === Origin.Presentation &&
             SIZING_ATTRIBUTES.has(d.prop)
           ) {

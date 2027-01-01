@@ -41,6 +41,7 @@ import {
 } from './vars.js';
 import type { CustomFunction, FunctionItem, FunctionParam } from './vars.js';
 import { matchesSyntax, RELATIVE_LENGTH, validSyntax } from './syntax.js';
+import { linkParamText, parseLinkParam } from './link-params.js';
 import { evaluateCondition } from './conditions.js';
 import type { Kleene } from './conditions.js';
 import { BROWSER_PROPERTIES } from './property-names.js';
@@ -3414,11 +3415,13 @@ export function parseUrl(value: string): string | null | undefined {
 
 /** A `url()`'s request URL modifiers (CSS Values 5, 4.5.1.3), each where it
  *  was said: the CORS mode, the integrity metadata and the referrer policy
- *  its image is fetched under. */
+ *  its image is fetched under, and the parameters it is shown with. */
 export interface UrlModifiers {
   crossOrigin?: 'anonymous' | 'use-credentials';
   integrity?: string;
   referrerPolicy?: string;
+  /** Its `param()`s (CSS Linked Parameters 1), as they serialize. */
+  params?: string[];
 }
 
 /** The policies a `referrer-policy()` takes, Referrer Policy's tokens but
@@ -3496,6 +3499,10 @@ export function parseModifiedUrl(
       if (modifiers.referrerPolicy || !URL_REFERRER_POLICIES.has(policy))
         return undefined;
       modifiers.referrerPolicy = policy;
+    } else if (name === 'param') {
+      const param = parseLinkParam(v.slice(j, end));
+      if (!param) return undefined;
+      (modifiers.params ??= []).push(linkParamText(param));
     } else return undefined;
     j = end;
     while (j < v.length && isSpace(v[j])) j += 1;
@@ -3518,6 +3525,7 @@ export function modifiedUrlText(url: string, modifiers: UrlModifiers): string {
   if (modifiers.referrerPolicy) {
     text += ` referrer-policy(${modifiers.referrerPolicy})`;
   }
+  for (const param of modifiers.params ?? []) text += ` ${param}`;
   return `${text})`;
 }
 
