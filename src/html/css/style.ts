@@ -2017,6 +2017,9 @@ export interface ComputedStyle {
     | 'grid-rows'
     | 'grid-columns'
     | 'grid-order'
+    | 'grid-lanes-track'
+    | 'grid-lanes-flow'
+    | 'grid-lanes-order'
     | 'source-order';
   /** Where an item of a container a `reading-flow` reorders comes in it,
    *  before its others: lower first, and in their order among equals. */
@@ -10624,6 +10627,9 @@ const READING_FLOWS = new Set([
   'grid-rows',
   'grid-columns',
   'grid-order',
+  'grid-lanes-track',
+  'grid-lanes-flow',
+  'grid-lanes-order',
   'source-order',
 ]);
 

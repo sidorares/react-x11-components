@@ -7569,6 +7569,8 @@ lines and along each from the start of the line, in a `row-reverse` row
 right to left as drawn; `flex-flow`, along its flex flow, by `order`;
 `grid-rows` and `grid-columns`, a grid's by the row and then the column
 each is placed in, or the other way round; `grid-order`, a grid's by
+`order`; `grid-lanes-track`, a grid lanes container's a lane after another,
+`grid-lanes-flow`, across its lanes in rows, and `grid-lanes-order`, by
 `order`; and `source-order`, a flex, grid or block container's in the
 markup's order — and under any of them, `reading-order` on an item puts it
 before those of a higher one, its equals keeping that order. What an item
