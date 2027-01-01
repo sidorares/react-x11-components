@@ -109,9 +109,9 @@ metric(
     assert.deepStrictEqual(at.sa, [6, 1], 'centred');
     assert.deepStrictEqual(at.cr, [2, 1], 'at the start of the column');
     assert.deepStrictEqual(at.rr, [10, 1], 'at the flex start, the right');
-    // a `safe` one at the start once it overflows, an unsafe one centred past
-    // both edges; `flow-end` is `flex-end`
-    assert.deepStrictEqual(at.sf, [2, 1], 'safe: at the start');
+    // a `safe` one at the start of its containing block once it overflows
+    // that, an unsafe one centred past both edges; `flow-end` is `flex-end`
+    assert.deepStrictEqual(at.sf, [2, 0], 'safe: at the start');
     assert.deepStrictEqual(at.uf, [2, -4], 'centred, overflowing');
     assert.deepStrictEqual(at.fe, [2, 1], 'flow-end: the flex end, the left');
   },
@@ -180,10 +180,10 @@ metric(
 );
 
 metric(
-  'a `safe` absolute box too big for what it is aligned in is at its start',
+  'a `safe` absolute box too big for what it is aligned in is held in its containing block',
   async () => {
-    // where the default holds it in its containing block (CSS Box Alignment 3,
-    // 4.4); every place is Chromium's
+    // as the default holds it (CSS Box Alignment 3, 4.4; WPT's css-align/
+    // abspos/safe-align-self-htb)
     const { node } = await render(
       '<style>body{margin:0}.c{position:relative;width:60px;height:40px;' +
         'margin-bottom:60px}.c>*{position:absolute;inset:4px 6px 2px 8px;' +
@@ -204,9 +204,9 @@ metric(
     const el = view(node);
     const at = (id: string) => [boxOf(el, id).x, boxOf(el, id).y];
     assert.deepStrictEqual(at('a'), [4, 0]);
-    assert.deepStrictEqual(at('b'), [8, 104]);
+    assert.deepStrictEqual(at('b'), [4, 100]);
     assert.deepStrictEqual(at('c'), [4, 168]);
-    assert.deepStrictEqual(at('d'), [4, 304]);
+    assert.deepStrictEqual(at('d'), [6, 300]);
     assert.deepStrictEqual(at('e'), [0, 400]);
     assert.deepStrictEqual(at('f'), [34, 528]);
   },

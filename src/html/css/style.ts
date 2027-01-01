@@ -8428,7 +8428,9 @@ export function turnClippedAxis(from: ComputedStyle, to: ComputedStyle): void {
 }
 
 /**
- * Whether a scroll container scrolls along an axis for an anonymous scroll
+ * Whether a scroll container scrolls along an axis, as what it does to its
+ * automatic least size there (CSS Flexbox 1, 4.5; CSS Grid 1, 6.6) and to
+ * its baseline (CSS Box Alignment 3, 9.2) goes by, and an anonymous scroll
  * or view timeline looking for its source (CSS Scroll-driven Animations 1,
  * 2.2.1): its `overflow` there is neither `visible` nor `clip`, as it was
  * written. One clipped on that axis and scrolled on the other is a
@@ -12431,8 +12433,9 @@ export function lineNames(part: string): string[] | undefined {
 /** A `<custom-ident>` a grid line may take: not `span` nor `auto`. */
 export function isLineName(word: string): boolean {
   return (
-    /^(?:--|-?[a-zA-Z_\u0080-\uffff])[\w\u0080-\uffff-]*$/.test(word) &&
-    !/^(span|auto|inherit|initial|unset|default)$/i.test(word)
+    /^(?:--|-?(?:[a-zA-Z_\u0080-\uffff]|\\[^\n]))(?:[\w\u0080-\uffff-]|\\[^\n]|(?<=\\[\da-f]{1,6}) )*$/i.test(
+      word,
+    ) && !/^(span|auto|inherit|initial|unset|default)$/i.test(word)
   );
 }
 
@@ -12509,7 +12512,7 @@ export function parseGridTemplate(
           written.push({ repeat: n, parts: innerWritten });
           continue;
         }
-        const times = repeatCount(n);
+        const times = repeatCount(n, ctx);
         if (!Number.isInteger(times) || times < 1) return false;
         written.push({ repeat: times, parts: innerWritten });
         // an explicit grid past its limit is clamped (CSS Grid 2, 7.10):
@@ -12604,16 +12607,16 @@ const MAX_EXPLICIT_TRACKS = 9999;
 /** A `repeat()`'s count: an integer, or a calculation that comes to one,
  *  rounded as an `<integer>` is (CSS Values 4, 10.9). NaN for anything
  *  else. */
-function repeatCount(text: string): number {
+function repeatCount(text: string, ctx: UnitContext): number {
   if (/^\d+$/.test(text)) return Number(text);
   if (!isMathFunction(text)) return NaN;
-  const n = parseNumber(text);
+  const n = mathNumberIn(text, ctx);
   return n === null ? NaN : Math.round(n);
 }
 
 /** Whether a track is a `<fixed-size>`: its least or its greatest size a
  *  length or a percentage. */
-function fixedTrack(track: GridTrack): boolean {
+export function fixedTrack(track: GridTrack): boolean {
   const fixed = (len: GridTrack['min'] | GridTrack['max']): boolean =>
     typeof len === 'number' ||
     (typeof len === 'object' &&
@@ -12932,6 +12935,7 @@ export function parseGridLine(
   if (words.length === 1 && words[0].toLowerCase() === 'auto') return null;
   let span = false;
   let count: number | null = null;
+  let calculated = false;
   let name: string | null = null;
   for (const word of words) {
     if (word.toLowerCase() === 'span') {
@@ -12953,9 +12957,10 @@ export function parseGridLine(
         LARGEST_INTEGER,
         Math.max(-LARGEST_INTEGER - 1, Math.floor(n + 0.5)),
       );
+      calculated = true;
     } else if (isLineName(word)) {
       if (name !== null) return undefined;
-      name = word;
+      name = word.includes('\\') ? unescapeIdent(word) : word;
     } else return undefined;
   }
   // `span` goes first or last, never between a number and a name
@@ -12965,7 +12970,11 @@ export function parseGridLine(
   if (span) {
     // and with a number or a name: `span` alone is no line
     if (count === null && name === null) return undefined;
-    if (count !== null && count < 1) return undefined;
+    // a calculation under 1 is clamped to it (CSS Values 4, 10.12)
+    if (count !== null && count < 1) {
+      if (!calculated) return undefined;
+      count = 1;
+    }
     const out: { span: number; name?: string } = { span: count ?? 1 };
     if (name !== null) out.name = name;
     return out;
@@ -14149,6 +14158,10 @@ export function animatedFields(
   if (MIXED_PASSIVE_INHERITED.has(prop) || prop === 'text-emphasis') {
     return ['passiveInherited'];
   }
+  // in fields of their own beside the record, which `columns` runs and a
+  // page reads (`computed.ts`)
+  if (prop === 'column-wrap') return ['columnWrap'];
+  if (prop === 'column-height') return ['columnHeight'];
   return INHERIT_TARGETS[prop] ?? null;
 }
 

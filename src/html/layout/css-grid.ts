@@ -46,6 +46,7 @@ import {
   CONTAIN_LAYOUT,
   CONTAIN_PAINT,
   CONTAIN_SIZE,
+  scrollsAlong,
 } from '../css/style.js';
 import {
   Box,
@@ -3312,7 +3313,7 @@ export function leastWidth(
         item.cols,
         tracks,
         gap,
-        scrollable(box) ? style.overflowX : 'visible',
+        scrollable(box) && scrollsAlong(style, 'x'),
         margins,
         item.min - own,
       ),
@@ -3332,12 +3333,13 @@ function automaticMinimum(
   count: number,
   tracks: SizingTrack[],
   gap: number,
-  overflow: string,
+  /** Whether it scrolls along the axis. */
+  scrolls: boolean,
   margins: number,
   content: number,
 ): number {
   // a scroll container has none; `clip` is not one (CSS Overflow 3, 3.1)
-  if (overflow !== 'visible' && overflow !== 'clip') return 0;
+  if (scrolls) return 0;
   const end = Math.min(tracks.length, start + count);
   let auto = false;
   let flexible = false;
@@ -3414,7 +3416,7 @@ export function rowItem(
             item.rows,
             tracks,
             gap,
-            scrollable(box) ? style.overflowY : 'visible',
+            scrollable(box) && scrollsAlong(style, 'y'),
             margins,
             range ? range.least : height(),
           ),

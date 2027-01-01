@@ -5735,10 +5735,9 @@ test('a column of flex-wrap: balance breaks its lines at its height, or its grea
   assert.strictEqual(boxOf(el, 'm').height, 165);
 });
 
-test('a row of flex-wrap: balance with room across for align-content to share out breaks greedily, and one with none balances', async () => {
-  // a node between two lines would take a share of the room, so such a
-  // row is broken as `wrap` breaks it; lines taller than the row leave it
-  // none, and are balanced (WPT's balance-percentage-size-002)
+test('a row of flex-wrap: balance with room across for align-content to share out balances, and so does one with none', async () => {
+  // the nodes between two lines take no share of the room (WPT's
+  // balance-percentage-size-001 and -002)
   const { node } = await render(
     '<style>body{margin:0}.f{display:flex;flex-wrap:balance;width:300px;' +
       'height:100px}.f>div{width:80px;height:20px}' +
@@ -5751,7 +5750,9 @@ test('a row of flex-wrap: balance with room across for align-content to share ou
   const el = view(node);
   const across = (id: string, parent: string) =>
     boxOf(el, id).x - boxOf(el, parent).x;
-  assert.strictEqual(across('last', 'room'), 0, 'three and one');
+  assert.strictEqual(across('last', 'room'), 80, 'two and two');
+  const down = boxOf(el, 'last').y - boxOf(el, 'room').y;
+  assert.strictEqual(down, 50, 'half of the row each');
   assert.strictEqual(across('last2', 'tall'), 80, 'two and two');
 });
 

@@ -1392,6 +1392,7 @@ const NOT_NEGATIVE = new Set([
   'borderLeftWidth',
   'outlineWidth',
   'columnWidth',
+  'columnHeight',
   'columnGap',
   'rowGap',
   'flexGrow',

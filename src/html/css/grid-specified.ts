@@ -6,6 +6,8 @@
 // longhands, and read back from them as short as they can be said. The
 // parse is the cascade's own (`style.ts`), so what a style takes and what
 // `el.style` takes are one rule.
+import { mathLengthPercentage, mathNumber } from './math.js';
+import { serializeIdent } from './specified.js';
 import { splitCommas, splitValue } from './values.js';
 import {
   isLineName,
@@ -32,7 +34,10 @@ const MATH_IN =
 const NO_UNITS: UnitContext = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 };
 
 /** A part of a value as written, its white space collapsed. */
-const asWritten = (part: string): string => part.trim().replace(/\s+/g, ' ');
+const asWritten = (part: string): string =>
+  splitValue(part.trim())
+    .map((word) => mathNumber(word) ?? word)
+    .join(' ');
 
 const CHECK: UnitContext = { em: 16, rem: 16, vw: 1, vh: 1, scale: 1 };
 
@@ -475,16 +480,15 @@ function lineOf(text: string | null): GridLine | undefined {
  *  `span` first, with no count where it is 1 and a name follows. */
 export function lineText(line: GridLine): string {
   if (line === null) return 'auto';
+  const name = line.name && serializeIdent(line.name);
   if ('span' in line) {
     if (!line.name) return `span ${line.span}`;
-    return line.span === 1
-      ? `span ${line.name}`
-      : `span ${line.span} ${line.name}`;
+    return line.span === 1 ? `span ${name}` : `span ${line.span} ${name}`;
   }
   if ('line' in line) {
-    return line.name ? `${line.line} ${line.name}` : String(line.line);
+    return line.name ? `${line.line} ${name}` : String(line.line);
   }
-  return line.name;
+  return name!;
 }
 
 /** A line that is a name alone, which a shorthand copies into a line it
@@ -574,6 +578,8 @@ function trackText(part: string): string {
     const args = splitCommas(fn[2]).map((arg) => trackText(arg));
     return `${fn[1].toLowerCase()}(${args.join(', ')})`;
   }
+  const sum = mathLengthPercentage(part.trim());
+  if (sum) return sum;
   const text = part.trim().toLowerCase().replace(/\s+/g, ' ');
   // a nought with no unit is a length of nought
   return text === '0' ? '0px' : text;

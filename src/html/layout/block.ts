@@ -320,6 +320,7 @@ import {
 import type { TextRun } from '../../richtext/index.js';
 import { forgetGridItem, subgridsColumns } from './css-grid.js';
 import {
+  balancedWidest,
   columnLines,
   forgetMaxContent,
   layoutFlex,
@@ -4095,7 +4096,10 @@ function layoutChildren(
     const limited = clampHeight(box, natural);
     const parted =
       (box.style.minHeight !== AUTO && limited > natural) ||
-      (box.style.maxHeight !== 'none' && limited < natural);
+      (box.style.maxHeight !== 'none' && limited < natural) ||
+      // and so does a height its ratio makes, which is no `auto` one
+      // (WPT's block-aspect-ratio-with-margin-collapsing-003)
+      ratioHeight(box) !== null;
     return { height, hanging: parted ? NO_MARGIN : pendingMargin };
   }
   // The cleared block's top border edge is where it would be with a border
@@ -9316,7 +9320,7 @@ function ratioMinimum(
     !ctx ||
     (style.minWidth !== AUTO && !sized) ||
     style.minWidthKeyword ||
-    scrolls(style)
+    scrollsAlong(style, 'x')
   ) {
     return width;
   }
@@ -9449,7 +9453,7 @@ export function finishHeight(box: Box, contentHeight: number): void {
       const automatic =
         (style.minHeight === AUTO || sizedLeast !== null) &&
         style.minHeightKeyword === null &&
-        !scrolls(style);
+        !scrollsAlong(style, 'y');
       const least =
         automatic && sizedLeast
           ? sizedBy(
@@ -10956,7 +10960,7 @@ function itemWithin(
   const sizedLeast = autoLeast(style.minWidthKeyword, style.minWidthSize);
   if (
     through !== null &&
-    (held || (sizedLeast && !scrolls(style))) &&
+    (held || (sizedLeast && !scrollsAlong(style, 'x'))) &&
     child.kind !== 'replaced'
   ) {
     const narrowest = least();
@@ -11036,7 +11040,9 @@ function narrowerThan(box: Box, width: number, fonts: FontsLike): boolean {
 /** Whether an item has an automatic minimum along a row (CSS Flexbox 4.5). */
 function heldAtItsContent(style: ComputedStyle): boolean {
   return (
-    style.minWidth === AUTO && style.minWidthKeyword === null && !scrolls(style)
+    style.minWidth === AUTO &&
+    style.minWidthKeyword === null &&
+    !scrollsAlong(style, 'x')
   );
 }
 
@@ -11852,6 +11858,9 @@ export function intrinsicWidth(
   const across =
     flexAtWidest && wrapsDown(box.style) ? columnLines(box) : undefined;
   const reached = across ? new Map<Box, number>() : null;
+  // and a balanced row's widths, whose lines say how wide it is
+  const balanced: number[] | null =
+    flexAtWidest && row && box.style.flexBalance ? [] : null;
   let total = 0;
   let items = 0;
   const lines = box.lines;
@@ -11960,6 +11969,8 @@ export function intrinsicWidth(
     // inline-block after a negative `text-indent` ends where its line does
     if (lines && (isInlineLevel(child) || child.isFloat)) continue;
     const style = child.style;
+    // a collapsed item is no part of its row's length, nor its gap
+    if (row && style.visibility === 'collapse') continue;
     const margins = child.marginLeft + child.marginRight;
     // a block a probe took for what it came to before is where the last
     // layout put it, and is what it came to then (`STOOD`); one a probe
@@ -12071,6 +12082,7 @@ export function intrinsicWidth(
     if (row && !wraps) {
       total += contribution;
       items += 1;
+      balanced?.push(contribution);
     } else if (wraps || !sideBySide) widest = Math.max(widest, contribution);
     else if (child.isFloat) {
       const clear = style.clear;
@@ -12091,7 +12103,9 @@ export function intrinsicWidth(
   widest = Math.max(widest, left + right);
   if (row && items) {
     const gap = gapOf(box.style.columnGap, NaN);
-    widest = Math.max(widest, total + gap * (items - 1));
+    if (balanced) {
+      widest = Math.max(widest, balancedWidest(box.style, balanced, gap));
+    } else widest = Math.max(widest, total + gap * (items - 1));
   }
   if (flexAtWidest && row && box.style.flexWrap !== 'nowrap') {
     widest = Math.max(widest, widestInALine(box, atWidest));
@@ -15306,27 +15320,21 @@ function positionedIn(
             ? alignedIn(
                 room.x,
                 room.width,
-                safely(
-                  room.across,
-                  room.safeAcross,
-                  room.width,
-                  box.width + box.marginLeft + box.marginRight,
-                ),
+                room.across,
                 box.width + box.marginLeft + box.marginRight,
                 rtl,
+                room.safeAcross,
+                [cbX, cbWidth],
               ) + box.marginLeft
             : selfAt?.across && at
               ? alignedIn(
                   at.from.x + (at.line !== undefined && rtl ? at.right : at.x),
                   at.line !== undefined ? 0 : at.right - at.x,
-                  safely(
-                    selfAt.across.along,
-                    selfAt.across.safe ? 0 : undefined,
-                    at.line !== undefined ? 0 : at.right - at.x,
-                    outerWidth,
-                  ),
+                  selfAt.across.along,
                   outerWidth,
                   rtl,
+                  selfAt.across.safe ? 0 : undefined,
+                  [cbX, cbWidth],
                 ) + box.marginLeft
               : rtl
                 ? (at ? at.from.x + at.right : cbX + cbWidth) -
@@ -15396,28 +15404,22 @@ function positionedIn(
             ? alignedIn(
                 room.y,
                 room.height,
-                safely(
-                  room.down,
-                  room.safeDown,
-                  room.height,
-                  box.height + box.marginTop + box.marginBottom,
-                ),
+                room.down,
                 box.height + box.marginTop + box.marginBottom,
                 false,
+                room.safeDown,
+                [cbY, cbHeight],
               ) + box.marginTop
             : selfAt?.down.along && at
               ? alignedIn(
                   at.from.y +
                     (at.mirror === undefined ? at.y : at.mirror - at.y - tall),
                   tall,
-                  safely(
-                    selfAt.down.along,
-                    selfAt.down.safe ? 0 : undefined,
-                    tall,
-                    outerHeight,
-                  ),
+                  selfAt.down.along,
                   outerHeight,
                   at.mirror !== undefined,
+                  selfAt.down.safe ? 0 : undefined,
+                  [cbY, cbHeight],
                 ) + box.marginTop
               : at?.mirror !== undefined
                 ? at.from.y + at.mirror - at.y - box.height - box.marginBottom
@@ -15489,9 +15491,6 @@ interface SelfAligned {
    *  would hold it in: `normal` against the one inset it has in a
    *  `position-area` (CSS Anchor Positioning 1, 4.1). */
   unsafe: boolean;
-  /** Whether it is at the start of what it is aligned in where it is too
-   *  big for that (CSS Box Alignment 3, 4.4). */
-  safe: boolean;
   /** Whether the axis starts at its high end: the inline axis of a
    *  right-to-left containing block, where a box too big for all it can be
    *  in starts (`alignedStart`). */
@@ -15625,7 +15624,6 @@ function selfAligned(
     centre,
     stretch,
     unsafe,
-    safe: text.startsWith('safe'),
     rtl,
   };
 }
@@ -15653,7 +15651,6 @@ function alignedStart(
   const want =
     a.centre !== null ? a.centre - outer / 2 : a.start + a.along * free;
   if (a.unsafe) return want;
-  if (a.safe && free < 0) return a.rtl ? a.start + free : a.start;
   const within = (v: number, lo: number, hi: number) =>
     Math.min(Math.max(v, lo), hi);
   if (free >= 0) return within(want, a.start, a.start + free);
@@ -15771,28 +15768,43 @@ function wholeInsideRect(
   return rect;
 }
 
-/** How far along its free room a box is set, where a `safe` alignment sets
- *  it at `fallback` instead once it overflows the room. */
-function safely(
-  along: number,
-  fallback: number | undefined,
-  size: number,
-  outer: number,
-): number {
-  return fallback !== undefined && outer > size ? fallback : along;
-}
-
-/** Where a margin box of a size starts in a room, `along` of the free room
- *  before it from the room's start — its right end where `rtl`. */
+/**
+ * Where a margin box of a size starts in a room, `along` of the free room
+ * before it from the room's start — its right end where `rtl`. A `safe` one
+ * (`safe`, how far along its start side is) is aligned in its inset-modified
+ * containing block, which its static position makes of `limit`, its
+ * containing block: from the room's start edge on for one at it, up to the
+ * end edge for one at that, and as far either side of the centre as the
+ * nearer edge for one centred (CSS Position 3, 4.1). Where that has no room
+ * for it, it is at its start (WPT's css-flexbox/abspos/
+ * flex-abspos-align-self-safe-outer-cb-001).
+ */
 function alignedIn(
   start: number,
   size: number,
   along: number,
   outer: number,
   rtl: boolean,
+  safe: number | undefined,
+  limit: readonly [number, number],
 ): number {
-  const free = size - outer;
-  return rtl ? start + size - outer - along * free : start + along * free;
+  const fraction = rtl ? 1 - along : along;
+  const want = start + fraction * (size - outer);
+  if (safe === undefined) return want;
+  const point = start + fraction * size;
+  const end = limit[0] + limit[1];
+  let lo = limit[0];
+  let hi = point;
+  if (fraction === 0) {
+    lo = point;
+    hi = end;
+  } else if (fraction < 1) {
+    const reach = Math.max(0, Math.min(point - limit[0], end - point));
+    lo = point - reach;
+    hi = point + reach;
+  }
+  if (outer <= hi - lo) return want;
+  return (rtl ? 1 - safe : safe) ? hi - outer : lo;
 }
 
 /**

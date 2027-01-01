@@ -15883,6 +15883,17 @@ A replaced box is laid out at what its `calc-size()` makes of its natural size
 (`sizeReplaced`), so **what reads one's width back from its layout applies no
 `SizeOf` to it again**, or a box that shrinks to fit an image is twice as wide.
 
+**A flex box with a collapsed item is laid out twice** (`layoutCollapsed` in
+`flex.ts`, CSS Flexbox 1, 4.4): once with every item in it, to find how large
+each one's line is across, and again with the collapsed ones left out of a box
+of one line and as struts of that size in one that wraps. So **anything new
+that walks a flex box's items asks `isCollapsedItem`**, or a collapsed one
+takes room along the line.
+**What a box does because it scrolls is asked along an axis** (`scrollsAlong`):
+`overflow-x: hidden` beside `overflow-y: clip` scrolls across alone, and
+`scrolls` says only that it scrolls at all. An automatic least size and a
+baseline ask the axis.
+
 **A `stretch()` is the length it comes to, in the size's own field**
 (`css/stretch.ts`): its argument less the edges between the margin box and the
 box the size is of, taken off once the style is whole (`settleStretch`), with

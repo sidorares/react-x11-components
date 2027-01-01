@@ -61,7 +61,8 @@ metric(
     );
     assert.strictEqual(
       style['grid-template-rows'],
-      'repeat(auto-fill, fit-content(20%) 1fr)',
+      'none',
+      'a repeat() its box counts has tracks of a fixed size',
     );
   },
 );
