@@ -145,6 +145,7 @@ import {
   breakOpportunities,
   movesBreaks,
 } from './word-break.js';
+import { WRAP_INSIDE } from './wrap-inside.js';
 import { JAPANESE } from './phrases.js';
 import { LineBreaker } from 'linebreak';
 import { languageOf } from '../css/cascade.js';
@@ -1196,6 +1197,9 @@ export interface InlineOptions {
    *  that `text-spacing-trim` trims at a line's start (`trim-start`,
    *  `space-first` after the first line), and is set at half its width. */
   startTrimmedAt?: readonly number[];
+  /** Where in the document's text a closing punctuation ends a line it is
+   *  set at half its width for (`trimEnds`). */
+  endTrimmedAt?: readonly number[];
   /** Where in the document's text a stop or a comma hangs past its line's
    *  end (`hangEnds`). */
   hungAt?: readonly number[];
@@ -1810,7 +1814,11 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
     options.untrimmedAt,
     trimmedAfter,
     options.startTrimmedAt,
+    options.endTrimmedAt,
   );
+  if (!options.endTrimmedAt && trimsEnds(block, spaced, options)) {
+    return trimEnds(block, options, spaced);
+  }
   const hanging = hangingOf(spaced);
   const items = hanging
     ? hungPunctuation(block, spaced, statics, options)
@@ -4773,6 +4781,7 @@ function breaksOwnWay(items: readonly Item[]): boolean {
       style.wordBreak === 'break-all' ||
       style.wordBreak === 'keep-all' ||
       phrasesOf(item) ||
+      (WRAP_INSIDE.seen && avoidsOf(item.box)) ||
       style.lineBreak === 'loose' ||
       (style.lineBreak !== 'strict' && SMALL_KANA.test(item.run.text)) ||
       DICTIONARY_LETTERS.test(item.run.text)
@@ -4853,6 +4862,7 @@ function breakRulesOf(
       keepsSpaces: style.whiteSpace === 'pre-wrap',
       breakSpaces: keepsBreakSpaces(item),
       phrases: phrasesOf(item),
+      avoids: (WRAP_INSIDE.seen && avoidsOf(item.box)) || undefined,
       cuts: apart && wraps(style) ? cutOfWords(style) : undefined,
       cutsBefore:
         apart && last && !wraps(style) && !wraps(last.style)
@@ -4863,6 +4873,17 @@ function breakRulesOf(
     if (!item.control) last = item.box;
   }
   return rules;
+}
+
+/** The inline boxes of `wrap-inside: avoid` a text is in, in its own block
+ *  (CSS Text 4, 6.5); null where it is in none. */
+function avoidsOf(box: Box): Set<Box> | null {
+  let out: Set<Box> | null = null;
+  for (let at = box.parent; at && at.kind === 'inline'; at = at.parent) {
+    if (at.style.passive['wrap-inside'] === 'avoid')
+      (out ??= new Set()).add(at);
+  }
+  return out;
 }
 
 /** What cuts a word of a text that no line holds: nothing, or the value of
@@ -4955,6 +4976,10 @@ function fitsWhole(
 
 const FORCED_BREAK = /[\n\r\v\f\u0085\u2028\u2029]/;
 
+/** How much a place to break is to be avoided. */
+const rankOf = (place: BreakAt): number =>
+  (place.avoided ?? 0) + (place.within ? 1000 : 0);
+
 function layoutOwnBreaks(
   items: Extract<Item, { kind: 'text' }>[],
   base: Record<string, unknown>,
@@ -4982,7 +5007,7 @@ function layoutOwnBreaks(
   const places = breakOpportunities(text, rules).filter(
     (place) => !place.within || cutsWhole || place.within === 'anywhere',
   );
-  const breaks = places.filter((place) => !place.within);
+  const breaks = places.filter((place) => !place.within && !place.avoided);
   const forced = new Set(breaks.filter((k) => k.required).map((k) => k.at));
   const keepsSpaces = rules.some((r) => r.keepsSpaces && !r.breakSpaces);
   const breakSpacesAt = (at: number): boolean =>
@@ -5006,6 +5031,7 @@ function layoutOwnBreaks(
         !r.phrases &&
         !r.cuts &&
         !r.cutsBefore &&
+        !r.avoids &&
         r.wordBreak !== 'break-all' &&
         r.wordBreak !== 'keep-all' &&
         r.lineBreak !== 'loose',
@@ -5100,21 +5126,29 @@ function layoutOwnBreaks(
     const fits = (k: number): boolean =>
       xAt(inkEnd(breaks[k].at, from)) - x0 <= width + FIT_SLACK;
     if (!fits(b)) {
-      // a phrase the line does not hold breaks as `normal` text does, but
-      // at a soft hyphen, whose hyphen is the engine's to draw
+      // A line that holds none of those takes the last it holds of the ones
+      // it is to avoid, a place inside the fewest boxes first and a word's
+      // or a phrase's inside after any; past the room, the first of them.
+      // Not at a soft hyphen, whose hyphen is the engine's to draw
       if (places.length > breaks.length) {
-        let into: number | null = null;
-        for (const { at } of places) {
-          if (at <= from) continue;
-          if (into !== null && xAt(inkEnd(at, from)) - x0 > width + FIT_SLACK) {
+        let into: BreakAt | null = null;
+        let over = false;
+        for (const place of places) {
+          if (place.at <= from) continue;
+          if (place.at >= breaks[b].at) break;
+          if (xAt(inkEnd(place.at, from)) - x0 > width + FIT_SLACK) {
+            if (!into) {
+              into = place;
+              over = true;
+            }
             break;
           }
-          into = at;
-          if (at >= breaks[b].at) break;
+          if (!into || rankOf(place) <= rankOf(into)) into = place;
         }
-        if (into !== null && into < breaks[b].at) {
-          const over = xAt(inkEnd(into, from)) - x0 > width + FIT_SLACK;
-          return text[into - 1] === '\u00ad' || (over && cuts) ? -1 : into;
+        if (into) {
+          return text[into.at - 1] === '\u00ad' || (over && cuts)
+            ? -1
+            : into.at;
         }
       }
       return cuts ? -1 : breaks[b].at;
@@ -10306,6 +10340,8 @@ function spacingTrimmed(
   after: number[],
   /** Where an opening punctuation starts a line whose start is trimmed. */
   startTrimmed?: readonly number[],
+  /** Where a closing punctuation ends a line it is trimmed for. */
+  endTrimmed?: readonly number[],
 ): Item[] {
   if (
     !items.some((item) => item.kind === 'text' && TRIMMABLE.test(item.run.text))
@@ -10353,7 +10389,10 @@ function spacingTrimmed(
     for (let at = 0; at < text.length;) {
       const cp = text.codePointAt(at)!;
       const kind = trimClass(cp, lang, upright);
-      if (kind === TrimClass.Open && startTrimmed?.includes(item.start + at)) {
+      if (
+        (kind === TrimClass.Open && startTrimmed?.includes(item.start + at)) ||
+        (kind === TrimClass.Close && endTrimmed?.includes(item.start + at))
+      ) {
         if (!spacesItself(item.run.features)) {
           let list = trimmed.get(i);
           if (!list) trimmed.set(i, (list = []));
@@ -10701,6 +10740,104 @@ function hangEnds(
   }
   // the block's last pass is the one it keeps
   return layoutLines(block, { ...options, hungAt: hung });
+}
+
+/** Fullwidth closing punctuation, which a line may end on. */
+const CLOSES_LINE =
+  /[\u3001\u3002\u3009\u300b\u300d\u300f\u3011\u3015\u3017\u3019\u301b\u301e\u301f\uff09\uff0c\uff0e\uff3d\uff5d\uff60]/;
+
+/** Whether a paragraph has a closing punctuation that `text-spacing-trim`
+ *  may trim at a line's end: where its lines are the box's, since a width
+ *  asked of it takes them whole. */
+function trimsEnds(
+  block: Box,
+  items: readonly Item[],
+  options: InlineOptions,
+): boolean {
+  return (
+    !!options.fonts &&
+    !!options.cutsInNoRoom &&
+    Number.isFinite(options.width) &&
+    wraps(block.style) &&
+    items.some(
+      (item) =>
+        item.kind === 'text' &&
+        !item.control &&
+        CLOSES_LINE.test(item.run.text) &&
+        trimsAdjacent(
+          passiveValue(item.box.style.passiveInherited, 'text-spacing-trim'),
+        ),
+    )
+  );
+}
+
+/**
+ * The lines of a paragraph where a closing punctuation is set at half its
+ * width at the end of a line that holds it so and not whole (CSS Text 4,
+ * 9.3.2), which every value but `space-all` does. Found a line at a time, as
+ * `hangEnds` finds what hangs: only a line whose next starts with a word
+ * that ends in one and is short enough is tried, so text with none there is
+ * laid out once, and the trim is kept only where the line then ends on it.
+ */
+function trimEnds(
+  block: Box,
+  options: InlineOptions,
+  items: readonly Item[],
+): InlineResult {
+  const itemAt = (at: number): TextItem | undefined => {
+    for (const item of items) {
+      if (item.kind !== 'text' || item.control) continue;
+      const k = at - item.start;
+      if (k >= 0 && k < item.run.text.length) return item;
+    }
+    return undefined;
+  };
+  const charAt = (at: number): string => {
+    const item = itemAt(at);
+    return item ? item.run.text[at - item.start] : '';
+  };
+  const runAt = (at: number) => itemAt(at)?.run as Face | undefined;
+  let trimmed: number[] = [];
+  let result = layoutLines(block, { ...options, endTrimmedAt: trimmed });
+  let last = trimmed;
+  for (let i = 0; i + 1 < result.lines.length; i += 1) {
+    const line = result.lines[i];
+    const next = result.lines[i + 1];
+    const room = options.width - line.width + FIT_SLACK;
+    if (room <= FIT_SLACK || next.y !== line.y + line.height) continue;
+    if (charAt(line.textEnd - 1) === '\n') continue;
+    // the first closing punctuation of the line after, the last of several,
+    // no further along than there is room for
+    let at = next.textStart;
+    const most = Math.min(
+      next.textEnd,
+      at + Math.ceil((room * 4) / block.style.textSize) + 1,
+    );
+    while (at < most && !CLOSES_LINE.test(charAt(at))) at += 1;
+    if (at >= most) continue;
+    while (at + 1 < most && CLOSES_LINE.test(charAt(at + 1))) at += 1;
+    const word = Math.abs(caretX(next, at) - caretX(next, next.textStart));
+    if (word > room) continue;
+    // as wide as its face sets it there, which is no less in one with no
+    // such alternate
+    const face = runAt(at);
+    if (!face) continue;
+    const char = charAt(at);
+    const half = haltedAdvanceOf(options.fonts!, face, char);
+    if (word + half > room) continue;
+    if (half > advanceOf(options.fonts!, face, char) - 1) continue;
+    const tried = [...trimmed, at];
+    last = tried;
+    const again = layoutLines(block, { ...options, endTrimmedAt: tried });
+    const now = again.lines[i];
+    if (now?.textStart !== line.textStart || now.textEnd !== at + 1) continue;
+    trimmed = tried;
+    result = again;
+  }
+  // the block's last pass is the one it keeps
+  return last === trimmed
+    ? result
+    : layoutLines(block, { ...options, endTrimmedAt: trimmed });
 }
 
 /** Whether a `text-spacing-trim` value trims an opening punctuation at

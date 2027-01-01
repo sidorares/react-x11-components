@@ -1522,9 +1522,14 @@ test("a computed style's items are in lexicographical order, a vendor's after th
        return a < b ? -1 : 1;
      });
      return [names.length > 100, names.join() === sorted.join(),
-       names.indexOf('display') > names.indexOf('color')];`,
+       names.indexOf('display') > names.indexOf('color'),
+       // and those composed as they are read among them (WPT's
+       // css-overflow/parsing/scroll-markers-computed)
+       ['scroll-marker-group', 'scroll-axis-lock', 'pointer-events', 'offset-path']
+         .filter((name) => names.indexOf(name) < 0).join(),
+       names.length === new Set(names).size];`,
   );
-  assert.deepEqual(out, [true, true, true]);
+  assert.deepEqual(out, [true, true, true, '', true]);
 });
 
 test("a table's client box is its wrapper's, its captions and its grid's border in it, from no border", async () => {

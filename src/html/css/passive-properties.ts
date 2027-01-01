@@ -11,6 +11,7 @@
 // set, and a change makes a new record, so a style that shares one with
 // its parent or the initial style changes neither.
 
+import { WRAP_INSIDE } from '../layout/wrap-inside.js';
 import {
   GRAMMARS,
   hangingPunctuation,
@@ -724,6 +725,11 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // which baseline an inline-level box sits on (CSS Inline 3, 4.1):
     // read by an atomic's own baseline (`ownBaseline` in layout/inline.ts)
     'baseline-source': own('auto', keyword('auto', 'first', 'last')),
+    'wrap-inside': own('auto', (value) => {
+      const word = keyword('auto', 'avoid')(value);
+      if (word === 'avoid') WRAP_INSIDE.seen = true;
+      return word;
+    }),
     // read by the columns as well, for a forced break (`forces` in
     // layout/multicol.ts): a change of one is a change of the style, which
     // lays the columns out again as any other does

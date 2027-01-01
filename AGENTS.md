@@ -3545,6 +3545,9 @@ whole and the lines are made again (`untrimmedAt`), as `text-wrap: pretty`
 makes them again. And **anything new that splits a paragraph's text items
 before `uprightItems` keeps the features object a value** (`withFeature`),
 or two runs alike are two layouts.
+A closing punctuation at a line's end is trimmed only where the line then holds
+it (`trimEnds`), which is found as `hangEnds` finds what hangs, a line at a
+time, and never where a width is asked.
 
 **A word `hyphens: auto` may break has soft hyphens in it that only the
 engine sees** (`hyphenated`, `Item.hyphens`): put into its run as the last
@@ -3669,7 +3672,8 @@ take room the engine's width may leave out.
 paragraph's words and not the rest (`wordsCutApart`), which the engine, having
 one answer a paragraph, cannot. Each says which it is, since a min-content
 width counts `anywhere`'s and neither of the others (`layoutOwnBreaks`'
-`cutsWhole`). **So anything new that reads `breakOpportunities` passes over
+`cutsWhole`). A place inside a box of `wrap-inside: avoid` counts the boxes it
+is inside (`BreakAt.avoided`), and a line takes the fewest. **So anything new that reads `breakOpportunities` passes over
 those marked**, or a phrase breaks anywhere.
 
 **An overline is the decorating box's, on its face's ascent** (`overlineOn`
@@ -12777,9 +12781,10 @@ type=hidden>` in a table, a `<font color>` in a drawing and an
 - **The form pointer outlives the stack** (`Handler.form`). A `<form>` closed by
   what held it still turns the next away, and in a table one closes as it opens,
   so the rows are not in it and each control after it has the form through
-  `PARSED_FORMS`. `formOwner` and a page's `form` both end there, after what is
-  around the control, so **anything new that asks a control's form asks
-  `parsedForm` last**.
+  `PARSED_FORMS`. `formOwner` and a page's `form` both ask there, after a `form`
+  attribute and ahead of what is around the control, since the two may be moved
+  into another form together, so **anything new that asks a control's form asks
+  `parsedForm` before the forms around it**.
 - **A comment after the body goes in the `<html>`, and after the `<html>` in the
   document** (`_comment`), which is the one thing "after body" and "after after
   body" do differently: anything else after them goes back in the body.
@@ -17559,6 +17564,17 @@ scrolled down hides it for a `scrollTo()`.
 A smooth `scrollBy()`'s steps go that way too, though only the last snaps
 (`step`), and the window's place is noted as moved all the same, since what is
 snapped and stuck is asked again by that.
+
+**A scroll container may be a pseudo-element's box** (`pseudoScrolls`): a
+`::before`, an `::after` and a `::scroll-marker-group`, which have no element
+of their own. Its offset, its gestures and its bars are kept by a stand-in, one
+for each element and pseudo-element (`pseudoScrollElement`), as a picker's are.
+So **anything that reaches a scroll container's key goes through
+`scrollElementOf`, never `box.el`**, anything that finds the box from a key goes
+through `_scrollerOf`, and what the page hears is told at the element it is of
+(`pseudoScrollOf`). And a fieldset's legend is outside what its `overflow`
+clips, as a table's caption is (`outsideClip`), and is no part of what it
+scrolls.
 
 **A scroll marker group's active link is worked out where a scroll button's
 state is** (`scroll-target-group.ts`, `_noteScrollMarkers`): after each

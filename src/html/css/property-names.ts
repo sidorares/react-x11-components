@@ -808,6 +808,7 @@ export const BROWSER_PROPERTIES: readonly string[] = [
   'word-break',
   'word-spacing',
   'word-wrap',
+  'wrap-inside',
   'writing-mode',
   'x',
   'y',

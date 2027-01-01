@@ -508,3 +508,58 @@ test('a style map appends to a filter with spaces, and to no list a shorthand’
     'rotate3d(0, 0, 0, calc(1deg / 0))',
   ]);
 });
+
+test('a computed currentcolor is a keyword, a corner and a rule of no class, and a list of filters is appended to with spaces', async () => {
+  // WPT's css-typed-om/the-stylepropertymap/properties and
+  // append-space-separated
+  const computed = (name: string, value: string) =>
+    `(function () { e.style.cssText = ''; e.style.setProperty('${name}', '${value}');` +
+    ` var v = e.computedStyleMap().get('${name}');` +
+    ` return v.constructor.name + ' ' + v; })()`;
+  const append = (style: string, name: string, ...values: string[]) =>
+    `(function () { e.style.cssText = '${style}';` +
+    ` e.attributeStyleMap.append('${name}', ${values.map((v) => `'${v}'`).join()});` +
+    ` return e.style.getPropertyValue('${name}'); })()`;
+  const out = await inPage(
+    computed('background-color', 'currentcolor'),
+    computed('border-top-color', 'currentcolor'),
+    computed('border-inline-start-color', 'currentcolor'),
+    computed('accent-color', 'currentcolor'),
+    computed('caret-color', 'auto'),
+    computed('background-color', 'red'),
+    computed('border-top-left-radius', '5px'),
+    computed('column-rule-style', 'dotted'),
+    computed('column-height', '1cm'),
+    computed('column-height', 'calc(-1px)'),
+    computed('font-stretch', 'condensed'),
+    computed('font-stretch', '60%'),
+    computed('transition-property', 'none'),
+    computed('anchor-scope', '--a'),
+    "(function () { e.style.cssText = 'column-rule-width: thin'; return e.attributeStyleMap.get('column-rule-width').constructor.name; })()",
+    append('filter: blur(1px)', 'filter', 'grayscale(1)', 'invert(1)'),
+    append('filter: none', 'filter', 'grayscale(1)'),
+    append('', 'filter', 'blur(1px), grayscale(1)'),
+    append('transition: var(--a)', 'transition-duration', '1s'),
+  );
+  assert.deepEqual(out, [
+    'CSSKeywordValue currentcolor',
+    'CSSKeywordValue currentcolor',
+    'CSSKeywordValue currentcolor',
+    'CSSKeywordValue currentcolor',
+    'CSSKeywordValue auto',
+    'CSSStyleValue rgb(255, 0, 0)',
+    'CSSStyleValue 5px',
+    'CSSStyleValue dotted',
+    'CSSUnitValue 37.7953px',
+    'CSSUnitValue 0px',
+    'CSSKeywordValue condensed',
+    'CSSUnitValue 60%',
+    'CSSKeywordValue none',
+    'CSSKeywordValue --a',
+    'CSSKeywordValue',
+    'blur(1px) grayscale(1) invert(1)',
+    '!TypeError',
+    '!TypeError',
+    '!TypeError',
+  ]);
+});

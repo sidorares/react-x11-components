@@ -18,6 +18,7 @@ import {
   PASSIVE,
   passiveValue,
 } from './css/passive-properties.js';
+import { BROWSER_PROPERTIES } from './css/property-names.js';
 
 /** The passive properties, in the order a computed style lists them. */
 const PASSIVE_NAMES = Object.keys(PASSIVE);
@@ -107,6 +108,7 @@ import {
   splitCommas,
   splitValue,
   stretchKeyword,
+  STRETCHES,
 } from './css/values.js';
 import { colorFormText, rgbaOf } from './css/color.js';
 import {
@@ -1719,11 +1721,8 @@ export function computedOver(
   out['border-right-width'] = px(style.borderRightWidth, at);
   out['border-bottom-width'] = px(style.borderBottomWidth, at);
   out['border-left-width'] = px(style.borderLeftWidth, at);
-  // `currentcolor` is the keyword, whatever the element's colour
-  // (CSS Color 4, 9.2), and a caret's `auto` is `auto`
-  const ink = 'currentColor';
-  // a passive property's name is a getter of the record's prototype
-  const own = (name: string, value: string): void => {
+  // some are read through what the record inherits, and composes
+  const set = (name: string, value: string): void => {
     Object.defineProperty(out, name, {
       value,
       enumerable: true,
@@ -1731,36 +1730,39 @@ export function computedOver(
       writable: true,
     });
   };
-  const { passive, passiveInherited } = style;
-  const colours: [string, string | null | undefined][] = [
+  // a colour that is `currentcolor` computes to the keyword (CSS Color 4,
+  // 14.4), and a `caret-color` of `auto` to that, where `getComputedStyle`
+  // answers the colour each is used as
+  const colors: [string, string | null][] = [
     ['background-color', style.backgroundColor],
-    ['border-top-color', style.borderTopColor ?? ink],
-    ['border-right-color', style.borderRightColor ?? ink],
-    ['border-bottom-color', style.borderBottomColor ?? ink],
-    ['border-left-color', style.borderLeftColor ?? ink],
+    ['border-top-color', style.borderTopColor],
+    ['border-right-color', style.borderRightColor],
+    ['border-bottom-color', style.borderBottomColor],
+    ['border-left-color', style.borderLeftColor],
+    ['outline-color', style.outlineColor],
+    ['column-rule-color', style.columnRule.color],
+    ['text-decoration-color', style.textDecorationColor ?? 'currentColor'],
+    ['caret-color', style.caretTextColor === null ? style.caretColor : ''],
+    ['accent-color', passiveValue(style.passiveInherited, 'accent-color')],
     [
-      'column-rule-color',
-      style.columnRule.colors ? null : style.columnRule.color,
+      'text-emphasis-color',
+      passiveValue(style.passiveInherited, 'text-emphasis-color'),
     ],
-    [
-      'outline-color',
-      style.outlineRead ? style.outlineRead[2] : style.outlineColor,
-    ],
-    ['text-decoration-color', style.textDecorationColor ?? ink],
-    ['text-emphasis-color', passiveInherited['text-emphasis-color'] ?? ink],
-    ['accent-color', passiveInherited['accent-color']],
-    ['caret-color', style.caretTextColor === null ? style.caretColor : null],
   ];
-  for (const [name, value] of colours) {
-    if (value?.toLowerCase() === 'currentcolor') own(name, 'currentcolor');
+  for (const [name, color] of colors) {
+    if (color && /^currentcolor$/i.test(color)) set(name, 'currentcolor');
   }
   if (style.caretColor === null && style.caretTextColor === null) {
-    own('caret-color', 'auto');
+    set('caret-color', 'auto');
   }
-  // as far as it was worked out, which a page's text rounds
-  if (passive['offset-rotate']) {
-    own('offset-rotate', passive['offset-rotate']);
-  }
+  set(
+    'column-height',
+    style.columnHeight === null ? 'auto' : px(style.columnHeight, at),
+  );
+  const stretch = Object.keys(STRETCHES).find(
+    (name) => STRETCHES[name] === style.fontStretch,
+  );
+  if (stretch) set('font-stretch', stretch);
   logicalProperties(out, style);
   out['animation-duration'] = style.animations.durations
     .map((d) => (d === 'auto' ? 'auto' : secondsText(d)))
@@ -3731,6 +3733,13 @@ export const COMPOSED_NAMES: readonly string[] = [
   ...SHORTHAND_NAMES,
   ...PASSIVE_NAMES,
 ];
+
+/** The passive properties a computed style's list has beside what its record
+ *  holds: longhands, as every browser lists them, though a page's realm asks
+ *  for their values only as it reads one. */
+export const LISTED_PASSIVE: readonly string[] = PASSIVE_NAMES.filter(
+  (name) => BROWSER_PROPERTIES.includes(name) && !(name in SHORTHANDS),
+);
 
 /** A record's shorthands as they compose, all of them, for a page's realm. */
 export function cssomShorthands(

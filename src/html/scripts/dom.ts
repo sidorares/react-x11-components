@@ -393,6 +393,7 @@ export function installDom(
     if (
       op !== 'computed' &&
       op !== 'computedShorthands' &&
+      op !== 'computedPassive' &&
       op !== 'computedSvg' &&
       op !== 'editingStyle' &&
       op !== 'colorText' &&
@@ -711,6 +712,7 @@ export function installDom(
     'offset',
     'computed',
     'computedShorthands',
+    'computedPassive',
     'computedSvg',
     'customProperty',
     'at',
@@ -5853,7 +5855,11 @@ export function installDom(
         // a unit, or a function, Typed OM has no numeric value for
       }
     }
-    if (/^(?:--|-?[a-z_])[\w-]*$/i.test(v)) {
+    // `anchor-scope: --a` is one name, a keyword as `all` is
+    if (name === 'anchor-scope' && /^--[\w-]+$/.test(v)) {
+      return new CSSKeywordValue(v);
+    }
+    if (/^-?[a-z_][\w-]*$/i.test(v)) {
       // a colour's name is a colour, which Typed OM 1 has no class for,
       // where `currentcolor` is a keyword
       if (!/^currentcolor$/i.test(v) && str(call('color', v))) {
@@ -5870,7 +5876,7 @@ export function installDom(
    *  `CSSStyleValue` (5.5): their lists and lines and numbers are no
    *  class's, nor are a family's names. */
   const UNREIFIED =
-    /^(?:font-family|transition-property|counter-(?:increment|reset|set)|grid-(?:row|column)-(?:start|end)|vertical-align|column-rule-width|will-change)$/;
+    /^(?:font-family|transition-property|counter-(?:increment|reset|set)|grid-(?:row|column)-(?:start|end)|vertical-align|will-change)$/;
   /** Of those, the ones whose one keyword is a keyword all the same. */
   const LONE_KEYWORD: Record<string, string> = {
     'counter-increment': 'none',
@@ -5886,7 +5892,7 @@ export function installDom(
   /** The properties whose computed value is a value a side, or an axis,
    *  however few it is written with, which Typed OM 1 has no class for. */
   const COMPUTED_SIDES =
-    /^(?:(?:border-image|mask-border)-(?:outset|repeat|slice|width)|border-.+-radius|column-rule-(?:style|width)|row-rule-(?:style|width))$/;
+    /^(?:(?:border-image|mask-border)-(?:outset|repeat|slice|width)|border-(?:top|bottom)-(?:left|right)-radius|column-rule-(?:style|width))$/;
   /** A value's top-level comma-separated parts. */
   const commaParts = (text: string): string[] => {
     const out: string[] = [];
@@ -5908,9 +5914,6 @@ export function installDom(
    *  5.1, "list-valued property"). */
   const LIST_VALUED =
     /^(?:transition|animation)-(?!composition$)[a-z-]+$|^(?:background|mask)-(?:image|position(?:-[xy])?|size|repeat|origin|clip|attachment|blend-mode)$|^box-shadow$|^font-feature-settings$|^font-variation-settings$|^scroll-timeline-(?:name|axis)$|^view-timeline-(?:name|axis|inset)$/;
-  /** The ones whose list is written with spaces, which only `append()`
-   *  takes for a list. */
-  const SPACE_LISTED = /^(?:backdrop-)?filter$/;
   /** The property a base `CSSStyleValue` was read of, which is the only one
    *  it can be set on (CSS Typed OM 1, 3.1, [[associatedProperty]]). */
   const PROPERTY_OF = new WeakMap<object, string>();
@@ -5995,7 +5998,12 @@ export function installDom(
     ) {
       return reifyDeclared(name, text);
     }
-    return [ofProperty(name, reifyComputed(text))];
+    return [
+      ofProperty(
+        name,
+        name === 'anchor-scope' ? reifyValue(name, text) : reifyComputed(text),
+      ),
+    ];
   };
   /** An element's computed values from the host, by kebab-case name, or
    *  null where it answers none — an element in no document. */
@@ -6531,8 +6539,9 @@ export function installDom(
           `Failed to execute 'append' on 'StylePropertyMap': ${why}`,
         );
       };
-      const spaced = SPACE_LISTED.test(name);
-      if (name.startsWith('--') || !(spaced || LIST_VALUED.test(name))) {
+      // a list of filters is one with no commas in it
+      const spaced = name === 'filter' || name === 'backdrop-filter';
+      if (name.startsWith('--') || (!spaced && !LIST_VALUED.test(name))) {
         fail(`The property ${name} is not list-valued.`);
       }
       if (!values.length) return;
@@ -6548,31 +6557,29 @@ export function installDom(
         }
       }
       const current = str(this._decl.getPropertyValue(name)).trim();
-      // a shorthand of it that holds a var() leaves the longhand with
-      // nothing to read and a value all the same
-      const over = name.replace(/-[^-]+(?:-function)?$/, '');
+      // a shorthand's `var()` is its longhands' too
+      const whole = /^(?:transition|animation|background|mask)(?=-)/.exec(name);
       if (
         wide.test(current) ||
         /var\(/i.test(current) ||
-        (spaced && /^none$/i.test(current)) ||
-        (!current &&
-          SHORTHAND.test(over) &&
-          /var\(/i.test(str(this._decl.getPropertyValue(over))))
+        (whole && /var\(/i.test(str(this._decl.getPropertyValue(whole[0]))))
       ) {
         fail('There is no list to append to.');
       }
-      if (spaced) {
-        const texts = values.flatMap((v) => this._texts('append', name, [v]));
-        if (texts.some((t) => /^none$/i.test(t))) {
-          fail('none is no item of a list.');
-        }
-        this._decl.setProperty(name, [current, ...texts].join(' ').trim());
-        return;
+      const none = /^none$/i;
+      if (
+        spaced &&
+        (none.test(current) || values.some((v) => none.test(String(v).trim())))
+      ) {
+        fail('`none` is no list of filters.');
       }
-      const texts = this._texts('append', name, values);
+      const texts = spaced
+        ? values.flatMap((v) => this._texts('append', name, [v]))
+        : this._texts('append', name, values);
+      const between = spaced ? ' ' : ', ';
       this._decl.setProperty(
         name,
-        current ? `${current}, ${texts.join(', ')}` : texts.join(', '),
+        [...(current ? [current] : []), ...texts].join(between),
       );
     }
     delete(property: Any): void {
@@ -15986,7 +15993,12 @@ export function installDom(
         elementReferenceChanged(this, n);
       }
       const popoverWas = n === 'popover' ? popoverType(this) : undefined;
+      const unopened =
+        n === 'open' &&
+        this instanceof HTMLDialogElement &&
+        attrValue(this, n) !== null;
       call('delAttr', this._id, n);
+      if (unopened) dialogUnopened(this);
       // and with it the namespace it was set in, which one set in its place
       // has none of
       this._unprefixedSpaces?.delete(n);
@@ -18743,13 +18755,13 @@ export function installDom(
     past.set(key, found[0]);
     return found[0];
   };
-  /** An image's form owner (HTML 4.10.17.3): the form around it, or the
-   *  one the parser associated it with while the two share a tree. */
+  /** An image's form owner (HTML 4.10.17.3): the one the parser associated
+   *  it with while the two share a tree, or the form around it. */
   const imageFormOf = (el: Any): Any => {
-    const around = el.closest('form');
-    if (around) return around;
     const parsed = wrap(call('parsedForm', el._id));
-    return parsed && parsed.getRootNode() === el.getRootNode() ? parsed : null;
+    return parsed && parsed.getRootNode() === el.getRootNode()
+      ? parsed
+      : el.closest('form');
   };
   const formOf = (el: Any): Any => {
     // HTML 4.10.17.3: the attribute counts only while the control is
@@ -18765,13 +18777,13 @@ export function installDom(
         ? found
         : null;
     }
-    const around = el.closest('form');
-    if (around || named !== null) return around;
     // the parser's form pointer, while the two share a tree, which
     // associates no form-associated custom element (HTML 13.2.6.1)
-    if (customOf.get(el)?.def?.formAssociated) return null;
-    const parsed = wrap(call('parsedForm', el._id));
-    return parsed && parsed.getRootNode() === el.getRootNode() ? parsed : null;
+    if (named === null && !customOf.get(el)?.def?.formAssociated) {
+      const parsed = wrap(call('parsedForm', el._id));
+      if (parsed && parsed.getRootNode() === el.getRootNode()) return parsed;
+    }
+    return el.closest('form');
   };
 
   /** Where a URL is: its parts, as `location` and `a.pathname` read them. */
@@ -19733,7 +19745,12 @@ export function installDom(
     beforeToggle(el, 'open', 'closed', source);
     if (!el.hasAttribute('open')) return;
     queueToggle(el, 'open', source);
-    el.removeAttribute('open');
+    closingDialog = el;
+    try {
+      el.removeAttribute('open');
+    } finally {
+      closingDialog = null;
+    }
     const open = openDialogs.indexOf(el);
     if (open >= 0) openDialogs.splice(open, 1);
     dropDialogCloseWatcher(el);
@@ -19761,16 +19778,29 @@ export function installDom(
     // a dialog that held the focus itself, with nothing to give it back
     // to, is no longer rendered to hold it (HTML 6.6.5, the focus fixup)
     if (focusedIn(document) === el) el.blur();
-    setTimer(
-      () => {
-        const ev = new Event('close');
-        ev.isTrusted = true;
-        dispatch(el, ev);
-      },
-      0,
-      [],
-      false,
-    );
+    queueDialogClose(el);
+  };
+  const queueDialogClose = (el: Any): void => {
+    setTimer(() => dispatch(el, trusted(new Event('close'))), 0, [], false);
+  };
+  /** The dialog `close()` is taking `open` from, whose steps are its own. */
+  let closingDialog: Any = null;
+  /** An open dialog's `open` attribute was taken away by nothing that closes
+   *  it (whatwg/html#10124): it is closed all the same, a modal one out of
+   *  the top layer, with `close` told and the focus given back to nothing. */
+  const dialogUnopened = (el: Any): void => {
+    const modal = isModalDialog(el);
+    const open = openDialogs.indexOf(el);
+    if (closingDialog === el || (!modal && !el.isConnected)) return;
+    if (open >= 0) openDialogs.splice(open, 1);
+    dropDialogCloseWatcher(el);
+    if (modal) {
+      call('modal', el._id, false);
+      const i = modalDialogs.indexOf(el);
+      if (i >= 0) modalDialogs.splice(i, 1);
+    }
+    dialogState(el).previous = null;
+    queueDialogClose(el);
   };
   /** The open dialogs list as the `open` attributes have it: a dialog
    *  open by its attribute — parsed open, or set by `setAttribute` — that
@@ -21459,11 +21489,9 @@ export function installDom(
     /** What had the focus as the first popover of a stack was shown,
      *  given back as it is hidden. */
     previous: Any;
-    /** The state its pending `toggle` started from, while one is. */
-    toggleFrom: string | null;
-    /** What the last change before that `toggle` was made by: the
-     *  invoker that showed or hid it, or null. */
-    toggleSource: Any;
+    /** Its pending `toggle`: the state it started from, the last it came
+     *  to, and the invoker that made that change, or null. */
+    toggle: { from: string; to: string; source: Any } | null;
     /** Its place on its window's close watchers, while it is showing as
      *  an auto or hint popover (HTML's popover close watcher). */
     watcher: CloseWatcherRecord | null;
@@ -21477,8 +21505,7 @@ export function installDom(
         mode: null,
         trigger: null,
         previous: null,
-        toggleFrom: null,
-        toggleSource: null,
+        toggle: null,
         watcher: null,
       };
       popoverStates.set(el, state);
@@ -21492,10 +21519,14 @@ export function installDom(
   /** The auto popover the showing hints hang off, where they do (HTML's
    *  hint stack parent). */
   let hintStackParent: Any = null;
-  /** A popover being shown, and how many are being hidden: no popover is
-   *  shown meanwhile. */
-  let showingPopover = false;
-  let hidingPopovers = 0;
+  /** How many of a document's popovers are being shown or hidden: no
+   *  popover of it is shown meanwhile. */
+  const popoversBusy = new Map<Any, number>();
+  const popoverBusy = (doc: Any, by: number): void => {
+    const n = (popoversBusy.get(doc) ?? 0) + by;
+    if (n) popoversBusy.set(doc, n);
+    else popoversBusy.delete(doc);
+  };
   /** `popover`'s state: `auto` for an empty or `auto` value, `hint`, and
    *  `manual` for any other; null for none. */
   const popoverType = (el: Any): string | null => {
@@ -21707,20 +21738,22 @@ export function installDom(
    *  last (HTML's "queue a popover toggle event task"). */
   const queuePopoverToggle = (el: Any, from: string, source: Any): void => {
     const state = popoverState(el);
-    state.toggleSource = source;
-    if (state.toggleFrom !== null) return;
-    state.toggleFrom = from;
+    const to = from === 'open' ? 'closed' : 'open';
+    if (state.toggle) {
+      state.toggle.to = to;
+      state.toggle.source = source;
+      return;
+    }
+    const task = { from, to, source };
+    // one that is no popover any more starts over if it comes to be one
+    if (popoverType(el) !== null) state.toggle = task;
     setTimer(
       () => {
-        const old = state.toggleFrom ?? from;
-        const by = state.toggleSource;
-        state.toggleFrom = null;
-        state.toggleSource = null;
-        const now = popoverShowing(el) ? 'open' : 'closed';
+        if (state.toggle === task) state.toggle = null;
         const ev = new ToggleEvent('toggle', {
-          oldState: old,
-          newState: now,
-          source: by,
+          oldState: task.from,
+          newState: task.to,
+          source: task.source,
         });
         ev.isTrusted = true;
         dispatch(el, ev);
@@ -21734,7 +21767,7 @@ export function installDom(
    *  auto popover in a hint made a hint, the popover put in the top layer
    *  and on its stack, and the focus given to what in it is `autofocus`. */
   const showPopoverOf = (el: Any, raise: boolean, source: Any): void => {
-    if (showingPopover || hidingPopovers) {
+    if (popoversBusy.has(el.ownerDocument)) {
       if (raise) {
         throw new DOMException(
           'A popover cannot be shown while another is being shown or hidden.',
@@ -21745,7 +21778,7 @@ export function installDom(
     }
     if (!popoverValid(el, false, raise)) return;
     const doc = el.ownerDocument;
-    showingPopover = true;
+    popoverBusy(doc, 1);
     try {
       if (!beforeToggle(el, 'closed', 'open', source)) return;
       if (!popoverValid(el, false, raise, doc)) return;
@@ -21830,7 +21863,7 @@ export function installDom(
       state.previous = restore ? focused : null;
       queuePopoverToggle(el, 'closed', source);
     } finally {
-      showingPopover = false;
+      popoverBusy(doc, -1);
     }
   };
   /** The popovers being hidden for a change of their type: one whose
@@ -21864,7 +21897,8 @@ export function installDom(
     const nested = state.hiding;
     state.hiding = true;
     if (nested) fireEvents = false;
-    hidingPopovers += 1;
+    const doc = el.ownerDocument;
+    popoverBusy(doc, 1);
     try {
       const inAuto = prune(autoPopovers).includes(el);
       const inHint = prune(hintPopovers).includes(el);
@@ -21874,15 +21908,15 @@ export function installDom(
           hideStackUntil(null, 'hint', focusPrevious, fireEvents);
         }
         if (inAuto) hideStackUntil(el, 'auto', focusPrevious, fireEvents);
-        if (!popoverValid(el, true, raise)) return;
+        if (!popoverValid(el, true, raise, doc)) return;
       }
       if (fireEvents) {
         beforeToggle(el, 'open', 'closed', source);
-        if (!popoverValid(el, true, raise)) return;
+        if (!popoverValid(el, true, raise, doc)) return;
       }
       if (interests.size) {
         loseInterestIn(el, fireEvents);
-        if (!popoverValid(el, true, raise)) return;
+        if (!popoverValid(el, true, raise, doc)) return;
       }
       call('popoverOpen', el._id, false);
       if (state.watcher) destroyCloseWatcher(state.watcher);
@@ -21914,7 +21948,7 @@ export function installDom(
       }
     } finally {
       if (!nested) state.hiding = false;
-      hidingPopovers -= 1;
+      popoverBusy(doc, -1);
     }
   };
   /** HTML's popover removing steps, for what is above one in its stack:
@@ -22479,8 +22513,11 @@ export function installDom(
   ): void => {
     if (topPopover()) {
       const ancestor = topmostClickedPopover(target);
-      if (type === 'pointerdown') pressedPopover = ancestor;
-      else {
+      // a target its own listener took out was pressed nowhere the release
+      // can be
+      if (type === 'pointerdown') {
+        pressedPopover = target?.isConnected === false ? NO_PRESS : ancestor;
+      } else {
         const same = ancestor === pressedPopover;
         pressedPopover = null;
         if (same) hidePopoversUntil(ancestor, false, true);
@@ -27539,6 +27576,8 @@ export function installDom(
         state.base = null;
       }
       unroom(state);
+      // and nothing is left of what was drawn that a page may not read
+      state.tainted = false;
       if (state.rec) {
         state.rec.push(['X']);
         nativeDirty(this._canvas);
@@ -34167,6 +34206,19 @@ export function installDom(
         );
       }
       return textTracksOf.add(this, kind, label, language);
+    }
+    removeTextTrack(track: Any): void {
+      if (!textTracksOf.isTrack(track)) {
+        throw new TypeError(
+          "Failed to execute 'removeTextTrack' on 'HTMLMediaElement': parameter 1 is not of type 'TextTrack'.",
+        );
+      }
+      if (!textTracksOf.remove(this, track)) {
+        throw new DOMException(
+          "Failed to execute 'removeTextTrack' on 'HTMLMediaElement': The track was not added by addTextTrack() to this element.",
+          'NotFoundError',
+        );
+      }
     }
     /** Media Capture from DOM Elements, 2: a stream of what it plays. */
     captureStream(): Any {
@@ -41290,6 +41342,16 @@ export function installDom(
       return (this._fontSet ??= new FontFaceSet(FONT_SET, this));
     }
     _fontSet: Any;
+    /** Where Tab goes on from, with the focus left as it is (HTML 6.6.3). */
+    setSequentialFocusStartingPoint(node: Any): void {
+      if (!(node instanceof Node)) {
+        throw new TypeError(
+          "Failed to execute 'setSequentialFocusStartingPoint' on 'Document': parameter 1 is not of type 'Node'.",
+        );
+      }
+      const at = node instanceof Element ? node : node.parentElement;
+      if (at?.isConnected) call('focusStart', at._id);
+    }
     hasFocus(): boolean {
       return (
         call('hasFocus', this === document ? undefined : this._id) === true
@@ -42732,6 +42794,7 @@ export function installDom(
     [
       HTMLTemplateElement,
       {
+        htmlFor: named('for', TEXT),
         shadowRootMode: keyword(['open', 'closed']),
         shadowRootDelegatesFocus: FLAG,
         shadowRootClonable: FLAG,
@@ -62263,6 +62326,10 @@ export function installDom(
     return shorthandNames;
   };
 
+  /** The properties a computed style lists and composes as they are read:
+   *  asked for once, as a page first lists one. */
+  let passiveNames: string[] | null = null;
+
   /** SVG's properties, which a computed style answers as a page reads one
    *  (`svg-properties.ts`): asked for once, in either spelling. */
   let svgNames: Set<string> | null = null;
@@ -62353,6 +62420,13 @@ export function installDom(
         // that copies a style item by item, as html2canvas does, would set
         // it over them, or take them all off with a '' it reads
         if (!COMPUTED_SHORTHANDS.has(name)) names.push(name);
+      }
+      if (json) {
+        for (const name of (passiveNames ??= JSON.parse(
+          call('computedPassive'),
+        ) as string[])) {
+          if (!(name in values)) names.push(name);
+        }
       }
       // in lexicographical order, a vendor's after the standard ones, as
       // Chrome, Firefox and WebKit list them (CSSOM 9, `getComputedStyle`)
