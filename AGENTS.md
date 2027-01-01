@@ -6449,9 +6449,6 @@ so **anything new that shows or hides a popover or a dialog for an invoker
 passes the invoker on as the source** (`showPopoverOf`, `hidePopoverOf`,
 `showModalDialog`, `closeDialog`, `requestClose`), and a page outside the tree
 reads the host.
-A user's event at a `<use>` has what the `<use>` names as steps before it
-(`usedBy`), in a tree closed to the rest of the path, since a copy's listeners
-are its original's; a script's own event there has none.
 
 **A key is told to a page before the widget types it, and the widget's `input`
 says what it did** (`fieldKey`, `fieldTyping`). The realm works out what a key
