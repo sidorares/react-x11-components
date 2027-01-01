@@ -4123,9 +4123,18 @@ function rootOf(node: AnyNode): AnyNode {
   return root;
 }
 
+/** The `<style type="module">`s a parser made, which are no sheets of their
+ *  document's whatever a script makes of their `type`. */
+const MODULE_STYLES = new WeakSet<Element>();
+
+export function noteModuleStyle(el: Element): void {
+  MODULE_STYLES.add(el);
+}
+
 /** Whether a `<style>`'s `type` says CSS: none, the empty string, or
  *  `text/css` in any case, exactly (HTML 4.2.6, "update a style block"). */
 export function styleIsCss(el: Element): boolean {
+  if (MODULE_STYLES.has(el)) return false;
   const type = attr(el, 'type');
   return type === undefined || type === '' || type.toLowerCase() === 'text/css';
 }
@@ -4586,6 +4595,23 @@ class TreeHandler extends DomHandler {
    *  hold, and not a fragment's, whose root holds anything. */
   inDocument: () => boolean = () => false;
 
+  /** The `<template for>`s open, each with what it patches: what goes in
+   *  one goes in its target, where its markers are (HTML 13.2.6.1, "the
+   *  appropriate place for inserting a node"). */
+  readonly patches = new Map<ParentNode, Patch>();
+
+  /** Where what goes in a node that is open goes, where it is a `<template
+   *  for>`: before its end marker, while that is still in its target, and
+   *  else at the target's end. Null for any other node. */
+  patchAt(
+    node: ParentNode,
+  ): { parent: ParentNode; before: ChildNode | null } | null {
+    const patch = this.patches.size ? this.patches.get(node) : undefined;
+    if (!patch) return null;
+    const { parent, end } = patch;
+    return { parent, before: end?.parent === parent ? end : null };
+  }
+
   /** Whether characters go on the end of a text just before them, as HTML's
    *  parser has it, where XML's ends one at a CDATA section. */
   joinsTexts = true;
@@ -4618,7 +4644,8 @@ class TreeHandler extends DomHandler {
       record.added.push(node);
       record.addedSet.add(node);
     }
-    const place = this.place;
+    const place =
+      this.place ?? (this.patches.size ? this.patchAt(this._holder()) : null);
     if (place) {
       // a table a script put straight in the document fosters nothing there
       // that a document cannot hold: no text, and no second element (HTML
@@ -4629,8 +4656,8 @@ class TreeHandler extends DomHandler {
         return;
       }
       putNode(place.parent, node, place.before);
-      // foster parented, which no record of a chunk says
-      if (record && place.before) record.unknown = true;
+      // foster parented, or in a patch, which no record of a chunk says
+      if (record && (place.before || !this.place)) record.unknown = true;
       this.lastNode = null;
       return;
     }
@@ -4650,6 +4677,12 @@ class TreeHandler extends DomHandler {
     this.lastNode = null;
   }
 
+  /** The node open that the next one goes in. */
+  protected _holder(): ParentNode {
+    const stack = this.tagStack;
+    return stack[Math.min(stack.length, MAX_DEPTH) - 1];
+  }
+
   override ontext(data: string): void {
     // a text is written on only where it is still just before the insertion
     // point (HTML 13.2.6.1, "insert a character"): one a script took out of
@@ -4657,8 +4690,7 @@ class TreeHandler extends DomHandler {
     // left as it is, and the text goes in a new one, where `document.write`
     // after `document.body.innerText = ''` wrote into the text it took out
     let last = this.lastNode;
-    const stack = this.tagStack;
-    const parent = stack[Math.min(stack.length, MAX_DEPTH) - 1];
+    const parent = this._holder();
     if (last && (last.next || last.parent !== parent)) {
       this.lastNode = last = null;
     }
@@ -4690,6 +4722,10 @@ class TreeHandler extends DomHandler {
   }
 }
 
+/** How many markers have been made, and changed by a script, in the
+ *  process: what a parser's own count says of its index (`_markers`). */
+let markerEpoch = 0;
+
 /**
  * What a document's parser asks of the page's scripts as it meets the start
  * tag of an element they defined (HTML 13.2.6.1, "create an element for the
@@ -4709,6 +4745,9 @@ export interface ParserCustom {
   ): Element | null;
   /** The constructed element is in the tree. */
   inserted(el: Element): void;
+  /** What a `<template for>` takes out of the tree, each node by the steps
+   *  a script's removal runs, where it is still in one. */
+  take(nodes: readonly ChildNode[]): void;
   /** Something was foster parented into a `<script>`, whose children
    *  changed steps prepare it there and then (HTML 4.12.1.1). */
   fed(script: Element): void;
@@ -4792,7 +4831,7 @@ class Handler extends TreeHandler {
       // insertion is aborted, and it is open all the same (HTML 13.2.6.1,
       // "insert an element at the adjusted insertion location")
       const stack = this.tagStack;
-      const parent = this.place?.parent ?? stack[stack.length - 1];
+      const parent = this._parentNext();
       // nor is it inserted where a callback for its attributes gave it a
       // parent, whose own insertion was the last (WPT's
       // custom-element-reparenting)
@@ -4881,12 +4920,18 @@ class Handler extends TreeHandler {
     if (!name.includes('-') && attribs.is === undefined) return null;
     if (!custom.defined(name, attribs.is)) return null;
     const stack = this.tagStack;
-    const parent = this.place?.parent ?? stack[stack.length - 1];
+    const parent = this._parentNext();
     if (!parent || stack.length > MAX_DEPTH) return null;
     const namespace = namespaceIn(parent);
     if (namespace !== undefined && namespace !== HTML_NAMESPACE) return null;
     for (const open of stack) {
-      if (open instanceof Element && open.name === 'template') return null;
+      if (
+        open instanceof Element &&
+        open.name === 'template' &&
+        !this.patches.has(open)
+      ) {
+        return null;
+      }
     }
     return custom.construct(name, attribs, parent);
   }
@@ -4929,6 +4974,123 @@ class Handler extends TreeHandler {
     });
   }
 
+  /** What the next element goes in. */
+  private _parentNext(): ParentNode {
+    const open = this.place?.parent ?? this.tagStack[this.tagStack.length - 1];
+    return this.patchAt(open)?.parent ?? open;
+  }
+
+  /** Whether a `<template for>` patches as it is read: not where a
+   *  sanitizer has yet to say what of the markup stays. */
+  patching = true;
+  /** Whether a name given to a template's `is` is defined, which makes it a
+   *  customized built-in, one that patches nothing. */
+  isDefined: ((is: string) => boolean) | null = null;
+  /** The markers read, by name: a walk of the document for each template
+   *  would cost the square of it. They are all there are while no other
+   *  parser and no script has made or changed one (`markerEpoch`). */
+  private _markers = new Map<string, ProcessingInstruction[]>();
+  private _markerEpoch = markerEpoch;
+
+  /**
+   * A `<template for>` opened (HTML's "prepare content patching"): the
+   * markers it names are found in `scope`, what stands between them goes,
+   * and what the template holds goes between them as it is read, the
+   * template itself on the stack and in no tree. The language its content
+   * is read in, which is its target's, or null where it patches nothing
+   * and is a template like any: no marker, or one where MathML takes HTML.
+   */
+  openPatch(
+    attribs: Record<string, string>,
+    scope: ParentNode,
+    context: number,
+  ): number | null {
+    const name = attribs.for;
+    if (!name || !this.patching || this.tagStack.length > MAX_DEPTH) {
+      return null;
+    }
+    if (this._shadowHost(attribs)) return null;
+    const { is } = attribs;
+    if (
+      is !== undefined &&
+      (this.isDefined?.(is) ?? this.custom?.defined('template', is))
+    ) {
+      return null;
+    }
+    const markers = this._markersIn(scope, name);
+    if (!markers) return null;
+    const { start, end } = markers;
+    const parent = start.parent!;
+    let language = context;
+    // the top of a fragment is its context element's
+    const target = parent instanceof Element ? parent : parent.parent;
+    if (target instanceof Element) {
+      const local = target.name.toLowerCase();
+      if (
+        (MATHML_POINTS.has(local) || local === 'annotation-xml') &&
+        namespaceOf(target) === MATHML_NS
+      ) {
+        return null;
+      }
+    }
+    if (parent instanceof Element) {
+      const namespace = namespaceIn(parent);
+      language =
+        namespace === SVG_NS
+          ? IN_SVG
+          : namespace === MATHML_NS
+            ? IN_MATHML
+            : NOT_FOREIGN;
+    }
+    const template = new Element('template', attribs);
+    this.patches.set(template, { parent, start, end, language });
+    if (start !== end) {
+      const between: ChildNode[] = [];
+      for (let at = start.next; at && at !== end; at = at.next) {
+        between.push(at);
+      }
+      this._takeOut(between);
+    }
+    this.tagStack.push(template);
+    this.lastNode = null;
+    this._afterPre = false;
+    return language;
+  }
+
+  /** A `</template>` closes one that patches: its markers go. */
+  closePatch(template: ParentNode): void {
+    const patch = this.patches.get(template);
+    if (!patch) return;
+    const { start, end } = patch;
+    this._takeOut(end && end !== start ? [start, end] : [start]);
+  }
+
+  private _takeOut(nodes: readonly ChildNode[]): void {
+    this.lastNode = null;
+    if (!nodes.length) return;
+    if (this.recording) this.recording.unknown = true;
+    if (this.custom && this.constructs) {
+      this.custom.take(nodes);
+      return;
+    }
+    for (const node of nodes) if (node.parent) removeNode(node);
+  }
+
+  private _markersIn(scope: ParentNode, name: string): PatchMarkers | null {
+    if (this._markerEpoch !== markerEpoch) return findPatchMarkers(scope, name);
+    const found = (this._markers.get(name) ?? []).filter((marker) => {
+      // in the scope's tree, and in no template's contents
+      for (let at = marker.parent; at; at = at.parent) {
+        if (at === scope) return true;
+        if (at instanceof Element && at.name === 'template') return false;
+      }
+      return false;
+    });
+    // a script may have moved one past another
+    if (found.length > 1) return findPatchMarkers(scope, name);
+    return found.length ? markersFrom(found[0]) : null;
+  }
+
   /** An element made for what the adoption agency or a reconstruction of
    *  the formatting elements makes again, which the parser puts in place. */
   made(name: string, attribs: Record<string, string>): Element {
@@ -4945,6 +5107,23 @@ class Handler extends TreeHandler {
     this.lastNode = null;
   }
 
+  /** The element open, where a `<template shadowrootmode>` with these
+   *  attributes attaches a shadow root to it, or null. */
+  private _shadowHost(attribs: Record<string, string>): Element | null {
+    if (!this.declarative || !shadowRootMode(attribs.shadowrootmode)) {
+      return null;
+    }
+    const stack = this.tagStack;
+    const host = stack[stack.length - 1];
+    return stack.length > MAX_DEPTH ||
+      !isElement(host) ||
+      SHADOW_ROOTS.has(host) ||
+      !canHostShadow(host) ||
+      SHADOW_DISABLED.has(host)
+      ? null
+      : host;
+  }
+
   /**
    * A `<template shadowrootmode>` that the element open can host a shadow
    * root from, where it hosts none yet: the shadow root takes the
@@ -4955,20 +5134,10 @@ class Handler extends TreeHandler {
    * `<html>` — and one in a fragment.
    */
   private _shadowRoot(attribs: Record<string, string>): boolean {
-    if (!this.declarative) return false;
-    const mode = shadowRootMode(attribs.shadowrootmode);
-    if (!mode) return false;
+    const host = this._shadowHost(attribs);
+    if (!host) return false;
+    const mode = shadowRootMode(attribs.shadowrootmode)!;
     const stack = this.tagStack;
-    const host = stack[stack.length - 1];
-    if (
-      stack.length > MAX_DEPTH ||
-      !isElement(host) ||
-      SHADOW_ROOTS.has(host) ||
-      !canHostShadow(host) ||
-      SHADOW_DISABLED.has(host)
-    ) {
-      return false;
-    }
     const delegates = attribs.shadowrootdelegatesfocus !== undefined;
     // a tree for the host to be drawn as, which no record of a chunk says
     if (this.recording) this.recording.unknown = true;
@@ -5078,16 +5247,6 @@ class Handler extends TreeHandler {
       setScriptText(closing, childTextOf(closing));
     }
     this._optionParsed(closing);
-    // a `<template for>` closed patches the markers it names, where its tree
-    // holds them; one whose markers are elsewhere is left for whoever puts
-    // the parse in the document (`applyPatch`)
-    if (isPatchTemplate(closing) && closing.parent) {
-      const recording = this.recording;
-      if (applyPatch(closing as Element, DIRECT_PATCH)) {
-        this.lastNode = null;
-        if (recording) recording.unknown = true;
-      }
-    }
   }
 
   override oncomment(data: string): void {
@@ -5097,7 +5256,17 @@ class Handler extends TreeHandler {
 
   override onprocessinginstruction(name: string, data: string): void {
     this._afterPre = false;
-    super.onprocessinginstruction(name, data);
+    const node = new ProcessingInstruction(name, data);
+    this.addNode(node);
+    const target = piTarget(node);
+    if (target !== 'start' && target !== 'marker') return;
+    const key = markerName(data);
+    if (key === null) return;
+    if (this._markerEpoch === markerEpoch) this._markerEpoch += 1;
+    markerEpoch += 1;
+    const list = this._markers.get(key);
+    if (list) list.push(node);
+    else this._markers.set(key, [node]);
   }
 
   override ontext(data: string): void {
@@ -5109,7 +5278,8 @@ class Handler extends TreeHandler {
         data = data.slice(skip);
       }
     }
-    const place = this.place;
+    const place =
+      this.place ?? (this.patches.size ? this.patchAt(this._holder()) : null);
     if (place) {
       this._textAt(place, data);
       return;
@@ -5126,7 +5296,13 @@ class Handler extends TreeHandler {
   ): void {
     const { parent, before } = place;
     // nothing is put in a document as text (13.2.6.1, "insert a character")
-    if (parent instanceof DomDocument && this.inDocument()) return;
+    if (
+      parent instanceof DomDocument &&
+      !(parent instanceof ShadowRoot) &&
+      this.inDocument()
+    ) {
+      return;
+    }
     const prev = before
       ? before.prev
       : (parent.children[parent.children.length - 1] ?? null);
@@ -7255,6 +7431,7 @@ class DocumentParser extends Parser {
             attribs.face !== undefined ||
             attribs.size !== undefined))
       ) {
+        if (this._patchesForeign()) return;
         this._breakOut();
       } else {
         this._foreign(name, attribs, selfClosing, foreignContext[0]);
@@ -7492,16 +7669,77 @@ class DocumentParser extends Parser {
         this._insert(name, attribs);
         if (!this._scripting) this._mode = IN_HEAD_NOSCRIPT;
         return true;
-      case 'template':
-        this._insert(name, attribs);
+      case 'template': {
+        const language =
+          attribs.for === undefined ? null : this._openPatch(name, attribs);
+        if (language === null) this._insert(name, attribs);
         this._formatting.push(null);
         this._framesetOk = false;
-        this._mode = IN_TEMPLATE;
-        this._templateModes.push(IN_TEMPLATE);
+        this._mode = language ? IN_BODY : IN_TEMPLATE;
+        this._templateModes.push(this._mode);
         return true;
+      }
       default:
         return false;
     }
+  }
+
+  /** A `<template for>` that patches the markers it names, on the stack,
+   *  and the language what it holds is read in; null where it is a template
+   *  like any. Straight in the document's body it patches the head too. */
+  private _openPatch(
+    name: string,
+    attribs: Record<string, string>,
+  ): number | null {
+    const { stack, foreignContext, cbs } = this as unknown as ParserInternals;
+    const T = cbs.openNodes;
+    const open =
+      this._foster && FOSTERING.has(stack[0])
+        ? this._fosterPlace().parent
+        : T[T.length - 1];
+    let scope = cbs.patchAt(open)?.parent ?? open;
+    if (scope === this._body && !this._fragment && scope.parent) {
+      scope = scope.parent;
+    }
+    const language = cbs.openPatch(attribs, scope, this._context);
+    if (language === null) return null;
+    stack.unshift(name);
+    if (language !== NOT_FOREIGN) foreignContext.unshift(language);
+    return language;
+  }
+
+  /** Whether the element at `k` in the stack holds a language of its own:
+   *  by its name, or a `<template for>` that patches an SVG or a MathML
+   *  element. */
+  private _framed(k: number): boolean {
+    const { stack } = this as unknown as ParserInternals;
+    return (
+      FRAMED.has(stack[k]) ||
+      (stack[k] === 'template' && this._patchLanguage(k) !== NOT_FOREIGN)
+    );
+  }
+
+  private _patchLanguage(k: number): number {
+    const { cbs } = this as unknown as ParserInternals;
+    if (!cbs.patches.size) return NOT_FOREIGN;
+    const T = cbs.openNodes;
+    return cbs.patches.get(T[T.length - 1 - k])?.language ?? NOT_FOREIGN;
+  }
+
+  /** Whether what would end foreign content here is ignored: the nearest
+   *  HTML element around it is a `<template for>` whose target is SVG's or
+   *  MathML's, which takes nothing of HTML's (13.2.6.5). */
+  private _patchesForeign(): boolean {
+    const { stack, foreignContext, cbs } = this as unknown as ParserInternals;
+    if (!cbs.patches.size) return false;
+    let frame = 0;
+    for (let k = 0; k < stack.length; k++) {
+      if (foreignContext[frame] === NOT_FOREIGN) return false;
+      if (!this._framed(k)) continue;
+      if (stack[k] === 'template') return true;
+      frame += 1;
+    }
+    return false;
   }
 
   /** Head content after the head: in the head after all (13.2.6.4.6). */
@@ -8020,6 +8258,7 @@ class DocumentParser extends Parser {
   private _endTag(name: string): void {
     const self = this as unknown as ParserInternals;
     const { stack } = self;
+    if ((name === 'p' || name === 'br') && this._patchesForeign()) return;
     if (stack.length && !this._isHtml(0)) {
       if (name === 'p' || name === 'br') this._breakOut();
       else {
@@ -8341,17 +8580,31 @@ class DocumentParser extends Parser {
   private _endTemplate(): void {
     if (this._templateOpen() < 0) return;
     this._impliedEnds(undefined, ENDS_THOROUGHLY);
-    this._popTo('template');
+    this._popTemplate();
     this._clearFormatting();
     this._templateModes.pop();
     this._resetMode();
+  }
+
+  /** The nearest `<template>` closed, with what is open in it, by its end
+   *  tag or the end of the input: where it patches, its markers go first. */
+  private _popTemplate(): void {
+    const { foreignContext, cbs } = this as unknown as ParserInternals;
+    const at = this._templateOpen();
+    const T = cbs.openNodes;
+    const template = T[T.length - 1 - at];
+    const language = this._patchLanguage(at);
+    cbs.closePatch(template);
+    this._popTo('template');
+    cbs.patches.delete(template);
+    if (language !== NOT_FOREIGN) foreignContext.shift();
   }
 
   /** The end of the input in a `<template>`; false where nothing is left to
    *  close. */
   private _endOfTemplate(): boolean {
     if (this._templateOpen() < 0) return false;
-    this._popTo('template');
+    this._popTemplate();
     this._clearFormatting();
     this._templateModes.pop();
     this._resetMode();
@@ -8454,7 +8707,10 @@ class DocumentParser extends Parser {
       if (this._foster && FOSTERING.has(isElement(common) ? common.name : '')) {
         const place = this._fosterPlace();
         moveNode(place.parent, lastNode, place.before, cbs.inDocument());
-      } else moveNode(common, lastNode, null, cbs.inDocument());
+      } else {
+        const place = cbs.patchAt(common) ?? { parent: common, before: null };
+        moveNode(place.parent, lastNode, place.before, cbs.inDocument());
+      }
       cbs.moved();
       // and the formatting element is made again in the furthest block
       const made = cbs.made(feEntry.name, { ...feEntry.attribs });
@@ -8656,7 +8912,9 @@ class DocumentParser extends Parser {
         continue;
       }
       const el = T[T.length - 1 - k];
-      if (name === 'template') return { parent: el, before: null };
+      if (name === 'template') {
+        return cbs.patchAt(el) ?? { parent: el, before: null };
+      }
       if (el.parent) return { parent: el.parent, before: el as ChildNode };
       return { parent: T[T.length - 2 - k], before: null };
     }
@@ -8741,7 +8999,11 @@ class DocumentParser extends Parser {
     const frames = [this._context];
     for (let k = stack.length - 1; k >= 0; k--) {
       const name = stack[k];
-      if (!FRAMED.has(name)) continue;
+      if (!this._framed(k)) continue;
+      if (name === 'template') {
+        frames.push(this._patchLanguage(k));
+        continue;
+      }
       const el = T[T.length - 1 - k] as Element;
       frames.push(
         frameOf(
@@ -8917,7 +9179,7 @@ class DocumentParser extends Parser {
       return true;
     }
     let frame = 0;
-    for (let k = 0; k <= at; k++) if (FRAMED.has(stack[k])) frame++;
+    for (let k = 0; k <= at; k++) if (this._framed(k)) frame++;
     const el = stack[at];
     return (
       foreignContext[frame] === NOT_FOREIGN && el !== 'svg' && el !== 'math'
@@ -8954,7 +9216,7 @@ class DocumentParser extends Parser {
     let stopped = false;
     for (let at = 0; at < stack.length; at++) {
       const el = stack[at].toLowerCase();
-      if (FRAMED.has(stack[at])) frame++;
+      if (this._framed(at)) frame++;
       const language = foreignContext[frame];
       if (language === NOT_FOREIGN && el !== 'svg' && el !== 'math') {
         if (stopped) return -1;
@@ -9095,8 +9357,11 @@ export function parseFragment(
   declarative = false,
   context: Element | null = null,
   scripting = false,
+  patching: boolean | ((is: string) => boolean) = true,
 ): ChildNode[] {
   const { parser, handler } = createParser(declarative);
+  handler.patching = patching !== false;
+  if (typeof patching === 'function') handler.isDefined = patching;
   // where the context's document runs scripts, a `<noscript>` holds its
   // content as text (HTML 13.4, the fragment parser's scripting flag)
   if (scripting) parser.setScripting(true);
@@ -9125,6 +9390,21 @@ export function parseFragment(
   return kids;
 }
 
+/** A predefined entity or a character reference in a pseudo-attribute's
+ *  value, which is XML's, or null for any other. */
+function decodeEntities(value: string): string | null {
+  let bad = false;
+  const text = value.replace(/&([^;&]*)(;?)/g, (_, ref: string, end) => {
+    const code = /^#(?:x([\da-fA-F]+)|(\d+))$/.exec(ref);
+    const n = code ? parseInt(code[1] ?? code[2], code[1] ? 16 : 10) : NaN;
+    const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }[ref];
+    const c = n <= 0x10ffff ? String.fromCodePoint(n) : (named ?? '');
+    if (!end || !c) bad = true;
+    return c;
+  });
+  return bad ? null : text;
+}
+
 /** The target of a processing instruction a declarative partial update
  *  is marked with, at the start of its value. */
 const MARKER_PI = /^(start|end|marker)(?=[\t\n\f\r ?]|$)/;
@@ -9136,20 +9416,33 @@ function piTarget(node: AnyNode): string {
     : '';
 }
 
-/** The `name` a marker's data gives it, as an attribute in a tag would:
- *  case-sensitive, quoted or not. */
-function markerName(node: AnyNode): string | null {
-  const data = (node as ProcessingInstruction).data ?? '';
-  const match =
-    /(?:^|[\t\n\f\r ])name[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r "'>]+))/.exec(
-      data,
-    );
-  return match ? (match[1] ?? match[2] ?? match[3]) : null;
+/** One of a processing instruction's pseudo-attributes, as the
+ *  `xml-stylesheet` Recommendation has them. */
+const PSEUDO_ATTRIBUTE =
+  /(?:^|[ \t\r\n]+)([^ \t\r\n="'<>&]+)[ \t\r\n]*=[ \t\r\n]*(?:"([^"<]*)"|'([^'<]*)')/y;
+const PSEUDO_NAME = /^[:A-Z_a-z\u00c0-\uffff][-.:\w\u00b7\u00c0-\uffff]*$/;
+
+/** The `name` a marker's data gives it, null where it gives none or any of
+ *  the data is no pseudo-attribute, or one comes twice. */
+function markerName(data: string): string | null {
+  const seen = new Map<string, string>();
+  let at = 0;
+  PSEUDO_ATTRIBUTE.lastIndex = 0;
+  for (;;) {
+    const m = PSEUDO_ATTRIBUTE.exec(data);
+    if (!m) break;
+    if (seen.has(m[1]) || !PSEUDO_NAME.test(m[1])) return null;
+    seen.set(m[1], m[2] ?? m[3]);
+    at = PSEUDO_ATTRIBUTE.lastIndex;
+  }
+  if (/[^ \t\r\n]/.test(data.slice(at))) return null;
+  const name = seen.get('name');
+  return name?.includes('&') ? decodeEntities(name) : (name ?? null);
 }
 
 /** Whether an element is a `<template for>` that patches: HTML's, with a
  *  name to patch, and no customized built-in. */
-export function isPatchTemplate(node: AnyNode | undefined | null): boolean {
+function isPatchTemplate(node: AnyNode | undefined | null): boolean {
   return (
     node instanceof Element &&
     node.name === 'template' &&
@@ -9159,38 +9452,56 @@ export function isPatchTemplate(node: AnyNode | undefined | null): boolean {
   );
 }
 
-/** The markers a `<template for>` patches: the first `<?start>` or
- *  `<?marker>` named for it in its tree, in tree order, past no template's
- *  contents, and for a start, the next unmatched `<?end>` among its
- *  siblings, or none for a range to its parent's end. */
-export function findPatchMarkers(
-  template: Element,
-): { start: ChildNode; end: ChildNode | null } | null {
-  const name = template.attribs.for;
-  let root: ParentNode = template;
-  // in the tree the parse built: a fragment hangs off its context for the
-  // namespace alone, and what is beyond it is the host's to patch
-  while (root.parent && !(root instanceof DomDocument)) root = root.parent;
-  let found: ChildNode | null = null;
-  const walk = (parent: ParentNode): void => {
-    for (const child of parent.children) {
-      if (found) return;
-      if (child === template) continue;
-      const target = piTarget(child);
-      if (
-        (target === 'start' || target === 'marker') &&
-        markerName(child) === name
-      ) {
-        found = child;
-        return;
-      }
-      if (child instanceof Element && child.name !== 'template') walk(child);
+/** What a `<template for>` patches: its markers, one and the same for a
+ *  `<?marker>`, and no end for a range to its parent's. */
+interface PatchMarkers {
+  start: ChildNode;
+  end: ChildNode | null;
+}
+
+/** A patch under way (`TreeHandler.patches`): where its content goes, and
+ *  the language it is read in. */
+interface Patch extends PatchMarkers {
+  parent: ParentNode;
+  language: number;
+}
+
+/** The markers a `<template for>` named `name` patches (HTML's "find
+ *  markers"): the first `<?start>` or `<?marker>` of the name in `scope`, in
+ *  tree order, past no template's contents. */
+function findPatchMarkers(
+  scope: ParentNode,
+  name: string,
+): PatchMarkers | null {
+  for (const child of scope.children) {
+    const target = piTarget(child);
+    if (
+      (target === 'start' || target === 'marker') &&
+      markerName((child as ProcessingInstruction).data) === name
+    ) {
+      return markersFrom(child);
     }
-  };
-  walk(root);
-  const start = found as ChildNode | null;
-  if (!start) return null;
-  if (piTarget(start) === 'marker') return { start, end: null };
+    if (child instanceof Element && child.name !== 'template') {
+      const found = findPatchMarkers(child, name);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+/** A script copied a node, which may hold a marker where there are any. */
+export function markerCopied(): void {
+  if (markerEpoch) markerEpoch += 1;
+}
+
+/** A script made a processing instruction, or changed one's data. */
+export function markerTouched(): void {
+  markerEpoch += 1;
+}
+
+/** A start with the next unmatched `<?end>` among its siblings. */
+function markersFrom(start: ChildNode): PatchMarkers {
+  if (piTarget(start) === 'marker') return { start, end: start };
   let depth = 0;
   for (let at = start.next; at; at = at.next) {
     const target = piTarget(at);
@@ -9203,8 +9514,8 @@ export function findPatchMarkers(
   return { start, end: null };
 }
 
-/** How a patch changes the tree: directly, as the parser does, or through
- *  the script host, whose changes are recorded. */
+/** How a patch of what is parsed already changes the tree: directly, or
+ *  through the script host, whose changes are recorded. */
 export interface PatchOps {
   take(node: ChildNode): void;
   put(parent: ParentNode, nodes: ChildNode[], before: ChildNode | null): void;
@@ -9213,62 +9524,50 @@ export interface PatchOps {
 const DIRECT_PATCH: PatchOps = {
   take: (node) => removeNode(node),
   put: (parent, nodes, before) => {
-    for (const node of nodes) {
-      if (!before) {
-        appendChild(parent, node);
-        continue;
-      }
-      removeNode(node);
-      treesChanged();
-      const kids = parent.children;
-      const at = kids.indexOf(before);
-      kids.splice(at, 0, node);
-      node.parent = parent;
-      node.prev = before.prev;
-      node.next = before;
-      if (before.prev) before.prev.next = node;
-      before.prev = node;
-    }
+    for (const node of nodes) putNode(parent, node, before);
   },
 };
 
-/** A `<template for>` applied (declarative partial updates): what stood
- *  between its start and end markers taken out, what the template holds put
- *  where it stood, the markers taken out after it, and the template with
- *  them, as a matched one is never left in the tree. A template whose
- *  markers are nowhere stays, inert, and false is answered. What the
- *  template brought that patches in turn is applied after it. */
-export function applyPatch(template: Element, ops: PatchOps): boolean {
-  const markers = findPatchMarkers(template);
-  if (!markers) return false;
+/** A `<template for>` already parsed applied to the markers it names in
+ *  `scope`, where a stream's parser built it apart from the tree they are
+ *  in or a sanitizer had its say first. One whose markers are nowhere stays,
+ *  inert. */
+function applyPatch(template: Element, scope: ParentNode, ops: PatchOps): void {
+  const markers = findPatchMarkers(scope, template.attribs.for);
+  if (!markers) return;
   const { start, end } = markers;
   const parent = start.parent!;
-  if (piTarget(start) === 'start') {
-    const between: ChildNode[] = [];
+  const between: ChildNode[] = [];
+  if (start !== end) {
     for (let at = start.next; at && at !== end; at = at.next) between.push(at);
-    for (const node of between) ops.take(node);
   }
+  for (const node of between) ops.take(node);
   // a template's contents are its children's array, whichever holds them
   const brought = template.children.slice();
   if (template.parent) ops.take(template);
-  const before = piTarget(start) === 'marker' ? start : end;
   if (brought.length) {
-    ops.put(
-      parent,
-      brought,
-      before && before.parent === parent ? before : null,
-    );
+    ops.put(parent, brought, end?.parent === parent ? end : null);
   }
   if (start.parent) ops.take(start);
   if (end?.parent) ops.take(end);
-  applyPatchesIn(brought, ops);
-  return true;
+}
+
+/** A fragment a sanitizer has been through, with the `<template for>`s it
+ *  left applied to the markers it left. */
+export function patchFragment(nodes: readonly ChildNode[]): ChildNode[] {
+  const scope = new DomDocument([]);
+  for (const node of nodes) appendChild(scope, node);
+  applyPatchesIn(nodes, scope, DIRECT_PATCH);
+  const kids = scope.children.slice();
+  for (const kid of kids) removeNode(kid);
+  return kids;
 }
 
 /** Each `<template for>` among nodes put in, in tree order, applied where
  *  its markers are. */
 export function applyPatchesIn(
   nodes: readonly ChildNode[],
+  scope: ParentNode,
   ops: PatchOps,
 ): void {
   const templates: Element[] = [];
@@ -9282,7 +9581,7 @@ export function applyPatchesIn(
   };
   walk(nodes);
   for (const template of templates) {
-    if (template.parent) applyPatch(template, ops);
+    if (template.parent) applyPatch(template, scope, ops);
   }
 }
 
@@ -9295,8 +9594,11 @@ export function applyPatchesIn(
 export function streamingFragment(
   context: Element | null,
   declarative = true,
+  patching: boolean | ((is: string) => boolean) = true,
 ): { write(html: string): ChildNode[]; end(): ChildNode[] } {
   const { parser, handler } = createParser(declarative);
+  handler.patching = patching !== false;
+  if (typeof patching === 'function') handler.isDefined = patching;
   if (context) {
     handler.root.parent = context;
     const namespace = namespaceIn(context);
@@ -9365,7 +9667,9 @@ export function isRawText(tag: string): boolean {
  *  which takes no text and only one element (DOM's pre-insertion validity,
  *  as the parser's foster parenting asks it). */
 function fitsIn(parent: ParentNode, node: ChildNode): boolean {
-  if (!(parent instanceof DomDocument)) return true;
+  if (!(parent instanceof DomDocument) || parent instanceof ShadowRoot) {
+    return true;
+  }
   if (node instanceof Text) return false;
   if (node instanceof Element) {
     return !parent.children.some((kid) => kid instanceof Element);

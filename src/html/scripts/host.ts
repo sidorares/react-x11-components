@@ -143,6 +143,9 @@ import {
   placeholderSize,
   parseFragment,
   applyPatchesIn,
+  markerCopied,
+  markerTouched,
+  patchFragment,
   shadowRootOf,
   adoptedBy,
   isModuleLink,
@@ -277,6 +280,7 @@ import {
   sourcePositionOf,
   xmlTree,
   childTextOf,
+  noteModuleStyle,
   scriptTextOf,
   setScriptText,
   parseOf,
@@ -346,6 +350,8 @@ import {
   colorFormText,
   LIGHT_DARK,
   lightDark,
+  intoCanvas,
+  mixedIn,
   rgbaExactIn,
   rgbaIn,
   rgbaOf,
@@ -3261,12 +3267,32 @@ const LEGACY_CHANNELS = /^\s*(?:rgb|hsl)a?\(\s*(?!from\s)/i;
 function canvasColorValue(
   value: string,
   view: Partial<HandleInternals> | null,
+  scheme: 'light' | 'dark' = 'light',
 ): string {
   let v = value.trim();
   if (SYSTEM_COLOR.test(v)) v = systemColors(v, view?.systemColors?.());
-  if (LIGHT_DARK.test(v)) v = lightDark(v, 'light') ?? v;
+  if (LIGHT_DARK.test(v)) v = lightDark(v, scheme) ?? v;
   return v;
 }
+
+/** A colour a page names on a canvas, as `canvasColorValue` has it, or ''
+ *  for a `light-dark()` that is none: of other than two parts, or with a
+ *  part that is no colour, whichever of them is picked. */
+function canvasColorText(
+  value: string,
+  view: Partial<HandleInternals> | null,
+  scheme: 'light' | 'dark' = 'light',
+): string {
+  if (!LIGHT_DARK.test(value)) return canvasColorValue(value, view);
+  for (const s of ['light', 'dark'] as const) {
+    if (lightDark(value, s) === null) return '';
+    if (!rgbaOf(canvasColorValue(value, view, s))) return '';
+  }
+  return canvasColorValue(value, view, scheme);
+}
+
+/** How many steps a canvas's gradient is laid down in (`raster.ts`). */
+const GRADIENT_STEPS_MOST = 4096;
 
 /** An alpha byte as a canvas writes it: the shortest decimal that comes
  *  back to the same byte, as Chrome has it — `0.5`, `0.25`, `0.004`. */
@@ -5225,6 +5251,8 @@ export interface Entries {
   ): Promise<boolean>;
   /** The URL a module specifier names (`ScriptEngine.resolveModule`). */
   resolveModule?(specifier: string, base: string): string | null;
+  /** A CSS module the markup declares (`ScriptEngine.declareCssModule`). */
+  declareCssModule?(specifier: string, text: string, base: string): void;
   /** The CSS modules a declarative shadow root adopts (`ScriptEngine`). */
   adoptModules?(
     root: number,
@@ -8576,8 +8604,43 @@ export class DomHost {
             this._moduleLink(node, null, () => this.onLoadDelayed?.(false));
           }, 0);
         } else this._preloadLink(node, true);
-      } else this._parsedLinks(node.children);
+      } else if (node.name === 'style') this._declaresModule(node);
+      else this._parsedLinks(node.children);
     }
+  }
+
+  private readonly _stylesMet = new WeakSet<Element>();
+
+  /**
+   * A `<style type="module" specifier>` the parser made, which is no sheet
+   * of the document's: a CSS module under its specifier, with the text it
+   * was parsed with whatever a script makes of the element later. It is held
+   * to the policies of a style and of a script, and hears `error` where one
+   * refuses it.
+   */
+  private _declaresModule(el: Element): void {
+    if (this._stylesMet.has(el)) return;
+    this._stylesMet.add(el);
+    if (isForeign(el) || el.attribs.type?.toLowerCase() !== 'module') return;
+    noteModuleStyle(el);
+    const specifier = el.attribs.specifier;
+    const text = DomUtils.textContent(el);
+    const styles = this._styleAllowed(el, text, 'style');
+    this.cspScan(el);
+    const scripts = this.csp.inline('script', text, this.nonceOf(el), el, {
+      sourceFile: this.url,
+    });
+    if (styles && scripts) {
+      if (specifier) {
+        const base = this.documentBaseUrl();
+        this.entries?.declareCssModule?.(specifier, text, base);
+      }
+      return;
+    }
+    setTimeout(() => {
+      if (!this._disposed)
+        this.entries?.call('__fire', [this.idOf(el), 'error']);
+    }, 0);
   }
 
   /** The document's render-blocking element set (HTML 3.1.6), which the
@@ -11142,6 +11205,7 @@ export class DomHost {
   /** A copy of a node, its document's (DOM 4.5, "clone"). */
   private _clone(node: AnyNode, deep: boolean): ChildNode {
     const clone = node.cloneNode(deep) as ChildNode;
+    markerCopied();
     copyMadeAsHtml(node, clone);
     // what the parser made in a drawing is SVG's by where it stands, and a
     // copy of it stands nowhere: a cloned `<animate>` was an unknown HTML
@@ -12321,6 +12385,7 @@ export class DomHost {
             `?${data.slice(0, space)}`,
             data.slice(space + 1),
           );
+          markerTouched();
         } else if (a === 'comment') node = new Comment(text(b));
         else node = new Document([]);
         const doc = c ? this._node(c) : this.document;
@@ -14286,10 +14351,17 @@ export class DomHost {
         const parent = this._parent(a);
         // `setHTMLUnsafe` takes declarative shadow roots, as the document's
         // parser does (HTML 8.5.1)
-        let kids = this._parseIn(parent, text(b), c === true || c === 2);
+        let kids = this._parseIn(
+          parent,
+          text(b),
+          c === true || c === 2,
+          typeof d !== 'string',
+        );
         // sanitized before any of it is in the document, where a sanitizer
         // was named (HTML 8.6, "sanitize")
-        if (typeof d === 'string') kids = this._sanitized(kids, d);
+        if (typeof d === 'string') {
+          kids = patchFragment(this._sanitized(kids, d));
+        }
         this._judgeSet(parent, kids);
         // and with `runScripts`, its scripts unmarked, to run as they go
         // in: but one the parse left with no end tag, which stays started
@@ -14369,16 +14441,23 @@ export class DomHost {
         if (flags[0] === '1' && DomHost._scriptContext(place.context)) {
           return null;
         }
+        const sanitizer = typeof d === 'string' ? d : null;
         const kids = this._insertable(
-          parseFragment(text(b), true, place.context),
-          typeof d === 'string' ? d : null,
+          parseFragment(
+            text(b),
+            true,
+            place.context,
+            false,
+            sanitizer === null && this._patchDefined,
+          ),
+          sanitizer,
           flags[1] === '1',
+          true,
         );
         this._put(place.parent, kids, place.before);
         if (where === 'replace' && node.parent === place.parent) {
           this._take(node as ChildNode);
         }
-        this._patchWith(kids);
         if (!this._inDocument(place.parent)) this._imagesMade(kids);
         return null;
       },
@@ -14402,7 +14481,11 @@ export class DomHost {
         if (where === 'replace') this._take(node as ChildNode);
         const n = this._htmlStreamNext++;
         this._htmlStreams.set(n, {
-          parser: streamingFragment(place.context),
+          parser: streamingFragment(
+            place.context,
+            true,
+            typeof d !== 'string' && this._patchDefined,
+          ),
           parent: place.parent,
           before: place.before,
           sanitizer: typeof d === 'string' ? d : null,
@@ -15432,7 +15515,7 @@ export class DomHost {
     [
       'color',
       function (op, a, b, c, d) {
-        const rgba = rgbaOf(canvasColorValue(text(a), this._seams.handle));
+        const rgba = rgbaOf(canvasColorText(text(a), this._seams.handle));
         return rgba ? rgba.map((v) => Math.round(v * 255)).join(',') : '';
       },
     ],
@@ -15440,7 +15523,7 @@ export class DomHost {
     [
       'colorIn',
       function (op, a, b, c, d) {
-        const value = canvasColorValue(text(a), this._seams.handle);
+        const value = canvasColorText(text(a), this._seams.handle);
         // a `float16` canvas's: nothing clipped, and nothing rounded
         if (c === true) {
           const exact = rgbaExactIn(value, text(b));
@@ -15448,6 +15531,43 @@ export class DomHost {
         }
         const rgba = rgbaIn(value, text(b));
         return rgba ? rgba.map((v) => Math.round(v * 255)).join(',') : '';
+      },
+    ],
+    // a canvas's gradient mixed in a space of its own, by a hue method: its
+    // stops `[offset, colour]` as JSON, and as `d` how many steps of it are
+    // asked for, in which colour space, and whether unclipped. Answered as
+    // straight channels and alpha, or '' where a space or a colour is none
+    [
+      'gradientMix',
+      function (op, a, b, c, d) {
+        const stops = (JSON.parse(text(a)) as [number, string][]).map(
+          ([at, colour]): [number, string] => [
+            at,
+            canvasColorText(colour, this._seams.handle),
+          ],
+        );
+        const [count, into, exact] = text(d).split(',');
+        const steps = Math.min(GRADIENT_STEPS_MOST, Number(count) || 0);
+        const out: number[] = [];
+        // and two past the last, before the first stop and after the last
+        for (let i = 0; i < steps + 2; i += 1) {
+          const t = i < steps ? (i + 0.5) / steps : i === steps ? -1 : 2;
+          let k = 0;
+          while (k < stops.length && stops[k][0] <= t) k += 1;
+          const from = stops[Math.max(0, k - 1)];
+          const to = stops[Math.min(stops.length - 1, k)];
+          const span = to[0] - from[0];
+          const mixed = mixedIn(
+            from[1],
+            to[1],
+            span > 0 ? (t - from[0]) / span : 0,
+            text(b),
+            text(c),
+          );
+          if (!mixed) return '';
+          out.push(...intoCanvas(mixed.rgb, into, exact === 'true'), mixed.a);
+        }
+        return out.join(',');
       },
     ],
     // and as a canvas reads one back (HTML 4.12.5.1.6, "serialization of
@@ -15596,7 +15716,11 @@ export class DomHost {
     [
       'canvasColor',
       function (op, a, b, c, d) {
-        const value = canvasColorValue(text(a), this._seams.handle);
+        const value = canvasColorText(
+          text(a),
+          this._seams.handle,
+          b === 'dark' ? 'dark' : 'light',
+        );
         const rgba = rgbaOf(value);
         if (!rgba) return '';
         // a legacy colour is one with a `none` in it too, which a canvas
@@ -22474,7 +22598,10 @@ export class DomHost {
     name: string | null,
     oldValue: string | null,
   ): void {
-    if (type === 'characterData') this._styleBlockChanged(target.parent);
+    if (type === 'characterData') {
+      this._styleBlockChanged(target.parent);
+      if (target instanceof ProcessingInstruction) markerTouched();
+    }
     if (type === 'attributes') {
       if (
         name &&
@@ -27679,11 +27806,36 @@ export class DomHost {
         return typeof id === 'number' && id ? this.elementById(id) : null;
       },
       inserted: told,
+      take: (nodes) => {
+        this._frameParsed(doc, parser);
+        for (const node of nodes) if (node.parent) this._take(node);
+        if (this._custom) this.entries?.call('__parserInserted', [false, '']);
+      },
       fed: (script) => {
         told();
         this.scriptFed(script);
       },
     };
+  }
+
+  /**
+   * What a `<template for>` takes out as the parser reads it, each by the
+   * steps a script's removal runs, once what the parser made before it is
+   * told: one a step before took out is out. Its records wait for the rest
+   * of the stretch's, and what else the realm is to hear is answered.
+   */
+  takeParsed(
+    nodes: readonly ChildNode[],
+  ): { body: boolean; media: string } | null {
+    this._moHeld += 1;
+    try {
+      const made = this._parserPut();
+      for (const node of nodes) if (node.parent) this._take(node);
+      if (made?.body || made?.media) return made;
+      return this._custom ? { body: false, media: '' } : null;
+    } finally {
+      this._moHeld -= 1;
+    }
   }
 
   /** `document.close` of a frame's document `_frameWrite` parses: the end
@@ -30275,6 +30427,7 @@ export class DomHost {
     context: AnyNode | null,
     markup: string,
     declarative = false,
+    patching = true,
   ): ChildNode[] {
     if (
       !declarative &&
@@ -30308,6 +30461,7 @@ export class DomHost {
       // 13.4), which here is the template's children
       !context ||
         (this._ownerOf(context) === this.document && !inTemplate(context)),
+      patching,
     );
   }
 
@@ -30438,8 +30592,12 @@ export class DomHost {
     kids: ChildNode[],
     sanitizer: string | null,
     runScripts: boolean,
+    patches = false,
   ): ChildNode[] {
-    if (sanitizer !== null) kids = this._sanitized(kids, sanitizer);
+    if (sanitizer !== null) {
+      kids = this._sanitized(kids, sanitizer);
+      if (patches) kids = patchFragment(kids);
+    }
     if (!runScripts) {
       for (const el of DomUtils.findAll((e) => e.name === 'script', kids)) {
         this.inert.add(el);
@@ -30478,15 +30636,20 @@ export class DomHost {
     if (!kids.length) return;
     const made = this._insertable(kids, stream.sanitizer, stream.runScripts);
     this._put(stream.parent, made, stream.before);
-    this._patchWith(made);
+    this._patchWith(made, stream.parent);
     if (!this._inDocument(stream.parent)) this._imagesMade(made);
   }
 
-  /** Each `<template for>` an insertion method put in applied where its
-   *  markers are in the tree it went into (declarative partial updates),
-   *  through the changes the page's observers hear of. */
-  private _patchWith(kids: readonly ChildNode[]): void {
-    applyPatchesIn(kids, {
+  /** Whether a template's `is` names a customized built-in, which patches
+   *  nothing. */
+  private _patchDefined = (is: string): boolean =>
+    this.customDefined('template', is);
+
+  /** Each `<template for>` a stream put in applied where its markers are in
+   *  what it streams into, through the changes the page's observers hear
+   *  of. */
+  private _patchWith(kids: readonly ChildNode[], scope: ParentNode): void {
+    applyPatchesIn(kids, scope, {
       take: (node) => this._take(node),
       put: (parent, nodes, before) => this._put(parent, nodes, before),
     });
@@ -30564,8 +30727,15 @@ export class DomHost {
     declarative = false,
     context: Element | null = null,
     scripting = false,
+    patching = true,
   ): ChildNode[] {
-    const kids = parseFragment(html, declarative, context, scripting);
+    const kids = parseFragment(
+      html,
+      declarative,
+      context,
+      scripting,
+      patching && this._patchDefined,
+    );
     for (const el of DomUtils.findAll((e) => e.name === 'script', kids)) {
       this.inert.add(el);
     }
