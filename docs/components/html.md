@@ -12180,7 +12180,7 @@ has its header row at the left with the rows under it.
   of its formatting context, counted through the blocks in it, and is as tall
   as they are; what comes after them is invisible and takes no room, and the
   last line ends in an ellipsis where more follows, placed after the words
-  that fit beside it, or alone on the line it displaced where none do; the
+  that fit beside it, or after the letters that do where no word does; the
   ellipsis is an item of its own, rounded up to a 64th of a pixel as the
   line's text is, and words and an ellipsis that fill the line exactly stay on
   it. Tailwind's `line-clamp-2` writes it as `-webkit-line-clamp` on a
@@ -12224,12 +12224,14 @@ has its header row at the left with the rows under it.
   container's min-content and max-content widths are those of all its lines,
   with no ellipsis. An inline box all of whose text the clamp drops, or the
   ellipsis displaces, is past the clamp point, and what is positioned against
-  it is hidden. Where the last line's first word is too wide to leave the
-  ellipsis room, a line of text that wraps is displaced whole and shows the
-  ellipsis alone, as the non-tentative WPT tests, Edge and Safari have it;
-  Chrome's experimental builds remove characters instead, as
-  `block-ellipsis-043.tentative` asks, which this does only where the text
-  does not wrap. An element's empty block right after the last line, whose
+  it is hidden, and so is an image, an inline-block or a field on a line it
+  drops.
+  Where the last line's first word is too wide to leave the
+  ellipsis room, characters are taken off the word, as Chrome's experimental
+  builds and Firefox's do, and the line is the ellipsis alone only where its
+  first character does not fit; a line that breaks at a soft hyphen shows the
+  hyphen before the ellipsis.
+  `4 auto` clamps at the count or the height, whichever comes first. An element's empty block right after the last line, whose
   margins reach no further than the line's block's, puts the clamp point after
   itself, and the last line then has no ellipsis, as Chrome and Safari have
   it)
@@ -13512,6 +13514,11 @@ A `light-dark()` is picked by the canvas's own `color-scheme` as it is set.
 A canvas's own `image-orientation: none` has an image drawn on it as its file
 stores it, with no turn for its EXIF orientation, as in Chrome, and so has
 `createImageBitmap`'s `imageOrientation: 'none'`.
+An `ImageBitmap` of a whole turned image is drawn as stored there too.
+A `url()` in a canvas's `filter` draws its `<filter>`'s `flood-color` and
+`lighting-color` as the document's rules set them, and the canvas is tainted
+where a visited link's rule would set another, visited or not, or an `feImage`
+names another origin's image.
 A colour inside another, a `color-mix()`'s or a relative colour's origin, is
 computed from as it was given, and `el.style` reads a legacy one there as an
 `rgb()` of whole bytes: `hsl(180 0% 50%)` in one reads `rgb(128, 128, 128)`

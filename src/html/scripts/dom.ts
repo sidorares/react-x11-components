@@ -29765,6 +29765,9 @@ export function installDom(
      *  an `ImageData` of half floats. What a display-p3 canvas and a
      *  `float16` one draw it from. */
     wide?: WideBits | null;
+    /** The image it is a whole copy of, where its file says to turn it, and
+     *  its address then: a canvas that turns none draws that as stored. */
+    turned?: { image: Any; src: string };
   }
   const bitmapSlots = new WeakMap<object, BitmapSlot>();
   const slotGet: Any = WeakMap.prototype.get;
@@ -30080,6 +30083,17 @@ export function installDom(
   /** Each `<img>`'s pixels as last drawn, by the address they were of and
    *  whether they were asked for wide: a page that draws one image at every
    *  frame asks the host for it once. */
+  /** Whether a context's canvas draws an image as its file has it, whatever
+   *  turn its EXIF asks for: one in the document whose `image-orientation`
+   *  is `none`, as Chrome has it. */
+  const drawsAsStored = (context: Any): boolean => {
+    const canvas = context?._canvas;
+    return (
+      canvas instanceof HTMLCanvasElement &&
+      canvas.isConnected &&
+      getComputedStyle(canvas).getPropertyValue('image-orientation') === 'none'
+    );
+  };
   interface ElementPixels {
     data: Uint8ClampedArray;
     width: number;
@@ -30167,7 +30181,7 @@ export function installDom(
           'InvalidStateError',
         );
       }
-      const wide = bitmapOf(source).wide;
+      const { wide, turned } = bitmapOf(source);
       const p3 = (context?._settings?.colorSpace ?? 'srgb').startsWith(
         'display-p3',
       );
@@ -30177,6 +30191,14 @@ export function installDom(
         height: bitmapOf(source).height,
         ...((p3 || float) && wide ? { space: wide.space } : {}),
       };
+      // a bitmap is the image it was made of, as its canvas turns it
+      if (
+        turned &&
+        drawsAsStored(context) &&
+        str(call('image', turned.image._id, 'src') ?? '') === turned.src
+      ) {
+        from = imageElementPixels(turned.image, p3 || float, 'stored') ?? from;
+      }
     } else if (
       source instanceof HTMLCanvasElement ||
       source instanceof OffscreenCanvas
@@ -30203,14 +30225,7 @@ export function installDom(
       // a canvas's own `image-orientation: none` draws an image as its file
       // has it, as Chrome does (csswg-drafts#4666). Its style is asked only
       // for an image that is turned
-      const canvas = context?._canvas;
-      if (
-        pixels?.turned &&
-        canvas instanceof HTMLCanvasElement &&
-        canvas.isConnected &&
-        getComputedStyle(canvas).getPropertyValue('image-orientation') ===
-          'none'
-      ) {
+      if (pixels?.turned && drawsAsStored(context)) {
         pixels = imageElementPixels(source, wide, 'stored') ?? pixels;
       }
       if (pixels) {
@@ -31190,7 +31205,11 @@ export function installDom(
       }
       const unusable = (why: string) =>
         new DOMException(`${where}: ${why}`, 'InvalidStateError');
-      const made = (from: Pixels, wide?: WideBits | null): Promise<Any> => {
+      const made = (
+        from: Pixels,
+        wide?: WideBits | null,
+        turned?: BitmapSlot['turned'],
+      ): Promise<Any> => {
         const cut = croppedPixels(from, crop, options);
         const cutWide = wide
           ? {
@@ -31204,6 +31223,7 @@ export function installDom(
             () => {
               const bitmap = bitmapFrom({ from: cut, wide: cutWide });
               bitmapOf(bitmap).tainted = !originClean(image);
+              if (turned) bitmapOf(bitmap).turned = turned;
               resolve(bitmap);
             },
             0,
@@ -31350,6 +31370,15 @@ export function installDom(
           : imageElementPixels(image, false, kind);
         if (frame) {
           const wide = video ? null : imageElementPixels(image, true, kind);
+          const whole =
+            !video &&
+            kind === true &&
+            (frame as ElementPixels).turned &&
+            !crop &&
+            across === undefined &&
+            options.imageOrientation !== 'flipY'
+              ? { image, src: str(call('image', image._id, 'src') ?? '') }
+              : undefined;
           return made(
             {
               data: new Uint8ClampedArray(frame.data),
@@ -31359,6 +31388,7 @@ export function installDom(
             wide?.space
               ? { data: new Uint8ClampedArray(wide.data), space: 'display-p3' }
               : null,
+            whole,
           );
         }
         return made({

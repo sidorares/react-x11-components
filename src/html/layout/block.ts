@@ -253,6 +253,7 @@ import { floatShapeOf, shapeImagesOf } from './float-shape.js';
 import type { ShapeImageSource } from './float-shape.js';
 import { drawingViewport, foreignRect } from '../svg.js';
 import {
+  ellipsizes,
   CUT_LINES,
   caretX,
   blockIndent,
@@ -574,6 +575,9 @@ interface Clamp {
      *  line after it is counted. */
     after?: Box;
     afterLines?: number;
+    /** Whether the content is a multicol container's strip
+     *  (`layoutDiscarded`), where a margin makes no column. */
+    strip?: boolean;
   } | null;
   /** A clamp point after a box rather than a line (`fit.after`): every
    *  box in the flow after it is past the clamp point. */
@@ -4650,7 +4654,8 @@ function countLines(
         trims && fonts ? roomPast(fonts, line, box.style, startsUnder(box)) : 0;
       const bottom = contentTop + line.y + line.height + past - trim;
       fit.seen += 1;
-      if (bottomIfCut(box, clamp.box, bottom) > fit.floor) fit.over = true;
+      if (bottomIfCut(box, clamp.box, bottom, !fit.strip) > fit.floor)
+        fit.over = true;
       else fit.lines = fit.seen;
     }
     return;
@@ -4668,10 +4673,25 @@ function countLines(
   const last = result.cut ? result.lines[result.lines.length - 1] : null;
   const foot = last ? contentTop + last.y + last.height : contentTop;
   const kept = result.cut ? (last?.textEnd ?? 0) : Infinity;
+  //
+  // as is an image or an inline-block on none of the lines left, which is
+  // nowhere, and was drawn at the corner of the page (`line-clamp-043`)
+  const onLines = new Set<Box>();
+  for (const line of result.lines) {
+    for (const { box: atomic } of line.atomics) onLines.add(atomic);
+  }
   const stack = [...box.children];
   while (stack.length) {
     const at = stack.pop()!;
-    if (at.isFloat && !at.outOfFlow) {
+    if (at.outOfFlow || at.kind === 'text' || at.kind === 'break') continue;
+    if (!at.isFloat && at.kind !== 'inline') {
+      // one on a line is the line's to hide (`ellipsizeLines`), and the next
+      // layout of the lines shows it again
+      if (result.cut && !onLines.has(at)) {
+        hideClamped(at);
+        ellipsizes.any = true;
+      }
+    } else if (at.isFloat) {
       if (!result.cut) continue;
       if (at.y - Math.max(0, at.marginTop) >= foot - 0.01) hideClamped(at);
       else unclampBox(at);
@@ -4838,7 +4858,14 @@ function hideClamped(box: Box): void {
  * however high the line, and one that overflows a box of no height, or of
  * a `max-height`, or of size containment, is not.
  */
-function bottomIfCut(box: Box, container: Box, bottom: number): number {
+function bottomIfCut(
+  box: Box,
+  container: Box,
+  bottom: number,
+  /** Whether the margins after the line count: none makes a column of a
+   *  multicol container's own (WPT's `discard-multicol-008`). */
+  margins = true,
+): number {
   let margin = 0;
   for (let at: Box | null = box; at && at !== container; at = at.parent) {
     const top = at.y + at.borderTop + at.padTop;
@@ -4864,7 +4891,7 @@ function bottomIfCut(box: Box, container: Box, bottom: number): number {
     if (edge || used !== natural) margin = 0;
     margin = Math.max(margin, at.marginBottom);
   }
-  return bottom + margin;
+  return margins ? bottom + margin : bottom;
 }
 
 function closingBelow(box: Box, container: Box): number {
@@ -5830,8 +5857,10 @@ function layoutClamped(
   outerFloats?: FloatContext,
 ): void {
   const frame = framed.any ? FRAMES.get(box) : undefined;
+  // a count with `auto` beside it clamps at whichever comes first (CSS
+  // Overflow 4, 5.3; WPT's `line-clamp-041`)
   const floor =
-    lines !== Infinity
+    lines !== Infinity && !box.style.maxLinesAuto
       ? Infinity
       : frame
         ? framedFloor(box)
@@ -5852,9 +5881,13 @@ function layoutClamped(
   ctx.clamp = { box, left: Infinity, done: false, fit };
   const positioned = ctx.positioned.length;
   layoutBox(box, ctx, borderBoxWidth, x, y, outerFloats);
-  if (!fit.over) return;
+  if (!fit.over && fit.seen <= lines) return;
   ctx.positioned.length = positioned;
-  ctx.clamp = clampFromFit(box, fit);
+  const fitted = fit.over ? clampFromFit(box, fit) : null;
+  ctx.clamp =
+    fitted && (fitted.after ? fit.afterLines! : fitted.left) < lines
+      ? fitted
+      : { box, left: lines, done: false, fit: null };
   layoutBox(box, ctx, borderBoxWidth, x, y, outerFloats);
 }
 
@@ -5886,6 +5919,7 @@ function layoutDiscarded(
   const top = y + box.borderTop + box.padTop;
   const fit: NonNullable<Clamp['fit']> = {
     floor: top + (end - top) * columns.count,
+    strip: true,
     lines: 0,
     seen: 0,
     over: false,
