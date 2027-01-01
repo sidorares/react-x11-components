@@ -10867,32 +10867,32 @@ function trimEnds(
   let trimmed: number[] = [];
   let result = layoutLines(block, { ...options, endTrimmedAt: trimmed });
   let last = trimmed;
-  const half = block.style.textSize / 2;
   for (let i = 0; i + 1 < result.lines.length; i += 1) {
     const line = result.lines[i];
     const next = result.lines[i + 1];
     const room = options.width - line.width + FIT_SLACK;
-    if (room < half || next.y !== line.y + line.height) continue;
+    if (room <= FIT_SLACK || next.y !== line.y + line.height) continue;
     if (charAt(line.textEnd - 1) === '\n') continue;
     // the first closing punctuation of the line after, the last of several,
     // no further along than there is room for
     let at = next.textStart;
-    const most = Math.min(next.textEnd, at + Math.ceil(room / half) + 1);
+    const most = Math.min(
+      next.textEnd,
+      at + Math.ceil((room * 4) / block.style.textSize) + 1,
+    );
     while (at < most && !CLOSES_LINE.test(charAt(at))) at += 1;
     if (at >= most) continue;
     while (at + 1 < most && CLOSES_LINE.test(charAt(at + 1))) at += 1;
     const word = Math.abs(caretX(next, at) - caretX(next, next.textStart));
-    if (word + half > room) continue;
-    // nor in a face with no such alternate, which takes no less for it
+    if (word > room) continue;
+    // as wide as its face sets it there, which is no less in one with no
+    // such alternate
     const face = runAt(at);
+    if (!face) continue;
     const char = charAt(at);
-    if (
-      !face ||
-      haltedAdvanceOf(options.fonts!, face, char) >
-        advanceOf(options.fonts!, face, char) - 1
-    ) {
-      continue;
-    }
+    const half = haltedAdvanceOf(options.fonts!, face, char);
+    if (word + half > room) continue;
+    if (half > advanceOf(options.fonts!, face, char) - 1) continue;
     const tried = [...trimmed, at];
     last = tried;
     const again = layoutLines(block, { ...options, endTrimmedAt: tried });
