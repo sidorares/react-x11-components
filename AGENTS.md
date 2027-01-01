@@ -14405,6 +14405,14 @@ that is yet to be read, or that gave up what it noted and changed again. An
 `<svg>` in a `<foreignObject>`'s HTML is in no `facts().drawings`, and is not
 reached this way.
 
+**A `cross-fade()` is a url no url can be too, and the store answers it**
+(`css/cross-fade.ts`, `faded.ts`): its key holds its images, and
+`ResourceStore`'s `request`, `state`, `image` and `imageSize` take it for what
+they come to, so whatever draws or sizes an image by its url has it with no
+word of its own. **Anything new the store is asked by a url asks `fadeOf`
+first**, and anything that rewrites an image's url, as `byCors` does, rewrites
+those inside it.
+
 **A `paint()` image is a drawing of no size whose picture the page's painter
 makes once the paint is over** (`painted.ts`, `scripts/paint-scope.ts`,
 `scripts/paint-images.ts`, CSS Painting API 1). The cascade keeps one as a url
