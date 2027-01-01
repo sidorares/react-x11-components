@@ -23,6 +23,8 @@ import { rgbaOf } from './color.js';
 import { parseColor, parseLength } from './values.js';
 import type { UnitContext } from './values.js';
 import { splitValue } from './values.js';
+import { parseModifiedUrl } from './parse.js';
+import { corsOfKey, requestKeyed } from '../url.js';
 import { bandFor, runFilter } from './svg-filter.js';
 import type { CompiledFilter, StraightPixels } from './svg-filter.js';
 
@@ -51,8 +53,10 @@ export type FilterFunction =
       /** A colour as `parseColor` leaves it, `currentColor` included. */
       color: string;
     }
-  /** A reference to an SVG `<filter>`, and the device pixels a CSS pixel
-   *  is where it was computed, which its user units are drawn at. */
+  /** A reference to an SVG `<filter>`, with the request URL modifiers of
+   *  one in another document after it (`requestKeyed`), and the device pixels
+   *  a CSS pixel is where it was computed, which its user units are drawn
+   *  at. */
   | { fn: 'url'; url: string; scale: number };
 
 /** What an amount is with none written: what leaves the image as it is,
@@ -94,10 +98,40 @@ export function parseFilter(
   return out;
 }
 
+/** The document a `filter`'s `url()` names a `<filter>` of by a URL of its
+ *  own, as a store keeps it, and the id of the `<filter>`; null for one of
+ *  the document it is in, or of a `data:` URL. */
+export function filterDocument(
+  url: string,
+): { url: string; id: string } | null {
+  if (/^(?:#|data:)/i.test(url)) return null;
+  const { url: at, ...request } = corsOfKey(url);
+  const hash = at.indexOf('#');
+  return {
+    url: requestKeyed(hash < 0 ? at : at.slice(0, hash), request),
+    id: hash < 0 ? '' : at.slice(hash + 1),
+  };
+}
+
 function filterFunction(
   part: string,
   ctx: UnitContext,
 ): FilterFunction | undefined {
+  const modified = parseModifiedUrl(part);
+  if (modified === undefined) return undefined;
+  if (modified) {
+    const at = modified.url ?? '';
+    const { crossOrigin, integrity, referrerPolicy } = modified.modifiers;
+    // one in the document, or written out in its URL, makes no request
+    const url = /^(?:#|data:|$)/i.test(at)
+      ? at
+      : requestKeyed(at, {
+          mode: crossOrigin ?? null,
+          integrity,
+          referrerPolicy,
+        });
+    return { fn: 'url', url, scale: ctx.scale };
+  }
   const url = /^url\(\s*(['"]?)(.*?)\1\s*\)$/is.exec(part);
   if (url) return { fn: 'url', url: url[2], scale: ctx.scale };
   const m = /^([a-z-]+)\((.*)\)$/is.exec(part);

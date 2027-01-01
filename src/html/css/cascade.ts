@@ -47,6 +47,7 @@ import {
   isDisabled,
   isFirstLegend,
   isFormAssociated,
+  isMultiple,
   optionChecked,
 } from '../form.js';
 import {
@@ -174,6 +175,7 @@ import type {
 } from './parse.js';
 import { lengthZero, matchesSyntax } from './syntax.js';
 import { computeRegistered } from './registered-compute.js';
+import type { RegisteredContext } from './registered-compute.js';
 import { mixAnchored, readsAnchor } from './anchor.js';
 import type { AnchorInset, AnchorSize, InsetSide } from './anchor.js';
 import { computedText, shapeOutsideText } from '../computed.js';
@@ -193,6 +195,7 @@ import {
   addField,
   settleSums,
   interpolateField,
+  addedSize,
   keywordSizes,
   visibleSpan,
 } from './interpolate.js';
@@ -431,12 +434,17 @@ function authorBaseSelect(candidates: readonly Candidate[]): boolean {
 function baseSelectDeclarations(el: Element): Declaration[] {
   const size = parseInt(attr(el, 'size') ?? '', 10);
   const rows = size > 0 ? size : 4;
-  let kept = BASE_SELECT_KEPT.get(rows);
+  // a disabled one's text is half there, as its options' is from it
+  const key = isDisabled(el) ? -rows : rows;
+  let kept = BASE_SELECT_KEPT.get(key);
   if (!kept) {
     kept = parseDeclarations(
       'font: inherit; text-shadow: inherit; text-transform: initial;' +
         'letter-spacing: inherit; word-spacing: inherit; text-align: initial;' +
-        'text-indent: initial; white-space: inherit; color: inherit;' +
+        'text-indent: initial; white-space: inherit;' +
+        (key < 0
+          ? 'color: color-mix(currentColor 50%, transparent);'
+          : 'color: inherit;') +
         'background-color: transparent; user-select: none;' +
         'border: 1px solid currentColor; border-radius: 0;' +
         'box-sizing: content-box; vertical-align: baseline;' +
@@ -445,7 +453,7 @@ function baseSelectDeclarations(el: Element): Declaration[] {
         'min-block-size: calc-size(auto, max(size, 24px, 1lh));' +
         `block-size: calc(max(24px, 1lh) * ${rows});`,
     );
-    BASE_SELECT_KEPT.set(rows, kept);
+    BASE_SELECT_KEPT.set(key, kept);
   }
   return kept;
 }
@@ -1310,6 +1318,8 @@ type PseudoElement =
   // selector in its parentheses, which a node is matched against
   | 'cue-node'
   | 'scroll-marker'
+  // a `::column::scroll-marker`, by the multicol container
+  | 'column-marker'
   | 'scroll-marker-group'
   | ScrollButton
   | 'details-content'
@@ -1982,6 +1992,18 @@ function splitPseudoElement(rule: StyleRule): {
           ':hover:not(:has(> summary:first-of-type:hover))',
       },
     };
+  }
+  // a column's scroll marker is filed as its container's, apart from the
+  // container's own (CSS Overflow 5, 5.1)
+  const column = /::column(?=::scroll-marker(?![\w-]))/i.exec(rule.selector);
+  if (column) {
+    const selector =
+      rule.selector.slice(0, column.index) +
+      rule.selector.slice(column.index + '::column'.length);
+    const of = splitPseudoElement({ ...rule, selector });
+    return of?.which === 'scroll-marker'
+      ? { ...of, which: 'column-marker' }
+      : null;
   }
   const m = PSEUDO_ELEMENT.exec(rule.selector);
   if (!m) return null;
@@ -6356,6 +6378,7 @@ export class Cascade {
     cue: new RuleIndex(true),
     'cue-node': new RuleIndex(true),
     'scroll-marker': new RuleIndex(true),
+    'column-marker': new RuleIndex(true),
     'scroll-marker-group': new RuleIndex(true),
     'scroll-button-block-start': new RuleIndex(true),
     'scroll-button-inline-start': new RuleIndex(true),
@@ -7926,6 +7949,7 @@ export class Cascade {
     return (
       SCROLL_BUTTONS.some((which) => this._pseudo[which].partsPointed) ||
       this._pseudo['scroll-marker'].partsPointed ||
+      this._pseudo['column-marker'].partsPointed ||
       this._pseudo['scroll-marker-group'].partsPointed
     );
   }
@@ -11459,6 +11483,9 @@ export class Cascade {
     if (isMathMLElement(el)) return false;
     // nor what classes an animation has it in, where its `class` says others
     if (classAnimated(el)) return false;
+    // nor whether a select is a customizable one, which is noted as its
+    // candidates are gathered (`_baseSelect`): one alike another was none
+    if (el.name === 'select') return false;
     if (index.ownStyleTags.size && index.ownStyleTags.has(bucketTag(el))) {
       return false;
     }
@@ -11862,6 +11889,12 @@ export class Cascade {
     return this._pseudo.column.size > 0;
   }
 
+  /** Whether any rule styles a `::column::scroll-marker`: what a layout asks
+   *  before it counts any columns (`HtmlViewNode._columnsMoved`). */
+  get markedColumns(): boolean {
+    return this._pseudo['column-marker'].size > 0;
+  }
+
   /**
    * A multicol container's `::column` style (CSS Overflow 5, 5.1): what its
    * columns take, of which only the scroll snapping properties do anything
@@ -11871,6 +11904,8 @@ export class Cascade {
   columnStyleFor(
     el: Element,
     elementStyle: ComputedStyle,
+    /** Whether it is made where no rule styles one too. */
+    made = false,
   ): ComputedStyle | null {
     const index = this._pseudo.column;
     const candidates: Candidate[] = [];
@@ -11880,7 +11915,7 @@ export class Cascade {
     if (this._scoped && this._scopedPseudos.has('column')) {
       this._scopedInto(el, 'column', candidates);
     }
-    if (!candidates.length) return null;
+    if (!candidates.length && !made) return null;
     candidates.sort(byCascade);
     return this._computeStyle(el, elementStyle, false, candidates, false, null);
   }
@@ -11895,19 +11930,21 @@ export class Cascade {
    */
   scrollMarkerStyleFor(
     el: Element,
-    which: 'scroll-marker' | 'scroll-marker-group',
+    which: 'scroll-marker' | 'scroll-marker-group' | 'column-marker',
     elementStyle: ComputedStyle,
     /** Whether a page asks (`getComputedStyle`), which is answered of a
      *  marker no `content` makes a box of too. */
     read = false,
   ): ComputedStyle | null {
     const make = () => this._scrollMarkerStyle(el, which, elementStyle, read);
-    return which === 'scroll-marker' ? make() : this._styledBeside(el, make);
+    return which === 'scroll-marker-group'
+      ? this._styledBeside(el, make)
+      : make();
   }
 
   private _scrollMarkerStyle(
     el: Element,
-    which: 'scroll-marker' | 'scroll-marker-group',
+    which: 'scroll-marker' | 'scroll-marker-group' | 'column-marker',
     elementStyle: ComputedStyle,
     read: boolean,
   ): ComputedStyle | null {
@@ -11922,7 +11959,7 @@ export class Cascade {
     // the group is made whether or not a rule styles it, of the initial
     // style, blockified (WPT's scroll-marker-group-015); a marker only where
     // a rule gives it a `content`
-    if (which === 'scroll-marker' && !read) {
+    if (which !== 'scroll-marker-group' && !read) {
       if (!candidates.length || !candidates.some(setsContent)) return null;
     }
     candidates.sort(byCascade);
@@ -11934,7 +11971,7 @@ export class Cascade {
       false,
       null,
     );
-    if (which === 'scroll-marker') {
+    if (which !== 'scroll-marker-group') {
       if (read) return style;
       if (style.content === 'normal' || style.content === 'none') return null;
       // text a stylesheet made up, as a `::before`'s (`_pseudoStyle`)
@@ -13534,8 +13571,11 @@ export class Cascade {
     if (
       style.animations === NO_ANIMATIONS ||
       !this._anyKeyframes ||
-      // one not displayed runs none (CSS Animations 1, 3)
-      (timeline && style.display === 'none')
+      // one not displayed runs none (CSS Animations 1, 3), but what shows
+      // it itself
+      (timeline &&
+        style.display === 'none' &&
+        !animatesDisplay(style.animations, keyframesOf))
     ) {
       if (timeline && !timeline.empty) timeline.drop(el, target!);
     } else if (timeline) {
@@ -14056,29 +14096,9 @@ export class Cascade {
           string,
           unknown
         >;
-        // a size between a length and a keyword, as a `calc-size()` of the
-        // keyword, where `interpolate-size` lets it run (`keywordSizes`) —
-        // between frames that replace: nothing adds a length to a keyword,
-        // so a frame that adds onto one goes over at the half-way point
-        const replacing = (frame: Keyframe | null | undefined): boolean =>
-          (frame?.composite ?? sample.composite ?? 'replace') === 'replace';
-        if (
-          /^(?:min-|max-)?(?:width|height|inline-size|block-size)$/.test(
-            prop,
-          ) &&
-          base.interpolateSize === 'allow-keywords' &&
-          replacing(from?.frame) &&
-          replacing(to?.frame)
-        ) {
-          const pair = keywordSizes(
-            a as unknown as ComputedStyle,
-            b as unknown as ComputedStyle,
-          );
-          if (pair) {
-            a = { ...a, ...pair.was };
-            b = { ...b, ...pair.now };
-          }
-        }
+        const sizes =
+          /^(?:min-|max-)?(?:width|height|inline-size|block-size)$/.test(prop);
+        const keywords = base.interpolateSize === 'allow-keywords';
         const computed: Record<string, unknown> = {};
         let flips = false;
         // an inset or a size with an `anchor()` or an `anchor-size()` at
@@ -14112,6 +14132,18 @@ export class Cascade {
             const outRecord: Record<string, unknown> = { ...record };
             const adds =
               mode !== 'replace' && addsOnto(fields, underOf, record);
+            // a size with a keyword or a `calc-size()` in it adds whole
+            if (adds && frame && sizes) {
+              const beneath: Record<string, unknown> = {};
+              for (const key of fields) beneath[key] = underOf(key);
+              const added = addedSize(
+                fields[0],
+                beneath as unknown as ComputedStyle,
+                record as unknown as ComputedStyle,
+                keywords,
+              );
+              if (added !== undefined) return Object.assign(outRecord, added);
+            }
             for (const key of fields) {
               if (!frame) outRecord[key] = underOf(key);
               else if (adds) {
@@ -14129,6 +14161,20 @@ export class Cascade {
           };
           a = ends(a, from?.frame, fromMode);
           b = ends(b, to?.frame, toMode);
+        }
+        // a size between a length and a keyword, as a `calc-size()` of the
+        // keyword, where `interpolate-size` lets it run, or one of them is a
+        // `calc-size()` (`keywordSizes`)
+        if (sizes) {
+          const pair = keywordSizes(
+            a as unknown as ComputedStyle,
+            b as unknown as ComputedStyle,
+            keywords,
+          );
+          if (pair) {
+            a = { ...a, ...pair.was };
+            b = { ...b, ...pair.now };
+          }
         }
         for (const key of fields) {
           if (anchored?.mixed.has(key)) {
@@ -14213,6 +14259,16 @@ export class Cascade {
       vh: this.unitHeight * zoom,
       scale: this.scale * zoom,
       zoom,
+    };
+  }
+
+  /** What a typed linked parameter (`link-params.ts`) is computed against:
+   *  the units of the element that shows the image, and its colours. */
+  linkUnits(style: ComputedStyle): RegisteredContext {
+    return {
+      ...this._anchorUnits(style),
+      colorScheme: style.colorScheme,
+      systemColors: this._colorsFor(style),
     };
   }
 
@@ -14805,7 +14861,8 @@ export class Cascade {
       !style.styledControl &&
       style.appearance !== 'none' &&
       tagOf(el) === 'select' &&
-      isDropDown(el)
+      isDropDown(el) &&
+      !isMultiple(el)
     ) {
       style.lineHeight = 'normal';
       style.lineHeightIsLength = false;
@@ -15921,10 +15978,12 @@ export class Cascade {
           let raw = d.vars ? substituted(d) : d.value;
           // a bare number one comes to in an attribute is a length in quirks
           // mode, which reads it as a declaration's (WPT's
-          // css-var-on-length-attributes-quirk)
+          // css-var-on-length-attributes-quirk), and one an `env()` comes to
+          // is one in any, as a linked parameter's is (WPT's link-parameters-
+          // geometry)
           if (
             raw !== null &&
-            this.quirks &&
+            (this.quirks || /\benv\(/i.test(d.value)) &&
             c.origin === Origin.Presentation &&
             SIZING_ATTRIBUTES.has(d.prop)
           ) {
@@ -16636,7 +16695,12 @@ export class Cascade {
     tree: { depth: number; root: ShadowRoot | null },
   ): void {
     const dropDown = isDropDown(el);
-    if (tagOf(el) !== 'select' || !authorBaseSelect(out)) {
+    if (
+      tagOf(el) !== 'select' ||
+      // no widget here takes many from a menu, so the document draws one
+      // that does, whatever its `appearance`
+      !(authorBaseSelect(out) || (dropDown && isMultiple(el)))
+    ) {
       BASE_SELECTS.delete(el);
       BASE_PICKERS.delete(el);
       return;
@@ -17172,6 +17236,7 @@ const TREE_SCOPED = new Set([
   'animation-timeline',
   'view-transition-name',
   'view-transition-class',
+  'view-transition-group',
   'anchor-name',
   'position-anchor',
   'anchor-scope',
@@ -17249,6 +17314,9 @@ function noteTree(
       if (style.viewTransitionName !== 'none') {
         style.viewTransitionNameTree = tree;
       }
+      return;
+    case 'view-transition-group':
+      style.viewTransitionGroupTree = tree;
       return;
     case 'view-transition-class':
       style.viewTransitionClassTree = tree;
@@ -19764,6 +19832,21 @@ function firstBody(html: Element): Element | null {
     }
   }
   return null;
+}
+
+/** Whether one of the animations sets `display`, and so may show an element
+ *  that is otherwise `display: none`. */
+function animatesDisplay(
+  animations: ComputedStyle['animations'],
+  keyframesOf: (name: string) => KeyframesRule | null,
+): boolean {
+  return animations.names.some(
+    (name) =>
+      name !== null &&
+      keyframesOf(name)?.frames.some((frame) =>
+        frame.declarations.some((d) => d.prop === 'display'),
+      ),
+  );
 }
 
 /** What the animations that fill forwards make of an element at rest, as

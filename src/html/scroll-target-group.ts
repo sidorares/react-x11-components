@@ -30,6 +30,7 @@ import type { Element } from 'domhandler';
 import { flatParentOf } from './dom.js';
 import type { Box } from './layout/boxes.js';
 import { isScroller, scrollStateOf } from './layout/scroll.js';
+import { columnOf } from './scroll-marker-state.js';
 
 export {
   scrollMarkerState,
@@ -59,6 +60,9 @@ export interface MarkerGeometry {
   /** A scroller's current scroll target (CSS Overflow 5, 3.1.6): the
    *  element the scroll that left it where it is brought into view. */
   aimOf(scroller: Box | null): Element | null;
+  /** Which of a multicol container's columns an element in it starts in, of
+   *  those given by their stand-ins, or null for none. */
+  columnHolding(el: Element, columns: readonly Element[]): Element | null;
   /** The viewport, in the document's device pixels, and how far the
    *  document reaches: the scroller of targets in no scroll container. */
   viewport: { x: number; y: number; width: number; height: number } | null;
@@ -238,11 +242,23 @@ function selectOnAxis<T>(
 function aimedAt<T extends { targets: { target: Element }[] }>(
   items: readonly T[],
   aim: Element | null,
+  geometry: MarkerGeometry,
 ): T | null {
+  const holding = (target: Element): T | null =>
+    items.find((item) => item.targets.some((t) => t.target === target)) ?? null;
   for (let at: Element | null = aim; at; at = flatParentOf(at)) {
-    for (const item of items) {
-      if (item.targets.some((t) => t.target === at)) return item;
-    }
+    const found = holding(at);
+    if (found) return found;
+    // or the column of a container around it that it is in
+    const columns = items.flatMap((item) =>
+      item.targets
+        .map((t) => t.target)
+        .filter((target) => columnOf(target)?.container === at),
+    );
+    const column = columns.length
+      ? geometry.columnHolding(aim!, columns)
+      : null;
+    if (column) return holding(column);
   }
   return null;
 }
@@ -296,7 +312,7 @@ export function activeScrollMarker(
       }
     }
     let chosen = items;
-    const aimed = aimedAt(items, geometry.aimOf(scroller));
+    const aimed = aimedAt(items, geometry.aimOf(scroller), geometry);
     if (aimed) chosen = [aimed];
     for (const axis of ['y', 'x'] as const) {
       if (chosen.length < 2) break;

@@ -435,7 +435,11 @@ document's preferred style sheet set (CSSOM 6.2), and one titled otherwise
 styles nothing, as in every browser, though a `<link>` of it is asked for
 and told its `load`.
 A sheet with no title is in every set, and a titled `rel="alternate
-stylesheet"` in none until a script enables it.
+stylesheet"` in none until a script enables it, or a
+`<meta http-equiv="default-style">` names its title, which makes its set the
+preferred one.
+A `<link>`'s `sheet` is null, and it is in no `styleSheets`, until its sheet
+is in.
 
 A stylesheet may be handed over as bytes instead, with the charset the
 protocol named if it named one: `{ kind: 'stylesheet', bytes, charset }`.
@@ -809,7 +813,8 @@ marker draws the `list-style-type`'s marker, as a gradient
 
 A `url()` of a string takes request URL modifiers after it (CSS Values 5,
 4.5.1.3) wherever an image goes — a background layer, an `image-set()`
-option, a border image, a mask, a list marker:
+option, a border image, a mask, a list marker — and in an `@import` and a
+`@font-face`'s `src`:
 
 - **`cross-origin(anonymous | use-credentials)`:** the image is asked for by
   CORS, as an `<img crossorigin>`'s is, and another origin's answer that
@@ -822,7 +827,14 @@ option, a border image, a mask, a list marker:
 
 Each is said at most once, in any order, and they read back in that order.
 An unquoted `url(` takes none, and a modifier that is none of these drops
-the declaration.
+the declaration, the `@import` or the `src` entry.
+An imported sheet and a font are held to them as an image is, and a font,
+which is always asked for by CORS, is sent cookies under `use-credentials`
+alone.
+So is the document a box's `filter` names a `<filter>` of, which the
+document has to be let read: one of its own origin, or let through by CORS
+under `cross-origin()`.
+Modifiers in a drawing's own `filter` are not read yet.
 
 Not yet: an `@import` and a `@font-face` `src` read no modifiers.
 
@@ -2542,8 +2554,11 @@ them, and to another peer the host can reach.
   property shows a frame late, the picture before standing until then.
   Its context writes down what is drawn, which the page's canvas code draws
   again, so gradients, filters and shadows are a `<canvas>`'s.
-  What a property reads back is what was set, and `getTransform`,
-  `isPointInPath` and `isPointInStroke` are not there.
+  What a property reads back is what was set, `getTransform` answers the
+  painter's own, and `isPointInPath` and `isPointInStroke` are not there.
+  It draws an inline box too, a `::before`'s or a `::first-letter`'s as much,
+  by that box's styles.
+  What it draws after an `await` is not drawn.
   An image `drawImage` is handed from the style map is drawn where the page
   could read it, and otherwise not.
 - **A canvas's text is drawn in the document's fonts**: `fillText`,
@@ -3749,7 +3764,9 @@ again where the page plays it. It tells `animationstart`,
 `AnimationEvent` on the clock's timeline and on a scroll's alike — on a
 scroll's, its elapsed time is of a timeline a hundred seconds long, as in
 Blink, and the end of its scroller's scroll is in the active phase of one
-that ends there. What a style does to one the page holds is its own at once, where the
+that ends there.
+An element that is `display: none` runs the animations that set `display`, which may show it, and no others; and an animation or a transition whose time is up as its element stops being displayed has ended, and is not cancelled.
+What a style does to one the page holds is its own at once, where the
 page asks it anything (CSS Animations 2, 4.2): new, it is play-pending
 until the paint that first shows it, with no start time; an
 `animation-play-state` that pauses it or plays it again makes it
@@ -4063,6 +4080,10 @@ pseudo-elements are there.
   included, and what the host mounted over it shows nothing until the
   transition is over, since the transition is drawn over everything; it
   still takes the input that reaches it, as a browser's frames do.
+  A name, a class or a group a shadow tree's rule gives counts where the page
+  lists the tree, `startViewTransition({ shadowRoots: [root] })`, and an
+  element in one pairs with one outside it. A name an element's identity or
+  `id` made reads back as `match-element` in an effect's `pseudoElement`.
 - **The tree.** `::view-transition`, in the top layer over everything, holds
   a group for each name, in the order the names were found: the old
   state's, the root's first, then the new state's, each state's in the
@@ -9277,8 +9298,12 @@ in a left-to-right grid, have a group of their own, as Chromium groups them.
 An item that spans columns is in the group of the column it starts in where
 its group is at the start, and of the one it ends in where it is at the end.
 A `baseline` an item takes no part in lays it out at the start, not stretched.
-Grid lanes of columns align their items so across each lane, those placed in
-it, and do not grow a lane for what that moves them.
+Grid lanes align their items so across each lane, those placed in it, in rows
+as in columns.
+Their lanes are sized with what that moves the items, those with no line of
+their own taken as in one lane, since where each goes is known only after.
+An item aligned by its last baseline goes no further back than its lane's
+start.
 A horizontal item of a `vertical-lr` grid has an edge for its baseline, since
 it has no frame of its own (see "Not yet" under writing modes).
 Grid lanes (CSS Grid 3), which is masonry by its standard name, are
@@ -9310,9 +9335,15 @@ ratio makes that its width along the lane: an image `height: 100%` is as tall as
 its lane.
 `grid-lanes-pack: dense` puts an item in a hole a spanning item left above,
 where the lanes there come to the width it was laid out at.
+An item over several lanes takes a hole in some of them beside another with
+nothing further down.
 `track-reverse` fills the lanes from the last, and `fill-reverse` stacks from
 the far edge, the stacking range mirrored in itself and at that edge of the
 container under `normal` alignment.
+A scroll container scrolls from where its lanes are filled from: its right or
+its bottom under `fill-reverse` along the lanes, and under `track-reverse`
+across them, whose lanes then overflow past the first.
+What overflows under a `safe` alignment goes past the end the lanes fill to.
 Along the lanes, `align-content` (`justify-content` for row lanes) places the
 stacking range as a whole, and an item's own alignment moves it in the hole
 after it, which for the last in a lane runs out to the container's far edge,
@@ -9325,8 +9356,9 @@ An item's negative margin can take back the gap after it, as the engines have
 it, where the specification floors its size at nought first; a lane's running
 position never goes back.
 A grid lanes container sits on the highest baseline of the items placed first
-in its lanes (6.5), and one with no width of its own and row lanes is as wide
-as its stacking range.
+in its lanes (6.5), and its last baseline is the lowest of those placed last:
+one with a line before one that has its edge for its baseline.
+One with no width of its own and row lanes is as wide as its stacking range.
 An absolutely positioned child's static position turns round with the lanes.
 The `grid-lanes` shorthand sets the lanes' template, an area string and the
 direction.
@@ -9461,6 +9493,14 @@ row group's is placed in the row's own box; a gradient is placed so as much as
 an image is, and is drawn level with the page in a table a vertical writing
 mode turns.
 A `<col>` and a `<colgroup>` measure as that box, as CSS Tables 3 assigns it: `offsetWidth`, `getBoundingClientRect()` and `getClientRects()` read its columns across the rows, where they read nothing.
+
+`getBoxQuads()`, `convertQuadFromNode()`, `convertRectFromNode()` and
+`convertPointFromNode()` are on an element, a text and a document (CSSOM View's
+GeometryUtils), through every transform and a frame of the page's origin.
+A text's quads are its lines' rectangles, and a shape's in an `<svg>` its
+`getBBox()` through its matrix, whichever box is asked for.
+Two nodes that share no document the page may reach are a `SecurityError`, as
+Chromium has it.
 A table's client box is its wrapper's, as Firefox reads it: `clientWidth` and `clientHeight` are its `offsetWidth` and `offsetHeight`, its captions and its grid's border in them, `clientTop` and `clientLeft` are 0, and its scroll size is no less.
 `border-spacing` takes a length for the rows as well as the columns, and a
 table's `width` includes its borders, as HTML's rendering rules give every
@@ -9663,8 +9703,11 @@ An empty grid, a grid's empty rows and a subgrid break between their rows, as
 rows with something in them do, and the gap at the break is dropped.
 A piece that clones its edges has its part of the rules inside them, where
 what the box holds stands in it.
-Not here: a grid lanes container that columns break, a container in a vertical
-writing mode, whose rules are drawn as a horizontal one's are.
+A grid lanes container whose lanes run down the page has each piece's rules
+from the items in it, wherever its lanes' own breaks put them: a rule in the
+gap before each item that starts there after another of its lanes.
+Not here: a container in a vertical writing mode, whose rules are drawn as a
+horizontal one's are.
 
 **Boxes:**
 
@@ -9992,6 +10035,10 @@ notch through the corner's inner point.
 It takes one to four values as `border-radius` does, and there are the four
 corners' longhands, the sides' — `corner-top-shape` and its kin, one or two
 values — and the logical corners', `corner-start-end-shape` and its kin.
+A side's two radii are set together by `border-top-radius` and its kin, and a
+corner's radius with its shape by `corner-top-left`, a side's by `corner-top`
+and all four by `corner`, each under its logical names as well: `corner-top:
+bevel 10px 20px / 5px`. A radius left out is 0, and a shape `round`.
 `getComputedStyle` reads each corner's as a `superellipse()`, and a side's as
 one or two, `border-shape` leaving them as they were.
 It draws nothing on a corner with no radius.
@@ -10160,8 +10207,12 @@ drawn on, so a slanted edge is antialiased as a browser draws it and one along
 the box's edge is not; one whose vertices are all on a line leaves nothing.
 The `evenodd` rule is the X11 and Wayland contexts'; macOS and Windows clip by
 `nonzero`, which only a polygon that crosses itself can tell apart.
-`round`, which Chrome alone reads in a polygon, is not read, as Firefox and
-Safari read none.
+`polygon(round 8px, …)` rounds its corners, each by no more than half of
+either side it is between, in a `shape-outside`, an `offset-path` and a
+`border-shape` as well.
+`half-border-box` names the box half way through the borders.
+One on the root element cuts the canvas with it, the page's background and
+all.
 The element is a stacking context, painted whole among the positioned boxes as
 one under full opacity is, and its scrollable overflow is what it was, as a
 browser has it: a box hidden by a path alone still makes the page as long as
@@ -10176,6 +10227,10 @@ Where that is not all it holds — text, a `<use>`, a clip path of its own or on
 one of its shapes, a shape the rules size or hide — it is drawn, and cuts the
 box as a mask does, and so is one of another document, `url(clips.svg#id)`,
 once that is in and where the page may read it.
+Until that is in, and until every image of a `mask` is, nothing of the element
+is shown, as in Chrome.
+A `<clipPath>`'s own `transform` is in user units whatever its contents are
+in.
 A press, a move and `elementFromPoint` go by what it shows either way.
 A `url()` naming nothing that is a `<clipPath>` cuts nothing, and an inline
 box that is not atomic is not cut.
@@ -10336,9 +10391,9 @@ What is not as it is there: a calculation with `anchor-size()`, `infinity` or
 `NaN` in it, a function of `size` no length comes of (`sqrt(size)`), a ratio
 of lengths (`size * (1px / 1px)`) and `clamp(none, size, 10px)` are refused;
 `size + 1em + 2px` reads `18px + size`, where Blink adds only what came before
-`size` and reads `16px + 2px + size`; and one running in an animation reads
-the sum it has come to, where Blink reads the two ends mixed, a calculation
-with a function in it going over half way.
+`size` and reads `16px + 2px + size`.
+One running in an animation reads the two ends mixed, as in Blink, but for a
+basis that is a `calc-size()` itself, which is written into the calculation.
 
 **Intrinsic sizes:**
 
@@ -10870,8 +10925,13 @@ usually set on `:root`, a `width` or a `height`, a minimum or a maximum, or a
 logical size, runs between a length and a keyword — `height: 0` to `auto` —
 through a `calc-size()` of the keyword, both ends written as one
 (`calc-size(auto, size * 0)` to `calc-size(auto, size)`), and in `@keyframes`
-as well; two keywords still go over at once, and so does a keyword a frame
-adds onto, since nothing adds a length to one.
+as well; two keywords still go over at once.
+A `calc-size()` runs to or from a length or its own keyword whatever
+`interpolate-size` says, a function of `size` in it included, but not between
+a keyword and a percentage basis.
+A length a frame adds onto a keyword, where the two would run, is that much
+past the keyword's size.
+`interpolate-size` itself does not animate.
 A page that seeks an animation of a size and reads it in the same task reads
 where it went: the box is laid out again first.
 One under way that is turned back the way it came runs back as far as it had
@@ -11173,6 +11233,11 @@ Any containment on `<html>` or `<body>` keeps the body's background and
 laid out, no text to select, nothing to press or focus and no widget — where
 size containment applies to it, as it does not to an inline box (CSS
 Containment 2, 4.1).
+An `auto` one that the focus, an open popover or a view transition's element
+is moved into shows at the next read, far off or not, and is skipped again as
+they leave.
+What a page measures in a skipped one is laid out for the read, but for a
+popover or a dialog in it, which has no box.
 What animates in what it skips is not updated, as Chromium has it: a CSS
 animation's or transition's events wait, and its `finished` holds, until the
 box is shown again, while a seek and `getComputedStyle` still answer for it.
@@ -11491,11 +11556,23 @@ root's, and the image's natural ratio is the view's (SVG 2, 16.1.3); a
 `viewBox` that is no view keeps the root's, and one of no width or height
 draws nothing.
 A spatial media fragment, `#xywh=x,y,w,h` in whole pixels or
-`#xywh=percent:…`, cuts the image to that region of its natural size, or of
-its `viewBox` or 300 by 150 where it has none, and the region is its natural
-size; the last of several `&`-separated wins, one past the image's edge is
-cut to it, and a fragment with an `svgView()` in it is neither (Media
+`#xywh=percent:…`, shows that region of its natural size, or of its `viewBox`
+or 300 by 150 where it has none, in place of its `viewBox`, the image as large
+as it was; the last of several `&`-separated wins, one past the image's edge
+is cut to it, and a fragment with an `svgView()` in it is neither (Media
 Fragments URI 1.0, 4.2.2).
+A percentage past 100, a sign or white space in either kind makes it none, and
+a fragment directive (`:~:`) is no part of it.
+An SVG image is drawn with the parameters its element hands it (CSS Linked
+Parameters 1): `link-parameters: param(--tint: teal), param(color)`, `param()`s
+after the string of a `url()`, and `param()`s in the URL's fragment directive,
+`icon.svg#:~:param(--tint:teal)`.
+Each is an environment variable in the image, `env(--tint, black)`, which two
+elements showing one image each have their own of; `color` is its root's too.
+A value of a type, `param(--tint <color>: currentcolor)`, is computed against
+the element.
+A `<feImage>` takes them from its `style` attribute, and an `<iframe>` and an
+`<object>` that holds a document hand on none.
 XHTML's `<svg:svg>`, under a prefix declared for the SVG namespace, is the
 same element.
 A drawing `SvgView` cannot read — a colour it does not know, such as a root's
@@ -11975,6 +12052,11 @@ has its header row at the left with the rows under it.
   break straight after `<pre>`'s start tag is dropped, as HTML's parser
   drops it) and CSS Text 4's halves of it
 - `white-space-collapse` and `text-wrap-mode`
+- `white-space-trim`, on its own and in `white-space`, which sets it back to
+  `none` where it does not name it: `discard-before` and `discard-after` take
+  the collapsible space beside an inline box or an inline block, and
+  `discard-inner` all the white space at an inline box's start and end, or a
+  block container's up to its first segment break and from its last
 - `text-wrap` (Tailwind 4's `text-nowrap`, and `text-balance`: a heading of up
   to six lines broken at the narrowest width that keeps as many of them, and
   set in its whole width, as Chrome does it, under a clamp the lines the clamp
@@ -11999,7 +12081,7 @@ has its header row at the left with the rows under it.
   as `text-overflow`'s does — as Chrome, Firefox and WebKit cut it, where the
   newer property keeps whole words; `line-clamp: auto` shows as many lines as
   the box's `height` or `max-height` holds, a line counted where the box would
-  end were it cut after it: a box around the line ends where its own height
+  end were it cut after it, trimmed by a `text-box-trim` that ends there: a box around the line ends where its own height
   and limits say, so a line in a box taller than the room is past it, and one
   that overflows a box of no height, or of size containment, is not; a box of
   a formatting context of its own, a `flow-root`, that ends in the room after
@@ -12481,6 +12563,8 @@ drop cap three lines tall, whose capitals run from the first line's cap height
 down to the third line's baseline.
 `3 raise` stands it on the first line instead, and `3 2` sinks it two lines,
 with the block's lines starting lower by what is over them.
+In vertical text it stands in the middle of those lines, as the line's own
+letters stand in theirs.
 Its own `font-size` and `line-height` go for nothing, its margins and padding
 add to it, and the lines beside it go around it, those of the next block too
 where its own is shorter.
@@ -12950,6 +13034,8 @@ it, it is its `initial-value`, which `initial` gives it too; one with
 `inherits: false` starts again at its initial value on every element that sets
 it to nothing of its own; and one a `var()` makes invalid where it is computed
 is as though `unset`.
+A statement registers one too, `@property --gap <length>: 10px;` or
+`@property --kind type(a | b);`, which inherits and reads back as a block.
 One under an `@media` block registers only where the block holds, and a
 resize that turns the block over registers again.
 Each descriptor may be left out: `syntax` is then `*`, as it is where it is
@@ -13253,6 +13339,7 @@ range of an end.
 `color-mix()` mixes in any of the spaces above, premultiplied, so a colour
 mixed with `transparent` keeps its hue: Tailwind 4's `bg-blue-500/50` is
 written that way; with no space named it mixes in `oklab`.
+It takes any number of colours (CSS Color 5, 3.1): `color-mix(in srgb, red, lime, blue)` is a third of each, and one alone is that colour in the space.
 A percentage may be a math function that comes to one, clamped to 0% to 100%:
 `calc(var(--focus) * 100%)`.
 Two weights that come to nothing mix the colours evenly, seen through whole:
@@ -13920,8 +14007,9 @@ border, background and outline, the colour and font it is drawn in — as any
 block holds them, a shorthand as its longhands.
 `page-orientation` is a descriptor and no property: an element's style and a
 style rule take no value of it but a keyword every property takes.
-A page-margin rule, `@top-left` and its kin, is in no list of rules, in an
-`@page` or anywhere else, and `insertRule` refuses one.
+A page-margin rule, `@top-left` and its kin, is a `CSSMarginRule` in its `@page`'s
+`cssRules`, with a `style` of its own, and `insertRule` refuses one anywhere
+else and anything else there. No page is laid out, so it is drawn nowhere.
 
 `@import` goes through the resource seam, its media queries kept as the
 conditions of what it imports, and a `<link>`'s or a `<style>`'s `media`
@@ -14202,8 +14290,8 @@ takes none that lines up on one axis alone.
 A multicol scroll container's
 columns are snap areas where its `::column` has a `scroll-snap-align` (CSS
 Overflow 5, 5.1): each column box its layout set, in any writing mode; the
-only properties `::column` takes here are scroll snapping's, and a snap to a
-column names no element to a snap event. An area in a vertical writing
+only properties `::column` itself takes here are scroll snapping's, and a snap
+to a column names no element to a snap event. An area in a vertical writing
 mode is where the page draws it, through its frame's turn. A
 container's `scrollend` is told a frame after its last `scroll`, at the
 element, and the viewport's at the document, bubbling to the window, and not
@@ -14492,8 +14580,21 @@ scroll-button-disabled-no-focus has it.
 Enter and Space on a focused button scroll a page its way, and the button is
 `:focus`, and `:focus-visible` where the focus shows; the page hears the
 focus at the scroller, as for a marker.
-Not yet: `::column` and its markers, a group that scrolls to keep its active
-marker in view, `interactivity`, and what is in a slide that is not active
+
+**A multicol scroll container has a marker for each of its columns** (CSS
+Overflow 5, 5.1): `::column::scroll-marker`, in the group of the container or
+of the scroll container around it, which pages through text nobody cut into
+slides.
+Its rules inherit from `::column`, and take `:target-current` and its kin, a
+`:hover` and a `:focus` as any marker's do.
+A press scrolls to the column, lined up by `::column`'s `scroll-snap-align`
+where it has one, and Tab goes on from the first thing that starts in it.
+How many there are is the layout's to say, so a layout that comes to another
+number builds the group again and lays the document out once more, once; a
+document with no such rule does none of it.
+`getComputedStyle(el, '::column')` answers the column's style.
+Not yet: a `::column` of a `::before` or an `::after`, a group that scrolls to
+keep its active marker in view, `interactivity`, and what is in a slide that is not active
 hidden from an assistive technology.
 
 **A scroll marker group of links lights the one scrolled to** (CSS Overflow
@@ -15057,6 +15158,11 @@ colour over it.
 It is pushed in the cascade as the UA's where the author's winning
 `appearance` is `base-select`, so a page's own rules for it win, and its
 options' rules are under an internal `:-rx-base-select`.
+Its options take the focus and the list box none, but by a `tabindex`: it is
+one stop for Tab, its first selected option or else its first.
+The arrow keys, Page Up, Page Down, Home, End and what is typed move the focus
+and select nothing; Space and Enter turn the option they are on over, and so
+does a click in one that takes many, leaving the rest as they are.
 **A drop-down at `appearance: base-select` is drawn by the document**, its
 button and its picker each by its own `appearance`, as Chrome has it.
 One whose `::picker(select)` is not at `base-select` has its button drawn all
@@ -15095,8 +15201,12 @@ A closed picker is `display: none`, so its options have no boxes, unless the
 page gives it another `display`.
 It takes a starting style as it opens, and a transition of its `display` keeps
 it while it shuts, as a popover's does.
-Not yet: a `<select multiple>` drop-down, which
-Chrome draws as a popup of checkboxes.
+**A `<select multiple size=1>` is a drop-down that takes many**
+(whatwg/html#8189), as in Chrome.
+Its button says how many are selected, or the one that is, and a press, Space
+or Enter on an option turns it over and leaves the picker open.
+It is drawn as a customizable one whatever its `appearance`, since no widget
+here takes many from a menu.
 
 **A meter and a progress bar are the size HTML gives them.** 5em and 10em
 wide, 1em tall, border-box, as Blink and WebKit size them; they took no room
@@ -15421,6 +15531,7 @@ factor that makes the line as wide as its box.
 The factor is the line's scalable text and the room left over, over its
 scalable text: an atomic inline, an inline box's edges, a letter spacing of a
 length and a `text-indent` are not scaled.
+A spacing of a percentage is of the scaled size, and grows with its text.
 
 - `consistent`, the mode a fit names none of, scales every line by the least
   factor.
@@ -15431,15 +15542,18 @@ length and a `text-indent` are not scaled.
   least `shrink` does where it is 100% or less.
 
 `grow` takes no factor under 1, and `shrink` none over.
-The lines keep where they broke, a quarter of a pixel short of the line, and
-the lines stand where the scaled ones would break anywhere else: a line that
-broke where no space is, or where the scaled text would go past it.
+The lines keep where they broke, and stand as they were where the scaled ones
+would break anywhere else, as a line broken in a word may.
+A line with no text to scale has no say in the others' factor.
 An inline box's rect and background are as tall as its scaled text, at the
 factor of the first line it is on.
-Where every line is scaled alike, the block's own face is too, so a line
-shrunk to fit is as tall as its smaller text, as in Chrome.
+Each line is set as though the block's own font were the scaled one there, as
+in Chrome: a line height that is a number, a `vertical-align`, a
+`text-box-trim`, emphasis marks, and an underline's `auto` thickness and
+percentage offset are all of it, and a length is not.
+A vertical line is fitted to its height.
 A block beside a float fits nothing, as the specification has it, and nor does
-a vertical line or one measured for its width.
+a line with upright characters in it or one measured for its width.
 `getComputedStyle` reads `text-fit` without `consistent`, with nothing after
 `none` and with a calculation as the percentage it comes to, and it inherits.
 

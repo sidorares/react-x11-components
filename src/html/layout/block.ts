@@ -229,6 +229,7 @@ import {
   CLAMPED,
   isBlank,
   unclampBox,
+  FIT_FACTORS,
 } from './boxes.js';
 import type {
   BoxTree,
@@ -259,6 +260,7 @@ import {
   EMPTY_BASE_BASELINES,
   faceExtentOf,
   edgeMetric,
+  fittedStyle,
   featuresOf,
   isButton,
   joinsBefore,
@@ -280,6 +282,8 @@ import {
   advanceOf,
   fontOf,
   TAB_ORIGINS,
+  dominantLift,
+  hasCentralLines,
 } from './inline.js';
 import type {
   DocumentRun,
@@ -4501,8 +4505,13 @@ function initialIn(
     box: letter,
     lead: Math.max(0, floats.initialFoot - top) + raised,
     raised,
-    // its cap height is level with the first line's, raised or not
-    baseline: strut.ascent + (how.size - 1) * line - raised,
+    // its cap height is level with the first line's, raised or not — and in
+    // a vertical line, whose letters stand about its middle, the letter's is
+    // the middle of the lines it is as tall as
+    baseline:
+      (hasCentralLines(box.style)
+        ? (how.size * line) / 2 + dominantLift(ctx.fonts!, letter.style)
+        : strut.ascent + (how.size - 1) * line) - raised,
     foot: how.sink * line,
     indent,
   };
@@ -4578,6 +4587,15 @@ function countLines(
 ): void {
   const fit = clamp.fit;
   if (fit !== null) {
+    // the last line before the clamp point is the container's last, which a
+    // `text-box-trim` of it or of a box around the line trims (WPT's
+    // text-box-trim-line-clamp-auto-001)
+    let trims = false;
+    for (let at: Box | null = box; at && !trims; at = at.parent) {
+      const trim = at.style.textBoxTrim;
+      trims = trim === 'trim-end' || trim === 'trim-both';
+      if (at === clamp.box) break;
+    }
     // every line is asked, not only those before the first past the room:
     // a line that overflows a box of a `max-height` keeps the margin after
     // it in the box, so the container cut after it can end higher than cut
@@ -4586,7 +4604,9 @@ function countLines(
       // with an annotation past it, which the container holds as well
       const past =
         annotated.any && fonts ? (pastLine(line, box, fonts)?.end ?? 0) : 0;
-      const bottom = contentTop + line.y + line.height + past;
+      const trim =
+        trims && fonts ? roomPast(fonts, line, box.style, startsUnder(box)) : 0;
+      const bottom = contentTop + line.y + line.height + past - trim;
       fit.seen += 1;
       if (bottomIfCut(box, clamp.box, bottom) > fit.floor) fit.over = true;
       else fit.lines = fit.seen;
@@ -7621,7 +7641,9 @@ function roomPast(
   style: ComputedStyle,
   over: boolean,
 ): number {
-  const metric = edgeMetric(fonts, style, over);
+  // at the size `text-fit` set the line in
+  const f = FIT_FACTORS.get(line) ?? 1;
+  const metric = edgeMetric(fonts, fittedStyle(style, f), over);
   return over ? line.baseline - metric : line.height - line.baseline - metric;
 }
 
@@ -13756,8 +13778,8 @@ function indexAnchors(ctx: LayoutContext): boolean {
   const found = new Map<string, Box[]>();
   // an element's first box with its names, which is its own: the boxes
   // inside it that carry its style — a button's label, an anonymous block
-  // — are not the anchor; and a `::before`'s or an `::after`'s, which is
-  // one too (CSS Anchor Positioning 1, 2.1)
+  // — are not the anchor; and a `::before`'s, an `::after`'s or a scroll
+  // control's, which is one too (CSS Anchor Positioning 1, 2.1)
   const seen = new Set<object>();
   // and the first of all, what the element is as an implicit anchor
   const elements = new Map<Element, Box>();
@@ -13773,7 +13795,9 @@ function indexAnchors(ctx: LayoutContext): boolean {
     const own =
       at.pseudo === null
         ? !!at.el && !seen.has(at.el)
-        : (at.pseudo === 'before' || at.pseudo === 'after') &&
+        : (at.pseudo === 'before' ||
+            at.pseudo === 'after' ||
+            at.pseudo.startsWith('scroll-')) &&
           at.parent?.pseudo !== at.pseudo;
     if (names && own) {
       if (at.el) seen.add(at.el);

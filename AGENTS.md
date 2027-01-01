@@ -3041,6 +3041,13 @@ went, and the box with it. **Anything new that finds an anchor for a box
 goes through `referencedAnchor` or calls `noteAnchorFound`**, or a section
 holding that anchor is skipped from under it.
 
+**And what keeps it relevant wherever it is, is asked at each layout that
+moved it** (`_keptRelevant`, in `_relevanceMoved`): the focus, the top layer
+and what a view transition draws. The rest is the rendering update's, since
+only it may go by the viewport. So **anything new that keeps a section drawn
+off screen joins `_keptRelevant`**, or a script that moves it in reads the
+section as skipped until the next frame.
+
 **But what a page measures in it is laid out for the read**, as a browser
 lays skipped content out when a script asks (`_skippedBoxOf`): a tree of
 its own (`buildSkipped`), of the hidden element with the skipping taken
@@ -3332,6 +3339,23 @@ as Blink's `IsRestrictedBlockSizeTableCellChild` has it. Anything new that
 gives a cell's children a percentage base goes through `givePercentBase`,
 or that rule is skipped.
 
+**A line `text-fit` scales is set as though its block's font were the scaled
+one** (`fittedStyle`, CSS Text 5, 2): its strut, what it raises, its boxes'
+room, its rules, its trim. Where every line is scaled alike the block's style
+is the scaled one while its lines are made (`fittedLayout`), and where they
+differ each line asks by its own factor. So **anything new a line reads of a
+font reads it of `fittedStyle(style, f)`**, or it is right until a page fits
+its text; and never twice over, since the block's own style may be scaled
+already.
+
+**`white-space-trim` discards as the text is built** (`_openTrim`,
+`_trimInner`, `_trimLead`), since white space collapses there. Where a box
+with `discard-inner` has nothing in it yet (`_lead`), and where the last thing
+that is no text stands (`_solid`), is what says whose white space is at an
+end. So **anything new that puts inline content in goes through `_push`, and
+ends through `_after`**, or the spaces on either side of it are trimmed as
+though it were not there.
+
 **`text-wrap: pretty` is Blink's score line breaker, and asks the engine
 for its breaks with a character.** The scoring is `layout/pretty.ts`, pure:
 the last four lines of a paragraph, only where they end on a short word
@@ -3413,7 +3437,8 @@ out of the flow keeps the collapse state the line had before them.
 (`_sizeInitialLetter`, `initialIn`, CSS Inline 3, 7). The style a letter is
 laid out in has the font size its lines come to, a `normal` line height and a
 `float`; `standInitial` then sets its margins so that a float at the first
-line's top has its baseline on the line it sinks to, and what is over the
+line's top has its baseline on the line it sinks to, or its middle in the
+middle of its lines where theirs is the central one, and what is over the
 first line is the block's `lead`, which its lines start below. Two things are
 load-bearing. **A page reads the style as written** (`firstLetterStyle`'s
 `asRead`), so anything new that answers a page from a letter's style passes
@@ -4365,7 +4390,9 @@ clip path's own shapes laid side by side are (`clipSourceOf`); one that holds
 more than its attributes say is a drawing, black where it shows, composited as
 a mask is (`cutAsMask`). A hit test asks `inClip` of either. **Anything new
 `clipSourceOf` cannot say of a clip path makes `clipIsDrawn` answer true**, or
-the box is cut by less than it holds.
+the box is cut by less than it holds. And the canvas is in the root element's
+group, so **anything that takes an opaque canvas to cover the ground asks
+`rootWhole`**, which a root faded or cut by a clip path is not.
 
 **What a selector reads that is in no tree moves `treeGeneration` as
 well**, or a `:has()` keeps what it answered of it. The states a page's
@@ -7630,7 +7657,11 @@ closes a way out a DOM binding opens by accident:
   navigable until its own turn comes (`_framesPending`, which
   `holdsNavigable` and a window's `length` ask), and a referrer `<meta>`
   sets the document's policy at its turn, so a script put in before either
-  does not see it. A `<source>` starts its media
+  does not see it.
+  A script waits for its turn too (`scriptsPending`): one put in before it
+  that reads a style has the document looked at, and the runner took the
+  later ones for its own, to run once the page's script was over.
+  A `<source>` starts its media
   element's resource selection before the op (`bringsSource`). A tree op
   is a `[CEReactions]` method: what the host notes of custom elements while
   it runs goes in its element queue, run as it returns (`opReactions`), so
@@ -8498,7 +8529,9 @@ closes a way out a DOM binding opens by accident:
   reads or commits the style in its `onfinish` finds the last frame. So
   **anything new that moves an animation's time — a setter, a method, a
   timer of its own — ends in `_schedule` or `_report`**, or what the page
-  reads and what is drawn come apart. An element a script animates styles
+  reads and what is drawn come apart. And a hit test of the page's makes the frame a
+  script's change owes (`_prepareHit`), since the page's own frame may come before
+  the document's. An element a script animates styles
   alone (`sharedStyleFor`): two items alike in every attribute share a
   style, and the one faded in took its twin's at the next build. And it
   is never lifted onto a layer (`liftOf`): a layer's frames are sampled
@@ -8537,6 +8570,12 @@ closes a way out a DOM binding opens by accident:
   ran and read the style before the scroll reached it. Anything new a
   callback reads that only a document's frame brings up to date is brought
   there, not waited for.
+- **`getBoxQuads` and `convert…FromNode` are one map a node** (`box-quads.ts`,
+  `HtmlViewNode.boxSpace`, CSSOM View's GeometryUtils): from a space of its own,
+  its first border box's corner, to its viewport, which any two nodes meet
+  through. So **anything new that is a node to them answers `_boxSpace()`**, in
+  its own realm, and a box drawn through something new joins the walk in
+  `boxSpace` as it joins `throughTransforms`.
 - **A page's geometry is in two places, and a read takes the one its
   attribute names.** `getBoundingClientRect` is `elementRect`, drawn
   through every transform and moved by every scroll, a box fixed to the
@@ -9610,6 +9649,11 @@ closes a way out a DOM binding opens by accident:
   finds the image by. So **anything new that reads a style image's url as an
   address reads it through `corsOfKey`**, or it reads the modifiers as part
   of the URL.
+  An `@import`'s and a `@font-face` source's are keys too (`ImportStep.url`,
+  `FontFaceSource.url`, `_askFont`), so the same holds of them, and so is a
+  `filter`'s `url()` into another document, its fragment before the modifiers:
+  what reads one asks `filterDocument` for the document and the id, and finds
+  its elements with `filterIds`, never `documentIds`.
   A mask layer's image and a `shape-outside`'s are asked for by CORS whatever
   their `url()` says (`imageByCors`, CSS Masking 1, 7.1, CSS Shapes 1, 3.2),
   since a page can tell what they hold by where the lines beside a float go.
@@ -14287,6 +14331,21 @@ a drawing do. Every frame in `test/html/animations.test.ts` is held to a
 build and to a surface made for that paint alone: a frame and a build can
 both be wrong the same way, and only the second check sees it.
 
+**An SVG image an element hands parameters is a drawing of its own over the
+one document** (CSS Linked Parameters 1; `SvgDrawing.withParameters`,
+`_linkedImage` in `node.ts`, `linked-image.ts`).
+They are environment variables while the image's own sheets and attributes are
+styled (`withLinked`, in `_ownPaint`), so two elements with one image draw
+theirs apart, and a raster kept of one is never the other's.
+A `url()`'s `param()`s and a `<feImage>`'s `link-parameters` go in the URL's
+fragment directive (`withLinkParams`), which is all that reaches what draws
+them: so **anything new that draws an image an element shows asks
+`imageFor` or `backgroundImageFor` for it**, and never the store, and anything
+new that reads an image URL's fragment takes its directive off first, as
+`fragmentOf` in `resources.ts` does.
+`css/link-params.ts` only parses, and imports nothing that computes: the
+passive properties read it, and what computes a value reads them.
+
 **An SVG image is kept as a raster by its drawing and its size, not by a
 box.** A background, a list marker or an `<img>` that is an SVG is copied
 from a raster of the drawing at that size (`drawSvg`), made the second
@@ -15544,6 +15603,13 @@ from a declaration takes `lengthIn(ctx)`**, and `lengthIn(CHECK)` where
 (`easingSpecified`), and `start` stays apart from `jump-start` in
 `StepPosition`, since each reads back as itself.
 
+**A size between a length and a keyword runs by `keywordSizes`, and adds by
+`addedSize`** (`css/interpolate.ts`), each taking both ends as a share of the
+keyword's size and a length. What they make keeps what it was made of
+(`SizeOf.of`), which is only how it reads (`madeSizeText`): layout goes by
+`size` and `plus`, or `calc`. **Anything new that makes a `SizeOf` of two goes
+through `madeSize`**, or a page reads the sum where Blink reads the ends.
+
 **A `calc-size()` reads as it was written and is laid out from numbers**
 (`css/calc-size.ts`). A style keeps each size's keyword and length as it
 would for any size, and beside them a `SizeOf` (`widthSize`, `minWidthSize`,
@@ -15795,7 +15861,16 @@ as a descriptor, and as a property it takes no page size, so a block read as a
 style rule's drops `size: a4`. An insert the sheet's `insertRule` hands to the
 host checks its rule first (`oneRule`) only for the at-rules it names, `@page`
 and the page-margin rules among them: **an at-rule `droppedRule` refuses joins
-that list**, or `insertRule` takes what `cssRules` will not list.
+that list**, or `insertRule` takes what `cssRules` will not list. What an
+`@page` holds is its page-margin rules alone, which `keptRules` drops anywhere:
+so **what lists an `@page`'s rules asks the rule's `_texts`**, and what writes
+its text again hands `pageText` those with the declarations, or a page that
+sets `style.margin` loses them.
+
+**An `@property` with no block runs to its `;`, whatever braces its value
+holds** (`PROPERTY_STATEMENT`): a colon in the prelude says so, in the
+cascade's `readAtRule` and in `cssRulesOf` alike, which have to agree on where
+a rule ends.
 
 **A style map holds what was set, and its block what that comes to**
 (`StylePropertyMap._held`, CSS Typed OM 1, 4.1.2): a block writes `opacity:
@@ -16763,7 +16838,11 @@ after placement keeps that record true. And **a box columns broke draws its
 rules a piece at a time** (`pieceRules`): a grid's from its tracks, which
 are the whole box's, a flex box's from its items put back through the piece
 each stands in, at its first piece's size, since a broken item's rect is a
-union across columns; a row gap a break falls in is drawn in no piece. An end
+union across columns; a row gap a break falls in is drawn in no piece. Grid
+lanes down the page are worked out again in each piece (`LanePart`), since a
+lane breaks on its own account and its items are in no one strip's places;
+lanes across it are the whole box's, whose own rect takes in every column, so
+what they read of a width goes through `LanePart` too. An end
 at a break is a cap, a grid's column rule goes on to the break through a gap
 the break cuts, and a flex box's stops where its line does. **A flex box's
 lines are noted as it is laid out, and only where it draws rules**
@@ -16976,6 +17055,12 @@ padding box (`_placementOf`'s `scope`). A scope's style comes out with
 `_runOfElement`**, never `_vt` alone, or the document's transition answers
 for an element's; and anything that walks every live run goes through
 `_runs()`.
+What names an element is a rule of one of the run's trees (`namingTrees`: the
+scope's tree or the document, and the page's `shadowRoots`, which the run keeps
+from its old state to its new). So **anything new a capture reads of a style
+that a rule gives notes the rule's tree** (`viewTransitionGroupTree` and its
+kin) and asks it there, or an unlisted shadow tree's sheet reaches the
+document's transition.
 A scope is captured itself, by the name `root` where no rule names it, so
 it is a hole that holds its own tree: **anything new that passes over a
 captured box paints `SCOPE_TREES`' tree of it** (`paintScopeTree`), which
@@ -17272,7 +17357,18 @@ that scrolls for an element says so through `_aimAt`**, or a slide the scroller
 cannot bring to its start never lights its marker. And **a marker's text is
 its slide's element's in the box tree, ahead of the slide where the group is
 `before`**, so anything that finds an element's box by walking the tree passes
-over a `scroll-marker-group`, as `_firstBoxesOf` does.
+over a `scroll-marker-group`, as `_firstBoxesOf` does, and the index a build of
+subtrees carries over (`_subtreeBuild`).
+**A column has an element of its own where a marker goes by element**
+(`columnElement`, `scroll-marker-state.ts`), in no list of children and seen by
+nothing of a page's: a `::column::scroll-marker`'s state, its aim and its place
+are that stand-in's, while its box is generated from the container
+(`GENERATED_FROM`). So **marker code asks a box `markerOrigin`, never
+`GENERATED_FROM`, and tells a change of `markerSubject`**, or every column of a
+container is one marker. A build does not know how many columns there are:
+`_columnsMoved` counts them after a layout and has the group built again, once
+an `_update`, since an out-of-flow group an `anchor-size()` measures can move
+the columns its markers are of.
 
 **`float` and `clear` of `inline-start` and `inline-end` keep the keyword
 for a page and the side for layout** (CSS Logical Properties 1, 2.1):

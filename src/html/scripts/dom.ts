@@ -42,6 +42,7 @@ import type { installEme } from './eme.js';
 import type { installMediaCapabilities } from './media-capabilities.js';
 import type { installBackgroundApis } from './background.js';
 import type { installObservable } from './observable.js';
+import type { installBoxQuads } from './box-quads.js';
 import type { installNavigatorApis } from './navigator-apis.js';
 import type { installMachineApis } from './machine-apis.js';
 import type { installShapedText } from './shaped-text.js';
@@ -165,6 +166,7 @@ export function installDom(
   backgroundApi: typeof installBackgroundApis,
   privateTokensApi: typeof installPrivateTokens,
   observableApi: typeof installObservable,
+  boxQuadsApi: typeof installBoxQuads,
   webnnApi: typeof installWebNN,
   webnnOps: typeof webnnOperations,
   namedAccess: boolean,
@@ -568,6 +570,7 @@ export function installDom(
    *  never wrong. Setting a style is here because a page's loop over a list
    *  sets one on each element, and no list reads that attribute. */
   const KEEPS_LISTS = new Set([
+    'urlModifiers',
     'frameNth',
     'framesRestored',
     'adoptedCount',
@@ -675,6 +678,7 @@ export function installDom(
     'canvasColor',
     'supports',
     'rect',
+    'boxSpace',
     'rects',
     'svg',
     'svgLength',
@@ -4806,6 +4810,17 @@ export function installDom(
   };
   /** The geometry interfaces, which are made after these. */
   const geom = (): Any => GEOMETRY.classes;
+  /** `box-quads.ts`, made as a page first calls one of its methods. */
+  let boxQuadsMade: ReturnType<typeof installBoxQuads> | null = null;
+  const boxQuads = (): Any =>
+    (boxQuadsMade ??= boxQuadsApi({
+      // a node of a linked realm answers by its own
+      space: (node: Any) => node._boxSpace(),
+      frameOf: (doc: Any) => doc._frameAround(),
+      classes: geom,
+      isNode: (value: Any) => typeof value?._boxSpace === 'function',
+      error: (message, name) => new DOMException(message, name),
+    }));
   const newMatrix = (init?: Any): Any =>
     init === undefined
       ? new (geom().DOMMatrix)()
@@ -5986,7 +6001,11 @@ export function installDom(
     const [type, items] = JSON.parse(json) as [string, string[]];
     return items.map((item) => {
       if (!type || type === 'custom-ident') return new CSSKeywordValue(item);
-      if (type === 'image') return new (CSSImageValue as Any)(MADE, item);
+      // an image of a url; a gradient is a value as written
+      if (type === 'image' && /^url\(/i.test(item)) {
+        return new (CSSImageValue as Any)(MADE, item);
+      }
+      if (type === 'image') return styleValueOf(item);
       if (type === 'transform-function' || type === 'transform-list') {
         return reifyTransform(item) ?? styleValueOf(item);
       }
@@ -6875,7 +6894,7 @@ export function installDom(
   /** What no keyframe animates: the animation and transition properties,
    *  and those that set how others are read (Web Animations 1, 5.2.2). */
   const NOT_ANIMATABLE =
-    /^(?:animation|transition)(?:-|$)|^(?:contain|direction|text-combine-upright|text-orientation|unicode-bidi|will-change|writing-mode)$/;
+    /^(?:animation|transition)(?:-|$)|^(?:contain|direction|interpolate-size|text-combine-upright|text-orientation|unicode-bidi|will-change|writing-mode)$/;
   /** A keyframe's property name as the CSS property it animates, or null
    *  for one no keyframe animates: a custom property's, or an animatable
    *  property's attribute name, of a property a style has. */
@@ -7611,7 +7630,7 @@ export function installDom(
       super();
       if (target instanceof KeyframeEffect) {
         this._target = target.target;
-        this._pseudo = target.pseudoElement;
+        this._pseudo = target._pseudo;
         this._frames = target._frames.map((f: Any) => ({ ...f }));
         this._timing = timingOf({}, target._timing);
         this._composite = target._composite;
@@ -7664,7 +7683,11 @@ export function installDom(
       this._animation?._changed();
     }
     get pseudoElement(): string | null {
-      return this._pseudo;
+      // a name an element's identity or `id` made is no name of the page's
+      // (CSS View Transitions 2, 3.1)
+      return this._pseudo?.startsWith('::view-transition-')
+        ? this._pseudo.replace(/\(-ua-(?:element|id)-.*\)$/, '(match-element)')
+        : this._pseudo;
     }
     set pseudoElement(pseudo: Any) {
       this._pseudo = pseudo === null ? null : pseudoSelector(pseudo);
@@ -9810,7 +9833,7 @@ export function installDom(
       const target = a._effect.target;
       let byPseudo = groups.get(target);
       if (!byPseudo) groups.set(target, (byPseudo = new Map()));
-      const pseudo = a._effect.pseudoElement ?? null;
+      const pseudo = a._effect._pseudo ?? null;
       let list = byPseudo.get(pseudo);
       if (!list) byPseudo.set(pseudo, (list = []));
       list.push(a);
@@ -10886,7 +10909,7 @@ export function installDom(
   /** Whether an effect is of the element, and the pseudo-element, whose
    *  style runs a CSS animation or transition. */
   const ownTarget = (a: Any, effect: Any): boolean =>
-    effect.target === a._on && effect.pseudoElement === a._onPseudo;
+    effect.target === a._on && effect._pseudo === a._onPseudo;
   /** What the cascade is told a CSS animation or transition draws: nothing
    *  for what its style says, `null` for nothing at all, and otherwise the
    *  effect a page gave it (`_hostEffect`). */
@@ -11727,7 +11750,7 @@ export function installDom(
         };
         a = new CSSAnimation(effect, cssTimelineOf(info.timeline, el));
         a._on = el;
-        a._onPseudo = effect.pseudoElement;
+        a._onPseudo = effect._pseudo;
         a._made = effect;
         a._name = info.name;
         a._key = info.key;
@@ -12019,7 +12042,7 @@ export function installDom(
         t._key = info.key;
         t._made = effect;
         t._on = effect.target;
-        t._onPseudo = effect.pseudoElement;
+        t._onPseudo = effect._pseudo;
         cssTransitionObjects.set(info.key, t);
       }
       // one waiting is started at a frame (`followTransition`), and one a
@@ -13674,6 +13697,20 @@ export function installDom(
     }
     splitText(offset: Any): Any {
       return wrap(Number(call('splitText', this._id, Number(offset) >>> 0)));
+    }
+    /** Its lines as a range measures them, with no edges, from the first's
+     *  corner (`box-quads.ts`): bounds, where a transform turns them. */
+    _boxSpace(): Any {
+      const range = new Range();
+      range.selectNodeContents(this);
+      const lines = Array.from(range.getClientRects()) as Any[];
+      if (!lines.length || !this.data) return null;
+      const { x, y } = lines[0];
+      const box = lines.flatMap((r) => [r.x - x, r.y - y, r.width, r.height]);
+      return {
+        map: [1, 0, x, 0, 1, y, 0, 0, 1],
+        boxes: { margin: box, border: box, padding: box, content: box },
+      };
     }
   }
   Object.defineProperty(Text.prototype, 'nodeType', nodeTypeOf(3));
@@ -16054,6 +16091,34 @@ export function installDom(
       if (!r) return new DOMRect();
       const v = scrollAround(this);
       return GEOMETRY.laid(r[0] - v.scrollX, r[1] - v.scrollY, r[2], r[3]);
+    }
+    /** Its boxes in a space of its own, and the map to its viewport
+     *  (`box-quads.ts`). */
+    _boxSpace(): Any {
+      const flat = String(call('boxSpace', this._id) ?? '');
+      if (flat) {
+        const [map, margin, border, padding, content] = flat
+          .split('|')
+          .map((part) => part.split(',').map(Number));
+        const v = scrollAround(this);
+        for (let i = 0; i < 3; i += 1) {
+          map[i] -= v.scrollX * map[6 + i];
+          map[3 + i] -= v.scrollY * map[6 + i];
+        }
+        return { map, boxes: { margin, border, padding, content } };
+      }
+      // what an `<svg>` holds has one box, its own, through its matrix
+      const at = this as Any;
+      const m = at.ownerSVGElement && at.getScreenCTM?.();
+      if (!m || !at.getClientRects().length) return null;
+      const b = at.getBBox();
+      const x = m.a * b.x + m.c * b.y + m.e;
+      const y = m.b * b.x + m.d * b.y + m.f;
+      const box = [0, 0, b.width, b.height];
+      return {
+        map: [m.a, m.c, x, m.b, m.d, y, 0, 0, 1],
+        boxes: { margin: box, border: box, padding: box, content: box },
+      };
     }
     getClientRects(): Any {
       // a rectangle a fragment: each piece columns broke a box into, each
@@ -35201,7 +35266,16 @@ export function installDom(
           'IndexSizeError',
         );
       }
-      const given = str(rule);
+      texts.splice(at, 0, this._ruleFor(str(rule)));
+      setRules(this, texts);
+      // a list held from before the insert lists the new rule
+      // (`group.cssRules[group.insertRule(…)]` reads the list first)
+      if (this._childList) void this.cssRules;
+      return at;
+    }
+    /** The text of the one rule `given` is, where it may stand in this
+     *  rule's block, or an error for `insertRule` to throw. */
+    _ruleFor(given: string): string {
       const nesting = this._nesting();
       let text: string;
       try {
@@ -35257,12 +35331,7 @@ export function installDom(
           'HierarchyRequestError',
         );
       }
-      texts.splice(at, 0, text);
-      setRules(this, texts);
-      // a list held from before the insert lists the new rule
-      // (`group.cssRules[group.insertRule(…)]` reads the list first)
-      if (this._childList) void this.cssRules;
-      return at;
+      return text;
     }
     deleteRule(index?: Any): void {
       if (arguments.length === 0) {
@@ -35298,7 +35367,9 @@ export function installDom(
         ? String(
             call('blockText', blockPartsOf(blockOf(rule._text)).own) ?? '',
           ).trim()
-        : '';
+        : rule._type === 6
+          ? pageBody(rule)
+          : '';
     const inner = [own, ...texts.map(unmarked)].filter(Boolean).join(' ');
     putRule(rule, `${rule._text.slice(0, open).trimEnd()} { ${inner} }`);
   };
@@ -35789,6 +35860,9 @@ export function installDom(
   }
   interface ImportPrelude {
     url: string;
+    /** Its `url()`'s request URL modifiers, as CSSOM writes them; null
+     *  where what follows its string is none, which makes it no rule. */
+    modifiers: string | null;
     layer: string | null;
     supports: string | null;
     media: string;
@@ -35819,6 +35893,7 @@ export function installDom(
   const importPrelude = (prelude: string): ImportPrelude => {
     let rest = prelude.trim();
     let url = '';
+    let modifiers: string | null = '';
     const m = /^url\(\s*(["']?)/i.exec(rest) ?? /^(["'])/.exec(rest);
     if (m) {
       const quote = m[1];
@@ -35836,8 +35911,24 @@ export function installDom(
       url = out;
       // past the `url()`'s close, or the string's
       if (/^url\(/i.test(rest)) {
-        const close = rest.indexOf(')', i);
-        i = close < 0 ? rest.length : close + 1;
+        // past a quoted one's string, whose modifiers have brackets too, and
+        // a comment there may
+        if (quote && rest.includes('/*')) {
+          rest = rest.slice(0, i + 1) + withoutComments(rest.slice(i + 1));
+        }
+        const close = quote
+          ? i + closingParen(`(${rest.slice(i + 1)}`, 0)
+          : rest.indexOf(')', i);
+        const end = close < 0 ? rest.length : close + 1;
+        // what a quoted one has after its string, and an unquoted one may
+        // not have before its `)`
+        const after = rest.slice(quote ? i + 1 : i, close < 0 ? end : close);
+        if (after.trim()) {
+          modifiers = quote
+            ? (call('urlModifiers', `url("" ${after})`) as string | null)
+            : null;
+        }
+        i = end;
       } else i += 1;
       rest = rest.slice(i).trim();
     }
@@ -35853,7 +35944,7 @@ export function installDom(
         layer = name;
         rest = rest.slice(close + 1).trim();
       } else {
-        return { url, layer: null, supports: null, media: rest };
+        return { url, modifiers, layer: null, supports: null, media: rest };
       }
     }
     let supports: string | null = null;
@@ -35862,7 +35953,7 @@ export function installDom(
       supports = rest.slice('supports('.length, close).trim();
       rest = rest.slice(close + 1).trim();
     }
-    return { url, layer, supports, media: rest };
+    return { url, modifiers, layer, supports, media: rest };
   };
   /** An `@import` as CSSOM serializes it (6.4.3): its URL as a quoted
    *  `url()`, its layer, its condition and its media. */
@@ -35870,7 +35961,7 @@ export function installDom(
     const quoted = p.url
       .replace(/["\\]/g, '\\$&')
       .replace(/[\x00-\x1f\x7f]/g, (c) => `\\${c.charCodeAt(0).toString(16)} `);
-    let out = `@import url("${quoted}")`;
+    let out = `@import url("${quoted}"${p.modifiers ? ` ${p.modifiers}` : ''})`;
     if (p.layer !== null) out += p.layer ? ` layer(${p.layer})` : ' layer';
     if (p.supports !== null) out += ` supports(${p.supports})`;
     if (p.media) out += ` ${p.media}`;
@@ -36516,6 +36607,12 @@ export function installDom(
     'margin-right',
     'margin-bottom',
     'margin-left',
+    // a page box's padding, which every engine's has beside them
+    'padding',
+    'padding-top',
+    'padding-right',
+    'padding-bottom',
+    'padding-left',
     'page-orientation',
     'size',
   ];
@@ -36548,8 +36645,12 @@ export function installDom(
     return out.join(', ');
   };
   /** A `@page` rule as CSSOM serializes it. */
-  const pageText = (selector: string, body: string): string =>
-    `@page ${selector ? `${selector} ` : ''}{ ${body ? `${body} ` : ''}}`;
+  const pageText = (
+    selector: string,
+    body: string,
+    margins: string[],
+  ): string =>
+    `@page ${[selector, '{', body, ...margins, '}'].filter(Boolean).join(' ')}`;
   /** An `@page` rule's declarations as the host serializes them (its
    *  `page` blocks), its margin rules aside. */
   const pageBody = (rule: Any): string =>
@@ -36588,7 +36689,7 @@ export function installDom(
   const pageStyle = (rule: Any): Any => {
     const block = (): string => blockOf(rule._text);
     const write = (body: string): void =>
-      replaceRule(rule, pageText(rule.selectorText, body));
+      putRule(rule, pageText(rule.selectorText, body, rule._texts()));
     const style = Object.create(CSSPageDescriptors.prototype);
     declarationBlocks.set(style, {
       value: (name) => String(call('blockValue', block(), name, 'page') ?? ''),
@@ -36619,7 +36720,7 @@ export function installDom(
     set selectorText(v: Any) {
       const selector = pageSelector(str(v));
       if (selector === null) return;
-      replaceRule(this, pageText(selector, pageBody(this)));
+      putRule(this, pageText(selector, pageBody(this), this._texts()));
     }
     get style(): Any {
       return (this._style ??= pageStyle(this));
@@ -36628,11 +36729,59 @@ export function installDom(
       this.style.cssText = v;
     }
     override get cssText(): string {
-      return pageText(this.selectorText, pageBody(this));
+      const margins = [...this.cssRules].map((rule: Any) => rule.cssText);
+      return pageText(this.selectorText, pageBody(this), margins);
+    }
+    override set cssText(_v: Any) {}
+    /** Its page-margin rules, which are all it holds besides declarations. */
+    override _texts(): string[] {
+      return blockPartsOf(blockOf(this._text), false).items.filter((text) =>
+        PAGE_MARGIN_RULE.test(text),
+      );
+    }
+    override _children(): string[] {
+      return this._texts();
+    }
+    override _ruleFor(given: string): string {
+      const rules: string[] = JSON.parse(String(call('cssRules', given, true)));
+      if (rules.length === 1 && PAGE_MARGIN_RULE.test(rules[0])) {
+        return rules[0];
+      }
+      throw new DOMException(
+        `Failed to insert the rule '${oneRule(given)}': an @page holds page-margin rules alone.`,
+        'HierarchyRequestError',
+      );
+    }
+  }
+  idlAttributes(CSSPageRule);
+  /** A page-margin rule (CSSOM 6.4.7, CSS Paged Media 3, 5.1), which an
+   *  `@page` alone holds: no page is laid out here, so it is drawn nowhere. */
+  class CSSMarginRule extends CSSRule {
+    override _type = 9;
+    _style: Any = null;
+    // made by a sheet alone (Web IDL: no constructor)
+    constructor(...args: Any[]) {
+      if (typeof args[0] !== 'string') {
+        throw new TypeError('Illegal constructor');
+      }
+      super(args[0], args[1]);
+    }
+    get name(): string {
+      return preludeOf(this._text).slice(1).trim().toLowerCase();
+    }
+    get style(): Any {
+      return (this._style ??= ruleStyleOf(this));
+    }
+    set style(v: Any) {
+      this.style.cssText = v;
+    }
+    override get cssText(): string {
+      const body = this.style.cssText;
+      return `@${this.name} { ${body ? `${body} ` : ''}}`;
     }
     override set cssText(_v: Any) {}
   }
-  idlAttributes(CSSPageRule);
+  idlAttributes(CSSMarginRule);
   /** A `@position-try` rule (CSS Anchor Positioning 1, 8.1): its name, and
    *  its declarations, which a page may set. */
   class CSSPositionTryRule extends CSSRule {
@@ -37505,7 +37654,8 @@ export function installDom(
     (text[0] !== '@' && text[0] !== ';' && strayClose(preludeOf(text))) ||
     // an `@import` imports a URL (CSS Cascade 5, 6.4)
     (/^@import(?![\w-])/i.test(text) &&
-      !/^(?:url\(|["'])/i.test(conditionOf(text))) ||
+      (!/^(?:url\(|["'])/i.test(conditionOf(text)) ||
+        importPrelude(conditionOf(text)).modifiers === null)) ||
     // a `@namespace` is a prefix, if any, and a URL (CSS Namespaces 3, 2)
     (/^@namespace(?![\w-])/i.test(text) && namespaceParts(text) === null) ||
     // `@starting-style` takes no prelude
@@ -37518,8 +37668,7 @@ export function installDom(
     // 4.1), or it is no rule: `@page :visited {}`, `@page a, {}`
     (/^@page(?![\w-])/i.test(text) &&
       pageSelector(conditionOf(text)) === null) ||
-    // a page-margin rule stands only in an `@page` (CSS Paged Media 3, 5.1),
-    // and its boxes are drawn nowhere here: none is in a list of rules
+    // a page-margin rule stands only in an `@page` (CSS Paged Media 3, 5.1)
     PAGE_MARGIN_RULE.test(text) ||
     // a `@position-try` names one dashed ident (CSS Anchor Positioning 1,
     // 4.2), or is no rule
@@ -37726,6 +37875,11 @@ export function installDom(
       rule._parent = parent;
       return rule;
     }
+    if (parent instanceof CSSPageRule) {
+      const rule = new CSSMarginRule(text, sheet);
+      rule._parent = parent;
+      return rule;
+    }
     const kind = atRuleKind(text);
     // `@layer` with no block is a statement of the layers it names
     const Rule =
@@ -37762,7 +37916,12 @@ export function installDom(
     }
     const items: Any[] = [];
     const used = new Set<Any>();
-    for (const i of keptRules(texts, !!parent, !!parent?._inStyle?.())) {
+    // an `@page`'s are its page-margin rules and no others (`_texts`)
+    const kept =
+      parent instanceof CSSPageRule
+        ? texts.keys()
+        : keptRules(texts, !!parent, !!parent?._inStyle?.());
+    for (const i of kept) {
       const text = texts[i];
       const rule = pool.get(text)?.shift() ?? ruleOf(text, sheet, parent);
       used.add(rule);
@@ -39676,6 +39835,11 @@ export function installDom(
       const failed = this._failed;
       this._came = [];
       this._failed = [];
+      // in a task of its own, which what awaited a face's `loaded` is in
+      // time to listen for
+      setTimer(() => this._tellSettled(came, failed), 0, [], false);
+    }
+    _tellSettled(came: Any[], failed: Any[]): void {
       dispatch(
         this,
         trusted(new FontFaceSetLoadEvent('loadingdone', { fontfaces: came })),
@@ -40477,6 +40641,24 @@ export function installDom(
     }
     // the root, or in quirks mode the body where it scrolls nothing of
     // its own, and else nothing (CSSOM View 7)
+    /** The element that shows this document in the one around it. */
+    _frameAround(): Any {
+      return this === document
+        ? frameElementNow()
+        : wrap(Number(call('frameElement', this._id)));
+    }
+    /** Its viewport, whichever box is asked for (`box-quads.ts`). */
+    _boxSpace(): Any {
+      const root = this.documentElement;
+      if (!root || (this !== document && !this.defaultView)) return null;
+      const v = this === document ? viewport() : (frameViewport(this) as Any);
+      const [barX, barY] = barRoom(this);
+      const box = [0, 0, v.width - barX, v.height - barY];
+      return {
+        map: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        boxes: { margin: box, border: box, padding: box, content: box },
+      };
+    }
     get scrollingElement(): Any {
       if (!call('quirks', this._id)) return this.documentElement;
       const body = this.body;
@@ -43418,7 +43600,14 @@ export function installDom(
   /** A transition's step, asked of the view that draws its document, for
    *  the element it was started on where it was. */
   const transitionOp = (vt: Any, op: string): Any =>
-    call(op, vt._doc._id, vt._scope ? vt._scope._id : null);
+    call(
+      op,
+      vt._doc._id,
+      vt._scope ? vt._scope._id : null,
+      op === 'vtOld' && vt._roots.length
+        ? JSON.stringify(vt._roots.map((root: Any) => root._id))
+        : null,
+    );
 
   /** How long an update callback may take before the transition is
    *  skipped (7.4, "implementation-defined"): Chrome's four seconds. */
@@ -43433,6 +43622,9 @@ export function installDom(
     /** The element it was started on (CSS View Transitions 2, 2.2), or
      *  null for the document's. */
     _scope: Any = null;
+    /** The shadow roots whose rules name what it captures, as it was started
+     *  with (`shadowRoots`). */
+    _roots: Any[] = [];
     _callback: Any;
     /** Whether `callUpdate` has already run (7.5), or a cross-document
      *  transition that has no update callback to call. */
@@ -44344,6 +44536,29 @@ export function installDom(
     const shown = frame ? frameDocumentOf(frame) : null;
     return !!shown && shown !== doc;
   };
+  /** `StartViewTransitionOptions.shadowRoots`, a `sequence<ShadowRoot>`
+   *  (WPT's css-view-transitions/scoped/shadow-roots-*), read once. */
+  const transitionRoots = (given: Any): Any[] => {
+    if (given === undefined) return [];
+    const wrong = (): never => {
+      throw new TypeError(
+        "Failed to read the 'shadowRoots' property from 'StartViewTransitionOptions': The provided value is not a sequence of ShadowRoot.",
+      );
+    };
+    if (
+      given === null ||
+      (typeof given !== 'object' && typeof given !== 'function') ||
+      typeof given[Symbol.iterator] !== 'function'
+    ) {
+      return wrong();
+    }
+    const roots = new Set<Any>();
+    for (const root of given) {
+      if (!(root instanceof ShadowRoot)) return wrong();
+      roots.add(root);
+    }
+    return [...roots];
+  };
   /** `document.startViewTransition()` (7.2), of the document asked. */
   const startViewTransition = (
     options: Any,
@@ -44356,9 +44571,14 @@ export function installDom(
         : options && typeof options === 'object'
           ? (options.update ?? null)
           : null;
+    const roots =
+      options && typeof options === 'object'
+        ? transitionRoots(options.shadowRoots)
+        : [];
     const vt = new ViewTransition(callback, TRANSITION_KEY);
     vt._doc = doc;
     vt._scope = scope;
+    vt._roots = roots;
     if (options && typeof options === 'object' && options.types) {
       for (const t of options.types) vt._types.add(t);
     }
@@ -46006,6 +46226,31 @@ export function installDom(
       fits: fits === 1,
     };
   };
+  // CSSOM View's GeometryUtils, on each interface that has the mixin
+  for (const Interface of [Element, Text, Document] as Any[]) {
+    const utils = {
+      getBoxQuads(options: Any = undefined): Any {
+        return boxQuads().quads(this, options);
+      },
+      convertQuadFromNode(quad: Any, from: Any, options: Any = undefined): Any {
+        return boxQuads().convert(this, 'Quad', quad, from, options);
+      },
+      convertRectFromNode(rect: Any, from: Any, options: Any = undefined): Any {
+        return boxQuads().convert(this, 'Rect', rect, from, options);
+      },
+      convertPointFromNode(
+        point: Any,
+        from: Any,
+        options: Any = undefined,
+      ): Any {
+        return boxQuads().convert(this, 'Point', point, from, options);
+      },
+    };
+    Object.defineProperties(
+      Interface.prototype,
+      Object.getOwnPropertyDescriptors(utils),
+    );
+  }
   /** The viewport of a frame's document of this realm's, which has no realm
    *  of its own: its frame's content box, scrolled as its view has it. */
   const frameViewport = (
@@ -66950,7 +67195,7 @@ export function installDom(
       }
       return false;
     }
-    auditLink(anchor);
+    auditLink(anchor, address);
     const target = linkTargetOf(anchor);
     if (!/^(|_self)$/i.test(target) && !namesOwnNavigable(anchor, target)) {
       // a frame of this document's that the target names hears it as its
@@ -67061,9 +67306,12 @@ export function installDom(
   /** What a followed link's `ping` names hears of it (HTML 4.6.6,
    *  hyperlink auditing): each URL, parsed against the link's document, is
    *  handed to the host, which makes the POST alongside the navigation. */
-  const auditLink = (link: Any): void => {
+  const auditLink = (link: Any, to: () => string): void => {
     if (!(
-      link instanceof HTMLAnchorElement || link instanceof HTMLAreaElement
+      link instanceof HTMLAnchorElement ||
+      link instanceof HTMLAreaElement ||
+      // an `<a>` in a drawing has one too (SVG 2, 16.2)
+      link instanceof SVGAElement
     )) {
       return;
     }
@@ -67086,7 +67334,7 @@ export function installDom(
         ? str(document.URL)
         : str(windowOfDocument(doc)?.location?.href ?? doc.URL);
     if (urls.length) {
-      call('ping', JSON.stringify(urls), str((link as Any).href), from);
+      call('ping', JSON.stringify(urls), str(to()), from);
     }
   };
 
@@ -75567,6 +75815,7 @@ export function installDom(
     CSSPositionTryDescriptors,
     CSSFontFaceDescriptors,
     CSSPageRule,
+    CSSMarginRule,
     CSSPageDescriptors,
     CSSNamespaceRule,
     CSSStyleProperties,
@@ -79628,12 +79877,17 @@ export function installDom(
       host: call,
       scopeOf: (name) => (paint ? worklets.scopeOf(paint, name) : 0),
       values: (el: Any, pseudo, name) => {
-        if (!pseudo) return el.computedStyleMap().getAll(name);
-        const text = getComputedStyle(el, pseudo).getPropertyValue(name);
-        if (name.startsWith('--')) {
-          return text ? reifyCustom(el, name, text.trim()) : [];
+        const custom = name.startsWith('--');
+        if (!pseudo) {
+          const values = el.computedStyleMap().getAll(name);
+          // one nothing set is an empty token sequence to a painter, and no
+          // value to a page, as Chromium has both
+          return values.length || !custom ? values : [unparsedOf('')];
         }
-        return reifyComputedOf(name, text);
+        const text = getComputedStyle(el, pseudo).getPropertyValue(name);
+        return custom
+          ? reifyCustom(el, name, text.trim())
+          : reifyComputedOf(name, text);
       },
       argument: (text, syntax) => {
         const json = str(call('syntaxMatch', syntax, text));
@@ -79645,6 +79899,9 @@ export function installDom(
         // drawn in this realm, whose pixels are what is handed over
         state.captured = true;
         const context = contextFor(canvas, '2d', { alpha });
+        // a painter's context has no font, so an em of its filters is the
+        // initial font size
+        context._state[FONT_SIZE] = 16;
         return {
           context,
           pixels: () =>
@@ -79658,6 +79915,9 @@ export function installDom(
         };
       },
       Path2D: G.Path2D,
+      get CanvasFilter() {
+        return (canvasFilterMade ??= canvasFilterClass());
+      },
       Matrix: G.DOMMatrix,
       image: (url, loaded) => {
         const image = document.createElement('img');

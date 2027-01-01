@@ -453,3 +453,36 @@ test('a border whose colour function is no colour is no border', () => {
     '2px solid color-mix(in srgb, red, blue)',
   );
 });
+
+test("a side's radii, and a corner's radius with its shape, are kept as few as say them", () => {
+  // CSS Borders 4, 3.3 and 3.9; WPT css-borders/corner-shape and
+  // css-borders/tentative/parsing
+  for (const [prop, value, want] of [
+    ['border-top-radius', '1px 2% / 3%', '1px 2% / 3%'],
+    ['border-inline-end-radius', '10px 10px / 5px 5px', '10px / 5px'],
+    ['corner-top-left', '10px / 5px notch', 'notch 10px 5px'],
+    ['corner-top-left', 'round 30%', '30%'],
+    [
+      'corner-top',
+      '10px 20px / 5px bevel scoop',
+      'bevel scoop 10px 20px / 5px',
+    ],
+    ['corner-top', 'bevel', 'bevel'],
+    ['corner-top', 'round', '0px'],
+    ['corner', '0% bevel', 'bevel 0%'],
+    [
+      'corner',
+      'bevel square bevel square 10px / 100%',
+      'bevel square 10px / 100%',
+    ],
+    ['corner', '1px 2px 3px bevel', 'bevel 1px 2px 3px'],
+    // none: too many, shapes in two places, a radius below nothing
+    ['border-top-radius', '1px 2px 3px', ''],
+    ['corner-top', 'bevel 10px scoop', ''],
+    ['corner-top-left', 'bevel scoop 10px', ''],
+    ['corner', '-1px bevel', ''],
+    ['corner', 'bevel /', ''],
+  ]) {
+    assert.equal(kept(prop, value), want, `${prop}: ${value}`);
+  }
+});

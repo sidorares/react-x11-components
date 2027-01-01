@@ -8,6 +8,7 @@
 
 import {
   AUTO,
+  isMathFunction,
   parseLength,
   resolve,
   splitCommas,
@@ -28,7 +29,13 @@ export type Radius =
 export type BasicShape =
   | { kind: 'circle'; r: Radius; at: readonly [Len, Len] }
   | { kind: 'ellipse'; rx: Radius; ry: Radius; at: readonly [Len, Len] }
-  | { kind: 'polygon'; points: readonly Len[]; rule: FillRule }
+  | {
+      kind: 'polygon';
+      points: readonly Len[];
+      rule: FillRule;
+      /** How far each vertex is rounded (`polygonAt`), where it is. */
+      round?: number;
+    }
   | {
       kind: 'inset' | 'rect' | 'xywh';
       lengths: readonly [Len, Len, Len, Len];
@@ -135,7 +142,13 @@ export function parseBasicShape(
           continue;
         }
         const len = length(part);
-        if (len === null || (typeof len === 'number' && len < 0)) return null;
+        if (len === null) return null;
+        if (typeof len === 'number' && len < 0) {
+          // a calculation below nought is nought (CSS Values 4, 10.12)
+          if (!isMathFunction(part)) return null;
+          read.push(0);
+          continue;
+        }
         read.push(len);
       }
       const pos = positionOf(position, length);
@@ -152,13 +165,8 @@ export function parseBasicShape(
     }
     case 'polygon': {
       const args = splitCommas(inner);
-      let rule: FillRule = 'nonzero';
-      const first = args[0]?.trim().toLowerCase();
-      if (first === 'nonzero' || first === 'evenodd') {
-        rule = first;
-        args.shift();
-      }
-      if (!args.length) return null;
+      const head = polygonHead(args, ctx);
+      if (!head || !args.length) return null;
       const points: Len[] = [];
       for (const arg of args) {
         const pair = splitValue(arg.trim());
@@ -169,7 +177,7 @@ export function parseBasicShape(
           points.push(len);
         }
       }
-      return { kind: 'polygon', points, rule };
+      return { kind: 'polygon', points, ...head };
     }
     case 'inset':
     case 'rect':
@@ -233,6 +241,91 @@ export function parseBasicShape(
     }
   }
   return null;
+}
+
+/**
+ * What a `polygon()` says ahead of its vertices (CSS Shapes 1, 3.1): a fill
+ * rule, how far its corners are rounded, or both, taken off `args`; null
+ * where it is neither. Corners rounded by nothing are square.
+ */
+export function polygonHead(
+  args: string[],
+  ctx: UnitContext,
+): { rule: FillRule; round?: number } | null {
+  const words = splitValue(args[0]?.trim() ?? '');
+  const first = words[0]?.toLowerCase();
+  let rule: FillRule = 'nonzero';
+  if (first === 'nonzero' || first === 'evenodd') {
+    rule = first;
+    words.shift();
+  } else if (first !== 'round') return { rule };
+  args.shift();
+  if (!words.length) return { rule };
+  if (words.length !== 2 || words[0].toLowerCase() !== 'round') return null;
+  const round = parseLength(words[1], ctx);
+  if (typeof round !== 'number') return null;
+  if (round < 0 && !isMathFunction(words[1])) return null;
+  return round > 0 ? { rule, round } : { rule };
+}
+
+/**
+ * A `polygon()`'s vertices in a box `w` by `h`, each flat as `x, y` from its
+ * corner, and each rounded by `round` cut into chords: the arc that touches
+ * both sides at it, no further along either than half way to the next
+ * vertex, which is what its radius is held to (3.1).
+ */
+export function polygonAt(
+  points: readonly Len[],
+  round: number | undefined,
+  w: number,
+  h: number,
+  tolerance = TOLERANCE,
+): number[] {
+  const at: number[] = [];
+  for (let i = 0; i + 1 < points.length; i += 2) {
+    at.push(resolve(points[i], w), resolve(points[i + 1], h));
+  }
+  const n = at.length;
+  if (!round || n < 6) return at;
+  const out: number[] = [];
+  for (let i = 0; i < n; i += 2) {
+    const [x, y] = [at[i], at[i + 1]];
+    const ax = at[(i + n - 2) % n] - x;
+    const ay = at[(i + n - 1) % n] - y;
+    const bx = at[(i + 2) % n] - x;
+    const by = at[(i + 3) % n] - y;
+    const a = Math.hypot(ax, ay);
+    const b = Math.hypot(bx, by);
+    // half the angle between the sides: a straight line, or a side back
+    // along itself, has no corner to round
+    const half = Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by)) / 2;
+    const tan = Math.tan(half);
+    if (!(a > 0 && b > 0) || tan < 1e-6 || tan > 1e6) {
+      out.push(x, y);
+      continue;
+    }
+    const r = Math.min(round, (tan * Math.min(a, b)) / 2);
+    const along = r / tan;
+    // the arc's centre, on the line half way between the sides
+    const reach =
+      r / Math.sin(half) / Math.hypot(ax / a + bx / b, ay / a + by / b);
+    const cx = x + (ax / a + bx / b) * reach;
+    const cy = y + (ay / a + by / b) * reach;
+    const from = Math.atan2(
+      y + (ay / a) * along - cy,
+      x + (ax / a) * along - cx,
+    );
+    let sweep =
+      Math.atan2(y + (by / b) * along - cy, x + (bx / b) * along - cx) - from;
+    if (sweep > Math.PI) sweep -= 2 * Math.PI;
+    if (sweep < -Math.PI) sweep += 2 * Math.PI;
+    const steps = chords(r, Math.abs(sweep), tolerance);
+    for (let k = 0; k <= steps; k += 1) {
+      const t = from + (k / steps) * sweep;
+      out.push(cx + r * Math.cos(t), cy + r * Math.sin(t));
+    }
+  }
+  return out;
 }
 
 /** A position — one keyword or length across, and down — as the two
@@ -379,13 +472,7 @@ export function shapePolygons(
       };
     }
     case 'polygon': {
-      const points: number[] = [];
-      for (let i = 0; i + 1 < shape.points.length; i += 2) {
-        points.push(
-          resolve(shape.points[i], w),
-          resolve(shape.points[i + 1], h),
-        );
-      }
+      const points = polygonAt(shape.points, shape.round, w, h, tolerance);
       return { polys: [points], rule: shape.rule };
     }
     case 'path':

@@ -568,17 +568,20 @@ const boxed = (shape: string | null, box: string | null): string =>
 /** A basic shape as `clip-path` keeps it, beside a box; undefined for what
  *  is not one, which `specified.ts` keeps as before. */
 export function basicShapeSpecified(value: string): string | null | undefined {
-  const v = value.trim();
-  const fn = /^([a-z-]+)\(/i.exec(v)?.[1]?.toLowerCase();
-  if (!fn || !/^(circle|ellipse|inset|rect|xywh|polygon|path)$/.test(fn)) {
+  const parts = splitValue(value.trim());
+  // the shape before its box or after it
+  if (
+    !parts.some((p) =>
+      /^(circle|ellipse|inset|rect|xywh|polygon|path)\(/i.test(p),
+    )
+  ) {
     return undefined;
   }
-  const parts = splitValue(v);
   let shape: Shape | null = null;
   let box: string | null = null;
   for (const part of parts) {
     if (
-      /^(margin-box|border-box|padding-box|content-box|fill-box|stroke-box|view-box)$/i.test(
+      /^(margin-box|border-box|half-border-box|padding-box|content-box|fill-box|stroke-box|view-box)$/i.test(
         part,
       )
     ) {

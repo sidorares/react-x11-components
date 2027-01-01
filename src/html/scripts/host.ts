@@ -20,6 +20,7 @@
 // have; a navigation is a link the browser follows.
 import type { LongFrames } from './long-frames.js';
 import { GAP_RULE_SHORTHANDS } from '../css/gap-rule-specified.js';
+import { CORNER_SIDE_NAMES, cornerSideNames } from '../css/corner-sides.js';
 import { clampLonghands, collapseClamps } from '../css/line-clamp.js';
 import { collapseMasks, maskLonghands } from '../css/mask-shorthand.js';
 import { orientationAngle } from '../display.js';
@@ -75,7 +76,7 @@ import { compileFilter } from '../css/svg-filter.js';
 import { DOCUMENT_ACCEPT, plainSite, trustworthy } from '../fetch-metadata.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import type { SubmittedEntry } from '../form.js';
-import { inEncoding, isOwnAddress, originAt } from '../url.js';
+import { corsOfKey, inEncoding, isOwnAddress, originAt } from '../url.js';
 import type { DocumentOrigin } from '../url.js';
 import {
   determineReferrer,
@@ -151,6 +152,7 @@ import {
   declareAdopts,
   setAdoptedBy,
   streamingFragment,
+  noteDefaultStyle,
   notePreferredSet,
   frameInserted,
   frameOrderOf,
@@ -393,6 +395,8 @@ import {
   blockParts,
   cssInput,
   importHead,
+  modifiedUrlText,
+  parseModifiedUrl,
   mediaMatches,
   parseDeclarations,
   parseMediaQuery,
@@ -432,6 +436,7 @@ import { SVG_PROPERTIES } from '../css/svg-properties.js';
 import type { SvgMeasure } from './svg-geometry.js';
 import {
   matchesSyntax,
+  PROPERTY_STATEMENT,
   RELATIVE_LENGTH,
   syntaxMatch,
   validSyntax,
@@ -1356,6 +1361,16 @@ interface PreflightEntry {
  * element that scrolls with the document and with every scroll container
  * around it.
  */
+/** `HtmlViewNode.boxSpace`'s answer: the map a row at a time, and each
+ *  fragment's rectangle, four numbers each, for each kind of box. */
+export interface ElementBoxSpace {
+  map: readonly number[];
+  margin: number[];
+  border: number[];
+  padding: number[];
+  content: number[];
+}
+
 export interface HandleInternals {
   /** `setControlValue` of a checkbox or a radio button for a page's script:
    *  what it changed is handed to `tell`, to be said with the rest of the
@@ -1660,7 +1675,10 @@ export interface HandleInternals {
    *  an element, as the focusing steps for it do whether or not it takes
    *  the focus (`HtmlViewNode.startAt`). */
   focusStartAt(element: Element | null): void;
-  transitionCaptureOld(scope?: Element | null): string;
+  transitionCaptureOld(
+    scope?: Element | null,
+    roots?: readonly object[],
+  ): string;
   /** The document's old state, captured for a cross-document view
    *  transition, handed out as the document goes: a number the view that
    *  draws the document shown in its place takes it by
@@ -1761,6 +1779,10 @@ export interface HandleInternals {
    *  (`HtmlViewNode.elementRects`): `getClientRects()`. Null where it has
    *  no box. */
   elementRects?(element: Element): Rect[] | null;
+  /** An element's boxes in a space of its own, and the map from it to
+   *  `elementRect`'s coordinates (`HtmlViewNode.boxSpace`): what
+   *  `getBoxQuads()` answers from. Null where it has no box. */
+  boxSpace?(element: Element): ElementBoxSpace | null;
   /** The box `edge` names of one of an element's pseudo-elements, in
    *  `elementRect`'s coordinates (`HtmlViewNode.pseudoElementRect`): a
    *  `CSSPseudoElement`'s `getBoxQuads()`. Null where it has none. */
@@ -2491,6 +2513,7 @@ function computedPseudo(b: Primitive): ComputedPseudo {
     b === 'picker(select)' ||
     b === 'checkmark' ||
     b === 'picker-icon' ||
+    b === 'column' ||
     b === 'scroll-marker' ||
     b === 'scroll-marker-group'
   )
@@ -3423,6 +3446,7 @@ const NODE_READS = new Set([
   'offset',
   'pickFiles',
   'pointerHover',
+  'boxSpace',
   'rect',
   'rects',
   'reset',
@@ -3530,6 +3554,8 @@ const LISTED_SHORTHANDS: Record<string, boolean> = Object.assign(
   },
   // a gap's rule's (`gap-rule-specified.ts`)
   Object.fromEntries(GAP_RULE_SHORTHANDS.map((name) => [name, false])),
+  // and a side's corners' (`corner-sides.ts`)
+  Object.fromEntries(CORNER_SIDE_NAMES.map((name) => [name, false])),
 );
 
 /** Every shorthand a block writes back from its longhands, and
@@ -3541,7 +3567,8 @@ const KEPT_SHORTHANDS: Record<string, readonly string[]> = {
   ...STORED_SHORTHANDS,
 };
 for (const name in LISTED_SHORTHANDS) {
-  const names = expandShorthand(name, 'none')!.map(([n]) => n);
+  const names =
+    cornerSideNames(name) ?? expandShorthand(name, 'none')!.map(([n]) => n);
   READ_SHORTHANDS[name] = names;
   if (LISTED_SHORTHANDS[name]) KEPT_SHORTHANDS[name] = names;
 }
@@ -4501,6 +4528,10 @@ function withDeclaration(
   const names = new Set([
     name,
     ...(expandShorthand(name, 'none') ?? []).map(([n]) => n),
+    // a shorthand kept whole, whose longhands it sets all the same
+    ...(name === 'white-space'
+      ? ['white-space-collapse', 'text-wrap-mode', 'white-space-trim']
+      : []),
   ]);
   const decls = declarationsIn(block);
   // `all` set or removed sets or removes every property it covers, and
@@ -4773,7 +4804,14 @@ export function cssRulesOf(
       // prelude is none, and `} b {}` drops `b`
       if (open[open.length - 1] !== ch) continue;
       open.pop();
-      if (!open.length && ch === '}') end(i + 1, false);
+      if (
+        !open.length &&
+        ch === '}' &&
+        // whose value may hold a block, to its `;`
+        !PROPERTY_STATEMENT.test(css.slice(start, i))
+      ) {
+        end(i + 1, false);
+      }
     } else if (ch === ';' && !open.length) {
       end(i + 1, true);
     }
@@ -16020,6 +16058,16 @@ export class DomHost {
         return absoluteUrls(text(a), text(b));
       },
     ],
+    // the request URL modifiers after a `url()`'s string, in the order CSSOM
+    // writes them: '' for none, null for one that is no `url()` for them
+    [
+      'urlModifiers',
+      function (op, a, b, c, d) {
+        const read = parseModifiedUrl(text(a));
+        if (!read) return read === null ? '' : null;
+        return modifiedUrlText('', read.modifiers).slice('url("" '.length, -1);
+      },
+    ],
     // whether a style rule's selectors are what the cascade takes, as it
     // parses a sheet (`selectorList`): a rule it drops is in no `cssRules`
     [
@@ -17138,12 +17186,14 @@ export class DomHost {
             : 0;
           return left === null ? -2 : left === Infinity ? -1 : left;
         }
-        const capture =
-          op === 'vtOld'
-            ? handle?.transitionCaptureOld
-            : handle?.transitionCaptureNew;
-        return capture
-          ? capture.call(handle, scope)
+        if (op === 'vtOld' && handle?.transitionCaptureOld) {
+          const roots = (JSON.parse(text(c) || '[]') as number[]).map((id) =>
+            this._node(id),
+          );
+          return handle.transitionCaptureOld(scope, roots);
+        }
+        return op === 'vtNew' && handle?.transitionCaptureNew
+          ? handle.transitionCaptureNew(scope)
           : this._op('transitionNames', null, null, null, null);
       },
     ],
@@ -17449,6 +17499,17 @@ export class DomHost {
         const rects = this._handle.elementRects?.(this._element(a));
         if (!rects || rects.length < 2) return '';
         return rects.map((r) => rectText(r)).join(',');
+      },
+    ],
+    // its map and its boxes, each a list of numbers, '' where it has none
+    [
+      'boxSpace',
+      function (op, a, b, c, d) {
+        this.flush();
+        const s = this._handle.boxSpace?.(this._element(a));
+        return s
+          ? [s.map, s.margin, s.border, s.padding, s.content].join('|')
+          : '';
       },
     ],
     // a pseudo-element's box, the edge it names, four numbers or '' where
@@ -28386,6 +28447,9 @@ export class DomHost {
     for (const el of found) {
       if (FRAME_TAGS.has(el.name)) this._framesPending.add(el);
     }
+    for (const el of steps) {
+      if (el.name === 'script') this.scriptsPending.add(el);
+    }
     // the details put in that have yet to be, as DOM's insert takes each
     // node in turn and runs its insertion steps before the next is in
     let pending: Set<Element> | null = null;
@@ -28422,7 +28486,18 @@ export class DomHost {
         // or changed saying it (HTML 4.2.5.1, `referrer`): a script put in
         // before it fetches under the policy before
         if (el.name === 'meta') {
-          if (!isForeign(el)) notePragmaLanguage(el);
+          if (!isForeign(el)) {
+            notePragmaLanguage(el);
+            // told apart from its insertion, which a script put in before it
+            // may have styled the document for already
+            if (noteDefaultStyle(el)) {
+              this._tell(el, {
+                type: 'attributes',
+                target: el,
+                attributeName: 'content',
+              });
+            }
+          }
           const root = shadowIncludingRoot(el);
           if (root instanceof Document) {
             this._noteReferrer(el, true);
@@ -28453,8 +28528,10 @@ export class DomHost {
           continue;
         }
         if (this._disposed) return;
-        if (el.name === 'script') this._prepareScript(el);
-        else if (el.name === 'link') {
+        if (el.name === 'script') {
+          this.scriptsPending.delete(el);
+          this._prepareScript(el);
+        } else if (el.name === 'link') {
           if (isModuleLink(el)) this._moduleLink(el);
           else this._preloadLink(el);
         } else {
@@ -28465,8 +28542,14 @@ export class DomHost {
       }
     } finally {
       for (const el of found) this._framesPending.delete(el);
+      for (const el of steps) this.scriptsPending.delete(el);
     }
   }
+
+  /** The scripts put in whose post-connection steps have yet to run
+   *  (`_connected`): theirs to start, where one put in before them has the
+   *  document looked at, which would take them for its own to run later. */
+  readonly scriptsPending = new Set<Element>();
 
   /** The frames put in whose post-connection steps have yet to run
    *  (`_connected`), which hold no navigable until they do. */
@@ -28811,12 +28894,12 @@ export class DomHost {
     const urls: string[] = [];
     for (const step of importHead(childTextOf(el), null)) {
       if (!('url' in step) || !step.url) continue;
+      const { url: written } = corsOfKey(step.url);
       // against its own document's base, which for one a script made is
       // `about:blank`, and a path of the page's origin resolves against
       // nothing there: every engine fetches it from the page's
       const url =
-        this._resolve(step.url, el, true) ||
-        this._resolve(step.url, null, true);
+        this._resolve(written, el, true) || this._resolve(written, null, true);
       if (url) urls.push(url);
     }
     if (!urls.length) return;
@@ -29764,7 +29847,7 @@ export class DomHost {
       return this._drawing(el)?.computedStyle(el, pseudo) ?? null;
     }
     // and a carousel's controls, which are its scroller's as it is drawn
-    if (pseudo?.startsWith('scroll-')) {
+    if (pseudo === 'column' || pseudo?.startsWith('scroll-')) {
       return this._drawing(el)?.computedStyle(el, pseudo) ?? null;
     }
     const style = this._frameComputed(el, pseudo);
