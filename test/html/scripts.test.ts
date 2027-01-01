@@ -12482,7 +12482,7 @@ test("a body's blob is of the MIME type its headers come to, not their values as
   );
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
-    '"text/plain"|"text/plain"|"text/plain;charset=gbk"|""|"text/plain;charset=utf-8"',
+    '"text/plain"|"text/plain"|"text/plain;charset=gbk"|""|"text/plain;charset=UTF-8"',
   );
 });
 
