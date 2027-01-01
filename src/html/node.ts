@@ -928,6 +928,7 @@ import {
   isTabbable,
   precedes,
   tabindexStays,
+  readInteractivity,
 } from './focus.js';
 import {
   buttonStandIn,
@@ -7542,6 +7543,10 @@ export class HtmlViewNode extends Node {
         kept.cascade.quirks === isQuirksDocument(this._source.document) &&
         (kept.cascade === this._styledWith ||
           kept.cascade === this._acrossSheets);
+      readInteractivity(
+        this._source.document,
+        (el) => this._styleOf(el)?.passive.interactivity,
+      );
       this._cascade = new Cascade(
         sheets,
         look,

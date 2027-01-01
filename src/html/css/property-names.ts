@@ -488,6 +488,7 @@ export const BROWSER_PROPERTIES: readonly string[] = [
   'inset-inline-end',
   'inset-inline-start',
   'interactivity',
+  'interactivity',
   'interest-delay',
   'interest-delay-end',
   'interest-delay-start',

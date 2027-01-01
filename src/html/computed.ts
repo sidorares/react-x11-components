@@ -3285,7 +3285,7 @@ const SHORTHANDS: Record<string, Composer> = {
       cornerAt(style, 'end', 'end'),
     ),
   outline: (all) =>
-    `${all['outline-color']} ${all['outline-style']} ${all['outline-width']}`,
+    `${all['outline-width']} ${all['outline-style']} ${all['outline-color']}`,
   'scroll-margin': (_, style, scale) => shortest(scrollMargins(style, scale)),
   'scroll-padding': (_, style, scale) => shortest(scrollPaddings(style, scale)),
   background: backgroundText,
