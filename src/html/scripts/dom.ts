@@ -6079,7 +6079,7 @@ export function installDom(
       // the computed value, where `getComputedStyle` has the resolved one:
       // an inset of `auto` on a positioned box is `auto` here
       const values = computedValuesOf(this._el);
-      const sides = /^((?:margin|padding|inset)-(?:block|inline))$/.test(name)
+      const sides = /^(?:margin|padding)-(?:block|inline)$/.test(name)
         ? [values?.[`${name}-start`], values?.[`${name}-end`]]
         : [];
       const text =
