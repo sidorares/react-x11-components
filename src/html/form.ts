@@ -2057,8 +2057,10 @@ const CUSTOM_ERRORS = new WeakMap<Element, string>();
  *  does a control. */
 const FORM_ASSOCIATED = new WeakSet<Element>();
 
-/** The boxes a script set `indeterminate` on. */
-const INDETERMINATE = new WeakSet<Element>();
+/** What a box's `indeterminate` was last set to, by a script or a click: its
+ *  dirty indeterminateness. One nothing set is as its
+ *  `defaultindeterminate` says. */
+const INDETERMINATE = new WeakMap<Element, boolean>();
 
 /** The controls whose validity the user is to see (HTML 4.10.18.5, "user
  *  validity"): `:user-valid` and `:user-invalid` read it. */
@@ -2073,7 +2075,8 @@ export function copyControlState(from: Element, to: Element): void {
   const typed = TYPED.get(from);
   if (typed !== undefined) TYPED.set(to, typed);
   if (SET_BY_SCRIPT.has(from)) SET_BY_SCRIPT.add(to);
-  if (INDETERMINATE.has(from)) INDETERMINATE.add(to);
+  const mixed = INDETERMINATE.get(from);
+  if (mixed !== undefined) INDETERMINATE.set(to, mixed);
   const kept = MARKUP.get(from);
   if (kept && tagOf(from) !== 'select') {
     MARKUP.set(to, { attribs: { ...kept.attribs } });
@@ -2175,15 +2178,16 @@ export function setCustomFormValue(
 
 /** A control's `indeterminate` IDL attribute: whether it changed. */
 export function setIndeterminate(el: Element, on: boolean): boolean {
-  if (INDETERMINATE.has(el) === on) return false;
-  if (on) INDETERMINATE.add(el);
-  else INDETERMINATE.delete(el);
-  return true;
+  const was = indeterminateSet(el);
+  INDETERMINATE.set(el, on);
+  return was !== on;
 }
 
-/** What a script last set a control's `indeterminate` to. */
+/** A control's `indeterminate`: what it was last set to, or its default. */
 export function indeterminateSet(el: Element): boolean {
-  return INDETERMINATE.has(el);
+  return (
+    INDETERMINATE.get(el) ?? attr(el, 'defaultindeterminate') !== undefined
+  );
 }
 
 /** A control's user validity: whether it changed. */
@@ -2340,6 +2344,9 @@ export class FormState {
       changed = CHOSEN.delete(el) || changed;
       changed = setUserValidity(el, false) || changed;
       SET_BY_SCRIPT.delete(el);
+      const mixed = indeterminateSet(el);
+      INDETERMINATE.delete(el);
+      changed = indeterminateSet(el) !== mixed || changed;
       this._edited.delete(el);
       const snapshot = MARKUP.get(el);
       if (snapshot) {
@@ -2635,7 +2642,7 @@ export function isIndeterminate(el: Element): boolean {
   if (tag === 'progress') return attr(el, 'value') === undefined;
   if (tag !== 'input') return false;
   const type = inputType(el);
-  if (type === 'checkbox') return INDETERMINATE.has(el);
+  if (type === 'checkbox') return indeterminateSet(el);
   return type === 'radio' && !groupChecked(el);
 }
 
@@ -2681,7 +2688,7 @@ export function controlChange(target: Element): HtmlChange {
 
 /** The attributes an answer above reads of the element it is about. */
 const CONTROL_ATTRIBUTE =
-  /^(?:-rx-form|type|value|required|readonly|disabled|min|max|step|pattern|minlength|maxlength|multiple|placeholder|checked|selected|name|form)$/;
+  /^(?:-rx-form|type|value|required|readonly|disabled|min|max|step|pattern|minlength|maxlength|multiple|placeholder|checked|defaultindeterminate|selected|name|form)$/;
 
 /** The elements a change to what a form owns can hold it through. */
 const HOLDS_CONTROLS = new Set(['form', 'fieldset', 'select', 'optgroup']);

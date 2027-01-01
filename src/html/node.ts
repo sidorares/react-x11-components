@@ -11664,7 +11664,15 @@ export class HtmlViewNode extends Node {
     const s = this._scale;
     return this._images.chooseLaidOut(facts.pictures, (el) => {
       const box = this._firstBoxesOf(tree).get(el);
-      return box?.kind === 'replaced' ? box.contentWidth / s : null;
+      if (box?.kind !== 'replaced') return null;
+      const width = box.contentWidth / s;
+      const fit = box.style.objectFit;
+      if (fit === 'fill' || fit === 'none') return width;
+      return {
+        width,
+        height: box.contentHeight / s,
+        fit: fit === 'cover' ? 'cover' : 'contain',
+      };
     });
   }
 

@@ -4126,3 +4126,33 @@ test('a fixed popover in a vertical page in a scroll pane is seen, its anchor be
     pixelsIn(result.ctx, { x, y: 10, width: 1, height: 1 });
   assert.deepStrictEqual([...(await at(350))], [255, 0, 0, 255]);
 });
+
+test("align-content sets a vertical block's lines across it", async () => {
+  // WPT's align-content-block-float-vertical
+  const at = async (mode: string, align: string) => {
+    const box = (style: string, inside: string) =>
+      `<div style="${style}">${inside}</div>`;
+    const inner = '<div id="c" style="width:20px;height:30px"></div>';
+    const { node, result } = await render(
+      `<style>body{margin:0}</style>` +
+        box(
+          `writing-mode:${mode};width:100px;height:50px;align-content:${align}`,
+          inner,
+        ),
+    );
+    const x = rectOf(view(node), 'c').x;
+    result.unmount();
+    return Math.round(x);
+  };
+  assert.deepStrictEqual(
+    [
+      await at('vertical-rl', 'start'),
+      await at('vertical-rl', 'center'),
+      await at('vertical-rl', 'end'),
+      await at('vertical-lr', 'center'),
+      await at('vertical-lr', 'end'),
+      await at('sideways-lr', 'end'),
+    ],
+    [80, 40, 0, 40, 80, 80],
+  );
+});

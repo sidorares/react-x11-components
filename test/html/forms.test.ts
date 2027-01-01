@@ -7389,3 +7389,47 @@ test('a control under a mask is mounted only where the mask shows it', async () 
   assert.strictEqual(clip('b')?.width, 100, 'half of the second');
   assert.strictEqual(clip('c'), undefined);
 });
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  "defaultindeterminate is a box's indeterminate until something sets it, and after a reset",
+  async () => {
+    const page = await scriptedPage(
+      `<form id="f"><input id="b" type="checkbox" defaultindeterminate></form><script>
+       var b = document.getElementById('b'), f = document.getElementById('f'), out = [];
+       var say = function () { out.push(+b.indeterminate + '' + +b.matches(':indeterminate')); };
+       say();
+       b.defaultIndeterminate = false; say();
+       b.defaultIndeterminate = true; say();
+       b.click(); say();
+       b.defaultIndeterminate = false; b.defaultIndeterminate = true; say();
+       f.reset(); say();
+       console.log('out ' + out.join(' '));
+       </script>`,
+    );
+    assert.strictEqual(await page.until('out'), '11 00 11 00 00 11');
+    page.result.unmount();
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a text area a page scrolls before it is drawn is scrolled there, and one with no room is no wider than its box',
+  async () => {
+    // WPT's textarea-scroll-restoration and textarea-padding-istart-moves-content
+    const page = await scriptedPage(
+      `<textarea id="t" rows="3">A\nB\nC\nD\nE\nF\nG\nH\nI</textarea><script>
+       var t = document.getElementById('t');
+       t.scrollTop = 10000;
+       requestAnimationFrame(function () { requestAnimationFrame(function () {
+         console.log('out ' + (t.scrollTop > 0));
+       }); });
+       </script>`,
+    );
+    assert.strictEqual(await page.until('out'), 'true');
+    page.result.unmount();
+    await render(
+      '<textarea placeholder="area" style="width:0;height:60px;padding:0 0 0 80px"></textarea>',
+    );
+    const area = screen.getByPlaceholder('area') as unknown as DrawnNode;
+    assert.ok(area.abs.width <= 83, `${area.abs.width} wide`);
+  },
+);

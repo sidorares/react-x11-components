@@ -66,6 +66,7 @@ import {
 import type { Box, BoxTree, LineBox } from './boxes.js';
 import { GUTTERS, NO_GUTTER, gutters } from './gutters.js';
 import type { Gutter } from './gutters.js';
+import { LEGEND_PLACE, legendsPlaced } from './fieldset.js';
 import { lanesAreRows } from './css-grid.js';
 import { hungReach, uncutLine } from './inline.js';
 import { clipsOverflow, containingBlockOf, hasRect, holds } from '../paint.js';
@@ -636,10 +637,15 @@ export function escapes(box: Box, scroller: Box): boolean {
 }
 
 /** What a scroll container's scroll leaves where it is: what escapes it, and
- *  the tree of a view transition started on it, which stands over it as the
+ *  its rendered legend, and the tree of a view transition started on it, which stands over it as the
  *  top layer does over a document (CSS View Transitions 2, 6). */
 export function staysPut(box: Box, scroller: Box): boolean {
-  return SCOPE_TREES.get(scroller) === box || escapes(box, scroller);
+  return (
+    SCOPE_TREES.get(scroller) === box ||
+    // a fieldset's legend is in its border, and not in what it scrolls
+    (legendsPlaced.any && LEGEND_PLACE.get(scroller)?.legend === box) ||
+    escapes(box, scroller)
+  );
 }
 
 function moveLines(

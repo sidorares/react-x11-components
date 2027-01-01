@@ -1551,9 +1551,52 @@ test('sizes: the first entry whose condition holds, past entries that are none, 
   );
   assert.strictEqual(
     laidOut('(min-width: 600px) auto, 300px', 120),
-    120,
-    'and one that does',
+    300,
+    'and one that does, which an auto is never under',
   );
+});
+
+test("sizes of a width and a height: each candidate's width is its own ratio's, covering the box or contained in it", () => {
+  const env = {
+    width: 1000,
+    height: 700,
+    scale: 1,
+    scheme: 'light' as const,
+    reader: false,
+    scripting: false,
+    decodes: () => true,
+  };
+  const densities = (sizes: string, set: string, ratio?: number) =>
+    normalize(parseSrcset(set), sourceSize(parseSizes(sizes), env), ratio).map(
+      (c) => c.density,
+    );
+  const set = 'a 600w 400h, b 600w 1200h, c 600w, d 2x';
+  assert.deepStrictEqual(densities('cover 300px 400px', set), [1, 2, 2, 2]);
+  assert.deepStrictEqual(densities('CONTAIN 300px 400px', set), [2, 3, 2, 2]);
+  assert.deepStrictEqual(
+    densities('cover 300px 400px', set, 1),
+    [1, 2, 1.5, 2],
+    'the dimension attributes stand for an h left out',
+  );
+  assert.deepStrictEqual(
+    densities(
+      '(max-width: 0px) 1px, (min-width: 0px)cover 50vw calc(1px)',
+      'c 600w',
+    ),
+    [1.2],
+    'after a condition, a function among them',
+  );
+  // none of these is a size, and the list goes on past it
+  for (const none of [
+    'cover 600px',
+    'cover 600px 600px 600px',
+    'contain -600px 600px',
+    'fill 600px 600px',
+    '(min-width: 0px) cover 600px',
+    '(min-width: 0px) cover 1px 2px 600px',
+  ]) {
+    assert.deepStrictEqual(densities(`${none}, 300px`, 'c 600w'), [2], none);
+  }
 });
 
 test('an image allows auto in its sizes where it loads lazily and its sizes starts with it, as written', () => {

@@ -690,11 +690,19 @@ the same way, and so does this:
   leaves the `<img>`'s ratio;
 - a source that is not chosen sizes nothing, whatever it says.
 
+**A source size may be of both axes**, `sizes="cover 300px 200px"` or
+`contain`, before a condition or after one.
+Each candidate is then measured by the width it comes to in that box: by
+the ratio of its `w` and `h` descriptors, or else of the `width` and
+`height` attributes, and by the box's width where it has neither.
+An `auto` of an image whose `object-fit` covers or contains is measured the
+same way, in its content box.
+
 **`sizes="auto"` is the image's laid-out width**, the width of its content
 box in CSS pixels, in an `<img loading="lazy">` whose `sizes` is `auto` or
 starts with `auto,`. WordPress 6.7 writes `sizes="auto, …"` on every lazy
-image. A `<source>` with no `sizes` before such an image counts as `auto`
-too. Such an image's source is chosen with the rest, and its candidate
+image. A `<source>` with no `sizes` takes its image's.
+An `auto` under a media condition is no size. Such an image's source is chosen with the rest, and its candidate
 once it is laid out, again whenever its width moves. Nothing is asked for
 until then, neither the size the entries after `auto` give nor the
 `src`.
@@ -7388,9 +7396,12 @@ things are not as a video's:
   and a page's thousand blips hold no thousand players. A failure is the
   next source's turn.
 
-There is no autoplay policy yet: a page plays when it asks, as it did when
-nothing was heard, so a host that shows pages it does not trust should
-mute them itself until the user has used them.
+A page plays when it asks, as it did when nothing was heard, so a host that
+shows pages it does not trust should mute them itself until the user has used
+them.
+A document whose Permissions Policy denies it `autoplay`, another origin's
+frame with no `allow="autoplay"` among them, plays nothing with sound until
+the user has pressed or typed in it: `play()` rejects with `NotAllowedError`.
 
 ## Embedded content
 
@@ -9598,8 +9609,7 @@ the start and `space-around` and `space-evenly` in the middle, and only an
 A `last baseline` is at the end, as in Firefox and Safari, where Chrome does
 not take one, and a block taller than the column it is in keeps its content at
 its start.
-It does not apply in a vertical writing mode yet, where the content starts at
-the top as before.
+In a vertical writing mode it sets the content across the page.
 A block that makes a formatting context of its own — an `overflow` that
 scrolls (any but `visible` and `clip`), a table, `display: flow-root`, a list
 item written `flow-root list-item`, or an inline one written
@@ -15342,6 +15352,8 @@ The document draws its box, and a text field's widget is mounted bare in it.
 A checkbox and a radio button are boxes with a `::checkmark`, which the page
 styles and animates as it does a customizable option's, and a checkbox a
 script made `indeterminate` shows a dash.
+`defaultindeterminate` in the markup is what a checkbox's `indeterminate` is
+until a click or a script sets it, and again after a reset.
 A `<meter>`'s fill is green, orange or red by its region, a `<progress>`'s its
 own colour, and a colour well is filled with its colour.
 A disabled one is at half its colour, under a `not-allowed` cursor.
