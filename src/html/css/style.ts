@@ -1824,6 +1824,9 @@ export interface ComputedStyle {
    *  keyword where it is `currentColor`, worked out against each element's
    *  `color` where its caret is. */
   caretColor: string | null;
+  /** `caret-color`'s second colour, the character's under a block caret,
+   *  null for `auto`, its own. */
+  caretTextColor: string | null;
   /** `clip: rect(…)`: the part of an absolutely positioned box that shows,
    *  its edges measured from the border box's top left, a null edge the
    *  border box's own (CSS 2.1 11.1.2). Null for `auto`. */
@@ -2443,6 +2446,7 @@ export const INHERITED = [
   'scrollbarThumbColor',
   'scrollbarTrackColor',
   'caretColor',
+  'caretTextColor',
   'colorScheme',
   'colorSchemeKeywords',
   'textFillColor',
@@ -2897,6 +2901,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     scrollbarThumbColor: null,
     scrollbarTrackColor: null,
     caretColor: null,
+    caretTextColor: null,
     clip: null,
     clipPath: null,
     opacity: 1,
@@ -3205,6 +3210,7 @@ export function inherit(
   out.scrollbarThumbColor = parent.scrollbarThumbColor;
   out.scrollbarTrackColor = parent.scrollbarTrackColor;
   out.caretColor = parent.caretColor;
+  out.caretTextColor = parent.caretTextColor;
   out.colorScheme = parent.colorScheme;
   out.colorSchemeKeywords = parent.colorSchemeKeywords;
   out.webColors = parent.webColors;
@@ -5098,12 +5104,18 @@ export function applyDeclaration(
       return;
     }
     case 'caret-color': {
-      if (value.trim().toLowerCase() === 'auto') {
+      const words = splitValue(value);
+      if (words.length === 1 && /^auto$/i.test(words[0])) {
         style.caretColor = null;
+        style.caretTextColor = null;
         return;
       }
-      const color = parseColor(value);
-      if (color !== null) style.caretColor = color;
+      const color = parseColor(words[0]);
+      const own = words.length < 2 || /^auto$/i.test(words[1]);
+      const text = own ? null : parseColor(words[1]);
+      if (color === null || (!own && text === null) || words.length > 2) return;
+      style.caretColor = color;
+      style.caretTextColor = text;
       return;
     }
     case 'overflow':
@@ -15279,7 +15291,7 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   'overflow-y': ['overflowY'],
   'scrollbar-width': ['scrollbarWidth'],
   'scrollbar-color': ['scrollbarThumbColor', 'scrollbarTrackColor'],
-  'caret-color': ['caretColor'],
+  'caret-color': ['caretColor', 'caretTextColor'],
   opacity: ['opacity'],
   'scroll-snap-type': ['scrollSnapType'],
   'scroll-snap-align': ['scrollSnapAlign'],
