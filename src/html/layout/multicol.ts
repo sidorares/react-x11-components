@@ -3078,9 +3078,11 @@ function leastFor(
  * is no shorter than: a box that goes whole, a line, and the lines of a
  * block that `orphans` keeps together at its start and `widows` at its end
  * (as Blink's initial balancing pass takes them,
- * `PropagateTallestUnbreakableBlockSize`).
+ * `PropagateTallestUnbreakableBlockSize`). What a negative margin put above
+ * the first column's top, `from`, takes no room in it (WPT's css-multicol/
+ * multicol-fill-balance-038).
  */
-function tallestOf(groups: Group[]): number {
+function tallestOf(groups: Group[], from = -Infinity): number {
   let tallest = 0;
   for (let i = 0; i < groups.length; i += 1) {
     const group = groups[i];
@@ -3097,7 +3099,7 @@ function tallestOf(groups: Group[]): number {
       continue;
     }
     if (!block) {
-      tallest = Math.max(tallest, group.bottom - group.top);
+      tallest = Math.max(tallest, group.bottom - Math.max(group.top, from));
       continue;
     }
     const run = linesAbout(groups, i);
@@ -3191,14 +3193,25 @@ export function layoutColumns(
   );
   if (Number.isFinite(known)) unalignBroken(box, known);
   gathered = gatherAll();
+  const headed =
+    about &&
+    cutAbout(box, about.box) &&
+    box.style.passive['break-before'] === 'avoid' &&
+    !Number.isFinite(limit)
+      ? about.height - ((top - about.base + EPS) % about.height)
+      : 0;
   if (Number.isFinite(known)) {
     const tall = new Set<Box>();
     for (let pass = 0; pass < 8; pass += 1) {
       const before = tall.size;
       for (const [b, unit] of gathered.boxes) {
+        // — or than what is left of the column about the container, where the
+        // box is first in one that avoids a break before it, which goes
+        // before the box's own wish (WPT's multicol-nested-015)
+        const first = unit === gathered.units[0] && headed;
         if (
           b.style.breakInside === 'avoid' &&
-          unit.bottom - unit.top > known + EPS &&
+          unit.bottom - unit.top > (first ? headed : known) + EPS &&
           !whole(b, false)
         ) {
           tall.add(b);
@@ -3385,6 +3398,10 @@ export function layoutColumns(
     // past which its columns go on in that row beyond its edge, as they
     // do in one that is not cut (8.2)
     let lastRow = Infinity;
+    // what of a row's own height the outer column before had no room for,
+    // which the row goes on with at the next one's top (WPT's
+    // column-height-025)
+    let rest = 0;
     const make = (j: number): void => {
       while (tops.length <= j && tops.length <= lastRow) {
         let y: number;
@@ -3396,10 +3413,14 @@ export function layoutColumns(
           const k = tops.length - 1;
           const foot = tops[k] + sizes[k];
           const end = rowEnd(tops[k]);
+          const goesOn = rest > EPS && Number.isFinite(rest);
           // the next row a gap down, or at the next outer column's top
           // where what is left of this one is no more than the gap
-          y = foot + gap < end - EPS ? foot + gap : Math.max(foot, end);
-          h = H;
+          y =
+            !goesOn && foot + gap < end - EPS
+              ? foot + gap
+              : Math.max(foot, end);
+          h = goesOn ? rest : H;
         }
         let end = rowEnd(y);
         // a row of its own height starts only where it fits in what is
@@ -3407,7 +3428,11 @@ export function layoutColumns(
         // it is cut to the column (WPT's column-height-028 and -025)
         if (
           end - y <= EPS ||
-          (tops.length && Number.isFinite(h) && h - (end - y) > EPS)
+          (tops.length &&
+            Number.isFinite(h) &&
+            h - (end - y) > EPS &&
+            outer &&
+            end - y < outer.height - clonedHead - clonedFoot - EPS)
         ) {
           y = end;
           end = rowEnd(y);
@@ -3415,6 +3440,7 @@ export function layoutColumns(
         const size = Math.min(h, end - y, ownBottom - y);
         tops.push(y);
         sizes.push(Math.max(0, size));
+        rest = h - size;
         if (y + size >= ownBottom - EPS) lastRow = tops.length - 1;
       }
     };
@@ -3429,14 +3455,14 @@ export function layoutColumns(
           // where they are the first of the container and it avoids a break
           // before it, which leaving that row empty would be (WPT's
           // multicol-nested-019, and -016 after something)
+          const j = Math.floor(c / count);
           if (
             soft &&
-            c === 0 &&
+            j === 0 &&
             box.style.passive['break-before'] === 'avoid'
           ) {
             return 0;
           }
-          const j = Math.floor(c / count);
           if (need <= rowHeight(j) + EPS) return 0;
           if (rowAt(j + 1) === rowAt(j)) return 0;
           if (!(rowHeight(j + 1) > rowHeight(j) + EPS)) return 0;
@@ -3586,6 +3612,9 @@ export function layoutColumns(
         const until = c + 1 < made ? filled.tops[c + 1] : from + strip;
         foot = Math.max(foot, until - filled.tops[c]);
       }
+      // and a row whose columns part its content is all there is left of
+      // the column about it, as Blink has it (WPT's multicol-nested-020)
+      if (made - end * count > 1 && nested) foot = rowHeight(end);
       foot = Math.min(foot, rowHeight(end));
     }
     reach = groups.length ? rowTop(end) + foot - top : 0;
@@ -3728,7 +3757,7 @@ export function layoutColumns(
       Number.isNaN(at)
         ? Math.max(
             strip / columns.count,
-            tallestOf(groups),
+            tallestOf(groups, from),
             uncut,
             forcedLeast(groups, from, overrun, columns.count),
           )
