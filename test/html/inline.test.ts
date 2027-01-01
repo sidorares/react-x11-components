@@ -2715,3 +2715,48 @@ metric(
     assert.strictEqual(broken[0].w, whole[0].w, 'as wide as with no break');
   },
 );
+
+metric(
+  'word-break: auto-phrase keeps a Japanese phrase whole while a line holds it',
+  async () => {
+    // WPT's word-break-auto-phrase-overflow-001 and -intrinsic-001
+    const linesIn = async (
+      css: string,
+      lang = 'ja',
+      text = '楽しいドライブ',
+    ) => {
+      const { node } = await render(
+        `<style>p{margin:0;font:20px sans-serif;word-break:auto-phrase}</style><p id="p" lang="${lang}" style="${css}">${text}</p>`,
+        600,
+      );
+      const el = view(node);
+      const all = el.textContent();
+      const lines = linesOf(el, 'p').map((l) =>
+        all.slice(l.textStart, l.textEnd).trim(),
+      );
+      const { width } = boxOf(el, 'p');
+      cleanup();
+      return { lines, width };
+    };
+    const { width: em } = await linesIn('width:max-content', 'ja', 'ドドドド');
+    const px = em / 4;
+    const whole = ['楽しい', 'ドライブ'];
+    assert.deepEqual((await linesIn(`width:${px * 6.5}px`)).lines, whole);
+    const least = await linesIn('width:min-content');
+    assert.deepEqual(least.lines, whole);
+    // in room for no phrase it breaks as normal text does
+    assert.deepEqual((await linesIn(`width:${px * 3.2}px`)).lines, [
+      '楽しい',
+      'ドライ',
+      'ブ',
+    ]);
+    // and in no other language are there phrases
+    assert.deepEqual((await linesIn(`width:${px * 6.5}px`, 'zh')).lines, [
+      '楽しいドライ',
+      'ブ',
+    ]);
+    // a word is hyphenated nowhere a line holds it
+    const word = await linesIn('width:min-content', 'en', 'con&shy;sider');
+    assert.deepEqual(word.lines.length, 1);
+  },
+);

@@ -145,6 +145,7 @@ import {
   breakOpportunities,
   movesBreaks,
 } from './word-break.js';
+import { JAPANESE } from './phrases.js';
 import { LineBreaker } from 'linebreak';
 import { languageOf } from '../css/cascade.js';
 import { emBoxOf } from './annotations.js';
@@ -2613,6 +2614,7 @@ function layLinesOf(
       lineHeightMul,
       align,
       fonts,
+      !!options.cutsInNoRoom,
     );
     // each line as tall as `finishLine` makes it, which is all the loop
     // would do with these breaks (`restrutLines`)
@@ -4716,6 +4718,7 @@ function breaksOwnWay(items: readonly Item[]): boolean {
       style.lineBreakAnywhere ||
       style.wordBreak === 'break-all' ||
       style.wordBreak === 'keep-all' ||
+      phrasesOf(item) ||
       style.lineBreak === 'loose' ||
       (style.lineBreak !== 'strict' && SMALL_KANA.test(item.run.text)) ||
       DICTIONARY_LETTERS.test(item.run.text)
@@ -4724,6 +4727,20 @@ function breaksOwnWay(items: readonly Item[]): boolean {
     }
   }
   return false;
+}
+
+/** How a text of `word-break: auto-phrase` is set (`BreakRule.phrases`): by
+ *  phrases where it is in Japanese, which is the language they are found in,
+ *  and with its soft hyphens held back in any. */
+function phrasesOf(
+  item: Extract<Item, { kind: 'text' }>,
+): 'japanese' | 'hyphens' | undefined {
+  if (item.box.style.wordBreak !== 'auto-phrase') return undefined;
+  const { text } = item.run;
+  if (JAPANESE.test(text) && /^ja(?:-|$)/i.test(contentLanguage(item.box))) {
+    return 'japanese';
+  }
+  return text.includes('\u00ad') ? 'hyphens' : undefined;
 }
 
 /** Whether a box's text is in the Chinese or Japanese writing system, by
@@ -4778,6 +4795,7 @@ function breakRulesOf(
         writtenInCjk(item.box),
       keepsSpaces: style.whiteSpace === 'pre-wrap',
       breakSpaces: keepsBreakSpaces(item),
+      phrases: phrasesOf(item),
     });
     at = end;
   }
@@ -4840,6 +4858,9 @@ function layoutOwnBreaks(
   lineHeightMul: number,
   align: string,
   fonts: FontsLike,
+  /** Whether a line too short for a phrase breaks inside it: not where a
+   *  width is asked, whose least is the widest phrase. */
+  intoPhrases: boolean,
 ): InlineResult | null {
   const runs: TextRun[] = [];
   let text = '';
@@ -4852,7 +4873,8 @@ function layoutOwnBreaks(
   if (rtl ? !ONLY_RTL.test(text) : RTL_TEXT.test(text)) return null;
   const starts = runStarts(runs);
   const rules = breakRulesOf(items);
-  const breaks = breakOpportunities(text, rules);
+  const places = breakOpportunities(text, rules);
+  const breaks = places.filter((place) => !place.within);
   const forced = new Set(breaks.filter((k) => k.required).map((k) => k.at));
   const keepsSpaces = rules.some((r) => r.keepsSpaces && !r.breakSpaces);
   const breakSpacesAt = (at: number): boolean =>
@@ -4873,6 +4895,7 @@ function layoutOwnBreaks(
       (r) =>
         !r.anywhere &&
         !r.breakSpaces &&
+        !r.phrases &&
         r.wordBreak !== 'break-all' &&
         r.wordBreak !== 'keep-all' &&
         r.lineBreak !== 'loose',
@@ -4964,7 +4987,26 @@ function layoutOwnBreaks(
           : 0;
     const fits = (k: number): boolean =>
       xAt(inkEnd(breaks[k].at, from)) - x0 <= width + FIT_SLACK;
-    if (!fits(b)) return cuts ? -1 : breaks[b].at;
+    if (!fits(b)) {
+      // a phrase the line does not hold breaks as `normal` text does, but
+      // at a soft hyphen, whose hyphen is the engine's to draw
+      if (intoPhrases && places.length > breaks.length) {
+        let into: number | null = null;
+        for (const { at } of places) {
+          if (at <= from) continue;
+          if (into !== null && xAt(inkEnd(at, from)) - x0 > width + FIT_SLACK) {
+            break;
+          }
+          into = at;
+          if (at >= breaks[b].at) break;
+        }
+        if (into !== null && into < breaks[b].at) {
+          const over = xAt(inkEnd(into, from)) - x0 > width + FIT_SLACK;
+          return text[into - 1] === '\u00ad' || (over && cuts) ? -1 : into;
+        }
+      }
+      return cuts ? -1 : breaks[b].at;
+    }
     let lo = b;
     let hi = last;
     while (lo < hi) {
@@ -9503,7 +9545,9 @@ function hyphenated(items: Item[], fonts: FontsLike): Item[] {
     (item): item is Extract<Item, { kind: 'text' }> =>
       isText(item) &&
       !item.control &&
-      item.box.style.passiveInherited['hyphens'] === 'auto',
+      item.box.style.passiveInherited['hyphens'] === 'auto' &&
+      // which sets its words whole (CSS Text 4, 6.1)
+      item.box.style.wordBreak !== 'auto-phrase',
   );
   if (!auto || breaksOwnWay(items) || !drawsHyphens(fonts, auto.run)) {
     return items;
