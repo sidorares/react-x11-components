@@ -3724,7 +3724,9 @@ function layLinesOf(
           )));
     if (
       !isEmpty(open) &&
-      (pendingWidth > 0
+      // and after text that an edge closed, which is where it may break
+      // between the two as well
+      (pendingWidth > 0 || (last?.kind === 'text' && open.hang <= 0)
         ? tooNarrow(segment.runs, first.end, word, room) &&
           breaksAfterLine(
             open,
@@ -4135,6 +4137,49 @@ function spacersHold(style: ComputedStyle, items: Item[]): boolean {
 }
 
 /**
+ * Whether a line may break between two letters an edge with room stands
+ * between: two ideographs, or a hyphen and a word. The edge is no place to
+ * break of its own (CSS Text 3, 5.1), and a spacer is a no-break space, so
+ * `お<code>あ</code>` with padding ran past its line.
+ */
+function breaksAtSpacer(
+  items: readonly Item[],
+  fonts: FontsLike,
+  base: Record<string, unknown>,
+  style: ComputedStyle,
+): boolean {
+  const anywhere = style.wordBreak === 'break-all' || style.lineBreakAnywhere;
+  let before: TextRun | null = null;
+  let roomy = false;
+  for (const item of items) {
+    if (item.kind === 'edge') {
+      if (item.width !== 0) roomy = true;
+    } else if (item.kind === 'text') {
+      const { run } = item;
+      if (!run.text) continue;
+      if (
+        before &&
+        roomy &&
+        !SPACE.test(before.text[before.text.length - 1]) &&
+        breaksBetween(
+          fonts,
+          base,
+          [before],
+          before.text.length,
+          [run],
+          anywhere,
+        )
+      ) {
+        return true;
+      }
+      before = run;
+      roomy = false;
+    }
+  }
+  return false;
+}
+
+/**
  * A paragraph whose inline boxes have edges, as one layout with the edges
  * in it as spacers (`spacerRun`), each line told where its spacers are and
  * where they put the edges. Null where the engine began a line with an
@@ -4144,7 +4189,9 @@ function spacersHold(style: ComputedStyle, items: Item[]): boolean {
  * (UAX #14, LB12a), which is what a spacer is. The lines a piece at a time
  * keep it there. The side of a box with no margin, border or padding is no
  * spacer but a place in the text: the letters either side of it are shaped
- * together, and a line breaks there as it does anywhere.
+ * together, and a line breaks there as it does anywhere. And null where the
+ * lines may break beside an edge at no white space, which a no-break space
+ * keeps them from (`breaksAtSpacer`).
  */
 function layoutSpaced(
   block: Box,
@@ -4196,6 +4243,13 @@ function layoutSpaced(
     fit: PARAGRAPH_FIT,
   };
   let layout = fonts.layout(runs, base, layoutOptions);
+  if (
+    wraps(style) &&
+    (layout.lines.length > 1 || layout.width > width + FIT_SLACK) &&
+    breaksAtSpacer(items, fonts, base, style)
+  ) {
+    return null;
+  }
   LAYOUT_RUNS.set(layout, runs);
   const held = keepsSpaces
     ? holdAtBreaks(layout, runs, spans, fonts, width, true)
@@ -8996,7 +9050,7 @@ function rubyOverhang(items: readonly Item[], fonts: FontsLike): void {
     const holds = ruby.base.lines?.some(
       (line) => line.texts.length > 0 || line.atomics.length > 0,
     );
-    if (overhang === 'none' || !holds) continue;
+    if (!holds) continue;
     const excess = column.contentWidth - baseWidth(ruby.base);
     if (!(excess > 0)) continue;
     const align = passiveValue(column.style.passiveInherited, 'ruby-align');
@@ -9126,13 +9180,15 @@ function spaceBeside(
         : kind === (step < 0 ? TrimClass.Close : TrimClass.Open)
           ? 1 / 2
           : 0;
-      // one set half its width already has no blank side
+      // one set half its width already has no blank side, by the face's own
+      // alternate or by a face with no wider a one; a middle dot has some
+      // however wide it is set, as Blink has it
       const { features } = next.run as DocumentRun;
       if (
         blank &&
         !features?.halt &&
         !features?.vhal &&
-        width(ch) > style.textSize * 0.9
+        (blank < 1 / 2 || width(ch) > style.textSize * 0.55)
       ) {
         room += style.textSize * blank;
       }
@@ -9166,7 +9222,7 @@ function textBeside(
 }
 
 /** How wide a ruby base's content is: its widest line's text. */
-function baseWidth(base: Box): number {
+export function baseWidth(base: Box): number {
   let widest = 0;
   for (const line of base.lines ?? []) {
     let width = 0;
@@ -13625,7 +13681,7 @@ function advance(
  */
 const SPACE_ADVANCE = new WeakMap<FontsLike, Map<string, number>>();
 
-function spaceAdvance(fonts: FontsLike, run: DocumentRun): number {
+export function spaceAdvance(fonts: FontsLike, run: DocumentRun): number {
   let cache = SPACE_ADVANCE.get(fonts);
   if (!cache) {
     cache = new Map();

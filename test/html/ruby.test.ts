@@ -1256,3 +1256,52 @@ metric(
     }
   },
 );
+
+test('an annotation is centred over the spaces that are its base’s, but for one at a line’s end', async () => {
+  const { node } = await render(
+    '<style>body{margin:0;font:20px/2 monospace} rt{font-size:10px}</style>' +
+      '<p id="end"><ruby>go <rt>x</rt></ruby><i>|</i></p>' +
+      '<p id="last"><ruby>go <rt>x</rt></ruby></p>' +
+      '<p id="plain"><ruby>go<rt>x</rt></ruby><i>|</i></p>' +
+      '<p id="both"><ruby><rb>a</rb><rt>x</rt> <b>go</b> <rb>c</rb></ruby></p>' +
+      '<p id="rtl" dir="rtl"><ruby>go <rt>x</rt></ruby><i>|</i></p>',
+  );
+  const el = view(node);
+  /** How far an annotation's middle is from its base's letters'. */
+  const off = (id: string, n = 0): number => {
+    const column = columnsIn(boxIn(el, id))[n];
+    const [base, annotation] = column.children;
+    return annotation.x + annotation.width / 2 - (base.x + base.width / 2);
+  };
+  const plain = off('plain');
+  assert.equal(plain, 0);
+  const space = off('end') * 2;
+  assert.ok(space > 8 && space < 14, `a space: ${space}`);
+  assert.equal(off('last'), 0, 'which hangs at the end of a line');
+  assert.equal(off('rtl') * 2, -space);
+  // laid out again, it is moved once
+  const again = await render(
+    '<style>body{margin:0;font:20px/2 monospace} rt{font-size:10px}</style>' +
+      '<div style="display:flex"><p id="end"><ruby>go <rt>x</rt></ruby><i>|</i></p></div>',
+  );
+  const twice = columnsIn(boxIn(view(again.node), 'end'))[0].children;
+  assert.equal(
+    twice[1].x + twice[1].width / 2 - (twice[0].x + twice[0].width / 2),
+    space / 2,
+  );
+});
+
+test('ruby-overhang: none is spaces, and Chinese annotations are centred', async () => {
+  const { node } = await render(
+    '<p id=a style="ruby-overhang:none">x</p>' +
+      '<div style="font-size:20px"><ruby lang=zh-CN><rb>b<rt id=cn>t</ruby>' +
+      '<ruby lang=zh-TW><rb>b<rt id=tw>t</ruby><ruby lang=ja><rb>b<rt id=ja>t</ruby></div>',
+  );
+  const el = view(node);
+  const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+  assert.equal(style('a')['ruby-overhang'], 'spaces');
+  assert.equal(style('cn')['ruby-align'], 'center');
+  assert.equal(style('ja')['ruby-align'], 'space-around');
+  assert.equal(style('cn')['font-size'], '10px');
+  assert.equal(style('tw')['font-size'], '6px');
+});

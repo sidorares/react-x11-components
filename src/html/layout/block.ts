@@ -285,6 +285,9 @@ import {
   TAB_ORIGINS,
   dominantLift,
   hasCentralLines,
+  baseWidth,
+  runFor,
+  spaceAdvance,
 } from './inline.js';
 import type {
   DocumentRun,
@@ -301,7 +304,7 @@ import {
   readsAbove,
   spaceAnnotated,
 } from './annotations.js';
-import { marginTrimOf } from '../css/passive-properties.js';
+import { marginTrimOf, passiveValue } from '../css/passive-properties.js';
 import {
   offsetMatrix,
   offsetMatrixOf,
@@ -4399,6 +4402,7 @@ function layoutInlineContent(
   }
   box.floatRow = result.floatRow ?? 0;
   if (annotated.any && ctx.fonts) {
+    centreOverSpaces(result.lines, ctx.fonts);
     result.height = spaceAnnotated(
       box,
       result.lines,
@@ -5104,6 +5108,54 @@ function inFlowIn(box: Box): boolean {
       child.kind !== 'text' &&
       (child.kind !== 'inline' || inFlowIn(child)),
   );
+}
+
+/**
+ * Centre a ruby's annotations over the spaces beside its base that are the
+ * base's own as well as over its letters (CSS Ruby 1, 2.2), where the line
+ * draws them: a space at a line's end or at its start is no part of it
+ * (WPT's collapse-trailing-whitespace and ruby-box-generation-001). An
+ * annotation wider than its base stands as it is.
+ */
+function centreOverSpaces(lines: readonly LineBox[], fonts: FontsLike): void {
+  for (const line of lines) {
+    line.atomics.forEach(({ box }, i) => {
+      const ruby = RUBY_COLUMNS.get(box);
+      if (!ruby || (!ruby.lead && !ruby.trail)) return;
+      const first = ruby.annotations[0];
+      if (!first) return;
+      const wide = (space: Box | undefined, drawn: boolean): number =>
+        space && drawn
+          ? spaceAdvance(fonts, runFor(' ', space.style, space.el))
+          : 0;
+      const { lead, trail } = ruby;
+      const before = wide(
+        lead,
+        i > 0 || line.texts.some((t) => t.textStart < (lead?.textStart ?? 0)),
+      );
+      const after = wide(
+        trail,
+        i < line.atomics.length - 1 ||
+          line.texts.some((t) => t.textEnd > (trail?.textEnd ?? 0)),
+      );
+      const align = passiveValue(box.style.passiveInherited, 'ruby-align');
+      let by =
+        align === 'start'
+          ? -before
+          : align === 'space-between'
+            ? 0
+            : (after - before) / 2;
+      if (box.style.direction === 'rtl') by = -by;
+      const base = baseWidth(ruby.base);
+      if (ruby.annotations.some((a) => baseWidth(a) > base)) by = 0;
+      const moved =
+        ruby.moved?.serial === first.layoutSerial ? ruby.moved.by : 0;
+      if (by !== moved) {
+        for (const a of ruby.annotations) translate(a, by - moved, 0);
+      }
+      ruby.moved = { by, serial: first.layoutSerial };
+    });
+  }
 }
 
 /**
