@@ -11991,7 +11991,7 @@ has its header row at the left with the rows under it.
   as `text-overflow`'s does — as Chrome, Firefox and WebKit cut it, where the
   newer property keeps whole words; `line-clamp: auto` shows as many lines as
   the box's `height` or `max-height` holds, a line counted where the box would
-  end were it cut after it: a box around the line ends where its own height
+  end were it cut after it, trimmed by a `text-box-trim` that ends there: a box around the line ends where its own height
   and limits say, so a line in a box taller than the room is past it, and one
   that overflows a box of no height, or of size containment, is not; a box of
   a formatting context of its own, a `flow-root`, that ends in the room after
@@ -12473,6 +12473,8 @@ drop cap three lines tall, whose capitals run from the first line's cap height
 down to the third line's baseline.
 `3 raise` stands it on the first line instead, and `3 2` sinks it two lines,
 with the block's lines starting lower by what is over them.
+In vertical text it stands in the middle of those lines, as the line's own
+letters stand in theirs.
 Its own `font-size` and `line-height` go for nothing, its margins and padding
 add to it, and the lines beside it go around it, those of the next block too
 where its own is shorter.
