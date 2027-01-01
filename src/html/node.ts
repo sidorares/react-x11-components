@@ -6205,11 +6205,22 @@ export class HtmlViewNode extends Node {
     return null;
   }
 
-  /** Whether a `<link>`'s stylesheet has yet to come, where it has none for
-   *  a page to read. */
+  /** Whether a `<link>`'s sheet is still to come, asked for or about to be:
+   *  until it is in, a page finds no sheet on it (HTML 4.6.7.12). */
   sheetPending(el: Element): boolean {
-    const state = this._resources.state(attr(el, 'href') ?? '');
-    return state === 'pending' || state === null;
+    // as the scan has it, which what was read is kept by
+    const href = attr(el, 'href');
+    if (!href || linkApplies(el, relTokens(attr(el, 'rel'))) === 'no') {
+      return false;
+    }
+    const state = this._resources.state(href);
+    if (state === 'failed') return false;
+    // one the parser made has what is in already as it is made, as Chrome
+    // has it (WPT's HTMLLinkElement-load-event)
+    if (state === 'ready' && this._parserMade(el)) return false;
+    // by the element, since another's of the same address may be in; and one
+    // that had a sheet keeps it until the next its `href` names is in
+    return !this._sheetsInForce.has(el) && !this._sheetTold.has(el);
   }
 
   /**
@@ -39886,8 +39897,9 @@ function inShadowTree(node: AnyNode): boolean {
 
 /**
  * Whether a `<meta>` is one the cascade reads (`metaColorScheme`,
- * `pragmaLanguage`): a `name="color-scheme"` or an `http-equiv=
- * "content-language"` — as it is, or with `name` read as `value`, as it
+ * `pragmaLanguage`): a `name="color-scheme"`, or an `http-equiv=
+ * "content-language"` or `"default-style"` — as it is, or with `name` read
+ * as `value`, as it
  * was before a change of that attribute. Any other is an element like any:
  * the Guardian's scripts, Next.js's and npm's put in the `<meta>`s of a
  * page's social cards and referrer policy, and each restyled the whole
@@ -39899,7 +39911,9 @@ function pragmaMeta(el: Element, name?: string, value?: string): boolean {
       ? value!
       : (attr(el, attribute) ?? '').trim().toLowerCase();
   return (
-    read('name') === 'color-scheme' || read('http-equiv') === 'content-language'
+    read('name') === 'color-scheme' ||
+    read('http-equiv') === 'content-language' ||
+    read('http-equiv') === 'default-style'
   );
 }
 

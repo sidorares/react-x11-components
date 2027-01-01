@@ -435,7 +435,11 @@ document's preferred style sheet set (CSSOM 6.2), and one titled otherwise
 styles nothing, as in every browser, though a `<link>` of it is asked for
 and told its `load`.
 A sheet with no title is in every set, and a titled `rel="alternate
-stylesheet"` in none until a script enables it.
+stylesheet"` in none until a script enables it, or a
+`<meta http-equiv="default-style">` names its title, which makes its set the
+preferred one.
+A `<link>`'s `sheet` is null, and it is in no `styleSheets`, until its sheet
+is in.
 
 A stylesheet may be handed over as bytes instead, with the charset the
 protocol named if it named one: `{ kind: 'stylesheet', bytes, charset }`.
@@ -10015,6 +10019,10 @@ notch through the corner's inner point.
 It takes one to four values as `border-radius` does, and there are the four
 corners' longhands, the sides' — `corner-top-shape` and its kin, one or two
 values — and the logical corners', `corner-start-end-shape` and its kin.
+A side's two radii are set together by `border-top-radius` and its kin, and a
+corner's radius with its shape by `corner-top-left`, a side's by `corner-top`
+and all four by `corner`, each under its logical names as well: `corner-top:
+bevel 10px 20px / 5px`. A radius left out is 0, and a shape `round`.
 `getComputedStyle` reads each corner's as a `superellipse()`, and a side's as
 one or two, `border-shape` leaving them as they were.
 It draws nothing on a corner with no radius.

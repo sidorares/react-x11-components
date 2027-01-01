@@ -59,6 +59,7 @@ import { paintKeyOf } from './paint-image.js';
 import { firstOf, mapList, ruleInset, ruleList, single } from './gap-rule.js';
 import type { RuleInset, RuleList } from './gap-rule.js';
 import { cornerShapeOf } from './corner-shape.js';
+import { CORNER_SIDE_NAMES, cornerSideLonghands } from './corner-sides.js';
 import { parseCursor } from './cursor.js';
 import { textIndentParts } from './text-indent.js';
 import { CALC_SIZE, calcSizeOf } from './calc-size.js';
@@ -4075,6 +4076,17 @@ export function applyDeclaration(
   if (value.charCodeAt(0) === 45) {
     const keyword = systemFontOf(value);
     if (keyword !== null) value = systemLonghand(name, keyword, ctx);
+  }
+  // a side's corners, or a corner's radius and its shape, as their longhands
+  if (name.startsWith('corner') || name.endsWith('-radius')) {
+    const sides = cornerSideLonghands(
+      name,
+      value.replace(/\s*!\s*important$/i, ''),
+    );
+    if (sides) {
+      for (const [n, v] of sides) applyDeclaration(style, parent, n, v, ctx);
+      return;
+    }
   }
   // a logical property is the physical one it stands for, the CSS-wide
   // keywords and a stray `!important` included, so it is read first
@@ -15121,6 +15133,14 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   'corner-right-shape': ['cornerShape'],
   'corner-bottom-shape': ['cornerShape'],
   'corner-left-shape': ['cornerShape'],
+  ...Object.fromEntries(
+    CORNER_SIDE_NAMES.map((name) => [
+      name,
+      name.endsWith('-radius')
+        ? (['borderRadius', 'borderRadiusY'] as const)
+        : (['borderRadius', 'borderRadiusY', 'cornerShape'] as const),
+    ]),
+  ),
   'border-shape': ['borderShape'],
   inset: ['top', 'right', 'bottom', 'left'],
   background: [

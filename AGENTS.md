@@ -7640,7 +7640,11 @@ closes a way out a DOM binding opens by accident:
   navigable until its own turn comes (`_framesPending`, which
   `holdsNavigable` and a window's `length` ask), and a referrer `<meta>`
   sets the document's policy at its turn, so a script put in before either
-  does not see it. A `<source>` starts its media
+  does not see it.
+  A script waits for its turn too (`scriptsPending`): one put in before it
+  that reads a style has the document looked at, and the runner took the
+  later ones for its own, to run once the page's script was over.
+  A `<source>` starts its media
   element's resource selection before the op (`bringsSource`). A tree op
   is a `[CEReactions]` method: what the host notes of custom elements while
   it runs goes in its element queue, run as it returns (`opReactions`), so
