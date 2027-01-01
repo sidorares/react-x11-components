@@ -7243,6 +7243,9 @@ export class Cascade {
   /** Whether a declaration anywhere sets `zoom`, which only then is looked
    *  for ahead of an element's other declarations (`_ownZoom`). */
   private _zoom = false;
+  /** Whether any sheet or `style` attribute sets an `accent-color`, which
+   *  `AccentColor` is the element's then. */
+  private _accents = false;
   /** Whether any declaration says `appearance: base`. */
   private _baseLooks = false;
   /** Whether any sheet or `style` attribute declares a writing mode: what
@@ -7795,6 +7798,7 @@ export class Cascade {
     this.initialTargets = before.initialTargets;
     this.implicitScopes = before.implicitScopes;
     this._zoom = before._zoom;
+    this._accents = before._accents;
     this._baseLooks = before._baseLooks;
     this._writing = before._writing;
     this._direction = before._direction;
@@ -7888,6 +7892,7 @@ export class Cascade {
         this.initialTargets = true;
       }
       if (!this._zoom && usesZoom(rule.declarations)) this._zoom = true;
+      if (!this._accents && setsAccent(rule.declarations)) this._accents = true;
       if (!this._baseLooks && usesBaseLook(rule.declarations)) {
         this._baseLooks = true;
       }
@@ -11002,6 +11007,10 @@ export class Cascade {
     if (key !== null && LIGHT_DARK.test(read)) key += `|${style.colorScheme}`;
     // and a system colour the palette's or a browser's
     if (key !== null && style.webColors) key += '|web';
+    // and `AccentColor` the element's own
+    if (key !== null && this._accents && SYSTEM_COLOR.test(read)) {
+      key += `|${style.passiveInherited['accent-color']}`;
+    }
     let kept = COMPUTED_SETS.get(raw);
     const hit = key === null ? undefined : kept?.get(key);
     if (hit) return hit;
@@ -13227,8 +13236,30 @@ export class Cascade {
     return style.webColors ? this._web.look : this.look;
   }
   private _colorsFor(style: ComputedStyle): Map<string, string> {
-    return style.webColors ? this._web.systemColors : this.systemColors;
+    const table = style.webColors ? this._web.systemColors : this.systemColors;
+    const accent = this._accents && style.passiveInherited['accent-color'];
+    return accent && accent !== 'auto' ? this._accented(table, accent) : table;
   }
+
+  /** A table of system colours whose `AccentColor` is an element's
+   *  `accent-color` (CSS Color 4, 6.2), and whose `AccentColorText` is black
+   *  or white, whichever is read on it. At `currentColor` both wait for the
+   *  element's colour. Kept by the table and the colour. */
+  private _accented(
+    table: Map<string, string>,
+    accent: string,
+  ): Map<string, string> {
+    const key = `${accent}|${table === this.systemColors}`;
+    let made = this._accentTables.get(key);
+    if (!made) {
+      made = new Map(table)
+        .set('accentcolor', accent)
+        .set('accentcolortext', `contrast-color(${accent})`);
+      this._accentTables.set(key, made);
+    }
+    return made;
+  }
+  private _accentTables = new Map<string, Map<string, string>>();
 
   /**
    * The style a canvas's content inherits from: the canvas's, with each value
@@ -13274,12 +13305,13 @@ export class Cascade {
   /** A colour as an element of a colour scheme computes it from: the system
    *  colours in it the palette's or a browser's, and the branch of each
    *  `light-dark()` the scheme picks. */
-  inScheme(value: string, scheme: 'light' | 'dark' | null): string {
+  inScheme(value: string, style: ComputedStyle | null): string {
     const read = SYSTEM_COLOR.test(value)
-      ? systemColors(value, this.systemColors)
+      ? systemColors(value, style ? this._colorsFor(style) : this.systemColors)
       : value;
     if (!LIGHT_DARK.test(read)) return read;
-    return lightDark(read, scheme ?? this.initial.colorScheme) ?? value;
+    const scheme = (style ?? this.initial).colorScheme;
+    return lightDark(read, scheme) ?? value;
   }
 
   /** What one of a unit comes to in a computed style, in device pixels:
@@ -14755,6 +14787,37 @@ export class Cascade {
       };
       if (roll) roll.line = line;
     }
+    // the accent colour ahead of the rest, whose `AccentColor` is the
+    // element's own. In `accent-color` itself it is the parent's, in the
+    // parent's colour, as an `em` in `font-size` is the parent's size
+    let ctxAccent = ctx;
+    if (this._accents) {
+      const above = parentStyle.passiveInherited['accent-color'] ?? 'auto';
+      ctxAccent = {
+        ...ctx,
+        systemColors:
+          above === 'auto'
+            ? ctx.systemColors
+            : this._accented(
+                style.webColors ? this._web.systemColors : this.systemColors,
+                /^currentcolor$/i.test(above)
+                  ? parentStyle.color
+                  : inkColor(above, parentStyle.color),
+              ),
+      };
+      for (const c of candidates) {
+        if (roll) roll.at = c;
+        authored = !fromUserAgent(c.origin);
+        for (const d of pick(c)) {
+          if (d.prop !== 'accent-color' && d.prop !== 'all') continue;
+          const accent = { ...d, prop: 'accent-color' };
+          this._apply(style, parentStyle, accent, ctxAccent);
+        }
+      }
+      ctx.systemColors = this._colorsFor(style);
+      ctxLine.systemColors = ctx.systemColors;
+      ctxFont.systemColors = ctx.systemColors;
+    }
     // the registered custom properties it sets, at their computed values
     // now that its units are known
     if (style.custom && this._registered) {
@@ -14791,7 +14854,9 @@ export class Cascade {
             ? ctxLine
             : FONT_PARENT_UNITS.has(d.prop)
               ? ctxFont
-              : ctx,
+              : d.prop === 'accent-color'
+                ? ctxAccent
+                : ctx,
         );
         if (mapped && d.prop === 'all') {
           style.writingMode = writingAhead as typeof style.writingMode;
@@ -16977,6 +17042,7 @@ export class Cascade {
       if (!this._lh && usesLh(declarations)) this._lh = true;
       if (!this._reverts) this._reverts = usesRevert(declarations);
       if (!this._zoom && usesZoom(declarations)) this._zoom = true;
+      if (!this._accents && setsAccent(declarations)) this._accents = true;
       if (!this._baseLooks && usesBaseLook(declarations)) {
         this._baseLooks = true;
       }
@@ -18190,6 +18256,10 @@ function usesBaseLook(declarations: readonly Declaration[]): boolean {
     }
   }
   return false;
+}
+
+function setsAccent(declarations: readonly Declaration[]): boolean {
+  return declarations.some((d) => d.prop === 'accent-color');
 }
 
 function usesZoom(declarations: readonly Declaration[]): boolean {

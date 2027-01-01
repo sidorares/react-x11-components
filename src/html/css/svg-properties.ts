@@ -307,7 +307,8 @@ function color(value: string): string | null {
   }
   // a hexadecimal colour and the legacy functions are `rgb()` (CSS Color 4,
   // 15.1), the rest canonical in their own form
-  if (v.startsWith('#') || /^(?:rgba?|hsla?|hwb)\(/i.test(v)) {
+  // but a relative one is a colour of its own space
+  if (v.startsWith('#') || /^(?:rgba?|hsla?|hwb)\(\s*(?!from\b)/i.test(v)) {
     const rgba = parseColor(v) === null ? null : rgbaOf(v);
     if (!rgba) return null;
     const [r, g, b] = rgba.slice(0, 3).map((c) => Math.round(c * 255));

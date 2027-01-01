@@ -17265,7 +17265,7 @@ export class HtmlViewNode extends Node {
           ((style ? cascade.unitLength(style, 'ch') : null) ?? 8) / scale,
         color,
         colorText: (c) => cssomColor(c, null, color, null),
-        inScheme: (c) => cascade.inScheme(c, style?.colorScheme ?? null),
+        inScheme: (c) => cascade.inScheme(c, style ?? null),
       };
       // a declaration's value as it is kept, a CSS-wide keyword marked
       const parse = (
