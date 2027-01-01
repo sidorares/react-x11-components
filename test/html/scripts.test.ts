@@ -15064,6 +15064,28 @@ test("a control's form attribute names a form in its own tree, only while it is 
   assert.equal(await settled(doc, 'out', (t) => t !== ''), '|||true');
 });
 
+test('a page finds a slot by :has-slotted, and a change of what is assigned restyles what the slot has beside it, through a slot of a tree outside too', async () => {
+  // WPT's css/css-shadow/has-slotted-*
+  const inner =
+    '<template shadowrootmode="open"><style>p { color: rgb(0, 0, 255) } slot:has-slotted + p { color: rgb(0, 128, 0) }</style><slot></slot><p>p</p></template>';
+  const doc = await hosted(
+    `<div id="one">${inner}</div><div id="two"><template shadowrootmode="open"><div id="in">${inner}<slot name="n"></slot></div></template></div><p id="out"></p><script>` +
+      'const r = [], deep = two.shadowRoot.getElementById("in"), slot = one.shadowRoot.querySelector("slot");' +
+      'const of = (host) => getComputedStyle(host.shadowRoot.querySelector("p")).color === "rgb(0, 128, 0)" ? 1 : 0;' +
+      'const say = (host) => r.push(of(host), host.shadowRoot.querySelectorAll(":has-slotted").length, host.shadowRoot.querySelector("slot").matches(":has-slotted") ? 1 : 0);' +
+      'say(one); one.append(" "); say(one); one.replaceChildren(); say(one);' +
+      'say(deep); const b = document.createElement("b"); two.append(b); say(deep);' +
+      'b.slot = "n"; say(deep); b.remove(); say(deep);' +
+      'deep.firstElementChild.append("fallback"); say(deep);' +
+      'out.textContent = r.join("");</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(
+    text,
+    '000' + '111' + '000' + '000' + '000' + '111' + '000' + '111',
+  );
+});
+
 test('a scroll method answers a promise of whether another scroll interrupted it, settled once its own is over', async () => {
   // CSSOM View 4 (WPT's css/cssom-view/element-scroll-promise*,
   // window-scroll-promises and scroll-arguments)
