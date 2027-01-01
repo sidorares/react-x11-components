@@ -1408,6 +1408,9 @@ export interface HtmlHandle {
   /** Shut whatever control's picker is down: an auto popover or a dialog a
    *  page shows hides it. */
   hidePickers?(but?: Element): void;
+  /** An option chosen by its access key, as the user's choice of it is:
+   *  false where nothing mounted takes it. */
+  commandOption?(element: Element): boolean;
   /** Give an element the focus, as Tab gives it: a control's widget, a
    *  link, a button, an element with a `tabindex`. False where it takes
    *  none. `visible`, where given, is whether its focus shows,
@@ -2769,6 +2772,8 @@ export function makeHtmlHandle(
       nodeRef.current?.controlScroll(element) ?? null,
     showPicker: (element: Element) =>
       nodeRef.current?.interactive?.showPicker(element) ?? false,
+    commandOption: (element) =>
+      nodeRef.current?.interactive?.commandOption?.(element) ?? false,
     hidePickers: (but) => nodeRef.current?.interactive?.hidePickers?.(but),
     pickFiles: (element: Element) =>
       nodeRef.current?.interactive?.pickFiles(element),
@@ -2970,6 +2975,7 @@ function documentInteraction(
       live.current?.forms.scrollField(el, x, y) ?? false,
     controlScrolled: (el) => live.current?.forms.scrolled(el) ?? null,
     showPicker: (el) => live.current?.forms.showPicker(el) ?? false,
+    commandOption: (el) => live.current?.forms.commandOption(el) ?? false,
     hidePickers: (but) => live.current?.forms.hidePickers(but),
     download: (request) => {
       const save = live.current?.onDownload;

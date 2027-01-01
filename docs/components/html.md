@@ -15019,7 +15019,15 @@ so does the press that opened it, dragged to an option and released there;
 a press outside it, a second press on the select, Enter, Space and Escape
 shut it, and its `:open` follows.
 A press on anything else in the picker, text or a button, leaves it open.
-The arrow keys, Home and End move among its options.
+The arrow keys, Home and End move among its options, and Page Up and Page Down
+by as many as it shows.
+What is typed goes to the next option that starts with it.
+In a vertical writing mode the left and right arrows go along the options too.
+Tab shuts it and goes on from the select.
+A picker that holds more than options, a link or a button, is a dialog: its
+first focusable area has the focus as it opens, and Tab goes from one to the
+next and shuts nothing.
+A click of the user's on its label opens it, as one on a menu's label does.
 A picker longer than its room scrolls, by the wheel, its bar and the keys, and
 opens at its selected option.
 It shuts as its select is taken out, or is made a list box.
@@ -15027,7 +15035,7 @@ A closed picker is `display: none`, so its options have no boxes, unless the
 page gives it another `display`.
 It takes a starting style as it opens, and a transition of its `display` keeps
 it while it shuts, as a popover's does.
-Not yet: typing to find an option, and a `<select multiple>` drop-down, which
+Not yet: a `<select multiple>` drop-down, which
 Chrome draws as a popup of checkboxes.
 
 **A meter and a progress bar are the size HTML gives them.** 5em and 10em
