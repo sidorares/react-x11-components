@@ -2704,3 +2704,94 @@ test('a text, a comment and a fragment of a frame’s document are of its window
   `);
   assert.deepEqual(out, [true, true, true, true, true, true, true]);
 });
+
+test('normalize() merges a text at a time, and only takes out an empty one', async () => {
+  // DOM 4.4; WPT's Node-normalize
+  const out = await inPage(
+    `var box = document.getElementById('box');
+     box.append('a', 'b', '', 'c');
+     var seen = new MutationObserver(function () {});
+     seen.observe(box, { childList: true, characterData: true, subtree: true });
+     box.normalize();
+     return [box.childNodes.length, box.firstChild.data, seen.takeRecords().map(
+       function (r) { return r.removedNodes.length ? '-' + r.removedNodes[0].data : r.type; })];`,
+  );
+  assert.deepEqual(out, [
+    1,
+    'abc',
+    ['characterData', '-b', '-', 'characterData', '-c'],
+  ]);
+});
+
+test('a processing instruction’s pseudo-attributes are read from its data and written into it', async () => {
+  // DOM 4.13; WPT's processing-instruction-attributes
+  const out = await inPage(
+    `var pi = function (data) { return document.createProcessingInstruction('t', data); };
+     var p = pi(' a = "b&amp;&#x43;"  x=\\'y\\' ');
+     var read = [p.getAttributeNames(), p.getAttribute('a'), p.getAttribute('A')];
+     p.setAttribute('x', '<"'); p.toggleAttribute('z'); p.removeAttribute('none');
+     var written = p.data;
+     p.removeAttribute('x');
+     var none = ['a=b', 'a="1" a="2"', 'a="1" junk', 'a="1"b="2"', 'a="<"', 'a="&no;"', 'a="1">']
+       .filter(function (d) { return pi(d).hasAttributes(); });
+     return [read, written, p.data, p.hasAttribute('z'), none,
+       ${name("p.setAttribute('a$', '')")}, ${name("p.setAttribute('a', '\\f')")}];`,
+  );
+  assert.deepEqual(out, [
+    [['a', 'x'], 'b&C', null],
+    'a="b&amp;C" x="&lt;&quot;" z=""',
+    'a="b&amp;C" z=""',
+    true,
+    [],
+    'InvalidCharacterError',
+    'InvalidCharacterError',
+  ]);
+});
+
+test('replaceChildren on a document looks at what goes in alone, and createDocument at what it is handed', async () => {
+  // DOM 4.2.6 and 4.5.1; WPT's ParentNode-replaceChildren and
+  // DOMImplementation-createDocument
+  const out = await inPage(
+    `var make = function () { return document.implementation.createHTMLDocument('t'); };
+     var d = make(), a = d.createElement('a');
+     d.replaceChildren(a);
+     var e = make(), type = e.doctype.cloneNode();
+     e.replaceChildren(type);
+     var f = make();
+     var xml = document.implementation;
+     return [d.childNodes.length, d.firstChild === a, e.childNodes.length, e.firstChild === type,
+       ${name("f.replaceChildren(f.createElement('a'), f.createElement('b'))")}, f.childNodes.length,
+       xml.createDocument(null, undefined).documentElement.localName,
+       xml.createDocument(null, null).documentElement,
+       ${name('xml.createDocument(null, null, false)')}];`,
+  );
+  assert.deepEqual(out, [
+    1,
+    true,
+    1,
+    true,
+    'HierarchyRequestError',
+    2,
+    'undefined',
+    null,
+    'TypeError',
+  ]);
+});
+
+test('a click a page dispatches ticks a disabled box, and one on what a box holds ticks the box', async () => {
+  // DOM 2.9 and HTML 4.10.5.1.15; WPT's Event-dispatch-click
+  const out = await inPage(
+    `var box = function (off) { var i = document.createElement('input'); i.type = 'checkbox'; i.disabled = off; return i; };
+     var off = box(true), stopped = box(true), around = box(false), during = [];
+     off.dispatchEvent(new MouseEvent('click'));
+     stopped.onclick = function (e) { during.push(stopped.checked); e.preventDefault(); };
+     stopped.dispatchEvent(new MouseEvent('click', { cancelable: true }));
+     var text = around.appendChild(new Text('in'));
+     text.dispatchEvent(new MouseEvent('click'));
+     var alone = around.checked;
+     text.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+     var clicked = box(true); clicked.click();
+     return [off.checked, during, stopped.checked, alone, around.checked, clicked.checked];`,
+  );
+  assert.deepEqual(out, [true, [true], false, false, true, false]);
+});

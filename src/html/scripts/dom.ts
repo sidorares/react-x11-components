@@ -13015,23 +13015,18 @@ export function installDom(
             child = next;
             continue;
           }
-          // DOM 4.4's order: the contiguous texts' data appended, then each
-          // one's live ranges moved into this one, then each taken out
-          const merged: Any[] = [];
-          let data = '';
+          // each contiguous text in turn (DOM 4.4): its data appended, its
+          // live ranges moved into this one, then it taken out, and an
+          // empty one only taken out
           while (next && next.nodeType === 3) {
-            merged.push(next);
-            data += next.data;
-            next = next.nextSibling;
-          }
-          if (merged.length) {
-            let length = child.length - 0;
-            child.appendData(data);
-            for (const current of merged) {
-              call('normalizeMerged', child._id, current._id, length);
-              length += current.length;
+            const after = next.nextSibling;
+            const length = child.length;
+            if (next.length) {
+              child.appendData(next.data);
+              call('normalizeMerged', child._id, next._id, length);
             }
-            for (const current of merged) current.remove();
+            next.remove();
+            next = after;
           }
           child = next;
         }
@@ -13479,6 +13474,71 @@ export function installDom(
   // never made here — HTML has no CDATA outside foreign content, and no
   // processing instruction — but a polyfill patches their prototypes
   class CDATASection extends Text {}
+  /** A string of XML's `Char`s alone. */
+  const XML_CHARS = /^[\t\n\r\x20-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]*$/u;
+  const PREDEFINED: Any = {
+    __proto__: null,
+    amp: '&',
+    lt: '<',
+    gt: '>',
+    quot: '"',
+    apos: "'",
+  };
+  const pseudoName = (name: Any): string => {
+    const wanted = str(name);
+    if (XML_NAME.test(wanted)) return wanted;
+    throw new DOMException(
+      `'${wanted}' is not a valid attribute name.`,
+      'InvalidCharacterError',
+    );
+  };
+  /** A pseudo-attribute's value with its references read, or null where one
+   *  of them is none. */
+  const pseudoValue = (raw: string): string | null => {
+    let bad = raw.includes('<') || !XML_CHARS.test(raw);
+    const value = raw.replace(/&([^;&]*)(;?)/g, (_, ref: string, end) => {
+      const code = /^#(?:x([\da-fA-F]+)|(\d+))$/.exec(ref);
+      const n = code ? parseInt(code[1] ?? code[2], code[1] ? 16 : 10) : NaN;
+      const c =
+        n <= 0x10ffff ? String.fromCodePoint(n) : (PREDEFINED[ref] ?? '');
+      if (!end || !c || !XML_CHARS.test(c)) bad = true;
+      return c;
+    });
+    return bad ? null : value;
+  };
+  /** A processing instruction's pseudo-attributes, in order (the
+   *  `xml-stylesheet` Recommendation's `PseudoAtts`): none where any of its
+   *  data is no part of one, or a name comes twice. */
+  const pseudoAttributesOf = (data: string): [string, string][] => {
+    const out: [string, string][] = [];
+    const one =
+      /(^|[ \t\r\n]+)([^ \t\r\n="'<>&]+)[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|'([^']*)')/y;
+    let at = 0;
+    for (let m = one.exec(data); m; m = one.exec(data)) {
+      const value = pseudoValue(m[3] ?? m[4]);
+      if (
+        value === null ||
+        !XML_NAME.test(m[2]) ||
+        out.some(([name]) => name === m![2])
+      ) {
+        return [];
+      }
+      out.push([m[2], value]);
+      at = one.lastIndex;
+    }
+    return /^[ \t\r\n]*$/.test(data.slice(at)) ? out : [];
+  };
+  const pseudoText = (list: [string, string][]): string =>
+    list
+      .map(([name, value]) => {
+        const safe = value
+          .replace(/&/g, '&amp;')
+          .replace(/"/g, '&quot;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+        return `${name}="${safe}"`;
+      })
+      .join(' ');
   class ProcessingInstruction extends CharacterData {
     get target(): string {
       return this._name;
@@ -13488,6 +13548,51 @@ export function installDom(
     get sheet(): Any {
       const link = String(call('instructionSheet', this._id));
       return link ? sheetOf(wrap(Number(link))) : null;
+    }
+    // its pseudo-attributes, read from its data and written back into it, a
+    // string that is not all pseudo-attributes having none (DOM 4.13)
+    hasAttributes(): boolean {
+      return pseudoAttributesOf(this.data).length > 0;
+    }
+    getAttributeNames(): string[] {
+      return pseudoAttributesOf(this.data).map(([name]) => name);
+    }
+    getAttribute(name: Any): string | null {
+      const wanted = str(name);
+      const found = pseudoAttributesOf(this.data).find(([n]) => n === wanted);
+      return found ? found[1] : null;
+    }
+    hasAttribute(name: Any): boolean {
+      return this.getAttribute(name) !== null;
+    }
+    setAttribute(name: Any, value: Any): void {
+      const wanted = pseudoName(name);
+      const text = str(value);
+      if (!XML_CHARS.test(text)) {
+        throw new DOMException(
+          'The value holds a character no XML document may.',
+          'InvalidCharacterError',
+        );
+      }
+      const list = pseudoAttributesOf(this.data);
+      const found = list.find(([n]) => n === wanted);
+      if (found) found[1] = text;
+      else list.push([wanted, text]);
+      this.data = pseudoText(list);
+    }
+    removeAttribute(name: Any): void {
+      const wanted = str(name);
+      const list = pseudoAttributesOf(this.data);
+      const left = list.filter(([n]) => n !== wanted);
+      if (left.length < list.length) this.data = pseudoText(left);
+    }
+    toggleAttribute(name: Any, force?: Any): boolean {
+      const wanted = pseudoName(name);
+      const has = this.hasAttribute(wanted);
+      const wants = force === undefined ? !has : !!force;
+      if (wants && !has) this.setAttribute(wanted, '');
+      else if (has && !wants) this.removeAttribute(wanted);
+      return wants;
     }
   }
   Object.defineProperty(Comment.prototype, 'nodeType', nodeTypeOf(8));
@@ -38072,11 +38177,11 @@ export function installDom(
         : null,
     );
     try {
-      const input = target instanceof HTMLInputElement ? target : null;
+      // the control itself, or one around what was clicked; a disabled box is
+      // ticked too, by a click a page dispatches (DOM 2.9 asks nothing of it)
+      const input = owner instanceof HTMLInputElement ? owner : null;
       const checkable =
-        input &&
-        (input.type === 'checkbox' || input.type === 'radio') &&
-        !isDisabled(input);
+        input && (input.type === 'checkbox' || input.type === 'radio');
       const was = checkable ? input.checked : false;
       // a box's click settles it, and a cancelled one leaves it as it was
       // (HTML 4.10.5.1.15)
@@ -43563,10 +43668,16 @@ export function installDom(
           ),
         ),
       );
-      const qualified =
-        qualifiedName === null || qualifiedName === undefined
-          ? ''
-          : str(qualifiedName);
+      const qualified = qualifiedName === null ? '' : str(qualifiedName);
+      if (
+        doctype !== null &&
+        doctype !== undefined &&
+        doctype.nodeType !== 10
+      ) {
+        throw new TypeError(
+          "Failed to execute 'createDocument' on 'DOMImplementation': parameter 3 is not of type 'DocumentType'.",
+        );
+      }
       const root = qualified
         ? made.createElementNS(namespace, qualified)
         : null;

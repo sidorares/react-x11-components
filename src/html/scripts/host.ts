@@ -12145,7 +12145,7 @@ export class DomHost {
       function (op, a, b, c, d) {
         const parent = this._parent(a);
         const node = b ? this._node(b) : null;
-        if (node) this._validInsert(parent, node, null, false);
+        if (node) this._validInsert(parent, node, null, false, true);
         this._replaceAll(
           parent,
           !node
@@ -21822,6 +21822,9 @@ export class DomHost {
     node: AnyNode,
     child: AnyNode | null,
     replacing: boolean,
+    /** In the place of all it holds, which says nothing of what may go in
+     *  (`replaceChildren`). */
+    all = false,
   ): void {
     // only a document, a fragment or an element holds anything (step 1)
     if (
@@ -21877,7 +21880,7 @@ export class DomHost {
       throw hierarchy('Only a document holds a doctype.');
     }
     if (!intoDocument) return;
-    const kids = parent.children;
+    const kids = all ? [] : parent.children;
     const at = child ? kids.indexOf(child as ChildNode) : kids.length;
     const others = replacing ? kids.filter((k) => k !== child) : kids;
     const hasElement = others.some((k) => k instanceof Element);
