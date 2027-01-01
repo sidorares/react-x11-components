@@ -6143,10 +6143,30 @@ function finishLine(
   let top = 0;
   let middle = 0;
   let bottom = 0;
+  /** The `top`, `center` or `bottom` inline box each atomic in one is in. */
+  let subtrees: Map<AtomicPlacement, Box> | null = null;
   for (const placed of open.atomics) {
     const box = placed.box;
     const h = box.height + box.marginTop + box.marginBottom;
     const edge = lineEdgeOf(box.style);
+    // raised with the inline boxes it is in, as their text is
+    const up = !edge && lifts && box.parent ? lifts.around(box.parent) : null;
+    if (up) {
+      placed.raise = (placed.raise ?? 0) + up.raise;
+      if (up.edge) {
+        (subtrees ??= new Map()).set(placed, up.edge.box);
+        edges ??= new Map();
+        let room = edges.get(up.edge.box);
+        if (!room) {
+          const { to, ascent, descent } = up.edge;
+          edges.set(up.edge.box, (room = { to, ascent, descent }));
+        }
+        const b = atomicBaseline(box);
+        room.ascent = Math.max(room.ascent, b + placed.raise);
+        room.descent = Math.max(room.descent, h - b - placed.raise);
+        continue;
+      }
+    }
     if (edge) {
       if (edge === 'top') top = Math.max(top, h);
       else if (edge === 'center') middle = Math.max(middle, h);
@@ -6247,7 +6267,32 @@ function finishLine(
     ...(open.edges.length ? { edges: open.edges } : null),
     ...(indent ? { indent } : null),
   };
-  for (const placed of open.atomics) placed.y = y + alignAtomic(placed, line);
+  /** Where the boxes a text or an atomic is in, up to a `top` or `bottom`
+   *  one, have their baselines, which their backgrounds are drawn from. */
+  const noteRaises = (from: Box | null | undefined): void => {
+    for (let at = from; at?.kind === 'inline'; at = at.parent) {
+      const placed = lifts!.edgeOf(at);
+      const room = placed && edges!.get(placed.edge);
+      if (!room) break;
+      const own = y + edgeBaseline(room.to, room, height);
+      let raises = LINE_BOX_RAISES.get(line);
+      if (!raises) LINE_BOX_RAISES.set(line, (raises = new Map()));
+      raises.set(at, y + baseline - (own - placed.raise));
+      SHIFTED_LINES.add(line);
+    }
+  };
+  for (const placed of open.atomics) {
+    const subtree = subtrees?.get(placed);
+    if (subtree) {
+      const room = edges!.get(subtree)!;
+      placed.y =
+        y +
+        edgeBaseline(room.to, room, height) -
+        atomicBaseline(placed.box) -
+        placed.raise!;
+      noteRaises(placed.box.parent);
+    } else placed.y = y + alignAtomic(placed, line);
+  }
   // each atomic's place among the texts, which levelPieces may have split
   if (open.atomics.length && open.texts.length) {
     let texts = 0;
@@ -6277,23 +6322,7 @@ function finishLine(
       // and the boxes it is in, up to the `top` or `bottom` one, whose
       // backgrounds are drawn from their own baselines
       if (lift.edge && lifts) {
-        const owner = text.spans.boxAt?.(text.layoutStart);
-        for (
-          let at2 = owner?.parent;
-          at2?.kind === 'inline';
-          at2 = at2.parent
-        ) {
-          const placed = lifts.edgeOf(at2);
-          if (!placed) break;
-          const room = edges!.get(placed.edge);
-          if (!room) break;
-          const own =
-            y + edgeBaseline(lineEdgeOf(placed.edge.style), room, height);
-          let raises = LINE_BOX_RAISES.get(line);
-          if (!raises) LINE_BOX_RAISES.set(line, (raises = new Map()));
-          raises.set(at2, y + baseline - (own - placed.raise));
-          SHIFTED_LINES.add(line);
-        }
+        noteRaises(text.spans.boxAt?.(text.layoutStart)?.parent);
       }
     }
     text.drawY = at - natural.baseline;
@@ -16429,17 +16458,12 @@ class Lifts {
       own.ascent = Math.max(own.ascent, room.ascent);
       own.descent = Math.max(own.descent, room.descent);
     }
-    let to: Lift['edge'] = null;
-    if (edge) {
-      const room = strutOf(this.fonts, this.styleOf(edge));
-      to = {
-        box: edge,
-        to: lineEdgeOf(this.styleOf(edge)) ?? 'bottom',
-        ascent: room.ascent,
-        descent: room.descent,
-      };
-    }
-    return { raise, ascent: own.ascent, descent: own.descent, edge: to };
+    return {
+      raise,
+      ascent: own.ascent,
+      descent: own.descent,
+      edge: this._room(edge),
+    };
   }
 
   /** Where an inline box's own room is about the line's baseline — its
@@ -16453,6 +16477,21 @@ class Lifts {
     }
     const room = strutOf(this.fonts, this.styleOf(box));
     return { raise, ascent: room.ascent, descent: room.descent };
+  }
+
+  /** How far what is in an inline box is raised with it, and the `top` or
+   *  `bottom` box that is from, with its own room; null for neither. */
+  around(box: Box): Pick<Lift, 'raise' | 'edge'> | null {
+    const { raise, edge } = this._box(box);
+    return raise || edge ? { raise, edge: this._room(edge) } : null;
+  }
+
+  /** A `top` or `bottom` box, and the room it takes itself. */
+  private _room(edge: Box | null): Lift['edge'] {
+    if (!edge) return null;
+    const style = this.styleOf(edge);
+    const { ascent, descent } = strutOf(this.fonts, style);
+    return { box: edge, to: lineEdgeOf(style) ?? 'bottom', ascent, descent };
   }
 
   /** The `top` or `bottom` box a box is in, itself included, and how far
