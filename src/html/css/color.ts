@@ -163,6 +163,21 @@ export function rgbaIn(
   return [clamp01(rgb[0]), clamp01(rgb[1]), clamp01(rgb[2]), clamp01(read.a)];
 }
 
+/** The same with nothing clipped or mapped, as a `float16` canvas stores a
+ *  colour past its gamut (HTML 4.12.5.1.1). */
+export function rgbaExactIn(
+  value: string,
+  space: string,
+): [number, number, number, number] | null {
+  const read = readRgba(value);
+  if (!read) return null;
+  const rgb =
+    space === 'srgb'
+      ? read.rgb
+      : (toSpace(space, read.rgb) ?? toPredefined(space, read.rgb) ?? read.rgb);
+  return [rgb[0], rgb[1], rgb[2], clamp01(read.a)];
+}
+
 /** A colour's gamma-encoded sRGB and alpha with nothing clipped: what an
  *  addition of colours runs over (`addField`), whose sum may be past the
  *  gamut until it is interpolated. */
@@ -1174,7 +1189,10 @@ export function specifiedColorText(value: string, digits = 6): string | null {
   const read = readRgbaFunction(v);
   // a calculation only the cascade works out, `sign(1em - 10px)`, reads as
   // no colour yet, and is kept in its canonical form with the rest
-  if (!read && !/(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i.test(body)) {
+  if (
+    !read &&
+    !/(?:calc(?:-mix)?|min|max|clamp|round|mod|rem|abs|sign)\(/i.test(body)
+  ) {
     return null;
   }
   // a component written plainly is the number it comes to, as its computed
@@ -1206,7 +1224,7 @@ export function specifiedColorText(value: string, digits = 6): string | null {
       if (math) {
         // and NaN as CSSOM writes it
         const text = math.replace(/(?<![\w-])nan(?![\w-])/g, 'NaN');
-        return /^(?:calc|sibling-(?:index|count))\(/.test(text)
+        return /^(?:calc(?:-mix)?|sibling-(?:index|count))\(/.test(text)
           ? text
           : `calc(${text})`;
       }
@@ -1462,7 +1480,7 @@ const HUE_METHODS = new Set(['shorter', 'longer', 'increasing', 'decreasing']);
 
 /** The math functions a mix's percentage may be. */
 const MIX_MATH =
-  /^(?:calc|min|max|clamp|round|mod|rem|abs|sign|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(/i;
+  /^(?:calc(?:-mix)?|min|max|clamp|round|mod|rem|abs|sign|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(/i;
 
 /** A colour and the percentage beside it, either way round. */
 function weighted(text: string): { colour: Rgba; pct: number | null } | null {
@@ -1553,6 +1571,35 @@ function hueIn(space: string, c: Triple): number {
   return grey ? NaN : c[HUE[space]];
 }
 
+/** The components a colour leaves out, as bits, in the space it is mixed in. */
+function missingIn(
+  { form }: NonNullable<ReturnType<typeof readRgba>>,
+  space: string,
+): number {
+  return form?.none
+    ? carriedNone(form.space, form.none, formSpaceOf('color', space))
+    : 0;
+}
+
+/** The hues two colours are mixed between, one a colour leaves out the
+ *  other's, all the way round by `longer` as two alike are. */
+function huesOf(
+  space: string,
+  x: NonNullable<ReturnType<typeof readRgba>>,
+  y: NonNullable<ReturnType<typeof readRgba>>,
+  xs: Triple,
+  ys: Triple,
+): [number, number] {
+  if (!(space in HUE)) return [NaN, NaN];
+  const at = 1 << HUE[space];
+  const hx = hueIn(space, xs);
+  const hy = hueIn(space, ys);
+  return [
+    missingIn(x, space) & at ? hy : hx,
+    missingIn(y, space) & at ? hx : hy,
+  ];
+}
+
 /** How far round the hue two colours mixed in `space` by `method` go, in
  *  degrees: none in a space with no hue. */
 export function hueArc(
@@ -1567,7 +1614,7 @@ export function hueArc(
   const xs = x && toSpace(space, x.rgb);
   const ys = y && toSpace(space, y.rgb);
   if (!xs || !ys) return 0;
-  const [from, to] = hueEnds(hueIn(space, xs), hueIn(space, ys), method);
+  const [from, to] = hueEnds(...huesOf(space, x, y, xs, ys), method);
   return Math.abs(to - from);
 }
 
@@ -2380,15 +2427,24 @@ export function mixIn(
   const x = readRgba(a);
   const y = readRgba(b);
   if (!x || !y) return null;
-  const xs = toSpace(space, x.rgb);
-  const ys = toSpace(space, y.rgb);
-  if (!xs || !ys) return null;
+  const from = toSpace(space, x.rgb);
+  const to = toSpace(space, y.rgb);
+  if (!from || !to) return null;
+  // copies, since a space may hand back the colour's own
+  const xs: Triple = [...from];
+  const ys: Triple = [...to];
   const alpha = x.a * (1 - t) + y.a * t;
   const hueAt = HUE[space] ?? -1;
   const out: Triple = [0, 0, 0];
+  // a component one leaves out is the other's (CSS Color 4, 12.2)
+  const mx = missingIn(x, space);
+  const my = missingIn(y, space);
+  const [hx, hy] = huesOf(space, x, y, xs, ys);
   for (let i = 0; i < 3; i += 1) {
+    if (mx & (1 << i) && !(my & (1 << i))) xs[i] = ys[i];
+    else if (my & (1 << i) && !(mx & (1 << i))) ys[i] = xs[i];
     if (i === hueAt) {
-      out[i] = mixHue(hueIn(space, xs), hueIn(space, ys), t, method);
+      out[i] = mixHue(hx, hy, t, method);
     } else {
       const v = xs[i] * x.a * (1 - t) + ys[i] * y.a * t;
       out[i] = alpha === 0 ? xs[i] * (1 - t) + ys[i] * t : v / alpha;

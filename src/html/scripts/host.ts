@@ -346,6 +346,7 @@ import {
   colorFormText,
   LIGHT_DARK,
   lightDark,
+  rgbaExactIn,
   rgbaIn,
   rgbaOf,
   SYSTEM_COLOR,
@@ -15422,10 +15423,13 @@ export class DomHost {
     [
       'colorIn',
       function (op, a, b, c, d) {
-        const rgba = rgbaIn(
-          canvasColorValue(text(a), this._seams.handle),
-          text(b),
-        );
+        const value = canvasColorValue(text(a), this._seams.handle);
+        // a `float16` canvas's: nothing clipped, and nothing rounded
+        if (c === true) {
+          const exact = rgbaExactIn(value, text(b));
+          return exact ? exact.map((v) => v * 255).join(',') : '';
+        }
+        const rgba = rgbaIn(value, text(b));
         return rgba ? rgba.map((v) => Math.round(v * 255)).join(',') : '';
       },
     ],

@@ -5838,7 +5838,7 @@ export function installDom(
       return new CSSUnitValue(0, 'px');
     if (
       /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|[a-z]+)?$/i.test(v) ||
-      /^(?:calc|min|max|clamp)\(/i.test(v)
+      /^(?:calc(?:-mix)?|min|max|clamp)\(/i.test(v)
     ) {
       try {
         return CSSNumericValue.parse(v);
@@ -25545,6 +25545,13 @@ export function installDom(
       space: space === undefined ? fallback : str(space),
     };
   };
+  /**
+   * A bitmap's pixels, straight RGBA: bytes, or a `float16` canvas's (HTML
+   * 4.12.5.1.1), which are floats in the units of a byte, unrounded and
+   * past either end of the gamut, so that all that draws on the one draws
+   * on the other.
+   */
+  type Bits = Uint8ClampedArray | Float32Array;
   /** The colour spaces a canvas and an `ImageData` may be in
    *  (`PredefinedColorSpace`). */
   const COLOR_SPACES = [
@@ -25586,12 +25593,17 @@ export function installDom(
    * its own space (HTML 4.12.5.1.1), and `getImageData`, `putImageData`
    * and `drawImage` convert to and from it.
    */
-  const convertPixels = (
-    data: Uint8ClampedArray,
-    from: string,
-    to: string,
-  ): void => {
+  const convertPixels = (data: Bits, from: string, to: string): void => {
     if (from === to) return;
+    if (data instanceof Float32Array) {
+      const rgb = [0, 0, 0];
+      for (let o = 0; o < data.length; o += 4) {
+        for (let k = 0; k < 3; k += 1) rgb[k] = data[o + k] / 255;
+        convertColour(rgb, from, to);
+        for (let k = 0; k < 3; k += 1) data[o + k] = rgb[k] * 255;
+      }
+      return;
+    }
     const lin = linearOf();
     const fromLinear = from.endsWith('-linear');
     const toLinear = to.endsWith('-linear');
@@ -25613,11 +25625,6 @@ export function installDom(
       data[o + 2] = toLinear ? b * 255 : encoded(b);
     }
   };
-  /** A half float's precision, where the runtime has one, else a float's. */
-  const halfRound: (x: number) => number =
-    typeof (Math as Any).f16round === 'function'
-      ? (Math as Any).f16round
-      : Math.fround;
   /** An encoded channel, 0 to 1 and past either end, as linear light: the
    *  transfer function extended to negative values by symmetry, as an
    *  extended-range canvas has it (CSS Color 4, 10.2). */
@@ -25653,83 +25660,21 @@ export function installDom(
     rgb[1] = out[1];
     rgb[2] = out[2];
   };
-  /**
-   * What a `float16` context keeps of what is put in it (HTML 4.12.5.1.1:
-   * its bitmap's channels are half floats, unclamped): the image's pixels
-   * in the canvas's space, at that precision, beside the bytes the canvas
-   * is drawn from (`CanvasState.wide`).
-   */
-  const putWide = (
-    state: CanvasState,
-    image: Any,
-    space: string,
-    x0: number,
-    y0: number,
-    x1: number,
-    y1: number,
-    ox: number,
-    oy: number,
-  ): void => {
-    const n = state.width * state.height * 4;
-    const f = new Float32Array(n);
-    for (let i = 3; i < n; i += 4) f[i] = NaN;
-    const data = image.data;
-    const bytes = data instanceof Uint8ClampedArray;
-    const rgb = [0, 0, 0];
-    for (let row = y0; row < y1; row += 1) {
-      for (let col = x0; col < x1; col += 1) {
-        const from = (row * image.width + col) * 4;
-        const to = ((row + oy) * state.width + col + ox) * 4;
-        for (let k = 0; k < 3; k += 1) {
-          rgb[k] = bytes ? data[from + k] / 255 : Number(data[from + k]);
-        }
-        convertColour(rgb, image.colorSpace, space);
-        f[to] = halfRound(rgb[0]);
-        f[to + 1] = halfRound(rgb[1]);
-        f[to + 2] = halfRound(rgb[2]);
-        f[to + 3] = bytes ? data[from + 3] / 255 : Number(data[from + 3]);
-      }
-    }
-    state.wide = { of: state.data, f };
+  /** A `float16` canvas's pixels as bytes, and any other's as they are. */
+  const clampedBits = (data: Bits): Uint8ClampedArray =>
+    data instanceof Float32Array ? new Uint8ClampedArray(data) : data;
+  /** Pixels as the bytes that go to the host. */
+  const rawBytes = (data: Bits): Uint8Array => {
+    const bytes = clampedBits(data);
+    return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length);
   };
-  /** What `putWide` kept, read back into an `ImageData` of bytes in the
-   *  space it asks for, where it is still the canvas's. */
-  const readWide = (
-    state: CanvasState,
-    out: Any,
-    space: string,
-    into: string,
-    x: number,
-    y: number,
-  ): void => {
-    const wide = state.wide;
-    if (
-      !wide ||
-      wide.of !== state.data ||
-      !(out.data instanceof Uint8ClampedArray)
-    ) {
-      return;
-    }
-    const rgb = [0, 0, 0];
-    for (let row = 0; row < out.height; row += 1) {
-      const py = y + row;
-      if (py < 0 || py >= state.height) continue;
-      for (let col = 0; col < out.width; col += 1) {
-        const px = x + col;
-        if (px < 0 || px >= state.width) continue;
-        const from = (py * state.width + px) * 4;
-        if (Number.isNaN(wide.f[from + 3])) continue;
-        rgb[0] = wide.f[from];
-        rgb[1] = wide.f[from + 1];
-        rgb[2] = wide.f[from + 2];
-        convertColour(rgb, space, into);
-        const to = (row * out.width + col) * 4;
-        out.data[to] = Math.round(rgb[0] * 255);
-        out.data[to + 1] = Math.round(rgb[1] * 255);
-        out.data[to + 2] = Math.round(rgb[2] * 255);
-        out.data[to + 3] = Math.round(wide.f[from + 3] * 255);
-      }
-    }
+  /** An `ImageData`'s pixels as a bitmap has them: its own bytes, or its
+   *  half floats, 0 to 1, in the units of a byte. */
+  const imageDataBits = (image: Any): Bits => {
+    const data = image.data;
+    return data instanceof Uint8ClampedArray
+      ? data
+      : Float32Array.from(data as ArrayLike<number>, (v) => v * 255);
   };
   /** The colour space a source of pixels is in: a canvas's context's, and
    *  sRGB for an image, a video and an `ImageBitmap`. */
@@ -25891,8 +25836,8 @@ export function installDom(
     xrCompatible: () => call('xr', 'compatible') === true,
     pixelsOf(source: Any) {
       if (source instanceof ImageData) {
-        const { width, height, data } = source;
-        return { width, height, data: new Uint8Array(data.buffer) };
+        const { width, height } = source;
+        return { width, height, data: rawBytes(imageDataBits(source)) };
       }
       // what the host decoded for an `<img>`, and what an `ImageBitmap`
       // holds: a texture made of one is its pixels, where it had been
@@ -25983,11 +25928,13 @@ export function installDom(
   interface CanvasState {
     width: number;
     height: number;
-    data: Uint8ClampedArray;
+    data: Bits;
+    /** Whether its 2d context is a `float16` one, whose `data` is floats. */
+    float?: boolean;
     /** The canvas's own bitmap while a layer is open (`beginLayer`): `data`
      *  is then the innermost layer's, which every draw goes to, and what is
      *  shown, and flushed to the host, is this. */
-    base?: Uint8ClampedArray | null;
+    base?: Bits | null;
     /** The room round the canvas an open layer's bitmap has, in pixels,
      *  for what its filters bring in from past the canvas's edge
      *  (`beginLayer`): `width` and `height` are the layer's while it is
@@ -26016,12 +25963,6 @@ export function installDom(
      *  this realm (`nativeBail`), and one captured before its context is
      *  made is never native. */
     captured?: boolean;
-    /** What a `float16` context's `putImageData` put, as the canvas's
-     *  space has it unclamped and at half-float precision, four floats a
-     *  pixel and a NaN alpha where nothing was put (`putWide`): what
-     *  `getImageData` reads back there, as long as nothing else drew. The
-     *  bitmap itself is bytes; this is the part of it a page can tell. */
-    wide?: { of: Uint8ClampedArray; f: Float32Array } | null;
     /** SPIKE: commands for the host's native context, where there is one. */
     rec?: NativeRec | null;
     nid?: number;
@@ -26068,7 +26009,7 @@ export function installDom(
    *  `OffscreenCanvas` came to another size for is in: the bitmap it had. */
   const PLACEHOLDER_HELD = new WeakMap<
     object,
-    { width: number; height: number; data: Uint8ClampedArray }
+    { width: number; height: number; data: Bits }
   >();
   /** The `OffscreenCanvas`es of this realm resized since the last frame. */
   const resizedShown = new Set<Any>();
@@ -26077,7 +26018,7 @@ export function installDom(
   const holdPlaceholder = (canvas: Any): void => {
     const shownIn = canvas._placeholder;
     if (!shownIn || resizedShown.has(canvas)) return;
-    const shown = canvasBitmap(canvas);
+    const shown = canvasPixels(canvas);
     PLACEHOLDER_HELD.set(shownIn, {
       width: shown.width,
       height: shown.height,
@@ -26129,6 +26070,11 @@ export function installDom(
   const CANVAS_MOST = 2 ** 28;
   const bitmapSize = (width: number, height: number): number[] =>
     width * height > CANVAS_MOST ? [0, 0] : [width, height];
+  /** A transparent bitmap of a canvas's kind, of so many pixels. */
+  const newBits = (state: CanvasState, width: number, height: number): Bits =>
+    state.float
+      ? new Float32Array(width * height * 4)
+      : new Uint8ClampedArray(width * height * 4);
   const newCanvasState = (w: number, h: number): CanvasState => {
     const [width, height] = bitmapSize(w, h);
     return {
@@ -26189,12 +26135,12 @@ export function installDom(
    *  context's pixels are the GL's, and read in as the document paints the
    *  canvas, so one the document does not show held none: jspaint draws its
    *  shapes on such a canvas and copies them, and a pencil left no mark. */
-  const canvasBitmap = (canvas: Any): Any => {
+  const canvasPixels = (canvas: Any): Any => {
     if (placeholders.has(canvas)) {
       const held = PLACEHOLDER_HELD.get(canvas);
       if (held) return held;
       const source = PLACEHOLDER_OF.get(canvas);
-      if (source && !source._detached) return canvasBitmap(source);
+      if (source && !source._detached) return canvasPixels(source);
       const shown = PLACEHOLDER_FRAMES.get(canvas);
       if (shown) return shown;
     }
@@ -26202,6 +26148,18 @@ export function installDom(
     if (state.rec) nativeSync(canvas, state, 0, 0, state.width, state.height);
     const gl = state.kind === 'webgl' || state.kind === 'webgl2';
     return (gl && WEBGL.pixels(state.context)) || state;
+  };
+  /** The same as bytes, whatever the canvas is of: what anything but
+   *  another canvas takes. */
+  const canvasBitmap = (canvas: Any): Any => {
+    const from = canvasPixels(canvas);
+    return from.data instanceof Float32Array
+      ? {
+          width: from.width,
+          height: from.height,
+          data: clampedBits(from.data),
+        }
+      : from;
   };
   /** Whether a context is a 2d one, a canvas's or an `OffscreenCanvas`'s. */
   const is2d = (context: Any): boolean =>
@@ -26238,7 +26196,7 @@ export function installDom(
     [width, height] = bitmapSize(width, height);
     state.width = width;
     state.height = height;
-    state.data = new Uint8ClampedArray(width * height * 4);
+    state.data = newBits(state, width, height);
     state.base = null;
     state.room = 0;
     state.tainted = false;
@@ -26564,8 +26522,6 @@ export function installDom(
     x1: number,
     y1: number,
   ): void => {
-    // what was put at float precision is what is there no more
-    state.wide = null;
     // what is drawn in an open layer is shown only as `endLayer` draws it
     if (state.base) return;
     if (state.opaque) opaqueWithin(state, x0, y0, x1, y1);
@@ -26621,24 +26577,23 @@ export function installDom(
       if (!canvasShown(canvas)) continue;
       const w = Math.max(0, x1 - x0);
       const h = Math.max(0, y1 - y0);
-      const rows = new Uint8Array(w * h * 4);
+      const drawn = state.base ?? state.data;
+      const rows: Bits =
+        drawn instanceof Float32Array
+          ? new Float32Array(w * h * 4)
+          : new Uint8ClampedArray(w * h * 4);
       // the canvas's own size, which an open layer's room is round
       const room = state.base ? (state.room ?? 0) : 0;
       const stride = state.width - 2 * room;
       for (let y = 0; y < h; y += 1) {
         const from = ((y0 + y) * stride + x0) * 4;
-        rows.set(
-          (state.base ?? state.data).subarray(from, from + w * 4),
-          y * w * 4,
-        );
+        rows.set(drawn.subarray(from, from + w * 4), y * w * 4);
       }
       // the host shows sRGB, which a canvas of another space is drawn as
       const space = state.context?._settings?.colorSpace ?? 'srgb';
-      if (space !== 'srgb') {
-        convertPixels(new Uint8ClampedArray(rows.buffer), space, 'srgb');
-      }
+      convertPixels(rows, space, 'srgb');
       const size = [stride, state.height - 2 * room, x0, y0, w, h].join(',');
-      const pixels = base64OfBytes(rows);
+      const pixels = base64OfBytes(rawBytes(rows));
       const route = canvas instanceof OffscreenCanvas ? canvas._route : null;
       if (route) {
         route.across.send(
@@ -26706,12 +26661,18 @@ export function installDom(
 
   /** A colour as a canvas of another space stores it, by the space. */
   const coloursIn = new Map<string, number[] | null>();
-  const colourIn = (value: string, space: string): number[] | null => {
-    if (space === 'srgb') return colourOf(value);
-    const key = `${space} ${value}`;
+  const colourIn = (
+    value: string,
+    space: string,
+    /** Unrounded, and past the gamut where the colour is: what a `float16`
+     *  canvas stores. */
+    exact = false,
+  ): number[] | null => {
+    if (space === 'srgb' && !exact) return colourOf(value);
+    const key = `${space} ${exact ? '=' : ''}${value}`;
     let rgba = coloursIn.get(key);
     if (rgba === undefined) {
-      const answer = call('colorIn', value, space);
+      const answer = call('colorIn', value, space, exact);
       rgba =
         typeof answer === 'string' && answer
           ? answer.split(',').map(Number)
@@ -26724,7 +26685,11 @@ export function installDom(
 
   /** Paths, their fills and strokes, gradients and patterns, rasterized
    *  into the bitmap this realm holds (`raster.ts`). */
-  const RASTER = raster(colourOf);
+  const RASTER = raster(
+    colourOf,
+    (value) => colourIn(value, 'srgb', true),
+    (rgb, to) => convertColour(rgb, 'srgb', to),
+  );
   const IDENTITY = [1, 0, 0, 1, 0, 0];
 
   /** A colour a page sets on a context as the context reads it back (HTML
@@ -27446,6 +27411,14 @@ export function installDom(
       state.data.fill(0);
       markCanvas(this._canvas, state, 0, 0, state.width, state.height);
     }
+    /** Whether the bitmap is floats (HTML 4.12.5.1.1's `float16`). */
+    _float(): boolean {
+      return this._settings.colorType === 'float16';
+    }
+    /** A colour as this context's bitmap stores it. */
+    _colour(value: string): number[] | null {
+      return colourIn(value, this._settings.colorSpace, this._float());
+    }
     /** Whether a layer is open (`beginLayer`). */
     _layered(): boolean {
       return this._stack.some((entry) => entry.layer);
@@ -27525,7 +27498,7 @@ export function installDom(
         moved.addPath(this._path, [1, 0, 0, 1, room, room]);
         this._path = moved;
       }
-      state.data = new Uint8ClampedArray(state.width * state.height * 4);
+      state.data = newBits(state, state.width, state.height);
       // the clip there was cuts the layer as it is drawn, and not what is
       // drawn in it: a blur reaches past it before it is cut
       this._clip = null;
@@ -27615,7 +27588,7 @@ export function installDom(
      *  come to (`layerFilterOf`), run on the host over a whole bitmap. */
     _runFilter(
       state: Any,
-      pixels: Uint8ClampedArray,
+      pixels: Bits,
       filter: string,
       em: number,
       matrix?: readonly number[],
@@ -27644,7 +27617,7 @@ export function installDom(
       }
       const w = width + 2 * pad;
       const h = height + 2 * pad;
-      let input = pixels;
+      let input = clampedBits(pixels);
       if (pad) {
         input = new Uint8ClampedArray(w * h * 4);
         for (let y = 0; y < height; y += 1) {
@@ -27872,10 +27845,7 @@ export function installDom(
         return;
       }
       const style = this._state.fillStyle;
-      const rgba =
-        typeof style === 'string'
-          ? colourIn(style, this._settings.colorSpace)
-          : null;
+      const rgba = typeof style === 'string' ? this._colour(style) : null;
       const r = this._rect(x, y, w, h);
       const op = this._state.globalCompositeOperation;
       // a shadow is the rasterizer's to cast
@@ -28009,15 +27979,24 @@ export function installDom(
       if (state.rec) nativeSync(this._canvas, state, x, y, w, h);
       // in the space asked for, or the canvas's
       const space = this._settings.colorSpace;
-      const asked = imageDataSettings(settings, where).space;
-      const into = settings?.colorSpace === undefined ? space : asked;
-      const out = new ImageData(w, h, { colorSpace: into });
+      const asked = imageDataSettings(settings, where, space);
+      const into = asked.space;
+      const out = new ImageData(w, h, {
+        colorSpace: into,
+        ...(asked.format ? { pixelFormat: asked.format } : {}),
+      });
+      // floats on either side are converted as floats, and only what is
+      // asked for as bytes is rounded, once, at the end
+      const exact =
+        state.data instanceof Float32Array ||
+        !(out.data instanceof Uint8ClampedArray);
+      const part: Bits = exact ? new Float32Array(w * h * 4) : out.data;
       const fromX = Math.max(0, x);
       const toX = Math.min(state.width, x + w);
       for (let row = 0; row < h; row += 1) {
         const py = y + row;
         if (py < 0 || py >= state.height || toX <= fromX) continue;
-        out.data.set(
+        part.set(
           state.data.subarray(
             (py * state.width + fromX) * 4,
             (py * state.width + toX) * 4,
@@ -28025,8 +28004,12 @@ export function installDom(
           (row * w + (fromX - x)) * 4,
         );
       }
-      convertPixels(out.data, space, into);
-      readWide(state, out, space, into, x, y);
+      convertPixels(part, space, into);
+      if (exact) {
+        if (out.data instanceof Uint8ClampedArray) out.data.set(part);
+        else
+          for (let i = 0; i < part.length; i += 1) out.data[i] = part[i] / 255;
+      }
       return out;
     }
     putImageData(
@@ -28084,11 +28067,24 @@ export function installDom(
       const x1 = Math.min(x + w, state.width - ox);
       const y1 = Math.min(y + h, state.height - oy);
       if (x1 <= x0 || y1 <= y0) return;
-      const given = image;
-      // an image of another colour space is put as the canvas stores it
-      if (image.colorSpace !== this._settings.colorSpace) {
-        const data = new Uint8ClampedArray(image.data);
-        convertPixels(data, image.colorSpace, this._settings.colorSpace);
+      // an image of another colour space, or of another kind of channel, is
+      // put as the canvas stores it
+      const space = this._settings.colorSpace;
+      const float = this._float();
+      if (
+        image.colorSpace !== space ||
+        float ||
+        !(image.data instanceof Uint8ClampedArray)
+      ) {
+        const bits = imageDataBits(image);
+        let data: Bits =
+          bits instanceof Float32Array
+            ? bits
+            : float
+              ? new Float32Array(bits)
+              : new Uint8ClampedArray(bits);
+        convertPixels(data, image.colorSpace, space);
+        if (!float) data = clampedBits(data);
         image = { width: image.width, height: image.height, data };
       }
       // a premultiplied bitmap cannot hold what is put in it and read back
@@ -28138,19 +28134,6 @@ export function installDom(
         );
       }
       markCanvas(this._canvas, state, x0 + ox, y0 + oy, x1 + ox, y1 + oy);
-      if (this._settings.colorType === 'float16') {
-        putWide(
-          state,
-          given,
-          this._settings.colorSpace,
-          x0,
-          y0,
-          x1,
-          y1,
-          ox,
-          oy,
-        );
-      }
     }
     drawImage(source: Any, ...args: Any[]): void {
       const where = `Failed to execute 'drawImage' on '${
@@ -28316,60 +28299,6 @@ export function installDom(
             how,
           ),
         this._howOf(),
-      );
-      if (
-        this._settings.colorType === 'float16' &&
-        source instanceof ImageBitmap &&
-        sw === dw &&
-        sh === dh
-      ) {
-        this._keepWide(state, bitmapOf(source), sx, sy, sw, sh, dx, dy);
-      }
-    }
-    /** An opaque bitmap with colours past sRGB, drawn at its own size on
-     *  whole pixels over what was there: a `float16` canvas holds them as they
-     *  are, where its bytes have them clipped to its gamut (`putWide`). */
-    _keepWide(
-      state: CanvasState,
-      bitmap: Any,
-      sx: number,
-      sy: number,
-      sw: number,
-      sh: number,
-      dx: number,
-      dy: number,
-    ): void {
-      const wide = bitmap.wide;
-      const st = this._state;
-      const [a, b, c, d, e, f] = this._matrix;
-      const ox = dx + e - sx;
-      const oy = dy + f - sy;
-      if (
-        !wide ||
-        a !== 1 ||
-        b !== 0 ||
-        c !== 0 ||
-        d !== 1 ||
-        ![sx, sy, sw, sh, ox, oy].every(Number.isInteger) ||
-        st.globalAlpha !== 1 ||
-        st.globalCompositeOperation !== 'source-over' ||
-        this._clipNow() ||
-        this._filterReach() ||
-        state.base
-      ) {
-        return;
-      }
-      for (let i = 3; i < wide.length; i += 4) if (wide[i] !== 255) return;
-      putWide(
-        state,
-        { data: wide, width: bitmap.width, colorSpace: 'display-p3' },
-        this._settings.colorSpace,
-        Math.max(0, sx, -ox),
-        Math.max(0, sy, -oy),
-        Math.min(bitmap.width, sx + sw, state.width - ox),
-        Math.min(bitmap.height, sy + sh, state.height - oy),
-        ox,
-        oy,
       );
     }
     /**
@@ -28583,10 +28512,15 @@ export function installDom(
       const paint =
         typeof style === 'string'
           ? (() => {
-              const rgba = colourIn(style, this._settings.colorSpace);
+              const rgba = this._colour(style);
               return rgba ? RASTER.solid(rgba) : null;
             })()
-          : RASTER.paintOf(style, this._matrix);
+          : RASTER.paintOf(
+              style,
+              this._matrix,
+              this._settings.colorSpace,
+              this._float(),
+            );
       if (!paint) return null;
       const rec = canvasState(this._canvas);
       return {
@@ -28657,9 +28591,7 @@ export function installDom(
         state.shadowBlur > 0 ||
         state.shadowOffsetX !== 0 ||
         state.shadowOffsetY !== 0;
-      const rgba = shadowed
-        ? colourIn(state.shadowColor, this._settings.colorSpace)
-        : null;
+      const rgba = shadowed ? this._colour(state.shadowColor) : null;
       return {
         alpha: state.globalAlpha,
         op: state.globalCompositeOperation,
@@ -29659,16 +29591,22 @@ export function installDom(
    * bitmap's pixels and set its taint itself; the methods are taken as this
    * runs, before any page code, as `streams.ts` takes its own.
    */
+  interface WideBits {
+    data: Bits;
+    space: string;
+  }
   interface BitmapSlot {
     tainted: boolean;
     width: number;
     height: number;
     pixels: Uint8ClampedArray | null;
     frame: { ctx: number; id: number } | null;
-    /** Its pixels in Display P3, where it is of an image whose colours
-     *  went past sRGB (`imageElementPixels`): what a display-p3 canvas
-     *  draws it from. */
-    wide?: Uint8ClampedArray | null;
+    /** Its pixels as they were where sRGB bytes hold less: in Display P3,
+     *  of an image whose colours went past sRGB (`imageElementPixels`) or a
+     *  P3 canvas, and floats, in their own space, of a `float16` canvas or
+     *  an `ImageData` of half floats. What a display-p3 canvas and a
+     *  `float16` one draw it from. */
+    wide?: WideBits | null;
   }
   const bitmapSlots = new WeakMap<object, BitmapSlot>();
   const slotGet: Any = WeakMap.prototype.get;
@@ -29726,6 +29664,70 @@ export function installDom(
     slot.height = height;
     slot.pixels = data;
     return bitmap;
+  };
+  /** A bitmap of pixels as `storedAs` answers them. */
+  const bitmapFrom = (stored: {
+    from: Pixels;
+    wide?: WideBits | null;
+  }): Any => {
+    const { from, wide } = stored;
+    const bitmap = makeBitmap(from.width, from.height, clampedBits(from.data));
+    if (wide) bitmapOf(bitmap).wide = wide;
+    return bitmap;
+  };
+  /** Pixels stored in `space` made sRGB's bytes, as a bitmap holds them, and
+   *  beside them what those lose (`BitmapSlot.wide`): the source's own
+   *  colours, where reading its numbers as sRGB's drew a P3 canvas's red
+   *  paler in an sRGB one. Neither shares the pixels it is handed but for
+   *  sRGB bytes, which are as they came. */
+  const storedAs = (
+    from: Pixels,
+    space: string,
+  ): { from: Pixels; wide: WideBits | null } => {
+    const float = from.data instanceof Float32Array;
+    if (space === 'srgb' && !float) return { from, wide: null };
+    const data = from.data.slice();
+    convertPixels(data, space, 'srgb');
+    let wide: WideBits | null = null;
+    if (float) wide = { data: from.data.slice(), space };
+    else if (space.startsWith('display-p3')) {
+      wide = { data: from.data.slice(), space: 'display-p3' };
+      convertPixels(wide.data, space, 'display-p3');
+    }
+    return {
+      from: {
+        data: clampedBits(data),
+        width: from.width,
+        height: from.height,
+      },
+      wide,
+    };
+  };
+  /** What a bitmap's bytes lose as a message carries it, and read back:
+   *  bytes or floats, as many channels as the bitmap has, in a space. */
+  const wideWire = (wide?: WideBits | null): object =>
+    wide
+      ? {
+          p: base64OfBytes(
+            new Uint8Array(
+              wide.data.buffer,
+              wide.data.byteOffset,
+              wide.data.byteLength,
+            ),
+          ),
+          cs: wide.space,
+        }
+      : {};
+  const wideOfWire = (v: Any, channels: number): WideBits | null => {
+    if (typeof v.p !== 'string' || !COLOR_SPACES.includes(v.cs)) return null;
+    const bytes = bytesOfBase64(v.p).slice();
+    const data =
+      bytes.length === channels
+        ? new Uint8ClampedArray(bytes.buffer)
+        : bytes.length === channels * 4
+          ? new Float32Array(bytes.buffer)
+          : null;
+    return data ? { data, space: v.cs } : null;
   };
   /** A bitmap of a frame a WebGL context kept (`frame-store.ts`). */
   const makeFrameBitmap = (
@@ -29993,18 +29995,19 @@ export function installDom(
     source: Any,
     context: Any,
     method: string,
-  ): { data: Uint8ClampedArray; width: number; height: number } | null => {
+  ): { data: Bits; width: number; height: number } | null => {
     const where = `Failed to execute '${method}' on '${
       context instanceof OffscreenCanvasRenderingContext2D
         ? 'OffscreenCanvasRenderingContext2D'
         : 'CanvasRenderingContext2D'
     }'`;
     let from: {
-      data: Uint8ClampedArray;
+      data: Bits;
       width: number;
       height: number;
       space?: string;
     };
+    const float = context?._settings?.colorType === 'float16';
     if (source instanceof ImageBitmap) {
       const data = bitmapData(source);
       if (!data) {
@@ -30018,10 +30021,10 @@ export function installDom(
         'display-p3',
       );
       from = {
-        data: p3 && wide ? wide : data,
+        data: (p3 || float) && wide ? wide.data : data,
         width: bitmapOf(source).width,
         height: bitmapOf(source).height,
-        ...(p3 && wide ? { space: 'display-p3' } : {}),
+        ...((p3 || float) && wide ? { space: wide.space } : {}),
       };
     } else if (
       source instanceof HTMLCanvasElement ||
@@ -30033,7 +30036,7 @@ export function installDom(
           'InvalidStateError',
         );
       }
-      from = canvasBitmap(source);
+      from = canvasPixels(source);
     } else if (
       source instanceof HTMLImageElement ||
       source instanceof SVGImageElement
@@ -30044,7 +30047,10 @@ export function installDom(
       // usability of the image argument")
       if (call('image', source._id, 'complete') !== true) return null;
       const into = context?._settings?.colorSpace ?? 'srgb';
-      const pixels = imageElementPixels(source, into.startsWith('display-p3'));
+      const pixels = imageElementPixels(
+        source,
+        float || into.startsWith('display-p3'),
+      );
       if (pixels) {
         from = pixels;
       } else {
@@ -30084,9 +30090,20 @@ export function installDom(
     const into = context?._settings?.colorSpace ?? 'srgb';
     const space = from.space ?? spaceOf(source);
     if (space !== into) {
-      const data = new Uint8ClampedArray(from.data);
+      const data =
+        float || from.data instanceof Float32Array
+          ? new Float32Array(from.data)
+          : new Uint8ClampedArray(from.data);
       convertPixels(data, space, into);
       from = { data, width: from.width, height: from.height };
+    }
+    // only a `float16` canvas is drawn on with floats
+    if (!float && from.data instanceof Float32Array) {
+      from = {
+        data: clampedBits(from.data),
+        width: from.width,
+        height: from.height,
+      };
     }
     return from;
   };
@@ -30367,6 +30384,10 @@ export function installDom(
             : WEBGL.context(canvas, kind as 'webgl' | 'webgl2', options);
     if (settings) {
       state.context._settings = settings;
+      if (settings.colorType === 'float16') {
+        state.float = true;
+        state.data = new Float32Array(state.data);
+      }
       // an opaque canvas is black where nothing is drawn, which the host's
       // context does not keep to
       if (!settings.alpha) {
@@ -30378,6 +30399,7 @@ export function installDom(
       kind === '2d' &&
       !state.opaque &&
       !state.captured &&
+      !state.float &&
       settings?.colorSpace === 'srgb' &&
       call('nativeCanvas') === true
     ) {
@@ -30400,7 +30422,7 @@ export function installDom(
   const encodedBitmap = (
     width: number,
     height: number,
-    data: Uint8ClampedArray,
+    data: Bits,
     space = 'srgb',
     jpeg: number | null = null,
   ): Uint8Array | null => {
@@ -30409,13 +30431,13 @@ export function installDom(
     const into =
       jpeg === null && space.startsWith('display-p3') ? 'display-p3' : 'srgb';
     if (space !== into) {
-      data = new Uint8ClampedArray(data);
+      data = data.slice();
       convertPixels(data, space, into);
     }
     const answer = call(
       'encodeImage',
       `${width},${height}`,
-      base64OfBytes(new Uint8Array(data.buffer, data.byteOffset, data.length)),
+      base64OfBytes(rawBytes(data)),
       into,
       jpeg === null ? '' : String(jpeg),
     );
@@ -30567,15 +30589,15 @@ export function installDom(
       const glRead = isGl && !kept ? WEBGL.pixels(state.context) : null;
       const bitmap = kept
         ? makeFrameBitmap(kept.width, kept.height, kept.ctx, kept.id)
-        : makeBitmap(
-            state.width,
-            state.height,
-            glRead ? new Uint8ClampedArray(glRead.data) : state.data,
-          );
+        : glRead
+          ? makeBitmap(
+              state.width,
+              state.height,
+              new Uint8ClampedArray(glRead.data),
+            )
+          : bitmapFrom(storedAs(state, spaceOf(this)));
       bitmapOf(bitmap).tainted = !!state.tainted;
-      if (!isGl) {
-        state.data = new Uint8ClampedArray(state.width * state.height * 4);
-      }
+      if (!isGl) state.data = newBits(state, state.width, state.height);
       state.tainted = false;
       markCanvas(this, state, 0, 0, state.width, state.height);
       return bitmap;
@@ -30716,7 +30738,7 @@ export function installDom(
     (size: string, data: string, wide: string) => void
   >();
   let imageDecodeSeq = 0;
-  type Pixels = { data: Uint8ClampedArray; width: number; height: number };
+  type Pixels = { data: Bits; width: number; height: number };
   /**
    * A source's pixels cut to a rectangle, resized and flipped as
    * `createImageBitmap`'s options say (HTML 8.11.3, "cropped to the source
@@ -30758,7 +30780,10 @@ export function installDom(
         'InvalidStateError',
       );
     }
-    const data = new Uint8ClampedArray(width * height * 4);
+    const data: Bits =
+      from.data instanceof Float32Array
+        ? new Float32Array(width * height * 4)
+        : new Uint8ClampedArray(width * height * 4);
     const flip = options.imageOrientation === 'flipY';
     const quality = options.resizeQuality ?? 'low';
     const smooth = (width !== sw || height !== sh) && quality !== 'pixelated';
@@ -30912,7 +30937,7 @@ export function installDom(
           ],
           { imageOrientation: options.imageOrientation },
         );
-        resolve(makeBitmap(cut.width, cut.height, cut.data));
+        resolve(bitmapFrom({ from: cut }));
       });
     });
   };
@@ -31003,15 +31028,20 @@ export function installDom(
       }
       const unusable = (why: string) =>
         new DOMException(`${where}: ${why}`, 'InvalidStateError');
-      const made = (from: Pixels, wide?: Pixels | null): Promise<Any> => {
+      const made = (from: Pixels, wide?: WideBits | null): Promise<Any> => {
         const cut = croppedPixels(from, crop, options);
-        const cutWide = wide ? croppedPixels(wide, crop, options) : null;
+        const cutWide = wide
+          ? {
+              data: croppedPixels({ ...from, data: wide.data }, crop, options)
+                .data,
+              space: wide.space,
+            }
+          : null;
         return new Promise((resolve) => {
           setTimer(
             () => {
-              const bitmap = makeBitmap(cut.width, cut.height, cut.data);
+              const bitmap = bitmapFrom({ from: cut, wide: cutWide });
               bitmapOf(bitmap).tainted = !originClean(image);
-              if (cutWide) bitmapOf(bitmap).wide = cutWide.data;
               resolve(bitmap);
             },
             0,
@@ -31069,39 +31099,29 @@ export function installDom(
               reject(error);
               return;
             }
-            const bitmap = makeBitmap(cut.width, cut.height, cut.data);
-            if (wide) bitmapOf(bitmap).wide = wide.data;
-            resolve(bitmap);
+            resolve(
+              bitmapFrom({
+                from: cut,
+                wide: wide ? { data: wide.data, space: 'display-p3' } : null,
+              }),
+            );
           });
           call('imageDecode', id, base64OfBytes(image._bytes));
         });
       }
-      /** Pixels stored in `space` made sRGB's, as a bitmap holds them,
-       *  and in Display P3 beside them where `space` has its primaries,
-       *  which a display-p3 canvas draws the bitmap from: the source's own
-       *  colours, where reading its numbers as sRGB's drew a P3 canvas's
-       *  red paler in an sRGB one. */
-      const madeIn = (from: Pixels, space: string): Promise<Any> => {
-        if (space === 'srgb' || !(from.data instanceof Uint8ClampedArray)) {
-          return made(from);
-        }
-        const srgb = new Uint8ClampedArray(from.data);
-        convertPixels(srgb, space, 'srgb');
-        let wide: Uint8ClampedArray | null = null;
-        if (space.startsWith('display-p3')) {
-          wide = new Uint8ClampedArray(from.data);
-          convertPixels(wide, space, 'display-p3');
-        }
-        return made(
-          { data: srgb, width: from.width, height: from.height },
-          wide ? { data: wide, width: from.width, height: from.height } : null,
-        );
-      };
       if (image instanceof ImageData) {
         if (image.data.length !== image.width * image.height * 4) {
           throw unusable('The source data has been detached.');
         }
-        return madeIn(image, str(image.colorSpace ?? 'srgb'));
+        const { from, wide } = storedAs(
+          {
+            data: imageDataBits(image),
+            width: image.width,
+            height: image.height,
+          },
+          str(image.colorSpace ?? 'srgb'),
+        );
+        return made(from, wide);
       }
       if (image instanceof ImageBitmap) {
         const data = bitmapData(image);
@@ -31110,10 +31130,7 @@ export function installDom(
         }
         const { width, height } = bitmapOf(image);
         const wide = bitmapOf(image).wide;
-        return made(
-          { data, width, height },
-          wide ? { data: wide, width, height } : null,
-        );
+        return made({ data, width, height }, wide);
       }
       if (
         image instanceof HTMLCanvasElement ||
@@ -31124,13 +31141,14 @@ export function installDom(
         }
         // what the canvas shows: a placeholder's last frame, a WebGL
         // context's drawing buffer
-        const state = canvasBitmap(image);
+        const state = canvasPixels(image);
         if (!state.width || !state.height) {
           throw unusable(
             'The image argument is a canvas element with a width or height of 0.',
           );
         }
-        return madeIn(state, spaceOf(image));
+        const { from, wide } = storedAs(state, spaceOf(image));
+        return made(from, wide);
       }
       if (
         image instanceof HTMLImageElement ||
@@ -31176,11 +31194,7 @@ export function installDom(
               height: frame.height,
             },
             wide?.space
-              ? {
-                  data: new Uint8ClampedArray(wide.data),
-                  width: wide.width,
-                  height: wide.height,
-                }
+              ? { data: new Uint8ClampedArray(wide.data), space: 'display-p3' }
               : null,
           );
         }
@@ -31608,7 +31622,7 @@ export function installDom(
         'Cannot read from a canvas that has transferred its control to offscreen.',
       );
       refuseLayeredSource(this, "Failed to execute 'toDataURL'");
-      const state = canvasBitmap(this);
+      const state = canvasPixels(this);
       refuseTainted(canvasState(this), "'toDataURL' on 'HTMLCanvasElement'");
       const bytes = encodedBitmap(
         state.width,
@@ -31636,7 +31650,7 @@ export function installDom(
         );
       }
       refuseLayeredSource(this, what);
-      const state = canvasBitmap(this);
+      const state = canvasPixels(this);
       refuseTainted(canvasState(this), "'toBlob' on 'HTMLCanvasElement'");
       const { width, height } = state;
       const data = state.data.slice();
@@ -41821,6 +41835,7 @@ export function installDom(
         // enters it at (`focusgroup.ts`)
         focusGroup: named('focusgroup', tokens(FOCUSGROUP_TOKENS)),
         focusGroupStart: named('focusgroupstart', FLAG),
+        focusGroupRow: named('focusgrouprow', FLAG),
         nonce: NONCE,
         tabIndex: integer(tabStop),
         enterKeyHint: keyword([
@@ -53612,11 +53627,10 @@ export function installDom(
     }
     // and so is an `ImageData`, which a page hands a worker to encode
     if (value instanceof ImageData) {
-      out = new ImageData(
-        new Uint8ClampedArray(value.data),
-        value.width,
-        value.height,
-      );
+      out = new ImageData(value.data.slice(), value.width, value.height, {
+        colorSpace: value.colorSpace,
+        pixelFormat: value.pixelFormat,
+      });
       seen.set(value, out);
       return out;
     }
@@ -53641,7 +53655,8 @@ export function installDom(
         bitmapOf(value).height,
         data.slice(),
       );
-      bitmapOf(out).wide = bitmapOf(value).wide?.slice() ?? null;
+      const wide = bitmapOf(value).wide;
+      if (wide) bitmapOf(out).wide = { ...wide, data: wide.data.slice() };
       seen.set(value, out);
       return out;
     }
@@ -54567,8 +54582,10 @@ export function installDom(
           w: v.width,
           h: v.height,
           b: bytesOf(
-            new Uint8Array(v.data.buffer, v.data.byteOffset, v.data.length),
+            new Uint8Array(v.data.buffer, v.data.byteOffset, v.data.byteLength),
           ),
+          cs: v.colorSpace,
+          pf: v.pixelFormat,
         };
       }
       if (CRYPTO.isKey(v)) return { i: index, t: 'Y', s: CRYPTO.sealedOf(v) };
@@ -54640,18 +54657,8 @@ export function installDom(
           w: bitmapOf(v).width,
           h: bitmapOf(v).height,
           b: bytesOf(new Uint8Array(data.buffer, data.byteOffset, data.length)),
-          // its colours in Display P3, where it has them
-          ...(bitmapOf(v).wide
-            ? {
-                p: bytesOf(
-                  new Uint8Array(
-                    bitmapOf(v).wide!.buffer,
-                    bitmapOf(v).wide!.byteOffset,
-                    bitmapOf(v).wide!.length,
-                  ),
-                ),
-              }
-            : {}),
+          // what its bytes lose, where it has it: floats or bytes
+          ...wideWire(bitmapOf(v).wide),
         };
       }
       if (certificatesOf?.is(v)) {
@@ -55031,10 +55038,21 @@ export function installDom(
           break;
         case 'Z': {
           const bytes = bytesOfBase64(v.b);
+          const float = v.pf === 'rgba-float16' && F16;
           out = new ImageData(
-            new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.length),
+            float
+              ? new F16(bytes.slice().buffer)
+              : new Uint8ClampedArray(
+                  bytes.buffer,
+                  bytes.byteOffset,
+                  bytes.length,
+                ),
             v.w,
             v.h,
+            {
+              colorSpace: COLOR_SPACES.includes(v.cs) ? v.cs : 'srgb',
+              pixelFormat: float ? 'rgba-float16' : 'rgba-unorm8',
+            },
           );
           break;
         }
@@ -55060,16 +55078,7 @@ export function installDom(
             Number(v.h) || 0,
             new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.length),
           );
-          if (typeof v.p === 'string') {
-            const wide = bytesOfBase64(v.p);
-            if (wide.length === bytes.length) {
-              bitmapOf(out).wide = new Uint8ClampedArray(
-                wide.buffer,
-                wide.byteOffset,
-                wide.length,
-              );
-            }
-          }
+          bitmapOf(out).wide = wideOfWire(v, bytes.length);
           break;
         }
         case 'G':

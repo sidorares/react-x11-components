@@ -25,7 +25,7 @@ import type { UnitContext } from './values.js';
 
 /** A math function in a grid line's value. */
 const MATH_IN =
-  /(?<![\w-])(?:calc|min|max|clamp|round|mod|rem|abs|sign|pow|sqrt|exp|log|hypot)\(/i;
+  /(?<![\w-])(?:calc(?:-mix)?|min|max|clamp|round|mod|rem|abs|sign|pow|sqrt|exp|log|hypot)\(/i;
 
 /** What a line's math function is checked against: its lengths are no
  *  integer, so their size is no matter. */

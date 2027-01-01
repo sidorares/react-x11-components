@@ -60,6 +60,7 @@ import {
   showsMediaControls,
 } from '../dom.js';
 import { XML_DOCUMENTS } from '../dom.js';
+import { noteFocusGroupTable } from '../focusgroup.js';
 import type { CueNode, ShownCue } from '../dom.js';
 import { MATH_ROLES, holdsMathBoxes, mathRoleOfTag } from './math-boxes.js';
 import { isMultiple, optionShown, selectOf, selectedOptions } from '../form.js';
@@ -992,9 +993,9 @@ export interface GridTracks {
   /** For grid lanes, the first item placed in each lane: the container's
    *  baseline is the highest of theirs (CSS Grid 3, 6.5). */
   firsts?: Box[];
-  /** And the items of each lane that holds any, from its end back: its last
-   *  baseline is the lowest of the lanes', each the first's with a line. */
-  lasts?: Box[][];
+  /** And the last in each, the lowest of whose last baselines is its
+   *  own. */
+  lasts?: Box[];
   /** How wide a grid with no limit on its width is at its narrowest, where
    *  that may be wider than these tracks (`layoutGrid`); else none. */
   atNarrowest: number;
@@ -6167,6 +6168,9 @@ class Builder {
       own.display = 'inline-block';
     }
     const box = new Box(kind, el, own);
+    if (el.attribs.focusgroup !== undefined) {
+      noteFocusGroupTable(el, kind === 'table');
+    }
     // a MathML element of `display: block math` or `inline math` is laid out
     // by MathML's own algorithm for its tag, and an `<mtd>` lays its
     // children out as an anonymous `<mrow>` in its cell (MathML Core, 3.1)

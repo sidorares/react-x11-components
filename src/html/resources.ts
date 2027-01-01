@@ -14,6 +14,10 @@
 // for. The host already knows its proxy, its cache, its offline policy and
 // whether this document is trusted; this does not.
 import { paintOf } from './css/paint-image.js';
+import { fadeOf, fadeUrls } from './css/cross-fade.js';
+import type { CrossFade } from './css/cross-fade.js';
+import { FadedImage } from './faded.js';
+import type { FadePainter } from './faded.js';
 import type { VideoFrames } from 'react-x11';
 import * as ntk from 'react-x11/ntk';
 import { decodeStylesheet } from './css/decode.js';
@@ -609,6 +613,14 @@ export class ResourceStore {
   ): void {
     // a `paint()` is the page's to draw, and no address
     if (this._destroyed || !request.url || paintOf(request.url)) return;
+    // and a `cross-fade()` is the images it names
+    const fade = fadeOf(request.url);
+    if (fade) {
+      for (const url of fadeUrls(fade)) {
+        this.request({ ...request, url }, paintOnly, how);
+      }
+      return;
+    }
     const url = this._key(request.url);
     const lazily = how === 'lazily';
     const preload = how === 'preload';
@@ -1150,12 +1162,50 @@ export class ResourceStore {
     return entry?.state === 'ready' ? (entry.policy ?? '') : '';
   }
 
+  /** What draws a `cross-fade()`, by its key, once every image it names has
+   *  come or failed. */
+  fadePainter: FadePainter | null = null;
+  private readonly _fades = new Map<string, FadedImage>();
+
+  private _faded(
+    key: string,
+    fade: CrossFade,
+    stored: boolean,
+  ): FadedImage | null {
+    if (!this.fadePainter || this.state(key) !== 'ready') return null;
+    const kept = stored ? `${key}|stored` : key;
+    let faded = this._fades.get(kept);
+    if (!faded) {
+      const sources = fade.parts.map(({ image }) =>
+        typeof image === 'string'
+          ? { url: image, density: 1 }
+          : image && 'url' in image
+            ? image
+            : null,
+      );
+      faded = new FadedImage(
+        fade,
+        sources.map((of) => of && this.image(of.url, stored)),
+        sources.map((of) => {
+          const size = of && this.imageSize(of.url, stored);
+          return size && atDensity(size, of.density);
+        }),
+        this.fadePainter,
+      );
+      if (this._fades.size >= 64) this._fades.clear();
+      this._fades.set(kept, faded);
+    }
+    return faded;
+  }
+
   /** A loaded image, for the paint pass: `stored` as its file has it,
    *  without the turn its EXIF orientation asks for, which is what
    *  `image-orientation: none` draws (CSS Images 3, 5.3) — but for one of
    *  another origin's (`_opaque`). */
   image(url: string, stored = false): unknown | null {
     if (!url) return null;
+    const fade = fadeOf(url);
+    if (fade) return this._faded(url, fade, stored);
     const entry = this._entries.get(this._key(url));
     if (entry?.state !== 'ready') return null;
     const image = entry.image ?? null;
@@ -1230,6 +1280,8 @@ export class ResourceStore {
    */
   imageSize(url: string, stored = false): IntrinsicSize | null {
     if (!url) return null;
+    const fade = fadeOf(url);
+    if (fade) return this._faded(url, fade, stored)?.intrinsics ?? null;
     const entry = this._entries.get(this._key(url));
     const size =
       entry && entry.state !== 'failed' && entry.size
@@ -1268,6 +1320,12 @@ export class ResourceStore {
    *  (`imageSize`): `'ready'` is what can be drawn. */
   state(url: string): 'pending' | 'ready' | 'failed' | null {
     if (!url) return null;
+    const fade = fadeOf(url);
+    if (fade) {
+      const states = fadeUrls(fade).map((of) => this.state(of));
+      if (states.includes('pending')) return 'pending';
+      return states.includes(null) ? null : 'ready';
+    }
     return this._entries.get(this._key(url))?.state ?? null;
   }
 

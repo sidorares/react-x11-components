@@ -4908,6 +4908,10 @@ with the rest, a neutral keyframe starting from what the element inherits.
 Its CSS animations are listed by `getAnimations()`, paused, sought and heard
 as a box's are, and each `<use>` runs its own in its copy, which no page
 lists.
+Its CSS transitions run the same way, an icon's `fill` on hover or a part of it
+that moves, from what it was last drawn as: of a colour, a number, a length, a
+path of the same commands, a dash pattern, a clip shape and a transform.
+No `transitionend` is told of one, and `getAnimations()` lists none.
 A text's characters are laid out as SVG 2's text
 layout has them (`placedChars`), white space collapsed, each at the `x`
 and `y` its element's lists give it or where the one before ended, moved by
@@ -7760,18 +7764,21 @@ a step past the end wraps:
 - `listbox`: the block axis, no wrap.
 - `menu`: the block axis, wrapping.
 - `feed`: the block axis, never wrapping.
+- `grid`, on a table alone, by its `display`: along its rows and its columns.
 
 `inline` and `block` set the axes instead, `wrap` and `nowrap` the wrapping, and `nomemory` stops Tab coming back to the item that last had the focus.
 An attribute with no behavior, or with `none` anywhere in it, owns nothing; `none` opts what its element holds out of the focusgroup around it.
 A focusable element is an item of the nearest owner around it in the flat tree, never of one outside the top layer it is in; a nested owner that takes the focus itself is an item of the outer one, and what it holds is its own.
-Tab reaches one item of each segment, a run of an owner's items with nothing focusable between them that is not one of its items: what opts out, a nested group's items, and an item that takes the arrow keys itself cut the runs.
-The item Tab enters a segment at is the one that last had the focus, else the first with `focusgroupstart`, else the first, and from any item of a segment, a `tabindex="-1"` one too, Tab leaves the segment.
-The arrow keys go through all of an owner's items in the markup's order, past those `tabindex="-1"` keeps from Tab, by the owner's writing mode and direction: in a right-to-left owner Left is forward, and in a vertical one Down is.
+Tab reaches one item of each segment, a run of an owner's items with nothing focusable between them that is not one of its items: what opts out, and a nested group's items or a popover's cut the runs.
+The item Tab enters a segment at is the one that last had the focus, else the first with `focusgroupstart`, else the first, and from any item of a segment, a `tabindex="-1"` one too, Tab leaves the segment; but from one that takes the arrow keys itself it goes to the item beside it.
+An item in the shadow tree of a `tabindex="-1"` host inside the group is reached as any is.
+The arrow keys go through all of an owner's items in the markup's order, past those `tabindex="-1"` keeps from Tab, by the focused item's writing mode and direction: in a right-to-left one Left is forward, and in a vertical one Down is.
+In a grid they go to the next cell with an item, over the places with no cell, a cell that spans standing in each row and column it covers.
+Past its edge `wrap` goes round the same row or column and `flow` on to the next; `rowwrap`, `colwrap`, `rowflow` and `colflow` are of one axis, and two that disagree on an axis leave its edge hard.
 Home and End go to the first and the last.
 A field, a text area, a drop-down, a radio button, what can be edited, and a scroller along an axis it scrolls keep their arrow keys, as they do in Chrome.
 An owner with no role of its own takes its behavior's, and an item with a generic one, or a button, the one that goes in it — `tab`, `radio`, `option`, `menuitem`, a feed's `article` — where the owner's role is the behavior's.
-`focusGroup` is a token list over the attribute and `focusGroupStart` a flag, on HTML, SVG and MathML elements.
-`grid`, whose navigation is in two dimensions, owns no focusgroup yet.
+`focusGroup` is a token list over the attribute and `focusGroupStart` a flag, on HTML, SVG and MathML elements; `focusGroupRow` is a flag on HTML's, and says nothing yet.
 
 An inline `<svg>`'s links and its elements with a `tabindex` are stops too, in
 the markup's order and where they are drawn.
@@ -9320,8 +9327,12 @@ in a left-to-right grid, have a group of their own, as Chromium groups them.
 An item that spans columns is in the group of the column it starts in where
 its group is at the start, and of the one it ends in where it is at the end.
 A `baseline` an item takes no part in lays it out at the start, not stretched.
-Grid lanes of columns align their items so across each lane, those placed in
-it, and do not grow a lane for what that moves them.
+Grid lanes align their items so across each lane, those placed in it, in rows
+as in columns.
+Their lanes are sized with what that moves the items, those with no line of
+their own taken as in one lane, since where each goes is known only after.
+An item aligned by its last baseline goes no further back than its lane's
+start.
 A horizontal item of a `vertical-lr` grid has an edge for its baseline, since
 it has no frame of its own (see "Not yet" under writing modes).
 Grid lanes (CSS Grid 3), which is masonry by its standard name, are
@@ -9353,9 +9364,15 @@ ratio makes that its width along the lane: an image `height: 100%` is as tall as
 its lane.
 `grid-lanes-pack: dense` puts an item in a hole a spanning item left above,
 where the lanes there come to the width it was laid out at.
+An item over several lanes takes a hole in some of them beside another with
+nothing further down.
 `track-reverse` fills the lanes from the last, and `fill-reverse` stacks from
 the far edge, the stacking range mirrored in itself and at that edge of the
 container under `normal` alignment.
+A scroll container scrolls from where its lanes are filled from: its right or
+its bottom under `fill-reverse` along the lanes, and under `track-reverse`
+across them, whose lanes then overflow past the first.
+What overflows under a `safe` alignment goes past the end the lanes fill to.
 Along the lanes, `align-content` (`justify-content` for row lanes) places the
 stacking range as a whole, and an item's own alignment moves it in the hole
 after it, which for the last in a lane runs out to the container's far edge,
@@ -9368,8 +9385,9 @@ An item's negative margin can take back the gap after it, as the engines have
 it, where the specification floors its size at nought first; a lane's running
 position never goes back.
 A grid lanes container sits on the highest baseline of the items placed first
-in its lanes (6.5), and one with no width of its own and row lanes is as wide
-as its stacking range.
+in its lanes (6.5), and its last baseline is the lowest of those placed last:
+one with a line before one that has its edge for its baseline.
+One with no width of its own and row lanes is as wide as its stacking range.
 An absolutely positioned child's static position turns round with the lanes.
 The `grid-lanes` shorthand sets the lanes' template, an area string and the
 direction.
@@ -9714,8 +9732,11 @@ An empty grid, a grid's empty rows and a subgrid break between their rows, as
 rows with something in them do, and the gap at the break is dropped.
 A piece that clones its edges has its part of the rules inside them, where
 what the box holds stands in it.
-Not here: a grid lanes container that columns break, a container in a vertical
-writing mode, whose rules are drawn as a horizontal one's are.
+A grid lanes container whose lanes run down the page has each piece's rules
+from the items in it, wherever its lanes' own breaks put them: a rule in the
+gap before each item that starts there after another of its lanes.
+Not here: a container in a vertical writing mode, whose rules are drawn as a
+horizontal one's are.
 
 **Boxes:**
 
@@ -10059,9 +10080,11 @@ their spread, the outline, and what `overflow` clips.
 A shape animates by where its curve crosses the corner's diagonal, as the
 specification has it, so a corner runs from a bevel to round through the
 curves between.
-Not done: radii reduced where two opposite concave corners would meet, which
-the specification asks for and a box of `scoop` corners near half its size
-shows; a box with shaped corners is not lifted onto a layer, and a video, a
+Where two opposite corners would meet, one of them curving in, every radius is
+reduced until they touch, as round ones are along a side.
+A press or a hover on what a corner cuts off is not on the box, and an
+`offset-path` along the box goes round its corners as they are shaped.
+Not done: a box with shaped corners is not lifted onto a layer, and a video, a
 frame or an embed with shaped corners is not mounted — a video keeps its
 poster — since a layer's clip and a mount's corners are circles; and a dotted,
 dashed or double side on one is drawn straight, as on a rounded box.
@@ -10077,7 +10100,8 @@ first of the block-start, inline-start, block-end and inline-end sides whose
 style is not `none`, the inline sides following `direction`.
 Two shapes are the area between them, filled in that colour, the first on the
 border box and the second on the padding box unless named.
-The background is cut to the shape, or to the inner one of two, or, under
+The background is cut to the border's outer edge, or under a `background-clip`
+of `padding-box` or `content-box` to its inner one, or, under
 `border-area`, to the border's own area, the stroke's band or the area between
 the two shapes, past the border box where they reach; outer shadows are cast from
 the outer edge, grown by their spread and by half a stroke, or moved in by a
@@ -10098,10 +10122,12 @@ The stroke's corners are mitred out to ten halves of its width, and bevelled
 past that.
 `getComputedStyle` reads each shape and leaves out a box that is its default,
 and two values with their shapes in the same boxes run shape by shape.
-Not done: a stroke's style, which is always solid, and an outline's style
-round any other shape but `dashed`, `dotted` and `double`, which is solid; and
-a box with a shaped border is not cut by a layer's clip, so what animates inside one
-that clips is not lifted.
+A single shape's stroke takes its side's style: dashed and dotted along it, two
+lines for `double`, and, with no top or bottom for the light to fall on, one
+shade all round for `inset` and `outset` and two for `groove` and `ridge`.
+Its outline takes all of them too.
+Not done: a box with a shaped border is not cut by a layer's clip, so what
+animates inside one that clips is not lifted.
 
 Two solid sides of different colours share their corner on its diagonal, from
 its outer point to its inner one (CSS Backgrounds 3, 4.4), so each is a
@@ -11792,6 +11818,20 @@ whole element when an application grows it past the document — so an email's
 Its image is sized by the root element and repeated over the rest, so a
 gradient on a page shorter than the window repeats below it, in the stripes a
 browser shows.
+A stop's place is a calculation of percentages, or of angles with them, as
+much as either alone.
+In any gradient a component a stop leaves out is its neighbour's (CSS Color 4,
+12.2), which is two colours at the one place where both neighbours have one.
+
+A `cross-fade()` (CSS Images 4, 2.6) is its images added together at their
+percentages, each a url's, a gradient, a colour or a `cross-fade()` again, in
+a background, a mask, a border image, `content` and a list's marker.
+What the percentages leave of 100 is shared by the images that say none, and
+percentages that come to less than 100 leave the image that much see-through.
+It is as large as its images with a size of their own average by their
+percentages, and draws nothing until each has come or failed.
+`-webkit-cross-fade()`, whose percentage comes last, is read and draws
+nothing.
 
 A large linear gradient that runs straight down or straight across is shaded
 once a strip and copied: its colours do not change along the other axis, so a
@@ -12808,6 +12848,13 @@ One with a percentage in it that layout has yet to work out reads back from
 computed: how far A is from B to C, three values of one type with no more than
 one dimension, held from 0 to 1 but where `no-clamp` before A says, and 0
 where B is C, or with `no-clamp` an infinity the way A lies.
+`calc-mix(A 25%, B 25%, C)` (CSS Values 5, 6.3) is a weighted sum of values of
+one type: a weight left out is an even share of what the others leave of 100%,
+weights past 100% in all are brought down to it, and less stays less.
+A weight is a percentage from 0 to 100, and one that is a calculation is held
+to that.
+NaN goes through `pow()`, `hypot()` and `log()`, and a logarithm to the base 1
+is NaN.
 A zero below nought keeps its sign in any unit, `-0em` as much as `-0`, so
 `sign(-0em)` is -0 and `1 / sign(-0em)` an infinity below nought.
 
@@ -13144,7 +13191,15 @@ value as or in a `url()`, a `src()`, or the string an `image()` or an
 A tainted value anywhere else stands, beside a URL too:
 `image("a.png", attr(data-c type(<color>)))` is that image, and that colour
 where it does not load.
+Nor may one pick among an `image-set()`'s options, by a resolution or a
+`type()`, though it may colour a gradient in one.
+What an animation or a transition makes of a tainted value is tainted, a frame
+it leaves out being the element's own value.
 A custom property shows what it holds, tainted or not.
+
+A custom property a `@keyframes` rule sets, and one made from it, has no value
+in `animation` and its longhands (CSS Custom Properties 1, 3), where a `var()`
+of it is its fallback.
 
 **`sibling-index()` and `sibling-count()`** (CSS Values 5, 9) are the
 element's place among its parent's element children, from 1, and how many
@@ -13345,6 +13400,13 @@ image draw them there as the file has them, where an sRGB canvas, and the
 document, draw them clipped to sRGB.
 A `display-p3` canvas is had as a file in P3, a PNG whose `cICP` says so,
 and a bitmap of a P3 canvas or a P3 `ImageData` keeps its colours.
+A `colorType: 'float16'` canvas holds floats, so nothing drawn on it is
+rounded to a byte or cut to its gamut, by any way of drawing but a `filter`,
+and `getImageData` reads them back as `rgba-float16`.
+An `ImageBitmap` of one, or of an `ImageData` of half floats, keeps them, and
+an `ImageData` keeps its colour space and its format as it is cloned.
+It takes four times the memory of a canvas of bytes and is had as a file of 8
+bits a channel, and it is shown as sRGB.
 A colour inside another, a `color-mix()`'s or a relative colour's origin, is
 computed from as it was given, and `el.style` reads a legacy one there as an
 `rgb()` of whole bytes: `hsl(180 0% 50%)` in one reads `rgb(128, 128, 128)`

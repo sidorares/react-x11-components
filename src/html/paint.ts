@@ -73,6 +73,7 @@ import {
 } from './css/color.js';
 import type { Len } from './css/values.js';
 import type {
+  BorderStyle,
   BackgroundClip,
   BackgroundRepeat,
   BorderShape,
@@ -115,10 +116,17 @@ import { LARGEST } from './css/calc.js';
 import { gradientInInk, lineAngle, stopOffsets } from './css/style.js';
 import { paintImages, paintOf } from './css/paint-image.js';
 import { PaintedImage } from './painted.js';
+import { FadedImage } from './faded.js';
+import type { FadePainter } from './faded.js';
 export { lineAngle, stopOffsets };
 import { svgTransformMatrix } from './css/shape-animations.js';
 import { passiveValue, storedAsWritten } from './css/passive-properties.js';
-import { cornerInset, cornerReach, halfCorner } from './css/corner-shape.js';
+import {
+  cornerInset,
+  cornerReach,
+  halfCorner,
+  oppositeScale,
+} from './css/corner-shape.js';
 import {
   pathPolygons,
   shapeEllipse,
@@ -185,8 +193,9 @@ import { LEGEND_PLACE, legendsPlaced } from './layout/fieldset.js';
 import { paintOrder } from './layout/planes.js';
 import type { Corner, Piece, Plane } from './layout/planes.js';
 import { ownBorders } from './layout/gutters.js';
+import { lanesAreRows } from './layout/css-grid.js';
 import { CAP, gapSegments, ruled } from './gap-rules.js';
-import type { FlexFrame, RuleEnd, RuleSegment } from './gap-rules.js';
+import type { FlexFrame, LanePart, RuleEnd, RuleSegment } from './gap-rules.js';
 import { ruleValue } from './css/gap-rule.js';
 import {
   isScroller,
@@ -3116,20 +3125,20 @@ function clipArea(
   rounded: boolean,
 ): Area | null {
   // a border drawn as a shape may reach past the border box, and a layer
-  // painted in its area reaches as far, cut to it as it is painted
-  // (`pushShapedBorderArea`)
-  if (
-    style.backgroundClip === 'border-area' &&
-    'el' in box &&
-    box.style.borderShape &&
-    !(box as Box).bordersCollapsed
-  ) {
+  // painted in its area, or out to either of its edges, reaches as far, cut
+  // to it as it is painted (`pushShapedBorderArea`, `shapedClip`)
+  const shaped =
+    'el' in box && !!box.style.borderShape && !(box as Box).bordersCollapsed;
+  if (shaped && style.backgroundClip !== 'content-box') {
+    const sb = shapedBorder(box as Box, options);
+    const { outer, inner, stroke } = sb;
     // as far as a stroke's miters, which half its width does not say
-    const { outer, inner, stroke } = shapedBorder(box as Box, options);
     const polys =
-      inner || !(stroke > 0)
-        ? outer.polys
-        : strokeBands(outer.polys, stroke, SHAPE_MITER);
+      style.backgroundClip !== 'border-area'
+        ? shapedClip(sb, box.style, style.backgroundClip).polys
+        : inner || !(stroke > 0)
+          ? outer.polys
+          : strokeBands(outer.polys, stroke, SHAPE_MITER);
     let x1 = Infinity;
     let y1 = Infinity;
     let x2 = -Infinity;
@@ -3154,13 +3163,14 @@ function clipArea(
   const right = left + box.width;
   const bottom = top + frameHeight(box);
   let [t, r, b, l] = edgeInsets(box, style.backgroundClip);
-  let corners = rounded
-    ? cornersOf(
-        style,
-        Math.round(right) - Math.round(left),
-        Math.round(bottom) - Math.round(top),
-      )
-    : null;
+  let corners =
+    rounded && !shaped
+      ? cornersOf(
+          style,
+          Math.round(right) - Math.round(left),
+          Math.round(bottom) - Math.round(top),
+        )
+      : null;
   // and in from the edge where the border hides it
   if (corners && !(t || r || b || l)) {
     [t, r, b, l] = hiddenEdges(box, style, corners);
@@ -9900,6 +9910,8 @@ interface ShapedBorder {
    *  is one with all of its sides in its corners. */
   round: RoundedRect | null;
   stroke: number;
+  /** The relevant side's style. */
+  style: BorderStyle;
   color: string;
   bounds: Rect;
 }
@@ -9996,6 +10008,7 @@ function shapedBorder(box: Box, options: ClipSpace): ShapedBorder {
     inner,
     round,
     stroke,
+    style: styles[side],
     color: inkColor(colors[side], style.color),
     bounds,
   };
@@ -10200,23 +10213,7 @@ function paintShapedBorder(
     }
   }
   if (box !== options.canvasSource) {
-    const clip = style.backgroundClip;
-    // a layer of `border-area` is cut to the border's own area as it is
-    // painted (`pushShapedBorderArea`), which a single shape's stroke
-    // reaches half a width past
-    const to = clip === 'border-area' ? null : (inner ?? outer);
-    if (canClip && to) {
-      ctx.save();
-      ctx.beginPath!();
-      traceOutline(ctx, to.polys);
-      ctx.clip!(to.rule);
-    }
-    // a shape of no area holds no background, where a clip to it is one to
-    // no path at all, which cuts nothing on every backend
-    if (!to || hasArea(to.polys)) {
-      paintLayers(ctx, box, options, frameImages(ctx, box, options));
-    }
-    if (canClip && to) ctx.restore();
+    paintShapedLayers(ctx, box, options, sb);
   }
   if (frame && !inner) paintShadows(ctx, frame, options, true);
   else if (shadows && canClip) {
@@ -10266,9 +10263,126 @@ function paintShapedBorder(
     traceOutline(ctx, inner.polys);
     ctx.fill('evenodd');
   } else if (stroke > 0) {
+    const shades = sculptedShades(sb.style, sb.color);
+    if (shades) {
+      // in from its outer edge, a band of each
+      const band = stroke / shades.length;
+      shades.forEach((shade, i) => {
+        ctx.fillStyle = shade;
+        ctx.beginPath!();
+        traceOutline(ctx, shapedEdge(sb, -band * i));
+        traceOutline(ctx, shapedEdge(sb, -band * (i + 1)));
+        ctx.fill!('evenodd');
+      });
+      return;
+    }
+    if (sb.style !== 'solid') {
+      const edgeAt = (by: number) => shapedEdge(sb, -by);
+      paintRing(ctx, options, edgeAt, stroke, sb.style, sb.color);
+      return;
+    }
     traceOutline(ctx, strokeBands(outer.polys, stroke, SHAPE_MITER));
     ctx.fill();
   }
+}
+
+/**
+ * The edge of a border drawn as a shape that a background clipped to a box
+ * is painted out to (CSS Borders 4, 7.4): its outer edge for the border box,
+ * and its inner one for the padding box and, with the content box's own
+ * edges, for that. A single shape's are its stroke's, half a width either
+ * side of it. Under a stroke that hides it, a background stops in the
+ * middle: both smoothed over the same pixels, it would show round the edge.
+ */
+function shapedClip(
+  sb: ShapedBorder,
+  style: ComputedStyle,
+  clip: BackgroundClip,
+): ShapeOutline {
+  const { outer, inner, stroke } = sb;
+  if (clip !== 'border-box') {
+    return inner ?? (stroke > 0 ? insetOutline(outer, stroke / 2) : outer);
+  }
+  const hidden =
+    stroke >= 2 &&
+    sb.style === 'solid' &&
+    (rgbaOf(inkColor(sb.color, style.color))?.[3] ?? 0) >= 1;
+  if (!(stroke > 0) || hidden || outer.rule === 'evenodd') return outer;
+  return {
+    polys: [
+      ...woundClockwise(outer.polys),
+      ...strokeBands(outer.polys, stroke, SHAPE_MITER),
+    ],
+    rule: 'nonzero',
+  };
+}
+
+/** The background of a box whose border is a shape, each layer cut to the
+ *  edge its `background-clip` paints it out to (`shapedClip`). */
+function paintShapedLayers(
+  ctx: PaintContext,
+  box: Box,
+  options: PaintOptions,
+  sb: ShapedBorder,
+): void {
+  const style = box.style;
+  if (style.backgroundClipText && style.backgroundClip !== 'border-area') {
+    return;
+  }
+  const canClip = !!(ctx.clip && ctx.rect);
+  const images = frameImages(ctx, box, options);
+  const layers = layersOf(style) ?? [style];
+  const blends = layerBlends(ctx, style, layers.length);
+  for (let i = layers.length - 1; i >= 0; i -= 1) {
+    const layer = layers[i];
+    // one of `border-area` is cut to the border's own area as it is painted
+    // (`pushShapedBorderArea`)
+    const to =
+      layer.backgroundClip === 'border-area'
+        ? null
+        : shapedClip(sb, style, layer.backgroundClip);
+    // a shape of no area holds no background, where a clip to it is one to
+    // no path at all, which cuts nothing on every backend
+    if (to && !hasArea(to.polys)) continue;
+    if (canClip && to) {
+      ctx.save();
+      ctx.beginPath!();
+      traceOutline(ctx, to.polys);
+      ctx.clip!(to.rule);
+    }
+    paintLayer(ctx, box, options, layer, images, blends?.[i] ?? null);
+    if (canClip && to) ctx.restore();
+  }
+}
+
+/**
+ * What an `inset`, an `outset`, a `groove` or a `ridge` line along a shape is
+ * drawn in, its bands from the outside in: a shape has no top or bottom for
+ * the light to fall on, so Chromium draws an inset one dark all round and an
+ * outset one light, and the other two as half of each. Null for any other.
+ */
+function sculptedShades(style: string, color: string): string[] | null {
+  if (!/^(inset|outset|groove|ridge)$/.test(style)) return null;
+  const [r, g, b, a] = (rgbaOf(color) ?? [0, 0, 0, 1]).map((v, i) =>
+    i < 3 ? v * 255.999 : v,
+  );
+  const most = Math.max(r, g, b);
+  const shade = (by: number): string => {
+    const k = most
+      ? Math.min(1, Math.max(0, most / 255 + by)) / (most / 255)
+      : 0;
+    const [x, y, z] = most
+      ? [r, g, b].map((v) => Math.min(255, Math.floor(v * k)))
+      : by > 0
+        ? [84, 84, 84]
+        : [0, 0, 0];
+    return `rgba(${x}, ${y}, ${z}, ${a})`;
+  };
+  const dark = shade(-0.33);
+  const light = shade(0.33);
+  if (style === 'inset') return [dark];
+  if (style === 'outset') return [light];
+  return style === 'groove' ? [dark, light] : [light, dark];
 }
 
 /**
@@ -10294,10 +10408,14 @@ function paintGapRules(
    *  forced break has above its foot. */
   within?: [number, number, number],
   frame?: FlexFrame,
+  /** For a piece of a grid lanes container, what it holds. */
+  part?: LanePart,
 ): void {
   const s = box.style;
-  const pieces = gapSegments(box, frame);
+  const pieces = gapSegments(box, frame, part);
   if (!pieces) return;
+  // a grid's rule goes on to a break through the gap it cuts
+  const onward = s.grid && !s.gridLanes;
   const draw = (
     rule: GapRule,
     other: GapRule,
@@ -10354,12 +10472,12 @@ function paintGapRules(
           low < within[0] - 0.01 ||
           (above.size > 0 && low - above.size < within[0] + 0.01)
         ) {
-          if (s.grid || low < within[0]) low = within[0];
+          if (onward || low < within[0]) low = within[0];
           if (seg.flipped) last = CAP;
           else first = CAP;
         }
         if (high + below.size > within[2] + 0.01) {
-          if (s.grid || high > within[2] + 0.01) high = within[1];
+          if (onward || high > within[2] + 0.01) high = within[1];
           if (seg.flipped) first = CAP;
           else last = CAP;
         }
@@ -10488,9 +10606,26 @@ function paintGapRules(
 function pieceRules(
   box: Box,
   pieces: readonly ColumnPiece[],
-): { x: number; y: number; frame?: FlexFrame } | null {
+): {
+  x: number;
+  y: number;
+  frame?: FlexFrame;
+  part?: (k: number) => LanePart;
+} | null {
   const s = box.style;
-  if (s.gridLanes || !(ruled(s.columnRule) || ruled(s.rowRule))) return null;
+  if (!(ruled(s.columnRule) || ruled(s.rowRule))) return null;
+  // grid lanes down the page are broken each on its own, so their rules are
+  // worked out in each piece from where its items are; those across it break
+  // between their rows, as a grid's do
+  if (s.gridLanes) {
+    return lanesAreRows(s)
+      ? {
+          x: box.contentX - box.borderLeft - box.padLeft,
+          y: box.contentY - box.borderTop - box.padTop,
+          part: () => laneRow(box, pieces),
+        }
+      : { x: 0, y: 0, part: (k) => lanePart(box, pieces, k) };
+  }
   const inset = (p: ColumnPiece) => [
     p.x + box.borderLeft + box.padLeft,
     p.wholeY + box.borderTop + box.padTop,
@@ -10544,6 +10679,70 @@ function pieceRules(
         pieces[0].wholeHeight -
         (box.borderTop + box.padTop + box.borderBottom + box.padBottom),
       place,
+    },
+  };
+}
+
+/** How a broken grid lanes container's lanes across the page are as a whole,
+ *  whose own rect takes in every column (`LanePart`). */
+function laneRow(box: Box, pieces: readonly ColumnPiece[]): LanePart {
+  const before = box.borderLeft + box.padLeft;
+  const after = box.borderRight + box.padRight;
+  return {
+    start: box.contentX,
+    y: box.contentY,
+    height: Math.max(0, pieces[0].width - before - after),
+    place: (item) => {
+      const at = COLUMN_PIECES.get(item)?.[0] ?? item;
+      const piece =
+        pieces.find(
+          (p) =>
+            at.x + 0.5 >= p.x &&
+            at.x < p.x + p.width &&
+            at.y + 0.5 >= p.y &&
+            at.y < p.y + p.height,
+        ) ?? pieces[0];
+      const left = at.x - item.marginLeft - piece.x - before;
+      return [left, left + at.width, true];
+    },
+  };
+}
+
+/** What a piece of a grid lanes container holds of it (`LanePart`). */
+function lanePart(
+  box: Box,
+  pieces: readonly ColumnPiece[],
+  k: number,
+): LanePart {
+  const piece = pieces[k];
+  const y = piece.y + (k ? 0 : box.borderTop + box.padTop);
+  const foot =
+    piece.y +
+    piece.height -
+    (k < pieces.length - 1 ? 0 : box.borderBottom + box.padBottom);
+  return {
+    start: piece.x + box.borderLeft + box.padLeft,
+    y,
+    height: Math.max(0, foot - y),
+    place: (item) => {
+      const parts = COLUMN_PIECES.get(item) ?? [item];
+      const i = parts.findIndex(
+        (p) =>
+          p.x + 0.5 >= piece.x &&
+          p.x < piece.x + piece.width &&
+          p.y + 0.5 >= piece.y &&
+          p.y < piece.y + piece.height,
+      );
+      if (i < 0) return null;
+      const at = parts[i];
+      return [
+        at.y - y - (i ? 0 : item.marginTop),
+        at.y +
+          at.height -
+          y +
+          (i < parts.length - 1 ? 0 : Math.max(0, item.marginBottom)),
+        i === 0,
+      ];
     },
   };
 }
@@ -10773,11 +10972,15 @@ function pieceGapRules(
   box: Box,
   pieces: readonly ColumnPiece[],
   k: number,
-  rules: { x: number; y: number; frame?: FlexFrame },
+  rules: NonNullable<ReturnType<typeof pieceRules>>,
   options: PaintOptions,
   foot = pieces[k].y + pieces[k].height,
 ): void {
   const piece = pieces[k];
+  if (rules.part && !lanesAreRows(box.style)) {
+    paintGapRules(ctx, box, options, undefined, undefined, rules.part(k));
+    return;
+  }
   const upOf = (p: ColumnPiece) => p.wholeY + (p.unclone ?? 0) - rules.y;
   const dx = piece.x - rules.x;
   const dy = upOf(piece);
@@ -10799,6 +11002,7 @@ function pieceGapRules(
       next ? Math.min(foot - dy, next.y - upOf(next)) : foot - dy,
     ],
     rules.frame,
+    rules.part?.(k),
   );
 }
 
@@ -15649,6 +15853,13 @@ export function cornersOf(
   const corners = cornersFor(across, down, w, h, w, h);
   if (corners && style.cornerShape !== ROUND_CORNERS) {
     corners.shape = style.cornerShape;
+    const f = oppositeScale(corners, corners.shape, w, h);
+    if (f < 1) {
+      for (let i = 0; i < 4; i += 1) {
+        corners.x[i] *= f;
+        corners.y[i] *= f;
+      }
+    }
   }
   return corners;
 }
@@ -16534,7 +16745,30 @@ function pushClip(
   ctx.beginPath!();
   const w = Math.max(0, rect.w);
   const h = Math.max(0, rect.h);
-  if (radii && ctx.roundRect) roundedRect(ctx, rect.x, rect.y, w, h, radii);
+  const at = { x: rect.x, y: rect.y, width: w, height: h };
+  if (radii?.edge && ctx.moveTo && ctx.lineTo && cornersMeet(at, radii)) {
+    // what two corners both cut off would be let through by a rule that
+    // counts them: cut by one after the other, each out of a rectangle
+    // round all of it
+    ctx.rect!(at.x, at.y, w, h);
+    for (const cut of cornerRegions(
+      at.x,
+      at.y,
+      w,
+      h,
+      radii.shape!,
+      radii.edge,
+    )) {
+      ctx.clip!();
+      ctx.beginPath!();
+      ctx.rect!(at.x - w, at.y - h, 3 * w, 3 * h);
+      traceOutline(ctx, [cut.flat()]);
+      ctx.clip!('evenodd');
+      ctx.beginPath!();
+      ctx.rect!(at.x, at.y, w, h);
+    }
+  } else if (radii && ctx.roundRect)
+    roundedRect(ctx, rect.x, rect.y, w, h, radii);
   else ctx.rect!(rect.x, rect.y, w, h);
   ctx.clip!();
   return true;
@@ -21146,6 +21380,27 @@ function paintShapedOutline(
   const s = box.style;
   if (!ctx.beginPath || !ctx.fill || !ctx.moveTo || !ctx.lineTo) return;
   if (isTransparent(s.outlineColor)) return;
+  const shades = sculptedShades(
+    s.outlineStyle,
+    inkColor(s.outlineColor, s.color),
+  );
+  if (shades) {
+    // a solid outline for each band, the outermost first
+    const width = s.outlineWidth / shades.length;
+    shades.forEach((shade, i) => {
+      const style = copyStyle(s);
+      style.outlineStyle = 'solid';
+      style.outlineColor = shade;
+      style.outlineWidth = width;
+      style.outlineOffset = s.outlineOffset + width * (shades.length - 1 - i);
+      paintShapedOutline(
+        ctx,
+        Object.create(box, { style: { value: style } }),
+        options,
+      );
+    });
+    return;
+  }
   const sb = shapedBorder(box, options);
   const frame = roundedFrame(sb, s, options);
   if (frame) {
@@ -25504,7 +25759,11 @@ function drawSvg(
     let n = DRAWINGS.get(svg);
     if (n === undefined) DRAWINGS.set(svg, (n = ++drawings));
     const kept = options.drawingKept(
-      `${n}|${w}x${h}|${scale}|${scheme}${laid ? `|${laid.join('x')}` : ''}`,
+      `${n}|${w}x${h}|${scale}|${scheme}${laid ? `|${laid.join('x')}` : ''}` +
+        // and a `cross-fade()`'s `currentcolor` is the box's
+        (svg instanceof FadedImage && svg.inks
+          ? `|${painting?.style.color}`
+          : ''),
       Math.ceil(w),
       Math.ceil(h),
       (sctx) =>
@@ -25582,6 +25841,79 @@ function drawSvg(
     laid,
   );
 }
+
+/**
+ * A `cross-fade()` drawn (CSS Images 4, 2.6.1): each of its images as large
+ * as the whole, added together at their shares on a surface of its own, so
+ * what is translucent mixes premultiplied, and that drawn over the page.
+ */
+export const paintCrossFade: FadePainter = (
+  faded,
+  target,
+  x,
+  y,
+  w,
+  h,
+  scale,
+  scheme = 'light',
+  surface = null,
+) => {
+  const ctx = target as unknown as PaintContext;
+  const across = Math.min(Math.ceil(w), PIXMAP_SIDE);
+  const along = Math.min(Math.ceil(h), PIXMAP_SIDE);
+  const make = (): {
+    getContext(kind: '2d'): PaintContext;
+    destroy?(): void;
+  } | null => surface?.(across, along) as never;
+  const sum = ctx.drawImage ? make() : null;
+  if (!sum) return;
+  const ink = painting?.style.color ?? '#000000';
+  // as the page has it, and squeezed only where no surface is as large
+  const width = across < Math.ceil(w) ? across : w;
+  const height = along < Math.ceil(h) ? along : h;
+  try {
+    const sctx = sum.getContext('2d');
+    // half a level goes up in one and down in the next, or two halves of
+    // white rounded down each are a level short of it; a translucent colour's
+    // levels are few, and go as they come
+    const solid = faded.parts.every(
+      ({ part }) => !part.color || (rgbaOf(part.color)?.[3] ?? 1) === 1,
+    );
+    let nudge = solid ? -1 / 2048 : 0;
+    for (const { part, image, share } of faded.parts) {
+      nudge = -nudge;
+      const gradient = gradientOf(part.image);
+      const color = part.color === 'currentColor' ? ink : part.color;
+      if (!(share > 0) || (!image && !gradient && !color)) continue;
+      const one = make();
+      if (!one) return;
+      try {
+        const octx = one.getContext('2d');
+        if (image instanceof SvgDrawing) {
+          const at = [0, 0, width, height, scale, scheme, surface] as const;
+          image.drawImage(octx as never, ...at);
+        } else if (image) drawImageSized(octx, image, 0, 0, width, height);
+        else if (gradient) {
+          const r = { x: 0, y: 0, w: width, h: height };
+          const fill = gradientFill(octx, gradient, 0, 0, width, height, ink);
+          if (fill) fillGradient(octx, fill, r);
+        } else if (color) {
+          octx.fillStyle = color;
+          octx.fillRect(0, 0, width, height);
+        }
+        sctx.globalAlpha = Math.min(1, share + nudge);
+        sctx.globalCompositeOperation = 'lighter';
+        drawImageAt(sctx, one, 0, 0);
+      } finally {
+        one.destroy?.();
+      }
+    }
+    if (width === w && height === h) drawImageAt(ctx, sum, x, y);
+    else drawImageSized(ctx, sum, x, y, w, h);
+  } finally {
+    sum.destroy?.();
+  }
+};
 
 /**
  * An SVG image whose root has a `filter`, drawn through it: where the

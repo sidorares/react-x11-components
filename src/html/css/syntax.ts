@@ -212,7 +212,7 @@ const TIME = DIMENSION('s|ms');
 const RESOLUTION = DIMENSION('dpi|dpcm|dppx|x');
 const INTEGER = /^[+-]?\d+$/;
 const PERCENTAGE = new RegExp(`^${NUMBER}%$`);
-const MATH = /^(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i;
+const MATH = /^(?:calc(?:-mix)?|min|max|clamp|round|mod|rem|abs|sign)\(/i;
 const FUNCTION = /^(?:[\w-]|[^\x00-\x7f])+\(/;
 
 /** A number, or a math function that comes to one, where a length in it

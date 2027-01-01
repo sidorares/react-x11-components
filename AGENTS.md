@@ -2142,6 +2142,12 @@ URL joins `URL_STRINGS`**, and a string alone is no image
 attr(data-token)` would have asked for the attribute's value. And
 **anything new that substitutes a value for a property goes through
 `substituteIn`**, not `substitute`, whose result is not checked.
+What a `@keyframes` rule set is marked the same way (`ANIMATION_TAINT`, in
+the one map of marks), and an `animation-*` property is substituted through
+`substituteUnmoved`, which finds no value there. So **anything new that puts
+a custom property's value in the cascade by itself says what it came of on
+its declaration** (`Declaration.tainted`, `animated`), as `taintedAt` works
+it out for an animation's ends.
 An `attr()` that names no namespace reads only an attribute in none
 (`attributeIn`): one `setAttributeNS` gave a namespace and no prefix is
 kept under its bare name, its namespace in `ATTRIBUTE_SPACES`, and was
@@ -5749,6 +5755,13 @@ run on the `'marker'` target, and a frame builds its item again**
 (`_animationReach`'s `markers`): a marker is no box, so no restyle in place
 reaches it.
 
+**A math function is in three readers, and its name in many tests of text.**
+`math.ts` types and serializes what a page wrote, `calc.ts` comes to the value,
+and `calc-tree.ts` serializes what has `anchor()` or `size` in it. So **a new
+one goes in the first two, with its arithmetic in one place both call**
+(`progressOf`, `mixWeights`, `powOf`), and its name joins every `(?:calc(?:-mix)?|min|…)`
+in `src/html`, or a property that looks for a math function drops it.
+
 **An alignment is two things, what layout reads and what a page reads.**
 `alignItems` and its five kin hold one keyword of each kind, which
 `settleAlign`, `settleClamp` and a position option write over; the words a
@@ -8874,8 +8887,8 @@ closes a way out a DOM binding opens by accident:
   colour, and nowhere else): a display-p3 canvas asks for them
   (`imageElementPixels`'s `wide`, the `pixels` op's `wide`), and so does a
   bitmap made of the image, a Blob, a P3 canvas or a P3 `ImageData`, which
-  keeps them in its slot (`BitmapSlot.wide`) through a clone and a
-  transfer. So **anything new that hands a page an image's pixels for a
+  keeps them in its slot (`BitmapSlot.wide`), with the space they are in,
+  through a clone and a transfer. So **anything new that hands a page an image's pixels for a
   canvas says which space they are in**, or a P3 photograph is drawn in a
   P3 canvas as its clip to sRGB. The copy is on the image under a
   registered symbol, not in a `WeakMap`: `resources.ts` is evaluated twice
@@ -8934,12 +8947,20 @@ closes a way out a DOM binding opens by accident:
   filter primitive's offset goes through the whole matrix** (`offsetOf`),
   never its scale alone: under `rotate(Math.PI)` a shadow falls up and to
   the left, as Chromium draws it and as a turned SVG element's does.
-  **A `float16` canvas keeps what `putImageData` put past its gamut**
-  (`CanvasState.wide`, `putWide`, `readWide`): the bitmap is bytes, and the
-  floats beside it are what `getImageData` reads back there, unclamped and
-  at half-float precision, until anything else draws. `markCanvas` drops
-  them, so **anything new that writes a canvas's bytes goes through
-  `markCanvas`**, or a page reads back what it put before the draw.
+  **A `float16` canvas's bitmap is floats, in the units of a byte** (`Bits`,
+  `CanvasState.float`, HTML 4.12.5.1.1): every draw of `raster.ts` works in
+  fractions of a byte and stores what it came to, which a byte array rounds
+  and clamps and this keeps, past either end of the gamut too. So one
+  rasterizer draws on both, and only its word copies (`words`) are a byte
+  canvas's alone. Three things are load-bearing. **Anything new that makes a
+  canvas's bitmap makes it with `newBits`.** **What takes a canvas's pixels
+  as bytes asks `canvasBitmap`, or `rawBytes` of them**, and only another
+  `float16` canvas is handed floats (`canvasPixels`, `drawnPixels`): a
+  `Uint8Array` over a float bitmap's buffer is noise. And **a colour is
+  worked out for the context it is drawn on** (`_colour`, `lutOf`), exact
+  for a `float16` one, where `colourOf` is sRGB rounded to bytes. What goes
+  through the host, a filter and a file, is bytes. An `ImageBitmap` keeps
+  the floats beside its sRGB bytes, in their own space (`BitmapSlot.wide`).
 - **A canvas draws an SVG `<img>` from a raster made before its `load`**
   (`_svgRasterFor`): a canvas reads an `<img>`'s pixels at once
   (`imagePixels`), and a drawing has none until it is drawn on a surface
@@ -13034,6 +13055,16 @@ transform going before the individual transforms and the list, as a box's
 does. **`motionFrom` in `style.ts` is the one reader of the offset
 properties**, a box's and a drawing element's.
 
+**And its CSS transitions, by what each property came to as it was last asked**
+(`ShapeAnimations._transits`, `ShapeChange`): a drawing has no style the
+document keeps to start one from, so it goes by the last ask, kept by the
+element, or by its copy's stand-in.
+They are under the animations, and told to no page.
+A property a rule comes to set for the first time starts from what it is with
+no rule (`ruleless`), so **anything new that gives a drawing's element a
+property outside `own` is counted there**, or its transition starts from the
+initial value.
+
 **A `transform` attribute is the cascade's where `SvgView` would draw it
 otherwise** (`presentedMotion`, `underAttributes`). SvgView reads no
 `transform-origin`, and reads the numbers out of a list that is none of
@@ -14505,6 +14536,14 @@ that is yet to be read, or that gave up what it noted and changed again. An
 `<svg>` in a `<foreignObject>`'s HTML is in no `facts().drawings`, and is not
 reached this way.
 
+**A `cross-fade()` is a url no url can be too, and the store answers it**
+(`css/cross-fade.ts`, `faded.ts`): its key holds its images, and
+`ResourceStore`'s `request`, `state`, `image` and `imageSize` take it for what
+they come to, so whatever draws or sizes an image by its url has it with no
+word of its own. **Anything new the store is asked by a url asks `fadeOf`
+first**, and anything that rewrites an image's url, as `byCors` does, rewrites
+those inside it.
+
 **A `paint()` image is a drawing of no size whose picture the page's painter
 makes once the paint is over** (`painted.ts`, `scripts/paint-scope.ts`,
 `scripts/paint-images.ts`, CSS Painting API 1). The cascade keeps one as a url
@@ -14622,7 +14661,8 @@ through `movedEdge`**, or it is drawn as the same shape at smaller radii,
 which every corner but a round one is not.
 Where two of those regions meet, as inside a scoop's thick border, a fill rule
 counts what both take twice, so such an edge is no hole in another path:
-`fillRing` fills the rectangle less it, cut to the outside (`cornersMeet`).
+`fillRing` fills the rectangle less it, cut to the outside (`cornersMeet`), and
+`pushClip` cuts by one region after the other.
 An edge that is not moved is drawn by `shapedCorner`: one cubic where that
 stays within a quarter pixel of the superellipse at the corner's radius
 (`cubicStray`), which round and scoop do at any size and a squircle only
@@ -16886,7 +16926,11 @@ after placement keeps that record true. And **a box columns broke draws its
 rules a piece at a time** (`pieceRules`): a grid's from its tracks, which
 are the whole box's, a flex box's from its items put back through the piece
 each stands in, at its first piece's size, since a broken item's rect is a
-union across columns; a row gap a break falls in is drawn in no piece. An end
+union across columns; a row gap a break falls in is drawn in no piece. Grid
+lanes down the page are worked out again in each piece (`LanePart`), since a
+lane breaks on its own account and its items are in no one strip's places;
+lanes across it are the whole box's, whose own rect takes in every column, so
+what they read of a width goes through `LanePart` too. An end
 at a break is a cap, a grid's column rule goes on to the break through a gap
 the break cuts, and a flex box's stops where its line does. **A flex box's
 lines are noted as it is laid out, and only where it draws rules**
