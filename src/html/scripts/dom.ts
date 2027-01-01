@@ -9174,6 +9174,34 @@ export function installDom(
       queueEntry(entry);
     }
   };
+  /** Container Timing: what the frame painted more of, for each element with
+   *  a `containertiming` attribute, 150 kept, and when each painted first. */
+  const containerEntries: Any[] = [];
+  const containersFrom = new WeakMap<object, number>();
+  const noteContainers = (containers: Any[], paintTime: number): void => {
+    const here = (id: number) => {
+      const el = wrap(id);
+      return () =>
+        el && el.isConnected && documentFullyActive(el.ownerDocument)
+          ? el
+          : null;
+    };
+    for (const [id, first, size, x, y, width, height, largest] of containers) {
+      const root = wrap(id);
+      if (first) containersFrom.set(root, paintTime);
+      const entry = resourceTiming.internals.containerTiming({
+        startTime: paintTime,
+        firstRenderTime: containersFrom.get(root) ?? paintTime,
+        identifier: String(attrValue(root, 'containertiming') ?? ''),
+        size,
+        intersectionRect: DOMRectReadOnly.fromRect({ x, y, width, height }),
+        rootElement: here(id),
+        lastPaintedElement: here(largest),
+      });
+      keepEntry(containerEntries, 150, entry);
+      queueEntry(entry);
+    }
+  };
   /** Long Tasks 1: the tasks of this page's documents that took 50 ms or
    *  more, as the host found them (`ScriptRunner`), 200 kept. */
   const longTasks: Any[] = [];
@@ -9190,11 +9218,13 @@ export function installDom(
       return;
     }
     if (typeof taken !== 'string') return;
-    const [largest, elements] = JSON.parse(taken) as [
+    const [largest, elements, containers] = JSON.parse(taken) as [
       [number, number, string, number] | null,
+      Any[] | null,
       Any[] | null,
     ];
     if (elements) noteElements(elements, paintTime);
+    if (containers) noteContainers(containers, paintTime);
     if (!largest) return;
     const [id, size, url, loadTime] = largest;
     const el = wrap(id);
@@ -40560,6 +40590,9 @@ export function installDom(
         accessKey: TEXT,
         autofocus: FLAG,
         inert: FLAG,
+        // Container Timing's
+        containerTiming: TEXT,
+        containerTimingIgnore: FLAG,
         ...(HTML_IN_CANVAS && { drawable: FLAG }),
         // what moves a heading's level, and where that stops (`headingLevel`)
         headingOffset: unsigned(0),
@@ -51171,6 +51204,7 @@ export function installDom(
   };
   class PerformanceObserver {
     static readonly supportedEntryTypes = [
+      'container',
       'element',
       'event',
       'first-input',
@@ -51248,7 +51282,9 @@ export function installDom(
         // none it knows: told nothing, and registered for nothing
         if (!types.length) return;
         if (types.includes('event')) countsRead();
-        if (types.includes('element')) call('timeElements');
+        if (types.includes('element') || types.includes('container')) {
+          call('timeElements');
+        }
         if (types.includes('layout-shift')) call('watchShifts');
         if (types.includes('long-animation-frame')) watchFrames();
         this._mode = mode;
@@ -51263,7 +51299,7 @@ export function installDom(
       this._owesDropped = true;
       this._types.add(type);
       if (type === 'event') countsRead();
-      if (type === 'element') call('timeElements');
+      if (type === 'element' || type === 'container') call('timeElements');
       if (type === 'layout-shift') call('watchShifts');
       if (type === 'long-animation-frame') watchFrames();
       if (type === 'event' && options.durationThreshold !== undefined) {
@@ -51284,6 +51320,7 @@ export function installDom(
           ...eventBuffer,
           ...lcpEntries,
           ...elementEntries,
+          ...containerEntries,
           ...longTasks,
           ...longFrames,
           ...layoutShifts,
@@ -54582,6 +54619,7 @@ export function installDom(
     'EventCounts',
     'LargestContentfulPaint',
     'PerformanceElementTiming',
+    'PerformanceContainerTiming',
     'PerformanceLongTaskTiming',
     'TaskAttributionTiming',
     'LayoutShift',
