@@ -307,14 +307,14 @@ export class FloatContext {
   }
 
   /**
-   * Whether a float `width` wide fits at `y` (CSS 2.1 9.5.1): past the
-   * floats on its own side, and short of every float on the other (rule
-   * 3), which lets it stand out of its containing block where no float of
-   * its own side is beside it, and within the containing block where one
-   * is (rule 7) — and takes some of it: one a negative margin moved clear of
-   * the block is beside nothing in it, as in every browser. Held to the containing block always, a float wider than
-   * its block went below every float beside it, where it fitted beside
-   * them in the formatting context.
+   * Whether a float `width` wide fits at `y` (CSS 2.1 9.5.1): past the floats
+   * on its own side, and short of every float on the other (rule 3), which
+   * lets it stand out of its containing block where no float of its own side
+   * is beside it, and within the containing block where one is (rule 7), in
+   * that block or out of it, as in every browser: one a negative margin left
+   * with no width is beside nothing. Held to the containing block always, a
+   * float wider than its block went below every float beside it, where it
+   * fitted beside them in the formatting context.
    */
   private _fits(
     y: number,
@@ -330,7 +330,7 @@ export class FloatContext {
     for (const box of this._boxes) {
       if (box.bottom <= y || box.top >= y + 1) continue;
       if (box.side === side) {
-        if (start ? box.right > left : box.left < right) beside = true;
+        if (box.right > box.left) beside = true;
         near = start ? Math.max(near, box.right) : Math.min(near, box.left);
       } else {
         far = start ? Math.min(far, box.left) : Math.max(far, box.right);

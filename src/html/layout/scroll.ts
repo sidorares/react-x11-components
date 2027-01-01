@@ -1301,7 +1301,7 @@ function reachOf(
     // what a clamp hides is nowhere, but for what escapes it, and a float
     // it cuts reaches the clamp point and no further (CSS Overflow 4,
     // 5.3.1; WPT's line-clamp-with-floats-010)
-    if (CLAMPED.has(child)) {
+    if (CLAMPED.has(child) && !UNSEEN.has(child)) {
       for (const at of CLAMP_ESCAPES.get(child) ?? []) {
         walk(at, outOfFlow, false, dx, dy);
       }
@@ -2540,6 +2540,11 @@ export function positionVisibilityBoxes(root: Box): Box[] {
   return [...(VISIBILITY.get(root)?.keys() ?? [])];
 }
 
+/** The boxes `position-visibility` hides, which are hidden as `visibility`
+ *  hides one: still there, and reached by what scrolls them, where a box past
+ *  a clamp point is nowhere (WPT's anchor-scroll-011). */
+const UNSEEN = new WeakSet<Box>();
+
 export function updatePositionVisibility(
   root: Box,
   viewport: Viewport | null = null,
@@ -2578,8 +2583,13 @@ export function updatePositionVisibility(
               scrolled.get(box)!,
             ))));
     if (hidden === CLAMPED.has(box)) continue;
-    if (hidden) clampBox(box);
-    else unclampBox(box);
+    if (hidden) {
+      clampBox(box);
+      UNSEEN.add(box);
+    } else {
+      unclampBox(box);
+      UNSEEN.delete(box);
+    }
     changed.push(box);
   }
   return changed;

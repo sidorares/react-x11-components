@@ -4377,7 +4377,7 @@ const BLOCK_KINDS: Record<
   string,
   | ((
       block: string | null | undefined,
-    ) => { prop: string; value: string; important: boolean }[])
+    ) => readonly { prop: string; value: string; important: boolean }[])
   | undefined
 > = {
   'font-face': faceDeclarations,
@@ -4499,13 +4499,39 @@ function pageDescriptor(name: string, value: string): string | null {
   return turns[0] === 'landscape' ? `${sizes[0]} landscape` : sizes[0];
 }
 
+/** What says how a box is laid out among others, which a page is no box for:
+ *  an `@page` rule takes none of it (WPT's css-cascade/declaration-context),
+ *  where it keeps any other property that does not apply (css-page/cssom/
+ *  margin-001). */
+const NOT_A_PAGES = /^(?:display|position|float|clear)$/;
+
+/** What the last `@page` blocks read came to, by their text: a page that
+ *  copies a computed style into one property by property has the whole block
+ *  read at each (WPT's declaration-context, 14 seconds of it). */
+const PAGE_BLOCKS = new Map<
+  string,
+  readonly { prop: string; value: string; important: boolean }[]
+>();
+
+function keepPageBlock(
+  block: string,
+  declarations: readonly { prop: string; value: string; important: boolean }[],
+): void {
+  if (PAGE_BLOCKS.size >= 4) {
+    PAGE_BLOCKS.delete(PAGE_BLOCKS.keys().next().value!);
+  }
+  PAGE_BLOCKS.set(block, declarations);
+}
+
 /** An `@page` block's declarations, in order: its descriptors by their
  *  grammars (`pageDescriptor`), and every property as any block takes it,
  *  one that does not apply to a page among them, a shorthand as its
  *  longhands; the last of each name standing. */
 function pageDeclarations(
   block: string | null | undefined,
-): { prop: string; value: string; important: boolean }[] {
+): readonly { prop: string; value: string; important: boolean }[] {
+  const kept = block ? PAGE_BLOCKS.get(block) : undefined;
+  if (kept) return kept;
   const out: { prop: string; value: string; important: boolean }[] = [];
   const put = (d: { prop: string; value: string; important: boolean }) => {
     const at = out.findIndex((x) => x.prop === d.prop);
@@ -4519,11 +4545,13 @@ function pageDeclarations(
       if (value !== null) put({ prop, value, important: d.important });
       continue;
     }
+    if (NOT_A_PAGES.test(prop)) continue;
     // a page has no siblings to count (CSS Values 5, 9)
     if (hasTreeCounting(d.value)) continue;
     const one = `${prop}: ${d.value}${d.important ? ' !important' : ''}`;
     for (const x of declarationsIn(one)) put(x);
   }
+  if (block) keepPageBlock(block, out);
   return out;
 }
 
@@ -4565,6 +4593,7 @@ function withPageDeclaration(
     if (said === null) return null;
     set = said ? [{ prop, value: said, important }] : [];
   } else {
+    if (NOT_A_PAGES.test(prop)) return null;
     // as a block of it alone takes it
     const alone = withDeclaration('', prop, value, priority);
     if (alone === null) return null;
@@ -4578,7 +4607,9 @@ function withPageDeclaration(
   const at = decls.findIndex((d) => names.has(d.prop));
   const kept = decls.filter((d) => !names.has(d.prop));
   kept.splice(at < 0 ? kept.length : at, 0, ...set);
-  return serializeDeclarations(kept);
+  const said = serializeDeclarations(kept);
+  if (said) keepPageBlock(said, kept);
+  return said;
 }
 
 /** The properties a block declares, in order, joined by commas. */

@@ -1792,3 +1792,18 @@ test('a click on the copy a <use> draws of a link follows it, and the element co
   await p.step();
   assert.deepEqual(p.log, ['v']);
 });
+
+test('a popover something else opened stays open as an invoker that showed interest in it loses it', async () => {
+  // WPT's interestfor-command-invoker
+  const p = await page(
+    `${INVOKERS}<script>onkeydown = (e) => { if (e.key === 'd') t.showPopover(); };</script>`,
+  );
+  await p.key(0x64);
+  await says(p, ['open 001'], 'opened by a script');
+  await p.move(50, 20);
+  await says(p, ['interest a true 001'], 'interest in it, shown already');
+  await p.move(50, 100);
+  await says(p, ['loseinterest a true 111'], 'lost');
+  await p.key(0x73);
+  await says(p, ['state 001'], 'and it is open still');
+});

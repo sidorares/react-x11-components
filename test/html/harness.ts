@@ -67,29 +67,37 @@ export async function scriptedPage(
   sheets: Record<string, string> = {},
   /** More of `<Html>`'s props. */
   props: Record<string, unknown> = {},
+  /** Whether it is in a pane that scrolls it, the window's size. */
+  paned = false,
 ): Promise<{
   logs: string[];
   until(prefix: string): Promise<string>;
   result: Awaited<ReturnType<typeof renderX11>>;
 }> {
   const logs: string[] = [];
+  const html = h(Html, {
+    source: `${doctype}<html><head><style>body{margin:0}</style></head><body>${body}</body></html>`,
+    partial: false,
+    baseUrl: PAGE,
+    onResource: ({ url, kind }: { url: string; kind: string }) =>
+      images[url]
+        ? { kind: 'image' as const, bytes: images[url] }
+        : kind === 'stylesheet' && sheets[url] !== undefined
+          ? { kind: 'stylesheet' as const, text: sheets[url] }
+          : null,
+    scripts: {
+      log: (level: string, text: string) => void logs.push(`${level}: ${text}`),
+    },
+    ...props,
+  });
   const result = await renderX11(
-    h(Html, {
-      source: `${doctype}<html><head><style>body{margin:0}</style></head><body>${body}</body></html>`,
-      partial: false,
-      baseUrl: PAGE,
-      onResource: ({ url, kind }: { url: string; kind: string }) =>
-        images[url]
-          ? { kind: 'image' as const, bytes: images[url] }
-          : kind === 'stylesheet' && sheets[url] !== undefined
-            ? { kind: 'stylesheet' as const, text: sheets[url] }
-            : null,
-      scripts: {
-        log: (level: string, text: string) =>
-          void logs.push(`${level}: ${text}`),
-      },
-      ...props,
-    }),
+    paned
+      ? h(
+          'box',
+          { style: { width: 200, height: 120, overflow: 'scroll' } },
+          html,
+        )
+      : html,
     FONTS
       ? { width: 200, height: 120, fonts: FONTS, scale }
       : { backend: 'mock' },

@@ -1305,3 +1305,27 @@ test('ruby-overhang: none is spaces, and Chinese annotations are centred', async
   assert.equal(style('cn')['font-size'], '10px');
   assert.equal(style('tw')['font-size'], '6px');
 });
+
+test('what is positioned in an empty base on a line stands where an empty span has it', async () => {
+  // WPT's abs-in-ruby-base and abs-in-ruby-base-container
+  const { node } = await render(
+    '<style>body{margin:0;font:20px/3 sans-serif} i{position:absolute;top:-1em;left:0}' +
+      '.r{position:relative}</style>' +
+      '<div id="a">X<ruby><rb class="r"><i id="ai">X</i></rb></ruby></div>' +
+      '<div id="b">X<span class="r"><i id="bi">X</i></span></div>',
+  );
+  const el = view(node);
+  const down = (id: string) => boxIn(el, `${id}i`).y - boxIn(el, id).y;
+  assert.ok(Math.abs(down('a') - down('b')) < 0.01, `${down('a')}`);
+});
+
+test('an ogham space mark at the end of a base is drawn, since a base ends no line', async () => {
+  // WPT's ruby-overhang-spaces-015
+  const { node } = await render(
+    '<div style="font:20px sans-serif"><ruby id="a">a\u1680<rt>x</ruby>b' +
+      '<ruby id="b">a<rt>x</ruby>b</div>',
+  );
+  const el = view(node);
+  const wide = (id: string) => columnsIn(boxIn(el, id))[0].children[0].width;
+  assert.ok(wide('a') > wide('b'), `${wide('a')} ${wide('b')}`);
+});
