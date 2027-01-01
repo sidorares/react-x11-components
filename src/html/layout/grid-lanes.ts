@@ -1005,7 +1005,9 @@ export function layoutGridLanes(
     } else if (rows && item.shim !== undefined) {
       across = item.shim;
     } else if (rows && item.shimEnd !== undefined) {
-      across = Math.max(0, area - crossOuter - item.shimEnd);
+      // no further back than its area's start, unless it is the taller
+      const free = area - crossOuter;
+      across = Math.min(free, Math.max(0, free - item.shimEnd));
     } else {
       const flow = flowAlign(textAcross, trackReverse);
       const kind = flow ?? selfAcross;
