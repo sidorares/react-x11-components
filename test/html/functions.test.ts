@@ -89,7 +89,7 @@ scripted(
       [
         '@function --up(--n <number>) { result: calc(var(--n) + 1) }',
         '--up(--up(1))',
-        'calc(calc(1 + 1) + 1)',
+        'calc(2 + 1)',
       ],
     ];
     const got = (await results(cases)) as string[];
