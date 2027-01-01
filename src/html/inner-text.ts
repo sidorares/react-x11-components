@@ -360,8 +360,11 @@ export function renderedText(
         const text = collapsed(node.data);
         if (text) items.push(text);
       } else if (drawnInSvg(node)) {
-        const text = collapsed(node.data);
-        if (text) items.push(text);
+        // part of it keeps the spaces between it and what is beside it
+        const text = slice
+          ? node.data.slice(...slice).replace(/[ \t\n\r\f]+/g, ' ')
+          : collapsed(node.data);
+        if (text) items.push(slice ? new Spaced(text, true) : text);
       }
       return;
     }

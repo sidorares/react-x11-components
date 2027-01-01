@@ -6144,7 +6144,10 @@ class Builder {
       style.width !== 'auto' &&
       style.height !== 'auto';
 
-    const kind = boxKindFor(sizedAlt ? 'inline-block' : style.display);
+    // and a control the document draws is a box of its own size, as an
+    // inline one is in every engine
+    const sized = sizedAlt || (drawn && style.display === 'inline');
+    const kind = boxKindFor(sized ? 'inline-block' : style.display);
     // the box, and the anonymous boxes the fix-up will put round it
     const depth = 1 + wrappersAround(into.kind, kind, style);
     if (this._depth + depth > MAX_DEPTH) return;
@@ -6158,6 +6161,10 @@ class Builder {
       own = copyStyle(style);
       if (style.aspectRatio?.auto) own.aspectRatio = null;
       if (sizedAlt) own.display = 'inline-block';
+    }
+    if (sized && !sizedAlt) {
+      own = copyStyle(style);
+      own.display = 'inline-block';
     }
     const box = new Box(kind, el, own);
     // a MathML element of `display: block math` or `inline math` is laid out
@@ -6480,7 +6487,13 @@ class Builder {
       }
       // an option of a customizable select shows its `::checkmark` first
       // (CSS UI 4), before its `::before`
-      if (box.kind !== 'inline' && el.name === 'option' && baseSelectOf(el)) {
+      if (
+        box.kind !== 'inline' &&
+        (el.name === 'option'
+          ? baseSelectOf(el)
+          : // and a checkbox or a radio button in its base look
+            drawn && style.appearanceText === 'base')
+      ) {
         const mark = this._options.cascade.checkmarkStyleFor(el, style);
         if (mark) this._pseudo(el, 'checkmark', style, box, mark);
       }
@@ -10516,7 +10529,12 @@ function isDroppableWhitespace(box: Box): boolean {
  */
 export function drawnControl(el: Element, style: ComputedStyle): boolean {
   if (el.name !== 'input' && tagOf(el) !== 'input') return false;
-  if (style.appearance === 'none' && isCheckable(el)) return true;
+  if (
+    (style.appearance === 'none' || style.appearanceText === 'base') &&
+    isCheckable(el)
+  ) {
+    return true;
+  }
   return isInputButton(el);
 }
 

@@ -4017,6 +4017,13 @@ asks for a still caret), while the window has the keyboard. It is drawn
 over the document after everything else, so a blink repaints its
 rectangle and nothing more, and something the page draws over the host
 does not cover it.
+`caret-shape: block` is the character after the caret lit in the caret's
+colour, half the text's at `auto`, the character itself in `caret-color`'s
+second colour where it has one; `underscore` is a line under that character.
+With none there, at a line's end or before an image, either is as wide as a
+`0`.
+`caret-animation: manual` stops the blink.
+A text field's caret is its widget's, a bar that blinks whatever these say.
 A selection's `direction` is the way the reader dragged, and `none` for a
 double or a triple click's, as Firefox and Safari have it.
 A selection from one tree into another — a shadow tree and the document, or two shadow trees — keeps its two points: `getComposedRanges()` answers them, each in a shadow tree not handed in taken to its host's tree, and the selection is drawn between them, while `getRangeAt(0)` is collapsed at the later one, as the Selection API has it.
@@ -4837,6 +4844,11 @@ its attributes', a CSS transform's too, and a run of text is measured in the
 element's font.
 Each element has its interface, `createSVGMatrix` and `createSVGPoint` among
 what an `<svg>` makes.
+`getBBox()` takes `{ fill, stroke }`, the stroke's box being around its caps
+and joins as drawn; its `markers` and `clipped` are not read.
+A shape in a `<defs>` or under `display: none` has the box it would have if it
+were rendered, and a `<symbol>` itself, or a shape that is `display: none`, one
+of nothing.
 A negative width, height or radius is `auto`, so a shape with one has a box of
 nothing, an ellipse's `auto` radius is its other one, and an `<image>`'s `auto`
 or negative size is its image's natural size, or of its other side through its
@@ -4904,6 +4916,10 @@ and `y` its element's lists give it or where the one before ended, moved by
 `getEndPositionOfChar()`, `getExtentOfChar()`, `getRotationOfChar()` and
 `getCharNumAtPosition()` read them, down the line where `writing-mode` runs
 it down.
+A character's length has the `letter-spacing` and `word-spacing` after it, one
+that reads from right to left starts at its right, a point is looked for in
+each character's cell as it is turned, and `selectSubString()` selects.
+`caretPositionFromPoint()` finds the nearer side of the character at the point.
 What a `<textPath>` holds is on its path, its own `path`'s or that of the
 shape its `href` names, from its `startOffset`, on its `side`, and what falls
 past the path's end is not drawn.
@@ -4967,8 +4983,12 @@ worked out: it reads the value at rest.
 outermost `<svg>`'s clock, which starts at the document's `load` and which
 `pauseAnimations()`, `unpauseAnimations()` and `setCurrentTime()` drive
 (`src/html/scripts/smil.ts`). Their begin and end lists take offsets,
-syncbases, events, `repeat(n)`, `accessKey()` and `indefinite`, with `dur`,
-`repeatCount`, `repeatDur`, `min`, `max`, `restart` and `fill`. Values go by
+syncbases, events, `repeat(n)` and `indefinite`, with `dur`,
+`repeatCount`, `repeatDur`, `min`, `max`, `restart` and `fill`.
+As in every browser, `accessKey()` begins and ends nothing and `attributeType`
+is not read, and a seek back to before an interval began takes back the times a
+script or an event gave.
+Values go by
 `values`, `from`, `to` and `by`, every `calcMode` with `keyTimes` and
 `keySplines`, `additive` and `accumulate`, over numbers, lengths in any unit,
 colours, `currentColor` and `inherit`, lists, transforms, path data and a
@@ -10378,6 +10398,11 @@ A percentage of a height that is not there is none, where `height: 10%` is
 `auto`; of a basis, which all of it waits for, it is `auto` as well.
 Every kind of box is sized so, in a block's flow, as a float, out of the flow,
 and as a flex or a grid item, and each is what a box holding it measures.
+An image, a canvas or a form control is worked out from its natural size, or
+from what its ratio makes of its other side, and carries the other side along;
+and `auto` as a least size is, on a box with an `aspect-ratio`, its content.
+A flex column whose own height is a `calc-size()` does not shrink its items to
+it.
 
 A page reads what it wrote, canonically and with its lengths resolved,
 wherever the size reads as computed: `calc-size(fit-content, size + 10px)`
@@ -10698,6 +10723,10 @@ lays it out where its timelines are at the read, its size included, as a
 browser brings style and layout up to date for a read.
 A document with a vertical writing mode's frame passes nothing over for
 that, since its boxes' ink is in the frame's axes.
+Any other animation or transition out of the viewport whose frames change
+nothing that can be seen has one some four times a second, so what it tells a
+page (`animationiteration`, `transitionend`) is late by up to a quarter of a
+second; one a scroll brings into view is sampled at the next frame.
 `animation-timeline`, `scroll-timeline-name` and `-axis`,
 `view-timeline-name`, `-axis` and `-inset`, the `scroll-timeline` and
 `view-timeline` shorthands, and `timeline-scope` answer `getComputedStyle` as
@@ -11492,6 +11521,8 @@ rule's.
 A shape's `pathLength` scales its `stroke-dasharray` and
 `stroke-dashoffset`, in an attribute or a rule, by its outline's length over
 it, and a `pathLength` of 0 draws the stroke whole (SVG 2, 9.4.3).
+It presents the property `path-length`, `none` or a length, which a rule or a
+`style` sets over it.
 A pattern with no tile, one with no `width` or `height`, a `viewBox` of no
 area or nothing in it, paints what a paint server that is not there does.
 A gradient's stop may be `currentcolor`, its stops are mixed in linear light
@@ -13492,6 +13523,10 @@ scheme is the palette's — `Canvas` its ground, `CanvasText` its text,
 this renderer's platform, and Chrome's in the other scheme, in an SVG image
 and for the ones the palette has none of.
 The deprecated ones are the colours they are the same as.
+`AccentColor` is the element's own `accent-color` where it has one, and
+`AccentColorText` black or white, whichever is read on it; in `accent-color`
+itself they are the parent's.
+A canvas's `AccentColor` is the palette's still.
 A `<mark>` is drawn in `Mark` and `MarkText`, yellow under black, as the HTML
 standard has it.
 `light-dark()` takes its first colour where the element's colour scheme is
@@ -15142,6 +15177,19 @@ In a vertical writing mode the arrows are the left and right ones.
 Typing does not find an option.
 An `<optgroup>`'s label is a row over its options, unless a `<legend>` in it
 stands for it.
+
+**A control at `appearance: base` has its base look** (CSS Forms 1, as
+experimental Chrome draws it): its parent's font and colour, no ground and a
+1px border of its colour, so that a page styles it from there.
+The document draws its box, and a text field's widget is mounted bare in it.
+A checkbox and a radio button are boxes with a `::checkmark`, which the page
+styles and animates as it does a customizable option's, and a checkbox a
+script made `indeterminate` shows a dash.
+A `<meter>`'s fill is green, orange or red by its region, a `<progress>`'s its
+own colour, and a colour well is filled with its colour.
+A disabled one is at half its colour, under a `not-allowed` cursor.
+A `<select>` at `base` is at `base-select`, and a range keeps its own look.
+A meter's, a progress bar's and a range's parts are no pseudo-elements yet.
 
 **A list box at `appearance: base-select` is a customizable select's**
 (CSS UI 4), as Chrome 158 draws one.

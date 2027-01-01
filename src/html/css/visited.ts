@@ -47,6 +47,7 @@ const VISITED_FIELDS = [
   'textFillColor',
   'textStrokeColor',
   'caretColor',
+  'caretTextColor',
   // the lines a box's text is drawn with, each in the colour of the box
   // that set it, which a visited link's own lines and those it propagates
   // are in its visited colour
