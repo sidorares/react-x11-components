@@ -4932,6 +4932,9 @@ it down.
 A character's length has the `letter-spacing` and `word-spacing` after it, one
 that reads from right to left starts at its right, a point is looked for in
 each character's cell as it is turned, and `selectSubString()` selects.
+A mark is where the letter it combines with is and as large, the two being one
+typographic character, and a character its `rotate` turns ends along its own
+way.
 `caretPositionFromPoint()` finds the nearer side of the character at the point.
 What a `<textPath>` holds is on its path, its own `path`'s or that of the
 shape its `href` names, from its `startOffset`, on its `side`, and what falls
@@ -11683,7 +11686,11 @@ it, and cut to the `clip-path` on it or on a group around it — one in
 `objectBoundingBox` units is of the object's rectangle — and to the object
 itself, as SVG's UA sheet has `overflow: hidden` on one: an `overflow` of
 `visible`, in a rule or in its presentation attribute, lets what it holds
-spill out of it, as far as the drawing's own box.
+spill out of it, as far as the drawing's own box, and past that where the drawing's
+`overflow` is `visible` too.
+A nested `<svg>` with `overflow: auto` is cut to its viewport, as with
+`hidden`.
+The root of an SVG document, in a frame or not, is a focusable area.
 On X11, whose glyphs are set as they were shaped, an object the drawing
 scales, turns or skews is drawn on a surface as it was laid out and the
 surface through the matrix, as a box with a `transform` is: a `viewBox` that
