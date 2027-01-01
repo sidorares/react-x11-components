@@ -10477,7 +10477,9 @@ function expandStops(
     // side of it, which is two colours at the one place
     const missing =
       MISSING_IN.test(written[i - 1]) || MISSING_IN.test(written[i]);
-    const plain = space === 'srgb' && (!hint || middle === 0.5) && !missing;
+    const straight = space === 'srgb' && (!hint || middle === 0.5);
+    const plain = straight && !missing;
+    let last = c1;
     const mixable = !plain && c0 !== c1 && !/currentcolor/i.test(c0 + c1);
     if (mixable || (hint && c0 !== c1 && !/currentcolor/i.test(c0 + c1))) {
       // the colours as written where both are read so, else as drawn
@@ -10525,7 +10527,7 @@ function expandStops(
       // side of it say the mix bends there, so one that bends nowhere
       // costs what it did
       const arc = hueArc(m0, m1, space, hue);
-      let steps = MIX_STEPS;
+      let steps = straight ? 1 : MIX_STEPS;
       while (arc > steps * HUE_STEP + 1e-6) steps *= 2;
       const grid: string[] = [];
       for (let k = 0; k <= steps; k += 1) {
@@ -10539,9 +10541,10 @@ function expandStops(
           ? bent(levels[k - 1], y, levels[k + 1])
           : false,
       );
-      if (grid.length && grid[0] !== out[out.length - 1].color && missing) {
+      if (missing && grid.length > steps) {
         if (i === 1) out.length = 0;
         push(0, grid[0]);
+        last = grid[steps];
       }
       for (let k = 1; k < grid.length; k += 1) {
         const t0 = (k - 1) / steps;
@@ -10555,7 +10558,7 @@ function expandStops(
         if (k < steps) push(t, grid[k]);
       }
     }
-    out.push({ color: c1, at: lenOf(b) });
+    out.push({ color: last, at: lenOf(b) });
   }
   return out;
 }
