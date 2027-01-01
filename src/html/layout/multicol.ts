@@ -659,6 +659,16 @@ function floatBreaks(box: Box, float: Box): boolean {
   );
 }
 
+/** Whether a box is a flex box, and no grid nor a multicol container. */
+function flexes(box: Box): boolean {
+  return (
+    box.kind === 'flex' &&
+    (box.style.display === 'flex' || box.style.display === 'inline-flex') &&
+    !box.style.grid &&
+    !box.style.columns
+  );
+}
+
 /**
  * Room in the flow that nothing stands in and no margin makes: what
  * clearance moved a box or a line down by. A break drops a margin beside
@@ -912,6 +922,14 @@ function gather(
     : children) {
     if (child === legend) continue;
     if (laning || flowing) itemsAt.push([child, into.units.length]);
+    // the top margin of a flex item is its line's, and no margin a break
+    // drops: room down to the item, which the columns cut as any (CSS
+    // Flexbox 1, 10)
+    const over =
+      flexes(box) && flows(child) && child.marginTop > EPS
+        ? space(child.y - child.marginTop, child.y, box, into)
+        : null;
+    if (over) reach([over, over]);
     if (emptyGrid && flows(child)) {
       gridRoom(child.y - Math.max(0, child.marginTop));
       under = Math.max(under, child.y + child.height);
@@ -1006,7 +1024,8 @@ function gather(
     // a forced break before the first unit of a box, which keeps the
     // margin after it (CSS Fragmentation 3, 5.2): the column starts above
     // the box's own
-    const force = (unit: Unit): void => {
+    const force = (content: Unit): void => {
+      const unit = over ?? content;
       // and none past where a box around it is clipped, which makes no
       // column (WPT's css-break/overflow-clip-005)
       if (before && child.y - Math.max(0, child.marginTop) < clip - EPS) {
