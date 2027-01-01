@@ -1,8 +1,9 @@
 #!/usr/bin/env -S node --experimental-vm-modules --disable-warning=ExperimentalWarning
 // The flags above are what a page's scripts need: without
 // `--experimental-vm-modules` Node runs none of them.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { enableCompileCache } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const HELP = `bradawl [options] [address or search]
 
@@ -16,6 +17,22 @@ Page scripts are off until you turn them on, in the Develop menu or with
 BROWSER_SCRIPTS=1. See the README for other settings and optional features.`;
 
 const args = process.argv.slice(2);
+// `bunx` runs what the first line names, which is Node, and a page's scripts
+// run faster on Bun. So where Bun started this, Bun takes the process over,
+// and every tab's is Bun's too. An older Bun is left alone: 1.4 is the first
+// the browser is run on. Windows has no `execve`, and stays on Node.
+const { npm_config_user_agent: agent = '', npm_execpath: bun } = process.env;
+const [, major, minor] = /^bun\/(\d+)\.(\d+)/.exec(agent) ?? [];
+if (
+  !process.versions.bun &&
+  process.env.BRADAWL_RUNTIME !== 'node' &&
+  (major > 1 || (major === '1' && minor >= 4)) &&
+  process.execve &&
+  bun &&
+  existsSync(bun)
+) {
+  process.execve(bun, [bun, fileURLToPath(import.meta.url), ...args]);
+}
 if (Number(process.versions.node.split('.')[0]) < 24) {
   console.error(
     `bradawl needs Node 24 or later, and this is ${process.version}.`,

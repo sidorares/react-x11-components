@@ -3778,6 +3778,17 @@ cut so tells an intrinsic width it was** (`CUT_LINES`, beside the engine's
 `truncated`), as one the engine cut does: it is wider than it was drawn,
 and what a probe measured of it is of what was drawn.
 
+**What a clamp hides is nowhere to everything, its widgets included**
+(`pastClamp`). A box past a clamp point, and an atomic on a line the clamp
+drops (`countLines`), is in `CLAMPED`: it is not painted, mounted or counted
+in what a container scrolls (`reachOf`), but for what escapes it
+(`CLAMP_ESCAPES`). So **anything new mounted for a box, or measured of one,
+asks `pastClamp` once `layerMarks.moved` says a clamp has hidden anything**, or
+a field past the last line is drawn over the one before. And a clamp's last
+line with no word that fits beside the ellipsis is cut at a letter, as
+Chromium and Firefox cut it, where Safari drops the line whole (WPT's
+block-ellipsis-043 against -018).
+
 **Only one line that does not wrap, ending in `…`, is the engine's to
 cut** (`cutOf`, `linesCut`, `cutApart`). The engines draw no ellipsis but
 their own and cut no line they wrap, so a block whose lines wrap and a
@@ -6726,6 +6737,16 @@ until its end, so a line that runs down gets it as well. And **the copy is
 made again by `TextPlacer.key`**, so anything else a placement comes to read
 of the document joins it.
 
+**`SvgView` fills a text and does nothing else, so its stroke and its shadows
+are the copy's** (`paintedText` in `svg.ts`). The copy draws the text once for
+each thing it paints, in `paint-order`: the fill as a text, the stroke as its
+placed characters' outlines (`PlacedTexts.stroked`), and a shadow as either in
+its own colour under them, blurred as a filter job with a slot of its own
+(`DrawingFilter.shadow`). So **anything new a text paints is a layer there**,
+and a change to what makes a copy needed is a flag beside `strokes` and
+`shadows` in `_viewFor`, or a drawing with nothing else to copy draws without
+it.
+
 **What `getBBox()` is asked is not what the drawing is measured by**
 (`askedBox`, `unboxed` in `svg-geometry.ts`): a shape in a `<defs>` has a box
 to a page and none to the group around it, so anything new that measures a
@@ -8986,6 +9007,8 @@ closes a way out a DOM binding opens by accident:
   it drew would tell where the user has been; the run says so with its
   answer (`'!'`), and anything new a filter can read of a link's state
   taints the same way.
+  So does a colour a rule gives a visited link's (`Cascade.visitedSets`), asked
+  of whatever link the primitive is in, and another origin's `feImage`.
   **A context's `filter` may be a `CanvasFilter`**, an object whose text is
   kept beside it (`CANVAS_FILTERS`), so anything that runs it or asks what it
   is reads `_filterText()`, and only the getter reads `_state.filter`. One
@@ -12754,9 +12777,10 @@ type=hidden>` in a table, a `<font color>` in a drawing and an
 - **The form pointer outlives the stack** (`Handler.form`). A `<form>` closed by
   what held it still turns the next away, and in a table one closes as it opens,
   so the rows are not in it and each control after it has the form through
-  `PARSED_FORMS`. `formOwner` and a page's `form` both end there, after what is
-  around the control, so **anything new that asks a control's form asks
-  `parsedForm` last**.
+  `PARSED_FORMS`. `formOwner` and a page's `form` both ask there, after a `form`
+  attribute and ahead of what is around the control, since the two may be moved
+  into another form together, so **anything new that asks a control's form asks
+  `parsedForm` before the forms around it**.
 - **A comment after the body goes in the `<html>`, and after the `<html>` in the
   document** (`_comment`), which is the one thing "after body" and "after after
   body" do differently: anything else after them goes back in the body.
@@ -19134,6 +19158,15 @@ stretched until the mouse was let go, while `bun examples/browser/browser.tsx`
 laid it out at every step. So **a fault seen in the package and not from a
 clone starts at the launcher**, and anything new that starts the browser by an
 `import()` asks for the worker first.
+
+**And it hands over to Bun where `bunx` started it.** `bunx` runs what the
+`#!` line names, which is Node, so `bunx bradawl` scored 5.0 in Speedometer
+where the same package on Bun scores 6.6, and read as a regression. The
+launcher goes by what `bunx` leaves in the environment
+(`npm_config_user_agent`, `npm_execpath`) and replaces the process with
+`process.execve`, and every pane is its host's runtime. So **a score is
+compared with one on the same runtime**, and a fault seen under `npx` is
+looked for under `bunx` too. CI's smoke run names the runtime it has to find.
 
 It runs in **manifest mode**: the strategy is in `release-please-config.json`
 and the current version in `.release-please-manifest.json`, not in the

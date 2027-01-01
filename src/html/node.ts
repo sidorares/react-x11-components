@@ -17043,8 +17043,8 @@ export class HtmlViewNode extends Node {
     get key() {
       return `${node._webFonts.generation} ${node._scale}`;
     },
-    place(text, outlines) {
-      const placed = placedText(text, node._svgMeasureNow(), outlines);
+    place(text, outlines, anyway) {
+      const placed = placedText(text, node._svgMeasureNow(), outlines, anyway);
       return (
         placed && {
           ...placed,
@@ -17482,6 +17482,12 @@ export class HtmlViewNode extends Node {
    * `inherit` or in `em` follows what it reads. Asked only as a page reads
    * one.
    */
+  /** Whether a visited link would have one of `props` of an element in it,
+   *  or of it, set otherwise (`Cascade.visitedSets`). */
+  visitedSets(element: Element, props: readonly string[]): boolean {
+    return this._cascade?.visitedSets(element, props) ?? false;
+  }
+
   svgComputed(element: Element): Record<string, string> | null {
     const cascade = this._cascade;
     if (!cascade) return null;
@@ -40674,7 +40680,10 @@ function draws(
   if (!isElement(node)) return true;
   if (!added) {
     const kept = tree.styles.get(node);
-    return kept !== undefined && kept.style.display !== 'none';
+    // an optgroup's `<legend>` in a list box is styled nowhere, and is its
+    // label (`_groupLabel`)
+    if (!kept) return tagOf(node) === 'legend';
+    return kept.style.display !== 'none';
   }
   if (!UNDRAWN_TAGS.has(tagOf(node))) return true;
   const parent = flatParentOf(node);

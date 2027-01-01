@@ -9038,3 +9038,51 @@ metric(
     await at(70, 85, '#00aa00', '0: one dash without end');
   },
 );
+
+test("an SVG image with no viewBox is scaled by its width and its height's percentages too", async () => {
+  // a viewBox is made of its own size an axis at a time, a percentage being of
+  // the rectangle it is drawn in, and none where it has a size of 0 (WPT's
+  // viewBox-synthesized-in-img-001 and -002)
+  const svg = (size: string) =>
+    new TextEncoder().encode(
+      `<svg xmlns="http://www.w3.org/2000/svg" ${size}><rect x="2" y="2" width="3" height="3" fill="#00f"/></svg>`,
+    );
+  const sizes = [
+    ['width="50%" height="50%"', [4, 4, 10, 10]],
+    ['width="10" height="0%"', [2, 2, 5, 5]],
+    ['width="10"', [4, 2, 10, 5]],
+    ['width="10" height="-5%"', [4, 2, 10, 5]],
+  ] as const;
+  const images: Record<string, Uint8Array> = {};
+  sizes.forEach(([size], i) => (images[`${i}.svg`] = svg(size)));
+  const { result } = await renderWithBytes(
+    `<style>body{margin:0;background:#fff}img{display:block}</style>${sizes
+      .map((_, i) => `<img src="${i}.svg" width="20" height="30">`)
+      .join('')}`,
+    images,
+  );
+  const data = await pixelsIn(result.ctx, {
+    x: 0,
+    y: 0,
+    width: 20,
+    height: 30 * sizes.length,
+  });
+  const found = sizes.map((_, i) => {
+    const at = [Infinity, Infinity, 0, 0];
+    for (let y = 0; y < 30; y += 1) {
+      for (let x = 0; x < 20; x += 1) {
+        if (data[((i * 30 + y) * 20 + x) * 4] > 100) continue;
+        at[0] = Math.min(at[0], x);
+        at[1] = Math.min(at[1], y);
+        at[2] = Math.max(at[2], x + 1);
+        at[3] = Math.max(at[3], y + 1);
+      }
+    }
+    return at;
+  });
+  result.unmount();
+  assert.deepEqual(
+    found,
+    sizes.map(([, at]) => [...at]),
+  );
+});

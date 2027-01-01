@@ -139,7 +139,14 @@ jobs:
       - name: Run it
         run: |
           command -v xvfb-run || { sudo apt-get update && sudo apt-get install -y xvfb; }
-          xvfb-run -a node scripts/browser-package-smoke.mjs "$RUNNER_TEMP/bradawl/node_modules/.bin/bradawl"
+          xvfb-run -a node scripts/browser-package-smoke.mjs node "$RUNNER_TEMP/bradawl/node_modules/.bin/bradawl"
+      # `bunx` starts the launcher on Node, which hands over to Bun
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - name: Run it through bunx
+        working-directory: ${{ runner.temp }}/bradawl
+        run: xvfb-run -a node "$GITHUB_WORKSPACE/scripts/browser-package-smoke.mjs" bun bunx --no-install bradawl
 
   # The site renders docs/ rather than restating it, and its config sets
   # `onBrokenLinks: throw` — so this job is what turns a heading renamed in
