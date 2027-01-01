@@ -22429,7 +22429,7 @@ export class HtmlViewNode extends Node {
       this._shadowsLifted.size !== 0 &&
       this._tree !== null &&
       this._shadowlessBoxes(this._tree)?.has(box) === true;
-    const ink = shadowless
+    const own = shadowless
       ? throughTransforms(
           { x: box.x, y: box.y, width: box.width, height: box.height },
           box,
@@ -22437,6 +22437,7 @@ export class HtmlViewNode extends Node {
       : drawn
         ? drawnInkOf(box)
         : inkOf(box);
+    const ink = own && columned.any ? withRepeats(box, own) : own;
     const shift = ink && this._fixedShift();
     if (!ink || !shift || !drawnAtViewport(box)) return ink;
     return { ...ink, x: ink.x + shift.x, y: ink.y + shift.y };
@@ -41009,6 +41010,27 @@ function shapedByCorners(style: ComputedStyle): boolean {
     typeof shape === 'object' &&
     shape.shape === null
   );
+}
+
+/** A box's ink with the copies of it a table's header or footer is drawn
+ *  again in, in the columns after (`REPEATED`; WPT's css-break/table/
+ *  repeated-section/svg-dynamic-opacity.tentative). */
+function withRepeats(box: Box, ink: Rect): Rect {
+  let out = ink;
+  for (let at: Box | null = box; at?.parent; at = at.parent) {
+    for (const { group, dx, dy } of REPEATED.get(at.parent) ?? []) {
+      if (group !== at) continue;
+      const x = Math.min(out.x, ink.x + dx);
+      const y = Math.min(out.y, ink.y + dy);
+      out = {
+        x,
+        y,
+        width: Math.max(out.x + out.width, ink.x + dx + ink.width) - x,
+        height: Math.max(out.y + out.height, ink.y + dy + ink.height) - y,
+      };
+    }
+  }
+  return out;
 }
 
 function hoverChange(

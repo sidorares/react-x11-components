@@ -16633,6 +16633,16 @@ the row below one with it nor follows that row to a later column.
 area.**
 And a forced break at the top of any lane is the row's (`groupsOf`), so an
 item too tall to keep whole takes the items beside it to the next column.
+A wrapped column flex box's lines are lanes too, and **each weighs the break
+rules on its own items** (`laneSets`' `lines`, `laneFill`), where a row with
+such a rule goes as its units do. What a line ends with is the box's rule and
+not the next line's (`endsForced`, `endsShunned` in `gather`), since the next
+item stands beside it. Balanced columns count what overflows an item past a
+forced break (`overrun`), and the forced breaks in each line (`leastFor`).
+**A repeated header or footer is drawn with its layers** (`layersIn`), which
+the stacking context around it paints and its own flow does not, and
+`_inkOf` takes in its copies, or a change in one is repainted in the first
+column alone.
 **What overflows a flex item takes no
 part in where the columns break** (`clipped`, `below`): an item of a height
 of its own holds what follows it to that height, and content past it
