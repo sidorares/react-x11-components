@@ -176,6 +176,9 @@ interface ScrollPane {
 async function hosted(
   source: string,
   options: {
+    /** Whether `<Html>` is told that the page hears CSS events, as
+     *  `useScriptedHtml` tells it. */
+    cssEventsHeard?: boolean;
     /** A script's source by its URL: as text, with the response's headers,
      *  or as what a function of the type it is imported as answers. */
     scripts?: Record<
@@ -366,6 +369,9 @@ async function hosted(
       // as `useScriptedHtml` hands them to `<Html>`, internal props
       ...({
         _onCssEventsOwed: scripts.cssEventsOwed,
+        ...(options.cssEventsHeard && {
+          _cssEventsHeard: scripts.cssEventsHeard,
+        }),
         _onSnapsOwed: scripts.snapsOwed,
         _onPaint: scripts.painted,
       } as object),
@@ -32557,6 +32563,27 @@ test('a transition past its delay is heard to start at the update after the pain
     'a:width b:height c:--x d:--myWidth end',
     doc.logs.join('\n'),
   );
+});
+
+test('an animation of a box that draws nothing, put in as it starts, is heard to start with no wait for a paint that is not coming', async () => {
+  // WPT's CSSAnimation-effect: the build that put the box in claims nothing
+  // to paint, nor does a frame that lays it out again in place, and an
+  // animation starts at a paint where one is owed
+  const doc = await hosted(
+    '<style>@keyframes k { to { margin-left: 100px } }</style>' +
+      '<p id="out">.</p><script>' +
+      'var frame = function () { return new Promise(requestAnimationFrame) };' +
+      '(async function () { await frame(); await frame(); await frame();' +
+      '  var a = document.body.appendChild(document.createElement("div")), heard = 0;' +
+      '  a.addEventListener("animationstart", function () { heard += 1 });' +
+      '  a.style.animation = "k 100s"; var pending = a.getAnimations()[0].pending;' +
+      '  for (var n = 0; !heard && n < 60; n += 1) await frame();' +
+      '  document.getElementById("out").textContent = pending + " " + (n < 6 ? "soon" : n + " frames") + " end" })();' +
+      '</script>',
+    { cssEventsHeard: true },
+  );
+  await settled(doc, 'out', (text) => text.endsWith('end'));
+  assert.strictEqual(doc.text('out'), 'true soon end', doc.logs.join('\n'));
 });
 
 test("a transition's property is in lower case, and a custom property's in its own, an animation's name is no empty string, and an event's attributes are enumerable", async () => {
