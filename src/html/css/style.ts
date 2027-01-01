@@ -14158,6 +14158,10 @@ export function animatedFields(
   // time (`passive-mix.ts`)
   if (MIXED_PASSIVE.has(prop) || prop === 'interest-delay') return ['passive'];
   if (MIXED_PASSIVE_INHERITED.has(prop)) return ['passiveInherited'];
+  // in fields of their own beside the record, which `columns` runs and a
+  // page reads (`computed.ts`)
+  if (prop === 'column-wrap') return ['columnWrap'];
+  if (prop === 'column-height') return ['columnHeight'];
   return INHERIT_TARGETS[prop] ?? null;
 }
 
