@@ -321,6 +321,8 @@ export function customProperties(
       ) {
         using = { ...using, property: name, randomsEarly: { n: 0 } };
       }
+      const tree = using?.trees?.get(name);
+      if (tree) using = { ...using!, tree };
       let value = substitute(raw, visit, using);
       // and an `ident()` its substitution brought together, which a custom
       // property computes to the name it comes to, as any property does
@@ -403,7 +405,7 @@ export function substituteIn(
         (env.randomItem && ITEM_CALL.test(value)) ||
         (env.asker && STYLE_QUERY.test(value)) ||
         (env.environment && SEGMENT_ENV.test(value)) ||
-        (env.functionsReadMedia && DASHED_CALL.test(value))))
+        (env.callsVary && DASHED_CALL.test(value))))
   ) {
     return substituteUntainted(value, props, env);
   }
@@ -813,12 +815,24 @@ export interface IfEnvironment {
   supports(condition: string): boolean;
   /** The `@function` a dashed function names, or null for none, which
    *  leaves the call no value. */
-  fn?(name: string): CustomFunction | null;
+  fn?(
+    name: string,
+    tree: object | null,
+  ): { fn: CustomFunction; tree: object | null } | null;
+  /** The shadow root of the tree the value was written in, where a call's
+   *  name is looked for first, or null for the document's. */
+  tree?: object | null;
+  /** That of each custom property's declaration, where it is another. */
+  trees?: ReadonlyMap<string, object>;
+  /** Whether the `@container` queries of a function's body hold of the
+   *  element the value is on. */
+  container?(queries: unknown): boolean;
   /** Whether `value` is of `syntax` (`syntax.ts`); absent, every value is. */
   matches?(value: string, syntax: string): boolean;
-  /** Whether some `@function` is chosen by a media query, or holds one,
-   *  so that what a call comes to is the viewport's to say. */
-  functionsReadMedia?: boolean;
+  /** Whether some `@function` is chosen by a media query, holds one, or
+   *  reads the element, so that what a call comes to is more than its text
+   *  and the custom properties say. */
+  callsVary?: boolean;
   /** What an `inherit()` of `name` finds: the parent's custom property of
    *  the name, or the parent's computed value of the property, as text;
    *  undefined for none. Absent, `inherit()` finds nothing. */
@@ -880,11 +894,13 @@ export interface FunctionParam {
 }
 
 /** A descriptor of a function's body — `result`, or a local custom
- *  property — or an `@media` block of more of them. A `@supports` block
+ *  property — or an `@media` or an `@container` block of more of them. A `@supports` block
  *  is read as the sheet is, and its descriptors are the body's. */
 export type FunctionItem =
   | { kind: 'descriptor'; name: string; value: string }
-  | { kind: 'media'; condition: string; body: readonly FunctionItem[] };
+  | { kind: 'media'; condition: string; body: readonly FunctionItem[] }
+  /** Its queries as the cascade reads a rule's (`ContainerQuery`). */
+  | { kind: 'container'; queries: unknown; body: readonly FunctionItem[] };
 
 /**
  * Whether each `var()` in a value is one: closed, naming a custom property,
@@ -1021,7 +1037,8 @@ const INHERIT_CALL = /(?:^|[^\w-])inherit\(/i;
 const INHERIT_NAME = /^-?[a-z][a-z-]*$/i;
 
 /** A custom function's call: a dashed ident straight before a bracket. */
-const DASHED_CALL = /(?:^|[^\w-])--(?:[\w-]|[^\x00-\x7f])+\(/;
+/** A call of a custom function. */
+export const DASHED_CALL = /(?:^|[^\w-])--(?:[\w-]|[^\x00-\x7f])+\(/;
 
 /**
  * `value` with each `var()` in it replaced by the custom property it names,
@@ -1387,20 +1404,55 @@ export function cssString(text: string): string {
   return `"${text.replace(/[\\"]/g, '\\$&').replace(/[\n\r\f]/g, '\\a ')}"`;
 }
 
+/** What a parameter or a local of a call comes to, null for no value, and
+ *  whether it was made with what an `attr()` or an animation brought in:
+ *  counted as read only where it is (`taints`, `moves`). */
+interface FrameValue {
+  v: string | null;
+  tainted: boolean;
+  moved: boolean;
+}
+
+function measured(work: () => string | null): FrameValue {
+  const [t, m] = [taints, moves];
+  const v = work();
+  const out = { v, tainted: taints !== t, moved: moves !== m };
+  taints = t;
+  moves = m;
+  return out;
+}
+
+/** The functions found in a cycle while the outermost call is worked out:
+ *  each is as though it had no value, whatever its result says (CSS Values
+ *  5, 7.3), a default or a local nothing reads among what it calls by. */
+let callCycles: Set<string> | null = null;
+/** What a call in `calls` goes by: two functions of one name in two trees
+ *  are two. */
+const CALL_KEYS = new WeakMap<CustomFunction, string>();
+let callKeys = 0;
+
+const WIDE_KEYWORD =
+  /^\s*(initial|inherit|unset|revert|revert-layer|revert-rule)\s*$/i;
+
 /**
  * What a call of the custom function `name` comes to (CSS Mixins 1, 2.3),
- * or null where it has no value: no `@function` of the name, a call inside
- * one of the functions it calls (a cycle), more arguments than parameters,
- * no `result`, or a `result` that is not of the type it `returns`.
+ * or null where it has no value: no `@function` of the name in the tree the
+ * value is of or one around it, a call inside one of the functions it calls
+ * (a cycle), more arguments than parameters, or none for a parameter with no
+ * default, no `result`, or a `result` that is not of the type it `returns`.
  *
  * Each argument is substituted where the call is, as any other part of the
  * value is, and one that is not of its parameter's type is as though not
  * given, its default standing for it. In the body a `var()` finds a local
  * first, then a parameter, then what the caller would have found — the
  * element's custom properties, or the scope of the function whose body
- * makes the call — so a function sees what it is called from. A local or a
- * default can name another; one that comes round to itself has no value,
- * whatever its fallback says, as a custom property in a cycle has none.
+ * makes the call — so a function sees what it is called from, and that is
+ * what an `inherit()` and an `inherit` there find. A parameter's type is a
+ * registration of its name in the body: its values, a local's of the name
+ * and a `style()` compare as it computes, and `initial` is the parameter. A
+ * local or a default can name another; one that comes round to itself has no
+ * value, whatever its fallback says, as a custom property in a cycle has
+ * none.
  */
 function callFunction(
   name: string,
@@ -1409,37 +1461,96 @@ function callFunction(
   env: IfEnvironment | null,
   calls: readonly string[],
 ): string | null {
-  const fn = env?.fn?.(name) ?? null;
-  if (!fn || calls.includes(name)) return null;
+  if (callCycles) return callFunctionIn(name, inner, get, env, calls);
+  callCycles = new Set();
+  try {
+    return callFunctionIn(name, inner, get, env, calls);
+  } finally {
+    callCycles = null;
+  }
+}
+
+function callFunctionIn(
+  name: string,
+  inner: string,
+  get: (name: string) => string | undefined,
+  env: IfEnvironment | null,
+  calls: readonly string[],
+): string | null {
+  const found = env?.fn?.(name, env.tree ?? null);
+  if (!found) return null;
+  const { fn, tree } = found;
+  let key = CALL_KEYS.get(fn);
+  if (!key) CALL_KEYS.set(fn, (key = `${name}() ${++callKeys}`));
+  const on = calls.indexOf(key);
+  if (on >= 0) {
+    for (let i = on; i < calls.length; i += 1) callCycles!.add(calls[i]);
+    return null;
+  }
   const args = splitArguments(inner);
   if (args.length > fn.params.length) return null;
-  const within = [...calls, name];
-  const matches = (v: string, syntax: string | null): boolean =>
-    syntax === null || !env?.matches || env.matches(v, syntax);
-  // the arguments as the caller sees them; null is a parameter with no
-  // value, which a `var()` of it falls back from
-  const bound = new Map<string, string | null>();
-  const defaults = new Map<string, string>();
-  const syntaxes = new Map<string, string | null>();
-  fn.params.forEach((param, k) => {
-    let v: string | null = k < args.length ? args[k] : null;
-    if (v !== null && hasVar(v)) v = substitute(v, get, env, calls);
-    if (v !== null && !matches(v, param.syntax)) v = null;
-    syntaxes.set(param.name, param.syntax);
-    if (v === null && param.fallback !== null) {
-      defaults.set(param.name, param.fallback);
-    } else {
-      bound.set(param.name, v);
+  const within = [...calls, key];
+  /** A value as a type computes it, null where it is none of it. */
+  const typed = (v: string | null, syntax: string | null): string | null => {
+    if (v === null || syntax === null) return v;
+    if (env!.matches && !env!.matches(v, syntax)) return null;
+    return env!.asker?.compute?.(v, syntax) ?? v;
+  };
+  const read = (value: FrameValue | undefined): string | undefined => {
+    if (!value) return undefined;
+    if (value.tainted) taints += 1;
+    if (value.moved) moves += 1;
+    return value.v ?? undefined;
+  };
+  const params = new Map(fn.params.map((p) => [p.name, p]));
+  // the arguments as the caller sees them; null is one that is no value or
+  // not of its type, for which the default stands
+  const given = new Map<string, FrameValue>();
+  for (let k = 0; k < fn.params.length; k += 1) {
+    const param = fn.params[k];
+    if (k >= args.length) {
+      if (param.fallback === null) return null;
+      continue;
     }
-  });
+    const arg = measured(() =>
+      typed(
+        hasVar(args[k]) ? substitute(args[k], get, env, calls) : args[k],
+        param.syntax,
+      ),
+    );
+    if (arg.v !== null || param.fallback === null) given.set(param.name, arg);
+  }
+  // the body is of the tree its rule is in, and what is around it is what
+  // the call is in
+  const body: IfEnvironment = {
+    ...env!,
+    tree,
+    inherited: (n) => (n.startsWith('--') ? get(n) : env!.inherited?.(n)),
+  };
+  if (env!.asker) {
+    body.asker = {
+      ...env!.asker,
+      inherited: get,
+      registered: (n) => {
+        const param = params.get(n);
+        if (!param) return env!.asker!.registered?.(n) ?? null;
+        const initial = paramOf(n) ?? null;
+        return param.syntax === null
+          ? { initial }
+          : { initial, syntax: param.syntax };
+      },
+    };
+  }
   // the body as its conditions hold: the last `result` and the last of
   // each local stand
   const locals = new Map<string, string>();
   let result: string | null = null;
-  const read = (items: readonly FunctionItem[]): void => {
+  const take = (items: readonly FunctionItem[]): void => {
     for (const item of items) {
       if (item.kind === 'media') {
-        if (env?.media(item.condition)) read(item.body);
+        if (env!.media(item.condition)) take(item.body);
+      } else if (item.kind === 'container') {
+        if (env!.container?.(item.queries)) take(item.body);
       } else if (item.name === 'result') {
         result = item.value;
       } else {
@@ -1447,57 +1558,66 @@ function callFunction(
       }
     }
   };
-  read(fn.body);
-  const done = new Map<string, string | null>();
+  take(fn.body);
+  const done = new Map<string, FrameValue>();
   const stack: string[] = [];
   const cyclic = new Set<string>();
   const own = (
-    key: string,
+    id: string,
+    n: string,
     raw: string,
-    syntax: string | null,
     lookup: (name: string) => string | undefined,
-  ): string | null => {
-    const known = done.get(key);
-    if (known !== undefined) return known;
-    const on = stack.indexOf(key);
-    if (on >= 0) {
-      for (let j = on; j < stack.length; j += 1) cyclic.add(stack[j]);
-      return null;
+    initial: () => string | undefined,
+  ): FrameValue | undefined => {
+    const known = done.get(id);
+    if (known) return known;
+    const at = stack.indexOf(id);
+    if (at >= 0) {
+      for (let j = at; j < stack.length; j += 1) cyclic.add(stack[j]);
+      return undefined;
     }
-    stack.push(key);
-    let v: string | null = hasVar(raw)
-      ? substitute(raw, lookup, env, within)
-      : raw;
+    stack.push(id);
+    const value = measured(() => {
+      let v = hasVar(raw) ? substitute(raw, lookup, body, within) : raw;
+      const keyword = v && WIDE_KEYWORD.exec(v)?.[1].toLowerCase();
+      if (keyword) v = (keyword === 'initial' ? initial() : get(n)) ?? null;
+      return typed(v, params.get(n)?.syntax ?? null);
+    });
     stack.pop();
-    if (cyclic.has(key) || (v !== null && !matches(v, syntax))) v = null;
-    done.set(key, v);
-    return v;
+    if (cyclic.has(id)) value.v = null;
+    done.set(id, value);
+    return value;
   };
   // the parameters, which a default reads beside the others, and under
   // them what the caller sees
-  const params = (n: string): string | undefined => {
-    if (bound.has(n)) return bound.get(n) ?? undefined;
-    const fallback = defaults.get(n);
-    if (fallback === undefined) return get(n);
-    const syntax = syntaxes.get(n) ?? null;
-    return own(`param ${n}`, fallback, syntax, params) ?? undefined;
+  const defaultOf = (n: string): FrameValue | undefined =>
+    own(`param ${n}`, n, params.get(n)!.fallback!, paramOf, () => undefined);
+  const paramOf = (n: string): string | undefined => {
+    if (!params.has(n)) return get(n);
+    return read(given.get(n) ?? defaultOf(n));
   };
-  // and the body's locals over them
-  const scope = (n: string): string | undefined => {
-    const local = locals.get(n);
-    // `initial` on a local is no local, and what it would hide stands
-    if (local === undefined || /^\s*initial\s*$/i.test(local)) {
-      return params(n);
+  // and the body's locals over them, an `initial` one the parameter's
+  const localOf = (n: string): FrameValue | undefined =>
+    own(`local ${n}`, n, locals.get(n)!, scope, () =>
+      params.has(n) ? paramOf(n) : undefined,
+    );
+  const scope = (n: string): string | undefined =>
+    locals.has(n) ? read(localOf(n)) : paramOf(n);
+  // what nothing reads may still call the function, which is a cycle
+  for (const param of fn.params) {
+    if (param.fallback !== null && hasVar(param.fallback)) {
+      defaultOf(param.name);
     }
-    return own(`local ${n}`, local, null, scope) ?? undefined;
-  };
+  }
+  for (const [n, raw] of locals) if (hasVar(raw)) localOf(n);
   const written: string | null = result;
   if (written === null) return null;
   const out = hasVar(written)
-    ? substitute(written, scope, env, within)
+    ? substitute(written, scope, body, within)
     : written;
-  if (out === null || !matches(out, fn.returns)) return null;
-  return out;
+  if (callCycles!.has(key)) return null;
+  // a keyword is whatever the call stands in's to read
+  return out !== null && WIDE_KEYWORD.test(out) ? out : typed(out, fn.returns);
 }
 
 /** A call's arguments: its value cut at each comma outside brackets, an
