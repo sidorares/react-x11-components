@@ -25,6 +25,12 @@
 
 import type { Element } from 'domhandler';
 import { rgbaOf } from './color.js';
+import {
+  linkParamText,
+  parseLinkParams,
+  withLinkParams,
+} from './link-params.js';
+import { parseDeclarations } from './parse.js';
 import { blurPass, blurReach } from './filter.js';
 
 /** A rectangle, in whatever units the caller says. */
@@ -276,29 +282,10 @@ function regionLength(
   return undefined;
 }
 
-/** The `<filter>` that holds the primitives `filter` draws: itself, or the
- *  first one up its `href`s that has any (Filter Effects 1, 9.4), and
- *  what each attribute comes to along that chain. */
-function filterChain(
-  filter: Element,
-  lookup: (id: string) => Element | null,
-): Element[] {
-  const chain: Element[] = [filter];
-  for (let at = filter; chain.length < 8;) {
-    const href = attr(at, 'href') ?? attr(at, 'xlink:href');
-    if (!href || !href.trim().startsWith('#')) break;
-    const next = lookup(href.trim().slice(1));
-    if (!next || tagOf(next) !== 'filter' || chain.includes(next)) break;
-    chain.push(next);
-    at = next;
-  }
-  return chain;
-}
-
 /**
- * What a `<filter>` compiles from, as text: the elements of its chain of
- * `href`s, every element they hold, and what a primitive names by `#id`,
- * each with its attributes and text. Two filters with one signature compile
+ * What a `<filter>` compiles from, as text: itself, every element it holds
+ * — it takes none from a filter it names by an `href` it has no more (WPT's
+ * href-filter-element) — and what a primitive names by `#id`, each with its attributes and text. Two filters with one signature compile
  * alike for one box, which a cache of what a filter made keys on, rather
  * than on the document's whole tree: a page that changes anything at all at
  * every frame had every filtered box run its graph again at every paint.
@@ -327,16 +314,8 @@ export function filterSignature(
       if (at) write(at);
     }
   };
-  for (const el of filterChain(filter, lookup)) write(el);
+  write(filter);
   return parts.join('');
-}
-
-function chainAttr(chain: Element[], name: string): string | undefined {
-  for (const el of chain) {
-    const v = attr(el, name);
-    if (v !== undefined) return v;
-  }
-  return undefined;
 }
 
 /** A colour as straight sRGB 0 to 1, `currentColor` as `color`. */
@@ -438,16 +417,15 @@ export function compileFilter(
   lookup: (id: string) => Element | null,
 ): CompiledFilter | 'none' | null {
   if (tagOf(filter) !== 'filter') return null;
-  const chain = filterChain(filter, lookup);
-  const own = Number.parseFloat(chainAttr(chain, 'font-size') ?? '');
+  const own = Number.parseFloat(attr(filter, 'font-size') ?? '');
   const em = Number.isFinite(own) && own > 0 ? own : (space.em ?? 16);
   const [vw, vh] = space.viewport;
   const m = space.matrix;
   const [sx, sy] = scaleOf(m);
   const filterByBox =
-    (chainAttr(chain, 'filterUnits') ?? '').trim() !== 'userSpaceOnUse';
+    (attr(filter, 'filterUnits') ?? '').trim() !== 'userSpaceOnUse';
   const primByBox =
-    (chainAttr(chain, 'primitiveUnits') ?? '').trim() === 'objectBoundingBox';
+    (attr(filter, 'primitiveUnits') ?? '').trim() === 'objectBoundingBox';
   const bbox = space.bbox;
   if (
     (filterByBox || primByBox) &&
@@ -457,7 +435,7 @@ export function compileFilter(
     return 'none';
   }
   const read = (name: string, fallback: number, along: number): number =>
-    regionLength(chainAttr(chain, name), filterByBox, along, em) ?? fallback;
+    regionLength(attr(filter, name), filterByBox, along, em) ?? fallback;
   let fx = read('x', filterByBox ? -0.1 : -0.1 * vw, vw);
   let fy = read('y', filterByBox ? -0.1 : -0.1 * vh, vh);
   let fw = read('width', filterByBox ? 1.2 : 1.2 * vw, vw);
@@ -481,12 +459,10 @@ export function compileFilter(
     };
   }
   if (!(region.width > 0 && region.height > 0)) return 'none';
-  const holder =
-    chain.find((el) => elementChildren(el).some(isPrimitive)) ?? filter;
   const prims: CompiledPrimitive[] = [];
   const named = new Map<string, number>();
   const primUnits = primByBox ? bbox : null;
-  for (const el of elementChildren(holder)) {
+  for (const el of elementChildren(filter)) {
     const kind = tagOf(el);
     if (!kind.startsWith('fe')) continue;
     const arity = PRIMITIVES[kind];
@@ -568,10 +544,6 @@ export function compileFilter(
     uy: sy * (primUnits ? primUnits.height : 1),
     key: `${region.x},${region.y},${region.width},${region.height}|${m.join(',')}|${bbox ? `${bbox.x},${bbox.y},${bbox.width},${bbox.height}` : ''}`,
   };
-}
-
-function isPrimitive(el: Element): boolean {
-  return tagOf(el).startsWith('fe');
 }
 
 /** A primitive's `x`, `y`, `width` and `height`, as a device rectangle:
@@ -791,6 +763,11 @@ function paramsOf(
     }
     case 'feimage':
       p.href = (attr(el, 'href') ?? attr(el, 'xlink:href') ?? '').trim();
+      // what it hands an image it names goes with the image's URL, which is
+      // all that reaches what draws it
+      if (!/^(?:#|data:|$)/i.test(String(p.href))) {
+        p.href = withLinkParams(String(p.href), styledLinkParams(el), true);
+      }
       p.fit = (attr(el, 'preserveAspectRatio') ?? 'xMidYMid meet').trim();
       // what an element shows is the element's
       p.tainted = String(p.href).startsWith('#');
@@ -799,6 +776,17 @@ function paramsOf(
       break;
   }
   return p;
+}
+
+/** The `param()`s of the `link-parameters` in an element's `style`. */
+function styledLinkParams(el: Element): string[] {
+  const style = el.attribs.style;
+  if (!style || !/link-parameters/i.test(style)) return [];
+  const said = parseDeclarations(style).filter(
+    (d) => d.prop === 'link-parameters',
+  );
+  const won = said.filter((d) => d.important).pop() ?? said.pop();
+  return (won && parseLinkParams(won.value)?.map(linkParamText)) ?? [];
 }
 
 function floodOpacity(value: string | undefined): number {

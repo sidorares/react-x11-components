@@ -80,6 +80,7 @@ import {
 import type { UnitContext } from './css/values.js';
 import { mapRect, multiply } from './css/transform.js';
 import { svgTransformMatrix } from './css/shape-animations.js';
+import { withLinked } from './css/environment.js';
 import { drawImageSized } from './draw-image.js';
 import { pathDataPrefix } from './path-data.js';
 import {
@@ -577,9 +578,10 @@ export function dataElement(url: string): Element | null {
 const DATA_URL_REF = /url\(\s*(['"]?)(data:image\/svg\+xml[^'")]*)\1\s*\)/gi;
 
 /** A `url()` of an element of another document: its URL in the second
- *  group, the id its fragment names in the third (`urlDocuments`). */
+ *  group, the id its fragment names in the third (`urlDocuments`). A quoted
+ *  one may have a parenthesis in it. */
 const EXTERNAL_URL_REF =
-  /url\(\s*(['"]?)([^'")\s#][^'")\s#]*)#([^'")\s]+)\1\s*\)/g;
+  /url\(\s*(['"]?)([^'")\s#](?:[^'")\s#]|(?<=url\(\s*['"][^'"]*)\))*)#([^'")\s]+)\1\s*\)/g;
 
 /** The properties a `url()` of another document's element is read in. */
 const EXTERNAL_REFERRING = [
@@ -659,6 +661,15 @@ function readableDocument(
   const kept = EXTERNAL.get(documentOf(root))?.get(url);
   if (!kept) return undefined;
   return kept.readable ? kept.drawing : null;
+}
+
+/** The ids of the document at `url`, where `node`'s document has it in and
+ *  may read it (`readableDocument`); null where it does not. */
+export function externalIds(
+  node: Element,
+  url: string,
+): Map<string, Element> | null {
+  return readableDocument(node, url)?.ids() ?? null;
 }
 
 /** The documents what the rules give a drawing's elements names an
@@ -1939,6 +1950,9 @@ const AT: Record<string, number> = { Min: 0, Mid: 0.5, Max: 1 };
  * The `SvgView` is made at the first draw, so a document whose drawings are
  * never scrolled to never pays for them.
  */
+/** How many elements' parameters one image keeps a drawing for. */
+const PARAMETERS_KEPT = 32;
+
 export class SvgDrawing {
   readonly intrinsics: IntrinsicSize;
   private readonly _root: Element;
@@ -1964,7 +1978,8 @@ export class SvgDrawing {
    *  stands (`needsExpanding`). */
   private _uses = false;
   /** Whether the tree names an element outside it by a `url(#…)`
-   *  (`refersOutside`), which its copy brings. */
+   *  (`refersOutside`), which its copy brings, or names one with white
+   *  space round its URL (`spacedUnder`). */
   private _outside = false;
   /** Whether it sets a colour only the cascade reads (`coloursToWorkOut`),
    *  and the scheme it was last drawn in, which that may turn on. */
@@ -2196,6 +2211,42 @@ export class SvgDrawing {
     return (this._maskNamed = { mask: target, ids });
   }
 
+  /** Whether an image's document has an `env()` or a `currentcolor` in it,
+   *  which is all a parameter can change. */
+  readsParameters = false;
+
+  /** The parameters it is shown with (`withParameters`). */
+  private _linked: ReadonlyMap<string, string> | null = null;
+  private _withParameters: Map<string, SvgDrawing> | null = null;
+
+  /**
+   * An SVG image as an element shows it with the parameters it hands it
+   * (CSS Linked Parameters 1): a drawing of its own over the one document,
+   * so that two elements with one image and other parameters each draw
+   * theirs, and a raster kept of one is never the other's.
+   */
+  withParameters(parameters: ReadonlyMap<string, string> | null): SvgDrawing {
+    if (!parameters || !this._standalone || !this.readsParameters) return this;
+    const key = JSON.stringify([...parameters]);
+    const made = (this._withParameters ??= new Map());
+    let drawing = made.get(key);
+    // the one shown last is the last to go
+    if (drawing) made.delete(key);
+    else {
+      drawing = new SvgDrawing(this._root, this.intrinsics, true, this._target);
+      drawing._linked = parameters;
+      drawing.markup = this.markup;
+      drawing.objects = this.objects;
+      drawing._families = this._families;
+      for (const [url, nested] of this.nested) drawing.nested.set(url, nested);
+      if (made.size >= PARAMETERS_KEPT) {
+        made.delete(made.keys().next().value!);
+      }
+    }
+    made.set(key, drawing);
+    return drawing;
+  }
+
   private _luminance: SvgDrawing | null = null;
 
   /**
@@ -2248,6 +2299,7 @@ export class SvgDrawing {
       mask.children[i].next = mask.children[i + 1] ?? null;
     }
     this._luminance = new SvgDrawing(top, this.intrinsics, true, null);
+    this._luminance._linked = this._linked;
     return this._luminance;
   }
 
@@ -3006,6 +3058,7 @@ export class SvgDrawing {
   ): void {
     this._families = families;
     this._cascades.clear();
+    this._withParameters = null;
     this._ownPaint(w, h, scale, 'light');
     this._ownPaint(w, h, scale, 'dark');
   }
@@ -3023,6 +3076,18 @@ export class SvgDrawing {
     scale: number,
     scheme: 'light' | 'dark',
   ): ImagePaint | null {
+    if (!this._linked) return this._ownPaintNow(w, h, scale, scheme);
+    return withLinked(this._linked, () =>
+      this._ownPaintNow(w, h, scale, scheme),
+    );
+  }
+
+  private _ownPaintNow(
+    w: number,
+    h: number,
+    scale: number,
+    scheme: 'light' | 'dark',
+  ): ImagePaint | null {
     const sheets = (this._sheets ??= ownSheets(this._root));
     // with no sheets of its own, a `var()` in its attributes can only be
     // one a `style` in it sets, or has a fallback, and is still read here
@@ -3033,14 +3098,15 @@ export class SvgDrawing {
       );
       // nor where its root's own style names no filter
       this._rootFiltered ??= /filter/i.test(root.attribs.style ?? '');
-      if (!this._vars && !this._rootFiltered) return null;
+      if (!this._vars && !this._rootFiltered && !this._linked?.has('color'))
+        return null;
     }
     const made = `${scheme}|${scale}`;
     let entry = this._cascades.get(made);
     if (!entry) {
       const cascade = new Cascade(
         sheets,
-        imageLook(scheme, scale),
+        imageLook(scheme, scale, this._linked?.get('color')),
         w,
         h,
         scale,
@@ -3135,7 +3201,7 @@ export class SvgDrawing {
     if (grown || this._lengths === null) {
       this._lengths = lengthsToWorkOut(root);
       this._uses = needsExpanding(root);
-      this._outside = refersOutside(root);
+      this._outside = refersOutside(root) || spacedUnder(root);
       this._colours = coloursToWorkOut(root);
       this._badPaths = pathsToCut(root);
       this._contents = holdsContents(root);
@@ -3649,9 +3715,15 @@ function ownSheets(root: Element): Stylesheet[] {
  * Its `prefers-reduced-motion` is answered `no-preference` whatever the
  * desktop says (the cascade's default): nothing in an image moves here.
  */
-function imageLook(scheme: 'light' | 'dark', scale: number): RootLook {
+function imageLook(
+  scheme: 'light' | 'dark',
+  scale: number,
+  /** Its root's own, where what shows it says (CSS Linked Parameters 1:
+   *  `:root { color: env(color, CanvasText) }`). */
+  color = '#000000',
+): RootLook {
   return {
-    color: '#000000',
+    color,
     fontFamily: 'sans-serif',
     fontSize: 16 * scale,
     monoFamily: 'monospace',
@@ -4939,7 +5011,30 @@ function needsExpanding(root: Element): boolean {
  */
 /** A `url()` the copy reads again (`readReferences`): one with a
  *  percent-encoded id, or one a fallback follows. */
-const URL_TO_READ = /url\([^)]*(?:%[0-9a-f]{2}[^)]*\)|\)\s*\S)/i;
+const URL_TO_READ =
+  /url\([^)]*(?:%[0-9a-f]{2}[^)]*\)|\)\s*\S)|url\(\s*(?:['"]\s+#|['"]#[^'")]*\s['"])/i;
+
+/** Whether an element's reference to another has white space round it, which
+ *  a URL is read without (URL Standard, 4.4) and `SvgView` reads with it. */
+function spacedReference(attribs: Record<string, string>): boolean {
+  const href = attribs.href ?? attribs['xlink:href'];
+  if (href && href !== href.trim() && href.trimStart()[0] === '#') return true;
+  for (const name of ['fill', 'stroke', 'style', ...REFERRING_ATTRS]) {
+    const value = attribs[name];
+    if (value && SPACED_URL.test(value)) return true;
+  }
+  return false;
+}
+
+const SPACED_URL = /url\(\s*(?:['"]\s+#|['"]#[^'")]*\s['"])/i;
+
+/** Whether an element under a root has one. */
+function spacedUnder(root: Element): boolean {
+  return (
+    spacedReference(root.attribs) ||
+    root.children.some((c) => c.type === 'tag' && spacedUnder(c as Element))
+  );
+}
 
 /** The attributes besides a paint's that name an element by a `url()`. */
 const REFERRING_ATTRS = [
@@ -4952,7 +5047,7 @@ const REFERRING_ATTRS = [
 ];
 
 /** A `url(#…)` and what follows it in a property's value. */
-const URL_REF = /^\s*url\(\s*(['"]?)#([^'")]*)\1\s*\)\s*(.*)$/is;
+const URL_REF = /^\s*url\(\s*(['"]?)\s*#([^'")]*?)\s*\1\s*\)\s*(.*)$/is;
 
 /** Any other `url()`, and what follows it. */
 const FAR_URL_REF = /^\s*url\(\s*(?:"[^"]*"|'[^']*'|[^'")]*)\s*\)\s*(.*)$/is;
@@ -6223,6 +6318,10 @@ function copyTree(
     const own = styles?.get(el);
     hidden = hiddenIn(own, hidden);
     const attribs = { ...el.attribs };
+    for (const name of ['href', 'xlink:href']) {
+      const href = attribs[name];
+      if (href && href.trimStart()[0] === '#') attribs[name] = href.trim();
+    }
     dataRefs(attribs);
     const outerInk = ink;
     const outerOrder = order;
@@ -6305,7 +6404,7 @@ function copyTree(
       URL_TO_READ.test(attribs.fill ?? '') ||
       URL_TO_READ.test(attribs.stroke ?? '') ||
       (attribs.style && URL_TO_READ.test(attribs.style)) ||
-      REFERRING_ATTRS.some((name) => attribs[name]?.includes('%'))
+      REFERRING_ATTRS.some((name) => URL_TO_READ.test(attribs[name] ?? ''))
     ) {
       readReferences(attribs, (id) => {
         ids ??= idsUnder(root);
@@ -7087,6 +7186,7 @@ export function svgFromBytes(
       if (region) showRegion(root, region);
     }
     const drawing = new SvgDrawing(root, svgIntrinsics(root), true, target);
+    drawing.readsParameters = /\benv\(|currentcolor/i.test(text);
     if (
       /<(?:[\w.-]+:)?foreignobject[\s/>]/i.test(text) &&
       drawsForeignObjects() &&
@@ -7132,16 +7232,18 @@ function mediaFragment(fragment: string): MediaRegion | null {
   // else, an `svgView()` among them, is no fragment of either kind
   if (!parts.every((part) => /^[^=()]+=/.test(part.trim()))) return null;
   for (const part of parts) {
-    const m = /^xywh=(?:(pixel|percent):)?(.*)$/.exec(part.trim());
+    const m = /^xywh=(?:(pixel|percent):)?(.*)$/.exec(part);
     if (!m) continue;
     const percent = m[1] === 'percent';
     const parts = m[2].split(',');
     const number = percent ? /^\d+(?:\.\d+)?$/ : /^\d+$/;
-    if (parts.length !== 4 || !parts.every((n) => number.test(n.trim()))) {
+    if (parts.length !== 4 || !parts.every((n) => number.test(n))) {
       continue;
     }
     const [x, y, w, h] = parts.map(Number);
     if (!(w > 0 && h > 0)) continue;
+    // and a percentage past the image is none (Media Fragments URI, 5.2.3)
+    if (percent && (x + w > 100 || y + h > 100)) continue;
     found = { percent, x, y, w, h };
   }
   return found;
@@ -7149,7 +7251,8 @@ function mediaFragment(fragment: string): MediaRegion | null {
 
 /**
  * An SVG image cut to the region a media fragment names: the region its
- * view, and its size its natural size where it had one. The region is of
+ * `viewBox`, and nothing else of its root's moved (SVG 2, 16.1.3), its
+ * natural size and its `preserveAspectRatio` among it. The region is of
  * the image's natural size, or of its `viewBox` where it has none, or of
  * 300 by 150, as a drawing that says nothing is drawn; a region past the
  * image's edge is cut to it, and one that starts past it shows the whole.
@@ -7185,12 +7288,7 @@ function showRegion(root: Element, region: MediaRegion): void {
   const oy = box ? box[1] : 0;
   showView(root, {
     viewBox: `${ox + x * sx} ${oy + y * sy} ${w * sx} ${h * sy}`,
-    preserveAspectRatio: 'none',
   });
-  if (sized) {
-    root.attribs.width = String(w);
-    root.attribs.height = String(h);
-  }
 }
 
 /** What a view of an SVG image puts in place of its root's own: a
@@ -7212,14 +7310,19 @@ interface FragmentView {
 function svgViewSpec(fragment: string): FragmentView | null {
   // what may follow is a time segment alone (SVG 2, 16.1.3), and a
   // fragment with anything else after it is no view of any kind
+  // nor is one with a space outside its attributes' own parentheses
   const m = /^svgView\((.*)\)(?:&t=[^&]*)?$/.exec(fragment.trim());
   if (!m) return null;
   const view: FragmentView = {};
   let depth = 0;
   let start = 0;
   const body = m[1];
+  let spaced = false;
   const take = (part: string): void => {
-    const call = /^\s*([A-Za-z]+)\((.*)\)\s*$/.exec(part);
+    // white space is an attribute's own, between its numbers, and nowhere
+    // else (16.1.3): a specification with any is none
+    if (/^\s|\s$/.test(part)) spaced = true;
+    const call = /^([A-Za-z]+)\((.*)\)$/.exec(part);
     if (!call) return;
     const [, name, args] = call;
     if (name === 'viewBox') {
@@ -7239,7 +7342,7 @@ function svgViewSpec(fragment: string): FragmentView | null {
     }
   }
   take(body.slice(start));
-  return view;
+  return spaced ? null : view;
 }
 
 /** A `viewBox` as four numbers, or null where it is not: a negative width

@@ -11,6 +11,7 @@
 // box, and the computed ones where it has none; and a colour is `rgb()` or
 // `rgba()`, as a browser serializes every one.
 import { parseWhiteSpace, whiteSpaceText } from './css/white-space.js';
+import { corsOfKey } from './url.js';
 import {
   PAGE_BREAKS,
   pageBreakText,
@@ -2370,6 +2371,18 @@ function originText(
   return `${at(x, box.width)} ${at(y, box.height)}`;
 }
 
+/** A `filter`'s `url()`, with the request URL modifiers it says. */
+function filterUrlText(key: string): string {
+  const { url, mode, integrity, referrerPolicy } = corsOfKey(key);
+  return url === key
+    ? urlText(url)
+    : modifiedUrlText(url, {
+        ...(mode && { crossOrigin: mode }),
+        ...(integrity !== undefined && { integrity }),
+        ...(referrerPolicy && { referrerPolicy }),
+      });
+}
+
 /** A `filter` list as Chrome writes it: an amount as a number, a turn in
  *  degrees, a shadow's colour first. */
 export function filterText(
@@ -2388,7 +2401,7 @@ export function filterText(
         case 'drop-shadow':
           return `drop-shadow(${cssomColor(f.color, null, style.color, style.colorSource)} ${px(f.x, scale)} ${px(f.y, scale)} ${px(f.blur, scale)})`;
         case 'url':
-          return urlText(f.url);
+          return filterUrlText(f.url);
         default:
           return `${f.fn}(${num(f.amount)})`;
       }

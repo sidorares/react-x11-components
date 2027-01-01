@@ -83,6 +83,7 @@ import {
   readFamilies,
   resolutionOf,
 } from './parse.js';
+import { withLinkParams } from './link-params.js';
 import { corsOfKey, requestKeyed } from '../url.js';
 import { readString } from './grammars.js';
 import type { FamilyName } from './parse.js';
@@ -1883,6 +1884,7 @@ export interface ComputedStyle {
    *  tree (`Cascade._noteTree`). */
   viewTransitionNameTree: object | null;
   viewTransitionClassTree: object | null;
+  viewTransitionGroupTree: object | null;
   /** `view-transition-scope` (CSS View Transitions 2, 4): `all` keeps the
    *  names in the element out of a transition started outside it; an
    *  element a transition is started on has it for the transition's
@@ -2901,6 +2903,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     viewTransitionName: 'none',
     viewTransitionNameTree: null,
     viewTransitionClassTree: null,
+    viewTransitionGroupTree: null,
     viewTransitionClass: 'none',
     viewTransitionScope: 'none',
     viewTransitionGroup: '',
@@ -9455,7 +9458,7 @@ function imageUrlOf(text: string): string | null | undefined {
   if (!modified) return undefined;
   const { url, modifiers } = modified;
   if (url === null) return null;
-  return requestKeyed(url, {
+  return requestKeyed(withLinkParams(url, modifiers.params ?? []), {
     mode: modifiers.crossOrigin ?? null,
     integrity: modifiers.integrity,
     referrerPolicy: modifiers.referrerPolicy,

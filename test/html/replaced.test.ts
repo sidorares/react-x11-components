@@ -3394,11 +3394,11 @@ metric(
 );
 
 metric(
-  "an SVG image's spatial media fragment cuts it to the region it names, and is its natural size",
+  "an SVG image's spatial media fragment shows the region it names at the image's own size",
   async () => {
     // Media Fragments URI 1.0, 4.2.2 and SVG 2, 16.1.3:
     // `image.svg#xywh=x,y,w,h`, in whole pixels or with `percent:`, shows
-    // that region of the image, as large as it is; the last of several
+    // that region as the root's `viewBox`, the image as large as it was; the last of several
     // wins, and a fragment with an svgView() in it is neither. A sprite's
     // quadrant was drawn as the whole sprite
     const squares = svgBytes(
@@ -3415,25 +3415,35 @@ metric(
       clamped: 'squares.svg#xywh=10,10,30,30',
       mixed: 'squares.svg#svgView(viewBox(0,0,10,10))&xywh=10,10,10,10',
       fraction: 'squares.svg#xywh=10.5,10,10,10',
+      over: 'squares.svg#xywh=percent:50,50,60,40',
+      spaced: 'squares.svg#xywh=10,%2010,10,10',
+      view: 'squares.svg#svgView( viewBox(10,10,10,10))',
+      directive: 'squares.svg#xywh=10,10,10,10:~:text=a',
     };
     const { result, el } = await renderWithBytes(
       '<style>body{margin:0} img{display:block}</style>' +
         `<img id="p" src="${urls.pixels}"><img src="${urls.percent}">` +
         `<img src="${urls.last}"><img src="${urls.clamped}">` +
-        `<img id="m" src="${urls.mixed}"><img src="${urls.fraction}">`,
+        `<img id="m" src="${urls.mixed}"><img src="${urls.fraction}">` +
+        `<img src="${urls.over}"><img src="${urls.spaced}">` +
+        `<img src="${urls.view}"><img src="${urls.directive}">`,
       Object.fromEntries(Object.values(urls).map((v) => [v, squares])),
     );
     const ctx = result.ctx;
     const p = boxOf(el, 'p');
-    assert.deepStrictEqual([p.width, p.height], [10, 10], 'its natural size');
+    assert.deepStrictEqual([p.width, p.height], [20, 20], 'its natural size');
     await expectPixel(ctx, 5, 5, '#00aa00', { message: 'in pixels' });
-    await expectPixel(ctx, 5, 15, '#ffff00', { message: 'in percent' });
-    await expectPixel(ctx, 5, 25, '#0000ff', { message: 'the last wins' });
-    await expectPixel(ctx, 5, 35, '#ffff00', { message: 'cut to the image' });
+    await expectPixel(ctx, 5, 30, '#ffff00', { message: 'in percent' });
+    await expectPixel(ctx, 5, 50, '#0000ff', { message: 'the last wins' });
+    await expectPixel(ctx, 5, 70, '#ffff00', { message: 'cut to the image' });
     const m = boxOf(el, 'm');
     assert.deepStrictEqual([m.width, m.height], [20, 20], 'no region');
-    await expectPixel(ctx, 5, 45, '#ff0000', { message: 'with an svgView()' });
-    await expectPixel(ctx, 5, 65, '#ff0000', { message: 'nor a fraction' });
+    await expectPixel(ctx, 5, 85, '#ff0000', { message: 'with an svgView()' });
+    await expectPixel(ctx, 5, 105, '#ff0000', { message: 'nor a fraction' });
+    await expectPixel(ctx, 5, 125, '#ff0000', { message: 'nor past 100%' });
+    await expectPixel(ctx, 5, 145, '#ff0000', { message: 'nor with a space' });
+    await expectPixel(ctx, 5, 165, '#ff0000', { message: 'nor a view' });
+    await expectPixel(ctx, 5, 185, '#ffff00', { message: 'less a directive' });
   },
 );
 
