@@ -1,7 +1,7 @@
 // The stroke of text whose engine hands over no outlines: a band along the
 // edges of its coverage, for a canvas's `strokeText` and for
 // `-webkit-text-stroke` on the native backends.
-import { SDF_CUTOFF, distanceField } from '../internal/sdf.js';
+import { SDF_CUTOFF, SDF_EDGE, distanceField } from '../internal/sdf.js';
 
 /**
  * The band of a pen of width `pen` along a coverage's edges, from its distance
@@ -21,9 +21,51 @@ export function strokeOf(
   const field = distanceField(alpha, width, height, radius, 1, 0);
   const out = new Uint8Array(width * height);
   for (let i = 0; i < out.length; i += 1) {
-    const distance = radius * (1 - field[i] / 255 - SDF_CUTOFF);
-    const reach = half + 0.5 - Math.abs(distance);
+    const distance = Math.abs(radius * (1 - field[i] / 255 - SDF_CUTOFF));
+    let reach = half + 0.5 - distance;
+    if (reach < 1 && reach > -1 && sharp(alpha, field, width, i, distance)) {
+      reach += 0.5;
+    }
     out[i] = reach >= 1 ? 255 : reach <= 0 ? 0 : reach * 255;
   }
   return out;
+}
+
+/**
+ * Whether the edge nearest a texel falls between two, with none part covered.
+ * A field measures from such an edge as though it ran through the centre of
+ * the texel past it, half a texel out, and a stroke along one came out a texel
+ * thin: a box's sides, where its top and bottom were right.
+ */
+function sharp(
+  alpha: Uint8Array,
+  field: Uint8Array,
+  width: number,
+  at: number,
+  distance: number,
+): boolean {
+  const x = at % width;
+  const y = (at - x) / width;
+  const height = alpha.length / width;
+  if (x < 1 || y < 1 || x >= width - 1 || y >= height - 1) return false;
+  let nx = field[at + 1] - field[at - 1];
+  let ny = field[at + width] - field[at - width];
+  const length = Math.hypot(nx, ny);
+  if (!length) return false;
+  // the field rises to the edge from outside it, and on past it
+  const way = field[at] > SDF_EDGE * 255 ? -1 : 1;
+  nx *= way / length;
+  ny *= way / length;
+  let least = 255;
+  let most = 0;
+  for (let step = -1.5; step <= 1; step += 1) {
+    const ex = Math.round(x + nx * (distance + step));
+    const ey = Math.round(y + ny * (distance + step));
+    if (ex < 0 || ey < 0 || ex >= width || ey >= height) return false;
+    const a = alpha[ey * width + ex];
+    if (a > 0 && a < 255) return false;
+    least = Math.min(least, a);
+    most = Math.max(most, a);
+  }
+  return most - least === 255;
 }

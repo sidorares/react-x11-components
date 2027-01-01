@@ -10,6 +10,7 @@
 // a pixel and through any matrix (`canvasRaster` in `dom.ts`).
 
 import { canvasFontText } from './computed.js';
+import { stretchKeyword } from './css/values.js';
 import { scriptFontFace } from './css/parse.js';
 import type { FontFaceInit } from './css/parse.js';
 import { fontQuery } from './css/style.js';
@@ -128,6 +129,8 @@ export interface TextRaster extends FontLengths {
 export interface CanvasFont {
   text: string;
   size: number;
+  /** The width it names, by its keyword. */
+  stretch: string;
 }
 
 /** The slice of a text layout this reads. Structural, as ever. */
@@ -140,6 +143,9 @@ interface CoveredLayout {
     data: Uint8Array;
   } | null;
 }
+
+/** A string that ends on white space, whatever closes an override after it. */
+const ENDS_ON_SPACE = /\s[\u200e\u200f\u202a-\u202e\u2066-\u2069]*$/;
 
 /** As many fonts as a chart or a page of a document uses, and a bound on a
  *  page that makes a new one for each string. */
@@ -185,7 +191,11 @@ export class CanvasText {
     const root = parent && top ? this._host.styleOf(top) : null;
     const style = cascade.canvasFont(value, parent, this._host.families, root);
     if (!style) return null;
-    return { text: canvasFontText(style), size: style.fontSize };
+    return {
+      text: canvasFontText(style),
+      size: style.fontSize,
+      stretch: stretchKeyword(style.fontStretch) ?? 'normal',
+    };
   }
 
   /** What a font a context holds comes to now, which a face landing moves,
@@ -381,7 +391,7 @@ export class CanvasText {
     size: number,
     setting: TextSetting,
   ): number {
-    if (text.length === text.trimEnd().length) return layout.width;
+    if (!ENDS_ON_SPACE.test(text)) return layout.width;
     const whole = this._layout(fonts, style, `${text}.`, size, setting);
     const dot = this._layout(fonts, style, '.', size, setting);
     return Math.max(layout.width, whole.width - dot.width);
