@@ -345,7 +345,9 @@ import {
   svgImagePlace,
   blendsUnder,
   textInherited,
+  urlFrom,
 } from './svg.js';
+import { corsKeyed } from './url.js';
 import type {
   DrawingCut,
   ForeignBox,
@@ -1132,6 +1134,27 @@ function boundsOf(
     y1 -= out.top;
     x2 += out.right;
     y2 += out.bottom;
+  }
+  // and so are collapsed borders wider than what they are centred in
+  if (box.collapsed) {
+    const { rows, columns, lineX, lineY, horizontal, vertical } = box.collapsed;
+    const laid = lineX.length === columns + 1 && lineY.length === rows + 1;
+    const reach = (x: number, y: number, by: number): void => {
+      x1 = Math.min(x1, box.x + x - by);
+      y1 = Math.min(y1, box.y + y - by);
+      x2 = Math.max(x2, box.x + x + by);
+      y2 = Math.max(y2, box.y + y + by);
+    };
+    horizontal.forEach((b, i) => {
+      if (!b || !laid) return;
+      const c = i % columns;
+      reach(lineX[c], lineY[(i - c) / columns], b.width / 2);
+    });
+    vertical.forEach((b, i) => {
+      if (!b || !laid) return;
+      const c = i % (columns + 1);
+      reach(lineX[c], lineY[(i - c) / (columns + 1)], b.width / 2);
+    });
   }
   // and so is what an inline drawing that shows its overflow paints past
   // its box: a flow editor's edges, each in an `<svg>` of the default size
@@ -8291,7 +8314,7 @@ function pushOwnClips(
   const style = box.style;
   // nothing is shown while the document its `<clipPath>` is in is on its way
   const url = style.clipPath?.url;
-  const doc = url?.id ? url.doc : undefined;
+  const doc = url?.id && url.doc ? corsKeyed(url.doc, 'anonymous') : undefined;
   if (
     doc &&
     pathClips(box) &&
@@ -15569,14 +15592,16 @@ export function drawnClipOf(box: Box): ClipSource | null {
 function externalClipOf(box: Box, options: PaintOptions): ClipSource | null {
   const url = box.style.clipPath?.url;
   if (!url?.doc || !url.id) return null;
-  const loaded = options.backgroundImageFor?.(url.doc, box);
+  // by CORS, as what a drawing names of another document (`urlDocuments`)
+  const doc = corsKeyed(url.doc, 'anonymous');
+  const loaded = options.backgroundImageFor?.(doc, box);
   if (!(loaded?.image instanceof SvgDrawing)) {
-    if (!loaded && !options.imageFailed?.(url.doc)) {
-      options.askImage?.(url.doc, box, true);
+    if (!loaded && !options.imageFailed?.(doc)) {
+      options.askImage?.(doc, box, true);
     }
     return null;
   }
-  if (!options.imageReadable?.(url.doc)) return null;
+  if (!options.imageReadable?.(doc)) return null;
   const ids = loaded.image.ids();
   const clip = ids.get(url.id);
   return clip?.name.toLowerCase() === 'clippath' ? { clip, ids } : null;
@@ -24965,7 +24990,10 @@ function paintMaskStack(
 function drawingImagePainter(box: Box, options: PaintOptions): PicturePainter {
   return (picture, on, object) => {
     const ctx = on as unknown as PaintContext;
-    const url = imageUrlOf(picture.element);
+    // one in another document names its image from there
+    const { element, from } = picture;
+    const href = element.attribs.href ?? element.attribs['xlink:href'] ?? '';
+    const url = from ? urlFrom(from, href.trim()) : imageUrlOf(element);
     if (!url) return;
     const loaded = options.backgroundImageFor?.(url, box);
     if (!loaded) {

@@ -251,7 +251,7 @@ import { FloatContext } from './floats.js';
 import { REMEMBERED, forget, remember } from './remembered.js';
 import { floatShapeOf, shapeImagesOf } from './float-shape.js';
 import type { ShapeImageSource } from './float-shape.js';
-import { drawingViewport, foreignRect } from '../svg.js';
+import { drawingViewport, foreignRect, setForeignInk } from '../svg.js';
 import {
   ellipsizes,
   CUT_LINES,
@@ -2531,6 +2531,8 @@ function layoutDocumentPass(
     if (spill > 0) VIEWPORT_SHIFT.set(tree, spill);
     if (spillDown > 0) VIEWPORT_SHIFT_Y.set(tree, spillDown);
   }
+  // ahead of the ink, which what an object shows past its rectangle is in
+  if (tree.foreign) layoutForeign(tree.foreign, fonts, scale);
   // the ink of what nothing laid out or moved, where the layout kept
   // blocks, as the walk after the last layout found it
   const reach = computePaintBounds(
@@ -2615,7 +2617,6 @@ function layoutDocumentPass(
   if (pageReach) bottom = Math.max(bottom, pageReach.bottom);
   if (fixed) FIXED_BOXES.set(tree, fixed);
   else FIXED_BOXES.delete(tree);
-  if (tree.foreign) layoutForeign(tree.foreign, fonts, scale);
   // what this layout laid out holds under another height where it read
   // none of this one's
   ctx.under.read = readsViewportHeight || ctx.readViewportHeight === true;
@@ -2931,6 +2932,18 @@ function layoutForeign(
     // one of no size draws nothing, and is laid out all the same: what it
     // holds is measured, as mermaid sizes an object from its label
     layoutDocument(object.tree, fonts, width, height, scale);
+    const root = object.tree.root;
+    setForeignInk(
+      object.el,
+      object.clips || !(root.boundsWidth > 0)
+        ? null
+        : {
+            x1: root.boundsX / unit,
+            y1: root.boundsY / unit,
+            x2: (root.boundsX + root.boundsWidth) / unit,
+            y2: (root.boundsY + root.boundsHeight) / unit,
+          },
+    );
   }
 }
 
@@ -7014,7 +7027,9 @@ function measuredInlineSize(
     }
   }
   let size = frame.intrinsicMaxContent;
-  if (size > available) {
+  // a `height` of `min-content` is its narrowest here, along its lines
+  const narrowest = box.style.heightKeyword === 'min-content';
+  if (size > available || narrowest) {
     if (frame.intrinsicMinContent < 0) {
       frame.intrinsicMinContent = measureIntrinsicWidth(
         frame,
@@ -7022,7 +7037,9 @@ function measuredInlineSize(
         MIN_CONTENT_PROBE,
       );
     }
-    size = Math.max(frame.intrinsicMinContent, available);
+    size = narrowest
+      ? frame.intrinsicMinContent
+      : Math.max(frame.intrinsicMinContent, available);
   }
   // within its own `min-height` and `max-height`
   return clampHeight(box, size + box.verticalExtra) - box.verticalExtra;
@@ -8597,7 +8614,9 @@ function sizedToLeast(child: Box): boolean {
 
 function handPercentBase(box: Box, base: number): void {
   for (const child of box.children) {
-    child.percentHeightBase = base;
+    // a caption is around the table, whose height is none of its
+    // containing block's (csswg-drafts#4676)
+    child.percentHeightBase = child.kind === 'table-caption' ? NaN : base;
     if (child.kind === 'inline') handPercentBase(child, base);
   }
 }

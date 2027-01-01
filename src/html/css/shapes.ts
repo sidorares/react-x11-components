@@ -24,6 +24,7 @@ import {
   trimValue,
   splitCommas,
 } from './values.js';
+import { corsKeyed } from '../url.js';
 import type { UnitContext } from './values.js';
 
 /**
@@ -150,7 +151,10 @@ const URL_DOCUMENT =
  * or as the rules give it: the document's URL as it is written, and the id
  * its fragment names (CSS Masking 1, 5.1; SVG 2, 13.3: a paint server, a
  * marker, a clip path, a mask or a filter may be in another document). A
- * `data:` URL is read where it stands, and names no document to fetch.
+ * `data:` URL is read where it stands, and names no document to fetch. The URL
+ * is a store's key for a CORS request, which is how a browser asks for one:
+ * another origin's is the document's to draw only where its response says so
+ * to a request that asked.
  */
 export function urlDocuments(
   attribs: Readonly<Record<string, string>>,
@@ -159,7 +163,7 @@ export function urlDocuments(
   const read = (value: string | undefined): void => {
     if (!value || !value.includes('url(')) return;
     for (const m of value.matchAll(URL_DOCUMENT)) {
-      if (!/^data:/i.test(m[2])) each(m[2], m[3]);
+      if (!/^data:/i.test(m[2])) each(corsKeyed(m[2], 'anonymous'), m[3]);
     }
   };
   for (const prop of REFERRING) read(attribs[prop]);
