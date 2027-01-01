@@ -8540,6 +8540,12 @@ closes a way out a DOM binding opens by accident:
   ran and read the style before the scroll reached it. Anything new a
   callback reads that only a document's frame brings up to date is brought
   there, not waited for.
+- **`getBoxQuads` and `convert…FromNode` are one map a node** (`box-quads.ts`,
+  `HtmlViewNode.boxSpace`, CSSOM View's GeometryUtils): from a space of its own,
+  its first border box's corner, to its viewport, which any two nodes meet
+  through. So **anything new that is a node to them answers `_boxSpace()`**, in
+  its own realm, and a box drawn through something new joins the walk in
+  `boxSpace` as it joins `throughTransforms`.
 - **A page's geometry is in two places, and a read takes the one its
   attribute names.** `getBoundingClientRect` is `elementRect`, drawn
   through every transform and moved by every scroll, a box fixed to the
@@ -16634,6 +16640,16 @@ the row below one with it nor follows that row to a later column.
 area.**
 And a forced break at the top of any lane is the row's (`groupsOf`), so an
 item too tall to keep whole takes the items beside it to the next column.
+A wrapped column flex box's lines are lanes too, and **each weighs the break
+rules on its own items** (`laneSets`' `lines`, `laneFill`), where a row with
+such a rule goes as its units do. What a line ends with is the box's rule and
+not the next line's (`endsForced`, `endsShunned` in `gather`), since the next
+item stands beside it. Balanced columns count what overflows an item past a
+forced break (`overrun`), and the forced breaks in each line (`leastFor`).
+**A repeated header or footer is drawn with its layers** (`layersIn`), which
+the stacking context around it paints and its own flow does not, and
+`_inkOf` takes in its copies, or a change in one is repainted in the first
+column alone.
 **What overflows a flex item takes no
 part in where the columns break** (`clipped`, `below`): an item of a height
 of its own holds what follows it to that height, and content past it
@@ -16976,6 +16992,12 @@ padding box (`_placementOf`'s `scope`). A scope's style comes out with
 `_runOfElement`**, never `_vt` alone, or the document's transition answers
 for an element's; and anything that walks every live run goes through
 `_runs()`.
+What names an element is a rule of one of the run's trees (`namingTrees`: the
+scope's tree or the document, and the page's `shadowRoots`, which the run keeps
+from its old state to its new). So **anything new a capture reads of a style
+that a rule gives notes the rule's tree** (`viewTransitionGroupTree` and its
+kin) and asks it there, or an unlisted shadow tree's sheet reaches the
+document's transition.
 A scope is captured itself, by the name `root` where no rule names it, so
 it is a hole that holds its own tree: **anything new that passes over a
 captured box paints `SCOPE_TREES`' tree of it** (`paintScopeTree`), which

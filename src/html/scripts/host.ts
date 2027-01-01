@@ -1356,6 +1356,16 @@ interface PreflightEntry {
  * element that scrolls with the document and with every scroll container
  * around it.
  */
+/** `HtmlViewNode.boxSpace`'s answer: the map a row at a time, and each
+ *  fragment's rectangle, four numbers each, for each kind of box. */
+export interface ElementBoxSpace {
+  map: readonly number[];
+  margin: number[];
+  border: number[];
+  padding: number[];
+  content: number[];
+}
+
 export interface HandleInternals {
   /** `setControlValue` of a checkbox or a radio button for a page's script:
    *  what it changed is handed to `tell`, to be said with the rest of the
@@ -1660,7 +1670,10 @@ export interface HandleInternals {
    *  an element, as the focusing steps for it do whether or not it takes
    *  the focus (`HtmlViewNode.startAt`). */
   focusStartAt(element: Element | null): void;
-  transitionCaptureOld(scope?: Element | null): string;
+  transitionCaptureOld(
+    scope?: Element | null,
+    roots?: readonly object[],
+  ): string;
   /** The document's old state, captured for a cross-document view
    *  transition, handed out as the document goes: a number the view that
    *  draws the document shown in its place takes it by
@@ -1761,6 +1774,10 @@ export interface HandleInternals {
    *  (`HtmlViewNode.elementRects`): `getClientRects()`. Null where it has
    *  no box. */
   elementRects?(element: Element): Rect[] | null;
+  /** An element's boxes in a space of its own, and the map from it to
+   *  `elementRect`'s coordinates (`HtmlViewNode.boxSpace`): what
+   *  `getBoxQuads()` answers from. Null where it has no box. */
+  boxSpace?(element: Element): ElementBoxSpace | null;
   /** The box `edge` names of one of an element's pseudo-elements, in
    *  `elementRect`'s coordinates (`HtmlViewNode.pseudoElementRect`): a
    *  `CSSPseudoElement`'s `getBoxQuads()`. Null where it has none. */
@@ -3424,6 +3441,7 @@ const NODE_READS = new Set([
   'offset',
   'pickFiles',
   'pointerHover',
+  'boxSpace',
   'rect',
   'rects',
   'reset',
@@ -17139,12 +17157,14 @@ export class DomHost {
             : 0;
           return left === null ? -2 : left === Infinity ? -1 : left;
         }
-        const capture =
-          op === 'vtOld'
-            ? handle?.transitionCaptureOld
-            : handle?.transitionCaptureNew;
-        return capture
-          ? capture.call(handle, scope)
+        if (op === 'vtOld' && handle?.transitionCaptureOld) {
+          const roots = (JSON.parse(text(c) || '[]') as number[]).map((id) =>
+            this._node(id),
+          );
+          return handle.transitionCaptureOld(scope, roots);
+        }
+        return op === 'vtNew' && handle?.transitionCaptureNew
+          ? handle.transitionCaptureNew(scope)
           : this._op('transitionNames', null, null, null, null);
       },
     ],
@@ -17450,6 +17470,17 @@ export class DomHost {
         const rects = this._handle.elementRects?.(this._element(a));
         if (!rects || rects.length < 2) return '';
         return rects.map((r) => rectText(r)).join(',');
+      },
+    ],
+    // its map and its boxes, each a list of numbers, '' where it has none
+    [
+      'boxSpace',
+      function (op, a, b, c, d) {
+        this.flush();
+        const s = this._handle.boxSpace?.(this._element(a));
+        return s
+          ? [s.map, s.margin, s.border, s.padding, s.content].join('|')
+          : '';
       },
     ],
     // a pseudo-element's box, the edge it names, four numbers or '' where

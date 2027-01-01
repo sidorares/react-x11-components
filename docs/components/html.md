@@ -4063,6 +4063,10 @@ pseudo-elements are there.
   included, and what the host mounted over it shows nothing until the
   transition is over, since the transition is drawn over everything; it
   still takes the input that reaches it, as a browser's frames do.
+  A name, a class or a group a shadow tree's rule gives counts where the page
+  lists the tree, `startViewTransition({ shadowRoots: [root] })`, and an
+  element in one pairs with one outside it. A name an element's identity or
+  `id` made reads back as `match-element` in an effect's `pseudoElement`.
 - **The tree.** `::view-transition`, in the top layer over everything, holds
   a group for each name, in the order the names were found: the old
   state's, the root's first, then the new state's, each state's in the
@@ -8775,6 +8779,8 @@ Its first header group and its first footer group, where they say
 a break inside it reaches, the body taking the room that leaves, as Blink
 repeats them (CSS Tables 3, 9.4); not where a box between the table and the
 columns clips, since that box's height would not count the room.
+What is positioned in one goes with each copy, but not a box placed against
+something outside it.
 A box with a height and nothing in it, a float among them, is cut wherever a
 column ends and goes on at the head of the next.
 A block that is a formatting context of its own, a `flow-root` say, breaks as
@@ -8790,6 +8796,11 @@ A break `break-before` or `break-after` avoids (`avoid`, `avoid-column`), on a
 box or on what is about it, a flex item's included, goes to the last break
 before it in the column that is not avoided and has something with a height
 before it, and falls where it would where there is none.
+Each line of a column flex box that wraps is broken on its own, by the rules
+of its own items; a break forced or avoided after a line's last item is one
+after the flex box.
+An item that starts a column after a forced break keeps its margin above it, a
+negative one too.
 A box taller than its content, by a height of its own or one a column flex box
 gave it, that a break falls inside uses up the rest of that column, as Blink
 counts it: its height is not pushed on by what the break left at the column's
@@ -8801,6 +8812,7 @@ does — the content's height shared out between the columns, no less than the
 tallest thing that cannot break, then as much taller as lets the next line or
 box into a column, until they hold it all — so a page breaks where Chrome
 breaks it.
+What overflows a flex item past a forced break counts as content there.
 What is absolutely positioned in the columns, against a box in their flow, is
 shared out with the content, but for a box no break may fall inside:
 positioned boxes are laid out after the columns are set, so the container
@@ -9453,6 +9465,14 @@ row group's is placed in the row's own box; a gradient is placed so as much as
 an image is, and is drawn level with the page in a table a vertical writing
 mode turns.
 A `<col>` and a `<colgroup>` measure as that box, as CSS Tables 3 assigns it: `offsetWidth`, `getBoundingClientRect()` and `getClientRects()` read its columns across the rows, where they read nothing.
+
+`getBoxQuads()`, `convertQuadFromNode()`, `convertRectFromNode()` and
+`convertPointFromNode()` are on an element, a text and a document (CSSOM View's
+GeometryUtils), through every transform and a frame of the page's origin.
+A text's quads are its lines' rectangles, and a shape's in an `<svg>` its
+`getBBox()` through its matrix, whichever box is asked for.
+Two nodes that share no document the page may reach are a `SecurityError`, as
+Chromium has it.
 A table's client box is its wrapper's, as Firefox reads it: `clientWidth` and `clientHeight` are its `offsetWidth` and `offsetHeight`, its captions and its grid's border in them, `clientTop` and `clientLeft` are 0, and its scroll size is no less.
 `border-spacing` takes a length for the rows as well as the columns, and a
 table's `width` includes its borders, as HTML's rendering rules give every

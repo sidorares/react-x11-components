@@ -42,6 +42,7 @@ import type { installEme } from './eme.js';
 import type { installMediaCapabilities } from './media-capabilities.js';
 import type { installBackgroundApis } from './background.js';
 import type { installObservable } from './observable.js';
+import type { installBoxQuads } from './box-quads.js';
 import type { installNavigatorApis } from './navigator-apis.js';
 import type { installMachineApis } from './machine-apis.js';
 import type { installShapedText } from './shaped-text.js';
@@ -165,6 +166,7 @@ export function installDom(
   backgroundApi: typeof installBackgroundApis,
   privateTokensApi: typeof installPrivateTokens,
   observableApi: typeof installObservable,
+  boxQuadsApi: typeof installBoxQuads,
   webnnApi: typeof installWebNN,
   webnnOps: typeof webnnOperations,
   namedAccess: boolean,
@@ -675,6 +677,7 @@ export function installDom(
     'canvasColor',
     'supports',
     'rect',
+    'boxSpace',
     'rects',
     'svg',
     'svgLength',
@@ -4806,6 +4809,17 @@ export function installDom(
   };
   /** The geometry interfaces, which are made after these. */
   const geom = (): Any => GEOMETRY.classes;
+  /** `box-quads.ts`, made as a page first calls one of its methods. */
+  let boxQuadsMade: ReturnType<typeof installBoxQuads> | null = null;
+  const boxQuads = (): Any =>
+    (boxQuadsMade ??= boxQuadsApi({
+      // a node of a linked realm answers by its own
+      space: (node: Any) => node._boxSpace(),
+      frameOf: (doc: Any) => doc._frameAround(),
+      classes: geom,
+      isNode: (value: Any) => typeof value?._boxSpace === 'function',
+      error: (message, name) => new DOMException(message, name),
+    }));
   const newMatrix = (init?: Any): Any =>
     init === undefined
       ? new (geom().DOMMatrix)()
@@ -7611,7 +7625,7 @@ export function installDom(
       super();
       if (target instanceof KeyframeEffect) {
         this._target = target.target;
-        this._pseudo = target.pseudoElement;
+        this._pseudo = target._pseudo;
         this._frames = target._frames.map((f: Any) => ({ ...f }));
         this._timing = timingOf({}, target._timing);
         this._composite = target._composite;
@@ -7664,7 +7678,11 @@ export function installDom(
       this._animation?._changed();
     }
     get pseudoElement(): string | null {
-      return this._pseudo;
+      // a name an element's identity or `id` made is no name of the page's
+      // (CSS View Transitions 2, 3.1)
+      return this._pseudo?.startsWith('::view-transition-')
+        ? this._pseudo.replace(/\(-ua-(?:element|id)-.*\)$/, '(match-element)')
+        : this._pseudo;
     }
     set pseudoElement(pseudo: Any) {
       this._pseudo = pseudo === null ? null : pseudoSelector(pseudo);
@@ -9810,7 +9828,7 @@ export function installDom(
       const target = a._effect.target;
       let byPseudo = groups.get(target);
       if (!byPseudo) groups.set(target, (byPseudo = new Map()));
-      const pseudo = a._effect.pseudoElement ?? null;
+      const pseudo = a._effect._pseudo ?? null;
       let list = byPseudo.get(pseudo);
       if (!list) byPseudo.set(pseudo, (list = []));
       list.push(a);
@@ -10886,7 +10904,7 @@ export function installDom(
   /** Whether an effect is of the element, and the pseudo-element, whose
    *  style runs a CSS animation or transition. */
   const ownTarget = (a: Any, effect: Any): boolean =>
-    effect.target === a._on && effect.pseudoElement === a._onPseudo;
+    effect.target === a._on && effect._pseudo === a._onPseudo;
   /** What the cascade is told a CSS animation or transition draws: nothing
    *  for what its style says, `null` for nothing at all, and otherwise the
    *  effect a page gave it (`_hostEffect`). */
@@ -11727,7 +11745,7 @@ export function installDom(
         };
         a = new CSSAnimation(effect, cssTimelineOf(info.timeline, el));
         a._on = el;
-        a._onPseudo = effect.pseudoElement;
+        a._onPseudo = effect._pseudo;
         a._made = effect;
         a._name = info.name;
         a._key = info.key;
@@ -12019,7 +12037,7 @@ export function installDom(
         t._key = info.key;
         t._made = effect;
         t._on = effect.target;
-        t._onPseudo = effect.pseudoElement;
+        t._onPseudo = effect._pseudo;
         cssTransitionObjects.set(info.key, t);
       }
       // one waiting is started at a frame (`followTransition`), and one a
@@ -13674,6 +13692,20 @@ export function installDom(
     }
     splitText(offset: Any): Any {
       return wrap(Number(call('splitText', this._id, Number(offset) >>> 0)));
+    }
+    /** Its lines as a range measures them, with no edges, from the first's
+     *  corner (`box-quads.ts`): bounds, where a transform turns them. */
+    _boxSpace(): Any {
+      const range = new Range();
+      range.selectNodeContents(this);
+      const lines = Array.from(range.getClientRects()) as Any[];
+      if (!lines.length || !this.data) return null;
+      const { x, y } = lines[0];
+      const box = lines.flatMap((r) => [r.x - x, r.y - y, r.width, r.height]);
+      return {
+        map: [1, 0, x, 0, 1, y, 0, 0, 1],
+        boxes: { margin: box, border: box, padding: box, content: box },
+      };
     }
   }
   Object.defineProperty(Text.prototype, 'nodeType', nodeTypeOf(3));
@@ -16054,6 +16086,34 @@ export function installDom(
       if (!r) return new DOMRect();
       const v = scrollAround(this);
       return GEOMETRY.laid(r[0] - v.scrollX, r[1] - v.scrollY, r[2], r[3]);
+    }
+    /** Its boxes in a space of its own, and the map to its viewport
+     *  (`box-quads.ts`). */
+    _boxSpace(): Any {
+      const flat = String(call('boxSpace', this._id) ?? '');
+      if (flat) {
+        const [map, margin, border, padding, content] = flat
+          .split('|')
+          .map((part) => part.split(',').map(Number));
+        const v = scrollAround(this);
+        for (let i = 0; i < 3; i += 1) {
+          map[i] -= v.scrollX * map[6 + i];
+          map[3 + i] -= v.scrollY * map[6 + i];
+        }
+        return { map, boxes: { margin, border, padding, content } };
+      }
+      // what an `<svg>` holds has one box, its own, through its matrix
+      const at = this as Any;
+      const m = at.ownerSVGElement && at.getScreenCTM?.();
+      if (!m || !at.getClientRects().length) return null;
+      const b = at.getBBox();
+      const x = m.a * b.x + m.c * b.y + m.e;
+      const y = m.b * b.x + m.d * b.y + m.f;
+      const box = [0, 0, b.width, b.height];
+      return {
+        map: [m.a, m.c, x, m.b, m.d, y, 0, 0, 1],
+        boxes: { margin: box, border: box, padding: box, content: box },
+      };
     }
     getClientRects(): Any {
       // a rectangle a fragment: each piece columns broke a box into, each
@@ -40477,6 +40537,24 @@ export function installDom(
     }
     // the root, or in quirks mode the body where it scrolls nothing of
     // its own, and else nothing (CSSOM View 7)
+    /** The element that shows this document in the one around it. */
+    _frameAround(): Any {
+      return this === document
+        ? frameElementNow()
+        : wrap(Number(call('frameElement', this._id)));
+    }
+    /** Its viewport, whichever box is asked for (`box-quads.ts`). */
+    _boxSpace(): Any {
+      const root = this.documentElement;
+      if (!root || (this !== document && !this.defaultView)) return null;
+      const v = this === document ? viewport() : (frameViewport(this) as Any);
+      const [barX, barY] = barRoom(this);
+      const box = [0, 0, v.width - barX, v.height - barY];
+      return {
+        map: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        boxes: { margin: box, border: box, padding: box, content: box },
+      };
+    }
     get scrollingElement(): Any {
       if (!call('quirks', this._id)) return this.documentElement;
       const body = this.body;
@@ -43418,7 +43496,14 @@ export function installDom(
   /** A transition's step, asked of the view that draws its document, for
    *  the element it was started on where it was. */
   const transitionOp = (vt: Any, op: string): Any =>
-    call(op, vt._doc._id, vt._scope ? vt._scope._id : null);
+    call(
+      op,
+      vt._doc._id,
+      vt._scope ? vt._scope._id : null,
+      op === 'vtOld' && vt._roots.length
+        ? JSON.stringify(vt._roots.map((root: Any) => root._id))
+        : null,
+    );
 
   /** How long an update callback may take before the transition is
    *  skipped (7.4, "implementation-defined"): Chrome's four seconds. */
@@ -43433,6 +43518,9 @@ export function installDom(
     /** The element it was started on (CSS View Transitions 2, 2.2), or
      *  null for the document's. */
     _scope: Any = null;
+    /** The shadow roots whose rules name what it captures, as it was started
+     *  with (`shadowRoots`). */
+    _roots: Any[] = [];
     _callback: Any;
     /** Whether `callUpdate` has already run (7.5), or a cross-document
      *  transition that has no update callback to call. */
@@ -44344,6 +44432,29 @@ export function installDom(
     const shown = frame ? frameDocumentOf(frame) : null;
     return !!shown && shown !== doc;
   };
+  /** `StartViewTransitionOptions.shadowRoots`, a `sequence<ShadowRoot>`
+   *  (WPT's css-view-transitions/scoped/shadow-roots-*), read once. */
+  const transitionRoots = (given: Any): Any[] => {
+    if (given === undefined) return [];
+    const wrong = (): never => {
+      throw new TypeError(
+        "Failed to read the 'shadowRoots' property from 'StartViewTransitionOptions': The provided value is not a sequence of ShadowRoot.",
+      );
+    };
+    if (
+      given === null ||
+      (typeof given !== 'object' && typeof given !== 'function') ||
+      typeof given[Symbol.iterator] !== 'function'
+    ) {
+      return wrong();
+    }
+    const roots = new Set<Any>();
+    for (const root of given) {
+      if (!(root instanceof ShadowRoot)) return wrong();
+      roots.add(root);
+    }
+    return [...roots];
+  };
   /** `document.startViewTransition()` (7.2), of the document asked. */
   const startViewTransition = (
     options: Any,
@@ -44356,9 +44467,14 @@ export function installDom(
         : options && typeof options === 'object'
           ? (options.update ?? null)
           : null;
+    const roots =
+      options && typeof options === 'object'
+        ? transitionRoots(options.shadowRoots)
+        : [];
     const vt = new ViewTransition(callback, TRANSITION_KEY);
     vt._doc = doc;
     vt._scope = scope;
+    vt._roots = roots;
     if (options && typeof options === 'object' && options.types) {
       for (const t of options.types) vt._types.add(t);
     }
@@ -46006,6 +46122,31 @@ export function installDom(
       fits: fits === 1,
     };
   };
+  // CSSOM View's GeometryUtils, on each interface that has the mixin
+  for (const Interface of [Element, Text, Document] as Any[]) {
+    const utils = {
+      getBoxQuads(options: Any = undefined): Any {
+        return boxQuads().quads(this, options);
+      },
+      convertQuadFromNode(quad: Any, from: Any, options: Any = undefined): Any {
+        return boxQuads().convert(this, 'Quad', quad, from, options);
+      },
+      convertRectFromNode(rect: Any, from: Any, options: Any = undefined): Any {
+        return boxQuads().convert(this, 'Rect', rect, from, options);
+      },
+      convertPointFromNode(
+        point: Any,
+        from: Any,
+        options: Any = undefined,
+      ): Any {
+        return boxQuads().convert(this, 'Point', point, from, options);
+      },
+    };
+    Object.defineProperties(
+      Interface.prototype,
+      Object.getOwnPropertyDescriptors(utils),
+    );
+  }
   /** The viewport of a frame's document of this realm's, which has no realm
    *  of its own: its frame's content box, scrolled as its view has it. */
   const frameViewport = (

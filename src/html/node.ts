@@ -37,6 +37,7 @@
 // element: the `TextRun` vocabulary, the per-run decoration painter, and the
 // bidi-correct selection bands. See `src/richtext/runs.ts`.
 import { XK_DOWN, XK_LEFT, XK_RIGHT, XK_UP } from 'react-x11/keysyms';
+import { multiply3 } from './css/transform3d.js';
 import {
   cornerCursor,
   cornerOf,
@@ -702,7 +703,9 @@ import {
   animationsEnd,
   captureClasses,
   captureClipRect,
+  captureGroup,
   captureName,
+  namingTrees,
   containingGroups,
   groupTransform,
   nestedMatrix,
@@ -15792,6 +15795,102 @@ export class HtmlViewNode extends Node {
   }
 
   /**
+   * An element's boxes in a space of its own — CSS pixels from the corner of
+   * its first fragment's border box, as the page has its sides — and the map
+   * from it to the coordinates `elementRect` answers in, through every
+   * transform it is drawn through, a perspective's too (CSSOM View's
+   * GeometryUtils). Each kind of box is a rectangle a fragment, an edge a
+   * break cut left out. Null where it has no box.
+   */
+  boxSpace(element: Element): {
+    map: readonly number[];
+    margin: number[];
+    border: number[];
+    padding: number[];
+    content: number[];
+  } | null {
+    this._settleRead();
+    const found = this._tree && this._measuredBoxOf(this._tree, element);
+    const each = found && this._fragmentsOf(found.tree, found.box)?.each;
+    if (!found || !each?.length) return null;
+    const { box } = found;
+    const s = this._scale;
+    const first = each[0];
+    // what is in a vertical flow's frame is laid out turned, and its corners
+    // are the page's: its space is turned back
+    const turns = framed.any ? quarterTurnsOf(box) : 0;
+    const w = first.width / s;
+    const h = first.height / s;
+    const turn = (v: readonly number[]): number[] => {
+      const [x, y, width, height] = v;
+      if (turns === 1) return [h - y - height, x, height, width];
+      if (turns === 2) return [w - x - width, h - y - height, width, height];
+      if (turns === 3) return [y, w - x - width, height, width];
+      return [x, y, width, height];
+    };
+    const back = [
+      [1, 0, 0, 0, 1, 0, 0, 0, 1],
+      [0, 1, 0, -1, 0, h, 0, 0, 1],
+      [-1, 0, w, 0, -1, h, 0, 0, 1],
+      [0, -1, w, 1, 0, 0, 0, 0, 1],
+    ][turns];
+    let map = multiply3([s, 0, first.x, 0, s, first.y, 0, 0, 1], back);
+    for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
+      const m = placedMatrix(at);
+      if (!m) continue;
+      map = multiply3(
+        m.length === 9 ? m : [m[0], m[2], m[4], m[1], m[3], m[5], 0, 0, 1],
+        map,
+      );
+    }
+    const shift = drawnAtViewport(box) ? this._pageShift() : null;
+    map = multiply3(
+      [1 / s, 0, (shift?.x ?? 0) / s, 0, 1 / s, (shift?.y ?? 0) / s, 0, 0, 1],
+      map,
+    );
+    const inline = box.kind === 'inline';
+    const rtl = inline && box.style.direction === 'rtl';
+    const gutter = (gutters.any && GUTTERS.get(box)) || NO_GUTTER;
+    const margin = usedMargins(box);
+    if (inline) {
+      // which move no line, so no layout keeps them
+      const base = this._laidOutWidth;
+      margin[0] = resolveLen(box.style.marginTop, box.parent?.width ?? base);
+      margin[2] = resolveLen(box.style.marginBottom, box.parent?.width ?? base);
+    }
+    const border = [
+      box.borderTop - gutter.top,
+      box.borderRight - gutter.right,
+      box.borderBottom - gutter.bottom,
+      box.borderLeft - gutter.left,
+    ];
+    const padding = [box.padTop, box.padRight, box.padBottom, box.padLeft];
+    const grown = (by: readonly number[]): number[] =>
+      each.flatMap((r, i) => {
+        // a line cuts an inline box's sides, and a column a block's ends
+        const starts = i === 0;
+        const ends = i === each.length - 1;
+        const left = !inline || (rtl ? ends : starts) ? by[3] : 0;
+        const right = !inline || (rtl ? starts : ends) ? by[1] : 0;
+        const top = inline || starts ? by[0] : 0;
+        const bottom = inline || ends ? by[2] : 0;
+        return turn([
+          (r.x - first.x - left) / s,
+          (r.y - first.y - top) / s,
+          Math.max(0, r.width + left + right) / s,
+          Math.max(0, r.height + top + bottom) / s,
+        ]);
+      });
+    return {
+      map,
+      margin: grown(margin),
+      border: grown([0, 0, 0, 0]),
+      padding: grown(border.map((v) => -v)),
+      content: grown(border.map((v, i) => -v - padding[i])),
+    };
+  }
+
+  /**
    * Where an element a `<foreignObject>` holds was laid out, in the object's
    * user units from its corner, with the object: null for one in no object.
    * It is in no box of the document's, and what the drawing's matrices do
@@ -22329,7 +22428,7 @@ export class HtmlViewNode extends Node {
       this._shadowsLifted.size !== 0 &&
       this._tree !== null &&
       this._shadowlessBoxes(this._tree)?.has(box) === true;
-    const ink = shadowless
+    const own = shadowless
       ? throughTransforms(
           { x: box.x, y: box.y, width: box.width, height: box.height },
           box,
@@ -22337,6 +22436,7 @@ export class HtmlViewNode extends Node {
       : drawn
         ? drawnInkOf(box)
         : inkOf(box);
+    const ink = own && columned.any ? withRepeats(box, own) : own;
     const shift = ink && this._fixedShift();
     if (!ink || !shift || !drawnAtViewport(box)) return ink;
     return { ...ink, x: ink.x + shift.x, y: ink.y + shift.y };
@@ -32622,16 +32722,20 @@ export class HtmlViewNode extends Node {
     return this._resources.stylesheet(url)?.text ?? null;
   }
 
-  transitionCaptureOld(scope: Element | null = null): string {
+  transitionCaptureOld(
+    scope: Element | null = null,
+    /** The shadow roots the page named (`ViewTransitionRun.roots`). */
+    roots: readonly object[] = [],
+  ): string {
     this.transitionEnd(scope);
     this._prepare(this._width);
     const tree = this._tree;
     if (!tree) return '';
     const scopeBox = scope ? this._firstBoxesOf(tree).get(scope) : null;
     if (scope && !canScope(scope, scopeBox)) return NOT_RENDERED;
-    const named = this._namedElements(tree, scope);
+    const named = this._namedElements(tree, scope, roots);
     if (typeof named === 'string') return named;
-    const run = new ViewTransitionRun(scope);
+    const run = new ViewTransitionRun(scope, roots);
     const parents = containingGroups(named, flatParentOf);
     const boxes = new Set(named.map((n) => n.box));
     const drawn = this._capturedBoxes(tree);
@@ -32780,7 +32884,7 @@ export class HtmlViewNode extends Node {
       this.transitionEnd(scope);
       return NOT_RENDERED;
     }
-    const named = this._namedElements(tree, scope);
+    const named = this._namedElements(tree, scope, run.roots);
     if (typeof named === 'string') {
       this.transitionEnd(scope);
       return named;
@@ -33020,6 +33124,7 @@ export class HtmlViewNode extends Node {
   private _namedElements(
     tree: BoxTree,
     scope: Element | null = null,
+    roots: readonly object[] = [],
   ):
     | {
         name: string;
@@ -33040,9 +33145,7 @@ export class HtmlViewNode extends Node {
       group: string;
     }[] = [];
     const seen = new Set<string>();
-    // the tree whose sheets name what it captures: the scope's, where it
-    // was started on an element, and the document's otherwise
-    const names = scope ? shadowRootAround(scope) : null;
+    const names = namingTrees(scope, roots);
     for (const [el, { style }] of tree.styles) {
       // in the transition's scope, and in no scope inside it: an element
       // with `view-transition-scope: all` keeps its names, its own among
@@ -33066,7 +33169,7 @@ export class HtmlViewNode extends Node {
             // a scope that clips holds the groups of what is in it, as
             // Chromium has it, so that they are cut as what they show is
             group:
-              style.viewTransitionGroup ||
+              captureGroup(style, names) ||
               (el === scope && cutsGroups(style) ? 'contain' : 'normal'),
           });
         }
@@ -33087,7 +33190,7 @@ export class HtmlViewNode extends Node {
         pseudo: 'backdrop',
         box: backdrop,
         classes: captureClasses(backdrop.style, names),
-        group: backdrop.style.viewTransitionGroup || 'normal',
+        group: captureGroup(backdrop.style, names) || 'normal',
       });
     }
     return capturesInPaintOrder(out);
@@ -37535,13 +37638,24 @@ function breakBoxAt(box: Box, unit: number): Box | null {
  */
 function throughTransforms(rect: Rect, from: Box | null, single = false): Rect {
   let mapped = false;
+  // matrices of the plane as the one they come to, or the rectangle around a
+  // turned box would itself be turned, and come out larger than either
+  let plane: Matrix | null = null;
+  const through = (m: Placed): void => {
+    rect = mapRect(m, rect.x, rect.y, rect.width, rect.height);
+    mapped = true;
+  };
   // up to a box in the top layer, which nothing around it moves
   for (let at = from; at; at = at.topLayer ? null : at.parent) {
     const matrix = placedMatrix(at);
     if (!matrix) continue;
-    rect = mapRect(matrix, rect.x, rect.y, rect.width, rect.height);
-    mapped = true;
+    if (matrix.length === 9) {
+      if (plane) through(plane);
+      plane = null;
+      through(matrix);
+    } else plane = plane ? multiply(matrix, plane) : matrix;
   }
+  if (plane) through(plane);
   if (!mapped || !single) return rect;
   // what a page reads is in single precision, as Chromium maps a quad and
   // bounds it: a turn and its inverse come back to the box's own width,
@@ -40895,6 +41009,27 @@ function shapedByCorners(style: ComputedStyle): boolean {
     typeof shape === 'object' &&
     shape.shape === null
   );
+}
+
+/** A box's ink with the copies of it a table's header or footer is drawn
+ *  again in, in the columns after (`REPEATED`; WPT's css-break/table/
+ *  repeated-section/svg-dynamic-opacity.tentative). */
+function withRepeats(box: Box, ink: Rect): Rect {
+  let out = ink;
+  for (let at: Box | null = box; at?.parent; at = at.parent) {
+    for (const { group, dx, dy } of REPEATED.get(at.parent) ?? []) {
+      if (group !== at) continue;
+      const x = Math.min(out.x, ink.x + dx);
+      const y = Math.min(out.y, ink.y + dy);
+      out = {
+        x,
+        y,
+        width: Math.max(out.x + out.width, ink.x + dx + ink.width) - x,
+        height: Math.max(out.y + out.height, ink.y + dy + ink.height) - y,
+      };
+    }
+  }
+  return out;
 }
 
 /** Whether a style draws a `paint()` image, whose painter may read any of
