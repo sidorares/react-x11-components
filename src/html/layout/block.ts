@@ -84,6 +84,7 @@ import {
   anchorsImplicitly,
   scrolls,
   scrollsAlong,
+  ROUND_CORNERS,
 } from '../css/style.js';
 import { viewBoxIn } from '../css/object-view-box.js';
 import type { ObjectViewBox } from '../css/object-view-box.js';
@@ -286,6 +287,9 @@ import {
   TAB_ORIGINS,
   dominantLift,
   hasCentralLines,
+  baseWidth,
+  runFor,
+  spaceAdvance,
 } from './inline.js';
 import type {
   DocumentRun,
@@ -302,7 +306,7 @@ import {
   readsAbove,
   spaceAnnotated,
 } from './annotations.js';
-import { marginTrimOf } from '../css/passive-properties.js';
+import { marginTrimOf, passiveValue } from '../css/passive-properties.js';
 import {
   offsetMatrix,
   offsetMatrixOf,
@@ -4404,6 +4408,7 @@ function layoutInlineContent(
   }
   box.floatRow = result.floatRow ?? 0;
   if (annotated.any && ctx.fonts) {
+    centreOverSpaces(result.lines, ctx.fonts);
     result.height = spaceAnnotated(
       box,
       result.lines,
@@ -5109,6 +5114,54 @@ function inFlowIn(box: Box): boolean {
       child.kind !== 'text' &&
       (child.kind !== 'inline' || inFlowIn(child)),
   );
+}
+
+/**
+ * Centre a ruby's annotations over the spaces beside its base that are the
+ * base's own as well as over its letters (CSS Ruby 1, 2.2), where the line
+ * draws them: a space at a line's end or at its start is no part of it
+ * (WPT's collapse-trailing-whitespace and ruby-box-generation-001). An
+ * annotation wider than its base stands as it is.
+ */
+function centreOverSpaces(lines: readonly LineBox[], fonts: FontsLike): void {
+  for (const line of lines) {
+    line.atomics.forEach(({ box }, i) => {
+      const ruby = RUBY_COLUMNS.get(box);
+      if (!ruby || (!ruby.lead && !ruby.trail)) return;
+      const first = ruby.annotations[0];
+      if (!first) return;
+      const wide = (space: Box | undefined, drawn: boolean): number =>
+        space && drawn
+          ? spaceAdvance(fonts, runFor(' ', space.style, space.el))
+          : 0;
+      const { lead, trail } = ruby;
+      const before = wide(
+        lead,
+        i > 0 || line.texts.some((t) => t.textStart < (lead?.textStart ?? 0)),
+      );
+      const after = wide(
+        trail,
+        i < line.atomics.length - 1 ||
+          line.texts.some((t) => t.textEnd > (trail?.textEnd ?? 0)),
+      );
+      const align = passiveValue(box.style.passiveInherited, 'ruby-align');
+      let by =
+        align === 'start'
+          ? -before
+          : align === 'space-between'
+            ? 0
+            : (after - before) / 2;
+      if (box.style.direction === 'rtl') by = -by;
+      const base = baseWidth(ruby.base);
+      if (ruby.annotations.some((a) => baseWidth(a) > base)) by = 0;
+      const moved =
+        ruby.moved?.serial === first.layoutSerial ? ruby.moved.by : 0;
+      if (by !== moved) {
+        for (const a of ruby.annotations) translate(a, by - moved, 0);
+      }
+      ruby.moved = { by, serial: first.layoutSerial };
+    });
+  }
 }
 
 /**
@@ -6825,7 +6878,8 @@ function frameInlineSize(box: Box, frame: Box, ctx: LayoutContext): number {
   if (box.outOfFlow && Number.isFinite(base)) {
     insets =
       (resolveOrNull(box.style.top, base) ?? 0) +
-      (resolveOrNull(box.style.bottom, base) ?? 0);
+      (resolveOrNull(box.style.bottom, base) ?? 0) +
+      (STATIC_GIVES.get(box) ?? 0);
   }
   // a percentage of a containing block with no height of its own is of
   // the room the flow falls back to, as all three engines take it (7.3.1:
@@ -14854,6 +14908,27 @@ function positionedIn(
         : rtl
           ? cbX + cbWidth - (at.from.x + at.right)
           : at.from.x + at.x - cbX));
+  // one centred about its static position has twice the room there is to
+  // the nearer side, and one at its end all there is before it (CSS
+  // Position 3, 4.1)
+  const along =
+    room && left === null && right === null && !alignX
+      ? staticRoom(room.x - cbX, room.width, room.across, cbWidth, rtl)
+      : null;
+  // and down, which the lines of an orthogonal flow run along
+  if (framed.any && FRAMES.has(box)) {
+    STATIC_GIVES.delete(box);
+    if (room && top === null && bottom === null && !alignY) {
+      const gives = staticRoom(
+        room.y - cbY,
+        room.height,
+        room.down,
+        cbHeight,
+        false,
+      );
+      if (gives) STATIC_GIVES.set(box, gives);
+    }
+  }
 
   // An explicit `stretch` fills what an axis's insets leave, a box with a
   // ratio or a replaced one as any other, which `normal` does not stretch
@@ -14912,7 +14987,13 @@ function positionedIn(
   } else if (style.widthKeyword || ratioWidth(box) !== null) {
     // an intrinsic size, which both offsets do not stretch, or a height of
     // its own through its ratio
-    width = shrinkToFitWidth(box, ctx, cbWidth, offset);
+    // — in what both offsets leave, where there are two
+    width = shrinkToFitWidth(
+      box,
+      ctx,
+      cbWidth,
+      left !== null && right !== null ? cbWidth - insetRoom : (along ?? offset),
+    );
   } else if (
     stretchedDown &&
     !stretchedAcross &&
@@ -14961,7 +15042,7 @@ function positionedIn(
       ctx,
     );
   } else {
-    width = shrinkToFitWidth(box, ctx, cbWidth, offset);
+    width = shrinkToFitWidth(box, ctx, cbWidth, along ?? offset);
   }
 
   // `stretch` down: what its offsets leave, from its static position where
@@ -16628,6 +16709,36 @@ export function positionOutOfFlow(
   });
 }
 
+/**
+ * How much of its containing block a box aligned in its static position
+ * rectangle gives up across, null where it is at the rectangle's start: one
+ * in the middle has twice as far as the nearer side is, and one at the end
+ * the room before it (CSS Position 3, 4.1). `from` is the rectangle's left
+ * from the containing block's.
+ */
+function staticRoom(
+  from: number,
+  width: number,
+  across: number,
+  available: number,
+  rtl: boolean,
+): number | null {
+  if (!across || !Number.isFinite(available)) return null;
+  const at = from + width * (rtl ? 1 - across : across);
+  const room =
+    across === 0.5
+      ? 2 * Math.min(at, available - at)
+      : rtl
+        ? available - at
+        : at;
+  return available - Math.max(0, Math.min(room, available));
+}
+
+/** What an orthogonal flow's root with a static position down the page
+ *  gives up of its containing block's height (`staticRoom`), which its
+ *  frame's lines have no room in (`frameInlineSize`). */
+const STATIC_GIVES = new WeakMap<Box, number>();
+
 /** Where a static position's one item is in its free room (`room` in
  *  `Box.staticPosition`): each axis a fraction, and where it is set instead
  *  where it overflows the room, by a `safe` alignment. */
@@ -18002,6 +18113,9 @@ function placeOnPath(
       ref: refRect,
       radii: cbStyle?.borderRadius ?? [0, 0, 0, 0],
       radiiY: cbStyle?.borderRadiusY ?? null,
+      ...(cbStyle && cbStyle.cornerShape !== ROUND_CORNERS
+        ? { shape: cbStyle.cornerShape }
+        : null),
       scale: motionScale,
       url: (id) => {
         const el = box.el && elementById(box.el, id);
@@ -18562,6 +18676,12 @@ function relativeHeightBase(box: Box): number {
   const group = box.kind === 'table-row' ? box.parent : null;
   if (group?.kind === 'table-row-group') {
     return resolveOrNull(group.style.height, group.percentHeightBase) ?? NaN;
+  }
+  // and a cell's is the row's own, whatever its cells made of it (WPT's
+  // position-relative-013)
+  const row = box.kind === 'table-cell' ? box.parent : null;
+  if (row?.kind === 'table-row') {
+    return resolveOrNull(row.style.height, row.percentHeightBase) ?? NaN;
   }
   return box.percentHeightBase;
 }

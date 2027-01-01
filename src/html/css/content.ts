@@ -18,8 +18,11 @@ import {
  *  an `image-set()` chose at a density other than 1x carries it, and is
  *  that much smaller than its pixels. */
 export type ContentItem =
-  | { kind: 'string'; text: string }
-  | { kind: 'url'; url: string; density?: number }
+  /** A string, or what an `image-set()` chose where it is no url's image,
+   *  which draws nothing: `written` is that `image-set()`'s text. */
+  | { kind: 'string'; text: string; written?: string }
+  /** An image: `written` is the `image-set()` that chose it. */
+  | { kind: 'url'; url: string; density?: number; written?: string }
   /** A gradient, an image of no size of its own (`gradientOf`). */
   | { kind: 'gradient'; image: GradientImage }
   | { kind: 'attr'; name: string }
@@ -206,7 +209,8 @@ export function languageQuotes(lang: string): readonly string[] {
 export type Token =
   | { kind: 'string'; text: string }
   | { kind: 'url'; url: string }
-  /** An `image-set()`, as written, for the caller to choose from. */
+  /** An `image-set()`, as written, for the caller to choose from, or a
+   *  `cross-fade()`. */
   | { kind: 'image-set'; text: string }
   /** A gradient function, as written, for the caller to read. */
   | { kind: 'gradient'; text: string }
@@ -242,6 +246,9 @@ export function parseContent(
   /** A gradient's image, or null for no gradient: with none, a gradient
    *  drops the declaration. */
   gradientOf?: (text: string) => GradientImage | null,
+  /** What an `image-set()` reads back as: its lengths and calculations
+   *  worked out (`absoluteImageText`). */
+  writtenOf?: (text: string) => string,
 ): ContentItem[] | 'normal' | 'none' | null {
   const tokens = tokenize(value, true);
   if (!tokens?.length) return null;
@@ -255,14 +262,14 @@ export function parseContent(
   if (slash >= 0) {
     const shown =
       slash > 0
-        ? contentItems(tokens.slice(0, slash), imageSet, gradientOf)
+        ? contentItems(tokens.slice(0, slash), imageSet, gradientOf, writtenOf)
         : null;
     const alt = altItems(tokens.slice(slash + 1));
     if (!shown || !alt) return null;
     CONTENT_ALT.set(shown, alt);
     return shown;
   }
-  return contentItems(tokens, imageSet, gradientOf);
+  return contentItems(tokens, imageSet, gradientOf, writtenOf);
 }
 
 /** A `content`'s alternative text after its `/`: strings, counters and
@@ -287,6 +294,7 @@ function contentItems(
   tokens: Token[],
   imageSet?: (text: string) => ImageSource | null | undefined,
   gradientOf?: (text: string) => GradientImage | null,
+  writtenOf?: (text: string) => string,
 ): ContentItem[] | null {
   const items: ContentItem[] = [];
   for (const token of tokens) {
@@ -303,8 +311,17 @@ function contentItems(
     } else if (token.kind === 'image-set') {
       const chosen = imageSet?.(token.text);
       if (chosen === undefined) return null;
-      if (chosen?.density === 1) items.push({ kind: 'url', url: chosen.url });
-      else if (chosen) items.push({ kind: 'url', ...chosen });
+      const written = writtenOf?.(token.text);
+      if (!chosen) {
+        if (written) items.push({ kind: 'string', text: '', written });
+      } else {
+        items.push({
+          kind: 'url',
+          url: chosen.url,
+          ...(chosen.density !== 1 && { density: chosen.density }),
+          ...(written && { written }),
+        });
+      }
     } else if (token.kind === 'ident') {
       const name = token.name.toLowerCase();
       if (
@@ -637,7 +654,7 @@ export function tokenize(
           i = end + 1;
           continue;
         }
-        if (/^(?:-webkit-)?image-set$/i.test(name)) {
+        if (/^(?:(?:-webkit-)?image-set|cross-fade)$/i.test(name)) {
           // whole, to its parenthesis, for the caller to read as a
           // background's is
           const end = closingParen(value, i + 1);

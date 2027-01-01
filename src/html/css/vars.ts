@@ -27,6 +27,7 @@
 
 import { parseMathNumber } from './calc.js';
 import { evaluateCondition, styleQuery } from './conditions.js';
+import type { StyleAsker } from './conditions.js';
 import { environmentValue } from './environment.js';
 import { lengthZero, matchesSyntax, validSyntax } from './syntax.js';
 import {
@@ -45,6 +46,21 @@ import {
  * down to them. A document with no `attr()` never moves it.
  */
 let taints = 0;
+/** And how many times one an animation set has been, or what was made of it
+ *  (CSS Custom Properties 1, 3: "animation-tainted"). */
+let moves = 0;
+
+/** What a custom property's value was made from: an `attr()`, and a
+ *  declaration of a `@keyframes` rule's. */
+export const ATTR_TAINT = 1;
+export const ANIMATION_TAINT = 2;
+
+/** Counts a value marked so as read. */
+function countRead(marks: number | undefined): void {
+  if (!marks) return;
+  if (marks & ATTR_TAINT) taints += 1;
+  if (marks & ANIMATION_TAINT) moves += 1;
+}
 
 /**
  * An element's custom properties: its own over those it inherits, with
@@ -57,9 +73,10 @@ export class CustomProps {
   readonly own: Map<string, string | null>;
   readonly parent: CustomProps | null;
   readonly depth: number;
-  /** Which of its own are attr()-tainted; null for none, which is every
-   *  set in a document with no `attr()`. */
-  taint: Set<string> | null = null;
+  /** Which of its own are tainted, and by what (`ATTR_TAINT`,
+   *  `ANIMATION_TAINT`); null for none, which is every set in a document
+   *  with no `attr()` and no animation of a custom property. */
+  taint: Map<string, number> | null = null;
 
   constructor(parent: CustomProps | null) {
     // a lookup walks the chain, so a long one is folded into one map
@@ -83,7 +100,7 @@ export class CustomProps {
     for (let at: CustomProps | null = this; at; at = at.parent) {
       const value = at.own.get(name);
       if (value !== undefined) {
-        if (value !== null && at.taint?.has(name)) taints += 1;
+        if (value !== null) countRead(at.taint?.get(name));
         return value ?? undefined;
       }
     }
@@ -92,11 +109,25 @@ export class CustomProps {
 
   /** Whether the value `get` finds is attr()-tainted. */
   tainted(name: string): boolean {
+    return (this.marks(name) & ATTR_TAINT) !== 0;
+  }
+
+  /** What the value `get` finds is tainted by, 0 for nothing. */
+  marks(name: string): number {
     for (let at: CustomProps | null = this; at; at = at.parent) {
       const value = at.own.get(name);
-      if (value !== undefined) return value !== null && !!at.taint?.has(name);
+      if (value !== undefined) {
+        return value === null ? 0 : (at.taint?.get(name) ?? 0);
+      }
     }
-    return false;
+    return 0;
+  }
+
+  /** Marks one of its own as made from `marks`. */
+  mark(name: string, marks: number): void {
+    if (!marks) return;
+    this.taint ??= new Map();
+    this.taint.set(name, (this.taint.get(name) ?? 0) | marks);
   }
 
   /** `under` with each of these set over it that `was` has otherwise. */
@@ -106,7 +137,7 @@ export class CustomProps {
       const value = this.get(name)!;
       if (was?.get(name) === value) continue;
       out.own.set(name, value);
-      if (this.tainted(name)) (out.taint ??= new Set()).add(name);
+      out.mark(name, this.marks(name));
     }
     return out;
   }
@@ -121,9 +152,8 @@ export class CustomProps {
       for (const [name, value] of links[i].own) {
         if (value === null) out.own.delete(name);
         else out.own.set(name, value);
-        if (value !== null && taint?.has(name)) {
-          (out.taint ??= new Set()).add(name);
-        } else out.taint?.delete(name);
+        out.taint?.delete(name);
+        if (value !== null) out.mark(name, taint?.get(name) ?? 0);
       }
     }
     return out;
@@ -163,9 +193,10 @@ export function customProperties(
   parent: CustomProps | null,
   env: IfEnvironment | null = null,
   registered: ReadonlyMap<string, Registration> | null = null,
-  /** Which of `own` are attr()-tainted as they stand, with nothing in them
-   *  to say so: what a transition run from a tainted value set. */
-  tainted: ReadonlySet<string> | null = null,
+  /** What each of `own` is tainted by as it stands, with nothing in it to
+   *  say so: what an animation or a transition set (`ATTR_TAINT`,
+   *  `ANIMATION_TAINT`). */
+  tainted: ReadonlyMap<string, number> | null = null,
   /** A registered property's value as it computes, by its syntax, against
    *  the element's units (`computeRegistered`); null where it is no value
    *  of the syntax. Absent, a value is kept as written, but for a `0` that
@@ -180,12 +211,9 @@ export function customProperties(
   reverts: ReadonlyMap<string, CustomReverts> | null = null,
 ): CustomProps {
   const out = new CustomProps(parent);
-  const taint = (name: string): void => {
-    (out.taint ??= new Set()).add(name);
-  };
   /** The parent's value, tainted as the parent's is. */
   const inherited = (name: string): string | null => {
-    if (parent?.tainted(name)) taint(name);
+    if (parent) out.mark(name, parent.marks(name));
     return parent?.get(name) ?? null;
   };
   const unset = (name: string): string | null => {
@@ -236,6 +264,9 @@ export function customProperties(
     return true;
   };
   for (const [name, value] of own) {
+    // a keyword's too: an animation's end of `inherit` beside an `attr()`
+    const marks = tainted?.get(name);
+    if (marks) out.mark(name, marks);
     if (wide(name, value)) continue;
     // one with a `var()` in it is computed once it is substituted
     out.own.set(
@@ -244,7 +275,6 @@ export function customProperties(
         ? value
         : (computed(name, value) ?? unset(name)),
     );
-    if (tainted?.has(name)) taint(name);
   }
   const state = new Map<string, boolean>();
   const stack: string[] = [];
@@ -252,7 +282,7 @@ export function customProperties(
   /** Its value, counted as read where it is tainted, as `read` counts. */
   const resolved = (name: string): string | undefined => {
     const value = out.own.get(name);
-    if (value != null && out.taint?.has(name)) taints += 1;
+    if (value != null) countRead(out.taint?.get(name));
     return value ?? undefined;
   };
   const visit = (name: string): string | undefined => {
@@ -274,6 +304,7 @@ export function customProperties(
     if (raw && (hasVar(raw) || hasIdentFunction(raw))) {
       // tainted as a whole where anything it was made from was
       const before = taints;
+      const movesBefore = moves;
       // an `inherit()` finds the parent's, its own name's where it names
       // none
       let using = hasInherit(raw) ? inheritingEnv(env, name, parent) : env;
@@ -281,6 +312,14 @@ export function customProperties(
       // among the property's own
       if (using?.randomItem && ITEM_CALL.test(raw)) {
         using = { ...using, property: name, randomItems: { n: 0 } };
+      }
+      // what an `attr()` brings in is keyed by the property it is of too
+      // and what a `style()` compares with
+      if (
+        (using?.attribute && ATTR_CALL.test(raw)) ||
+        (using?.asker && STYLE_QUERY.test(raw))
+      ) {
+        using = { ...using, property: name, randomsEarly: { n: 0 } };
       }
       let value = substitute(raw, visit, using);
       // and an `ident()` its substitution brought together, which a custom
@@ -308,7 +347,10 @@ export function customProperties(
               ? unset(name)
               : null,
         );
-        if (kept !== null && taints !== before) taint(name);
+        if (kept !== null) {
+          if (taints !== before) out.mark(name, ATTR_TAINT);
+          if (moves !== movesBefore) out.mark(name, ANIMATION_TAINT);
+        }
       }
     }
     stack.pop();
@@ -350,7 +392,8 @@ export function substituteIn(
   // what a `media()` answers is the viewport's, which the properties do
   // not say
   // nor what an `inherit()` finds, which is the parent's
-  // nor what an `attr()` reads, which is the element's
+  // nor what an `attr()` reads, which is the element's, as what a
+  // `style()` compares by is
   if (
     !props ||
     (env &&
@@ -358,6 +401,7 @@ export function substituteIn(
         INHERIT_CALL.test(value) ||
         (env.attribute && ATTR_CALL.test(value)) ||
         (env.randomItem && ITEM_CALL.test(value)) ||
+        (env.asker && STYLE_QUERY.test(value)) ||
         (env.environment && SEGMENT_ENV.test(value)) ||
         (env.functionsReadMedia && DASHED_CALL.test(value))))
   ) {
@@ -373,6 +417,27 @@ export function substituteIn(
   const out = substituteUntainted(value, props, env);
   memo.set(value, out);
   return out;
+}
+
+/**
+ * `substituteIn` for a property of an animation's (`animation-name` and its
+ * kin): a custom property an animation set, or one made from it, has no
+ * value there, and its `var()` is its fallback (CSS Custom Properties 1, 3),
+ * as an animation that named itself would have no end.
+ */
+export function substituteUnmoved(
+  value: string,
+  props: CustomProps | null,
+  env: IfEnvironment | null = null,
+): string | null {
+  return substitute(
+    value,
+    (name) =>
+      props && !(props.marks(name) & ANIMATION_TAINT)
+        ? props.read(name)
+        : undefined,
+    env,
+  );
 }
 
 /** `substitute`, or null where what it comes to has a tainted value as or
@@ -421,6 +486,8 @@ function substituteUntainted(
  * `src()`, or a string an `image()` or an `image-set()` takes for one. A
  * tainted value elsewhere is no URL, though it be beside one: an
  * `image("a.png", attr(c type(<color>)))` fades to the attribute's colour.
+ * Nor may one pick among an `image-set()`'s, by a resolution or a type,
+ * which says what the attribute holds by what is fetched.
  */
 export function taintsUrl(value: string, ranges: readonly number[]): boolean {
   const meets = (from: number, to: number): boolean => {
@@ -453,6 +520,9 @@ export function taintsUrl(value: string, ranges: readonly number[]): boolean {
         i = end - 1;
         continue;
       }
+      if (name.endsWith('image-set') && picksImage(value, i + 1, meets)) {
+        return true;
+      }
       open.push(name);
     } else if (c === ')' || c === ']' || c === '}') {
       open.pop();
@@ -461,12 +531,46 @@ export function taintsUrl(value: string, ranges: readonly number[]): boolean {
   return false;
 }
 
+/** Whether a tainted range is in what picks an `image-set()`'s option: any
+ *  of it past the image it starts with. `start` is past its bracket. */
+function picksImage(
+  value: string,
+  start: number,
+  meets: (from: number, to: number) => boolean,
+): boolean {
+  const close = closingParen(value, start);
+  const end = close < 0 ? value.length : close;
+  /** Past the image of the option being read, or -1 while in it. */
+  let after = -1;
+  for (let i = start; i < end; i += 1) {
+    const c = value[i];
+    if (c === ',') {
+      if (after >= 0 && meets(after, i)) return true;
+      after = -1;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      const to = stringEnd(value, i);
+      i = to < 0 ? end : to;
+    } else if (c === '(') {
+      const to = closingParen(value, i + 1);
+      i = to < 0 ? end : to;
+    } else continue;
+    if (after < 0) after = i + 1;
+  }
+  return after >= 0 && meets(after, end);
+}
+
 /** The functions a string in which is a URL (CSS Images 4, 2.2 and 2.4). */
 const URL_STRINGS = new Set(['image', 'image-set', '-webkit-image-set']);
 
 const SUBSTITUTED = new WeakMap<CustomProps, Map<string, string | null>>();
 
 const MEDIA = /(?:^|[^\w-])media\(/i;
+
+/** An `if()`'s `style()`, which is answered in the units, the types and the
+ *  inheritance of the element it is on. */
+export const STYLE_QUERY = /(?<![\w-])style\(/i;
 
 /** An `env()` of a viewport segment, which the display says and not the
  *  custom properties, so it is no value kept by them. */
@@ -545,6 +649,51 @@ export function resolveIdentFunctions(
     out += value.slice(from, m.index + m[1].length) + name;
     from = close + 1;
     IDENT_CALL.lastIndex = from;
+  }
+  return out + value.slice(from);
+}
+
+/** Whether each `ident()` in a value is one as it is parsed (CSS Values 5,
+ *  6.2): something, and neither a list nor a `{}` block. What its arguments
+ *  are is known once they are substituted. */
+export function validIdents(value: string): boolean {
+  IDENT_CALL.lastIndex = 0;
+  for (let m = IDENT_CALL.exec(value); m; m = IDENT_CALL.exec(value)) {
+    const open = m.index + m[0].length;
+    const close = closingParen(value, open);
+    const args = value.slice(open, close < 0 ? undefined : close);
+    if (!args.trim() || braceAtTop(args) || topLevelComma(args) >= 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** `value` with each `random()` in an `ident()` keyed early, for `property`
+ *  (`earlyRandoms`): an `ident()` is a substitution function, so they are
+ *  worked out ahead of the value's own, and counted apart from them. */
+export function earlyIdents(
+  value: string,
+  property: string,
+  counter: { n: number },
+): string | null {
+  let out = '';
+  let from = 0;
+  IDENT_CALL.lastIndex = 0;
+  for (let m = IDENT_CALL.exec(value); m; m = IDENT_CALL.exec(value)) {
+    const open = m.index + m[0].length;
+    const close = closingParen(value, open);
+    if (close < 0) break;
+    const args = earlyRandoms(
+      value.slice(open, close),
+      property,
+      counter,
+      true,
+    );
+    if (args === null) return null;
+    out += value.slice(from, open) + args;
+    from = close;
+    IDENT_CALL.lastIndex = close;
   }
   return out + value.slice(from);
 }
@@ -686,6 +835,14 @@ export interface IfEnvironment {
    *  it is null; undefined where it has none. Absent, an `attr()` is
    *  left as it is written, for what reads it to answer (`content`'s). */
   attribute?(name: string, namespace?: string | null): string | undefined;
+  /** What an `if()`'s `style()` reads of the element the value is on: its
+   *  units, what its properties are registered as and what it inherits
+   *  (`STYLE_QUERY`). Absent, values compare as they are written. */
+  asker?: StyleAsker & {
+    /** A value compared with, its tree-counting functions and its
+     *  `random()`s the element's. */
+    settle?(text: string, env: IfEnvironment): string | null;
+  };
   /** How many `random()`s the declaration's typed `attr()`s have brought
    *  in, each keyed early by its place (`earlyRandoms`): one count across
    *  the declaration. */
@@ -754,7 +911,18 @@ export function validVars(value: string): boolean {
       const comma = topLevelComma(inner);
       const head = comma < 0 ? inner : inner.slice(0, comma);
       // a name or a type a substitution gives is read once it has
-      if (hasVar(head) ? !validArguments(head) : !attrHead(head)) return false;
+      // one that is none falls back, as it is an arbitrary substitution's
+      // argument (CSS Values 5, 7.7): only what could be no value is refused
+      if (
+        !head.trim() ||
+        // an `attr()` names one attribute, in one namespace
+        /^\s*\*\|/.test(head) ||
+        unbalanced(head) ||
+        braceAtTop(head) ||
+        !validArguments(head)
+      ) {
+        return false;
+      }
       if (comma >= 0) {
         const fallback = inner.slice(comma + 1);
         if (topLevel(fallback, ';') >= 0 || topLevel(fallback, '!') >= 0) {
@@ -791,6 +959,8 @@ export function validVars(value: string): boolean {
         ? !name || INHERIT_NAME.test(name)
         : kind === 'env' && name !== '' && !/[{}]/.test(name);
     // and a `var()`'s name may be an `ident()`, read as it is substituted
+    // an `inherit()` with a fallback names something
+    if (kind === 'inherit' && !name && comma >= 0) return false;
     const made = kind === 'var' && /^ident\(/i.test(name) && name.endsWith(')');
     if (!named && !made && !NAME.test(name)) return false;
     if (comma >= 0) {
@@ -801,6 +971,8 @@ export function validVars(value: string): boolean {
       // a bracket in it that nothing closes is no value at all
       if (unbalanced(fallback)) return false;
       if (hasVar(fallback) && !validVars(fallback)) return false;
+      // and an `inherit()`'s `{}` block is the whole of it, or nothing
+      if (kind === 'inherit' && bracedArgument(fallback) === null) return false;
     }
     i = close + 1;
   }
@@ -944,7 +1116,11 @@ export function substitute(
       }
       if (replacement === undefined) {
         if (comma < 0) return null;
-        const fallback = inner.slice(comma + 1);
+        const fallback =
+          kind === 'inherit'
+            ? bracedArgument(inner.slice(comma + 1))
+            : inner.slice(comma + 1);
+        if (fallback === null) return null;
         const resolved = hasVar(fallback)
           ? substitute(fallback, get, env, calls)
           : fallback;
@@ -1380,15 +1556,26 @@ function chooseBranch(
 ): string | null {
   const fill = (text: string): string | null =>
     hasVar(text) ? substitute(text, get, env, calls) : text;
+  const { settle, ...asker } = env?.asker ?? {};
+  const style: StyleAsker = {
+    ...asker,
+    strict: true,
+    value: (text) => {
+      const out = fill(text);
+      return out !== null && settle ? settle(out, env!) : out;
+    },
+  };
   for (const branch of topLevelSplit(inner, ';')) {
     if (!branch.trim()) continue;
     const colon = topLevel(branch, ':');
     if (colon < 0) return null;
-    const test = branch.slice(0, colon).trim();
+    let test = branch.slice(0, colon).trim();
+    // the whole of a condition may be a `var()`, `else` among what it is
+    if (/^var\(/i.test(test)) test = fill(test)?.trim() ?? '';
     const holds = /^else$/i.test(test)
       ? true
       : evaluateCondition(test, (name, query) => {
-          if (name === 'style') return styleQuery(query, get, fill);
+          if (name === 'style') return styleQuery(query, get, style);
           if (name === 'media') {
             if (!env) return undefined;
             const condition =
@@ -1407,27 +1594,21 @@ function chooseBranch(
           }
           return undefined;
         });
-    if (holds === null) return null;
+    // what is no condition holds nowhere, and the next is asked
     if (holds) return fill(branch.slice(colon + 1));
   }
   return '';
 }
 
-/** Whether an `if()`'s branches are ones as it is parsed: each a
- *  condition, or `else`, a `:` and a value, and the `var()`s in them
- *  ones. Which branch holds is the element's to say. */
+/** Whether an `if()`'s branches are ones as it is parsed: each something,
+ *  a `:` and a value, with no `!` of its own, and the `var()`s in them ones.
+ *  What is a condition, and which holds, is known once it is substituted. */
 function validIf(inner: string): boolean {
   for (const branch of topLevelSplit(inner, ';')) {
     if (!branch.trim()) continue;
     const colon = topLevel(branch, ':');
-    if (colon < 0) return false;
-    const test = branch.slice(0, colon).trim();
-    if (
-      !/^else$/i.test(test) &&
-      evaluateCondition(test, () => undefined) === null
-    ) {
-      return false;
-    }
+    if (colon < 0 || !branch.slice(0, colon).trim()) return false;
+    if (topLevel(branch, '!') >= 0) return false;
   }
   return !hasVar(inner) || validVars(inner);
 }
@@ -1495,7 +1676,12 @@ function chooseItem(
   const counter = (env.randomItems ??= { n: 0 });
   counter.n += 1;
   const index = counter.n;
-  const key = hasVar(args[0]) ? substitute(args[0], get, env, calls) : args[0];
+  // which a `{}` block may hold
+  const first = bracedArgument(args[0]);
+  const key =
+    first !== null && hasVar(first)
+      ? substitute(first, get, env, calls)
+      : first;
   if (key === null) return null;
   const base = env.randomItem!(key.trim(), env.property ?? '', index);
   if (base === null) return null;

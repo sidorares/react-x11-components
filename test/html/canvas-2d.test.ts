@@ -11,7 +11,8 @@ import { cleanup } from 'react-x11/test';
 
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { scriptedPage, withDensity } from './harness.js';
+import { encodeJpeg } from '../../src/html/scripts/png.js';
+import { PAGE, scriptedPage, withDensity } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -1362,4 +1363,150 @@ test("what a context's filter casts shows through a shape its alpha half draws",
   assert.deepEqual(out.slice(3), out.slice(0, 3));
   const [red, , blue, alpha] = out[1];
   assert.ok(red > 75 && blue > 160 && alpha > 185, String(out[1]));
+});
+
+test('a gradient mixes in the colour space and round the hue a page asks for', async () => {
+  // WPT's 2d.gradient.colorInterpolationMethod and hueInterpolationMethod
+  const out = await inPage(
+    `var g = x.createLinearGradient(0, 0, 100, 0);
+     g.addColorStop(0, '#f00'); g.addColorStop(1, '#0f0');
+     var draw = function (space, hue) {
+       if (space) g.colorInterpolationMethod = space;
+       if (hue) g.hueInterpolationMethod = hue;
+       x.fillStyle = g; x.fillRect(0, 0, 100, 50); return at(50, 25).slice(0, 3);
+     };
+     var names = [g.colorInterpolationMethod, g.hueInterpolationMethod];
+     var drawn = [draw(), draw('hsl'), draw('hsl', 'longer'), draw('srgb-linear'), draw('none', 'none')];
+     return [names, drawn, g.colorInterpolationMethod, g.hueInterpolationMethod];`,
+  );
+  const [names, drawn, space, hue] = out as [
+    string[],
+    number[][],
+    string,
+    string,
+  ];
+  assert.deepEqual(names, ['srgb', 'shorter']);
+  const near = [
+    [127, 128, 0],
+    [252, 255, 0],
+    [0, 4, 255],
+    [187, 188, 0],
+    [187, 188, 0],
+  ];
+  drawn.forEach((rgb, i) =>
+    rgb.forEach((v, k) =>
+      assert.ok(Math.abs(v - near[i][k]) <= 5, `${i}: ${rgb}`),
+    ),
+  );
+  assert.deepEqual([space, hue], ['srgb-linear', 'longer']);
+});
+
+test("a canvas's light-dark() is its own scheme's, and one that is no colour is ignored", async () => {
+  // WPT's 2d.fillStyle.lightdark.* and 2d.gradient.lightdark.*
+  const out = await inPage(
+    `document.documentElement.appendChild(c);
+     var set = function (v) { x.fillStyle = v; return x.fillStyle; };
+     var said = [set('light-dark(#f00, #00f)')];
+     c.style.colorScheme = 'dark'; said.push(set('light-dark(#f00, #00f)'));
+     c.style.colorScheme = 'light'; said.push(set('light-dark(#f00, #00f)'));
+     x.fillStyle = '#0f0';
+     said.push(set('light-dark(red)'), set('light-dark(red, notacolor)'), set('light-dark(red, blue) extra'));
+     var g = x.createLinearGradient(0, 0, 100, 0);
+     g.addColorStop(0, '#f00'); g.addColorStop(1, 'light-dark(rgb(0, 255, 0), blue)');
+     x.fillStyle = g; x.fillRect(0, 0, 100, 50);
+     return [said, at(50, 25), thrown(function () { g.addColorStop(0, 'light-dark(red, notacolor)'); })];`,
+  );
+  const [said, mid, error] = out as [string[], number[], string];
+  assert.deepEqual(said, [
+    '#ff0000',
+    '#0000ff',
+    '#ff0000',
+    '#00ff00',
+    '#00ff00',
+    '#00ff00',
+  ]);
+  assert.ok(Math.abs(mid[0] - 127) <= 3 && Math.abs(mid[1] - 128) <= 3);
+  assert.match(String(error), /SyntaxError/);
+});
+
+test("a filter of one drop shadow is exact, and a layer's falls the way the drawing was turned", async () => {
+  // WPT's 2d.layer.opaque-canvas.* and 2d.layer.ctm.layer-filter: the layer
+  // went to the host and back as bytes, a level off once it was drawn
+  const out = (await inPage(
+    `var two = function (y) {
+       y.fillStyle = 'green'; y.fillRect(20, 10, 30, 30);
+       y.globalAlpha = 0.8; y.fillStyle = 'yellow'; y.fillRect(30, 5, 30, 30);
+     };
+     var make = function () {
+       var y = document.createElement('canvas').getContext('2d', { alpha: false });
+       y.fillStyle = 'purple'; y.fillRect(0, 0, 100, 50); return y;
+     };
+     var all = function (y) { return Array.from(y.getImageData(0, 0, 80, 50).data).join(); };
+     var shade = 'rgba(200, 100, 50, 0.5)';
+     var layer = document.createElement('canvas').getContext('2d'); two(layer);
+     var want = make(); want.shadowColor = shade; want.shadowOffsetX = -10; want.shadowOffsetY = 10; want.drawImage(layer.canvas, 0, 0);
+     var css = make(); css.filter = 'drop-shadow(-10px 10px 0 ' + shade + ')'; css.beginLayer(); two(css); css.endLayer();
+     var own = make(); own.beginLayer({ filter: { name: 'dropShadow', dx: -10, dy: 10, stdDeviation: 0, floodColor: shade } }); two(own); own.endLayer();
+     // turned a quarter and doubled, 5 across and 5 down is 10 left and 10 down
+     x.translate(50, 10); x.rotate(Math.PI / 2); x.scale(2, 2);
+     x.beginLayer({ filter: 'drop-shadow(5px 5px 0 #0f0)' }); x.fillRect(0, 0, 5, 5); x.endLayer();
+     return [all(css) === all(want), all(own) === all(want), at(45, 15), at(35, 25), at(55, 25)];`,
+  )) as unknown[];
+  assert.deepEqual(out, [
+    true,
+    true,
+    [0, 0, 0, 255],
+    [0, 255, 0, 255],
+    [0, 0, 0, 0],
+  ]);
+});
+
+test("a canvas with image-orientation: none draws an image as its file has it, and so does a bitmap made with imageOrientation 'none'", async () => {
+  // csswg-drafts#4666, WPT's drawImage-from-element-orientation-none and
+  // createImageBitmap-exif-orientation_none
+  const rgba = new Uint8Array(32 * 16 * 4);
+  for (let i = 0; i < 32 * 16; i += 1) {
+    rgba.set(i % 32 < 16 ? [255, 0, 0, 255] : [0, 0, 255, 255], i * 4);
+  }
+  const jpeg = Buffer.from(encodeJpeg(32, 16, rgba, 1)!);
+  // an APP1 segment whose EXIF says 6, a quarter turn clockwise
+  const exif = Buffer.from(
+    'ffe1002245786966' +
+      '00004d4d002a00000008000101120003000000010006' +
+      '000000000000',
+    'hex',
+  );
+  const turned = Buffer.concat([jpeg.subarray(0, 2), exif, jpeg.subarray(2)]);
+  const page = await scriptedPage(
+    `<img id="i" src="turned.jpg">
+     <canvas id="a" width="32" height="32"></canvas>
+     <canvas id="b" width="32" height="32" style="image-orientation: none"></canvas>
+     <script>
+     var i = document.getElementById('i');
+     i.onload = function () {
+       var draw = function (id, what) {
+         var y = document.getElementById(id).getContext('2d'); y.clearRect(0, 0, 32, 32); y.drawImage(what, 0, 0);
+         return [[4, 4], [28, 4], [4, 28]].map(function (p) {
+           var d = y.getImageData(p[0], p[1], 1, 1).data; return !d[3] ? '-' : d[0] > d[2] ? 'r' : 'b';
+         }).join('');
+       };
+       var drawn = [draw('a', i), draw('b', i)];
+       createImageBitmap(i, { imageOrientation: 'none' }).then(function (none) {
+         return createImageBitmap(i).then(function (own) {
+           console.log('out ' + JSON.stringify(drawn.concat(draw('a', none), draw('a', own), none.width, own.width)));
+         });
+       });
+     };
+     </script>`,
+    5000,
+    { [new URL('turned.jpg', PAGE).href]: turned },
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    'r-b',
+    'rb-',
+    'rb-',
+    'r-b',
+    32,
+    16,
+  ]);
 });

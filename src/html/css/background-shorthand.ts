@@ -36,7 +36,7 @@ const IMAGE =
   /^(?:url|src|image|image-set|-webkit-image-set|cross-fade|-webkit-cross-fade|element|-moz-element|paint|(?:-webkit-)?(?:repeating-)?(?:linear|radial|conic)-gradient|-webkit-gradient|light-dark)\(/i;
 const POSITION_KEYWORD = /^(?:left|right|top|bottom|center)$/i;
 const LENGTH =
-  /^(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|[a-z]+)?|(?:calc|min|max|clamp|round|mod|rem|abs|sign|progress)\(.*\))$/i;
+  /^(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|[a-z]+)?|(?:calc(?:-mix)?|min|max|clamp|round|mod|rem|abs|sign|progress)\(.*\))$/i;
 const SIZE_KEYWORD = /^(?:auto|cover|contain)$/i;
 const REPEAT = /^(?:repeat|space|round|no-repeat)$/i;
 const REPEAT_AXIS = /^repeat-[xy]$/i;
