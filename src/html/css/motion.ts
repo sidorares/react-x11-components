@@ -29,6 +29,7 @@ import type { BasicShape } from './basic-shape.js';
 import { polygonAt, shapeEllipse, shapeRoundedRect } from './basic-shape.js';
 import { shapePathData } from './shape-function.js';
 import type { Matrix } from './transform.js';
+import type { AnyNode, Document, Element } from 'domhandler';
 
 /** Which of a box's boxes a path is laid down in (`<coord-box>`), the CSS
  *  boxes `fill-box`, `stroke-box` and `view-box` stand for in CSS. */
@@ -961,4 +962,52 @@ export function svgShapeSubpaths(
     default:
       return null;
   }
+}
+
+/** The element of an id in the document `from` is in, for a `url()`. */
+export function elementById(from: Element, id: string): Element | null {
+  let root: Element | Document | null = from;
+  while (root.parent) root = root.parent as Element;
+  const stack: AnyNode[] = [...(root as Element).children];
+  while (stack.length) {
+    const node = stack.pop()!;
+    if (
+      node.type !== 'tag' &&
+      node.type !== 'script' &&
+      node.type !== 'style'
+    ) {
+      continue;
+    }
+    const el = node as Element;
+    if (el.attribs.id === id) return el;
+    for (let i = el.children.length - 1; i >= 0; i -= 1)
+      stack.push(el.children[i]);
+  }
+  return null;
+}
+
+/** Whether an `offset-path` has named an element by a `url()`, whose
+ *  geometry is then where a box or a shape goes, so that a change of it is
+ *  a change of theirs (`changesMotionPath`). */
+let namesPath = false;
+export function notePathUrl(): void {
+  namesPath = true;
+}
+
+const PATH_TAGS =
+  /^(?:svg:)?(?:path|line|polyline|polygon|rect|circle|ellipse)$/i;
+
+/** Whether a change is of a shape a motion path may name: of its geometry,
+ *  or of the id it is named by. */
+export function changesMotionPath(
+  changes: readonly { type: string; target: unknown }[],
+): boolean {
+  return (
+    namesPath &&
+    changes.some(
+      (c) =>
+        c.type === 'attributes' &&
+        PATH_TAGS.test((c.target as Element).name ?? ''),
+    )
+  );
 }

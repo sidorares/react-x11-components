@@ -115,7 +115,7 @@ import {
   parseTransform,
   webkitLengths,
 } from './transform.js';
-import { pathSubpaths } from './motion.js';
+import { notePathUrl, pathSubpaths } from './motion.js';
 import type { CoordBox, Motion, MotionPath, RaySize } from './motion.js';
 import type { TransformFunction, Turn } from './transform.js';
 import { colourFilter, parseFilter } from './filter.js';
@@ -3216,8 +3216,15 @@ export function copyStyle(from: ComputedStyle): ComputedStyle {
 /** A copy of a computed style with what was noted of it as it was worked
  *  out (`CLIPPED_AXIS`, `INLINE_BEFORE_ABSOLUTE`): one a cascade kept, and
  *  hands an element of its own (`Cascade._computedFor`). */
+/** The styles whose element's own rules set its `color`, in a document with
+ *  a `::first-line` rule: on that line it is in its colour and not the
+ *  line's, though the two it might inherit are alike (`firstLineColour`). */
+export const OWN_COLOR = new WeakSet<ComputedStyle>();
+export const ownColors = { any: false };
+
 export function copyComputedStyle(from: ComputedStyle): ComputedStyle {
   const out = copyStyle(from);
+  if (ownColors.any && OWN_COLOR.has(from)) OWN_COLOR.add(out);
   const axis = CLIPPED_AXIS.get(from);
   if (axis) CLIPPED_AXIS.set(out, axis);
   if (INLINE_BEFORE_ABSOLUTE.has(from)) INLINE_BEFORE_ABSOLUTE.add(out);
@@ -14107,6 +14114,11 @@ const INHERITED_NAMES = new Set<string>([
   'font-width',
   '-webkit-writing-mode',
   '-webkit-text-orientation',
+  'text-emphasis',
+  '-webkit-text-emphasis',
+  '-webkit-text-emphasis-style',
+  '-webkit-text-emphasis-color',
+  '-webkit-text-emphasis-position',
 ]);
 
 /**
@@ -14130,7 +14142,9 @@ export function animatedFields(
   // an offset property that runs runs in the passive record, an entry at a
   // time (`passive-mix.ts`)
   if (MIXED_PASSIVE.has(prop) || prop === 'interest-delay') return ['passive'];
-  if (MIXED_PASSIVE_INHERITED.has(prop)) return ['passiveInherited'];
+  if (MIXED_PASSIVE_INHERITED.has(prop) || prop === 'text-emphasis') {
+    return ['passiveInherited'];
+  }
   return INHERIT_TARGETS[prop] ?? null;
 }
 
@@ -14810,6 +14824,7 @@ export function motionFrom(
     else if (name === 'url') {
       const id = /^["']?#([^"')]*)["']?$/.exec(inner)?.[1];
       path = id ? { kind: 'url', id } : null;
+      if (id) notePathUrl();
     } else if (name === 'path') {
       const d = /(["'])([\s\S]*)\1\s*$/.exec(inner)?.[2];
       const segments = d === undefined ? null : pathSubpaths(d, units.scale);
@@ -16726,7 +16741,8 @@ export function sameStyle(a: ComputedStyle, b: ComputedStyle): boolean {
   return (
     sameComputedOverflow(a, b) &&
     sameVisited(a, b) &&
-    INLINIFYING.has(a) === INLINIFYING.has(b)
+    INLINIFYING.has(a) === INLINIFYING.has(b) &&
+    (!ownColors.any || OWN_COLOR.has(a) === OWN_COLOR.has(b))
   );
 }
 

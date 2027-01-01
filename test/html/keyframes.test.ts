@@ -767,6 +767,45 @@ test("a script's animation of a ::marker or a ::backdrop runs, a marker's of wha
   ]);
 });
 
+test("a ::first-line's and a ::first-letter's animations run, of what applies to them alone", async () => {
+  // WPT's css-pseudo/first-line-animate and first-letter-animate
+  const page = await scriptedPage(
+    `<style>p::first-line { color: black } p::first-letter { color: black }
+    #b::first-letter { animation: a 2s -1s paused linear }
+    @keyframes a { from { color: rgb(0, 100, 200); opacity: 0 }
+      to { color: rgb(200, 0, 100); opacity: 1 } }</style>
+    <p id="a">text</p><p id="b">text</p><script>
+    var a = document.getElementById('a');
+    var out = [];
+    for (var pseudo of ['::first-line', '::first-letter']) {
+      var run = a.animate(
+        [{ color: 'rgb(0, 100, 200)', transform: 'translateX(0px)' },
+         { color: 'rgb(200, 0, 100)', transform: 'translateX(100px)' }],
+        { duration: 2000, delay: -1000, pseudoElement: pseudo });
+      var style = getComputedStyle(a, pseudo);
+      out.push(style.color, style.transform);
+      run.cancel();
+      out.push(style.color);
+    }
+    var b = getComputedStyle(document.getElementById('b'), '::first-letter');
+    out.push(b.color, b.opacity);
+    a.animate([{ textEmphasis: 'dot rgb(0, 100, 200)' },
+      { textEmphasis: 'dot rgb(200, 0, 100)' }], { duration: 2000, delay: -1000 });
+    out.push(getComputedStyle(a).textEmphasisColor);
+    console.log('out ' + JSON.stringify(out));</script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  const half = ['rgb(100, 50, 150)', 'none', 'rgb(0, 0, 0)'];
+  assert.deepEqual(out, [
+    ...half,
+    ...half,
+    'rgb(100, 50, 150)',
+    '0.5',
+    'rgb(100, 50, 150)',
+  ]);
+});
+
 test('a ::marker takes what applies to it alone, and runs its animations and transitions', async () => {
   // WPT's css-pseudo/parsing/marker-supported-properties and its
   // -in-animation twin: a layout or list property is the item's, and reads
