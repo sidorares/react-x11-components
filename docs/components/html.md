@@ -363,6 +363,14 @@ when:
   by whose it was to it (`self`, `same-origin-descendant`), `element`, the first
   time an element with an `elementtiming` attribute shows its image or its text,
   and `layout-shift`, how much of the viewport moved from one paint to the next.
+  - **Container timing** (`container`): how much of an element with a
+    `containertiming` attribute has been painted, told for each frame that
+    shows an image or a text of it over ground none of it had covered, with
+    the area and the rectangle so far and the largest element the frame
+    brought.
+    An element with `containertimingignore` in it hands on nothing, one whose
+    attribute a script sets starts from there, and the user's first press, key
+    or wheel ends it.
   - **Layout shifts are looked for from the first observer on.**
     A page that observes none has none of its boxes looked at, so `buffered`
     answers what came since a page first observed them, where a browser has
@@ -2283,6 +2291,8 @@ them, and to another peer the host can reach.
   resizes the element once a frame of that size is shown.
   A canvas transferred to a worker keeps the `lang` and `direction` its
   element had, for a context's `lang = 'inherit'` and `direction = 'inherit'`.
+- **A context's `font` sets its `fontStretch`**, as Chrome does
+  (whatwg/html#8103): a width named in it, or `normal`.
 - **A canvas filter's colours are CSS's** (`ctx.filter`): a `drop-shadow()` in
   a system colour or a `light-dark()` is the canvas's own, where the whole
   list was ignored.
@@ -4576,6 +4586,14 @@ not know is a `TypeError`. `scheduler.postTask`, `scheduler.yield` and
 `TaskController`
 are the Prioritized Task Scheduling API: one task to a turn, the highest
 priority first, a continuation ahead of a task of the same one.
+
+**`Observable` and `EventTarget.when()` are the WICG's Observable API**
+(`src/html/scripts/observable.ts`), in a page and in a worker, with every
+operator it has and `Observable.from()` of an iterable, an async one and a
+promise. Subscriptions to one observable share its subscriber while that is
+active, and a document that is gone is told nothing. None of it is made in a
+page that touches none of it.
+
 **`innerText` is what the document draws as text** (HTML 3.2.7,
 `src/html/inner-text.ts`): each text node's text with its white space
 collapsed and its `text-transform` applied, as the boxes have it, a line feed
@@ -5402,12 +5420,30 @@ frame handed a feature hands it on by default to the frames of its own origin
 it holds.
 What `allow` says is read as the frame's navigation begins, so a page that
 changes it after changes nothing of the document that navigation brought.
-An opaque origin is held by `*` alone: `'src'` of a sandboxed frame is no
-document's, where Chromium's holds the sandbox's first document.
+An opaque origin is held by `*` alone, but for `'src'`, which holds the
+document of the `data:` URL a frame's `src` names and, in a sandbox, one of the
+origin it names.
+A header may name a scheme (`https:`), or an origin with a `*` for its host, the
+start of its host or its port.
 `document.fullscreenEnabled` and `requestFullscreen()` ask it, beside every
 permission a policy-controlled feature decides (`navigator.permissions`,
 geolocation, the camera and microphone, wake locks, storage access) and a
 synchronous `XMLHttpRequest`.
+A document whose policy has no `unload` is told `pagehide` and no `unload` as it
+goes.
+
+A page reads its policy in `document.permissionsPolicy`, and what an `<iframe>`'s
+attributes would make of its document's in `iframe.permissionsPolicy`.
+`features()` leaves out the features nothing here uses, such as
+`browsing-topics`, since a page takes one in the list for the feature itself.
+A feature the page uses against its policy is a `permissions-policy-violation`
+report, to its `ReportingObserver`s and to the endpoint the header's `report-to`
+names, or the `default` one.
+`Permissions-Policy-Report-Only` refuses nothing and reports what it would.
+An `allow` that hands on what the page may not use is a
+`potential-permissions-policy-violation`.
+Asking whether a feature is allowed, as `document.fullscreenEnabled` does, is no
+use of it and reports nothing, and a worker reports nothing.
 
 **A frame whose document is a network error shows an error page of no
 origin** — a connection that failed, a response the runtime's HTTP parser
@@ -14894,6 +14930,8 @@ Its button is the page's own `<button>`, where its first child is one, which
 the UA sheet makes `display: contents` and a press on which is a press on
 the select, a `<selectedcontent>` in it showing a copy of the selected
 option; or else the selected option's label.
+In a select that takes many a `<selectedcontent>` holds a copy of every
+option, and shows those selected.
 A press opens its picker as the button goes down, and so do an arrow key,
 Enter and Space while it has the focus: a box in the top layer anchored to it, below it and as wide
 at least by `position-area` and its fallbacks, framed, holding its options

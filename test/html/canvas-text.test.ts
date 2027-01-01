@@ -4,6 +4,7 @@
 // it. What is drawn is read back from the bitmap and held to where a
 // `<span>` in the same font says the text is, rather than to another of the
 // context's own answers, which would pass however wrong the two were.
+import { strokeOf } from '../../src/html/text-stroke.js';
 import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
 import { cleanup } from 'react-x11/test';
@@ -343,7 +344,8 @@ test("the context's fontStretch chooses a face as a font-stretch does", async ()
       '  var b = width();' +
       '  x.fillText("iiii", 0, 50); var then = ink(); wipe();' +
       '  var read = x.font;' +
-      // a width `font` wrote gives way to the attribute: two make no font
+      // a `font` brings its width with it, over what the attribute was set
+      // to, as Chrome has it (WPT's fontStretch.change.font)
       '  x.font = "condensed 30px Widths";' +
       '  var c = width();' +
       // and a family of that name is no width
@@ -361,7 +363,7 @@ test("the context's fontStretch chooses a face as a font-stretch does", async ()
     `and it is drawn in it: ${seen}, ${then}`,
   );
   assert.strictEqual(read, '30px Widths', 'and `font` reads as it was set');
-  assert.strictEqual(c, b, 'the attribute wins over a width in `font`');
+  assert.strictEqual(c, a, 'a width in `font` is the context’s');
   assert.strictEqual(e, b, 'and a family that reads like one is a family');
 });
 
@@ -915,4 +917,32 @@ test("a context's inherited language follows the document within a task, and an 
   );
   await p.until('done|');
   assert.deepStrictEqual(seen, ['en', 'tr', 'tr', 'en', 'de']);
+});
+
+test('a pen covers all its width along a straight edge, a space an override ends on is measured, and a font brings its width', async () => {
+  // WPT's 2d.text.shape.strokeGlyphRun-range, actualBoundingBox-full-text and
+  // 2d.text.drawing.style.fontStretch.change.font
+  const box = new Uint8Array(40 * 40);
+  for (let y = 10; y < 30; y += 1) box.fill(255, y * 40 + 10, y * 40 + 30);
+  // its top antialiased, as a letter on a fraction of a pixel has it
+  box.fill(100, 9 * 40 + 10, 9 * 40 + 30);
+  const row = [...strokeOf(box, 40, 40, 6).subarray(20 * 40, 20 * 40 + 20)];
+  assert.ok(
+    row.every((v, x) => (x >= 7 && x < 13 ? v > 240 : v < 15)),
+    row.join(),
+  );
+  const p = await scriptedPage(
+    '<script>' +
+      LOG +
+      'var of = function (t) { return x.measureText(t).width; };' +
+      'log("space", Math.abs(of("\\u202dab \\u202c") - of("ab ")) < 0.01);' +
+      'var w = ["condensed", "normal", "ultra-expanded"].map(function (s) { x.font = s + " 10px sans-serif"; return x.fontStretch; });' +
+      'x.fontStretch = "expanded"; x.font = "12px serif"; w.push(x.fontStretch); log("width", w.join());' +
+      '</script>',
+  );
+  assert.equal(await p.until('space|'), 'true');
+  assert.equal(
+    await p.until('width|'),
+    'condensed,normal,ultra-expanded,normal',
+  );
 });

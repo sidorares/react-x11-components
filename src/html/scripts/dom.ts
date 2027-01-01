@@ -41,6 +41,7 @@ import type { installMse } from './mse.js';
 import type { installEme } from './eme.js';
 import type { installMediaCapabilities } from './media-capabilities.js';
 import type { installBackgroundApis } from './background.js';
+import type { installObservable } from './observable.js';
 import type { installNavigatorApis } from './navigator-apis.js';
 import type { installMachineApis } from './machine-apis.js';
 import type { installPeripheralApis } from './peripheral-apis.js';
@@ -161,6 +162,7 @@ export function installDom(
   speechApi: typeof installSpeech,
   backgroundApi: typeof installBackgroundApis,
   privateTokensApi: typeof installPrivateTokens,
+  observableApi: typeof installObservable,
   webnnApi: typeof installWebNN,
   webnnOps: typeof webnnOperations,
   namedAccess: boolean,
@@ -825,7 +827,13 @@ export function installDom(
   /** The ops that may change what a select has selected, and so copy the
    *  option into its `<selectedcontent>`: the custom elements copied and
    *  let go are told as each returns, as after an op of `MUTATES`. */
-  const SELECTS = new Set(['optionSelect', 'selectIndex', 'setValue', 'reset']);
+  const SELECTS = new Set([
+    'optionSelect',
+    'selectIndex',
+    'setValue',
+    'reset',
+    'selectedPerform',
+  ]);
   /** The ids of a list answer, whose nodes the host numbered for the first
    *  time come with what each is (`_handOut`): their wrappers are made from
    *  that, with no `info` asked. */
@@ -2689,12 +2697,56 @@ export function installDom(
       }
       return dispatch(this, event);
     }
+    when(type: Any, options: Any = {}): Any {
+      if (arguments.length < 1) whenTakesType();
+      const win = windowCalled(this);
+      if (win) return win.when(type, options);
+      return observables().when(
+        this,
+        type,
+        options,
+        this instanceof Node
+          ? (this.ownerDocument ?? this)
+          : (targetOwners.get(this) ?? constructingIn ?? document),
+      );
+    }
   }
+  const whenTakesType = (): never => {
+    throw new TypeError(
+      "Failed to execute 'when' on 'EventTarget': 1 argument required, but only 0 present.",
+    );
+  };
+  Object.defineProperty(EventTarget.prototype.when, 'length', { value: 1 });
+  /** `observable.ts`, made as a page first touches it. */
+  const ObservablePromise = Promise;
+  let observableMade: ReturnType<typeof installObservable> | null = null;
+  const observables = (): Any =>
+    (observableMade ??= observableApi({
+      Promise: ObservablePromise,
+      owner: () => constructingIn ?? document,
+      runs: (doc: Any) => documentRuns(doc),
+      isSignal: (value: Any) =>
+        value instanceof AbortSignal || Array.isArray(value?._algorithms),
+      signal: () => madeSignal(AbortSignal),
+      following: (signals: Any[]) => dependentSignal(signals, AbortSignal),
+      abort: (signal: Any, reason: Any) => signalAbort(signal, reason),
+      reportFor,
+      report: (error: Any, doc: Any) => {
+        if (!documentRuns(doc)) return;
+        if (doc === document) report(error);
+        else windowOfDocument(doc)?.reportError(error);
+      },
+      listen: (target: Any, type: Any, fn: Any, how: Any) =>
+        listen.call(target, type, fn, how),
+      attributes: idlAttributes,
+      operations: idlOperations,
+    }));
   // a Web IDL operation is enumerable (3.7.7), where a class's method is not
   for (const name of [
     'addEventListener',
     'removeEventListener',
     'dispatchEvent',
+    'when',
   ]) {
     Object.defineProperty(EventTarget.prototype, name, { enumerable: true });
   }
@@ -9174,6 +9226,34 @@ export function installDom(
       queueEntry(entry);
     }
   };
+  /** Container Timing: what the frame painted more of, for each element with
+   *  a `containertiming` attribute, 150 kept, and when each painted first. */
+  const containerEntries: Any[] = [];
+  const containersFrom = new WeakMap<object, number>();
+  const noteContainers = (containers: Any[], paintTime: number): void => {
+    const here = (id: number) => {
+      const el = wrap(id);
+      return () =>
+        el && el.isConnected && documentFullyActive(el.ownerDocument)
+          ? el
+          : null;
+    };
+    for (const [id, first, size, x, y, width, height, largest] of containers) {
+      const root = wrap(id);
+      if (first) containersFrom.set(root, paintTime);
+      const entry = resourceTiming.internals.containerTiming({
+        startTime: paintTime,
+        firstRenderTime: containersFrom.get(root) ?? paintTime,
+        identifier: String(attrValue(root, 'containertiming') ?? ''),
+        size,
+        intersectionRect: DOMRectReadOnly.fromRect({ x, y, width, height }),
+        rootElement: here(id),
+        lastPaintedElement: here(largest),
+      });
+      keepEntry(containerEntries, 150, entry);
+      queueEntry(entry);
+    }
+  };
   /** Long Tasks 1: the tasks of this page's documents that took 50 ms or
    *  more, as the host found them (`ScriptRunner`), 200 kept. */
   const longTasks: Any[] = [];
@@ -9190,11 +9270,13 @@ export function installDom(
       return;
     }
     if (typeof taken !== 'string') return;
-    const [largest, elements] = JSON.parse(taken) as [
+    const [largest, elements, containers] = JSON.parse(taken) as [
       [number, number, string, number] | null,
+      Any[] | null,
       Any[] | null,
     ];
     if (elements) noteElements(elements, paintTime);
+    if (containers) noteContainers(containers, paintTime);
     if (!largest) return;
     const [id, size, url, loadTime] = largest;
     const el = wrap(id);
@@ -20636,7 +20718,7 @@ export function installDom(
     // its selectedness, which its `selected` attribute is only the default
     // of once anything else has set it (HTML 4.10.10): the host's
     get selected(): boolean {
-      const select = this.closest('select');
+      const select = listAround(this);
       return select
         ? chosenOptions(select).includes(this)
         : call('selectedness', this._id) === true;
@@ -20645,7 +20727,7 @@ export function installDom(
       call('optionSelect', this._id, !!v, true);
     }
     get index(): number {
-      const select = this.closest('select');
+      const select = listAround(this);
       return select ? Array.from(select.options).indexOf(this) : 0;
     }
     get form(): Any {
@@ -20659,7 +20741,14 @@ export function installDom(
         if (name === 'select' && at instanceof HTMLSelectElement) {
           return at.form ?? null;
         }
-        if (name === 'hr' || name === 'datalist' || name === 'option') break;
+        if (
+          name === 'hr' ||
+          name === 'datalist' ||
+          name === 'option' ||
+          name === 'selectedcontent'
+        ) {
+          break;
+        }
         if (name === 'optgroup') {
           if (grouped) break;
           grouped = true;
@@ -20693,7 +20782,18 @@ export function installDom(
   /** What a `<select>`'s list of options (HTML 4.10.7) does not go on into:
    *  it holds its options however deep, in a `<div>` as much as in an
    *  `<optgroup>`, so an option moved into a wrapper stays one of them. */
-  const OPTIONS_NOT_IN = new Set(['select', 'hr', 'datalist']);
+  /** The select an option is in, none for a copy a selectedcontent holds of
+   *  one, which is no option of its select (HTML 4.10.10). */
+  const listAround = (option: Any): Any => {
+    const around = option.closest('select, selectedcontent');
+    return around?.localName === 'select' ? around : null;
+  };
+  const OPTIONS_NOT_IN = new Set([
+    'select',
+    'hr',
+    'datalist',
+    'selectedcontent',
+  ]);
   /** The options chosen: those `selected`, as `<Html>` keeps them, and in a
    *  list of one the last of those, or else the first that can be (HTML
    *  4.10.7, "selectedness setting algorithm"). */
@@ -22151,6 +22251,7 @@ export function installDom(
     'addEventListener',
     'removeEventListener',
     'dispatchEvent',
+    'when',
     'customElements',
     // its own `CSS.highlights`, its document's (`registryFor`)
     'CSS',
@@ -22227,6 +22328,10 @@ export function installDom(
     'SharedWorker',
     'IdleDetector',
     'CSSStyleSheet',
+    // whose subscriptions are told nothing once its document is gone
+    'Observable',
+    // and whose listeners are
+    'EventTarget',
     // a node its constructor makes is of its window's document
     'Text',
     'Comment',
@@ -22239,8 +22344,13 @@ export function installDom(
     Response: ['redirect'],
     AbortSignal: ['timeout'],
     IdleDetector: ['requestPermission'],
+    Observable: ['from'],
   };
   let basedConstructors: [string, Any][] = [];
+  /** The document of each `EventTarget` a frame's window of this realm made
+   *  by its own constructor, whose listeners hear nothing once that is gone
+   *  (`listenersRun`). */
+  const targetOwners = new WeakMap<object, Any>();
   /** `Ctor` as a frame window's own: the realm's, made with `docOf()` as the
    *  document its URL is resolved against. */
   const windowConstructor = (Ctor: Any, docOf: () => Any): Any => {
@@ -22254,7 +22364,9 @@ export function installDom(
       const was = constructingIn;
       constructingIn = docOf();
       try {
-        return Reflect.construct(Ctor, args, new.target);
+        const made = Reflect.construct(Ctor, args, new.target);
+        if (name === 'EventTarget') targetOwners.set(made, constructingIn);
+        return made;
       } finally {
         constructingIn = was;
       }
@@ -22282,12 +22394,14 @@ export function installDom(
         configurable: true,
       });
     }
-    // a signal and a node are nobody's own: what the realm's
+    // a signal, a target and a node are nobody's own: what the realm's
     // `AbortController`, its parser and `createTextNode()` make is an
     // `AbortSignal`, a `Text` or a `Comment` of any of its windows, as an
     // element is of their one `Element`
     OfWindow.prototype =
-      name === 'AbortSignal' || Ctor.prototype instanceof Node
+      name === 'AbortSignal' ||
+      name === 'EventTarget' ||
+      Ctor.prototype instanceof Node
         ? Ctor.prototype
         : Object.create(Ctor.prototype, {
             constructor: {
@@ -22574,6 +22688,7 @@ export function installDom(
     'addEventListener',
     'removeEventListener',
     'dispatchEvent',
+    'when',
   ];
   /** Whether code starts with a `"use strict"` of its own, which a `with`
    *  around it would be an error to. */
@@ -23405,6 +23520,16 @@ export function installDom(
         event.isTrusted = false;
         return dispatch(target, event);
       },
+      when(type: Any, options: Any = {}) {
+        if (arguments.length < 1) whenTakesType();
+        return observables().when(
+          target,
+          type,
+          options,
+          current,
+          () => win.Observable.prototype,
+        );
+      },
       postMessage(this: Any, message: Any, options?: Any, transfer?: Any) {
         messageRequired(arguments.length, 'Window');
         const other = otherWindow(this, proxy);
@@ -24178,6 +24303,7 @@ export function installDom(
       addEventListener: forward('addEventListener'),
       removeEventListener: forward('removeEventListener'),
       dispatchEvent: forward('dispatchEvent'),
+      when: forward('when'),
       reportError: forward('reportError'),
     });
     windowProxies.add(proxy);
@@ -24575,7 +24701,73 @@ export function installDom(
     }
     return loc;
   };
+  /** What each `PermissionsPolicy` is of: a document or an `<iframe>`. */
+  const POLICY_OF = new WeakMap<object, Any>();
+  /** A document's policy, or what an `<iframe>`'s attributes would make its
+   *  document's, read as it is asked (Permissions Policy 6). */
+  class PermissionsPolicy {
+    constructor() {
+      if (!makingPolicy) throw new TypeError('Illegal constructor');
+    }
+    allowsFeature(feature: Any, origin?: Any): boolean {
+      const name = str(feature);
+      return (
+        call(
+          'permissionsPolicy',
+          POLICY_OF.get(this)._id,
+          'allows',
+          name,
+          origin === undefined ? undefined : str(origin),
+        ) === true
+      );
+    }
+    features(): string[] {
+      return JSON.parse(
+        call('permissionsPolicy', POLICY_OF.get(this)._id, 'features'),
+      );
+    }
+    allowedFeatures(): string[] {
+      return JSON.parse(
+        call('permissionsPolicy', POLICY_OF.get(this)._id, 'allowed'),
+      );
+    }
+    getAllowlistForFeature(feature: Any): string[] {
+      return JSON.parse(
+        call(
+          'permissionsPolicy',
+          POLICY_OF.get(this)._id,
+          'list',
+          str(feature),
+        ),
+      );
+    }
+  }
+  idlOperations(PermissionsPolicy, {
+    allowsFeature: 1,
+    getAllowlistForFeature: 1,
+  });
+  let makingPolicy = false;
+  const policies = new WeakMap<object, Any>();
+  const policyOf = (of: Any): Any => {
+    // which a prototype has none of, and throws
+    void of._id;
+    let policy = policies.get(of);
+    if (!policy) {
+      makingPolicy = true;
+      try {
+        policy = new PermissionsPolicy();
+      } finally {
+        makingPolicy = false;
+      }
+      POLICY_OF.set(policy, of);
+      policies.set(of, policy);
+    }
+    return policy;
+  };
   class HTMLIFrameElement extends HTMLElement {
+    get permissionsPolicy(): Any {
+      return policyOf(this);
+    }
     get contentDocument(): Any {
       return holdsNavigable(this) ? heldDocumentOf(this) : null;
     }
@@ -28513,6 +28705,8 @@ export function installDom(
             // them: the capitals it writes, which `canvas-text.ts` reads off
             // it, stand for a `fontVariantCaps` put back to `normal`
             this._state.fontVariantCaps = 'normal';
+            // and of the width, as Chrome has it (whatwg/html#8103)
+            this._state.fontStretch = font.stretch ?? 'normal';
           }
           return;
         }
@@ -32767,7 +32961,7 @@ export function installDom(
       // a document `speaker-selection` is not allowed in chooses no output
       // (Audio Output Devices API 2), and the output it plays on already
       // is chosen as it is asked: both settled at once
-      if (call('featureAllowed', 'speaker-selection') === false) {
+      if (call('featureUsed', 'speaker-selection') === false) {
         return Promise.reject(
           new DOMException(
             "Failed to execute 'setSinkId' on 'HTMLMediaElement': Access to the feature \"speaker-selection\" is disallowed by permissions policy.",
@@ -39137,6 +39331,9 @@ export function installDom(
     declare _lastModified?: number;
     _ready = 'loading';
     _current: Any = null;
+    get permissionsPolicy(): Any {
+      return policyOf(this);
+    }
     /** An XML document's content type; null for an HTML one. */
     _type: string | null = null;
     /** What `document.write` has written since `open`, where a page
@@ -40560,6 +40757,9 @@ export function installDom(
         accessKey: TEXT,
         autofocus: FLAG,
         inert: FLAG,
+        // Container Timing's
+        containerTiming: TEXT,
+        containerTimingIgnore: FLAG,
         ...(HTML_IN_CANVAS && { drawable: FLAG }),
         // what moves a heading's level, and where that stops (`headingLevel`)
         headingOffset: unsigned(0),
@@ -43234,7 +43434,9 @@ export function installDom(
         target.nodeType === 9 ? target : target.ownerDocument,
       );
     }
-    const doc = targetWindows.has(target) && TARGET_DOCUMENTS.get(target);
+    const doc = targetWindows.has(target)
+      ? TARGET_DOCUMENTS.get(target)
+      : targetOwners.get(target);
     return doc ? documentRuns(doc) : realmActive();
   };
   callbackRuns = (fn: Any): boolean => {
@@ -44217,7 +44419,7 @@ export function installDom(
    *  (Fullscreen 2, 4): an HTML element, an `<svg>` or a `<math>`, in the
    *  document, and no showing popover or modal dialog, in a document that
    *  may use the feature. */
-  const fullscreenReady = (el: Any): boolean => {
+  const fullscreenReady = (el: Any, again = false): boolean => {
     const ns = el.namespaceURI;
     return (
       (ns === 'http://www.w3.org/1999/xhtml' ||
@@ -44227,7 +44429,11 @@ export function installDom(
       el.isConnected &&
       !popoverShowing(el) &&
       !(el instanceof HTMLDialogElement && isModalDialog(el)) &&
-      call('featureAllowed', 'fullscreen', el.ownerDocument._id) === true &&
+      call(
+        again ? 'featureAllowed' : 'featureUsed',
+        'fullscreen',
+        el.ownerDocument._id,
+      ) === true &&
       !WINDOWS?.pictureInPicture()
     );
   };
@@ -44289,7 +44495,7 @@ export function installDom(
           if (
             el.ownerDocument !== pending ||
             !documentFullyActive(pending) ||
-            !fullscreenReady(el)
+            !fullscreenReady(el, true)
           ) {
             error = true;
           }
@@ -44559,7 +44765,7 @@ export function installDom(
         }
         if (
           call(
-            'featureAllowed',
+            'featureUsed',
             'picture-in-picture',
             doc && doc !== document ? doc._id : undefined,
           ) !== true
@@ -49907,7 +50113,7 @@ export function installDom(
       try {
         // a document its frame's `allow` takes `sync-xhr` from has a
         // network error for every synchronous request (XHR, `send()`)
-        if (call('featureAllowed', 'sync-xhr') === false) {
+        if (call('featureUsed', 'sync-xhr') === false) {
           throw new TypeError('sync-xhr is not allowed here.');
         }
         const href = String(call('resolve', url));
@@ -51171,6 +51377,7 @@ export function installDom(
   };
   class PerformanceObserver {
     static readonly supportedEntryTypes = [
+      'container',
       'element',
       'event',
       'first-input',
@@ -51248,7 +51455,9 @@ export function installDom(
         // none it knows: told nothing, and registered for nothing
         if (!types.length) return;
         if (types.includes('event')) countsRead();
-        if (types.includes('element')) call('timeElements');
+        if (types.includes('element') || types.includes('container')) {
+          call('timeElements');
+        }
         if (types.includes('layout-shift')) call('watchShifts');
         if (types.includes('long-animation-frame')) watchFrames();
         this._mode = mode;
@@ -51263,7 +51472,7 @@ export function installDom(
       this._owesDropped = true;
       this._types.add(type);
       if (type === 'event') countsRead();
-      if (type === 'element') call('timeElements');
+      if (type === 'element' || type === 'container') call('timeElements');
       if (type === 'layout-shift') call('watchShifts');
       if (type === 'long-animation-frame') watchFrames();
       if (type === 'event' && options.durationThreshold !== undefined) {
@@ -51284,6 +51493,7 @@ export function installDom(
           ...eventBuffer,
           ...lcpEntries,
           ...elementEntries,
+          ...containerEntries,
           ...longTasks,
           ...longFrames,
           ...layoutShifts,
@@ -54538,6 +54748,7 @@ export function installDom(
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
     'PaymentManager',
+    'PermissionsPolicy',
     // the DOM's nodes and what is made of them, and what HTML has of a
     // document, a media element, a form and a history: a script tells a
     // worker by asking for one
@@ -54582,6 +54793,7 @@ export function installDom(
     'EventCounts',
     'LargestContentfulPaint',
     'PerformanceElementTiming',
+    'PerformanceContainerTiming',
     'PerformanceLongTaskTiming',
     'TaskAttributionTiming',
     'LayoutShift',
@@ -62086,6 +62298,8 @@ export function installDom(
    *  a source to give a position. */
   const requestPosition = (request: Any, watchId: number): void => {
     const { doc, error: errorCallback } = request;
+    // asked as the page calls it, which is where a report says its code was
+    const allowed = call('featureUsed', 'geolocation') === true;
     setTimer(
       () => {
         if (watchId && !geoWatches.has(watchId)) return;
@@ -62094,7 +62308,7 @@ export function installDom(
           geoCallBack(errorCallback, 1, 'Only secure origins are allowed.');
           return;
         }
-        if (call('featureAllowed', 'geolocation') !== true) {
+        if (!allowed) {
           geoCallBack(
             errorCallback,
             1,
@@ -62315,7 +62529,7 @@ export function installDom(
     base64OfBytes,
     textOf: (bytes: Uint8Array) => new TextDecoder().decode(bytes),
     hasTransientActivation: () => hasTransientActivation(),
-    allowed: (feature: string) => call('featureAllowed', feature) === true,
+    allowed: (feature: string) => call('featureUsed', feature) === true,
     fullyActive: (doc: Any) => activeToTheTop(doc),
     hasFocus: (doc: Any) => doc.hasFocus(),
     sanitize: (html: string) => sanitizedHtml(html),
@@ -62466,7 +62680,7 @@ export function installDom(
             : activeToTheTop(doc));
         const hidden = (): boolean => doc?.visibilityState === 'hidden';
         if (!active()) throw refused('The document is not fully active.');
-        if (call('featureAllowed', 'screen-wake-lock') !== true) {
+        if (call('featureUsed', 'screen-wake-lock') !== true) {
           throw refused(
             'Access to the feature "screen-wake-lock" is disallowed by permissions policy.',
           );
@@ -67688,7 +67902,10 @@ export function installDom(
         asTrusted(new Event('visibilitychange', { bubbles: true })),
       );
     }
-    dispatchOverridden(target, doc, asTrusted(new Event('unload')));
+    // but where its Permissions Policy has no `unload`
+    if (call('unloadAllowed', doc._id) !== false) {
+      dispatchOverridden(target, doc, asTrusted(new Event('unload')));
+    }
     // a document unloaded lets its screen go (Screen Wake Lock, 8.3)
     releaseWakeLocks(doc);
     // and exits Picture-in-Picture (Picture-in-Picture, 4.3)
@@ -74164,6 +74381,7 @@ export function installDom(
     HTMLFieldSetElement,
     HTMLFormElement,
     HTMLIFrameElement,
+    PermissionsPolicy,
     HTMLCanvasElement,
     HTMLMediaElement,
     MediaError,
@@ -76472,6 +76690,10 @@ export function installDom(
       event.isTrusted = false;
       return dispatch(windowTarget, event);
     },
+    when(type: Any, options: Any = {}) {
+      if (arguments.length < 1) whenTakesType();
+      return observables().when(windowTarget, type, options, document);
+    },
   };
   windowMethods.set(G, globalMethods);
   if (!inheritsGlobals) {
@@ -76841,7 +77063,7 @@ export function installDom(
         dispatch(target, event);
       },
       task: (fn: () => void) => setTimer(fn, 0, [], false),
-      allowed: () => call('featureAllowed', 'encrypted-media') !== false,
+      allowed: () => call('featureUsed', 'encrypted-media') !== false,
       canPlay: (type: string) => String(call('canPlayType', type) ?? ''),
       open: (el: Any, keys: string): void => {
         call('mseKeys', el._id, keys);
@@ -77048,9 +77270,9 @@ export function installDom(
       !!doc &&
       !doc._unloaded &&
       (doc === document ? call('fullyActive') !== false : activeToTheTop(doc)),
-    allowed: (feature: string, doc: Any) =>
+    allowed: (feature: string, doc: Any, quiet = false) =>
       call(
-        'featureAllowed',
+        quiet ? 'featureAllowed' : 'featureUsed',
         feature,
         !doc || doc === document ? undefined : idOf(doc),
       ) === true,
@@ -77117,9 +77339,9 @@ export function installDom(
       !!doc &&
       !doc._unloaded &&
       (doc === document ? call('fullyActive') !== false : activeToTheTop(doc)),
-    allowed: (feature: string, doc: Any) =>
+    allowed: (feature: string, doc: Any, quiet = false) =>
       call(
-        'featureAllowed',
+        quiet ? 'featureAllowed' : 'featureUsed',
         feature,
         !doc || doc === document ? undefined : idOf(doc),
       ) === true,
@@ -77161,6 +77383,8 @@ export function installDom(
     );
   };
   placePeripheralApis();
+  // in every realm (`observable.ts`)
+  lateInterfaces(['Observable', 'Subscriber'], () => observables().classes);
 
   // --- what a page may ask of the machine and its user ----------------------------
   //
@@ -77205,9 +77429,9 @@ export function installDom(
         (doc === document
           ? call('fullyActive') !== false
           : activeToTheTop(doc)),
-      allowed: (feature: string, doc: Any) =>
+      allowed: (feature: string, doc: Any, quiet = false) =>
         call(
-          'featureAllowed',
+          quiet ? 'featureAllowed' : 'featureUsed',
           feature,
           !doc || doc === document ? undefined : idOf(doc),
         ) === true,
@@ -77362,9 +77586,9 @@ export function installDom(
         (doc === document
           ? call('fullyActive') !== false
           : activeToTheTop(doc)),
-      allowed: (feature: string, doc: Any) =>
+      allowed: (feature: string, doc: Any, quiet = false) =>
         call(
-          'featureAllowed',
+          quiet ? 'featureAllowed' : 'featureUsed',
           feature,
           !doc || doc === document ? undefined : idOf(doc),
         ) === true,
@@ -77449,7 +77673,7 @@ export function installDom(
     askPermission: (name: string, answer: (state: string) => void) => {
       NOTE.ask(name, answer);
     },
-    allowed: (feature: string) => call('featureAllowed', feature) === true,
+    allowed: (feature: string) => call('featureUsed', feature) === true,
     active: () => !document._unloaded && call('fullyActive') !== false,
     hidden: () => !workerGlobal && !!document._hidden,
     timeOrigin: () => Number(G.performance?.timeOrigin) || 0,
@@ -77511,7 +77735,11 @@ export function installDom(
         },
         now: taskNow,
         activated: () => hasTransientActivation(),
-        allowed: () => call('featureAllowed', 'xr-spatial-tracking') === true,
+        allowed: (quiet = false) =>
+          call(
+            quiet ? 'featureAllowed' : 'featureUsed',
+            'xr-spatial-tracking',
+          ) === true,
         report: reportFor,
         gamepad: () => NAV_APIS.gamepad(),
         webgl: WEBGL.xr,
@@ -77564,7 +77792,7 @@ export function installDom(
         async makeXRCompatible(this: Any) {
           const xr = WEBGL.xr as Any;
           if (!xr.is(this)) throw new TypeError('Illegal invocation');
-          if (call('featureAllowed', 'xr-spatial-tracking') !== true) {
+          if (call('featureUsed', 'xr-spatial-tracking') !== true) {
             throw new DOMException(
               'Access to the feature "xr" is disallowed by permissions policy.',
               'SecurityError',
@@ -77650,7 +77878,7 @@ export function installDom(
       const id = setTimer(fn, ms, [], false);
       return () => clearTimer(id);
     },
-    allowed: (feature: string) => call('featureAllowed', feature) === true,
+    allowed: (feature: string) => call('featureUsed', feature) === true,
     active: () =>
       workerGlobal || (!document._unloaded && call('fullyActive') !== false),
     exposing: () =>
@@ -77688,7 +77916,7 @@ export function installDom(
           DOMException,
           idlAttributes,
           idlOperations,
-          allowed: () => call('featureAllowed', 'webnn') === true,
+          allowed: () => call('featureUsed', 'webnn') === true,
           isGPUDevice: (value: Any) =>
             WEBGPU.available &&
             value instanceof (WEBGPU.classes.GPUDevice as Any),
@@ -77754,9 +77982,9 @@ export function installDom(
       !!doc &&
       !doc._unloaded &&
       (doc === document ? call('fullyActive') !== false : activeToTheTop(doc)),
-    allowed: (feature: string, doc: Any) =>
+    allowed: (feature: string, doc: Any, quiet = false) =>
       call(
-        'featureAllowed',
+        quiet ? 'featureAllowed' : 'featureUsed',
         feature,
         !doc || doc === document ? undefined : idOf(doc),
       ) === true,
@@ -77806,7 +78034,7 @@ export function installDom(
     task: (fn: () => void) => {
       setTimer(fn, 0, [], false);
     },
-    allowed: (feature: string) => call('featureAllowed', feature) === true,
+    allowed: (feature: string) => call('featureUsed', feature) === true,
     active: () => !document._unloaded && call('fullyActive') !== false,
     hasTransientActivation: () => hasTransientActivation(),
     consumeActivation: () => consumeActivation(),
@@ -77850,7 +78078,7 @@ export function installDom(
     fire: (target: Any, event: Any) => {
       dispatch(target, asTrusted(event));
     },
-    allowed: (feature: string) => call('featureAllowed', feature) === true,
+    allowed: (feature: string) => call('featureUsed', feature) === true,
     activated: () => stickyActivation,
     hasTransientActivation: () => hasTransientActivation(),
     now: () => Number(G.performance?.now?.()) || 0,
@@ -80439,6 +80667,24 @@ export function installDom(
       default:
         return true;
     }
+  });
+
+  // the host copied a node, whose registries the copy keeps
+  entry('__pinCopies', () => {
+    const [from, to, deep] = input();
+    const node = wrap(Number(from));
+    pinCopies(node, wrap(Number(to)), deep === true, null, node.ownerDocument);
+    return true;
+  });
+
+  // an update of a select's selectedcontent elements is due once the
+  // script that changed it is done (HTML 4.10.7)
+  entry('__selectedQueue', () => {
+    const [id] = input();
+    queueMicrotask(() => {
+      call('selectedPerform', id);
+    });
+    return true;
   });
 
   // the reader's selection moved: reading it tells it to anything listening

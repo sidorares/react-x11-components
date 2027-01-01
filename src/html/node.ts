@@ -571,6 +571,7 @@ import { columnPartArea, columnPartPieces } from './layout/grid.js';
 import type { PlacedTransition } from './layout/block.js';
 import { setShapeImages } from './layout/float-shape.js';
 import {
+  containerRootsOf,
   contentCandidatesOf,
   type PaintedContent,
   FRAMED_VIDEOS,
@@ -4633,6 +4634,11 @@ export class HtmlViewNode extends Node {
 
   /** The script `onParserBlocked` was last called with. */
   private _blockedSent: Element | null = null;
+
+  /** Whether the parser has an element open, its end tag not met yet. */
+  parserOpen(el: Element): boolean {
+    return this._source.isOpen(el);
+  }
 
   /**
    * `document.write` from the script the parse waits at (`HtmlSource.write`):
@@ -10888,6 +10894,7 @@ export class HtmlViewNode extends Node {
     const view = this._viewShown();
     const s = this._scale;
     const found = contentCandidatesOf(tree, {
+      canvas: canvasBackground(tree)?.style ?? null,
       view,
       viewportWidth: this.abs.width,
       drawn: (rect, box) => throughTransforms(rect, box),
@@ -10929,6 +10936,38 @@ export class HtmlViewNode extends Node {
       },
     });
     const out: PaintedContent[] = [];
+    // an SVG `<image>` has no box: where its drawing draws it, for what is
+    // timed alone
+    for (const el of this._source.facts().resources) {
+      if (tagOf(el) !== 'image') continue;
+      if (el.attribs.elementtiming === undefined && !containerRootsOf(el)[0]) {
+        continue;
+      }
+      const url = this._imageUrl(el);
+      const image = url !== undefined ? this._resources.imageSize(url) : null;
+      if (!image || this._resources.image(url!) === null) continue;
+      const drawn = svgAnswer('drawn', el, this._svgMeasureNow(), 0);
+      if (!drawn) continue;
+      const [x, y, w, h] = drawn;
+      const left = Math.max(x, view.x / s);
+      const top = Math.max(y, view.y / s);
+      const width = Math.min(x + w, (view.x + view.width) / s) - left;
+      const height = Math.min(y + h, (view.y + view.height) / s) - top;
+      if (!(width > 0 && height > 0)) continue;
+      out.push({
+        el,
+        url: url!,
+        size: 0,
+        timed: [
+          left - view.x / s,
+          top - view.y / s,
+          width,
+          height,
+          image.width ?? 0,
+          image.height ?? 0,
+        ],
+      });
+    }
     const s2 = s * s;
     for (const c of found) {
       let size = c.visibleArea;
