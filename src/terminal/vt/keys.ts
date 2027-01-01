@@ -338,7 +338,11 @@ export function encodeKey(ev: VtKeyEvent, modes: KeyModes): string | null {
     return null;
   }
   if (ev.ctrlKey) {
-    const c = controlByte(cp);
+    // Under a layout of another script the key's Latin keysym stands in:
+    // Ctrl+C has to interrupt while the user types Russian, and react-x11
+    // puts that keysym in `keysym` whatever layout is active.
+    const c =
+      controlByte(cp) ?? (cp > 0x7f && k !== undefined ? controlByte(k) : null);
     return c === null ? null : meta(c);
   }
   // Super/Meta chords belong to the desktop, not to the program: Meta+Q is
