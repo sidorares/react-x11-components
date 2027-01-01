@@ -35774,6 +35774,40 @@ test('a ResizeObserver tells device pixels as the box is painted, each edge on a
   );
 });
 
+test('a content-visibility: auto section far off shows as the focus or a popover is moved into it, and is skipped again as they leave, at the next read', async () => {
+  // WPT's content-visibility-auto-focus-node-moves and
+  // content-visibility-auto-top-layer-dirty-slots-and-move
+  const doc = await hosted(
+    '<style>#lock { content-visibility: auto; position: fixed; top: 10000px; width: 50px } ::backdrop { display: none }</style>' +
+      '<div id="from"><button id="b">b</button><p id="pop" popover="manual">x</p></div><div id="lock"><p id="in">in</p></div><p id="out"></p><script>' +
+      'const shown = () => { document.body.offsetHeight; return +document.getElementById("in").checkVisibility({ contentVisibilityAuto: true }) };' +
+      'requestAnimationFrame(() => requestAnimationFrame(() => { const r = [shown()];' +
+      'b.focus({ preventScroll: true }); lock.moveBefore(b, null); r.push(shown()); from.moveBefore(b, null); r.push(shown());' +
+      'pop.showPopover(); lock.moveBefore(pop, null); r.push(shown()); from.moveBefore(pop, null); r.push(shown());' +
+      'out.textContent = r.join("") }))</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '01010');
+});
+
+test('what content-visibility: hidden holds is measured with no box for a popover in it, and with the strokes of a drawing in it', async () => {
+  const doc = await hosted(
+    '<style>#h { content-visibility: hidden } rect { stroke-width: 6px; stroke: green }</style>' +
+      '<div id="h"><p id="in" style="width: 30px">in</p><p id="pop" popover="manual" style="width: 40px">x</p><svg><rect id="r" x="5" y="5" width="20" height="20"/></svg></div><p id="out"></p><script>' +
+      'pop.showPopover(); out.textContent = [document.getElementById("in").offsetWidth, pop.offsetWidth, r.isPointInStroke({ x: 3, y: 10 }), r.isPointInStroke({ x: 1, y: 10 })].join()</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), '30,0,true,false');
+});
+
+test('checkVisibility answers for a content-visibility transition a page finished', async () => {
+  const doc = await hosted(
+    '<style>#h { transition: content-visibility 1000s allow-discrete } .x { content-visibility: hidden }</style>' +
+      '<div id="h"><p id="in">in</p></div><p id="out"></p><script>' +
+      'const el = document.getElementById("in"), r = [el.checkVisibility()]; h.className = "x"; r.push(el.checkVisibility());' +
+      'h.getAnimations()[0].finish(); r.push(el.checkVisibility()); out.textContent = r.join()</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'true,true,false');
+});
+
 test('a ResizeObserver tells nothing of what content-visibility skips, and its size once it shows', async () => {
   // CSS Containment 2, 4.1 (WPT's css-contain/content-visibility/content-
   // visibility-031): it was laid out to be measured, and told
