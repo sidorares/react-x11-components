@@ -15792,6 +15792,10 @@ baseline ask the axis.
 (`_styledWidth`, `_styledHeight`): a document with no `vh` keeps its styles
 across a move of the viewport, and they stand for the new height from then on.
 Left at the old one, a `vh` a script set later was taken for the old height's.
+So is what a style read where it came out the same as the one before it, and
+the one before is kept (`Cascade.keepsReads`): `100vh` in place of `260px` in
+a viewport 260 tall is a style that follows the viewport. **Anything new that
+keeps an old style for a new one that equals it calls that.**
 And **a frame's document is measured for its frame in the viewport it had
 first** (`LOCKED_VIEWPORTS`, by the document), by a layout of its own
 (`_tellFrameSize`), so anything new a frame takes from its document goes

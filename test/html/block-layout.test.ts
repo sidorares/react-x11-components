@@ -1196,7 +1196,9 @@ test('justify-self goes down the page in a vertical flow, past the start where u
   assert.deepStrictEqual(at('unsafe', 40), [-20, 0], 'unsafe');
   assert.deepStrictEqual(at('safe', 40), [0, 20], 'neither');
   assert.deepStrictEqual(at('abs', 80), [10, 10], 'about its static position');
-  assert.deepStrictEqual(at('held', 120), [20, 30], 'safe');
+  // and a safe one too, which the box it is positioned in has room for above
+  // that position (csswg-drafts#11934)
+  assert.deepStrictEqual(at('held', 120), [20, 10], 'safe');
   // in a line the rectangle is a point across, and the line down
   assert.deepStrictEqual(at('items', 160), [-10, 24], 'justify-items');
   assert.deepStrictEqual(at('line', 200), [0, 4], 'the end of its line');
