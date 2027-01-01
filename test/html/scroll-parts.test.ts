@@ -181,3 +181,24 @@ test("a fieldset's legend is outside what its overflow clips, and stays as it sc
   assert.equal(top(d), held - 30);
   assert.equal(top(l), was);
 });
+
+test('a scroll marker is inert as its group is, and not as the element it is of', async () => {
+  // css-overflow/scroll-markers/scroll-marker-inert-001 and -002
+  const hit = async (css: string): Promise<string | undefined> => {
+    const { el: node } = await renderScrolled(
+      '<style>body{margin:0}#s{width:100px;height:100px;overflow-y:scroll;' +
+        'scroll-marker-group:before}#s::scroll-marker-group{height:50px}' +
+        '#i{height:300px}#i::scroll-marker{content:"";display:block;' +
+        `width:20px;height:20px}${css}</style>` +
+        '<div id="s"><div id="i"></div></div>',
+      300,
+    );
+    await settle();
+    return node.elementAtPoint(node.abs.x + 10, node.abs.y + 10)?.attribs.id;
+  };
+  assert.equal(await hit(''), 'i');
+  assert.equal(await hit('#i{interactivity:inert}'), 'i');
+  const group = '#s::scroll-marker-group{interactivity:inert}';
+  assert.notEqual(await hit(group), 'i');
+  assert.equal(await hit(`${group}#i::scroll-marker{interactivity:auto}`), 'i');
+});

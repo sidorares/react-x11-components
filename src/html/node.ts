@@ -10587,7 +10587,7 @@ export class HtmlViewNode extends Node {
     if (box && tree.vertical && frameOfBox(box)) return null;
     // a snap container snaps again to what it was snapped to after a
     // layout (`_resnap`), which is its own way of keeping what it shows
-    if (box ? box.style.scrollSnapType : this._viewportSnap()) return null;
+    if (this._snapsAgain(scroller)) return null;
     const port = this._anchorPort(box);
     const root = box ?? tree.root;
     const { across, rl } = this._blockAxis(tree, box);
@@ -10862,6 +10862,8 @@ export class HtmlViewNode extends Node {
         ? this._scrollerOf(anchor.scroller)
         : null;
       if (anchor.scroller && !scroller) continue;
+      // one that came to snap since is where its snap put it
+      if (this._snapsAgain(anchor.scroller)) continue;
       const box = this._anchorAgain(tree, anchor);
       if (!box) continue;
       // `overflow-anchor: none` put on the anchor, on what it is in or on
@@ -10910,6 +10912,16 @@ export class HtmlViewNode extends Node {
         this._anchorViewportBy(dx, dy);
       }
     }
+  }
+
+  /** Whether a scroller, or the viewport for null, snaps to anything after
+   *  a layout: a snap container with no area it may line up keeps what it
+   *  shows by its anchor, as any scroller does. */
+  private _snapsAgain(scroller: Element | null): boolean {
+    const box = scroller ? this._scrollerOf(scroller) : null;
+    if (box && !box.style.scrollSnapType) return false;
+    const snap = box ? this._snapContainerOf(box) : this._viewportSnap();
+    return !!snap?.areas.length;
   }
 
   /** An anchor's box in the tree as it is now. */
@@ -22292,11 +22304,17 @@ export class HtmlViewNode extends Node {
       overX: number,
       overY: number,
     ): number =>
-      (y > 0.5 ? TOP_EDGE : 0) |
-      (y < overY - 0.5 ? BOTTOM_EDGE : 0) |
-      (x > 0.5 ? LEFT_EDGE : 0) |
-      (x < overX - 0.5 ? RIGHT_EDGE : 0);
+      // on an axis the user scrolls alone (CSS Conditional 5, 3.2.6's
+      // `scrollable`): `overflow: hidden` is a script's to scroll
+      (userY && y > 0.5 ? TOP_EDGE : 0) |
+      (userY && y < overY - 0.5 ? BOTTOM_EDGE : 0) |
+      (userX && x > 0.5 ? LEFT_EDGE : 0) |
+      (userX && x < overX - 0.5 ? RIGHT_EDGE : 0);
+    let userX = true;
+    let userY = true;
     if (scrolls(style)) {
+      userX = wheelScrolls(box, 'x');
+      userY = wheelScrolls(box, 'y');
       const st = scrollStateOf(box);
       // a single-axis scroll container's clipped axis scrolls nowhere
       scrollable = edges(st.x, st.y, maxScroll(st, 'x'), maxScroll(st, 'y'));
@@ -22304,6 +22322,9 @@ export class HtmlViewNode extends Node {
       // the root, which the pane the document is in scrolls
       const viewport = this._viewportInDocument();
       if (viewport) {
+        const overflow = this._tree?.viewportOverflow;
+        userX = !/^(?:hidden|clip)$/.test(overflow?.x ?? '');
+        userY = !/^(?:hidden|clip)$/.test(overflow?.y ?? '');
         const port = this._scrollportSize(viewport);
         scrollable = edges(
           viewport.x,
@@ -31244,6 +31265,12 @@ export class HtmlViewNode extends Node {
       if (el === this._source.document) {
         const snap = this._viewportSnap();
         const pane = this._pane();
+        // no snap container now, as a box below
+        if (!snap && pane && (keys.x || keys.y)) {
+          const was = this._snapTargets(el).key;
+          this._snapped.set(el, { x: null, y: null });
+          this._noteSnapLaidOut(el, was, false);
+        }
         if (!snap || !pane) continue;
         if (lostOnly && !lost(snap, keys, pane.scrollX, pane.scrollY)) {
           continue;
@@ -31295,27 +31322,30 @@ export class HtmlViewNode extends Node {
       }
     }
     // a mandatory container must be at rest at a snap position, whether or
-    // not a script scrolled it — the viewport too, where the root is one
+    // not a script scrolled it — the viewport too, where the root is one —
+    // and a proximity one where a position is near (CSS Scroll Snap 1, 5.4)
     if (lostOnly) return;
     const doc = this._source.document;
     const viewport =
       this._snapped.has(doc) || this._userScrolls.has(doc)
         ? null
         : this._viewportSnap();
-    const pane = viewport?.style.scrollSnapType?.mandatory && this._pane();
+    const pane = viewport?.style.scrollSnapType && this._pane();
     if (viewport && pane) {
       const at = snapTo(viewport, pane.scrollX, pane.scrollY);
-      this._noteViewportSnap(at);
-      this._seedSnapTold(doc);
-      this._scrollPaneTo(pane, at.x, at.y);
+      if (
+        viewport.style.scrollSnapType!.mandatory ||
+        at.targetX ||
+        at.targetY
+      ) {
+        this._noteViewportSnap(at);
+        this._seedSnapTold(doc);
+        this._scrollPaneTo(pane, at.x, at.y);
+      }
     }
     for (const box of snapContainersIn(tree.root)) {
       const el = box.el!;
-      if (
-        this._snapped.has(el) ||
-        this._userScrolls.has(el) ||
-        !box.style.scrollSnapType!.mandatory
-      ) {
+      if (this._snapped.has(el) || this._userScrolls.has(el)) {
         continue;
       }
       const snap = this._snapContainerOf(box);
@@ -31323,6 +31353,9 @@ export class HtmlViewNode extends Node {
       const scrolled = scrollStateOf(box);
       const state = pageScrollOf(box, scrolled);
       const at = snapTo(snap, state.x, state.y);
+      if (!box.style.scrollSnapType!.mandatory && !at.targetX && !at.targetY) {
+        continue;
+      }
       this._snapped.set(el, snapKeysOf(at, this._focus.element ?? null));
       this._seedSnapTold(el);
       if (Math.abs(at.x - state.x) >= 0.5 || Math.abs(at.y - state.y) >= 0.5) {
@@ -39050,6 +39083,29 @@ function offInlineCorner(
   });
 }
 
+/**
+ * Whether the scroll marker a box is or is in is inert, or undefined for a
+ * box in none: as its own rules say, or its group's, or what the group
+ * scrolls, whose box it is in, and not as the element it is of, which may be
+ * inert with its marker working still (WPT's css-overflow/scroll-markers/
+ * scroll-marker-inert-002).
+ */
+function markerInert(
+  hit: Box | null,
+  inert: (el: Element) => boolean,
+): boolean | undefined {
+  let box = hit;
+  while (box && !box.el && box.pseudo !== 'scroll-marker') box = box.parent;
+  if (!box || box.el) return undefined;
+  const own = box.style.passive.interactivity;
+  if (own) return own === 'inert';
+  while (box && box.pseudo !== 'scroll-marker-group') box = box.parent;
+  if (!box) return undefined;
+  if (box.style.passive.interactivity === 'inert') return true;
+  const scroller = GENERATED_FROM.get(box);
+  return scroller ? inert(scroller) : undefined;
+}
+
 function deepestAt(
   tree: BoxTree,
   x: number,
@@ -39124,7 +39180,7 @@ function deepestAt(
     if (style.visibility !== 'visible' || style.pointerEvents === 'none') {
       return;
     }
-    if (inert(el)) return;
+    if (markerInert(hitBox, inert) ?? inert(el)) return;
     if (inCanvas && undrawnContent(el)) return;
     // a table's rows, row groups and columns are no target of their own: a
     // point in a row is its cell's, and one between cells the table's, as
