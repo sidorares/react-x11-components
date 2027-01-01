@@ -638,7 +638,7 @@ test("a context's url() filter runs the <filter> it names in the canvas's docume
   assert.notDeepEqual(plain, [255, 0, 0, 255]);
 });
 
-test('a float16 canvas keeps the colours past its gamut of a bitmap drawn on it at its own size', async () => {
+test('a float16 canvas keeps the colours past its gamut of a bitmap drawn on it, at any size', async () => {
   // WPT's 2d.imageData.createImageBitmap.p3.rgba.unorm8: an sRGB canvas of
   // half floats read a P3 red back as (234, 51, 35)
   const page = await scriptedPage(
@@ -651,17 +651,17 @@ test('a float16 canvas keeps the colours past its gamut of a bitmap drawn on it 
          if (w) y.drawImage(b, 1, 1, w, w); else y.drawImage(b, 1, 1);
          return Array.from(y.getImageData(1, 1, 1, 1, { colorSpace: 'display-p3' }).data);
        };
-       console.log('out ' + JSON.stringify([read('float16'), read('float16', 2)[0] < 255, read('unorm8')[0] < 255]));
+       console.log('out ' + JSON.stringify([read('float16'), read('float16', 2), read('unorm8')[0] < 255]));
      });</script>`,
   );
   assert.deepEqual(JSON.parse(await page.until('out')), [
     [255, 0, 0, 255],
-    true,
+    [255, 0, 0, 255],
     true,
   ]);
 });
 
-test('a float16 canvas keeps what is put in it past its gamut, until something draws', async () => {
+test('a float16 canvas keeps what is put in it past its gamut, whatever else draws', async () => {
   // WPT's color-type/2d.color.type.*.f16*: a float16 canvas was bytes, so
   // Display P3's (5, 250, 128), which is out of sRGB, came back clipped,
   // and sRGB's (5, 250, 128) came back from a P3 canvas a few levels off
@@ -679,10 +679,92 @@ test('a float16 canvas keeps what is put in it past its gamut, until something d
      };
      return [put('srgb', 'display-p3', 'display-p3'), put('display-p3', 'srgb', 'srgb')];`,
   )) as number[][][];
-  assert.deepEqual(out[0][0], [5, 250, 128, 255]);
-  assert.deepEqual(out[1][0], [5, 250, 128, 255]);
-  // a draw anywhere leaves what the bitmap's bytes hold: clipped to sRGB
-  assert.ok(out[0][1][0] > 100, `${out[0][1]}`);
+  for (const [first, after] of out) {
+    assert.deepEqual(first, [5, 250, 128, 255]);
+    assert.deepEqual(after, [5, 250, 128, 255]);
+  }
+});
+
+test('a float16 canvas draws in floats: no colour is rounded to a byte or cut to its gamut', async () => {
+  // WPT's color-type/2d.color.type.float16.*: 0.3 is 76.5 of 255, which
+  // bytes cannot hold, and every way of drawing one is read back
+  const out = (await inPage(
+    `var make = function (space) {
+       return new OffscreenCanvas(20, 4).getContext('2d', { colorType: 'float16', colorSpace: space });
+     };
+     var run = function (space) {
+       var col = function (r, g, b, a) { return 'color(' + space + ' ' + r + ' ' + g + ' ' + b + ' / ' + (a === undefined ? 1 : a) + ')'; };
+       var y = make(space);
+       var px = function (c, i) { return Array.from(c.getImageData(i, 1, 1, 1, { colorSpace: space }).data, function (v) { return v; }); };
+       // read at a hundredth of a byte, by spreading a narrow range over all
+       // of one: a byte canvas has the steps of its bytes, a float one none
+       var fine = function (c, i) {
+         var d = make(space); d.drawImage(c.canvas, -i, -1);
+         d.globalCompositeOperation = 'difference'; d.fillStyle = col(0.298, 0.498, 0.698); d.fillRect(0, 0, 1, 1);
+         d.globalCompositeOperation = 'lighter';
+         for (var k = 0; k < 6; k++) d.drawImage(d.canvas, 0, 0);
+         return Array.from(d.getImageData(0, 0, 1, 1).data.slice(0, 3));
+       };
+       y.fillStyle = col(0.3, 0.5, 0.7); y.fillRect(0, 0, 2, 4);
+       y.beginPath(); y.rect(2, 0, 2, 4); y.fill();
+       y.save(); y.beginPath(); y.rect(4, 0, 1, 4); y.clip(); y.fillRect(4, 0, 2, 4); y.restore();
+       var g = y.createLinearGradient(6, 0, 8, 0); g.addColorStop(0, col(0.3, 0.5, 0.7)); g.addColorStop(1, col(0.3, 0.5, 0.7));
+       y.fillStyle = g; y.fillRect(6, 0, 2, 4);
+       var s = make(space); s.fillStyle = col(0.3, 0.5, 0.7); s.fillRect(0, 0, 20, 4);
+       y.fillStyle = y.createPattern(s.canvas, 'repeat'); y.fillRect(8, 0, 2, 4);
+       y.shadowColor = col(0.3, 0.5, 0.7); y.shadowOffsetX = 2; y.fillStyle = '#000'; y.fillRect(10, 0, 2, 4);
+       y.shadowColor = 'transparent';
+       y.fillStyle = col(1.5, 0.5, 0.25); y.fillRect(14, 0, 1, 4);
+       // what is past the gamut is there still: a third of it is a half
+       var dim = make(space); dim.fillStyle = '#000'; dim.fillRect(0, 0, 20, 4); dim.globalAlpha = 1 / 3; dim.drawImage(y.canvas, 0, 0);
+       return [[0, 2, 4, 6, 8, 12].map(function (i) { return fine(y, i); }), px(dim, 14)];
+     };
+     return ['srgb', 'srgb-linear', 'display-p3', 'display-p3-linear'].map(run);`,
+  )) as [number[][], number[]][];
+  for (const [draws, dim] of out) {
+    // 0.002 doubled six times is 0.128, 32.6 of 255, where the bytes nearest
+    // these are a tenth of a level to a half off, or 6 to 33 from it
+    for (const rgb of draws) {
+      for (const v of rgb) assert.ok(Math.abs(v - 32.6) <= 2, `${rgb}`);
+    }
+    assert.ok(Math.abs(dim[0] - 127.5) <= 1, `${dim}`);
+  }
+});
+
+test('an ImageData keeps its colour space and its format as it is cloned, and a float16 bitmap its floats', async () => {
+  const page = await scriptedPage(
+    `<script>
+     var half = typeof Float16Array === 'function';
+     var im = new ImageData(1, 1, { colorSpace: 'display-p3', pixelFormat: half ? 'rgba-float16' : 'rgba-unorm8' });
+     if (half) im.data.set([1.5, -0.25, 0.3, 1]); else im.data.set([255, 0, 77, 255]);
+     var say = function (d) { return [d.colorSpace, d.pixelFormat, Array.from(d.data, function (v) { return Math.round(v * 1000) / 1000; })]; };
+     var c = new OffscreenCanvas(1, 1).getContext('2d', { colorType: 'float16', colorSpace: 'display-p3' });
+     c.fillStyle = 'color(display-p3 1.5 0.5 0.25)'; c.fillRect(0, 0, 1, 1);
+     var moved = c.canvas.transferToImageBitmap();
+     var read = function (b) {
+       var y = new OffscreenCanvas(1, 1).getContext('2d', { colorType: 'float16', colorSpace: 'display-p3' });
+       y.fillRect(0, 0, 1, 1); y.globalAlpha = 1 / 3; y.drawImage(b, 0, 0);
+       return Array.from(y.getImageData(0, 0, 1, 1).data);
+     };
+     var w = new Worker(URL.createObjectURL(new Blob(['onmessage = function (e) { postMessage(e.data); }'])));
+     w.onmessage = function (e) {
+       console.log('out ' + JSON.stringify([half, say(im), say(structuredClone(im)), say(e.data[0]), read(moved), read(structuredClone(moved)), read(e.data[1])]));
+     };
+     w.postMessage([im, moved]);
+     </script>`,
+  );
+  const [half, im, clone, across, ...bitmaps] = JSON.parse(
+    await page.until('out'),
+  );
+  assert.deepEqual(im.slice(0, 2), [
+    'display-p3',
+    half ? 'rgba-float16' : 'rgba-unorm8',
+  ]);
+  assert.deepEqual(clone, im);
+  assert.deepEqual(across, im);
+  for (const rgb of bitmaps) {
+    assert.ok(Math.abs(rgb[0] - 127.5) <= 1, `${rgb}`);
+  }
 });
 
 test("roundRect's radii are points or numbers, and a negative side winds it back", async () => {

@@ -13323,6 +13323,13 @@ image draw them there as the file has them, where an sRGB canvas, and the
 document, draw them clipped to sRGB.
 A `display-p3` canvas is had as a file in P3, a PNG whose `cICP` says so,
 and a bitmap of a P3 canvas or a P3 `ImageData` keeps its colours.
+A `colorType: 'float16'` canvas holds floats, so nothing drawn on it is
+rounded to a byte or cut to its gamut, by any way of drawing but a `filter`,
+and `getImageData` reads them back as `rgba-float16`.
+An `ImageBitmap` of one, or of an `ImageData` of half floats, keeps them, and
+an `ImageData` keeps its colour space and its format as it is cloned.
+It takes four times the memory of a canvas of bytes and is had as a file of 8
+bits a channel, and it is shown as sRGB.
 A colour inside another, a `color-mix()`'s or a relative colour's origin, is
 computed from as it was given, and `el.style` reads a legacy one there as an
 `rgb()` of whole bytes: `hsl(180 0% 50%)` in one reads `rgb(128, 128, 128)`
