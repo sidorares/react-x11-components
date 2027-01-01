@@ -28513,6 +28513,8 @@ export function installDom(
             // them: the capitals it writes, which `canvas-text.ts` reads off
             // it, stand for a `fontVariantCaps` put back to `normal`
             this._state.fontVariantCaps = 'normal';
+            // and of the width, as Chrome has it (whatwg/html#8103)
+            this._state.fontStretch = font.stretch ?? 'normal';
           }
           return;
         }
