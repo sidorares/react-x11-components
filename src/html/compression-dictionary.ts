@@ -53,17 +53,21 @@ export interface Dictionary {
   added: number;
 }
 
-type Item =
+type Item = (
   | { kind: 'string'; value: string }
   | { kind: 'token'; value: string }
   | { kind: 'boolean'; value: boolean }
   | { kind: 'list'; value: Item[] }
-  | { kind: 'other' };
+  | { kind: 'other' }
+) & {
+  /** The parameters of a member that are strings or tokens. */
+  params?: Record<string, string>;
+};
 
 /**
  * A Structured Field dictionary (RFC 9651, 4.2.2), the parts a dictionary's
  * header uses: strings, tokens, booleans, integers and inner lists, each
- * with its parameters passed over. Null where it does not parse.
+ * with what of its parameters is text. Null where it does not parse.
  */
 export function parseSfDictionary(text: string): Map<string, Item> | null {
   const out = new Map<string, Item>();
@@ -120,14 +124,19 @@ export function parseSfDictionary(text: string): Map<string, Item> | null {
     }
     return null;
   };
-  const params = (): boolean => {
+  const params = (of: Item): boolean => {
     while (text[at] === ';') {
       at++;
       ws();
-      if (key() === null) return false;
+      const name = key();
+      if (name === null) return false;
       if (text[at] === '=') {
         at++;
-        if (bare() === null) return false;
+        const value = bare();
+        if (value === null) return false;
+        if (value.kind === 'string' || value.kind === 'token') {
+          (of.params ??= {})[name] = value.value;
+        }
       }
     }
     return true;
@@ -143,14 +152,15 @@ export function parseSfDictionary(text: string): Map<string, Item> | null {
           break;
         }
         const one = bare();
-        if (!one || !params()) return null;
+        if (!one || !params(one)) return null;
         value.push(one);
         if (text[at] !== ' ' && text[at] !== ')') return null;
       }
-      return params() ? { kind: 'list', value } : null;
+      const list: Item = { kind: 'list', value };
+      return params(list) ? list : null;
     }
     const one = bare();
-    return one && params() ? one : null;
+    return one && params(one) ? one : null;
   };
   ws();
   while (at < text.length) {
@@ -164,7 +174,7 @@ export function parseSfDictionary(text: string): Map<string, Item> | null {
       value = one;
     } else {
       value = { kind: 'boolean', value: true };
-      if (!params()) return null;
+      if (!params(value)) return null;
     }
     out.set(name, value);
     ws();

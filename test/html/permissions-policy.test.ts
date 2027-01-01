@@ -12,6 +12,7 @@ import { Html, preloadHtmlScripts } from '../../src/html/index.js';
 import type { HtmlScripts } from '../../src/html/index.js';
 import {
   allowlistMatches,
+  allowlistText,
   containerPolicy,
   defaultAllowlist,
   parseAllowAttribute,
@@ -424,4 +425,244 @@ test("a permission the user granted is no frame's whose allow takes the feature 
   assert.equal(await said(logs, 'plain'), 'granted');
   assert.equal(await said(logs, 'refused-other'), 'denied');
   assert.equal(await said(logs, 'given-other'), 'granted');
+});
+
+nodeTest('a header names a scheme, a host or a port by a wildcard', () => {
+  const list = (value: string) =>
+    parsePermissionsPolicy(
+      [['permissions-policy', `fullscreen=(${value})`]],
+      APP,
+    ).get('fullscreen')!;
+  for (const [expression, holds, holdsNot] of [
+    ['https:', 'https://a.test:81', 'http://a.test'],
+    ['https://*:8443', 'https://a.test:8443', 'https://a.test'],
+    ['https://a.test:*', 'https://a.test:81', 'https://b.test'],
+    ['https://*.a.test', 'https://b.a.test', 'https://a.test'],
+  ] as const) {
+    const of = list(`"${expression}"`);
+    assert.deepEqual(allowlistText(of), [expression]);
+    assert.equal(allowlistMatches(of, holds), true, expression);
+    assert.equal(allowlistMatches(of, holdsNot), false, expression);
+  }
+  for (const wrong of [
+    '*://a.test',
+    'https://*.*.a.test',
+    'https://a.*.test',
+    'https://*a.test',
+  ]) {
+    assert.deepEqual(allowlistText(list(`"${wrong}" self`)), [APP], wrong);
+  }
+});
+
+test("a page reads its document's policy and a frame's, as the frame's attributes stand", async () => {
+  const logs = await scene(
+    `<iframe id="f"></iframe><script>
+      const own = document.permissionsPolicy;
+      const say = (name, value) => console.log(name + ': ' + JSON.stringify(value));
+      say('same', own === document.permissionsPolicy);
+      say('features', [own.features().includes('payment'), own.features().includes('browsing-topics')]);
+      say('list', own.getAllowlistForFeature('fullscreen'));
+      say('none', own.getAllowlistForFeature('camera'));
+      say('default', [own.getAllowlistForFeature('usb'), own.getAllowlistForFeature('gamepad')]);
+      say('allowed', [own.allowedFeatures().includes('fullscreen'), own.allowedFeatures().includes('camera')]);
+      say('origins', ['${APP}', '${OTHER}', 'https://third.test', 'no url'].map((o) => own.allowsFeature('fullscreen', o)));
+      say('unknown', own.allowsFeature('nonsense'));
+      const f = document.getElementById('f');
+      const policy = f.permissionsPolicy;
+      const has = () => policy.allowedFeatures().includes('fullscreen');
+      const seen = [has()];
+      f.src = '${OTHER}/';
+      seen.push(has());
+      f.allow = 'fullscreen';
+      seen.push(has());
+      f.src = 'https://third.test/';
+      seen.push(has());
+      f.allow = 'camera *';
+      seen.push(policy.allowsFeature('camera'));
+      say('frame', seen);
+      try { new PermissionsPolicy(); } catch (e) { say('made', e.name); }
+    <\/script>`,
+    {},
+    {
+      headers: [
+        ['permissions-policy', `fullscreen=(self "${OTHER}"), camera=()`],
+      ],
+    },
+  );
+  assert.equal(await said(logs, 'same'), 'true');
+  // one this has no use for is not said to be supported
+  assert.equal(await said(logs, 'features'), '[true,false]');
+  assert.equal(await said(logs, 'list'), JSON.stringify([APP, OTHER]));
+  assert.equal(await said(logs, 'none'), '[]');
+  assert.equal(await said(logs, 'default'), JSON.stringify([[APP], ['*']]));
+  assert.equal(await said(logs, 'allowed'), '[true,false]');
+  assert.equal(await said(logs, 'origins'), '[true,true,false,false]');
+  assert.equal(await said(logs, 'unknown'), 'false');
+  // the frame's own, its `src`'s with no `allow`, with one, one the page's
+  // header does not hold, and one the page has not itself
+  assert.equal(await said(logs, 'frame'), '[true,false,true,false,false]');
+  assert.equal(await said(logs, 'made'), '"TypeError"');
+});
+
+test("'src' of a sandboxed frame is a document of the origin its src names", async () => {
+  // WPT's permissions-policy-opaque-origin-history and
+  // policy-extends-to-sandbox
+  const logs = await scene(
+    `${LISTENS}
+    <iframe allow="fullscreen" sandbox="allow-scripts" src="${OTHER}/boxed"></iframe>
+    <iframe sandbox="allow-scripts" src="${OTHER}/silent"></iframe>
+    <iframe allow="fullscreen" sandbox="allow-scripts" src="${OTHER}/moves"></iframe>`,
+    {
+      [`${OTHER}/boxed`]: reports(
+        'boxed',
+        `<iframe sandbox="allow-scripts" src="${OTHER}/within"></iframe>`,
+      ),
+      [`${OTHER}/within`]: reports('within'),
+      [`${OTHER}/silent`]: reports('silent'),
+      [`${OTHER}/moves`]: `<script>location = 'https://third.test/moved';<\/script>`,
+      ['https://third.test/moved']: reports('moved'),
+    },
+  );
+  assert.equal(await said(logs, 'boxed'), 'true');
+  // two opaque origins are not one
+  assert.equal(await said(logs, 'within'), 'false');
+  assert.equal(await said(logs, 'silent'), 'false');
+  assert.equal(await said(logs, 'moved'), 'false');
+});
+
+/** What a page's observer logs, and what its endpoints are sent. */
+async function violations(
+  script: string,
+  headers: [string, string][],
+): Promise<{ logs: string[]; sent: [string, string][] }> {
+  const sent: [string, string][] = [];
+  const logs = await scene(
+    `<script>
+      new ReportingObserver((reports) => {
+        for (const r of reports) console.log('report: ' + JSON.stringify([r.type, r.url, r.body]));
+      }, { types: ['permissions-policy-violation', 'potential-permissions-policy-violation'] }).observe();
+      ${script}
+    <\/script>`,
+    {},
+    {
+      headers: [
+        ...headers,
+        ['reporting-endpoints', 'one="/one", two="/two", default="/rest"'],
+      ],
+      fetch: async (request) => {
+        if (request.destination === 'report') {
+          sent.push([request.url, String(request.body)]);
+        }
+        return {
+          url: request.url,
+          status: 200,
+          statusText: '',
+          redirected: false,
+          headers: HTML,
+          body: '',
+        };
+      },
+    },
+  );
+  await act(() => new Promise((r) => setTimeout(r, 30)));
+  return { logs, sent };
+}
+
+test('a feature a page uses against its policy is reported to its observers and to the endpoint the policy names', async () => {
+  const { logs, sent } = await violations(
+    `document.fullscreenEnabled;
+     navigator.canShare && navigator.canShare({});
+     document.body.requestFullscreen().catch(() => console.log('refused: yes'));`,
+    [
+      ['permissions-policy', 'fullscreen=();report-to=one, web-share=()'],
+      // a use the document may not make is not reported twice
+      ['permissions-policy-report-only', 'fullscreen=();report-to=two'],
+    ],
+  );
+  assert.equal(await said(logs, 'refused'), 'yes');
+  const told = logs.filter((l) => l.startsWith('report: '));
+  // asking whether it is allowed is no use of it
+  assert.equal(told.length, 1, logs.join('\n'));
+  const [type, url, body] = JSON.parse(told[0]!.slice(8));
+  assert.equal(type, 'permissions-policy-violation');
+  assert.equal(url, `${APP}/`);
+  assert.equal(body.featureId, 'fullscreen');
+  assert.equal(body.disposition, 'enforce');
+  assert.equal(body.sourceFile, `${APP}/`);
+  assert.equal(typeof body.lineNumber, 'number');
+  assert.deepEqual(
+    sent.map(([to]) => to),
+    [`${APP}/one`],
+  );
+  assert.deepEqual(JSON.parse(sent[0]![1])[0].body, body);
+});
+
+test('a Permissions-Policy-Report-Only refuses nothing and reports what it would', async () => {
+  const { logs, sent } = await violations(
+    `navigator.keyboard.getLayoutMap().then((m) => console.log('read: ' + m.size));`,
+    [['permissions-policy-report-only', 'keyboard-map=()']],
+  );
+  assert.equal(await said(logs, 'read'), '0');
+  const body = JSON.parse(await said(logs, 'report'))[2];
+  assert.equal(body.featureId, 'keyboard-map');
+  assert.equal(body.disposition, 'report');
+  // one that names no endpoint is the default's
+  assert.deepEqual(
+    sent.map(([to]) => to),
+    [`${APP}/rest`],
+  );
+});
+
+test("a frame's allow that hands on what its document may not is a potential violation", async () => {
+  const { logs } = await violations(
+    `const f = document.createElement('iframe');
+     f.allow = 'camera; geolocation';
+     f.src = '/framed';
+     document.body.append(f);`,
+    [['permissions-policy', 'camera=()']],
+  );
+  const [type, , body] = JSON.parse(await said(logs, 'report'));
+  assert.equal(type, 'potential-permissions-policy-violation');
+  assert.equal(body.featureId, 'camera');
+  assert.equal(body.allowAttribute, 'camera; geolocation');
+  assert.equal(body.srcAttribute, '/framed');
+  assert.equal(logs.filter((l) => l.startsWith('report: ')).length, 1);
+});
+
+test('a document whose policy has no unload is told none as it goes', async () => {
+  const logs = await scene(
+    `${LISTENS}
+    <iframe id="a" src="${APP}/a"></iframe>
+    <iframe id="b" allow="unload 'none'" src="${APP}/b"></iframe>
+    <iframe id="c" src="${APP}/c"></iframe>
+    <script>
+      onload = () => {
+        for (const id of ['a', 'b', 'c']) {
+          const w = document.getElementById(id).contentWindow;
+          for (const type of ['pagehide', 'unload']) {
+            w.addEventListener(type, () => console.log(id + '-' + type + ': yes'));
+          }
+        }
+        document.getElementById('a').remove();
+        document.getElementById('b').remove();
+        document.getElementById('c').remove();
+        setTimeout(() => console.log('gone: yes'), 50);
+      };
+    <\/script>`,
+    {
+      [`${APP}/a`]: 'a',
+      [`${APP}/b`]: 'b',
+      [`${APP}/c`]: {
+        body: '<script>1<\/script>c',
+        headers: [['permissions-policy', 'unload=()']],
+      },
+    },
+  );
+  await said(logs, 'gone');
+  assert.deepEqual(logs.filter((l) => l !== 'gone: yes').sort(), [
+    'a-pagehide: yes',
+    'a-unload: yes',
+    'b-pagehide: yes',
+    'c-pagehide: yes',
+  ]);
 });

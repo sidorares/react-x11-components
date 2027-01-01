@@ -5402,12 +5402,30 @@ frame handed a feature hands it on by default to the frames of its own origin
 it holds.
 What `allow` says is read as the frame's navigation begins, so a page that
 changes it after changes nothing of the document that navigation brought.
-An opaque origin is held by `*` alone: `'src'` of a sandboxed frame is no
-document's, where Chromium's holds the sandbox's first document.
+An opaque origin is held by `*` alone, but for `'src'`, which holds the
+document of the `data:` URL a frame's `src` names and, in a sandbox, one of the
+origin it names.
+A header may name a scheme (`https:`), or an origin with a `*` for its host, the
+start of its host or its port.
 `document.fullscreenEnabled` and `requestFullscreen()` ask it, beside every
 permission a policy-controlled feature decides (`navigator.permissions`,
 geolocation, the camera and microphone, wake locks, storage access) and a
 synchronous `XMLHttpRequest`.
+A document whose policy has no `unload` is told `pagehide` and no `unload` as it
+goes.
+
+A page reads its policy in `document.permissionsPolicy`, and what an `<iframe>`'s
+attributes would make of its document's in `iframe.permissionsPolicy`.
+`features()` leaves out the features nothing here uses, such as
+`browsing-topics`, since a page takes one in the list for the feature itself.
+A feature the page uses against its policy is a `permissions-policy-violation`
+report, to its `ReportingObserver`s and to the endpoint the header's `report-to`
+names, or the `default` one.
+`Permissions-Policy-Report-Only` refuses nothing and reports what it would.
+An `allow` that hands on what the page may not use is a
+`potential-permissions-policy-violation`.
+Asking whether a feature is allowed, as `document.fullscreenEnabled` does, is no
+use of it and reports nothing, and a worker reports nothing.
 
 **A frame whose document is a network error shows an error page of no
 origin** — a connection that failed, a response the runtime's HTTP parser
