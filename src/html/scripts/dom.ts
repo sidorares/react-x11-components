@@ -35499,6 +35499,7 @@ export function installDom(
     /** The texts of what its block holds, before what may not stand where
      *  it is is left out (`keptRules`). */
     _texts(): string[] {
+      if (inFunction(this)) return functionItems(blockOf(this._text));
       const how = this._nesting();
       if (!how) {
         return JSON.parse(String(call('cssRules', blockOf(this._text))));
@@ -35515,6 +35516,7 @@ export function installDom(
     }
     /** The texts of the rules it holds, as `cssRules` lists them. */
     _children(): string[] {
+      if (inFunction(this)) return this._texts();
       const inStyle = this._inStyle();
       return this._texts().filter((_, i, texts) =>
         keptRules(texts, true, inStyle).includes(i),
@@ -35557,6 +35559,16 @@ export function installDom(
     /** The text of the one rule `given` is, where it may stand in this
      *  rule's block, or an error for `insertRule` to throw. */
     _ruleFor(given: string): string {
+      if (inFunction(this)) {
+        const items = functionItems(given);
+        if (items.length === 1) return items[0];
+        // a rule of another kind may not stand there
+        oneRule(given);
+        throw new DOMException(
+          `Failed to insert the rule '${given}': it may not be in a function.`,
+          'HierarchyRequestError',
+        );
+      }
       const nesting = this._nesting();
       let text: string;
       try {
@@ -35918,6 +35930,25 @@ export function installDom(
     }
     return false;
   };
+  /** Whether a rule is a `@function`, or in one, where only declarations
+   *  and conditional rules of them stand (CSS Mixins 1, 2). */
+  const inFunction = (rule: Any): boolean => {
+    for (let at = rule; at; at = at._parent) {
+      if (at instanceof CSSFunctionRule) return true;
+    }
+    return false;
+  };
+  /** What a `@function`'s body holds, as its `cssRules` lists it: each
+   *  conditional rule, and each run of declarations, marked with a `;`. */
+  const functionItems = (block: string): string[] => {
+    const parts = blockPartsOf(block, false);
+    return [`;${parts.own}`, ...parts.items].filter((text) =>
+      text[0] === ';'
+        ? String(call('blockNames', text.slice(1), 'function') ?? '') !== ''
+        : /^@(?:media|supports|container)(?![\w-])/i.test(text) &&
+          !droppedRule(text),
+    );
+  };
   /** Whether a rule's block is read as CSS Nesting reads one: it is an
    *  `@scope`, or in a style rule or an `@scope`, through group rules. */
   const inNesting = (rule: Any): boolean => {
@@ -35989,7 +36020,7 @@ export function installDom(
         return;
       }
       // one nested in a style rule is relative to it, `&` standing for it
-      if (nestedInStyle(this)) {
+      if (this.parentRule && inNesting(this.parentRule)) {
         if (!nestedSelectorValid(given)) return;
       } else {
         // a namespace prefix is the sheet's, which a query knows nothing of
@@ -36269,6 +36300,12 @@ export function installDom(
       if (this._sheet) return this._sheet;
       const href = this.href;
       if (!href) return null;
+      // none where its `supports()` does not hold, which asks for none
+      // (CSS Conditional 5, 6.4's `@import`)
+      const supports = this.supportsText;
+      if (supports !== null && call('supports', `(${supports})`) !== true) {
+        return null;
+      }
       // its URL against the sheet that imports it, as it was fetched
       let url = href;
       try {
@@ -36386,6 +36423,17 @@ export function installDom(
         `${at ?? '@keyframes'} ${written} {${blockOf(this._text)}}`,
       );
     }
+    // a name written as a string is the identifier it holds, where it may
+    // be one (CSSOM 6.4.2)
+    override get cssText(): string {
+      const raw = conditionOf(this._text);
+      if (!/^["']/.test(raw)) return this._text;
+      const name = raw.slice(1, -1);
+      if (!keyframesNameValid(name) || /^["']/.test(name)) return this._text;
+      const at = this._text.indexOf(raw);
+      return this._text.slice(0, at) + name + this._text.slice(at + raw.length);
+    }
+    override set cssText(_v: Any) {}
     _childList: Any = null;
     _childText: string | null = null;
     get cssRules(): Any {
@@ -37927,6 +37975,11 @@ export function installDom(
   const droppedRule = (text: string): boolean =>
     // `@charset` is no rule (CSS Syntax 3, 8.3)
     /^@charset(?![\w-])/i.test(text) ||
+    // nor is a `@function` with no block, or whose prelude is no function's
+    // (CSS Mixins 1, 2)
+    (/^@function(?![\w-])/i.test(text) &&
+      (blockStart(text) < 0 ||
+        call('functionRule', conditionOf(text)) === '')) ||
     // nor is what reads as a custom property's declaration, a name that
     // starts with `--` and a colon: a qualified rule that does is consumed
     // with its block and is nothing (CSS Syntax 3, "consume a qualified
@@ -38106,7 +38159,91 @@ export function installDom(
     }
     override set cssText(_v: Any) {}
   }
+  /** What a run of a `@function`'s declarations holds (CSS Mixins 1, 7):
+   *  the function's locals, and its `result`. A sheet makes it, never a
+   *  page. */
+  class CSSFunctionDescriptors extends CSSStyleDeclaration {
+    constructor() {
+      super();
+    }
+    get result(): string {
+      return this.getPropertyValue('result');
+    }
+    set result(v: Any) {
+      // `[LegacyNullToEmptyString]`
+      this.setProperty('result', v === null ? '' : v);
+    }
+  }
+  idlAttributes(CSSFunctionDescriptors);
+  /** A run of declarations in a `@function`'s body, or in a conditional
+   *  rule there. */
+  class CSSFunctionDeclarations extends CSSRule {
+    _style: Any = null;
+    get style(): Any {
+      const run = (): string => unmarked(this._text);
+      const write = (body: string): void =>
+        putRule(this, body ? `;${body}` : '');
+      return (this._style ??= writableStyle(
+        {
+          value: (name) =>
+            String(call('blockValue', run(), name, 'function') ?? ''),
+          // none is important
+          priority: () => '',
+          set: (name, value, priority) => {
+            const next = call('functionBlockSet', run(), name, value, priority);
+            if (typeof next === 'string') write(next);
+          },
+          names: () =>
+            String(call('blockNames', run(), 'function') ?? '')
+              .split(',')
+              .filter(Boolean),
+          text: () => String(call('blockText', run(), 'function') ?? ''),
+          setText: (text) =>
+            write(String(call('blockText', text, 'function') ?? '')),
+          rule: this,
+        },
+        false,
+        CSSFunctionDescriptors.prototype,
+      ));
+    }
+    set style(v: Any) {
+      this.style.cssText = v;
+    }
+    override get cssText(): string {
+      return String(this.style.cssText);
+    }
+    override set cssText(_v: Any) {}
+  }
+  idlAttributes(CSSFunctionDeclarations);
+  /** A `@function` rule (CSS Mixins 1, 7): its name, its parameters and
+   *  the type it returns, and in its `cssRules` the runs of declarations
+   *  and the conditional rules its body holds. */
+  class CSSFunctionRule extends CSSGroupingRule {
+    _parts(): Any {
+      return JSON.parse(String(call('functionRule', conditionOf(this._text))));
+    }
+    get name(): string {
+      return this._parts().name;
+    }
+    get returnType(): string {
+      return this._parts().returnType;
+    }
+    getParameters(): Any[] {
+      return this._parts().parameters;
+    }
+    override get cssText(): string {
+      let text = `${this._parts().prelude} {`;
+      const rules = this.cssRules;
+      for (let i = 0; i < rules.length; i += 1) {
+        text += ` ${String(rules[i].cssText)}`;
+      }
+      return `${text} }`;
+    }
+    override set cssText(_v: Any) {}
+  }
+  idlAttributes(CSSFunctionRule);
   const RULE_CLASSES: Record<string, Any> = {
+    function: CSSFunctionRule,
     'starting-style': CSSStartingStyleRule,
     scope: CSSScopeRule,
     'view-transition': CSSViewTransitionRule,
@@ -38133,14 +38270,11 @@ export function installDom(
   /** What an at-rule is, its vendor's prefix off; '' for no at-rule. */
   const atRuleKind = (text: string): string =>
     /^@(?:-[a-z]+-)?([a-z-]+)/i.exec(text)?.[1].toLowerCase() ?? '';
-  /** An at-rule of a name no class here and no rule of the cascade's has. A
-   *  `@function` is the cascade's, with no class of its own yet. */
+  /** An at-rule of a name no class here and no rule of the cascade's has. */
   const unknownAtRule = (text: string): boolean => {
     const kind = atRuleKind(text);
     return (
-      kind !== '' &&
-      kind !== 'function' &&
-      !Object.prototype.hasOwnProperty.call(RULE_CLASSES, kind)
+      kind !== '' && !Object.prototype.hasOwnProperty.call(RULE_CLASSES, kind)
     );
   };
   const ruleOf = (text: string, sheet: Any, parent: Any = null): Any => {
@@ -38152,7 +38286,10 @@ export function installDom(
     }
     // a run of declarations after a nested rule (`blockPartsOf`)
     if (text[0] === ';') {
-      const rule = new CSSNestedDeclarations(text, sheet);
+      const Run = inFunction(parent)
+        ? CSSFunctionDeclarations
+        : CSSNestedDeclarations;
+      const rule = new Run(text, sheet);
       rule._parent = parent;
       return rule;
     }
@@ -38197,9 +38334,10 @@ export function installDom(
     }
     const items: Any[] = [];
     const used = new Set<Any>();
-    // an `@page`'s are its page-margin rules and no others (`_texts`)
+    // an `@page`'s are its page-margin rules and no others, and what a
+    // `@function` holds is read by its own grammar (`_texts`)
     const kept =
-      parent instanceof CSSPageRule
+      parent instanceof CSSPageRule || inFunction(parent)
         ? texts.keys()
         : keptRules(texts, !!parent, !!parent?._inStyle?.());
     for (const i of kept) {
@@ -38507,7 +38645,7 @@ export function installDom(
           if (this._owner) this._owner.setAttribute('media', text);
           else {
             this._media = text;
-            if (this._constructed) readopt(this);
+            rulesMoved(this);
           }
         },
       ));
@@ -38584,7 +38722,7 @@ export function installDom(
         // a list held from before the insert lists the new rule
         // (`sheet.cssRules[sheet.insertRule(…)]` reads the list first)
         if (this._list) void this.cssRules;
-        if (this._constructed) readopt(this);
+        rulesMoved(this);
         return at;
       }
       // a rule the host would keep and CSS drops (`droppedRule`)
@@ -38661,7 +38799,7 @@ export function installDom(
           this._listOf = this._rules;
           detachRule(gone);
         }
-        if (this._constructed) readopt(this);
+        rulesMoved(this);
         return;
       }
       const map = this._hostMap();
@@ -39225,6 +39363,21 @@ export function installDom(
   const readopt = (sheet: Any): void => {
     if (adoptedSheets.includes(sheet)) adopt();
     if (sheet._adopted) tellSheet(sheet);
+  };
+  /** The rules a sheet keeps for itself changed: a constructed one's, or an
+   *  imported one's, which the host reads in place of what was fetched for
+   *  the element whose sheet, or a sheet it imports, imports it. */
+  const rulesMoved = (sheet: Any): void => {
+    if (sheet._constructed) {
+      readopt(sheet);
+      return;
+    }
+    let top = sheet;
+    // none, where the rule was taken out of its sheet
+    while (top?._ownerRule) top = top._ownerRule.parentStyleSheet;
+    if (top?._owner) {
+      call('importEdited', top._owner._id, sheet.href, sheet._rules.join('\n'));
+    }
   };
 
   class HTMLStyleElement extends HTMLElement {
@@ -76119,6 +76272,9 @@ export function installDom(
     CSSKeyframesRule,
     CSSKeyframeRule,
     CSSViewTransitionRule,
+    CSSFunctionDeclarations,
+    CSSFunctionDescriptors,
+    CSSFunctionRule,
     CSSPositionTryRule,
     CSSCounterStyleRule,
     CSSFontFeatureValuesRule,

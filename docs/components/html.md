@@ -13137,6 +13137,8 @@ their colours and spacing.
 A custom property is inherited, and a `var()` is replaced before the
 declaration it is in is read, so it works in shorthands and inside `calc()`
 and colour functions.
+Its name may come of another substitution, `var(var(--which))`, and a name that comes to none falls back.
+A name or a fallback in a `{}` block is what the block holds, so a fallback may be a list; an `env()`'s fallback may be one too.
 One that names nothing and has no fallback leaves its property `unset`, a
 logical property and `all` among them, and a cycle has no value.
 A `var()` or an `env()` that is no substitution at all, `env()` with no name,
@@ -13411,6 +13413,11 @@ default and a local of the name are each computed as it, `1em` against the
 element's own font, and `style()` compares them so.
 A `returns` type holds the result to it, and computes it.
 An `attr()` in the body reads the element, and a `url()` there is the sheet's.
+A prelude that is no function's makes no rule, and a call whose arguments are
+empty, hold a `{}` block beside something else, or start as a declaration does
+is no value.
+A page reads one as a `CSSFunctionRule`, its runs of declarations as
+`CSSFunctionDeclarations`, and edits both.
 A call with more arguments than parameters, or none for one with no default, of
 a function nobody declared, of itself however far round, a default or a local
 nothing reads included, or whose function has no `result`, has no value.
@@ -14184,6 +14191,9 @@ style rule take no value of it but a keyword every property takes.
 A page-margin rule, `@top-left` and its kin, is a `CSSMarginRule` in its `@page`'s
 `cssRules`, with a `style` of its own, and `insertRule` refuses one anywhere
 else and anything else there. No page is laid out, so it is drawn nowhere.
+
+The rules a page puts in an imported sheet, an `@import`'s `styleSheet`, style the document as they do in the sheet that imports it.
+An `@import` whose `supports()` does not hold has no `styleSheet`.
 
 `@import` goes through the resource seam, its media queries kept as the
 conditions of what it imports, and a `<link>`'s or a `<style>`'s `media`

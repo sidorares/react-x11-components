@@ -271,6 +271,7 @@ import {
   tagOf,
   typeNameOf,
   enableLink,
+  setEditedImport,
   setEditedLinkSheet,
   setSheetDisabled,
   setStyleGate,
@@ -401,6 +402,7 @@ import {
   absoluteUrls,
   anPlusBValid,
   blockParts,
+  functionSignature,
   cssInput,
   importHead,
   modifiedUrlText,
@@ -4354,6 +4356,88 @@ function withFaceDescriptor(
   return serializeDeclarations(kept);
 }
 
+/** The blocks whose declarations are read by a grammar of their own. */
+const BLOCK_KINDS: Record<
+  string,
+  | ((
+      block: string | null | undefined,
+    ) => { prop: string; value: string; important: boolean }[])
+  | undefined
+> = {
+  'font-face': faceDeclarations,
+  page: pageDeclarations,
+  function: functionDeclarations,
+};
+
+/** A `@function` body's declarations as its `CSSFunctionDescriptors` has
+ *  them (CSS Mixins 1, 7): its locals and its `result`, the last of each,
+ *  and no `!important` one. */
+function functionDeclarations(
+  block: string | null | undefined,
+): { prop: string; value: string; important: boolean }[] {
+  const out = new Map<
+    string,
+    { prop: string; value: string; important: boolean }
+  >();
+  for (const d of block ? parseDeclarations(block) : []) {
+    if (d.important || !(d.custom || d.prop === 'result')) continue;
+    out.delete(d.prop);
+    out.set(d.prop, { prop: d.prop, value: d.value, important: false });
+  }
+  return [...out.values()];
+}
+
+/** That body with a local or its `result` set, or taken out by an empty
+ *  value; null where it takes none of it. */
+function withFunctionDeclaration(
+  block: string | null | undefined,
+  name: string,
+  value: string,
+  priority: Primitive,
+): string | null {
+  const custom = name.startsWith('--');
+  const prop = custom ? name : name.toLowerCase();
+  if ((!custom && prop !== 'result') || priority === 'important') return null;
+  const decls = functionDeclarations(block);
+  const at = decls.findIndex((d) => d.prop === prop);
+  if (value.trim()) {
+    // whatever a custom property takes
+    const taken = withDeclaration('', '--x', value, '');
+    const said = taken === null ? undefined : functionDeclarations(taken)[0];
+    if (!said) return null;
+    decls.splice(at < 0 ? decls.length : at, at < 0 ? 0 : 1, { ...said, prop });
+  } else if (at >= 0) decls.splice(at, 1);
+  return serializeDeclarations(decls);
+}
+
+/** A `@function`'s prelude as its `CSSFunctionRule` has it — its name, its
+ *  parameters, the type it returns and its text — or null for none. */
+function functionRuleParts(prelude: string): {
+  name: string;
+  parameters: { name: string; type: string; defaultValue?: string }[];
+  returnType: string;
+  prelude: string;
+} | null {
+  const rule = functionSignature(prelude);
+  if (!rule) return null;
+  const typed = (syntax: string): string =>
+    syntax.includes('|') ? `type(${syntax})` : syntax;
+  const params = rule.params.map(
+    (p) =>
+      `${serializeIdent(p.name)}${p.syntax === null ? '' : ` ${typed(p.syntax)}`}${p.fallback === null ? '' : `: ${p.fallback}`}`,
+  );
+  return {
+    name: rule.name,
+    parameters: rule.params.map((p) => ({
+      name: p.name,
+      type: p.syntax ?? '*',
+      ...(p.fallback === null ? null : { defaultValue: p.fallback }),
+    })),
+    returnType: rule.returns ?? '*',
+    prelude: `@function ${serializeIdent(rule.name)}(${params.join(', ')})${rule.returns === null ? '' : ` returns ${typed(rule.returns)}`}`,
+  };
+}
+
 /** The page sizes `size` names (CSS Paged Media 3, 7.2.1). */
 const PAGE_SIZES = new Set([
   'a5',
@@ -5038,6 +5122,9 @@ interface SheetState {
    *  none of them. */
   from?: string;
   edited?: boolean;
+  /** For a `<style>` the page put rules in while it held no text: what
+   *  they were written as, which is none of the element's to the page. */
+  written?: Text | null;
 }
 
 /** Counts the hosts made, each a token its storage changes carry, so
@@ -13452,7 +13539,10 @@ export class DomHost {
           ? faceDeclarationValue(text(a), text(b))
           : c === 'page'
             ? pageDeclarationValue(text(a), text(b))
-            : readValue(text(a), text(b));
+            : c === 'function'
+              ? (functionDeclarations(text(a)).find((d) => d.prop === b)
+                  ?.value ?? '')
+              : readValue(text(a), text(b));
       },
     ],
     [
@@ -13472,8 +13562,9 @@ export class DomHost {
     [
       'blockNames',
       function (op, a, b, c, d) {
-        return b === 'font-face' || b === 'page'
-          ? (b === 'page' ? pageDeclarations : faceDeclarations)(text(a))
+        const own = BLOCK_KINDS[text(b)];
+        return own
+          ? own(text(a))
               .map((d) => d.prop)
               .join(',')
           : declarationNames(text(a));
@@ -13500,10 +13591,9 @@ export class DomHost {
     [
       'blockText',
       function (op, a, b, c, d) {
-        return b === 'font-face' || b === 'page'
-          ? serializeDeclarations(
-              (b === 'page' ? pageDeclarations : faceDeclarations)(text(a)),
-            )
+        const own = BLOCK_KINDS[text(b)];
+        return own
+          ? serializeDeclarations(own(text(a)))
           : declarationText(text(a), b === 'style');
       },
     ],
@@ -13511,6 +13601,20 @@ export class DomHost {
       'pageBlockSet',
       function (op, a, b, c, d) {
         return withPageDeclaration(text(a), text(b), text(c), d);
+      },
+    ],
+    [
+      'functionBlockSet',
+      function (op, a, b, c, d) {
+        return withFunctionDeclaration(text(a), text(b), text(c), d);
+      },
+    ],
+    // a `@function`'s prelude, as JSON, or '' where it is none
+    [
+      'functionRule',
+      function (op, a, b, c, d) {
+        const rule = functionRuleParts(text(a));
+        return rule ? JSON.stringify(rule) : '';
       },
     ],
     [
@@ -14941,6 +15045,15 @@ export class DomHost {
         return null;
       },
     ],
+    // the rules a page left in a sheet an `@import` of an element's brought
+    [
+      'importEdited',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        if (setEditedImport(el, text(b), text(c))) this._tellSheetEdited(el);
+        return null;
+      },
+    ],
     [
       'sheetDelete',
       function (op, a, b, c, d) {
@@ -16187,7 +16300,7 @@ export class DomHost {
         }
         sheet.text = text(b);
         for (const root of sheet.roots) this._tellAdopted(root);
-        for (const link of sheet.links ?? []) this._tellLinkSheet(link);
+        for (const link of sheet.links ?? []) this._tellSheetEdited(link);
         return null;
       },
     ],
@@ -23408,6 +23521,19 @@ export class DomHost {
   /** What `parent` holds replaced by `nodes`, as one record (DOM 4.2.3,
    *  "replace all"). */
   private _replaceAll(parent: ParentNode, nodes: readonly ChildNode[]): void {
+    // a `<style>` with no child emptied is no change of its children, and
+    // keeps the rules the page put in its sheet (HTML 4.2.6; WPT's
+    // cssom/css-style-reparse)
+    if (!nodes.length && parent instanceof Element) {
+      const state = this._sheets.get(parent);
+      const only = parent.children.length === 1 && parent.children[0];
+      if (
+        state?.edited &&
+        (!parent.children.length || only === state.written)
+      ) {
+        return;
+      }
+    }
     this._takeOut(nodes, parent);
     const removed = parent.children.slice();
     const owner = this._ownerOf(parent);
@@ -25273,7 +25399,14 @@ export class DomHost {
   /** A page set a `<style>`'s text: its sheet is that text's now, and the
    *  rules it inserted before are gone, as CSSOM has them. */
   private _sheetText(node: AnyNode): void {
-    if (!(node instanceof Element) || !this._sheets.has(node)) return;
+    if (!(node instanceof Element)) return;
+    const state = this._sheets.get(node);
+    if (!state) return;
+    // its children are what the page put there, and what stood for the
+    // rules goes with them
+    if (state.written?.parent === node && node.children.length > 1) {
+      DomUtils.removeElement(state.written);
+    }
     this._sheets.delete(node);
     this._sheetsChanged.delete(node);
   }
@@ -25298,11 +25431,7 @@ export class DomHost {
       // sheet, a `<link>`'s, had its days as wide as their labels.
       if (tagOf(el) === 'link') {
         if (setEditedLinkSheet(el, state.rules.join('\n'))) {
-          this._tell(el, {
-            type: 'attributes',
-            target: el,
-            attributeName: '-rx-sheet-edited',
-          });
+          this._tellSheetEdited(el);
         }
         continue;
       }
@@ -25315,6 +25444,13 @@ export class DomHost {
       for (const kid of removed) DomUtils.removeElement(kid);
       const written = new Text(state.rules.join('\n'));
       DomUtils.appendChild(el, written);
+      // the first write finds what the page left there, and a later one
+      // what this wrote
+      state.written =
+        !removed.length ||
+        (removed.length === 1 && removed[0] === state.written)
+          ? written
+          : null;
       const asked = this._styleAsked.get(el);
       if (asked) {
         asked.text = written.data;
@@ -29435,11 +29571,11 @@ export class DomHost {
   /** A module link's sheet is the one of a number, or none. */
   private _linkSheet(el: Element, id: number): void {
     if (setModuleSheet(el, this._adoptedSheets.get(id) ?? null)) {
-      this._tellLinkSheet(el);
+      this._tellSheetEdited(el);
     }
   }
 
-  private _tellLinkSheet(el: Element): void {
+  private _tellSheetEdited(el: Element): void {
     this._tell(el, {
       type: 'attributes',
       target: el,
