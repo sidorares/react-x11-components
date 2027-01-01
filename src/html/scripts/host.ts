@@ -2193,6 +2193,8 @@ export interface HostSeams {
   measureMemory?: () => number | Promise<number>;
   /** Whether a page may draw a canvas's content into it (`HtmlScripts`). */
   htmlInCanvas?: boolean;
+  /** Whether its documents play by themselves (`HtmlScripts.autoplay`). */
+  autoplay?: 'allowed';
   /** A worker's: the cross-origin isolation mode of its agent cluster, and
    *  the cluster's key (HTML 7.1.2.1), which are not a group's to say, and
    *  whether it is one that is never given the capability, a dedicated
@@ -22061,6 +22063,17 @@ export class DomHost {
       'pressure',
       function (op, a, b, c, d) {
         return this._pressure(text(a), b, c);
+      },
+    ],
+    // whether a document may play with sound before the user has used it
+    [
+      'autoplayAllowed',
+      function (op, a, b, c, d) {
+        if (this._seams.autoplay === 'allowed') return true;
+        const doc = this._node(a);
+        return (
+          !(doc instanceof Document) || this._featureAllowed('autoplay', doc)
+        );
       },
     ],
     [
