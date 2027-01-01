@@ -7765,18 +7765,21 @@ a step past the end wraps:
 - `listbox`: the block axis, no wrap.
 - `menu`: the block axis, wrapping.
 - `feed`: the block axis, never wrapping.
+- `grid`, on a table alone, by its `display`: along its rows and its columns.
 
 `inline` and `block` set the axes instead, `wrap` and `nowrap` the wrapping, and `nomemory` stops Tab coming back to the item that last had the focus.
 An attribute with no behavior, or with `none` anywhere in it, owns nothing; `none` opts what its element holds out of the focusgroup around it.
 A focusable element is an item of the nearest owner around it in the flat tree, never of one outside the top layer it is in; a nested owner that takes the focus itself is an item of the outer one, and what it holds is its own.
-Tab reaches one item of each segment, a run of an owner's items with nothing focusable between them that is not one of its items: what opts out, a nested group's items, and an item that takes the arrow keys itself cut the runs.
-The item Tab enters a segment at is the one that last had the focus, else the first with `focusgroupstart`, else the first, and from any item of a segment, a `tabindex="-1"` one too, Tab leaves the segment.
-The arrow keys go through all of an owner's items in the markup's order, past those `tabindex="-1"` keeps from Tab, by the owner's writing mode and direction: in a right-to-left owner Left is forward, and in a vertical one Down is.
+Tab reaches one item of each segment, a run of an owner's items with nothing focusable between them that is not one of its items: what opts out, and a nested group's items or a popover's cut the runs.
+The item Tab enters a segment at is the one that last had the focus, else the first with `focusgroupstart`, else the first, and from any item of a segment, a `tabindex="-1"` one too, Tab leaves the segment; but from one that takes the arrow keys itself it goes to the item beside it.
+An item in the shadow tree of a `tabindex="-1"` host inside the group is reached as any is.
+The arrow keys go through all of an owner's items in the markup's order, past those `tabindex="-1"` keeps from Tab, by the focused item's writing mode and direction: in a right-to-left one Left is forward, and in a vertical one Down is.
+In a grid they go to the next cell with an item, over the places with no cell, a cell that spans standing in each row and column it covers.
+Past its edge `wrap` goes round the same row or column and `flow` on to the next; `rowwrap`, `colwrap`, `rowflow` and `colflow` are of one axis, and two that disagree on an axis leave its edge hard.
 Home and End go to the first and the last.
 A field, a text area, a drop-down, a radio button, what can be edited, and a scroller along an axis it scrolls keep their arrow keys, as they do in Chrome.
 An owner with no role of its own takes its behavior's, and an item with a generic one, or a button, the one that goes in it — `tab`, `radio`, `option`, `menuitem`, a feed's `article` — where the owner's role is the behavior's.
-`focusGroup` is a token list over the attribute and `focusGroupStart` a flag, on HTML, SVG and MathML elements.
-`grid`, whose navigation is in two dimensions, owns no focusgroup yet.
+`focusGroup` is a token list over the attribute and `focusGroupStart` a flag, on HTML, SVG and MathML elements; `focusGroupRow` is a flag on HTML's, and says nothing yet.
 
 An inline `<svg>`'s links and its elements with a `tabindex` are stops too, in
 the markup's order and where they are drawn.
