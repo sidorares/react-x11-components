@@ -7375,6 +7375,11 @@ test('a var() takes its name from another substitution, and a name or a fallback
   assert.equal(sub('var({--other} 1)'), 'invalid');
   assert.equal(sub('var({})'), 'invalid');
   assert.equal(sub('var(1px)'), 'invalid');
+  // an env()'s as well, and an empty one is nothing between two brackets
+  // (css-env/env-fallback-braces and -substitution)
+  assert.equal(sub('env(none, { rgb(1, 2, 3) })'), 'rgb(1, 2, 3)');
+  assert.equal(sub('env(none, {a} b)'), 'invalid');
+  assert.equal(sub('[env(none,)]'), '[]');
 });
 
 test('an env() is taken as it is parsed whatever it names, but for nothing or a {} block, and a bracket its fallback leaves open refuses it', async () => {

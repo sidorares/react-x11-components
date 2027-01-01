@@ -980,9 +980,8 @@ export function validVars(value: string): boolean {
       // a bracket in it that nothing closes is no value at all
       if (unbalanced(fallback)) return false;
       if (hasVar(fallback) && !validVars(fallback)) return false;
-      // and a `{}` block in an `inherit()`'s or a `var()`'s is the whole of
-      // it, or nothing
-      if (kind !== 'env' && bracedArgument(fallback) === null) return false;
+      // and a `{}` block in it is the whole of it, or nothing
+      if (bracedArgument(fallback) === null) return false;
     }
     i = close + 1;
   }
@@ -1131,10 +1130,7 @@ export function substitute(
       if (replacement === undefined) {
         if (comma < 0) return null;
         // one in a `{}` block is what the block holds
-        const fallback =
-          kind === 'inherit' || kind === 'var'
-            ? bracedArgument(inner.slice(comma + 1))
-            : inner.slice(comma + 1);
+        const fallback = bracedArgument(inner.slice(comma + 1));
         if (fallback === null) return null;
         const resolved = hasVar(fallback)
           ? substitute(fallback, get, env, calls)
@@ -1146,12 +1142,12 @@ export function substitute(
     // a space either side, where nothing parts it from what is around it
     // already, so the tokenizer joins nothing that was apart
     out += value.slice(i, at);
-    if (out && !/[\s(,]$/.test(out)) out += ' ';
+    if (out && !/[\s([{,]$/.test(out)) out += ' ';
     const start = out.length;
     out += replacement.trim();
     if (tainted && taints !== before) tainted.push(start, out.length);
     const next = value[close + 1];
-    if (next !== undefined && !/[\s),]/.test(next)) out += ' ';
+    if (next !== undefined && !/[\s)\]},]/.test(next)) out += ' ';
     i = close + 1;
   }
   const whole = out + value.slice(i);

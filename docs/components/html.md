@@ -13121,7 +13121,7 @@ A custom property is inherited, and a `var()` is replaced before the
 declaration it is in is read, so it works in shorthands and inside `calc()`
 and colour functions.
 Its name may come of another substitution, `var(var(--which))`, and a name that comes to none falls back.
-A name or a fallback in a `{}` block is what the block holds, so a fallback may have commas beside one that ends it.
+A name or a fallback in a `{}` block is what the block holds, so a fallback may be a list; an `env()`'s fallback may be one too.
 One that names nothing and has no fallback leaves its property `unset`, a
 logical property and `all` among them, and a cycle has no value.
 A `var()` or an `env()` that is no substitution at all, `env()` with no name,
