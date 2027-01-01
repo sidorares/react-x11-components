@@ -2283,6 +2283,19 @@ them, and to another peer the host can reach.
   resizes the element once a frame of that size is shown.
   A canvas transferred to a worker keeps the `lang` and `direction` its
   element had, for a context's `lang = 'inherit'` and `direction = 'inherit'`.
+- **Text shaped once and drawn in parts** (`ctx.shapeText()`), in a page and a
+  worker: a `ShapedText`, whose `glyphRuns()` and `glyphClusters()` are
+  measured and drawn one by one (`fillGlyphRun()`, `strokeGlyphRuns()`), each
+  where the whole string has it, in the font and direction it was shaped in.
+  It says which letter a point is nearest (`advanceToPosition()`), and what a
+  selection of a range covers (`selectionRects()`).
+  `TextMetrics`' `getTextClusters()` and its kin, with `fillTextCluster()`,
+  the names these had first, answer the same.
+  Two letters that share a pixel, drawn apart, cover it a little less than
+  drawn together. An engine that hands over no glyphs, CoreText's among them,
+  draws a letter cut at its own edges, without what leans past them.
+- **A context's `font` sets its `fontStretch`**, as Chrome does
+  (whatwg/html#8103): a width named in it, or `normal`.
 - **A canvas filter's colours are CSS's** (`ctx.filter`): a `drop-shadow()` in
   a system colour or a `light-dark()` is the canvas's own, where the whole
   list was ignored.

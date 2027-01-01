@@ -1018,6 +1018,8 @@ test('a pen covers all its width along a straight edge, a space an override ends
   // 2d.text.drawing.style.fontStretch.change.font
   const box = new Uint8Array(40 * 40);
   for (let y = 10; y < 30; y += 1) box.fill(255, y * 40 + 10, y * 40 + 30);
+  // its top antialiased, as a letter on a fraction of a pixel has it
+  box.fill(100, 9 * 40 + 10, 9 * 40 + 30);
   const row = [...strokeOf(box, 40, 40, 6).subarray(20 * 40, 20 * 40 + 20)];
   assert.ok(
     row.every((v, x) => (x >= 7 && x < 13 ? v > 240 : v < 15)),
