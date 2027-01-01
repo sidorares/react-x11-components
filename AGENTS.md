@@ -3698,7 +3698,8 @@ So are the joiners at an inline box's edge (`joinedAtEdges`), which keep
 Arabic letters joined where no edge parts them and a line that turns lays each
 side out apart. A right-to-left mark is on the outside of each: a joiner at
 the end of a left-to-right line is at that line's level without one, and joins
-nothing.
+nothing. They go in wherever the two sides are in two faces or at two sizes
+as well (`oneFace`), which no engine shapes as one.
 
 **What `text-overflow` cut is as long as it was to all but its drawing**
 (`uncutLine`): anything new that measures a line — how far a scroll container

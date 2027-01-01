@@ -12081,6 +12081,8 @@ has its header row at the left with the rows under it.
   shapes it (on ntk's engine; CoreText drops a spaced glyph's pairs)
 - text shaped across text nodes and elements as one, but for across an inline
   box's margin, border or padding
+- Arabic, Syriac, N'Ko and Mongolian letters joined to the ones beside them
+  in another face or size, as one bold letter of a word is
 - no `letter-spacing` in a word of a script whose letters join, Arabic among
   them (CSS Text 4, 8.2.1), which a gap would break; the text around it is
   spaced

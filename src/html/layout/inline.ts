@@ -5041,13 +5041,14 @@ function layoutOwnBreaks(
 const ONLY_RTL =
   /^(?:(?![\u200e\u200f\u202a-\u202e\u2066-\u2069])(?:[\u0590-\u065f\u066a-\u06ef\u06fa-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]|[^\p{L}\p{N}]))*$/u;
 
-/** An Arabic letter that joins the one after it, its marks with it: not one
- *  that joins only what is before it, nor a hamza. */
+/** A letter that joins the one after it, with any marks on it: of Arabic's,
+ *  Syriac's, N'Ko's and Mongolian's, and the two that join whatever is beside
+ *  them, a tatweel and a zero-width joiner. */
 const JOINS_NEXT =
-  /(?![\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2\u06d3\u06d5\u06ee\u06ef])[\u0620-\u064a\u066e-\u06ff\u0750-\u077f]\p{Mn}*$/u;
+  /(?![\u0621-\u0625\u0627\u0629\u062f-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06c0\u06c3-\u06cb\u06cd\u06cf\u06d2\u06d3\u06d5\u06ee\u06ef\u0710\u0715-\u0719\u071e\u0728\u072a\u072c\u072f\u074d\u0759-\u075b\u076b\u076c\u0771\u0773\u0774\u0778\u0779])[\u0620-\u064a\u066e-\u06ff\u0710-\u072f\u074d-\u077f\u07ca-\u07ea\u07fa\u180a\u1820-\u1878\u1887-\u18a8\u200d]\p{Mn}*$/u;
 /** And one that joins the one before it. */
 const JOINS_LAST =
-  /^(?![\u0621\u0674])[\u0620-\u064a\u066e-\u06ff\u0750-\u077f]/;
+  /^(?![\u0621\u0674])[\u0620-\u064a\u066e-\u06ff\u0710-\u072f\u074d-\u077f\u07ca-\u07ea\u07fa\u180a\u1820-\u1878\u1887-\u18a8\u200d]/;
 
 /** Whether the letters either side of a place in a text join there. */
 function joinsAt(text: string, at: number): boolean {
@@ -8874,8 +8875,10 @@ function shapeBoxApart(
 /**
  * A joiner either side of an inline box's edge that parts no letters which
  * join (`shapeBoxApart`), where what is on either side of it may be laid out
- * apart, as a line that turns is, a piece at a time. No text of the
- * document's, and none where the two are laid out as one.
+ * apart, as a line that turns is, a piece at a time. And where the two sides
+ * are set in two faces, or at two sizes, which no engine shapes together: a
+ * bold letter in an Arabic word joins the ones beside it (CSS Text 3, 7.3).
+ * No text of the document's, and none where the two are laid out as one.
  */
 function joinedAtEdges(items: Item[], marks: { index: number }[]): Item[] {
   if (
@@ -8914,7 +8917,7 @@ function joinedAtEdges(items: Item[], marks: { index: number }[]): Item[] {
       if (
         last &&
         a &&
-        edged &&
+        (edged || !oneFace(a, b)) &&
         !(a.shapeApart && a.shapeApart !== 'before') &&
         !(b.shapeApart && b.shapeApart !== 'after') &&
         joinsAt(a.text + b.text, a.text.length)
@@ -8940,7 +8943,21 @@ function joinedAtEdges(items: Item[], marks: { index: number }[]): Item[] {
 }
 
 /** An Arabic letter, or one of the scripts whose letters join as its do. */
-const JOINING = /[\u0620-\u064a\u066e-\u06ff\u0750-\u077f]/;
+const JOINING =
+  /[\u0620-\u064a\u066e-\u06ff\u0710-\u072f\u074d-\u077f\u07ca-\u07ea\u1820-\u18a8]/;
+
+/** Whether two runs are set in one face at one size, which an engine shapes
+ *  as one text whatever else they differ in. */
+function oneFace(a: DocumentRun, b: DocumentRun): boolean {
+  return (
+    a.family === b.family &&
+    a.size === b.size &&
+    a.weight === b.weight &&
+    a.style === b.style &&
+    a.stretch === b.stretch &&
+    a.slant === b.slant
+  );
+}
 
 /** What each ruby column was last made to hang over beside it, and the
  *  margins that left it with: a layout of its lines may come again with
