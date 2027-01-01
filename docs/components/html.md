@@ -2303,6 +2303,15 @@ them, and to another peer the host can reach.
 - **A canvas filter's colours are CSS's** (`ctx.filter`): a `drop-shadow()` in
   a system colour or a `light-dark()` is the canvas's own, where the whole
   list was ignored.
+- **A filter of objects** (`CanvasFilter`): made from
+  `{ name: 'gaussianBlur', stdDeviation: 4 }`, or a list of such objects, it is
+  a value `ctx.filter` takes and reads back, in a page and a worker.
+  The names are the ones a layer's `filter` takes: `gaussianBlur`,
+  `dropShadow`, `colorMatrix`, `componentTransfer`, `convolveMatrix` and
+  `turbulence`.
+  One it does not know does nothing.
+- **A filter runs over what `globalAlpha` drew**, as in Chrome, where HTML has
+  the alpha after the filter.
 - **A context's colours are CSS's** (`css/color.ts`, through the host's
   `color` and `canvasColor` ops): what the cascade refuses a context
   ignores, `currentColor` is the canvas's `color` as it is set and black

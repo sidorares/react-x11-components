@@ -231,6 +231,24 @@ test('a text that fits the width it is given leaves the canvas on the host, and 
   assert.deepEqual(out.wider, [255, 0, 0, 255], 'gone on in the realm');
 });
 
+// The host's surface reads back as nothing, as above.
+test("a canvas that draws through a context's filter goes on in the realm, and is filtered", async () => {
+  // the host's context was handed the draw and no filter
+  const out = (await inNativePage(
+    `var read = function (filter) {
+       var c = document.createElement('canvas'); c.width = 40; c.height = 30;
+       var x = c.getContext('2d');
+       x.fillStyle = 'rgb(255, 255, 255)';
+       x.filter = filter;
+       x.fillRect(2, 2, 10, 10);
+       return Array.from(x.getImageData(5, 5, 1, 1).data);
+     };
+     return { plain: read('none'), through: read('invert(1)') };`,
+  )) as Record<string, number[]>;
+  assert.deepEqual(out.plain, [0, 0, 0, 0], 'still on the host');
+  assert.deepEqual(out.through, [0, 0, 0, 255], 'gone on in the realm');
+});
+
 // A batch goes to the host as numbers for what a frame is mostly made of
 // and JSON for the rest (`NativeRec` in scripts/dom.ts, `decodeBatch` in
 // native-canvas.ts, written against each other). This holds the two to one

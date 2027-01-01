@@ -8804,11 +8804,12 @@ closes a way out a DOM binding opens by accident:
   the copy that reads. A P3 canvas is written to a file in P3 with a
   `cICP` that says so (`encodePng`'s `p3`).
   **A draw under a context's `filter` is painted on a layer of its own**
-  (`_paintFiltered`, HTML 4.12.5.1.22's drawing model): at an alpha of 1,
+  (`_paintFiltered`, HTML 4.12.5.1.22's drawing model): at the context's
+  alpha, which Chrome has before the filter and the specification after it,
   `source-over`, no clip and no shadow, the filter run over what it covers
   and as far as the filter reaches past it, on the host by `<Html>`'s own
   filter pass (`canvasFilterRun`), and the layer composited as an image
-  with the context's alpha, operator, shadow and clip, which come after
+  with the context's operator, shadow and clip, which come after
   the filter. So **anything new that draws through `_paint` gets the
   filter**, and one that must not — `clearRect` — says so (`unfiltered`);
   a fast path that writes pixels itself, as `fillRect`'s does, steps aside
@@ -8823,6 +8824,13 @@ closes a way out a DOM binding opens by accident:
   it drew would tell where the user has been; the run says so with its
   answer (`'!'`), and anything new a filter can read of a link's state
   taints the same way.
+  **A context's `filter` may be a `CanvasFilter`**, an object whose text is
+  kept beside it (`CANVAS_FILTERS`), so anything that runs it or asks what it
+  is reads `_filterText()`, and only the getter reads `_state.filter`. One
+  that draws where nothing was, a turbulence, is run over the whole canvas at
+  each draw (`drawsFromNothing`). And a canvas on the host's context goes on
+  in the realm at its first filtered draw (`_guard`), which that context was
+  handed with no filter at all.
   **A layer (`beginLayer`, Chromium's canvas layers) is `state.data` swapped
   for a bitmap of its own**, the canvas's own kept as `state.base`, so every
   draw reaches it with no change of its own, and `markCanvas` shows nothing

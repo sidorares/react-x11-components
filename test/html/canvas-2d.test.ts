@@ -1072,8 +1072,9 @@ test('a layer is drawn as one with the alpha, the operator and the filter there 
   assert.deepEqual(out, [
     [1, 'none', 'source-over'],
     [0.5, 'blur(1px)'],
-    // red over blue at half once, not twice
-    [128, 0, 128, 255],
+    // red over blue at half once, not twice; the half is of the layer's own
+    // bytes, before its filter, so a level of it is the rounding's
+    [128, 0, 127, 255],
     [0, 0, 255, 255],
   ]);
 });
@@ -1224,4 +1225,59 @@ test("getContext('2d') converts its options each time, whether or not there is a
     true,
     'TypeError',
   ]);
+});
+
+test('a CanvasFilter is a filter of objects, which a context reads back, runs over each draw and takes from another', async () => {
+  // WPT's 2d.filter.canvasFilterObject.*: `CanvasFilter` was not defined
+  const out = await inPage(
+    `var seen = [];
+     var why = function (f) { try { f(); } catch (e) { return e.name; } };
+     seen.push(why(function () { new CanvasFilter(); }), why(function () { new CanvasFilter({ name: 'gaussianBlur' }); }));
+     var red = new CanvasFilter({ name: 'componentTransfer', funcR: { type: 'linear', slope: 0, intercept: 1 } });
+     x.filter = red; seen.push(x.filter === red, String(x.filter));
+     x.filter = 'no filter'; seen.push(x.filter === red);
+     x.fillStyle = '#000'; x.fillRect(5, 5, 10, 10); seen.push(at(10, 10), at(20, 10));
+     x.save(); x.filter = 'none'; x.fillRect(20, 5, 10, 10); seen.push(at(25, 10)); x.restore();
+     x.fillRect(35, 5, 10, 10); seen.push(at(40, 10));
+     x.filter = new CanvasFilter([{ name: 'dropShadow', dx: 15, dy: 10, stdDeviation: 0, floodColor: '#0f0' }, { name: 'nothing known' }]);
+     x.fillRect(60, 5, 10, 10); seen.push(at(65, 10), at(80, 20));
+     x.filter = new CanvasFilter({ name: 'nothing known' }); x.fillRect(90, 5, 5, 5); seen.push(at(92, 7));
+     var o = new OffscreenCanvas(40, 40).getContext('2d');
+     o.filter = new CanvasFilter({ name: 'turbulence', baseFrequency: 0.1, type: 'fractalNoise' }); o.fillRect(0, 0, 1, 1);
+     seen.push(o.getImageData(35, 35, 1, 1).data[3] > 0);
+     return seen;`,
+  );
+  assert.deepEqual(out, [
+    'TypeError',
+    'TypeError',
+    true,
+    '[object CanvasFilter]',
+    true,
+    [255, 0, 0, 255],
+    [0, 0, 0, 0],
+    [0, 0, 0, 255],
+    [255, 0, 0, 255],
+    [0, 0, 0, 255],
+    [0, 255, 0, 255],
+    [0, 0, 0, 255],
+    true,
+  ]);
+});
+
+test("what a context's filter casts shows through a shape its alpha half draws", async () => {
+  // WPT's 2d.filter.drop-shadow-globalAlpha: the alpha was the whole's
+  const out = (await inPage(
+    `x.filter = 'drop-shadow(10px 0 0 #f00)'; x.globalAlpha = 0.5;
+     x.fillStyle = '#00f'; x.fillRect(5, 5, 20, 20);
+     var seen = [at(8, 10), at(20, 10), at(30, 10)];
+     // and a layer under it the same
+     x.reset(); x.filter = 'drop-shadow(10px 0 0 #f00)'; x.globalAlpha = 0.5;
+     x.beginLayer(); x.fillStyle = '#00f'; x.fillRect(5, 5, 20, 20); x.endLayer();
+     return seen.concat([at(8, 10), at(20, 10), at(30, 10)]);`,
+  )) as number[][];
+  assert.deepEqual(out[0], [0, 0, 255, 128]);
+  assert.deepEqual(out[2], [255, 0, 0, 128]);
+  assert.deepEqual(out.slice(3), out.slice(0, 3));
+  const [red, , blue, alpha] = out[1];
+  assert.ok(red > 75 && blue > 160 && alpha > 185, String(out[1]));
 });
