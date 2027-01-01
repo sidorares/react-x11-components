@@ -10,7 +10,7 @@
 // Float coordinates are absolute for the same reason, which is what lets the
 // inline pass ask "how wide is the line at this y" without knowing whose
 // formatting context it is inside.
-import type { AnyNode, Document, Element } from 'domhandler';
+import type { Element } from 'domhandler';
 import { initialLetterOf, initialLetters } from '../css/initial-letter.js';
 import {
   BASE_SELECTS,
@@ -313,6 +313,7 @@ import {
   offsetMatrix,
   offsetMatrixOf,
   setOffsetMatrix,
+  elementById,
   svgShapeSubpaths,
 } from '../css/motion.js';
 import type { TextRun } from '../../richtext/index.js';
@@ -4086,7 +4087,11 @@ function layoutChildren(
     // parts it too, as Chrome parts it: the box ends at the maximum, and
     // what it holds runs past its bottom with the margin (WPT's
     // `line-clamp-auto-063`'s reference)
-    const natural = height + box.verticalExtra;
+    // one under size containment is as tall as nothing (`finishHeight`), so
+    // any minimum is what sets its height (WPT's css-contain/contain-size-
+    // min-height-margin-001)
+    const natural =
+      (contained(box, CONTAIN_SIZE) ? 0 : height) + box.verticalExtra;
     const limited = clampHeight(box, natural);
     const parted =
       (box.style.minHeight !== AUTO && limited > natural) ||
@@ -6514,8 +6519,8 @@ function layoutBoxAt(
  * `stretch` fall back to the start and `space-around` and `space-evenly`
  * to a safe centre, one box of content being one thing to distribute. Not
  * a flex box's or a grid's, which align their lines and tracks, nor a
- * table's, nor an orthogonal flow's root's or its frame's, which
- * `layoutFramed` moves what it holds down.
+ * table's, nor an orthogonal flow's root or its frame, which the root
+ * places (`alignedAcross`).
  */
 export function contentAlignment(
   box: Box,
@@ -6530,14 +6535,12 @@ export function contentAlignment(
   ) {
     return null;
   }
-  if (box.style.writingMode !== 'horizontal-tb' && !framed.any) return null;
   if (framed.any && (FRAMES.has(box) || FRAME_ROOTS.has(box))) return null;
-  return alignmentSaid(text);
+  return alignmentOf(text);
 }
 
-/** What an `align-content` that is not `normal` does to one box of content
- *  (`contentAlignment`). */
-function alignmentSaid(text: string): { along: number; unsafe: boolean } {
+/** An `align-content`'s words, as `contentAlignment` answers them. */
+function alignmentOf(text: string): { along: number; unsafe: boolean } {
   const unsafe = text.startsWith('unsafe ');
   const word = text.replace(/^(?:safe|unsafe) /, '');
   const along =
@@ -6547,6 +6550,17 @@ function alignmentSaid(text: string): { along: number; unsafe: boolean } {
         ? 1
         : 0;
   return { along, unsafe };
+}
+
+/** How far across its root, from its block start, an orthogonal flow's
+ *  `align-content` sets its frame (`contentAlignment`, turned). */
+function alignedAcross(box: Box, frame: Box, room: number): number {
+  const text = box.style.alignContentText;
+  if (text === 'normal' || !text || frame.kind !== 'block') return 0;
+  if (box.style.grid || isButtonBlock(box)) return 0;
+  const { along, unsafe } = alignmentOf(text);
+  const left = (room - frame.height) * along;
+  return Number.isFinite(left) ? (unsafe ? left : Math.max(0, left)) : 0;
 }
 
 /**
@@ -6616,16 +6630,6 @@ function layoutFramed(box: Box, frame: Box, ctx: LayoutContext): void {
       box.width = room + box.horizontalExtra;
     }
   }
-  // and its `align-content` moves what it holds down the flow, floats and
-  // static positions with it, before a flow that runs left to right is put
-  // back across (CSS Box Alignment 3, 5.1; WPT's css-align/blocks/
-  // align-content-block-float-vertical)
-  const said = box.style.alignContentText;
-  if (said && said !== 'normal' && frame.kind === 'block') {
-    const { along, unsafe } = alignmentSaid(said);
-    const down = (room - frame.height) * along;
-    if (Number.isFinite(down) && (unsafe || down > 0)) moveContent(frame, down);
-  }
   if (turnsUp(mode)) {
     // where the root ends, to the fraction: what the frame holds is snapped
     // where the page would snap it as it is drawn (`paintTurned`), and a
@@ -6638,6 +6642,14 @@ function layoutFramed(box: Box, frame: Box, ctx: LayoutContext): void {
   } else if (mode === 'vertical-rl' || mode === 'sideways-rl') {
     // what in it runs left to right is put back across within itself
     putFrameAcross(frame, room, false);
+  }
+  const aligned = alignedAcross(box, frame, room);
+  if (aligned) {
+    translate(
+      frame,
+      mode === 'vertical-rl' || mode === 'sideways-rl' ? -aligned : aligned,
+      0,
+    );
   }
   // top-layer siblings left on the root outside the frame (`makeFrame`):
   // a `::view-transition` is against the viewport in the page's axes
@@ -14897,6 +14909,7 @@ function positionedContaining(
   const local =
     (grid ? gridArea(box, containing, ctx) : null) ??
     viewportInRootFrame(box, containing, ctx) ??
+    roundLegend(box, containing) ??
     containingRect(containing, ctx);
   return isScroller(containing) && defaultAnchorBox(box, box.style, ctx)
     ? scrollableRect(containing, local)
@@ -16092,6 +16105,25 @@ interface CbRect {
   y: number;
   width: number;
   height: number;
+}
+
+/** The containing block a fieldset gives a box in its rendered legend: the
+ *  padding box inside its own border, which the room the legend takes
+ *  (`LegendPlace.room`) is in. Null for any other box. */
+function roundLegend(box: Box, containing: Box): CbRect | null {
+  const place = legendsPlaced.any ? LEGEND_PLACE.get(containing) : undefined;
+  if (!place || place.flipped) return null;
+  let at: Box | null = box.parent;
+  while (at && at !== containing && at !== place.legend) at = at.parent;
+  if (at !== place.legend) return null;
+  const { x, y, width, height, borderLeft, borderRight, borderBottom } =
+    containing;
+  return {
+    x: x + borderLeft,
+    y: y + place.border,
+    width: Math.max(0, width - borderLeft - borderRight),
+    height: Math.max(0, height - place.border - borderBottom),
+  };
 }
 
 /**
@@ -18255,28 +18287,6 @@ export function transformFrame(
 /** Device pixels per CSS pixel, of the layout that is placing boxes on
  *  their paths, which a `url()`'s user units are. */
 let motionScale = 1;
-
-/** The element of an id in the document `from` is in, for a `url()`. */
-function elementById(from: Element, id: string): Element | null {
-  let root: Element | Document | null = from;
-  while (root.parent) root = root.parent as Element;
-  const stack: AnyNode[] = [...(root as Element).children];
-  while (stack.length) {
-    const node = stack.pop()!;
-    if (
-      node.type !== 'tag' &&
-      node.type !== 'script' &&
-      node.type !== 'style'
-    ) {
-      continue;
-    }
-    const el = node as Element;
-    if (el.attribs.id === id) return el;
-    for (let i = el.children.length - 1; i >= 0; i -= 1)
-      stack.push(el.children[i]);
-  }
-  return null;
-}
 
 function placeOnPath(
   box: Box,

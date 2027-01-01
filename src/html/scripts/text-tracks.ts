@@ -27,6 +27,8 @@ export interface TextTrackDeps {
   later(fn: () => void, ms: number): void;
   /** The realm's own `fetch`, not the page's. */
   fetch(url: string, init: unknown): Promise<unknown>;
+  /** The blob a blob URL names now, or null. */
+  blobAt(url: string): unknown;
   /** The document a cue's HTML is made in. */
   document(): unknown;
   /** Text with HTML's character references in it decoded, as HTML's
@@ -188,6 +190,8 @@ export function installTextTracks(D: TextTrackDeps): {
     /** The time the cues were last brought up to, and the cues active
      *  then. */
     last: number;
+    /** Where the clock stood as it last ran in normal playback. */
+    marched: number | null;
     /** A `change` owed to the list, in a task of its own. */
     changeOwed: boolean;
     /** The automatic selection owed, a task after a `<track>` came. */
@@ -234,6 +238,7 @@ export function installTextTracks(D: TextTrackDeps): {
         elements: [],
         tracks: [],
         last: 0,
+        marched: null,
         changeOwed: false,
         selectOwed: false,
         waiting: [],
@@ -1354,6 +1359,7 @@ export function installTextTracks(D: TextTrackDeps): {
     return track;
   };
 
+  const BLOBS = new WeakMap<object, [string, Any]>();
   let loads = 0;
   const startLoad = (track: Any): void => {
     const s = trackState(track);
@@ -1390,7 +1396,12 @@ export function installTextTracks(D: TextTrackDeps): {
                 cors === 'use-credentials' ? 'include' : 'same-origin',
             };
       // what the load it took the place of was told goes first
-      Promise.all([D.fetch(url, init), s.failing]).then(
+      const held = BLOBS.get(element);
+      const answer =
+        held?.[1] && held[0] === url
+          ? { ok: true, text: () => held[1].text() }
+          : D.fetch(url, init);
+      Promise.all([answer, s.failing]).then(
         ([response]: Any) => {
           if (s.load !== load) return;
           if (!response.ok) return failed();
@@ -1418,6 +1429,10 @@ export function installTextTracks(D: TextTrackDeps): {
   /** A `<track>`'s `src` changed: its cues gone, and loaded again where it
    *  is wanted. */
   const srcChanged = (element: Any): void => {
+    // a blob URL names its blob as it is set, whatever revokes it after
+    const named = String(element.src ?? '');
+    if (/^blob:/i.test(named)) BLOBS.set(element, [named, D.blobAt(named)]);
+    else BLOBS.delete(element);
     const track = ELEMENT_TRACK.get(element);
     if (!track) return;
     const s = trackState(track);
@@ -1619,6 +1634,11 @@ export function installTextTracks(D: TextTrackDeps): {
     const missed: [Any, Any][] = [];
     const touched = new Set<Any>();
     const normal = !seeked && !none && time >= last;
+    // asked again where the clock stands, as at the media's end, nothing is
+    // missed that was not told already
+    const again = normal && time === last && m.marched === time;
+    if (normal) m.marched = time;
+    else m.marched = null;
     for (const track of m.tracks) {
       const s = trackState(track);
       if (s.mode === 'disabled') continue;
@@ -1636,6 +1656,7 @@ export function installTextTracks(D: TextTrackDeps): {
         } else if (
           !now &&
           normal &&
+          !again &&
           c.start >= last &&
           // one that ends before it starts is missed no sooner than its
           // start, as every browser has it

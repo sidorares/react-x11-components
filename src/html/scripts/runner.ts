@@ -3065,7 +3065,9 @@ export class ScriptRunner {
    *  realm did not make, or let go. */
   /** The bytes of a blob URL this realm made, or null for one it did not,
    *  or revoked. */
-  blobBytes(url: string): Uint8Array | null {
+  blobBytes(named: string): Uint8Array | null {
+    // a fragment says what to show of it, and is no part of its name
+    const url = named.split('#')[0];
     const own = this.engine.call('__blobBytes', [url]);
     const text =
       typeof own === 'string' ? own : this.host.blobOfAnother(url)?.base64;

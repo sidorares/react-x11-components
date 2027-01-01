@@ -801,3 +801,26 @@ test('a worker handed a feature its page may not use is an error, and none it wa
     assert.equal(await said(logs, name, 20_000), expected, name);
   }
 });
+
+test('a document denied autoplay plays nothing with sound before the user has used it', async () => {
+  // WPT's autoplay-default-permissions-policy
+  const plays = (name: string) => `<script>
+    const said = (muted) => {
+      const a = document.createElement('audio');
+      a.muted = muted;
+      return Promise.race([
+        a.play().then(() => 'plays', (e) => e.name),
+        new Promise((go) => setTimeout(go, 0, 'plays')),
+      ]);
+    };
+    Promise.all([said(false), said(true)]).then((all) =>
+      parent.postMessage('${name}: ' + all.join(' '), '*'));
+  <\/script>`;
+  const other = 'https://other.example/a';
+  const logs = await scene(
+    `${LISTENS}<iframe src="${other}"></iframe><iframe allow="autoplay" src="${other}llowed"></iframe>`,
+    { [other]: plays('denied'), [`${other}llowed`]: plays('allowed') },
+  );
+  assert.equal(await said(logs, 'denied'), 'NotAllowedError plays');
+  assert.equal(await said(logs, 'allowed'), 'plays plays');
+});
