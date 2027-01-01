@@ -93,3 +93,42 @@ metric(
     assert.deepStrictEqual([state.width, state.height], [200, 200]);
   },
 );
+
+metric(
+  'a canvas is held by a limit of its content through its other limit, a drawing has no natural size in its font, and a float is no narrower than a max-content block',
+  async () => {
+    const canvas = (id: string, style: string) =>
+      `<canvas id="${id}" width="100" height="100" style="display:block;${style}"></canvas>`;
+    const block = (w: number) =>
+      `<span style="display:inline-block;width:${w}px;height:5px"></span>`;
+    const { node } = await render(
+      canvas('a', 'height:200px;max-width:50px;max-height:fit-content') +
+        canvas('b', 'height:0;min-width:150px;min-height:min-content') +
+        '<svg id="s" width="1em" height="1em" style="display:block;width:auto;height:auto"></svg>' +
+        '<div style="width:100px"><div id="f" style="float:left"><div style="width:max-content;font-size:0">' +
+        `${block(60)} ${block(80)}</div></div></div>`,
+    );
+    const el = view(node);
+    const size = (id: string) => [boxOf(el, id).width, boxOf(el, id).height];
+    assert.deepStrictEqual(size('a'), [50, 50]);
+    assert.deepStrictEqual(size('b'), [150, 150]);
+    assert.deepStrictEqual(size('s'), [300, 150]);
+    assert.strictEqual(boxOf(el, 'f').width, 140);
+  },
+);
+
+metric(
+  "a greatest height of stretch on a wrapped row is its line's, which it makes no taller, and lanes its items size fill a least height",
+  async () => {
+    const { node } = await render(
+      '<div style="display:flex;flex-flow:row wrap;height:50px;width:40px">' +
+        '<div id="a" style="margin:2px 0 3px;border:5px solid;width:10px;height:55px;max-height:stretch"></div>' +
+        '<div style="height:60px"></div></div>' +
+        '<div id="g" style="display:grid-lanes;grid-template-rows:repeat(auto-fill,auto);min-height:200px;float:left">' +
+        '<div id="i" style="grid-row:-2;width:30px;height:50px"></div></div>',
+    );
+    const el = view(node);
+    assert.strictEqual(boxOf(el, 'a').height, 55);
+    assert.strictEqual(boxOf(el, 'i').y - boxOf(el, 'g').y, 112.5);
+  },
+);

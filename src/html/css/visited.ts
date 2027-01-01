@@ -105,7 +105,19 @@ export function visitedPaintStyle(
     (out as unknown as Record<ColorField, string | null>)[field] = now;
   }
   const ruleWas = unvisited.columnRule.color;
-  const rule = visitedColor(ruleWas, visited.columnRule.color);
+  // `currentColor` is the visited link's, and a list of colours is no colour
+  // a visited rule may set, so its rule is in its initial one (WPT's
+  // css-gaps/grid/grid-gap-decorations-025 and -027)
+  const ruleTo = visited.columnRule;
+  const rule =
+    unvisited.columnRule.colors || ruleTo === unvisited.columnRule
+      ? ruleWas
+      : visitedColor(
+          ruleWas,
+          ruleTo.colors || /^currentcolor$/i.test(ruleTo.color ?? '')
+            ? visited.color
+            : ruleTo.color,
+        );
   if (rule !== ruleWas && rule !== null) {
     out ??= copy(unvisited);
     out.columnRule = { ...out.columnRule, color: rule };

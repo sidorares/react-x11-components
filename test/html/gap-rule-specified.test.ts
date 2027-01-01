@@ -171,3 +171,19 @@ test("a gap rule's insets are its ends' longhands, and read back from them", () 
     '',
   );
 });
+
+test("grid-lanes takes its direction between its string and its tracks, in the order it is written, and a line's sum is in canonical order", () => {
+  assert.equal(
+    kept('grid-lanes', '"a b c" row track-reverse 1fr 2fr 3fr'),
+    '"a b c" 1fr 2fr 3fr row track-reverse',
+  );
+  assert.equal(
+    kept('grid-lanes', 'repeat(2, auto) row track-reverse fill-reverse'),
+    'repeat(2, auto) row track-reverse fill-reverse',
+  );
+  assert.equal(kept('grid-lanes', '1fr row 2fr'), '');
+  assert.equal(
+    kept('grid-column-start', 'span calc(sibling-index() - 2)'),
+    'span calc(-2 + sibling-index())',
+  );
+});

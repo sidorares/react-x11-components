@@ -668,18 +668,27 @@ function multicolSegments(box: Box): {
   // rows `column-wrap` sets, which are as tall as they say.
   const last = all[all.length - 1]?.wrap ? null : all[all.length - 1];
   const foot = box.contentY + box.contentHeight;
-  for (const row of rows) {
+  for (const [r, row] of rows.entries()) {
     // the columns from the start of the line, the first of which are those
     // that hold something, and so the gaps a rule is drawn in
     const { left, step } = row.every;
     const holding = row.lefts.length;
-    const gaps = Math.min(row.every.count, Math.max(exist, holding)) - 1;
+    // shown in every gap, one past the container's edge in one row is a gap
+    // of each of them (WPT's multicol-gap-decorations-027)
+    const gaps =
+      (visibility === 'all'
+        ? Math.max(exist, holding)
+        : Math.min(row.every.count, Math.max(exist, holding))) - 1;
     most = Math.max(most, gaps);
     const drawn =
       visibility === 'all'
         ? gaps
         : Math.min(gaps, visibility === 'around' ? holding : holding - 1);
-    const top = box.contentY + row.top;
+    // unbroken, a rule starts past the row before, over the spanner between
+    // (WPT's multicol-gap-decorations-029)
+    const before = rule.break === 'none' ? rows[r - 1] : undefined;
+    const top = box.contentY + (before ? before.top + before.height : row.top);
+    const end = box.contentY + row.top + row.height;
     for (let i = 0; i < drawn; i += 1) {
       // from the left, whichever side the columns are counted from
       const c = rtl ? drawn - 1 - i : i;
@@ -687,7 +696,7 @@ function multicolSegments(box: Box): {
       pieces.push({
         at: box.contentX + (at + row.width + at + step) / 2,
         from: top,
-        to: row === last ? Math.max(top + row.height, foot) : top + row.height,
+        to: row === last ? Math.max(end, foot) : end,
         gap: c,
       });
     }

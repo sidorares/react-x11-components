@@ -250,6 +250,7 @@ import {
   CONTENT_GRADIENTS,
   FADED_BLOCKS,
   GENERATED_FROM,
+  GRID_TRACKS,
   PAINT_ORDER,
   INLINE_OFFSETS,
   groupFades,
@@ -10734,7 +10735,11 @@ function paintGapRules(
           if (seg.flipped) last = CAP;
           else first = CAP;
         }
-        if (high + below.size > within[2] + 0.01) {
+        // and one the break follows at once is none either
+        if (
+          high + below.size > within[2] + 0.01 ||
+          (onward && below.size > 0 && high + below.size > within[2] - 0.01)
+        ) {
           if (onward || high > within[2] + 0.01) high = within[1];
           if (seg.flipped) first = CAP;
           else last = CAP;
@@ -10745,9 +10750,16 @@ function paintGapRules(
         const inset = rule.inset[end.junction ? slot + 2 : slot];
         if (inset === 'join') {
           if (!end.junction) return 0;
-          const crossing = other.widths
-            ? ruleValue(other.widths, end.cross, end.crossOf)
-            : other.width;
+          // where no rule crosses there, to the middle of the gap alone
+          const line = other.styles
+            ? ruleValue(other.styles, end.cross, end.crossOf)
+            : other.style;
+          const crossing =
+            line === 'none' || line === 'hidden'
+              ? 0
+              : other.widths
+                ? ruleValue(other.widths, end.cross, end.crossOf)
+                : other.width;
           return -(end.size / 2 + crossing / 2);
         }
         return resolve(inset, end.size);
@@ -10775,6 +10787,7 @@ function paintGapRules(
         // drawn there once
         if (
           !s.grid &&
+          !s.columns &&
           kind === 'solid' &&
           drawn &&
           drawn.at === seg.at &&
@@ -10791,7 +10804,9 @@ function paintGapRules(
           // far half sunk for `groove`, the near half for `ridge`
           const ink = inkColor(color, s.color);
           const side = down ? 1 : 2;
-          const half = Math.round(thick / 2);
+          // the two meet where a border's halves do, in the middle of a
+          // pixel where the rule is an odd number of them
+          const half = thick / 2;
           const bands: [number, number, boolean][] = [
             [near, half, kind !== 'groove'],
             [near + half, thick - half, kind === 'groove'],
@@ -11223,6 +11238,39 @@ function columnsFoot(
   return foot;
 }
 
+/**
+ * How much of a broken grid's row gaps the breaks before a piece took away
+ * (CSS Fragmentation 3, 5.2): a break inside one drops the rest of it, so the
+ * rows after it are that much nearer the piece's top than the grid's tracks
+ * say, and so are the rules along them (WPT's css-gaps/grid/fragmentation/
+ * grid-gap-decorations-fragmentation-022 and -023).
+ */
+function droppedGaps(
+  box: Box,
+  pieces: readonly ColumnPiece[],
+  k: number,
+  /** Where the whole box stands, as its rules are worked out. */
+  top: number,
+): number {
+  const grid =
+    box.style.grid && !box.style.gridLanes ? GRID_TRACKS.get(box) : undefined;
+  const rows = grid?.lanes.rows;
+  if (!rows || rows.length < 2) return 0;
+  let dropped = 0;
+  for (let j = 1; j <= k; j += 1) {
+    const p = pieces[j];
+    const at =
+      p.y - (p.wholeY + (p.unclone ?? 0) - top) + dropped - box.contentY;
+    for (let i = 0; i + 1 < rows.length; i += 1) {
+      if (at >= rows[i][1] - 0.5 && at < rows[i + 1][0] - 0.01) {
+        dropped += rows[i + 1][0] - at;
+        break;
+      }
+    }
+  }
+  return dropped;
+}
+
 /** A piece's part of the rules of a box columns broke, drawn where the
  *  whole box would stand for what it holds in that piece. */
 function pieceGapRules(
@@ -11239,7 +11287,11 @@ function pieceGapRules(
     paintGapRules(ctx, box, options, undefined, undefined, rules.part(k));
     return;
   }
-  const upOf = (p: ColumnPiece) => p.wholeY + (p.unclone ?? 0) - rules.y;
+  const upOf = (p: ColumnPiece) =>
+    p.wholeY +
+    (p.unclone ?? 0) -
+    rules.y -
+    droppedGaps(box, pieces, pieces.indexOf(p), rules.y);
   const dx = piece.x - rules.x;
   const dy = upOf(piece);
   const next = pieces[k + 1];

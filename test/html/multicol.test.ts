@@ -8275,3 +8275,65 @@ test('a block taller than its column has its content at its start, whatever its 
   );
   assert.deepEqual(at('s', 3), [0, 60]);
 });
+
+test('the rules of a broken grid start where the gap a break dropped ends, and go on through one the break is straight after', async () => {
+  // css-gaps/grid/fragmentation/grid-gap-decorations-fragmentation-022 and
+  // -024: the second column's rule ran a gap past its row, and the first's
+  // stopped a gap short of the break
+  const grid = (height: number) =>
+    `<div style="columns:2;column-fill:auto;column-gap:0;width:200px;height:${height}px">` +
+    '<div style="display:grid;grid-template:40px 40px/40px 40px;gap:10px;width:90px;' +
+    'column-rule:4px solid #ff0000;rule-break:intersection">' +
+    '<div></div><div></div><div></div><div></div></div></div>';
+  assert.deepStrictEqual(await rulesIn(grid(45), '#ff0000'), [
+    [43, 0, 4, 45],
+    [143, 0, 4, 40],
+  ]);
+  assert.deepStrictEqual(await rulesIn(grid(50), '#ff0000'), [
+    [43, 0, 4, 50],
+    [143, 0, 4, 40],
+  ]);
+});
+
+test('an overlap-join goes to the middle of a gap no rule is drawn in, and rules shown everywhere are in the columns past the edge of every row', async () => {
+  // css-gaps/grid/grid-gap-decorations-081: half a rule's width further,
+  // the two pieces were drawn over each other
+  assert.deepStrictEqual(
+    await rulesIn(
+      '<div style="display:grid;grid-template:40px 40px/40px 40px;gap:10px;width:90px;' +
+        'column-rule:4px solid #ff0000;rule-break:intersection;rule-inset:overlap-join">' +
+        '<div></div><div></div><div></div><div></div></div>',
+      '#ff0000',
+    ),
+    [
+      [43, 0, 4, 45],
+      [43, 45, 4, 45],
+    ],
+  );
+  // multicol-gap-decorations-027
+  const item = '<div style="height:40px;contain:size"></div>';
+  const rules = await rulesIn(
+    '<div style="columns:2;column-gap:10px;width:90px;height:85px;column-rule:4px solid #ff0000;rule-visibility-items:all">' +
+      `${item}<div style="column-span:all;height:5px"></div>${item.repeat(3)}</div>`,
+    '#ff0000',
+  );
+  assert.deepStrictEqual(
+    rules.filter(([, y]) => y === 0).map(([x]) => x),
+    [43, 93],
+  );
+});
+
+test("a visited link's rule is in its text colour where the rule says currentColor or a list of colours", async () => {
+  const { visitedPaintStyle } = await import('../../src/html/css/visited.js');
+  const style = (color: string, colors?: unknown) =>
+    ({ color: '#111111', columnRule: { color, colors } }) as never;
+  const painted = (visited: unknown) =>
+    (
+      visitedPaintStyle(style('#0000ff'), visited as never, (s) => ({
+        ...s,
+      })) as { columnRule: { color: string } } | null
+    )?.columnRule.color;
+  assert.strictEqual(painted(style('currentColor')), 'rgb(17, 17, 17)');
+  assert.strictEqual(painted(style('#ff0000', {})), 'rgb(17, 17, 17)');
+  assert.strictEqual(painted(style('#ff0000')), 'rgb(255, 0, 0)');
+});

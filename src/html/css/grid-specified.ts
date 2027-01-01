@@ -99,7 +99,8 @@ export function gridSpecified(name: string, value: string): string | null {
     case 'grid-column-start':
     case 'grid-column-end': {
       if (MATH_IN.test(v)) {
-        return /\//.test(v) || parseGridLine(lineChecked(v), NO_UNITS) === undefined
+        return /\//.test(v) ||
+          parseGridLine(lineChecked(v), NO_UNITS) === undefined
           ? null
           : asWritten(v);
       }
@@ -115,7 +116,8 @@ export function gridSpecified(name: string, value: string): string | null {
         const parts = slashParts(v);
         return parts.length <= 2 &&
           parts.every(
-            (part) => part && parseGridLine(lineChecked(part), NO_UNITS) !== undefined,
+            (part) =>
+              part && parseGridLine(lineChecked(part), NO_UNITS) !== undefined,
           )
           ? parts.map(asWritten).join(' / ')
           : null;
