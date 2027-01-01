@@ -232,13 +232,15 @@ test(
 );
 
 test(
-  'a page its Permissions-Policy denies deferred-fetch defers nothing',
+  'a page its Permissions-Policy denies deferred-fetch defers nothing, and its features name both',
   { skip },
   async () => {
     const { r } = await ran(
-      `tried(function () { return fetchLater('/a', { referrer: '' }).activated; });`,
+      `tried(function () { return fetchLater('/a', { referrer: '' }).activated; });
+      r.push(document.permissionsPolicy.features().filter(function (f) { return /^deferred/.test(f); }).sort());`,
       { headers: [['permissions-policy', 'deferred-fetch=()']] },
     );
     assert.match(String(r[0]), /^QuotaExceededError 0 /);
+    assert.deepEqual(r[1], ['deferred-fetch', 'deferred-fetch-minimal']);
   },
 );

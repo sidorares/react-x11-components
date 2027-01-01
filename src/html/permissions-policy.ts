@@ -122,8 +122,6 @@ const UNUSED: ReadonlySet<string> = new Set([
   'bluetooth',
   'browsing-topics',
   'captured-surface-control',
-  'deferred-fetch',
-  'deferred-fetch-minimal',
   'identity-credentials-get',
   'join-ad-interest-group',
   'language-detector',
