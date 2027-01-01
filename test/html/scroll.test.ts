@@ -882,6 +882,34 @@ test('the viewport keeps its anchor node where it is when a change above it lays
   assert.equal(node.viewportScroll().y, 250);
 });
 
+test('what the user is typing in is the anchor ahead of what comes before it: an editable element with the focus, by the block its caret is in', async () => {
+  // WPT's css-scroll-anchoring/focus-prioritized and
+  // contenteditable-near-cursor
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}div{height:100px}</style><div></div><div></div>' +
+      '<div id="a"></div><div id="e" style="height:auto" contenteditable>' +
+      '<div id="p"></div><div id="g"></div><div id="c">x</div></div>' +
+      '<div style="height:2000px"></div>',
+    500,
+  );
+  const grow = (id: string, px: number): number => {
+    el(node, id).attribs.style = `height:${px}px`;
+    node.touchDocument(null);
+    node.settle();
+    return node.viewportScroll().y;
+  };
+  node.scrollViewport(0, 150);
+  await act();
+  // with the focus nowhere what is first in view stays, and a grows below it
+  assert.equal(grow('a', 150), 150);
+  node.setFocus(el(node, 'e'));
+  assert.equal(grow('a', 200), 200);
+  // inside the host nothing moved its start
+  assert.equal(grow('g', 150), 200);
+  node.setCaret({ node: el(node, 'c'), offset: 0 });
+  assert.equal(grow('g', 200), 250);
+});
+
 test('a box an anchor places is no scroll anchor: it goes where its anchor goes, and the page does not scroll after it', async () => {
   // a page that scrolled as it loaded was scrolled on by as far as a box
   // anchored to its sticky header went with the header (WPT's

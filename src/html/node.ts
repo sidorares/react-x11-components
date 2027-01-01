@@ -10591,7 +10591,9 @@ export class HtmlViewNode extends Node {
     // anchored along the block axis alone, and not at the start of it
     if (!port || (across ? port.offsetX : port.offsetY) === 0) return null;
     if (!box && this._excludedAnchor(root, null)) return null;
-    const anchor = this._anchorIn(tree, root, box, port, 0);
+    const anchor =
+      this._focusAnchor(tree, root, box, port) ??
+      this._anchorIn(tree, root, box, port, 0);
     if (!anchor) return null;
     const rect = this._anchorCorner(tree, anchor, rl);
     if (!rect) return null;
@@ -10681,6 +10683,44 @@ export class HtmlViewNode extends Node {
       offsetX,
       offsetY,
     };
+  }
+
+  /**
+   * The priority candidate (2.2): where the user is typing, the anchor
+   * wherever it shows in the scrollport and nothing around it is excluded.
+   * An editing host may be longer than what shows, so it is the block the
+   * caret or the selection starts in, and the host where neither is in it.
+   */
+  private _focusAnchor(
+    tree: BoxTree,
+    root: Box,
+    scroller: Box | null,
+    port: { left: number; top: number; right: number; bottom: number },
+  ): Box | null {
+    const host = this.focusedElement;
+    if (!host || !isEditable(host)) return null;
+    const range = this._selectedPoints();
+    const point =
+      this._caretPoint ?? (range && { node: range.sc, offset: range.so });
+    let el = point && caretElement(point);
+    if (!el || !holdsElement(host, el)) el = host;
+    const boxes = this._firstBoxesOf(tree);
+    let box = boxes.get(el) ?? null;
+    while (box && box.kind === 'inline') box = box.parent;
+    const rect = box && this._anchorRect(tree, box);
+    if (!rect || !(rect.width > 0 && rect.height > 0)) return null;
+    if (
+      rect.y + rect.height <= port.top ||
+      rect.y >= port.bottom ||
+      rect.x + rect.width <= port.left ||
+      rect.x >= port.right
+    ) {
+      return null;
+    }
+    for (let at = box; at !== root; at = at.parent) {
+      if (!at || this._excludedAnchor(at, scroller)) return null;
+    }
+    return box === root ? null : box;
   }
 
   private _anchorIn(

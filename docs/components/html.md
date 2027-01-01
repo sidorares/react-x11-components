@@ -14375,6 +14375,7 @@ has it there at once: `scrollX` reads 0 until then.
 the document out** (CSS Scroll Anchoring 1).
 The viewport and each scroll container scrolled away from its start choose an anchor node before the change is laid out, and are scrolled by as far as the layout moved it, so a page that grows content above what is read reads `scrollTop` moved by as much straight after its change.
 The anchor is the first box in tree order wholly in the scrollport less its `scroll-padding`, looked into where it is partly there: an element, an inline box, a line's text or an atomic inline, but never what `overflow-anchor: none` takes out, a fixed or sticky box, or an absolute box placed against something outside the scroller.
+Where an editable element has the focus, the anchor is the block its caret or its selection starts in, wherever that shows in the scrollport.
 A change to the position, offsets, margins, padding, size or transform of the anchor or of a box around it up to its scroller, or a box beside one going in or out of the flow, moves it on purpose, and the scroll stays.
 Only the block axis is anchored, and a scroller at its start is not.
 In a vertical writing mode the block axis runs across the page: a scroll container of one is anchored across, and the viewport by the principal writing mode's, each at the anchor's block-start edge, its right one where the blocks run from the right.
