@@ -15,8 +15,12 @@ import {
   findById,
   h,
   linesOf,
+  bytesApart,
+  damageOf,
   metric,
   pixelsIn,
+  rebuilt,
+  snapshot,
   render,
   renderScrolled,
   treeOf,
@@ -2400,3 +2404,121 @@ test("a marker's vw follows the width of the viewport, where its item's style re
   await resize(300, 600);
   assert.strictEqual(markerOf(el), wide);
 });
+
+const fixedRects = (el: HtmlViewNode): FixedRect[] | null =>
+  (
+    el as unknown as { viewportFixedRects(): FixedRect[] | null }
+  ).viewportFixedRects();
+
+/** A page with a footer below the fold that clips a masked pattern fixed to
+ *  the viewport, as river.ai's is, over a document 2000px tall. */
+const CLIPPED_FIXED =
+  '<!doctype html><style>body{margin:0}.tall{height:1000px}' +
+  'footer{clip-path:inset(0);height:150px;background:#000080;' +
+  'color:#fff}' +
+  'footer::after{content:"";position:fixed;inset:0;background:' +
+  'repeating-linear-gradient(45deg,#ff0000 0 4px,transparent 4px 10px);' +
+  'mask:linear-gradient(to bottom,transparent,#000);' +
+  'mask-position:0 var(--t,0px)}</style>' +
+  '<body><div class="tall"></div><footer id="f">footer</footer><p>end</p>';
+
+metric(
+  'a box fixed to the viewport and clipped by a clip path is drawn, and repainted on a scroll, only where the path leaves it',
+  async () => {
+    const { el, result } = await renderScrolled(CLIPPED_FIXED, 300);
+    const pane = paneOf(el);
+    await act(async () => pane.scrollTo(300));
+    assert.strictEqual(fixedRects(el), null, 'the footer is below the fold');
+    // scrolled to where the footer's top is half way up the viewport
+    await act(async () => pane.scrollTo(850));
+    assert.deepStrictEqual(
+      fixedRects(el),
+      [{ x: 0, y: 150, width: 400, height: 150 }],
+      'where the footer is, and not the whole viewport',
+    );
+    const drawn = await snapshot(result, el);
+    assert.strictEqual(
+      bytesApart(drawn, await rebuilt(result, el)),
+      0,
+      'and it draws as a fresh paint does',
+    );
+  },
+);
+
+metric(
+  'a change under a footer that clips a fixed box repaints the footer, not the viewport',
+  async () => {
+    // river.ai writes where its footer is to the footer's style at every
+    // scroll event, which moves the mask of the pattern fixed over it
+    const { el } = await renderScrolled(CLIPPED_FIXED, 300);
+    await act(async () => paneOf(el).scrollTo(850));
+    const footer = findById(el.document, 'f')!;
+    footer.attribs.style = '--t: 20px';
+    const damage = await damageOf(el, () =>
+      el.touchDocument([
+        {
+          type: 'attributes',
+          target: footer,
+          attributeName: 'style',
+          oldValue: null,
+        },
+      ]),
+    );
+    assert.ok(damage.length > 0, 'repainted');
+    assert.ok(!damage.includes(el), 'and not all of the element');
+    for (const rect of damage as FixedRect[]) {
+      assert.ok(rect.height <= 156, JSON.stringify(rect));
+    }
+  },
+);
+
+metric(
+  'a fixed layer behind an opaque body is neither drawn nor repainted as the pane scrolls',
+  async () => {
+    // `html::before` under `z-index: -1`, for the colour of an overscroll:
+    // the body's background is over it wherever it is
+    // a document and no fragment, which has no `<html>` for the rule
+    const page = (body: string, html = 'background:#ffffff') =>
+      '<!doctype html><style>html{' +
+      html +
+      '}body{margin:0;' +
+      body +
+      '}.tall{height:2000px}html::before{content:"";position:fixed;' +
+      'inset:50% 0 0;z-index:-1;background:#ff0000}</style>' +
+      '<div class="tall"></div>';
+    const covered = await renderScrolled(page('background:#00ff00'), 300);
+    await act(async () => paneOf(covered.el).scrollTo(300));
+    const layer = (covered.el as unknown as { _tree: { root: Box } })._tree.root
+      .children[0].children;
+    assert.ok(
+      layer.some((box) => box.style.position === 'fixed'),
+      'there is a fixed layer',
+    );
+    assert.strictEqual(fixedRects(covered.el), null, 'pins nothing');
+    const canvas = { x: 0, y: 0, width: 400, height: 2000 };
+    const fills = await fillsOf(covered.el, undefined, { canvas });
+    assert.ok(
+      fills.some((fill) => fill.style === '#00ff00') &&
+        !fills.some((fill) => fill.style === '#ff0000'),
+      'and is not filled, under the body that is',
+    );
+    cleanup();
+    // a body with a margin leaves it showing around it, one with no
+    // background leaves all of it showing, and one whose background goes to
+    // the canvas, the root having none, is under it
+    for (const [body, html] of [
+      ['background:#00ff00;margin:8px', 'background:#ffffff'],
+      ['', 'background:#ffffff'],
+      ['background:#00ff00', ''],
+    ]) {
+      const bare = await renderScrolled(page(body, html), 300);
+      await act(async () => paneOf(bare.el).scrollTo(300));
+      assert.deepStrictEqual(
+        fixedRects(bare.el)?.map((r) => r.height),
+        [150],
+        body + html || 'no background',
+      );
+      cleanup();
+    }
+  },
+);

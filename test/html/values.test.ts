@@ -903,11 +903,11 @@ metric(
         '#e { --c: if(style(--mode: dark): var(--blue); else: red); ' +
         '--blue: #0000ff; color: var(--c) }' +
         // not, and, or; media() and supports(); a range — and a `not`
-        // beside an `and` in no brackets is no condition, which makes its
-        // if() none as it is parsed, and the declaration before it stands,
-        // as one of a branch with no `:` does
+        // beside an `and` in no brackets is no condition, which holds
+        // nowhere; a branch with no `:` makes its if() none as it is
+        // parsed, and the declaration before it stands
         '#f { color: if((not style(--one: 2)) and media(width >= 1px): #0000ff; else: red) }' +
-        '#j { color: #0000ff; color: if(not style(--one: 2) and media(width >= 1px): red; else: red) }' +
+        '#j { color: red; color: if(not style(--one: 2) and media(width >= 1px): red; else: #0000ff) }' +
         '#l { color: #0000ff; color: if(style(--one: 1): red; else red) }' +
         '#g { color: if(media(width > 100000px) or style(--n > 4): red; ' +
         'supports(display: grid): #0000ff) }' +
@@ -4952,9 +4952,9 @@ const SHORTHAND_ROWS: readonly (readonly [string, string, string])[] = [
   ['flex-flow', 'flex-direction: row-reverse', 'row-reverse nowrap'],
   ['flex-flow', 'flex-wrap: wrap-reverse', 'row wrap-reverse'],
   ['place-content', 'place-content: center', 'center'],
-  ['place-content', 'place-content: center flex-start', 'center flex-start'],
-  ['place-content', 'justify-content: flex-start', 'normal flex-start'],
-  ['place-content', 'align-content: flex-end', 'flex-end normal'],
+  ['place-content', 'place-content: center flex-start', 'center flow-start'],
+  ['place-content', 'justify-content: flex-start', 'normal flow-start'],
+  ['place-content', 'align-content: flex-end', 'flow-end normal'],
   [
     'place-content',
     'align-content: space-around; justify-content: space-evenly',
@@ -4962,16 +4962,16 @@ const SHORTHAND_ROWS: readonly (readonly [string, string, string])[] = [
   ],
   ['place-content', 'justify-content: left', 'normal left'],
   ['place-items', 'place-items: center', 'center'],
-  ['place-items', 'place-items: center flex-start', 'center flex-start'],
+  ['place-items', 'place-items: center flex-start', 'center flow-start'],
   ['place-items', 'justify-items: stretch', 'normal stretch'],
   ['place-self', 'place-self: center', 'center'],
-  ['place-self', 'place-self: center flex-start', 'center flex-start'],
+  ['place-self', 'place-self: center flex-start', 'center flow-start'],
   ['place-self', 'place-self: auto center', 'auto center'],
   ['place-self', 'align-self: baseline', 'baseline auto'],
   [
     'place-self',
     'align-self: flex-end; justify-self: flex-start',
-    'flex-end flex-start',
+    'flow-end flow-start',
   ],
   ['grid-row', 'grid-row: 1 / 3', '1 / 3'],
   ['grid-row', 'grid-row: span 2', 'span 2'],
@@ -6900,6 +6900,29 @@ const NOT_CHROMIUMS: Record<string, Record<string, string>> = {
   },
 };
 
+/** What Chromium reads of a value since the release these were written from:
+ *  `flex-start` and `flex-end` compute to `flow-start` and `flow-end`, and
+ *  `<overflow-position> normal` is a value of every alignment but the
+ *  content's (WPT's css-align/flow-start-and-end-serialization and
+ *  parsing/align-items-valid). */
+function asReadNow(
+  style: string,
+  expected: Record<string, string>,
+): Record<string, string> {
+  const safe = /^(align|justify)-(items|self):end;.*:(safe normal)$/.exec(
+    style,
+  );
+  const now: Record<string, string> = {};
+  for (const [name, value] of Object.entries(expected)) {
+    now[name] = safe
+      ? value.replace('end', safe[3])
+      : /^(?:align|justify|place)-/.test(name)
+        ? value.replace(/\bflex-(start|end)\b/g, 'flow-$1')
+        : value;
+  }
+  return now;
+}
+
 test('the flex, alignment and other longhands read as Chromium reads them, a value a shorthand cannot read being refused whole', async () => {
   const { node } = await render(COMPUTED_READS_DOCUMENT, 800);
   const el = view(node);
@@ -6907,7 +6930,7 @@ test('the flex, alignment and other longhands read as Chromium reads them, a val
     readsApart(
       style,
       el.computedStyle(findById(el.document, `r${i}`)!)!,
-      NOT_CHROMIUMS[style] ?? expected,
+      NOT_CHROMIUMS[style] ?? asReadNow(style, expected),
     ),
   );
   assert.deepStrictEqual(wrong, []);
@@ -6922,7 +6945,7 @@ metric(
       readsApart(
         style,
         el.computedStyle(findById(el.document, `r${i}`)!)!,
-        NOT_CHROMIUMS[style] ?? expected,
+        NOT_CHROMIUMS[style] ?? asReadNow(style, expected),
       ),
     );
     assert.deepStrictEqual(wrong, []);
@@ -6939,7 +6962,7 @@ test('what settling a box writes over reads as it was written, on a -webkit-box 
         findById(el.document, id)!,
         pseudo ? pseudo.slice(2) : null,
       )!,
-      expected,
+      asReadNow('', expected),
     ),
   );
   assert.deepStrictEqual(wrong, []);
@@ -7531,4 +7554,49 @@ test("Highlight is the colour the selection is lit in, in the palette's scheme",
     'rgb(255, 136, 0)',
   );
   assert.notStrictEqual(await at({}), 'rgb(179, 215, 255)');
+});
+
+test('images and masks read back as they were set', async () => {
+  const CASES: [string, string, string][] = [
+    [
+      'content',
+      "image-set(url('http://a.test/b.png') 192dpi, linear-gradient(black, white) 1x)",
+      'image-set(url("http://a.test/b.png") 2dppx, linear-gradient(rgb(0, 0, 0), rgb(255, 255, 255)) 1dppx)',
+    ],
+    ['object-fit', 'scale-down cover', 'cover scale-down'],
+    ['object-fit', 'contain scale-down', 'scale-down'],
+    ['clip-path', 'url(http://a.test/)', 'url("http://a.test/")'],
+    ['mask-border-slice', '1 2 3 4 fill', '1 2 3 4 fill'],
+    ['mask-border-width', 'auto', 'auto'],
+    ['mask-border-outset', '10px 20px', '10px 20px'],
+    ['mask-border-repeat', 'round space', 'round space'],
+    ['mask-border-mode', 'luminance', 'luminance'],
+    ['mask-border-source', 'url(http://a.test/)', 'url("http://a.test/")'],
+    ['mask-border-slice', 'initial', '0'],
+  ];
+  const { node } = await render(
+    CASES.map(
+      ([p, v], i) =>
+        `<div id="c${i}" style="${p}:${v.replace(/"/g, "'")}"></div>`,
+    ).join(''),
+  );
+  const el = view(node);
+  const wrong = CASES.flatMap(([prop, value, want], i) => {
+    const got = el.computedStyle(findById(el.document, `c${i}`)!)?.[prop];
+    return got === want ? [] : [`${prop}: ${value}: ${got}`];
+  });
+  assert.deepStrictEqual(wrong, []);
+  // and as `el.style` keeps them
+  assert.strictEqual(
+    specifiedValue('background-image', 'image(rgb(0 128 255))'),
+    'image(rgb(0, 128, 255))',
+  );
+  assert.strictEqual(
+    specifiedValue(
+      'background-image',
+      '-webkit-image-set(url("a.png") calc(1dppx * sibling-index()))',
+    ),
+    'image-set(url("a.png") calc(1dppx * sibling-index()))',
+  );
+  assert.strictEqual(specifiedValue('mask-border-mode', 'both'), null);
 });

@@ -160,10 +160,14 @@ export function interpolateField(
   if (key === 'mask') return maskPositions(a, b, (x, y) => mix(x, y, q));
   // a border image's width run between a length and a percentage is a sum
   // of both at either end as well; one that cannot run is its end
-  if (key === 'borderImage' && (q === 0 || q === 1)) {
+  if ((key === 'borderImage' || key === 'maskBorder') && (q === 0 || q === 1)) {
     return interpolateBorderImage(a, b, q) ?? (q === 0 ? a : b);
   }
-  if (!MIXED_AT_ENDS.has(key) && !addedAtEnd(key, a, b)) {
+  // a `stretch()` of a length run to one of a percentage is one of a sum
+  const stretches =
+    (a as SizeOf | null)?.stretch !== undefined &&
+    (b as SizeOf | null)?.stretch !== undefined;
+  if (!MIXED_AT_ENDS.has(key) && !stretches && !addedAtEnd(key, a, b)) {
     if (q === 0) return a;
     if (q === 1) return b;
   }
@@ -263,6 +267,7 @@ export function interpolateField(
       return list ? list.map(inRange) : list;
     }
     case 'borderImage':
+    case 'maskBorder':
       return interpolateBorderImage(a, b, q);
     case 'backgroundSize':
       return sizeInRange(mix(a, b, q));
@@ -986,6 +991,14 @@ function mixSizes(
   q: number,
 ): SizeOf | undefined {
   if (!a || !b) return undefined;
+  // a `stretch()` runs with another by its argument, and with nothing else
+  if (a.stretch !== undefined || b.stretch !== undefined) {
+    if (a.stretch === undefined || b.stretch === undefined) return undefined;
+    const stretch = mix(a.stretch, b.stretch, q);
+    return stretch === undefined
+      ? undefined
+      : { size: 0, plus: 0, stretch: stretch as Len };
+  }
   // a percentage basis runs with no keyword's size (`sizesMeet`)
   const ofBox = (s: SizeOf) => !!s.calc || s.size !== 0;
   if (!a.percent !== !b.percent && ofBox(a.percent ? b : a)) return undefined;
@@ -1032,6 +1045,7 @@ function sizeEnd(
     // as it was written, where that needs no box
     if (sized?.flat !== undefined) size.flat = sized.flat;
     if (sized?.percent) size.percent = true;
+    if (sized?.stretch !== undefined) size.stretch = sized.stretch;
     return { keyword: undefined, size, calc: !!sized, len: true };
   }
   // one that is a percentage of a height that is not there has none of any
@@ -1091,6 +1105,7 @@ export function keywordSizes(
     const a = sizeEnd(was, fields);
     const b = sizeEnd(now, fields);
     if (!a || !b) continue;
+    if (a.size.stretch !== undefined || b.size.stretch !== undefined) continue;
     if (a.len && b.len) {
       // two lengths run as lengths, however one was written
       if (a.calc === b.calc) continue;
@@ -1252,6 +1267,7 @@ const MIXED_AT_ENDS: ReadonlySet<string> = new Set([
   'textUnderlineOffsetPct',
   'letterSpacingPct',
   'wordSpacingPct',
+  'textIndent',
   // so is one of a shape's, and a `path()` run with a `shape()` is one
   'clipPath',
   'shapeOutside',

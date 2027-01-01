@@ -58,7 +58,10 @@ import {
 import { INTRINSIC_AUTO, REMEMBERING, forget } from './layout/remembered.js';
 import { rememberSize } from './layout/block.js';
 import type { ImageOutcome } from './parsed.js';
-import { connected as elementConnected } from './layout/boxes.js';
+import {
+  connected as elementConnected,
+  DRAWING_FRAMES,
+} from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
 import {
   PLAYING_AUDIO,
@@ -341,6 +344,9 @@ import type {
 import {
   importHead,
   mediaMatches,
+  readerKey,
+  readerPreferences,
+  type ReaderPreferences,
   parseDeclarations,
   parseMediaQuery,
   parseStylesheet,
@@ -825,6 +831,8 @@ import {
   drawnAtViewport,
   scaleAround,
   drawnInkOf,
+  fixedPathClip,
+  hiddenUnderBody,
   drawsNothing,
   FIXED_BOXES,
   fixedHeld,
@@ -879,6 +887,8 @@ import {
   svgDraws,
   topLayerBoxes,
   glyphRunOf,
+  framedDrawingRect,
+  framePort,
 } from './paint.js';
 import { cornersOf as boxCorners } from './paint.js';
 import { cutByCorner } from './css/corner-shape.js';
@@ -3470,13 +3480,68 @@ export class HtmlViewNode extends Node {
    * and its dark images whatever the reader prefers. Firefox answers so.
    */
   private _preferredScheme(): 'light' | 'dark' {
-    const preferred = preferredSchemeOf(this._props().look);
+    const preferred = this._readerScheme();
     for (const content of this._source.facts().schemes) {
       if (usedColorScheme(content)) {
         return usedColorScheme(content, preferred) ?? preferred;
       }
     }
     return preferred;
+  }
+
+  /** What the page set for itself over what the reader prefers
+   *  (`navigator.preferences`), by name, or null where it set nothing. */
+  private _overrides: Partial<Record<string, string>> | null = null;
+  private _reader: ReaderPreferences | null = null;
+
+  private _readerScheme(): 'light' | 'dark' {
+    const said = this._overrides?.colorScheme;
+    return said
+      ? (said as 'light' | 'dark')
+      : preferredSchemeOf(this._props().look);
+  }
+
+  /** What the reader prefers past the scheme: whether they asked for less
+   *  motion, and the rest only where the page set any. */
+  readerPreferences(): boolean | ReaderPreferences {
+    const less = this._props().reducedMotion ?? false;
+    const said = this._overrides;
+    if (!said) return less;
+    return (this._reader ??= readerPreferences(
+      said.reducedMotion ? said.reducedMotion === 'reduce' : less,
+      {
+        contrast: said.contrast ?? 'no-preference',
+        reducedTransparency: said.reducedTransparency ?? 'no-preference',
+        reducedData: said.reducedData ?? 'no-preference',
+      },
+    ));
+  }
+
+  /** What a preference of `navigator.preferences` comes to, in the words
+   *  its media feature takes. */
+  preference(name: string): string {
+    if (name === 'colorScheme') return this._readerScheme();
+    const reader = this.readerPreferences();
+    if (name === 'reducedMotion') {
+      return (typeof reader === 'boolean' ? reader : reader.reducedMotion)
+        ? 'reduce'
+        : 'no-preference';
+    }
+    return typeof reader === 'boolean'
+      ? 'no-preference'
+      : reader[name as 'contrast'];
+  }
+
+  /** Set a preference for this document, over the reader's, or take back
+   *  what was set. The document is styled again, as it is where the desktop's
+   *  own setting moves. */
+  overridePreference(name: string, value: string | null): void {
+    const said = { ...this._overrides };
+    if (value === null) delete said[name];
+    else said[name] = value;
+    this._overrides = Object.keys(said).length ? said : null;
+    this._reader = null;
+    this._invalidate(Stale.Style);
   }
 
   private _deviceLookFor: RootLook | null = null;
@@ -6339,13 +6404,17 @@ export class HtmlViewNode extends Node {
   imagePixels(
     el: Element,
     wide = false,
-    /** Turned as its EXIF orientation says whatever the element's style. */
-    unstyled = false,
+    /** Turned as its EXIF orientation says whatever the element's style, or
+     *  `'stored'`, as its file has it, whatever it says. */
+    unstyled: boolean | 'stored' = false,
   ): {
     width: number;
     height: number;
     data: Uint8Array | Uint8ClampedArray;
     space?: 'display-p3';
+    /** Whether the image is one its file says to turn: `'stored'` is then
+     *  another picture. */
+    turned?: boolean;
   } | null {
     const url = this._requestOf(el);
     // as its file stores it where the element says `image-orientation:
@@ -6353,7 +6422,10 @@ export class HtmlViewNode extends Node {
     // WPT's image-orientation-none-cross-origin-canvas)
     const style = url && !unstyled ? this._styleOf(el) : null;
     const image = url
-      ? (this._resources.image(url, !!style && storedAsWritten(style)) as {
+      ? (this._resources.image(
+          url,
+          unstyled === 'stored' || (!!style && storedAsWritten(style)),
+        ) as {
           width?: number;
           height?: number;
           data?: Uint8Array;
@@ -6369,12 +6441,14 @@ export class HtmlViewNode extends Node {
     if (!data || !width || !height || data.length !== width * height * 4) {
       return null;
     }
+    const turned =
+      this._resources.image(url!, true) !== this._resources.image(url!);
     // its colours in Display P3, where they went past sRGB (`wideOf`)
     const p3 = wide ? wideOf(image) : null;
     if (p3 && p3.length === data.length) {
-      return { width, height, data: p3, space: 'display-p3' };
+      return { width, height, data: p3, space: 'display-p3', turned };
     }
-    return { width, height, data };
+    return { width, height, data, turned };
   }
 
   /** Whether a page's script has made a canvas, which may draw an `<img>`
@@ -6695,16 +6769,11 @@ export class HtmlViewNode extends Node {
       if (list !== null) {
         this._resources.request({ url: list, kind: 'image', element }, true);
       }
-      const border = urlOf(box.style.borderImage.source);
-      if (border !== null) {
-        this._resources.request(
-          {
-            url: border,
-            kind: 'image',
-            element,
-          },
-          true,
-        );
+      const { borderImage, maskBorder } = box.style;
+      for (const { source } of [borderImage, maskBorder]) {
+        const url = urlOf(source);
+        if (url === null) continue;
+        this._resources.request({ url, kind: 'image', element }, true);
       }
       // and a float's shape's, which its lines are laid out around: its
       // arrival lays the document out again (`_imageArrived`)
@@ -7603,8 +7672,8 @@ export class HtmlViewNode extends Node {
     this._cascade.bindShadows(shadowKeys, shadowOwners);
     // Set on a kept cascade as on a new one: a change of it is a restyle
     // over the sheets as they were parsed, as a width across a breakpoint is
-    const reducedMotion = props.reducedMotion ?? false;
-    this._cascade.reducedMotion = reducedMotion;
+    const reader = this.readerPreferences();
+    this._cascade.reader = reader;
     // a folding screen, which only the page's own document is told of
     this._cascade.displaySource = props.foldingScreen ?? null;
     const scripting = props.scripting ?? false;
@@ -7625,10 +7694,10 @@ export class HtmlViewNode extends Node {
         mediaMatches(
           f.rule.media,
           cssWidth,
-          preferredSchemeOf(look),
+          this._preferredScheme(),
           cssHeight,
           this._scale,
-          reducedMotion,
+          reader,
           scripting,
         ),
       ),
@@ -8056,17 +8125,37 @@ export class HtmlViewNode extends Node {
     // nothing of, and which stays where the viewport is (`fixedLiftOf`):
     // the copy moves what is under it as it moves the rest.
     const lifted = this._liftedBoxes(tree);
+    // the canvas as the paint is given it, for what hides under the body
+    const wide = Math.max(
+      this.abs.width,
+      this._documentWidth + this._viewportGutter().right,
+    );
+    const at = this._scrolledOrigin();
     for (const box of FIXED_BOXES.get(tree) ?? NO_BOXES) {
       if (!(box.boundsWidth > 0 && box.boundsHeight > 0)) continue;
       if (lifted && liftedIn(box, lifted)) continue;
+      if (hiddenUnderBody(tree, box, wide, this.abs.height)) continue;
       const ink = drawnInkOf(box);
       if (!ink) continue;
-      pin({
+      let rect: Rect | null = {
         x: viewport.x + ink.x,
         y: viewport.y + ink.y,
         width: ink.width,
         height: ink.height,
-      });
+      };
+      // cut to the clip paths around it, which scroll with the document:
+      // what the copy drags of it is where they are now
+      const clip = fixedPathClip(box.parent, this._scale);
+      if (clip) {
+        rect = rectWithin(rect, {
+          x: at.x + clip.x,
+          y: at.y + clip.y,
+          width: clip.width,
+          height: clip.height,
+        });
+        if (!rect) continue;
+      }
+      pin(rect);
     }
     // A sticky box held to the viewport stays where it is on screen as the
     // pane scrolls, as a fixed one does, until its containing block takes
@@ -11341,9 +11430,9 @@ export class HtmlViewNode extends Node {
     const s = this._scale;
     const props = this._props();
     const scheme = this._preferredScheme();
-    const reducedMotion = props.reducedMotion ?? false;
+    const reader = readerKey(this.readerPreferences());
     const scripting = props.scripting ?? false;
-    const key = `${target}|${viewport}|${s}|${scheme}|${reducedMotion}|${scripting}|${this._source.revision}`;
+    const key = `${target}|${viewport}|${s}|${scheme}|${reader}|${scripting}|${this._source.revision}`;
     if (key === this._choseIn) return null;
     this._choseIn = key;
     return this._images.choose(
@@ -11386,7 +11475,7 @@ export class HtmlViewNode extends Node {
       height: viewport / s,
       scale: s,
       scheme: this._preferredScheme(),
-      reducedMotion: props.reducedMotion ?? false,
+      reader: this.readerPreferences(),
       scripting: props.scripting ?? false,
       decodes: decodesImageType,
     };
@@ -13722,6 +13811,15 @@ export class HtmlViewNode extends Node {
     };
   }
 
+  /** What of the viewport its classic bars take whatever the document comes
+   *  to, in CSS pixels, laid out first: what a `vw` and a `vh` leave out. */
+  viewportReserved(): { width: number; height: number } {
+    if (this._props().scrollbars !== 'classic') return { width: 0, height: 0 };
+    this._settle();
+    const { width, height } = this._reserved;
+    return { width: width / this._scale, height: height / this._scale };
+  }
+
   private _reportReach(partial: boolean): void {
     const s = this._scale;
     // what a classic bar beside it takes is past what it reaches
@@ -14023,6 +14121,7 @@ export class HtmlViewNode extends Node {
     prevProps: Record<string, unknown>,
   ): void {
     super.applyProps(nextProps, prevProps);
+    this._reader = null;
     const next = nextProps as unknown as HtmlViewProps;
     const prev = prevProps as unknown as HtmlViewProps;
     // what the scan finds — a `<noscript>`'s images and sheets — before the
@@ -16230,16 +16329,7 @@ export class HtmlViewNode extends Node {
       // a frame's viewport is its content box, a scrollport the scroll
       // margin grows as any other's
       if (!placed && box.replaced === 'frame') {
-        const port = grownBy(
-          {
-            x: box.contentX,
-            y: box.contentY,
-            width: box.contentWidth,
-            height: box.contentHeight,
-          },
-          margin,
-          this._scale,
-        );
+        const port = grownBy(framePort(box), margin, this._scale);
         const at = throughTransforms(port, box);
         const inside = this._cutBy(
           this._moveToViewport(box, at, shift),
@@ -17013,7 +17103,7 @@ export class HtmlViewNode extends Node {
       this._viewportHeight(),
       this._scale,
       this._preferredScheme(),
-      props.reducedMotion ?? false,
+      readerKey(this.readerPreferences()),
       props.scripting ?? false,
       displayKey(this.displayShape()),
     ].join(' ');
@@ -17055,7 +17145,7 @@ export class HtmlViewNode extends Node {
       this._preferredScheme(),
       this._viewportHeight() / s,
       s,
-      props.reducedMotion ?? false,
+      this.readerPreferences(),
       props.scripting ?? false,
       null,
       this.displayShape(),
@@ -22799,7 +22889,12 @@ export class HtmlViewNode extends Node {
     const ink = own && columned.any ? withRepeats(box, own) : own;
     const shift = ink && this._fixedShift();
     if (!ink || !shift || !drawnAtViewport(box)) return ink;
-    return { ...ink, x: ink.x + shift.x, y: ink.y + shift.y };
+    const moved = { ...ink, x: ink.x + shift.x, y: ink.y + shift.y };
+    // no further than the clip paths around it leave it, which stay with the
+    // document while it stays with the viewport: a claim of a pattern fixed
+    // behind a clipped footer was the whole window at every frame
+    const clip = fixedPathClip(box.parent, this._scale);
+    return clip ? rectWithin(moved, clip) : moved;
   }
 
   /**
@@ -28297,7 +28392,13 @@ export class HtmlViewNode extends Node {
         height: ink.height + 2 * pad,
       };
       if (!shift || !atViewport) return padded;
-      return { ...padded, x: padded.x + shift.x, y: padded.y + shift.y };
+      const moved = {
+        ...padded,
+        x: padded.x + shift.x,
+        y: padded.y + shift.y,
+      };
+      const clip = fixedPathClip(parent, this._scale);
+      return clip ? rectWithin(moved, clip) : moved;
     };
     /** The box as it was, by its `row`, where it was drawn. */
     const drew = (box: Box, row: number): Rect | null => {
@@ -28679,6 +28780,24 @@ export class HtmlViewNode extends Node {
    *  has no style. */
   effectiveZoomOf(element: Element): number {
     return this._styleOf(element)?.effectiveZoom ?? 1;
+  }
+
+  /** Where `object-fit` has the drawing's document an `<object>` or an
+   *  `<embed>` shows (`framedDrawingRect`), from the corner of its content box, in
+   *  CSS pixels; null for a frame whose document fills its content box. */
+  frameFitOf(element: Element): Rect | null {
+    this._prepare(this._width);
+    const tree = this._tree;
+    const box = tree && this._boxOf(tree, element);
+    if (!box || !DRAWING_FRAMES.has(box)) return null;
+    const at = framedDrawingRect(box);
+    const unit = this._scale * box.style.effectiveZoom;
+    return {
+      x: (at.x - box.contentX) / unit,
+      y: (at.y - box.contentY) / unit,
+      width: at.w / unit,
+      height: at.h / unit,
+    };
   }
 
   /** The room an element's classic scrollbars take inside its border, top
