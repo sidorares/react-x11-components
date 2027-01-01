@@ -6142,8 +6142,12 @@ export class HtmlViewNode extends Node {
     if (!href || linkApplies(el, relTokens(attr(el, 'rel'))) === 'no') {
       return false;
     }
-    const state = this._resources.state(href);
-    return state === 'pending' || state === null;
+    // by the element, since another's of the same address may be in
+    return (
+      this._resources.state(href) !== 'failed' &&
+      this._sheetsInForce.get(el)?.href !== href &&
+      this._sheetTold.get(el) !== href
+    );
   }
 
   /**

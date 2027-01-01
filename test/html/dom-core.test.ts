@@ -508,14 +508,19 @@ test('a processing instruction’s target is an XML Name, and its data has no ?>
 
 test('a link’s rel is split on ASCII white space, which a vertical tab is not', async () => {
   // HTML 2.3.8; WPT the-link-element/link-rel-attribute-tokenization
-  const out = await inPage(
+  const out = await laterInPage(
     `var before = document.styleSheets.length, seen = [];
      var link = document.createElement('link');
      link.href = 'data:text/css,'; document.head.append(link);
-     ['test\\u000bstylesheet', 'test\\u000cstylesheet', '\\t\\nstylesheet\\r '].forEach(
-       function (rel) {
-         link.rel = rel; seen.push(document.styleSheets.length - before);
-       });
+     for (var rel of ['test\\u000bstylesheet', 'test\\u000cstylesheet', '\\t\\nstylesheet\\r ']) {
+       // in once it has come, or failed: nothing here answers for one
+       var settled = new Promise(function (r) { link.onload = link.onerror = r; });
+       link.rel = rel;
+       await (rel.includes('\\u000b') ? task() : settled);
+       seen.push(document.styleSheets.length - before);
+       link.rel = '';
+       await new Promise(requestAnimationFrame);
+     }
      return seen;`,
   );
   assert.deepEqual(out, [0, 1, 1]);
@@ -2815,6 +2820,11 @@ test('a link has its sheet once it is in, and a default-style pragma chooses the
        var before = document.styleSheets.length;
        link.onload = function () {
          seen.push(link.sheet !== null, document.styleSheets.length - before);
+         // another of the address that is in already has none of its own yet
+         var twin = link.cloneNode();
+         document.head.append(twin);
+         seen.push(twin.sheet);
+         twin.remove();
          window.shown = [];
          var ask = 'shown.push(getComputedStyle(box).display)';
          var early = document.createElement('script');
@@ -2845,6 +2855,7 @@ test('a link has its sheet once it is in, and a default-style pragma chooses the
     0,
     true,
     1,
+    null,
     'block',
     'none',
   ]);
