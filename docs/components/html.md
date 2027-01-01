@@ -3750,6 +3750,9 @@ forwards is drawn at its end and any other not at all, as a CSS animation
 at rest is.
 A frame's document that has no script of its own lists its own the same way,
 and a page seeks, pauses and cancels them, on `contentDocument.timeline`.
+A rectangle read straight after a script changed an animation is where the
+animation has the box now: the frame it owes is made for the read, once a
+change.
 
 **A CSS animation is a `CSSAnimation` in `getAnimations()`** (CSS
 Animations 2, 4.1), listed before a script's, in its element's tree order
@@ -9436,6 +9439,10 @@ grid, centred on it, chosen from the cells, rows, row groups, columns, column
 groups and the table that meet there as CSS 2.1 17.6.2.1 chooses — `hidden`
 first, then the widest, then the style, then the box.
 A positioned row or cell, which is painted after the table's flow as a layer of its own, paints the collapsed borders around its cells over its background again, moved with its relative offset, as Blink does.
+No collapsed border is drawn inside a cell, where cells that span rows and
+columns share its slots, and one wider than its rows is drawn past the table.
+The height a table has past its rows' goes to its bodies, those with a
+percentage first, and to its header and footer only where it has no body.
 A caption is outside the table's border, above it or below it by
 `caption-side`, and an auto table is at least as wide as its caption's longest
 word.
@@ -10548,6 +10555,9 @@ height nothing.
   `offset-rotate`, `offset-position` and `offset-anchor`, and the `offset`
   shorthand, which sets all five and reads back from them as Chromium writes
   it.
+  A `url(#id)` names a shape of the document, for a box and for an element of
+  a drawing, and a change to that shape moves what goes along it.
+  One of another document, or of the page by its whole address, is not read.
 
 A transform is no part of layout: the box is laid out as though it had none,
 moved by the translation its transform comes to — `translate(-50%, -50%)`,
@@ -11746,6 +11756,8 @@ placed, as its box's are, so a tile placed at a fraction of a pixel, under
 `zoom` say, ends where the box does.
 A raster tile under a device pixel along an axis it repeats on is a pixel,
 as browsers draw it, so `background-size: 0.2px` fills its box.
+Under `background-clip: text` the background shows through the text's
+decorations and emphasis marks as well as its letters.
 Not yet: an SVG's tile, which is drawn once where it would be too many tiles.
 A background has any number of layers, each with its own image, repeat, size,
 position, attachment, origin and clip, painted bottom first over the colour,
@@ -12349,6 +12361,8 @@ a line's start and end, one run of them whichever elements they are in; under
 A space is any of Unicode's, and a plain space, tab or line feed at the very
 edge of a line whose white space collapses is the line breaker's, which hangs
 it and draws no rule there already.
+The letter spacing after a line's last letter is space too under `all`.
+A selection's or a highlight's own lines leave out the same spaces.
 `text-decoration-inset` (CSS Text Decoration 4, 2.6) moves an underline's and
 a line through's ends in from the start and the end of the element that set
 them, or out where it is negative: at the line holding its first character and

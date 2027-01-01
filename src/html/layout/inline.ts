@@ -654,11 +654,11 @@ export function faceLineHeight(m: FaceMetrics): number {
  */
 const LAYOUT_RUNS = new WeakMap<TextLayoutLike, TextRun[]>();
 
-/** The code point offsets of a layout's text, once something asked
- *  (`layoutOffsets`), beside its runs and not in their place: a selection
+/** The code point offsets of a layout's text, by the runs it was set from,
+ *  once something asked (`layoutOffsets`), and not in their place: a selection
  *  asks, and everything that measures the text afresh, or leaves its spaces
  *  out of a decoration, still has the text to read. */
-const LAYOUT_OFFSETS = new WeakMap<TextLayoutLike, number[]>();
+const LAYOUT_OFFSETS = new WeakMap<TextRun[], number[]>();
 
 /** The text a layout was set from, in its own code units, where it was
  *  set from runs this module kept; null for one it was not. */
@@ -1101,13 +1101,13 @@ function longestWord(layout: TextLayoutLike): number {
 
 /** Code-unit → code-point offsets for a layout's text, built once. */
 export function layoutOffsets(layout: TextLayoutLike): number[] {
-  let offsets = LAYOUT_OFFSETS.get(layout);
-  if (offsets) return offsets;
   const held = LAYOUT_RUNS.get(layout);
   if (!held) return EMPTY_OFFSETS;
   if (!held.length) return [];
+  let offsets = LAYOUT_OFFSETS.get(held);
+  if (offsets) return offsets;
   offsets = codeUnitOffsets(held.map((r) => r.text).join(''));
-  LAYOUT_OFFSETS.set(layout, offsets);
+  LAYOUT_OFFSETS.set(held, offsets);
   return offsets;
 }
 

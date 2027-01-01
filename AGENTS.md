@@ -3747,6 +3747,13 @@ the end of a left-to-right line is at that line's level without one, and joins
 nothing. They go in wherever the two sides are in two faces or at two sizes
 as well (`oneFace`), which no engine shapes as one.
 
+**A layout's text stays with it once its offsets have been asked**
+(`LAYOUT_RUNS`, `LAYOUT_OFFSETS`). A selection asks a layout for its offsets,
+which used to take the text's place, and what reads the text afterwards — the
+spaces a decoration leaves out, a min-content width — found none and went
+without, with nothing failing until something was selected. **Anything new kept
+of a layout goes beside its runs, never over them.**
+
 **What `text-overflow` cut is as long as it was to all but its drawing**
 (`uncutLine`): anything new that measures a line — how far a scroll container
 reaches, a fragment's rect — reads the uncut one, or a page's `scrollWidth >
@@ -8623,7 +8630,7 @@ closes a way out a DOM binding opens by accident:
   reads or commits the style in its `onfinish` finds the last frame. So
   **anything new that moves an animation's time — a setter, a method, a
   timer of its own — ends in `_schedule` or `_report`**, or what the page
-  reads and what is drawn come apart. And a hit test of the page's makes the frame a
+  reads and what is drawn come apart. And a hit test of the page's, or its read of a rectangle (`_settleRead`), makes the frame a
   script's change owes (`_prepareHit`), since the page's own frame may come before
   the document's. An element a script animates styles
   alone (`sharedStyleFor`): two items alike in every attribute share a
@@ -13596,6 +13603,11 @@ it down, and every other path in the containing block's reference box,
 moved into the box's coordinates; each is lines and cubic curves, an arc a
 quarter turn at most, whose direction is the curve's own and not a chord's,
 since a turn a tenth of a degree out moves a box's far corner a pixel.
+A `url(#id)` path is the named shape's geometry, which no selector and no style
+says, so a told change to a shape is a refresh of everything once any path has
+named one (`notePathUrl`, `changesMotionPath`): **anything new that reads a
+path's element out of the tree calls `notePathUrl`**, or what goes along it
+stays where the shape was.
 
 **Out of the plane, `placedMatrix` is a projection, and only one context
 draws through one.** A style out of the plane — by a function of its list,
