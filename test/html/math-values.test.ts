@@ -750,6 +750,14 @@ test(
       ],
     );
     assert.match(name!, /^a\d+$/);
+    // the units are the element's in a document that registers nothing too
+    assert.equal(
+      await answered(
+        '<div id="e" style="font-size: 20px; --r: if(style(10em > 199px): yes; else: no)"></div>',
+        'return getComputedStyle(document.getElementById("e")).getPropertyValue("--r")',
+      ),
+      'yes',
+    );
   },
 );
 

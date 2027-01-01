@@ -15006,8 +15006,8 @@ export class Cascade {
       ctxFont.systemColors = ctx.systemColors;
     }
     // the registered custom properties it sets, at their computed values
-    // now that its units are known
-    if (style.custom && this._registered) {
+    // now that its units are known, and what an `if()`'s `style()` chose
+    if (style.custom) {
       style.custom = this._computedCustom(style.custom, ctx, style);
     }
     // the tree whose rule named the animations, where it is a shadow tree
