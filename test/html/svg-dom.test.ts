@@ -1495,3 +1495,18 @@ test('an SVG length computes to six digits, and an opacity through a length of t
   page.result.unmount();
   assert.equal(out, '37303.9px 0.5');
 });
+
+test('an SVGLength of a var() says nothing, and one written out of range reads as markup does', async () => {
+  // SVG 2, 4.2: a `var()` is the property's to substitute, and a negative
+  // radius is an error whichever way it is set
+  assert.deepStrictEqual(
+    await run(
+      'const r = make("rect", { width: "var(--w)", rx: "20" }); const w = r.width.baseVal;' +
+        ' const out = [w.value, w.unitType, w.valueAsString]; w.value = 12;' +
+        ' out.push(w.value, w.unitType, r.getAttribute("width"));' +
+        ' r.rx.baseVal.value = -20; out.push(r.rx.baseVal.value, r.getAttribute("rx"));' +
+        ' return out;',
+    ),
+    [0, 0, 'var(--w)', 12, 1, '12', 0, '-20'],
+  );
+});

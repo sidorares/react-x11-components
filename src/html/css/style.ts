@@ -83,6 +83,7 @@ import {
   readFamilies,
   resolutionOf,
 } from './parse.js';
+import { withLinkParams } from './link-params.js';
 import { corsOfKey, requestKeyed } from '../url.js';
 import { readString } from './grammars.js';
 import type { FamilyName } from './parse.js';
@@ -9451,7 +9452,7 @@ function imageUrlOf(text: string): string | null | undefined {
   if (!modified) return undefined;
   const { url, modifiers } = modified;
   if (url === null) return null;
-  return requestKeyed(url, {
+  return requestKeyed(withLinkParams(url, modifiers.params ?? []), {
     mode: modifiers.crossOrigin ?? null,
     integrity: modifiers.integrity,
     referrerPolicy: modifiers.referrerPolicy,

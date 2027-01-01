@@ -75,7 +75,7 @@ import { compileFilter } from '../css/svg-filter.js';
 import { DOCUMENT_ACCEPT, plainSite, trustworthy } from '../fetch-metadata.js';
 import type { FetchMode } from '../fetch-metadata.js';
 import type { SubmittedEntry } from '../form.js';
-import { inEncoding, isOwnAddress, originAt } from '../url.js';
+import { corsOfKey, inEncoding, isOwnAddress, originAt } from '../url.js';
 import type { DocumentOrigin } from '../url.js';
 import {
   determineReferrer,
@@ -393,6 +393,8 @@ import {
   blockParts,
   cssInput,
   importHead,
+  modifiedUrlText,
+  parseModifiedUrl,
   mediaMatches,
   parseDeclarations,
   parseMediaQuery,
@@ -16047,6 +16049,16 @@ export class DomHost {
         return absoluteUrls(text(a), text(b));
       },
     ],
+    // the request URL modifiers after a `url()`'s string, in the order CSSOM
+    // writes them: '' for none, null for one that is no `url()` for them
+    [
+      'urlModifiers',
+      function (op, a, b, c, d) {
+        const read = parseModifiedUrl(text(a));
+        if (!read) return read === null ? '' : null;
+        return modifiedUrlText('', read.modifiers).slice('url("" '.length, -1);
+      },
+    ],
     // whether a style rule's selectors are what the cascade takes, as it
     // parses a sheet (`selectorList`): a rule it drops is in no `cssRules`
     [
@@ -28851,12 +28863,12 @@ export class DomHost {
     const urls: string[] = [];
     for (const step of importHead(childTextOf(el), null)) {
       if (!('url' in step) || !step.url) continue;
+      const { url: written } = corsOfKey(step.url);
       // against its own document's base, which for one a script made is
       // `about:blank`, and a path of the page's origin resolves against
       // nothing there: every engine fetches it from the page's
       const url =
-        this._resolve(step.url, el, true) ||
-        this._resolve(step.url, null, true);
+        this._resolve(written, el, true) || this._resolve(written, null, true);
       if (url) urls.push(url);
     }
     if (!urls.length) return;

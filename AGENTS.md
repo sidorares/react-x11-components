@@ -9619,6 +9619,11 @@ closes a way out a DOM binding opens by accident:
   finds the image by. So **anything new that reads a style image's url as an
   address reads it through `corsOfKey`**, or it reads the modifiers as part
   of the URL.
+  An `@import`'s and a `@font-face` source's are keys too (`ImportStep.url`,
+  `FontFaceSource.url`, `_askFont`), so the same holds of them, and so is a
+  `filter`'s `url()` into another document, its fragment before the modifiers:
+  what reads one asks `filterDocument` for the document and the id, and finds
+  its elements with `filterIds`, never `documentIds`.
   A mask layer's image and a `shape-outside`'s are asked for by CORS whatever
   their `url()` says (`imageByCors`, CSS Masking 1, 7.1, CSS Shapes 1, 3.2),
   since a page can tell what they hold by where the lines beside a float go.
@@ -14296,6 +14301,21 @@ a drawing do. Every frame in `test/html/animations.test.ts` is held to a
 build and to a surface made for that paint alone: a frame and a build can
 both be wrong the same way, and only the second check sees it.
 
+**An SVG image an element hands parameters is a drawing of its own over the
+one document** (CSS Linked Parameters 1; `SvgDrawing.withParameters`,
+`_linkedImage` in `node.ts`, `linked-image.ts`).
+They are environment variables while the image's own sheets and attributes are
+styled (`withLinked`, in `_ownPaint`), so two elements with one image draw
+theirs apart, and a raster kept of one is never the other's.
+A `url()`'s `param()`s and a `<feImage>`'s `link-parameters` go in the URL's
+fragment directive (`withLinkParams`), which is all that reaches what draws
+them: so **anything new that draws an image an element shows asks
+`imageFor` or `backgroundImageFor` for it**, and never the store, and anything
+new that reads an image URL's fragment takes its directive off first, as
+`fragmentOf` in `resources.ts` does.
+`css/link-params.ts` only parses, and imports nothing that computes: the
+passive properties read it, and what computes a value reads them.
+
 **An SVG image is kept as a raster by its drawing and its size, not by a
 box.** A background, a list marker or an `<img>` that is an SVG is copied
 from a raster of the drawing at that size (`drawSvg`), made the second
@@ -16642,6 +16662,16 @@ the row below one with it nor follows that row to a later column.
 area.**
 And a forced break at the top of any lane is the row's (`groupsOf`), so an
 item too tall to keep whole takes the items beside it to the next column.
+A wrapped column flex box's lines are lanes too, and **each weighs the break
+rules on its own items** (`laneSets`' `lines`, `laneFill`), where a row with
+such a rule goes as its units do. What a line ends with is the box's rule and
+not the next line's (`endsForced`, `endsShunned` in `gather`), since the next
+item stands beside it. Balanced columns count what overflows an item past a
+forced break (`overrun`), and the forced breaks in each line (`leastFor`).
+**A repeated header or footer is drawn with its layers** (`layersIn`), which
+the stacking context around it paints and its own flow does not, and
+`_inkOf` takes in its copies, or a change in one is repainted in the first
+column alone.
 **What overflows a flex item takes no
 part in where the columns break** (`clipped`, `below`): an item of a height
 of its own holds what follows it to that height, and content past it
