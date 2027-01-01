@@ -140,6 +140,7 @@ import {
   searchTextOf,
   splitFragment,
   withoutFragmentDirective,
+  FRAGMENT_DIRECTIVE_DELIMITER,
 } from './text-fragments.js';
 import type { TextDirective } from './text-fragments.js';
 import {
@@ -408,6 +409,7 @@ import type {
   TimelineRef,
 } from './css/style.js';
 import { passiveValue, storedAsWritten } from './css/passive-properties.js';
+import { linkedParameters } from './linked-image.js';
 import {
   blockify,
   holdsItems,
@@ -882,6 +884,7 @@ import type {
   TransitionDraw,
 } from './paint.js';
 import {
+  accentOf,
   AT_VIEWPORT,
   CUT_AT_VIEWPORT,
   MOVES_COVER,
@@ -24186,6 +24189,29 @@ export class HtmlViewNode extends Node {
     return image;
   }
 
+  /** An SVG image with the parameters `box` hands it (`link-params.ts`), and
+   *  any other image as it is. */
+  private _linkedImage(image: unknown, url: string, box: Box | null): unknown {
+    if (!(image instanceof SvgDrawing) || !image.readsParameters) return image;
+    const style = box?.style;
+    const said = style?.passive['link-parameters'];
+    if (!said && !url.includes(FRAGMENT_DIRECTIVE_DELIMITER)) return image;
+    const accent = style && accentOf(style);
+    return image.withParameters(
+      linkedParameters(
+        corsOfKey(url).url,
+        style && this._cascade
+          ? {
+              parameters: said,
+              color: style.color,
+              accent: accent ?? null,
+              units: this._cascade.linkUnits(style),
+            }
+          : null,
+      ),
+    );
+  }
+
   /** The frame `animation` shows now, noted as drawn by `box`, with a
    *  timer for when it moves on. */
   private _frameShownBy(animation: FrameClock, box: Box | null): number {
@@ -34695,8 +34721,12 @@ export class HtmlViewNode extends Node {
         const animation = this._resources.animation(url);
         return animation
           ? this._frameOf(animation, box)
-          : this._svgFrameOf(
-              this._resources.image(url, storedAsWritten(box.style)),
+          : this._linkedImage(
+              this._svgFrameOf(
+                this._resources.image(url, storedAsWritten(box.style)),
+                box,
+              ),
+              url,
               box,
             );
       },
@@ -34717,7 +34747,11 @@ export class HtmlViewNode extends Node {
         const stored = !!box && storedAsWritten(box.style);
         const image = animation
           ? this._frameOf(animation, box)
-          : this._svgFrameOf(this._resources.image(url, stored), box);
+          : this._linkedImage(
+              this._svgFrameOf(this._resources.image(url, stored), box),
+              url,
+              box,
+            );
         const size = image ? this._resources.imageSize(url, stored) : null;
         return image && size ? { image, ...size } : null;
       },

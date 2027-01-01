@@ -24530,15 +24530,24 @@ function drawingFilterPainter(
               .find((p) => p.kind === 'feimage' && p.params.href === id);
             const sub = prim?.whole ?? prim?.sub;
             if (drawing && sub && sub.width > 0 && sub.height > 0) {
-              drawing.draw(
+              const at = [
                 sctx as unknown as Parameters<SvgDrawing['draw']>[0],
                 sub.x - r.x,
                 sub.y - r.y + (i + 1) * r.height,
                 sub.width,
                 sub.height,
                 scale,
-                color,
-              );
+              ] as const;
+              // an image by its URL is a document of its own, which its own
+              // sheets and what it is handed style
+              if (drawings.has(id)) {
+                drawing.drawImage(
+                  ...at,
+                  box.style.colorScheme,
+                  surfaceMaker(options),
+                  String(prim!.params.fit),
+                );
+              } else drawing.draw(...at, color);
             }
           } else {
             sctx.setTransform?.(

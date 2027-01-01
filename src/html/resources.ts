@@ -70,6 +70,7 @@ import type { UrlResolver } from './url.js';
 import type { ResourceClock } from './resource-timing.js';
 import type { Element } from 'domhandler';
 import { corsAllows, originOf } from './scripts/fetch-hops.js';
+import { splitFragment } from './text-fragments.js';
 import { referrerPolicyOfHeaders } from './referrer.js';
 import type { ReferrerPolicy } from './referrer.js';
 
@@ -1909,7 +1910,8 @@ function responseOf(
 function fragmentOf(url: string): string {
   const hash = url.indexOf('#');
   if (hash < 0) return '';
-  const fragment = url.slice(hash + 1);
+  // less its fragment directive, which is taken off before it is decoded
+  const { fragment } = splitFragment(url.slice(hash + 1));
   try {
     return decodeURIComponent(fragment);
   } catch {

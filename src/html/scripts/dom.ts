@@ -67113,7 +67113,7 @@ export function installDom(
       }
       return false;
     }
-    auditLink(anchor);
+    auditLink(anchor, address);
     const target = linkTargetOf(anchor);
     if (!/^(|_self)$/i.test(target) && !namesOwnNavigable(anchor, target)) {
       // a frame of this document's that the target names hears it as its
@@ -67224,9 +67224,12 @@ export function installDom(
   /** What a followed link's `ping` names hears of it (HTML 4.6.6,
    *  hyperlink auditing): each URL, parsed against the link's document, is
    *  handed to the host, which makes the POST alongside the navigation. */
-  const auditLink = (link: Any): void => {
+  const auditLink = (link: Any, to: () => string): void => {
     if (!(
-      link instanceof HTMLAnchorElement || link instanceof HTMLAreaElement
+      link instanceof HTMLAnchorElement ||
+      link instanceof HTMLAreaElement ||
+      // an `<a>` in a drawing has one too (SVG 2, 16.2)
+      link instanceof SVGAElement
     )) {
       return;
     }
@@ -67249,7 +67252,7 @@ export function installDom(
         ? str(document.URL)
         : str(windowOfDocument(doc)?.location?.href ?? doc.URL);
     if (urls.length) {
-      call('ping', JSON.stringify(urls), str((link as Any).href), from);
+      call('ping', JSON.stringify(urls), str(to()), from);
     }
   };
 

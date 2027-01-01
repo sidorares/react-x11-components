@@ -11511,11 +11511,23 @@ root's, and the image's natural ratio is the view's (SVG 2, 16.1.3); a
 `viewBox` that is no view keeps the root's, and one of no width or height
 draws nothing.
 A spatial media fragment, `#xywh=x,y,w,h` in whole pixels or
-`#xywh=percent:…`, cuts the image to that region of its natural size, or of
-its `viewBox` or 300 by 150 where it has none, and the region is its natural
-size; the last of several `&`-separated wins, one past the image's edge is
-cut to it, and a fragment with an `svgView()` in it is neither (Media
+`#xywh=percent:…`, shows that region of its natural size, or of its `viewBox`
+or 300 by 150 where it has none, in place of its `viewBox`, the image as large
+as it was; the last of several `&`-separated wins, one past the image's edge
+is cut to it, and a fragment with an `svgView()` in it is neither (Media
 Fragments URI 1.0, 4.2.2).
+A percentage past 100, a sign or white space in either kind makes it none, and
+a fragment directive (`:~:`) is no part of it.
+An SVG image is drawn with the parameters its element hands it (CSS Linked
+Parameters 1): `link-parameters: param(--tint: teal), param(color)`, `param()`s
+after the string of a `url()`, and `param()`s in the URL's fragment directive,
+`icon.svg#:~:param(--tint:teal)`.
+Each is an environment variable in the image, `env(--tint, black)`, which two
+elements showing one image each have their own of; `color` is its root's too.
+A value of a type, `param(--tint <color>: currentcolor)`, is computed against
+the element.
+A `<feImage>` takes them from its `style` attribute, and an `<iframe>` and an
+`<object>` that holds a document hand on none.
 XHTML's `<svg:svg>`, under a prefix declared for the SVG namespace, is the
 same element.
 A drawing `SvgView` cannot read — a colour it does not know, such as a root's
