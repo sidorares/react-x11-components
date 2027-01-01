@@ -4380,6 +4380,9 @@ only where the user's activation made its group and has not been spent by a
 - A key typed while a script has given the focus to a frame is the frame's
   document's, and its Escape a close request at the frame's window.
 
+A dialog whose `open` attribute is taken away is closed too, a modal one out
+of the top layer: it hears `close`, and the focus goes back to nothing.
+
 **`closedby` says what closes a dialog** (HTML 4.11.4), and `closedBy`
 reads it: `any` is closed by a press outside it, as well as by Escape;
 `closerequest`, the default for a modal dialog, by Escape alone; `none`,
@@ -4720,7 +4723,7 @@ break, and `outerText` joins the text either side of it.
 
 **A media element's text tracks are state a page reads, and a video's
 subtitles and captions are drawn over it** (`src/html/scripts/text-tracks.ts`). `textTracks`, `addTextTrack()`,
-`TextTrack`, its cues and active cues, `VTTCue`, `VTTRegion` and
+`removeTextTrack()`, `TextTrack`, its cues and active cues, `VTTCue`, `VTTRegion` and
 `TrackEvent` are the standard's, and a `<track>` loads its WebVTT file once
 its track is wanted — its `mode` set, or a `default` track chosen a task
 after it came — through the page's own `fetch`, so its CORS is the media
@@ -6030,7 +6033,8 @@ profile does not keep yet.
 
 **A form is a link it writes itself, and `onSubmit` is `onLink` for it.**
 Pressing a submit button — an `<input type=submit>`, a `<button>`, an
-`<input type=image>` — or pressing Enter in a text field works out what a
+`<input type=image>` — or pressing Enter in a text field, or on a box or a
+radio of a form with a submit button, works out what a
 browser would send and hands it over, sending nothing: whether a POST goes
 anywhere is the host's to decide, as whether an image loads is. Without
 `onSubmit` a form submits nothing, and is not checked either.
@@ -7823,7 +7827,9 @@ a live range keeps a place when what was at it goes.
 A press inside what has the focus moves the point too: Tab goes on past
 what of it comes before the press, and Shift+Tab back to the last of that,
 never to the focused element itself.
-So does a fragment navigation, to the element it scrolls to (HTML 7.4.6.4).
+So does a fragment navigation, to the element it scrolls to (HTML 7.4.6.4),
+and `document.setSequentialFocusStartingPoint(node)`, which leaves the focus
+where it is.
 A focused element a script disables, hides or makes unfocusable keeps the
 page's focus, as `activeElement`, until the rendering update after its
 animation frame callbacks and resize observers, which blurs it (HTML
@@ -11564,6 +11570,7 @@ from its `viewBox`, which is fitted to its box as `preserveAspectRatio` says.
 An SVG image with no `viewBox` is laid out at its own size and stretched to
 its box, along each axis it has a size on, as a raster image is and as Chrome
 draws one.
+A percentage is of the box, and a size of 0 either way has it drawn unscaled.
 An ellipse's `rx` or `ry` that is `auto`, missing or negative is its other
 radius, and so is a rectangle's (SVG 2, 10.3 and 10.4), and a geometry property
 in an element's `style`, `style="rx: 40px"`, is drawn over its attribute and a
@@ -11577,7 +11584,13 @@ A pattern with no tile, one with no `width` or `height`, a `viewBox` of no
 area or nothing in it, paints what a paint server that is not there does.
 A gradient's stop may be `currentcolor`, its stops are mixed in linear light
 under `color-interpolation: linearRGB`, and a radial one's start at its `fr`.
-A shape is painted in its `paint-order`, where a text's is not read yet.
+A shape and a text are painted in their `paint-order`.
+A text's stroke is drawn along its glyphs' outlines, so a label's halo is under
+it where `paint-order: stroke` says so; CoreText and DirectWrite hand over no
+outlines, so on macOS and Windows a text has no stroke yet.
+A text casts its `text-shadow`, its own, a rule's or what it inherits from the
+page, from what it paints first, as in Chrome; a blurred one is read back as a
+filter's result is, and comes a paint later.
 A `fill` or a `stroke` whose `url()` names no paint server is its fallback,
 `url(#x) green`, or `none` where it has none (SVG 2, 13.2), and a `url()`'s
 fragment is percent-decoded before the element it names is looked up.
@@ -15334,6 +15347,9 @@ In a vertical writing mode the arrows are the left and right ones.
 Typing does not find an option.
 An `<optgroup>`'s label is a row over its options, unless a `<legend>` in it
 stands for it.
+An option shows an image in it by its `alt`.
+A drop-down goes on showing the option it shows as a script puts others in
+ahead of it, whether or not one was ever chosen.
 
 **A control at `appearance: base` has its base look** (CSS Forms 1, as
 experimental Chrome draws it): its parent's font and colour, no ground and a

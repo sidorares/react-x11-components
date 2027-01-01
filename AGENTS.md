@@ -6737,6 +6737,16 @@ until its end, so a line that runs down gets it as well. And **the copy is
 made again by `TextPlacer.key`**, so anything else a placement comes to read
 of the document joins it.
 
+**`SvgView` fills a text and does nothing else, so its stroke and its shadows
+are the copy's** (`paintedText` in `svg.ts`). The copy draws the text once for
+each thing it paints, in `paint-order`: the fill as a text, the stroke as its
+placed characters' outlines (`PlacedTexts.stroked`), and a shadow as either in
+its own colour under them, blurred as a filter job with a slot of its own
+(`DrawingFilter.shadow`). So **anything new a text paints is a layer there**,
+and a change to what makes a copy needed is a flag beside `strokes` and
+`shadows` in `_viewFor`, or a drawing with nothing else to copy draws without
+it.
+
 **What `getBBox()` is asked is not what the drawing is measured by**
 (`askedBox`, `unboxed` in `svg-geometry.ts`): a shape in a `<defs>` has a box
 to a page and none to the group around it, so anything new that measures a
@@ -12767,9 +12777,10 @@ type=hidden>` in a table, a `<font color>` in a drawing and an
 - **The form pointer outlives the stack** (`Handler.form`). A `<form>` closed by
   what held it still turns the next away, and in a table one closes as it opens,
   so the rows are not in it and each control after it has the form through
-  `PARSED_FORMS`. `formOwner` and a page's `form` both end there, after what is
-  around the control, so **anything new that asks a control's form asks
-  `parsedForm` last**.
+  `PARSED_FORMS`. `formOwner` and a page's `form` both ask there, after a `form`
+  attribute and ahead of what is around the control, since the two may be moved
+  into another form together, so **anything new that asks a control's form asks
+  `parsedForm` before the forms around it**.
 - **A comment after the body goes in the `<html>`, and after the `<html>` in the
   document** (`_comment`), which is the one thing "after body" and "after after
   body" do differently: anything else after them goes back in the body.

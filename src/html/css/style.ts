@@ -13103,7 +13103,7 @@ function parseAspectRatio(
 /** `box-shadow`'s shadows, or with `text` `text-shadow`'s, which have no
  *  spread and are never inset (CSS Text Decoration 3, 4): null for none,
  *  and undefined for a value that is not one. */
-function parseBoxShadow(
+export function parseBoxShadow(
   value: string,
   ctx: UnitContext,
   text = false,
