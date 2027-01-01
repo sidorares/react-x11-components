@@ -3724,7 +3724,9 @@ function layLinesOf(
           )));
     if (
       !isEmpty(open) &&
-      (pendingWidth > 0
+      // and after text that an edge closed, which is where it may break
+      // between the two as well
+      (pendingWidth > 0 || (last?.kind === 'text' && open.hang <= 0)
         ? tooNarrow(segment.runs, first.end, word, room) &&
           breaksAfterLine(
             open,
@@ -4135,6 +4137,49 @@ function spacersHold(style: ComputedStyle, items: Item[]): boolean {
 }
 
 /**
+ * Whether a line may break between two letters an edge with room stands
+ * between: two ideographs, or a hyphen and a word. The edge is no place to
+ * break of its own (CSS Text 3, 5.1), and a spacer is a no-break space, so
+ * `お<code>あ</code>` with padding ran past its line.
+ */
+function breaksAtSpacer(
+  items: readonly Item[],
+  fonts: FontsLike,
+  base: Record<string, unknown>,
+  style: ComputedStyle,
+): boolean {
+  const anywhere = style.wordBreak === 'break-all' || style.lineBreakAnywhere;
+  let before: TextRun | null = null;
+  let roomy = false;
+  for (const item of items) {
+    if (item.kind === 'edge') {
+      if (item.width !== 0) roomy = true;
+    } else if (item.kind === 'text') {
+      const { run } = item;
+      if (!run.text) continue;
+      if (
+        before &&
+        roomy &&
+        !SPACE.test(before.text[before.text.length - 1]) &&
+        breaksBetween(
+          fonts,
+          base,
+          [before],
+          before.text.length,
+          [run],
+          anywhere,
+        )
+      ) {
+        return true;
+      }
+      before = run;
+      roomy = false;
+    }
+  }
+  return false;
+}
+
+/**
  * A paragraph whose inline boxes have edges, as one layout with the edges
  * in it as spacers (`spacerRun`), each line told where its spacers are and
  * where they put the edges. Null where the engine began a line with an
@@ -4144,7 +4189,9 @@ function spacersHold(style: ComputedStyle, items: Item[]): boolean {
  * (UAX #14, LB12a), which is what a spacer is. The lines a piece at a time
  * keep it there. The side of a box with no margin, border or padding is no
  * spacer but a place in the text: the letters either side of it are shaped
- * together, and a line breaks there as it does anywhere.
+ * together, and a line breaks there as it does anywhere. And null where the
+ * lines may break beside an edge at no white space, which a no-break space
+ * keeps them from (`breaksAtSpacer`).
  */
 function layoutSpaced(
   block: Box,
@@ -4196,6 +4243,13 @@ function layoutSpaced(
     fit: PARAGRAPH_FIT,
   };
   let layout = fonts.layout(runs, base, layoutOptions);
+  if (
+    wraps(style) &&
+    (layout.lines.length > 1 || layout.width > width + FIT_SLACK) &&
+    breaksAtSpacer(items, fonts, base, style)
+  ) {
+    return null;
+  }
   LAYOUT_RUNS.set(layout, runs);
   const held = keepsSpaces
     ? holdAtBreaks(layout, runs, spans, fonts, width, true)
@@ -6089,10 +6143,30 @@ function finishLine(
   let top = 0;
   let middle = 0;
   let bottom = 0;
+  /** The `top`, `center` or `bottom` inline box each atomic in one is in. */
+  let subtrees: Map<AtomicPlacement, Box> | null = null;
   for (const placed of open.atomics) {
     const box = placed.box;
     const h = box.height + box.marginTop + box.marginBottom;
     const edge = lineEdgeOf(box.style);
+    // raised with the inline boxes it is in, as their text is
+    const up = !edge && lifts && box.parent ? lifts.around(box.parent) : null;
+    if (up) {
+      placed.raise = (placed.raise ?? 0) + up.raise;
+      if (up.edge) {
+        (subtrees ??= new Map()).set(placed, up.edge.box);
+        edges ??= new Map();
+        let room = edges.get(up.edge.box);
+        if (!room) {
+          const { to, ascent, descent } = up.edge;
+          edges.set(up.edge.box, (room = { to, ascent, descent }));
+        }
+        const b = atomicBaseline(box);
+        room.ascent = Math.max(room.ascent, b + placed.raise);
+        room.descent = Math.max(room.descent, h - b - placed.raise);
+        continue;
+      }
+    }
     if (edge) {
       if (edge === 'top') top = Math.max(top, h);
       else if (edge === 'center') middle = Math.max(middle, h);
@@ -6193,7 +6267,32 @@ function finishLine(
     ...(open.edges.length ? { edges: open.edges } : null),
     ...(indent ? { indent } : null),
   };
-  for (const placed of open.atomics) placed.y = y + alignAtomic(placed, line);
+  /** Where the boxes a text or an atomic is in, up to a `top` or `bottom`
+   *  one, have their baselines, which their backgrounds are drawn from. */
+  const noteRaises = (from: Box | null | undefined): void => {
+    for (let at = from; at?.kind === 'inline'; at = at.parent) {
+      const placed = lifts!.edgeOf(at);
+      const room = placed && edges!.get(placed.edge);
+      if (!room) break;
+      const own = y + edgeBaseline(room.to, room, height);
+      let raises = LINE_BOX_RAISES.get(line);
+      if (!raises) LINE_BOX_RAISES.set(line, (raises = new Map()));
+      raises.set(at, y + baseline - (own - placed.raise));
+      SHIFTED_LINES.add(line);
+    }
+  };
+  for (const placed of open.atomics) {
+    const subtree = subtrees?.get(placed);
+    if (subtree) {
+      const room = edges!.get(subtree)!;
+      placed.y =
+        y +
+        edgeBaseline(room.to, room, height) -
+        atomicBaseline(placed.box) -
+        placed.raise!;
+      noteRaises(placed.box.parent);
+    } else placed.y = y + alignAtomic(placed, line);
+  }
   // each atomic's place among the texts, which levelPieces may have split
   if (open.atomics.length && open.texts.length) {
     let texts = 0;
@@ -6223,23 +6322,7 @@ function finishLine(
       // and the boxes it is in, up to the `top` or `bottom` one, whose
       // backgrounds are drawn from their own baselines
       if (lift.edge && lifts) {
-        const owner = text.spans.boxAt?.(text.layoutStart);
-        for (
-          let at2 = owner?.parent;
-          at2?.kind === 'inline';
-          at2 = at2.parent
-        ) {
-          const placed = lifts.edgeOf(at2);
-          if (!placed) break;
-          const room = edges!.get(placed.edge);
-          if (!room) break;
-          const own =
-            y + edgeBaseline(lineEdgeOf(placed.edge.style), room, height);
-          let raises = LINE_BOX_RAISES.get(line);
-          if (!raises) LINE_BOX_RAISES.set(line, (raises = new Map()));
-          raises.set(at2, y + baseline - (own - placed.raise));
-          SHIFTED_LINES.add(line);
-        }
+        noteRaises(text.spans.boxAt?.(text.layoutStart)?.parent);
       }
     }
     text.drawY = at - natural.baseline;
@@ -8996,7 +9079,7 @@ function rubyOverhang(items: readonly Item[], fonts: FontsLike): void {
     const holds = ruby.base.lines?.some(
       (line) => line.texts.length > 0 || line.atomics.length > 0,
     );
-    if (overhang === 'none' || !holds) continue;
+    if (!holds) continue;
     const excess = column.contentWidth - baseWidth(ruby.base);
     if (!(excess > 0)) continue;
     const align = passiveValue(column.style.passiveInherited, 'ruby-align');
@@ -9126,13 +9209,15 @@ function spaceBeside(
         : kind === (step < 0 ? TrimClass.Close : TrimClass.Open)
           ? 1 / 2
           : 0;
-      // one set half its width already has no blank side
+      // one set half its width already has no blank side, by the face's own
+      // alternate or by a face with no wider a one; a middle dot has some
+      // however wide it is set, as Blink has it
       const { features } = next.run as DocumentRun;
       if (
         blank &&
         !features?.halt &&
         !features?.vhal &&
-        width(ch) > style.textSize * 0.9
+        (blank < 1 / 2 || width(ch) > style.textSize * 0.55)
       ) {
         room += style.textSize * blank;
       }
@@ -9166,7 +9251,7 @@ function textBeside(
 }
 
 /** How wide a ruby base's content is: its widest line's text. */
-function baseWidth(base: Box): number {
+export function baseWidth(base: Box): number {
   let widest = 0;
   for (const line of base.lines ?? []) {
     let width = 0;
@@ -13625,7 +13710,7 @@ function advance(
  */
 const SPACE_ADVANCE = new WeakMap<FontsLike, Map<string, number>>();
 
-function spaceAdvance(fonts: FontsLike, run: DocumentRun): number {
+export function spaceAdvance(fonts: FontsLike, run: DocumentRun): number {
   let cache = SPACE_ADVANCE.get(fonts);
   if (!cache) {
     cache = new Map();
@@ -16373,17 +16458,12 @@ class Lifts {
       own.ascent = Math.max(own.ascent, room.ascent);
       own.descent = Math.max(own.descent, room.descent);
     }
-    let to: Lift['edge'] = null;
-    if (edge) {
-      const room = strutOf(this.fonts, this.styleOf(edge));
-      to = {
-        box: edge,
-        to: lineEdgeOf(this.styleOf(edge)) ?? 'bottom',
-        ascent: room.ascent,
-        descent: room.descent,
-      };
-    }
-    return { raise, ascent: own.ascent, descent: own.descent, edge: to };
+    return {
+      raise,
+      ascent: own.ascent,
+      descent: own.descent,
+      edge: this._room(edge),
+    };
   }
 
   /** Where an inline box's own room is about the line's baseline — its
@@ -16397,6 +16477,21 @@ class Lifts {
     }
     const room = strutOf(this.fonts, this.styleOf(box));
     return { raise, ascent: room.ascent, descent: room.descent };
+  }
+
+  /** How far what is in an inline box is raised with it, and the `top` or
+   *  `bottom` box that is from, with its own room; null for neither. */
+  around(box: Box): Pick<Lift, 'raise' | 'edge'> | null {
+    const { raise, edge } = this._box(box);
+    return raise || edge ? { raise, edge: this._room(edge) } : null;
+  }
+
+  /** A `top` or `bottom` box, and the room it takes itself. */
+  private _room(edge: Box | null): Lift['edge'] {
+    if (!edge) return null;
+    const style = this.styleOf(edge);
+    const { ascent, descent } = strutOf(this.fonts, style);
+    return { box: edge, to: lineEdgeOf(style) ?? 'bottom', ascent, descent };
   }
 
   /** The `top` or `bottom` box a box is in, itself included, and how far

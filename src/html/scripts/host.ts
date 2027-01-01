@@ -1727,12 +1727,13 @@ export interface HandleInternals {
   imagePixels?(
     element: Element,
     wide?: boolean,
-    unstyled?: boolean,
+    unstyled?: boolean | 'stored',
   ): {
     width: number;
     height: number;
     data: Uint8Array | Uint8ClampedArray;
     space?: 'display-p3';
+    turned?: boolean;
   } | null;
   /** The drawing an image element shows, drawn at a size and read back, or
    *  null where it shows none (`HtmlViewNode.imagePixelsAt`). */
@@ -3576,6 +3577,10 @@ const STORED_SHORTHANDS: Record<string, readonly string[]> = {
   'scroll-margin': SIDES.map((side) => `scroll-margin-${side}`),
   'scroll-padding': SIDES.map((side) => `scroll-padding-${side}`),
 };
+/** The shorthands of a width and a height, which a block reads as their
+ *  longhands and never writes back: markup copied from one is read by a
+ *  browser with no `size` (CSS Sizing 4, 3.1; csswg-drafts#820). */
+const SIZE_PAIRS = new Set(['size', 'min-size', 'max-size']);
 const ALIGN_SHORTHANDS: Record<string, readonly string[]> = {
   ...ALIGN_ONLY_SHORTHANDS,
   ...STORED_SHORTHANDS,
@@ -3847,7 +3852,11 @@ function declarationsIn(
     // what a block says of box alignment, the gaps and flex layout is
     // held to their grammars and its shorthands read as their longhands,
     // as `el.style` sets them (`align-specified.ts`)
-    if (!ALIGN_SPECIFIED.has(decl.prop) && !(decl.prop in STORED_SHORTHANDS)) {
+    if (
+      !ALIGN_SPECIFIED.has(decl.prop) &&
+      !(decl.prop in STORED_SHORTHANDS) &&
+      !SIZE_PAIRS.has(decl.prop)
+    ) {
       return [decl];
     }
     const specified = specifiedValue(decl.prop, value);
@@ -15618,6 +15627,20 @@ export class DomHost {
         );
       },
     ],
+    // the shadow a filter that is one `drop-shadow()` casts, as its offsets,
+    // its deviation and its colour, or '' for any other filter
+    [
+      'canvasFilterShadow',
+      function (op, a, b, c, d) {
+        const list = parseFilter(
+          canvasColorValue(text(a), this._seams.handle),
+          { em: Number(b) || 10, rem: 16, vw: 0, vh: 0, scale: 1 },
+        );
+        const f = list?.length === 1 ? list[0] : null;
+        if (f?.fn !== 'drop-shadow') return '';
+        return [f.x, f.y, f.blur, f.color].join(' ');
+      },
+    ],
     // a context's filter run over the pixels a draw was painted on, in a
     // layer of their own (HTML 4.12.5.1.21): `c` is the layer's width,
     // its height and the context's font size, which an em is of, and `d`
@@ -19894,10 +19917,10 @@ export class DomHost {
           const px = this._imageDrawn(el)?.imagePixels?.(
             el,
             c === 'wide',
-            d === true,
+            d === 'stored' ? 'stored' : d === true,
           );
           if (!px) return '';
-          const space = px.space ? `,${px.space}` : '';
+          const space = `,${px.space ?? ''}${px.turned ? ',turned' : ''}`;
           const { buffer, byteOffset, length } = px.data;
           const bytes = new Uint8Array(buffer, byteOffset, length);
           return `${px.width},${px.height}${space}|${base64Of(bytes)}`;
