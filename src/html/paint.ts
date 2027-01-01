@@ -108,6 +108,7 @@ import {
   urlImageOf,
   urlOf,
   WILL_CONTAIN,
+  WILL_BACKDROP,
   WILL_HOLD_FIXED_BOX,
   WILL_STACK,
   WILL_STACK_BOX,
@@ -5824,20 +5825,35 @@ function compileFor(
     ey += around.y - box.y;
     ref = { ...around, x: 0, y: 0 };
   }
+  const [w, h] =
+    box.kind === 'inline' ? [ref.width, ref.height] : [box.width, box.height];
+  // the user space is level with the page, whose axes the frame of a vertical
+  // writing mode lays its boxes out across (WPT's
+  // reference-filter-geometry-006)
+  let matrix: Matrix = [s, 0, 0, s, ex, ey];
+  const turns = framed.any ? quarterTurnsOf(box) : 0;
+  const { x, y } = ref;
+  if (turns === 1) {
+    matrix = [0, -s, s, 0, ex, ey + h];
+    ref = { x: h - y - ref.height, y: x, width: ref.height, height: ref.width };
+  } else if (turns === 3) {
+    matrix = [0, s, -s, 0, ex + w, ey];
+    ref = { x: y, y: w - x - ref.width, width: ref.height, height: ref.width };
+  } else if (turns === 2) {
+    matrix = [-s, 0, 0, -s, ex + w, ey + h];
+    ref = { ...ref, x: w - x - ref.width, y: h - y - ref.height };
+  }
   return compileFilter(
     el,
     {
-      matrix: [s, 0, 0, s, ex, ey],
+      matrix,
       bbox: {
         x: ref.x / s,
         y: ref.y / s,
         width: ref.width / s,
         height: ref.height / s,
       },
-      viewport:
-        box.kind === 'inline'
-          ? [ref.width / s, ref.height / s]
-          : [box.width / s, box.height / s],
+      viewport: turns % 2 ? [h / s, w / s] : [w / s, h / s],
       color: box.style.color,
       em: box.style.fontSize / s,
     },
@@ -6942,26 +6958,6 @@ function hidesBackdrop(style: ComputedStyle): boolean {
   return alphaOf(inkColor(color as string, style.color)) === 1;
 }
 
-/** What `will-change` names that makes a backdrop root of its element, as a
- *  value other than its initial one would (`backdropRootOf`). */
-const BACKDROP_ROOT_NAMES = new Set([
-  'filter',
-  '-webkit-filter',
-  'opacity',
-  'mask',
-  'mask-image',
-  'mask-border',
-  '-webkit-mask',
-  '-webkit-mask-image',
-  '-webkit-mask-box-image',
-  'clip-path',
-  '-webkit-clip-path',
-  'backdrop-filter',
-  '-webkit-backdrop-filter',
-  'mix-blend-mode',
-  'view-transition-name',
-]);
-
 /**
  * The nearest box around `box` that is a backdrop root (Filter Effects 2,
  * 3.1): one with a filter, an opacity under 1, a mask, a clip path, a
@@ -6986,11 +6982,9 @@ function backdropRootOf(box: Box): Box | null {
     ) {
       return at;
     }
-    if (style.willChange !== 0 && style.willChangeNames !== 'auto') {
-      for (const name of style.willChangeNames.split(',')) {
-        if (BACKDROP_ROOT_NAMES.has(name.trim().toLowerCase())) return at;
-      }
-    }
+    // what it names, and what an animation in effect sets, which acts as
+    // though it named it (Web Animations 1, 5.6)
+    if (style.willChange & WILL_BACKDROP) return at;
   }
   return null;
 }
