@@ -4958,6 +4958,49 @@ metric(
   },
 );
 
+metric(
+  'Arabic letters join the ones beside them in another weight, slant or size',
+  async () => {
+    // WPT's css-text/shaping-002, -003 and -008: an engine shapes what is in
+    // two faces apart, so each letter of a word took the form it has alone
+    const ain = '\u0639';
+    const alef = '\u0627';
+    const widthOf = async (html: string): Promise<number> => {
+      const { node } = await render(
+        `<style>p{font:36px sans-serif}</style><p id="x">${html}</p>`,
+        600,
+      );
+      const el = view(node);
+      // and nothing is put in the document's text for it
+      if (!html.includes('\u200d')) {
+        assert.strictEqual(
+          el.textContent().trim(),
+          html.replace(/<[^>]*>/g, ''),
+        );
+      }
+      const { width } = linesOf(el, 'x')[0];
+      cleanup();
+      return width;
+    };
+    for (const css of ['font-weight:bold', 'font-size:48px']) {
+      const span = (text: string) => `<span style="${css}">${text}</span>`;
+      const got = await widthOf(ain + span(ain) + ain);
+      const want = await widthOf(
+        `${ain}\u200d${span(`\u200d${ain}\u200d`)}\u200d${ain}`,
+      );
+      const apart = await widthOf(
+        `${ain}\u200c${span(`\u200c${ain}\u200c`)}\u200c${ain}`,
+      );
+      assert.ok(Math.abs(want - apart) > 1, `${css}: joining shows`);
+      assert.ok(Math.abs(got - want) < 0.5, `${css}: ${got} for ${want}`);
+      // an alef joins nothing after it
+      const after = await widthOf(alef + span(ain));
+      const alone = await widthOf(`${alef}\u200c${span(`\u200c${ain}`)}`);
+      assert.ok(Math.abs(after - alone) < 0.5, `${css}: after an alef`);
+    }
+  },
+);
+
 test('-webkit-text-stroke draws the outlines of the glyphs, over the fill or under it as paint-order says', async () => {
   // WPT's css/fill-stroke/paint-order-001: the text was drawn unstroked
   const { result } = await render(

@@ -9,6 +9,7 @@ import {
   breakOpportunities,
   engineBreaks,
 } from '../../src/html/layout/word-break.js';
+import { phraseStarts } from '../../src/html/layout/phrases.js';
 import type { BreakRule } from '../../src/html/layout/word-break.js';
 import { mulberry32 } from '../mulberry32.js';
 import {
@@ -403,6 +404,55 @@ test('loose breaks before each of the leaders that are kept together', () => {
       leader,
     );
   }
+});
+
+test('auto-phrase finds where a Japanese phrase starts: a word with the particles and endings after it', () => {
+  const phrases = (text: string): string => {
+    let out = '';
+    const starts = phraseStarts(text);
+    for (let at = 0; at < text.length; at += 1) {
+      if (starts.has(at)) out += '|';
+      out += text[at];
+    }
+    return out;
+  };
+  for (const text of [
+    '東京へ|行きましょう。',
+    '楽しい|ドライブ、|楽しい|ドライブ。',
+    '今日は|とても|天気です。',
+    '昨日は|雨だったので、|家で|本を|読んでいました。',
+    '人工知能の|研究を|進めるために|必要なこと',
+  ]) {
+    assert.equal(phrases(text.replaceAll('|', '')), text);
+  }
+});
+
+test('auto-phrase marks the places inside a phrase, and keeps a wbr and a space, and soft hyphens in any language', () => {
+  const marked = (text: string, phrases: BreakRule['phrases']) => {
+    const all = breakOpportunities(text, [
+      rule(text, { wordBreak: 'auto-phrase', phrases }),
+    ]).filter((place) => place.at < text.length);
+    return {
+      whole: all.filter((p) => !p.within).map((p) => p.at),
+      within: all.filter((p) => p.within).map((p) => p.at),
+    };
+  };
+  assert.deepEqual(marked('東京へ行きます', 'japanese').whole, [3]);
+  assert.ok(marked('東京へ行きます', 'japanese').within.length > 3);
+  assert.deepEqual(marked('ドラ\u200bイブ', 'japanese').whole, [3]);
+  assert.deepEqual(marked('a con\u00adsider', 'hyphens'), {
+    whole: [2],
+    within: [6],
+  });
+});
+
+test('break-all breaks between no two backslashes', () => {
+  const text = 'XX\\\\\\';
+  assert.deepEqual(places(text, [rule(text, { wordBreak: 'break-all' })]), [
+    1,
+    2,
+    text.length,
+  ]);
 });
 
 test('a line breaks beside a padded box where it would between the same two letters', async () => {

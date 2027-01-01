@@ -339,7 +339,7 @@ export function setScriptText(el: Element, text: string): void {
  */
 const UNENDED_SCRIPTS = new WeakSet<Element>();
 /** The document a node is in, through the hosts of its shadow trees. */
-function documentAround(node: AnyNode): Document | null {
+export function documentAround(node: AnyNode): Document | null {
   let at: AnyNode | null = node;
   while (at) {
     // a shadow root is a `Document` too
@@ -4220,6 +4220,30 @@ export function setEditedLinkSheet(el: Element, text: string): boolean {
   const was = EDITED_LINK_SHEETS.get(el);
   if (was?.href === href && was.text === text) return false;
   EDITED_LINK_SHEETS.set(el, { href, text });
+  return true;
+}
+
+/** The rules a page's script left in the sheets an element's `@import`s
+ *  brought, by the URL each is of, as an edited `<link>`'s are kept. */
+const EDITED_IMPORTS = new WeakMap<Element, Map<string, string>>();
+
+/** What a page's script left of a sheet an element's imports, or undefined
+ *  where it edited none of it. */
+export function editedImport(el: Element, url: string): string | undefined {
+  return EDITED_IMPORTS.get(el)?.get(url);
+}
+
+/** Keep what a page's script left of a sheet an element's imports: whether
+ *  that changed what the cascade reads. */
+export function setEditedImport(
+  el: Element,
+  url: string,
+  text: string,
+): boolean {
+  let edits = EDITED_IMPORTS.get(el);
+  if (!edits) EDITED_IMPORTS.set(el, (edits = new Map()));
+  if (edits.get(url) === text) return false;
+  edits.set(url, text);
   return true;
 }
 

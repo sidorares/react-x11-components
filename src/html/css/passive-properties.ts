@@ -26,6 +26,10 @@ import { linkParametersText } from './link-params.js';
 import { lengthIn, parseAngle } from './transform.js';
 import { basicShapeSpecified, shapeOutsideSpecified } from './shape-outside.js';
 
+/** Whether any style in the process has set `interactivity`: what asks
+ *  whether an element is inert reads no style until one has. */
+export const INTERACTIVITY = { set: false };
+
 /** A value of a property in its canonical form, or null for none. */
 type Take = (value: string) => string | null;
 
@@ -708,6 +712,14 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
       'auto',
       keyword('auto', 'bar', 'block', 'underscore'),
     ),
+    // whether an element and what it holds is inert (CSS UI 4, 6.3): what
+    // is set of it alone, which `interactivityOf` carries down the tree
+    // with the `inert` attribute
+    interactivity: own('auto', (v) => {
+      const value = keyword('auto', 'inert')(v);
+      if (value !== null) INTERACTIVITY.set = true;
+      return value;
+    }),
     'background-blend-mode': own('normal', (v) => {
       const items = v.split(',').map((x) => x.trim().toLowerCase());
       return items.every((x) => BLEND_MODES.includes(x))
