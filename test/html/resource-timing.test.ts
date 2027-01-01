@@ -17,6 +17,7 @@ import {
   resourceEntry,
   serverTimingOf,
 } from '../../src/html/resource-timing.js';
+import { scriptedPage } from './harness.js';
 import type { ResourceClock } from '../../src/html/resource-timing.js';
 import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
