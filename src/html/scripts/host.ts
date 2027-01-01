@@ -9411,7 +9411,7 @@ export class DomHost {
     const loaded = best.url
       ? (this._lcpFound.get(best.el)?.get(best.url) ?? performance.now())
       : 0;
-    return [this.idOf(best.el), best.size, best.url, loaded];
+    return [this.idOf(best.el), best.size, best.url, this.local(loaded)];
   }
 
   /**
@@ -9506,7 +9506,7 @@ export class DomHost {
     }) => [r.x, r.y, r.width, r.height];
     this.entries.call('__layoutShift', {
       value: shift.value,
-      input: this._inputAt,
+      input: this.local(this._inputAt),
       sources: shift.sources.map((one) => [
         one.node && !this._inShadowOf(one.node) ? this.idOf(one.node) : 0,
         box(one.from),
@@ -9533,7 +9533,12 @@ export class DomHost {
       const loaded = c.url
         ? (this._lcpFound.get(c.el)?.get(c.url) ?? performance.now())
         : 0;
-      (out ??= []).push([this.idOf(c.el), c.url, loaded, ...c.timed]);
+      (out ??= []).push([
+        this.idOf(c.el),
+        c.url,
+        this.local(loaded),
+        ...c.timed,
+      ]);
     }
     return out;
   }
@@ -17425,7 +17430,12 @@ export class DomHost {
             clock,
             own ? this._origin() : this._originOfDocument(node as Document),
           );
-        return fields ? JSON.stringify(fields) : '';
+        if (!fields) return '';
+        for (const key of ENTRY_TIMES) {
+          const times = fields as unknown as Record<string, number>;
+          if (times[key]) times[key] = this.local(times[key]);
+        }
+        return JSON.stringify(fields);
       },
     ],
     [
@@ -18618,7 +18628,7 @@ export class DomHost {
       function (op, a, b, c, d) {
         const what = text(a);
         if (what === 'rejects') this.longFrames?.rejects();
-        else this.longFrames?.at(what, Number(b));
+        else this.longFrames?.at(what, Number(b) + this.clockFrom);
         // each view times its own work, and one may be new
         if (what === 'render') this.timeWork();
         return null;
@@ -18628,7 +18638,11 @@ export class DomHost {
       'scriptRan',
       function (op, a, b, c, d) {
         if (!this.longFrames) return null;
-        const [start, end] = text(c).split(' ').map(Number);
+        // -1 for a script that began before anything was noted
+        const [start, end] = text(c)
+          .split(' ')
+          .map(Number)
+          .map((at) => (at < 0 ? at : at + this.clockFrom));
         this.longFrames.note({
           type: text(a),
           invoker: text(b),
@@ -19999,6 +20013,13 @@ export class DomHost {
       'now',
       function (op, a, b, c, d) {
         return performance.now();
+      },
+    ],
+    // where this document's clock starts on `now`'s (`DomHost.clockFrom`)
+    [
+      'clockFrom',
+      function (op, a, b, c, d) {
+        return this.clockFrom;
       },
     ],
     // where `now` counts from, which the realm's `performance.timeOrigin`
@@ -35099,9 +35120,18 @@ export class DomHost {
   }
 
   /** Where the realm's `performance.now()` counts from on this thread's
-   *  clock: 0 for a document's, and where a worker was made for a worker's,
-   *  whose thread may have been waiting for one since long before. */
+   *  clock (HR Time 3, the time origin): a document's navigation start, or
+   *  when its realm was made, and where a worker was made for a worker's,
+   *  whose thread may have been waiting for one since long before. Every
+   *  time the host stamps goes to the realm through `local`, and every time
+   *  the realm hands the host comes back by adding this. */
   clockFrom = 0;
+
+  /** A time of this thread's clock as the realm's; 0, which says there was
+   *  no such time, stays 0, and no time comes to it. */
+  local(at: number): number {
+    return at && this.clockFrom ? Math.max(at - this.clockFrom, 0.005) : at;
+  }
 
   /** A resource timing entry told, its times moved from `later` before this
    *  thread's clock to the realm's own. */

@@ -614,6 +614,11 @@ export class ScriptRunner {
     this.host.headerDictionaries(headers, url);
     this.host.prefetched = _options.prefetched === true;
     this.host.navigationTiming = _options.navigationTiming ?? null;
+    // the document's time origin, its navigation's start where its fetch
+    // was timed: read by the realm as it is made
+    const started = _options.navigationTiming?.start ?? 0;
+    const now = performance.now();
+    this.host.clockFrom = started > 0 && started <= now ? started : now;
     // what the session reads of the document as it is left: its entries'
     // URLs are none of the next document's where this says no path
     if (arrival) {
@@ -1794,8 +1799,19 @@ export class ScriptRunner {
           (to === this || (frame.renderStart && this._sameOriginAs(to)))
         ) {
           const held = below?._link?.frame;
+          const at = (t: number): number => to.host.local(t);
           to.engine.call('__longFrame', {
             ...frame,
+            start: at(frame.start),
+            renderStart: at(frame.renderStart),
+            styleStart: at(frame.styleStart),
+            uiEvent: at(frame.uiEvent),
+            scripts: frame.scripts.map((s) => ({
+              ...s,
+              start: at(s.start),
+              end: at(s.end),
+              execution: at(s.execution),
+            })),
             whose: below ? 'descendant' : 'self',
             // the window of a frame of its own; one further down has none
             // it could name
@@ -1847,7 +1863,7 @@ export class ScriptRunner {
                   : same
                     ? 'same-origin'
                     : 'cross-origin-unreachable',
-          startTime,
+          startTime: to.host.local(startTime),
           duration,
           containerType: held ? held.name : 'window',
           containerSrc: attr(held?.name === 'object' ? 'data' : 'src'),

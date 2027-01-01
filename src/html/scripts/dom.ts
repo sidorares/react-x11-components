@@ -47113,8 +47113,8 @@ export function installDom(
     v.scrollY - v.originY;
 
   /** Where this realm's clock starts on the host's, which is the process's:
-   *  a worker's, whose time is its own (`__becomeWorker`). */
-  let clockFrom = 0;
+   *  a document's time origin, and a worker's own (`__becomeWorker`). */
+  let clockFrom = Number(bridge('clockFrom')) || 0;
   // read to five microseconds, as a browser coarsens what a page can time
   // (HR Time 4.3), and each read here costs less than that
   const now = (): number =>
@@ -77691,7 +77691,7 @@ export function installDom(
   // drifting from the monotonic one, and came to a millisecond or so
   // before the host's: a source stamped as a packet came was read as after
   // the `performance.now()` the page read straight after asking for it.
-  let timeOrigin = Number(bridge('timeOrigin'));
+  let timeOrigin = Number(bridge('timeOrigin')) + clockFrom;
   /** How the page's document came to be shown, for its navigation entry. */
   const pageArrival = (): string | null =>
     pageSession.session.arrived?.type ?? null;
