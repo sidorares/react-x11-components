@@ -18,6 +18,7 @@ import {
   PASSIVE,
   passiveValue,
 } from './css/passive-properties.js';
+import { BROWSER_PROPERTIES } from './css/property-names.js';
 
 /** The passive properties, in the order a computed style lists them. */
 const PASSIVE_NAMES = Object.keys(PASSIVE);
@@ -3683,6 +3684,13 @@ export const COMPOSED_NAMES: readonly string[] = [
   ...SHORTHAND_NAMES,
   ...PASSIVE_NAMES,
 ];
+
+/** The passive properties a computed style's list has beside what its record
+ *  holds: longhands, as every browser lists them, though a page's realm asks
+ *  for their values only as it reads one. */
+export const LISTED_PASSIVE: readonly string[] = PASSIVE_NAMES.filter(
+  (name) => BROWSER_PROPERTIES.includes(name) && !(name in SHORTHANDS),
+);
 
 /** A record's shorthands as they compose, all of them, for a page's realm. */
 export function cssomShorthands(
