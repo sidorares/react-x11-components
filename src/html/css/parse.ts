@@ -4137,6 +4137,9 @@ function splitNested(body: string): {
 } {
   let declarations = '';
   const nested: Nested[] = [];
+  // the next `{`, which is looked for again only once it is passed: a block
+  // with none in it was read to its end at each of its declarations
+  let brace = -1;
   let i = 0;
   while (i < body.length) {
     i = skipTrivia(body, i);
@@ -4160,7 +4163,7 @@ function splitNested(body: string): {
       continue;
     }
     const semi = scanTo(body, i, ';');
-    const brace = scanTo(body, i, '{');
+    if (brace < i) brace = scanTo(body, i, '{');
     if (
       brace < semi &&
       !CUSTOM_DECLARATION.test(body.slice(i, brace)) &&
