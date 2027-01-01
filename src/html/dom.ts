@@ -38,11 +38,18 @@ import { asciiLower, sheetConditions } from './css/parse.js';
 import type { MediaCondition } from './css/parse.js';
 import { isXmlType, readProlog } from './xml-prolog.js';
 import { corsKeyed } from './url.js';
-import { selectOf, selectedOptions } from './form.js';
+import {
+  copySelectedness,
+  isMultiple,
+  selectOf,
+  selectedOptions,
+} from './form.js';
 import {
   anySelectedContent,
+  cloneSelectedOptions,
   selectedContentMade,
   selectedContentSelect,
+  selectionMoved,
   updateSelectedContents,
 } from './selectedcontent.js';
 import type { CorsMode } from './url.js';
@@ -2370,6 +2377,7 @@ export function baseSelectOf(el: Element): Element | null {
       case 'datalist':
       case 'option':
       case 'hr':
+      case 'selectedcontent':
         return null;
     }
   }
@@ -2615,6 +2623,38 @@ export function setCustomStates(
 /** Whether `:state(name)` matches an element. */
 export function hasCustomState(el: Element, name: string): boolean {
   return CUSTOM_STATES.get(el)?.has(name) ?? false;
+}
+
+/** The clonable shadow roots of a node, and of what it holds, copied to a
+ *  copy of it (DOM 4.4, "clone a node", step 7). */
+function copyShadows(node: AnyNode, copy: AnyNode, deep: boolean): void {
+  if (node instanceof Element && copy instanceof Element) {
+    const root = shadowRootOf(node);
+    const made =
+      root?.clonable && !shadowRootOf(copy)
+        ? attachShadow(copy, {
+            mode: root.mode,
+            delegatesFocus: root.delegatesFocus,
+            clonable: root.clonable,
+            serializable: root.serializable,
+            slotAssignment: root.slotAssignment,
+          })
+        : null;
+    if (root && made) {
+      made.registryNull = root.registryNull;
+      for (const kid of root.children) {
+        const inner = kid.cloneNode(true) as ChildNode;
+        copyShadows(kid, inner, true);
+        putNode(made, inner, null);
+      }
+    }
+  }
+  if (!deep) return;
+  const from = (node as { children?: AnyNode[] }).children ?? [];
+  const to = (copy as { children?: AnyNode[] }).children ?? [];
+  for (let i = 0; i < from.length && i < to.length; i += 1) {
+    copyShadows(from[i], to[i], true);
+  }
 }
 
 /**
@@ -4616,10 +4656,12 @@ class Handler extends TreeHandler {
     if (name === 'selectedcontent') {
       selectedContentMade();
       const select = selectedContentSelect(opened);
-      if (select) this._updateSelectedContents(select);
+      if (select && !isMultiple(select)) this._updateSelectedContents(select);
     } else if (name === 'option' && anySelectedContent()) {
       const select = selectOf(opened);
-      if (select) this._updateSelectedContents(select);
+      if (select && !isMultiple(select) && selectionMoved(select)) {
+        this._updateSelectedContents(select);
+      }
     }
     // in the tree, its connectedCallback runs before anything is put in it
     // (HTML 13.2.6.1, "insert an element at the adjusted insertion
@@ -4654,13 +4696,23 @@ class Handler extends TreeHandler {
   }
 
   /** A select's selectedcontent elements made to hold copies of what its
-   *  selected option holds (`updateSelectedContents`). */
+   *  selected option holds (`updateSelectedContents`), or of all its options
+   *  where it takes many (`cloneSelectedOptions`). */
   private _updateSelectedContents(select: Element): void {
-    updateSelectedContents(
-      select,
-      (option) =>
-        option.children.map((kid) => kid.cloneNode(true) as ChildNode),
-      (target, nodes) => {
+    const update = isMultiple(select)
+      ? cloneSelectedOptions
+      : updateSelectedContents;
+    update(select, {
+      copy: (node, deep) => {
+        const copy = node.cloneNode(deep) as ChildNode;
+        if (node instanceof Element) {
+          copySelectedness(node, copy as Element);
+          copyShadows(node, copy, deep);
+        }
+        return copy;
+      },
+      told: () => {},
+      replace: (target, nodes) => {
         const removed = target.children.slice();
         if (!removed.length && !nodes.length) return;
         for (const kid of removed) {
@@ -4678,7 +4730,7 @@ class Handler extends TreeHandler {
           added: nodes,
         });
       },
-    );
+    });
   }
 
   /** An element made for what the adoption agency or a reconstruction of
@@ -4792,15 +4844,15 @@ class Handler extends TreeHandler {
    *  4.10.10): where it is selected, its select's selectedcontent elements
    *  hold copies of them. */
   private _optionParsed(node: ParentNode | undefined): void {
-    if (
-      !(node instanceof Element) ||
-      node.name !== 'option' ||
-      !anySelectedContent()
-    ) {
+    if (!(node instanceof Element) || !anySelectedContent()) return;
+    // one that takes many copies them all once, with all it holds parsed
+    if (node.name === 'select' && isMultiple(node)) {
+      this._updateSelectedContents(node);
       return;
     }
+    if (node.name !== 'option') return;
     const select = selectOf(node);
-    if (select && selectedOptions(select)[0] === node) {
+    if (select && !isMultiple(select) && selectedOptions(select)[0] === node) {
       this._updateSelectedContents(select);
     }
   }

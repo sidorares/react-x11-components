@@ -4578,6 +4578,14 @@ not know is a `TypeError`. `scheduler.postTask`, `scheduler.yield` and
 `TaskController`
 are the Prioritized Task Scheduling API: one task to a turn, the highest
 priority first, a continuation ahead of a task of the same one.
+
+**`Observable` and `EventTarget.when()` are the WICG's Observable API**
+(`src/html/scripts/observable.ts`), in a page and in a worker, with every
+operator it has and `Observable.from()` of an iterable, an async one and a
+promise. Subscriptions to one observable share its subscriber while that is
+active, and a document that is gone is told nothing. None of it is made in a
+page that touches none of it.
+
 **`innerText` is what the document draws as text** (HTML 3.2.7,
 `src/html/inner-text.ts`): each text node's text with its white space
 collapsed and its `text-transform` applied, as the boxes have it, a line feed
@@ -14898,6 +14906,8 @@ Its button is the page's own `<button>`, where its first child is one, which
 the UA sheet makes `display: contents` and a press on which is a press on
 the select, a `<selectedcontent>` in it showing a copy of the selected
 option; or else the selected option's label.
+In a select that takes many a `<selectedcontent>` holds a copy of every
+option, and shows those selected.
 A press opens its picker as the button goes down, and so do an arrow key,
 Enter and Space while it has the focus: a box in the top layer anchored to it, below it and as wide
 at least by `position-area` and its fallbacks, framed, holding its options

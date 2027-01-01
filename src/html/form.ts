@@ -452,7 +452,7 @@ export function optionElements(select: Element): Element[] {
 
 /** What a `<select>`'s list of options does not go on into (HTML 4.10.7),
  *  which is otherwise everything it holds, however deep. */
-const OPTIONS_NOT_IN = new Set(['select', 'hr', 'datalist']);
+const OPTIONS_NOT_IN = new Set(['select', 'hr', 'datalist', 'selectedcontent']);
 
 /** An option's text, its white space collapsed, as HTML's `text` IDL
  *  attribute reads it (4.10.10): of the text nodes in it, but those in a
