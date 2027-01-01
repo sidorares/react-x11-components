@@ -584,15 +584,6 @@ test('an event before the document has loaded is after the one before it', async
   page.result.unmount();
 });
 
-test('an animation of pathLength is read as the property it presents', async () => {
-  const out = await atLoad(
-    `<path id="p" d="M0,0 L100,0" pathLength="100"><animate attributeName="pathLength" from="100" to="200" dur="4s" fill="freeze"/></path>`,
-    `var out = [];
-     [0, 1, 4].forEach(function (t) { at(t); out.push(getComputedStyle($('p')).getPropertyValue('path-length')); });
-     return out;`,
-  );
-  assert.deepEqual(out, ['100px', '125px', '200px']);
-
 test('an animation is none the worse for its attributeType, a unit on its rotate or a sum for its by', async () => {
   const out = await atLoad(
     `<polygon id="p" points="1 0 2 0"><set attributeName="points" attributeType="CSS" to="3 0 4 0"/></polygon>
@@ -651,4 +642,14 @@ test('an animation put back while it repeats goes on telling its repeats', async
      });`,
   );
   assert.deepEqual(out, [3, 'rgb(0, 255, 0)']);
+});
+
+test('an animation of pathLength is read as the property it presents', async () => {
+  const out = await atLoad(
+    `<path id="p" d="M0,0 L100,0" pathLength="100"><animate attributeName="pathLength" from="100" to="200" dur="4s" fill="freeze"/></path>`,
+    `var out = [];
+     [0, 1, 4].forEach(function (t) { at(t); out.push(getComputedStyle($('p')).getPropertyValue('path-length')); });
+     return out;`,
+  );
+  assert.deepEqual(out, ['100px', '125px', '200px']);
 });
