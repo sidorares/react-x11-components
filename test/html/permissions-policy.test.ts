@@ -38,7 +38,7 @@ nodeTest(
   () => {
     const policy = parseAllowAttribute(
       "fullscreen; camera 'none'; geolocation 'self' https://x.test/a; " +
-        "camera *; nonsense *; microphone 'SRC' bad:url%; midi *",
+        "camera *; nonsense *; microphone 'SRC' bad:url% https://*.x.test; midi *",
       APP,
       OTHER,
     );
@@ -480,7 +480,8 @@ test("a page reads its document's policy and a frame's, as the frame's attribute
       f.allow = 'camera *';
       seen.push(policy.allowsFeature('camera'));
       say('frame', seen);
-      try { new PermissionsPolicy(); } catch (e) { say('made', e.name); }
+      const thrown = (fn) => { try { fn(); return 'none'; } catch (e) { return e.name; } };
+      say('made', [thrown(() => new PermissionsPolicy()), thrown(() => Document.prototype.permissionsPolicy)]);
     <\/script>`,
     {},
     {
@@ -501,7 +502,7 @@ test("a page reads its document's policy and a frame's, as the frame's attribute
   // the frame's own, its `src`'s with no `allow`, with one, one the page's
   // header does not hold, and one the page has not itself
   assert.equal(await said(logs, 'frame'), '[true,false,true,false,false]');
-  assert.equal(await said(logs, 'made'), '"TypeError"');
+  assert.equal(await said(logs, 'made'), '["TypeError","TypeError"]');
 });
 
 test("'src' of a sandboxed frame is a document of the origin its src names", async () => {
@@ -572,9 +573,13 @@ test('a feature a page uses against its policy is reported to its observers and 
   const { logs, sent } = await violations(
     `document.fullscreenEnabled;
      navigator.canShare && navigator.canShare({});
+     navigator.geolocation.getCurrentPosition(() => {}, () => {});
      document.body.requestFullscreen().catch(() => console.log('refused: yes'));`,
     [
-      ['permissions-policy', 'fullscreen=();report-to=one, web-share=()'],
+      [
+        'permissions-policy',
+        'fullscreen=();report-to=one, geolocation=();report-to=two, web-share=()',
+      ],
       // a use the document may not make is not reported twice
       ['permissions-policy-report-only', 'fullscreen=();report-to=two'],
     ],
@@ -582,8 +587,11 @@ test('a feature a page uses against its policy is reported to its observers and 
   assert.equal(await said(logs, 'refused'), 'yes');
   const told = logs.filter((l) => l.startsWith('report: '));
   // asking whether it is allowed is no use of it
-  assert.equal(told.length, 1, logs.join('\n'));
-  const [type, url, body] = JSON.parse(told[0]!.slice(8));
+  assert.equal(told.length, 2, logs.join('\n'));
+  const where = JSON.parse(told[0]!.slice(8))[2];
+  assert.equal(where.featureId, 'geolocation');
+  assert.equal(where.sourceFile, `${APP}/`);
+  const [type, url, body] = JSON.parse(told[1]!.slice(8));
   assert.equal(type, 'permissions-policy-violation');
   assert.equal(url, `${APP}/`);
   assert.equal(body.featureId, 'fullscreen');
@@ -592,9 +600,9 @@ test('a feature a page uses against its policy is reported to its observers and 
   assert.equal(typeof body.lineNumber, 'number');
   assert.deepEqual(
     sent.map(([to]) => to),
-    [`${APP}/one`],
+    [`${APP}/two`, `${APP}/one`],
   );
-  assert.deepEqual(JSON.parse(sent[0]![1])[0].body, body);
+  assert.deepEqual(JSON.parse(sent[1]![1])[0].body, body);
 });
 
 test('a Permissions-Policy-Report-Only refuses nothing and reports what it would', async () => {

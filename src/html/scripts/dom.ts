@@ -24627,6 +24627,8 @@ export function installDom(
   let makingPolicy = false;
   const policies = new WeakMap<object, Any>();
   const policyOf = (of: Any): Any => {
+    // which a prototype has none of, and throws
+    void of._id;
     let policy = policies.get(of);
     if (!policy) {
       makingPolicy = true;
@@ -62172,6 +62174,8 @@ export function installDom(
    *  a source to give a position. */
   const requestPosition = (request: Any, watchId: number): void => {
     const { doc, error: errorCallback } = request;
+    // asked as the page calls it, which is where a report says its code was
+    const allowed = call('featureUsed', 'geolocation') === true;
     setTimer(
       () => {
         if (watchId && !geoWatches.has(watchId)) return;
@@ -62180,7 +62184,7 @@ export function installDom(
           geoCallBack(errorCallback, 1, 'Only secure origins are allowed.');
           return;
         }
-        if (call('featureUsed', 'geolocation') !== true) {
+        if (!allowed) {
           geoCallBack(
             errorCallback,
             1,

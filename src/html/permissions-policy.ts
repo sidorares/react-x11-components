@@ -209,9 +209,12 @@ export function parseAllowAttribute(
       if (lower === "'self'") self = containerOrigin;
       else if (lower === "'src'") src = targetOrigin;
       else {
-        // a URL's origin, where it is one that is not opaque
+        // a URL's origin, where it is one that is not opaque, and no
+        // wildcard, which only a header has
         const origin = originOf(target);
-        if (origin && origin !== 'null') origins.push(origin);
+        if (origin && origin !== 'null' && !origin.includes('*')) {
+          origins.push(origin);
+        }
       }
     }
     out.set(feature, { all: false, self, src, origins });
@@ -327,7 +330,7 @@ export function delegates(
 }
 
 /** An allowlist as a page reads it (Permissions Policy 6.1,
- *  `getAllowlistForFeature()`). */
+ *  `getAllowlistForFeature()`), in order, as Chromium has it. */
 export function allowlistText(list: Allowlist): string[] {
   if (list.all) return ['*'];
   return [
@@ -336,7 +339,7 @@ export function allowlistText(list: Allowlist): string[] {
       ...(list.src === null ? [] : [list.src]),
       ...list.origins,
     ]),
-  ];
+  ].sort();
 }
 
 /** A header's permissions-source-expression (5.1), serialized: an origin, a
