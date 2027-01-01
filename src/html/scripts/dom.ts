@@ -24626,7 +24626,8 @@ export function installDom(
   });
   let makingPolicy = false;
   const policies = new WeakMap<object, Any>();
-  const policyOf = (of: Any): Any => {
+  const policyOf = (of: Any, Interface: Any): Any => {
+    if (!(of instanceof Interface)) throw new TypeError('Illegal invocation');
     // which a prototype has none of, and throws
     void of._id;
     let policy = policies.get(of);
@@ -24644,7 +24645,7 @@ export function installDom(
   };
   class HTMLIFrameElement extends HTMLElement {
     get permissionsPolicy(): Any {
-      return policyOf(this);
+      return policyOf(this, HTMLIFrameElement);
     }
     get contentDocument(): Any {
       return holdsNavigable(this) ? heldDocumentOf(this) : null;
@@ -39208,7 +39209,7 @@ export function installDom(
     _ready = 'loading';
     _current: Any = null;
     get permissionsPolicy(): Any {
-      return policyOf(this);
+      return policyOf(this, Document);
     }
     /** An XML document's content type; null for an HTML one. */
     _type: string | null = null;

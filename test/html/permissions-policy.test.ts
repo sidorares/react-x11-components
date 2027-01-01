@@ -481,7 +481,7 @@ test("a page reads its document's policy and a frame's, as the frame's attribute
       seen.push(policy.allowsFeature('camera'));
       say('frame', seen);
       const thrown = (fn) => { try { fn(); return 'none'; } catch (e) { return e.name; } };
-      say('made', [thrown(() => new PermissionsPolicy()), thrown(() => Document.prototype.permissionsPolicy)]);
+      say('made', [thrown(() => new PermissionsPolicy()), thrown(() => Document.prototype.permissionsPolicy), thrown(() => Object.getOwnPropertyDescriptor(Document.prototype, 'permissionsPolicy').get.call(f))]);
     <\/script>`,
     {},
     {
@@ -502,7 +502,10 @@ test("a page reads its document's policy and a frame's, as the frame's attribute
   // the frame's own, its `src`'s with no `allow`, with one, one the page's
   // header does not hold, and one the page has not itself
   assert.equal(await said(logs, 'frame'), '[true,false,true,false,false]');
-  assert.equal(await said(logs, 'made'), '["TypeError","TypeError"]');
+  assert.equal(
+    await said(logs, 'made'),
+    '["TypeError","TypeError","TypeError"]',
+  );
 });
 
 test("'src' of a sandboxed frame is the document its src names, and no other it goes to", async () => {
@@ -513,7 +516,8 @@ test("'src' of a sandboxed frame is the document its src names, and no other it 
     <iframe allow="fullscreen" sandbox="allow-scripts" src="${OTHER}/boxed"></iframe>
     <iframe sandbox="allow-scripts" src="${OTHER}/silent"></iframe>
     <iframe allow="fullscreen" sandbox="allow-scripts" src="${OTHER}/moves"></iframe>
-    <iframe allow="fullscreen" sandbox="allow-scripts" src="${OTHER}/strolls"></iframe>`,
+    <iframe allow="fullscreen" sandbox="allow-scripts" src="${OTHER}/strolls"></iframe>
+    <iframe allow="fullscreen" sandbox="allow-scripts" srcdoc="${reports('written').replaceAll('"', '&quot;')}"></iframe>`,
     {
       [`${OTHER}/boxed`]: reports(
         'boxed',
@@ -534,6 +538,8 @@ test("'src' of a sandboxed frame is the document its src names, and no other it 
   assert.equal(await said(logs, 'moved'), 'false');
   // another document of the same site is of another opaque origin
   assert.equal(await said(logs, 'strolled'), 'false');
+  // and its srcdoc's document is its own
+  assert.equal(await said(logs, 'written'), 'true');
 });
 
 /** What a page's observer logs, and what its endpoints are sent. */

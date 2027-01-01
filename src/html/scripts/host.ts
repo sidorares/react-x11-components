@@ -32816,6 +32816,9 @@ export class DomHost {
       } else if (/^https?:/i.test(url)) {
         sandboxed = url;
       }
+    } else if (iframe && boxed && frame.attribs.srcdoc !== undefined) {
+      // its `srcdoc`'s, which no document but that one is at
+      sandboxed = 'about:srcdoc';
     }
     return {
       iframe,
