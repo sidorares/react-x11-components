@@ -118,8 +118,14 @@ export class SmilImage {
   private _animations: StandIn[] | null = null;
   private _ids: Map<string, Element> | null = null;
 
-  constructor(root: Element) {
+  /** Where its clock started, and the stretch of it that is shown: from the
+   *  first number on, and held at the second. */
+  private _origin = 0;
+  private readonly _shown: readonly [number, number] | null;
+
+  constructor(root: Element, shown: readonly [number, number] | null = null) {
     this._root = root;
+    this._shown = shown;
     loadSmil();
   }
 
@@ -134,6 +140,10 @@ export class SmilImage {
   indexAt(now: number): number {
     this._now = now;
     const engine = this._start();
+    if (this._shown && engine) {
+      const [from, to] = this._shown;
+      this._now = this._origin + Math.min(from + now - this._origin, to);
+    }
     if (engine) engine.flush();
     return this._version;
   }
@@ -144,6 +154,10 @@ export class SmilImage {
   nextChange(now: number): number | null {
     if (unloadable) return null;
     if (this._engine && !this._engine.active()) return null;
+    if (this._engine && this._shown) {
+      const [from, to] = this._shown;
+      if (now - this._origin >= to - from) return null;
+    }
     return now + TICK_MS;
   }
 
@@ -212,6 +226,7 @@ export class SmilImage {
       attributeHandler: () => null,
     });
     this._engine = engine;
+    this._origin = this._now;
     return engine;
   }
 

@@ -1675,9 +1675,8 @@ export interface AdoptedSheet {
 const MODULE_SHEETS = new WeakMap<Element, AdoptedSheet | null>();
 
 /** The element an SVG `<use>` draws a copy of, where that is in its own tree,
- *  through any `<use>` it names: what a pointer over the copy is over (SVG 2,
- *  5.5.4), whose listeners hear it and whose link it follows. Null for any
- *  other element, and for one that names nothing. */
+ *  through any `<use>` it names, whose link a click on the copy follows. Null
+ *  for any other element, and for one that names nothing. */
 export function instancedBy(el: Element): Element | null {
   let at = el;
   // one that names itself, by others or not, draws nothing

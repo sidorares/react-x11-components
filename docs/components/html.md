@@ -11534,6 +11534,9 @@ shows the icon a sheet hides the others of with
 
 What a `<use>` draws is a copy in a tree of its own, as SVG 2 has it and
 Chrome draws it.
+A pointer over the copy is over the `<use>`, and the element the `<use>` names hears
+nothing of it, as Firefox proposes (svgwg#1211) and Chrome does not.
+Where that element is a link, a click follows it.
 A rule is matched against the element the `<use>` names with nothing above
 that element and nothing beside it, so for an icon from a sprite
 `symbol .line` and `#icon .line` reach its line, and `.sprite .line`,
@@ -11667,6 +11670,8 @@ that view's `viewBox`, `preserveAspectRatio` and `transform()` in place of the
 root's, and the image's natural ratio is the view's (SVG 2, 16.1.3); a
 `viewBox` that is no view keeps the root's, and one of no width or height
 draws nothing.
+A time in its fragment, `#t=3` or `#t=npt:3,5`, starts its animations there and holds
+them at the second of the two.
 A spatial media fragment, `#xywh=x,y,w,h` in whole pixels or
 `#xywh=percent:…`, shows that region of its natural size, or of its `viewBox`
 or 300 by 150 where it has none, in place of its `viewBox`, the image as large

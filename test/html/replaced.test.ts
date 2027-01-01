@@ -451,6 +451,46 @@ metric(
 );
 
 metric(
+  'an SVG image whose URL names a time is shown from it, and held at its end',
+  async (t) => {
+    // WPT's svg/animations/media-fragment-override-animation
+    await import('../../src/html/scripts/smil.js');
+    const clock = holdClock(t, animationClock);
+    const svg = svgBytes(
+      `<svg ${SVG_NS} width="20" height="20"><rect width="20" height="20" fill="#ff0000">` +
+        '<set attributeName="fill" to="#00ff00" begin="3s" dur="1s"/>' +
+        '<set attributeName="fill" to="#0000ff" begin="4s" dur="1s"/>' +
+        '</rect></svg>',
+    );
+    const urls = [
+      'a.svg#t=npt:3,3.01',
+      'a.svg#t=3.9',
+      'a.svg#t=00:04,2',
+      'a.svg',
+    ];
+    const { result, el } = await renderWithBytes(
+      '<style>body{margin:0}img{display:block}</style>' +
+        urls.map((url) => `<img src="${url}">`).join(''),
+      Object.fromEntries(urls.map((url) => [url, svg])),
+    );
+    const { ctx } = result;
+    const abs = (el as unknown as DrawnNode).abs;
+    const shows = async (colours: string[], message: string) => {
+      await act();
+      for (const [i, colour] of colours.entries()) {
+        await expectPixel(ctx, abs.x + 10, abs.y + 10 + i * 20, colour, {
+          message: `${urls[i]} ${message}`,
+        });
+      }
+    };
+    await clock.frame();
+    await shows(['#00ff00', '#00ff00', '#ff0000', '#ff0000'], 'as it is drawn');
+    while (clock.time < 300) await clock.frame();
+    await shows(['#00ff00', '#0000ff', '#ff0000', '#ff0000'], 'a while on');
+  },
+);
+
+metric(
   'an animated GIF plays, in an <img> and in a background, repainting only where it is drawn',
   async (t) => {
     const clock = holdClock(t, animationClock);
