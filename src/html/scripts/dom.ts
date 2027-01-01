@@ -7494,7 +7494,12 @@ export function installDom(
    * where the rule has no frame at either end — each property by the name
    * a script reads it by.
    */
-  const cssKeyframes = (effect: Any): Any[] => {
+  const cssKeyframes = (
+    effect: Any,
+    /** The rule's own alone, with none made for what it sets nowhere at
+     *  either end. */
+    own = false,
+  ): Any[] => {
     const target = effect._target;
     if (!(target instanceof Element)) return [];
     const raw = str(
@@ -7507,7 +7512,8 @@ export function installDom(
       ),
     );
     if (!raw) return [];
-    return (JSON.parse(raw) as Any[]).map((frame) => {
+    const read = (JSON.parse(raw) as Any[]).filter((f) => !own || !f.made);
+    return read.map((frame) => {
       // a timeline offset as a `TimelineRangeOffset`, its percentage a
       // `CSSUnitValue`
       const out: Any = {
@@ -10091,7 +10097,23 @@ export function installDom(
       if (effect?._animation && effect._animation !== this) {
         effect._animation.effect = null;
       }
-      if (this._effect) this._effect._animation = null;
+      const was = this._effect;
+      if (was) {
+        // a CSS animation's effect taken from it is its own from then on:
+        // the rule's frames as they are now, and no style's (Web Animations
+        // 1, 5.5; WPT's KeyframeEffect-getKeyframes-non-css-animation)
+        if (was._css) {
+          const frames = was._ownFrames ? null : cssKeyframes(was, true);
+          refreshCssTiming(was);
+          was._css = null;
+          if (frames) {
+            was._frames = keyframesOf(frames);
+            was._ownFrames = true;
+            was._framesJson = null;
+          }
+        }
+        was._animation = null;
+      }
       this._effect = effect;
       if (effect) effect._animation = this;
       this._updateFinished(false, false);
@@ -39204,7 +39226,6 @@ export function installDom(
     const initialValue = definition.initialValue;
     const nameValue = definition.name;
     const syntaxValue = definition.syntax;
-    if (inherits === undefined) required('inherits');
     if (nameValue === undefined) required('name');
     const name = str(nameValue);
     const syntax = syntaxValue === undefined ? '*' : str(syntaxValue);
@@ -39228,7 +39249,8 @@ export function installDom(
     registeredProperties.set(
       name,
       `@property ${cssEscape(name)} { syntax: ${JSON.stringify(syntax)}; ` +
-        `inherits: ${inherits ? 'true' : 'false'};` +
+        // a dictionary member that is `true` where it is left out
+        `inherits: ${inherits === undefined || inherits ? 'true' : 'false'};` +
         (initial === null ? '' : ` initial-value: ${initial};`) +
         ' }',
     );

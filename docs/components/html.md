@@ -13213,9 +13213,11 @@ that type by an animation and added as it, a list item by item
 A transition of one is not run yet.
 A page's `CSS.registerProperty` registers one as a rule does, ahead of any
 rule's, and at once: it throws a `SyntaxError` for a name that is no custom
-property's, a syntax that is none, or an initial value that is missing, not of
-the syntax, or not computationally independent (an `em`, a `cqw`, a `var()`),
-and an `InvalidModificationError` for a name it registered already.
+property's, a syntax that is none, or an initial value that is not of the
+syntax, or not computationally independent (an `em`, a `cqw`, a `var()`), and
+an `InvalidModificationError` for a name it registered already.
+One that does not say whether it `inherits` does, and one with no initial value
+has the guaranteed-invalid one, whatever its syntax.
 A viewport unit is computationally independent, being every element's alike,
 in `registerProperty` and `@property` both, and a `<number>` takes a math
 function of a length, `sign(100vh - 10px)`.
@@ -13584,6 +13586,9 @@ to read here, so their `transform` reads the list it computes to where Chrome
 reads a matrix.
 `transform-origin` and `perspective-origin` read nothing, and are left out of
 the frame `getKeyframes()` makes up.
+An effect a page takes from a CSS animation, for another animation or for none,
+has its rule's frames alone from then on, and so has one of an element that is
+not displayed.
 `commitStyles()` writes margins and padding as they compute, where Chrome
 writes what `getKeyframes()` reads.
 And a `::before`'s frame reads the style an animation has moved, so a length

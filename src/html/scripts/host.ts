@@ -1855,6 +1855,7 @@ export interface HandleInternals {
       opacity: boolean;
       visibility: boolean;
       contentVisibilityAuto?: boolean;
+      contents?: boolean;
     },
   ): boolean;
   /** Whether `:active` matches an element: a press or a held Space is
@@ -11095,7 +11096,10 @@ export class DomHost {
       const select = tagOf(el) === 'option' ? selectOf(el) : null;
       return !select || !isDropDown(select) || isPickerOpen(select);
     }
-    const asks = { opacity: false, visibility: false };
+    // `display: contents` takes its box and none of its semantics (CSS
+    // Display 3, 2.5): it is a focusable area wherever what it is in is
+    // drawn (WPT's css-display/focus/display-contents-focus)
+    const asks = { opacity: false, visibility: false, contents: true };
     if (visible(el, asks) || tagOf(el) === 'area') return true;
     const between: Element[] = [el];
     const scriptless = !!((this._s.sandboxes.get(doc) ?? 0) & SB_SCRIPTS);
@@ -15971,11 +15975,8 @@ export class DomHost {
         if (!validSyntax(syntax)) {
           return 'The syntax provided is not a valid custom property syntax.';
         }
-        if (c !== true) {
-          return syntax.trim() === '*'
-            ? ''
-            : "An initial value must be provided if the syntax is not '*'";
-        }
+        // one left out is the guaranteed-invalid value, whatever the syntax
+        if (c !== true) return '';
         // an initial value is a `<declaration-value>`, and no CSS-wide
         // keyword, whatever the syntax
         if (

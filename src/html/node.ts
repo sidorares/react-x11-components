@@ -29187,6 +29187,9 @@ export class HtmlViewNode extends Node {
       opacity: boolean;
       visibility: boolean;
       contentVisibilityAuto?: boolean;
+      /** Whether one of `display: contents` is as visible as what it is in,
+       *  which a focusable area is. */
+      contents?: boolean;
     },
   ): boolean {
     // what a build that is owed cannot change is answered from the boxes
@@ -29209,6 +29212,10 @@ export class HtmlViewNode extends Node {
         return false;
       }
     } else if (!this._ownBoxOf(tree, element)) {
+      if (asks.contents && style.display === 'contents') {
+        const around = flatParentOf(element);
+        return !!around && this.checkVisibility(around, asks);
+      }
       if (asks.contentVisibilityAuto) return false;
       const holder = this._skipperOf(tree, element);
       if (!holder || this._styleOf(holder)?.contentVisibility !== 'auto') {
@@ -29973,6 +29980,8 @@ export class HtmlViewNode extends Node {
         easing: string;
         composite: 'auto' | 'replace' | 'add' | 'accumulate';
         values: Record<string, string>;
+        /** One made for what the rule sets nowhere at its offset. */
+        made?: true;
       }[]
     | null {
     this._prepare(this._width);
@@ -29987,6 +29996,7 @@ export class HtmlViewNode extends Node {
       easing: string;
       composite: 'auto' | 'replace' | 'add' | 'accumulate';
       values: Record<string, string>;
+      made?: true;
     };
     const {
       place,
@@ -30107,7 +30117,12 @@ export class HtmlViewNode extends Node {
     // style under its animations, of those properties alone, and no frame
     // where every one is set there (CSS Animations 1, 3)
     let record: Record<string, string> | undefined;
+    // an element that is not rendered has no style to run from or to
+    const rendered =
+      !!this._tree?.styles.has(element) &&
+      this._styleOf(element)?.display !== 'none';
     const implicit = (at: number): Frame | null => {
+      if (!rendered) return null;
       const set = new Set<string>();
       for (const f of [...frames, ...placed]) {
         const c = counts(f);
@@ -30143,6 +30158,7 @@ export class HtmlViewNode extends Node {
             easing: animationEasing,
             composite: 'replace',
             values,
+            made: true,
           }
         : null;
     };
