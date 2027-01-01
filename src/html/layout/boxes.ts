@@ -7370,12 +7370,17 @@ class Builder {
     this._noteControl(group);
     const mark = (
       of: Element,
-      markerStyle: ComputedStyle | null,
+      given: ComputedStyle | null,
       column: Element | null = null,
     ): void => {
       // an item of a flex or grid group is blockified, as a child's is
-      if (markerStyle && holdsItems(groupStyle)) blockify(markerStyle, true);
-      if (!markerStyle || markerStyle.display === 'none') return;
+      if (given && holdsItems(groupStyle)) blockify(given, true);
+      if (!given || given.display === 'none') return;
+      // and one that makes no box is its text in the group's lines
+      const markerStyle =
+        given.display === 'contents'
+          ? contentsStyle(given, cascade.initial)
+          : given;
       this._scopes.open();
       this._counterChanges(markerStyle, null);
       const marker = new Box(

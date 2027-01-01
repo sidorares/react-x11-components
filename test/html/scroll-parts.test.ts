@@ -211,3 +211,23 @@ test('a scroll marker is inert as its group is, and not as the element it is of'
   assert.equal(await hit(bare, 'XX'), 'i');
   assert.notEqual(await hit(group + bare, 'XX'), 'i');
 });
+
+test('a click on the text of a scroll marker that makes no box scrolls to its element', async () => {
+  // css-overflow/scroll-markers/scroll-marker-inert-003
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}#s{width:100px;height:100px;overflow-y:scroll;' +
+      'scroll-marker-group:before}#s::scroll-marker-group{height:50px;' +
+      'font:20px/20px sans-serif}.i{height:300px}' +
+      '.i::scroll-marker{content:"XX";display:contents}</style>' +
+      '<div id="s"><div class="i" id="a"></div><div class="i"></div></div>',
+    300,
+  );
+  await settle();
+  const at = (): number => node.elementRect(findById(node.document, 'a')!)!.y;
+  const was = at();
+  await act(async () => {
+    node.activateScrollControlAt(node.abs.x + 30, node.abs.y + 10);
+  });
+  await settle();
+  assert.equal(at(), was - 300);
+});

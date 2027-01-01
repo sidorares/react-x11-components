@@ -29508,7 +29508,11 @@ export class HtmlViewNode extends Node {
       this.activateScrollButton(el, direction);
       return buttonStandIn(el, direction) ?? true;
     }
-    const group = box.parent;
+    // past the block the text of a marker that makes no box is wrapped in
+    let group = box.parent;
+    while (group && group.pseudo !== 'scroll-marker-group') {
+      group = group.parent;
+    }
     const scroller = group ? GENERATED_FROM.get(group) : undefined;
     if (!scroller) return true;
     const origin = markerOrigin(box) ?? el;
