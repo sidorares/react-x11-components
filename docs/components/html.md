@@ -4441,6 +4441,8 @@ reaches each, and a change builds the host and what it holds and leaves the
 rest of the document as it was.
 A frame's document keeps its own the same way, and a document or a shadow
 root takes only the sheets its own window's `CSSStyleSheet` made.
+A declarative root adopts the CSS modules its `<template shadowrootadoptedstylesheets>` names, by specifier and through the page's import map.
+One that is in already, or is a `data:` URL, is there at once; any other has an empty sheet in its place until it comes, and keeps it where it does not.
 
 Four decisions that look like gaps and are not:
 
