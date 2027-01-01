@@ -32574,7 +32574,7 @@ export function installDom(
     if (doc === document ? stickyActivation : documentActivations.has(doc)) {
       return false;
     }
-    return call('featureAllowed', 'autoplay', doc._id) === false;
+    return call('autoplayAllowed', doc._id) === false;
   };
   /**
    * What the player of its source said (`__player`), where `<Html>` has

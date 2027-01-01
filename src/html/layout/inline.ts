@@ -8328,9 +8328,24 @@ function alignmentLast(box: Box): number | null {
   return null;
 }
 
+/** Where what a cell holds in its flow ends, its floats with it: its own
+ *  height, and not the one its row gives it. Null for one with nothing in
+ *  it. */
+function contentFoot(cell: Box): number | null {
+  let foot: number | null = null;
+  for (const child of cell.children) {
+    if (child.outOfFlow || child.kind === 'text') continue;
+    const end = child.y + child.height + Math.max(0, child.marginBottom);
+    foot = Math.max(foot ?? end, end);
+  }
+  return foot;
+}
+
 /**
  * A table's baseline: its first row's (CSS 2.1 17.5.3), which is the first
- * line of a cell aligned on it, or where no such cell has a line, the
+ * line of a cell aligned on it, or the bottom of what the cell holds where
+ * that has no line (WPT's synthesized-baseline-table-cell-001, whose
+ * reference has such cells). Where no such cell holds anything, it is the
  * bottom content edge of the lowest cell in it, one spanning rows only where
  * every cell does, as Chromium and Gecko have it: a cell's own
  * `vertical-align` is `middle`, so most tables stand on that. Not the
@@ -8349,7 +8364,9 @@ function tableBaseline(table: Box, last = false): number | null {
     if (cell.row < row) continue;
     if (cell.row > row) break;
     const b = cell.box;
-    const found = onRowBaseline(b) ? firstBaselineIn(b) : null;
+    const found = onRowBaseline(b)
+      ? (firstBaselineIn(b) ?? contentFoot(b))
+      : null;
     if (found !== null) return found;
     const bottom = b.y + b.height - b.borderBottom - b.padBottom;
     if (cell.rowSpan > 1) spanning = Math.max(spanning ?? bottom, bottom);

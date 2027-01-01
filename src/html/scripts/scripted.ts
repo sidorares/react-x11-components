@@ -814,6 +814,13 @@ export interface HtmlScripts {
    */
   htmlInCanvas?: boolean;
   /**
+   * `'allowed'` lets every document play with sound by itself, whatever its
+   * Permissions Policy says and before the user has used it, as Chrome's
+   * `--autoplay-policy=no-user-gesture-required` does. Default: a document
+   * its policy denies `autoplay` waits for the user.
+   */
+  autoplay?: 'allowed';
+  /**
    * What a page's `WebTransport` sessions are carried over: a session's
    * QUIC connection and HTTP/3 CONNECT, its datagrams and its streams'
    * bytes (`HtmlWebTransport`). Default: none, and every session fails,
@@ -1318,6 +1325,7 @@ export function useScriptedHtml(
     crossOriginIsolation: config.crossOriginIsolation,
     measureMemory: config.measureMemory,
     htmlInCanvas: config.htmlInCanvas !== false,
+    autoplay: config.autoplay,
     get charset() {
       return latest.current.props.charset;
     },

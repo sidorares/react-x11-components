@@ -823,4 +823,12 @@ test('a document denied autoplay plays nothing with sound before the user has us
   );
   assert.equal(await said(logs, 'denied'), 'NotAllowedError plays');
   assert.equal(await said(logs, 'allowed'), 'plays plays');
+  cleanup();
+  // and a host may let every document play, as WPT's runs start a browser
+  const free = await scene(
+    `${LISTENS}<iframe src="${other}"></iframe>`,
+    { [other]: plays('denied') },
+    { autoplay: 'allowed' },
+  );
+  assert.equal(await said(free, 'denied'), 'plays plays');
 });

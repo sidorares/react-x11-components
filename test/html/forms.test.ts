@@ -1,5 +1,6 @@
 // <Html> — form controls: the widgets mounted beside the document, and the
 // ones it draws.
+import { focusableElement } from '../../src/html/focus.js';
 import { isPickerOpen } from '../../src/html/dom.js';
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
@@ -7548,4 +7549,48 @@ test('a picker its own :open rule turns into the other kind is shut as showPicke
   await act(() => {
     assert.deepStrictEqual([open('s'), open('k')], [false, true]);
   });
+});
+
+test("a customizable select's own button takes no focus, and a contained drop-down of many is as wide as its label", async () => {
+  // WPT's select-disabled and contain-size-select-elem-005
+  const { node } = await render(
+    '<style>.b{appearance:base-select}.c{contain:size}</style>' +
+      '<select class="b"><button id="own">b</button><option>a</option></select>' +
+      '<button id="free">c</button><select id="k" multiple size="1"></select>' +
+      '<select id="c" class="c" multiple size="1"><option>X</option></select>',
+  );
+  const el = view(node);
+  assert.ok(!focusableElement(findById(el.document, 'own')!));
+  assert.ok(focusableElement(findById(el.document, 'free')!));
+  const size = (id: string) => {
+    const r = el.elementRect(findById(el.document, id)!)!;
+    return [r.width, r.height];
+  };
+  assert.deepStrictEqual(size('c'), size('k'));
+});
+
+test("a ::checkmark whose content is one image is that image, at the box's own size and place", async () => {
+  // WPT's pseudo-element-replaced-checkmark
+  const { node } = await render(
+    '<style>input{appearance:base;width:100px;height:100px;margin:0;border:0;padding:0}' +
+      'input:checked::checkmark{content:linear-gradient(green,green);display:block;width:40px;height:20px}</style>' +
+      '<input type="checkbox" checked>',
+  );
+  interface Placed extends PartBox {
+    kind: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    children: Placed[];
+  }
+  const found: Placed[] = [];
+  const walk = (box: Placed): void => {
+    if (box.pseudo === 'checkmark' || box.kind === 'replaced') found.push(box);
+    box.children.forEach(walk);
+  };
+  walk((treeOf(view(node)) as { root: Placed }).root);
+  const rect = (b: Placed) => [b.x, b.y, b.width, b.height];
+  assert.strictEqual(found.length, 2);
+  assert.deepStrictEqual(rect(found[1]), rect(found[0]));
 });

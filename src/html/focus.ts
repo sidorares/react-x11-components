@@ -119,6 +119,10 @@ export function focusableElement(
       }
     // fallthrough
     case 'button':
+      // a customizable drop-down's own button is inert (HTML 4.10.7): the
+      // select is what the focus is on
+      if (isSelectButton(el)) return false;
+    // fallthrough
     case 'select':
     case 'textarea':
       // a customizable list box's options take the focus, and it has none
@@ -338,6 +342,19 @@ export function isSummaryOf(el: Element): boolean {
 export function hasSummary(details: Element): boolean {
   return details.children.some(
     (child) => isElement(child) && tagOf(child) === 'summary',
+  );
+}
+
+/** Whether a button is the one a customizable drop-down shows, its first
+ *  child (HTML 4.10.7). */
+function isSelectButton(el: Element): boolean {
+  const select = el.parent;
+  return (
+    !!select &&
+    isElement(select) &&
+    BASE_SELECTS.has(select) &&
+    isDropDown(select) &&
+    select.children.find(isElement) === el
   );
 }
 

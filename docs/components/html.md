@@ -7437,6 +7437,8 @@ A document whose Permissions Policy denies it `autoplay`, another origin's
 frame with no `allow="autoplay"` among them, plays nothing with sound until
 the user has pressed or typed in it: `play()` rejects with `NotAllowedError`.
 A video that turns out to hold no sound starts once its head is read.
+`scripts.autoplay: 'allowed'` lets every document play by itself whatever its
+policy, as browsers have a setting for.
 
 ## Embedded content
 
@@ -8919,6 +8921,16 @@ any block does; only one that scrolls or clips, a multicol container, a clamp
 and an orthogonal flow go to a column whole, as does a box whose only content
 is a float that cannot be cut.
 A forced break after an empty box is a break, which makes a column of it.
+An offset down a containing block that columns break counts a whole column's
+height for each it is in, as in Chrome, though a break ended the flow sooner.
+A line of what is out of the flow goes on whole to the next column where a
+column's foot falls in it, and `orphans` and `widows` hold there as well.
+Content that does not fit a column together with the margin over it starts the
+next column, the rest of that margin truncated, though nothing is before it.
+The top margin of a flex item is its line's, and a break drops none of it, as
+in Chrome; a forced break before the item comes before its margin.
+A flex item with a height of its own ends where that height does, whatever a
+break pushed on inside it, and what overflows it goes on in the columns after.
 A forced break before the first child of a box with layout containment is
 none, since it would be the box's own.
 A forced break after a grid or flex item is after its row, and comes before
