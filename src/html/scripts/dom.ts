@@ -393,6 +393,7 @@ export function installDom(
     if (
       op !== 'computed' &&
       op !== 'computedShorthands' &&
+      op !== 'computedPassive' &&
       op !== 'computedSvg' &&
       op !== 'editingStyle' &&
       op !== 'colorText' &&
@@ -711,6 +712,7 @@ export function installDom(
     'offset',
     'computed',
     'computedShorthands',
+    'computedPassive',
     'computedSvg',
     'customProperty',
     'at',
@@ -5852,6 +5854,10 @@ export function installDom(
         // a unit, or a function, Typed OM has no numeric value for
       }
     }
+    // `anchor-scope: --a` is one name, a keyword as `all` is
+    if (name === 'anchor-scope' && /^--[\w-]+$/.test(v)) {
+      return new CSSKeywordValue(v);
+    }
     if (/^-?[a-z_][\w-]*$/i.test(v)) {
       // a colour's name is a colour, which Typed OM 1 has no class for,
       // where `currentcolor` is a keyword
@@ -5869,7 +5875,7 @@ export function installDom(
    *  `CSSStyleValue` (5.5): their lists and lines and numbers are no
    *  class's, nor are a family's names. */
   const UNREIFIED =
-    /^(?:font-family|transition-property|counter-(?:increment|reset|set)|grid-(?:row|column)-(?:start|end)|vertical-align|column-rule-width|will-change)$/;
+    /^(?:font-family|transition-property|counter-(?:increment|reset|set)|grid-(?:row|column)-(?:start|end)|vertical-align|will-change)$/;
   /** Of those, the ones whose one keyword is a keyword all the same. */
   const LONE_KEYWORD: Record<string, string> = {
     'counter-increment': 'none',
@@ -5880,11 +5886,12 @@ export function installDom(
     'grid-column-start': 'auto',
     'grid-column-end': 'auto',
     'will-change': 'auto',
+    'transition-property': 'none',
   };
   /** The properties whose computed value is a value a side, or an axis,
    *  however few it is written with, which Typed OM 1 has no class for. */
   const COMPUTED_SIDES =
-    /^(?:border-image|mask-border)-(?:outset|repeat|slice|width)$/;
+    /^(?:(?:border-image|mask-border)-(?:outset|repeat|slice|width)|border-(?:top|bottom)-(?:left|right)-radius|column-rule-(?:style|width))$/;
   /** A value's top-level comma-separated parts. */
   const commaParts = (text: string): string[] => {
     const out: string[] = [];
@@ -5990,7 +5997,12 @@ export function installDom(
     ) {
       return reifyDeclared(name, text);
     }
-    return [ofProperty(name, reifyComputed(text))];
+    return [
+      ofProperty(
+        name,
+        name === 'anchor-scope' ? reifyValue(name, text) : reifyComputed(text),
+      ),
+    ];
   };
   /** An element's computed values from the host, by kebab-case name, or
    *  null where it answers none — an element in no document. */
@@ -6519,7 +6531,9 @@ export function installDom(
           `Failed to execute 'append' on 'StylePropertyMap': ${why}`,
         );
       };
-      if (name.startsWith('--') || !LIST_VALUED.test(name)) {
+      // a list of filters is one with no commas in it
+      const spaced = name === 'filter' || name === 'backdrop-filter';
+      if (name.startsWith('--') || (!spaced && !LIST_VALUED.test(name))) {
         fail(`The property ${name} is not list-valued.`);
       }
       if (!values.length) return;
@@ -6535,13 +6549,29 @@ export function installDom(
         }
       }
       const current = str(this._decl.getPropertyValue(name)).trim();
-      if (wide.test(current) || /var\(/i.test(current)) {
+      // a shorthand's `var()` is its longhands' too
+      const whole = /^(?:transition|animation|background|mask)(?=-)/.exec(name);
+      if (
+        wide.test(current) ||
+        /var\(/i.test(current) ||
+        (whole && /var\(/i.test(str(this._decl.getPropertyValue(whole[0]))))
+      ) {
         fail('There is no list to append to.');
       }
-      const texts = this._texts('append', name, values);
+      const none = /^none$/i;
+      if (
+        spaced &&
+        (none.test(current) || values.some((v) => none.test(String(v).trim())))
+      ) {
+        fail('`none` is no list of filters.');
+      }
+      const texts = spaced
+        ? values.flatMap((v) => this._texts('append', name, [v]))
+        : this._texts('append', name, values);
+      const between = spaced ? ' ' : ', ';
       this._decl.setProperty(
         name,
-        current ? `${current}, ${texts.join(', ')}` : texts.join(', '),
+        [...(current ? [current] : []), ...texts].join(between),
       );
     }
     delete(property: Any): void {
@@ -20948,6 +20978,13 @@ export function installDom(
     set indeterminate(v: Any) {
       call('indeterminate', this._id, !!v);
     }
+    /** What `indeterminate` is until something sets it, and after a reset. */
+    get defaultIndeterminate(): boolean {
+      return this.hasAttribute('defaultindeterminate');
+    }
+    set defaultIndeterminate(v: Any) {
+      this.toggleAttribute('defaultindeterminate', !!v);
+    }
     /** The same list until what the input holds changes (HTML 4.10.5.4). */
     _files: Any = null;
     _filesAs = '';
@@ -32335,10 +32372,28 @@ export function installDom(
     ask.ended = true;
     ask.paused = true;
     call('mediaState', el._id, 'paused', true);
+    // what ends with it of its cues is told first (4.8.11.8, "time marches
+    // on", before "reaches the end" queues its own)
+    textTracksOf?.timeMarchesOn(el, false);
+    // and its own before what a capture of it tells (`mediaSync`)
+    mediaTask(() => {
+      fireMedia(el, 'timeupdate');
+      fireMedia(el, 'pause');
+      fireMedia(el, 'ended');
+    }, el);
     mediaSync(el);
-    fireMedia(el, 'timeupdate');
-    fireMedia(el, 'pause');
-    fireMedia(el, 'ended');
+  };
+  /** Whether a media element may not start by itself: its document is not
+   *  allowed `autoplay` by its Permissions Policy and the user has not
+   *  used it, and it has a sound to make (HTML 4.8.11.8, "allowed to
+   *  play"; a muted one every browser lets play). */
+  const autoplayRefused = (el: Any): boolean => {
+    if (el.muted) return false;
+    const doc = el.ownerDocument;
+    if (doc === document ? stickyActivation : documentActivations.has(doc)) {
+      return false;
+    }
+    return call('featureAllowed', 'autoplay', doc._id) === false;
   };
   /**
    * What the player of its source said (`__player`), where `<Html>` has
@@ -32554,7 +32609,8 @@ export function installDom(
         if (
           ask.autoplaying &&
           ask.paused !== false &&
-          el.hasAttribute('autoplay')
+          el.hasAttribute('autoplay') &&
+          !autoplayRefused(el)
         ) {
           ask.paused = false;
           ask.autoplaying = false;
@@ -33635,7 +33691,13 @@ export function installDom(
     ask.ended = false;
     ask.stalled = false;
     ask.autoplaying = true;
-    if (el.hasAttribute('autoplay')) autoplayMedia.add(el);
+    if (el.hasAttribute('autoplay')) {
+      autoplayMedia.add(el);
+      // the player would start it by itself
+      if (autoplayRefused(el)) {
+        call('mediaState', el._id, 'paused', true);
+      }
+    }
     ask.player = false;
     ask.keyless = false;
     captureSync(el);
@@ -34214,6 +34276,14 @@ export function installDom(
         return Promise.reject(
           new DOMException(
             "play() can only be initiated while the frame is visible: its permissions policy disallows 'media-playback-while-not-visible'.",
+            'NotAllowedError',
+          ),
+        );
+      }
+      if (autoplayRefused(this)) {
+        return Promise.reject(
+          new DOMException(
+            "play() failed because the user didn't interact with the document first.",
             'NotAllowedError',
           ),
         );
@@ -62242,6 +62312,10 @@ export function installDom(
     return shorthandNames;
   };
 
+  /** The properties a computed style lists and composes as they are read:
+   *  asked for once, as a page first lists one. */
+  let passiveNames: string[] | null = null;
+
   /** SVG's properties, which a computed style answers as a page reads one
    *  (`svg-properties.ts`): asked for once, in either spelling. */
   let svgNames: Set<string> | null = null;
@@ -62331,6 +62405,13 @@ export function installDom(
         // that copies a style item by item, as html2canvas does, would set
         // it over them, or take them all off with a '' it reads
         if (!COMPUTED_SHORTHANDS.has(name)) names.push(name);
+      }
+      if (json) {
+        for (const name of (passiveNames ??= JSON.parse(
+          call('computedPassive'),
+        ) as string[])) {
+          if (!(name in values)) names.push(name);
+        }
       }
       // in lexicographical order, a vendor's after the standard ones, as
       // Chrome, Firefox and WebKit list them (CSSOM 9, `getComputedStyle`)
@@ -80343,6 +80424,7 @@ export function installDom(
       // a `<track>`'s, which is no page's `fetch`
       fetch: (url: string, init: Any) =>
         fetch(url, { ...init, [DESTINATION]: 'track', [INITIATOR]: 'track' }),
+      blobAt: (url: string) => blobAt(url.replace(/#.*$/, '')) ?? null,
       document: () => document,
       decodeReferences: (text: string) => str(call('decodeReferences', text)),
       isMedia: (node: Any) => node instanceof HTMLMediaElement,

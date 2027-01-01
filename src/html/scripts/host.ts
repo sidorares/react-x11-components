@@ -363,6 +363,7 @@ import { BROWSER_PROPERTIES } from '../css/property-names.js';
 import {
   SHORTHAND_NAMES,
   COMPOSED_NAMES,
+  LISTED_PASSIVE,
   comesFromBox,
   cssomShorthands,
   cssomStyle,
@@ -16321,7 +16322,14 @@ export class DomHost {
       'linkSheet',
       function (op, a, b, c, d) {
         const el = this._element(a);
-        if (!isModuleLink(el)) return this._sheetPending(el) ? 0 : -1;
+        if (!isModuleLink(el)) {
+          // nor has one that is asked for by nobody, an alternate one of no
+          // title
+          return this._sheetPending(el) ||
+            linkApplies(el, relTokens(el.attribs.rel)) === 'no'
+            ? 0
+            : -1;
+        }
         return moduleSheetOf(el) ? (this._moduleAsks.get(el)?.sheet ?? 0) : 0;
       },
     ],
@@ -18075,6 +18083,12 @@ export class DomHost {
       'computedShorthands',
       function (op, a, b, c, d) {
         return JSON.stringify(COMPOSED_NAMES);
+      },
+    ],
+    [
+      'computedPassive',
+      function (op, a, b, c, d) {
+        return JSON.stringify(LISTED_PASSIVE);
       },
     ],
     [

@@ -251,7 +251,7 @@ import { FloatContext } from './floats.js';
 import { REMEMBERED, forget, remember } from './remembered.js';
 import { floatShapeOf, shapeImagesOf } from './float-shape.js';
 import type { ShapeImageSource } from './float-shape.js';
-import { drawingViewport, foreignRect } from '../svg.js';
+import { drawingViewport, foreignRect, setForeignInk } from '../svg.js';
 import {
   ellipsizes,
   CUT_LINES,
@@ -2531,6 +2531,8 @@ function layoutDocumentPass(
     if (spill > 0) VIEWPORT_SHIFT.set(tree, spill);
     if (spillDown > 0) VIEWPORT_SHIFT_Y.set(tree, spillDown);
   }
+  // ahead of the ink, which what an object shows past its rectangle is in
+  if (tree.foreign) layoutForeign(tree.foreign, fonts, scale);
   // the ink of what nothing laid out or moved, where the layout kept
   // blocks, as the walk after the last layout found it
   const reach = computePaintBounds(
@@ -2615,7 +2617,6 @@ function layoutDocumentPass(
   if (pageReach) bottom = Math.max(bottom, pageReach.bottom);
   if (fixed) FIXED_BOXES.set(tree, fixed);
   else FIXED_BOXES.delete(tree);
-  if (tree.foreign) layoutForeign(tree.foreign, fonts, scale);
   // what this layout laid out holds under another height where it read
   // none of this one's
   ctx.under.read = readsViewportHeight || ctx.readViewportHeight === true;
@@ -2931,6 +2932,18 @@ function layoutForeign(
     // one of no size draws nothing, and is laid out all the same: what it
     // holds is measured, as mermaid sizes an object from its label
     layoutDocument(object.tree, fonts, width, height, scale);
+    const root = object.tree.root;
+    setForeignInk(
+      object.el,
+      object.clips || !(root.boundsWidth > 0)
+        ? null
+        : {
+            x1: root.boundsX / unit,
+            y1: root.boundsY / unit,
+            x2: (root.boundsX + root.boundsWidth) / unit,
+            y2: (root.boundsY + root.boundsHeight) / unit,
+          },
+    );
   }
 }
 
@@ -4442,6 +4455,10 @@ function layoutInlineContent(
       ...faceExtentOf(ctx.fonts, firstLine),
     };
   }
+  const grouped = floats.isEmpty
+    ? groupAligned(box, result.lines, contentWidth)
+    : 0;
+  if (grouped) contentLeft += grouped;
   // The inline pass works in content-box coordinates; move the result into
   // document space now, so nothing below this line has to know the
   // difference.
@@ -4461,6 +4478,37 @@ function layoutInlineContent(
   }
   box.lines = result.lines;
   return result.height + lead;
+}
+
+/**
+ * How far along a block's lines go as one for `text-group-align` (CSS Text 4,
+ * 7.4): the least box that holds them all aligned in the block, each line
+ * where `text-align` has it in that box. An anonymous block's lines are its
+ * container's. None beside a float, whose lines have no one room.
+ */
+function groupAligned(
+  box: Box,
+  lines: readonly LineBox[],
+  width: number,
+): number {
+  let of = box;
+  while (!of.el && !of.pseudo && of.parent) of = of.parent;
+  const said = of.style.passive['text-group-align'];
+  if (!said || said === 'none' || !lines.length || !Number.isFinite(width)) {
+    return 0;
+  }
+  let from = Infinity;
+  let to = -Infinity;
+  for (const line of lines) {
+    from = Math.min(from, line.x);
+    to = Math.max(to, line.x + line.width);
+  }
+  const room = width - (to - from);
+  if (!(room > 0)) return 0;
+  const rtl = of.style.direction === 'rtl';
+  const atRight = said === 'right' || said === (rtl ? 'start' : 'end');
+  const at = said === 'center' ? room / 2 : atRight ? room : 0;
+  return at - from;
 }
 
 /** A block's initial letter, and where it stands on the block's lines. */
@@ -6442,7 +6490,8 @@ function layoutBoxAt(
  * `stretch` fall back to the start and `space-around` and `space-evenly`
  * to a safe centre, one box of content being one thing to distribute. Not
  * a flex box's or a grid's, which align their lines and tracks, nor a
- * table's, nor in a vertical writing mode, whose frame turns the axis.
+ * table's, nor an orthogonal flow's root or its frame, which the root
+ * places (`alignedAcross`).
  */
 export function contentAlignment(
   box: Box,
@@ -6457,8 +6506,12 @@ export function contentAlignment(
   ) {
     return null;
   }
-  if (box.style.writingMode !== 'horizontal-tb') return null;
   if (framed.any && (FRAMES.has(box) || FRAME_ROOTS.has(box))) return null;
+  return alignmentOf(text);
+}
+
+/** An `align-content`'s words, as `contentAlignment` answers them. */
+function alignmentOf(text: string): { along: number; unsafe: boolean } {
   const unsafe = text.startsWith('unsafe ');
   const word = text.replace(/^(?:safe|unsafe) /, '');
   const along =
@@ -6468,6 +6521,17 @@ export function contentAlignment(
         ? 1
         : 0;
   return { along, unsafe };
+}
+
+/** How far across its root, from its block start, an orthogonal flow's
+ *  `align-content` sets its frame (`contentAlignment`, turned). */
+function alignedAcross(box: Box, frame: Box, room: number): number {
+  const text = box.style.alignContentText;
+  if (text === 'normal' || !text || frame.kind !== 'block') return 0;
+  if (box.style.grid || isButtonBlock(box)) return 0;
+  const { along, unsafe } = alignmentOf(text);
+  const left = (room - frame.height) * along;
+  return Number.isFinite(left) ? (unsafe ? left : Math.max(0, left)) : 0;
 }
 
 /**
@@ -6549,6 +6613,14 @@ function layoutFramed(box: Box, frame: Box, ctx: LayoutContext): void {
   } else if (mode === 'vertical-rl' || mode === 'sideways-rl') {
     // what in it runs left to right is put back across within itself
     putFrameAcross(frame, room, false);
+  }
+  const aligned = alignedAcross(box, frame, room);
+  if (aligned) {
+    translate(
+      frame,
+      mode === 'vertical-rl' || mode === 'sideways-rl' ? -aligned : aligned,
+      0,
+    );
   }
   // top-layer siblings left on the root outside the frame (`makeFrame`):
   // a `::view-transition` is against the viewport in the page's axes
@@ -7014,7 +7086,9 @@ function measuredInlineSize(
     }
   }
   let size = frame.intrinsicMaxContent;
-  if (size > available) {
+  // a `height` of `min-content` is its narrowest here, along its lines
+  const narrowest = box.style.heightKeyword === 'min-content';
+  if (size > available || narrowest) {
     if (frame.intrinsicMinContent < 0) {
       frame.intrinsicMinContent = measureIntrinsicWidth(
         frame,
@@ -7022,7 +7096,9 @@ function measuredInlineSize(
         MIN_CONTENT_PROBE,
       );
     }
-    size = Math.max(frame.intrinsicMinContent, available);
+    size = narrowest
+      ? frame.intrinsicMinContent
+      : Math.max(frame.intrinsicMinContent, available);
   }
   // within its own `min-height` and `max-height`
   return clampHeight(box, size + box.verticalExtra) - box.verticalExtra;
@@ -8597,7 +8673,9 @@ function sizedToLeast(child: Box): boolean {
 
 function handPercentBase(box: Box, base: number): void {
   for (const child of box.children) {
-    child.percentHeightBase = base;
+    // a caption is around the table, whose height is none of its
+    // containing block's (csswg-drafts#4676)
+    child.percentHeightBase = child.kind === 'table-caption' ? NaN : base;
     if (child.kind === 'inline') handPercentBase(child, base);
   }
 }
@@ -14675,6 +14753,7 @@ function positionedContaining(
   const local =
     (grid ? gridArea(box, containing, ctx) : null) ??
     viewportInRootFrame(box, containing, ctx) ??
+    roundLegend(box, containing) ??
     containingRect(containing, ctx);
   return isScroller(containing) && defaultAnchorBox(box, box.style, ctx)
     ? scrollableRect(containing, local)
@@ -15852,6 +15931,25 @@ interface CbRect {
   y: number;
   width: number;
   height: number;
+}
+
+/** The containing block a fieldset gives a box in its rendered legend: the
+ *  padding box inside its own border, which the room the legend takes
+ *  (`LegendPlace.room`) is in. Null for any other box. */
+function roundLegend(box: Box, containing: Box): CbRect | null {
+  const place = legendsPlaced.any ? LEGEND_PLACE.get(containing) : undefined;
+  if (!place || place.flipped) return null;
+  let at: Box | null = box.parent;
+  while (at && at !== containing && at !== place.legend) at = at.parent;
+  if (at !== place.legend) return null;
+  const { x, y, width, height, borderLeft, borderRight, borderBottom } =
+    containing;
+  return {
+    x: x + borderLeft,
+    y: y + place.border,
+    width: Math.max(0, width - borderLeft - borderRight),
+    height: Math.max(0, height - place.border - borderBottom),
+  };
 }
 
 /**

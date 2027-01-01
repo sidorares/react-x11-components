@@ -1551,9 +1551,52 @@ test('sizes: the first entry whose condition holds, past entries that are none, 
   );
   assert.strictEqual(
     laidOut('(min-width: 600px) auto, 300px', 120),
-    120,
-    'and one that does',
+    300,
+    'and one that does, which an auto is never under',
   );
+});
+
+test("sizes of a width and a height: each candidate's width is its own ratio's, covering the box or contained in it", () => {
+  const env = {
+    width: 1000,
+    height: 700,
+    scale: 1,
+    scheme: 'light' as const,
+    reader: false,
+    scripting: false,
+    decodes: () => true,
+  };
+  const densities = (sizes: string, set: string, ratio?: number) =>
+    normalize(parseSrcset(set), sourceSize(parseSizes(sizes), env), ratio).map(
+      (c) => c.density,
+    );
+  const set = 'a 600w 400h, b 600w 1200h, c 600w, d 2x';
+  assert.deepStrictEqual(densities('cover 300px 400px', set), [1, 2, 2, 2]);
+  assert.deepStrictEqual(densities('CONTAIN 300px 400px', set), [2, 3, 2, 2]);
+  assert.deepStrictEqual(
+    densities('cover 300px 400px', set, 1),
+    [1, 2, 1.5, 2],
+    'the dimension attributes stand for an h left out',
+  );
+  assert.deepStrictEqual(
+    densities(
+      '(max-width: 0px) 1px, (min-width: 0px)cover 50vw calc(1px)',
+      'c 600w',
+    ),
+    [1.2],
+    'after a condition, a function among them',
+  );
+  // none of these is a size, and the list goes on past it
+  for (const none of [
+    'cover 600px',
+    'cover 600px 600px 600px',
+    'contain -600px 600px',
+    'fill 600px 600px',
+    '(min-width: 0px) cover 600px',
+    '(min-width: 0px) cover 1px 2px 600px',
+  ]) {
+    assert.deepStrictEqual(densities(`${none}, 300px`, 'c 600w'), [2], none);
+  }
 });
 
 test('an image allows auto in its sizes where it loads lazily and its sizes starts with it, as written', () => {
@@ -9036,6 +9079,67 @@ metric(
     }
     await at(7, 45, '#ffffff', 'none: a gap 5 long');
     await at(70, 85, '#00aa00', '0: one dash without end');
+  },
+);
+
+test('a nested svg with overflow: auto is cut, and what a foreignObject shows past itself is drawn where the drawing is out of sight', async (t) => {
+  // svgwg#1072, and WPT's inner-outer-svg-overflow-auto and
+  // foreignObject-visible-overflow-negative-position
+  withForeignObjects(t);
+  const { result } = await renderWithBytes(
+    `<style>body{margin:0;background:#fff}svg{display:block}foreignObject{overflow:visible}</style>
+     <svg width="40" height="40" style="overflow:visible"><svg width="20" height="20" style="overflow:auto"><rect width="40" height="40" fill="#00f"/></svg></svg>
+     <svg width="20" height="20" style="position:absolute;top:-20px;left:0;overflow:visible">
+       <foreignObject width="1" height="1"><div style="margin-top:70px;width:20px;height:20px;background:#0f0"></div></foreignObject></svg>`,
+    {},
+  );
+  await act();
+  const at = async (x: number, y: number) => [
+    ...(await pixelsIn(result.ctx, { x, y, width: 1, height: 1 })).slice(0, 3),
+  ];
+  assert.deepEqual(
+    [await at(10, 10), await at(30, 10), await at(10, 30), await at(10, 60)],
+    [
+      [0, 0, 255],
+      [255, 255, 255],
+      [255, 255, 255],
+      [0, 255, 0],
+    ],
+  );
+  result.unmount();
+});
+
+metric(
+  "what a <use> draws of another document has that document's sheets, its :target, and images relative to it",
+  async (t) => {
+    // WPT's use-external-resource-target-pseudo-002 and -nested-image
+    withForeignObjects(t);
+    const SVG = '<svg xmlns="http://www.w3.org/2000/svg" ';
+    const rect = '<rect width="20" height="20"';
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}</style>' +
+        '<svg width="20" height="20"><use href="kit/a.svg#r"/></svg>' +
+        '<svg width="20" height="20"><use href="kit/a.svg#q"/></svg>' +
+        '<svg width="20" height="20"><use href="kit/a.svg#i"/></svg>',
+      {
+        'kit/a.svg': svgBytes(
+          `${SVG}><style>:target{fill:#00ff00}.q{fill:#0000ff}</style>` +
+            `${rect} id="r"/><g id="q">${rect} class="q"/></g>` +
+            '<symbol id="i"><image width="20" height="20" href="b.svg"/></symbol></svg>',
+        ),
+        'kit/b.svg': svgBytes(
+          `${SVG}width="20" height="20">${rect} fill="#ff00ff"/></svg>`,
+        ),
+      },
+    );
+    // each is asked for by a paint, and lands after it
+    for (let i = 0; i < 3; i += 1) {
+      await act(() => new Promise((ok) => setTimeout(ok, 20)));
+      await act();
+    }
+    await expectPixel(result.ctx, 10, 10, '#00ff00', { message: ':target' });
+    await expectPixel(result.ctx, 10, 30, '#0000ff', { message: 'a class' });
+    await expectPixel(result.ctx, 10, 50, '#ff00ff', { message: 'an image' });
   },
 );
 

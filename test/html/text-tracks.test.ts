@@ -520,3 +520,44 @@ test("a <track> given another src while its file is on its way hears `error` for
   assert.equal(heard[0], 'error');
   assert.equal(heard.length, 6);
 });
+
+test('a cue that ends with its media is told so before ended', async () => {
+  // WPT's track-cues-ended
+  const out = await overNetwork(
+    `<video></video><script>
+       var v = document.querySelector('video'), told = [];
+       var track = v.addTextTrack('subtitles');
+       track.mode = 'hidden';
+       v.onloadedmetadata = function () {
+         var cue = new VTTCue(v.duration - 0.1, v.duration, 'last');
+         cue.onenter = function () { told.push('enter'); };
+         cue.onexit = function () { told.push('exit'); };
+         track.addCue(cue);
+         v.play();
+       };
+       v.onended = function () {
+         told.push('ended', track.activeCues.length);
+         console.log('out ' + JSON.stringify(told));
+       };
+       v.src = 'clip.mp4';
+       </script>`,
+  );
+  assert.deepStrictEqual(out, ['enter', 'exit', 'ended', 0]);
+});
+
+test('a track keeps the blob its URL named as it was set', async () => {
+  // WPT's track-blob-url-revoked
+  const out = await overNetwork(
+    `<video id="v"></video><script>
+     var url = URL.createObjectURL(new Blob(['WEBVTT\\n\\n00:01.000 --> 00:02.000\\nfoo\\n']));
+     var t = document.createElement('track');
+     t.src = url;
+     document.getElementById('v').append(t);
+     t.track.mode = 'hidden';
+     URL.revokeObjectURL(url);
+     t.onload = t.onerror = function (e) {
+       console.log('out ' + JSON.stringify([e.type, t.track.cues.length]));
+     };</script>`,
+  );
+  assert.deepStrictEqual(out, ['load', 1]);
+});
