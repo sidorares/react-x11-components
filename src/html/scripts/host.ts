@@ -363,6 +363,7 @@ import { BROWSER_PROPERTIES } from '../css/property-names.js';
 import {
   SHORTHAND_NAMES,
   COMPOSED_NAMES,
+  LISTED_PASSIVE,
   comesFromBox,
   cssomShorthands,
   cssomStyle,
@@ -18075,6 +18076,12 @@ export class DomHost {
       'computedShorthands',
       function (op, a, b, c, d) {
         return JSON.stringify(COMPOSED_NAMES);
+      },
+    ],
+    [
+      'computedPassive',
+      function (op, a, b, c, d) {
+        return JSON.stringify(LISTED_PASSIVE);
       },
     ],
     [

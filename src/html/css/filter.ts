@@ -108,7 +108,11 @@ export function filterDocument(
   const { url: at, ...request } = corsOfKey(url);
   const hash = at.indexOf('#');
   return {
-    url: requestKeyed(hash < 0 ? at : at.slice(0, hash), request),
+    // asked for by CORS, as what a drawing names is (`urlDocuments`)
+    url: requestKeyed(hash < 0 ? at : at.slice(0, hash), {
+      ...request,
+      mode: request.mode ?? 'anonymous',
+    }),
     id: hash < 0 ? '' : at.slice(hash + 1),
   };
 }

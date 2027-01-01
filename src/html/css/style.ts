@@ -6690,9 +6690,16 @@ export function applyDeclaration(
     }
     case 'text-combine-upright': {
       const v = value.trim().toLowerCase();
-      const digits = /^digits(?:\s+([234]))?$/.exec(v);
+      const digits = /^digits(?:\s*(?=\+)|\s+|$)(.*)$/.exec(v);
       if (v === 'none' || v === 'all') style.textCombineUpright = v;
-      else if (digits) style.textCombineUpright = `digits ${digits[1] ?? '2'}`;
+      else if (digits) {
+        // an `<integer>` from 2 to 4, which a calculation of integers may
+        // come to (WPT's text-combine-upright-parsing-invalid-002)
+        const fraction = /\.\d|\de[-+\d]/.test(digits[1]);
+        const n = digits[1] ? counterIntegers(digits[1].trim(), ctx) : '2';
+        const count = /^\+?0*([234])$/.exec(n ?? '')?.[1];
+        if (count && !fraction) style.textCombineUpright = `digits ${count}`;
+      }
       return;
     }
     case 'text-autospace-size': {
@@ -8177,9 +8184,13 @@ export const WILL_HOLD_FIXED_BOX = 32;
 /** A stacking context, and the containing block of the fixed boxes in it,
  *  on a box containment applies to (`contained`). */
 export const WILL_CONTAIN = 64;
+/** A backdrop root (Filter Effects 2, 3.1), what a `backdrop-filter` in it is
+ *  run over nothing outside of. */
+export const WILL_BACKDROP = 128;
 
 const TRANSFORMING = WILL_STACK_BOX | WILL_HOLD_FIXED_BOX;
-const FILTERING = WILL_STACK | WILL_HOLD_FIXED;
+const ROOTING = WILL_STACK | WILL_BACKDROP;
+const FILTERING = ROOTING | WILL_HOLD_FIXED;
 
 /** `mix-blend-mode`'s keywords (CSS Compositing 1, 3.2; 2, 3.1). */
 const BLEND_MODES = new Set([
@@ -8212,18 +8223,18 @@ const BLEND_MODES = new Set([
  * it, or no property at all, and makes nothing.
  */
 const WILL_CHANGES: Record<string, number> = {
-  opacity: WILL_STACK,
-  'clip-path': WILL_STACK,
-  '-webkit-clip-path': WILL_STACK,
-  mask: WILL_STACK,
-  'mask-image': WILL_STACK,
-  'mask-border': WILL_STACK,
-  'mask-border-source': WILL_STACK,
-  '-webkit-mask': WILL_STACK,
-  '-webkit-mask-image': WILL_STACK,
-  '-webkit-mask-box-image': WILL_STACK,
-  'mix-blend-mode': WILL_STACK,
-  'view-transition-name': WILL_STACK,
+  opacity: ROOTING,
+  'clip-path': ROOTING,
+  '-webkit-clip-path': ROOTING,
+  mask: ROOTING,
+  'mask-image': ROOTING,
+  'mask-border': ROOTING,
+  'mask-border-source': ROOTING,
+  '-webkit-mask': ROOTING,
+  '-webkit-mask-image': ROOTING,
+  '-webkit-mask-box-image': ROOTING,
+  'mix-blend-mode': ROOTING,
+  'view-transition-name': ROOTING,
   // as `isolation: isolate` makes one here (`stacksLayers`)
   isolation: WILL_STACK_BOX,
   // `fixed` and `sticky` make a stacking context, and every value but
@@ -13698,6 +13709,27 @@ const LOGICAL: Record<string, Logical> = (() => {
   return out;
 })();
 
+/** Whether `text-orientation: upright` sets a style's text, which makes its
+ *  used direction `ltr` and its characters all strongly left to right, as
+ *  Gecko has it (CSS Writing Modes 4, 5.1): a table in it runs down the
+ *  page whatever its `direction`. */
+export function setsUpright(
+  style: Pick<ComputedStyle, 'writingMode' | 'textOrientation'>,
+): boolean {
+  const mode = style.writingMode;
+  return (
+    style.textOrientation === 'upright' &&
+    (mode === 'vertical-rl' || mode === 'vertical-lr')
+  );
+}
+
+/** Whether a style's lines run right to left, as they are laid out. */
+export function runsRtl(
+  style: Pick<ComputedStyle, 'direction' | 'writingMode' | 'textOrientation'>,
+): boolean {
+  return style.direction === 'rtl' && !setsUpright(style);
+}
+
 /** The physical side a logical one is, by the element's direction and its
  *  writing mode (CSS Writing Modes 4, 6.4): in a vertical mode the inline
  *  axis runs down the page, up it in `sideways-lr`, and the block axis
@@ -13923,7 +13955,7 @@ function applyLogical(
   value: string,
   ctx: UnitContext,
 ): void {
-  const rtl = style.direction === 'rtl';
+  const rtl = runsRtl(style);
   const mode = style.writingMode;
   switch (logical.kind) {
     case 'side':
@@ -14864,7 +14896,8 @@ function columnRows(style: ComputedStyle, ctx: UnitContext | null): void {
   if (height === undefined || height === 'auto') style.columnHeight = null;
   else if (ctx) {
     const len = parseLength(height, ctx);
-    style.columnHeight = typeof len === 'number' && len >= 0 ? len : null;
+    // a calculation under nought is held at it, and nothing else is one
+    style.columnHeight = typeof len === 'number' ? Math.max(0, len) : null;
   }
   const wrap = style.passive['column-wrap'];
   style.columnWrap = wrap === 'nowrap' || wrap === 'wrap' ? wrap : 'auto';
@@ -15925,7 +15958,6 @@ const UNASKED = new Set([
   'text-align-all',
   'text-decoration',
   'text-decoration-line',
-  'text-group-align',
   'text-overflow',
   'text-spacing',
   'word-break',

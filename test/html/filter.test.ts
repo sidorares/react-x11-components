@@ -1880,7 +1880,7 @@ test('a filter named in another document is run over a box once the document may
     '<style>body{margin:0} div{width:40px;height:20px;background:#ff0000}' +
       '#a{filter:url(/own.svg#f)}' +
       "#b{filter:url('https://b.example/f.svg#f' cross-origin(anonymous))}" +
-      "#c{filter:url('https://b.example/f.svg#f')}</style>" +
+      "#c{filter:url('https://b.example/shut.svg#f')}</style>" +
       '<div id="a"></div><div id="b"></div><div id="c"></div>',
     400,
     {
@@ -1896,7 +1896,9 @@ test('a filter named in another document is run over a box once the document may
           url: r.url,
           headers: [
             ['Content-Type', 'image/svg+xml'],
-            ['Access-Control-Allow-Origin', '*'],
+            ...(r.url.includes('shut')
+              ? []
+              : [['Access-Control-Allow-Origin', '*'] as const]),
           ],
         };
       },
@@ -1909,9 +1911,9 @@ test('a filter named in another document is run over a box once the document may
   // one no CORS let through names no filter, which has the list ignored
   await waitForPixel(ctx, 20, 50, '#ff0000', { message: 'not let through' });
   assert.deepStrictEqual(asked.sort(), [
-    'https://a.example/own.svg ',
-    'https://b.example/f.svg ',
+    'https://a.example/own.svg anonymous',
     'https://b.example/f.svg anonymous',
+    'https://b.example/shut.svg anonymous',
   ]);
 });
 
@@ -3606,4 +3608,47 @@ test('a <filter> that names another by an href takes nothing of it', () => {
   );
   const compiled = compileFilter(el, SPACE, lookup);
   assert.strictEqual(compiled, 'none');
+});
+
+test("a filter's region may be a math function, and is level with the page in a vertical writing mode", async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // WPT's filter-region-calc-001 and reference-filter-geometry-006
+  const flood = (id: string, region: string) =>
+    `<filter id="${id}" ${region}><feFlood flood-color="#00ff00"/></filter>`;
+  const result = await drawn(
+    '<style>body { margin: 0 }</style>' +
+      '<svg width="0" height="0" style="position:absolute">' +
+      flood('c', 'x="0" y="0" width="calc(25% + 0.25px)" height="1"') +
+      flood(
+        'v',
+        'x="5" y="30" width="20" height="10" filterUnits="userSpaceOnUse"',
+      ) +
+      '</svg>' +
+      '<div style="width:80px;height:20px;background:#ff0000;filter:url(#c)"></div>' +
+      '<div style="width:80px;height:60px;writing-mode:vertical-rl">' +
+      '<div style="width:40px;height:60px;background:#ff0000;filter:url(#v)"></div></div>',
+  );
+  const ctx = result.ctx;
+  await waitForPixel(ctx, 35, 10, '#00ff00', { message: 'within the half' });
+  await expectPixel(ctx, 45, 10, '#ffffff', { message: 'past the half' });
+  // the box is at the right of its flow, from 40 to 80 across
+  await waitForPixel(ctx, 50, 55, '#00ff00', { message: 'in the region' });
+  await expectPixel(ctx, 42, 55, '#ffffff', { message: 'left of it' });
+  await expectPixel(ctx, 50, 45, '#ffffff', { message: 'over it' });
+});
+
+test('an element whose opacity an animation holds is a backdrop root at an opacity of 1', async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // Web Animations 1, 5.6, and WPT's
+  // backdrop-filter-backdrop-root-animation-in-effect
+  const result = await drawn(
+    '<style>body { margin: 0 } #g { background: #00ffff }' +
+      '@keyframes f { from { opacity: 1 } to { opacity: 1 } }' +
+      '#r { animation: f 1ms forwards } #b, #c { width: 20px; height: 20px;' +
+      ' backdrop-filter: invert(1) }</style>' +
+      '<div id="g"><div id="r"><div id="b"></div></div><div id="c"></div></div>',
+  );
+  const ctx = result.ctx;
+  await waitForPixel(ctx, 10, 30, '#ff0000', { message: 'of the document' });
+  await waitForPixel(ctx, 10, 10, '#00ffff', { message: 'of its root' });
 });
