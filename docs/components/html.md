@@ -14894,6 +14894,8 @@ Its button is the page's own `<button>`, where its first child is one, which
 the UA sheet makes `display: contents` and a press on which is a press on
 the select, a `<selectedcontent>` in it showing a copy of the selected
 option; or else the selected option's label.
+In a select that takes many a `<selectedcontent>` holds a copy of every
+option, and shows those selected.
 A press opens its picker as the button goes down, and so do an arrow key,
 Enter and Space while it has the focus: a box in the top layer anchored to it, below it and as wide
 at least by `position-area` and its fallbacks, framed, holding its options

@@ -825,7 +825,13 @@ export function installDom(
   /** The ops that may change what a select has selected, and so copy the
    *  option into its `<selectedcontent>`: the custom elements copied and
    *  let go are told as each returns, as after an op of `MUTATES`. */
-  const SELECTS = new Set(['optionSelect', 'selectIndex', 'setValue', 'reset']);
+  const SELECTS = new Set([
+    'optionSelect',
+    'selectIndex',
+    'setValue',
+    'reset',
+    'selectedPerform',
+  ]);
   /** The ids of a list answer, whose nodes the host numbered for the first
    *  time come with what each is (`_handOut`): their wrappers are made from
    *  that, with no `info` asked. */
@@ -20636,7 +20642,7 @@ export function installDom(
     // its selectedness, which its `selected` attribute is only the default
     // of once anything else has set it (HTML 4.10.10): the host's
     get selected(): boolean {
-      const select = this.closest('select');
+      const select = listAround(this);
       return select
         ? chosenOptions(select).includes(this)
         : call('selectedness', this._id) === true;
@@ -20645,7 +20651,7 @@ export function installDom(
       call('optionSelect', this._id, !!v, true);
     }
     get index(): number {
-      const select = this.closest('select');
+      const select = listAround(this);
       return select ? Array.from(select.options).indexOf(this) : 0;
     }
     get form(): Any {
@@ -20659,7 +20665,14 @@ export function installDom(
         if (name === 'select' && at instanceof HTMLSelectElement) {
           return at.form ?? null;
         }
-        if (name === 'hr' || name === 'datalist' || name === 'option') break;
+        if (
+          name === 'hr' ||
+          name === 'datalist' ||
+          name === 'option' ||
+          name === 'selectedcontent'
+        ) {
+          break;
+        }
         if (name === 'optgroup') {
           if (grouped) break;
           grouped = true;
@@ -20693,7 +20706,18 @@ export function installDom(
   /** What a `<select>`'s list of options (HTML 4.10.7) does not go on into:
    *  it holds its options however deep, in a `<div>` as much as in an
    *  `<optgroup>`, so an option moved into a wrapper stays one of them. */
-  const OPTIONS_NOT_IN = new Set(['select', 'hr', 'datalist']);
+  /** The select an option is in, none for a copy a selectedcontent holds of
+   *  one, which is no option of its select (HTML 4.10.10). */
+  const listAround = (option: Any): Any => {
+    const around = option.closest('select, selectedcontent');
+    return around?.localName === 'select' ? around : null;
+  };
+  const OPTIONS_NOT_IN = new Set([
+    'select',
+    'hr',
+    'datalist',
+    'selectedcontent',
+  ]);
   /** The options chosen: those `selected`, as `<Html>` keeps them, and in a
    *  list of one the last of those, or else the first that can be (HTML
    *  4.10.7, "selectedness setting algorithm"). */
@@ -80439,6 +80463,24 @@ export function installDom(
       default:
         return true;
     }
+  });
+
+  // the host copied a node, whose registries the copy keeps
+  entry('__pinCopies', () => {
+    const [from, to, deep] = input();
+    const node = wrap(Number(from));
+    pinCopies(node, wrap(Number(to)), deep === true, null, node.ownerDocument);
+    return true;
+  });
+
+  // an update of a select's selectedcontent elements is due once the
+  // script that changed it is done (HTML 4.10.7)
+  entry('__selectedQueue', () => {
+    const [id] = input();
+    queueMicrotask(() => {
+      call('selectedPerform', id);
+    });
+    return true;
   });
 
   // the reader's selection moved: reading it tells it to anything listening
