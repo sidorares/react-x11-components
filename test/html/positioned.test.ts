@@ -1466,8 +1466,8 @@ metric('a clip path on the root element cuts the canvas with it', async () => {
   const places = [
     [10, 10],
     [40, 40],
-    [95, 95],
-    [150, 20],
+    [95, 40],
+    [150, 30],
   ] as const;
   const red = [255, 0, 0];
   assert.deepStrictEqual(await coloursAt(source('none'), places), [
