@@ -10160,6 +10160,8 @@ function paintGapRules(
   const s = box.style;
   const pieces = gapSegments(box, frame, part);
   if (!pieces) return;
+  // a grid's rule goes on to a break through the gap it cuts
+  const onward = s.grid && !s.gridLanes;
   const draw = (
     rule: GapRule,
     other: GapRule,
@@ -10216,12 +10218,12 @@ function paintGapRules(
           low < within[0] - 0.01 ||
           (above.size > 0 && low - above.size < within[0] + 0.01)
         ) {
-          if (s.grid || low < within[0]) low = within[0];
+          if (onward || low < within[0]) low = within[0];
           if (seg.flipped) last = CAP;
           else first = CAP;
         }
         if (high + below.size > within[2] + 0.01) {
-          if (s.grid || high > within[2] + 0.01) high = within[1];
+          if (onward || high > within[2] + 0.01) high = within[1];
           if (seg.flipped) first = CAP;
           else last = CAP;
         }
@@ -10361,8 +10363,14 @@ function pieceRules(
   // grid lanes down the page are broken each on its own, so their rules are
   // worked out in each piece from where its items are; those across it break
   // between their rows, as a grid's do
-  if (s.gridLanes && !lanesAreRows(s)) {
-    return { x: 0, y: 0, part: (k) => lanePart(box, pieces, k) };
+  if (s.gridLanes) {
+    return lanesAreRows(s)
+      ? {
+          x: box.contentX - box.borderLeft - box.padLeft,
+          y: box.contentY - box.borderTop - box.padTop,
+          part: () => laneRow(box, pieces),
+        }
+      : { x: 0, y: 0, part: (k) => lanePart(box, pieces, k) };
   }
   const inset = (p: ColumnPiece) => [
     p.x + box.borderLeft + box.padLeft,
@@ -10421,6 +10429,31 @@ function pieceRules(
   };
 }
 
+/** How a broken grid lanes container's lanes across the page are as a whole,
+ *  whose own rect takes in every column (`LanePart`). */
+function laneRow(box: Box, pieces: readonly ColumnPiece[]): LanePart {
+  const before = box.borderLeft + box.padLeft;
+  const after = box.borderRight + box.padRight;
+  return {
+    start: box.contentX,
+    y: box.contentY,
+    height: Math.max(0, pieces[0].width - before - after),
+    place: (item) => {
+      const at = COLUMN_PIECES.get(item)?.[0] ?? item;
+      const piece =
+        pieces.find(
+          (p) =>
+            at.x + 0.5 >= p.x &&
+            at.x < p.x + p.width &&
+            at.y + 0.5 >= p.y &&
+            at.y < p.y + p.height,
+        ) ?? pieces[0];
+      const left = at.x - item.marginLeft - piece.x - before;
+      return [left, left + at.width, true];
+    },
+  };
+}
+
 /** What a piece of a grid lanes container holds of it (`LanePart`). */
 function lanePart(
   box: Box,
@@ -10434,7 +10467,7 @@ function lanePart(
     piece.height -
     (k < pieces.length - 1 ? 0 : box.borderBottom + box.padBottom);
   return {
-    x: piece.x + box.borderLeft + box.padLeft,
+    start: piece.x + box.borderLeft + box.padLeft,
     y,
     height: Math.max(0, foot - y),
     place: (item) => {
@@ -10690,7 +10723,7 @@ function pieceGapRules(
   foot = pieces[k].y + pieces[k].height,
 ): void {
   const piece = pieces[k];
-  if (rules.part) {
+  if (rules.part && !lanesAreRows(box.style)) {
     paintGapRules(ctx, box, options, undefined, undefined, rules.part(k));
     return;
   }
@@ -10715,6 +10748,7 @@ function pieceGapRules(
       next ? Math.min(foot - dy, next.y - upOf(next)) : foot - dy,
     ],
     rules.frame,
+    rules.part?.(k),
   );
 }
 

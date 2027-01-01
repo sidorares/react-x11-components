@@ -3,7 +3,13 @@
 // another gap, or the container's edge — and which gap it is, which a list
 // of rules gives a value by. Drawing them is `paint.ts`'s.
 import type { GapRule } from './css/style.js';
-import { Box, COLUMN_BOXES, FLEX_LINES, GRID_TRACKS } from './layout/boxes.js';
+import {
+  Box,
+  COLUMN_BOXES,
+  COLUMN_PIECES,
+  FLEX_LINES,
+  GRID_TRACKS,
+} from './layout/boxes.js';
 import type { ColumnRow } from './layout/boxes.js';
 import { ROWS_MIRRORED } from './layout/writing.js';
 import { lanesAreRows } from './layout/css-grid.js';
@@ -309,7 +315,7 @@ function laneSegments(
   const style = box.style;
   const rows = lanesAreRows(style);
   const lanes = rows ? grid.lanes.rows : grid.lanes.cols;
-  const laneOrigin = rows ? box.contentY : (part?.x ?? box.contentX);
+  const laneOrigin = rows ? box.contentY : (part?.start ?? box.contentX);
   const stackOrigin = rows ? box.contentX : (part?.y ?? box.contentY);
   const stack = grid.lanes.stack;
   const d = stack?.gap ?? 0;
@@ -345,13 +351,15 @@ function laneSegments(
   const items = grid.lanes.items.map((item, i) => {
     const [c, cs, r, rs] = grid.lanes.areas[i];
     const lead = rows
-      ? item.x - item.marginLeft - box.contentX
+      ? (part?.place(item)?.[0] ?? item.x - item.marginLeft - box.contentX)
       : item.y - item.marginTop - box.contentY;
     const extent = rows
-      ? item.width + item.marginLeft + item.marginRight
+      ? (COLUMN_PIECES.get(item)?.[0].width ?? item.width) +
+        item.marginLeft +
+        item.marginRight
       : item.height + item.marginTop + item.marginBottom;
     const area = stack?.areas[i] ?? [lead, lead + extent];
-    if (part) {
+    if (part && !rows) {
       // where the column the piece is in has it: none of it, or a part that
       // may have started in a column before
       const at = part.place(item);
@@ -413,7 +421,7 @@ function laneSegments(
         // one a break falls in is dropped there: an item has one in a column
         // it starts in, after another in a lane of its (CSS Gap Decorations
         // 1, 3.6)
-        .filter(({ it }) => it.starts && (!part || after(it))),
+        .filter(({ it }) => it.starts && (!part || rows || after(it))),
     );
   }
 
@@ -558,6 +566,7 @@ function laneSegments(
         end: run.end,
         gap: laneIndex(g),
         of: gaps,
+        span: [laneOrigin + lanes[g][1], laneOrigin + lanes[g + 1][0]],
       });
     }
   }
@@ -785,12 +794,15 @@ export interface FlexFrame {
   place: (item: Box) => [number, number, number, number];
 }
 
-/** A piece of a grid lanes container columns broke, whose items stand in
- *  the column each lane's own breaks put them in: where its content starts
- *  in the piece and how far down it goes, and where an item's part in it is
- *  from there, if any is, and whether the item starts in it. */
+/** A piece of a grid lanes container columns broke. Of lanes down the page,
+ *  whose items stand in the column each lane's own breaks put them in: where
+ *  its content starts in the piece and how far down it goes, and where an
+ *  item's part in it is from there, if any is, and whether the item starts
+ *  in it. Of lanes across it, whose rules are the whole box's: how wide its
+ *  content is, and where an item is across, from where its own piece
+ *  starts. */
 export interface LanePart {
-  x: number;
+  start: number;
   y: number;
   height: number;
   place: (item: Box) => [top: number, foot: number, starts: boolean] | null;
