@@ -8950,6 +8950,10 @@ closes a way out a DOM binding opens by accident:
   gradient with a `colorInterpolationMethod` is mixed on the host
   (`gradientMix`) by what mixes the document's gradients (`mixedIn`), and a
   conic one's table is as fine as `conicTable`'s, so the two draw alike.
+  **A filter that is one `drop-shadow()` of no blur is drawn as the context's
+  own shadow** (`_shadowFilter`), with nothing sent to the host, where that is
+  the same picture: over what is there, under no clip and no shadow of the
+  context's. A blurred one is the filter's, which rounds apart from a shadow.
 - **A canvas draws an SVG `<img>` from a raster made before its `load`**
   (`_svgRasterFor`): a canvas reads an `<img>`'s pixels at once
   (`imagePixels`), and a drawing has none until it is drawn on a surface

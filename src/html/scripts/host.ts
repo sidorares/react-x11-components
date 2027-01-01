@@ -1713,12 +1713,13 @@ export interface HandleInternals {
   imagePixels?(
     element: Element,
     wide?: boolean,
-    unstyled?: boolean,
+    unstyled?: boolean | 'stored',
   ): {
     width: number;
     height: number;
     data: Uint8Array | Uint8ClampedArray;
     space?: 'display-p3';
+    turned?: boolean;
   } | null;
   /** The drawing an image element shows, drawn at a size and read back, or
    *  null where it shows none (`HtmlViewNode.imagePixelsAt`). */
@@ -15528,6 +15529,20 @@ export class DomHost {
         );
       },
     ],
+    // the shadow a filter that is one `drop-shadow()` casts, as its offsets,
+    // its deviation and its colour, or '' for any other filter
+    [
+      'canvasFilterShadow',
+      function (op, a, b, c, d) {
+        const list = parseFilter(
+          canvasColorValue(text(a), this._seams.handle),
+          { em: Number(b) || 10, rem: 16, vw: 0, vh: 0, scale: 1 },
+        );
+        const f = list?.length === 1 ? list[0] : null;
+        if (f?.fn !== 'drop-shadow') return '';
+        return [f.x, f.y, f.blur, f.color].join(' ');
+      },
+    ],
     // a context's filter run over the pixels a draw was painted on, in a
     // layer of their own (HTML 4.12.5.1.21): `c` is the layer's width,
     // its height and the context's font size, which an em is of, and `d`
@@ -19771,10 +19786,10 @@ export class DomHost {
           const px = this._imageDrawn(el)?.imagePixels?.(
             el,
             c === 'wide',
-            d === true,
+            d === 'stored' ? 'stored' : d === true,
           );
           if (!px) return '';
-          const space = px.space ? `,${px.space}` : '';
+          const space = `,${px.space ?? ''}${px.turned ? ',turned' : ''}`;
           const { buffer, byteOffset, length } = px.data;
           const bytes = new Uint8Array(buffer, byteOffset, length);
           return `${px.width},${px.height}${space}|${base64Of(bytes)}`;

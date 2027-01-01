@@ -13339,6 +13339,9 @@ A `CanvasGradient` has `colorInterpolationMethod` and `hueInterpolationMethod`,
 as Chrome's has, and mixes as a CSS gradient `in` that space does.
 Until a page sets one, legacy colours mix in sRGB and any others in Oklab.
 A `light-dark()` is picked by the canvas's own `color-scheme` as it is set.
+A canvas's own `image-orientation: none` has an image drawn on it as its file
+stores it, with no turn for its EXIF orientation, as in Chrome, and so has
+`createImageBitmap`'s `imageOrientation: 'none'`.
 A colour inside another, a `color-mix()`'s or a relative colour's origin, is
 computed from as it was given, and `el.style` reads a legacy one there as an
 `rgb()` of whole bytes: `hsl(180 0% 50%)` in one reads `rgb(128, 128, 128)`
