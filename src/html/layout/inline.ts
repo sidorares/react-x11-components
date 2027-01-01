@@ -1854,10 +1854,18 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
   }
   // `text-fit`: each line's text scaled to fill it, the lines made again
   // at the breaks they had — and kept where the engine broke at each
-  const fit = options.fit
-    ? null
-    : fitLines(block, options, items, result.lines, floatCount);
-  if (fit) {
+  // A line made of several pieces rounds each up, and comes to more than its
+  // room by the sum: a quarter of a pixel short, it holds them
+  for (const short of options.fit ? [] : [0, 0.25]) {
+    const fit = fitLines(
+      block,
+      options,
+      items,
+      result.lines,
+      floatCount,
+      short,
+    );
+    if (!fit) break;
     const fitted = fittedLayout(block, { ...options, ...fit });
     if (sameStarts(fitted.lines, result.lines)) {
       fittedFaces(block, items, fit.fit!, fitted.lines);
@@ -1896,6 +1904,8 @@ function fitLines(
   items: Item[],
   lines: LineBox[],
   floatCount: number,
+  /** How far short of its room a line is scaled to. */
+  short: number,
 ): Pick<InlineOptions, 'fit' | 'prettyAt'> | null {
   const setting = block.style.passiveInherited['text-fit'];
   if (!setting || setting.startsWith('none') || !lines.length) return null;
@@ -1945,7 +1955,7 @@ function fitLines(
     // one with no text to scale has no say in how far the others are
     if (!(scalable > 0)) return Infinity;
     if (Math.abs(room) < 0.01) return 1;
-    return (scalable + room) / scalable;
+    return (scalable + room - short) / scalable;
   });
   const clamp = (f: number): number => {
     let out = grow ? Math.max(1, f) : Math.min(1, f);
@@ -2102,17 +2112,34 @@ function fitRules(
 ): void {
   if (!run.underline && !run.strike && !run.overline) return;
   const { style } = text;
+  const boxes = decoratingBoxes(text).reverse();
+  const setter = (line: string): Box | undefined =>
+    boxes.find((at) => at.style.textDecorationLine.includes(line));
   if (
     style.writingMode === 'horizontal-tb' &&
     passiveValue(style.passiveInherited, 'text-underline-position') === 'auto'
   ) {
-    ruleRun(run, fittedStyle(style, f));
+    // a thickness that came down to the text as a length, `auto` or a
+    // percentage where it was set, is of the scaled size as well
+    const thick = (line: string, own: number | null): number | null => {
+      const set = setter(line)?.style;
+      if (own === null || !set) return own;
+      if (set.textDecorationThickness === null) return own * f;
+      const pct = set.textDecorationThicknessPct / 100;
+      // the block's own font size is the scaled one already
+      const size = set === scaled?.style ? set.fontSize / f : set.fontSize;
+      return own + pct * size * (f - 1);
+    };
+    ruleRun(run, {
+      ...fittedStyle(style, f),
+      underlineThickness: thick('underline', style.underlineThickness),
+      lineThroughThickness: thick('line-through', style.lineThroughThickness),
+      overlineThickness: thick('overline', style.overlineThickness),
+    });
   }
-  if (run.overlineAscent === undefined) return;
-  const setter = decoratingBoxes(text)
-    .reverse()
-    .find((at) => at.style.textDecorationLine.includes('overline'));
-  if (setter !== scaled) run.overlineAscent *= f;
+  if (run.overlineAscent !== undefined && setter('overline') !== scaled) {
+    run.overlineAscent *= f;
+  }
 }
 
 /**
