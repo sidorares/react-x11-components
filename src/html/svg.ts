@@ -24,7 +24,7 @@ import {
 } from './scripts/svg-geometry.js';
 import type { PlacedChar } from './scripts/svg-geometry.js';
 import { SmilImage, holdsAnimations } from './svg-smil.js';
-import { resolveUrl } from './url.js';
+import { corsKeyed, resolveUrl } from './url.js';
 import type { AnyNode, ChildNode, ParentNode } from 'domhandler';
 import * as ntk from 'react-x11/ntk';
 import {
@@ -6255,7 +6255,9 @@ function copyTree(
           named(
             /^data:/i.test(url)
               ? null
-              : readableDocument(root, url)?.ids().get(decodedId(id)),
+              : readableDocument(root, corsKeyed(url, 'anonymous'))
+                  ?.ids()
+                  .get(decodedId(id)),
             whole,
           ),
       );
