@@ -16,7 +16,6 @@
 export interface TextSpec {
   chars: string;
   align: string;
-  baseline: string;
   direction: string;
 }
 
@@ -33,8 +32,6 @@ export interface ShapedTextDeps {
   } | null;
   /** How far left of its anchor a string of a width starts. */
   offset(width: number, align: string, direction: string): number;
-  /** How far down from its baseline a string's anchor is. */
-  down(spec: TextSpec): number;
   /** The `TextMetrics` of the ranges of a string, `across` how far right of
    *  the string's start they are measured from. */
   metrics(spec: TextSpec, only: string, width: number, across: number): unknown;
@@ -46,16 +43,6 @@ export interface ShapedTextInternals {
   shaped(spec: TextSpec): unknown;
   /** What a run draws, or null for what is no `GlyphRun`. */
   runOf(value: unknown): { spec: TextSpec; range: string } | null;
-  /** `TextMetrics.getTextClusters()`, the name `glyphClusters()` had while
-   *  the proposal was `TextMetrics`' (Chromium's flag before `shapeText()`),
-   *  each cluster with an anchor of its own. */
-  clustersOf(spec: TextSpec, given: ArrayLike<unknown>): unknown[];
-  /** What `fillTextCluster()` draws and from where, or null for what is no
-   *  `TextCluster`. */
-  clusterOf(
-    value: unknown,
-    options: unknown,
-  ): { spec: TextSpec; range: string; x: number; y: number } | null;
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -287,49 +274,6 @@ export function installShapedText(deps: ShapedTextDeps): ShapedTextInternals {
       return edgeAt(t, n) - t.offset;
     }
   }
-  const CLUSTERS = new WeakMap<object, Any>();
-  class TextCluster {
-    constructor(key?: Any) {
-      if (key !== KEY) throw new TypeError('Illegal constructor');
-    }
-    get x(): number {
-      return CLUSTERS.get(this).x;
-    }
-    get y(): number {
-      return CLUSTERS.get(this).y;
-    }
-    get start(): number {
-      return CLUSTERS.get(this).start;
-    }
-    get end(): number {
-      return CLUSTERS.get(this).end;
-    }
-    get align(): string {
-      return CLUSTERS.get(this).align;
-    }
-    get baseline(): string {
-      return CLUSTERS.get(this).baseline;
-    }
-  }
-  /** A member of `TextClusterOptions`, one of an enum's, or what stands. */
-  const chosen = (v: Any, among: string[], or: string): string => {
-    if (v === undefined) return or;
-    const word = `${v}`;
-    if (among.includes(word)) return word;
-    throw new TypeError(
-      `The provided value '${word}' is not a valid enum value.`,
-    );
-  };
-  const ALIGNS = ['start', 'end', 'left', 'right', 'center'];
-  const BASELINES = [
-    'top',
-    'hanging',
-    'middle',
-    'alphabetic',
-    'ideographic',
-    'bottom',
-  ];
-  idlAttributes(TextCluster);
   idlAttributes(GlyphRun);
   idlOperations(GlyphRun);
   idlAttributes(ShapedText);
@@ -341,7 +285,7 @@ export function installShapedText(deps: ShapedTextDeps): ShapedTextInternals {
   });
 
   return {
-    classes: { GlyphRun, ShapedText, TextCluster },
+    classes: { GlyphRun, ShapedText },
     shaped(spec) {
       const made = new ShapedText(KEY);
       const { width, clusters } = deps.shape(spec) ?? {
@@ -356,45 +300,6 @@ export function installShapedText(deps: ShapedTextDeps): ShapedTextInternals {
         offset: deps.offset(width, spec.align, spec.direction),
       });
       return made;
-    },
-    clustersOf(spec, given) {
-      const ranged = given.length > 1 || typeof given[0] === 'number';
-      const options = (ranged ? given[2] : given[0]) as Any;
-      const text = this.shaped(spec) as ShapedText;
-      const runs = ranged
-        ? text.glyphClusters(given[0], given[1])
-        : text.glyphClusters();
-      const align = chosen(options?.align, ALIGNS, spec.align);
-      const baseline = chosen(options?.baseline, BASELINES, spec.baseline);
-      const y = deps.down(spec) - deps.down({ ...spec, baseline });
-      return runs.map((run) => {
-        const r = RUNS.get(run);
-        const cluster = new TextCluster(KEY);
-        CLUSTERS.set(cluster, {
-          ...r,
-          align,
-          baseline,
-          x: r.x + deps.offset(r.width, align, spec.direction),
-          y,
-        });
-        return cluster;
-      });
-    },
-    clusterOf(value, options: Any) {
-      const c = CLUSTERS.get(value as object);
-      if (!c) return null;
-      const align = chosen(options?.align, ALIGNS, c.align);
-      const baseline = chosen(options?.baseline, BASELINES, c.baseline);
-      const x = options?.x === undefined ? c.x : Number(options.x);
-      const y = options?.y === undefined ? c.y : Number(options.y);
-      // the string is anchored by its left edge, which is where the cluster
-      // is less how far along the string it is
-      return {
-        spec: { ...c.spec, align: 'left', baseline },
-        range: c.range,
-        x: x - deps.offset(c.width, align, c.spec.direction) - c.left,
-        y,
-      };
     },
     runOf(value) {
       return RUNS.get(value as object) ?? null;

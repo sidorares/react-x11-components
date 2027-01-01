@@ -2289,8 +2289,8 @@ them, and to another peer the host can reach.
   where the whole string has it, in the font and direction it was shaped in.
   It says which letter a point is nearest (`advanceToPosition()`), and what a
   selection of a range covers (`selectionRects()`).
-  `TextMetrics`' `getTextClusters()` and its kin, with `fillTextCluster()`,
-  the names these had first, answer the same.
+  The names these had first, `TextMetrics`' `getTextClusters()` and its kin
+  with `fillTextCluster()`, are not there: Chromium has dropped them.
   Two letters that share a pixel, drawn apart, cover it a little less than
   drawn together. An engine that hands over no glyphs, CoreText's among them,
   draws a letter cut at its own edges, without what leans past them.

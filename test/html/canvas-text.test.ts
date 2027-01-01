@@ -232,7 +232,7 @@ test('measureText reads the font, and a span in it agrees', async () => {
   // each attribute is enumerable, as Web IDL has it
   assert.strictEqual(
     await p.until('class|'),
-    'true|[object TextMetrics]|16|TypeError',
+    'true|[object TextMetrics]|12|TypeError',
   );
   const [one, two] = (await p.until('doubles|')).split('|').map(Number);
   near(two, one * 2, 0.5, 'twice the size is twice as wide');
@@ -987,30 +987,6 @@ test('a run of a shaped string is drawn alone, whole where it leans over the let
     await said(p, 'throws'),
     'TypeError|IndexSizeError|IndexSizeError|IndexSizeError|TypeError|TypeError',
   );
-});
-
-test("getTextClusters and its kin are shapeText's answers, each cluster with an anchor of its own", async () => {
-  // WPT's 2d.text.measure.text-clusters-position and fillTextCluster-options
-  const p = await scriptedPage(
-    '<script>' +
-      SHAPED +
-      'var out = []; ["left", "center", "right"].forEach(function (align) { ["top", "middle", "alphabetic", "bottom"].forEach(function (base) {' +
-      '  x.textAlign = align; x.textBaseline = base; wipe(); x.fillText("Test World", 150, 100); var want = all(); wipe();' +
-      '  var m = x.measureText("Test World");' +
-      '  [undefined, { align: "center", baseline: "bottom" }].forEach(function (o) { wipe();' +
-      '    m.getTextClusters(o).forEach(function (c) { x.fillTextCluster(c, 150, 100); }); out.push(same(want, all())); });' +
-      '}); }); log("drawn", out.join());' +
-      'x.textAlign = "left"; x.textBaseline = "top"; var m = x.measureText("AB"), s = x.shapeText("AB");' +
-      'var a = m.getTextClusters(1, 2, { align: "right" })[0]; log("at", a.start, a.align, Math.abs(a.x - s.width) < 0.01, a.y);' +
-      'log("kin", m.getIndexFromOffset(s.width), m.getSelectionRects(0, 2)[0].width === s.width, m.getActualBoundingBox().width === s.actualBoundingBox(0, 2).width);' +
-      '</script>',
-  );
-  assert.deepEqual(
-    (await said(p, 'drawn')).split(',').map(Number),
-    new Array(24).fill(0),
-  );
-  assert.equal(await said(p, 'at'), '1|right|true|0');
-  assert.equal(await said(p, 'kin'), '2|true|true');
 });
 
 test('a pen covers all its width along a straight edge, a space an override ends on is measured, and a font brings its width', async () => {
