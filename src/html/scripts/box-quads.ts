@@ -89,7 +89,7 @@ export function installBoxQuads(deps: BoxQuadsDeps): BoxQuads {
     throw new TypeError(`${name} is not of type 'GeometryNode'.`);
   };
   const documentOf = (node: Any): Any =>
-    node.nodeType === 9 ? node : node.ownerDocument;
+    node.nodeType === 9 ? node : (node.ownerDocument ?? node._documentOf());
 
   /** The map from a document's viewport to each around it, its own first. */
   const around = (doc: Any): { doc: Any; map: SpaceMap }[] => {
@@ -184,6 +184,9 @@ export function installBoxQuads(deps: BoxQuadsDeps): BoxQuads {
       const a = D.space(from);
       const b = D.space(to);
       if (!a || !b) {
+        // a pseudo-element need not be generated, and is an object all the
+        // same
+        if ((!a && from._documentOf) || (!b && to._documentOf)) return null;
         throw D.error('The node has no box to convert with.', 'NotFoundError');
       }
       let map = between(from, a, to, b);
@@ -192,7 +195,12 @@ export function installBoxQuads(deps: BoxQuadsDeps): BoxQuads {
         const [tx, ty] = b.boxes[toBox];
         map = times(times(moved(-tx, -ty), map), moved(fx, fy));
       }
-      if (kind === 'Point') return point(map, given.x, given.y);
+      if (kind === 'Point') {
+        const out = point(map, given.x, given.y);
+        out.z = given.z;
+        out.w = given.w;
+        return out;
+      }
       return quadOf(
         map,
         kind === 'Quad'

@@ -3991,9 +3991,8 @@ never run a script.
 The `Unsafe` forms are Trusted Types sinks, sanitize only where one is named,
 and run what they put in where `runScripts` is true.
 A stream's parser is the host's (`streamingFragment`), and each chunk puts in
-what it settled: every top-level node but the last, which may still be open
-or a text still growing, so the last comes in with the next one or at
-`close()`.
+what it settled: every top-level node but a last one still open, or a text still
+growing, which comes in once it is closed, with the next node or at `close()`.
 That is coarser than a browser, which puts nodes in as they are parsed.
 A stream before a child errors with `HierarchyRequestError` once that child
 has moved, and `streamHTML` empties its node as it is called.
@@ -4232,8 +4231,11 @@ pseudo-elements are there.
   containment.
   Its tree is over it as the top layer is over a document: neither the
   element's scroll moves it nor its `overflow` cuts it.
-  An element that clips holds the groups of what is in it, cut as it cuts
-  them, unless a rule gives it a `view-transition-group`, as in Chromium.
+  The element holds the groups of what is in it while it has a transition
+  (`view-transition-group: contain`), unless a rule gives it a
+  `view-transition-group`, as in Chromium.
+  They are cut on each axis it cuts what it holds on, by its `overflow` or
+  paint containment, before the update or after it.
   A transition started inside another's element is drawn in the pictures of
   the outer one.
   An element another transition is drawing is not captured a second time:
@@ -5081,18 +5083,21 @@ It names:
 - `::before`, `::after`, `::marker`, `::backdrop`, `::scroll-marker` and `::scroll-marker-group`.
 - `::scroll-button()` with one direction, logical or physical, its `type` `::scroll-button` and its `selectorText` the direction as written, in lower case.
 - On a `::before` or an `::after`, its `::marker`, whose `parent` is that pseudo-element.
+- The parts of a view transition's tree, `::view-transition-new(name)` among them, from the element or from the part each is in, whose `parent` is that part.
 
 Anything else, `::scroll-button(*)` and a name with no `::` among it, is null, as in Chrome.
 `type`, `element`, `parent` and `selectorText` are read as WPT has them, and the constructor throws.
-`getBoxQuads({ box })` is the box `box` names, `border` where it says none, `margin`, `padding` or `content` otherwise, as one `DOMQuad` in the viewport's coordinates; none where the pseudo-element has no box.
+`getBoxQuads({ box })` is the box `box` names, `border` where it says none, `margin`, `padding` or `content` otherwise, as one `DOMQuad` in the viewport's coordinates, or `relativeTo`'s; none where the pseudo-element has no box.
+`convertPointFromNode()`, `convertRectFromNode()` and `convertQuadFromNode()` are an element's, to and from a pseudo-element too, and null where one has no box.
+A pseudo-element's own transform is its bounds here.
 A physical scroll button is the logical one it comes to in its scroller's writing mode and direction as the quads are asked for: `left` is `inline-end` from right to left, and `block-end` in `vertical-rl`.
-A list marker on its item's line holds no box of its own here, and has no quad.
 
-A user's press, release, click, double click and context menu on a `::before`, an `::after`, a `::scroll-marker` or a `::scroll-button()` carry it as their `pseudoTarget`, with the element it is of as their target.
+A user's press, release, click, double click and context menu on a `::before`, an `::after`, a `::marker`, a `::backdrop`, a `::scroll-marker`, a `::scroll-button()` or a part of a view transition carry it as their `pseudoTarget`, with the element it is of as their target.
+It is null outside the shadow tree the element is in, where the target is the host, and once the event has been dispatched.
 A click carries it where the press and the release were on the same one.
 A boundary event, `mouseover` and its kin, and a wheel carry null, and so does any event a script makes.
 An `AnimationEvent`'s and a `TransitionEvent`'s `pseudoTarget` is its target's pseudo-element its `pseudoElement` names.
-A focus on a `::scroll-marker` carries none yet, and a click on a list marker none either.
+A focus on a `::scroll-marker` carries none yet.
 
 ### Windows
 
@@ -6785,8 +6790,9 @@ clicked with no document around it, which is how a page saves what it has
 built. Another origin's `download` says nothing, as in a browser: the link is
 followed, and it is the response that decides.
 
-`HtmlDownloadRequest` is the `url`, the `filename` the attribute said, and for
-a `blob:` the `bytes` and `type`, which no network could reach.
+`HtmlDownloadRequest` is the `url`, the `filename` the attribute said, the
+`referrer` and `referrerPolicy` its `Referer` is worked out from, and for a
+`blob:` the `bytes` and `type`, which no network could reach.
 `HtmlNetwork.download(request, signal, from)` answers with what to write:
 `filename`, `type`, `size` where the server said, and `body`, which arrives a
 chunk at a time and has none of a document's limit on it.
@@ -11617,6 +11623,9 @@ shows the icon a sheet hides the others of with
 
 What a `<use>` draws is a copy in a tree of its own, as SVG 2 has it and
 Chrome draws it.
+A pointer over the copy is over the `<use>`, and the element the `<use>` names hears
+nothing of it, as Firefox proposes (svgwg#1211) and Chrome does not.
+Where that element is a link, a click follows it.
 A rule is matched against the element the `<use>` names with nothing above
 that element and nothing beside it, so for an icon from a sprite
 `symbol .line` and `#icon .line` reach its line, and `.sprite .line`,
@@ -11750,6 +11759,8 @@ that view's `viewBox`, `preserveAspectRatio` and `transform()` in place of the
 root's, and the image's natural ratio is the view's (SVG 2, 16.1.3); a
 `viewBox` that is no view keeps the root's, and one of no width or height
 draws nothing.
+A time in its fragment, `#t=3` or `#t=npt:3,5`, starts its animations there and holds
+them at the second of the two.
 A spatial media fragment, `#xywh=x,y,w,h` in whole pixels or
 `#xywh=percent:…`, shows that region of its natural size, or of its `viewBox`
 or 300 by 150 where it has none, in place of its `viewBox`, the image as large
@@ -12358,6 +12369,7 @@ has its header row at the left with the rows under it.
   the box's end — or a float's, beside it — cut there, inside a word if need
   be but never inside a grapheme cluster, with an ellipsis, as a browser cuts
   it, the ellipsis in the block's font and colour whatever text it ends, and
+  in the `::first-line`'s colour and the block's font on a first line it styles, and
   drawn on every line it ends; a word too long for a line that wraps is cut
   the same way, and so are the lines a clamp leaves.
   Under `text-align: justify` a clamp's last line fills its box with its
@@ -13079,6 +13091,7 @@ it moves — a frame's script zooming the `<iframe>` it holds.
 Its window's `innerWidth`, its root's `clientWidth` and its media queries
 answer that CSS size too, the frame's content box as layout used it, whatever
 a zoom or a transform draws the frame at.
+Its `IntersectionObserver`s measure in those pixels as well.
 `getComputedStyle` answers as an unzoomed element's, as Chrome does, while
 `getBoundingClientRect` answers what is drawn; and a container query reads its
 container in the container's CSS pixels.
@@ -13358,9 +13371,11 @@ that type by an animation and added as it, a list item by item
 A transition of one is not run yet.
 A page's `CSS.registerProperty` registers one as a rule does, ahead of any
 rule's, and at once: it throws a `SyntaxError` for a name that is no custom
-property's, a syntax that is none, or an initial value that is missing, not of
-the syntax, or not computationally independent (an `em`, a `cqw`, a `var()`),
-and an `InvalidModificationError` for a name it registered already.
+property's, a syntax that is none, or an initial value that is not of the
+syntax, or not computationally independent (an `em`, a `cqw`, a `var()`), and
+an `InvalidModificationError` for a name it registered already.
+One that does not say whether it `inherits` does, and one with no initial value
+has the guaranteed-invalid one, whatever its syntax.
 A viewport unit is computationally independent, being every element's alike,
 in `registerProperty` and `@property` both, and a `<number>` takes a math
 function of a length, `sign(100vh - 10px)`.
@@ -13729,6 +13744,9 @@ to read here, so their `transform` reads the list it computes to where Chrome
 reads a matrix.
 `transform-origin` and `perspective-origin` read nothing, and are left out of
 the frame `getKeyframes()` makes up.
+An effect a page takes from a CSS animation, for another animation or for none,
+has its rule's frames alone from then on, and so has one of an element that is
+not displayed.
 `commitStyles()` writes margins and padding as they compute, where Chrome
 writes what `getKeyframes()` reads.
 And a `::before`'s frame reads the style an animation has moved, so a length
@@ -14334,9 +14352,8 @@ rule in `cssRules`, `insertRule` refuses it, and `selectorText` keeps what it
 was where it is set to one.
 Its `style`, a `CSSPageDescriptors`, holds `size` and `page-orientation` by
 their own grammars, `size` written with its page size first and a `portrait`
-left out, and the properties of the page context — its margins, padding,
-border, background and outline, the colour and font it is drawn in — as any
-block holds them, a shorthand as its longhands.
+left out, and every property as any block holds it, a shorthand as its
+longhands, one that does not apply to a page among them.
 `page-orientation` is a descriptor and no property: an element's style and a
 style rule take no value of it but a keyword every property takes.
 A page-margin rule, `@top-left` and its kin, is a `CSSMarginRule` in its `@page`'s
@@ -14509,6 +14526,7 @@ has it there at once: `scrollX` reads 0 until then.
 the document out** (CSS Scroll Anchoring 1).
 The viewport and each scroll container scrolled away from its start choose an anchor node before the change is laid out, and are scrolled by as far as the layout moved it, so a page that grows content above what is read reads `scrollTop` moved by as much straight after its change.
 The anchor is the first box in tree order wholly in the scrollport less its `scroll-padding`, looked into where it is partly there: an element, an inline box, a line's text or an atomic inline, but never what `overflow-anchor: none` takes out, a fixed or sticky box, or an absolute box placed against something outside the scroller.
+Where an editable element has the focus, the anchor is the block its caret or its selection starts in, wherever that shows in the scrollport.
 A change to the position, offsets, margins, padding, size or transform of the anchor or of a box around it up to its scroller, or a box beside one going in or out of the flow, moves it on purpose, and the scroll stays.
 Only the block axis is anchored, and a scroller at its start is not.
 In a vertical writing mode the block axis runs across the page: a scroll container of one is anchored across, and the viewport by the principal writing mode's, each at the anchor's block-start edge, its right one where the blocks run from the right.

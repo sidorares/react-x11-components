@@ -4157,6 +4157,21 @@ test('a fixed popover in a vertical page in a scroll pane is seen, its anchor be
   assert.deepStrictEqual([...(await at(350))], [255, 0, 0, 255]);
 });
 
+test('a <body> taken out from before another gives the root the writing of the one that is first now', async () => {
+  // WPT's css-writing-modes/wm-propagation-body-inline-dynamic
+  const page = await scriptedPage(
+    '<script>onload = function () { var d = document, b = d.body,' +
+      ' h = d.createElement("body"); h.style.display = "none";' +
+      ' b.style.cssText = "display:inline;direction:rtl;margin:0";' +
+      ' b.textContent = "X"; var r = [], g = function () {' +
+      '  r.push(Math.abs(b.getBoundingClientRect().right -' +
+      '   d.documentElement.getBoundingClientRect().right) < 1) };' +
+      ' g(); b.before(h); g(); h.remove(); g();' +
+      ' console.log("is " + r) }</script>',
+  );
+  assert.equal(await page.until('is'), 'true,false,true');
+});
+
 test('text set upright runs left to right, whatever its direction, and so does a table in it', async () => {
   // CSS Writing Modes 4, 5.1, as Firefox has it (WPT's direction-upright-001
   // and -002, and table-progression-vrl-003)

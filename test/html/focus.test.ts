@@ -2452,6 +2452,21 @@ metric(
   },
 );
 
+test('an element of display: contents takes a script’s focus where what it is in is drawn', async () => {
+  // WPT's css-display/focus/display-contents-focus
+  const page = await scriptedPage(
+    '<style>.c{display:contents}</style><button id="a" class="c">x</button>' +
+      '<div class="c"><div id="b" class="c" tabindex="-1"></div></div>' +
+      '<div hidden><button id="d" class="c">x</button></div><script>' +
+      'var out=[a,b,d].map(function(e){document.activeElement.blur();' +
+      'e.focus();return document.activeElement===e});' +
+      'requestAnimationFrame(function(){requestAnimationFrame(function(){' +
+      'b.focus();setTimeout(function(){console.log("out "+out+","+' +
+      '(document.activeElement===b))},100)})})</script>',
+  );
+  assert.strictEqual(await page.until('out'), 'true,true,false,true');
+});
+
 test("an SVG document's root is focusable, and no svg in it or in HTML is", async () => {
   // SVG 2, 15.6, and WPT's embedded-document-root-focus
   const focusable = async (source: string, contentType: string) => {

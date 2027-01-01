@@ -171,6 +171,7 @@ import {
   editedLinkSheet,
   flatChildrenOf,
   flatParentOf,
+  instancedBy,
   HtmlSource,
   imageUrlOf,
   feImageUrlOf,
@@ -434,6 +435,7 @@ import {
   COLOR_SOURCE_FIELDS,
   CONTAIN_INLINE_SIZE,
   CONTAIN_LAYOUT,
+  CONTAIN_PAINT,
   CONTAIN_SIZE,
   NO_SNAP_ALIGN,
   SVG_INHERITED,
@@ -512,6 +514,7 @@ import {
   TEXT_SHIFTS,
   TRANSITION_IMAGES,
   SCOPE_TREES,
+  INSIDE_MARKERS,
   TRANSITION_KEYS,
   UNDRAWN_MARKERS,
   TRANSITION_STYLES,
@@ -10693,7 +10696,9 @@ export class HtmlViewNode extends Node {
     // anchored along the block axis alone, and not at the start of it
     if (!port || (across ? port.offsetX : port.offsetY) === 0) return null;
     if (!box && this._excludedAnchor(root, null)) return null;
-    const anchor = this._anchorIn(tree, root, box, port, 0);
+    const anchor =
+      this._focusAnchor(tree, root, box, port) ??
+      this._anchorIn(tree, root, box, port, 0);
     if (!anchor) return null;
     const rect = this._anchorCorner(tree, anchor, rl);
     if (!rect) return null;
@@ -10783,6 +10788,44 @@ export class HtmlViewNode extends Node {
       offsetX,
       offsetY,
     };
+  }
+
+  /**
+   * The priority candidate (2.2): where the user is typing, the anchor
+   * wherever it shows in the scrollport and nothing around it is excluded.
+   * An editing host may be longer than what shows, so it is the block the
+   * caret or the selection starts in, and the host where neither is in it.
+   */
+  private _focusAnchor(
+    tree: BoxTree,
+    root: Box,
+    scroller: Box | null,
+    port: { left: number; top: number; right: number; bottom: number },
+  ): Box | null {
+    const host = this.focusedElement;
+    if (!host || !isEditable(host)) return null;
+    const range = this._selectedPoints();
+    const point =
+      this._caretPoint ?? (range && { node: range.sc, offset: range.so });
+    let el = point && caretElement(point);
+    if (!el || !holdsElement(host, el)) el = host;
+    const boxes = this._firstBoxesOf(tree);
+    let box = boxes.get(el) ?? null;
+    while (box && box.kind === 'inline') box = box.parent;
+    const rect = box && this._anchorRect(tree, box);
+    if (!rect || !(rect.width > 0 && rect.height > 0)) return null;
+    if (
+      rect.y + rect.height <= port.top ||
+      rect.y >= port.bottom ||
+      rect.x + rect.width <= port.left ||
+      rect.x >= port.right
+    ) {
+      return null;
+    }
+    for (let at = box; at !== root; at = at.parent) {
+      if (!at || this._excludedAnchor(at, scroller)) return null;
+    }
+    return box === root ? null : box;
   }
 
   private _anchorIn(
@@ -15896,7 +15939,13 @@ export class HtmlViewNode extends Node {
       if (!found) return null;
       out.push({ x: found.x, y: found.y, width: 0, height: found.height });
     } else {
-      collectBands(tree.root, from, to, 0, 0, out, true, shift);
+      // each text's own, one after another on a line among them (CSSOM View
+      // 6.2), where one band for both is what a selection is drawn as
+      for (const text of tree.textNodes) {
+        const a = Math.max(from, text.start);
+        const b = Math.min(to, text.end);
+        if (a < b) collectBands(tree.root, a, b, 0, 0, out, true, shift);
+      }
     }
     return out.map((r) => ({
       x: r.x / s,
@@ -15949,6 +15998,12 @@ export class HtmlViewNode extends Node {
    *  link stays this package's. */
   hrefAtPoint(x: number, y: number): string | null {
     const el = this.elementAtPoint(x, y);
+    // the link a `<use>` draws a copy of is the one under it
+    const copied = el && instancedBy(el);
+    if (copied) {
+      const href = this.hrefOf(copied);
+      if (href !== null) return href;
+    }
     let node: Element | null = el;
     // up the flat tree: a link in a shadow tree around a slot is the link
     // of what is assigned to the slot
@@ -15992,9 +16047,8 @@ export class HtmlViewNode extends Node {
    * box. `which` is what the page named, lower-cased and its `::` taken
    * off: `before`, `after`, `backdrop`, `scroll-marker`,
    * `scroll-marker-group`, `scroll-button(<direction>)`, and `marker`,
-   * the element's or its `::before`'s or `::after`'s (`before::marker`).
-   * A list marker on the item's line holds no box of its own, and has
-   * none here.
+   * the element's or its `::before`'s or `::after`'s (`before::marker`),
+   * and a part of a view transition's tree, `view-transition-new(name)`.
    */
   pseudoElementRect(
     element: Element,
@@ -16011,6 +16065,11 @@ export class HtmlViewNode extends Node {
           ? this._pseudoBoxOf(tree, element, first)
           : this._ownBoxOf(tree, element);
       const marker = holder?.marker;
+      const inline = holder?.children.find((b) => INSIDE_MARKERS.has(b));
+      if (inline) {
+        const drawn = this._drawnRect(tree, inline, false);
+        return drawn && this._moveToViewport(inline, drawn);
+      }
       if (!holder || !marker) return null;
       const width = marker.image?.width ?? marker.layout?.width ?? 0;
       const height = marker.image?.height ?? marker.layout?.height ?? 0;
@@ -16066,6 +16125,19 @@ export class HtmlViewNode extends Node {
       return this._pseudoBoxOf(tree, element, which);
     }
     if (which === 'backdrop') return this._backdropOf(tree, element);
+    if (which.startsWith('view-transition')) {
+      const run = this._runOfElement(element);
+      const top = run && this._transitionTop(tree, run);
+      const find = (box: Box): Box | null => {
+        if (TRANSITION_KEYS.get(box) === which) return box;
+        for (const child of box.children) {
+          const found = find(child);
+          if (found) return found;
+        }
+        return null;
+      };
+      return top ? find(top) : null;
+    }
     if (which === 'scroll-marker' || which === 'scroll-marker-group') {
       for (const group of scrollMarkerGroupBoxes(tree.root)) {
         if (which === 'scroll-marker-group') {
@@ -16184,6 +16256,13 @@ export class HtmlViewNode extends Node {
 
   /** The box of what is drawn at a logical window point, or null. */
   private _boxAtPoint(x: number, y: number): Box | null {
+    return this._hitAtPoint(x, y)?.box ?? null;
+  }
+
+  private _hitAtPoint(
+    x: number,
+    y: number,
+  ): { box: Box | null; marker: Box | null } | null {
     this._prepare(this._width);
     const tree = this._tree;
     if (!tree || this._suppressed()) return null;
@@ -16201,29 +16280,47 @@ export class HtmlViewNode extends Node {
       undefined,
       this._fonts(),
     );
-    return (
-      hit.box ?? (hit.run >= 0 ? textBoxAt(tree.textBoxes, hit.run) : null)
-    );
+    return {
+      box:
+        hit.box ?? (hit.run >= 0 ? textBoxAt(tree.textBoxes, hit.run) : null),
+      marker: hit.marker,
+    };
   }
 
   /**
    * The pseudo-element a logical window point is on, as `pseudoElementRect`
    * names it, with the element it is of: a `::before`, an `::after`, a
-   * `::scroll-marker`, a `::scroll-button()` or a customizable select's
-   * `::picker(select)`, the innermost around what
-   * is drawn there. Null where the point is on none.
+   * `::marker`, a `::backdrop`, a `::scroll-marker`, a `::scroll-button()`,
+   * a part of a view transition's tree or a customizable select's
+   * `::picker(select)`, the innermost around what is drawn there. Null
+   * where the point is on none.
    */
   pseudoAtPoint(
     x: number,
     y: number,
   ): { element: Element; which: string } | null {
-    for (let box = this._boxAtPoint(x, y); box; box = box.parent) {
+    const hit = this._hitAtPoint(x, y);
+    const markerOf = (item: Box | null) => {
+      if (!item) return null;
+      if (item.el) return { element: item.el, which: 'marker' };
+      const element = GENERATED_FROM.get(item);
+      return element ? { element, which: `${item.pseudo}::marker` } : null;
+    };
+    if (hit?.marker) return markerOf(hit.marker);
+    for (let box = hit?.box ?? null; box; box = box.parent) {
+      if (INSIDE_MARKERS.has(box)) return markerOf(box.parent);
       // a text names the element it is of, and is no box of its own
       if (box.el && box.kind !== 'text') return null;
       const pseudo = box.pseudo;
+      const part = TRANSITION_KEYS.get(box);
+      if (part) {
+        const element = GENERATED_FROM.get(box);
+        return element ? { element, which: part } : null;
+      }
       if (
         pseudo !== 'before' &&
         pseudo !== 'after' &&
+        pseudo !== 'backdrop' &&
         pseudo !== 'scroll-marker' &&
         pseudo !== 'scroll-button' &&
         pseudo !== 'picker' &&
@@ -22334,12 +22431,27 @@ export class HtmlViewNode extends Node {
     const cascade = this._cascade;
     if (!cascade?.readsContainers) return null;
     const boxes = this._containerBoxesOf(tree);
-    return cascade.containersMoved(
+    const { foreign } = tree;
+    const drawings = new Set<Element>();
+    const moved = cascade.containersMoved(
       containerSizer(tree, boxes),
       (el) => this._scrollStatesOf(boxes.get(el)),
-      (el) => tree.styles.has(el),
+      (el) => {
+        if (tree.styles.has(el)) return true;
+        // what a drawing's `<foreignObject>` holds is styled in a tree of
+        // its own, built with the drawing
+        if (!foreign) return false;
+        for (const object of foreign.values()) {
+          if (!object.tree.styles.has(el) || !object.svg.el) continue;
+          drawings.add(object.svg.el);
+          return true;
+        }
+        return false;
+      },
       () => (this._unboxed = null),
     );
+    for (const el of drawings) moved?.add(el);
+    return moved;
   }
 
   /** The tree whose boxes hold what the last layout gave them, while the
@@ -22410,7 +22522,11 @@ export class HtmlViewNode extends Node {
   /** A tree's containers (`BoxTree.containers`): one built before any style
    *  read one has none taken, and takes them as a read first asks. */
   private _containerBoxesOf(tree: BoxTree): Map<Element, Box> {
-    return (tree.containers ??= containerBoxes(tree.root, asideOf(tree)));
+    return (tree.containers ??= containerBoxes(
+      tree.root,
+      asideOf(tree),
+      tree.foreign,
+    ));
   }
 
   /**
@@ -29443,6 +29559,9 @@ export class HtmlViewNode extends Node {
       opacity: boolean;
       visibility: boolean;
       contentVisibilityAuto?: boolean;
+      /** Whether one of `display: contents` is as visible as what it is in,
+       *  which a focusable area is. */
+      contents?: boolean;
     },
   ): boolean {
     // what a build that is owed cannot change is answered from the boxes
@@ -29465,6 +29584,10 @@ export class HtmlViewNode extends Node {
         return false;
       }
     } else if (!this._ownBoxOf(tree, element)) {
+      if (asks.contents && style.display === 'contents') {
+        const around = flatParentOf(element);
+        return !!around && this.checkVisibility(around, asks);
+      }
       if (asks.contentVisibilityAuto) return false;
       const holder = this._skipperOf(tree, element);
       if (!holder || this._styleOf(holder)?.contentVisibility !== 'auto') {
@@ -29581,7 +29704,11 @@ export class HtmlViewNode extends Node {
       this.activateScrollButton(el, direction);
       return buttonStandIn(el, direction) ?? true;
     }
-    const group = box.parent;
+    // past the block the text of a marker that makes no box is wrapped in
+    let group = box.parent;
+    while (group && group.pseudo !== 'scroll-marker-group') {
+      group = group.parent;
+    }
     const scroller = group ? GENERATED_FROM.get(group) : undefined;
     if (!scroller) return true;
     const origin = markerOrigin(box) ?? el;
@@ -30201,6 +30328,13 @@ export class HtmlViewNode extends Node {
    * subject's view, or none — and range, and where its time is on the
    * clock's. Keyed by its run, which a page's `CSSAnimation` is kept by.
    */
+  /** The `@keyframes` of a name, for an animation of this document's whose
+   *  effect a page gave an element of another's (`cssKeyframesOf`). */
+  keyframesRule(name: string): KeyframesRule | null {
+    this._prepare(this._width);
+    return this._cascade?.keyframes(name) ?? null;
+  }
+
   /**
    * A CSS animation's keyframes as `getKeyframes()` lists them (CSS
    * Animations 2, 4.3): its `@keyframes`' frames in order of offset, each
@@ -30222,6 +30356,9 @@ export class HtmlViewNode extends Node {
     /** Its `animation-timing-function` as last read, for one no style of
      *  the tree's says it of: taken away, or skipped. */
     lastEasing = 'ease',
+    /** The rule, where the animation is of another document's than its
+     *  target, a page having set it: that document's (`keyframesRule`). */
+    given: KeyframesRule | null = null,
   ):
     | {
         offset: number | { rangeName: string; pct: number };
@@ -30229,11 +30366,13 @@ export class HtmlViewNode extends Node {
         easing: string;
         composite: 'auto' | 'replace' | 'add' | 'accumulate';
         values: Record<string, string>;
+        /** One made for what the rule sets nowhere at its offset. */
+        made?: true;
       }[]
     | null {
     this._prepare(this._width);
     const cascade = this._cascade;
-    const rule = cascade?.keyframes(name) ?? null;
+    const rule = given ?? cascade?.keyframes(name) ?? null;
     if (!rule) return null;
     // one that sets nothing an animation runs has no frames
     if (!rule.frames.some((f) => f.declarations.length)) return [];
@@ -30243,6 +30382,7 @@ export class HtmlViewNode extends Node {
       easing: string;
       composite: 'auto' | 'replace' | 'add' | 'accumulate';
       values: Record<string, string>;
+      made?: true;
     };
     const {
       place,
@@ -30363,7 +30503,15 @@ export class HtmlViewNode extends Node {
     // style under its animations, of those properties alone, and no frame
     // where every one is set there (CSS Animations 1, 3)
     let record: Record<string, string> | undefined;
+    // an element that is not displayed has no style to run from or to, and
+    // one in what `content-visibility` skips has
+    const tree = this._tree;
+    const rendered =
+      !!tree &&
+      (tree.styles.has(element) || inSkipped(tree, element)) &&
+      this._styleOf(element)?.display !== 'none';
     const implicit = (at: number): Frame | null => {
+      if (!rendered) return null;
       const set = new Set<string>();
       for (const f of [...frames, ...placed]) {
         const c = counts(f);
@@ -30399,6 +30547,7 @@ export class HtmlViewNode extends Node {
             easing: animationEasing,
             composite: 'replace',
             values,
+            made: true,
           }
         : null;
     };
@@ -30488,6 +30637,8 @@ export class HtmlViewNode extends Node {
     const cascade = this._cascade;
     if (pseudo || !tree || !cascade) return null;
     const parent = flatParentOf(element);
+    // one no slot of its host's takes has no style to read a frame by
+    if (!parent && isElement(element.parent)) return null;
     const parentStyle =
       (parent && isElement(parent) ? this._styleOf(parent) : null) ??
       tree.root.style;
@@ -34239,11 +34390,11 @@ export class HtmlViewNode extends Node {
             pseudo: null,
             box,
             classes: captureClasses(style, names),
-            // a scope that clips holds the groups of what is in it, as
-            // Chromium has it, so that they are cut as what they show is
+            // a scope holds the groups of what is in it, so that they are
+            // cut as what they show is (w3c/csswg-drafts#14995)
             group:
               captureGroup(style, names) ||
-              (el === scope && cutsGroups(style) ? 'contain' : 'normal'),
+              (el === scope ? 'contain' : 'normal'),
           });
         }
       }
@@ -34351,6 +34502,7 @@ export class HtmlViewNode extends Node {
       colorScheme: box.style.colorSchemeKeywords,
       borders: [0, 0, 0, 0],
       corners: '',
+      cuts: [false, false],
     };
   }
 
@@ -34421,6 +34573,7 @@ export class HtmlViewNode extends Node {
         box.borderLeft,
       ],
       corners: cornersOf(box.style, this._scale),
+      cuts: cutsOf(box.style),
     };
   }
 
@@ -34873,6 +35026,12 @@ export class HtmlViewNode extends Node {
       let kids: ComputedStyle | null = null;
       if (held.has(name)) {
         const [t, r, b, l] = at.borders;
+        // a scope's is cut on each axis the scope cut, or cuts, its own
+        const own = entry.el === run.scope && run.scope !== null;
+        const cut = (axis: 0 | 1): string =>
+          own && (entry.old?.cuts[axis] || entry.now?.cuts[axis])
+            ? 'clip'
+            : 'visible';
         kids = styled(
           'group-children',
           name,
@@ -34883,9 +35042,7 @@ export class HtmlViewNode extends Node {
             `border-width: ${cssPx(t, s)} ${cssPx(r, s)} ` +
               `${cssPx(b, s)} ${cssPx(l, s)}` +
               (at.corners ? `; ${at.corners}` : '') +
-              (entry.el === run.scope && cutsGroups(rootStyle)
-                ? '; overflow: clip'
-                : '') +
+              (own ? `; overflow: ${cut(0)} ${cut(1)}` : '') +
               (both && entry.childrenAnim
                 ? `; animation-name: ${entry.childrenAnim}`
                 : ''),
@@ -35888,13 +36045,14 @@ function cornersOf(style: ComputedStyle, scale: number): string {
     .join('; ');
 }
 
-/** Whether a transition's scope holds and cuts the groups of what is in it:
- *  one that clips, whose `view-transition-group` no rule says. */
-function cutsGroups(style: ComputedStyle): boolean {
-  return (
-    style.viewTransitionGroup === '' &&
-    (style.overflowX !== 'visible' || style.overflowY !== 'visible')
-  );
+/** The axes an element cuts what is in it on, by its overflow or paint
+ *  containment: those a scope's group-children is cut on. */
+function cutsOf(style: ComputedStyle): readonly [boolean, boolean] {
+  const paint = (style.contain & CONTAIN_PAINT) !== 0;
+  return [
+    paint || style.overflowX !== 'visible',
+    paint || style.overflowY !== 'visible',
+  ];
 }
 
 /** What a capture answers for a scope that has no box to hang its tree in. */
@@ -38061,6 +38219,8 @@ interface SelectionHit {
    *  units: a run's text is all of one box. */
   run: number;
   box: Box | null;
+  /** The list item whose outside marker the point is on. */
+  marker: Box | null;
   x: number;
   y: number;
   atViewport: boolean;
@@ -38068,7 +38228,14 @@ interface SelectionHit {
 
 /** A hit for the selection to be told of, at a document point. */
 function selectionHit(at: { x: number; y: number }): SelectionHit {
-  return { text: null, run: -1, box: null, ...at, atViewport: false };
+  return {
+    text: null,
+    run: -1,
+    box: null,
+    marker: null,
+    ...at,
+    atViewport: false,
+  };
 }
 
 /** Whether a box holds any text, its own or in a box in it. */
@@ -39264,7 +39431,8 @@ function markerInert(
   hit: Box | null,
   inert: (el: Element) => boolean,
 ): boolean | undefined {
-  let box = hit;
+  // a generated text says the element it is of, where its box says none
+  let box = hit?.kind === 'text' ? hit.parent : hit;
   while (box && !box.el && box.pseudo !== 'scroll-marker') box = box.parent;
   if (!box || box.el) return undefined;
   const own = box.style.passive.interactivity;
@@ -39334,6 +39502,7 @@ function deepestAt(
   // pointer is on), which what is in it cannot undo but for the modal
   // dialog that makes it so: outside that dialog, a point is the root's.
   const inert = inertTest();
+  const controls = mayHoldScrollControls(tree) || null;
   const take = (
     el: Element,
     style: ComputedStyle,
@@ -39346,11 +39515,16 @@ function deepestAt(
     run = -1,
     /** The box whose plane the point is on, where it is no `hitBox`. */
     on: Box | null = hitBox,
+    /** Whether it is on the outside marker of `hitBox`. */
+    marker = false,
   ) => {
     if (style.visibility !== 'visible' || style.pointerEvents === 'none') {
       return;
     }
-    if (markerInert(hitBox, inert) ?? inert(el)) return;
+    // a marker's own text is in no box of its own here but the text's
+    const marked =
+      controls && (hitBox ?? (run >= 0 ? textBoxAt(tree.textBoxes, run) : on));
+    if ((marked && markerInert(marked, inert)) ?? inert(el)) return;
     if (inCanvas && undrawnContent(el)) return;
     // a table's rows, row groups and columns are no target of their own: a
     // point in a row is its cell's, and one between cells the table's, as
@@ -39383,6 +39557,7 @@ function deepestAt(
       select.text = line;
       select.run = run;
       select.box = hitBox;
+      select.marker = marker ? hitBox : null;
       select.x = x;
       select.y = y;
       select.atViewport = atViewport;
@@ -39724,7 +39899,7 @@ function deepestAt(
       // to the pointer as what it holds is (CSS Pseudo 4, 3.2; WPT's
       // css-pseudo/marker-hit-testing)
       const key = [...context, ground ? HIT_CONTEXT : HIT_BLOCK];
-      take(named, style, key, false, null, child);
+      take(named, style, key, false, null, child, -1, child, true);
     }
     if (contentCut && own) {
       if (!holdsAbsolute(child)) return;

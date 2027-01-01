@@ -431,8 +431,13 @@ export function roundedSubpath(
   shape?: CornerShapes,
 ): Subpath {
   const { x, y, w, h } = r;
-  const ax = rx ?? [0, 0, 0, 0];
-  const ay = ry ?? [0, 0, 0, 0];
+  // a square corner has no curve, and starts where the sides meet
+  const curved = (radii: readonly number[] | null) =>
+    [0, 1, 2, 3].map((i) =>
+      shape && shape[i] === Infinity ? 0 : (radii?.[i] ?? 0),
+    );
+  const ax = curved(rx);
+  const ay = curved(ry);
   const segments: Segment[] = [];
   let at: [number, number] = [x + ax[0], y];
   const start: [number, number] = [...at];
