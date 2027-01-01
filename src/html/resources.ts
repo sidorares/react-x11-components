@@ -821,7 +821,7 @@ export class ResourceStore {
       }
       return;
     }
-    const response = responseOf(url, entry.cors, result);
+    const response = responseOf(url, entry.cors, result, (at) => this._own(at));
     if (!response) {
       // a CORS request another origin did not let through is no image
       this._fail(url, entry, !synchronous);
@@ -1986,6 +1986,9 @@ function responseOf(
   key: string,
   cors: ResourceCors | undefined,
   result: ImageOrigin,
+  /** Whether an address is the document's own: a file's or a relative one's
+   *  says no origin a CORS request could be held to. */
+  own: (url: string) => boolean,
 ): ImageResponse | null {
   const url = result.url || corsOfKey(key).url;
   if (result.type) {
@@ -2002,7 +2005,10 @@ function responseOf(
   ) {
     return { url, type: 'basic' };
   }
-  if (!result.headers) return { url, type: 'opaque' };
+  if (!result.headers) {
+    const mine = [...(result.redirects ?? []), url].every(own);
+    return { url, type: mine ? 'basic' : 'opaque' };
+  }
   const credentials = cors.mode === 'use-credentials' ? 'include' : 'omit';
   return corsAllows(result.headers, credentials, cors.origin)
     ? { url, type: 'cors' }

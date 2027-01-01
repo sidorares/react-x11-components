@@ -8,7 +8,14 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { cleanup } from 'react-x11/test';
 
-import { drawnText, findById, linesOf, render, view } from './harness.js';
+import {
+  drawnText,
+  findById,
+  linesOf,
+  metric,
+  render,
+  view,
+} from './harness.js';
 import {
   TrimClass,
   trimClass,
@@ -190,3 +197,44 @@ test('trim-start sets an opening punctuation a line starts at at half its width,
   assert.ok(later.length > 0, wrapped.join('|'));
   for (const line of later) assert.ok(line.endsWith('[（]'), line);
 });
+
+metric(
+  'a closing bracket is set half its width to end a line that holds it so and not whole',
+  async () => {
+    // WPT's text-spacing-trim-end-001, in a face that has `halt`: the engine
+    // here sets a run that asks for it half an em narrower
+    const { node, result } = await render(
+      `${PAGE}<p id="p">国国国）国国国）</p><p id="all" style="text-spacing-trim:space-all">国国国）国国国）</p>`,
+    );
+    const el = view(node);
+    const em = linesOf(el, 'p')[0].width / 8;
+    const all = drawnText(el);
+    const at = (ems: number, id: string): string[] => {
+      (el as unknown as { _update(width: number): void })._update(ems * em);
+      return linesOf(el, id).map((l) =>
+        all.slice(l.textStart, l.textEnd).trim(),
+      );
+    };
+    const whole = ['国国', '国）国', '国国）'];
+    const fonts = result.app.fonts as unknown as {
+      layout(
+        runs: (Run & { letterSpacing?: number })[],
+        ...rest: unknown[]
+      ): { width: number };
+    };
+    const real = fonts.layout.bind(fonts);
+    fonts.layout = (runs, ...rest) =>
+      real(
+        runs.map((run) =>
+          run.features?.halt
+            ? { ...run, letterSpacing: (run.letterSpacing ?? 0) - em / 2 }
+            : run,
+        ),
+        ...rest,
+      );
+    assert.deepEqual(at(3.7, 'p'), ['国国国）', '国国国）']);
+    assert.deepEqual(linesOf(el, 'all').length, whole.length);
+    // and not in less room than that
+    assert.deepEqual(at(3.4, 'p'), whole);
+  },
+);

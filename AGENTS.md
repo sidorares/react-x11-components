@@ -3373,6 +3373,16 @@ as Blink's `IsRestrictedBlockSizeTableCellChild` has it. Anything new that
 gives a cell's children a percentage base goes through `givePercentBase`,
 or that rule is skipped.
 
+**A width is shared out over a table's columns in one place** (`shareOut`,
+Blink's `DistributeInlineSizeToComputedInlineSizeAuto`), the table's over all
+of them and a spanning cell's over its own, its least and its most each in
+turn, so a later cell finds the columns as an earlier one left them.
+**Anything new a column is sized by goes in there**, or the two come apart.
+And a cell's own `vertical-align` is `middle`, so **a table's baseline is
+asked of cells on their row's baseline alone** (`onRowBaseline`): with none,
+it is the bottom content edge of the lowest cell in the row, which Chrome and
+Firefox both have.
+
 **What `hanging-punctuation` hangs is on its line with its advance taken
 back** (`hungPunctuation`, CSS Text 3, 8.2), and not measured out of it
 afterwards, so the engine's breaks, alignment and justification leave it out
@@ -3545,6 +3555,9 @@ whole and the lines are made again (`untrimmedAt`), as `text-wrap: pretty`
 makes them again. And **anything new that splits a paragraph's text items
 before `uprightItems` keeps the features object a value** (`withFeature`),
 or two runs alike are two layouts.
+A closing punctuation at a line's end is trimmed only where the line then holds
+it (`trimEnds`), which is found as `hangEnds` finds what hangs, a line at a
+time, and never where a width is asked.
 
 **A word `hyphens: auto` may break has soft hyphens in it that only the
 engine sees** (`hyphenated`, `Item.hyphens`): put into its run as the last
@@ -3669,7 +3682,8 @@ take room the engine's width may leave out.
 paragraph's words and not the rest (`wordsCutApart`), which the engine, having
 one answer a paragraph, cannot. Each says which it is, since a min-content
 width counts `anywhere`'s and neither of the others (`layoutOwnBreaks`'
-`cutsWhole`). **So anything new that reads `breakOpportunities` passes over
+`cutsWhole`). A place inside a box of `wrap-inside: avoid` counts the boxes it
+is inside (`BreakAt.avoided`), and a line takes the fewest. **So anything new that reads `breakOpportunities` passes over
 those marked**, or a phrase breaks anywhere.
 
 **An overline is the decorating box's, on its face's ascent** (`overlineOn`
@@ -13370,7 +13384,10 @@ and a redirect from the page's origin to another is another origin's, as for
 a `<use>` above. **What resolves an id in the copy knows the ids the
 copy brings in** (`readReferences`' `find` asks `fromData` first): a rule's
 `fill:url(…);` ends in a `;`, which sends it there, and a gradient brought in
-came to its fallback. And **the images a rule masks a drawing's elements by
+came to its fallback. **Each such document is kept under a CORS key**
+(`corsKeyed`, in `urlDocuments` and `filterDocument`), so what asks for one,
+notes it and finds it uses that key and never the URL as written; a `<use>`'s
+is its `href` as it is. And **the images a rule masks a drawing's elements by
 are asked for as the drawing is painted** (`shapeMaskImages`), whatever its
 elements draw: one filled with a paint server that is not there draws
 nothing, and its mask was asked for by nothing. **What an element's own
@@ -17560,6 +17577,17 @@ scrolled down hides it for a `scrollTo()`.
 A smooth `scrollBy()`'s steps go that way too, though only the last snaps
 (`step`), and the window's place is noted as moved all the same, since what is
 snapped and stuck is asked again by that.
+
+**A scroll container may be a pseudo-element's box** (`pseudoScrolls`): a
+`::before`, an `::after` and a `::scroll-marker-group`, which have no element
+of their own. Its offset, its gestures and its bars are kept by a stand-in, one
+for each element and pseudo-element (`pseudoScrollElement`), as a picker's are.
+So **anything that reaches a scroll container's key goes through
+`scrollElementOf`, never `box.el`**, anything that finds the box from a key goes
+through `_scrollerOf`, and what the page hears is told at the element it is of
+(`pseudoScrollOf`). And a fieldset's legend is outside what its `overflow`
+clips, as a table's caption is (`outsideClip`), and is no part of what it
+scrolls.
 
 **A scroll marker group's active link is worked out where a scroll button's
 state is** (`scroll-target-group.ts`, `_noteScrollMarkers`): after each
