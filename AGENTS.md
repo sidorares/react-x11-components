@@ -10557,6 +10557,13 @@ a `DataCloneError`.
   the realm is captured before a page can have replaced it. WPT's mocks of these are the runner's (`fake-devices.ts`), and
   tell it what a test set by a line on the console, which is heard before
   the page's next statement.
+- **An observable's source is run once for all that subscribe to it while its
+  subscriber is active** (`observable.ts`), and an operator here observes its
+  source as a page does, through `subscribe()` with an internal observer: none
+  of its steps throws, and what a page's callback throws goes through
+  `attempt`, `visiting` or `tell`. An `EventTarget` a frame's window of this
+  realm made is that window's (`targetOwners`), so **anything new that asks
+  whether a target's document is active asks `listenersRun`**.
 - **WebUSB's devices are the host's, and everything a browser decides about
   them is the host half's** (`scripts/usb.ts` over `HtmlDevices.usb`, the
   page's classes in `usb-apis.ts`). The seam says which devices are attached,
