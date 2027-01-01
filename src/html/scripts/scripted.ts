@@ -134,6 +134,10 @@ function initiatorOf(request: ResourceRequest): string {
   }
   switch (request.kind) {
     case 'image':
+      // the document a `<use>` names an element of
+      if (request.markup) return 'other';
+      // a body's own attribute, and not a style's cursor or background
+      if (tag === 'body' && !namesBackground(request)) return 'css';
       return [
         'img',
         'input',
@@ -150,6 +154,12 @@ function initiatorOf(request: ResourceRequest): string {
     default:
       return 'css';
   }
+}
+
+/** Whether a `<body>`'s `background` attribute names what is asked for. */
+function namesBackground({ element, url }: ResourceRequest): boolean {
+  const own = (element.attribs.background ?? '').trim();
+  return !!own && url.endsWith(own.replace(/^(?:\.*\/)+/, ''));
 }
 
 /** Whether a request is a preload's: a `<link rel=preload>`'s, or what the

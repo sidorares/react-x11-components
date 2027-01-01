@@ -6674,6 +6674,19 @@ response it is of** (`__resourceTiming` ahead of `__fetched`, and of
 `getEntriesByName` once its `fetch` settled reads it there. Anything new
 that sends a page's request goes through `_stamped`, or it makes no entry.
 
+**What asked for a resource is read off the stack as its source is set**
+(`_noteInitiator`, `callingScript`), never as it is fetched: a fetch `<Html>`
+makes runs in a layout or a microtask, where no page code is on the stack.
+It is the outermost frame of the page's, so a library that sets a `src` for
+a page's script is not it, and a timer keeps the script that armed it
+(`_timerBy`).
+What a sheet or a module names is theirs, by the request's `referrer`.
+So **anything new that gives an element a source to fetch joins
+`SOURCE_ELEMENTS` and `NAMES_SOURCE`**, or its entry says the document asked.
+And a `cors` response of another origin that no
+`Access-Control-Allow-Origin` lets through says nothing of itself
+(`corsAllowed`), so a test's CORS fixture has the header.
+
 **What a worker fetches outside `_fetchFor` is timed where it is asked
 for**: a dedicated worker's own script is an entry of the document that made
 it, a classic one's `other` and a module's `script` (`_workerFetch`, on the
