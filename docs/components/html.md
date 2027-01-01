@@ -9306,8 +9306,9 @@ licences, which their files name one by one: MIT, the LPPL and other free
 terms for most.
 Those with a copyleft licence alone (Czech, Hungarian, Armenian, Indonesian,
 Latvian, Macedonian), and Romanian, which names none, are not used.
-`hyphenate-limit-lines` is read back and does nothing, and vertical text,
-Chinese, Japanese and Thai are not hyphenated.
+Where `hyphenate-limit-lines` lines in a row have ended in a hyphen, the next
+ends in none, an author's soft hyphens held back with the rest.
+Vertical text, Chinese, Japanese and Thai are not hyphenated.
 `dynamic-range-limit` (CSS Color HDR 1) is held the same way, since nothing here draws past SDR white: a `dynamic-range-limit-mix()` computes to each keyword's share of the whole, nested mixes and math functions worked out, a keyword alone where it has all of it.
 A computed style answers them by name as it answers its shorthands, so they
 are no items of its list, which a computed style made a dictionary would
@@ -12295,6 +12296,8 @@ has its header row at the left with the rows under it.
   with edges the whole paragraph's words are cut; and text in a script written
   without spaces is cut regardless, as the engine finds no words in it —
   CoreText, on macOS, cuts a word too long whatever the style says)
+- `text-group-align` (CSS Text 4, 7.4): a block's lines moved as one, each
+  where `text-align` has it in the width of the widest; not beside a float
 - `wrap-inside: avoid` on an inline box (CSS Text 4, 6.5), which a line breaks
   inside only where it may break nowhere outside it, and in the outer of two
   before the inner; not in a paragraph that holds an image, a float or a box

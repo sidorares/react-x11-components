@@ -502,7 +502,8 @@ test("dynamic-range-limit runs as a mix of its two ends' shares of each keyword"
 
 test('hyphenate-limit-chars runs each count as an integer, auto kept', async () => {
   // CSS Text 4, 6.3, and WPT's hyphenate-limit-chars-interpolation: each
-  // count rounded as integers run, past the ends unclamped; a second left
+  // count rounded as integers run, and `auto` where that leaves one under
+  // 1, which no count is; a second left
   // out is `auto` and a third the second, and a third the same as the
   // second is left out of what it reads
   const page = await scriptedPage(
@@ -539,11 +540,21 @@ test('hyphenate-limit-chars runs each count as an integer, auto kept', async () 
       { 'hyphenate-limit-chars': b },
       q,
     )?.['hyphenate-limit-chars'];
-  assert.equal(mix('5 1 2', '17 5 10', -0.5), '-1 -1 -2');
-  assert.equal(mix('5 1 2', '17 5 10', -0.25), '2 0');
+  assert.equal(mix('5 1 2', '17 5 10', -0.5), 'auto');
+  assert.equal(mix('5 1 2', '17 5 10', -0.25), 'auto');
   assert.equal(mix('5 1 2', '17 5 10', 1.5), '23 7 14');
-  assert.equal(mix('auto 1 2', 'auto 5 10', -0.25), 'auto 0');
-  assert.equal(mix('5', '17', -0.5), '-1 auto');
+  assert.equal(mix('auto 1 2', 'auto 5 10', -0.25), 'auto');
+  assert.equal(mix('5', '17', -0.5), 'auto');
+  // `hyphenate-limit-lines` is one count, held to none
+  const lines = (a: string, b: string, q: number) =>
+    mixPassive(
+      { 'hyphenate-limit-lines': a },
+      { 'hyphenate-limit-lines': b },
+      q,
+    )?.['hyphenate-limit-lines'];
+  assert.equal(lines('10', '20', 0.3), '13');
+  assert.equal(lines('10', '0', 1.5), '0');
+  assert.equal(lines('no-limit', '4', 0.3), undefined);
 });
 
 test('the offset properties compute to their lengths and percentages, and their angle in degrees', async () => {
