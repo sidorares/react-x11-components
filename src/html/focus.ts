@@ -20,6 +20,7 @@ import {
   documentAround,
   isFullscreen,
   isModal,
+  isRootElement,
   BASE_SELECTS,
   baseListBoxOf,
   baseSelectOf,
@@ -134,6 +135,10 @@ export function focusableElement(
       return !isDisabled(el);
     case 'summary':
       if (isSummaryOf(el)) return true;
+      break;
+    case 'svg':
+      // the root of an SVG document is, in a frame or not (SVG 2, 15.6)
+      if (isRootElement(el) && namespaceOf(el) === SVG_NS) return true;
       break;
     case 'details':
       // for the summary the user agent gives one that has none

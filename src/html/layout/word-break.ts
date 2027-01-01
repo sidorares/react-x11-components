@@ -225,6 +225,16 @@ function after(text: string, at: number): string {
 /** A forced break, which stays on the line it ends. */
 const FORCED = /[\n\v\f\r\u0085\u2028\u2029]/;
 
+/** A control that opens an embedding or an isolate, and one that closes it
+ *  or marks a direction: the first goes with what is after it and the other
+ *  with what is before. */
+const OPENS_BIDI = /[\u202a\u202b\u202d\u202e\u2066-\u2068]/;
+const CLOSES_BIDI = /[\u200e\u200f\u202c\u2069]/;
+
+/** Whether a place is between such a control and the text it goes with. */
+const besideControl = (text: string, at: number): boolean =>
+  CLOSES_BIDI.test(text[at]) || OPENS_BIDI.test(text[at - 1]);
+
 const isSpace = (code: number): boolean => code === 0x20 || code === 0x09;
 
 /**
@@ -322,7 +332,12 @@ export function breakOpportunities(
     if (r.wordBreak === 'keep-all' && c.ideographs.has(cls)) return c.AL;
     return cls;
   }
-  for (const { at, required } of engineBreaks(text, breaker)) {
+  for (const { at: found, required } of engineBreaks(text, breaker)) {
+    // one that opens goes with what is after it, and a line of it alone is
+    // no line: the place is before it, or none at the start
+    let at = found;
+    while (!required && at > 0 && OPENS_BIDI.test(text[at - 1])) at -= 1;
+    if (at === 0) continue;
     // none between two characters of text that does not wrap
     if (
       !required &&
@@ -420,6 +435,7 @@ export function breakOpportunities(
       // the break after it; a line never starts with a line feed
       if (next === '\n' || prev === '\n') continue;
       if (next === ' ' && !b.keepsSpaces) continue;
+      if (besideControl(text, index)) continue;
       out.set(index, false);
     }
   }
@@ -462,7 +478,9 @@ export function breakOpportunities(
       b.start === index && b.cutsBefore && !isSpace(text.charCodeAt(index - 1))
         ? b.cutsBefore
         : (a.wraps && a.cuts) || (b.wraps && b.cuts);
-    if (how && !/\s/.test(text[index])) cut.set(index, how);
+    if (how && !/\s/.test(text[index]) && !besideControl(text, index)) {
+      cut.set(index, how);
+    }
   }
   for (const [at, within] of cut) places.push({ at, required: false, within });
   return avoided(places.sort((x, y) => x.at - y.at));

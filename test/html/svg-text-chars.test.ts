@@ -433,6 +433,34 @@ test('a caret is found in a drawing’s text, on the nearer side of the characte
   assert.deepEqual(out, [true, 1, true, 2]);
 });
 
+test('a mark is where the letter it combines with is, a turned character ends along its own way, and joined letters come to what they are as one', async () => {
+  // SVG 2, 11.9, and WPT's typographic-character-position-methods,
+  // getendpositionofchar and shaped-text-metrics-bidi
+  const page = await scriptedPage(
+    `<svg width="400" height="200" font-size="20">
+       <text id="m" x="10 50 300 90" y="40">AE\u0301B</text>
+       <text id="t" x="10" y="80" rotate="90">AB</text>
+       <text id="l" x="200" y="120">\u0645\u0631\u062d\u0628\u0627</text>
+       <text id="r" x="200" y="160" direction="rtl">\u0645\u0631\u062d\u0628\u0627</text>
+     </svg>
+     <script>addEventListener('load', function () {
+       var by = function (id) { return document.getElementById(id); };
+       var m = by('m'), t = by('t');
+       var s = t.getStartPositionOfChar(0), e = t.getEndPositionOfChar(0);
+       var near = function (a, b) { return Math.abs(a - b) < 0.05; };
+       var box = function (i) { var b = m.getExtentOfChar(i); return [b.x, b.y, b.width, b.height].join(); };
+       console.log('out ' + JSON.stringify([
+         m.getStartPositionOfChar(2).x, m.getStartPositionOfChar(3).x, box(1) === box(2), m.getSubStringLength(2, 1),
+         near(e.x, s.x), near(e.y - s.y, t.getSubStringLength(0, 1)),
+         near(by('r').getComputedTextLength(), by('l').getComputedTextLength()),
+       ]));
+     });</script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [50, 90, true, 0, true, true, true]);
+});
+
 test("an SVG text's stroke is drawn, in paint-order's place, and its shadows are cast under it", async () => {
   // ntk's SvgView fills a text and no more: a chart's label with a halo,
   // `paint-order: stroke` under it, had none, and an outlined word, filled

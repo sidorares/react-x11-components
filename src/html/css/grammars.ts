@@ -756,6 +756,7 @@ export const GRAMMARS: Readonly<
   'initial-letter': initialLetter,
   'baseline-source': oneOf('auto', 'first', 'last'),
   'wrap-inside': oneOf('auto', 'avoid'),
+  'text-group-align': oneOf('none', 'start', 'end', 'left', 'right', 'center'),
   'hanging-punctuation': hangingPunctuation,
   'block-ellipsis': blockEllipsis,
   'scroll-marker-group': scrollMarkerGroup,

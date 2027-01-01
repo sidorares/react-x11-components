@@ -109,8 +109,7 @@ export function layoutTable(
   // a table with rows and no columns lays its rows out as any table does,
   // each across the whole table (`placeRows`)
   if (!grid.columnCount && !grid.rows.length) {
-    layoutColumnless(table, grid.captions, ctx, contentWidth, auto);
-    return 0;
+    return layoutColumnless(table, grid.captions, ctx, contentWidth, auto);
   }
 
   // While the columns are sized, a percentage in a cell's padding is of
@@ -310,7 +309,7 @@ function layoutColumnless(
   ctx: LayoutContext,
   contentWidth: number,
   auto: boolean,
-): void {
+): number {
   // With no columns, an auto table is as wide as its widest caption can
   // be and its `min-width` asks, as one with columns is at the least
   // (17.5.2), rather than as the room on offer: a caption over no cells
@@ -336,10 +335,33 @@ function layoutColumnless(
     if (inner > contentWidth) table.width = inner + table.horizontalExtra;
   }
   layoutCaptions(captions, ctx, table);
+
+  // A row group with no rows is as tall as the height it sets, and takes
+  // what the table's own leaves, as Blink has both (WPT's
+  // css-tables/tentative/tbody-height-redistribution)
+  const empty = table.children.filter((c) => c.kind === 'table-row-group');
+  const heights = empty.map(
+    (group) => resolveOrNull(group.style.height, 0) ?? 0,
+  );
+  const rowsOwn = total(heights);
   TABLE_CONTENT.set(
     table,
-    table.captionTop + table.captionBottom + table.verticalExtra,
+    rowsOwn + table.captionTop + table.captionBottom + table.verticalExtra,
   );
+  const wanted = resolveOrNull(table.style.height, table.percentHeightBase);
+  const inner =
+    (wanted ?? 0) -
+    (table.style.boxSizing === 'border-box' ? table.verticalExtra : 0);
+  const extra = Math.max(0, inner - rowsOwn) / (empty.length || 1);
+  let y = table.contentY + table.captionTop;
+  empty.forEach((group, i) => {
+    group.x = table.contentX;
+    group.y = y;
+    group.width = table.contentWidth;
+    group.height = heights[i] + extra;
+    y += group.height;
+  });
+  return rowsOwn;
 }
 
 /** Where a table's columns are (`sizeColumns`). */
@@ -485,6 +507,10 @@ function sizeColumns(
     tableContentWidth = used;
     table.width = used + table.horizontalExtra;
   }
+  grid.lines = {
+    left: columnX.map((cx) => cx - table.x),
+    right: columnX.map((cx, c) => cx + widths[c] - table.x),
+  };
   return { widths, columnX, gone, anyGone, end: x, spacing, rowSpacing };
 }
 
@@ -734,14 +760,11 @@ function placeRows(
   // Chrome sizes it (Blink's `RowBaselineTabulator` gives it an ascent and
   // no descent): the lifted content hangs out of the cell. 17.5.3 asks only
   // that the rows encompass the cell, whose box is as tall as its content.
-  const { lift, own: ascent } = baselineLifts(
-    cells,
-    rows.length,
-    natural,
-    cut,
-    // a vertical table's cells by their lines' central baselines
-    table.style.writingMode === 'horizontal-tb' ? null : engine,
-  );
+  // a vertical table's cells by their lines' central baselines
+  const central = style.writingMode === 'horizontal-tb' ? null : engine;
+  const lifts = baselineLifts(cells, rows.length, natural, cut, central);
+  let lift = lifts.lift;
+  const ascent = lifts.own;
   const needs = (i: number): number =>
     cells[i].rowSpan > 1
       ? cells[i].box.height
@@ -867,7 +890,16 @@ function placeRows(
     let total = 0;
     for (const h of rowHeight) total += h;
     const extra = inner - total - rowSpacing * (rows.length + 1);
-    if (extra > 0) growRows(rowHeight, rowSizing(rows, cells), extra, inner);
+    if (extra > 0) {
+      growGroups(
+        rowHeight,
+        rowSizing(rows, cells),
+        groups,
+        extra,
+        inner,
+        rowSpacing,
+      );
+    }
   }
 
   // And a row it takes out has sized the columns with the rest, and is as
@@ -888,6 +920,26 @@ function placeRows(
   }
   if (goneHeight) COLLAPSED_HEIGHT.set(table, goneHeight);
   else COLLAPSED_HEIGHT.delete(table);
+
+  // A cell laid out again in the height its rows came to may have its
+  // baseline elsewhere: `height: 50%` in it is half of that now, and was
+  // nothing (WPT's css-tables/tentative/baseline-td)
+  if (again && !goneHeight && ascent.some((a) => a === a)) {
+    let moved = false;
+    for (let i = 0; i < cells.length; i += 1) {
+      const cell = cells[i];
+      if (cell.row >= cut || ascent[i] !== ascent[i]) continue;
+      const last = Math.min(rows.length - 1, cell.row + cell.rowSpan - 1);
+      const height = rowTop[last] + rowHeight[last] - rowTop[cell.row];
+      const relaid = again(i, height, natural[i]);
+      if (relaid === null) continue;
+      natural[i] = relaid;
+      moved = true;
+    }
+    if (moved) {
+      lift = baselineLifts(cells, rows.length, natural, cut, central).lift;
+    }
+  }
 
   for (let i = 0; i < cells.length; i += 1) {
     const cell = cells[i];
@@ -1018,10 +1070,16 @@ function placeRows(
     row.width = gridWidth;
     row.height = rowHeight[r];
   }
+  let groupEnd = top + rowSpacing;
   for (const child of table.children) {
     if (child.kind !== 'table-row-group') continue;
     const groupRows = child.children.filter((row) => row.kind === 'table-row');
-    if (!groupRows.length) continue;
+    // one with no rows is at the edge of the one before it
+    if (!groupRows.length) {
+      child.x = gridX;
+      child.y = groupEnd;
+      continue;
+    }
     child.x = gridX;
     child.y = groupRows[0].y;
     child.width = gridWidth;
@@ -1029,6 +1087,7 @@ function placeRows(
       groupRows[groupRows.length - 1].y +
       groupRows[groupRows.length - 1].height -
       child.y;
+    groupEnd = child.y + child.height;
   }
 
   if (keep) {
@@ -1433,211 +1492,146 @@ function autoColumns(
     }
   }
 
-  // A spanning cell comes after the cells of one column, the narrower
-  // spans first, and adds to its columns only what they come short of it
-  // (CSS 2.1 17.5.2.2, step 3). It holds the spacing between them too,
-  // room the columns need not find. What it adds goes to those of them
-  // with no width set, in proportion to their content, and evenly where
-  // they have none. Taken in document order and spread evenly, a spanning
-  // cell in a first row was shared out before the cells of one column
-  // under it were seen, and a column one of them set to 5px took half.
-  //
-  // A column with a percentage is first that much of what the cell asks,
-  // less the spacing, as Blink's distribution over the span resolves it;
-  // what is left goes to the columns set to nothing, or else to those set
-  // to a length, or else to the percentages, by them: `<td colspan=2>` 100
-  // wide over a 50% column and one set to nothing, each of 10, makes them
-  // 50 each. A spanning cell's own percentage goes first to the columns it
-  // spans that have none, as much more as the ones that have come short
-  // of it, in proportion to their content (Blink's
-  // `DistributeColspanCellToColumnsAuto`): `<td colspan=2 style="width:
-  // 50%">` over two columns makes each 25%.
-  spanning.sort((a, b) => a.colSpan - b.colSpan);
-  const grow = (into: number[], want: number, cell: Cell): void => {
-    const first = cell.column;
-    const last = Math.min(columnCount - 1, first + cell.colSpan - 1);
-    const between = spacing * (last - first);
-    let have = between;
-    for (let c = first; c <= last; c += 1) have += into[c];
-    if (!(want > have)) return;
-    for (let c = first; c <= last; c += 1) {
-      const share = percent[c];
-      if (share === null) continue;
-      const size = (share / 100) * (want - between);
-      if (size > into[c]) {
-        have += size - into[c];
-        into[c] = size;
-      }
-    }
-    if (!(want > have)) return;
-    let takes = (c: number): boolean =>
-      explicit[c] === null && percent[c] === null;
-    let any = false;
-    for (let c = first; c <= last && !any; c += 1) any = takes(c);
-    if (!any) takes = (c) => percent[c] === null;
-    for (let c = first; c <= last && !any; c += 1) any = takes(c);
-    if (!any) takes = () => true;
-    const byPercent = !any;
-    const weightOf = (c: number): number =>
-      byPercent ? (percent[c] as number) : max[c];
-    let weight = 0;
-    let count = 0;
-    for (let c = first; c <= last; c += 1) {
-      if (!takes(c)) continue;
-      weight += weightOf(c);
-      count += 1;
-    }
-    const extra = want - have;
-    for (let c = first; c <= last; c += 1) {
-      if (!takes(c)) continue;
-      into[c] += weight > 0 ? (extra * weightOf(c)) / weight : extra / count;
-    }
-  };
+  // A column set to a length asks that or its content's least, whichever is
+  // more; with a percentage too, that is only the most its content asks,
+  // which is what its percentage holds the table to
+  for (let c = 0; c < columnCount; c += 1) {
+    const own = explicit[c];
+    if (own !== null) max[c] = Math.max(min[c], own);
+    else max[c] = Math.max(min[c], max[c]);
+  }
 
+  // A spanning cell comes after the cells of one column, the narrower
+  // spans first (CSS 2.1 17.5.2.2, step 3). What it asks at its least, and
+  // at its most, is shared out over its columns as the table's width is
+  // (`shareOut`), less the spacing between them, and a column is at least
+  // its share: so a later one finds the columns as an earlier one left
+  // them. Columns set to a length take none of what it asks at its most
+  // but where it is set to one itself, as Blink has it
+  // (`DistributeColspanCellToColumnsAuto`). Its own percentage goes first
+  // to the columns it spans that have none, as much more as the ones that
+  // have come short of it, in proportion to their content: `<td colspan=2
+  // style="width: 50%">` over two columns makes each 25%.
+  spanning.sort((a, b) => a.colSpan - b.colSpan);
+  const columns = { least: min, max, percent, explicit };
   for (const cell of spanning) {
     const share = ownPercent(cell.box.style);
     if (share !== null) spreadPercent(percent, max, share, cell, columnCount);
-  }
-  // what the columns' content alone asks, before their set widths: the
-  // least a column gives way to when the table has less room than its
-  // cells' widths want, as beside a float
-  const least = min.slice();
-  for (const cell of spanning) grow(least, asks.get(cell)!.min, cell);
-  // A column set to a length is at least that wide, where there is room;
-  // one with a percentage too is that, and its length is only the most
-  // its content asks, which is what its percentage holds the table to
-  for (let c = 0; c < columnCount; c += 1) {
-    const own = explicit[c];
-    if (own === null) continue;
-    max[c] = Math.max(min[c], own);
-    if (percent[c] === null) min[c] = Math.max(min[c], Math.min(own, max[c]));
-  }
-  // and with them: a spanning cell's own width is the least it is, as a
-  // single cell's is (step 1), so a cell over three columns set to 100px,
-  // with 20px between them, has 60 to share, where it had none
-  for (const cell of spanning) {
-    const own = cellWidth(cell) ?? 0;
+    const first = cell.column;
+    const last = Math.min(columnCount - 1, first + cell.colSpan - 1);
+    const between = spacing * (last - first);
+    const own = cellWidth(cell);
     const ask = asks.get(cell)!;
-    grow(min, Math.max(ask.min, own), cell);
-    grow(max, Math.max(ask.max, own), cell);
+    const low = shareOut(ask.min - between, first, last, columns, true);
+    low.forEach((w, n) => {
+      min[first + n] = Math.max(min[first + n], w);
+      max[first + n] = Math.max(max[first + n], w);
+    });
+    const most = Math.max(ask.min, own ?? ask.max) - between;
+    shareOut(most, first, last, columns, own !== null).forEach((w, n) => {
+      max[first + n] = Math.max(max[first + n], w);
+    });
   }
-  for (let c = 0; c < columnCount; c += 1) min[c] = Math.min(min[c], max[c]);
 
   // The percentages come to no more than 100, the columns' in order:
   // where they would, a column has what is left, which may be none
-  let total = 0;
+  let shares = 0;
   for (let c = 0; c < columnCount; c += 1) {
     const share = percent[c];
     if (share === null) continue;
-    percent[c] = share + total > 100 ? 100 - total : share;
-    total += percent[c] as number;
+    percent[c] = share + shares > 100 ? 100 - shares : share;
+    shares += percent[c] as number;
   }
 
   // How wide the table is: the room on offer where it has a width of its
   // own, and where it has not, as wide as its columns ask, up to the room
   // (CSS Tables 3, 3.9.2) — wide enough for its percentages too
-  const most = gridMax(max, percent, total, widen);
+  const most = gridMax(max, percent, shares, widen);
   let target = fill ? available : Math.min(available, most);
   target = Math.max(target, room);
   if (!Number.isFinite(target)) target = Math.max(most, room);
 
-  // The guesses, each a sum over the columns (3.9.3): every column at its
-  // least; the percentages at theirs; the lengths at theirs; and every
-  // column at its max-content, the percentages still at theirs
-  const sized: number[] = new Array<number>(columnCount).fill(0);
-  let atLeast = 0;
-  let atPercent = 0;
-  let atSet = 0;
-  let atMax = 0;
-  for (let c = 0; c < columnCount; c += 1) {
-    atLeast += least[c];
-    const share = percent[c];
-    if (share !== null) {
-      // a percentage of the border box, so never narrower than its content
-      sized[c] = Math.max(min[c], (share / 100) * target);
-      atPercent += sized[c];
-      atSet += sized[c];
-      atMax += sized[c];
-    } else {
-      atPercent += least[c];
-      atSet += min[c];
-      atMax += max[c];
+  return shareOut(target, 0, columnCount - 1, columns, true);
+}
+
+/**
+ * A width shared out over the columns `first` to `last`, as the table's is
+ * and a spanning cell's over its own (`autoColumns`). The guesses are each a
+ * sum over them (CSS Tables 3, 3.9.3): every column at its `least`; the
+ * percentages at theirs; the lengths at theirs; and every column at its
+ * `max`, the percentages still at theirs. What is between two of them is
+ * shared by how far each column has to go, and what is past the last goes to
+ * the columns set to nothing, in proportion to what they ask for; where
+ * there are none, and `toLengths`, to those set to a length; and else to the
+ * percentages, by them.
+ */
+function shareOut(
+  target: number,
+  first: number,
+  last: number,
+  columns: {
+    least: number[];
+    max: number[];
+    percent: (number | null)[];
+    explicit: (number | null)[];
+  },
+  toLengths: boolean,
+): number[] {
+  const at = <T>(list: T[]): T[] => list.slice(first, last + 1);
+  const least = at(columns.least);
+  const max = at(columns.max);
+  const percent = at(columns.percent);
+  const explicit = at(columns.explicit);
+  // a percentage of the border box, so never narrower than its content
+  const byShare = least.map((l, c) =>
+    percent[c] === null
+      ? l
+      : Math.max(l, ((percent[c] as number) / 100) * target),
+  );
+  const bySet = byShare.map((w, c) =>
+    percent[c] === null && explicit[c] !== null ? max[c] : w,
+  );
+  const byMax = byShare.map((w, c) => (percent[c] === null ? max[c] : w));
+  // Less room than the cells' content needs: a table never goes narrower
+  // than its words (CSS 2.1 17.5.2.2), which it overflows.
+  let from = least;
+  let sum = total(least);
+  if (target <= sum) return least;
+  for (const to of [byShare, bySet, byMax]) {
+    const reach = total(to);
+    if (target < reach) {
+      const part = (target - sum) / (reach - sum);
+      return to.map((w, c) => from[c] + (w - from[c]) * part);
     }
-  }
-  if (target <= atLeast) {
-    // Less room than the cells' content needs: a table never goes narrower
-    // than its words (CSS 2.1 17.5.2.2), which it overflows.
-    return least;
-  }
-  if (target <= atPercent) {
-    // The percentages grow from their least towards their size, each by as
-    // much as it has to go, and the rest stay at theirs
-    const deficit = target - atLeast;
-    let increase = 0;
-    let count = 0;
-    for (let c = 0; c < columnCount; c += 1) {
-      if (percent[c] === null) continue;
-      increase += sized[c] - least[c];
-      count += 1;
-    }
-    return least.map((l, c) =>
-      percent[c] === null
-        ? l
-        : l +
-          (increase > 0
-            ? (deficit * (sized[c] - l)) / increase
-            : deficit / count),
-    );
-  }
-  if (target <= atSet) {
-    // Less room than the cells' widths want: a width a cell was set to
-    // gives way first, down to what its content asks.
-    const give = atSet - atPercent;
-    return min.map((m, c) =>
-      percent[c] !== null
-        ? sized[c]
-        : m - ((m - least[c]) / give) * (atSet - target),
-    );
-  }
-  if (target < atMax) {
-    const slack = target - atSet;
-    const surplus = atMax - atSet;
-    return max.map((m, c) =>
-      percent[c] !== null
-        ? sized[c]
-        : min[c] + ((m - min[c]) / surplus) * slack,
-    );
+    from = to;
+    sum = reach;
   }
   // Everything fits. A table with a width of its own still fills it (CSS
-  // 2.1 17.5.2.2), and an auto table its captions and `min-width`: the
-  // columns set to nothing take the rest in proportion to what they asked
-  // for; where there are none, the columns set to a length; and where
-  // every column has a percentage, those, by it. Returned as asked,
-  // `<table width="600">` drew its cells at their content's width and left
-  // the rest of its 600 empty.
-  let takes: (c: number) => boolean = (c) =>
-    percent[c] === null && explicit[c] === null;
-  let any = false;
-  for (let c = 0; c < columnCount && !any; c += 1) any = takes(c);
-  if (!any) takes = (c) => percent[c] === null;
-  for (let c = 0; c < columnCount && !any; c += 1) any = takes(c);
-  const byPercent = !any;
-  if (byPercent) takes = () => true;
-  const weightOf = (c: number): number =>
-    byPercent ? (percent[c] as number) : max[c];
-  let weight = 0;
-  let count = 0;
-  for (let c = 0; c < columnCount; c += 1) {
-    if (!takes(c)) continue;
-    weight += weightOf(c);
-    count += 1;
-  }
-  const extra = target - atMax;
-  return max.map((m, c) => {
-    const base = percent[c] !== null ? sized[c] : m;
-    if (!takes(c)) return base;
-    return base + (weight > 0 ? (extra * weightOf(c)) / weight : extra / count);
-  });
+  // 2.1 17.5.2.2), and an auto table its captions and `min-width`.
+  // Returned as asked, `<table width="600">` drew its cells at their
+  // content's width and left the rest of its 600 empty.
+  const unset = percent.map((p, c) => p === null && explicit[c] === null);
+  const lengths = percent.map((p) => p === null && toLengths);
+  const shares = percent.map((p) => p !== null);
+  const takes = [unset, lengths, shares].find((list) => list.includes(true));
+  if (!takes) return byMax;
+  const weights = takes.map((take, c) =>
+    !take ? 0 : takes === shares ? (percent[c] as number) : max[c],
+  );
+  const weight = total(weights);
+  const count = takes.filter(Boolean).length;
+  return byMax.map((w, c) =>
+    takes[c]
+      ? w + (target - sum) * (weight > 0 ? weights[c] / weight : 1 / count)
+      : w,
+  );
+}
+
+/** What the numbers of a list come to. */
+function total(list: number[]): number {
+  let sum = 0;
+  for (const n of list) sum += n;
+  return sum;
 }
 
 /** What Blink makes the most of a table's percentages can make it,
@@ -1945,6 +1939,11 @@ function cellAlign(style: ComputedStyle): string {
   }
 }
 
+/** Whether a cell hangs its first line on its row's baseline. */
+export function onRowBaseline(cell: Box): boolean {
+  return cellAlign(cell.style) === 'baseline';
+}
+
 /**
  * How far each cell's content moves down to put its baseline on its first
  * row's: 0 for a cell aligned `top`, `middle` or `bottom`, which is placed
@@ -2108,6 +2107,91 @@ function growRows(
   } else if (empty.length && empty.length + setFull === last - first + 1) {
     grow(nothingSetEmpty.length ? nothingSetEmpty : empty, true);
   } else grow(full, false);
+}
+
+/**
+ * The height a table has past its rows', given out among its row groups and
+ * in each to its rows (`growRows`), as Blink gives it
+ * (`DistributeTableBlockSizeToSections`): first to the groups a percentage
+ * of the table sets, up to it; then to the groups with content nothing sets
+ * the height of; and then to the `<tbody>`s, or where there is none to every
+ * group, those nothing sets before those a length does.
+ */
+function growGroups(
+  heights: number[],
+  sizing: RowSizing[],
+  groups: (Box | null)[],
+  extra: number,
+  base: number,
+  spacing: number,
+): void {
+  const parts: {
+    first: number;
+    last: number;
+    size: number;
+    to: number;
+    style: ComputedStyle | null;
+  }[] = [];
+  for (let r = 0; r < heights.length; r += 1) {
+    const part = parts.at(-1);
+    if (part && groups[r] === groups[part.last]) {
+      part.last = r;
+      part.size += spacing + heights[r];
+    } else {
+      const style = groups[r]?.style ?? null;
+      parts.push({ first: r, last: r, size: heights[r], to: 0, style });
+    }
+  }
+  if (parts.length < 2) {
+    growRows(heights, sizing, extra, base);
+    return;
+  }
+  for (const part of parts) part.to = part.size;
+  const share = (
+    which: typeof parts,
+    by: (part: (typeof parts)[0]) => number,
+    most: number,
+  ) => {
+    let sum = 0;
+    for (const part of which) sum += by(part);
+    const give = Math.min(extra, most);
+    for (const part of which) {
+      part.to += sum > 0 ? (give * by(part)) / sum : give / which.length;
+    }
+    extra -= give;
+  };
+  const pctOf = (part: (typeof parts)[0]): number | null => {
+    const h = part.style?.height ?? AUTO;
+    return h !== AUTO && isPct(h) ? h.pct : null;
+  };
+  const short = (part: (typeof parts)[0]): number =>
+    Math.max(0, ((pctOf(part) ?? 0) / 100) * base - part.size);
+  const owed = parts.reduce((sum, part) => sum + short(part), 0);
+  if (owed > 0) share(parts, short, owed);
+  // a group neither it nor each row in it sets a height for
+  const unset = ({ style, first, last }: (typeof parts)[0]): boolean => {
+    if ((style?.height ?? AUTO) !== AUTO) return false;
+    for (let r = first; r <= last; r += 1) {
+      if (!sizing[r].constrained && sizing[r].percent === null) return true;
+    }
+    return false;
+  };
+  if (extra > 0) {
+    const bodies = parts.filter(
+      (part) => !part.style || part.style.display === 'table-row-group',
+    );
+    const any = bodies.length ? bodies : parts;
+    const nothingSet = any.filter(unset);
+    const filled = parts.filter((part) => part.size > 0 && unset(part));
+    const notPercent = any.filter((part) => pctOf(part) === null);
+    const which = [filled, nothingSet, notPercent, any].find(
+      (list) => list.length,
+    )!;
+    share(which, (part) => part.size, extra);
+  }
+  for (const { first, last, size, to } of parts) {
+    if (to > size) growRows(heights, sizing, to - size, to, first, last);
+  }
 }
 
 /** `vertical-align` as a cell takes it (CSS 2.1 17.5.3): `top`, `middle`
