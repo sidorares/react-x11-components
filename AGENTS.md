@@ -2846,25 +2846,34 @@ which drew a list box's first row selected and no option a `<div>` wraps.
 through `optionChecked`.**
 
 **A `<selectedcontent>` is a copy the host and the parser make by one rule**
-(`selectedcontent.ts`, HTML 4.10.17). The parser updates a select's as it
-inserts an option or a selectedcontent and as an option leaves the stack of
-open elements (`_optionParsed`, the adoption agency's `removeOpen` as much as
-an end tag), and says what it replaced (`takeReplaced`, which a host asks
-before `takeMade`), so a page's observers hear it among the nodes it made.
-The host updates them as a script sets a select's `value` or `selectedIndex`,
-an option's `selected`, a reset, and what resets selectedness (`size`,
-`multiple`, `disabled`); a tree change updates them only where it brought a
-selectedcontent or moved which option is selected (`selectionMoved`), and a
-removal waits for the page's next op (`_selectedPending`), which stands in
-for HTML's microtask. An insert's update is at the post-connection steps of
-what brought it, the selectedcontent or else the option (`_selectedAtSteps`,
-run in `_connected`'s loop), so a script put in before it reads the copy as
-it was: **an insert path that calls `_childList` sets `_selectedAtSteps`
-before it and calls `_connected` after**, or the copy is made before any
-script in it runs. **Anything new that changes which option is selected
-updates them through `_selectedUpdate` or `_selectedChanged`**, or the button
-of a customizable select shows the option before. None of it runs before a
-`<selectedcontent>` is made in the process (`anySelectedContent`).
+(`selectedcontent.ts`, HTML 4.10.17).
+The parser updates a select's as it inserts an option or a selectedcontent
+and as an option leaves the stack of open elements (`_optionParsed`, the
+adoption agency's `removeOpen` as much as an end tag), and says what it
+replaced (`takeReplaced`, which a host asks before `takeMade`), so a page's
+observers hear it among the nodes it made.
+The host updates them at once as a script sets a select's `value` or
+`selectedIndex`, an option's `selected`, a reset, and what resets selectedness
+(`size`, `multiple`, `disabled`).
+A tree change queues an update instead (`_selectedQueue`, one pending a
+select), and only where it brought a selectedcontent or moved which option is
+selected (`selectionMoved`): a microtask of the page's makes it
+(`__selectedQueue`), unless the post-connection steps of an option or a
+selectedcontent an insert brought made it first (`_selectedSteps`, in
+`_connected`'s loop), so a script put in before it reads the copy as it was.
+A move runs no such steps, and is judged once the node is where it goes
+(`_selectedMoved`), since one within its select, or with it, changes nothing.
+**Anything new that changes which option is selected updates them through
+`_selectedUpdate` or `_selectedChanged`**, or the button of a customizable
+select shows the option before.
+**A select that takes many is the other way round**: it holds a copy of every
+option, made whole as its list changes (`cloneSelectedOptions`, once the
+parser has all of it), and a change of selectedness only marks the copies
+(`SOURCES`). Those copies are no options of the select, so **anything new that
+finds an option's select, or a select's options, stops at a
+`selectedcontent`**, as `OPTIONS_NOT_IN` does, in `form.ts` and in the facade.
+None of it runs before a `<selectedcontent>` is made in the process
+(`anySelectedContent`).
 
 **A pseudo-class that is a function and a name both is two to css-select**
 (`HEADING_PSEUDOS`, `headingBare`). css-select checks a function's arity
@@ -6824,6 +6833,17 @@ ends it** (`LCP_ENDS`, in `DomHost.dispatch`), and a script's scroll does
 not. And **its entries are no timeline's** (`lcpEntries`): an observer's
 `buffered` reads them, and `getEntries()` does not.
 
+**A container's timing is that walk's too** (`containerRootsOf`,
+`ContainerTiming`): the walk hands over what of each image and text under a
+`containertiming` element the viewport shows, and the host adds the ground up
+by container, as rectangles that meet nowhere.
+A document with no such element pays a look up the tree a candidate, and the
+host nothing (`_containers` is null).
+So **anything new the walk counts as painted content says its `timed` rect
+where `containerRootsOf` names any**, or a container is short of it; and a
+background the canvas is painted with is no container's, since it is not
+painted in the element's box.
+
 **A long task, a timed element and a layout shift are each found where
 something is looked at already, and a page that observes none pays nothing
 for them.** A task's length is what the engine works out as its entry ends
@@ -10557,6 +10577,13 @@ a `DataCloneError`.
   the realm is captured before a page can have replaced it. WPT's mocks of these are the runner's (`fake-devices.ts`), and
   tell it what a test set by a line on the console, which is heard before
   the page's next statement.
+- **An observable's source is run once for all that subscribe to it while its
+  subscriber is active** (`observable.ts`), and an operator here observes its
+  source as a page does, through `subscribe()` with an internal observer: none
+  of its steps throws, and what a page's callback throws goes through
+  `attempt`, `visiting` or `tell`. An `EventTarget` a frame's window of this
+  realm made is that window's (`targetOwners`), so **anything new that asks
+  whether a target's document is active asks `listenersRun`**.
 - **WebUSB's devices are the host's, and everything a browser decides about
   them is the host half's** (`scripts/usb.ts` over `HtmlDevices.usb`, the
   page's classes in `usb-apis.ts`). The seam says which devices are attached,
