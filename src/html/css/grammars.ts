@@ -225,7 +225,7 @@ export function textDecorationParts(
     } else if (
       lower === 'auto' ||
       lower === 'from-font' ||
-      /^(?:calc|min|max|clamp)\(/.test(lower) ||
+      /^(?:calc(?:-mix)?|min|max|clamp)\(/.test(lower) ||
       /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:[a-z]+|%)$/.test(lower) ||
       lower === '0'
     ) {

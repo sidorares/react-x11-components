@@ -42,7 +42,7 @@ const DASHED = /^--(?:[\w-]|[^\x00-\x7f]|\\[\s\S])*$/;
 const UA_IDENT = /^ua-(?:[\w-]|[^\x00-\x7f]|\\[\s\S])+$/i;
 const FIXED_NUMBER = /^(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?$/i;
 const MATH_FUNCTION =
-  /^(?:calc|min|max|clamp|round|mod|rem|abs|sign|random|progress|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(/i;
+  /^(?:calc(?:-mix)?|min|max|clamp|round|mod|rem|abs|sign|random|progress|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(/i;
 
 /** The words a sharing is made of, past which an argument is a value. */
 const SHARING_WORD =

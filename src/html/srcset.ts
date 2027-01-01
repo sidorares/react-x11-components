@@ -286,7 +286,7 @@ const PROBE = { em: 16, rem: 16, vw: 1000, vh: 1000, scale: 1 };
 
 /** A math function's name, which may come out below zero and is held at
  *  zero where it does, where a length written below zero is none. */
-const MATH = /^(?:-webkit-)?(?:calc|min|max|clamp)\(/i;
+const MATH = /^(?:-webkit-)?(?:calc(?:-mix)?|min|max|clamp)\(/i;
 
 /** Whether a `sizes` length is a non-negative `<length>`, or a math
  *  function of lengths. */

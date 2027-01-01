@@ -12843,6 +12843,13 @@ One with a percentage in it that layout has yet to work out reads back from
 computed: how far A is from B to C, three values of one type with no more than
 one dimension, held from 0 to 1 but where `no-clamp` before A says, and 0
 where B is C, or with `no-clamp` an infinity the way A lies.
+`calc-mix(A 25%, B 25%, C)` (CSS Values 5, 6.3) is a weighted sum of values of
+one type: a weight left out is an even share of what the others leave of 100%,
+weights past 100% in all are brought down to it, and less stays less.
+A weight is a percentage from 0 to 100, and one that is a calculation is held
+to that.
+NaN goes through `pow()`, `hypot()` and `log()`, and a logarithm to the base 1
+is NaN.
 A zero below nought keeps its sign in any unit, `-0em` as much as `-0`, so
 `sign(-0em)` is -0 and `1 / sign(-0em)` an infinity below nought.
 
