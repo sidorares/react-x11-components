@@ -131,7 +131,7 @@ test('a page hears what its containers painted, buffered ones with no observer t
             list.getEntries().forEach(function (e) {
               var r = e.intersectionRect, json = e.toJSON();
               console.log('out ' + [e.entryType, e.name === '', e.identifier, e.size, r.x, r.width, r.height,
-                e.rootElement === c, e.lastPaintedElement === i, e.firstRenderTime === e.startTime && e.startTime > 0, e.duration,
+                e.rootElement === c, e.lastPaintedElement === i, e.firstRenderTime === e.startTime && json.renderTime === e.startTime && e.startTime > 0, e.duration,
                 'rootElement' in json, json.identifier, c.containerTiming, c.containerTimingIgnore].join());
             });
           }).observe({ type: 'container', buffered: true });

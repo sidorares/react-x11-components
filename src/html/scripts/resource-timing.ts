@@ -609,6 +609,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       'firstRenderTime',
       'rootElement',
       'lastPaintedElement',
+      'renderTime',
       'paintTime',
       'presentationTime',
     ],
@@ -1132,6 +1133,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
           name: '',
           entryType: 'container',
           duration: 0,
+          renderTime: record.startTime,
           paintTime: record.startTime,
           presentationTime: null,
         });
