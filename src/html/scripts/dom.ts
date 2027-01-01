@@ -3470,7 +3470,11 @@ export function installDom(
         target._id,
         event._composed,
         given ? related._id : 0,
-        source instanceof Node ? source._id : 0,
+        source instanceof Node
+          ? source._id
+          : event._trusted && event instanceof MouseEvent && svgSeen
+            ? 'pointer'
+            : 0,
       ),
     );
     if (!packed) return [[], false];

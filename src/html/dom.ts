@@ -24,6 +24,7 @@
 //
 // [domhandler]: https://github.com/fb55/domhandler
 // [htmlparser2]: https://github.com/fb55/htmlparser2
+import { findOne } from 'domutils';
 import { Parser } from 'htmlparser2';
 import { followScriptData } from './script-data.js';
 import {
@@ -1672,6 +1673,30 @@ export interface AdoptedSheet {
 /** The sheet each `<link rel=stylesheet import>` came to (the CSS module
  *  links proposal): the module map's, one object for every link of its. */
 const MODULE_SHEETS = new WeakMap<Element, AdoptedSheet | null>();
+
+/** The element an SVG `<use>` draws a copy of, where that is in its own tree,
+ *  through any `<use>` it names: what a pointer over the copy is over (SVG 2,
+ *  5.5.4), whose listeners hear it and whose link it follows. Null for any
+ *  other element, and for one that names nothing. */
+export function instancedBy(el: Element): Element | null {
+  let at = el;
+  // one that names itself, by others or not, draws nothing
+  for (let steps = 0; steps < 32 && tagOf(at) === 'use'; steps += 1) {
+    const href = (attr(at, 'href') ?? attr(at, 'xlink:href') ?? '').trim();
+    if (!href.startsWith('#') || href.length < 2) return null;
+    const id = href.slice(1);
+    let top: AnyNode = at;
+    while (top.parent) top = top.parent;
+    const named = findOne(
+      (one) => one.attribs.id === id,
+      (top as ParentNode).children,
+      true,
+    );
+    if (!named) return null;
+    at = named;
+  }
+  return at === el || tagOf(at) === 'use' ? null : at;
+}
 
 /** Whether a `<link>` is a CSS module's: a sheet's, with an `import`, its
  *  specifier, over its `href`. Where no script runs there is no module map,

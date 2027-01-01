@@ -7,7 +7,13 @@
 // each step of the path. The node's id, the shadow-adjusted target's (0 where
 // the step has none, and the last one that had goes on being `target`), the
 // retargeted `relatedTarget`'s, and its flags.
-import { assignedSlot, isElement, shadowRootOf, ShadowRoot } from '../dom.js';
+import {
+  assignedSlot,
+  instancedBy,
+  isElement,
+  shadowRootOf,
+  ShadowRoot,
+} from '../dom.js';
 import type { AnyNode, ChildNode, Element } from '../dom.js';
 
 /** A step's flags. */
@@ -67,6 +73,10 @@ export function eventPath(
   related: AnyNode | null,
   idOf: (node: AnyNode) => number,
   source: AnyNode | null = null,
+  /** A pointer's event, which a `<use>` is the target of where it is over
+   *  the copy it draws: the element copied hears it first, as its instance
+   *  in the `<use>`'s closed shadow tree does (SVG 2, 5.5.4). */
+  pointed = false,
 ): string {
   let adjusted: AnyNode = target;
   let relatedNow = related && retarget(related, target);
@@ -107,6 +117,15 @@ export function eventPath(
     node.parent && isElement(node.parent) && shadowRootOf(node.parent)
       ? assignedSlot(node as ChildNode)
       : null;
+  const copied = pointed && isElement(target) ? instancedBy(target) : null;
+  if (copied) {
+    out.push(
+      idOf(copied),
+      idOf(copied),
+      relatedNow ? idOf(relatedNow) : 0,
+      ROOT_OF_CLOSED_TREE | IN_SHADOW_TREE,
+    );
+  }
   push(target, target, relatedNow, false);
   let slottable: AnyNode | null = assigned(target) ? target : null;
   let parent = parentOf(target);

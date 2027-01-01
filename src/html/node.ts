@@ -168,6 +168,7 @@ import {
   editedLinkSheet,
   flatChildrenOf,
   flatParentOf,
+  instancedBy,
   HtmlSource,
   imageUrlOf,
   feImageUrlOf,
@@ -15856,6 +15857,12 @@ export class HtmlViewNode extends Node {
    *  link stays this package's. */
   hrefAtPoint(x: number, y: number): string | null {
     const el = this.elementAtPoint(x, y);
+    // the link a `<use>` draws a copy of is the one under it
+    const copied = el && instancedBy(el);
+    if (copied) {
+      const href = this.hrefOf(copied);
+      if (href !== null) return href;
+    }
     let node: Element | null = el;
     // up the flat tree: a link in a shadow tree around a slot is the link
     // of what is assigned to the slot

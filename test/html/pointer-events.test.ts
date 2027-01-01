@@ -1765,3 +1765,38 @@ test('an interest invoker waits for its delay, a disabled one and a link that go
   await p.key(0x78);
   await says(p, ['gone false'], 'taken out, it tells nothing');
 });
+
+test('a pointer over the copy a <use> draws is heard by the element copied, in its closed tree, and follows its link', async () => {
+  // SVG 2, 5.5.4; WPT's use-event-listener-no-loss-of-events and
+  // a.target-dynamic-update
+  const p = await page(
+    '<style>body{margin:0}svg{display:block}</style>' +
+      '<svg width="300" height="100">' +
+      '<defs><rect id="r" width="50" height="50" onclick="console.log(\'attribute\')"/>' +
+      '<use id="again" href="#r"/></defs>' +
+      '<use id="u" href="#again"/>' +
+      '<a id="l" href="#there"><rect x="100" width="50" height="50"/></a>' +
+      '<use id="v" href="#l" x="100"/></svg>' +
+      `<script>
+        r.addEventListener('mouseover', () => { console.log('over'); r.setAttribute('fill', 'red'); });
+        r.addEventListener('click', (e) => console.log(e.target.id, e.currentTarget.id, e.composedPath()[0].id));
+        u.addEventListener('click', (e) => console.log(e.target.id, e.composedPath()[0].id, e.composedPath().includes(r)));
+        addEventListener('hashchange', () => console.log('at ' + location.hash));
+      </script>`,
+  );
+  await p.move(20, 20);
+  await p.press();
+  await p.release();
+  // a script's event on the <use> is its alone
+  assert.deepEqual(p.log.splice(0), [
+    'over',
+    'attribute',
+    'r r r',
+    'u u false',
+  ]);
+  await p.move(220, 20);
+  await p.press();
+  await p.release();
+  await p.step();
+  assert.deepEqual(p.log, ['at #there']);
+});

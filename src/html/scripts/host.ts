@@ -12234,7 +12234,8 @@ export class DomHost {
           b === true,
           c ? this._node(c) : null,
           (node) => this.idOf(node),
-          d ? this._node(d) : null,
+          typeof d === 'number' ? this._node(d) : null,
+          d === 'pointer',
         );
       },
     ],
