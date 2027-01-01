@@ -47,6 +47,7 @@ import {
   isDisabled,
   isFirstLegend,
   isFormAssociated,
+  isMultiple,
   optionChecked,
 } from '../form.js';
 import {
@@ -432,12 +433,17 @@ function authorBaseSelect(candidates: readonly Candidate[]): boolean {
 function baseSelectDeclarations(el: Element): Declaration[] {
   const size = parseInt(attr(el, 'size') ?? '', 10);
   const rows = size > 0 ? size : 4;
-  let kept = BASE_SELECT_KEPT.get(rows);
+  // a disabled one's text is half there, as its options' is from it
+  const key = isDisabled(el) ? -rows : rows;
+  let kept = BASE_SELECT_KEPT.get(key);
   if (!kept) {
     kept = parseDeclarations(
       'font: inherit; text-shadow: inherit; text-transform: initial;' +
         'letter-spacing: inherit; word-spacing: inherit; text-align: initial;' +
-        'text-indent: initial; white-space: inherit; color: inherit;' +
+        'text-indent: initial; white-space: inherit;' +
+        (key < 0
+          ? 'color: color-mix(currentColor 50%, transparent);'
+          : 'color: inherit;') +
         'background-color: transparent; user-select: none;' +
         'border: 1px solid currentColor; border-radius: 0;' +
         'box-sizing: content-box; vertical-align: baseline;' +
@@ -446,7 +452,7 @@ function baseSelectDeclarations(el: Element): Declaration[] {
         'min-block-size: calc-size(auto, max(size, 24px, 1lh));' +
         `block-size: calc(max(24px, 1lh) * ${rows});`,
     );
-    BASE_SELECT_KEPT.set(rows, kept);
+    BASE_SELECT_KEPT.set(key, kept);
   }
   return kept;
 }
@@ -11476,6 +11482,9 @@ export class Cascade {
     if (isMathMLElement(el)) return false;
     // nor what classes an animation has it in, where its `class` says others
     if (classAnimated(el)) return false;
+    // nor whether a select is a customizable one, which is noted as its
+    // candidates are gathered (`_baseSelect`): one alike another was none
+    if (el.name === 'select') return false;
     if (index.ownStyleTags.size && index.ownStyleTags.has(bucketTag(el))) {
       return false;
     }
@@ -14842,7 +14851,8 @@ export class Cascade {
       !style.styledControl &&
       style.appearance !== 'none' &&
       tagOf(el) === 'select' &&
-      isDropDown(el)
+      isDropDown(el) &&
+      !isMultiple(el)
     ) {
       style.lineHeight = 'normal';
       style.lineHeightIsLength = false;
@@ -16675,7 +16685,12 @@ export class Cascade {
     tree: { depth: number; root: ShadowRoot | null },
   ): void {
     const dropDown = isDropDown(el);
-    if (tagOf(el) !== 'select' || !authorBaseSelect(out)) {
+    if (
+      tagOf(el) !== 'select' ||
+      // no widget here takes many from a menu, so the document draws one
+      // that does, whatever its `appearance`
+      !(authorBaseSelect(out) || (dropDown && isMultiple(el)))
+    ) {
       BASE_SELECTS.delete(el);
       BASE_PICKERS.delete(el);
       return;

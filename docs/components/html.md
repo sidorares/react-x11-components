@@ -15104,6 +15104,11 @@ colour over it.
 It is pushed in the cascade as the UA's where the author's winning
 `appearance` is `base-select`, so a page's own rules for it win, and its
 options' rules are under an internal `:-rx-base-select`.
+Its options take the focus and the list box none, but by a `tabindex`: it is
+one stop for Tab, its first selected option or else its first.
+The arrow keys, Page Up, Page Down, Home, End and what is typed move the focus
+and select nothing; Space and Enter turn the option they are on over, and so
+does a click in one that takes many, leaving the rest as they are.
 **A drop-down at `appearance: base-select` is drawn by the document**, its
 button and its picker each by its own `appearance`, as Chrome has it.
 One whose `::picker(select)` is not at `base-select` has its button drawn all
@@ -15142,8 +15147,12 @@ A closed picker is `display: none`, so its options have no boxes, unless the
 page gives it another `display`.
 It takes a starting style as it opens, and a transition of its `display` keeps
 it while it shuts, as a popover's does.
-Not yet: a `<select multiple>` drop-down, which
-Chrome draws as a popup of checkboxes.
+**A `<select multiple size=1>` is a drop-down that takes many**
+(whatwg/html#8189), as in Chrome.
+Its button says how many are selected, or the one that is, and a press, Space
+or Enter on an option turns it over and leaves the picker open.
+It is drawn as a customizable one whatever its `appearance`, since no widget
+here takes many from a menu.
 
 **A meter and a progress bar are the size HTML gives them.** 5em and 10em
 wide, 1em tall, border-box, as Blink and WebKit size them; they took no room
