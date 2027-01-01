@@ -14,6 +14,7 @@ import type {
   RTCDataChannelEvents,
   RTCDataChannelInitLike,
   RTCDataChannelLike,
+  RTCPriorityLike,
   RTCStatsLike,
   RTCTransportStateLike,
 } from './rtc.js';
@@ -103,6 +104,9 @@ export interface WAssociation {
   readonly maxChannels?: number;
   /** Told as each transmission ends, which a SACK starts. */
   readonly flush?: WEvent<[]>;
+  /** A message on a stream, by its payload protocol, and one that came. */
+  send?: (stream: number, protocol: number, data: Uint8Array) => unknown;
+  readonly onReceive?: WEvent<[number, number, Uint8Array]>;
 }
 
 /** One of werift's queues: an array to 0.25, and from 0.26 a `FifoQueue`
@@ -368,6 +372,32 @@ function channelOptions(init: RTCDataChannelInitLike): Record<string, unknown> {
   };
 }
 
+/** A DCEP message's payload protocol, and its DATA_CHANNEL_OPEN (RFC 8832). */
+const DCEP = 50;
+const DCEP_OPEN = 3;
+
+/** The priorities a DATA_CHANNEL_OPEN says (RFC 8831, 6.4, and RFC 8832,
+ *  5.1), for WebRTC's four. */
+const DCEP_PRIORITY: Record<string, number> = {
+  'very-low': 128,
+  low: 256,
+  medium: 512,
+  high: 1024,
+};
+
+/** What a DATA_CHANNEL_OPEN's priority is to a page: the nearest at or above
+ *  it, and `low` for 0, which one that says nothing of it sends. */
+const priorityOfOpen = (said: number): RTCPriorityLike =>
+  said === 0
+    ? 'low'
+    : said <= 128
+      ? 'very-low'
+      : said <= 256
+        ? 'low'
+        : said <= 512
+          ? 'medium'
+          : 'high';
+
 // --- transports -------------------------------------------------------------
 
 /** A transport's candidate generations, each by its ufrag: the one its
@@ -479,7 +509,7 @@ export class WeriftTransports {
       protocol: ch.protocol,
       negotiated: ch.negotiated,
       id: typeof ch.id === 'number' ? ch.id : 0,
-      priority: 'low',
+      priority: this._priorities.get(ch.id ?? -1) ?? 'low',
     });
   }
 
@@ -487,6 +517,7 @@ export class WeriftTransports {
   channel(init: RTCDataChannelInitLike): RTCDataChannelLike {
     const ch = this._pc.createDataChannel(init.label, channelOptions(init));
     const channel = new WeriftChannel(ch, this._sctpUp, this._sctp);
+    if (!init.negotiated) this._opens.set(ch, init.priority);
     // one made before the association is up has no id until it is
     if (this._association?.associationState !== ESTABLISHED) {
       this._made.add(channel);
@@ -613,6 +644,7 @@ export class WeriftTransports {
     if (!association || association === this._association) return;
     this._association = association;
     this._sctpTold = 'connecting';
+    this._keepPriorities(association);
     association.stateChanged.connected.subscribe(() => {
       // werift gives each channel its id in its own handler, which runs
       // before this one
@@ -622,6 +654,40 @@ export class WeriftTransports {
       if (association === this._association) this._tellSctp('closed');
     });
     if (association.associationState === ESTABLISHED) this._connected();
+  }
+
+  /** What each channel the page made was given for a priority, and what the
+   *  far side said of each it opened, by its stream. */
+  private readonly _opens = new Map<WChannel, RTCPriorityLike>();
+  private readonly _priorities = new Map<number, RTCPriorityLike>();
+
+  /**
+   * A channel's priority is in the message that opens it, where werift
+   * writes 0 and reads nothing: what it hands the association is told
+   * which, and what comes is read before the channel is announced, a
+   * microtask after.
+   */
+  private _keepPriorities(association: WAssociation): void {
+    association.onReceive?.subscribe((stream, protocol, data) => {
+      if (protocol !== DCEP || data[0] !== DCEP_OPEN || data.length < 12)
+        return;
+      this._priorities.set(stream, priorityOfOpen((data[2] << 8) | data[3]));
+    });
+    const send = association.send;
+    if (typeof send !== 'function') return;
+    association.send = (stream, protocol, data, ...rest: []) => {
+      if (protocol === DCEP && data[0] === DCEP_OPEN && data.length >= 12) {
+        for (const [channel, priority] of this._opens) {
+          if (channel.id !== stream) continue;
+          const said = DCEP_PRIORITY[priority];
+          data[2] = said >> 8;
+          data[3] = said & 0xff;
+          // said once, as it opens
+          this._opens.delete(channel);
+        }
+      }
+      return send.call(association, stream, protocol, data, ...rest);
+    };
   }
 
   /** The association is up: each channel made before it that has not been

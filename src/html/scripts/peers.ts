@@ -407,6 +407,7 @@ export class PagePeers {
         const parameters = json(c) as {
           encodings?: unknown[];
           keyFrames?: boolean[];
+          degradation?: string;
         } | null;
         this._settle(
           Number(b),
@@ -414,6 +415,7 @@ export class PagePeers {
             ? t.transceiver.setParameters({
                 encodings: (parameters?.encodings ?? []) as never,
                 keyFrames: parameters?.keyFrames ?? [],
+                degradationPreference: parameters?.degradation,
               })
             : Promise.resolve(),
         );

@@ -399,7 +399,9 @@ export function installEncodedTransform(
         const text = String(rid);
         // RFC 8851's rid-syntax, which RFC 8852's narrows
         if (!/^[A-Za-z0-9]{1,255}$/.test(text)) {
-          return rejected('NotAllowedError', `The rid '${text}' is not valid.`);
+          return Promise.reject(
+            new TypeError(`The rid '${text}' is not valid.`),
+          );
         }
         // a rid of a stream the sender sends: its simulcast's, as the last
         // negotiation left them (4.3.1)
@@ -644,10 +646,9 @@ export function installEncodedTransform(
         bytes.byteOffset + bytes.byteLength,
       );
       const frame = make(kind, type, metadata, buffer, s, ++s.counter);
-      // generateKeyFrame() settles with the key frame's timestamp, before
-      // the frame is enqueued (4.3.1)
+      // generateKeyFrame() settles with the key frame, before it is
+      // enqueued (4.3.1)
       if (kind === 'video' && type === 'key' && s.keyWaiters.length) {
-        const ts = Number(metadata.rtpTimestamp ?? 0);
         // a key frame of the stream each asked of: its rid's, or the
         // first's where it named none
         const of = metadata.rid === undefined ? null : String(metadata.rid);
@@ -655,7 +656,7 @@ export function installEncodedTransform(
         s.keyWaiters = s.keyWaiters.filter((w: Any) => {
           const mine =
             w.rid === null ? of === first || of === null : w.rid === of;
-          if (mine) w.resolve(ts);
+          if (mine) w.resolve();
           return !mine;
         });
       }

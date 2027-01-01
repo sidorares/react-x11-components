@@ -35,7 +35,7 @@ import {
   audioCodecOf,
   audioDecoder,
   audioEncoder,
-  bitRateFor,
+  cappedRate,
   videoCodecOf,
   videoDecoder,
   videoEncoder,
@@ -386,6 +386,7 @@ export interface SendEncoding {
   scaleResolutionDownBy?: number;
   scaleResolutionDownTo?: { maxWidth: number; maxHeight: number };
   maxFramerate?: number;
+  maxBitrate?: number;
 }
 
 /** What a layer of a video sender keeps: its encoding, its encoder and
@@ -410,6 +411,10 @@ interface VideoLayer {
   busy: boolean;
   /** When it last took a frame, which `maxFramerate` holds it to. */
   took: number;
+  /** Whether its `maxBitrate` has it smaller than its encoding says, and how
+   *  often that changed. */
+  held: boolean;
+  heldChanges: number;
   count: {
     framesEncoded: number;
     keyFramesEncoded: number;
@@ -446,6 +451,8 @@ const newLayer = (encoding: SendEncoding): VideoLayer => ({
   wantKey: true,
   busy: false,
   took: -Infinity,
+  held: false,
+  heldChanges: 0,
   count: {
     framesEncoded: 0,
     keyFramesEncoded: 0,
@@ -484,6 +491,29 @@ export function downscaleOf(
   }
   return Math.max(1, width / maxWidth, height / maxHeight);
 }
+
+/**
+ * How far a frame of a size is scaled down again to be coded in `cap` bits a
+ * second (`maxBitrate`): to where there is a bit a second for each pixel,
+ * about the least Chrome codes a size in. What gives way under a cap is the
+ * size and never the frames, unless the page asked for its resolution to be
+ * kept (`degradationPreference`), when the picture is only coded worse.
+ */
+export function bitRateScale(
+  width: number,
+  height: number,
+  cap: number | undefined,
+  degradation: string | undefined,
+): number {
+  if (cap === undefined || degradation?.endsWith('resolution')) return 1;
+  return Math.max(
+    1,
+    Math.sqrt((width * height) / Math.max(MIN_SCALED_PIXELS, cap)),
+  );
+}
+
+/** The least a cap scales a frame down to, some 160 by 120. */
+const MIN_SCALED_PIXELS = 160 * 120;
 
 /** An I420 frame scaled down by `by` (`scaleResolutionDownBy`), each
  *  sample the mean of the box it stands for: what a lower layer of a
@@ -831,6 +861,12 @@ export class MediaSender {
     this._pump();
   }
 
+  /** The page's `degradationPreference`: what gives way under a cap. */
+  private _degradation: string | undefined;
+  degrade(preference: string | undefined): void {
+    this._degradation = preference;
+  }
+
   private _closeLayer(l: VideoLayer): void {
     void l.encoder?.then((e) => e?.close());
     l.encoder = null;
@@ -929,18 +965,18 @@ export class MediaSender {
       ...(c.qpFrames ? { qpSum: c.qpSum } : {}),
       // one spatial layer and one temporal one is all a layer encodes
       scalabilityMode: 'L1T1',
-      qualityLimitationReason: 'none',
+      qualityLimitationReason: l.held ? 'bandwidth' : 'none',
       qualityLimitationDurations: {
         none: (now - this._count.since) / 1000,
         cpu: 0,
         bandwidth: 0,
         other: 0,
       },
-      qualityLimitationResolutionChanges: 0,
+      qualityLimitationResolutionChanges: l.heldChanges,
       ...(c.width
         ? {
             // what the encoder is set to; nothing adapts it
-            targetBitrate: bitRateFor(c.width, c.height),
+            targetBitrate: cappedRate(c.width, c.height, l.encoding.maxBitrate),
             frameWidth: c.width,
             frameHeight: c.height,
             framesPerSecond: recent(c.sent).length,
@@ -1025,13 +1061,16 @@ export class MediaSender {
       due.map((layer) => {
         layer.took = now;
         layer.busy = true;
-        return this._encodeLayer(
-          layer,
-          sized(downscaleOf(layer.encoding, frame.width, frame.height)),
-          ticks,
-          time,
-          captured,
-        )
+        const by = downscaleOf(layer.encoding, frame.width, frame.height);
+        const held = bitRateScale(
+          frame.width / by,
+          frame.height / by,
+          layer.encoding.maxBitrate,
+          this._degradation,
+        );
+        if (held > 1 !== layer.held) layer.heldChanges += 1;
+        layer.held = held > 1;
+        return this._encodeLayer(layer, sized(by * held), ticks, time, captured)
           .catch(() => {})
           .finally(() => {
             layer.busy = false;
@@ -1058,7 +1097,12 @@ export class MediaSender {
     layer.implementation = encoder.implementation ?? 'libvpx';
     layer.powerEfficient = !!encoder.powerEfficient;
     const began = performance.now();
-    const chunks = await encoder.encode(frame, key, ticks);
+    const chunks = await encoder.encode(
+      frame,
+      key,
+      ticks,
+      layer.encoding.maxBitrate,
+    );
     const c = layer.count;
     c.totalEncodeTime += (performance.now() - began) / 1000;
     c.framesEncoded += chunks.length ? 1 : 0;

@@ -947,6 +947,7 @@ class WeriftTransceiver implements RTCTransceiverLike {
    */
   setParameters(parameters: {
     encodings: RTCEncodingLike[];
+    degradationPreference?: string;
     keyFrames?: boolean[];
   }): Promise<void> {
     const encodings = parameters.encodings ?? [];
@@ -954,6 +955,9 @@ class WeriftTransceiver implements RTCTransceiverLike {
     this._chooseSendCodec();
     this.encodings = encodings.map((e) => ({ ...e }));
     const rids = this.rids();
+    if ('degradationPreference' in parameters) {
+      this._send?.degrade(parameters.degradationPreference);
+    }
     // encodings with no rid are no streams a receiver could tell apart:
     // the first is sent
     this._send?.setEncodings(
@@ -969,6 +973,7 @@ class WeriftTransceiver implements RTCTransceiverLike {
         ...(e.scaleResolutionDownTo
           ? { scaleResolutionDownTo: { ...e.scaleResolutionDownTo } }
           : {}),
+        ...(e.maxBitrate !== undefined ? { maxBitrate: e.maxBitrate } : {}),
       })),
     );
     parameters.keyFrames?.forEach((key, i) => {
