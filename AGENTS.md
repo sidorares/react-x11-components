@@ -15154,7 +15154,8 @@ backdrop-filter-clip-rect-2).
 **A backdrop is read from the nearest backdrop root around the box**
 (`backdropRootOf`, Filter Effects 2, 3.1): an opacity under 1, a filter, a
 mask, a clip path, a backdrop filter, a blend, a view transition name, or
-a `will-change` naming one. Where there is one, only what it holds is
+a `will-change` naming one, as an animation in effect does (`WILL_BACKDROP`).
+Where there is one, only what it holds is
 painted (`paintBackdropRoot`), as its group has it and without its own
 effects, which apply to the backdrop with the rest; the whole document,
 canvas and all, is the root element's. So **anything new that makes a box
@@ -17170,7 +17171,8 @@ So is a frame that blends, or is in a box that blends (`mountable`): a
 `mix-blend-mode` is of the pixels the document draws too, and a mount over
 them was drawn unblended. A video that blends keeps its poster for the same
 reason.
-A filter naming an SVG `<filter>` on a frame of another origin, sandboxed
+A filter naming an SVG `<filter>` on a frame of another origin, or on a box
+around one (`referenceFilters`), sandboxed
 or holding a frame of another origin anywhere in it (`_frameForeign`), is
 left off it, as browsers leave it, and the frame is mounted as though it
 were not there. Four things are load-bearing. **A picture's view tells the
