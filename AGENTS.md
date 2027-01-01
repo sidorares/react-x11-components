@@ -17191,6 +17191,22 @@ no bar. So **anything new asked of a scroll container at every paint asks
 `wheelScrolls` before it asks `scrollStateOf`**, and leaves a selector
 (`scrollbarHidden`) for last, as `scrollBarsOf` does.
 
+**A snap container is the page's, and a scroll state its frames'**
+(`_snapContainerOf`, `pageScrollOf`, `pageScrollInFrame`). `scrollStateOf` is in
+the axes of the vertical frames around a scroll container, where a snap's areas,
+its `scroll-snap-type` and its `scroll-padding` are the page's, so a scroller in
+a vertical flow snapped nowhere. **Anything new that asks a snap container takes
+the scroll through `pageScrollOf` and what it answers back through
+`pageScrollInFrame`.** And the axis a style was written to `clip` on is noted
+beside the style (`CLIPPED_AXIS`), so **what copies a style carries it**, turned
+for a frame (`turnClippedAxis`), or a single-axis scroll container scrolls on
+both.
+
+**A scroll method answers what it started** (`scrollDone`, CSSOM View 4): each
+smooth scroll begun inside one is waited for, and told whether another scroll
+ended it. So **anything new that ends a smooth scroll calls `endSmooth`, never
+`smoothRuns.delete`**, or the page's promise never settles.
+
 **A scroll snaps by how it moved** (`layout/snap.ts`'s `SnapScroll`): an
 absolute one to the place nearest where it went, a relative one only ahead
 of where it began (`from`) and never past a `scroll-snap-stop: always`, a

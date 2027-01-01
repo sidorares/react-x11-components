@@ -14105,6 +14105,7 @@ On a container that snaps on one axis, only an area the snapport shows
 across it is a snap position, so one pushed out to the side is passed over;
 an area of no width shows where it touches the snapport.
 An area is the nearest scroll container's on each axis that container scrolls on: one inside a single-axis scroll container, `overflow: auto clip`, is that container's area across and the outer snap container's down, as Chromium has it.
+Which of the two values of its `scroll-snap-align` is for which axis is then the inner container's writing mode's to say, and its `::column`s are handed out the same way.
 On both axes a
 scroll with no direction rests at the nearest pair of places, one on each,
 at which the snapport shows both areas, which may be one area's place on
@@ -14120,7 +14121,12 @@ frame for a quarter to most of a second, eased, with one `scrollend` at its
 end. A scroll of the same scroller ends it, but for one to where it is going
 already, which goes on; nested scrollers line the element up where the
 smooth scrolls inside them will leave it; and a scroller that snaps scrolls
-at once. A scroll that brings an element into view — `scrollIntoView`, the
+at once.
+Each of those methods answers a promise of `{ interrupted }`, settled once
+every scroll it started is over (CSSOM View 4).
+`scrollParent()` is the scroll container that scrolls an element, past one in
+a shadow tree the element is not in.
+A scroll that brings an element into view — `scrollIntoView`, the
 URL's fragment — lines the element up as its
 `scroll-snap-align` says where it is an area, whatever `block` and `inline`
 asked, in a container that snaps and in one that does not; A scroll container further out lines up the
@@ -14171,7 +14177,10 @@ the right in a right-to-left line, and in `vertical-rl`, where the block
 axis runs across (CSS Scroll Snap 1, 6.2). The viewport's are the
 document's principal writing mode's, the body's `writing-mode` and
 `direction`, which a browser hands the viewport (CSS Writing Modes 4, 8),
-with the root's `scroll-snap-type`. A multicol scroll container's
+with the root's `scroll-snap-type`.
+`scroll-snap-type: pair` (Scroll Snap 2) snaps both axes to one area, and
+takes none that lines up on one axis alone.
+A multicol scroll container's
 columns are snap areas where its `::column` has a `scroll-snap-align` (CSS
 Overflow 5, 5.1): each column box its layout set, in any writing mode; the
 only properties `::column` takes here are scroll snapping's, and a snap to a
