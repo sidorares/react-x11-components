@@ -604,6 +604,7 @@ export function installDom(
     'editingStyle',
     'colorText',
     'fontMedium',
+    'copiedBy',
     'eventPath',
     'pointerChain',
     'pointerOver',
@@ -82355,8 +82356,12 @@ export function installDom(
             ? { pointerId: -1 }
             : { ...POINTERS.fields(0), persistentDeviceId: 0 };
         // what it activates is what was around it as it was dispatched
-        // (`activated`)
+        // (`activated`), and first what a `<use>` draws a copy of there
         const path = elementPath(target);
+        if (e.type === 'click' && target.localName === 'use') {
+          const copied = Number(call('copiedBy', target._id));
+          if (copied) path.unshift(wrap(copied));
+        }
         const go = dispatchTask(
           target,
           trusted(

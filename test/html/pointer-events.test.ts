@@ -1765,3 +1765,30 @@ test('an interest invoker waits for its delay, a disabled one and a link that go
   await p.key(0x78);
   await says(p, ['gone false'], 'taken out, it tells nothing');
 });
+
+test('a click on the copy a <use> draws of a link follows it, and the element copied hears nothing', async () => {
+  // WPT's a.target-dynamic-update, and use-event-listener.tentative, the
+  // model svgwg#1211 proposes
+  const p = await page(
+    '<style>body{margin:0}svg{display:block}</style>' +
+      '<svg width="300" height="100">' +
+      '<defs><use id="again" href="#l"/></defs>' +
+      '<a id="l" href="#there" onclick="console.log(\'link\')"><rect width="50" height="50"/></a>' +
+      '<use id="u" href="#l" x="100"/><use id="v" href="#again" x="200"/></svg>' +
+      `<script>
+        u.addEventListener('click', (e) => console.log(e.target.id));
+        v.addEventListener('click', (e) => { console.log(e.target.id); e.preventDefault(); });
+        addEventListener('hashchange', () => { console.log('at ' + location.hash); location.hash = ''; }, { once: true });
+      </script>`,
+  );
+  await p.move(120, 20);
+  await p.press();
+  await p.release();
+  await p.step();
+  assert.deepEqual(p.log.splice(0), ['u', 'at #there']);
+  await p.move(220, 20);
+  await p.press();
+  await p.release();
+  await p.step();
+  assert.deepEqual(p.log, ['v']);
+});

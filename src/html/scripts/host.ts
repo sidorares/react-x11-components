@@ -232,6 +232,7 @@ import {
   shadowRootAround,
   flatChildrenOf,
   flatParentOf,
+  instancedBy,
   topLayerIn,
   topLayerOf,
   treeGeneration,
@@ -12236,6 +12237,14 @@ export class DomHost {
           (node) => this.idOf(node),
           d ? this._node(d) : null,
         );
+      },
+    ],
+    // the element a `<use>` draws a copy of, which a click on it is on
+    [
+      'copiedBy',
+      function (op, a, b, c, d) {
+        const el = instancedBy(this._element(a));
+        return el ? this.idOf(el) : 0;
       },
     ],
     // what a pointer is over and around it (`pointers.ts`), and how far

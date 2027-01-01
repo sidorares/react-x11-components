@@ -57,6 +57,7 @@ import { hx } from './hx.js';
 import {
   attr,
   flatParentOf,
+  instancedBy,
   isElement,
   isXmlType,
   shadowRootOf,
@@ -4005,6 +4006,9 @@ function ownFont(url: string, origin: DocumentOrigin): boolean {
 }
 
 function linkAround(el: Element | null | undefined): Element | null {
+  // one a `<use>` draws a copy of, before any around the `<use>`
+  const copied = el && instancedBy(el);
+  if (copied && tagOf(copied) === 'a') return copied;
   for (let at = el ?? null; at; at = flatParentOf(at)) {
     if (tagOf(at) === 'a' || tagOf(at) === 'area') return at;
   }

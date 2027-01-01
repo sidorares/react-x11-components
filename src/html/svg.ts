@@ -2308,6 +2308,7 @@ export class SvgDrawing {
     else {
       drawing = new SvgDrawing(this._root, this.intrinsics, true, this._target);
       drawing._linked = parameters;
+      drawing.shownAt = this.shownAt;
       drawing.markup = this.markup;
       drawing.objects = this.objects;
       drawing._families = this._families;
@@ -2680,6 +2681,8 @@ export class SvgDrawing {
     );
   }
 
+  /** The stretch of an SVG image's animations its URL's `t=` names. */
+  shownAt: readonly [number, number] | null = null;
   private _smil: SmilImage | null | undefined;
 
   /** An SVG image's animations (`SmilImage`), which its own clock runs as
@@ -2689,7 +2692,7 @@ export class SvgDrawing {
     if (this._smil === undefined) {
       this._smil =
         this._standalone && holdsAnimations(this._root)
-          ? new SmilImage(this._root)
+          ? new SmilImage(this._root, this.shownAt)
           : null;
     }
     return this._smil;
@@ -7577,6 +7580,7 @@ export function svgFromBytes(
     }
     const drawing = new SvgDrawing(root, svgIntrinsics(root), true, target);
     drawing.readsParameters = /\benv\(|currentcolor/i.test(text);
+    drawing.shownAt = timeFragment(fragment);
     if (
       /<(?:[\w.-]+:)?foreignobject[\s/>]/i.test(text) &&
       drawsForeignObjects() &&
@@ -7596,6 +7600,24 @@ export function svgFromBytes(
   } catch {
     return null;
   }
+}
+
+/**
+ * The stretch of time a media fragment names, in ms (Media Fragments URI 1.0,
+ * 4.2.1; SVG 2, 16.1.3): `t=` and a start, an end or both, as seconds or as
+ * `hh:mm:ss`, which an `npt:` may say, after an `svgView()` as well. Null for
+ * none, and for an end at or before its start.
+ */
+function timeFragment(fragment: string): [number, number] | null {
+  const m = /(?:^|&)t=(?:npt:)?([\d:.]*)(?:,([\d:.]+))?(?:&|$)/.exec(fragment);
+  if (!m || !(m[1] || m[2])) return null;
+  const at = (text: string): number =>
+    /^(?:(?:\d+:)?\d\d:)?\d+(?:\.\d*)?$/.test(text)
+      ? text.split(':').reduce((sum, part) => sum * 60 + Number(part), 0) * 1000
+      : NaN;
+  const from = m[1] ? at(m[1]) : 0;
+  const to = m[2] ? at(m[2]) : Infinity;
+  return from < to ? [from, to] : null;
 }
 
 /** The region a spatial media fragment names (`mediaFragment`). */
