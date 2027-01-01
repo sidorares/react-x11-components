@@ -1,5 +1,6 @@
 // <Html> — form controls: the widgets mounted beside the document, and the
 // ones it draws.
+import { isPickerOpen } from '../../src/html/dom.js';
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
 import {
@@ -7530,3 +7531,21 @@ interface PartBox {
   style: { color: string; backgroundColor: string };
   children: PartBox[];
 }
+
+test('a picker its own :open rule turns into the other kind is shut as showPicker() returns', async () => {
+  // WPT's switch-picker-appearance
+  const { node } = await render(
+    '<style>select, ::picker(select) { appearance: base-select }' +
+      ' #s:open::picker(select) { appearance: auto }</style>' +
+      '<select id="s"><option>a</option></select><select id="k"><option>b</option></select>',
+  );
+  const el = view(node);
+  const open = (id: string) => {
+    const select = findById(el.document, id)!;
+    el.interactive!.showPicker(select);
+    return isPickerOpen(select);
+  };
+  await act(() => {
+    assert.deepStrictEqual([open('s'), open('k')], [false, true]);
+  });
+});
