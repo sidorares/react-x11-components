@@ -858,6 +858,7 @@ import {
   paintCover,
   recolouredRuns,
   imageObjectPainter,
+  paintCrossFade,
   drawsPaint,
   paintDocument,
   rootScheme,
@@ -3138,6 +3139,7 @@ export class HtmlViewNode extends Node {
       this._lifecycle();
     };
     this._resources.imageDocument = (svg) => this._imageDocument(svg);
+    this._resources.fadePainter = paintCrossFade;
 
     this._resources.takesPreload = (url, request) =>
       this._props().takesPreload?.({ ...request, url }) ?? true;

@@ -56,6 +56,9 @@ import {
 } from './values.js';
 import type { FontSizeBasis, Len, Pct, UnitContext } from './values.js';
 import { paintKeyOf } from './paint-image.js';
+import { mathAnglePercentage } from './math.js';
+import { fadeKeyOf, fadeOf } from './cross-fade.js';
+import type { FadePart } from './cross-fade.js';
 import { firstOf, mapList, ruleInset, ruleList, single } from './gap-rule.js';
 import type { RuleInset, RuleList } from './gap-rule.js';
 import { cornerShapeOf } from './corner-shape.js';
@@ -6240,7 +6243,9 @@ export function applyDeclaration(
       const parsed = parseContent(
         value,
         (text) => {
-          const image = imageSetOf(text, ctx);
+          const image = IMAGE_SET.test(text)
+            ? imageSetOf(text, ctx)
+            : backgroundImageOf(text, ctx);
           if (image === undefined) return undefined;
           const url = urlOf(image);
           return url === null ? null : { url, density: densityOf(image) };
@@ -7051,6 +7056,10 @@ export function applyDeclaration(
           const set = imageSetOf(part, ctx);
           if (image !== undefined || set === undefined) return;
           image = urlImageOf(set);
+        } else if (v.startsWith('cross-fade(')) {
+          const fade = backgroundImageOf(part, ctx);
+          if (image !== undefined || typeof fade !== 'string') return;
+          image = fade;
         } else if (v.startsWith('url(') || IMAGE_FUNCTION.test(v)) {
           if (image !== undefined) return;
           image = v.startsWith('url(')
@@ -7090,6 +7099,9 @@ export function applyDeclaration(
       } else if (IMAGE_SET.test(v)) {
         const set = imageSetOf(v, ctx);
         if (set !== undefined) style.listStyleImage = urlImageOf(set);
+      } else if (/^cross-fade\(/i.test(v)) {
+        const fade = backgroundImageOf(v, ctx);
+        if (typeof fade === 'string') style.listStyleImage = fade;
       } else if (IMAGE_FUNCTION.test(v.toLowerCase())) {
         // a gradient, drawn as an image of no size of its own (CSS Lists 3,
         // 3.1); any other image function, none this draws a marker as
@@ -8851,6 +8863,16 @@ function imageByCors(image: BackgroundImage): BackgroundImage {
 /** A store's key for an image asked for by CORS, in the mode its url says
  *  where it says one (`requestKeyed`). */
 function byCors(key: string): string {
+  const fade = fadeOf(key);
+  if (fade) {
+    return fadeKeyOf({
+      ...fade,
+      parts: fade.parts.map((part) => ({
+        ...part,
+        image: part.image && imageByCors(part.image),
+      })),
+    });
+  }
   if (!/^https?:/i.test(key)) return key;
   const { url, mode, ...request } = corsOfKey(key);
   return mode ? key : requestKeyed(url, { ...request, mode: 'anonymous' });
@@ -9494,6 +9516,7 @@ function backgroundImageOf(
     if (gradientSyntax(v) === false || crossFadeSyntax(lower) === false) {
       return undefined;
     }
+    if (lower.startsWith('cross-fade(')) return crossFadeOf(v, ctx);
     return parseGradient(v, ctx);
   }
   if (lower.startsWith('src(')) return srcUrl(v);
@@ -9501,6 +9524,36 @@ function backgroundImageOf(
   if (lower.startsWith('filter(')) return filteredImageOf(v, ctx);
   if (lower !== 'none' && !lower.startsWith('url(')) return undefined;
   return imageUrlOf(v);
+}
+
+/** A `cross-fade()` (CSS Images 4, 2.6), as its key (`cross-fade.ts`);
+ *  undefined where one of its images is none. */
+function crossFadeOf(text: string, ctx: UnitContext): string | undefined {
+  const end = closingParen(text, 11);
+  if (end >= 0 && end < text.length - 1) return undefined;
+  const parts: FadePart[] = [];
+  for (const arg of splitCommas(text.slice(11, end < 0 ? undefined : end))) {
+    let share: number | null = null;
+    let image: BackgroundImage | undefined;
+    let color: string | null = null;
+    for (const word of splitValue(arg.trim())) {
+      const amount = share === null ? parseLength(word, ctx) : null;
+      if (amount !== null && typeof amount === 'object' && 'pct' in amount) {
+        share = Math.min(100, Math.max(0, amount.pct));
+        continue;
+      }
+      if (image !== undefined || color !== null) return undefined;
+      color = parseColor(word);
+      if (color !== null) continue;
+      image = backgroundImageOf(word, ctx);
+      if (image === undefined) return undefined;
+    }
+    if (image === undefined && color === null) return undefined;
+    parts.push({ image: image ?? null, color, share });
+  }
+  return parts.length
+    ? fadeKeyOf({ parts, text: absoluteImageText(text, ctx) })
+    : undefined;
 }
 
 /**
@@ -10179,7 +10232,7 @@ function parseStops(
     if (
       MODERN_COLOR.test(parts[0]) ||
       /\(\s*from\s/i.test(parts[0]) ||
-      /(?:^|[\s(,/])none(?=[\s),/])/i.test(parts[0])
+      MISSING_IN.test(parts[0])
     ) {
       modern = true;
     }
@@ -10206,7 +10259,14 @@ function parseStops(
   }
   const space = method?.space ?? (modern ? 'oklab' : 'srgb');
   const hue = method?.hue ?? 'shorter';
-  if (space === 'srgb' && !hints.some((h) => h != null)) return { stops };
+  if (
+    space === 'srgb' &&
+    !hints.some((h) => h != null) &&
+    // a component left out is its neighbour's, either side of the stop
+    !written.some((c) => MISSING_IN.test(c))
+  ) {
+    return { stops };
+  }
   // one with `currentColor` in it is mixed where it is used, whose colour
   // that is
   if (written.some((c) => /currentcolor/i.test(c))) {
@@ -10214,6 +10274,9 @@ function parseStops(
   }
   return { stops: expandStops(stops, written, hints, space, hue) ?? stops };
 }
+
+/** A component a colour leaves out. */
+const MISSING_IN = /(?:^|[\s(,/])none(?=[\s),/])/i;
 
 /** Each gradient that waits for `currentColor` in the colour it was last
  *  used in: an element draws its own every paint. */
@@ -10468,7 +10531,13 @@ function expandStops(
       if (middle >= 1) return 0;
       return Math.pow(t, Math.log(0.5) / Math.log(middle));
     };
-    const plain = space === 'srgb' && (!hint || middle === 0.5);
+    // a component a stop leaves out is its neighbour's, another one either
+    // side of it, which is two colours at the one place
+    const missing =
+      MISSING_IN.test(written[i - 1]) || MISSING_IN.test(written[i]);
+    const straight = space === 'srgb' && (!hint || middle === 0.5);
+    const plain = straight && !missing;
+    let last = c1;
     const mixable = !plain && c0 !== c1 && !/currentcolor/i.test(c0 + c1);
     if (mixable || (hint && c0 !== c1 && !/currentcolor/i.test(c0 + c1))) {
       // the colours as written where both are read so, else as drawn
@@ -10516,7 +10585,7 @@ function expandStops(
       // side of it say the mix bends there, so one that bends nowhere
       // costs what it did
       const arc = hueArc(m0, m1, space, hue);
-      let steps = MIX_STEPS;
+      let steps = straight ? 1 : MIX_STEPS;
       while (arc > steps * HUE_STEP + 1e-6) steps *= 2;
       const grid: string[] = [];
       for (let k = 0; k <= steps; k += 1) {
@@ -10530,6 +10599,12 @@ function expandStops(
           ? bent(levels[k - 1], y, levels[k + 1])
           : false,
       );
+      if (missing && grid.length > steps) {
+        if (i === 1) out.length = 0;
+        // each as a stop written so is drawn
+        push(0, parseColor(grid[0]) ?? grid[0]);
+        last = parseColor(grid[steps]) ?? grid[steps];
+      }
       for (let k = 1; k < grid.length; k += 1) {
         const t0 = (k - 1) / steps;
         const t = k / steps;
@@ -10542,7 +10617,7 @@ function expandStops(
         if (k < steps) push(t, grid[k]);
       }
     }
-    out.push({ color: c1, at: lenOf(b) });
+    out.push({ color: last, at: lenOf(b) });
   }
   return out;
 }
@@ -10634,6 +10709,20 @@ function parseConicGradient(
     (part) => {
       const deg = turnsOf(part, ctx);
       if (deg !== null) return deg === 0 ? 0 : { pct: deg / 3.6 };
+      // a calculation of percentages, and of angles with them, which are as
+      // much of a turn as they are
+      if (isMathFunction(part) && mathAnglePercentage(part)) {
+        const turned = parseLength(
+          part.replace(ANGLE_IN, (_, n: string, unit: string) => {
+            const degrees = parseAngle(`${n}${unit}`, false)!;
+            return `${degrees / 3.6}%`;
+          }),
+          ctx,
+        );
+        return turned === null || turned === AUTO
+          ? null
+          : { pct: resolve(turned, 100) };
+      }
       const len = parseLength(part, ctx);
       // a percentage is of a turn; a length is no position round one
       return len !== null && typeof len === 'object' && !len.px && !len.of
@@ -10645,6 +10734,10 @@ function parseConicGradient(
   Object.assign(out, stops);
   return out;
 }
+
+/** An angle in a calculation. */
+const ANGLE_IN =
+  /(?<![\w.])([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(deg|grad|rad|turn)\b/gi;
 
 /** The images CSS3 has beyond `url()`, which a layer may name: a linear
  *  and a radial gradient are drawn, repeating or not, and the rest draw as

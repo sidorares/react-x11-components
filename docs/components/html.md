@@ -11813,6 +11813,20 @@ whole element when an application grows it past the document — so an email's
 Its image is sized by the root element and repeated over the rest, so a
 gradient on a page shorter than the window repeats below it, in the stripes a
 browser shows.
+A stop's place is a calculation of percentages, or of angles with them, as
+much as either alone.
+In any gradient a component a stop leaves out is its neighbour's (CSS Color 4,
+12.2), which is two colours at the one place where both neighbours have one.
+
+A `cross-fade()` (CSS Images 4, 2.6) is its images added together at their
+percentages, each a url's, a gradient, a colour or a `cross-fade()` again, in
+a background, a mask, a border image, `content` and a list's marker.
+What the percentages leave of 100 is shared by the images that say none, and
+percentages that come to less than 100 leave the image that much see-through.
+It is as large as its images with a size of their own average by their
+percentages, and draws nothing until each has come or failed.
+`-webkit-cross-fade()`, whose percentage comes last, is read and draws
+nothing.
 
 A large linear gradient that runs straight down or straight across is shaded
 once a strip and copied: its colours do not change along the other axis, so a
