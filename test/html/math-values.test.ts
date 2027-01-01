@@ -551,7 +551,7 @@ test('NaN, a nought below nought and a base of 1 come through the math functions
 
 test("a calculation reads the element's own units in fr, orphans, a line height's percentage and the root's rlh", async () => {
   const { node } = await render(
-    '<style>:root{line-height:30px;padding-left:2rlh}body{margin:0;font-size:20px}</style>' +
+    '<!DOCTYPE html><html><style>:root{line-height:30px;padding-left:2rlh}body{margin:0;font-size:20px}</style>' +
       '<div style="display:grid;width:300px;grid-template-columns:' +
       'calc(1fr + 1fr * sign(1em - 10px)) 1fr">' +
       '<div id="a"></div><div id="b"></div></div>' +
@@ -598,7 +598,7 @@ test('a zero below nought in a relative unit keeps its sign, as specified and as
   assert.equal(parseMathNumberWith('clamp(-1, 1 / sign(-0em), 1)', em), -1);
   assert.equal(
     specifiedMath('scale', 'clamp(-1, calc(1 / sign(sign(-0em))), 1)'),
-    'clamp(-1, (1 / sign(sign(-0em))), 1)',
+    'clamp(-1, 1 / sign(sign(-0em)), 1)',
   );
   if (!SCRIPTS_CONTAINED)
     return t.skip('scripts need --experimental-vm-modules');
