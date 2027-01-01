@@ -4083,7 +4083,7 @@ const NUMBER =
  */
 function tidyValue(value: string): string {
   if (!/[.+'(]|-0/.test(value)) return value;
-  if (/\b(?:var|env|attr|random-item)\(/i.test(value)) return value;
+  if (/\b(?:var|env|attr|inherit|random-item)\(/i.test(value)) return value;
   let out = '';
   let i = 0;
   let plain = '';

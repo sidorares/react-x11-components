@@ -743,8 +743,9 @@ test(
     assert.deepEqual(
       got.map((v, i) => `${cases[i][0]} ${cases[i][2]} = ${v}`),
       [
-        ...conditions.map(([own, , yes], i) =>
-          `${own} ${cases[i][2]} = ${yes ? 'yes' : 'no'}`),
+        ...conditions.map(
+          ([own, , yes], i) => `${own} ${cases[i][2]} = ${yes ? 'yes' : 'no'}`,
+        ),
         ...values.map(([, value, to]) => ` ${value} = ${to}`),
       ],
     );

@@ -292,12 +292,12 @@ export function earlyRandoms(
         const words: string[] = [];
         if (sharing.dashed) words.push(sharing.dashed);
         if (sharing.element || sharing.auto) words.push('element-scoped');
-        words.push(
-          sharing.ua ??
-            (sharing.scope === 'property'
-              ? `ua-early-${name}`
-              : `ua-early-${name}-${index}`),
-        );
+        // one that says neither the property nor a place shares by its name
+        // or its element alone
+        if (sharing.ua) words.push(sharing.ua);
+        else if (sharing.scope === 'property') words.push(`ua-early-${name}`);
+        else if (sharing.scope || sharing.auto)
+          words.push(`ua-early-${name}-${index}`);
         head = words.join(' ');
       }
       const step = call.step === null ? '' : `, ${call.step}`;
@@ -422,7 +422,11 @@ export function randomValue(
 /** A number as a value: one that is no finite number as the calculation
  *  that is the only way to write it. */
 function numberText(n: number, unit: string): string {
-  if (Number.isFinite(n)) return `${n}${unit}`;
+  // a number that is no whole one is a calculation too, which an integer
+  // rounds where it takes one (CSS Values 4, 10.9.2)
+  if (Number.isFinite(n)) {
+    return unit || Number.isInteger(n) ? `${n}${unit}` : `calc(${n})`;
+  }
   const word = Number.isNaN(n) ? 'NaN' : n > 0 ? 'infinity' : '-infinity';
   return unit ? `calc(${word} * 1${unit})` : `calc(${word})`;
 }

@@ -915,6 +915,8 @@ export function validVars(value: string): boolean {
       // argument (CSS Values 5, 7.7): only what could be no value is refused
       if (
         !head.trim() ||
+        // an `attr()` names one attribute, in one namespace
+        /^\s*\*\|/.test(head) ||
         unbalanced(head) ||
         braceAtTop(head) ||
         !validArguments(head)

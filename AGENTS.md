@@ -2125,6 +2125,20 @@ new that reads an element's custom properties after its font reads
 value or a set reads of the element joins the key in `_computedCustom`, or
 two elements alike in their declarations share a value one of them computed.
 
+**What an `if()`'s `style()` compares, and what a `::part()` rule's `attr()`
+reads, is an element's to say** (`IfEnvironment.asker`, `_styleAsker`;
+`Candidate.host`). `style()` reads the element's units, its properties'
+registrations and its parent's properties, so a custom property with one in it
+is worked out again once the element's font is settled (`_computedCustom`),
+and its text is in no key two elements share. A `::part()` rule's `attr()` is
+its host's and its `sibling-index()` 1, and a change of the host's attribute
+reaches what its tree holds. So **anything new a substitution reads of the
+element goes on `asker`**, and **anything that substitutes a declaration's
+value asks `_partHosts` first**, or a part reads its own attribute.
+**And a name that is a substitution function is in every list of them**: the
+checks in `style.ts` and `specified.ts` that leave a value for later each name
+all, and one that left out `inherit` refused `color: inherit(--x, {…})`.
+
 **What an `attr()` reads never reaches a URL** (CSS Values 5, 8.7.2). The
 value an `attr()` substitutes is tainted, and so is the whole of anything
 a substitution made with one: a custom property (`CustomProps.taint`), a

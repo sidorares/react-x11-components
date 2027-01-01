@@ -15576,7 +15576,7 @@ function cascadeTakesNow(name: string, value: string): boolean | undefined {
     if (
       !v ||
       CSS_WIDE_KEYWORD.test(v) ||
-      /(?<![\w-])(?:var|env|attr|ident|if|random-item|sibling-index|sibling-count)\(/.test(
+      /(?<![\w-])(?:var|env|attr|ident|if|inherit|random-item|sibling-index|sibling-count)\(/.test(
         v,
       )
     ) {
@@ -15593,7 +15593,7 @@ function cascadeTakesNow(name: string, value: string): boolean | undefined {
   const v = value.trim();
   if (
     !v ||
-    /(?<![\w-])(?:var|env|attr|ident|if|random-item|sibling-index|sibling-count)\(/i.test(
+    /(?<![\w-])(?:var|env|attr|ident|if|inherit|random-item|sibling-index|sibling-count)\(/i.test(
       v,
     )
   ) {
