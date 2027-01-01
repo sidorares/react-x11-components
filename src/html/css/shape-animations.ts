@@ -25,13 +25,18 @@ import {
   NO_ANIMATIONS,
   animationLonghand,
   ANIMATION_LONGHANDS,
+  NO_TRANSITIONS,
+  TRANSITION_LONGHANDS,
+  ease,
   parseAnimation,
+  parseTransition,
   progressAt,
   spanAt,
   timingAt,
   tracksOf,
+  transitionLonghand,
 } from './animation.js';
-import type { Animations } from './animation.js';
+import type { Animations, Easing, Transitions } from './animation.js';
 import { blend } from './color.js';
 import { interpolateField, interpolateTransforms } from './interpolate.js';
 import type { Declaration, KeyframesRule } from './parse.js';
@@ -89,6 +94,8 @@ const MOTION = new Set([
   'animation-range-start',
   'animation-range-end',
   ...Object.keys(ANIMATION_LONGHANDS),
+  'transition',
+  ...Object.keys(TRANSITION_LONGHANDS),
   'transform',
   'transform-origin',
   'transform-box',
@@ -117,6 +124,8 @@ export interface ShapeMotion {
   timelines?: readonly TimelineRef[] | null;
   rangeStarts?: readonly RangeEdge[] | null;
   rangeEnds?: readonly RangeEdge[] | null;
+  /** `transition`, where a rule set any of it. */
+  transitions?: Transitions;
   transform: string | null;
   origin: string | null;
   box: string | null;
@@ -181,6 +190,15 @@ export function addMotion(
     const set = animationLonghand(was.animations, key, v);
     return set ? { ...was, animations: set } : motion;
   }
+  if (prop === 'transition') {
+    const parsed = parseTransition(v);
+    return parsed ? { ...was, transitions: parsed } : motion;
+  }
+  const part = TRANSITION_LONGHANDS[prop];
+  if (part) {
+    const set = transitionLonghand(was.transitions ?? NO_TRANSITIONS, part, v);
+    return set ? { ...was, transitions: set } : motion;
+  }
   if (prop === 'transform') {
     if (/^(?:initial|unset|revert)$/i.test(v)) {
       return { ...was, transform: 'none' };
@@ -202,6 +220,39 @@ export function addMotion(
   }
   return motion;
 }
+
+/** A property of an element in transition (CSS Transitions 1, 3): a shape's
+ *  property by its text, a transform by its functions. */
+interface ShapeTransit {
+  from: unknown;
+  to: unknown;
+  /** When it starts, its delay over, and how long it runs. */
+  start: number;
+  duration: number;
+  easing: Easing;
+  /** Where one that turns back came from, and how much of a whole
+   *  transition it is (3.1, the reversing-adjusted start value and the
+   *  reversing shortening factor). */
+  back: unknown;
+  part: number;
+}
+
+/** What an element's transitions go by: what each property they are of came
+ *  to as it was last asked, and the ones under way. */
+interface ShapeChange {
+  values: Map<string, unknown>;
+  running: Map<string, ShapeTransit>;
+}
+
+/** Whether two values a transition compares are one. */
+const sameEnd = (a: unknown, b: unknown): boolean =>
+  a === b ||
+  (typeof a === 'object' &&
+    typeof b === 'object' &&
+    JSON.stringify(a) === JSON.stringify(b));
+
+/** What moves an element, which a transition runs as its functions. */
+const MOVES = new Set(['transform', 'translate', 'rotate', 'scale']);
 
 /** Whether an element's rules put it on a motion path. */
 function onPath(motion: ShapeMotion): boolean {
@@ -261,6 +312,7 @@ export class ShapeAnimations {
   private _roots = new Set<Element>();
   private _instances = new WeakMap<Element, WeakMap<Element, Element>>();
   private _copies = new WeakSet<object>();
+  private _changes = new WeakMap<Element, ShapeChange>();
 
   constructor(now: () => number) {
     this.now = now;
@@ -445,6 +497,100 @@ export class ShapeAnimations {
     return { samples, next };
   }
 
+  /**
+   * What an element's transitions make of its properties now, by name, over
+   * `valueOf`, what each comes to with none: started where one came to
+   * another value since the element was last asked, as the drawing was last
+   * drawn. `baseOf` is what a property no rule gave it came to then.
+   */
+  private _transits(
+    run: Element,
+    root: Element,
+    list: Transitions | undefined,
+    own: Record<string, string> | null,
+    valueOf: (prop: string) => unknown,
+    baseOf: (prop: string) => unknown,
+    between: (prop: string, a: unknown, b: unknown, q: number) => unknown,
+  ): Map<string, unknown> | null {
+    if (!list || !this.running()) {
+      this._changes.delete(run);
+      return null;
+    }
+    const now = this.now();
+    const was = this._changes.get(run);
+    const change = was ?? { values: new Map(), running: new Map() };
+    if (!was) this._changes.set(run, change);
+    const { values, running } = change;
+    // each property by the last of the list that names it
+    const of = new Map<string, number>();
+    list.properties.forEach((name, i) => {
+      if (name !== 'all') {
+        if (MOVES.has(name) || isShapeProp(name)) of.set(name, i);
+        return;
+      }
+      for (const prop of MOVES) of.set(prop, i);
+      for (const prop in own) of.set(prop, i);
+      for (const prop of values.keys()) of.set(prop, i);
+    });
+    const at = (prop: string, t: ShapeTransit): unknown =>
+      now < t.start
+        ? t.from
+        : between(
+            prop,
+            t.from,
+            t.to,
+            ease(t.easing, Math.min(1, (now - t.start) / t.duration)),
+          );
+    for (const [prop, i] of of) {
+      const to = valueOf(prop);
+      const before = values.has(prop) ? values.get(prop) : baseOf(prop);
+      values.set(prop, to);
+      if (!was || sameEnd(before, to)) continue;
+      const under = running.get(prop);
+      const from = under ? at(prop, under) : before;
+      running.delete(prop);
+      const whole = list.durations[i % list.durations.length];
+      const delay = list.delays[i % list.delays.length];
+      if (!(whole + delay > 0) || sameEnd(from, to)) continue;
+      // a pair that does not run goes over at once, which half way between
+      // the two says: it is one of them
+      const half = between(prop, from, to, 0.5);
+      if (half === undefined || half === from || half === to) continue;
+      let part = 1;
+      let back = from;
+      if (under && sameEnd(under.back, to)) {
+        const q = ease(
+          under.easing,
+          Math.min(1, Math.max(0, (now - under.start) / under.duration)),
+        );
+        part = Math.min(1, Math.abs(q * under.part + (1 - under.part)));
+        back = under.to;
+      }
+      running.set(prop, {
+        from,
+        to,
+        start: now + (delay < 0 ? delay * part : delay),
+        duration: whole * part,
+        easing: list.easings[i % list.easings.length],
+        back,
+        part,
+      });
+    }
+    if (!running.size) return null;
+    const out = new Map<string, unknown>();
+    let next = Infinity;
+    for (const [prop, t] of running) {
+      if (!of.has(prop) || now >= t.start + t.duration) {
+        running.delete(prop);
+        continue;
+      }
+      out.set(prop, at(prop, t));
+      next = Math.min(next, now < t.start ? t.start : now + 16);
+    }
+    if (next < Infinity) this._note(root, next);
+    return out;
+  }
+
   /** A drawing changes again at `at`, or no sooner than it said. */
   private _note(root: Element, at: number): void {
     const was = this._due.get(root);
@@ -475,13 +621,8 @@ export class ShapeAnimations {
     /** The `<use>` it is in a copy of, whose animations are its own. */
     use?: Element,
   ): MotionResult {
-    const { samples, next } = this._samples(
-      el,
-      use ? this._instance(use, el) : el,
-      root,
-      motion,
-      keyframesOf,
-    );
+    const run = use ? this._instance(use, el) : el;
+    const { samples, next } = this._samples(el, run, root, motion, keyframesOf);
     let out: Record<string, string> | null = null;
     // the transform at its keyframes, which are interpolated as lists
     let transform: TransformFunction[] | null | undefined = undefined;
@@ -492,7 +633,10 @@ export class ShapeAnimations {
     const underlying = (prop: string): string => {
       // what the animations under this one make of it, or its rules
       const mine = out?.[prop] ?? own?.[prop];
-      if (mine !== undefined && mine !== 'inherit') return mine;
+      return mine !== undefined && mine !== 'inherit' ? mine : ruleless(prop);
+    };
+    /** What a property is where no rule gives it. */
+    const ruleless = (prop: string): string => {
       const attr = el.attribs[prop];
       const read =
         attr === undefined
@@ -503,6 +647,40 @@ export class ShapeAnimations {
         (shapeInherits(prop) ? above(prop) : null) ?? shapeInitial(prop) ?? ''
       );
     };
+    const movesBy = (prop: string): TransformFunction[] | null =>
+      this._transformOf(
+        prop === 'transform'
+          ? motion.transform
+          : individualTransform(
+              prop as Individual,
+              motion[prop as Individual] ?? null,
+            ),
+        ctx,
+      ) ?? null;
+    const transits = this._transits(
+      run,
+      root,
+      motion.transitions,
+      own,
+      (prop) => (MOVES.has(prop) ? movesBy(prop) : underlying(prop)),
+      (prop) => (MOVES.has(prop) ? null : ruleless(prop)),
+      (prop, a, b, q) =>
+        MOVES.has(prop)
+          ? interpolateTransforms(
+              a as TransformFunction[] | null,
+              b as TransformFunction[] | null,
+              q,
+            )
+          : mix(prop, a as string, b as string, q, ctx),
+    );
+    // under what its animations set (CSS Cascade 5, 6.1 has them over, and a
+    // property both are of is rare enough to leave there)
+    for (const [prop, value] of transits ?? []) {
+      if (prop === 'transform') transform = value as TransformFunction[] | null;
+      else if (MOVES.has(prop)) {
+        individual[prop as Individual] = value as TransformFunction[] | null;
+      } else (out ??= {})[prop] = value as string;
+    }
     for (const { rule, progress, easing, before } of samples) {
       for (const [prop, frames] of tracksOf(rule)) {
         const span = spanAt(frames, progress, easing, before);

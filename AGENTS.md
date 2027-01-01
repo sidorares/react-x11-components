@@ -12543,6 +12543,9 @@ load-bearing.
   a `<label>` finds one, and `<math><input>` draws a widget where all three
   draw nothing. `<math><style>` stays `display: none`: Chromium and WebKit draw
   nothing of it, and Firefox its text.
+- **What is taken out of a drawing says so itself from then on** (`_childList`
+  in the host): it was SVG's by where it stood, so a copy made of it while it
+  was out was an unknown HTML element, and a cloned `<animate>` ran nothing.
 - **SVG has a `<style>` and a `<script>` of its own, so those are not foreign**
   (`isStyleOrScript`). The parser marks them in MathML alone: one in a drawing
   says nothing, is a sheet or runs, and is an SVG element to a page, as the
@@ -13040,6 +13043,16 @@ its anchor is its origin or a place in its reference box, the offset
 transform going before the individual transforms and the list, as a box's
 does. **`motionFrom` in `style.ts` is the one reader of the offset
 properties**, a box's and a drawing element's.
+
+**And its CSS transitions, by what each property came to as it was last asked**
+(`ShapeAnimations._transits`, `ShapeChange`): a drawing has no style the
+document keeps to start one from, so it goes by the last ask, kept by the
+element, or by its copy's stand-in.
+They are under the animations, and told to no page.
+A property a rule comes to set for the first time starts from what it is with
+no rule (`ruleless`), so **anything new that gives a drawing's element a
+property outside `own` is counted there**, or its transition starts from the
+initial value.
 
 **A `transform` attribute is the cascade's where `SvgView` would draw it
 otherwise** (`presentedMotion`, `underAttributes`). SvgView reads no
@@ -13751,6 +13764,26 @@ and a listener of a legacy name counts (`CSS_EVENTS`). And **only
 a box with a rectangle is asked**: an inline box, which lines cut into
 pieces, runs its frames as it did.
 
+**A restyle given up on keeps what it ended.** A run that is over is gone
+from the timeline once the style at its end is worked out, so a walk that
+refused part way — or a frame whose build then waited for the pane's scroll
+(`_scrollOwesFrame`) — left each element it had reached at its last frame
+for good: a card on font.subf.dev that faded in on a scroll stayed at an
+opacity of 0.92. `_restyleInPlace` notes those (`_unapplied`) for the next
+build or frame. **Anything new that works a style out on the document's
+timeline and may throw it away notes what that ended** (`_endingRuns`), or
+works it out on a fork, as a read does.
+
+**A frame that shows nothing waits, and so does what a drag set aside.** An
+element out of the viewport whose frame claimed nothing that can be seen is
+held a quarter of a second (`_holdUnseen`, `UNSEEN_FRAME_MS`), even where a
+page hears CSS events, which `_unsampled` could not skip: its events come of
+its frames, so they are late by that much at most, and a scroll that brings
+it in wakes it. And the animations of a box a drag's layout set aside run no
+frame until the drag rests (`_setAsideNow`): a wave of font weights below the
+fold built and repainted the window twenty-five times a second while a hand
+held its edge still.
+
 **A `::before` or an `::after` an animation turns, scales or fades is
 restyled where it is**, as an element's box is (`_restyleInPlace`): its new
 translation moved in (`retranslate`), how far it reaches and the order its
@@ -14015,6 +14048,17 @@ runs to, and a child under it runs to what that one would give it, while
 what it draws of a field none runs on inherits the parent's value as
 drawn. Anything new that hands a child a parent's style for a transition
 to read hands the settled one through `settledOf`.
+
+**A `clip-path` is taken in place, and repaints what it uncovered.** One
+basic shape to another, neither a `url()`, moves no box and no layer, so
+`hoverChange` takes it (the box's ink worked out again with the ones that
+moved). Where a clip alone differs and is a rectangle, the strips between the
+old one and the new are claimed and nothing else (`clipsAlone`,
+`_clippedDifference`): the compare slider on font.subf.dev repainted both
+panes of code at every step of its drag. And a backdrop filter made for part
+of a box is made for the part a paint can show (`makeBackdrop`'s `region`,
+`Backdrop.part`): the whole of a sticky header's was blurred for each strip a
+scroll exposed under it.
 
 **A dragged width lays out what can be seen, and sets the rest aside.**
 While the width keeps moving, `_stopAt` hands `layoutDocument` an `until`,
@@ -14481,6 +14525,14 @@ that is yet to be read, or that gave up what it noted and changed again. An
 `<svg>` in a `<foreignObject>`'s HTML is in no `facts().drawings`, and is not
 reached this way.
 
+**A `cross-fade()` is a url no url can be too, and the store answers it**
+(`css/cross-fade.ts`, `faded.ts`): its key holds its images, and
+`ResourceStore`'s `request`, `state`, `image` and `imageSize` take it for what
+they come to, so whatever draws or sizes an image by its url has it with no
+word of its own. **Anything new the store is asked by a url asks `fadeOf`
+first**, and anything that rewrites an image's url, as `byCors` does, rewrites
+those inside it.
+
 **A `paint()` image is a drawing of no size whose picture the page's painter
 makes once the paint is over** (`painted.ts`, `scripts/paint-scope.ts`,
 `scripts/paint-images.ts`, CSS Painting API 1). The cascade keeps one as a url
@@ -14598,7 +14650,8 @@ through `movedEdge`**, or it is drawn as the same shape at smaller radii,
 which every corner but a round one is not.
 Where two of those regions meet, as inside a scoop's thick border, a fill rule
 counts what both take twice, so such an edge is no hole in another path:
-`fillRing` fills the rectangle less it, cut to the outside (`cornersMeet`).
+`fillRing` fills the rectangle less it, cut to the outside (`cornersMeet`), and
+`pushClip` cuts by one region after the other.
 An edge that is not moved is drawn by `shapedCorner`: one cubic where that
 stays within a quarter pixel of the superellipse at the corner's radius
 (`cubicStray`), which round and scoop do at any size and a squircle only
@@ -16862,7 +16915,11 @@ after placement keeps that record true. And **a box columns broke draws its
 rules a piece at a time** (`pieceRules`): a grid's from its tracks, which
 are the whole box's, a flex box's from its items put back through the piece
 each stands in, at its first piece's size, since a broken item's rect is a
-union across columns; a row gap a break falls in is drawn in no piece. An end
+union across columns; a row gap a break falls in is drawn in no piece. Grid
+lanes down the page are worked out again in each piece (`LanePart`), since a
+lane breaks on its own account and its items are in no one strip's places;
+lanes across it are the whole box's, whose own rect takes in every column, so
+what they read of a width goes through `LanePart` too. An end
 at a break is a cap, a grid's column rule goes on to the break through a gap
 the break cuts, and a flex box's stops where its line does. **A flex box's
 lines are noted as it is laid out, and only where it draws rules**

@@ -425,15 +425,7 @@ export function installPathData(deps: PathDataDeps): PathDataInstall {
       }
       const nums: number[] = [];
       for (const n of values) nums.push(fround(Number(n)));
-      const t = `${type}`;
-      // an arc's flags are its third and fourth numbers made booleans
-      // (SVG Paths, `setPathData()`): 2 and 5 are both 1
-      if ((t === 'A' || t === 'a') && nums.length === 7) {
-        for (const k of [3, 4]) {
-          if (isFinite(nums[k])) nums[k] = nums[k] !== 0 ? 1 : 0;
-        }
-      }
-      all.push({ type: t, values: nums });
+      all.push({ type: `${type}`, values: nums });
     }
     const out: Seg[] = [];
     for (const seg of all) {
@@ -441,6 +433,12 @@ export function installPathData(deps: PathDataDeps): PathDataInstall {
       if (!(up in ARGS)) break;
       if (!out.length && up !== 'M') break;
       if (seg.values.length !== ARGS[up] || !seg.values.every(isFinite)) break;
+      // an arc's flags are 0 or 1, as in an attribute
+      if (
+        up === 'A' &&
+        ![seg.values[3], seg.values[4]].every((n) => n === 0 || n === 1)
+      )
+        break;
       out.push(seg);
     }
     return out;

@@ -410,12 +410,14 @@ function imageOrientation(word: string): string | null {
   return lower === 'from-image' || lower === 'none' ? lower : null;
 }
 
-/** `caret-color` (CSS UI 4, 6.2.2): `auto` or one colour, which the
- *  cascade judges. The two-value form CSS UI 4 adds is taken by no engine,
- *  and is refused here as all of them refuse it. */
+/** `caret-color` (CSS UI 4, 6.2.2): `auto` or a colour, and after a colour
+ *  that of the character under a block caret or `auto`, which the cascade
+ *  judges. */
 function caretColor(word: string): null | undefined {
   const words = splitValue(word);
-  return words.length === 1 && !/^[+-]?[\d.]/.test(words[0]) ? undefined : null;
+  if (words.some((w) => /^[+-]?[\d.]/.test(w))) return null;
+  if (words.length === 2) return /^auto$/i.test(words[0]) ? null : undefined;
+  return words.length === 1 ? undefined : null;
 }
 
 /** `scroll-marker-group` (CSS Overflow 5, 3.1.3): `none`, or `before` or
@@ -499,45 +501,52 @@ function maxLines(word: string): string | null {
 
 /** A basic shape at its shortest, with the corner radii CSS Borders 4
  *  adds to `circle()` and `ellipse()` (6.1), which a shape outside
- *  takes none of: read as the sides they stand beside, and put back. */
+ *  takes none of: read as the one side that is no default of theirs, and
+ *  put back. */
 function basicShapeOf(token: string): string | null {
   const corners: string[] = [];
-  const read = token.replace(/\b(closest|farthest)-(corner|side)\b/gi, (m) => {
-    corners.push(m.toLowerCase());
-    return m.replace(/-corner$/i, '-side');
-  });
+  const read = token.replace(
+    /\b(?:(?:closest|farthest)-corner|farthest-side)\b/gi,
+    (m) => {
+      corners.push(m.toLowerCase());
+      return 'farthest-side';
+    },
+  );
   const shape = basicShapeSpecified(read) ?? null;
   if (!shape || !corners.length) return shape;
   let at = 0;
-  return shape.replace(/\b(?:closest|farthest)-side\b/g, (m) =>
-    at < corners.length ? corners[at++] : m,
-  );
+  return shape.replace(/\bfarthest-side\b/g, () => corners[at++]);
 }
 
 /** `border-shape` (CSS Borders 4, 6): `none`, or one or two shapes, each
- *  with a box after it or none, the outer shape's `border-box` left out. */
+ *  with a box after it or none, left out where it is the one it would be in
+ *  by default. */
 function borderShape(word: string): string | null {
   if (/^none$/i.test(word)) return 'none';
-  const out: string[] = [];
-  let shapes = 0;
-  let boxed = true;
+  const shapes: string[] = [];
+  const boxes: string[] = [];
   for (const token of splitValue(word)) {
-    if (BOXES.test(token)) {
-      if (boxed) return null;
-      boxed = true;
-      const box = token.toLowerCase();
-      if (!(shapes === 1 && box === 'border-box')) out.push(box);
+    if (BOXES.test(token) || /^half-border-box$/i.test(token)) {
+      const at = shapes.length - 1;
+      if (at < 0 || boxes[at]) return null;
+      boxes[at] = token.toLowerCase();
       continue;
     }
     const shape = /^shape\(/i.test(token)
       ? (parseShapeFunction(token, CHECK)?.text ?? null)
       : basicShapeOf(token);
-    if (!shape || shapes === 2) return null;
-    shapes += 1;
-    boxed = false;
-    out.push(shape);
+    if (!shape || shapes.length === 2) return null;
+    shapes.push(shape);
   }
-  return shapes ? out.join(' ') : null;
+  const initial =
+    shapes.length === 2 ? ['border-box', 'padding-box'] : ['half-border-box'];
+  return shapes.length
+    ? shapes
+        .map((s, i) =>
+          boxes[i] && boxes[i] !== initial[i] ? `${s} ${boxes[i]}` : s,
+        )
+        .join(' ')
+    : null;
 }
 
 /** A `column-width` (CSS Multi-column 1, 3.1): `auto`, or a length not

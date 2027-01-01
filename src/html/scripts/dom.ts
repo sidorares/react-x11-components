@@ -398,6 +398,19 @@ export function installDom(
       op !== 'colorText' &&
       op !== 'color' &&
       op !== 'canvasColor' &&
+      // and what a canvas asks of the page to draw by, or hands it of what
+      // it drew: a page that sets `font` before each glyph and reads a
+      // style to draw it had the style read whole again at every one
+      op !== 'canvasFont' &&
+      op !== 'canvasTextNow' &&
+      op !== 'canvasMeasure' &&
+      op !== 'canvasRaster' &&
+      op !== 'canvasPaints' &&
+      op !== 'canvasDensity' &&
+      op !== 'canvasTainted' &&
+      op !== 'canvasFilterOf' &&
+      op !== 'canvasPut' &&
+      op !== 'canvasSeen' &&
       op !== 'smil' &&
       op !== 'fontMedium' &&
       op !== 'customProperty' &&
@@ -39086,11 +39099,13 @@ export function installDom(
       if (sheet) sheet.disabled = !!v;
     }
   }
-  Object.defineProperty(
-    SVGStyleElement.prototype,
-    'sheet',
-    Object.getOwnPropertyDescriptor(HTMLStyleElement.prototype, 'sheet')!,
-  );
+  for (const key of ['sheet', 'disabled']) {
+    Object.defineProperty(
+      SVGStyleElement.prototype,
+      key,
+      Object.getOwnPropertyDescriptor(HTMLStyleElement.prototype, key)!,
+    );
+  }
   Object.defineProperty(HTMLLinkElement.prototype, 'sheet', {
     get(this: Any): Any {
       if (linkDisabled(this)) return null;
@@ -42311,6 +42326,8 @@ export function installDom(
       },
     ],
     [HTMLSlotElement, { name: TEXT }],
+    [SVGImageElement, { referrerPolicy: REFERRER, fetchPriority: PRIORITY }],
+    [SVGScriptElement, { referrerPolicy: REFERRER }],
     [HTMLDetailsElement, { open: FLAG, name: TEXT }],
     [HTMLModElement, { cite: ADDRESS, dateTime: TEXT }],
     [HTMLQuoteElement, { cite: ADDRESS }],
@@ -74831,6 +74848,29 @@ export function installDom(
     );
   }
   define('TimeEvent', SMIL.interfaces.TimeEvent);
+  idlOperations(SVGSVGElement, {
+    getElementById: 1,
+    suspendRedraw: 1,
+    unsuspendRedraw: 1,
+    setCurrentTime: 1,
+    getIntersectionList: 2,
+    getEnclosureList: 2,
+    checkIntersection: 2,
+    checkEnclosure: 2,
+  });
+  idlOperations(SVGGeometryElement, { getPointAtLength: 1 });
+  idlOperations(SVGTextContentElement, {
+    getSubStringLength: 2,
+    getStartPositionOfChar: 1,
+    getEndPositionOfChar: 1,
+    getExtentOfChar: 1,
+    getRotationOfChar: 1,
+    selectSubString: 2,
+  });
+  idlOperations((SVG.interfaces as Any).SVGAnimationElement, {
+    beginElementAt: 1,
+    endElementAt: 1,
+  });
   // a path's segments (`path-data.ts`), read from and written to its `d`
   {
     const removeAttrOwn = Element.prototype.removeAttribute;

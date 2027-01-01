@@ -593,6 +593,20 @@ export function specifiedValue(
   // a colour, by its grammar (`color-syntax.ts`); a gap rule's colour is
   // a list of them, a caret's is followed by `auto` or none, and an
   // accent's and an outline's may be `auto`
+  if (name === 'caret-color') {
+    const words = splitValue(value);
+    if (words.length === 2) {
+      const texts = words.map((word) => {
+        if (/^auto$/i.test(word)) return 'auto';
+        return colorValid(word) === false
+          ? null
+          : (colorLayersText(word) ?? word);
+      });
+      return texts[0] === 'auto' || texts.includes(null)
+        ? null
+        : texts.join(' ');
+    }
+  }
   if (
     PLAIN_COLOR.test(name) &&
     !name.includes('rule-') &&
