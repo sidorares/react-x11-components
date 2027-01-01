@@ -579,6 +579,7 @@ const ANALOGOUS: Record<string, readonly string[]> = {
   'a98-rgb': RGB_KINDS,
   'prophoto-rgb': RGB_KINDS,
   rec2020: RGB_KINDS,
+  'rec2100-linear': RGB_KINDS,
   xyz: RGB_KINDS,
   'xyz-d50': RGB_KINDS,
   'xyz-d65': RGB_KINDS,
@@ -709,6 +710,10 @@ function toPredefined(space: string, rgb: Triple): Triple | null {
       ) as Triple;
     case 'rec2020':
       return multiply(XYZ_TO_REC2020, xyz).map(rec2020Encode) as Triple;
+    // its primaries with no transfer, 1 being SDR's white (CSS Color HDR
+    // 1): what is past it is clipped, as anything past sRGB is here
+    case 'rec2100-linear':
+      return multiply(XYZ_TO_REC2020, xyz);
     default:
       return null;
   }
@@ -1337,6 +1342,8 @@ function predefined(space: string, v: Triple): Triple | null {
       return fromXyzD65(
         multiply(REC2020_TO_XYZ, v.map(rec2020Linear) as Triple),
       );
+    case 'rec2100-linear':
+      return fromXyzD65(multiply(REC2020_TO_XYZ, v));
     case 'xyz':
     case 'xyz-d65':
       return fromXyzD65(v);

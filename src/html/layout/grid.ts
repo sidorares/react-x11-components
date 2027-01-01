@@ -77,6 +77,8 @@ export interface TableGrid extends TableRows {
   columnBoxes: (Box | null)[];
   /** Per column, the column group it is in, or null. */
   columnGroups: (Box | null)[];
+  /** Each column's edges as the last layout had them, from the table's left. */
+  lines?: { left: number[]; right: number[] };
 }
 
 const GRIDS = new WeakMap<Box, TableGrid>();
@@ -137,8 +139,8 @@ export function tableGrid(table: Box): TableGrid {
  * assignment has it: across its columns, from the left of the cells that
  * start in its first to the right of those that end in its last, and down
  * from the top of the first row to the bottom of the last, in the
- * coordinates the cells were laid out in. Null where no cell starts or ends
- * there. With no part, the whole grid's. What paints a column's background
+ * coordinates the cells were laid out in. Where no cell starts or ends
+ * there, inside one that spans it, it is the column's own edge. With no part, the whole grid's. What paints a column's background
  * and what measures a `<col>` both ask this.
  */
 export function columnArea(
@@ -165,11 +167,24 @@ export function columnArea(
       right = Math.max(right, cell.box.x + cell.box.width);
     }
   }
+  const table = part && tableAround(part);
+  const lines = table ? GRIDS.get(table)?.lines : undefined;
+  if (table && lines) {
+    if (left === Infinity) left = table.x + lines.left[first];
+    if (right === -Infinity) right = table.x + lines.right[last];
+  }
   if (!(right > left)) return null;
   const top = rows.length ? rows[0].y : 0;
   const end = rows.length ? rows[rows.length - 1] : null;
   const bottom = end ? end.y + end.height : 0;
   return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+/** The table a column or a column group is of. */
+function tableAround(part: Box): Box | null {
+  const group = part.parent?.style.display === 'table-column-group';
+  const table = group ? part.parent!.parent : part.parent;
+  return table?.kind === 'table' ? table : null;
 }
 
 /** The box a `<col>` or a `<colgroup>` measures as (`columnArea`), or null

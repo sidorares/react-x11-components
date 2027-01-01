@@ -7014,7 +7014,9 @@ function measuredInlineSize(
     }
   }
   let size = frame.intrinsicMaxContent;
-  if (size > available) {
+  // a `height` of `min-content` is its narrowest here, along its lines
+  const narrowest = box.style.heightKeyword === 'min-content';
+  if (size > available || narrowest) {
     if (frame.intrinsicMinContent < 0) {
       frame.intrinsicMinContent = measureIntrinsicWidth(
         frame,
@@ -7022,7 +7024,9 @@ function measuredInlineSize(
         MIN_CONTENT_PROBE,
       );
     }
-    size = Math.max(frame.intrinsicMinContent, available);
+    size = narrowest
+      ? frame.intrinsicMinContent
+      : Math.max(frame.intrinsicMinContent, available);
   }
   // within its own `min-height` and `max-height`
   return clampHeight(box, size + box.verticalExtra) - box.verticalExtra;
@@ -8597,7 +8601,9 @@ function sizedToLeast(child: Box): boolean {
 
 function handPercentBase(box: Box, base: number): void {
   for (const child of box.children) {
-    child.percentHeightBase = base;
+    // a caption is around the table, whose height is none of its
+    // containing block's (csswg-drafts#4676)
+    child.percentHeightBase = child.kind === 'table-caption' ? NaN : base;
     if (child.kind === 'inline') handPercentBase(child, base);
   }
 }

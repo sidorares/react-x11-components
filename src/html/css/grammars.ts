@@ -755,6 +755,7 @@ export const GRAMMARS: Readonly<
   'caret-color': caretColor,
   'initial-letter': initialLetter,
   'baseline-source': oneOf('auto', 'first', 'last'),
+  'wrap-inside': oneOf('auto', 'avoid'),
   'hanging-punctuation': hangingPunctuation,
   'block-ellipsis': blockEllipsis,
   'scroll-marker-group': scrollMarkerGroup,
