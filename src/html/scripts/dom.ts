@@ -26658,6 +26658,7 @@ export function installDom(
       const state = canvasState(this._canvas);
       const layer = top.layer;
       let pixels = state.data;
+      let how = layer.how;
       this._stack.pop();
       this._state = top.state;
       this._matrix = top.matrix;
@@ -26678,6 +26679,12 @@ export function installDom(
       if (lw > 0 && lh > 0 && layer.drawn) {
         for (const text of [layer.filter, layer.ctxFilter]) {
           if (!text || text === 'none') continue;
+          // the context's filter runs over the layer at the alpha there was,
+          // as over what any other draw paints (`_paintFiltered`)
+          if (text === layer.ctxFilter && how.alpha < 1) {
+            for (let i = 3; i < pixels.length; i += 4) pixels[i] *= how.alpha;
+            how = { ...how, alpha: 1 };
+          }
           pixels =
             this._runFilter(
               state,
@@ -26700,7 +26707,7 @@ export function installDom(
         [0, 0, width, height],
         IDENTITY,
         false,
-        layer.how,
+        how,
       );
       if (changed) {
         markCanvas(

@@ -1072,8 +1072,9 @@ test('a layer is drawn as one with the alpha, the operator and the filter there 
   assert.deepEqual(out, [
     [1, 'none', 'source-over'],
     [0.5, 'blur(1px)'],
-    // red over blue at half once, not twice
-    [128, 0, 128, 255],
+    // red over blue at half once, not twice; the half is of the layer's own
+    // bytes, before its filter, so a level of it is the rounding's
+    [128, 0, 127, 255],
     [0, 0, 255, 255],
   ]);
 });
@@ -1268,10 +1269,15 @@ test("what a context's filter casts shows through a shape its alpha half draws",
   const out = (await inPage(
     `x.filter = 'drop-shadow(10px 0 0 #f00)'; x.globalAlpha = 0.5;
      x.fillStyle = '#00f'; x.fillRect(5, 5, 20, 20);
-     return [at(8, 10), at(20, 10), at(30, 10)];`,
+     var seen = [at(8, 10), at(20, 10), at(30, 10)];
+     // and a layer under it the same
+     x.reset(); x.filter = 'drop-shadow(10px 0 0 #f00)'; x.globalAlpha = 0.5;
+     x.beginLayer(); x.fillStyle = '#00f'; x.fillRect(5, 5, 20, 20); x.endLayer();
+     return seen.concat([at(8, 10), at(20, 10), at(30, 10)]);`,
   )) as number[][];
   assert.deepEqual(out[0], [0, 0, 255, 128]);
   assert.deepEqual(out[2], [255, 0, 0, 128]);
+  assert.deepEqual(out.slice(3), out.slice(0, 3));
   const [red, , blue, alpha] = out[1];
   assert.ok(red > 75 && blue > 160 && alpha > 185, String(out[1]));
 });
