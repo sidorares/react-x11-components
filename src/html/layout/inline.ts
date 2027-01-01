@@ -7543,28 +7543,25 @@ function flexBaseline(box: Box, last = false): number | null {
   if (box.style.grid) {
     const tracks = GRID_TRACKS.get(box);
     // grid lanes': the highest of those of the items placed first in
-    // their lanes (CSS Grid 3, 6.5)
-    if (!last && tracks?.firsts?.length) {
-      let highest = Infinity;
-      for (const item of tracks.firsts) {
-        highest = Math.min(highest, itemBaselineOf(item));
+    // their lanes, and the last the lowest of those placed last, one with a
+    // line before one that makes its own up (CSS Grid 3, 6.5)
+    const ends = last ? tracks?.lasts : tracks?.firsts;
+    if (ends?.length) {
+      const furthest = last ? Math.max : Math.min;
+      let at: number | null = null;
+      for (const item of ends) {
+        const found = last
+          ? alignmentLast(item)
+          : childBaseline(item, firstBaselineIn);
+        if (found !== null) at = at === null ? found : furthest(at, found);
       }
-      return highest;
-    }
-    // and its last the lowest of its lanes', each its last item's with one
-    // (`lasts`), as a multicol container's is of its columns'
-    if (last && tracks?.lasts?.length) {
-      let lowest = -Infinity;
-      for (const lane of tracks.lasts) {
-        for (const item of lane) {
-          const found = alignmentLast(item);
-          if (found === null) continue;
-          lowest = Math.max(lowest, found);
-          break;
-        }
+      if (at !== null) return at;
+      let end = ends[0];
+      for (const item of ends) {
+        const foot = item.y + item.height;
+        if (furthest(foot, end.y + end.height) === foot) end = item;
       }
-      if (lowest !== -Infinity) return lowest;
-      return itemBaselineOf(tracks.lasts[tracks.lasts.length - 1][0], true);
+      return itemBaselineOf(end, last);
     }
     const item = last ? tracks?.last : tracks?.first;
     if (!item) return null;

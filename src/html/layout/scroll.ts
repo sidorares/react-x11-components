@@ -692,14 +692,19 @@ export function scrollStateOf(box: Box): ScrollState {
   // left in it was a `scrollLeft` of -0.28 where a script scrolled an
   // `rtl` container as far right as it goes, which is 0 (css-overflow/
   // unicode-bidi-plaintext-scroll-direction)
-  const originX = endX ? Math.round(extent.left) : 0;
-  const originY = endY ? Math.round(extent.top) : 0;
+  const spillX = endX ? Math.round(extent.left) : 0;
+  const spillY = endY ? Math.round(extent.top) : 0;
+  // and one that scrolls on one axis stays on the other where its layout
+  // put what it holds, at whichever end that is
+  const held = clippedAxisOf(box.style);
+  const originX = held.clipped === 'x' ? 0 : spillX;
+  const originY = held.clipped === 'y' ? 0 : spillY;
   return {
     x: (at?.x ?? 0) + originX,
     y: (at?.y ?? 0) + originY,
-    width: endX ? clientWidth + originX : Math.max(clientWidth, extent.width),
+    width: endX ? clientWidth + spillX : Math.max(clientWidth, extent.width),
     height: endY
-      ? clientHeight + originY
+      ? clientHeight + spillY
       : Math.max(clientHeight, extent.height),
     originX,
     originY,
@@ -707,7 +712,7 @@ export function scrollStateOf(box: Box): ScrollState {
     clientHeight,
     clientTop: box.borderTop,
     clientLeft: box.borderLeft,
-    ...clippedAxisOf(box.style),
+    ...held,
   };
 }
 
