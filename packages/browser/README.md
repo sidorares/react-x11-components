@@ -16,7 +16,8 @@ you care about.
 
 ## What it needs
 
-- **Node 24 or later.**
+- **Node 24 or later.** Started by `bunx`, it runs on Bun instead: see
+  [Node or Bun](#node-or-bun).
 - **A display.** macOS and Windows use their own windows. Linux needs an X
   server, or XWayland.
 - Nothing else to show pages. A media file opened on its own on Linux plays
@@ -50,11 +51,25 @@ Turn scripts on for a site, or for all sites, in the **Develop** menu.
 | `BROWSER_SEARCH=<url>`        | search engine, `%s` standing for the query    |
 | `BROWSER_DOWNLOADS_DIR=<dir>` | where downloads go                            |
 | `BROWSER_DEBUG=1`             | log requests and page console output          |
+| `BRADAWL_RUNTIME=node`        | stay on Node where `bunx` started it          |
 
 The profile, with cookies, storage, history and cache, is in
 `~/Library/Application Support/bradawl` on macOS,
 `%LOCALAPPDATA%\bradawl` on Windows and
 `~/.local/share/bradawl` on Linux.
+
+## Node or Bun
+
+`npx bradawl` runs on Node, and `bunx bradawl` on Bun, every tab included.
+Pages with much script are faster on Bun: on an M5 Pro, Speedometer 3.1 came
+to 6.6 there and to 5.0 on Node.
+
+Node holds a tab's script to 1 GB of memory. Bun has no such limit, so there a
+tab is ended only once its whole process is past some 3.5 GB, and one that
+allocates in a tight loop can take several more before it is.
+
+Bun 1.4 or later takes over, and not on Windows. An older one, a Bun on
+Windows and a `bradawl` installed globally and started by name run on Node.
 
 ## Optional features
 

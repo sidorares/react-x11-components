@@ -17486,6 +17486,12 @@ export class HtmlViewNode extends Node {
    * `inherit` or in `em` follows what it reads. Asked only as a page reads
    * one.
    */
+  /** Whether a visited link would have one of `props` of an element in it,
+   *  or of it, set otherwise (`Cascade.visitedSets`). */
+  visitedSets(element: Element, props: readonly string[]): boolean {
+    return this._cascade?.visitedSets(element, props) ?? false;
+  }
+
   svgComputed(element: Element): Record<string, string> | null {
     const cascade = this._cascade;
     if (!cascade) return null;

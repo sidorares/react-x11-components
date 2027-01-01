@@ -14145,28 +14145,38 @@ function ellipsized(
   let end = last.end;
   if (last.width > room) {
     // where the line breaks in the room the ellipsis leaves it, at a soft
-    // wrap opportunity: a line of text that wraps and has none that fits,
-    // its first word as wide as the room, is displaced whole, the ellipsis
-    // alone on it (CSS Overflow 4, 5.4; WPT's `block-ellipsis-016`, and
-    // `webkit-line-clamp-036` for the legacy clamp); `overflow-wrap`
-    // makes no opportunity of its own here
-    const probe = (overflowWrap: string) =>
+    // wrap opportunity, and where it has none that fits, its first word as
+    // wide as the room, there is one before every character (CSS Overflow
+    // 4, 5.4; WPT's `block-ellipsis-043`, and `webkit-line-clamp-036` for
+    // the legacy clamp). A line whose first character does not fit is
+    // displaced whole, the ellipsis alone on it
+    const probe = (): TextLayoutLike['lines'][number] | undefined =>
       fonts.layout(sliceRuns(runs, last.start, last.end), base, {
         ...options,
         maxWidth: Math.max(0, room),
         maxLines: 1,
         overflow: 'clip',
-        overflowWrap,
+        overflowWrap: 'break-word',
         // the line breaks where the ellipsis leaves it room, whether or not
         // its text wraps (5.4): "This happens even inside text-wrap: pre"
         wrap: true,
-      } as Parameters<FontsLike['layout']>[2]);
-    const atWord = wraps(style) ? probe('normal').lines[0] : undefined;
-    if (atWord && atWord.width > room + CUT_SLACK) end = last.start;
-    else if (legacy) {
+      } as Parameters<FontsLike['layout']>[2]).lines[0];
+    if (legacy) {
       end = last.start + fitted(fonts, runs, last.start, last.end, room, base);
-    } else end = last.start + (probe('break-word').lines[0]?.end ?? 0);
+    } else {
+      const fits = probe();
+      end =
+        last.start + (fits && fits.width <= room + CUT_SLACK ? fits.end : 0);
+    }
   }
+  // one that breaks at a soft hyphen shows its hyphen before the ellipsis
+  // (WPT's `block-ellipsis-028`), where there is room for the two
+  const hyphen =
+    textAt(runs, end) !== '' &&
+    textAt(runs, end - 1) === SOFT_HYPHEN &&
+    wraps(style) &&
+    fonts.layout(hyphenAt(sliceRuns(runs, last.start, end)), base, {}).width <=
+      room + CUT_SLACK;
   // the text to the break, less the white space the line ends in — an
   // empty line is the ellipsis alone, after a forced break: the space
   // before it was a break the engine may not take again, where the
@@ -14185,7 +14195,8 @@ function ellipsized(
     trailing += text.length - trimmed;
     if (trimmed) break;
   }
-  const kept = sliceRuns(runs, 0, end - trailing);
+  const upTo = sliceRuns(runs, 0, end - trailing);
+  const kept = hyphen ? hyphenAt(upTo) : upTo;
   // and the spans to match, the ellipsis no text of the document's
   const spans = new SpanMap();
   let at = items.length ? items[0].start : 0;
@@ -14235,10 +14246,29 @@ function ellipsized(
   };
 }
 
+const SOFT_HYPHEN = '\u00ad';
+
+/** The code unit at a place in the joined text of runs, or ''. */
+function textAt(runs: readonly TextRun[], at: number): string {
+  for (const run of runs) {
+    if (at < run.text.length) return run.text[at] ?? '';
+    at -= run.text.length;
+  }
+  return '';
+}
+
+/** Runs that end in a soft hyphen with the hyphen it stands for there: as
+ *  long, so every offset holds. */
+function hyphenAt(runs: TextRun[]): TextRun[] {
+  return runs.map((run, i) =>
+    i === runs.length - 1 ? { ...run, text: `${run.text.slice(0, -1)}-` } : run,
+  );
+}
+
 /** Whether a line has been cut short a piece at a time (`ellipsizeLines`):
  *  until one has, no layout has an atomic a cut took off a line to put
  *  back on it. */
-const ellipsizes = { any: false };
+export const ellipsizes = { any: false };
 
 /** The lines `ellipsizeLines` cut, each wider than it is drawn: what an
  *  intrinsic width reads of them is of what was drawn (`intrinsicWidth`),
